@@ -203,16 +203,23 @@ async function lookupBootedSimulatorUdid(
   }
 }
 
+let simulatorOpenChain: Promise<void> = Promise.resolve();
+
 async function isSimulatorAppRunning(): Promise<boolean> {
   try {
     await execFileAsync('pgrep', ['-x', 'Simulator'], 2_000);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined;
+    // `pgrep` exits with status 1 only when no matching process exists.
+    // Any other failure (ENOENT, timeout, status >= 2) is a probe failure — conservatively
+    // treat Simulator as potentially running so we still post the startSession notification.
+    if (code === 1 || code === '1') return false;
+    return true;
   }
 }
 
-async function defaultOpenSimulatorApp(udid: string): Promise<void> {
+async function openSimulatorAppSerialized(udid: string): Promise<void> {
   const alreadyRunning = await isSimulatorAppRunning();
   // Always call `open` so a cold launch starts Simulator.app on the target UDID
   // (and a racing exit before startSession still brings Simulator.app up).
@@ -231,6 +238,14 @@ async function defaultOpenSimulatorApp(udid: string): Promise<void> {
       SIMULATOR_OPEN_TIMEOUT_MS,
     );
   }
+}
+
+function defaultOpenSimulatorApp(udid: string): Promise<void> {
+  // Serialize concurrent opens (e.g. Stream All on 2 headless simulators while Simulator.app
+  // is closed) so the second UDID observes the launched Simulator.app and posts startSession.
+  const run = simulatorOpenChain.then(() => openSimulatorAppSerialized(udid));
+  simulatorOpenChain = run.catch(() => {});
+  return run;
 }
 
 async function openSimulatorGui(udid: string): Promise<void> {

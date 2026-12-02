@@ -136,7 +136,7 @@ test('runner-default repair model and effort remain authorized at final admissio
   assert.throws(() => dispatcher.assertCurrent({ ...selected, effort: 'low' }), /changed/);
 });
 
-test('an omitted pi repair effort is high', async (t) => {
+test('an omitted pi repair effort stays unset', async (t) => {
   const selection = { runner: 'pi', model: null, effort: null, mode: 'cold' as const };
   const profile = { ...execution, models: [selection] };
   const { store, monitor } = await fixture(t, profile);
@@ -156,9 +156,12 @@ test('an omitted pi repair effort is high', async (t) => {
   );
   await dispatcher.reconcile();
   const item = getQueueSnapshot().find((entry) => entry.prWork?.sourceId === monitor.id)!;
-  assert.equal(item.effort, 'high');
+  assert.equal(item.effort, undefined);
   assert.equal(executionModelFromSelection(selection).effort, 'high');
   assert.equal(executionModelFromSelection({ ...selection, effort: 'xhigh' }).effort, 'xhigh');
+  const selected = { ...item, slotId: 'repair-slot' };
+  await dispatcher.refreshBeforeCreate(selected);
+  assert.doesNotThrow(() => dispatcher.assertCurrent(selected));
 });
 
 test('an omitted claude repair effort stays unset', async (t) => {

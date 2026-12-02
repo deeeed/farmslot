@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, mock, test } from 'node:test';
 
+import { hostReviewSandboxAvailable } from '@farmslot/agent-runtime/native/review-sandbox';
 import type {
   Principal,
   PRWorkspaceExecutionProfile,
@@ -649,28 +650,56 @@ test('direct admission resolves null defaults and retains them in the saved exec
 });
 
 test('direct workflow defaults keep omitted Pi effort unset for launch-time node resolution', async () => {
-  const piExecution: PRWorkspaceExecutionProfile = {
-    ...execution,
-    models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' }],
-  };
-  const resolved = await resolveDirectWorkflowDefaults(request, await loadProjectConfig('farm'), {
-    purpose: 'run',
-    ownerId: 'owner',
-    execution: piExecution,
-  });
-  assert.equal(resolved.params.runner, 'pi');
-  assert.equal(resolved.params.model, 'litellm/DeepSeek-V4-Flash');
-  assert.equal(resolved.params.effort, undefined);
-
-  const explicit = await resolveDirectWorkflowDefaults(request, await loadProjectConfig('farm'), {
+  const project = await loadProjectConfig('farm');
+  const qaRequest = { ...request, flowType: 'qa' as const };
+  const qaResolved = await resolveDirectWorkflowDefaults(qaRequest, project, {
     purpose: 'run',
     ownerId: 'owner',
     execution: {
-      ...execution,
+      slotPolicy: { kind: 'exact', slotId: 'runtime' },
+      models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' }],
+    },
+  });
+  assert.equal(qaResolved.params.runner, 'pi');
+  assert.equal(qaResolved.params.model, 'litellm/DeepSeek-V4-Flash');
+  assert.equal(qaResolved.params.effort, undefined);
+
+  const qaExplicit = await resolveDirectWorkflowDefaults(qaRequest, project, {
+    purpose: 'run',
+    ownerId: 'owner',
+    execution: {
+      slotPolicy: { kind: 'exact', slotId: 'runtime' },
       models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: 'high', mode: 'cold' }],
     },
   });
-  assert.equal(explicit.params.effort, 'high');
+  assert.equal(qaExplicit.params.effort, 'high');
+
+  if (hostReviewSandboxAvailable()) {
+    const piExecution: PRWorkspaceExecutionProfile = {
+      ...execution,
+      models: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' }],
+    };
+    const resolved = await resolveDirectWorkflowDefaults(request, project, {
+      purpose: 'run',
+      ownerId: 'owner',
+      execution: piExecution,
+    });
+    assert.equal(resolved.params.runner, 'pi');
+    assert.equal(resolved.params.model, 'litellm/DeepSeek-V4-Flash');
+    assert.equal(resolved.params.effort, undefined);
+
+    const explicit = await resolveDirectWorkflowDefaults(request, project, {
+      purpose: 'run',
+      ownerId: 'owner',
+      execution: {
+        ...execution,
+        models: [
+          { runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: 'high', mode: 'cold' },
+        ],
+      },
+    });
+    assert.equal(explicit.params.effort, 'high');
+  }
 });
 
 test('source replanning excludes its own provisional review but keeps foreign capacity', async (t) => {

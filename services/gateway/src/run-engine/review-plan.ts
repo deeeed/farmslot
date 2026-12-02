@@ -27,6 +27,7 @@ import {
   resolveReviewMode,
   reviewContextFromRequest,
   reviewSequenceFromRequest,
+  runnerDefersOmittedEffort,
   workerModelFromSelection,
 } from '@farmslot/review-dispatch';
 
@@ -117,8 +118,7 @@ export function remainingExplicitReviewPlan(
   for (const selection of plan) {
     const execution = executionModelFromSelection(selection);
     const planOmitted = (selection.effort ?? null) === null;
-    const omittedDeferredDefault =
-      (selection.runner === 'claude' || selection.runner === 'pi') && planOmitted;
+    const omittedDeferredDefault = runnerDefersOmittedEffort(selection.runner) && planOmitted;
     // An omitted row compares through the catalog default. An explicit row does not
     // treat a missing effort as that default.
     const effortMatches = planOmitted

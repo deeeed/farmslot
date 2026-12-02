@@ -25,7 +25,9 @@ import {
 } from '@farmslot/protocol/review-approval-policy.cjs';
 import {
   executionModelFromSelection,
+  retainedEffortMatches,
   reviewArtifactDir,
+  runnerDefersOmittedEffort,
   workerModelFromSelection,
 } from '@farmslot/review-dispatch';
 
@@ -416,8 +418,7 @@ export function refundedNativeReviewer(
         typeof context.reviewLoopNumber === 'number' &&
         typeof context.reviewId === 'string' &&
         (!params.reviewId || context.reviewId === params.reviewId) &&
-        ((context.effort ?? null) === (params.effort?.trim() || null) ||
-          (params.runner === 'claude' && !params.effort?.trim())) &&
+        retainedEffortMatches(params.runner, context.effort, params.effort) &&
         !!context.nativeSession?.acceptedAt &&
         !!context.nativeSession.closedAt &&
         !context.nativeSession.releasedAt &&
@@ -1206,7 +1207,7 @@ export async function runReviewAgent(
   // Warm keeps the recorded effort. An omitted Claude or Pi effort stays omitted so
   // recovery wins and Pi resolves its default against the execution node's model catalog.
   const resolvedEffort =
-    mode === 'warm' || runner === 'claude' || runner === 'pi'
+    mode === 'warm' || runnerDefersOmittedEffort(runner)
       ? (workerModelFromSelection(effortSelection).effort ?? null)
       : (executionModelFromSelection(effortSelection).effort ?? null);
   // Only already-admitted tmux attempts may finish on their original transport.

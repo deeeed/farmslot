@@ -483,3 +483,30 @@ for (const refunded of [false, true])
         null,
       );
   });
+
+test('warm Pi continuation with omitted effort inherits the admitted effort while explicit mismatch still refuses', () => {
+  registerWarmReviewerSession({
+    ...session,
+    runner: 'pi',
+    model: 'litellm/DeepSeek-V4-Flash',
+    effort: 'off',
+  });
+  const claimed = claimWarmReviewerSession({
+    ...scope,
+    runner: 'pi',
+    model: 'litellm/DeepSeek-V4-Flash',
+    effort: null,
+  });
+  assert.equal(claimed?.runnerSessionId, session.runnerSessionId);
+  assert.equal(claimed?.effort, 'off');
+  assert.throws(
+    () =>
+      claimWarmReviewerSession({
+        ...scope,
+        runner: 'pi',
+        model: 'litellm/DeepSeek-V4-Flash',
+        effort: 'high',
+      }),
+    /effort-mismatch/,
+  );
+});

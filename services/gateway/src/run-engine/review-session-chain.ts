@@ -4,7 +4,7 @@ import {
   type ReviewSessionTrace,
   type Run,
 } from '@farmslot/protocol';
-import { resolveReviewMode } from '@farmslot/review-dispatch';
+import { resolveReviewMode, retainedEffortMatches } from '@farmslot/review-dispatch';
 
 import { primaryReviewedHeadForSession, reviewPRIdentity } from '../review/session-mode.js';
 import { runnerSupportsSessionContinuation } from '../runners/registry.js';
@@ -171,11 +171,8 @@ export function resolveRepeatReviewResumePlan(
     };
   }
   if (model && reviewer.model !== model) return { kind: 'refused', reason: 'model-mismatch' };
-  // An omitted Claude effort means the recorded launch, including a pre-upgrade unset effort.
-  if (
-    (effort ?? null) !== (reviewer.effort ?? null) &&
-    !(runner === 'claude' && (effort ?? null) === null)
-  )
+  // An omitted deferred-default effort (Claude/Pi) means the recorded launch effort.
+  if (!retainedEffortMatches(runner, reviewer.effort, effort))
     return { kind: 'refused', reason: 'effort-mismatch' };
   const reviewedHead = context.priorReviewedHeadSha;
   const headProvenance =

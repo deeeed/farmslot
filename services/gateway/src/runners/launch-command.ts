@@ -145,10 +145,14 @@ function withModelQuestionsEnvironment(
   return Object.keys(environment).length ? withExportedEnvironment(environment, command) : command;
 }
 
-function defaultPiThinkingLevel(model?: string | null, machine?: string): string {
+function defaultPiThinkingLevel(
+  model?: string | null,
+  machine?: string,
+  transport: 'tmux' | 'native' = 'tmux',
+): string {
   if (model && model !== 'unknown') {
     const cliModel = resolvePiModel(model);
-    if (nodeModelCatalogs.modelReasoning('pi', cliModel, machine) === false) {
+    if (nodeModelCatalogs.modelReasoning('pi', cliModel, machine, transport) === false) {
       return 'off';
     }
   }
@@ -160,6 +164,7 @@ export function resolveRunnerEffort(
   effort?: string | null,
   model?: string | null,
   machine?: string,
+  transport: 'tmux' | 'native' = 'tmux',
 ): string | undefined {
   const runner = normalizeRunner(runnerId);
   const trimmed = effort?.trim();
@@ -167,7 +172,7 @@ export function resolveRunnerEffort(
   if (trimmed) return trimmed;
   if (runner === 'codex') return DEFAULT_CODEX_EFFORT;
   if (runner === 'grok') return DEFAULT_GROK_EFFORT;
-  if (runner === 'pi') return defaultPiThinkingLevel(model, machine);
+  if (runner === 'pi') return defaultPiThinkingLevel(model, machine, transport);
   return undefined;
 }
 

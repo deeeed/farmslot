@@ -39,6 +39,29 @@ export function executionModelFromSelection(
 }
 
 /**
+ * Runners whose omitted effort stays unset until launch/recovery so a retained session
+ * keeps its recorded effort and fresh launches resolve against the execution node's catalog.
+ */
+export function runnerDefersOmittedEffort(runner: string | null | undefined): boolean {
+  return runner === 'claude' || runner === 'pi';
+}
+
+/**
+ * Whether a requested effort matches a retained/recorded reviewer's effort.
+ * Runners that defer omitted effort treat an omitted request as matching the retained
+ * reviewer's recorded effort, while explicit mismatches still refuse.
+ */
+export function retainedEffortMatches(
+  runner: string | null | undefined,
+  retainedEffort: string | null | undefined,
+  requestedEffort: string | null | undefined,
+): boolean {
+  const requested = requestedEffort?.trim() || null;
+  const retained = retainedEffort?.trim() || null;
+  return retained === requested || (runnerDefersOmittedEffort(runner) && requested === null);
+}
+
+/**
  * Worker launches keep an omitted Claude or Pi effort unset so launch-time resolution
  * (and for Pi, the execution node's live model catalog) owns the default.
  * Other runners still take the catalog default.
@@ -48,7 +71,7 @@ export function workerModelFromSelection(
   catalog: ReviewDispatchCatalog = DEFAULT_REVIEW_DISPATCH_CATALOG,
 ): ResolvedReviewDispatchExecutionModel {
   const execution = executionModelFromSelection(selection, catalog);
-  if (execution.runner !== 'claude' && execution.runner !== 'pi') return execution;
+  if (!runnerDefersOmittedEffort(execution.runner)) return execution;
   const effort = parseReviewSelection(
     {
       runner: selection.runner,

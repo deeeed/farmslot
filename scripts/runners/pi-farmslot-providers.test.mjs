@@ -1789,4 +1789,31 @@ test('decodePiModelReasoning and listPiModelCatalog preserve declared thinking c
     'litellm/glm-5p3': true,
     'xai/grok-4.7': true,
   });
+
+  // When worker extension overrides reasoning, nativeReasoning retains the native registry flag.
+  const splitBinary = join(dir, 'pi-split-fixture');
+  writeFileSync(
+    splitBinary,
+    `#!/bin/sh
+if [ "$#" -gt 1 ]; then
+  cat <<'EOF'
+provider model context max-out thinking images
+litellm DeepSeek-V4-Flash 1.0M 131.1K yes yes
+EOF
+else
+  cat <<'EOF'
+provider model context max-out thinking images
+litellm DeepSeek-V4-Flash 1.0M 131.1K no yes
+EOF
+fi
+`,
+    { mode: 0o755 },
+  );
+  const splitCatalog = await listPiModelCatalog(
+    splitBinary,
+    { FARMSLOT_PI_OLLAMA: '0' },
+    { args: ['-e', 'fixture'] },
+  );
+  assert.deepEqual(splitCatalog.reasoning, { 'litellm/DeepSeek-V4-Flash': true });
+  assert.deepEqual(splitCatalog.nativeReasoning, { 'litellm/DeepSeek-V4-Flash': false });
 });

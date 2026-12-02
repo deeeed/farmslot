@@ -555,3 +555,35 @@ test('Pi model catalogs carry reasoning=false into NodeModelCatalogs and RunnerC
     { id: 'litellm/glm-5p3', reasoningModes: [], listed: true },
   ]);
 });
+
+test('modelReasoning stays strictly node-scoped, handles bare model ids, and separates native vs extension reasoning', () => {
+  const store = new NodeModelCatalogs();
+  const parsed = parsePiModelCatalog(
+    JSON.stringify({
+      ids: ['litellm/DeepSeek-V4-Flash', 'litellm/shared', 'xai/shared'],
+      nativeIds: ['litellm/DeepSeek-V4-Flash', 'litellm/shared', 'xai/shared'],
+      aliases: {},
+      reasoning: {
+        'litellm/DeepSeek-V4-Flash': true,
+        'litellm/shared': false,
+        'xai/shared': true,
+      },
+      nativeReasoning: {
+        'litellm/DeepSeek-V4-Flash': false,
+      },
+    }),
+  );
+  assert.equal(store.accept('pi', 'node-a', parsed), true);
+  // Node-b has no listing: machine-scoped lookup must return undefined (never leak node-a).
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-b'), undefined);
+  assert.equal(store.modelReasoning('pi', 'litellm/shared', 'node-b'), undefined);
+  // Unscoped lookup still aggregates across nodes for display.
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash'), true);
+  // Unambiguous bare id resolves; ambiguous bare id returns undefined.
+  assert.equal(store.modelReasoning('pi', 'DeepSeek-V4-Flash', 'node-a', 'tmux'), true);
+  assert.equal(store.modelReasoning('pi', 'DeepSeek-V4-Flash', 'node-a', 'native'), false);
+  assert.equal(store.modelReasoning('pi', 'shared', 'node-a', 'tmux'), undefined);
+  // Extension override (tmux=true) does not overwrite native registry flag (native=false).
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'tmux'), true);
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'node-a', 'native'), false);
+});

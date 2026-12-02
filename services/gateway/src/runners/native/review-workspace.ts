@@ -250,7 +250,7 @@ export async function launchReviewWorkspaceWorker(input: {
   const existingContext = contextFor(ownedRun(run.id));
   const initialEffort = existingContext?.nativeSession
     ? (existingContext.nativeSession.effort ?? existingContext.effort ?? undefined)
-    : resolveRunnerEffort(runner, run.effort, model, workspace.machine);
+    : resolveRunnerEffort(runner, run.effort, model, workspace.machine, 'native');
   if (!runnerSupportsEffort(runner, model, initialEffort))
     throw new Error('Selected static review runner/model does not support this effort');
   if (run.nativeProfile)

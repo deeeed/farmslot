@@ -1514,7 +1514,7 @@ test('cold-launched Simulator.app skips startSession notification when pgrep fin
           },
         });
       }
-      if (file === 'pgrep') throw new Error('exit code 1');
+      if (file === 'pgrep') throw Object.assign(new Error('exit code 1'), { code: 1 });
       return '';
     },
   });
@@ -1571,4 +1571,135 @@ test('simctl lookup failure logs warning and preserves lookup diagnostic detail 
   );
   assert.equal(warnings.length, 1);
   assert.match(warnings[0]!, /simulator-lookup-failed slot=mini-mm-6 name=mm-6 simctl timed out/);
+});
+
+test('pgrep probe failure (non-exit-1) conservatively posts startSession after open', async (t) => {
+  const commands: Array<{ file: string; args: readonly string[] }> = [];
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      commands.push({ file, args: [...args] });
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-7', udid: 'SIM-UDID-PROBE-ERR', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep')
+        throw Object.assign(new Error('spawn pgrep ENOENT'), { code: 'ENOENT' });
+      return '';
+    },
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-7', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-7' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-7' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+
+  assert.deepEqual(
+    commands.map((c) => c.file),
+    ['xcrun', 'pgrep', 'open', 'osascript'],
+  );
+});
+
+test('concurrent Stream All on two headless simulators serializes Simulator opens so the second posts startSession', async (t) => {
+  let simulatorRunning = false;
+  let openCallsInFlight = 0;
+  let maxConcurrentOpens = 0;
+  const events: string[] = [];
+
+  const { procs } = setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-a', udid: 'SIM-UDID-A', state: 'Booted' },
+              { name: 'mm-b', udid: 'SIM-UDID-B', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') {
+        if (!simulatorRunning) throw Object.assign(new Error('exit code 1'), { code: 1 });
+        return '11882\n';
+      }
+      if (file === 'open') {
+        const udid = args[args.length - 1]!;
+        openCallsInFlight += 1;
+        maxConcurrentOpens = Math.max(maxConcurrentOpens, openCallsInFlight);
+        events.push(`open:${udid}`);
+        await sleep(15);
+        simulatorRunning = true;
+        openCallsInFlight -= 1;
+        return '';
+      }
+      if (file === 'osascript') {
+        const udid = args[args.length - 1]!;
+        events.push(`startSession:${udid}`);
+        return '';
+      }
+      return '';
+    },
+    configureProc: (proc) => {
+      const opened = new Set<string>();
+      proc.stdin.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n')) {
+          if (!line.startsWith('+match Simulator\t')) continue;
+          const name = line.slice('+match Simulator\t'.length);
+          const udid = name === 'mm-a' ? 'SIM-UDID-A' : 'SIM-UDID-B';
+          const ready =
+            (udid === 'SIM-UDID-A' && events.includes('open:SIM-UDID-A')) ||
+            (udid === 'SIM-UDID-B' && events.includes('startSession:SIM-UDID-B'));
+          setImmediate(() => {
+            if (ready) {
+              opened.add(name);
+              proc.emitStderrJson({
+                type: 'added',
+                index: opened.size - 1,
+                width: 390,
+                height: 844,
+              });
+            } else {
+              proc.emitStderrJson({
+                type: 'add_failed',
+                error: `no window matching '${name}' in Simulator (visible: ; all: )`,
+              });
+            }
+          });
+        }
+      });
+    },
+  });
+
+  await Promise.all([
+    startCapture(
+      { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
+      () => {},
+    ),
+    startCapture(
+      { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
+      () => {},
+    ),
+  ]);
+
+  assert.equal(maxConcurrentOpens, 1, 'open calls must serialize');
+  assert.deepEqual(events, ['open:SIM-UDID-A', 'open:SIM-UDID-B', 'startSession:SIM-UDID-B']);
+  assert.ok(procs.length >= 1);
 });

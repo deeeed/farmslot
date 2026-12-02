@@ -11,7 +11,7 @@ import {
   type RunnerPromptAcceptance,
   type WorkerSignal,
 } from '@farmslot/protocol';
-import { resolveReviewMode } from '@farmslot/review-dispatch';
+import { resolveReviewMode, runnerDefersOmittedEffort } from '@farmslot/review-dispatch';
 
 import { upsertAgentContext } from '../agents/contexts.js';
 import { loadMachinePool, loadProjectVars } from '../core/config.js';
@@ -195,7 +195,7 @@ async function reviewTerminalCompaction(
 }
 
 function continuedReviewEffort(run: Run, runner: string | null | undefined): string | null {
-  if ((runner === 'claude' || runner === 'pi') && (run.effort ?? null) === null)
+  if (runnerDefersOmittedEffort(runner) && (run.effort ?? null) === null)
     return run.repeatReviewContext?.session?.effort ?? null;
   return run.effort ?? null;
 }

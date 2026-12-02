@@ -378,6 +378,7 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
   // Native RPC omits the worker extension, so its registry needs its own evidence.
   // Reuse the table when no extension arguments were supplied.
   let native = listed;
+  let nativeReasoning = listedReasoning;
   if (opts.args?.length) {
     const result = list([]);
     const nativeOutput = result.stdout.trim();
@@ -389,7 +390,10 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
           nativeOutput,
         ));
     native = empty ? [] : decodePiModelList(nativeOutput);
+    nativeReasoning = empty ? {} : decodePiModelReasoning(nativeOutput);
   }
+  const nativeReasoningField =
+    opts.args?.length && Object.keys(nativeReasoning).length ? { nativeReasoning } : {};
   if (routerId === 'router' || discovery.reported) {
     const aliases = {};
     if (routerId !== 'router' && discovery.configuredProviders.includes(routerId))
@@ -401,6 +405,7 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
       nativeIds: native,
       configuredProviders: discovery.configuredProviders,
       ...(Object.keys(listedReasoning).length ? { reasoning: listedReasoning } : {}),
+      ...nativeReasoningField,
     };
   }
   const reports = [];
@@ -440,6 +445,7 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
     nativeIds: native,
     configuredProviders,
     ...(Object.keys(reasoning).length ? { reasoning } : {}),
+    ...nativeReasoningField,
   };
 }
 

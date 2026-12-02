@@ -37,6 +37,7 @@ import {
   executionModelFromSelection,
   parseReviewRequestContext,
   reviewContextFromRequest,
+  runnerDefersOmittedEffort,
   workerModelFromSelection,
 } from '@farmslot/review-dispatch';
 
@@ -638,7 +639,7 @@ export async function executePublishGateReviewPlan(
         reviewRunner: requestedRunner,
         model: execution.model,
         effort:
-          planStep.mode === 'warm' || execution.runner === 'claude' || execution.runner === 'pi'
+          planStep.mode === 'warm' || runnerDefersOmittedEffort(execution.runner)
             ? (workerModelFromSelection(planStep).effort ?? null)
             : execution.effort,
         validationDepth,

@@ -8,6 +8,7 @@ export interface PiModelCatalog {
   nativeIds: string[];
   configuredProviders: string[];
   reasoning?: Record<string, boolean>;
+  nativeReasoning?: Record<string, boolean>;
 }
 
 export function listPiModelCatalog(
