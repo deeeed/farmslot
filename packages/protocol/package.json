@@ -425,6 +425,11 @@
       "import": "./dist/node/pack-portability.js",
       "default": "./dist/node/pack-portability.js"
     },
+    "./node/github-account-routing": {
+      "types": "./dist/node/github-account-routing.d.ts",
+      "import": "./dist/node/github-account-routing.js",
+      "default": "./dist/node/github-account-routing.js"
+    },
     "./scripts/acceptance.mjs": {
       "types": "./scripts/acceptance.d.mts",
       "default": "./scripts/acceptance.mjs"

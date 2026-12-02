@@ -26,7 +26,10 @@ import { fetchGitHubPR, fetchPRDiffFiles } from '../external/github.js';
 import { github } from '../integrations/github-client.js';
 import { findPRNumber, persistRunPrNumber } from '../integrations/pr-linkage.js';
 import { auditEvidenceQuality } from '../intelligence/engine.js';
-import { resolveDefaultPublicationAccount } from '../pr-monitoring/github-account.js';
+import {
+  ghCliEnvForAccount,
+  resolveReviewGatePublicationAccount,
+} from '../pr-monitoring/github-account.js';
 import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
 import { assertReviewCommentLines } from '../review-publication/validate-comments.js';
 import {
@@ -409,25 +412,19 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
     const runner = includeInternalMetrics ? current.metrics.runner?.trim() : undefined;
     const model = includeInternalMetrics ? current.metrics.model?.trim() : undefined;
 
+    const commentsToPost = acceptedReview.lineComments;
+    const publicationAccount = await resolveReviewGatePublicationAccount(
+      current.createdByPrincipalId ?? runId,
+      ciRepo,
+    );
+
     // Inline the visual evidence into the main comment body (was posted as a separate follow-up comment).
+    // Resolve the publication account first so a fail-closed auth error never leaves an orphan temp file.
     let evidenceTmpFile: string | null = null;
     if (evidenceMarkdown && shouldIncludeReviewEvidence(resolvedDecision?.selectionData)) {
       evidenceTmpFile = `/tmp/farmslot-review-evidence-${runId.slice(0, 8)}.md`;
       const { writeFile: writeF } = await import('node:fs/promises');
       await writeF(evidenceTmpFile, evidenceMarkdown, 'utf-8');
-    }
-
-    const commentsToPost = acceptedReview.lineComments;
-    let publicationAccount:
-      | Awaited<ReturnType<typeof resolveDefaultPublicationAccount>>
-      | undefined;
-    try {
-      publicationAccount = await resolveDefaultPublicationAccount(
-        current.createdByPrincipalId ?? runId,
-      );
-    } catch {
-      // Viewed is optional. An unavailable credential snapshot preserves the existing poster.
-      publicationAccount = undefined;
     }
     const saveViewedFiles = async (viewedFiles: ReviewViewedFilesResult) => {
       const latest = getRun(runId);
@@ -500,16 +497,12 @@ export async function executeReviewGate(runId: string, stepGeneration?: number):
                   timeout: 120_000,
                   maxBuffer: 10 * 1024 * 1024,
                   env: {
-                    ...process.env,
+                    ...(publicationAccount
+                      ? ghCliEnvForAccount(process.env, publicationAccount.binding)
+                      : process.env),
                     FARMSLOT_HOME: paths.home,
                     FARMSLOT_POOL_DIR: paths.pool,
                     FARMSLOT_PROJECTS_DIR: paths.projects,
-                    ...(publicationAccount
-                      ? {
-                          GH_HOST: publicationAccount.binding.host,
-                          GITHUB_TOKEN: publicationAccount.binding.token,
-                        }
-                      : {}),
                   },
                 },
                 (err, stdout, stderr) => {

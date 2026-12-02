@@ -1,0 +1,1 @@
+- Add read-only `GitHub accounts` check to `farmslot doctor` diagnosing local owner-to-account mappings against authenticated `gh` keyring accounts and configured project repository owners.

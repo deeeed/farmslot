@@ -665,6 +665,8 @@ export interface ReviewDiffSnapshot {
   interdiff?: ReviewInterdiffReceipt;
   baseRef?: string | null;
   baseSha?: string | null;
+  /** True when `baseSha` was proven by `git merge-base`; false when it fell back to the ref tip. */
+  mergeBaseProven?: boolean;
   headRef?: string | null;
   headSha?: string | null;
   diffPath?: string | null;

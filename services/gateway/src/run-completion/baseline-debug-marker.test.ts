@@ -15,12 +15,18 @@ import {
 } from '../core/artifact-copy-policy.js';
 import { buildRunRecord } from '../runs/store.js';
 
-import { isTicketMarkerCommit, markerBaselineVerifier } from './baseline-debug-marker.js';
+import {
+  fileDeclaresConsoleBinding,
+  isTicketMarkerCommit,
+  markerBaselineVerifier,
+  parseGitCatFileBatchOutput,
+  parseGitDiffHeaderPath,
+} from './baseline-debug-marker.js';
 
 const base = 'a'.repeat(40);
 const marker = 'b'.repeat(40);
 const ticket = 'MANUAL-000180';
-const additions = `+  if (stateNode && !findMeasurableStateNode(target, false, tree)) {
+const additions = `+  if (stateNode && !target.measurable) {
 +    DevLogger.log(
 +      '[MANUAL-000180] BUG_MARKER: viewport query measured an ancestor surrogate',
 +      JSON.stringify({ testId: options.testId }),
@@ -97,31 +103,33 @@ index 123abcd..456abcd 100644
   assert.equal(await isTicketMarkerCommit(terminal, base, marker, ticket), true);
 });
 
-test('a marker admits console.error', async () => {
-  const terminal = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/perps/order.ts b/src/perps/order.ts
+test('a marker admits global console diagnostic methods (error, warn, info, debug) but rejects shadowed console', async () => {
+  for (const method of ['error', 'warn', 'info', 'debug']) {
+    const terminal = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/perps/order.ts b/src/perps/order.ts
 index 123abcd..456abcd 100644
 --- a/src/perps/order.ts
 +++ b/src/perps/order.ts
 @@ -12,0 +13 @@
-+  console.error('[${ticket}] BUG_MARKER: size field cleared before submit');
++  console.${method}('[${ticket}] BUG_MARKER: size field cleared before submit');
 `}`;
-  assert.equal(await isTicketMarkerCommit(terminal, base, marker, ticket), true);
-  // An added import bound as `console` shadows the global: its error() is that logger's.
-  const shadowed = terminal.replace(
-    '@@ -12,0 +13 @@',
-    "@@ -1,0 +2 @@\n+import console from '../util/Logger';\n@@ -12,0 +13 @@",
-  );
-  assert.equal(await isTicketMarkerCommit(shadowed, base, marker, ticket), false);
-  assert.equal(
-    await isTicketMarkerCommit(
-      shadowed.replace('console.error(', 'console.log('),
-      base,
-      marker,
-      ticket,
-    ),
-    true,
-    'the import is a logger and the marker logs through it',
-  );
+    assert.equal(await isTicketMarkerCommit(terminal, base, marker, ticket), true, method);
+    // An added import bound as `console` shadows the global: non-log methods are rejected.
+    const shadowed = terminal.replace(
+      '@@ -12,0 +13 @@',
+      "@@ -1,0 +2 @@\n+import console from '../util/Logger';\n@@ -12,0 +13 @@",
+    );
+    assert.equal(await isTicketMarkerCommit(shadowed, base, marker, ticket), false, method);
+    assert.equal(
+      await isTicketMarkerCommit(
+        shadowed.replace(`console.${method}(`, 'console.log('),
+        base,
+        marker,
+        ticket,
+      ),
+      true,
+      'the import is a logger and the marker logs through it',
+    );
+  }
 });
 
 for (const [name, changed] of [
@@ -198,6 +206,12 @@ for (const [name, changed] of [
   ['additional product edit', output + '@@ -10,0 +17 @@\n+return fixed;\n'],
   ['assignment in guard', output.replace('stateNode &&', '(stateNode = target) &&')],
   ['assignment in log', output.replace('options.testId', 'options.testId = "changed"')],
+  ['side-effect call in guard', output.replace('!target.measurable', '!mutateState(target)')],
+  ['side-effect call in log argument', output.replace('options.testId', 'mutateState()')],
+  ['method call in log argument', output.replace('options.testId', 'store.set("k", 1)')],
+  ['tagged template in log argument', output.replace('options.testId', 'tag`mutate`')],
+  ['yield in log argument', output.replace('options.testId', 'yield target')],
+  ['new expression in log argument', output.replace('options.testId', 'new Error("x")')],
   ['else behavior', output.replace('+  }', '+  } else { return fixed; }')],
   ['mode change', output + 'old mode 100644\nnew mode 100755\n'],
   ['new file', output.replace('index ', 'new file mode 100644\nindex ')],
@@ -309,4 +323,215 @@ test('retained marker admission requires a gateway-owned receipt pinned to this 
   );
   assert.equal(isGatewayOwnedArtifactMirrorEntry(BASELINE_MARKER_DIR), true);
   assert.equal(isGatewayOwnedArtifactPath(`artifacts/${relative}`), true);
+});
+
+test('console markers reject files where the surrounding base source shadows or imports console', async () => {
+  const consolePatch = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/perps/order.tsx b/src/perps/order.tsx
+index 123abcd..456abcd 100644
+--- a/src/perps/order.tsx
++++ b/src/perps/order.tsx
+@@ -4,0 +5 @@
++  console.warn('[${ticket}] BUG_MARKER: size field cleared before submit');
+`}`;
+
+  const cleanTsx = `import React from 'react';
+export function OrderView({ label }: { label: string }) {
+  const meta = { console: label };
+  const ready = true;
+  return <div>{meta.console}{ready}</div>;
+}
+`;
+  assert.equal(await fileDeclaresConsoleBinding(cleanTsx, 'src/perps/order.tsx'), false);
+  assert.equal(
+    await isTicketMarkerCommit(consolePatch, base, marker, ticket, async (files) => {
+      assert.deepEqual(files, ['src/perps/order.tsx']);
+      return new Map([['src/perps/order.tsx', cleanTsx]]);
+    }),
+    true,
+  );
+
+  // Unreadable base file fails closed.
+  assert.equal(
+    await isTicketMarkerCommit(
+      consolePatch,
+      base,
+      marker,
+      ticket,
+      async (files) => new Map(files.map((file) => [file, null])),
+    ),
+    false,
+  );
+
+  for (const [label, source] of [
+    ['default import console', `import console from './tracker';\nexport const x = 1;\n`],
+    [
+      'named import as console',
+      `import { track as console } from './tracker';\nexport const x = 1;\n`,
+    ],
+    ['namespace import console', `import * as console from './tracker';\nexport const x = 1;\n`],
+    ['const console', `const console = { warn: () => {} };\nexport const x = 1;\n`],
+    [
+      'destructured console',
+      `export function run(obj: any) { const { logger: console } = obj; }\n`,
+    ],
+    ['parameter named console', `export function run(console: any) { return console; }\n`],
+    ['catch binding console', `try { run(); } catch (console) {}\n`],
+    ['function named console', `function console() {}\n`],
+    ['with statement', `export function run(env: any) { with (env) { return 1; } }\n`],
+    ['syntax error fails closed', `export const broken = (`],
+  ] as const) {
+    assert.equal(
+      await fileDeclaresConsoleBinding(source, 'src/perps/order.tsx'),
+      true,
+      `fileDeclaresConsoleBinding should flag: ${label}`,
+    );
+    assert.equal(
+      await isTicketMarkerCommit(
+        consolePatch,
+        base,
+        marker,
+        ticket,
+        async (files) => new Map(files.map((file) => [file, source])),
+      ),
+      false,
+      `isTicketMarkerCommit should reject: ${label}`,
+    );
+  }
+});
+
+test('git diff header paths decode trailing tabs and C-quoted UTF-8 escapes, and cat-file batch respects UTF-8 byte lengths', async () => {
+  assert.equal(parseGitDiffHeaderPath('+++ b/src/order.ts', '+++ ', 'b/'), 'src/order.ts');
+  assert.equal(parseGitDiffHeaderPath('+++ b/src/my order.ts\t', '+++ ', 'b/'), 'src/my order.ts');
+  assert.equal(
+    parseGitDiffHeaderPath('+++ "b/src/caf\\303\\251 \\"file\\".ts"\t', '+++ ', 'b/'),
+    'src/café "file".ts',
+  );
+  assert.equal(parseGitDiffHeaderPath('+++ /dev/null', '+++ ', 'b/'), undefined);
+  assert.equal(parseGitDiffHeaderPath('+++ b/../escape.ts', '+++ ', 'b/'), undefined);
+
+  const spacedPatch = `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n${`diff --git a/src/my order.ts b/src/my order.ts
+index 123abcd..456abcd 100644
+--- a/src/my order.ts\t
++++ b/src/my order.ts\t
+@@ -1,0 +2 @@
++  console.warn('[${ticket}] BUG_MARKER: spaced path');
+diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"
+index 123abcd..456abcd 100644
+--- "a/src/caf\\303\\251.ts"
++++ "b/src/caf\\303\\251.ts"
+@@ -1,0 +2 @@
++  console.info('[${ticket}] BUG_MARKER: utf8 path');
+`}`;
+
+  let seenBatch: readonly string[] = [];
+  assert.equal(
+    await isTicketMarkerCommit(spacedPatch, base, marker, ticket, async (files) => {
+      seenBatch = files;
+      return new Map(files.map((f) => [f, 'export const ok = true;\n']));
+    }),
+    true,
+  );
+  assert.deepEqual(seenBatch, ['src/my order.ts', 'src/café.ts']);
+
+  const utf8Blob = 'export const café = "☕";\n';
+  const batchStdout =
+    `${'1'.repeat(40)} blob ${Buffer.byteLength(utf8Blob, 'utf8')}\n${utf8Blob}\n` +
+    `${base}:missing.ts missing\n`;
+  assert.deepEqual(parseGitCatFileBatchOutput(batchStdout, 2), [utf8Blob, null]);
+});
+
+test('marker insertion cannot hijack an unbraced control-flow body or alter surrounding AST via ASI', async () => {
+  const mkPatch = (oldStart: number, addedLine: string) =>
+    `${marker}\0${base}\0debug(${ticket}): add reproduction marker\0\n` +
+    `diff --git a/src/charge.ts b/src/charge.ts\n` +
+    `index 123abcd..456abcd 100644\n` +
+    `--- a/src/charge.ts\n` +
+    `+++ b/src/charge.ts\n` +
+    `@@ -${oldStart},0 +${oldStart + 1} @@\n` +
+    `+${addedLine}\n`;
+
+  const markerLine = `  console.warn('[${ticket}] BUG_MARKER: repro');`;
+
+  // 1. Unbraced `if` hijack: inserting marker pushes `chargeCard()` outside the `if`!
+  const unbracedIf = `export function run(shouldCharge: boolean) {\n  if (shouldCharge)\n    chargeCard();\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedIf]]),
+    ),
+    false,
+    'unbraced if body hijack must be rejected',
+  );
+
+  // 2. Unbraced `else` hijack.
+  const unbracedElse = `export function run(ok: boolean) {\n  if (ok) {\n    accept();\n  } else\n    reject();\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(4, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedElse]]),
+    ),
+    false,
+    'unbraced else body hijack must be rejected',
+  );
+
+  // 3. Unbraced `for` loop hijack (even with DevLogger.log!).
+  const unbracedFor = `export function run(items: string[]) {\n  for (const item of items)\n    processItem(item);\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, `  DevLogger.log('[${ticket}] BUG_MARKER: loop');`),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', unbracedFor]]),
+    ),
+    false,
+    'unbraced for body hijack must be rejected for every logger',
+  );
+
+  // 4. ASI hijack: marker without semicolon before `(fn)()` merges into a single call expression.
+  const asiBase = `export function run(fn: any) {\n  const x = 1\n  (fn)()\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, `  console.warn('[${ticket}] BUG_MARKER: asi')`),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', asiBase]]),
+    ),
+    false,
+    'ASI call-chaining hijack must be rejected',
+  );
+
+  // 5. Braced `if` block and switch `case` clause ARE admitted cleanly.
+  const bracedIf = `export function run(shouldCharge: boolean) {\n  if (shouldCharge) {\n    chargeCard();\n  }\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(2, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', bracedIf]]),
+    ),
+    true,
+    'braced if block insertion preserves surrounding AST',
+  );
+
+  const switchCase = `export function run(kind: string) {\n  switch (kind) {\n    case 'a':\n      chargeCard();\n      break;\n  }\n}\n`;
+  assert.equal(
+    await isTicketMarkerCommit(
+      mkPatch(3, markerLine),
+      base,
+      marker,
+      ticket,
+      async () => new Map([['src/charge.ts', switchCase]]),
+    ),
+    true,
+    'switch case clause insertion preserves surrounding AST',
+  );
 });

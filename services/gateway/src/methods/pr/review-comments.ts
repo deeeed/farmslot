@@ -67,6 +67,7 @@ async function queryReviewThreads(
 
   const query = `
     query($owner: String!, $name: String!, $pr: Int!) {
+      viewer { login }
       repository(owner: $owner, name: $name) {
         pullRequest(number: $pr) {
           reviewThreads(first: 100) {
@@ -93,6 +94,7 @@ async function queryReviewThreads(
   `;
 
   type QueryData = {
+    viewer?: { login?: string | null } | null;
     repository?: {
       pullRequest?: { reviewThreads?: { nodes?: GqlReviewThread[] } } | null;
     } | null;
@@ -128,7 +130,7 @@ async function queryReviewThreads(
     })),
   }));
 
-  const currentUser = await getCurrentUser();
+  const currentUser = data.viewer?.login?.trim() || (await getCurrentUser());
   return { threads, currentUser };
 }
 
@@ -214,7 +216,7 @@ export async function prResolveThread(
   await github.graphql<unknown>(
     mutation,
     { id: params.threadId },
-    { force: true, caller: 'review-comments:mutate' },
+    { force: true, caller: 'review-comments:mutate', repo: params.repo },
   );
   reviewCommandCompleted(params.repo, undefined, (thread) => thread.id === params.threadId);
   return { ok: true };

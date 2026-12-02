@@ -1,7 +1,7 @@
 // onboarding/doctor.ts — health checks for an installed farmslot workspace.
 // Standalone `farmslot doctor`; install.sh / project add / update all end with it.
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, lstatSync, readlinkSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
 import type { GatewayListenInfo } from '@farmslot/protocol';
@@ -11,6 +11,13 @@ import {
 } from '@farmslot/protocol/node/capture-helper-path';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
+import {
+  extractGitHubOwnerFromRepo,
+  GITHUB_ACCOUNTS_BY_OWNER_ENV,
+  GitHubAccountRoutingError,
+  githubAccountsRoutingPath,
+  readLocalGitHubAccountRouting,
+} from '@farmslot/protocol/node/github-account-routing';
 import {
   evaluateProjectsReadiness,
   nodeRequiresProbe,
@@ -749,6 +756,241 @@ async function gatewaySection(): Promise<DoctorSection> {
   return { title: 'Gateways', checks };
 }
 
+export interface DoctorGhAccount {
+  host: string;
+  login: string;
+  active: boolean;
+  state: string;
+}
+
+export interface DoctorGhAuthProbe {
+  available: boolean;
+  accounts: DoctorGhAccount[];
+  error?: string;
+}
+
+export interface GitHubAccountsDoctorOptions {
+  env?: NodeJS.ProcessEnv;
+  probeGhAuth?: () => DoctorGhAuthProbe;
+}
+
+function probeLocalGhAuthStatus(env: NodeJS.ProcessEnv = process.env): DoctorGhAuthProbe {
+  if (!commandPath('gh')) {
+    return { available: false, accounts: [], error: 'gh not found on PATH' };
+  }
+  const cleanEnv = { ...env };
+  delete cleanEnv.GH_TOKEN;
+  delete cleanEnv.GITHUB_TOKEN;
+  delete cleanEnv.GH_ENTERPRISE_TOKEN;
+  delete cleanEnv.GITHUB_ENTERPRISE_TOKEN;
+  const result = spawnSync('gh', ['auth', 'status', '--json', 'hosts'], {
+    encoding: 'utf-8',
+    timeout: 5_000,
+    env: cleanEnv,
+  });
+  if (result.status !== 0) {
+    // Never echo gh output in case it includes credential details.
+    return {
+      available: true,
+      accounts: [],
+      error: 'gh auth status failed (verify local gh sign-in)',
+    };
+  }
+  try {
+    const parsed = JSON.parse(result.stdout) as { hosts?: Record<string, unknown> };
+    if (!parsed?.hosts || typeof parsed.hosts !== 'object' || Array.isArray(parsed.hosts)) {
+      return { available: true, accounts: [], error: 'unexpected gh auth status output' };
+    }
+    const accounts: DoctorGhAccount[] = [];
+    for (const [host, entries] of Object.entries(parsed.hosts)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const record = entry as Record<string, unknown>;
+        if (typeof record.login !== 'string' || !record.login.trim()) continue;
+        accounts.push({
+          host: host.toLowerCase(),
+          login: record.login.trim().toLowerCase(),
+          active: record.active === true,
+          state: typeof record.state === 'string' ? record.state : '',
+        });
+      }
+    }
+    return { available: true, accounts };
+  } catch {
+    return { available: true, accounts: [], error: 'unreadable gh auth status JSON' };
+  }
+}
+
+function scanProjectGitHubOwners(projectsDir: string): string[] {
+  if (!existsSync(projectsDir)) return [];
+  const owners = new Map<string, string>();
+  let entries: string[];
+  try {
+    entries = readdirSync(projectsDir);
+  } catch {
+    return [];
+  }
+  for (const name of entries) {
+    const projectFile = join(projectsDir, name, 'project.json');
+    if (!existsSync(projectFile)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(projectFile, 'utf-8')) as {
+        ci?: { repo?: unknown };
+        repo_url?: unknown;
+      };
+      const repoRef =
+        typeof parsed?.ci?.repo === 'string' && parsed.ci.repo.trim()
+          ? parsed.ci.repo
+          : typeof parsed?.repo_url === 'string'
+            ? parsed.repo_url
+            : undefined;
+      const owner = extractGitHubOwnerFromRepo(repoRef);
+      if (owner && !owners.has(owner.toLowerCase())) {
+        owners.set(owner.toLowerCase(), owner);
+      }
+    } catch {
+      // Malformed project.json is reported by pack readiness/config checks; skip here.
+    }
+  }
+  return [...owners.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Read-only diagnostic for node/user-local GitHub owner -> account routing vs local `gh` keyring
+ * and configured project repository owners. Never reads or prints tokens.
+ */
+export function githubAccountsSection(
+  projectsDir: string,
+  options: GitHubAccountsDoctorOptions = {},
+): DoctorSection {
+  const env = options.env ?? process.env;
+  const host = (env.GH_HOST?.trim() || 'github.com').toLowerCase();
+  const checks: DoctorCheck[] = [];
+  let routing;
+  try {
+    routing = readLocalGitHubAccountRouting({ env });
+  } catch (err) {
+    const filePath = githubAccountsRoutingPath(env);
+    return {
+      title: 'GitHub accounts',
+      checks: [
+        {
+          name: 'owner-to-account mapping',
+          ok: false,
+          detail: err instanceof GitHubAccountRoutingError ? err.message : String(err),
+          hint: `fix or remove ${filePath} (and check ${GITHUB_ACCOUNTS_BY_OWNER_ENV})`,
+        },
+      ],
+    };
+  }
+
+  const projectOwners = scanProjectGitHubOwners(projectsDir);
+  const probe = (options.probeGhAuth ?? (() => probeLocalGhAuthStatus(env)))();
+  const verifiedAccounts = probe.accounts.filter(
+    (account) => account.host === host && account.state === 'success',
+  );
+  const verifiedLogins = new Set(verifiedAccounts.map((account) => account.login.toLowerCase()));
+  const activeAccount = verifiedAccounts.find((account) => account.active);
+
+  if (routing.entries.length > 0) {
+    const summary = routing.entries.map((entry) => `${entry.owner} -> ${entry.login}`).join(', ');
+    const sources: string[] = [];
+    if (routing.fileExists) sources.push(routing.filePath);
+    if (routing.hasEnvOverride) sources.push(GITHUB_ACCOUNTS_BY_OWNER_ENV);
+    checks.push({
+      name: 'owner-to-account mapping',
+      ok: true,
+      detail: `${summary} (${sources.join(' + ')})`,
+    });
+  } else if (projectOwners.length > 1) {
+    checks.push({
+      name: 'owner-to-account mapping',
+      ok: true,
+      warn: true,
+      detail: `not configured — projects span multiple GitHub owners (${projectOwners.join(', ')})`,
+      hint: `create ${routing.filePath} mapping each owner to your local gh login (never hardcode usernames in shared project.json)`,
+    });
+  } else {
+    checks.push({
+      name: 'owner-to-account mapping',
+      ok: true,
+      detail: `not configured (using active gh account); optional: ${routing.filePath}`,
+    });
+  }
+
+  if (!probe.available || probe.error || verifiedAccounts.length === 0) {
+    checks.push({
+      name: 'gh keyring',
+      ok: true,
+      warn: true,
+      detail: probe.error ?? `no authenticated gh accounts for ${host}`,
+      hint: `run: gh auth login --hostname ${host}`,
+    });
+  } else {
+    const missingMapped = [
+      ...new Set(
+        routing.entries
+          .map((entry) => entry.login)
+          .filter((login) => !verifiedLogins.has(login.toLowerCase())),
+      ),
+    ];
+    if (missingMapped.length > 0) {
+      checks.push({
+        name: 'gh keyring',
+        ok: true,
+        warn: true,
+        detail: `mapped account(s) not authenticated in gh for ${host}: ${missingMapped.join(', ')} (active: ${activeAccount?.login ?? 'none'})`,
+        hint: `run: gh auth login --hostname ${host} to sign in missing mapped account(s)`,
+      });
+    } else {
+      const relevantOwners =
+        projectOwners.length > 0
+          ? projectOwners
+          : routing.entries.filter((entry) => entry.owner !== '*').map((entry) => entry.owner);
+      const disagreements: string[] = [];
+      for (const owner of relevantOwners) {
+        const mapped = routing.byOwner.get(owner.toLowerCase()) ?? routing.byOwner.get('*');
+        if (mapped && (!activeAccount || activeAccount.login.toLowerCase() !== mapped)) {
+          disagreements.push(`${owner} -> ${mapped}`);
+        }
+      }
+      if (disagreements.length > 0) {
+        checks.push({
+          name: 'gh keyring',
+          ok: true,
+          warn: true,
+          detail: `active gh user is ${activeAccount?.login ?? 'none'}, disagreeing with local mapping (${disagreements.join(', ')}) — gateway routes via --user, direct gh commands use active user`,
+          hint: 'run: gh auth status (or gh auth switch --user <login> when running direct gh commands)',
+        });
+      } else {
+        checks.push({
+          name: 'gh keyring',
+          ok: true,
+          detail: `active gh user ${activeAccount?.login ?? verifiedAccounts[0].login} aligned (${verifiedAccounts.length} authenticated account${verifiedAccounts.length === 1 ? '' : 's'} on ${host})`,
+        });
+      }
+    }
+  }
+
+  if (routing.entries.length > 0 && !routing.byOwner.has('*')) {
+    const unmappedOwners = projectOwners.filter(
+      (owner) => !routing.byOwner.has(owner.toLowerCase()),
+    );
+    if (unmappedOwners.length > 0) {
+      checks.push({
+        name: 'unmapped project owners',
+        ok: true,
+        warn: true,
+        detail: `${unmappedOwners.join(', ')} will fall back to active gh user (${activeAccount?.login ?? 'none'})`,
+        hint: `add owner entries (or a "*" default) to ${routing.filePath}`,
+      });
+    }
+  }
+
+  return { title: 'GitHub accounts', checks };
+}
+
 export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
   const { section: workspace, state } = workspaceSection(ws);
   // Packs as the gateway resolves them: the active farm layout, with the workspace clone as
@@ -776,6 +1018,7 @@ export async function runDoctor(ws: Workspace | null): Promise<DoctorReport> {
     packSection(ws, state),
     parity.section,
     readinessSection(readiness),
+    githubAccountsSection(ws?.projectsDir ?? gatewayPaths.projects),
     cliSection(ws, state),
     await prodRuntimeSection(ws?.farmslotDir ?? repoRoot(), farmslotHome()),
     captureHelperSection(),

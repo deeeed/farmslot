@@ -1,0 +1,1 @@
+- Add node/user-local GitHub owner-to-account routing helper (`@farmslot/protocol/node/github-account-routing`) reading `<FARMSLOT_HOME>/github-accounts.json` and `FARMSLOT_GITHUB_ACCOUNTS_BY_OWNER` without storing usernames in shared `project.json` files.

@@ -358,11 +358,12 @@ export async function captureCurrentReviewSnapshot(
     const headSha = headResult.stdout.trim();
     if (!/^[0-9a-f]{7,40}$/i.test(headSha))
       throw new Error('Review range requires valid immutable commit SHAs');
+    const MERGE_BASE_TIP_FALLBACK_MARKER = 'FARMSLOT_MERGE_BASE_TIP_FALLBACK';
     const baseResult = pinned
       ? { exitCode: 0, stdout: range!.committedBaseSha!, stderr: '' }
       : await execReadOnce(
           vars,
-          `git merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || git rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null`,
+          `git --no-replace-objects merge-base ${shellQuote(baseRef)} ${shellQuote(headSha)} 2>/dev/null || { tip=$(git --no-replace-objects rev-parse --verify ${shellQuote(baseRef)} 2>/dev/null) && printf '${MERGE_BASE_TIP_FALLBACK_MARKER}\\n%s\\n' "$tip"; }`,
           { timeout: 10_000 },
         );
     if (baseResult.exitCode !== 0) {
@@ -378,10 +379,13 @@ export async function captureCurrentReviewSnapshot(
       'git rev-parse --abbrev-ref HEAD 2>/dev/null || true',
       { timeout: 10_000 },
     );
-    let baseSha =
-      range?.mode === 'warm'
-        ? range.lastReviewedHeadSha
-        : (baseResult.stdout.trim().split('\n').at(-1)?.trim() ?? '');
+    const baseLines = baseResult.stdout
+      .trim()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const usedTipFallback = baseLines[0] === MERGE_BASE_TIP_FALLBACK_MARKER;
+    let baseSha = range?.mode === 'warm' ? range.lastReviewedHeadSha : (baseLines.at(-1) ?? '');
     if (!baseSha || !/^[0-9a-f]{7,40}$/i.test(baseSha))
       throw new Error('Review range requires valid immutable commit SHAs');
     let interdiff = range?.interdiff;
@@ -464,6 +468,7 @@ export async function captureCurrentReviewSnapshot(
         ...(interdiff ? { interdiff } : {}),
         baseRef,
         baseSha,
+        ...(!pinned && range?.mode !== 'warm' ? { mergeBaseProven: !usedTipFallback } : {}),
         headRef: branchResult.stdout.trim() || null,
         headSha: headResult.stdout.trim(),
         diffHash: reviewDiffHash(reviewDiffIdentity),

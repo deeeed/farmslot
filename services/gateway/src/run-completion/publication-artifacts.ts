@@ -926,10 +926,12 @@ export function preWorkBaseSeed(
 /**
  * ADR-062: before-only evidence may also use the merge base of the exact selected head and
  * its publication base, from the frozen local comparison. Publication admission and review
- * guidance accept the same identity.
+ * guidance accept the same identity. A known tip-fallback snapshot (`mergeBaseProven === false`)
+ * is never admitted as a merge base.
  */
 export function publicationMergeBase(comparison?: ReviewDiffSnapshot): string | undefined {
   return comparison?.source === 'local-git' &&
+    comparison.mergeBaseProven !== false &&
     comparison.baseRef?.startsWith('origin/') &&
     typeof comparison.baseSha === 'string' &&
     /^[a-f0-9]{40}$/iu.test(comparison.baseSha) &&
@@ -937,6 +939,14 @@ export function publicationMergeBase(comparison?: ReviewDiffSnapshot): string | 
     /^[a-f0-9]{40}$/iu.test(comparison.headSha)
     ? comparison.baseSha
     : undefined;
+}
+
+/**
+ * A publication merge base explicitly proven by `git merge-base` (never a ref-tip fallback from
+ * a shallow checkout or unrelated history). Required before admitting a marker commit on it.
+ */
+export function publicationProvenMergeBase(comparison?: ReviewDiffSnapshot): string | undefined {
+  return comparison?.mergeBaseProven === true ? publicationMergeBase(comparison) : undefined;
 }
 
 export function publicationBaselineContext(
@@ -949,6 +959,7 @@ export function publicationBaselineContext(
   const fullReviewBase =
     review?.mode !== 'warm' &&
     isRecord(snapshot) &&
+    snapshot.mergeBaseProven !== false &&
     (snapshot.source === 'local-git' || snapshot.source === 'github-pr') &&
     typeof snapshot.baseSha === 'string' &&
     /^[a-f0-9]{40}$/iu.test(snapshot.baseSha) &&
@@ -1046,6 +1057,63 @@ export async function assertPublicationManifestOwnership(
   const additionalRoots = new Set<string>();
   const retainedManifests = new Map<string, Promise<string | null>>();
   const pinned = baseline?.inventory !== null;
+  let selectedProvenanceLoad:
+    | Promise<{ bytes: string | null; parsed: unknown; sha256: string | null }>
+    | undefined;
+  const loadSelectedProvenance = () => {
+    if (!selectedProvenanceLoad) {
+      selectedProvenanceLoad = (async () => {
+        const bytes = await io.readText(
+          path.join(artifactsDir, artifactRoot, 'product-provenance.json'),
+        );
+        if (bytes === null) return { bytes: null, parsed: undefined, sha256: null };
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(bytes);
+        } catch (cause) {
+          throw new RecordedEvidenceReadError(
+            'evidence-package-unverifiable',
+            'The selected head product provenance is invalid.',
+            { cause },
+          );
+        }
+        return {
+          bytes,
+          parsed,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        };
+      })();
+    }
+    return selectedProvenanceLoad;
+  };
+  const readVerifiedSelectedHeadSha = async (
+    file: string,
+    expectedHead: string | null | undefined,
+  ): Promise<string> => {
+    if (expectedHead === null)
+      throw new RecordedEvidenceReadError(
+        'evidence-selection-invalid',
+        'Additional after and standalone evidence requires a known publication head. Restore the source or refresh its package.',
+      );
+    const { bytes: selectedBytes, parsed: selected, sha256 } = await loadSelectedProvenance();
+    const selectedDigest = baseline?.inventory
+      ?.find((artifact) => artifact.path === `artifacts/${artifactRoot}/product-provenance.json`)
+      ?.sha256?.replace(/^sha256:/u, '');
+    if (
+      !selectedBytes ||
+      (pinned && selectedDigest !== sha256) ||
+      !isRecord(selected) ||
+      typeof selected.git_ref !== 'string' ||
+      !/^[a-f0-9]{40}$/iu.test(selected.git_ref) ||
+      selected.dirty !== false ||
+      (expectedHead && selected.git_ref !== expectedHead)
+    )
+      throw new RecordedEvidenceReadError(
+        'evidence-selection-invalid',
+        `Publication declaration ${file} is outside selected recipe attempt ${artifactRoot}: product-provenance.json must have a captured clean git_ref at the selected head.`,
+      );
+    return selected.git_ref;
+  };
   for (const file of evidenceManifestArtifactPaths(manifest)) {
     const relativeFile = file.slice('artifacts/'.length);
     for (
@@ -1123,53 +1191,14 @@ export async function assertPublicationManifestOwnership(
             const beforeOnly = before.has(file) && !other.has(file);
             let headSha = baseline?.headSha;
             const comparison = baseline?.comparison;
+            const mergeBase = beforeOnly ? publicationMergeBase(comparison) : undefined;
             const mergedBefore =
               beforeOnly &&
               provenance.git_ref !== baseline?.baseSha &&
-              publicationMergeBase(comparison) !== undefined &&
-              provenance.git_ref === publicationMergeBase(comparison);
+              mergeBase !== undefined &&
+              provenance.git_ref === mergeBase;
             if (!beforeOnly || mergedBefore) {
-              if (headSha === null)
-                throw new RecordedEvidenceReadError(
-                  'evidence-selection-invalid',
-                  'Additional after and standalone evidence requires a known publication head. Restore the source or refresh its package.',
-                );
-              const selectedBytes = await io.readText(
-                path.join(artifactsDir, artifactRoot, 'product-provenance.json'),
-              );
-              let selected: unknown;
-              if (selectedBytes !== null) {
-                try {
-                  selected = JSON.parse(selectedBytes);
-                } catch (cause) {
-                  throw new RecordedEvidenceReadError(
-                    'evidence-package-unverifiable',
-                    'The selected head product provenance is invalid.',
-                    { cause },
-                  );
-                }
-              }
-              const selectedDigest = baseline?.inventory
-                ?.find(
-                  (artifact) =>
-                    artifact.path === `artifacts/${artifactRoot}/product-provenance.json`,
-                )
-                ?.sha256?.replace(/^sha256:/u, '');
-              if (
-                !selectedBytes ||
-                (pinned &&
-                  selectedDigest !== createHash('sha256').update(selectedBytes).digest('hex')) ||
-                !isRecord(selected) ||
-                typeof selected.git_ref !== 'string' ||
-                !/^[a-f0-9]{40}$/iu.test(selected.git_ref) ||
-                selected.dirty !== false ||
-                (headSha && selected.git_ref !== headSha)
-              )
-                throw new RecordedEvidenceReadError(
-                  'evidence-selection-invalid',
-                  `Publication declaration ${file} is outside selected recipe attempt ${artifactRoot}: product-provenance.json must have a captured clean git_ref at the selected head.`,
-                );
-              headSha = selected.git_ref;
+              headSha = await readVerifiedSelectedHeadSha(file, headSha);
             }
             // Before evidence may match ANY base this run recorded before the
             // work started, not one chosen value: the review loop moves the
@@ -1201,8 +1230,9 @@ export async function assertPublicationManifestOwnership(
               ).length > 0;
             // The templates have the worker commit a BUG_MARKER before it
             // records the baseline, so the baseline legitimately sits one
-            // commit past a recorded base. Each candidate gets the hatch: the
-            // marker's parent is whichever base the worker actually started on.
+            // commit past a recorded base (or a proven publication merge base).
+            // Pass all eligible parent bases together so capture inspects each
+            // marker commit on the slot at most once.
             let markerBaseline = false;
             if (
               beforeOnly &&
@@ -1212,13 +1242,41 @@ export async function assertPublicationManifestOwnership(
               provenance.dirty === false &&
               (!baseline?.branch ||
                 provenance.branch === baseline.branch ||
-                provenance.branch === 'detached')
+                provenance.branch === 'detached') &&
+              baseline?.markerBaseline
             ) {
-              for (const base of beforeBases) {
-                if (await baseline?.markerBaseline?.(provenance.git_ref, base, io, artifactsDir)) {
-                  markerBaseline = true;
-                  break;
+              const markerCandidateBases = [...beforeBases];
+              const provenMergeBase = publicationProvenMergeBase(comparison);
+              if (
+                provenMergeBase !== undefined &&
+                !markerCandidateBases.includes(provenMergeBase) &&
+                headSha !== null
+              ) {
+                let verifiedHeadSha: string | undefined;
+                try {
+                  verifiedHeadSha = await readVerifiedSelectedHeadSha(file, headSha);
+                } catch (error) {
+                  // Only an unavailable/unverified selected head declines the merge-base marker hatch;
+                  // malformed provenance JSON or I/O errors still propagate.
+                  if (
+                    !(error instanceof RecordedEvidenceReadError) ||
+                    error.code !== 'evidence-selection-invalid'
+                  )
+                    throw error;
                 }
+                if (verifiedHeadSha && comparison?.headSha === verifiedHeadSha) {
+                  markerCandidateBases.push(provenMergeBase);
+                }
+              }
+              if (markerCandidateBases.length > 0) {
+                markerBaseline = await baseline.markerBaseline(
+                  provenance.git_ref,
+                  markerCandidateBases.length === 1
+                    ? markerCandidateBases[0]
+                    : markerCandidateBases,
+                  io,
+                  artifactsDir,
+                );
               }
             }
             const gitRefInvalid = beforeOnly

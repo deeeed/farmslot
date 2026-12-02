@@ -620,7 +620,7 @@ async function runNativeReviewAttempt(
           const publicationBaseRef = preferredRemoteReviewBaseRef(configuredBase) ?? configuredBase;
           const base = await execOnSlot(
             vars,
-            `git merge-base ${shellQuote(publicationBaseRef)} ${shellQuote(snapshot.snapshot.headSha)}`,
+            `git --no-replace-objects merge-base ${shellQuote(publicationBaseRef)} ${shellQuote(snapshot.snapshot.headSha)}`,
             { timeout: 10_000 },
           );
           publicationComparison =
@@ -629,6 +629,7 @@ async function runNativeReviewAttempt(
                   source: 'local-git',
                   baseRef: publicationBaseRef,
                   baseSha: base.stdout.trim(),
+                  mergeBaseProven: true,
                   headSha: snapshot.snapshot.headSha,
                   capturedAt: publicationComparison.capturedAt,
                 }

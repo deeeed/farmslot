@@ -10,6 +10,7 @@ import { fixtureCheckout } from '../prod-runtime.test-support.js';
 
 import {
   captureHelperResultCheck,
+  githubAccountsSection,
   poolSection,
   prodRuntimeSection,
   readinessSection,
@@ -268,4 +269,91 @@ test('readinessSection fails red requires, warns yellow ones and prints the exac
     none.checks.map((check) => check.ok),
     [true],
   );
+});
+
+test('doctor diagnoses local GitHub owner mappings, active gh disagreements, missing accounts, and corrupt files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'gh-doctor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home');
+  const projectsDir = join(root, 'projects');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(projectsDir, 'mobile'), { recursive: true });
+  mkdirSync(join(projectsDir, 'personal'), { recursive: true });
+  writeFileSync(
+    join(projectsDir, 'mobile', 'project.json'),
+    JSON.stringify({ ci: { repo: 'MetaMask/metamask-mobile' } }),
+  );
+  writeFileSync(
+    join(projectsDir, 'personal', 'project.json'),
+    JSON.stringify({ repo_url: 'git@github.com:deeeed/farmslot.git' }),
+  );
+  const env: NodeJS.ProcessEnv = { FARMSLOT_HOME: home };
+
+  // 1. Multiple owners without local mapping -> warns.
+  const unconfigured = githubAccountsSection(projectsDir, {
+    env,
+    probeGhAuth: () => ({
+      available: true,
+      accounts: [{ host: 'github.com', login: 'deeeed', active: true, state: 'success' }],
+    }),
+  });
+  assert.equal(unconfigured.title, 'GitHub accounts');
+  assert.equal(unconfigured.checks[0]?.ok, true);
+  assert.equal(unconfigured.checks[0]?.warn, true);
+  assert.match(String(unconfigured.checks[0]?.detail), /multiple GitHub owners/);
+
+  // 2. Mapped account missing from gh keyring -> warns.
+  writeFileSync(
+    join(home, 'github-accounts.json'),
+    JSON.stringify({ MetaMask: 'abretonc7s', deeeed: 'deeeed' }),
+  );
+  const missingKeyring = githubAccountsSection(projectsDir, {
+    env,
+    probeGhAuth: () => ({
+      available: true,
+      accounts: [{ host: 'github.com', login: 'deeeed', active: true, state: 'success' }],
+    }),
+  });
+  const missingCheck = missingKeyring.checks.find((c) => c.name === 'gh keyring');
+  assert.equal(missingCheck?.ok, true);
+  assert.equal(missingCheck?.warn, true);
+  assert.match(String(missingCheck?.detail), /abretonc7s/);
+
+  // 3. Both accounts authenticated, active gh user disagrees with a mapped owner -> warns.
+  const disagrees = githubAccountsSection(projectsDir, {
+    env,
+    probeGhAuth: () => ({
+      available: true,
+      accounts: [
+        { host: 'github.com', login: 'deeeed', active: true, state: 'success' },
+        { host: 'github.com', login: 'abretonc7s', active: false, state: 'success' },
+      ],
+    }),
+  });
+  const disagreeCheck = disagrees.checks.find((c) => c.name === 'gh keyring');
+  assert.equal(disagreeCheck?.ok, true);
+  assert.equal(disagreeCheck?.warn, true);
+  assert.match(String(disagreeCheck?.detail), /active gh user is deeeed/);
+  assert.match(String(disagreeCheck?.detail), /MetaMask -> abretonc7s/);
+
+  // 4. All owners aligned with active gh user -> green with no warnings.
+  writeFileSync(
+    join(home, 'github-accounts.json'),
+    JSON.stringify({ MetaMask: 'abretonc7s', deeeed: 'abretonc7s' }),
+  );
+  const aligned = githubAccountsSection(projectsDir, {
+    env,
+    probeGhAuth: () => ({
+      available: true,
+      accounts: [{ host: 'github.com', login: 'abretonc7s', active: true, state: 'success' }],
+    }),
+  });
+  assert.ok(aligned.checks.every((check) => check.ok && !check.warn));
+
+  // 5. Invalid JSON fails doctor cleanly without leaking tokens.
+  const secret = 'ghp_DoctorSecretShouldNeverLeak12345';
+  writeFileSync(join(home, 'github-accounts.json'), `{"MetaMask": "${secret}"`);
+  const invalid = githubAccountsSection(projectsDir, { env });
+  assert.equal(invalid.checks[0]?.ok, false);
+  assert.ok(!String(invalid.checks[0]?.detail).includes(secret));
 });
