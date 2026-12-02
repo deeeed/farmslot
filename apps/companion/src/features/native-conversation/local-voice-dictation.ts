@@ -1,0 +1,273 @@
+import type { VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
+
+export type LocalVoiceDictationPhase =
+  | 'idle'
+  | 'preparing'
+  | 'recording'
+  | 'transcribing'
+  | 'model_unavailable'
+  | 'permission_denied'
+  | 'error';
+
+export interface LocalVoiceDictationWaveformPoint {
+  amplitude?: number;
+  rms?: number;
+  dB?: number;
+  silent?: boolean;
+}
+
+export interface LocalVoiceReadinessInput {
+  runtimeReady: boolean | null;
+  runtimeMessage?: string | null;
+  modelStatus?: VoiceAsrSetupModelStatus | null;
+  modelName?: string | null;
+  modelMessage?: string | null;
+}
+
+export interface LocalVoiceReadiness {
+  ready: boolean;
+  pending: boolean;
+  needsModelSetup: boolean;
+  runtimeUnavailable: boolean;
+  message: string | null;
+}
+
+export interface LocalVoiceMicButtonInput {
+  phase: LocalVoiceDictationPhase;
+  editable: boolean;
+  attachModalOpen: boolean;
+  needsModelSetup: boolean;
+  runtimeUnavailable: boolean;
+}
+
+export interface LocalVoiceMicButtonState {
+  disabled: boolean;
+  active: boolean;
+  busy: boolean;
+  needsSetup: boolean;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+}
+
+export const LOCAL_VOICE_DICTATION_BAR_COUNT = 28;
+export const LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL = 0.14;
+
+const DB_FLOOR = -55;
+const SPEECH_PEAK_AMPLITUDE = 0.35;
+
+/**
+ * Append a dictated transcript into an existing composer draft with smart whitespace:
+ * - Empty/whitespace-only transcripts leave the existing draft untouched.
+ * - Empty/whitespace-only drafts are replaced cleanly by the trimmed transcript.
+ * - Existing drafts ending in whitespace keep their separator (space or newline);
+ *   otherwise a single space separates existing text from the dictated phrase.
+ */
+export function mergeDictatedTranscript(existingDraft: string, transcript: string): string {
+  const trimmedTranscript = transcript.trim();
+  if (!trimmedTranscript) return existingDraft;
+  if (!existingDraft.trim()) return trimmedTranscript;
+  if (/\s$/u.test(existingDraft)) {
+    return `${existingDraft}${trimmedTranscript}`;
+  }
+  return `${existingDraft} ${trimmedTranscript}`;
+}
+
+/**
+ * Format elapsed dictation duration in `M:SS` for the inline recording indicator.
+ */
+export function formatDictationElapsed(elapsedMs: number): string {
+  if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) return '0:00';
+  const totalSeconds = Math.floor(elapsedMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+function normalizeWaveformPoint(point: LocalVoiceDictationWaveformPoint): number {
+  if (point.silent) return LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL;
+
+  let normalized = 0;
+  if (typeof point.amplitude === 'number' && Number.isFinite(point.amplitude)) {
+    normalized = Math.min(1, Math.max(0, point.amplitude) / SPEECH_PEAK_AMPLITUDE);
+  } else if (typeof point.rms === 'number' && Number.isFinite(point.rms)) {
+    normalized = Math.min(1, Math.max(0, point.rms) / SPEECH_PEAK_AMPLITUDE);
+  } else if (typeof point.dB === 'number' && Number.isFinite(point.dB)) {
+    normalized = Math.min(1, Math.max(0, (point.dB - DB_FLOOR) / Math.abs(DB_FLOOR)));
+  }
+
+  const curved = Math.sqrt(normalized);
+  return Math.min(1, Math.max(LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL, curved));
+}
+
+/**
+ * Slice the latest audio-studio analysis points into a fixed-window array of normalized
+ * bar heights in `[LOCAL_VOICE_DICTATION_MIN_BAR_LEVEL, 1]` for the inline waveform strip.
+ */
+export function buildDictationWaveformBars(
+  dataPoints: readonly LocalVoiceDictationWaveformPoint[] | null | undefined,
+  maxBars = LOCAL_VOICE_DICTATION_BAR_COUNT,
+): number[] {
+  const count = Math.max(0, Math.floor(maxBars));
+  if (!count || !dataPoints?.length) return [];
+  const start = Math.max(0, dataPoints.length - count);
+  const windowed = dataPoints.slice(start);
+  return windowed.map(normalizeWaveformPoint);
+}
+
+/**
+ * Evaluate whether on-device Sherpa ASR runtime and model are ready for 1-tap dictation.
+ */
+export function resolveLocalVoiceReadiness(input: LocalVoiceReadinessInput): LocalVoiceReadiness {
+  if (input.runtimeReady === false) {
+    return {
+      ready: false,
+      pending: false,
+      needsModelSetup: false,
+      runtimeUnavailable: true,
+      message:
+        input.runtimeMessage?.trim() ||
+        'On-device voice runtime is unavailable in this build. Rebuild the app or type your message.',
+    };
+  }
+  if (input.runtimeReady === null) {
+    return {
+      ready: false,
+      pending: true,
+      needsModelSetup: false,
+      runtimeUnavailable: false,
+      message: 'Checking on-device voice runtime…',
+    };
+  }
+  if (input.modelStatus && input.modelStatus !== 'ready') {
+    const label = input.modelName?.trim() || 'Voice transcription model';
+    const fallbackMessage =
+      input.modelStatus === 'incomplete'
+        ? `${label} is incomplete. Repair or re-download it in Settings.`
+        : `${label} is not downloaded yet. Set it up in Settings for on-device dictation.`;
+    return {
+      ready: false,
+      pending: false,
+      needsModelSetup: true,
+      runtimeUnavailable: false,
+      message: input.modelMessage?.trim() || fallbackMessage,
+    };
+  }
+  if (input.modelStatus === 'ready') {
+    return {
+      ready: true,
+      pending: false,
+      needsModelSetup: false,
+      runtimeUnavailable: false,
+      message: null,
+    };
+  }
+  return {
+    ready: false,
+    pending: true,
+    needsModelSetup: false,
+    runtimeUnavailable: false,
+    message: 'Checking on-device voice model…',
+  };
+}
+
+/**
+ * Decide mic button interaction state and accessibility copy for the native composer.
+ */
+export function resolveLocalVoiceMicButtonState(
+  input: LocalVoiceMicButtonInput,
+): LocalVoiceMicButtonState {
+  if (input.phase === 'recording') {
+    return {
+      disabled: false,
+      active: true,
+      busy: false,
+      needsSetup: false,
+      accessibilityLabel: 'Stop voice dictation',
+      accessibilityHint: 'Stops recording and transcribes locally into the message draft',
+    };
+  }
+
+  if (input.phase === 'preparing' || input.phase === 'transcribing') {
+    return {
+      disabled: true,
+      active: false,
+      busy: true,
+      needsSetup: false,
+      accessibilityLabel:
+        input.phase === 'preparing' ? 'Preparing microphone' : 'Transcribing voice dictation',
+    };
+  }
+
+  if (!input.editable || input.attachModalOpen) {
+    return {
+      disabled: true,
+      active: false,
+      busy: false,
+      needsSetup: input.needsModelSetup,
+      accessibilityLabel: 'Voice dictation unavailable',
+      accessibilityHint: input.attachModalOpen
+        ? 'Close attachment picker before dictating'
+        : 'Wait until the message input is editable',
+    };
+  }
+
+  if (input.runtimeUnavailable) {
+    return {
+      disabled: false,
+      active: false,
+      busy: false,
+      needsSetup: true,
+      accessibilityLabel: 'Dictate message (runtime unavailable)',
+      accessibilityHint: 'Shows on-device voice runtime status',
+    };
+  }
+
+  if (input.needsModelSetup) {
+    return {
+      disabled: false,
+      active: false,
+      busy: false,
+      needsSetup: true,
+      accessibilityLabel: 'Dictate message (voice model setup required)',
+      accessibilityHint: 'Shows shortcut to download an on-device voice model in Settings',
+    };
+  }
+
+  return {
+    disabled: false,
+    active: false,
+    busy: false,
+    needsSetup: false,
+    accessibilityLabel: 'Dictate message locally',
+    accessibilityHint: 'Records speech and transcribes locally on-device into the composer',
+  };
+}
+
+/**
+ * Whether the active dictation bar should offer the 1-tap "Stop & Send" shortcut.
+ */
+export function canStopAndSendDictation(input: {
+  phase: LocalVoiceDictationPhase;
+  canSendInput: boolean;
+  hasUploadingAttachments: boolean;
+}): boolean {
+  return input.phase === 'recording' && input.canSendInput && !input.hasUploadingAttachments;
+}
+
+/**
+ * Whether the inline dictation status bar should be visible above the composer.
+ */
+export function shouldShowVoiceDictationBar(
+  phase: LocalVoiceDictationPhase,
+  statusMessage: string | null,
+): boolean {
+  return phase !== 'idle' || Boolean(statusMessage?.trim());
+}
+
+/**
+ * Whether a dictation session currently owns the microphone and must block competing
+ * audio recording (such as the multimodal attachment picker).
+ */
+export function isVoiceDictationActive(phase: LocalVoiceDictationPhase): boolean {
+  return phase === 'preparing' || phase === 'recording' || phase === 'transcribing';
+}

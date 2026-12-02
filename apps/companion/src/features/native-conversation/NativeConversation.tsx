@@ -74,6 +74,9 @@ export function NativeConversation({
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
     [router],
   );
+  const handleOpenVoiceSettings = useCallback(() => {
+    router.push('/(tabs)/settings');
+  }, [router]);
   useSharedViewSelection(
     useMemo(
       () => ({
@@ -124,6 +127,7 @@ export function NativeConversation({
             })
           }
           onNavigateCard={handleNavigateCard}
+          onOpenVoiceSettings={handleOpenVoiceSettings}
         />
       </OfflineShown.Provider>
     </>

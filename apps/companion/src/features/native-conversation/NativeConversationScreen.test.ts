@@ -11,16 +11,25 @@ import type { NativeConversationScreen } from './NativeConversationScreen';
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  disabled?: boolean;
 }
 
 function primitive(tag: string) {
-  return ({ children, testID }: PrimitiveProps) =>
-    React.createElement(tag, { 'data-testid': testID }, children);
+  return ({ children, testID, disabled }: PrimitiveProps) =>
+    React.createElement(tag, { 'data-testid': testID, disabled }, children);
 }
+
+mock.module('@expo/vector-icons', {
+  namedExports: {
+    Ionicons: ({ name }: { name?: string }) => React.createElement('i', { 'data-icon': name }),
+  },
+});
 
 mock.module('react-native', {
   namedExports: {
+    ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
     KeyboardAvoidingView: primitive('main'),
+    Linking: { openSettings: async () => undefined },
     Modal: () => null,
     Platform: { OS: 'ios' },
     Pressable: primitive('button'),
@@ -59,6 +68,39 @@ mock.module('./components/NativeAttachmentBar', {
   namedExports: {
     NativeAttachmentPickerModal: () => null,
     NativeAttachmentPreviewStrip: () => null,
+  },
+});
+
+let voiceDictationOverride: Partial<
+  import('./use-local-voice-dictation').LocalVoiceDictationController
+> = {};
+
+mock.module('./use-local-voice-dictation', {
+  namedExports: {
+    useLocalVoiceDictation: () => ({
+      phase: 'idle',
+      statusMessage: null,
+      permissionBlocked: false,
+      elapsedMs: 0,
+      waveformBars: [],
+      modelName: 'Whisper Tiny English',
+      active: false,
+      showBar: false,
+      canStopAndSend: false,
+      micButton: {
+        disabled: false,
+        active: false,
+        busy: false,
+        needsSetup: false,
+        accessibilityLabel: 'Dictate message locally',
+      },
+      toggleDictation: noAction,
+      stopToDraft: noAction,
+      stopAndSend: noAction,
+      cancelDictation: noAction,
+      dismissStatus: noAction,
+      ...voiceDictationOverride,
+    }),
   },
 });
 
@@ -172,6 +214,7 @@ async function renderConversation(
     canEdit: false,
     error: '',
     busy: false,
+    focused: true,
     canSendInput: false,
     canSend: false,
     canSteer: false,
@@ -402,4 +445,54 @@ test('compact native header omits empty history notice and renders contextual co
   assert.match(unsupportedMultimodal, /companion-native-attach-button/);
   assert.match(unsupportedMultimodal, /companion-native-attach-unsupported/);
   assert.match(unsupportedMultimodal, /text-only/);
+  assert.match(unsupportedMultimodal, /companion-native-voice-dictate/);
+});
+
+test('inline local voice dictation bar renders recording controls and model setup hint', async () => {
+  try {
+    voiceDictationOverride = {
+      phase: 'recording',
+      active: true,
+      showBar: true,
+      elapsedMs: 12_000,
+      waveformBars: [0.2, 0.7, 0.9],
+      canStopAndSend: true,
+      micButton: {
+        disabled: false,
+        active: true,
+        busy: false,
+        needsSetup: false,
+        accessibilityLabel: 'Stop voice dictation',
+      },
+    };
+    const recordingMarkup = await renderConversation('idle', { canSendInput: true });
+    assert.match(recordingMarkup, /companion-native-voice-bar/);
+    assert.match(recordingMarkup, /companion-native-voice-timer[^>]*>0:12/);
+    assert.match(recordingMarkup, /companion-native-voice-waveform/);
+    assert.match(recordingMarkup, /companion-native-voice-cancel/);
+    assert.match(recordingMarkup, /companion-native-voice-stop"/);
+    assert.match(recordingMarkup, /companion-native-voice-stop-send/);
+    assert.match(recordingMarkup, /data-testid="companion-native-attach-button"[^>]*disabled/);
+
+    voiceDictationOverride = {
+      phase: 'model_unavailable',
+      statusMessage: 'Whisper Tiny English is not downloaded yet.',
+      active: false,
+      showBar: true,
+      canStopAndSend: false,
+      micButton: {
+        disabled: false,
+        active: false,
+        busy: false,
+        needsSetup: true,
+        accessibilityLabel: 'Dictate message (voice model setup required)',
+      },
+    };
+    const setupMarkup = await renderConversation('idle');
+    assert.match(setupMarkup, /companion-native-voice-bar/);
+    assert.match(setupMarkup, /companion-native-voice-setup/);
+    assert.match(setupMarkup, /Set up voice model/);
+  } finally {
+    voiceDictationOverride = {};
+  }
 });

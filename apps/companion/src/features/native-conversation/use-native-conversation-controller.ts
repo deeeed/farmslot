@@ -797,9 +797,9 @@ export function useNativeConversationController(params: NativeConversationParams
       30_000,
     );
   };
-  const send = (delivery?: 'steer') =>
+  const send = (delivery?: 'steer', overrideText?: string) =>
     mutate(async () => {
-      const trimmed = draft.trim();
+      const trimmed = (overrideText !== undefined ? overrideText : draftRef.current).trim();
       const currentAttachments = attachmentsRef.current;
       if (
         !session ||
@@ -1168,6 +1168,7 @@ export function useNativeConversationController(params: NativeConversationParams
         allowed,
       ),
       busy,
+      focused,
       ready,
       connected: heldConnected,
       writable,
