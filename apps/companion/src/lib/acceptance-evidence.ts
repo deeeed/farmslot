@@ -158,6 +158,7 @@ export function recordedEvidenceQuery(
   runId: string,
   decision: { id: string; evidenceSnapshotHash: string | undefined } | undefined,
   recipeRunId: string | undefined,
+  bundleDigest?: string,
 ) {
   return resourceQuery<RunRecipeRunsForRunResult>(Methods.RUN_RECIPE_RUNS_FOR_RUN, {
     runId,
@@ -165,6 +166,7 @@ export function recordedEvidenceQuery(
     ...(decision
       ? { decisionId: decision.id, evidenceSnapshotHash: decision.evidenceSnapshotHash }
       : {}),
+    ...(bundleDigest ? { bundleDigest } : {}),
     ...(recipeRunId ? { recipeRunId } : {}),
   });
 }

@@ -1,4 +1,4 @@
-import type { ArtifactRef } from '@farmslot/protocol';
+import type { ArtifactRef, ReviewDiffSnapshot } from '@farmslot/protocol';
 
 import {
   type ArtifactType,
@@ -7,7 +7,11 @@ import {
 } from '../workspace/workspace-artifacts.js';
 
 /** What the browser needs from an artifact; hosts pass their own artifact type. */
-export type ArtifactBrowserItem = Pick<ArtifactRef, 'path' | 'purpose' | 'sizeBytes'>;
+export type ArtifactBrowserItem = Pick<ArtifactRef, 'path' | 'purpose' | 'sizeBytes'> & {
+  sha256?: string;
+  expectedDiffHash?: string;
+  expectedDiffUntrackedFiles?: ReviewDiffSnapshot['untrackedFiles'];
+};
 
 export interface ArtifactBrowserFile<T extends ArtifactBrowserItem> {
   kind: 'file';

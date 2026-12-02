@@ -6,6 +6,8 @@ import type { RunDecision } from '@farmslot/protocol';
 import {
   decisionActionHelp,
   linkedPublicationGate,
+  linkedRunEvidencePin,
+  outputReportHref,
   publicationGateWaitingTitle,
   retainedEvidenceGate,
 } from './run-detail-decision-renderers.js';
@@ -100,10 +102,162 @@ test('a recording link pins a saved gate even when a newer gate has the same pac
   const newer = { ...saved, id: 'new-gate', resolvedAt: undefined };
   const run = { id: 'run-1', decisions: [saved, newer] };
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=old-gate'), saved);
+  assert.equal(
+    linkedPublicationGate(run, '#run/run-1?panel=evidence&tab=evidence&reviewDecision=old-gate'),
+    saved,
+  );
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=new-gate'), newer);
   assert.equal(linkedPublicationGate(run, '#run/run-1?review=AC-1&reviewDecision=missing'), null);
   assert.equal(
     linkedPublicationGate(run, '#run/other?review=AC-1&reviewDecision=old-gate'),
     undefined,
+  );
+});
+
+test('linkedRunEvidencePin routes output-review decisions cleanly and enforces artifactBundle pins', () => {
+  const digestA = 'a'.repeat(64);
+  const digestB = 'b'.repeat(64);
+  const digestMissing = 'c'.repeat(64);
+  const outputReview: RunDecision = {
+    id: 'out-rev-1',
+    type: 'engine_human_gate',
+    title: 'Output review',
+    description: 'Inspect report',
+    actions: [],
+    createdAt: '2026-01-01',
+    resolvedAt: '2026-01-02',
+    resolvedAction: 'mark-reviewed',
+    payload: {
+      kind: 'output-review',
+      manifestDigest: 'manifest-1',
+      reportPath: 'artifacts/report.md',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestA,
+        taskKey: 't1',
+        manifestDigest: 'manifest-1',
+      },
+    },
+  };
+  const digestReview = 'd'.repeat(64);
+  const reviewDecision: RunDecision = {
+    id: 'pr-rev-1',
+    type: 'engine_human_gate',
+    title: 'PR review gate',
+    description: 'Review PR findings',
+    actions: [],
+    createdAt: '2026-01-02',
+    resolvedAt: '2026-01-02T01:00:00Z',
+    resolvedAction: 'approve',
+    payload: {
+      kind: 'review',
+      prNumber: 42,
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestReview,
+        taskKey: 't1',
+        manifestDigest: 'manifest-rev',
+      },
+    } as RunDecision['payload'],
+  };
+  const run = {
+    id: 'run-1',
+    decisions: [outputReview, reviewDecision],
+    output: {
+      capturedAt: '2026-01-03',
+      workerFinished: true,
+      artifactManifest: [],
+      manifestDigest: 'manifest-2',
+      artifactBundle: {
+        storeId: 's1',
+        bundleDigest: digestB,
+        taskKey: 't1',
+        manifestDigest: 'manifest-2',
+      },
+    },
+  };
+
+  // Explicit output-review pin via dedicated snapshot params resolves to output-review.
+  const outPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1&snapshotBundle=${digestA}`,
+  );
+  assert.equal(outPin?.status, 'output-review');
+  if (outPin?.status === 'output-review') {
+    assert.equal(outPin.decision.id, 'out-rev-1');
+    assert.equal(outPin.bundleDigest, digestA);
+  }
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1`),
+    undefined,
+  );
+
+  // Explicit retained PR review decision pin resolves to `review` and does not mount publication gate.
+  const reviewPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=pr-rev-1&snapshotBundle=${digestReview}`,
+  );
+  assert.equal(reviewPin?.status, 'review');
+  if (reviewPin?.status === 'review') {
+    assert.equal(reviewPin.decision.id, 'pr-rev-1');
+    assert.equal(reviewPin.bundleDigest, digestReview);
+  }
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=pr-rev-1`),
+    null,
+  );
+
+  // Bundle-only link matching historical output-review binds to that decision.
+  const bundleDecisionPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestA}`,
+  );
+  assert.equal(bundleDecisionPin?.status, 'output-review');
+
+  // Bundle-only link matching current run output binds to run-output and suppresses unrelated publication gate.
+  const bundleOutputPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestB}`,
+  );
+  assert.deepEqual(bundleOutputPin, { status: 'run-output', bundleDigest: digestB });
+  assert.equal(
+    linkedPublicationGate(run, `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestB}`),
+    null,
+  );
+
+  // Stale/unknown bundle digest after recapture is explicitly unavailable (never falls back to latest).
+  const missingPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotBundle=${digestMissing}`,
+  );
+  assert.equal(missingPin?.status, 'unavailable');
+
+  // Conflicting snapshotDecision + snapshotBundle is explicitly unavailable.
+  const mismatchPin = linkedRunEvidencePin(
+    run,
+    `#run/run-1?panel=evidence&tab=evidence&snapshotDecision=out-rev-1&snapshotBundle=${digestB}`,
+  );
+  assert.equal(mismatchPin?.status, 'unavailable');
+
+  // Search contents' file-scoped `artifactBundle` param must NOT hijack the run-wide snapshot pin.
+  assert.equal(
+    linkedRunEvidencePin(
+      run,
+      `#run/run-1?tab=diff&artifactSearch=contents&artifactFile=a.ts&artifactBundle=${digestA}`,
+    ),
+    undefined,
+  );
+
+  // Saved output review Read report link carries snapshotDecision and snapshotBundle pins.
+  assert.equal(
+    outputReportHref('run-1', 'artifacts/report.md', {
+      decisionId: 'out-rev-1',
+      bundleDigest: digestA,
+    }),
+    `#run/run-1?artifactRun=run-1&artifact=artifacts%2Freport.md&snapshotDecision=out-rev-1&snapshotBundle=${digestA}`,
+  );
+  assert.equal(
+    outputReportHref('run-1', 'artifacts/report.md'),
+    '#run/run-1?artifactRun=run-1&artifact=artifacts%2Freport.md',
   );
 });

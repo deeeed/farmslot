@@ -310,6 +310,7 @@ export function runFocusedArtifactKindLabel(artifactPath: string): string {
 }
 export function RunReviewWorkspaceSummary({
   run,
+  artifactManifest,
   gates,
   gatewayUrl,
   artifactAuthHeaders,
@@ -332,6 +333,8 @@ export function RunReviewWorkspaceSummary({
   onOpenCompareTarget,
 }: {
   run: Run;
+  /** Verified pinned-snapshot manifest; overrides `extractRunArtifactManifest(run)` when provided. */
+  artifactManifest?: ArtifactManifestEntry[];
   gates: SlotWorkspaceGateSummary[];
   gatewayUrl: string;
   artifactAuthHeaders: ArtifactHttpHeaders;
@@ -354,7 +357,7 @@ export function RunReviewWorkspaceSummary({
   onOpenCompareTarget: () => void;
 }) {
   const terminal = runTerminalView(run);
-  const manifest = extractRunArtifactManifest(run);
+  const manifest = artifactManifest ?? extractRunArtifactManifest(run);
   const manifestCount = manifest.length;
   const gate = gates[0] ?? null;
   const retroSummary = summarizeSlotWorkspaceRetro(run);

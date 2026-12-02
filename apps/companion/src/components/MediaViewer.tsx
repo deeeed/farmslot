@@ -528,6 +528,7 @@ function FullscreenVideo({
   const groupScrolls = useRef(new Map<string, ScrollViewInstance>());
   const focusedFailures = useRef(new Set<string>());
   const [error, setError] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [uri, setUri] = useState(item.uri);
   const resumePlayback = useRef(Boolean(item.evidenceModel?.selection?.clips.length));
   const [videoPath, setVideoPath] = useState('');
@@ -544,6 +545,7 @@ function FullscreenVideo({
     const abort = new AbortController();
     let active = true;
     setError(null);
+    setPlaybackError(null);
     setUri(item.uri);
     const load = async () => {
       const read =
@@ -786,8 +788,15 @@ function FullscreenVideo({
       }
     };
     let sourceReady = false;
+    setPlaybackError(null);
     const syncReady = () => {
-      if (!active || player.status !== 'readyToPlay') return;
+      if (!active) return;
+      if (player.status === 'error') {
+        setPlaybackError('Unable to play video artifact.');
+        return;
+      }
+      if (player.status !== 'readyToPlay') return;
+      setPlaybackError(null);
       setDurationMs(player.duration * 1000);
       // Buffering can return to ready without restarting the selected clip.
       if (sourceReady) return;
@@ -798,6 +807,7 @@ function FullscreenVideo({
     const ready = player.addListener('sourceLoad', (event) => {
       const loadedDurationMs = videoSourceLoadDurationMs(source.uri, event);
       if (active && loadedDurationMs !== null) {
+        setPlaybackError(null);
         setDurationMs(loadedDurationMs);
         setLoadedSource((previous) =>
           previous?.player === player &&
@@ -809,7 +819,18 @@ function FullscreenVideo({
         syncReady();
       }
     });
-    const status = player.addListener('statusChange', syncReady);
+    const status = player.addListener(
+      'statusChange',
+      ({ status: nextStatus, error: playerError }) => {
+        if (!active) return;
+        if (nextStatus === 'error') {
+          setPlaybackError(playerError?.message || 'Unable to play video artifact.');
+          return;
+        }
+        if (nextStatus === 'readyToPlay') setPlaybackError(null);
+        syncReady();
+      },
+    );
     const ended = player.addListener('playToEnd', () => {
       if (!active || !model || !videoPath || savedTimelineAt.current >= 0) return;
       const effect = model.playbackAt(videoPath, player.currentTime * 1000, player.duration * 1000);
@@ -978,7 +999,11 @@ function FullscreenVideo({
         contentFit="contain"
       />
       <View style={styles.controls}>
-        {error ? <Text style={styles.detailText}>{error}</Text> : null}
+        {playbackError || error ? (
+          <Text testID="companion-evidence-video-error" style={styles.detailText}>
+            {playbackError ?? error}
+          </Text>
+        ) : null}
         {/* With the criteria overlay its pill names the criterion; the header has its verdict. */}
         {model?.selection?.caption && !(model && videoPath && review) ? (
           <Text style={styles.detailText}>{model.selection.caption}</Text>

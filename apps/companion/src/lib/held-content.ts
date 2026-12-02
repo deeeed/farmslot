@@ -8,6 +8,7 @@ import {
   openHumanGateDecision,
   type ReviewDiffSnapshot,
   type Run,
+  type RunDecision,
 } from '@farmslot/protocol';
 import {
   type ContentKey,
@@ -66,9 +67,16 @@ export function fetchRunArtifactBytes(
   );
 }
 
-/** The open gate's retained diff (`reviewSnapshot.diffPath`), identified by its `diffHash`. */
-export function gateDiffSource(run: Run | null): GateDiffSource | undefined {
-  const decision = openHumanGateDecision(run);
+/**
+ * A publication gate's retained diff (`reviewSnapshot.diffPath`), identified by its `diffHash`.
+ * When `explicitDecision` is supplied, reads that exact decision (open or resolved) rather than
+ * falling back to the latest open gate.
+ */
+export function gateDiffSource(
+  run: Run | null,
+  explicitDecision?: RunDecision | null,
+): GateDiffSource | undefined {
+  const decision = explicitDecision !== undefined ? explicitDecision : openHumanGateDecision(run);
   const prPackage = decision?.payload?.kind === 'ready' ? decision.payload.prPackage : undefined;
   const snapshot = prPackage?.reviewSnapshot;
   if (!run || !snapshot?.diffPath || !snapshot.diffHash) return undefined;

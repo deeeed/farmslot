@@ -51,6 +51,7 @@ import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
 import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-panel.js';
 import type {
+  ArtifactBrowserItem,
   ArtifactBrowserView,
   ArtifactBrowserViewChange,
 } from '../shared/artifact-browser-model.js';
@@ -301,11 +302,12 @@ export interface RunEvidenceRenderContext {
 
 export function renderRunEvidence(
   run: Run,
-  ctx: RunEvidenceRenderContext,
+  ctx: RunEvidenceRenderContext & { suppressCurrentRunResults?: boolean },
   includeOverlay = true,
 ): unknown {
   return html`<section data-shared-run-panel="evidence" tabindex="-1">
-      ${ctx.composedEvidence ?? nothing} ${renderRunEvidenceContent(run, ctx)}
+      ${ctx.composedEvidence ?? nothing}
+      ${ctx.suppressCurrentRunResults ? nothing : renderRunEvidenceContent(run, ctx)}
     </section>
     ${includeOverlay ? renderEvidenceLightbox(ctx) : nothing}`;
 }
@@ -494,6 +496,17 @@ export interface RunArtifactExplorerRenderContext {
   syncError: string | null;
   artifactView?: ArtifactBrowserView;
   onArtifactViewChange?: (change: ArtifactBrowserViewChange) => void;
+  /** Explicit pinned-snapshot artifact list; replaces current-run mirrored artifacts when set. */
+  artifacts?: Array<
+    FamilyObservabilityArtifact &
+      Pick<ArtifactBrowserItem, 'expectedDiffHash' | 'expectedDiffUntrackedFiles'>
+  >;
+  /** Non-empty when a pinned snapshot cannot be loaded or mismatches. */
+  unavailableReason?: string | null;
+  /** True while waiting for a pinned snapshot's artifact manifest. */
+  loading?: boolean;
+  /** Optional custom empty state copy. */
+  emptyMessage?: string;
 }
 
 /**
@@ -504,7 +517,25 @@ export function renderRunArtifactExplorer(
   run: Run,
   ctx: RunArtifactExplorerRenderContext,
 ): unknown {
-  const artifacts = collectRunEvidenceArtifacts(run);
+  if (ctx.unavailableReason) {
+    return html`<div
+      data-testid="run-artifact-explorer"
+      style="height:min(60vh, 520px); overflow:auto; min-width:0;"
+    >
+      <p class="evidence-copy" role="status" data-testid="pinned-artifact-explorer-unavailable">
+        ${ctx.unavailableReason}
+      </p>
+    </div>`;
+  }
+  if (ctx.loading) {
+    return html`<div
+      data-testid="run-artifact-explorer"
+      style="height:min(60vh, 520px); overflow:auto; min-width:0;"
+    >
+      <p class="evidence-copy" role="status">Loading pinned snapshot artifacts…</p>
+    </div>`;
+  }
+  const artifacts = ctx.artifacts ?? collectRunEvidenceArtifacts(run);
   return html`<div
     data-testid="run-artifact-explorer"
     style="height:min(60vh, 520px); overflow:auto; min-width:0;"
@@ -532,7 +563,7 @@ export function renderRunArtifactExplorer(
             event: CustomEvent<{ artifacts: FamilyObservabilityArtifact[]; index: number }>,
           ) => ctx.onEvidenceArtifactClick(event)}
         ></step-artifacts>`
-      : html`<div class="evidence-empty">No files mirrored yet.</div>`}
+      : html`<div class="evidence-empty">${ctx.emptyMessage ?? 'No files mirrored yet.'}</div>`}
   </div>`;
 }
 

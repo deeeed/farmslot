@@ -12,6 +12,7 @@ import {
   type SlotSwitcherEntry,
   slotSwitcherSignature,
 } from './slot-view-model.js';
+import { clearSlotViewActivityUrlOverride } from './slot-view-url-effects.js';
 import { slotViewHash } from './slot-view-url-state.js';
 
 export function handleSlotViewBack(view: SlotView) {
@@ -136,11 +137,13 @@ async function recoverWorker(view: SlotView, mode: 'restore-window' | 'reload-se
 }
 
 export function toggleSlotViewSidebar(view: SlotView) {
+  clearSlotViewActivityUrlOverride(view);
   view._sidebarOpen = !view._sidebarOpen;
   view._saveLayout();
 }
 
 export function setSlotViewActivity(view: SlotView, activity: typeof view._activity) {
+  clearSlotViewActivityUrlOverride(view);
   if (view._activity === activity && view._sidebarOpen) {
     // Clicking active tab toggles sidebar closed.
     view._sidebarOpen = false;

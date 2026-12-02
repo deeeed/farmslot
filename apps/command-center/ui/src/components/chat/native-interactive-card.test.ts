@@ -3,8 +3,12 @@ import { mock, test } from 'node:test';
 
 import type {
   InteractiveChoiceCard,
+  InteractiveConfirmCard,
+  InteractiveDiffCard,
   InteractiveDispatchCard,
+  InteractiveMediaCard,
   InteractiveNavigateCard,
+  InteractiveReviewGateCard,
   RunCreateParams,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
@@ -15,6 +19,7 @@ mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
 mock.module('../shared/sleek-select.js', { namedExports: {} });
 
 const {
+  buildCommandCenterMediaArtifactUrl,
   buildDispatchCardRunCreateParams,
   evaluateDispatchCardRunCreate,
   NativeInteractiveCardElement,
@@ -390,4 +395,346 @@ test('dispatch card renders locked dispatching and dispatch-uncertain receipts w
   assert.match(uncertainMarkup, /href="#runs"/);
   assert.match(uncertainMarkup, /Dispatch status unknown — check Runs before retrying/);
   assert.doesNotMatch(uncertainMarkup, /Dispatch now/);
+});
+
+test('media card defers video loading until lightbox click, forwards bundle/decision pin, and restores focus on close', () => {
+  const pinnedDigest = 'a'.repeat(64);
+  const pinnedSha = 'b'.repeat(64);
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Captured visual proof',
+    detail: 'Before and after screenshots from run-2658.',
+    items: [
+      {
+        kind: 'image',
+        label: 'After screenshot',
+        caption: 'Layout fixed on iOS',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+        bundleDigest: pinnedDigest,
+        decisionId: 'dec-2658',
+        sha256: pinnedSha,
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/walkthrough.mp4',
+        bundleDigest: pinnedDigest,
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
+  };
+
+  // Live artifact URL helper forwards task-relative recipeRunId=current-artifacts, bundleDigest, decisionId, and sha256.
+  const pinnedUrl = buildCommandCenterMediaArtifactUrl(card.items[0]!);
+  assert.match(pinnedUrl, /\/api\/run-artifact\?runId=run-2658/);
+  assert.match(pinnedUrl, /recipeRunId=current-artifacts/);
+  assert.match(pinnedUrl, new RegExp(`bundleDigest=${pinnedDigest}`));
+  assert.match(pinnedUrl, /decisionId=dec-2658/);
+  assert.match(pinnedUrl, new RegExp(`v=${pinnedSha}`));
+
+  // Even without bundleDigest/decisionId pins, card media URLs explicitly select task-relative current-artifacts.
+  const unpinnedUrl = buildCommandCenterMediaArtifactUrl({
+    kind: 'image',
+    label: 'Unpinned shot',
+    runId: 'run-2658',
+    artifactPath: 'artifacts/after.png',
+  });
+  assert.match(unpinnedUrl, /recipeRunId=current-artifacts/);
+
+  const resolvedUrls: string[] = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => {
+    const url = `/fixture/${item.runId}/${item.artifactPath}?bundleDigest=${item.bundleDigest ?? ''}`;
+    resolvedUrls.push(url);
+    return url;
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  // Initial mount must NOT render <video> or resolve video URLs (deferred playback grant).
+  const markup = litText(el.render());
+  assert.match(markup, /Captured visual proof/);
+  assert.match(markup, /After screenshot/);
+  assert.match(markup, /Walkthrough clip/);
+  assert.match(markup, /interactive-media-video-poster/);
+  assert.doesNotMatch(markup, /<video\b/);
+  assert.equal(
+    resolvedUrls.some((url) => url.includes('walkthrough.mp4')),
+    false,
+  );
+  assert.match(markup, /#run\/run-2658\?panel=evidence&tab=evidence/);
+  assert.doesNotMatch(markup, /interactive-media-lightbox/);
+
+  // Opening lightbox for the video tile renders <video> on demand and tracks focus trigger.
+  let triggerFocused = false;
+  const fakeTrigger = {
+    focus() {
+      triggerFocused = true;
+    },
+  };
+  Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, fakeTrigger);
+  const lightboxMarkup = litText(el.render());
+  assert.match(lightboxMarkup, /interactive-media-lightbox/);
+  assert.match(lightboxMarkup, /<video\b/);
+  assert.match(lightboxMarkup, /artifacts\/walkthrough\.mp4/);
+  assert.match(lightboxMarkup, new RegExp(`bundleDigest=${pinnedDigest}`));
+
+  // Closing lightbox restores focus to the triggering element.
+  Reflect.get(el, 'closeLightbox').call(el);
+  assert.equal(triggerFocused, true);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox/);
+});
+
+test('diff card renders summary pill, toggles unified snippet, and links to diff tab', () => {
+  const card: InteractiveDiffCard = {
+    kind: 'diff',
+    title: 'Protocol updates',
+    summary: { filesChanged: 2, additions: 48, deletions: 6 },
+    files: [
+      {
+        path: 'packages/protocol/src/interactive-cards.ts',
+        additions: 40,
+        deletions: 4,
+        status: 'modified',
+        snippet: '@@ -1,2 +1,3 @@\n+export type InteractiveDiffCard = {};',
+      },
+      {
+        path: 'packages/protocol/test/interactive-cards.test.ts',
+        additions: 8,
+        deletions: 2,
+        status: 'added',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const collapsedMarkup = litText(el.render());
+  assert.match(collapsedMarkup, /2 files/);
+  assert.match(collapsedMarkup, /\+48/);
+  assert.match(collapsedMarkup, /-6/);
+  assert.match(collapsedMarkup, /packages\/protocol\/src\/interactive-cards\.ts/);
+  assert.match(collapsedMarkup, /#run\/run-2658\?tab=diff/);
+  assert.doesNotMatch(collapsedMarkup, /export type InteractiveDiffCard/);
+
+  Reflect.get(el, 'toggleDiffPath').call(el, 'packages/protocol/src/interactive-cards.ts');
+  const expandedMarkup = litText(el.render());
+  assert.match(expandedMarkup, /export type InteractiveDiffCard/);
+});
+
+test('review-gate card displays claims/cost/media and submits reply without calling dispatch or merge', async () => {
+  const bundleDigest = 'd'.repeat(64);
+  const card: InteractiveReviewGateCard = {
+    kind: 'review-gate',
+    title: 'Publish gate — PR #2658',
+    runId: 'run-2658',
+    decisionId: 'dec-2658',
+    bundleDigest,
+    ticket: 'FS-73',
+    costLabel: '$0.53',
+    statusBadge: 'human-gating',
+    claims: [
+      { id: 'c1', label: 'Unit tests green', verdict: 'proven' },
+      { id: 'c2', label: 'Mobile proof reviewed', verdict: 'awaiting-review' },
+      { id: 'c3', label: 'Legacy regression check', verdict: 'failed' },
+    ],
+    media: [
+      {
+        kind: 'image',
+        label: 'Proof shot',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+        bundleDigest,
+      },
+    ],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+      { id: 'hold', label: 'Hold', tone: 'neutral' },
+    ],
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  let dispatchCalled = false;
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => `/fixture/${item.artifactPath}`;
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return { status: 'submitted' };
+  };
+  el.onDispatch = async () => {
+    dispatchCalled = true;
+    return { runId: 'unexpected' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const openMarkup = litText(el.render());
+  assert.match(openMarkup, /\$0\.53/);
+  assert.match(openMarkup, /human-gating/);
+  assert.match(openMarkup, /Unit tests green/);
+  assert.match(openMarkup, /claim-chip--proven/);
+  assert.match(openMarkup, /claim-chip--awaiting-review/);
+  assert.match(openMarkup, /claim-chip--failed/);
+  assert.match(
+    openMarkup,
+    new RegExp(
+      `#run/run-2658\\?panel=evidence&tab=evidence&snapshotDecision=dec-2658&snapshotBundle=${bundleDigest}`,
+    ),
+  );
+
+  Reflect.set(el, 'gateNote', 'Looks solid after mobile check');
+  await Reflect.get(el, 'submitReviewGateAction').call(el, card, card.actions[0]);
+  // Second click must be ignored once submitted.
+  await Reflect.get(el, 'submitReviewGateAction').call(el, card, card.actions[1]);
+
+  assert.equal(dispatchCalled, false);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Review gate — Publish gate — PR #2658 \(run-2658\)/);
+  assert.match(replies[0]!.replyText, /- Decision: Approve \(approve\)/);
+  assert.match(replies[0]!.replyText, /- Note: Looks solid after mobile check/);
+  assert.match(litText(el.render()), /Sent/);
+});
+
+test('confirm card renders severity, steps, editable note, and locks after confirm or cancel', async () => {
+  const card: InteractiveConfirmCard = {
+    kind: 'confirm',
+    title: 'Prune stale worktrees',
+    detail: 'Removes merged worktrees from disk.',
+    severity: 'destructive',
+    steps: ['List merged worktrees', 'Delete unreferenced folders'],
+    confirmLabel: 'Prune now',
+    cancelLabel: 'Keep all',
+    allowEdit: true,
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return { status: 'submitted' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  const openMarkup = litText(el.render());
+  assert.match(openMarkup, /card--confirm-destructive/);
+  assert.match(openMarkup, /List merged worktrees/);
+  assert.match(openMarkup, /Confirm · Prune now/);
+  assert.match(openMarkup, /Cancel · Keep all/);
+  assert.match(openMarkup, /interactive-confirm-note/);
+
+  Reflect.set(el, 'confirmNote', 'Skip macpro-ff-2');
+  await Reflect.get(el, 'submitConfirm').call(el, card, 'confirm');
+  await Reflect.get(el, 'submitConfirm').call(el, card, 'cancel');
+
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Confirmation — Prune stale worktrees/);
+  assert.match(replies[0]!.replyText, /- Decision: Confirmed \(Confirm · Prune now\)/);
+  assert.match(replies[0]!.replyText, /- Note: Skip macpro-ff-2/);
+  assert.match(litText(el.render()), /Sent/);
+
+  // Swapped confirm/cancel labels cannot disguise Confirm as Cancel.
+  const swappedEl = new NativeInteractiveCardElement();
+  swappedEl.card = {
+    kind: 'confirm',
+    title: 'Swapped attempt',
+    confirmLabel: 'Cancel',
+    cancelLabel: 'Confirm',
+  };
+  Reflect.get(swappedEl, 'willUpdate').call(swappedEl, new Map([['card', undefined]]));
+  const swappedMarkup = litText(swappedEl.render());
+  assert.match(swappedMarkup, /interactive-confirm-accept[\s\S]*?>\s*Confirm\s*<\/button>/);
+  assert.match(swappedMarkup, /interactive-confirm-cancel[\s\S]*?>\s*Cancel\s*<\/button>/);
+});
+
+test('media card renders explicit unavailable indicators when thumbnail or lightbox media fails to load', () => {
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Broken proof check',
+    items: [
+      {
+        kind: 'image',
+        label: 'Missing screenshot',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/missing.png',
+      },
+      {
+        kind: 'video',
+        label: 'Missing clip',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/missing.mp4',
+      },
+    ],
+  };
+
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.resolveArtifactUrl = (item) => `/fixture/${item.artifactPath}`;
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  assert.doesNotMatch(litText(el.render()), /interactive-media-unavailable/);
+  Reflect.get(el, 'markMediaFailed').call(el, 'run-2658:artifacts/missing.png:0');
+  const failedStripMarkup = litText(el.render());
+  assert.match(failedStripMarkup, /interactive-media-unavailable/);
+  assert.match(failedStripMarkup, /Media unavailable/);
+  // Image element stays mounted under the overlay so reconnect retries can recover it.
+  assert.match(failedStripMarkup, /<img\b/);
+  Reflect.get(el, 'clearMediaFailed').call(el, 'run-2658:artifacts/missing.png:0');
+  assert.doesNotMatch(litText(el.render()), /interactive-media-unavailable/);
+
+  Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, null);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox-error/);
+  Reflect.set(el, 'lightboxMediaFailed', true);
+  const failedLightboxMarkup = litText(el.render());
+  assert.match(failedLightboxMarkup, /interactive-media-lightbox-error/);
+  assert.match(failedLightboxMarkup, /Media artifact unavailable/);
+  assert.match(failedLightboxMarkup, /<video\b/);
+  Reflect.set(el, 'lightboxMediaFailed', false);
+  assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox-error/);
+
+  // Without a custom resolver, gatewayMediaSrc / gatewayVideoSrc receive explicit onError callbacks
+  // so fetch/grant failures flip the UI into the unavailable state even when DOM `error` never fires,
+  // while keeping the underlying element mounted so reconnect recovery still runs.
+  const authEl = new NativeInteractiveCardElement();
+  authEl.card = card;
+  Reflect.get(authEl, 'willUpdate').call(authEl, new Map([['card', undefined]]));
+  const findDirectiveErrorCallbacks = (
+    value: unknown,
+    out: Array<() => void> = [],
+  ): Array<() => void> => {
+    if (!value || typeof value !== 'object') return out;
+    if (Array.isArray(value)) {
+      for (const entry of value) findDirectiveErrorCallbacks(entry, out);
+      return out;
+    }
+    const record = value as Record<string, unknown>;
+    if ('_$litDirective$' in record && Array.isArray(record.values)) {
+      const maybeCb = record.values[2];
+      if (typeof maybeCb === 'function') out.push(maybeCb as () => void);
+      return out;
+    }
+    if ('values' in record && Array.isArray(record.values)) {
+      for (const entry of record.values) findDirectiveErrorCallbacks(entry, out);
+    }
+    return out;
+  };
+  const stripCallbacks = findDirectiveErrorCallbacks(authEl.render());
+  assert.equal(stripCallbacks.length, 1);
+  stripCallbacks[0]!();
+  assert.match(litText(authEl.render()), /interactive-media-unavailable/);
+  // Strip directive remains mounted after failure so reconnect retries can fire.
+  assert.equal(findDirectiveErrorCallbacks(authEl.render()).length, 1);
+
+  Reflect.get(authEl, 'openLightbox').call(authEl, card.items[1], undefined, null);
+  const lightboxCallbacks = findDirectiveErrorCallbacks(authEl.render());
+  assert.equal(lightboxCallbacks.length, 2);
+  lightboxCallbacks[1]!();
+  assert.match(litText(authEl.render()), /interactive-media-lightbox-error/);
+  assert.equal(findDirectiveErrorCallbacks(authEl.render()).length, 2);
 });

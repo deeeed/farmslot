@@ -1,13 +1,21 @@
 import { Stack, useRouter } from 'expo-router';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
-import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
+import {
+  type InteractiveCardTarget,
+  type InteractiveMediaItem,
+  resolveCompanionCardTarget,
+} from '@farmslot/protocol';
 
+import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
+import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
+import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 
+import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
 import { NativeConversationScreen } from './NativeConversationScreen';
 import {
   type NativeConversationParams,
@@ -24,20 +32,30 @@ function openCompanionCardTarget(
       if (target.tab === 'evidence') {
         router.push({
           pathname: '/workspace/run/[runId]/evidence',
-          params: { runId: target.runId },
+          params: { ...resolved.params, runId: target.runId },
         });
       } else if (target.tab === 'timeline') {
         router.push({
           pathname: '/workspace/run/[runId]/timeline',
-          params: { runId: target.runId },
+          params: { ...resolved.params, runId: target.runId },
+        });
+      } else if (target.tab === 'diff') {
+        router.push({
+          pathname: '/workspace/run/[runId]/diff',
+          params: { ...resolved.params, runId: target.runId },
         });
       } else {
-        router.push({ pathname: '/run/[id]', params: { id: target.runId } });
+        router.push({ pathname: '/run/[id]', params: { ...resolved.params, id: target.runId } });
       }
       return;
     case 'slot':
       if (target.tab === 'terminal') {
         router.push({ pathname: '/terminal/[slotId]', params: { slotId: target.slotId } });
+      } else if (target.tab === 'diff') {
+        router.push({
+          pathname: '/workspace/slot/[slotId]/diff',
+          params: { slotId: target.slotId },
+        });
       } else {
         router.push({ pathname: '/slot/[id]', params: { id: target.slotId } });
       }
@@ -69,12 +87,47 @@ export function NativeConversation({
   embedded?: boolean;
 }) {
   const router = useRouter();
+  const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
+  const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const access = useWorkspaceRenderAccess();
+  const [openedMediaItem, setOpenedMediaItem] = useState<InteractiveMediaItem | null>(null);
   const screen = useNativeConversationController(params);
   const selected = screen.viewModel.session;
   const handleNavigateCard = useCallback(
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
     [router],
+  );
+  const handleOpenMediaItem = useCallback(
+    (item: InteractiveMediaItem) => {
+      // Open pinned media directly in MediaViewer with its exact bundleDigest/decisionId/sha256
+      // URL so historical review-gate and media snapshots never fall back to the latest capture.
+      if (gatewayUrl) {
+        setOpenedMediaItem(item);
+        return;
+      }
+      router.push({
+        pathname: '/evidence/[runId]',
+        params: {
+          runId: item.runId,
+          artifact: item.artifactPath,
+          evidence: item.artifactPath,
+          ...(item.decisionId
+            ? {
+                recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                evidenceDecision: item.decisionId,
+              }
+            : {}),
+        },
+      });
+    },
+    [gatewayUrl, router],
+  );
+  const openedMediaUri = useMemo(
+    () =>
+      openedMediaItem && gatewayUrl
+        ? buildCompanionMediaArtifactUrl(gatewayUrl, openedMediaItem)
+        : null,
+    [gatewayUrl, openedMediaItem],
   );
   // Native-only profiles are redirected away from /(tabs)/* by TabLayout, so only farm
   // profiles receive the secondary Settings tab shortcut (inline model download works for all).
@@ -132,7 +185,31 @@ export function NativeConversation({
             })
           }
           onNavigateCard={handleNavigateCard}
+          onOpenMediaItem={handleOpenMediaItem}
+          gatewayUrl={gatewayUrl}
+          artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
+        />
+        <MediaViewer
+          visible={Boolean(openedMediaItem && openedMediaUri)}
+          uri={openedMediaUri}
+          items={
+            openedMediaItem && openedMediaUri
+              ? [
+                  {
+                    uri: openedMediaUri,
+                    title: openedMediaItem.label,
+                    detail: openedMediaItem.caption,
+                    mediaType: openedMediaItem.kind,
+                    authHeaders: artifactAuthHeaders,
+                    path: openedMediaItem.artifactPath,
+                    sha256: openedMediaItem.sha256,
+                  },
+                ]
+              : undefined
+          }
+          authHeaders={artifactAuthHeaders}
+          onClose={() => setOpenedMediaItem(null)}
         />
       </OfflineShown.Provider>
     </>

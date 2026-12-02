@@ -1,7 +1,9 @@
+import { isRunEvidenceVideoArtifact } from './runs/artifact-media.js';
+
 export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
 export const INTERACTIVE_CARD_VERSION = 1 as const;
 
-const MAX_CARD_JSON_CHARS = 16_384;
+const MAX_CARD_JSON_CHARS = 32_768;
 const MAX_ID_CHARS = 120;
 const MAX_TITLE_CHARS = 200;
 const MAX_DETAIL_CHARS = 1_000;
@@ -16,9 +18,27 @@ const MAX_FIELD_CHARS = 160;
 const MAX_TASK_CHARS = 500;
 const MAX_LINKS = 6;
 const MAX_DEVICE_PANES = 8;
+const MAX_MEDIA_ITEMS = 12;
+const MAX_ARTIFACT_PATH_CHARS = 500;
+const MAX_DIFF_FILES = 20;
+const MAX_DIFF_SNIPPET_CHARS = 2_000;
+const MAX_DIFF_SNIPPET_LINES = 25;
+const MAX_DIFF_STAT = 1_000_000;
+const MAX_REVIEW_CLAIMS = 12;
+const MAX_REVIEW_GATE_MEDIA = 4;
+const MAX_REVIEW_GATE_ACTIONS = 4;
+const MAX_CONFIRM_STEPS = 10;
 const SAFE_VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_DEVICE_PANE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
+const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
+const SAFE_SHA256_RE = /^[a-f0-9]{64}$/i;
+const SAFE_IMAGE_EXT_RE = /\.(png|jpg|jpeg|webp|gif|avif)$/i;
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const CONFIRM_CANCEL_CONFLICT_RE =
+  /^(?:cancel|abort|dismiss|reject|deny|no|stop|decline|skip)(?:\b|$)/i;
+const CANCEL_CONFIRM_CONFLICT_RE =
+  /^(?:confirm|approve|proceed|ok|okay|yes|accept|continue|apply|run|ship|merge|delete|prune)(?:\b|$)/i;
 
 const RESERVED_RECORD_KEYS = new Set([
   '__proto__',
@@ -65,9 +85,62 @@ const DISPATCH_CARD_KEYS: ReadonlySet<string> = new Set([
   'allowDirectDispatch',
 ]);
 const NAVIGATE_CARD_KEYS: ReadonlySet<string> = new Set(ENVELOPE_KEYS);
+const MEDIA_CARD_KEYS: ReadonlySet<string> = new Set([...ENVELOPE_KEYS, 'items', 'openTarget']);
+const MEDIA_ITEM_KEYS: ReadonlySet<string> = new Set([
+  'kind',
+  'label',
+  'caption',
+  'runId',
+  'artifactPath',
+  'bundleDigest',
+  'decisionId',
+  'sha256',
+]);
+const DIFF_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'summary',
+  'files',
+  'openTarget',
+]);
+const DIFF_SUMMARY_KEYS: ReadonlySet<string> = new Set(['filesChanged', 'additions', 'deletions']);
+const DIFF_FILE_KEYS: ReadonlySet<string> = new Set([
+  'path',
+  'additions',
+  'deletions',
+  'status',
+  'snippet',
+]);
+const REVIEW_GATE_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'runId',
+  'decisionId',
+  'bundleDigest',
+  'ticket',
+  'costLabel',
+  'statusBadge',
+  'claims',
+  'media',
+  'openTarget',
+  'actions',
+]);
+const REVIEW_CLAIM_KEYS: ReadonlySet<string> = new Set(['id', 'label', 'verdict']);
+const REVIEW_GATE_ACTION_KEYS: ReadonlySet<string> = new Set([
+  'id',
+  'label',
+  'description',
+  'tone',
+]);
+const CONFIRM_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'severity',
+  'steps',
+  'confirmLabel',
+  'cancelLabel',
+  'allowEdit',
+]);
 const LINK_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'target']);
 const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
-  run: new Set(['view', 'runId', 'tab']),
+  run: new Set(['view', 'runId', 'tab', 'decisionId', 'bundleDigest']),
   slot: new Set(['view', 'slotId', 'tab']),
   devices: new Set(['view', 'panes']),
   pr: new Set(['view', 'repo', 'number']),
@@ -75,12 +148,18 @@ const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
   settings: new Set(['view']),
 };
 
-export type InteractiveCardRunTab = 'overview' | 'evidence' | 'timeline';
-export type InteractiveCardSlotTab = 'overview' | 'terminal';
+export type InteractiveCardRunTab = 'overview' | 'evidence' | 'timeline' | 'diff';
+export type InteractiveCardSlotTab = 'overview' | 'terminal' | 'diff';
 
 /** Strict discriminated union of safe, Farmslot-native navigation targets (never arbitrary raw URLs). */
 export type InteractiveCardTarget =
-  | { view: 'run'; runId: string; tab?: InteractiveCardRunTab }
+  | {
+      view: 'run';
+      runId: string;
+      tab?: InteractiveCardRunTab;
+      decisionId?: string;
+      bundleDigest?: string;
+    }
   | { view: 'slot'; slotId: string; tab?: InteractiveCardSlotTab }
   | { view: 'devices'; panes?: string[] }
   | { view: 'pr'; repo?: string; number?: number }
@@ -148,10 +227,98 @@ export interface InteractiveNavigateCard extends InteractiveCardEnvelope {
   links: InteractiveCardLink[];
 }
 
+export type InteractiveMediaKind = 'image' | 'video';
+
+export interface InteractiveMediaItem {
+  kind: InteractiveMediaKind;
+  label: string;
+  caption?: string;
+  runId: string;
+  artifactPath: string;
+  bundleDigest?: string;
+  decisionId?: string;
+  sha256?: string;
+}
+
+export interface InteractiveMediaCard extends InteractiveCardEnvelope {
+  kind: 'media';
+  items: InteractiveMediaItem[];
+  openTarget?: InteractiveCardTarget;
+}
+
+export type InteractiveDiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
+
+export interface InteractiveDiffSummary {
+  filesChanged: number;
+  additions: number;
+  deletions: number;
+}
+
+export interface InteractiveDiffFile {
+  path: string;
+  additions: number;
+  deletions: number;
+  status?: InteractiveDiffFileStatus;
+  snippet?: string;
+}
+
+export interface InteractiveDiffCard extends InteractiveCardEnvelope {
+  kind: 'diff';
+  summary: InteractiveDiffSummary;
+  files: InteractiveDiffFile[];
+  openTarget?: InteractiveCardTarget;
+}
+
+export type InteractiveReviewClaimVerdict = 'proven' | 'awaiting-review' | 'failed' | 'unverified';
+
+export interface InteractiveReviewClaim {
+  id: string;
+  label: string;
+  verdict: InteractiveReviewClaimVerdict;
+}
+
+export type InteractiveReviewGateActionTone = 'primary' | 'danger' | 'neutral';
+
+export interface InteractiveReviewGateAction {
+  id: string;
+  label: string;
+  description?: string;
+  tone?: InteractiveReviewGateActionTone;
+}
+
+export interface InteractiveReviewGateCard extends InteractiveCardEnvelope {
+  kind: 'review-gate';
+  runId: string;
+  decisionId?: string;
+  bundleDigest?: string;
+  ticket?: string;
+  costLabel?: string;
+  statusBadge?: string;
+  claims?: InteractiveReviewClaim[];
+  media?: InteractiveMediaItem[];
+  openTarget?: InteractiveCardTarget;
+  actions: InteractiveReviewGateAction[];
+}
+
+export type InteractiveConfirmSeverity = 'info' | 'warning' | 'destructive';
+
+export interface InteractiveConfirmCard extends InteractiveCardEnvelope {
+  kind: 'confirm';
+  severity?: InteractiveConfirmSeverity;
+  steps?: string[];
+  confirmLabel?: string;
+  cancelLabel?: string;
+  allowEdit?: boolean;
+}
+
 export type NativeInteractiveCard =
   | InteractiveChoiceCard
   | InteractiveDispatchCard
-  | InteractiveNavigateCard;
+  | InteractiveNavigateCard
+  | InteractiveMediaCard
+  | InteractiveDiffCard
+  | InteractiveReviewGateCard
+  | InteractiveConfirmCard;
 
 /** Lifecycle phase for a rendered interactive card proposal. */
 export type InteractiveCardPhase =
@@ -390,8 +557,132 @@ const DISPATCH_CARD_KIND: InteractiveCardKindSpec<InteractiveDispatchCard> = {
   },
 };
 
-const VALID_RUN_TABS = new Set<InteractiveCardRunTab>(['overview', 'evidence', 'timeline']);
-const VALID_SLOT_TABS = new Set<InteractiveCardSlotTab>(['overview', 'terminal']);
+const VALID_RUN_TABS = new Set<InteractiveCardRunTab>(['overview', 'evidence', 'timeline', 'diff']);
+const VALID_SLOT_TABS = new Set<InteractiveCardSlotTab>(['overview', 'terminal', 'diff']);
+const VALID_MEDIA_KINDS = new Set<InteractiveMediaKind>(['image', 'video']);
+const VALID_DIFF_STATUSES = new Set<InteractiveDiffFileStatus>([
+  'added',
+  'modified',
+  'deleted',
+  'renamed',
+]);
+const VALID_REVIEW_VERDICTS = new Set<InteractiveReviewClaimVerdict>([
+  'proven',
+  'awaiting-review',
+  'failed',
+  'unverified',
+]);
+const VALID_ACTION_TONES = new Set<InteractiveReviewGateActionTone>([
+  'primary',
+  'danger',
+  'neutral',
+]);
+const VALID_CONFIRM_SEVERITIES = new Set<InteractiveConfirmSeverity>([
+  'info',
+  'warning',
+  'destructive',
+]);
+
+/** True when `value` is a safe relative artifact or repository file path (no traversal, root, backslash, or URL scheme). */
+export function isSafeInteractiveArtifactPath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_ARTIFACT_PATH_CHARS) return false;
+  if (trimmed.startsWith('/') || trimmed.endsWith('/')) return false;
+  if (/[\\\u0000-\u001f\u007f?#]/.test(trimmed)) return false;
+  if (URL_SCHEME_RE.test(trimmed)) return false;
+  const segments = trimmed.split('/');
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..') return false;
+  }
+  return true;
+}
+
+function readSafeArtifactPath(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): string | null {
+  if (!Object.hasOwn(record, key)) return null;
+  const raw = record[key];
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!isSafeInteractiveArtifactPath(trimmed)) return null;
+  return trimmed;
+}
+
+function readNonNegativeInt(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+  max: number,
+): number | null {
+  if (!Object.hasOwn(record, key)) return null;
+  const raw = record[key];
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0 || raw > max) return null;
+  return raw;
+}
+
+function readOptionalBundleDigest(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim().toLowerCase();
+  if (!SAFE_BUNDLE_DIGEST_RE.test(trimmed)) return { ok: false };
+  // Normalize optional `sha256:` prefix to bare 64-char lowercase hex matching retainedRunBundleRef.
+  const normalized = trimmed.startsWith('sha256:') ? trimmed.slice('sha256:'.length) : trimmed;
+  return { ok: true, value: normalized };
+}
+
+function readOptionalSha256(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim().toLowerCase();
+  if (!SAFE_SHA256_RE.test(trimmed)) return { ok: false };
+  return { ok: true, value: trimmed };
+}
+
+function readOptionalSafeViewId(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const value = readSafeViewId(record, key);
+  if (!value) return { ok: false };
+  return { ok: true, value };
+}
+
+function clampDiffSnippet(raw: string): string | undefined {
+  const normalized = raw.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  if (!normalized.trim()) return undefined;
+  const lines = normalized.split('\n');
+  let truncated = false;
+  let joined = normalized;
+  if (lines.length > MAX_DIFF_SNIPPET_LINES) {
+    // Reserve the final line for the truncation marker so total lines never exceed MAX_DIFF_SNIPPET_LINES.
+    joined = lines.slice(0, MAX_DIFF_SNIPPET_LINES - 1).join('\n');
+    truncated = true;
+  }
+  if (joined.length > MAX_DIFF_SNIPPET_CHARS) {
+    return `${joined.slice(0, MAX_DIFF_SNIPPET_CHARS - 1)}…`;
+  }
+  if (truncated) {
+    return joined.length + 2 <= MAX_DIFF_SNIPPET_CHARS
+      ? `${joined}\n…`
+      : `${joined.slice(0, MAX_DIFF_SNIPPET_CHARS - 2)}\n…`;
+  }
+  return joined;
+}
 
 function readSafeViewId(record: Readonly<Record<string, unknown>>, key: string): string | null {
   if (!Object.hasOwn(record, key)) return null;
@@ -414,14 +705,28 @@ export function validateInteractiveCardTarget(raw: unknown): InteractiveCardTarg
     case 'run': {
       const runId = readSafeViewId(raw, 'runId');
       if (!runId) return null;
+      const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+      const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
+      if (!decisionId.ok || !bundleDigest.ok) return null;
       const tab = raw.tab;
       if (tab !== undefined) {
         if (typeof tab !== 'string' || !VALID_RUN_TABS.has(tab as InteractiveCardRunTab)) {
           return null;
         }
-        return { view: 'run', runId, tab: tab as InteractiveCardRunTab };
+        return {
+          view: 'run',
+          runId,
+          tab: tab as InteractiveCardRunTab,
+          ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+          ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+        };
       }
-      return { view: 'run', runId };
+      return {
+        view: 'run',
+        runId,
+        ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+        ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+      };
     }
     case 'slot': {
       const slotId = readSafeViewId(raw, 'slotId');
@@ -524,6 +829,401 @@ function validateOptionalLinks(
   return { ok: true, value: links.length > 0 ? links : undefined };
 }
 
+function validateOptionalTarget(
+  raw: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: InteractiveCardTarget | undefined } | { ok: false } {
+  if (!Object.hasOwn(raw, key) || raw[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const parsed = validateInteractiveCardTarget(raw[key]);
+  if (!parsed) return { ok: false };
+  return { ok: true, value: parsed };
+}
+
+function validateMediaItem(raw: unknown): InteractiveMediaItem | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, MEDIA_ITEM_KEYS)) return null;
+  const kind = raw.kind;
+  if (typeof kind !== 'string' || !VALID_MEDIA_KINDS.has(kind as InteractiveMediaKind)) return null;
+  const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
+  if (!label) return null;
+  const caption = readOptionalString(raw, 'caption', MAX_OPTION_DESCRIPTION_CHARS);
+  if (!caption.ok) return null;
+  const runId = readSafeViewId(raw, 'runId');
+  if (!runId) return null;
+  const artifactPath = readSafeArtifactPath(raw, 'artifactPath');
+  if (!artifactPath) return null;
+  if (kind === 'image' && !SAFE_IMAGE_EXT_RE.test(artifactPath)) return null;
+  if (kind === 'video' && !isRunEvidenceVideoArtifact({ path: artifactPath })) return null;
+  const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
+  const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+  const sha256 = readOptionalSha256(raw, 'sha256');
+  if (!bundleDigest.ok || !decisionId.ok || !sha256.ok) return null;
+  return {
+    kind: kind as InteractiveMediaKind,
+    label,
+    ...(caption.value !== undefined ? { caption: caption.value } : {}),
+    runId,
+    artifactPath,
+    ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+    ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+    ...(sha256.value !== undefined ? { sha256: sha256.value } : {}),
+  };
+}
+
+const MEDIA_CARD_KIND: InteractiveCardKindSpec<InteractiveMediaCard> = {
+  kind: 'media',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, MEDIA_CARD_KEYS)) return null;
+    if (!Array.isArray(raw.items) || raw.items.length < 1 || raw.items.length > MAX_MEDIA_ITEMS) {
+      return null;
+    }
+    const items: InteractiveMediaItem[] = [];
+    for (const entry of raw.items) {
+      const item = validateMediaItem(entry);
+      if (!item) return null;
+      items.push(item);
+    }
+    const openTarget = validateOptionalTarget(raw, 'openTarget');
+    if (!openTarget.ok) return null;
+    return {
+      ...envelope,
+      kind: 'media',
+      items,
+      ...(openTarget.value !== undefined ? { openTarget: openTarget.value } : {}),
+    };
+  },
+};
+
+function validateDiffSummary(raw: unknown): InteractiveDiffSummary | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, DIFF_SUMMARY_KEYS)) return null;
+  const filesChanged = readNonNegativeInt(raw, 'filesChanged', MAX_DIFF_STAT);
+  const additions = readNonNegativeInt(raw, 'additions', MAX_DIFF_STAT);
+  const deletions = readNonNegativeInt(raw, 'deletions', MAX_DIFF_STAT);
+  if (filesChanged === null || additions === null || deletions === null) return null;
+  return { filesChanged, additions, deletions };
+}
+
+function validateDiffFile(raw: unknown): InteractiveDiffFile | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, DIFF_FILE_KEYS)) return null;
+  const path = readSafeArtifactPath(raw, 'path');
+  if (!path) return null;
+  const additions = readNonNegativeInt(raw, 'additions', MAX_DIFF_STAT);
+  const deletions = readNonNegativeInt(raw, 'deletions', MAX_DIFF_STAT);
+  if (additions === null || deletions === null) return null;
+  let status: InteractiveDiffFileStatus | undefined;
+  if (Object.hasOwn(raw, 'status') && raw.status !== undefined) {
+    if (
+      typeof raw.status !== 'string' ||
+      !VALID_DIFF_STATUSES.has(raw.status as InteractiveDiffFileStatus)
+    ) {
+      return null;
+    }
+    status = raw.status as InteractiveDiffFileStatus;
+  }
+  let snippet: string | undefined;
+  if (Object.hasOwn(raw, 'snippet') && raw.snippet !== undefined) {
+    if (typeof raw.snippet !== 'string') return null;
+    snippet = clampDiffSnippet(raw.snippet);
+  }
+  return {
+    path,
+    additions,
+    deletions,
+    ...(status !== undefined ? { status } : {}),
+    ...(snippet !== undefined ? { snippet } : {}),
+  };
+}
+
+const DIFF_CARD_KIND: InteractiveCardKindSpec<InteractiveDiffCard> = {
+  kind: 'diff',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, DIFF_CARD_KEYS)) return null;
+    const summary = validateDiffSummary(raw.summary);
+    if (!summary) return null;
+    if (!Array.isArray(raw.files) || raw.files.length < 1 || raw.files.length > MAX_DIFF_FILES) {
+      return null;
+    }
+    const files: InteractiveDiffFile[] = [];
+    for (const entry of raw.files) {
+      const file = validateDiffFile(entry);
+      if (!file) return null;
+      files.push(file);
+    }
+    const openTarget = validateOptionalTarget(raw, 'openTarget');
+    if (!openTarget.ok) return null;
+    return {
+      ...envelope,
+      kind: 'diff',
+      summary,
+      files,
+      ...(openTarget.value !== undefined ? { openTarget: openTarget.value } : {}),
+    };
+  },
+};
+
+function validateReviewClaim(raw: unknown): InteractiveReviewClaim | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, REVIEW_CLAIM_KEYS)) return null;
+  const id = readRequiredString(raw, 'id', MAX_ID_CHARS);
+  if (!id || !isSafeInteractiveCardKey(id)) return null;
+  const label = readRequiredString(raw, 'label', MAX_OPTION_LABEL_CHARS);
+  if (!label) return null;
+  const verdict = raw.verdict;
+  if (
+    typeof verdict !== 'string' ||
+    !VALID_REVIEW_VERDICTS.has(verdict as InteractiveReviewClaimVerdict)
+  ) {
+    return null;
+  }
+  return {
+    id,
+    label,
+    verdict: verdict as InteractiveReviewClaimVerdict,
+  };
+}
+
+function validateReviewGateAction(raw: unknown): InteractiveReviewGateAction | null {
+  if (!isPlainRecord(raw) || !hasOnlyKeys(raw, REVIEW_GATE_ACTION_KEYS)) return null;
+  const id = readRequiredString(raw, 'id', MAX_ID_CHARS);
+  if (!id || !isSafeInteractiveCardKey(id)) return null;
+  const label = readRequiredString(raw, 'label', MAX_SUBMIT_LABEL_CHARS);
+  if (!label) return null;
+  const description = readOptionalString(raw, 'description', MAX_OPTION_DESCRIPTION_CHARS);
+  if (!description.ok) return null;
+  let tone: InteractiveReviewGateActionTone | undefined;
+  if (Object.hasOwn(raw, 'tone') && raw.tone !== undefined) {
+    if (
+      typeof raw.tone !== 'string' ||
+      !VALID_ACTION_TONES.has(raw.tone as InteractiveReviewGateActionTone)
+    ) {
+      return null;
+    }
+    tone = raw.tone as InteractiveReviewGateActionTone;
+  }
+  return {
+    id,
+    label,
+    ...(description.value !== undefined ? { description: description.value } : {}),
+    ...(tone !== undefined ? { tone } : {}),
+  };
+}
+
+const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> = {
+  kind: 'review-gate',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, REVIEW_GATE_CARD_KEYS)) return null;
+    const runId = readSafeViewId(raw, 'runId');
+    if (!runId) return null;
+    const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+    const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
+    const ticket = readOptionalString(raw, 'ticket', MAX_FIELD_CHARS);
+    const costLabel = readOptionalString(raw, 'costLabel', MAX_BADGE_CHARS);
+    const statusBadge = readOptionalString(raw, 'statusBadge', MAX_BADGE_CHARS);
+    if (!decisionId.ok || !bundleDigest.ok || !ticket.ok || !costLabel.ok || !statusBadge.ok) {
+      return null;
+    }
+
+    let claims: InteractiveReviewClaim[] | undefined;
+    if (Object.hasOwn(raw, 'claims') && raw.claims !== undefined) {
+      if (!Array.isArray(raw.claims) || raw.claims.length > MAX_REVIEW_CLAIMS) return null;
+      const seenClaimIds = new Set<string>();
+      const parsedClaims: InteractiveReviewClaim[] = [];
+      for (const entry of raw.claims) {
+        const claim = validateReviewClaim(entry);
+        if (!claim || seenClaimIds.has(claim.id)) return null;
+        seenClaimIds.add(claim.id);
+        parsedClaims.push(claim);
+      }
+      if (parsedClaims.length > 0) claims = parsedClaims;
+    }
+
+    let derivedDecisionId = decisionId.value;
+    let derivedBundleDigest = bundleDigest.value;
+
+    let rawMedia: InteractiveMediaItem[] | undefined;
+    if (Object.hasOwn(raw, 'media') && raw.media !== undefined) {
+      if (!Array.isArray(raw.media) || raw.media.length > MAX_REVIEW_GATE_MEDIA) return null;
+      const parsedMedia: InteractiveMediaItem[] = [];
+      for (const entry of raw.media) {
+        const item = validateMediaItem(entry);
+        if (!item) return null;
+        // Bind every review-gate thumbnail strictly to the gate's own run and one consistent snapshot scope.
+        if (item.runId !== runId) return null;
+        if (item.decisionId) {
+          if (derivedDecisionId && item.decisionId !== derivedDecisionId) return null;
+          derivedDecisionId = item.decisionId;
+        }
+        if (item.bundleDigest) {
+          if (derivedBundleDigest && item.bundleDigest !== derivedBundleDigest) return null;
+          derivedBundleDigest = item.bundleDigest;
+        }
+        parsedMedia.push(item);
+      }
+      if (parsedMedia.length > 0) rawMedia = parsedMedia;
+    }
+
+    const openTarget = validateOptionalTarget(raw, 'openTarget');
+    if (!openTarget.ok) return null;
+    let resolvedOpenTarget = openTarget.value;
+    if (resolvedOpenTarget?.view === 'run' && resolvedOpenTarget.runId === runId) {
+      if (resolvedOpenTarget.decisionId) {
+        if (derivedDecisionId && resolvedOpenTarget.decisionId !== derivedDecisionId) return null;
+        derivedDecisionId = resolvedOpenTarget.decisionId;
+      }
+      if (resolvedOpenTarget.bundleDigest) {
+        if (derivedBundleDigest && resolvedOpenTarget.bundleDigest !== derivedBundleDigest) {
+          return null;
+        }
+        derivedBundleDigest = resolvedOpenTarget.bundleDigest;
+      }
+      resolvedOpenTarget = {
+        ...resolvedOpenTarget,
+        ...(derivedDecisionId ? { decisionId: derivedDecisionId } : {}),
+        ...(derivedBundleDigest ? { bundleDigest: derivedBundleDigest } : {}),
+      };
+    }
+
+    let media: InteractiveMediaItem[] | undefined;
+    if (rawMedia) {
+      // Retained-run-artifacts contract: review-gate thumbnails must pin to an immutable bundle
+      // digest so refreshing a gate decision cannot swap bytes beneath an earlier card's claims.
+      if (!derivedBundleDigest) return null;
+      media = rawMedia.map((item) => ({
+        ...item,
+        bundleDigest: derivedBundleDigest,
+        ...(derivedDecisionId ? { decisionId: derivedDecisionId } : {}),
+      }));
+    }
+
+    if (
+      !Array.isArray(raw.actions) ||
+      raw.actions.length < 1 ||
+      raw.actions.length > MAX_REVIEW_GATE_ACTIONS
+    ) {
+      return null;
+    }
+    const actions: InteractiveReviewGateAction[] = [];
+    const seenActionIds = new Set<string>();
+    for (const entry of raw.actions) {
+      const action = validateReviewGateAction(entry);
+      if (!action || seenActionIds.has(action.id)) return null;
+      seenActionIds.add(action.id);
+      actions.push(action);
+    }
+
+    return {
+      ...envelope,
+      kind: 'review-gate',
+      runId,
+      ...(derivedDecisionId !== undefined ? { decisionId: derivedDecisionId } : {}),
+      ...(derivedBundleDigest !== undefined ? { bundleDigest: derivedBundleDigest } : {}),
+      ...(ticket.value !== undefined ? { ticket: ticket.value } : {}),
+      ...(costLabel.value !== undefined ? { costLabel: costLabel.value } : {}),
+      ...(statusBadge.value !== undefined ? { statusBadge: statusBadge.value } : {}),
+      ...(claims !== undefined ? { claims } : {}),
+      ...(media !== undefined ? { media } : {}),
+      ...(resolvedOpenTarget !== undefined ? { openTarget: resolvedOpenTarget } : {}),
+      actions,
+    };
+  },
+};
+
+function sanitizeSingleLineReplyField(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function hasConflictingConfirmLabels(
+  confirmLabel: string | undefined,
+  cancelLabel: string | undefined,
+): boolean {
+  const cleanConfirm = confirmLabel ? sanitizeSingleLineReplyField(confirmLabel) : undefined;
+  const cleanCancel = cancelLabel ? sanitizeSingleLineReplyField(cancelLabel) : undefined;
+  if (cleanConfirm && CONFIRM_CANCEL_CONFLICT_RE.test(cleanConfirm)) return true;
+  if (cleanCancel && CANCEL_CONFIRM_CONFLICT_RE.test(cleanCancel)) return true;
+  const normalizedConfirm = (cleanConfirm ?? 'Confirm').toLowerCase();
+  const normalizedCancel = (cleanCancel ?? 'Cancel').toLowerCase();
+  return normalizedConfirm === normalizedCancel;
+}
+
+/**
+ * Resolve visibly distinct, client-owned Confirm / Cancel labels so untrusted prompt text
+ * cannot disguise a Confirm button as Cancel or vice versa.
+ */
+export function resolveConfirmCardLabels(
+  card: Pick<InteractiveConfirmCard, 'confirmLabel' | 'cancelLabel'>,
+): { confirmText: string; cancelText: string } {
+  const rawConfirm = card.confirmLabel
+    ? sanitizeSingleLineReplyField(card.confirmLabel) || undefined
+    : undefined;
+  const rawCancel = card.cancelLabel
+    ? sanitizeSingleLineReplyField(card.cancelLabel) || undefined
+    : undefined;
+  const conflict = hasConflictingConfirmLabels(rawConfirm, rawCancel);
+  const safeConfirm = conflict || !rawConfirm ? undefined : rawConfirm;
+  const safeCancel = conflict || !rawCancel ? undefined : rawCancel;
+
+  const confirmText = !safeConfirm
+    ? 'Confirm'
+    : /^confirm(?:\s|·|$)/i.test(safeConfirm)
+      ? safeConfirm
+      : `Confirm · ${safeConfirm}`;
+  const cancelText = !safeCancel
+    ? 'Cancel'
+    : /^cancel(?:\s|·|$)/i.test(safeCancel)
+      ? safeCancel
+      : `Cancel · ${safeCancel}`;
+  return { confirmText, cancelText };
+}
+
+const CONFIRM_CARD_KIND: InteractiveCardKindSpec<InteractiveConfirmCard> = {
+  kind: 'confirm',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, CONFIRM_CARD_KEYS)) return null;
+    let severity: InteractiveConfirmSeverity | undefined;
+    if (Object.hasOwn(raw, 'severity') && raw.severity !== undefined) {
+      if (
+        typeof raw.severity !== 'string' ||
+        !VALID_CONFIRM_SEVERITIES.has(raw.severity as InteractiveConfirmSeverity)
+      ) {
+        return null;
+      }
+      severity = raw.severity as InteractiveConfirmSeverity;
+    }
+
+    let steps: string[] | undefined;
+    if (Object.hasOwn(raw, 'steps') && raw.steps !== undefined) {
+      if (!Array.isArray(raw.steps) || raw.steps.length > MAX_CONFIRM_STEPS) return null;
+      const parsedSteps: string[] = [];
+      for (const entry of raw.steps) {
+        if (typeof entry !== 'string') return null;
+        const trimmed = entry.trim();
+        if (!trimmed || trimmed.length > MAX_PROMPT_CHARS) return null;
+        parsedSteps.push(trimmed);
+      }
+      if (parsedSteps.length > 0) steps = parsedSteps;
+    }
+
+    const confirmLabel = readOptionalString(raw, 'confirmLabel', MAX_SUBMIT_LABEL_CHARS);
+    const cancelLabel = readOptionalString(raw, 'cancelLabel', MAX_SUBMIT_LABEL_CHARS);
+    const allowEdit = readOptionalBoolean(raw, 'allowEdit');
+    if (!confirmLabel.ok || !cancelLabel.ok || !allowEdit.ok) return null;
+    if (hasConflictingConfirmLabels(confirmLabel.value, cancelLabel.value)) return null;
+
+    return {
+      ...envelope,
+      kind: 'confirm',
+      ...(severity !== undefined ? { severity } : {}),
+      ...(steps !== undefined ? { steps } : {}),
+      ...(confirmLabel.value !== undefined ? { confirmLabel: confirmLabel.value } : {}),
+      ...(cancelLabel.value !== undefined ? { cancelLabel: cancelLabel.value } : {}),
+      ...(allowEdit.value !== undefined ? { allowEdit: allowEdit.value } : {}),
+    };
+  },
+};
+
 const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
   kind: 'navigate',
   parse(raw, envelope) {
@@ -539,7 +1239,15 @@ const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
 
 /** Built-in v1 card kinds registered in the default parser. */
 export const BUILTIN_INTERACTIVE_CARD_KINDS: readonly InteractiveCardKindSpec<NativeInteractiveCard>[] =
-  [CHOICE_CARD_KIND, DISPATCH_CARD_KIND, NAVIGATE_CARD_KIND];
+  [
+    CHOICE_CARD_KIND,
+    DISPATCH_CARD_KIND,
+    NAVIGATE_CARD_KIND,
+    MEDIA_CARD_KIND,
+    DIFF_CARD_KIND,
+    REVIEW_GATE_CARD_KIND,
+    CONFIRM_CARD_KIND,
+  ];
 
 function parseEnvelope(raw: Readonly<Record<string, unknown>>): InteractiveCardEnvelope | null {
   if (
@@ -978,18 +1686,123 @@ export function formatDispatchCardReply(
   return [`Dispatch settings — ${card.title}`, ...lines].join('\n');
 }
 
+/** Format an operator's review-gate action choice as a structured reply (never silently merges/publishes). */
+export function formatReviewGateCardReply(
+  card: InteractiveReviewGateCard,
+  decision: { actionId: string; actionLabel?: string; note?: string },
+): string {
+  const matched = card.actions.find((action) => action.id === decision.actionId);
+  const title = sanitizeSingleLineReplyField(card.title);
+  const actionId = sanitizeSingleLineReplyField(decision.actionId);
+  const label = sanitizeSingleLineReplyField(
+    decision.actionLabel?.trim() || matched?.label || decision.actionId,
+  );
+  const effectiveDecisionId =
+    card.decisionId ??
+    card.media?.find((item) => item.decisionId)?.decisionId ??
+    (card.openTarget?.view === 'run' && card.openTarget.runId === card.runId
+      ? card.openTarget.decisionId
+      : undefined);
+  const effectiveBundleDigest =
+    card.bundleDigest ??
+    card.media?.find((item) => item.bundleDigest)?.bundleDigest ??
+    (card.openTarget?.view === 'run' && card.openTarget.runId === card.runId
+      ? card.openTarget.bundleDigest
+      : undefined);
+  const lines = [`Review gate — ${title} (${card.runId})`, `- Decision: ${label} (${actionId})`];
+  if (effectiveDecisionId)
+    lines.push(`- Decision ID: ${sanitizeSingleLineReplyField(effectiveDecisionId)}`);
+  if (effectiveBundleDigest)
+    lines.push(`- Bundle: ${sanitizeSingleLineReplyField(effectiveBundleDigest)}`);
+  const note = decision.note?.trim();
+  if (note) lines.push(`- Note: ${note}`);
+  return lines.join('\n');
+}
+
+/** Format an operator's confirm-card response as a structured reply for the native session. */
+export function formatConfirmCardReply(
+  card: InteractiveConfirmCard,
+  decision: { decision: 'confirm' | 'cancel'; note?: string },
+): string {
+  const { confirmText, cancelText } = resolveConfirmCardLabels(card);
+  const title = sanitizeSingleLineReplyField(card.title);
+  const label = sanitizeSingleLineReplyField(
+    decision.decision === 'confirm' ? confirmText : cancelText,
+  );
+  const status = decision.decision === 'confirm' ? 'Confirmed' : 'Cancelled';
+  const lines = [`Confirmation — ${title}`, `- Decision: ${status} (${label})`];
+  const note = decision.note?.trim();
+  if (note) lines.push(`- Note: ${note}`);
+  return lines.join('\n');
+}
+
+export type InteractiveCardResponsePayload =
+  | {
+      card: InteractiveChoiceCard;
+      answers: Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>;
+    }
+  | {
+      card: InteractiveDispatchCard;
+      selection: InteractiveDispatchSelection;
+    }
+  | {
+      card: InteractiveReviewGateCard;
+      actionId: string;
+      actionLabel?: string;
+      note?: string;
+    }
+  | {
+      card: InteractiveConfirmCard;
+      decision: 'confirm' | 'cancel';
+      note?: string;
+    };
+
+/** Format any interactive response card decision into a concise operator reply for the native session. */
+export function formatInteractiveCardResponse(response: InteractiveCardResponsePayload): string {
+  if ('answers' in response) {
+    return formatChoiceCardReply(response.card, response.answers);
+  }
+  if ('selection' in response) {
+    return formatDispatchCardReply(response.card, response.selection);
+  }
+  if ('actionId' in response) {
+    return formatReviewGateCardReply(response.card, {
+      actionId: response.actionId,
+      actionLabel: response.actionLabel,
+      note: response.note,
+    });
+  }
+  return formatConfirmCardReply(response.card, {
+    decision: response.decision,
+    note: response.note,
+  });
+}
+
 /** Resolve a typed semantic card target into a Command Center (Web & Desktop) hash route. */
 export function resolveCommandCenterCardTarget(target: InteractiveCardTarget): string {
   switch (target.view) {
     case 'run': {
       const base = `#run/${encodeURIComponent(target.runId)}`;
-      if (target.tab === 'evidence') return `${base}?panel=evidence&tab=evidence`;
-      if (target.tab === 'timeline') return `${base}?panel=timeline`;
-      return base;
+      const params = new URLSearchParams();
+      if (target.tab === 'evidence') {
+        params.set('panel', 'evidence');
+        params.set('tab', 'evidence');
+      } else if (target.tab === 'timeline') {
+        params.set('panel', 'timeline');
+      } else if (target.tab === 'diff') {
+        params.set('tab', 'diff');
+      }
+      if (target.decisionId) params.set('snapshotDecision', target.decisionId);
+      if (target.bundleDigest) params.set('snapshotBundle', target.bundleDigest);
+      const query = params.toString();
+      return query ? `${base}?${query}` : base;
     }
     case 'slot': {
       if (target.tab === 'terminal') {
         return `#terminal/${encodeURIComponent(target.slotId)}`;
+      }
+      if (target.tab === 'diff') {
+        return `#slot/${encodeURIComponent(target.slotId)}?tab=diff`;
       }
       return `#slot/${encodeURIComponent(target.slotId)}`;
     }
@@ -1019,13 +1832,29 @@ export function resolveCompanionCardTarget(target: InteractiveCardTarget): Compa
   switch (target.view) {
     case 'run': {
       const id = encodeURIComponent(target.runId);
-      if (target.tab === 'evidence') return { pathname: `/workspace/run/${id}/evidence` };
-      if (target.tab === 'timeline') return { pathname: `/workspace/run/${id}/timeline` };
-      return { pathname: `/run/${id}` };
+      const params: Record<string, string> = {};
+      if (target.decisionId) {
+        params.evidenceDecision = target.decisionId;
+        if (target.tab === 'evidence') {
+          params.recipeRun = 'decision-evidence';
+        }
+      }
+      if (target.bundleDigest) {
+        params.bundleDigest = target.bundleDigest;
+      }
+      const withParams = (pathname: string): CompanionCardRoute => ({
+        pathname,
+        ...(Object.keys(params).length > 0 ? { params } : {}),
+      });
+      if (target.tab === 'evidence') return withParams(`/workspace/run/${id}/evidence`);
+      if (target.tab === 'timeline') return withParams(`/workspace/run/${id}/timeline`);
+      if (target.tab === 'diff') return withParams(`/workspace/run/${id}/diff`);
+      return withParams(`/run/${id}`);
     }
     case 'slot': {
       const id = encodeURIComponent(target.slotId);
       if (target.tab === 'terminal') return { pathname: `/terminal/${id}` };
+      if (target.tab === 'diff') return { pathname: `/workspace/slot/${id}/diff` };
       return { pathname: `/slot/${id}` };
     }
     case 'devices': {

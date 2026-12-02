@@ -74,13 +74,23 @@ export function prepareNavigationLink(
 /** Apply route changes at their writer, including asynchronous action completions. */
 export function navigateHash(
   destination: string,
-  mode: 'assign' | 'push' | 'replace' = 'assign',
+  mode: 'assign' | 'push' | 'replace' | 'replace-route' = 'assign',
   state: unknown = null,
 ): void {
   const next = navigationHash(destination);
   if (next === location.hash) return;
-  if (mode === 'assign') location.hash = next;
-  else history[mode === 'push' ? 'pushState' : 'replaceState'](state, '', next);
+  if (mode === 'assign') {
+    location.hash = next;
+    return;
+  }
+  history[mode === 'push' ? 'pushState' : 'replaceState'](state, '', next);
+  if (
+    mode === 'replace-route' &&
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function'
+  ) {
+    window.dispatchEvent(new Event('hashchange'));
+  }
 }
 
 /** Replace this entry's private view metadata without changing its URL or shell choices. */

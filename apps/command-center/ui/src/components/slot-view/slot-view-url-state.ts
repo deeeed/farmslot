@@ -15,6 +15,7 @@ export type ReviewDrawerMode = 'primary' | 'recipe';
 export interface SlotViewUrlState {
   slotId: string;
   activity?: 'info';
+  tab?: 'diff';
   runId?: string;
   contextId?: string;
   sessionView?: SlotSessionChoice;
@@ -41,6 +42,7 @@ export function isSlotViewHashForSlot(slotId: string, hash: string = location.ha
 export function slotViewHash(state: SlotViewUrlState): string {
   const params = new URLSearchParams();
   if (state.activity === 'info') params.set('activity', 'info');
+  if (state.tab === 'diff') params.set('tab', 'diff');
   if (state.runId) params.set('runId', state.runId);
   if (state.contextId) params.set('contextId', state.contextId);
   slotSessionField.write(params, state.sessionView ?? 'worker');

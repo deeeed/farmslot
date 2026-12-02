@@ -46,16 +46,12 @@ import {
   copilotHandoffRoute,
 } from '../../lib/copilot-handoff';
 import { diffArtifactCandidate } from '../../lib/diff';
-import { gateReviewHref, openHumanGateDecision } from '../../lib/gate-review';
+import { gateReviewHref } from '../../lib/gate-review';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
 import { getResourceCache } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import { assertNativeRunReady, retryNativeRuns } from '../../lib/run-collections';
-import {
-  runWorkspaceDiffValue,
-  selectSlotCompareTarget,
-  summarizeSlotWorkspaceGates,
-} from '../../lib/slot-workspace';
+import { runWorkspaceDiffValue, selectSlotCompareTarget } from '../../lib/slot-workspace';
 import {
   effectiveTaskProgressForRun,
   fallbackTaskProgressSummary,
@@ -108,6 +104,10 @@ import { runDetailStyles as styles } from './styles/run-detail.styles';
 import { retryRunDetailReads, runDetailReadObservations } from './run-detail-reads';
 import {
   assertRunEvidenceReady,
+  isPinnedHistoricalEvidence,
+  resolvePinnedRunEvidenceDisplay,
+  resolvePinnedWorkspaceGateDecisions,
+  resolveRunEvidencePin,
   runAcceptanceEvidenceHref,
   runEvidenceQuery,
 } from './run-evidence';
@@ -117,15 +117,29 @@ import { useRunDetailRun } from './use-run-detail-run';
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
 export default function RunDetailScreen() {
-  const { id, runId, recipeRun, artifact, workspace, decisionKind } = useLocalSearchParams<{
+  const {
+    id,
+    runId,
+    recipeRun,
+    artifact,
+    workspace,
+    decisionKind,
+    evidenceDecision,
+    bundleDigest,
+  } = useLocalSearchParams<{
     id?: string | string[];
     runId?: string | string[];
     recipeRun?: string | string[];
     artifact?: string | string[];
     workspace?: string | string[];
     decisionKind?: string | string[];
+    evidenceDecision?: string | string[];
+    bundleDigest?: string | string[];
   }>();
   const resolvedRunId = routeParamString(id) || routeParamString(runId);
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
+  const requestedDecisionId = routeParamString(evidenceDecision).trim() || null;
+  const requestedBundleDigest = routeParamString(bundleDigest).trim() || null;
   const reviewPackageTab = useReviewPackageTab();
   const isTimelineTab = reviewPackageTab === 'timeline';
   const insets = useSafeAreaInsets();
@@ -143,9 +157,34 @@ export default function RunDetailScreen() {
   const { runQuery, runObservation, runActionable, listObservation, fromList, run, row } =
     useRunDetailRun(resolvedRunId);
   const outputReview = useMemo(() => pendingOutputReview(run), [run]);
+  const evidencePin = useMemo(
+    () => resolveRunEvidencePin(run, requestedDecisionId, requestedBundleDigest),
+    [run, requestedDecisionId, requestedBundleDigest],
+  );
+  const pinnedEvidenceParams = useMemo(() => {
+    const out: Record<string, string> = {};
+    const effectiveDecision =
+      evidencePin.status === 'decision' ? evidencePin.decision.id : requestedDecisionId;
+    const effectiveBundle =
+      evidencePin.status === 'decision' || evidencePin.status === 'run-output'
+        ? evidencePin.bundleDigest
+        : requestedBundleDigest;
+    if (effectiveDecision) {
+      out.evidenceDecision = effectiveDecision;
+    }
+    if (effectiveBundle) out.bundleDigest = effectiveBundle;
+    return out;
+  }, [evidencePin, requestedBundleDigest, requestedDecisionId]);
   const recipeQuery = useMemo(
-    () => runEvidenceQuery(resolvedRunId, run, requestedRecipeRunId),
-    [resolvedRunId, run, requestedRecipeRunId],
+    () =>
+      runEvidenceQuery(
+        resolvedRunId,
+        run,
+        requestedRecipeRunId,
+        requestedDecisionId,
+        requestedBundleDigest,
+      ),
+    [resolvedRunId, run, requestedRecipeRunId, requestedDecisionId, requestedBundleDigest],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const evidenceCache = getResourceCache();
@@ -210,38 +249,74 @@ export default function RunDetailScreen() {
   );
 
   const evidencePending = run ? runEvidencePending(run) : false;
+  const hasExplicitPin = Boolean(requestedDecisionId || requestedBundleDigest);
+  const pinnedHistorical = isPinnedHistoricalEvidence(run, evidencePin);
+  const pinnedDisplay = useMemo(
+    () =>
+      resolvePinnedRunEvidenceDisplay({
+        pin: evidencePin,
+        recordedEvidence,
+        recipeLoaded: Boolean(recipeObservation.data),
+        recipeError: recipeObservation.status === 'error',
+      }),
+    [evidencePin, recipeObservation.data, recipeObservation.status, recordedEvidence],
+  );
+  const pinnedActive = pinnedDisplay.pinnedActive;
+  const pinnedUnavailableReason = pinnedDisplay.unavailableReason;
+  const pinnedAwaitingReport = pinnedDisplay.awaitingReport;
+  const pinnedManifest = pinnedDisplay.manifest;
   const evidenceModel = useMemo(
     () =>
       createEvidenceReviewModel({
         context: 'run-detail',
-        reportSnapshot: outputReview?.payload,
-        comparisonSnapshot: recordedEvidence?.comparisonSnapshot,
-        artifacts: run ? extractRunArtifactManifest(run) : [],
+        reportSnapshot: pinnedActive
+          ? evidencePin.status === 'decision' &&
+            evidencePin.decision.payload?.kind === 'output-review'
+            ? evidencePin.decision.payload
+            : undefined
+          : outputReview?.payload,
+        comparisonSnapshot: pinnedUnavailableReason
+          ? undefined
+          : recordedEvidence?.comparisonSnapshot,
+        artifacts: pinnedUnavailableReason
+          ? []
+          : pinnedActive
+            ? (pinnedManifest ?? [])
+            : run
+              ? extractRunArtifactManifest(run)
+              : [],
         criterionSourceUrl: run?.links?.find((link) => link.label === 'Jira')?.url,
-        package: recordedEvidence?.input,
+        package: pinnedUnavailableReason ? undefined : recordedEvidence?.input,
         contractVersion: recordedEvidence?.contractVersion,
         visualReviewAuthority: recordedEvidence?.visualReviewAuthority,
         visualReviewContext: recordedEvidence?.visualReviewContext,
         readErrors: recordedEvidence?.errors,
-        evidencePending,
+        evidencePending: pinnedActive ? false : evidencePending,
         artifactPrefix: recordedEvidence?.artifactPrefix,
         packagePath: recordedEvidence?.packagePath,
         ledger: acceptanceStatus,
         criteria: acceptanceCriteria ?? undefined,
-        report: recordedEvidence?.report,
+        report: pinnedUnavailableReason ? undefined : recordedEvidence?.report,
       }),
     [
       acceptanceCriteria,
       acceptanceStatus,
+      evidencePin,
       outputReview,
+      pinnedActive,
+      pinnedManifest,
+      pinnedUnavailableReason,
       recordedEvidence,
       run?.output,
       evidencePending,
     ],
   );
   const runResults = useMemo(
-    () => (run ? runResultsSummary(run, extractRunArtifactManifest(run).length) : null),
-    [run],
+    () =>
+      run && !pinnedHistorical && !pinnedUnavailableReason && !pinnedAwaitingReport
+        ? runResultsSummary(run, extractRunArtifactManifest(run).length)
+        : null,
+    [pinnedAwaitingReport, pinnedHistorical, pinnedUnavailableReason, run],
   );
   const outputReport = useRunOutputReport({
     evidenceModel,
@@ -347,7 +422,11 @@ export default function RunDetailScreen() {
     () => effectiveTaskProgressForRun(run, taskProgress) ?? null,
     [run, taskProgress],
   );
-  const workspaceGates = useMemo(() => (run ? summarizeSlotWorkspaceGates(run) : []), [run]);
+  const pinnedGateDecisions = useMemo(
+    () => resolvePinnedWorkspaceGateDecisions(run, evidencePin, hasExplicitPin),
+    [run, evidencePin, hasExplicitPin],
+  );
+  const workspaceGates = pinnedGateDecisions.workspaceGates;
   const activeDiffValue = useMemo(
     () => (run ? runWorkspaceDiffValue(run, workspaceGates[0] ?? null) : '-'),
     [run, workspaceGates],
@@ -497,16 +576,30 @@ export default function RunDetailScreen() {
     });
     await recordVisualClaimReview(client, run.id, evidenceModel, id, verdict, reason);
   };
-  const openAcceptanceEvidence = (criterionId: string, path: string) =>
+  const openAcceptanceEvidence = (criterionId: string, path: string) => {
+    if (evidencePin.status === 'unavailable') return;
     router.push(
-      runAcceptanceEvidenceHref(run, criterionId, path, selectedRecipeRunId, requestedRecipeRunId),
+      runAcceptanceEvidenceHref(
+        run,
+        criterionId,
+        path,
+        selectedRecipeRunId,
+        requestedRecipeRunId,
+        requestedDecisionId,
+        requestedBundleDigest,
+      ),
     );
+  };
   const openRunEvidenceArtifact = (
     artifactPath?: string,
     recipeRunId?: string | null,
     filter?: ReturnType<typeof artifactFilterParamForWorkspaceNav>,
   ) => {
-    const recipeRunParam = recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM;
+    if (evidencePin.status === 'unavailable') return;
+    const recipeRunParam =
+      pinnedEvidenceParams.evidenceDecision && !recipeRunId
+        ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
+        : (recipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM);
     if (artifactPath && diffArtifactCandidate([{ path: artifactPath }])) {
       router.push({
         pathname: '/workspace/run/[runId]/diff',
@@ -515,6 +608,7 @@ export default function RunDetailScreen() {
           ...diffRouteContext,
           path: artifactPath,
           recipeRun: recipeRunParam,
+          ...pinnedEvidenceParams,
         },
       });
       return;
@@ -533,6 +627,7 @@ export default function RunDetailScreen() {
         runId: run.id,
         ...targetRouteContext(targetWorkspaceForArtifactRoute(recipeRunParam, targetFilter)),
         recipeRun: recipeRunParam,
+        ...pinnedEvidenceParams,
         ...(targetFilter ? { filter: targetFilter } : {}),
         ...(artifactPath ? { artifact: artifactPath } : {}),
       },
@@ -548,6 +643,7 @@ export default function RunDetailScreen() {
           runId: run.id,
           decisionId,
           ...routeContext,
+          ...pinnedEvidenceParams,
           ...(workspaceRecipeRunId ? { recipeRun: workspaceRecipeRunId } : {}),
           ...(focusedArtifactPath ? { artifact: focusedArtifactPath } : {}),
         },
@@ -566,10 +662,14 @@ export default function RunDetailScreen() {
     });
   };
   const reviewPackageActiveTab = isTimelineTab ? 'timeline' : 'evidence';
-  const openGate = openHumanGateDecision(run);
-  const standaloneDecisions = (run.decisions ?? []).filter(
-    (decision) => workspaceDecisionKind(decision) === 'retrospective',
-  );
+  const openGate = pinnedGateDecisions.openGate;
+  const standaloneDecisions = hasExplicitPin
+    ? pinnedGateDecisions.retroDecision
+      ? [pinnedGateDecisions.retroDecision]
+      : []
+    : (run.decisions ?? []).filter(
+        (decision) => workspaceDecisionKind(decision) === 'retrospective',
+      );
 
   const reviewStatus = humanGateBlockingReason(run);
   const terminal = runTerminalView(run);
@@ -688,6 +788,7 @@ export default function RunDetailScreen() {
                     ),
                   ),
                   recipeRun: workspaceRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                  ...pinnedEvidenceParams,
                   artifact: focusedArtifactPath,
                   filter:
                     artifactFilterParamForArtifactPath(focusedArtifactPath) ??
@@ -706,6 +807,7 @@ export default function RunDetailScreen() {
                   runId: run.id,
                   ...targetRouteContext('recipe'),
                   recipeRun: recipeTarget,
+                  ...pinnedEvidenceParams,
                   filter: artifactFilterParamForWorkspaceNav('recipe'),
                   ...(shouldPreserveArtifactForRecipeContext(recipeTarget, focusedArtifactPath)
                     ? { artifact: focusedArtifactPath }
@@ -714,7 +816,7 @@ export default function RunDetailScreen() {
               });
             }}
             onOpenDiff={() =>
-              activeDiffValue === '-' && run.slotId
+              !hasExplicitPin && activeDiffValue === '-' && run.slotId
                 ? router.push({
                     pathname: '/workspace/slot/[slotId]/diff',
                     params: {
@@ -728,6 +830,7 @@ export default function RunDetailScreen() {
                     params: {
                       runId: run.id,
                       ...diffRouteContext,
+                      ...pinnedEvidenceParams,
                       ...(focusedArtifactIsDiff ? { path: focusedArtifactPath } : {}),
                       recipeRun: workspaceRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
                     },
@@ -787,7 +890,20 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        {reviewPackageActiveTab === 'evidence' && runResults?.shouldRender ? (
+        {reviewPackageActiveTab === 'evidence' && pinnedUnavailableReason ? (
+          <View style={styles.section} testID="companion-pinned-evidence-unavailable">
+            <Text style={styles.errorText}>{pinnedUnavailableReason}</Text>
+          </View>
+        ) : reviewPackageActiveTab === 'evidence' && pinnedAwaitingReport ? (
+          <View style={styles.section} testID="companion-pinned-evidence-loading">
+            <Text style={baseStyles.textSecondary}>Loading pinned evidence snapshot…</Text>
+          </View>
+        ) : null}
+
+        {reviewPackageActiveTab === 'evidence' &&
+        !pinnedUnavailableReason &&
+        !pinnedAwaitingReport &&
+        runResults?.shouldRender ? (
           <RunResultsCard
             summary={runResults}
             hasReport={Boolean(run.output?.reportPath)}
@@ -797,9 +913,12 @@ export default function RunDetailScreen() {
           />
         ) : null}
 
-        {reviewPackageActiveTab === 'evidence' ? (
+        {reviewPackageActiveTab === 'evidence' &&
+        !pinnedUnavailableReason &&
+        !pinnedAwaitingReport ? (
           <RunReviewWorkspaceSummary
             run={run}
+            artifactManifest={pinnedManifest}
             gates={workspaceGates}
             gatewayUrl={gatewayUrl}
             artifactAuthHeaders={artifactAuthHeaders}
@@ -826,6 +945,7 @@ export default function RunDetailScreen() {
                 params: {
                   runId: run.id,
                   ...targetRouteContext('recipe'),
+                  ...pinnedEvidenceParams,
                   recipeRun: recipeTarget,
                   filter: artifactFilterParamForWorkspaceNav('recipe'),
                   ...(shouldPreserveArtifactForRecipeContext(recipeTarget, focusedArtifactPath)
@@ -835,7 +955,7 @@ export default function RunDetailScreen() {
               });
             }}
             onOpenDiff={() =>
-              activeDiffValue === '-' && run.slotId
+              !hasExplicitPin && activeDiffValue === '-' && run.slotId
                 ? router.push({
                     pathname: '/workspace/slot/[slotId]/diff',
                     params: { slotId: run.slotId, ...diffRouteContext },
@@ -845,6 +965,7 @@ export default function RunDetailScreen() {
                     params: {
                       runId: run.id,
                       ...diffRouteContext,
+                      ...pinnedEvidenceParams,
                       ...(focusedArtifactIsDiff && focusedArtifactPath
                         ? { path: focusedArtifactPath }
                         : {}),

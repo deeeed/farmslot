@@ -49,6 +49,7 @@ import {
   isRecoveryEpochCurrent,
   waitForRecoveryHydration,
 } from '../../utils/reconnect.js';
+import { parseHashRoute } from '../../utils/url-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { gatewayContentMediaUrl } from '../shared/gateway-media-src.js';
 import { type LightboxItem, type LightboxPair } from '../shared/media-lightbox-types.js';
@@ -288,12 +289,21 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
 
   private _branchRead?: symbol;
   private _loadedSourceIdentity?: string;
+  private _snapshotPinKey(): string {
+    const hashParams = parseHashRoute(typeof location === 'undefined' ? '' : location.hash).params;
+    return JSON.stringify([
+      hashParams.get('snapshotDecision') ?? '',
+      hashParams.get('snapshotBundle') ?? '',
+    ]);
+  }
+
   private get sourceIdentity(): string {
     return JSON.stringify([
       this.runId,
       this.slotId,
       this._gateDecision?.id,
       this._payload?.prPackage?.packageHash,
+      this._snapshotPinKey(),
     ]);
   }
 
@@ -444,6 +454,15 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       this._lightboxRecipeRunId = hashState.lightboxRecipeRunId ?? null;
       if (hashState.recipePackageEvidenceCollapsed !== undefined) {
         this._recipePackageEvidenceCollapsed = hashState.recipePackageEvidenceCollapsed;
+      }
+      if (
+        this._loadedSourceIdentity !== undefined &&
+        this._loadedSourceIdentity !== this.sourceIdentity
+      ) {
+        // Navigating between an unpinned open gate and a pinned snapshot URL must invalidate any
+        // in-flight live Git diff read and re-run source reconciliation in updated().
+        this._branchRead = undefined;
+        this.requestUpdate();
       }
     } finally {
       this._suppressHashSync = false;
@@ -854,6 +873,36 @@ export abstract class ReadyWorkspaceActionPresenter extends ReadyWorkspaceState 
       }
     };
     try {
+      const hashParams = parseHashRoute(
+        typeof location === 'undefined' ? '' : location.hash,
+      ).params;
+      if (hashParams.has('snapshotDecision') || hashParams.has('snapshotBundle')) {
+        // Explicit snapshot pin: verify the pinned package diff via diffHash and fail closed
+        // instead of falling back to the slot's live Git diff.
+        this._diffLoading = true;
+        const text = await this._packageDiffText(true);
+        if (!current()) return;
+        if (typeof text === 'string') {
+          this._heldDiff = text;
+          this._diffError = '';
+          this._diffFiles = heldDiffFiles(text);
+          this._branchDiffLoaded = true;
+          selectInitialFile();
+        } else {
+          this._heldDiff = undefined;
+          this._diffFiles = [];
+          this._diffTestPatterns = null;
+          this._selectedFile = '';
+          this._fileDiff = '';
+          this._diffError =
+            text === CONTENT_MISMATCH
+              ? PACKAGE_DIFF_MISMATCH
+              : 'The pinned gate package diff is unavailable.';
+        }
+        this._recoveryPhase = 'live';
+        this._recoveryMessage = '';
+        return;
+      }
       const held = await this._showPackageDiff(false);
       if (!current()) return;
       this._diffLoading = !held;

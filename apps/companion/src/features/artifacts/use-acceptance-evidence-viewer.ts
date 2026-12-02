@@ -8,7 +8,11 @@ import type { EvidenceAcceptanceReview } from '../../components/EvidenceAcOverla
 import type { MediaViewerItem } from '../../components/MediaViewer';
 import { useRunAcceptance } from '../../hooks/useRunAcceptance';
 import { acceptanceEvidenceViewer } from '../../lib/acceptance-evidence';
-import { type ArtifactHttpHeaders, artifactUrl } from '../../lib/artifact-url';
+import {
+  type ArtifactHttpHeaders,
+  artifactUrl,
+  CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+} from '../../lib/artifact-url';
 import { recordedEvidenceArtifactUrl } from '../../lib/evidence-media-items';
 import type { GatewayClient } from '../../lib/gateway-client';
 
@@ -21,6 +25,8 @@ export interface AcceptanceEvidenceViewerInput {
   evidencePath: string;
   recipeRunId?: string;
   decisionId?: string;
+  bundleDigest?: string;
+  disabled?: boolean;
   gatewayUrl: string;
   authHeaders: ArtifactHttpHeaders;
 }
@@ -34,10 +40,11 @@ export interface AcceptanceEvidenceViewerInput {
 export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput) {
   const { client, run, criterionId, evidencePath, gatewayUrl, authHeaders } = input;
   const router = useRouter();
-  const active = Boolean(criterionId && evidencePath);
+  const active = Boolean(!input.disabled && criterionId && evidencePath);
   const acceptance = useRunAcceptance(client, active ? run : null, {
     recipeRunId: input.recipeRunId,
     decisionId: input.decisionId,
+    bundleDigest: input.bundleDigest,
   });
   const [open, setOpen] = useState(active);
 
@@ -51,11 +58,34 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
     (decision) => decision.id === input.decisionId && decision.payload?.kind === 'ready',
   )?.id;
   const resolveArtifactUrl = useCallback(
-    (path: string) =>
-      acceptance.evidenceModel?.report
+    (path: string) => {
+      if (input.bundleDigest) {
+        const isTaskRelative = acceptance.evidenceModel?.report?.artifactManifest.some(
+          (entry) => entry.path === path,
+        );
+        return artifactUrl(
+          gatewayUrl,
+          runId,
+          path,
+          isTaskRelative
+            ? CURRENT_ARTIFACTS_RECIPE_RUN_PARAM
+            : (acceptance.recipeRunId ?? input.recipeRunId ?? undefined),
+          undefined,
+          input.bundleDigest,
+        );
+      }
+      return acceptance.evidenceModel?.report
         ? recordedEvidenceArtifactUrl(gatewayUrl, runId, acceptance.evidenceModel, path)
-        : artifactUrl(gatewayUrl, runId, path, acceptance.recipeRunId ?? undefined),
-    [acceptance.evidenceModel, acceptance.recipeRunId, gatewayUrl, runId],
+        : artifactUrl(gatewayUrl, runId, path, acceptance.recipeRunId ?? undefined);
+    },
+    [
+      acceptance.evidenceModel,
+      acceptance.recipeRunId,
+      gatewayUrl,
+      input.bundleDigest,
+      input.recipeRunId,
+      runId,
+    ],
   );
   const viewer = useMemo(
     () =>

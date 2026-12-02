@@ -5,22 +5,35 @@ import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import type {
+  InteractiveCardTarget,
   InteractiveChoiceCard,
+  InteractiveConfirmCard,
+  InteractiveDiffCard,
   InteractiveDispatchCard,
+  InteractiveMediaCard,
+  InteractiveMediaItem,
   InteractiveNavigateCard,
+  InteractiveReviewGateCard,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
+
+const pressHandlers = new Map<string, () => void>();
+const imageLoadHandlers = new Map<string, () => void>();
+const imageErrorHandlers = new Map<string, () => void>();
+const imageReadFailureHandlers = new Map<string, (reason: 'mismatch' | 'unavailable') => void>();
 
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   value?: string;
   placeholder?: string;
+  onPress?: () => void;
 }
 
 function primitive(tag: string) {
-  return ({ children, testID, value, placeholder }: PrimitiveProps) =>
-    React.createElement(
+  return ({ children, testID, value, placeholder, onPress }: PrimitiveProps) => {
+    if (testID && onPress) pressHandlers.set(testID, onPress);
+    return React.createElement(
       tag,
       {
         'data-testid': testID,
@@ -29,15 +42,43 @@ function primitive(tag: string) {
       },
       children,
     );
+  };
 }
 
 mock.module('react-native', {
   namedExports: {
+    Modal: primitive('div'),
     Pressable: primitive('button'),
-    StyleSheet: { create: (styles: unknown) => styles },
+    ScrollView: primitive('div'),
+    StyleSheet: {
+      create: (styles: unknown) => styles,
+      absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+    },
     Text: primitive('span'),
     TextInput: primitive('input'),
     View: primitive('div'),
+  },
+});
+mock.module('../../../components/ArtifactImage', {
+  namedExports: {
+    ArtifactImage: ({
+      uri,
+      artifact,
+      onLoad,
+      onError,
+      onReadFailure,
+    }: {
+      uri: string;
+      artifact: { path: string };
+      onLoad?: () => void;
+      onError?: () => void;
+      onReadFailure?: (reason: 'mismatch' | 'unavailable') => void;
+    }) => {
+      if (onLoad) imageLoadHandlers.set(artifact.path, onLoad);
+      if (onError) imageErrorHandlers.set(artifact.path, onError);
+      if (onReadFailure) imageReadFailureHandlers.set(artifact.path, onReadFailure);
+      return React.createElement('img', { src: uri, alt: artifact.path });
+    },
   },
 });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {
@@ -58,12 +99,13 @@ mock.module('../../review-dispatch/ReviewDispatchPicker', {
 });
 
 async function loadNativeInteractiveCard() {
-  const { NativeInteractiveCard } = await import('./NativeInteractiveCard');
-  return NativeInteractiveCard;
+  const { buildCompanionMediaArtifactUrl, NativeInteractiveCard } =
+    await import('./NativeInteractiveCard');
+  return { buildCompanionMediaArtifactUrl, NativeInteractiveCard };
 }
 
 test('renders open choice card with options, recommended pill, custom input, and dismiss button', async () => {
-  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
   const card: InteractiveChoiceCard = {
     kind: 'choice',
     title: 'Choose deploy track',
@@ -105,7 +147,7 @@ test('renders open choice card with options, recommended pill, custom input, and
 });
 
 test('renders dispatch card pre-seeded with project, task, flow, and runner/model/effort picker', async () => {
-  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
   const card: InteractiveDispatchCard = {
     kind: 'dispatch',
     title: 'Dispatch PR review',
@@ -135,7 +177,7 @@ test('renders dispatch card pre-seeded with project, task, flow, and runner/mode
 });
 
 test('renders compact queued, submitted, dismissed, and replaced lifecycle receipts', async () => {
-  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
   const card: InteractiveChoiceCard = {
     kind: 'choice',
     title: 'Choose mode',
@@ -187,7 +229,7 @@ test('renders compact queued, submitted, dismissed, and replaced lifecycle recei
 });
 
 test('renders navigate card with typed semantic links resolved for Companion', async () => {
-  const NativeInteractiveCard = await loadNativeInteractiveCard();
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
   const card: InteractiveNavigateCard = {
     kind: 'navigate',
     title: 'Inspect run evidence',
@@ -218,4 +260,275 @@ test('renders navigate card with typed semantic links resolved for Companion', a
   assert.match(markup, /Open PR board/);
   assert.match(markup, /companion-interactive-link-6:0-0/);
   assert.match(markup, /Dismiss/);
+});
+
+test('renders media card with pinned artifact URLs and opens tapped video item own run (not card openTarget)', async () => {
+  const { buildCompanionMediaArtifactUrl, NativeInteractiveCard } =
+    await loadNativeInteractiveCard();
+  pressHandlers.clear();
+  const digestA = 'a'.repeat(64);
+  const digestB = 'b'.repeat(64);
+  const shaB = 'f'.repeat(64);
+  const card: InteractiveMediaCard = {
+    kind: 'media',
+    title: 'Captured visual proof',
+    detail: 'Screenshots from iPhone 16 Pro simulator.',
+    items: [
+      {
+        kind: 'image',
+        label: 'After screenshot',
+        caption: 'Fresh price banner hidden',
+        runId: 'run-A',
+        artifactPath: 'artifacts/after.png',
+        bundleDigest: digestA,
+        decisionId: 'dec-A',
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-B',
+        artifactPath: 'artifacts/walkthrough.mp4',
+        bundleDigest: digestB,
+        decisionId: 'dec-B',
+        sha256: shaB,
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-A', tab: 'evidence' },
+  };
+
+  // Pinned media URL includes explicit task-relative recipeRunId=current-artifacts + bundleDigest + decisionId + sha256.
+  const pinnedVideoUrl = buildCompanionMediaArtifactUrl('wss://gw.example:7777/ws', card.items[1]!);
+  assert.match(pinnedVideoUrl, /recipeRunId=current-artifacts/);
+  assert.match(pinnedVideoUrl, new RegExp(`bundleDigest=${digestB}`));
+  assert.match(pinnedVideoUrl, /decisionId=dec-B/);
+  assert.match(pinnedVideoUrl, new RegExp(`v=${shaB}`));
+
+  // Unpinned media items still include recipeRunId=current-artifacts so task-relative paths never remap.
+  const unpinnedUrl = buildCompanionMediaArtifactUrl('wss://gw.example:7777/ws', {
+    kind: 'image',
+    label: 'Unpinned shot',
+    runId: 'run-A',
+    artifactPath: 'artifacts/after.png',
+  });
+  assert.match(unpinnedUrl, /recipeRunId=current-artifacts/);
+
+  const openedMedia: InteractiveMediaItem[] = [];
+  const navigatedTargets: InteractiveCardTarget[] = [];
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '7:0',
+      gatewayUrl: 'wss://gw.example:7777/ws',
+      onOpenMediaItem: (item) => openedMedia.push(item),
+      onNavigate: (target) => navigatedTargets.push(target),
+    }),
+  );
+
+  assert.match(markup, /MEDIA/);
+  assert.match(markup, /2 ITEMS/);
+  assert.match(markup, /After screenshot/);
+  assert.match(markup, /Walkthrough clip/);
+  assert.match(markup, /https:\/\/gw\.example:7777\/api\/run-artifact\?runId=run-A/);
+  assert.match(markup, /recipeRunId=current-artifacts/);
+  assert.match(markup, new RegExp(`bundleDigest=${digestA}`));
+  assert.match(markup, /decisionId=dec-A/);
+  assert.match(markup, /companion-interactive-media-open-7:0/);
+  assert.match(markup, /Open evidence/);
+  // ArtifactImage wires onLoad (reconnect recovery), onError, and onReadFailure so failures recover automatically.
+  assert.equal(typeof imageLoadHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageErrorHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageReadFailureHandlers.get('artifacts/after.png'), 'function');
+
+  // Tapping the Run B video tile passes exact pinned snapshot metadata to onOpenMediaItem (NOT Run A's openTarget).
+  pressHandlers.get('companion-interactive-media-item-7:0-1')?.();
+  assert.equal(openedMedia.length, 1);
+  assert.equal(openedMedia[0]?.runId, 'run-B');
+  assert.equal(openedMedia[0]?.artifactPath, 'artifacts/walkthrough.mp4');
+  assert.equal(openedMedia[0]?.bundleDigest, digestB);
+  assert.equal(openedMedia[0]?.decisionId, 'dec-B');
+  assert.equal(openedMedia[0]?.sha256, shaB);
+  assert.equal(navigatedTargets.length, 0);
+
+  // Without onOpenMediaItem, tapping the Run B video tile navigates to Run B's evidence (never Run A).
+  pressHandlers.clear();
+  renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '7b:0',
+      gatewayUrl: 'wss://gw.example:7777/ws',
+      onNavigate: (target) => navigatedTargets.push(target),
+    }),
+  );
+  pressHandlers.get('companion-interactive-media-item-7b:0-1')?.();
+  assert.deepEqual(navigatedTargets[0], { view: 'run', runId: 'run-B', tab: 'evidence' });
+
+  // Card-level footer button still uses card.openTarget (Run A).
+  pressHandlers.get('companion-interactive-media-open-7b:0')?.();
+  assert.deepEqual(navigatedTargets[1], { view: 'run', runId: 'run-A', tab: 'evidence' });
+});
+
+test('renders diff card with summary stats, file rows, and Open full diff button', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const card: InteractiveDiffCard = {
+    kind: 'diff',
+    title: 'Interactive cards v1.1 diff',
+    summary: { filesChanged: 2, additions: 54, deletions: 8 },
+    files: [
+      {
+        path: 'packages/protocol/src/interactive-cards.ts',
+        additions: 44,
+        deletions: 6,
+        status: 'modified',
+        snippet: '@@ -1,2 +1,3 @@\n+export interface InteractiveDiffCard {}',
+      },
+      {
+        path: 'apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx',
+        additions: 10,
+        deletions: 2,
+        status: 'added',
+      },
+    ],
+    openTarget: { view: 'run', runId: 'run-2658', tab: 'diff' },
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '8:0',
+    }),
+  );
+
+  assert.match(markup, /DIFF/);
+  assert.match(markup, /2 files/);
+  assert.match(markup, /\+54/);
+  assert.match(markup, /-8/);
+  assert.match(markup, /packages\/protocol\/src\/interactive-cards\.ts/);
+  assert.match(markup, /companion-interactive-diff-open-8:0/);
+  assert.match(markup, /Open full diff/);
+});
+
+test('renders review-gate card with cost pill, claim verdict chips, pinned thumbnails, and action buttons', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const gateDigest = 'd'.repeat(64);
+  const card: InteractiveReviewGateCard = {
+    kind: 'review-gate',
+    title: 'Human review gate — PR #2658',
+    runId: 'run-2658',
+    decisionId: 'dec-2658',
+    bundleDigest: gateDigest,
+    ticket: 'FS-73',
+    costLabel: '$0.53',
+    statusBadge: 'human-gating',
+    claims: [
+      { id: 'c1', label: 'Protocol tests green', verdict: 'proven' },
+      { id: 'c2', label: 'Mobile visual check', verdict: 'awaiting-review' },
+      { id: 'c3', label: 'No regression', verdict: 'failed' },
+    ],
+    media: [
+      {
+        kind: 'image',
+        label: 'After proof',
+        runId: 'run-2658',
+        artifactPath: 'artifacts/after.png',
+      },
+    ],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-fix', label: 'Request fix', tone: 'danger' },
+      { id: 'hold', label: 'Hold', tone: 'neutral' },
+    ],
+  };
+
+  pressHandlers.clear();
+  imageErrorHandlers.clear();
+  const gateNavigated: InteractiveCardTarget[] = [];
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '9:0',
+      gatewayUrl: 'wss://gw.example:7777/ws',
+      onNavigate: (target) => gateNavigated.push(target),
+    }),
+  );
+
+  assert.match(markup, /REVIEW GATE/);
+  assert.match(markup, /\$0\.53/);
+  assert.match(markup, /human-gating/);
+  assert.match(markup, /Protocol tests green/);
+  assert.match(markup, /Mobile visual check/);
+  assert.match(markup, /recipeRunId=current-artifacts/);
+  assert.match(markup, new RegExp(`bundleDigest=${gateDigest}`));
+  assert.match(markup, /decisionId=dec-2658/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-approve/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-request-fix/);
+  assert.match(markup, /companion-interactive-gate-action-9:0-hold/);
+  assert.match(markup, /companion-interactive-gate-open-9:0/);
+
+  // ArtifactImage receives both onError and onReadFailure so native image errors and SHA-256/read failures surface unavailable state.
+  assert.equal(typeof imageErrorHandlers.get('artifacts/after.png'), 'function');
+  assert.equal(typeof imageReadFailureHandlers.get('artifacts/after.png'), 'function');
+
+  // Pressing Open evidence preserves the gate's decisionId and bundleDigest snapshot on navigation.
+  pressHandlers.get('companion-interactive-gate-open-9:0')?.();
+  assert.deepEqual(gateNavigated, [
+    {
+      view: 'run',
+      runId: 'run-2658',
+      tab: 'evidence',
+      decisionId: 'dec-2658',
+      bundleDigest: gateDigest,
+    },
+  ]);
+});
+
+test('renders confirm card with visibly distinct Confirm/Cancel verbs and sanitizes swapped labels', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const card: InteractiveConfirmCard = {
+    kind: 'confirm',
+    title: 'Rebase worktree onto origin/main',
+    detail: 'Rewrites local branch history.',
+    severity: 'warning',
+    steps: ['Fetch origin/main', 'Rebase branch cleanly'],
+    confirmLabel: 'Proceed',
+    cancelLabel: 'Abort',
+    allowEdit: true,
+  };
+
+  const markup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '10:0',
+    }),
+  );
+
+  assert.match(markup, /CONFIRM/);
+  assert.match(markup, /WARNING/);
+  assert.match(markup, /Fetch origin\/main/);
+  assert.match(markup, /Rebase branch cleanly/);
+  assert.match(markup, /companion-interactive-confirm-note-10:0/);
+  assert.match(markup, /companion-interactive-confirm-accept-10:0/);
+  assert.match(markup, /companion-interactive-confirm-cancel-10:0/);
+  assert.match(markup, /Confirm · Proceed/);
+  assert.match(markup, /Cancel · Abort/);
+
+  // Swapped labels cannot disguise Confirm as Cancel.
+  const swappedMarkup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card: {
+        kind: 'confirm',
+        title: 'Swapped attempt',
+        confirmLabel: 'Cancel',
+        cancelLabel: 'Confirm',
+      },
+      cardKey: '10b:0',
+    }),
+  );
+  assert.match(
+    swappedMarkup,
+    /companion-interactive-confirm-accept-10b:0[^>]*><span>Confirm<\/span>/,
+  );
+  assert.match(
+    swappedMarkup,
+    /companion-interactive-confirm-cancel-10b:0[^>]*><span>Cancel<\/span>/,
+  );
 });

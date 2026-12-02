@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   type InteractiveCardTarget,
+  type InteractiveMediaItem,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
@@ -38,6 +39,7 @@ import {
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useViewChoice } from '../../components/view-state';
+import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import { resolveNativeComposerState } from '../../lib/native-composer';
 import {
   nativeAwayFromEnd,
@@ -80,12 +82,18 @@ export function NativeConversationScreen({
   embedded = false,
   onSelect,
   onNavigateCard,
+  onOpenMediaItem,
+  gatewayUrl,
+  artifactAuthHeaders,
   onOpenVoiceSettings,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
+  gatewayUrl?: string;
+  artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -253,6 +261,9 @@ export function NativeConversationScreen({
               onSubmitCard={submitCard}
               onDismissCard={dismissCard}
               onNavigateCard={onNavigateCard}
+              onOpenMediaItem={onOpenMediaItem}
+              gatewayUrl={gatewayUrl}
+              artifactAuthHeaders={artifactAuthHeaders}
             />
           );
         }
@@ -308,6 +319,9 @@ export function NativeConversationScreen({
       submitCard,
       dismissCard,
       onNavigateCard,
+      onOpenMediaItem,
+      gatewayUrl,
+      artifactAuthHeaders,
       vm.canSendInput,
       vm.implementKey,
       vm.implementing,

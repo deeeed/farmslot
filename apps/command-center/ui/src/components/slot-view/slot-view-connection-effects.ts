@@ -14,6 +14,7 @@ import {
   connectSlotViewLayoutObserver,
   disconnectSlotViewLayoutObserver,
 } from './slot-view-resize-effects.js';
+import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
 
 /** One empty list, so a missing fleet does not re-render the view on every state change. */
 const NO_SLOTS: readonly SlotStatus[] = [];
@@ -31,10 +32,7 @@ export function connectSlotView(view: SlotView): void {
   restoreSlotViewLayout(view);
   // A pinned run's drawer is already known before any run/recipe read finishes.
   if (view._getHashParam('runId')) view._reviewPanelOpen = true;
-  if (view._getHashParam('activity') === 'info') {
-    view._activity = 'info';
-    view._sidebarOpen = true;
-  }
+  restoreSlotViewActivityFromUrl(view);
 
   if (view.slotId) view._loadSlot();
   void refreshSlotViewRecipeRunnerOptions(view);

@@ -1,0 +1,1 @@
+- Render mobile-first `media`, `diff`, `review-gate`, and `confirm` interactive cards in `<NativeInteractiveCard>` using authenticated `ArtifactImage` previews, collapsible diff hunks, safe review-gate reply actions, and `tab: 'diff'` navigation to run and slot diff screens.

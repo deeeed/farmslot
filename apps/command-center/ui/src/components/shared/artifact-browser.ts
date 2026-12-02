@@ -385,7 +385,16 @@ export class ArtifactBrowser extends LitElement {
     if (this.view.contentQuery !== undefined && this.view.line && this.selected !== null) {
       const file = this.artifacts[this.selected];
       const url = new URL(this.artifactHref?.(this.selected) ?? '', gatewayHttpOrigin());
-      if (this.view.bundleDigest) url.searchParams.set('bundleDigest', this.view.bundleDigest);
+      const pinnedBundle = url.searchParams.get('bundleDigest')?.trim().toLowerCase();
+      const requestedBundle = this.view.bundleDigest?.trim().toLowerCase();
+      if (requestedBundle) {
+        if (pinnedBundle && pinnedBundle !== requestedBundle) {
+          return html`<div class="preview empty" role="status">
+            File unavailable: conflicting snapshot bundle.
+          </div>`;
+        }
+        url.searchParams.set('bundleDigest', this.view.bundleDigest!);
+      }
       if (this.view.contentSha256) url.searchParams.set('v', this.view.contentSha256);
       return html`<artifact-content-preview
         class="preview"
@@ -428,6 +437,11 @@ export class ArtifactBrowser extends LitElement {
           url: this.artifactHref?.(index) ?? '',
           path: artifact.path,
           purpose: artifact.purpose,
+          ...(artifact.sha256 ? { sha256: artifact.sha256 } : {}),
+          ...(artifact.expectedDiffHash ? { expectedDiffHash: artifact.expectedDiffHash } : {}),
+          ...(artifact.expectedDiffUntrackedFiles
+            ? { expectedDiffUntrackedFiles: artifact.expectedDiffUntrackedFiles }
+            : {}),
         })),
       };
     return this.previewItems.items;

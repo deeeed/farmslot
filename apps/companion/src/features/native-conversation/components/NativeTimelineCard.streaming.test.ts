@@ -20,12 +20,19 @@ function primitive(tag: string) {
 mock.module('react-native', {
   namedExports: {
     Image: primitive('img'),
+    Modal: primitive('div'),
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
     StyleSheet: { create: (styles: unknown) => styles },
     Text: primitive('span'),
     TextInput: primitive('input'),
     View: primitive('div'),
+  },
+});
+mock.module('../../../components/ArtifactImage', {
+  namedExports: {
+    ArtifactImage: ({ uri, artifact }: { uri: string; artifact: { path: string } }) =>
+      React.createElement('img', { src: uri, alt: artifact.path }),
   },
 });
 mock.module('../../review-dispatch/ReviewDispatchPicker', {

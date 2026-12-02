@@ -2,17 +2,21 @@ import path from 'node:path';
 
 import { validateRecordedEvidencePackage } from '@farmslot/adapter-sdk/evidence';
 import {
+  decisionArtifactBundleRef,
   type ReadyGatePrPackage,
   type RecipeRunArtifactGroup,
   type RecordedEvidencePackageInput,
   RecordedEvidenceReadError,
   type Run,
+  type RunArtifactBundleRef,
   type RunRecordedEvidenceReview,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
 
+import { outputManifestDigest } from '../../run-completion/output.js';
 import {
   readRetainedEvidencePackage,
+  retainedRunArtifactManifest,
   retainedRunBundleRef,
   retainedRunTaskDirectory,
 } from '../../run-completion/retained-artifacts.js';
@@ -34,6 +38,7 @@ export async function readRunRecordedEvidence(
   group: RecipeRunArtifactGroup | undefined,
   frozen?: { decisionId: string; packageHash?: string },
   recordedRecipeRunId?: string,
+  pinnedBundleRef?: RunArtifactBundleRef,
 ): Promise<RunRecordedEvidenceReview> {
   const artifactPrefix = 'artifacts/';
   const contractVersion = run.recordedEvidenceContractVersion ?? 0;
@@ -60,11 +65,28 @@ export async function readRunRecordedEvidence(
       : { artifactPrefix, contractVersion, errors: [] };
   try {
     if (frozen || recordedRecipeRunId) {
-      const captured = recordedRecipeRunId
-        ? await readVisualReviewSource(run, frozen?.decisionId)
+      const requestedDecision = frozen?.decisionId
+        ? run.decisions.find(({ id }) => id === frozen.decisionId)
         : undefined;
+      const requestedOutputBundle =
+        requestedDecision?.payload?.kind === 'output-review'
+          ? (decisionArtifactBundleRef(run, requestedDecision.payload) ?? pinnedBundleRef)
+          : undefined;
+      const isHistoricalOutputReview = Boolean(
+        requestedDecision?.payload?.kind === 'output-review' &&
+        requestedOutputBundle &&
+        (!run.output ||
+          run.output.manifestDigest !== requestedDecision.payload.manifestDigest ||
+          run.output.reportPath !== requestedDecision.payload.reportPath ||
+          (run.output.artifactBundle?.bundleDigest &&
+            requestedOutputBundle.bundleDigest !== run.output.artifactBundle.bundleDigest)),
+      );
+      const captured =
+        recordedRecipeRunId && !isHistoricalOutputReview
+          ? await readVisualReviewSource(run, frozen?.decisionId)
+          : undefined;
       const decisionId = frozen?.decisionId ?? captured?.decisionId;
-      const decision = run.decisions.find(({ id }) => id === decisionId);
+      const decision = requestedDecision ?? run.decisions.find(({ id }) => id === decisionId);
       const payload = decision?.payload;
       let sources;
       if (payload?.kind === 'ready' && payload.prPackage) {
@@ -72,22 +94,52 @@ export async function readRunRecordedEvidence(
           throw new Error('The displayed gate package changed. Refresh the decision.');
         sources =
           captured?.sources ?? (await readGateRecordedEvidenceSources(run, payload.prPackage));
-      } else if (run.output && (payload?.kind === 'output-review' || (captured && !frozen))) {
-        if (
-          (payload?.kind === 'output-review' &&
-            (run.output.manifestDigest !== payload.manifestDigest ||
-              run.output.reportPath !== payload.reportPath)) ||
-          (frozen && frozen.packageHash !== run.output.manifestDigest)
-        )
-          throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
-        sources =
-          captured?.sources ??
-          (await readFrozenRecordedEvidenceSources(
-            run,
-            run.output.artifactManifest,
-            [],
-            run.output.artifactBundle,
-          ));
+      } else if (payload?.kind === 'output-review' || (run.output && captured && !frozen)) {
+        if (payload?.kind === 'output-review') {
+          if (frozen?.packageHash && frozen.packageHash !== payload.manifestDigest)
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          const savedBundle = decisionArtifactBundleRef(run, payload) ?? pinnedBundleRef;
+          const isCurrentOutput =
+            Boolean(run.output) &&
+            run.output!.manifestDigest === payload.manifestDigest &&
+            run.output!.reportPath === payload.reportPath &&
+            (!savedBundle?.bundleDigest ||
+              !run.output!.artifactBundle?.bundleDigest ||
+              savedBundle.bundleDigest === run.output!.artifactBundle.bundleDigest);
+          if (isCurrentOutput && run.output) {
+            sources =
+              captured?.sources ??
+              (await readFrozenRecordedEvidenceSources(
+                run,
+                run.output.artifactManifest,
+                [],
+                savedBundle ?? run.output.artifactBundle,
+              ));
+          } else if (savedBundle) {
+            const savedManifest = await retainedRunArtifactManifest(run, savedBundle);
+            const savedDigest = outputManifestDigest(
+              savedManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
+            );
+            if (payload.manifestDigest && savedDigest !== payload.manifestDigest)
+              throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+            sources = await readFrozenRecordedEvidenceSources(run, savedManifest, [], savedBundle);
+          } else {
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          }
+        } else if (run.output) {
+          if (frozen && frozen.packageHash !== run.output.manifestDigest)
+            throw new Error('The displayed QA output snapshot changed. Refresh the decision.');
+          sources =
+            captured?.sources ??
+            (await readFrozenRecordedEvidenceSources(
+              run,
+              run.output.artifactManifest,
+              [],
+              run.output.artifactBundle,
+            ));
+        } else {
+          throw new Error('The gate has no frozen recipe evidence package.');
+        }
       } else throw new Error('The gate has no frozen recipe evidence package.');
       const retainedRunId =
         recordedRecipeRunId ??
@@ -106,7 +158,11 @@ export async function readRunRecordedEvidence(
                   run,
                   payload?.kind === 'ready'
                     ? payload.prPackage?.artifactBundle
-                    : run.output?.artifactBundle,
+                    : payload?.kind === 'output-review'
+                      ? (decisionArtifactBundleRef(run, payload) ??
+                        pinnedBundleRef ??
+                        run.output?.artifactBundle)
+                      : (pinnedBundleRef ?? run.output?.artifactBundle),
                 ),
                 group.artifactRoot,
               )
@@ -158,11 +214,15 @@ export async function readRunRecordedEvidence(
               ),
               // This hint fences a future write. Only the writer qualifies QA
               // registration; missing registration must not hide readable history.
-              visualReviewContext: {
-                snapshotIdentity:
-                  captured?.snapshotIdentity ?? visualReviewSnapshotIdentity(run, decisionId),
-                decisionId,
-              },
+              ...(isHistoricalOutputReview
+                ? {}
+                : {
+                    visualReviewContext: {
+                      snapshotIdentity:
+                        captured?.snapshotIdentity ?? visualReviewSnapshotIdentity(run, decisionId),
+                      decisionId,
+                    },
+                  }),
             }
           : {}),
         packagePath: source.artifactPrefix.replace(/^artifacts\//u, '').replace(/\/$/u, '') || '.',
@@ -174,7 +234,7 @@ export async function readRunRecordedEvidence(
     const result = await readRetainedEvidencePackage(
       run,
       root,
-      group.artifactBundle ?? retainedRunBundleRef(run),
+      group.artifactBundle ?? pinnedBundleRef ?? retainedRunBundleRef(run),
     );
     const errors = result.checks
       .filter((check) => check.status === 'fail')

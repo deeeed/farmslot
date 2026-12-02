@@ -50,6 +50,8 @@ const RUN_DETAIL_PARAMS = [
   'artifact',
   'artifactAc',
   'artifactView',
+  'snapshotDecision',
+  'snapshotBundle',
   ...ARTIFACT_BROWSER_PARAMS,
   ...EVIDENCE_REVIEWER_PARAMS,
 ] as const;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Image, type ImageProps } from 'react-native';
 
 import {
@@ -19,11 +19,14 @@ export function ArtifactImage({
   authHeaders,
   onLoad,
   onError,
+  onReadFailure,
   ...props
 }: Omit<ImageProps, 'source'> & {
   artifact: { path: string; sha256?: string };
   uri: string;
   authHeaders?: ArtifactHttpHeaders;
+  /** Fires when SHA-256 verification fails or the held/network read is unavailable (so `<Image onError>` never fires). */
+  onReadFailure?: (reason: 'mismatch' | 'unavailable') => void;
 }) {
   const [mountId] = useState(() => ++mounts);
   const { source, read } = useArtifactImageSource(
@@ -32,6 +35,13 @@ export function ArtifactImage({
     artifact,
     __DEV__ ? (run, stage, fetch) => traceArtifactImage(mountId, run, stage, fetch) : undefined,
   );
+  const onReadFailureRef = useRef(onReadFailure);
+  onReadFailureRef.current = onReadFailure;
+  useEffect(() => {
+    if (read === 'mismatch' || read === 'unavailable') {
+      onReadFailureRef.current?.(read);
+    }
+  }, [read, uri, artifact.path, artifact.sha256]);
   // The native outcome for the source it belongs to; a new source starts loading again.
   const [shown, setShown] = useState<{ source: typeof source; loaded: boolean }>();
   const state: ArtifactImageState =

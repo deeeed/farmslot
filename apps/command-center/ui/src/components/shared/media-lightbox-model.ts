@@ -1,4 +1,5 @@
-import { isRunArtifactImagePath } from '@farmslot/protocol';
+import { isRunArtifactImagePath, type ReviewDiffSnapshot } from '@farmslot/protocol';
+import { verifyResourceContent } from '@farmslot/protocol/client-cache';
 import { buildArtifactUrlResolver, isHtmlArtifactPath } from '@farmslot/review-dispatch';
 
 import { JSON_EXTS, MARKDOWN_EXTS } from '../../utils/artifact-file-types.js';
@@ -35,6 +36,10 @@ export function lightboxReportArtifactResolver(
     const params = new URLSearchParams();
     const recipeRun = source.searchParams.get('recipeRunId');
     if (recipeRun) params.set('recipeRun', recipeRun);
+    const decisionId = source.searchParams.get('decisionId');
+    if (decisionId) params.set('snapshotDecision', decisionId);
+    const bundleDigest = source.searchParams.get('bundleDigest');
+    if (bundleDigest) params.set('snapshotBundle', bundleDigest);
     return viewTarget(
       new URL(runDetailEvidenceArtifactHash(runId, { path }, buildHash('', params)), baseUrl).href,
     );
@@ -101,4 +106,16 @@ export function mediaLightboxFileTypeBadge(type: LightboxFileType): string {
     case 'file':
       return 'FILE';
   }
+}
+
+/** Verify saved publication-gate diff bytes against `reviewSnapshot.diffHash`, failing closed on mismatch. */
+export function verifyExpectedDiffBytes(
+  bytes: Uint8Array,
+  expectedDiffHash: string,
+  untrackedFiles?: ReviewDiffSnapshot['untrackedFiles'],
+): string {
+  if (!verifyResourceContent({ kind: 'diff', id: expectedDiffHash }, bytes, untrackedFiles)) {
+    throw new Error("This diff doesn't match its saved package.");
+  }
+  return new TextDecoder().decode(bytes);
 }

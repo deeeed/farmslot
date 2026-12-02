@@ -279,7 +279,7 @@ export async function runRecipeRunsForRun(
     contractVersion: run.recordedEvidenceContractVersion ?? 0,
   };
   // A working run may show live progress before there is a retained bundle to judge.
-  if (!params.decisionId && runEvidencePending(run)) {
+  if (!params.decisionId && !params.bundleDigest && runEvidencePending(run)) {
     const pendingFlow =
       params.includeRecordedEvidence &&
       !params.recipeRunId &&
@@ -296,7 +296,7 @@ export async function runRecipeRunsForRun(
         : {}),
     };
   }
-  const ref = retainedRunBundleRef(run, params.decisionId);
+  const ref = retainedRunBundleRef(run, params.decisionId, params.bundleDigest);
   const enrichedRun = run;
   const recipeRuns = await retainedRecipeRunGroups(run, ref);
   const requested = params.recipeRunId
@@ -305,6 +305,7 @@ export async function runRecipeRunsForRun(
   const missingHint = Boolean(params.recipeRunId && !requested);
   const selectedRecipeRunId = requested?.id ?? selectedRetainedRecipeGroup(recipeRuns)?.id ?? null;
   const selected = recipeRuns.find((group) => group.id === selectedRecipeRunId);
+  const explicitPin = Boolean(params.decisionId || params.bundleDigest);
   const recordedEvidence: RunRecipeRunsForRunResult['recordedEvidence'] =
     params.includeRecordedEvidence
       ? missingHint
@@ -320,6 +321,7 @@ export async function runRecipeRunsForRun(
               ? { decisionId: params.decisionId, packageHash: params.evidenceSnapshotHash }
               : undefined,
             params.recordedRecipeRunId,
+            ref,
           )
       : undefined;
   if (recordedEvidence) {
@@ -330,12 +332,12 @@ export async function runRecipeRunsForRun(
     let debrief: ArtifactRef | undefined;
     if (
       run.taskDebrief?.status === 'settled' ||
-      (params.decisionId && (run.taskDebrief || run.priorTaskDebriefBundles))
+      (explicitPin && (run.taskDebrief || run.priorTaskDebriefBundles))
     ) {
       try {
         debrief = readTaskDebriefSidecar(
           run,
-          taskDebriefEvidenceBundle(run, ref, Boolean(params.decisionId)),
+          taskDebriefEvidenceBundle(run, ref, explicitPin),
         )?.artifact;
       } catch (error) {
         // Report the sidecar as unavailable without invalidating the recorded recipe package.
@@ -350,8 +352,20 @@ export async function runRecipeRunsForRun(
         };
       }
     }
+    const pinnedOtherBundle = Boolean(
+      params.bundleDigest &&
+      ref?.bundleDigest &&
+      run.output?.artifactBundle?.bundleDigest &&
+      ref.bundleDigest !== run.output.artifactBundle.bundleDigest,
+    );
+    const defaultReportPath =
+      run.output?.reportPath &&
+      (!pinnedOtherBundle ||
+        reportManifest.some((artifact) => artifact.path === run.output?.reportPath))
+        ? run.output.reportPath
+        : undefined;
     recordedEvidence.report = {
-      reportPath: payload?.kind === 'output-review' ? payload.reportPath : run.output?.reportPath,
+      reportPath: payload?.kind === 'output-review' ? payload.reportPath : defaultReportPath,
       manifestDigest: outputManifestDigest(
         reportManifest.filter((artifact) => artifact.path.startsWith('artifacts/')),
       ),

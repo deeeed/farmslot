@@ -11,15 +11,13 @@ import {
 } from '../../../lib/artifact-url';
 import { prRepoFromWorkspaceSource } from '../../../lib/pr-links';
 import {
-  artifactFilterParamForWorkspaceNav,
   decisionWorkspaceRouteParams,
   familySectionRouteContextParams,
-  recipeWorkspaceParam,
   recipeWorkspaceScopeLabel,
-  shouldPreserveArtifactForRecipeContext,
   targetWorkspaceRouteContextParams,
   type WorkspaceRouteContext,
 } from '../../../lib/workspace-navigation';
+import { buildPinnedDiffCockpitLinks } from '../pinned-run-diff';
 import { runDiffStyles as styles } from '../styles/run-diff.styles';
 
 export function DiffWorkspaceCockpit({
@@ -38,6 +36,7 @@ export function DiffWorkspaceCockpit({
   retroDecisionId,
   diffSource,
   workspaceRouteContext,
+  pinnedEvidenceParams,
 }: {
   run: Run | null;
   runId: string;
@@ -54,26 +53,11 @@ export function DiffWorkspaceCockpit({
   retroDecisionId: string | null;
   diffSource: 'gate package' | 'artifact' | 'live workspace' | 'missing';
   workspaceRouteContext: WorkspaceRouteContext;
+  pinnedEvidenceParams?: Record<string, string>;
 }) {
   const router = useRouter();
-  const diffRouteContext = targetWorkspaceRouteContextParams(
-    'diff',
-    workspaceRouteContext.decisionKind,
-  );
-  const compareRouteContext = targetWorkspaceRouteContextParams(
-    'compare',
-    workspaceRouteContext.decisionKind,
-  );
-  const recipeRouteContext = targetWorkspaceRouteContextParams(
-    'recipe',
-    workspaceRouteContext.decisionKind,
-  );
   const slotRouteContext = targetWorkspaceRouteContextParams(
     'slot',
-    workspaceRouteContext.decisionKind,
-  );
-  const runRouteContext = targetWorkspaceRouteContextParams(
-    'run',
     workspaceRouteContext.decisionKind,
   );
   const terminalRouteContext = targetWorkspaceRouteContextParams(
@@ -89,44 +73,18 @@ export function DiffWorkspaceCockpit({
     (recipeRunId === DECISION_EVIDENCE_RECIPE_RUN_PARAM
       ? 'decision evidence'
       : (recipeRunId ?? 'run evidence'));
-  const artifactParams = {
+  const cockpitLinks = buildPinnedDiffCockpitLinks({
     runId,
-    ...diffRouteContext,
-    ...(recipeRunId ? { recipeRun: recipeRunId } : {}),
-    filter: artifactFilterParamForWorkspaceNav('diff'),
-    ...(diffPath ? { artifact: diffPath } : {}),
-  };
-  const openArtifacts = () =>
-    router.push({
-      pathname: '/workspace/run/[runId]/files',
-      params: artifactParams,
-    });
-  const openCompareArtifacts = () =>
-    router.push({
-      pathname: '/workspace/run/[runId]/files',
-      params: {
-        runId,
-        ...compareRouteContext,
-        ...(compareRecipeRunId ? { recipeRun: compareRecipeRunId } : {}),
-        filter: artifactFilterParamForWorkspaceNav('compare'),
-        ...(compareArtifactPath ? { artifact: compareArtifactPath } : {}),
-      },
-    });
-  const openRecipe = () => {
-    const recipeTarget = recipeWorkspaceParam(recipeRunId);
-    router.push({
-      pathname: '/workspace/run/[runId]/files',
-      params: {
-        runId,
-        ...recipeRouteContext,
-        recipeRun: recipeTarget,
-        filter: artifactFilterParamForWorkspaceNav('recipe'),
-        ...(shouldPreserveArtifactForRecipeContext(recipeTarget, diffPath)
-          ? { artifact: diffPath }
-          : {}),
-      },
-    });
-  };
+    diffPath,
+    compareArtifactPath,
+    recipeRunId,
+    compareRecipeRunId,
+    decisionKind: workspaceRouteContext.decisionKind,
+    pinnedEvidenceParams,
+  });
+  const openArtifacts = () => router.push(cockpitLinks.diffFiles);
+  const openCompareArtifacts = () => router.push(cockpitLinks.compareFiles);
+  const openRecipe = () => router.push(cockpitLinks.recipeFiles);
   const openSlot = () => {
     if (!run?.slotId) return;
     router.push({
@@ -170,16 +128,7 @@ export function DiffWorkspaceCockpit({
       },
     });
   };
-  const openRun = () =>
-    router.push({
-      pathname: '/workspace/run/[runId]/evidence',
-      params: {
-        runId,
-        ...runRouteContext,
-        ...(recipeRunId ? { recipeRun: recipeRunId } : {}),
-        ...(diffPath ? { artifact: diffPath } : {}),
-      },
-    });
+  const openRun = () => router.push(cockpitLinks.runEvidence);
   const openPR = () => {
     if (!run?.prNumber) return;
     const prRepo = prRepoFromWorkspaceSource(run, run.prNumber);

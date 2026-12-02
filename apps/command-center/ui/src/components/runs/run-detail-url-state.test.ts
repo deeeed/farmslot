@@ -10,6 +10,7 @@ import {
   artifactBrowserViewFromRunDetailHash,
   artifactSelectionFromRunDetailHash,
   isRunDetailHashForRun,
+  liveRunDiffRedirectHash,
   runDetailArtifactBrowserHash,
   runDetailEvidenceArtifactHash,
   runDetailStepHash,
@@ -263,4 +264,128 @@ test('content search and its exact match preview round-trip, then leave with the
   assert.deepEqual(artifactBrowserViewFromRunDetailHash(hash), view);
   const reset = runInventoryHashFromDetail(hash);
   assert.equal(reset, '#runs?projects=cc');
+});
+
+test('run detail ?tab=diff opens the diff artifact view outside publication gates and releases cleanly when cleared', () => {
+  const hash = '#run/run-1?tab=diff';
+  // When a publication gate is mounted, artifact browser stays empty so <ready-workspace> owns ?tab=diff.
+  assert.deepEqual(artifactBrowserViewFromRunDetailHash(hash), emptyArtifactBrowserView());
+
+  // Outside publication gates, ?tab=diff filters the artifact explorer to diff artifacts and previews the first diff.
+  assert.deepEqual(
+    artifactBrowserViewFromRunDetailHash(hash, {
+      defaultDiffView: true,
+      defaultDiffPath: 'artifacts/diff.txt',
+    }),
+    {
+      query: '',
+      types: new Set(['diff']),
+      path: 'artifacts/diff.txt',
+      preview: true,
+    },
+  );
+
+  // Clearing the artifact browser view removes ?tab=diff so the panel can collapse cleanly.
+  assert.equal(
+    runDetailArtifactBrowserHash('run-1', emptyArtifactBrowserView(), hash),
+    '#run/run-1',
+  );
+
+  // An active run with a bound slot and no mirrored diff artifact redirects to the run-bound slot diff view.
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'monitoring', slotId: 'slot-1' }, hash, false),
+    '#slot/slot-1?tab=diff&runId=run-1',
+  );
+  // Once a mirrored diff artifact exists, or for terminal runs, stay in run detail without slot fallback.
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'monitoring', slotId: 'slot-1' }, hash, true),
+    null,
+  );
+  assert.equal(
+    liveRunDiffRedirectHash({ id: 'run-1', status: 'done', slotId: 'slot-1' }, hash, false),
+    null,
+  );
+  // Pinned diff links (snapshotDecision / snapshotBundle / legacy reviewDecision / artifactBundle)
+  // must never fall back to a live slot diff, and snapshot params survive viewer state updates.
+  const pinnedSnapshotHash = `#run/run-1?tab=diff&snapshotDecision=dec-1&snapshotBundle=${'a'.repeat(64)}`;
+  assert.equal(
+    liveRunDiffRedirectHash(
+      { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
+      pinnedSnapshotHash,
+      false,
+    ),
+    null,
+  );
+  assert.equal(
+    liveRunDiffRedirectHash(
+      { id: 'run-1', status: 'monitoring', slotId: 'slot-1' },
+      `#run/run-1?tab=diff&snapshotBundle=${'a'.repeat(64)}`,
+      false,
+    ),
+    null,
+  );
+  // Toggling Search contents or clearing the artifact browser must never drop snapshotDecision/snapshotBundle.
+  const afterBrowserClear = runDetailArtifactBrowserHash(
+    'run-1',
+    emptyArtifactBrowserView(),
+    pinnedSnapshotHash,
+  );
+  assert.match(afterBrowserClear, /snapshotDecision=dec-1/);
+  assert.match(afterBrowserClear, new RegExp(`snapshotBundle=${'a'.repeat(64)}`));
+});
+
+test('navigateHash replace-route updates location via replaceState and notifies hashchange listeners', async (t) => {
+  const { navigateHash } = await import('../../utils/url-state.js');
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const previousHistory = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const loc = { hash: '#run/run-1?tab=diff' };
+  const replaced: string[] = [];
+  const events: string[] = [];
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: loc });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState: (_state: unknown, _title: string, next: string) => {
+        replaced.push(next);
+        loc.hash = next;
+      },
+      pushState: () => {},
+    },
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      dispatchEvent: (event: Event) => {
+        events.push(event.type);
+        return true;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of [
+      ['location', previousLocation],
+      ['history', previousHistory],
+      ['window', previousWindow],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  navigateHash('#slot/slot-1?tab=diff&runId=run-1', 'replace-route');
+  assert.deepEqual(replaced, ['#slot/slot-1?tab=diff&runId=run-1']);
+  assert.deepEqual(events, ['hashchange']);
+});
+
+test('leaving a run or switching run rows clears snapshotDecision and snapshotBundle', async () => {
+  const { runsHashWithState } = await import('../../state-url-state.js');
+  const digest = 'a'.repeat(64);
+  const pinnedRunHash = `#runs?status=done&run=run-1&tab=diff&snapshotDecision=dec-1&snapshotBundle=${digest}`;
+
+  const backToRuns = runInventoryHashFromDetail(pinnedRunHash);
+  assert.equal(backToRuns, '#runs?status=done');
+
+  const switchedRun = runsHashWithState({ status: 'done', run: 'run-2' }, pinnedRunHash);
+  assert.equal(switchedRun, '#runs?status=done&run=run-2');
 });

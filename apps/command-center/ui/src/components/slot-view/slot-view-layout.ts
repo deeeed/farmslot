@@ -16,6 +16,7 @@ export interface LayoutPrefs {
 }
 
 export function loadLayout(): Partial<LayoutPrefs> {
+  if (typeof localStorage === 'undefined') return {};
   try {
     const current = localStorage.getItem(LAYOUT_PREFS_KEY);
     if (current) return JSON.parse(current);

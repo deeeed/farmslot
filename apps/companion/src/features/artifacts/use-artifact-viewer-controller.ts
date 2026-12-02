@@ -56,6 +56,7 @@ import {
   workspaceRouteContextParams,
 } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
+import { normalizeEvidenceBundleDigest, resolveRunEvidencePin } from '../run-detail/run-evidence';
 import { useRunDetailRun } from '../run-detail/use-run-detail-run';
 import { routeParamString } from '../workspace-shared/route-params';
 
@@ -90,6 +91,7 @@ export function useArtifactViewerController() {
     evidence,
     evidenceDecision,
     evidenceExecution,
+    bundleDigest,
   } = useLocalSearchParams<{
     runId: string;
     recipeRun?: string;
@@ -103,6 +105,7 @@ export function useArtifactViewerController() {
     evidenceDecision?: string | string[];
     /** The execution read within `evidenceDecision`'s snapshot. */
     evidenceExecution?: string | string[];
+    bundleDigest?: string | string[];
   }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -131,34 +134,37 @@ export function useArtifactViewerController() {
   const documentAbortRef = useRef<AbortController | null>(null);
   const syncRequestRef = useRef<symbol | undefined>(undefined);
 
+  // Keep explicit snapshot pins (`evidenceDecision` / `bundleDigest`) separate from Gate tab `decisionId`.
+  const explicitDecisionId = routeParamString(evidenceDecision).trim();
+  const explicitBundleDigest = routeParamString(bundleDigest).trim();
+  const hasExplicitPin = Boolean(explicitDecisionId || explicitBundleDigest);
+  const awaitingPinnedRun = Boolean(hasExplicitPin && !run);
+  const evidencePin = useMemo(
+    () => resolveRunEvidencePin(run, explicitDecisionId || null, explicitBundleDigest || null),
+    [explicitBundleDigest, explicitDecisionId, run],
+  );
   const frozenDecision = useMemo(
     () =>
-      selectArtifactWorkspaceDecision(
-        run,
-        routeParamString(recipeRun),
-        routeParamString(evidenceDecision).trim(),
-      ),
-    [evidenceDecision, recipeRun, run],
+      evidencePin.status === 'decision'
+        ? evidencePin.decision
+        : evidencePin.status === 'default'
+          ? selectArtifactWorkspaceDecision(run, routeParamString(recipeRun), explicitDecisionId)
+          : undefined,
+    [evidencePin, explicitDecisionId, recipeRun, run],
   );
   const frozenHash =
-    frozenDecision?.payload?.kind === 'ready'
-      ? frozenDecision.payload.prPackage?.packageHash
-      : frozenDecision?.payload?.kind === 'output-review'
-        ? frozenDecision.payload.manifestDigest
-        : undefined;
-  const acceptanceViewer = useAcceptanceEvidenceViewer({
-    client,
-    run,
-    recipeRunId: acceptanceViewerRecipeRunId(
-      typeof recipeRun === 'string' ? recipeRun : undefined,
-      routeParamString(evidenceExecution).trim(),
-    ),
-    criterionId: routeParamString(ac).trim(),
-    decisionId: frozenDecision?.id,
-    evidencePath: routeParamString(evidence).trim(),
-    gatewayUrl,
-    authHeaders: artifactAuthHeaders,
-  });
+    evidencePin.status === 'decision'
+      ? evidencePin.evidenceSnapshotHash
+      : frozenDecision?.payload?.kind === 'ready'
+        ? frozenDecision.payload.prPackage?.packageHash
+        : frozenDecision?.payload?.kind === 'output-review'
+          ? frozenDecision.payload.manifestDigest
+          : undefined;
+  const pinnedBundleDigest =
+    evidencePin.status === 'decision' || evidencePin.status === 'run-output'
+      ? evidencePin.bundleDigest
+      : undefined;
+  const pinnedActive = evidencePin.status === 'decision' || evidencePin.status === 'run-output';
 
   const requestedRecipeRunId = typeof recipeRun === 'string' ? recipeRun : null;
   const requestedArtifactQuery = routeParamString(artifact).trim();
@@ -169,30 +175,77 @@ export function useArtifactViewerController() {
   const frozenDecisionId = frozenDecision?.id;
   const recipeQuery = useMemo(
     () =>
-      runId
+      runId && !awaitingPinnedRun && evidencePin.status !== 'unavailable'
         ? resourceQuery<RunRecipeRunsForRunResult>('run.recipeRunsForRun', {
             runId,
             includeRecordedEvidence: true,
             ...(frozenDecisionId
               ? { decisionId: frozenDecisionId, evidenceSnapshotHash: frozenHash }
               : {}),
+            ...(pinnedBundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
             ...(requestedRecipeRunId && requestedRecipeRunId !== DECISION_EVIDENCE_RECIPE_RUN_PARAM
               ? { recipeRunId: requestedRecipeRunId }
               : {}),
           })
         : undefined,
-    [requestedRecipeRunId, runId, frozenDecisionId, frozenHash],
+    [
+      awaitingPinnedRun,
+      evidencePin.status,
+      requestedRecipeRunId,
+      runId,
+      frozenDecisionId,
+      frozenHash,
+      pinnedBundleDigest,
+    ],
   );
   const recipeObservation = useResourceQuery(recipeQuery);
   const recipeRunGroupsLoaded = Boolean(recipeObservation.data);
   const recordedEvidence = recipeObservation.data?.recordedEvidence ?? null;
   const recipeRuns = recipeObservation.data?.recipeRuns ?? emptyRecipeRuns;
   const gatewaySelectedRecipeRunId = recipeObservation.data?.selectedRecipeRunId ?? null;
+  const loadedReportBundleDigest = normalizeEvidenceBundleDigest(
+    recordedEvidence?.report?.artifactBundle?.bundleDigest,
+  );
+  const resolvedPinnedBundleDigest = pinnedBundleDigest ?? loadedReportBundleDigest;
+  const pinnedBundleMismatchError =
+    pinnedBundleDigest &&
+    loadedReportBundleDigest &&
+    loadedReportBundleDigest !== pinnedBundleDigest
+      ? 'The loaded evidence snapshot does not match the pinned bundle.'
+      : null;
+  const pinnedMissingBundleError =
+    pinnedActive && recipeRunGroupsLoaded && !resolvedPinnedBundleDigest
+      ? 'The pinned evidence snapshot has no retained artifact bundle.'
+      : null;
+  const pinnedUnavailableError =
+    (evidencePin.status === 'unavailable' ? evidencePin.reason : null) ??
+    pinnedBundleMismatchError ??
+    pinnedMissingBundleError;
+  const acceptanceViewer = useAcceptanceEvidenceViewer({
+    client,
+    run,
+    recipeRunId: acceptanceViewerRecipeRunId(
+      typeof recipeRun === 'string' ? recipeRun : undefined,
+      routeParamString(evidenceExecution).trim(),
+    ),
+    criterionId: routeParamString(ac).trim(),
+    decisionId: frozenDecision?.id,
+    bundleDigest: resolvedPinnedBundleDigest,
+    disabled: Boolean(
+      pinnedUnavailableError ||
+      awaitingPinnedRun ||
+      (hasExplicitPin && !resolvedPinnedBundleDigest),
+    ),
+    evidencePath: routeParamString(evidence).trim(),
+    gatewayUrl,
+    authHeaders: artifactAuthHeaders,
+  });
   const scopeKey = JSON.stringify([
     workspaceKey,
     runId,
     frozenDecisionId,
     frozenHash,
+    pinnedBundleDigest,
     requestedRecipeRunId,
   ]);
   const scopeRef = useRef<string | undefined>(scopeKey);
@@ -264,18 +317,47 @@ export function useArtifactViewerController() {
       ? DECISION_EVIDENCE_RECIPE_RUN_PARAM
       : selectedRecipeRunId;
   const manifest = useMemo(() => {
-    if (awaitingRequestedRecipeRun) return [];
-    if (frozenDecision?.payload?.kind === 'ready')
-      return (
+    if (pinnedUnavailableError || awaitingPinnedRun || awaitingRequestedRecipeRun) return [];
+    // Never expose unbundled `/current-artifacts` URLs for a pinned saved decision; wait for
+    // gateway to supply a validated bundleDigest (or fail closed once loaded).
+    if (pinnedActive && !resolvedPinnedBundleDigest) return [];
+    const stampPinnedTaskRelative = (
+      entries: readonly ArtifactManifestEntry[],
+    ): ArtifactManifestEntry[] =>
+      entries.map((entry) => ({
+        ...entry,
+        recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+        ...(resolvedPinnedBundleDigest && !entry.bundleDigest
+          ? { bundleDigest: resolvedPinnedBundleDigest }
+          : {}),
+      }));
+    if (frozenDecision?.payload?.kind === 'ready') {
+      const readyManifest =
         frozenDecision.payload.prPackage?.evidenceManifest ??
         frozenDecision.payload.artifactManifest ??
-        []
-      );
+        [];
+      return pinnedActive ? stampPinnedTaskRelative(readyManifest) : [...readyManifest];
+    }
+    if (pinnedActive) {
+      // Never substitute current `run.output.artifactManifest` for a pinned historical snapshot;
+      // wait for the pinned gateway `recordedEvidence.report` manifest.
+      return stampPinnedTaskRelative(recordedEvidence?.report?.artifactManifest ?? []);
+    }
     if (frozenDecision?.payload?.kind === 'output-review')
-      return run?.output?.artifactManifest ?? [];
+      return recordedEvidence?.report?.artifactManifest ?? run?.output?.artifactManifest ?? [];
     if (selectedRecipeRun) return artifactsForRecipeRun(selectedRecipeRun);
     return run ? extractRunArtifactManifest(run) : [];
-  }, [awaitingRequestedRecipeRun, run, selectedRecipeRun, frozenDecision]);
+  }, [
+    awaitingPinnedRun,
+    awaitingRequestedRecipeRun,
+    frozenDecision,
+    pinnedActive,
+    pinnedUnavailableError,
+    recordedEvidence?.report?.artifactManifest,
+    resolvedPinnedBundleDigest,
+    run,
+    selectedRecipeRun,
+  ]);
   const proofFrame = useRef({
     focused: isFocused,
     run,
@@ -299,8 +381,21 @@ export function useArtifactViewerController() {
   }, [runId]);
   const artifactUrlFor = useCallback(
     (entry: ArtifactManifestEntry) =>
-      artifactUrlForEntry(gatewayUrl, runId ?? '', entry, artifactMirrorEpoch),
-    [artifactMirrorEpoch, gatewayUrl, runId],
+      artifactUrlForEntry(
+        gatewayUrl,
+        runId ?? '',
+        pinnedActive
+          ? {
+              ...entry,
+              recipeRunId: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+              ...(resolvedPinnedBundleDigest && !entry.bundleDigest
+                ? { bundleDigest: resolvedPinnedBundleDigest }
+                : {}),
+            }
+          : entry,
+        artifactMirrorEpoch,
+      ),
+    [artifactMirrorEpoch, gatewayUrl, pinnedActive, resolvedPinnedBundleDigest, runId],
   );
   const evidenceModel = useMemo(
     () =>
@@ -542,7 +637,7 @@ export function useArtifactViewerController() {
   const openDiffPath = useCallback(
     (path?: string) => {
       if (!runId) return;
-      if (!path && !artifactDiffPath && run?.slotId) {
+      if (!pinnedActive && !path && !artifactDiffPath && run?.slotId) {
         router.push({
           pathname: '/workspace/slot/[slotId]/diff',
           params: { slotId: run.slotId, ...diffRouteContext },
@@ -556,10 +651,22 @@ export function useArtifactViewerController() {
           ...diffRouteContext,
           ...(path ? { path } : {}),
           ...(workspaceRecipeRunId ? { recipeRun: workspaceRecipeRunId } : {}),
+          ...(frozenDecisionId && pinnedActive ? { evidenceDecision: frozenDecisionId } : {}),
+          ...(pinnedBundleDigest ? { bundleDigest: pinnedBundleDigest } : {}),
         },
       });
     },
-    [artifactDiffPath, diffRouteContext, router, run?.slotId, runId, workspaceRecipeRunId],
+    [
+      artifactDiffPath,
+      diffRouteContext,
+      frozenDecisionId,
+      pinnedActive,
+      pinnedBundleDigest,
+      router,
+      run?.slotId,
+      runId,
+      workspaceRecipeRunId,
+    ],
   );
 
   const recordVisualReview = useCallback(
@@ -621,25 +728,25 @@ export function useArtifactViewerController() {
       artifactFilter,
       artifactQuery,
       artifactCounts,
-      filteredSingles,
-      visualPairCount,
+      filteredSingles: pinnedUnavailableError ? [] : filteredSingles,
+      visualPairCount: pinnedUnavailableError ? 0 : visualPairCount,
       availableFilters,
-      manifest,
+      manifest: pinnedUnavailableError ? [] : manifest,
       gatewayUrl,
       artifactAuthHeaders,
-      recipeRuns,
+      recipeRuns: pinnedUnavailableError ? [] : recipeRuns,
       selectedRecipeRunId,
       selectedRecipeRun,
       artifactMirrorEpoch: localCurrent ? artifactMirrorEpoch : 0,
       artifactMirrorRefreshing: localCurrent && artifactMirrorRefreshing,
       artifactMirrorFeedback: localCurrent ? artifactMirrorFeedback : null,
-      recordedEvidence,
+      recordedEvidence: pinnedUnavailableError ? null : recordedEvidence,
       evidenceModel,
       reviewer: client?.authenticatedPrincipal ?? null,
       client,
       commandsReady,
       ownerKey: JSON.stringify([workspaceKey, runId]),
-      error: (localCurrent ? error : null) ?? acceptanceViewer.error,
+      error: pinnedUnavailableError ?? (localCurrent ? error : null) ?? acceptanceViewer.error,
       isFocused,
       viewerUri: localCurrent ? viewerUri : null,
       viewerIndex,

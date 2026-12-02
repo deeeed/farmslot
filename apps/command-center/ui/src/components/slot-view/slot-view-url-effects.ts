@@ -36,10 +36,22 @@ import {
   slotViewHash,
 } from './slot-view-url-state.js';
 
-export function handleSlotViewHashChange(view: SlotView): void {
+export type SlotViewHashChangeTarget =
+  | SlotView
+  | (Pick<
+      SlotView,
+      'slotId' | 'isConnected' | '_activity' | '_sidebarOpen' | '_historyOpen' | '_historyRunId'
+    > & { _fileUrlReady: false });
+
+export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
+  if (!isSlotViewHashForSlot(view.slotId)) return;
+  // Hydrate URL-pinned history and sidebar activity even while initial file hydration is pending
+  // so Back/Forward navigation to/from ?tab=diff is never overwritten when file hydration finishes.
+  restoreSlotViewHistoryFromUrl(view);
+  restoreSlotViewActivityFromUrl(view);
   // When navigating to the same slot with a different ?file= param, _initLive
   // won't re-run (slotId didn't change), so we must restore the file here.
-  if (isSlotViewHashForSlot(view.slotId) && view._fileUrlReady) {
+  if (view._fileUrlReady) {
     const requestedRunId = requestedRunFromHash();
     if (
       (requestedRunId && requestedRunId !== view._linkedRun?.id) ||
@@ -54,10 +66,6 @@ export function handleSlotViewHashChange(view: SlotView): void {
       // first so it cannot replace the newly requested task with its own ID.
       view._linkedRun = null;
     }
-    // Hydrate URL-pinned history state BEFORE _refreshLinkedRun fires
-    // _syncUrlState — otherwise the sync would write the URL back without
-    // our just-arrived ?history=1, racing the hashchange we're handling.
-    restoreSlotViewHistoryFromUrl(view);
     void restoreSlotViewFileFromUrl(view);
     restoreSlotViewResourceFromUrl(view);
     if (requestedRunId && !view._reviewPanelOpen) {
@@ -68,16 +76,99 @@ export function handleSlotViewHashChange(view: SlotView): void {
   }
 }
 
+export type SlotViewActivityTarget = Pick<SlotView, '_activity' | '_sidebarOpen'> & {
+  _getHashParam?: (name: string) => string | null;
+};
+
+const urlActivityOverrides = new WeakMap<
+  SlotViewActivityTarget,
+  { activity: SlotView['_activity']; sidebarOpen: boolean }
+>();
+
+/** Clear any recorded URL activity override when the operator manually changes sidebar activity. */
+export function clearSlotViewActivityUrlOverride(view: SlotViewActivityTarget): void {
+  urlActivityOverrides.delete(view);
+}
+
+/**
+ * Read ?tab=diff or ?activity=info from the current hash and open the matching sidebar activity.
+ * Leaves branch-diff loading to `initSlotViewLive` so PR base detection runs first, preserves saved
+ * sidebar activity (such as `source`) on bare `#slot/<id>` reloads, and restores the pre-override
+ * activity when navigating Back or switching away from `?tab=diff` / `?activity=info`.
+ */
+export function restoreSlotViewActivityFromUrl(view: SlotViewActivityTarget): void {
+  const readParam = (name: string): string | null =>
+    typeof view._getHashParam === 'function'
+      ? view._getHashParam(name)
+      : getSlotViewHashParam(name);
+  const tab = readParam('tab');
+  const activity = readParam('activity');
+  if (tab === 'diff' || activity === 'changes') {
+    if (!urlActivityOverrides.has(view)) {
+      urlActivityOverrides.set(view, {
+        activity: view._activity === 'changes' ? 'explorer' : view._activity,
+        sidebarOpen: view._sidebarOpen,
+      });
+    }
+    view._activity = 'changes';
+    view._sidebarOpen = true;
+    return;
+  }
+  if (activity === 'info') {
+    if (!urlActivityOverrides.has(view)) {
+      urlActivityOverrides.set(view, {
+        activity: view._activity === 'info' ? 'explorer' : view._activity,
+        sidebarOpen: view._sidebarOpen,
+      });
+    }
+    view._activity = 'info';
+    view._sidebarOpen = true;
+    return;
+  }
+  const previous = urlActivityOverrides.get(view);
+  if (previous) {
+    urlActivityOverrides.delete(view);
+    view._activity = previous.activity;
+    view._sidebarOpen = previous.sidebarOpen;
+  }
+}
+
 /** Read ?history=1&historyRun=<id> from the current hash and apply. */
-export function restoreSlotViewHistoryFromUrl(view: SlotView): void {
+export function restoreSlotViewHistoryFromUrl(
+  view: Pick<SlotView, '_historyOpen' | '_historyRunId'>,
+): void {
   const wantOpen = getSlotViewHashParam('history') === '1';
   const wantRun = getSlotViewHashParam('historyRun') ?? '';
   if (view._historyOpen !== wantOpen) view._historyOpen = wantOpen;
   if (view._historyRunId !== wantRun) view._historyRunId = wantRun;
 }
 
+export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
+  Partial<
+    Pick<
+      SlotView,
+      | '_activeFile'
+      | '_activeResourceId'
+      | '_linkedRun'
+      | '_sidebarOpen'
+      | '_activity'
+      | '_resourcePanelOpen'
+      | '_selectedRecipeRunId'
+      | '_selectedRecipeDependencyPath'
+      | '_selectedRecipeNodeId'
+      | '_recipeEvidenceMode'
+      | '_selectedRecipeArtifactPath'
+      | '_recipeLightboxOpen'
+      | '_recipeLightboxMode'
+      | '_recipeLightboxPairIndex'
+      | '_reviewDrawerMode'
+      | '_historyOpen'
+      | '_historyRunId'
+    >
+  >;
+
 /** Update URL hash with current local slot-view state (replaceState to avoid history spam) */
-export function syncSlotViewUrlState(view: SlotView, contextId?: string): void {
+export function syncSlotViewUrlState(view: SlotViewUrlSyncTarget, contextId?: string): void {
   // Late file/run reads from a departing slot must not overwrite the next view.
   if (!view.isConnected || !isSlotViewHashForSlot(view.slotId)) return;
   const fileForUrl = view._activeFile;
@@ -90,6 +181,7 @@ export function syncSlotViewUrlState(view: SlotView, contextId?: string): void {
   const newHash = slotViewHash({
     slotId: view.slotId,
     activity: view._sidebarOpen && view._activity === 'info' ? 'info' : undefined,
+    tab: view._sidebarOpen && view._activity === 'changes' ? 'diff' : undefined,
     runId: runForUrl,
     contextId: contextId ?? getSlotViewHashParam('contextId') ?? undefined,
     sessionView: browserViewState.get(slotSessionField),
