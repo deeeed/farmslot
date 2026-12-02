@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { Metafile, Plugin, PluginBuild } from 'esbuild';
 
-import type { ActionExecutionContext } from '@farmslot/recipe-runner';
+import { type ActionExecutionContext, RecipeExecutionError } from '@farmslot/recipe-runner';
 import { runOwnedRecipeProcess } from '@farmslot/recipe-runner/adapters/core';
 
 import { DiscoveryError } from '../discovery-error.js';
@@ -23,6 +23,7 @@ import { cacheRecordPath, readCacheRecord, writeCacheRecord } from './cache.js';
 import { countCallWork } from './call-timings.js';
 import { trackCheckoutChild } from './checkout-lock.js';
 import { recordCommandOutput } from './command-journal.js';
+import { HEAL_BOUND_CODES } from './heal-bounds.js';
 import { harnessHost, recipeEnvName } from './host.js';
 import { isRecord, shellQuoteArg } from './parse-args.js';
 
@@ -678,6 +679,14 @@ export async function runLiveAdapterScript({
       if (Array.isArray(failureOutput?.artifacts)) {
         for (const artifact of failureOutput.artifacts) context.registerArtifact(artifact);
       }
+      const coded = liveAdapterCodedFailure(failureOutput);
+      if (coded) {
+        // The code travels in the details, never as the step's trace error_code,
+        // which the runner and recorder reserve for their own failures.
+        throw new RecipeExecutionError('unknown', coded.message, {
+          details: { source: LIVE_ADAPTER_FAILURE_SOURCE, ...coded },
+        });
+      }
       throw new Error(
         `Live adapter ${script} exited ${result.exitCode}: ${result.stderr || result.stdout}`,
       );
@@ -694,6 +703,34 @@ export async function runLiveAdapterScript({
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+}
+
+export const LIVE_ADAPTER_FAILURE_SOURCE = 'live-adapter';
+
+export interface LiveAdapterCodedFailure {
+  code: string;
+  message: string;
+  userAction: string;
+}
+
+/**
+ * The failure a live adapter declared in its output before a non-zero exit:
+ * `{ "error": { "code", "message", "userAction", "public": true } }`. `public`
+ * is the adapter's statement that message and userAction carry no secret: they
+ * are printed and kept in the trace, where the raw output never goes. The code
+ * is upper-case and not one the run classification reports itself. Any other
+ * shape is not a declared failure.
+ */
+export function liveAdapterCodedFailure(output: unknown): LiveAdapterCodedFailure | null {
+  const error = isRecord(output) ? output.error : undefined;
+  if (!isRecord(error) || error.public !== true) return null;
+  const { code, message, userAction } = error;
+  if (typeof code !== 'string' || !/^[A-Z][A-Z0-9_]+$/u.test(code) || HEAL_BOUND_CODES.has(code)) {
+    return null;
+  }
+  if (typeof message !== 'string' || message.trim() === '') return null;
+  if (typeof userAction !== 'string' || userAction.trim() === '') return null;
+  return { code, message, userAction };
 }
 
 export function liveAdapterProcessTimeoutMs(node: Record<string, unknown>): number {

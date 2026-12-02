@@ -26,6 +26,7 @@ import {
   currentSourceWitness,
   PreparedSourceWitness,
   type RecipeArtifactFinalization,
+  RecipeExecutionError,
   type RecipeRunResult,
   type SummaryDocument,
   withPreparedSourceWitness,
@@ -35,6 +36,7 @@ import { observeRecipeCaptureSource } from '../../recipe-runner/src/evidence/com
 import { CallTimingRecorder, withCallTimings } from '../src/harness/call-timings.js';
 import { statusListing } from '../src/harness/execution-provenance.js';
 import { gitOriginUrl } from '../src/harness/git-read.js';
+import { newHealState } from '../src/harness/heal-bounds.js';
 import {
   beginRunDiagnostics,
   captureExecutionProvenance,
@@ -66,6 +68,11 @@ import {
   writeRunReport,
   writeViolationReport,
 } from '../src/harness/index.js';
+import {
+  emitHealViolation,
+  runHealViolation,
+  violationUserAction,
+} from '../src/harness/run-engine.js';
 
 const DEFAULT_HOST = harnessHost();
 const SHOP_HOST = {
@@ -1935,6 +1942,132 @@ describe('live adapter scripts', () => {
       }),
       null,
     );
+  });
+
+  test('a live adapter that declares a public failure fails with its code and next step', async () => {
+    const root = tempRoot('live-adapter-coded-');
+    const libraryRoot = path.join(root, 'live');
+    const script = path.join(libraryRoot, 'web', 'team', 'fail.mjs');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(
+      script,
+      [
+        "import { readFileSync, writeFileSync } from 'node:fs';",
+        "const error = JSON.parse(readFileSync(process.env.SHOP_RECIPE_ADAPTER_INPUT, 'utf8')).node.error;",
+        'writeFileSync(process.env.SHOP_RECIPE_ADAPTER_OUTPUT, JSON.stringify({ error }));',
+        "process.stderr.write('raw stderr detail');",
+        'process.exit(1);',
+      ].join('\n'),
+    );
+    process.env.SHOP_RECIPE_LIVE_ADAPTER_DIR = libraryRoot;
+    const run = (error: unknown) =>
+      runLiveAdapterScript({
+        platform: 'web',
+        action: 'shop.team.fail',
+        namespace: 'shop',
+        node: { error },
+        context: context(root),
+      });
+    const declared = {
+      code: 'SHOP_SERVER_DOWN',
+      message: 'The shop server is down.',
+      userAction: 'shop start',
+      public: true,
+    };
+    await assert.rejects(run(declared), (error: unknown) => {
+      assert.ok(error instanceof RecipeExecutionError);
+      assert.equal(error.code, undefined, "the trace error_code stays the runner's");
+      assert.equal(error.message, 'The shop server is down.');
+      assert.deepEqual(error.details, {
+        source: 'live-adapter',
+        code: 'SHOP_SERVER_DOWN',
+        message: 'The shop server is down.',
+        userAction: 'shop start',
+      });
+      return true;
+    });
+    // Anything else fails as before, with the process output and none of the
+    // output file's text: not marked public, a reserved or malformed code, or a
+    // missing field.
+    for (const other of [
+      { ...declared, public: undefined },
+      { ...declared, public: 'yes' },
+      { ...declared, code: 'CAPTURE_INTERRUPTED' },
+      { ...declared, code: 'APP_LOGIC_FAILURE' },
+      { ...declared, code: 'shop_down' },
+      { ...declared, message: '' },
+      { code: 'SHOP_SERVER_DOWN', message: 'down', public: true },
+      'SHOP_SERVER_DOWN',
+    ]) {
+      await assert.rejects(run(other), (error: unknown) => {
+        assert.ok(!(error instanceof RecipeExecutionError));
+        assert.match((error as Error).message, /exited 1: raw stderr detail$/u);
+        return true;
+      });
+    }
+  });
+
+  test('a run reports a declared live adapter failure even beside a capture interruption', (t) => {
+    const tracePath = path.join(tempRoot('coded-trace-'), 'trace.json');
+    const declaredEntry = {
+      node: 'launch',
+      ok: false,
+      error: 'The shop server is down.',
+      error_details: {
+        source: 'live-adapter',
+        code: 'SHOP_SERVER_DOWN',
+        message: 'The shop server is down.',
+        userAction: 'shop start',
+      },
+    };
+    fs.writeFileSync(tracePath, JSON.stringify([declaredEntry]));
+    const captureInterruption = {
+      frames: 10,
+      mediaTimeMs: 400,
+      cause: 'stream stopped',
+      videoPath: 'video.mp4',
+      message: 'recording stopped',
+    };
+    const violation = runHealViolation(
+      { status: 'fail', tracePath, captureInterruption },
+      tempRoot('coded-target-'),
+      newHealState(),
+    );
+    assert.deepEqual(violation, {
+      code: 'SHOP_SERVER_DOWN',
+      exitCode: 1,
+      message: 'The shop server is down.',
+      userAction: 'shop start',
+    });
+    // The adapter's own wording for a violation never replaces a declared next step.
+    useAdapters(fakeAdapter('web', { run: { violationUserAction: () => 'platform next step' } }));
+    const paths = { summaryPath: 'summary.json', tracePath };
+    assert.ok(violation);
+    assert.equal(violationUserAction(violation, 'web', paths), 'shop start');
+    const classified = { code: 'APP_LOGIC_FAILURE', exitCode: 1, message: 'app', userAction: 'x' };
+    assert.equal(violationUserAction(classified, 'web', paths), 'platform next step');
+    // A next step the caller resolved is used as is: the hook is not asked again.
+    let hookCalls = 0;
+    useAdapters(fakeAdapter('web', { run: { violationUserAction: () => `call ${++hookCalls}` } }));
+    const resolved = violationUserAction(classified, 'web', paths);
+    const report = { ...paths, artifactManifestPath: 'artifact-manifest.json' };
+    const log = t.mock.method(console, 'log', () => undefined);
+    emitHealViolation(
+      true,
+      'run',
+      report,
+      classified,
+      newHealState(),
+      'web',
+      [],
+      undefined,
+      resolved,
+    );
+    assert.equal(hookCalls, 1);
+    const printed = JSON.parse(String(log.mock.calls[0]?.arguments[0])) as {
+      error: { userAction: string };
+    };
+    assert.equal(printed.error.userAction, 'call 1');
   });
 
   test('bundles with the exact esbuild and es-module-lexer the package pins', async () => {
