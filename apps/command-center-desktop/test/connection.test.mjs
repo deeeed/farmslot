@@ -11,20 +11,22 @@ import {
   validateConnection,
 } from '../src/connection.mjs';
 
-test('connection validation normalizes http(s) gateway URLs and preserves ws(s) URLs', () => {
+test('connection validation normalizes http(s) gateway URLs and preserves ws(s) and explicit paths', () => {
   const cases = [
     ['https://macpro.tail73dab7.ts.net:7843', 'wss://macpro.tail73dab7.ts.net:7843/ws'],
     ['https://macpro.tail73dab7.ts.net:7843/', 'wss://macpro.tail73dab7.ts.net:7843/ws'],
     ['http://127.0.0.1:7801', 'ws://127.0.0.1:7801/ws'],
     ['http://127.0.0.1:7801/', 'ws://127.0.0.1:7801/ws'],
     ['https://farm.example/ws', 'wss://farm.example/ws'],
-    ['https://farm.example/ws/', 'wss://farm.example/ws'],
-    ['https://farm.example/gateway/ws/', 'wss://farm.example/gateway/ws'],
+    ['https://farm.example/ws/', 'wss://farm.example/ws/'],
+    ['https://farm.example/gateway/ws/', 'wss://farm.example/gateway/ws/'],
     ['https://farm.example/custom', 'wss://farm.example/custom'],
-    ['https://farm.example/custom/', 'wss://farm.example/custom'],
-    ['https://farm.example///', 'wss://farm.example/ws'],
+    ['https://farm.example/custom/', 'wss://farm.example/custom/'],
     ['http://[::1]:7777', 'ws://[::1]:7777/ws'],
     ['  https://farm.example:7843  ', 'wss://farm.example:7843/ws'],
+    ['ws://farm.example/ws?', 'ws://farm.example/ws'],
+    ['https://farm.example/?', 'wss://farm.example/ws'],
+    ['https://farm.example/#', 'wss://farm.example/ws'],
     ['wss://farm.example/ws', 'wss://farm.example/ws'],
     ['ws://127.0.0.1:7777/ws', 'ws://127.0.0.1:7777/ws'],
     ['ws://farm.example', 'ws://farm.example/'],
@@ -58,10 +60,8 @@ test('connection validation rejects unsafe schemes, credential URLs, query param
     { url: 'http://user@127.0.0.1:7801' },
     { url: 'ws://farm.example/ws?token=secret' },
     { url: 'https://farm.example/?token=secret' },
-    { url: 'https://farm.example/ws?' },
     { url: 'ws://farm.example/ws#secret' },
     { url: 'https://farm.example/#fleet' },
-    { url: 'https://farm.example/#' },
     { url: 'ws://farm.example', token: 42 },
     { url: 'ws://farm.example', token: 'a', password: 'b' },
     { url: 'ws://farm.example', extra: true },
@@ -391,6 +391,12 @@ test('connection settings normalize http(s) URLs, show connecting status, and re
   assert.equal(harness.connectButton.disabled, false);
   assert.equal(harness.getOpenedUi(), 1);
 
+  // Explicit non-root path (including trailing slash) is preserved verbatim.
+  harness.elements['#gateway-url'].value = 'https://farm.example/gateway/ws/';
+  await harness.elements['#connection-form'].dispatch('submit', { preventDefault: () => {} });
+  assert.equal(harness.elements['#gateway-url'].value, 'wss://farm.example/gateway/ws/');
+  assert.equal(harness.savedConnections[1].url, 'wss://farm.example/gateway/ws/');
+
   // Invalid credential URL is rejected cleanly, clears connecting status, and re-enables the button.
   harness.elements['#gateway-url'].value = 'https://user:secret@macpro.tail73dab7.ts.net:7843';
   await harness.elements['#connection-form'].dispatch('submit', { preventDefault: () => {} });
@@ -417,6 +423,7 @@ test('connection settings surface top-of-page development recovery banner with 1
   assert.equal(devDisabled.elements['#development-banner'].hidden, true);
 
   // Shown as info callout when dev profile has development UI enabled.
+  // Without a saved connection, clicking "Use bundled UI" preserves unsaved drafts and skips openUi().
   const devEnabled = await runSettingsHarness({
     preferences: {
       profile: 'Farmslot Dev',
@@ -431,6 +438,11 @@ test('connection settings surface top-of-page development recovery banner with 1
   assert.match(devEnabled.elements['#development-banner-message'].textContent, /localhost:5175/);
   assert.equal(devEnabled.elements['#development-banner-retry'].hidden, true);
 
+  // Dirty gateway draft and invalid Vite URL draft must not be lost or break bundled recovery.
+  devEnabled.elements['#gateway-url'].value = 'https://draft.example:7843';
+  devEnabled.elements['#secret'].value = 'draft-token';
+  devEnabled.elements['#development-url'].value = 'not-a-valid-url';
+
   await devEnabled.elements['#development-banner-bundled'].dispatch('click');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(devEnabled.savedDevelopments, [
@@ -438,10 +450,40 @@ test('connection settings surface top-of-page development recovery banner with 1
   ]);
   assert.equal(devEnabled.elements['#development-enabled'].checked, false);
   assert.equal(devEnabled.elements['#development-banner'].hidden, true);
-  assert.equal(devEnabled.getOpenedUi(), 1);
+  assert.equal(devEnabled.getOpenedUi(), 0);
+  assert.equal(devEnabled.elements['#gateway-url'].value, 'https://draft.example:7843');
+  assert.equal(devEnabled.elements['#secret'].value, 'draft-token');
+  assert.equal(
+    devEnabled.elements['#connection-status'].textContent,
+    'Switched to bundled UI — enter your Gateway URL and token below.',
+  );
 
-  // Shown as alert callout when bounced back with ?developmentUnavailable=1.
+  // Once a connection is saved in-session, switching to bundled UI opens Command Center immediately.
+  const savedAfterDraft = await runSettingsHarness({
+    preferences: {
+      profile: 'Farmslot Dev',
+      shortcut: '',
+      shortcutError: '',
+      supportsDevelopment: true,
+      development: { enabled: true, url: 'http://localhost:5175/' },
+    },
+  });
+  savedAfterDraft.elements['#gateway-url'].value = 'https://macpro.tail73dab7.ts.net:7843';
+  await savedAfterDraft.elements['#connection-form'].dispatch('submit', {
+    preventDefault: () => {},
+  });
+  assert.equal(savedAfterDraft.getOpenedUi(), 1);
+  await savedAfterDraft.elements['#development-banner-bundled'].dispatch('click');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(savedAfterDraft.getOpenedUi(), 2);
+
+  // Shown as alert callout when bounced back with ?developmentUnavailable=1 and a saved connection.
   const unavailable = await runSettingsHarness({
+    savedConnection: {
+      url: 'wss://macpro.tail73dab7.ts.net:7843/ws',
+      rememberMe: true,
+      pending: true,
+    },
     preferences: {
       profile: 'Farmslot Dev',
       shortcut: '',
@@ -458,6 +500,8 @@ test('connection settings surface top-of-page development recovery banner with 1
   assert.equal(unavailable.elements['#development-banner-retry'].hidden, false);
   assert.equal(unavailable.elements['#development-recovery'].hidden, false);
 
+  // Even if the Vite URL input below the fold has an invalid draft, 1-click bundled recovery uses the saved dev URL.
+  unavailable.elements['#development-url'].value = 'ftp://invalid';
   await unavailable.elements['#development-banner-bundled'].dispatch('click');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(unavailable.savedDevelopments, [
@@ -467,4 +511,25 @@ test('connection settings surface top-of-page development recovery banner with 1
   assert.equal(unavailable.elements['#development-banner'].hidden, true);
   assert.equal(unavailable.elements['#development-recovery'].hidden, true);
   assert.equal(unavailable.getOpenedUi(), 1);
+});
+
+test('connection store remains readable when persisted record contains a bare trailing query', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'farmslot-legacy-query-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const legacyPayload = JSON.stringify({
+    url: 'wss://farm.example/ws?',
+    token: 'retained-service',
+    rememberMe: true,
+  });
+  await writeFile(join(directory, 'connection.encrypted'), Buffer.from(legacyPayload));
+  const store = createConnectionStore(directory, {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value),
+    decryptString: (value) => value.toString(),
+  });
+  assert.deepEqual(await store.load(), {
+    url: 'wss://farm.example/ws',
+    token: 'retained-service',
+    rememberMe: true,
+  });
 });

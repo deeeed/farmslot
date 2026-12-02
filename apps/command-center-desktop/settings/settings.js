@@ -9,7 +9,7 @@ const button = form.querySelector('button');
 
 function normalizeGatewayUrl(raw) {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('?') || trimmed.includes('#')) {
+  if (!trimmed) {
     return trimmed;
   }
   try {
@@ -24,13 +24,18 @@ function normalizeGatewayUrl(raw) {
       return trimmed;
     }
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const trimmedPath = url.pathname.replace(/\/+$/u, '');
-    url.pathname = trimmedPath || '/ws';
+    if (url.pathname === '/' || url.pathname === '') {
+      url.pathname = '/ws';
+    }
+    url.search = '';
+    url.hash = '';
     return url.href;
   } catch {
     return trimmed;
   }
 }
+
+let hasSavedConnection = false;
 
 function updateAuth() {
   secret.hidden = auth.value !== 'token';
@@ -47,6 +52,7 @@ button.disabled = true;
 try {
   const connection = await window.farmslotDesktop.loadConnection();
   if (connection) {
+    hasSavedConnection = true;
     gatewayUrl.value = connection.url;
     rememberMe.checked = connection.rememberMe !== false;
     auth.value = connection.token ? 'token' : 'none';
@@ -77,6 +83,7 @@ form.addEventListener('submit', async (event) => {
     };
     if (auth.value === 'token') connection.token = secret.value;
     await window.farmslotDesktop.saveConnection(connection);
+    hasSavedConnection = true;
     await window.farmslotDesktop.openUi();
   } catch (cause) {
     connectionStatus.textContent = '';
@@ -130,6 +137,7 @@ function updateDevelopmentBanner(preferences) {
 }
 
 let loadedPreferences = null;
+let savedDevelopmentUrl = '';
 shortcutButton.disabled = true;
 try {
   loadedPreferences = await window.farmslotDesktop.loadPreferences();
@@ -138,6 +146,7 @@ try {
   shortcutStatus.textContent = loadedPreferences.shortcutError;
   developmentForm.hidden = !loadedPreferences.supportsDevelopment;
   developmentEnabled.checked = loadedPreferences.development.enabled;
+  savedDevelopmentUrl = loadedPreferences.development.url;
   developmentUrl.value = loadedPreferences.development.url;
   developmentRecovery.hidden = !isDevelopmentUnavailable;
   updateDevelopmentBanner(loadedPreferences);
@@ -170,7 +179,7 @@ document.querySelector('#cancel').addEventListener('click', async (event) => {
   }
 });
 
-async function openDevelopment(enabled) {
+async function openDevelopment(enabled, { useSavedUrl = false } = {}) {
   const buttons = [
     ...developmentForm.querySelectorAll('button'),
     developmentBannerBundled,
@@ -183,13 +192,23 @@ async function openDevelopment(enabled) {
   developmentStatus.textContent = statusText;
   developmentBannerStatus.textContent = statusText;
   try {
-    const trimmedDevUrl = developmentUrl.value.trim();
-    const payload = trimmedDevUrl ? { enabled, url: trimmedDevUrl } : { enabled };
+    const targetDevUrl = (useSavedUrl ? savedDevelopmentUrl : developmentUrl.value).trim();
+    const payload = targetDevUrl ? { enabled, url: targetDevUrl } : { enabled };
     await window.farmslotDesktop.saveDevelopment(payload);
+    if (targetDevUrl) {
+      savedDevelopmentUrl = targetDevUrl;
+    }
     developmentEnabled.checked = enabled;
     if (!enabled) {
       developmentBanner.hidden = true;
       developmentRecovery.hidden = true;
+      if (!hasSavedConnection) {
+        connectionStatus.textContent =
+          'Switched to bundled UI — enter your Gateway URL and token below.';
+        developmentStatus.textContent = 'Switched to bundled UI.';
+        developmentBannerStatus.textContent = '';
+        return;
+      }
     }
     await window.farmslotDesktop.openUi();
   } catch (cause) {
@@ -209,13 +228,13 @@ document.querySelector('#development-retry').addEventListener('click', () => {
   void openDevelopment(true);
 });
 document.querySelector('#development-bundled').addEventListener('click', () => {
-  void openDevelopment(false);
+  void openDevelopment(false, { useSavedUrl: true });
 });
 developmentBannerRetry.addEventListener('click', () => {
-  void openDevelopment(true);
+  void openDevelopment(true, { useSavedUrl: true });
 });
 developmentBannerBundled.addEventListener('click', () => {
-  void openDevelopment(false);
+  void openDevelopment(false, { useSavedUrl: true });
 });
 
 const buildSummary = document.querySelector('#build-summary');

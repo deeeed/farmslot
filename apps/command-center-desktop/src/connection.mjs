@@ -17,9 +17,7 @@ export function normalizeGatewayUrl(rawUrl) {
     url.username ||
     url.password ||
     url.search ||
-    url.hash ||
-    trimmed.includes('?') ||
-    trimmed.includes('#')
+    url.hash
   ) {
     throw new Error(
       'Use ws://, wss://, http://, or https:// without credentials, query parameters, or a fragment.',
@@ -27,9 +25,13 @@ export function normalizeGatewayUrl(rawUrl) {
   }
   if (url.protocol === 'http:' || url.protocol === 'https:') {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    const trimmedPath = url.pathname.replace(/\/+$/u, '');
-    url.pathname = trimmedPath || '/ws';
+    if (url.pathname === '/' || url.pathname === '') {
+      url.pathname = '/ws';
+    }
   }
+  // Strip harmless bare empty '?' / '#' so previously saved URLs remain readable and canonical.
+  url.search = '';
+  url.hash = '';
   return url.href;
 }
 

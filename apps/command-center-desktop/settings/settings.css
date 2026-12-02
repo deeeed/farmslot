@@ -116,7 +116,9 @@ button.secondary {
 #error:empty,
 #development-status:empty,
 #shortcut-status:empty {
-  display: none;
+  margin: 0;
+  min-height: 0;
+  padding: 0;
 }
 
 .checkbox {
