@@ -65,6 +65,57 @@ a {
   text-align: center;
 }
 [hidden] {
+  display: none !important;
+}
+
+.callout {
+  margin: 20px 0 24px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid #3c5488;
+  background: #172136;
+}
+.callout.callout-alert {
+  border-color: #b4692c;
+  background: #291c12;
+}
+.callout-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f4f6fb;
+}
+.callout.callout-alert .callout-title {
+  color: #ffd39b;
+}
+.callout-body {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: #cfd6e4;
+}
+.callout-actions {
+  display: flex;
+  gap: 10px;
+}
+.callout-actions button {
+  margin-top: 0;
+  width: auto;
+  flex: 1 1 0;
+}
+button.secondary {
+  background: #232a38;
+  border: 1px solid #424959;
+}
+.callout-status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #cfd6e4;
+}
+.callout-status:empty,
+#connection-status:empty,
+#error:empty,
+#development-status:empty,
+#shortcut-status:empty {
   display: none;
 }
 

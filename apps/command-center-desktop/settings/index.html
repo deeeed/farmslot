@@ -13,6 +13,17 @@
         Use your existing local or remote gateway. The gateway keeps running when you close this
         app.
       </p>
+      <section id="development-banner" class="callout" role="alert" hidden>
+        <p id="development-banner-title" class="callout-title"></p>
+        <p id="development-banner-message" class="callout-body"></p>
+        <div class="callout-actions">
+          <button id="development-banner-bundled" type="button">Use bundled UI</button>
+          <button id="development-banner-retry" type="button" class="secondary" hidden>
+            Retry development UI
+          </button>
+        </div>
+        <p id="development-banner-status" class="callout-status" role="status"></p>
+      </section>
       <form id="connection-form">
         <label for="gateway-url">Gateway URL</label>
         <input
@@ -45,9 +56,11 @@
         >
         <p class="hint">
           Passwords and pairing codes sign in through Command Center to create a remembered device
-          session encrypted with macOS Keychain; the password itself is never saved. Use wss:// for
-          remote gateways.
+          session encrypted with macOS Keychain; the password itself is never saved. Use wss:// or
+          https:// for remote gateways (http:// and https:// URLs are normalized to WebSocket URLs
+          automatically).
         </p>
+        <p id="connection-status" class="hint" role="status"></p>
         <p id="error" role="alert"></p>
         <button type="submit">Save and connect</button>
         <a id="cancel" href="#" hidden>Back to Command Center</a>
