@@ -4,6 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
+  type InteractiveMediaItem,
   type NativeChatAttachmentRef,
   type NativeSessionPlan,
   type NativeSessionTool,
@@ -86,6 +87,8 @@ interface NativeTimelineCardProps {
   onDismissCard?: (cardKey: string) => void;
   /** Navigate to a typed semantic Farmslot view target from an interactive card link. */
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  /** Open a tapped media artifact item directly in the Companion artifact viewer. */
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   /** Gateway URL for authenticated artifact media resolution inside interactive cards. */
   gatewayUrl?: string;
   /** Gateway HTTP auth headers for authenticated artifact media inside interactive cards. */
@@ -117,6 +120,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   onSubmitCard,
   onDismissCard,
   onNavigateCard,
+  onOpenMediaItem,
   gatewayUrl,
   artifactAuthHeaders,
 }: NativeTimelineCardProps) {
@@ -226,6 +230,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
               onSubmitCard={onSubmitCard}
               onDismissCard={onDismissCard}
               onNavigateCard={onNavigateCard}
+              onOpenMediaItem={onOpenMediaItem}
               gatewayUrl={gatewayUrl}
               artifactAuthHeaders={artifactAuthHeaders}
             />
@@ -562,6 +567,7 @@ function NativeAssistantContent({
   onSubmitCard,
   onDismissCard,
   onNavigateCard,
+  onOpenMediaItem,
   gatewayUrl,
   artifactAuthHeaders,
 }: {
@@ -581,6 +587,7 @@ function NativeAssistantContent({
   ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
   onDismissCard?: (cardKey: string) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
 }) {
@@ -627,6 +634,7 @@ function NativeAssistantContent({
             }
             onDismiss={onDismissCard ? () => onDismissCard(cardKey) : undefined}
             onNavigate={onNavigateCard}
+            onOpenMediaItem={onOpenMediaItem}
             gatewayUrl={gatewayUrl}
             artifactAuthHeaders={artifactAuthHeaders}
           />

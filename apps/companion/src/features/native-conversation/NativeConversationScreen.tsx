@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   type InteractiveCardTarget,
+  type InteractiveMediaItem,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
@@ -81,6 +82,7 @@ export function NativeConversationScreen({
   embedded = false,
   onSelect,
   onNavigateCard,
+  onOpenMediaItem,
   gatewayUrl,
   artifactAuthHeaders,
   onOpenVoiceSettings,
@@ -89,6 +91,7 @@ export function NativeConversationScreen({
   embedded?: boolean;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
@@ -258,6 +261,7 @@ export function NativeConversationScreen({
               onSubmitCard={submitCard}
               onDismissCard={dismissCard}
               onNavigateCard={onNavigateCard}
+              onOpenMediaItem={onOpenMediaItem}
               gatewayUrl={gatewayUrl}
               artifactAuthHeaders={artifactAuthHeaders}
             />
@@ -315,6 +319,7 @@ export function NativeConversationScreen({
       submitCard,
       dismissCard,
       onNavigateCard,
+      onOpenMediaItem,
       gatewayUrl,
       artifactAuthHeaders,
       vm.canSendInput,

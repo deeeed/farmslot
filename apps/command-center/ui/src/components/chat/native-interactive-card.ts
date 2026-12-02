@@ -27,6 +27,7 @@ import {
   type InteractiveReviewGateCard,
   type NativeInteractiveCard,
   resolveCommandCenterCardTarget,
+  resolveConfirmCardLabels,
   type RunCreateParams,
 } from '@farmslot/protocol';
 import {
@@ -40,10 +41,33 @@ import '../shared/sleek-select.js';
 
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
+import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import { gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
 import type { SleekPickerOption } from '../shared/sleek-picker-model.js';
 import type { SleekSelectChangeDetail } from '../shared/sleek-select.js';
 import { runArtifactUrl } from '../workspace/workspace-artifacts.js';
+
+export interface MediaPinScope {
+  bundleDigest?: string;
+  decisionId?: string;
+}
+
+/** Build the authenticated Command Center artifact URL with optional bundle/decision/content pinning. */
+export function buildCommandCenterMediaArtifactUrl(
+  item: InteractiveMediaItem,
+  scope?: MediaPinScope,
+): string {
+  const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
+  const decisionId = item.decisionId ?? scope?.decisionId;
+  const baseUrl = runArtifactUrl(item.runId, {
+    path: item.artifactPath,
+    ...(item.sha256 ? { sha256: item.sha256 } : {}),
+    ...(bundleDigest ? { bundleDigest } : {}),
+  });
+  if (!decisionId) return baseUrl;
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}decisionId=${encodeURIComponent(decisionId)}`;
+}
 
 const KNOWN_FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
@@ -284,6 +308,7 @@ export class NativeInteractiveCardElement extends LitElement {
   @state() private customInputs = new Map<string, string>();
   @state() private expandedDiffPaths = new Set<string>();
   @state() private lightboxItem: InteractiveMediaItem | null = null;
+  @state() private lightboxScope?: MediaPinScope;
   @state() private gateNote = '';
   @state() private confirmNote = '';
   @state() private localReceipt?: InteractiveCardReceipt;
@@ -297,8 +322,25 @@ export class NativeInteractiveCardElement extends LitElement {
   @state() private flow = '';
   @state() private machine = '';
   @state() private targetSlot = '';
+  private readonly _testFilter = new DiffTestFilterController(this);
   private dispatchPicker?: ReviewDispatchViewModel;
   private seededCardIdentity = '';
+  private lightboxTrigger: HTMLElement | null = null;
+
+  private readonly handleLightboxKeydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && this.lightboxItem) {
+      event.preventDefault();
+      this.closeLightbox();
+    }
+  };
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.handleLightboxKeydown);
+    }
+    this.lightboxTrigger = null;
+  }
 
   private currentCardIdentity(): string {
     return this.card ? `${this.cardKey}::${JSON.stringify(this.card)}` : '';
@@ -781,6 +823,33 @@ export class NativeInteractiveCardElement extends LitElement {
       object-fit: cover;
       display: block;
     }
+    .media-video-poster {
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      align-content: center;
+      gap: 6px;
+      background: radial-gradient(circle at center, rgba(99, 102, 241, 0.22), #0b0b14 75%);
+    }
+    .media-video-play {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      display: inline-grid;
+      place-items: center;
+      border: 1px solid rgba(129, 140, 248, 0.55);
+      background: rgba(99, 102, 241, 0.24);
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-size: 13px;
+    }
+    .media-video-meta {
+      font-size: 10px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textSecondary)};
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
     .media-kind-badge {
       position: absolute;
       right: 6px;
@@ -1046,7 +1115,7 @@ export class NativeInteractiveCardElement extends LitElement {
         this.selectedOptions = new Map();
         this.customInputs = new Map();
         this.expandedDiffPaths = new Set();
-        this.lightboxItem = null;
+        this.closeLightbox(false);
         this.gateNote = '';
         this.confirmNote = '';
         this.localReceipt = undefined;
@@ -1376,9 +1445,20 @@ export class NativeInteractiveCardElement extends LitElement {
     </div>`;
   }
 
-  private artifactUrlFor(item: InteractiveMediaItem): string {
-    if (this.resolveArtifactUrl) return this.resolveArtifactUrl(item);
-    return runArtifactUrl(item.runId, { path: item.artifactPath });
+  private artifactUrlFor(item: InteractiveMediaItem, scope?: MediaPinScope): string {
+    if (this.resolveArtifactUrl) {
+      const effectiveItem: InteractiveMediaItem = {
+        ...item,
+        ...(item.bundleDigest || scope?.bundleDigest
+          ? { bundleDigest: item.bundleDigest ?? scope?.bundleDigest }
+          : {}),
+        ...(item.decisionId || scope?.decisionId
+          ? { decisionId: item.decisionId ?? scope?.decisionId }
+          : {}),
+      };
+      return this.resolveArtifactUrl(effectiveItem);
+    }
+    return buildCommandCenterMediaArtifactUrl(item, scope);
   }
 
   private toggleDiffPath(filePath: string): void {
@@ -1388,12 +1468,40 @@ export class NativeInteractiveCardElement extends LitElement {
     this.expandedDiffPaths = next;
   }
 
-  private openLightbox(item: InteractiveMediaItem): void {
+  private openLightbox(
+    item: InteractiveMediaItem,
+    scope?: MediaPinScope,
+    trigger?: HTMLElement | null,
+  ): void {
+    this.lightboxTrigger =
+      trigger ??
+      (this.shadowRoot?.activeElement instanceof HTMLElement
+        ? this.shadowRoot.activeElement
+        : null);
+    this.lightboxScope = scope;
     this.lightboxItem = item;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.handleLightboxKeydown);
+    }
+    void this.updateComplete.then(() => {
+      const closeBtn = this.shadowRoot?.querySelector<HTMLButtonElement>(
+        '[data-testid="interactive-media-lightbox-close"]',
+      );
+      closeBtn?.focus();
+    });
   }
 
-  private closeLightbox(): void {
+  private closeLightbox(restoreFocus = true): void {
+    const trigger = this.lightboxTrigger;
     this.lightboxItem = null;
+    this.lightboxScope = undefined;
+    this.lightboxTrigger = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.handleLightboxKeydown);
+    }
+    if (restoreFocus && trigger && typeof trigger.focus === 'function') {
+      trigger.focus();
+    }
   }
 
   private async submitReviewGateAction(
@@ -1421,8 +1529,8 @@ export class NativeInteractiveCardElement extends LitElement {
       decision,
       ...(note ? { note } : {}),
     });
-    const actionLabel =
-      decision === 'confirm' ? (card.confirmLabel ?? 'Confirm') : (card.cancelLabel ?? 'Cancel');
+    const { confirmText, cancelText } = resolveConfirmCardLabels(card);
+    const actionLabel = decision === 'confirm' ? confirmText : cancelText;
     const summary = note ? `${actionLabel} · ${note}` : actionLabel;
     await this.emitSubmit({ card, replyText, summary });
   }
@@ -1447,13 +1555,15 @@ export class NativeInteractiveCardElement extends LitElement {
     </a>`;
   }
 
-  private renderMediaStrip(items: readonly InteractiveMediaItem[]) {
+  private renderMediaStrip(items: readonly InteractiveMediaItem[], scope?: MediaPinScope) {
     if (!items.length) return nothing;
     return html`<div class="media-strip" data-testid="interactive-media-strip">
       ${items.map((item, index) => {
-        const url = this.artifactUrlFor(item);
-        const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url);
-        const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url);
+        const isVideo = item.kind === 'video';
+        // Defer video playback-grant requests until the operator explicitly clicks the tile.
+        const imgUrl = isVideo ? undefined : this.artifactUrlFor(item, scope);
+        const imgSrc =
+          imgUrl === undefined ? '' : this.resolveArtifactUrl ? imgUrl : gatewayMediaSrc(imgUrl);
         return html`<button
           type="button"
           class="media-tile"
@@ -1461,19 +1571,21 @@ export class NativeInteractiveCardElement extends LitElement {
           data-media-index=${index}
           data-media-kind=${item.kind}
           data-artifact-path=${item.artifactPath}
-          @click=${() => this.openLightbox(item)}
+          @click=${(event: Event) =>
+            this.openLightbox(
+              item,
+              scope,
+              event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+            )}
         >
           <span class="media-thumb-wrap">
-            ${item.kind === 'video'
-              ? html`<video
-                  class="media-thumb"
-                  src=${vidSrc}
-                  muted
-                  playsinline
-                  preload="metadata"
-                ></video>`
+            ${isVideo
+              ? html`<span class="media-video-poster" data-testid="interactive-media-video-poster">
+                  <span class="media-video-play" aria-hidden="true">▶</span>
+                  <span class="media-video-meta">Play video</span>
+                </span>`
               : html`<img class="media-thumb" src=${imgSrc} alt=${item.label} loading="lazy" />`}
-            <span class="media-kind-badge">${item.kind === 'video' ? 'Video' : 'Image'}</span>
+            <span class="media-kind-badge">${isVideo ? 'Video' : 'Image'}</span>
           </span>
           <span class="media-label">${item.label}</span>
           ${item.caption ? html`<span class="media-caption">${item.caption}</span>` : nothing}
@@ -1485,7 +1597,7 @@ export class NativeInteractiveCardElement extends LitElement {
   private renderLightbox() {
     const item = this.lightboxItem;
     if (!item) return nothing;
-    const url = this.artifactUrlFor(item);
+    const url = this.artifactUrlFor(item, this.lightboxScope);
     const imgSrc = this.resolveArtifactUrl ? url : gatewayMediaSrc(url);
     const vidSrc = this.resolveArtifactUrl ? url : gatewayVideoSrc(url);
     return html`<div
@@ -1498,7 +1610,10 @@ export class NativeInteractiveCardElement extends LitElement {
         if (event.target === event.currentTarget) this.closeLightbox();
       }}
       @keydown=${(event: KeyboardEvent) => {
-        if (event.key === 'Escape') this.closeLightbox();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          this.closeLightbox();
+        }
       }}
     >
       <div class="lightbox-dialog">
@@ -1602,6 +1717,7 @@ ${lines.map((line) => {
   }
 
   private renderDiffCard(card: InteractiveDiffCard) {
+    const split = this._testFilter.split(card.files);
     return html`<section
       class="card"
       data-testid="native-interactive-card"
@@ -1618,13 +1734,14 @@ ${lines.map((line) => {
               <span class="stat-add">+${card.summary.additions}</span>
               <span class="stat-del">-${card.summary.deletions}</span>
             </span>
+            ${this._testFilter.renderControls(split.summary)}
           </div>
           <h4 class="title">${card.title}</h4>
           ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
         </div>
       </div>
       <div class="diff-files" data-testid="interactive-diff-files">
-        ${card.files.map((file) => {
+        ${split.visible.map((file) => {
           const hasSnippet = Boolean(file.snippet);
           const expanded = hasSnippet && this.expandedDiffPaths.has(file.path);
           const statusCls =
@@ -1756,7 +1873,12 @@ ${lines.map((line) => {
             )}
           </div>`
         : nothing}
-      ${card.media?.length ? this.renderMediaStrip(card.media) : nothing}
+      ${card.media?.length
+        ? this.renderMediaStrip(card.media, {
+            bundleDigest: card.bundleDigest,
+            decisionId: card.decisionId,
+          })
+        : nothing}
 
       <input
         type="text"
@@ -1817,6 +1939,7 @@ ${lines.map((line) => {
 
   private renderConfirmCard(card: InteractiveConfirmCard) {
     const severity = card.severity ?? 'info';
+    const { confirmText, cancelText } = resolveConfirmCardLabels(card);
     const severityPillCls =
       severity === 'destructive'
         ? 'pill pill--fail'
@@ -1884,7 +2007,7 @@ ${lines.map((line) => {
             ?disabled=${this.locked}
             @click=${() => void this.submitConfirm(card, 'confirm')}
           >
-            ${this.submitting ? 'Sending…' : (card.confirmLabel ?? 'Confirm')}
+            ${this.submitting ? 'Sending…' : confirmText}
           </button>
           <button
             type="button"
@@ -1893,7 +2016,7 @@ ${lines.map((line) => {
             ?disabled=${this.locked}
             @click=${() => void this.submitConfirm(card, 'cancel')}
           >
-            ${card.cancelLabel ?? 'Cancel'}
+            ${cancelText}
           </button>
           <button
             type="button"

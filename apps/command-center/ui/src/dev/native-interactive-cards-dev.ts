@@ -171,13 +171,15 @@ function resolveDevArtifactPreview(item: InteractiveMediaItem): string {
   );
 }
 
+const DEV_BUNDLE_DIGEST = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+
 const MEDIA_CARD: InteractiveMediaCard = {
   version: 1,
   kind: 'media',
   id: 'dev-media-proof',
   title: 'Captured visual proof — run-2658',
   detail:
-    'Thumbnails resolve via authenticated gateway artifact URLs in production and a local fixture resolver in the Dev Harness. Click any tile to inspect in the lightbox.',
+    'Thumbnails resolve via authenticated, bundle-pinned gateway artifact URLs in production and a local fixture resolver in the Dev Harness. Video playback is deferred until click.',
   items: [
     {
       kind: 'image',
@@ -185,6 +187,7 @@ const MEDIA_CARD: InteractiveMediaCard = {
       caption: 'Banner overlapped primary button on narrow viewport',
       runId: 'run-2658',
       artifactPath: 'artifacts/before/order-ticket.png',
+      bundleDigest: DEV_BUNDLE_DIGEST,
     },
     {
       kind: 'image',
@@ -192,13 +195,15 @@ const MEDIA_CARD: InteractiveMediaCard = {
       caption: 'Spacing corrected; button visible without scrolling',
       runId: 'run-2658',
       artifactPath: 'artifacts/after/order-ticket.png',
+      bundleDigest: DEV_BUNDLE_DIGEST,
     },
     {
-      kind: 'image',
-      label: 'Companion mobile pass',
-      caption: 'Verified card ergonomics on iPhone 16 Pro simulator',
+      kind: 'video',
+      label: 'Walkthrough clip',
+      caption: 'Deferred playback grant — loads only when opened in lightbox',
       runId: 'run-2658',
-      artifactPath: 'artifacts/after/companion-mobile.png',
+      artifactPath: 'artifacts/recordings/review-walkthrough.mp4',
+      bundleDigest: DEV_BUNDLE_DIGEST,
     },
   ],
   openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
@@ -268,6 +273,8 @@ const REVIEW_GATE_CARD: InteractiveReviewGateCard = {
   detail:
     'Clicking an action posts your structured decision back to Co-Pilot or opens the run gate — it never silently merges or publishes.',
   runId: 'run-2658',
+  decisionId: 'dec-2658',
+  bundleDigest: DEV_BUNDLE_DIGEST,
   ticket: 'FS-73',
   costLabel: '$0.53',
   statusBadge: 'human-gating',
@@ -283,12 +290,14 @@ const REVIEW_GATE_CARD: InteractiveReviewGateCard = {
       label: 'After — Order ticket',
       runId: 'run-2658',
       artifactPath: 'artifacts/after/order-ticket.png',
+      bundleDigest: DEV_BUNDLE_DIGEST,
     },
     {
       kind: 'image',
       label: 'Companion mobile pass',
       runId: 'run-2658',
       artifactPath: 'artifacts/after/companion-mobile.png',
+      bundleDigest: DEV_BUNDLE_DIGEST,
     },
   ],
   openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },

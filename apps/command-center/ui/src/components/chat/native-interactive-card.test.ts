@@ -19,6 +19,7 @@ mock.module('../shared/review-dispatch-picker.js', { namedExports: {} });
 mock.module('../shared/sleek-select.js', { namedExports: {} });
 
 const {
+  buildCommandCenterMediaArtifactUrl,
   buildDispatchCardRunCreateParams,
   evaluateDispatchCardRunCreate,
   NativeInteractiveCardElement,
@@ -396,7 +397,9 @@ test('dispatch card renders locked dispatching and dispatch-uncertain receipts w
   assert.doesNotMatch(uncertainMarkup, /Dispatch now/);
 });
 
-test('media card renders thumbnails, opens lightbox, and links to evidence target', () => {
+test('media card defers video loading until lightbox click, forwards bundle/decision pin, and restores focus on close', () => {
+  const pinnedDigest = 'a'.repeat(64);
+  const pinnedSha = 'b'.repeat(64);
   const card: InteractiveMediaCard = {
     kind: 'media',
     title: 'Captured visual proof',
@@ -408,36 +411,69 @@ test('media card renders thumbnails, opens lightbox, and links to evidence targe
         caption: 'Layout fixed on iOS',
         runId: 'run-2658',
         artifactPath: 'artifacts/after.png',
+        bundleDigest: pinnedDigest,
+        decisionId: 'dec-2658',
+        sha256: pinnedSha,
       },
       {
         kind: 'video',
         label: 'Walkthrough clip',
         runId: 'run-2658',
         artifactPath: 'artifacts/walkthrough.mp4',
+        bundleDigest: pinnedDigest,
       },
     ],
     openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
   };
 
+  // Live artifact URL helper forwards bundleDigest, decisionId, and sha256 query params.
+  const pinnedUrl = buildCommandCenterMediaArtifactUrl(card.items[0]!);
+  assert.match(pinnedUrl, /\/api\/run-artifact\?runId=run-2658/);
+  assert.match(pinnedUrl, new RegExp(`bundleDigest=${pinnedDigest}`));
+  assert.match(pinnedUrl, /decisionId=dec-2658/);
+  assert.match(pinnedUrl, new RegExp(`v=${pinnedSha}`));
+
+  const resolvedUrls: string[] = [];
   const el = new NativeInteractiveCardElement();
   el.card = card;
-  el.resolveArtifactUrl = (item) => `/fixture/${item.runId}/${item.artifactPath}`;
+  el.resolveArtifactUrl = (item) => {
+    const url = `/fixture/${item.runId}/${item.artifactPath}?bundleDigest=${item.bundleDigest ?? ''}`;
+    resolvedUrls.push(url);
+    return url;
+  };
   Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
 
+  // Initial mount must NOT render <video> or resolve video URLs (deferred playback grant).
   const markup = litText(el.render());
   assert.match(markup, /Captured visual proof/);
   assert.match(markup, /After screenshot/);
   assert.match(markup, /Walkthrough clip/);
-  assert.match(markup, /\/fixture\/run-2658\/artifacts\/after\.png/);
+  assert.match(markup, /interactive-media-video-poster/);
+  assert.doesNotMatch(markup, /<video\b/);
+  assert.equal(
+    resolvedUrls.some((url) => url.includes('walkthrough.mp4')),
+    false,
+  );
   assert.match(markup, /#run\/run-2658\?panel=evidence&tab=evidence/);
   assert.doesNotMatch(markup, /interactive-media-lightbox/);
 
-  Reflect.get(el, 'openLightbox').call(el, card.items[0]);
+  // Opening lightbox for the video tile renders <video> on demand and tracks focus trigger.
+  let triggerFocused = false;
+  const fakeTrigger = {
+    focus() {
+      triggerFocused = true;
+    },
+  } as unknown as HTMLElement;
+  Reflect.get(el, 'openLightbox').call(el, card.items[1], undefined, fakeTrigger);
   const lightboxMarkup = litText(el.render());
   assert.match(lightboxMarkup, /interactive-media-lightbox/);
-  assert.match(lightboxMarkup, /artifacts\/after\.png/);
+  assert.match(lightboxMarkup, /<video\b/);
+  assert.match(lightboxMarkup, /artifacts\/walkthrough\.mp4/);
+  assert.match(lightboxMarkup, new RegExp(`bundleDigest=${pinnedDigest}`));
 
+  // Closing lightbox restores focus to the triggering element.
   Reflect.get(el, 'closeLightbox').call(el);
+  assert.equal(triggerFocused, true);
   assert.doesNotMatch(litText(el.render()), /interactive-media-lightbox/);
 });
 
@@ -570,8 +606,8 @@ test('confirm card renders severity, steps, editable note, and locks after confi
   const openMarkup = litText(el.render());
   assert.match(openMarkup, /card--confirm-destructive/);
   assert.match(openMarkup, /List merged worktrees/);
-  assert.match(openMarkup, /Prune now/);
-  assert.match(openMarkup, /Keep all/);
+  assert.match(openMarkup, /Confirm · Prune now/);
+  assert.match(openMarkup, /Cancel · Keep all/);
   assert.match(openMarkup, /interactive-confirm-note/);
 
   Reflect.set(el, 'confirmNote', 'Skip macpro-ff-2');
@@ -580,7 +616,20 @@ test('confirm card renders severity, steps, editable note, and locks after confi
 
   assert.equal(replies.length, 1);
   assert.match(replies[0]!.replyText, /Confirmation — Prune stale worktrees/);
-  assert.match(replies[0]!.replyText, /- Decision: Confirmed \(Prune now\)/);
+  assert.match(replies[0]!.replyText, /- Decision: Confirmed \(Confirm · Prune now\)/);
   assert.match(replies[0]!.replyText, /- Note: Skip macpro-ff-2/);
   assert.match(litText(el.render()), /Sent/);
+
+  // Swapped confirm/cancel labels cannot disguise Confirm as Cancel.
+  const swappedEl = new NativeInteractiveCardElement();
+  swappedEl.card = {
+    kind: 'confirm',
+    title: 'Swapped attempt',
+    confirmLabel: 'Cancel',
+    cancelLabel: 'Confirm',
+  };
+  Reflect.get(swappedEl, 'willUpdate').call(swappedEl, new Map([['card', undefined]]));
+  const swappedMarkup = litText(swappedEl.render());
+  assert.match(swappedMarkup, /interactive-confirm-accept[\s\S]*?>\s*Confirm\s*<\/button>/);
+  assert.match(swappedMarkup, /interactive-confirm-cancel[\s\S]*?>\s*Cancel\s*<\/button>/);
 });

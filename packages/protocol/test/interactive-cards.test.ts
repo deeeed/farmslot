@@ -21,6 +21,7 @@ import {
   reconcileQueuedCardReceipt,
   resolveCommandCenterCardTarget,
   resolveCompanionCardTarget,
+  resolveConfirmCardLabels,
   resolveSupersededCardEntryKeys,
   validateInteractiveCard,
   validateInteractiveCardTarget,
@@ -767,6 +768,8 @@ test('keeps farmslot-card examples inside bullet-line and blockquote-prefixed ou
 });
 
 test('validates media cards and rejects path traversal, absolute paths, backslashes, and URL schemes', () => {
+  const sampleDigest = 'a'.repeat(64);
+  const sampleSha = 'b'.repeat(64);
   const valid = validateInteractiveCard({
     version: 1,
     kind: 'media',
@@ -780,12 +783,16 @@ test('validates media cards and rejects path traversal, absolute paths, backslas
         caption: 'Slippage banner hidden when price is fresh',
         runId: 'run-2658',
         artifactPath: 'artifacts/after/order-ticket.png',
+        bundleDigest: sampleDigest,
+        decisionId: 'dec-2658',
+        sha256: sampleSha,
       },
       {
         kind: 'video',
         label: 'Walkthrough clip',
         runId: 'run-2658',
         artifactPath: 'artifacts/recordings/flow.mp4',
+        bundleDigest: `sha256:${sampleDigest}`,
       },
     ],
     openTarget: { view: 'run', runId: 'run-2658', tab: 'evidence' },
@@ -796,8 +803,46 @@ test('validates media cards and rejects path traversal, absolute paths, backslas
   if (valid.kind === 'media') {
     assert.equal(valid.items.length, 2);
     assert.equal(valid.items[0]?.artifactPath, 'artifacts/after/order-ticket.png');
+    assert.equal(valid.items[0]?.bundleDigest, sampleDigest);
+    assert.equal(valid.items[0]?.decisionId, 'dec-2658');
+    assert.equal(valid.items[0]?.sha256, sampleSha);
+    assert.equal(valid.items[1]?.bundleDigest, `sha256:${sampleDigest}`);
     assert.deepEqual(valid.openTarget, { view: 'run', runId: 'run-2658', tab: 'evidence' });
   }
+
+  // Invalid bundleDigest / sha256 / decisionId are rejected.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Bad digest',
+      items: [
+        {
+          kind: 'image',
+          label: 'Bad',
+          runId: 'run-1',
+          artifactPath: 'artifacts/ok.png',
+          bundleDigest: 'not-a-sha256',
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'media',
+      title: 'Bad decisionId',
+      items: [
+        {
+          kind: 'image',
+          label: 'Bad',
+          runId: 'run-1',
+          artifactPath: 'artifacts/ok.png',
+          decisionId: '../bad',
+        },
+      ],
+    }),
+    null,
+  );
 
   // Empty or oversized items lists are rejected.
   assert.equal(validateInteractiveCard({ kind: 'media', title: 'Empty', items: [] }), null);
@@ -901,7 +946,7 @@ test('validates diff cards, enforces bounds, and cleanly clamps oversized snippe
     assert.equal(valid.files.length, 2);
     const snippet0 = valid.files[0]?.snippet ?? '';
     const snippet1 = valid.files[1]?.snippet ?? '';
-    assert.ok(snippet0.split('\n').length <= 26); // 25 lines + ellipsis marker
+    assert.ok(snippet0.split('\n').length <= 25);
     assert.ok(snippet0.endsWith('…'));
     assert.ok(snippet1.length <= 2_000);
     assert.ok(snippet1.endsWith('…'));
@@ -950,7 +995,8 @@ test('validates diff cards, enforces bounds, and cleanly clamps oversized snippe
   );
 });
 
-test('validates review-gate cards, bounds claims/media/actions, and formats responses', () => {
+test('validates review-gate cards, bounds claims/media/actions, enforces bundle pinning, and formats responses', () => {
+  const pinnedDigest = 'c'.repeat(64);
   const valid = validateInteractiveCard({
     version: 1,
     kind: 'review-gate',
@@ -958,6 +1004,8 @@ test('validates review-gate cards, bounds claims/media/actions, and formats resp
     title: 'Publish gate — PR #2658',
     detail: 'All automated checks passed; awaiting operator review before publishing.',
     runId: 'run-2658',
+    decisionId: 'dec-2658',
+    bundleDigest: pinnedDigest,
     ticket: 'FS-73',
     costLabel: '$0.53',
     statusBadge: 'human-gating',
@@ -987,11 +1035,35 @@ test('validates review-gate cards, bounds claims/media/actions, and formats resp
   assert.equal(valid.kind, 'review-gate');
   if (valid.kind === 'review-gate') {
     assert.equal(valid.runId, 'run-2658');
+    assert.equal(valid.decisionId, 'dec-2658');
+    assert.equal(valid.bundleDigest, pinnedDigest);
     assert.equal(valid.costLabel, '$0.53');
     assert.equal(valid.claims?.length, 4);
     assert.equal(valid.media?.length, 1);
+    // Inherited from card-level pin.
+    assert.equal(valid.media?.[0]?.bundleDigest, pinnedDigest);
+    assert.equal(valid.media?.[0]?.decisionId, 'dec-2658');
     assert.equal(valid.actions.length, 3);
   }
+
+  // Review-gate thumbnails MUST be pinned to a bundleDigest or decisionId (never unpinned latest).
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'review-gate',
+      title: 'Unpinned thumbnail',
+      runId: 'run-1',
+      media: [
+        {
+          kind: 'image',
+          label: 'Unpinned',
+          runId: 'run-1',
+          artifactPath: 'artifacts/after.png',
+        },
+      ],
+      actions: [{ id: 'approve', label: 'Approve' }],
+    }),
+    null,
+  );
 
   // Reject missing actions, > 4 actions, duplicate action ids, > 4 media items, unsafe media path, invalid verdict.
   assert.equal(
@@ -1086,7 +1158,7 @@ test('validates confirm cards and formats responses across all interactive card 
     assert.equal(valid.allowEdit, true);
   }
 
-  // Reject invalid severity, > 10 steps, empty step string.
+  // Reject invalid severity, > 10 steps, empty step string, and swapped/identical confirm/cancel labels.
   assert.equal(
     validateInteractiveCard({ kind: 'confirm', title: 'Bad sev', severity: 'critical' }),
     null,
@@ -1103,6 +1175,43 @@ test('validates confirm cards and formats responses across all interactive card 
     validateInteractiveCard({ kind: 'confirm', title: 'Blank step', steps: ['   '] }),
     null,
   );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'confirm',
+      title: 'Swapped confirm',
+      confirmLabel: 'Cancel',
+      cancelLabel: 'Keep going',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'confirm',
+      title: 'Swapped cancel',
+      confirmLabel: 'Proceed',
+      cancelLabel: 'Approve',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'confirm',
+      title: 'Identical labels',
+      confirmLabel: 'Continue later',
+      cancelLabel: 'continue later',
+    }),
+    null,
+  );
+
+  // Client-owned confirm/cancel verb prefixes stay visibly distinct even on raw objects.
+  assert.deepEqual(
+    resolveConfirmCardLabels({ confirmLabel: 'Prune now', cancelLabel: 'Keep worktrees' }),
+    { confirmText: 'Confirm · Prune now', cancelText: 'Cancel · Keep worktrees' },
+  );
+  assert.deepEqual(resolveConfirmCardLabels({ confirmLabel: 'Cancel', cancelLabel: 'Confirm' }), {
+    confirmText: 'Confirm',
+    cancelText: 'Cancel',
+  });
 
   // Unified formatInteractiveCardResponse covers choice, dispatch, review-gate, and confirm.
   const reviewGateCard: InteractiveReviewGateCard = {
@@ -1147,13 +1256,16 @@ test('validates confirm cards and formats responses across all interactive card 
     formatConfirmCardReply(confirmCard, { decision: 'confirm', note: 'Keep macpro-ff-2' }),
     [
       'Confirmation — Prune stale worktrees',
-      '- Decision: Confirmed (Prune now)',
+      '- Decision: Confirmed (Confirm · Prune now)',
       '- Note: Keep macpro-ff-2',
     ].join('\n'),
   );
   assert.equal(
     formatInteractiveCardResponse({ card: confirmCard, decision: 'cancel' }),
-    ['Confirmation — Prune stale worktrees', '- Decision: Cancelled (Keep worktrees)'].join('\n'),
+    [
+      'Confirmation — Prune stale worktrees',
+      '- Decision: Cancelled (Cancel · Keep worktrees)',
+    ].join('\n'),
   );
 
   const choiceCard: InteractiveChoiceCard = {

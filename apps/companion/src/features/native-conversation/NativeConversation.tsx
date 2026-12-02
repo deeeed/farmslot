@@ -2,7 +2,11 @@ import { Stack, useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 import { Pressable, Text } from 'react-native';
 
-import { type InteractiveCardTarget, resolveCompanionCardTarget } from '@farmslot/protocol';
+import {
+  type InteractiveCardTarget,
+  type InteractiveMediaItem,
+  resolveCompanionCardTarget,
+} from '@farmslot/protocol';
 
 import { OfflineShown } from '../../components/offline-shown';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
@@ -89,6 +93,20 @@ export function NativeConversation({
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
     [router],
   );
+  const handleOpenMediaItem = useCallback(
+    (item: InteractiveMediaItem) => {
+      router.push({
+        pathname: '/evidence/[runId]',
+        params: {
+          runId: item.runId,
+          artifact: item.artifactPath,
+          evidence: item.artifactPath,
+          ...(item.decisionId ? { evidenceDecision: item.decisionId } : {}),
+        },
+      });
+    },
+    [router],
+  );
   // Native-only profiles are redirected away from /(tabs)/* by TabLayout, so only farm
   // profiles receive the secondary Settings tab shortcut (inline model download works for all).
   const handleOpenVoiceSettings = useMemo(
@@ -145,6 +163,7 @@ export function NativeConversation({
             })
           }
           onNavigateCard={handleNavigateCard}
+          onOpenMediaItem={handleOpenMediaItem}
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}

@@ -20,6 +20,7 @@ import {
   type InteractiveReviewClaimVerdict,
   type NativeInteractiveCard,
   resolveCompanionCardTarget,
+  resolveConfirmCardLabels,
 } from '@farmslot/protocol';
 import {
   defaultModelForRunner,
@@ -113,6 +114,32 @@ export type CompanionCardSubmitOutcome =
   | { status: 'queued'; commandId: string }
   | { status: 'failed' };
 
+export interface CompanionMediaPinScope {
+  bundleDigest?: string;
+  decisionId?: string;
+}
+
+/** Build the authenticated Companion artifact URL with optional bundle/decision pinning. */
+export function buildCompanionMediaArtifactUrl(
+  gatewayUrl: string,
+  item: InteractiveMediaItem,
+  scope?: CompanionMediaPinScope,
+): string {
+  const bundleDigest = item.bundleDigest ?? scope?.bundleDigest;
+  const decisionId = item.decisionId ?? scope?.decisionId;
+  const baseUrl = artifactUrl(
+    gatewayUrl,
+    item.runId,
+    item.artifactPath,
+    undefined,
+    undefined,
+    bundleDigest,
+  );
+  if (!decisionId) return baseUrl;
+  const sep = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${sep}decisionId=${encodeURIComponent(decisionId)}`;
+}
+
 export interface NativeInteractiveCardProps {
   card: NativeInteractiveCard;
   cardKey: string;
@@ -127,6 +154,7 @@ export interface NativeInteractiveCardProps {
   ) => Promise<CompanionCardSubmitOutcome> | CompanionCardSubmitOutcome;
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   resolveArtifactUrl?: (item: InteractiveMediaItem) => string;
@@ -143,6 +171,7 @@ export function NativeInteractiveCard({
   onSubmitReply,
   onDismiss,
   onNavigate,
+  onOpenMediaItem,
   gatewayUrl,
   artifactAuthHeaders,
   resolveArtifactUrl,
@@ -151,7 +180,10 @@ export function NativeInteractiveCard({
   const [selectedOptions, setSelectedOptions] = useState<Map<string, string[]>>(() => new Map());
   const [customInputs, setCustomInputs] = useState<Map<string, string>>(() => new Map());
   const [expandedDiffPaths, setExpandedDiffPaths] = useState<Set<string>>(() => new Set());
-  const [lightboxItem, setLightboxItem] = useState<InteractiveMediaItem | null>(null);
+  const [lightboxItem, setLightboxItem] = useState<{
+    item: InteractiveMediaItem;
+    scope?: CompanionMediaPinScope;
+  } | null>(null);
   const [gateNote, setGateNote] = useState('');
   const [confirmNote, setConfirmNote] = useState('');
   const [project, setProject] = useState(card.kind === 'dispatch' ? (card.project ?? '') : '');
@@ -412,15 +444,42 @@ export function NativeInteractiveCard({
     );
   };
 
-  const resolveMediaUri = (item: InteractiveMediaItem): string | undefined => {
-    if (resolveArtifactUrl) return resolveArtifactUrl(item);
+  const effectiveMediaItem = (
+    item: InteractiveMediaItem,
+    scope?: CompanionMediaPinScope,
+  ): InteractiveMediaItem => ({
+    ...item,
+    ...(item.bundleDigest || scope?.bundleDigest
+      ? { bundleDigest: item.bundleDigest ?? scope?.bundleDigest }
+      : {}),
+    ...(item.decisionId || scope?.decisionId
+      ? { decisionId: item.decisionId ?? scope?.decisionId }
+      : {}),
+  });
+
+  const resolveMediaUri = (
+    item: InteractiveMediaItem,
+    scope?: CompanionMediaPinScope,
+  ): string | undefined => {
+    const pinnedItem = effectiveMediaItem(item, scope);
+    if (resolveArtifactUrl) return resolveArtifactUrl(pinnedItem);
     if (!gatewayUrl) return undefined;
-    return artifactUrl(gatewayUrl, item.runId, item.artifactPath);
+    return buildCompanionMediaArtifactUrl(gatewayUrl, pinnedItem);
+  };
+
+  const openTappedMediaItem = (item: InteractiveMediaItem, scope?: CompanionMediaPinScope) => {
+    const pinnedItem = effectiveMediaItem(item, scope);
+    if (onOpenMediaItem) {
+      onOpenMediaItem(pinnedItem);
+      return;
+    }
+    // Always open the tapped item's own run evidence, never the card-wide openTarget.
+    onNavigate?.({ view: 'run', runId: pinnedItem.runId, tab: 'evidence' });
   };
 
   const renderMediaStrip = (
     items: readonly InteractiveMediaItem[],
-    fallbackOpenTarget?: InteractiveCardTarget,
+    scope?: CompanionMediaPinScope,
   ) => {
     if (!items.length) return null;
     return (
@@ -431,7 +490,7 @@ export function NativeInteractiveCard({
         testID={`companion-interactive-media-strip-${cardKey}`}
       >
         {items.map((item, index) => {
-          const uri = resolveMediaUri(item);
+          const uri = resolveMediaUri(item, scope);
           return (
             <Pressable
               key={`${item.runId}:${item.artifactPath}:${index}`}
@@ -440,18 +499,19 @@ export function NativeInteractiveCard({
               style={cardStyles.mediaTile}
               onPress={() => {
                 if (item.kind === 'image' && uri) {
-                  setLightboxItem(item);
+                  setLightboxItem({ item, scope });
                 } else {
-                  onNavigate?.(
-                    fallbackOpenTarget ?? { view: 'run', runId: item.runId, tab: 'evidence' },
-                  );
+                  openTappedMediaItem(item, scope);
                 }
               }}
             >
               <View style={cardStyles.mediaThumbWrap}>
                 {item.kind === 'image' && uri ? (
                   <ArtifactImage
-                    artifact={{ path: item.artifactPath }}
+                    artifact={{
+                      path: item.artifactPath,
+                      ...(item.sha256 ? { sha256: item.sha256 } : {}),
+                    }}
                     uri={uri}
                     authHeaders={artifactAuthHeaders}
                     style={cardStyles.mediaThumb}
@@ -485,9 +545,10 @@ export function NativeInteractiveCard({
     );
   };
 
-  const renderMediaModal = (fallbackOpenTarget?: InteractiveCardTarget) => {
+  const renderMediaModal = () => {
     if (!lightboxItem) return null;
-    const uri = resolveMediaUri(lightboxItem);
+    const { item, scope } = lightboxItem;
+    const uri = resolveMediaUri(item, scope);
     return (
       <Modal transparent visible animationType="fade" onRequestClose={() => setLightboxItem(null)}>
         <View style={cardStyles.modalBackdrop} testID={`companion-interactive-lightbox-${cardKey}`}>
@@ -495,39 +556,35 @@ export function NativeInteractiveCard({
             <View style={cardStyles.headerRow}>
               <View style={cardStyles.pillAccent}>
                 <Text style={cardStyles.pillAccentText}>
-                  {lightboxItem.kind === 'video' ? 'VIDEO' : 'IMAGE'}
+                  {item.kind === 'video' ? 'VIDEO' : 'IMAGE'}
                 </Text>
               </View>
-              <Text style={cardStyles.compactTitle}>{lightboxItem.label}</Text>
+              <Text style={cardStyles.compactTitle}>{item.label}</Text>
             </View>
-            {lightboxItem.kind === 'image' && uri ? (
+            {item.kind === 'image' && uri ? (
               <ArtifactImage
-                artifact={{ path: lightboxItem.artifactPath }}
+                artifact={{
+                  path: item.artifactPath,
+                  ...(item.sha256 ? { sha256: item.sha256 } : {}),
+                }}
                 uri={uri}
                 authHeaders={artifactAuthHeaders}
                 style={cardStyles.modalImage}
                 resizeMode="contain"
               />
             ) : null}
-            {lightboxItem.caption ? (
-              <Text style={cardStyles.detail}>{lightboxItem.caption}</Text>
-            ) : null}
-            <Text style={cardStyles.mutedText}>{lightboxItem.artifactPath}</Text>
+            {item.caption ? <Text style={cardStyles.detail}>{item.caption}</Text> : null}
+            <Text style={cardStyles.mutedText}>{item.artifactPath}</Text>
             <View style={cardStyles.actionsRow}>
               <Pressable
                 accessibilityRole="button"
                 style={cardStyles.primaryButton}
                 onPress={() => {
-                  const target = fallbackOpenTarget ?? {
-                    view: 'run' as const,
-                    runId: lightboxItem.runId,
-                    tab: 'evidence' as const,
-                  };
                   setLightboxItem(null);
-                  onNavigate?.(target);
+                  openTappedMediaItem(item, scope);
                 }}
               >
-                <Text style={cardStyles.primaryButtonText}>Open evidence →</Text>
+                <Text style={cardStyles.primaryButtonText}>Open artifact →</Text>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -558,7 +615,7 @@ export function NativeInteractiveCard({
         </View>
         <Text style={cardStyles.title}>{card.title}</Text>
         {card.detail ? <Text style={cardStyles.detail}>{card.detail}</Text> : null}
-        {renderMediaStrip(card.items, card.openTarget)}
+        {renderMediaStrip(card.items)}
         {renderLinks(card.links)}
         <View style={cardStyles.actionsRow}>
           {card.openTarget ? (
@@ -580,7 +637,7 @@ export function NativeInteractiveCard({
             <Text style={cardStyles.ghostButtonText}>Dismiss</Text>
           </Pressable>
         </View>
-        {renderMediaModal(card.openTarget)}
+        {renderMediaModal()}
       </View>
     );
   }
@@ -788,7 +845,12 @@ export function NativeInteractiveCard({
           </View>
         ) : null}
 
-        {card.media?.length ? renderMediaStrip(card.media, openTarget) : null}
+        {card.media?.length
+          ? renderMediaStrip(card.media, {
+              bundleDigest: card.bundleDigest,
+              decisionId: card.decisionId,
+            })
+          : null}
 
         <TextInput
           testID={`companion-interactive-gate-note-${cardKey}`}
@@ -863,7 +925,7 @@ export function NativeInteractiveCard({
             </Pressable>
           </View>
         </View>
-        {renderMediaModal(openTarget)}
+        {renderMediaModal()}
       </View>
     );
   }
@@ -882,8 +944,7 @@ export function NativeInteractiveCard({
         : severity === 'warning'
           ? { box: cardStyles.pillWarn, text: cardStyles.pillWarnText }
           : { box: cardStyles.pillAccent, text: cardStyles.pillAccentText };
-    const confirmLabel = card.confirmLabel ?? 'Confirm';
-    const cancelLabel = card.cancelLabel ?? 'Cancel';
+    const { confirmText: confirmLabel, cancelText: cancelLabel } = resolveConfirmCardLabels(card);
     return (
       <View
         style={[cardStyles.container, severityBorder]}

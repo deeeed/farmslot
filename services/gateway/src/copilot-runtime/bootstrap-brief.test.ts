@@ -96,6 +96,8 @@ test('bootstrap brief includes every required projection and excludes secrets', 
   assert.match(brief, /"kind": "diff"/);
   assert.match(brief, /"kind": "review-gate"/);
   assert.match(brief, /"kind": "confirm"/);
+  assert.match(brief, /"bundleDigest":/);
+  assert.match(brief, /"decisionId":/);
   assert.match(brief, /never execute side effects automatically/);
   assert.match(brief, /never silently merges, publishes, or resolves a gateway publish gate/);
 });

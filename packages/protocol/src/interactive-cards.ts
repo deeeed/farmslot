@@ -29,7 +29,13 @@ const MAX_CONFIRM_STEPS = 10;
 const SAFE_VIEW_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_DEVICE_PANE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const SAFE_REPO_RE = /^[a-zA-Z0-9._-]{1,100}\/[a-zA-Z0-9._-]{1,100}$/;
+const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
+const SAFE_SHA256_RE = /^[a-f0-9]{64}$/i;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
+const CONFIRM_CANCEL_CONFLICT_RE =
+  /^(?:cancel|abort|dismiss|reject|deny|no|stop|decline|skip)(?:\b|$)/i;
+const CANCEL_CONFIRM_CONFLICT_RE =
+  /^(?:confirm|approve|proceed|ok|okay|yes|accept|continue|apply|run|ship|merge|delete|prune)(?:\b|$)/i;
 
 const RESERVED_RECORD_KEYS = new Set([
   '__proto__',
@@ -83,6 +89,9 @@ const MEDIA_ITEM_KEYS: ReadonlySet<string> = new Set([
   'caption',
   'runId',
   'artifactPath',
+  'bundleDigest',
+  'decisionId',
+  'sha256',
 ]);
 const DIFF_CARD_KEYS: ReadonlySet<string> = new Set([
   ...ENVELOPE_KEYS,
@@ -101,6 +110,8 @@ const DIFF_FILE_KEYS: ReadonlySet<string> = new Set([
 const REVIEW_GATE_CARD_KEYS: ReadonlySet<string> = new Set([
   ...ENVELOPE_KEYS,
   'runId',
+  'decisionId',
+  'bundleDigest',
   'ticket',
   'costLabel',
   'statusBadge',
@@ -215,6 +226,9 @@ export interface InteractiveMediaItem {
   caption?: string;
   runId: string;
   artifactPath: string;
+  bundleDigest?: string;
+  decisionId?: string;
+  sha256?: string;
 }
 
 export interface InteractiveMediaCard extends InteractiveCardEnvelope {
@@ -266,6 +280,8 @@ export interface InteractiveReviewGateAction {
 export interface InteractiveReviewGateCard extends InteractiveCardEnvelope {
   kind: 'review-gate';
   runId: string;
+  decisionId?: string;
+  bundleDigest?: string;
   ticket?: string;
   costLabel?: string;
   statusBadge?: string;
@@ -595,6 +611,46 @@ function readNonNegativeInt(
   return raw;
 }
 
+function readOptionalBundleDigest(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim().toLowerCase();
+  if (!SAFE_BUNDLE_DIGEST_RE.test(trimmed)) return { ok: false };
+  return { ok: true, value: trimmed };
+}
+
+function readOptionalSha256(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const raw = record[key];
+  if (typeof raw !== 'string') return { ok: false };
+  const trimmed = raw.trim().toLowerCase();
+  if (!SAFE_SHA256_RE.test(trimmed)) return { ok: false };
+  return { ok: true, value: trimmed };
+}
+
+function readOptionalSafeViewId(
+  record: Readonly<Record<string, unknown>>,
+  key: string,
+): { ok: true; value: string | undefined } | { ok: false } {
+  if (!Object.hasOwn(record, key) || record[key] === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const value = readSafeViewId(record, key);
+  if (!value) return { ok: false };
+  return { ok: true, value };
+}
+
 function clampDiffSnippet(raw: string): string | undefined {
   const normalized = raw.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
   if (!normalized.trim()) return undefined;
@@ -602,7 +658,8 @@ function clampDiffSnippet(raw: string): string | undefined {
   let truncated = false;
   let joined = normalized;
   if (lines.length > MAX_DIFF_SNIPPET_LINES) {
-    joined = lines.slice(0, MAX_DIFF_SNIPPET_LINES).join('\n');
+    // Reserve the final line for the truncation marker so total lines never exceed MAX_DIFF_SNIPPET_LINES.
+    joined = lines.slice(0, MAX_DIFF_SNIPPET_LINES - 1).join('\n');
     truncated = true;
   }
   if (joined.length > MAX_DIFF_SNIPPET_CHARS) {
@@ -771,12 +828,19 @@ function validateMediaItem(raw: unknown): InteractiveMediaItem | null {
   if (!runId) return null;
   const artifactPath = readSafeArtifactPath(raw, 'artifactPath');
   if (!artifactPath) return null;
+  const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
+  const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+  const sha256 = readOptionalSha256(raw, 'sha256');
+  if (!bundleDigest.ok || !decisionId.ok || !sha256.ok) return null;
   return {
     kind: kind as InteractiveMediaKind,
     label,
     ...(caption.value !== undefined ? { caption: caption.value } : {}),
     runId,
     artifactPath,
+    ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
+    ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+    ...(sha256.value !== undefined ? { sha256: sha256.value } : {}),
   };
 }
 
@@ -923,10 +987,14 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
     if (!hasOnlyKeys(raw, REVIEW_GATE_CARD_KEYS)) return null;
     const runId = readSafeViewId(raw, 'runId');
     if (!runId) return null;
+    const decisionId = readOptionalSafeViewId(raw, 'decisionId');
+    const bundleDigest = readOptionalBundleDigest(raw, 'bundleDigest');
     const ticket = readOptionalString(raw, 'ticket', MAX_FIELD_CHARS);
     const costLabel = readOptionalString(raw, 'costLabel', MAX_BADGE_CHARS);
     const statusBadge = readOptionalString(raw, 'statusBadge', MAX_BADGE_CHARS);
-    if (!ticket.ok || !costLabel.ok || !statusBadge.ok) return null;
+    if (!decisionId.ok || !bundleDigest.ok || !ticket.ok || !costLabel.ok || !statusBadge.ok) {
+      return null;
+    }
 
     let claims: InteractiveReviewClaim[] | undefined;
     if (Object.hasOwn(raw, 'claims') && raw.claims !== undefined) {
@@ -949,7 +1017,15 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       for (const entry of raw.media) {
         const item = validateMediaItem(entry);
         if (!item) return null;
-        parsedMedia.push(item);
+        const effectiveBundleDigest = item.bundleDigest ?? bundleDigest.value;
+        const effectiveDecisionId = item.decisionId ?? decisionId.value;
+        // Retained-run-artifacts contract: review-gate thumbnails must pin to a reviewed bundle or decision snapshot.
+        if (!effectiveBundleDigest && !effectiveDecisionId) return null;
+        parsedMedia.push({
+          ...item,
+          ...(effectiveBundleDigest ? { bundleDigest: effectiveBundleDigest } : {}),
+          ...(effectiveDecisionId ? { decisionId: effectiveDecisionId } : {}),
+        });
       }
       if (parsedMedia.length > 0) media = parsedMedia;
     }
@@ -977,6 +1053,8 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
       ...envelope,
       kind: 'review-gate',
       runId,
+      ...(decisionId.value !== undefined ? { decisionId: decisionId.value } : {}),
+      ...(bundleDigest.value !== undefined ? { bundleDigest: bundleDigest.value } : {}),
       ...(ticket.value !== undefined ? { ticket: ticket.value } : {}),
       ...(costLabel.value !== undefined ? { costLabel: costLabel.value } : {}),
       ...(statusBadge.value !== undefined ? { statusBadge: statusBadge.value } : {}),
@@ -987,6 +1065,43 @@ const REVIEW_GATE_CARD_KIND: InteractiveCardKindSpec<InteractiveReviewGateCard> 
     };
   },
 };
+
+function hasConflictingConfirmLabels(
+  confirmLabel: string | undefined,
+  cancelLabel: string | undefined,
+): boolean {
+  if (confirmLabel && CONFIRM_CANCEL_CONFLICT_RE.test(confirmLabel)) return true;
+  if (cancelLabel && CANCEL_CONFIRM_CONFLICT_RE.test(cancelLabel)) return true;
+  const normalizedConfirm = (confirmLabel ?? 'Confirm').trim().toLowerCase();
+  const normalizedCancel = (cancelLabel ?? 'Cancel').trim().toLowerCase();
+  return normalizedConfirm === normalizedCancel;
+}
+
+/**
+ * Resolve visibly distinct, client-owned Confirm / Cancel labels so untrusted prompt text
+ * cannot disguise a Confirm button as Cancel or vice versa.
+ */
+export function resolveConfirmCardLabels(
+  card: Pick<InteractiveConfirmCard, 'confirmLabel' | 'cancelLabel'>,
+): { confirmText: string; cancelText: string } {
+  const rawConfirm = card.confirmLabel?.trim() || undefined;
+  const rawCancel = card.cancelLabel?.trim() || undefined;
+  const conflict = hasConflictingConfirmLabels(rawConfirm, rawCancel);
+  const safeConfirm = conflict || !rawConfirm ? undefined : rawConfirm;
+  const safeCancel = conflict || !rawCancel ? undefined : rawCancel;
+
+  const confirmText = !safeConfirm
+    ? 'Confirm'
+    : /^confirm(?:\s|·|$)/i.test(safeConfirm)
+      ? safeConfirm
+      : `Confirm · ${safeConfirm}`;
+  const cancelText = !safeCancel
+    ? 'Cancel'
+    : /^cancel(?:\s|·|$)/i.test(safeCancel)
+      ? safeCancel
+      : `Cancel · ${safeCancel}`;
+  return { confirmText, cancelText };
+}
 
 const CONFIRM_CARD_KIND: InteractiveCardKindSpec<InteractiveConfirmCard> = {
   kind: 'confirm',
@@ -1020,6 +1135,7 @@ const CONFIRM_CARD_KIND: InteractiveCardKindSpec<InteractiveConfirmCard> = {
     const cancelLabel = readOptionalString(raw, 'cancelLabel', MAX_SUBMIT_LABEL_CHARS);
     const allowEdit = readOptionalBoolean(raw, 'allowEdit');
     if (!confirmLabel.ok || !cancelLabel.ok || !allowEdit.ok) return null;
+    if (hasConflictingConfirmLabels(confirmLabel.value, cancelLabel.value)) return null;
 
     return {
       ...envelope,
@@ -1516,10 +1632,8 @@ export function formatConfirmCardReply(
   card: InteractiveConfirmCard,
   decision: { decision: 'confirm' | 'cancel'; note?: string },
 ): string {
-  const label =
-    decision.decision === 'confirm'
-      ? (card.confirmLabel ?? 'Confirm')
-      : (card.cancelLabel ?? 'Cancel');
+  const { confirmText, cancelText } = resolveConfirmCardLabels(card);
+  const label = decision.decision === 'confirm' ? confirmText : cancelText;
   const status = decision.decision === 'confirm' ? 'Confirmed' : 'Cancelled';
   const lines = [`Confirmation — ${card.title}`, `- Decision: ${status} (${label})`];
   const note = decision.note?.trim();
