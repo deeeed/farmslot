@@ -216,65 +216,124 @@ async function getManagedVoiceAsrModelState(modelId?: string | null): Promise<Vo
   };
 }
 
+interface ActiveVoiceModelDownload {
+  promise: Promise<VoiceAsrModelState>;
+  listeners: Set<(state: VoiceAsrModelState) => void>;
+  getLastState: () => VoiceAsrModelState | null;
+}
+
+const activeVoiceModelDownloads = new Map<string, ActiveVoiceModelDownload>();
+let sherpaAsrQueue: Promise<void> = Promise.resolve();
+
+async function runSerializedSherpaAsr<T>(task: () => Promise<T>): Promise<T> {
+  const previous = sherpaAsrQueue;
+  let releaseQueue!: () => void;
+  sherpaAsrQueue = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
+  await previous;
+  try {
+    return await task();
+  } finally {
+    releaseQueue();
+  }
+}
+
 export async function downloadVoiceAsrModel(
   modelId?: string | null,
   onState?: (state: VoiceAsrModelState) => void,
 ): Promise<VoiceAsrModelState> {
   const model = getVoiceAsrModel(getPreferredVoiceAsrModelId(modelId));
-  const archiveFileName = getVoiceAsrArchiveFileName(model);
-  const freeDiskBytes = await FileSystem.getFreeDiskStorageAsync();
-  const requiredFreeBytes = getVoiceAsrMinimumFreeBytes(model);
-  if (freeDiskBytes < requiredFreeBytes) {
-    throw new Error(
-      `Not enough free storage for ${model.name}. Need at least ${formatVoiceAsrModelSize(
-        requiredFreeBytes,
-      )} free before download/extraction; device reports ${formatVoiceAsrModelSize(freeDiskBytes)} free.`,
+  const existing = activeVoiceModelDownloads.get(model.id);
+  if (existing) {
+    if (onState) {
+      existing.listeners.add(onState);
+      const last = existing.getLastState();
+      if (last) onState(last);
+    }
+    try {
+      return await existing.promise;
+    } finally {
+      if (onState) existing.listeners.delete(onState);
+    }
+  }
+
+  const listeners = new Set<(state: VoiceAsrModelState) => void>(onState ? [onState] : []);
+  let lastState: VoiceAsrModelState | null = null;
+  const emitState = (next: VoiceAsrModelState) => {
+    lastState = next;
+    for (const listener of listeners) {
+      listener(next);
+    }
+  };
+
+  const runDownload = async (): Promise<VoiceAsrModelState> => {
+    const archiveFileName = getVoiceAsrArchiveFileName(model);
+    const freeDiskBytes = await FileSystem.getFreeDiskStorageAsync();
+    const requiredFreeBytes = getVoiceAsrMinimumFreeBytes(model);
+    if (freeDiskBytes < requiredFreeBytes) {
+      throw new Error(
+        `Not enough free storage for ${model.name}. Need at least ${formatVoiceAsrModelSize(
+          requiredFreeBytes,
+        )} free before download/extraction; device reports ${formatVoiceAsrModelSize(freeDiskBytes)} free.`,
+      );
+    }
+    emitState({
+      model,
+      status: 'downloading',
+      source: 'managed',
+      progress: 0,
+      modelDir: null,
+      message: `Downloading ${model.name}…`,
+    });
+    const archivePath = await SherpaOnnx.Archive.downloadModel(
+      'asr',
+      archiveFileName,
+      model.url,
+      (progress) => {
+        emitState({
+          model,
+          status: 'downloading',
+          source: 'managed',
+          progress,
+          modelDir: null,
+          message: `Downloading ${model.name}: ${Math.round(progress * 100)}%`,
+        });
+      },
     );
-  }
-  onState?.({
-    model,
-    status: 'downloading',
-    source: 'managed',
-    progress: 0,
-    modelDir: null,
-    message: `Downloading ${model.name}…`,
+    const modelBaseDir = await SherpaOnnx.Archive.getModelPath('asr', model.id);
+    emitState({
+      model,
+      status: 'extracting',
+      source: 'managed',
+      progress: 1,
+      modelDir: null,
+      message: `Extracting ${model.name}…`,
+    });
+    const extraction = await SherpaOnnx.Archive.extractTarBz2(archivePath, modelBaseDir);
+    if (!extraction.success) {
+      throw new Error(extraction.message || `Failed to extract ${model.name}.`);
+    }
+    let cleanupWarning: string | null = null;
+    try {
+      await FileSystem.deleteAsync(archivePath, { idempotent: true });
+    } catch (error) {
+      cleanupWarning = ` Extracted model is usable, but archive cleanup failed: ${getErrorMessage(error)}`;
+    }
+    const state = await getManagedVoiceAsrModelState(model.id);
+    return cleanupWarning ? { ...state, message: `${state.message}${cleanupWarning}` } : state;
+  };
+
+  const promise = runDownload().finally(() => {
+    activeVoiceModelDownloads.delete(model.id);
+    listeners.clear();
   });
-  const archivePath = await SherpaOnnx.Archive.downloadModel(
-    'asr',
-    archiveFileName,
-    model.url,
-    (progress) => {
-      onState?.({
-        model,
-        status: 'downloading',
-        source: 'managed',
-        progress,
-        modelDir: null,
-        message: `Downloading ${model.name}: ${Math.round(progress * 100)}%`,
-      });
-    },
-  );
-  const modelBaseDir = await SherpaOnnx.Archive.getModelPath('asr', model.id);
-  onState?.({
-    model,
-    status: 'extracting',
-    source: 'managed',
-    progress: 1,
-    modelDir: null,
-    message: `Extracting ${model.name}…`,
+  activeVoiceModelDownloads.set(model.id, {
+    promise,
+    listeners,
+    getLastState: () => lastState,
   });
-  const extraction = await SherpaOnnx.Archive.extractTarBz2(archivePath, modelBaseDir);
-  if (!extraction.success) {
-    throw new Error(extraction.message || `Failed to extract ${model.name}.`);
-  }
-  let cleanupWarning: string | null = null;
-  try {
-    await FileSystem.deleteAsync(archivePath, { idempotent: true });
-  } catch (error) {
-    cleanupWarning = ` Extracted model is usable, but archive cleanup failed: ${getErrorMessage(error)}`;
-  }
-  const state = await getManagedVoiceAsrModelState(model.id);
-  return cleanupWarning ? { ...state, message: `${state.message}${cleanupWarning}` } : state;
+  return promise;
 }
 
 export async function resetVoiceAsrModel(modelId?: string | null): Promise<VoiceAsrModelState> {
@@ -350,51 +409,53 @@ export async function transcribeVoiceInstructionFile(
     };
   }
 
-  let transcriptionError: unknown = null;
-  let transcript = '';
-  try {
-    const init = await ASR.initialize({ ...model.asrConfig, modelDir });
-    if (!init.success) {
-      throw new Error(init.error || `Failed to initialize ${model.name}.`);
+  return runSerializedSherpaAsr(async () => {
+    let transcriptionError: unknown = null;
+    let transcript = '';
+    try {
+      const init = await ASR.initialize({ ...model.asrConfig, modelDir });
+      if (!init.success) {
+        throw new Error(init.error || `Failed to initialize ${model.name}.`);
+      }
+      const result = await ASR.recognizeFromFile(fileUri);
+      if (!result.success || !result.text?.trim()) {
+        throw new Error(result.error || `${model.name} returned no transcript.`);
+      }
+      transcript = result.text.trim();
+    } catch (error) {
+      transcriptionError = error;
     }
-    const result = await ASR.recognizeFromFile(fileUri);
-    if (!result.success || !result.text?.trim()) {
-      throw new Error(result.error || `${model.name} returned no transcript.`);
-    }
-    transcript = result.text.trim();
-  } catch (error) {
-    transcriptionError = error;
-  }
 
-  try {
-    await ASR.release();
-  } catch (releaseError) {
+    try {
+      await ASR.release();
+    } catch (releaseError) {
+      return {
+        status: 'error',
+        transcript: '',
+        confidence: null,
+        recordingUri: fileUri,
+        message: `Transcription failed: ${getErrorMessage(transcriptionError)} Release also failed: ${getErrorMessage(releaseError)}`,
+      };
+    }
+
+    if (transcript) {
+      return {
+        status: 'transcript_ready',
+        transcript,
+        confidence: null,
+        recordingUri: fileUri,
+        message: `Transcribed locally with ${model.name}. Review and format before sending.`,
+      };
+    }
+
     return {
       status: 'error',
       transcript: '',
       confidence: null,
       recordingUri: fileUri,
-      message: `Transcription failed: ${getErrorMessage(transcriptionError)} Release also failed: ${getErrorMessage(releaseError)}`,
+      message: `Transcription failed: ${getErrorMessage(transcriptionError)}`,
     };
-  }
-
-  if (transcript) {
-    return {
-      status: 'transcript_ready',
-      transcript,
-      confidence: null,
-      recordingUri: fileUri,
-      message: `Transcribed locally with ${model.name}. Review and format before sending.`,
-    };
-  }
-
-  return {
-    status: 'error',
-    transcript: '',
-    confidence: null,
-    recordingUri: fileUri,
-    message: `Transcription failed: ${getErrorMessage(transcriptionError)}`,
-  };
+  });
 }
 
 async function getMissingVoiceAsrModelFiles(

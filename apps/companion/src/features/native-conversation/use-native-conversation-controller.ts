@@ -797,17 +797,49 @@ export function useNativeConversationController(params: NativeConversationParams
       30_000,
     );
   };
-  const send = (delivery?: 'steer') =>
-    mutate(async () => {
-      const trimmed = draft.trim();
+  const restoreOverrideDraft = async (text: string) => {
+    if (!text.trim() || currentStorageKey.current !== storageKey) return;
+    draftRef.current = text;
+    if (alive.current) setDraft(text);
+    try {
+      await conversationStorage.transition(storageKey, async () => {
+        if (currentStorageKey.current !== storageKey) return;
+        await persist(text, pendingRef.current, responsesRef.current);
+      });
+    } catch (storageFailure) {
+      if (alive.current && currentStorageKey.current === storageKey) {
+        setError(`Cannot save draft: ${message(storageFailure)}`);
+      }
+    }
+  };
+  const send = async (delivery?: 'steer', overrideText?: string) => {
+    const hasOverride = overrideText !== undefined && overrideText.trim().length > 0;
+    if (!client || !writable || mutation.current) {
+      if (hasOverride) {
+        await restoreOverrideDraft(overrideText);
+      }
+      return;
+    }
+    let overrideResolved = false;
+    await mutate(async () => {
+      const trimmed = (overrideText !== undefined ? overrideText : draftRef.current).trim();
       const currentAttachments = attachmentsRef.current;
       if (
         !session ||
         !nativeSendLabel(session.state) ||
         pendingRef.current ||
         (!trimmed && !currentAttachments.length)
-      )
+      ) {
+        if (hasOverride) {
+          overrideResolved = true;
+          draftRef.current = overrideText;
+          if (alive.current && currentStorageKey.current === storageKey) {
+            setDraft(overrideText);
+          }
+          await persist(overrideText, pendingRef.current, responsesRef.current);
+        }
         return;
+      }
       if (currentAttachments.some((item) => item.status === 'uploading')) {
         throw new Error('Wait for attachments to finish uploading before sending.');
       }
@@ -843,10 +875,12 @@ export function useNativeConversationController(params: NativeConversationParams
         await persist('', command, responsesRef.current);
         assertCurrentControls('current');
         issued = true;
+        overrideResolved = true;
         await deliver(command, delivery);
       } catch (cause) {
         // Never sent: the message goes back to the composer instead of waiting on a delivery.
         if (!issued) {
+          overrideResolved = true;
           pendingRef.current = undefined;
           draftRef.current = command.text;
           attachmentsRef.current = currentAttachments;
@@ -864,6 +898,10 @@ export function useNativeConversationController(params: NativeConversationParams
         throw cause;
       }
     }, 'current');
+    if (hasOverride && !overrideResolved) {
+      await restoreOverrideDraft(overrideText);
+    }
+  };
   const sendText = async (text: string): Promise<NativeCardSendOutcome> => {
     let outcome: NativeCardSendOutcome = { status: 'failed' };
     await mutate(async () => {
@@ -1168,6 +1206,7 @@ export function useNativeConversationController(params: NativeConversationParams
         allowed,
       ),
       busy,
+      focused,
       ready,
       connected: heldConnected,
       writable,

@@ -1,58 +1,6 @@
 import { html, nothing } from 'lit';
 
-import type {
-  RunCleanupResult,
-  RunListSummaryMeta,
-  RunProjectAnalyticsSummary,
-} from '@farmslot/protocol';
-
-import { elapsed, sortProjectAnalyticsForDisplay } from './run-utils.js';
-
-export function renderRunListAnalyticsStrip(
-  meta: RunListSummaryMeta | null,
-  analytics: RunProjectAnalyticsSummary[],
-) {
-  if (!meta) return nothing;
-  const projects = sortProjectAnalyticsForDisplay(analytics);
-  if (projects.length === 0)
-    return html`<div class="analytics-note">Run analytics unavailable for the current page.</div>`;
-  return html`
-    <div class="analytics-note">
-      Analytics summarize the loaded run page; local filters below may narrow the visible run cards.
-    </div>
-    ${meta.isTruncated
-      ? html`
-          <div class="analytics-note">
-            Analytics are page-scoped: ${meta.summaryRunCount} of ${meta.totalCount} matching runs
-            summarized.
-          </div>
-        `
-      : nothing}
-    <div class="analytics-strip">
-      ${projects.map(
-        (project) => html`
-          <div class="analytics-card">
-            <div class="analytics-title">${project.project}</div>
-            <div class="analytics-line">
-              <span>${project.familyCount} families</span>
-              <span>${project.runCount} runs</span>
-              <span>${project.activeFamilyCount} active families</span>
-              <span>${project.completedFamilyCount} complete families</span>
-            </div>
-            <div class="analytics-line">
-              <span>${project.eligibleFamilyCount} eligible families</span>
-              <span>${project.blockedFamilyCount} blocked families</span>
-              <span>${project.unknownFamilyCount} unknown families</span>
-              ${project.latestRunAt
-                ? html`<span>latest ${elapsed(project.latestRunAt)}</span>`
-                : nothing}
-            </div>
-          </div>
-        `,
-      )}
-    </div>
-  `;
-}
+import type { RunCleanupResult } from '@farmslot/protocol';
 
 export interface CleanupPreviewHandlers {
   confirm: () => void | Promise<void>;

@@ -214,6 +214,24 @@ export const nativeStyles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 22,
   },
+  composerMicButton: {
+    width: NATIVE_COMPOSER_MIN_HEIGHT,
+    height: NATIVE_COMPOSER_MIN_HEIGHT,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+    backgroundColor: colors.bgCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  composerMicButtonActive: {
+    backgroundColor: colors.statusFail,
+    borderColor: colors.statusFail,
+  },
+  composerMicButtonSetup: {
+    borderColor: colors.statusWarn + '88',
+  },
   composerActions: {
     flexDirection: 'row',
     alignItems: 'center',

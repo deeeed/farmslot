@@ -5125,9 +5125,9 @@ __metadata:
     "@react-native/metro-config": "npm:0.88.1"
     "@shopify/flash-list": "npm:2.3.2"
     "@shopify/react-native-skia": "npm:2.14.0"
-    "@siteed/audio-studio": "npm:3.2.1"
-    "@siteed/audio-ui": "npm:1.1.2-beta.0"
-    "@siteed/sherpa-onnx.rn": "npm:1.3.1"
+    "@siteed/audio-studio": "npm:4.0.0-beta.1"
+    "@siteed/audio-ui": "npm:1.1.2"
+    "@siteed/sherpa-onnx.rn": "npm:2.0.2"
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff"
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text"
@@ -7278,21 +7278,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@siteed/audio-studio@npm:3.2.1":
-  version: 3.2.1
-  resolution: "@siteed/audio-studio@npm:3.2.1"
+"@siteed/audio-studio@npm:4.0.0-beta.1":
+  version: 4.0.0-beta.1
+  resolution: "@siteed/audio-studio@npm:4.0.0-beta.1"
   peerDependencies:
     "@expo/config-plugins": ">=7.0.0"
     expo: ">=52.0.0"
     react: "*"
     react-native: "*"
-  checksum: 10c0/623b6e5cded3c66239aa9c5d932e6de49dbe96bbf68244e061d97dac49ec8eab0cfcac164b4e9c61aed98e0efed86ce2c89183d21ce1ace8b5f9204c1e4d5be6
+  checksum: 10c0/d1371b75ce8757cc36f79c39b9cb94478dfffd1df8c99b5be94ae5856266fe7fb467fe5cfd6ac7da0549622a18e3f871d83a34aeed9d0cb06401f7de801e7586
   languageName: node
   linkType: hard
 
-"@siteed/audio-ui@npm:1.1.2-beta.0":
-  version: 1.1.2-beta.0
-  resolution: "@siteed/audio-ui@npm:1.1.2-beta.0"
+"@siteed/audio-ui@npm:1.1.2":
+  version: 1.1.2
+  resolution: "@siteed/audio-ui@npm:1.1.2"
   peerDependencies:
     "@expo/vector-icons": "*"
     "@shopify/react-native-skia": ">= 1.3.0"
@@ -7302,22 +7302,22 @@ __metadata:
     react-native-gesture-handler: "*"
     react-native-reanimated: ">=3.0.0"
     react-native-worklets: ">=0.5.0"
-  checksum: 10c0/ca681e6340982279042403dd04f10558a9343103203ad498c80f99201573c84f5fb5e2af9f2b4b0a46ea1e3911fc2e7537106734cd966c5f8b5bd519d81af0e5
+  checksum: 10c0/36c190b4a9d3e782a73e0316ecc136e2dc3ad0209658e4db6b4ffb13b9e5b750dc3de9a3de16c5d2101c873c30ae1fc893f69d69a0b56f8351523ab980064e68
   languageName: node
   linkType: hard
 
-"@siteed/sherpa-onnx.rn@npm:1.3.1":
-  version: 1.3.1
-  resolution: "@siteed/sherpa-onnx.rn@npm:1.3.1"
+"@siteed/sherpa-onnx.rn@npm:2.0.2":
+  version: 2.0.2
+  resolution: "@siteed/sherpa-onnx.rn@npm:2.0.2"
   dependencies:
-    "@expo/config-plugins": "npm:~56.0.8"
+    "@expo/config-plugins": "npm:~58.0.11"
     adm-zip: "npm:^0.5.16"
     node-fetch: "npm:2"
     progress: "npm:^2.0.3"
   peerDependencies:
     react: "*"
     react-native: "*"
-  checksum: 10c0/e3213cd9281759078ab5f6a3e3241f58264425929314baa87414c366677d3d0ad5545d588faee3407c3fc0c1eacf768774080448c756ceb667d9925e5cd6ada5
+  checksum: 10c0/fa9df9d223c7a1522cf1a711fad6bfb845b449730b2ad6d0464cda52aed84e11aaead5da9deb861a256ac19f294bd793cd3fb58033b76f05aae08e47b2b42726
   languageName: node
   linkType: hard
 

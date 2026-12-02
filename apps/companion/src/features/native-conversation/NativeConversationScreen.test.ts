@@ -11,16 +11,25 @@ import type { NativeConversationScreen } from './NativeConversationScreen';
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  disabled?: boolean;
 }
 
 function primitive(tag: string) {
-  return ({ children, testID }: PrimitiveProps) =>
-    React.createElement(tag, { 'data-testid': testID }, children);
+  return ({ children, testID, disabled }: PrimitiveProps) =>
+    React.createElement(tag, { 'data-testid': testID, disabled }, children);
 }
+
+mock.module('@expo/vector-icons', {
+  namedExports: {
+    Ionicons: ({ name }: { name?: string }) => React.createElement('i', { 'data-icon': name }),
+  },
+});
 
 mock.module('react-native', {
   namedExports: {
+    ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
     KeyboardAvoidingView: primitive('main'),
+    Linking: { openSettings: async () => undefined },
     Modal: () => null,
     Platform: { OS: 'ios' },
     Pressable: primitive('button'),
@@ -62,6 +71,50 @@ mock.module('./components/NativeAttachmentBar', {
   },
 });
 
+let voiceDictationOverride: Partial<
+  import('./use-local-voice-dictation').LocalVoiceDictationController
+> = {};
+let lastVoiceDictationOptions:
+  | import('./use-local-voice-dictation').UseLocalVoiceDictationOptions
+  | undefined;
+
+mock.module('./use-local-voice-dictation', {
+  namedExports: {
+    useLocalVoiceDictation: (
+      options: import('./use-local-voice-dictation').UseLocalVoiceDictationOptions,
+    ) => {
+      lastVoiceDictationOptions = options;
+      return {
+        phase: 'idle',
+        statusMessage: null,
+        permissionBlocked: false,
+        downloadProgress: null,
+        canDownloadInline: true,
+        elapsedMs: 0,
+        waveformBars: [],
+        modelName: 'Whisper Tiny English',
+        active: false,
+        showBar: false,
+        canStopAndSend: false,
+        micButton: {
+          disabled: false,
+          active: false,
+          busy: false,
+          needsSetup: false,
+          accessibilityLabel: 'Dictate message locally',
+        },
+        toggleDictation: noAction,
+        stopToDraft: noAction,
+        stopAndSend: noAction,
+        cancelDictation: noAction,
+        downloadVoiceModel: noAction,
+        dismissStatus: noAction,
+        ...voiceDictationOverride,
+      };
+    },
+  },
+});
+
 type ScreenProps = ComponentProps<typeof NativeConversationScreen>;
 
 const noAction = () => undefined;
@@ -93,6 +146,10 @@ const profileActions: ScreenProps['actions']['resume']['profiles'] = {
 async function renderConversation(
   state: 'closed' | 'idle' | 'running' | 'waiting',
   overrides?: Partial<ScreenProps['viewModel']>,
+  extra?: {
+    onOpenVoiceSettings?: () => void;
+    actions?: Partial<ScreenProps['actions']>;
+  },
 ) {
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
   const closed = state === 'closed';
@@ -172,6 +229,7 @@ async function renderConversation(
     canEdit: false,
     error: '',
     busy: false,
+    focused: true,
     canSendInput: false,
     canSend: false,
     canSteer: false,
@@ -247,6 +305,7 @@ async function renderConversation(
     setDraft: noAction,
     saveDraft: noAsyncAction,
     stop: noAsyncAction,
+    ...extra?.actions,
   };
   return renderToStaticMarkup(
     React.createElement(NativeConversationScreen, {
@@ -254,6 +313,7 @@ async function renderConversation(
       actions,
       selected: true,
       onSelect: () => {},
+      onOpenVoiceSettings: extra?.onOpenVoiceSettings,
     }),
   );
 }
@@ -402,4 +462,129 @@ test('compact native header omits empty history notice and renders contextual co
   assert.match(unsupportedMultimodal, /companion-native-attach-button/);
   assert.match(unsupportedMultimodal, /companion-native-attach-unsupported/);
   assert.match(unsupportedMultimodal, /text-only/);
+  assert.match(unsupportedMultimodal, /companion-native-voice-dictate/);
+});
+
+test('inline local voice dictation bar renders recording controls, inline download for native-only profiles, and lifecycle wiring', async () => {
+  try {
+    // Closed resumable conversation hides the composer -> composerVisible must be false.
+    await renderConversation('closed');
+    assert.equal(lastVoiceDictationOptions?.composerVisible, false);
+
+    // Active conversation wires composerVisible=true and single-dispatch Stop & Send.
+    const sentCalls: Array<{ delivery?: 'steer'; overrideText?: string }> = [];
+    const setDraftCalls: string[] = [];
+    voiceDictationOverride = {
+      phase: 'recording',
+      active: true,
+      showBar: true,
+      elapsedMs: 12_000,
+      waveformBars: [0.2, 0.7, 0.9],
+      canStopAndSend: true,
+      micButton: {
+        disabled: false,
+        active: true,
+        busy: false,
+        needsSetup: false,
+        accessibilityLabel: 'Stop voice dictation',
+      },
+    };
+    const recordingMarkup = await renderConversation(
+      'idle',
+      { canSendInput: true, focused: true },
+      {
+        actions: {
+          setDraft: (value) => setDraftCalls.push(value),
+          send: async (delivery, overrideText) => {
+            sentCalls.push({ delivery, overrideText });
+          },
+        },
+      },
+    );
+    assert.equal(lastVoiceDictationOptions?.composerVisible, true);
+    assert.equal(lastVoiceDictationOptions?.focused, true);
+    await lastVoiceDictationOptions?.onAutoSendDraft('Existing draft dictated tail');
+    assert.deepEqual(sentCalls, [
+      { delivery: undefined, overrideText: 'Existing draft dictated tail' },
+    ]);
+    assert.deepEqual(setDraftCalls, []);
+
+    assert.match(recordingMarkup, /companion-native-voice-bar/);
+    assert.match(recordingMarkup, /companion-native-voice-timer[^>]*>0:12/);
+    assert.match(recordingMarkup, /companion-native-voice-waveform/);
+    assert.match(recordingMarkup, /companion-native-voice-cancel/);
+    assert.match(recordingMarkup, /companion-native-voice-stop"/);
+    assert.match(recordingMarkup, /companion-native-voice-stop-send/);
+    assert.match(recordingMarkup, /data-testid="companion-native-attach-button"[^>]*disabled/);
+
+    // Native-only profile (no onOpenVoiceSettings): inline download CTA shown, Settings hidden.
+    voiceDictationOverride = {
+      phase: 'model_unavailable',
+      statusMessage: 'Whisper Tiny English is not downloaded yet.',
+      canDownloadInline: true,
+      active: false,
+      showBar: true,
+      canStopAndSend: false,
+      micButton: {
+        disabled: false,
+        active: false,
+        busy: false,
+        needsSetup: true,
+        accessibilityLabel: 'Dictate message (voice model setup required)',
+      },
+    };
+    const nativeOnlySetupMarkup = await renderConversation('idle');
+    assert.match(nativeOnlySetupMarkup, /companion-native-voice-bar/);
+    assert.match(nativeOnlySetupMarkup, /companion-native-voice-download/);
+    assert.match(nativeOnlySetupMarkup, /Download voice model/);
+    assert.doesNotMatch(nativeOnlySetupMarkup, /companion-native-voice-setup/);
+
+    // Farm profile (onOpenVoiceSettings provided): both inline download and Settings shortcut shown.
+    const farmSetupMarkup = await renderConversation('idle', undefined, {
+      onOpenVoiceSettings: noAction,
+    });
+    assert.match(farmSetupMarkup, /companion-native-voice-download/);
+    assert.match(farmSetupMarkup, /companion-native-voice-setup/);
+    assert.match(farmSetupMarkup, />Settings</);
+
+    // Inline download progress UI.
+    voiceDictationOverride = {
+      phase: 'downloading',
+      statusMessage: 'Downloading Whisper Tiny English: 45%',
+      downloadProgress: 0.45,
+      active: false,
+      showBar: true,
+      canStopAndSend: false,
+    };
+    const downloadingMarkup = await renderConversation('idle');
+    assert.match(downloadingMarkup, /companion-native-voice-download-progress/);
+    assert.match(downloadingMarkup, /45%/);
+
+    // Transcribing disables Send and Steer buttons so tapping Send cannot race Stop & Send.
+    voiceDictationOverride = {
+      phase: 'transcribing',
+      statusMessage: 'Transcribing locally…',
+      active: true,
+      showBar: true,
+      canStopAndSend: false,
+    };
+    const transcribingIdleMarkup = await renderConversation('idle', {
+      draft: 'Existing prompt',
+      canSend: true,
+    });
+    assert.match(transcribingIdleMarkup, /data-testid="companion-native-send"[^>]*disabled/);
+
+    const transcribingSteerMarkup = await renderConversation('running', {
+      draft: 'Existing prompt',
+      steerable: true,
+      canSend: true,
+      canSteer: true,
+      canStop: true,
+    });
+    assert.match(transcribingSteerMarkup, /data-testid="companion-native-steer"[^>]*disabled/);
+    assert.match(transcribingSteerMarkup, /data-testid="companion-native-send"[^>]*disabled/);
+  } finally {
+    voiceDictationOverride = {};
+    lastVoiceDictationOptions = undefined;
+  }
 });
