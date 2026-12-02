@@ -2,6 +2,7 @@
 
 import { css, html, LitElement, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 
 import type { SlotResource } from '@farmslot/protocol';
 
@@ -69,7 +70,9 @@ export class ResourceGrid extends LitElement {
 
     return html`
       <div class="grid">
-        ${this.streams.map(
+        ${repeat(
+          this.streams,
+          (s) => `${this.slotId}:${s.resourceId}`,
           (s) => html`
             <div class="stream-slot">
               <stream-feed

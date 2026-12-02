@@ -53,6 +53,7 @@ export class StreamFeed extends LitElement {
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
   private _supported = false;
   private _firstUpdateComplete = false;
+  private _disposed = false;
   private _subscribeGeneration = 0;
   private _subscribedTarget: { slotId: string; platform: string; resourceId: string } | null = null;
 
@@ -200,6 +201,7 @@ export class StreamFeed extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._disposed = false;
     this._log('connectedCallback');
   }
 
@@ -401,6 +403,7 @@ export class StreamFeed extends LitElement {
   }
 
   private _dispose() {
+    this._disposed = true;
     this._unsubscribeGateway();
     if (this._rafId) {
       cancelAnimationFrame(this._rafId);
@@ -452,7 +455,26 @@ export class StreamFeed extends LitElement {
     gateway
       .request(Methods.STREAM_SUBSCRIBE, params, STREAM_SUBSCRIBE_TIMEOUT_MS)
       .then((res) => {
-        if (generation !== this._subscribeGeneration || this.paused) return;
+        if (generation !== this._subscribeGeneration || this.paused || this._disposed) {
+          const activelySubscribedToSameTarget =
+            !this.paused &&
+            !this._disposed &&
+            this._subscribed &&
+            this._subscribedTarget !== null &&
+            this._subscribedTarget.slotId === target.slotId &&
+            this._subscribedTarget.platform === target.platform &&
+            this._subscribedTarget.resourceId === target.resourceId;
+          if (!activelySubscribedToSameTarget) {
+            gateway
+              .request(Methods.STREAM_UNSUBSCRIBE, {
+                slotId: target.slotId,
+                ...(target.platform ? { platform: target.platform } : {}),
+                ...(target.resourceId ? { resourceId: target.resourceId } : {}),
+              })
+              .catch(() => {});
+          }
+          return;
+        }
         // Always use server-assigned resourceIndex (server is source of truth)
         const result = res as { ok: boolean; resourceIndex?: number };
         if (typeof result.resourceIndex === 'number') {

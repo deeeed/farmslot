@@ -37,6 +37,7 @@ import {
   type DevicePane,
   devicePaneKey,
   getDeviceGridStreamCounts,
+  getPausedDevicePaneKeys,
   isDeviceGridResourceApplicable,
   isDeviceGridResourceLive,
   isDevicePaneStreaming,
@@ -50,6 +51,9 @@ import {
 } from './device-grid-model.js';
 
 type LayoutMode = 'auto' | '1x1' | '2x1' | '2x2' | '3x2' | '4x2';
+
+const devicePanesField = viewListField('devicePanes');
+const pausedDevicePanesField = viewListField('pausedDevicePanes');
 
 interface AvailableResource {
   slotId: string;
@@ -101,19 +105,49 @@ export class DeviceGrid extends LitElement {
         this._layout = value;
       },
     ),
-    viewBinding(
-      viewListField('devicePanes'),
-      () => this._paneState.panes.map((pane) => devicePaneKey(pane)),
-      (values) => {
-        const nextPanes = values.flatMap((value) => {
-          const at = value.indexOf(':');
-          return at > 0 && at < value.length - 1
-            ? [{ slotId: value.slice(0, at), resourceId: value.slice(at + 1) }]
-            : [];
-        });
-        this._paneState = reconcileDeviceGridPanesFromUrl(this._paneState, nextPanes);
-      },
-    ),
+    (() => {
+      let previous = '';
+      const readSnapshot = () => ({
+        panes: this._paneState.panes.map((pane) => devicePaneKey(pane)),
+        paused: getPausedDevicePaneKeys(this._paneState),
+      });
+      return {
+        restore: (values) => {
+          const paneValues = values.get(devicePanesField);
+          const pausedValues = values.get(pausedDevicePanesField);
+          const nextPanes = paneValues.flatMap((value) => {
+            const at = value.indexOf(':');
+            return at > 0 && at < value.length - 1
+              ? [{ slotId: value.slice(0, at), resourceId: value.slice(at + 1) }]
+              : [];
+          });
+          const nextState = reconcileDeviceGridPanesFromUrl(
+            this._paneState,
+            nextPanes,
+            pausedValues,
+          );
+          const nextSnapshot = JSON.stringify({
+            panes: nextState.panes.map((pane) => devicePaneKey(pane)),
+            paused: getPausedDevicePaneKeys(nextState),
+          });
+          previous = nextSnapshot;
+          const changed = JSON.stringify(readSnapshot()) !== nextSnapshot;
+          if (changed) {
+            this._paneState = nextState;
+          }
+          return changed;
+        },
+        persist: (values) => {
+          const snapshot = readSnapshot();
+          const encoded = JSON.stringify(snapshot);
+          if (encoded !== previous) {
+            previous = encoded;
+            values.set(devicePanesField, snapshot.panes);
+            values.set(pausedDevicePanesField, snapshot.paused);
+          }
+        },
+      };
+    })(),
   ]);
 
   static styles = css`
@@ -708,9 +742,9 @@ export class DeviceGrid extends LitElement {
                 </button>
                 <button
                   class="toolbar-btn"
-                  ?disabled=${counts.streaming === 0}
-                  title=${counts.streaming > 0
-                    ? `Pause ${counts.streaming} active ${counts.streaming === 1 ? 'stream' : 'streams'}`
+                  ?disabled=${counts.totalStreaming === 0}
+                  title=${counts.totalStreaming > 0
+                    ? `Pause ${counts.totalStreaming} active ${counts.totalStreaming === 1 ? 'stream' : 'streams'}`
                     : 'No active streams to pause'}
                   @click=${() => this._pauseAll()}
                 >

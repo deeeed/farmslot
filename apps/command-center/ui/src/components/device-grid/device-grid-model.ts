@@ -14,6 +14,7 @@ export interface DeviceGridStreamCounts {
   total: number;
   streaming: number;
   paused: number;
+  totalStreaming: number;
 }
 
 const DEFAULT_MAX_ALL_RUNNING_PANES = 8;
@@ -94,12 +95,17 @@ export function openAllRunningDeviceGridPanes(
   runningPanes: readonly DevicePane[],
   maxPanes = DEFAULT_MAX_ALL_RUNNING_PANES,
 ): DeviceGridPaneState {
-  const nextPanes = dedupeDevicePanes(runningPanes).slice(0, Math.max(0, maxPanes));
-  const previousKeys = new Set(state.panes.map(devicePaneKey));
+  const limit = Math.max(0, maxPanes);
+  const dedupedRunning = dedupeDevicePanes(runningPanes);
+  const runningKeys = new Set(dedupedRunning.map(devicePaneKey));
+  const preservedOpen = state.panes.filter((pane) => runningKeys.has(devicePaneKey(pane)));
+  const preservedKeys = new Set(preservedOpen.map(devicePaneKey));
+  const newlyOpened = dedupedRunning.filter((pane) => !preservedKeys.has(devicePaneKey(pane)));
+  const nextPanes = [...preservedOpen, ...newlyOpened].slice(0, limit);
   const nextStreamingKeys = new Set<string>();
   for (const pane of nextPanes) {
     const key = devicePaneKey(pane);
-    if (previousKeys.has(key) && state.streamingKeys.has(key)) {
+    if (preservedKeys.has(key) && state.streamingKeys.has(key)) {
       nextStreamingKeys.add(key);
     }
   }
@@ -109,11 +115,30 @@ export function openAllRunningDeviceGridPanes(
   };
 }
 
+export function getPausedDevicePaneKeys(state: DeviceGridPaneState): string[] {
+  return state.panes.map(devicePaneKey).filter((key) => !state.streamingKeys.has(key));
+}
+
 export function reconcileDeviceGridPanesFromUrl(
   state: DeviceGridPaneState,
   urlPanes: readonly DevicePane[],
+  urlPausedKeys?: readonly string[],
 ): DeviceGridPaneState {
   const nextPanes = dedupeDevicePanes(urlPanes);
+  if (urlPausedKeys !== undefined) {
+    const pausedSet = new Set(urlPausedKeys);
+    const nextStreamingKeys = new Set<string>();
+    for (const pane of nextPanes) {
+      const key = devicePaneKey(pane);
+      if (!pausedSet.has(key)) {
+        nextStreamingKeys.add(key);
+      }
+    }
+    return {
+      panes: nextPanes,
+      streamingKeys: nextStreamingKeys,
+    };
+  }
   const previousKeys = new Set(state.panes.map(devicePaneKey));
   const nextStreamingKeys = new Set<string>();
   for (const pane of nextPanes) {
@@ -195,10 +220,17 @@ export function getDeviceGridStreamCounts(
       streaming++;
     }
   }
+  let totalStreaming = 0;
+  for (const pane of state.panes) {
+    if (state.streamingKeys.has(devicePaneKey(pane))) {
+      totalStreaming++;
+    }
+  }
   return {
     total: visible.length,
     streaming,
     paused: visible.length - streaming,
+    totalStreaming,
   };
 }
 

@@ -198,3 +198,24 @@ test('Stream All, individual pause toggle, and Pause All update toolbar disabled
   assert.deepEqual(renderedPanePausedBindings(grid), [true, true]);
   assert.deepEqual(litBindings(tpl, '?disabled='), [false, true]);
 });
+
+test('Pause All remains enabled under smaller layout when a hidden open pane is still marked to stream', () => {
+  const grid = createGridFixture({
+    _layout: '1x1',
+    _paneState: createDeviceGridPaneState(
+      [
+        { slotId: 'slot-1', resourceId: 'ios-sim' },
+        { slotId: 'slot-2', resourceId: 'android-emu' },
+      ],
+      new Set(['slot-2:android-emu']),
+    ),
+  });
+
+  let tpl = renderGrid(grid);
+  // Visible slot-1 is paused (Stream All enabled), hidden slot-2 is streaming (Pause All enabled)
+  assert.deepEqual(litBindings(tpl, '?disabled='), [false, false]);
+
+  (Reflect.get(grid, '_pauseAll') as (this: unknown) => void).call(grid);
+  tpl = renderGrid(grid);
+  assert.deepEqual(litBindings(tpl, '?disabled='), [false, true]);
+});

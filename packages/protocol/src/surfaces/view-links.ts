@@ -646,6 +646,7 @@ export function resolveSharedViewLink(
           'turnFiles',
           'rawClaims',
           'devicePanes',
+          'pausedDevicePanes',
           'claims',
         ].includes(key))
     )

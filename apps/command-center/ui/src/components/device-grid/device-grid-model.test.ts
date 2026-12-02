@@ -8,6 +8,7 @@ import {
   createDeviceGridPaneState,
   devicePaneKey,
   getDeviceGridStreamCounts,
+  getPausedDevicePaneKeys,
   isDeviceGridResourceApplicable,
   isDeviceGridResourceLive,
   isDevicePaneStreaming,
@@ -134,7 +135,12 @@ test('openAllRunningDeviceGridPanes opens newly added running panes paused', () 
   assert.deepEqual(next.panes, running);
   assert.equal(isDevicePaneStreaming(next, running[0]!), false);
   assert.equal(isDevicePaneStreaming(next, running[1]!), false);
-  assert.deepEqual(getDeviceGridStreamCounts(next), { total: 2, streaming: 0, paused: 2 });
+  assert.deepEqual(getDeviceGridStreamCounts(next), {
+    total: 2,
+    streaming: 0,
+    paused: 2,
+    totalStreaming: 0,
+  });
 });
 
 test('openAllRunningDeviceGridPanes preserves streaming state of already-open panes and prunes removed panes', () => {
@@ -155,7 +161,40 @@ test('openAllRunningDeviceGridPanes preserves streaming state of already-open pa
   assert.equal(isDevicePaneStreaming(next, pane2), false);
   assert.equal(isDevicePaneStreaming(next, pane3), false);
   assert.equal(next.streamingKeys.has(devicePaneKey(removedPane)), false);
-  assert.deepEqual(getDeviceGridStreamCounts(next), { total: 3, streaming: 1, paused: 2 });
+  assert.deepEqual(getDeviceGridStreamCounts(next), {
+    total: 3,
+    streaming: 1,
+    paused: 2,
+    totalStreaming: 1,
+  });
+});
+
+test('openAllRunningDeviceGridPanes keeps eligible already-open panes in place first and preserves them at the 8-pane cap', () => {
+  const running = Array.from({ length: 10 }, (_, index) => ({
+    slotId: `slot-${index + 1}`,
+    resourceId: 'ios-sim',
+  }));
+  // Open slot-10 (streaming) and slot-9 (paused) — both are beyond index 7 in `running`
+  let state = createDeviceGridPaneState();
+  state = addDeviceGridPane(state, running[9]!);
+  state = addDeviceGridPane(state, running[8]!, { autoStream: false });
+
+  const next = openAllRunningDeviceGridPanes(state, running);
+
+  assert.equal(next.panes.length, 8);
+  assert.deepEqual(
+    next.panes.map((p) => p.slotId),
+    ['slot-10', 'slot-9', 'slot-1', 'slot-2', 'slot-3', 'slot-4', 'slot-5', 'slot-6'],
+  );
+  assert.equal(isDevicePaneStreaming(next, running[9]!), true);
+  assert.equal(isDevicePaneStreaming(next, running[8]!), false);
+  assert.equal(isDevicePaneStreaming(next, running[0]!), false);
+  assert.deepEqual(getDeviceGridStreamCounts(next), {
+    total: 8,
+    streaming: 1,
+    paused: 7,
+    totalStreaming: 1,
+  });
 });
 
 test('openAllRunningDeviceGridPanes deduplicates and caps panes at maxPanes', () => {
@@ -237,11 +276,23 @@ test('streamAllDeviceGridPanes and pauseAllDeviceGridPanes control all open pane
     total: 2,
     streaming: 2,
     paused: 0,
+    totalStreaming: 2,
   });
   assert.deepEqual(getDeviceGridStreamCounts(streamedVisible), {
     total: 3,
     streaming: 2,
     paused: 1,
+    totalStreaming: 2,
+  });
+
+  // Under 1x1 layout where the only visible pane is paused but a hidden pane is streaming,
+  // totalStreaming still reflects the hidden streaming pane so Pause All remains available.
+  const onlyHiddenStreaming = setDeviceGridPaneStreaming(streamedVisible, panes[0]!, false);
+  assert.deepEqual(getDeviceGridStreamCounts(onlyHiddenStreaming, 1), {
+    total: 1,
+    streaming: 0,
+    paused: 1,
+    totalStreaming: 1,
   });
 
   // Streaming all without limit streams the remaining pane too
@@ -250,6 +301,7 @@ test('streamAllDeviceGridPanes and pauseAllDeviceGridPanes control all open pane
     total: 3,
     streaming: 3,
     paused: 0,
+    totalStreaming: 3,
   });
   assert.equal(streamAllDeviceGridPanes(streamedAll), streamedAll);
 
@@ -259,30 +311,56 @@ test('streamAllDeviceGridPanes and pauseAllDeviceGridPanes control all open pane
     total: 3,
     streaming: 0,
     paused: 3,
+    totalStreaming: 0,
   });
   assert.equal(pauseAllDeviceGridPanes(pausedAll), pausedAll);
 });
 
-test('reconcileDeviceGridPanesFromUrl streams newly restored URL panes while preserving existing pane states', () => {
+test('reconcileDeviceGridPanesFromUrl restores persisted pausedDevicePanes across reload and Back/Forward', () => {
   const pane1 = { slotId: 'slot-1', resourceId: 'ios-sim' };
   const pane2 = { slotId: 'slot-2', resourceId: 'android-emu' };
   const pane3 = { slotId: 'slot-3', resourceId: 'browser' };
 
-  const initialFromUrl = reconcileDeviceGridPanesFromUrl(createDeviceGridPaneState(), [
-    pane1,
-    pane2,
-  ]);
-  assert.deepEqual(getDeviceGridStreamCounts(initialFromUrl), {
+  // Simulate All Running -> persist paused keys -> reload from URL
+  const allRunning = openAllRunningDeviceGridPanes(createDeviceGridPaneState(), [pane1, pane2]);
+  const persistedPaused = getPausedDevicePaneKeys(allRunning);
+  assert.deepEqual(persistedPaused, ['slot-1:ios-sim', 'slot-2:android-emu']);
+
+  const reloaded = reconcileDeviceGridPanesFromUrl(
+    createDeviceGridPaneState(),
+    [pane1, pane2],
+    persistedPaused,
+  );
+  assert.deepEqual(reloaded.panes, [pane1, pane2]);
+  assert.deepEqual(getDeviceGridStreamCounts(reloaded), {
+    total: 2,
+    streaming: 0,
+    paused: 2,
+    totalStreaming: 0,
+  });
+
+  // Legacy URL without pausedDevicePanes (empty array) streams all panes
+  const legacyUrl = reconcileDeviceGridPanesFromUrl(
+    createDeviceGridPaneState(),
+    [pane1, pane2],
+    [],
+  );
+  assert.deepEqual(getDeviceGridStreamCounts(legacyUrl), {
     total: 2,
     streaming: 2,
     paused: 0,
+    totalStreaming: 2,
   });
 
-  const userPausedPane1 = setDeviceGridPaneStreaming(initialFromUrl, pane1, false);
-  const afterUrlUpdate = reconcileDeviceGridPanesFromUrl(userPausedPane1, [pane1, pane3]);
-
-  assert.deepEqual(afterUrlUpdate.panes, [pane1, pane3]);
-  assert.equal(isDevicePaneStreaming(afterUrlUpdate, pane1), false);
-  assert.equal(isDevicePaneStreaming(afterUrlUpdate, pane3), true);
-  assert.equal(afterUrlUpdate.streamingKeys.has(devicePaneKey(pane2)), false);
+  // Mixed paused keys and stale paused keys not in urlPanes
+  const mixed = reconcileDeviceGridPanesFromUrl(
+    legacyUrl,
+    [pane1, pane3],
+    ['slot-1:ios-sim', 'slot-2:android-emu'],
+  );
+  assert.deepEqual(mixed.panes, [pane1, pane3]);
+  assert.equal(isDevicePaneStreaming(mixed, pane1), false);
+  assert.equal(isDevicePaneStreaming(mixed, pane3), true);
+  assert.equal(mixed.streamingKeys.has(devicePaneKey(pane2)), false);
+  assert.deepEqual(getPausedDevicePaneKeys(mixed), ['slot-1:ios-sim']);
 });
