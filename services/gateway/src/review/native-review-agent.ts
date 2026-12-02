@@ -1216,6 +1216,7 @@ async function runNativeReviewAttempt(
         ),
       );
     }
+    const recordedEffort = launchEffort ?? context.nativeSession?.effort ?? context.effort ?? null;
     await withNativeReviewMutation(() =>
       upsertAgentContext(
         runId,
@@ -1223,6 +1224,7 @@ async function runNativeReviewAttempt(
         {
           id: contextId,
           status: feedback.incomplete ? 'blocked' : 'complete',
+          ...(recordedEffort !== null ? { effort: recordedEffort } : {}),
           usage,
           ...(usage.runnerSessionPath
             ? {
@@ -1263,7 +1265,7 @@ async function runNativeReviewAttempt(
     if (!feedback.incomplete && context.runnerSessionId)
       registerWarmReviewerSession({
         ...scope,
-        effort: launchEffort,
+        effort: recordedEffort,
         contextId,
         windowName: contextId,
         slotId: vars.slotId,
@@ -1299,7 +1301,7 @@ async function runNativeReviewAttempt(
             : reviewSnapshot.snapshot.headSha!,
         runner,
         model,
-        effort: launchEffort,
+        effort: recordedEffort,
         ...(recordedFallback ? { fallback: recordedFallback } : {}),
       },
       reviewSnapshot: reviewSnapshot.snapshot,

@@ -219,8 +219,13 @@ async function isSimulatorAppRunning(): Promise<boolean> {
   }
 }
 
-async function openSimulatorAppSerialized(udid: string): Promise<void> {
+async function openSimulatorAppSerialized(
+  udid: string,
+  isCancelled?: () => boolean,
+): Promise<void> {
+  if (isCancelled?.()) return;
   const alreadyRunning = await isSimulatorAppRunning();
+  if (isCancelled?.()) return;
   // Always call `open` so a cold launch starts Simulator.app on the target UDID
   // (and a racing exit before startSession still brings Simulator.app up).
   await execFileAsync(
@@ -229,6 +234,7 @@ async function openSimulatorAppSerialized(udid: string): Promise<void> {
     SIMULATOR_OPEN_TIMEOUT_MS,
   );
   if (alreadyRunning) {
+    if (isCancelled?.()) return;
     // LaunchServices ignores `--args -CurrentDeviceUDID` when Simulator.app is already running.
     // Notify the running Simulator.app's SimulatorAppNotificationManager to open this UDID's window
     // without disrupting other open simulator windows or spawning a duplicate process.
@@ -240,16 +246,21 @@ async function openSimulatorAppSerialized(udid: string): Promise<void> {
   }
 }
 
-function defaultOpenSimulatorApp(udid: string): Promise<void> {
+function defaultOpenSimulatorApp(udid: string, isCancelled?: () => boolean): Promise<void> {
   // Serialize concurrent opens (e.g. Stream All on 2 headless simulators while Simulator.app
   // is closed) so the second UDID observes the launched Simulator.app and posts startSession.
-  const run = simulatorOpenChain.then(() => openSimulatorAppSerialized(udid));
+  const run = simulatorOpenChain.then(() => openSimulatorAppSerialized(udid, isCancelled));
   simulatorOpenChain = run.catch(() => {});
   return run;
 }
 
-async function openSimulatorGui(udid: string): Promise<void> {
-  await (testHooks.openSimulatorApp ?? defaultOpenSimulatorApp)(udid);
+async function openSimulatorGui(udid: string, isCancelled?: () => boolean): Promise<void> {
+  if (testHooks.openSimulatorApp) {
+    if (isCancelled?.()) return;
+    await testHooks.openSimulatorApp(udid);
+    return;
+  }
+  await defaultOpenSimulatorApp(udid, isCancelled);
 }
 
 async function defaultIsHeadlessBrowserProcess(pid: number): Promise<boolean> {
@@ -288,7 +299,6 @@ function waitForSimulatorGui(
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     }, ms);
-    timer.unref?.();
     startToken.onCancel = () => {
       clearTimeout(timer);
       startToken.onCancel = prevCancel;
@@ -1161,8 +1171,9 @@ async function addMacOsSink(
         assertStartActive(generation, startToken, sink.key);
         if (lookup.status === 'found') {
           log('simulator-gui-open', config.slotId, `name=${simName} udid=${lookup.udid}`);
+          const isCancelled = () => startToken.cancelled || generation !== captureGeneration;
           try {
-            await openSimulatorGui(lookup.udid);
+            await openSimulatorGui(lookup.udid, isCancelled);
           } catch (openErr) {
             log(
               'simulator-gui-open-failed',
@@ -1171,6 +1182,7 @@ async function addMacOsSink(
             );
             throw err;
           }
+          assertStartActive(generation, startToken, sink.key);
           await waitForSimulatorGui(simulatorGuiWaitMs(), generation, startToken, sink.key);
           return await attachOnce();
         }

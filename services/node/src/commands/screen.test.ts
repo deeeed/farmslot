@@ -1703,3 +1703,90 @@ test('concurrent Stream All on two headless simulators serializes Simulator open
   assert.deepEqual(events, ['open:SIM-UDID-A', 'open:SIM-UDID-B', 'startSession:SIM-UDID-B']);
   assert.ok(procs.length >= 1);
 });
+
+test('stopping a queued headless simulator capture skips Simulator.app open and startSession', async (t) => {
+  let simulatorRunning = false;
+  let releaseFirstOpen!: () => void;
+  let notifyFirstOpenStarted!: () => void;
+  const waitFirstOpenStarted = new Promise<void>((resolve) => {
+    notifyFirstOpenStarted = resolve;
+  });
+  const events: string[] = [];
+
+  setupFakeHelper(t, {
+    simulatorGuiWaitMs: 5,
+    execCommand: async (file, args) => {
+      if (file === 'xcrun') {
+        return JSON.stringify({
+          devices: {
+            'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [
+              { name: 'mm-a', udid: 'SIM-UDID-A', state: 'Booted' },
+              { name: 'mm-b', udid: 'SIM-UDID-B', state: 'Booted' },
+            ],
+          },
+        });
+      }
+      if (file === 'pgrep') {
+        if (!simulatorRunning) throw Object.assign(new Error('exit code 1'), { code: 1 });
+        return '11882\n';
+      }
+      if (file === 'open') {
+        const udid = args[args.length - 1]!;
+        events.push(`open:${udid}`);
+        if (udid === 'SIM-UDID-A') {
+          notifyFirstOpenStarted();
+          await new Promise<void>((resolve) => {
+            releaseFirstOpen = resolve;
+          });
+          simulatorRunning = true;
+        }
+        return '';
+      }
+      if (file === 'osascript') {
+        const udid = args[args.length - 1]!;
+        events.push(`startSession:${udid}`);
+        return '';
+      }
+      return '';
+    },
+    configureProc: (proc) => {
+      proc.stdin.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n')) {
+          if (!line.startsWith('+match Simulator\t')) continue;
+          const name = line.slice('+match Simulator\t'.length);
+          const ready = name === 'mm-a' && events.includes('open:SIM-UDID-A');
+          setImmediate(() => {
+            if (ready) {
+              proc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+            } else {
+              proc.emitStderrJson({
+                type: 'add_failed',
+                error: `no window matching '${name}' in Simulator (visible: ; all: )`,
+              });
+            }
+          });
+        }
+      });
+    },
+  });
+
+  const startA = startCapture(
+    { slotId: 'mini-mm-a', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-a' },
+    () => {},
+  );
+  const startB = startCapture(
+    { slotId: 'mini-mm-b', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-b' },
+    () => {},
+  );
+
+  // Wait until SIM-UDID-A is inside `open` and SIM-UDID-B is queued behind it, then cancel B.
+  await waitFirstOpenStarted;
+  await sleep(10);
+  const startBRejected = assert.rejects(startB, /capture cancelled/);
+  stopCapture({ slotId: 'mini-mm-b', platform: 'ios' });
+  releaseFirstOpen();
+
+  await startA;
+  await startBRejected;
+  assert.deepEqual(events, ['open:SIM-UDID-A']);
+});

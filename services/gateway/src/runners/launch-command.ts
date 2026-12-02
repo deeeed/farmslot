@@ -145,6 +145,11 @@ function withModelQuestionsEnvironment(
   return Object.keys(environment).length ? withExportedEnvironment(environment, command) : command;
 }
 
+function isExplicitPiEffort(effort?: string | null): boolean {
+  const trimmed = effort?.trim();
+  return Boolean(trimmed && trimmed.toLowerCase() !== 'auto');
+}
+
 function defaultPiThinkingLevel(
   model?: string | null,
   machine?: string,
@@ -311,6 +316,7 @@ export function buildPiLaunch(options: {
   const flagFragment = flagList.length ? ` ${flagList.join(' ')}` : '';
   const thinkingFlag = piThinkingFlag(options.effort, cliModel, options.machine);
   const thinking = resolvePiThinkingLevel(options.effort, cliModel, options.machine);
+  const explicitThinking = isExplicitPiEffort(options.effort);
   const taskFile = options.taskFile?.trim()
     ? path.isAbsolute(options.taskFile)
       ? options.taskFile
@@ -321,6 +327,7 @@ export function buildPiLaunch(options: {
     `FARMSLOT_SLOT_ID=${shellQuote(options.slotId ?? '')}`,
     'FARMSLOT_RUNNER=pi',
     `FARMSLOT_THINKING=${shellQuote(thinking)}`,
+    ...(explicitThinking ? [] : ["FARMSLOT_THINKING_EXPLICIT='0'"]),
     `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
     ...(taskFile ? [`FARMSLOT_TASK_FILE=${shellQuote(taskFile)}`] : []),
   ].join(' ');
@@ -576,12 +583,14 @@ export function buildInteractiveRefinementRunnerCommand(options: {
       const taskDir = path.posix.dirname(options.promptPath);
       const support = path.posix.join(taskDir, 'inputs/runner-observability');
       const cliModel = resolvePiModel(options.model);
+      const explicitThinking = isExplicitPiEffort(options.effort);
       return [
         `${piObservabilityVerificationCommand(support)} &&`,
         `FARMSLOT_OBS_DIR=${shellQuote(getRunnerDefinition(runnerId).reviewObservabilityDir!(taskDir))}`,
         `FARMSLOT_TASK_FILE=${shellQuote(path.posix.join(taskDir, 'TASK.md'))}`,
         `FARMSLOT_RUNNER=${shellQuote('pi')}`,
         `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort, cliModel, executionMachine))}`,
+        ...(explicitThinking ? [] : ["FARMSLOT_THINKING_EXPLICIT='0'"]),
         `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
         "FARMSLOT_PI_WORKSPACE_TRUST='untrusted'",
         shellQuote(binary),

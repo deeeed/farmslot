@@ -1817,3 +1817,72 @@ fi
   assert.deepEqual(splitCatalog.reasoning, { 'litellm/DeepSeek-V4-Flash': true });
   assert.deepEqual(splitCatalog.nativeReasoning, { 'litellm/DeepSeek-V4-Flash': false });
 });
+
+test('non-explicit default thinking clamps to off for reasoning:false models while explicit effort stays fail-fast', async () => {
+  const { assertPiModelThinking, effectivePiRequestedThinking, providerReasoningFetch } =
+    await import('./pi-farmslot-providers.mjs');
+  const nonReasoning = {
+    provider: 'litellm',
+    id: 'DeepSeek-V4-Flash',
+    reasoning: false,
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    cost: null,
+  };
+  const reasoning = {
+    provider: 'litellm',
+    id: 'glm-5p3',
+    reasoning: true,
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    cost: null,
+  };
+
+  assert.equal(effectivePiRequestedThinking(nonReasoning, 'high', { explicit: false }), 'off');
+  assert.equal(effectivePiRequestedThinking(nonReasoning, 'high', { explicit: true }), 'high');
+  assert.equal(effectivePiRequestedThinking(reasoning, 'high', { explicit: false }), 'high');
+
+  // Omitted default on a reasoning:false model does not trigger PI_REASONING_EFFORT_MISMATCH.
+  assert.doesNotThrow(() =>
+    assertPiModelThinking(nonReasoning, 'high', 'litellm', { explicit: false }),
+  );
+  // Explicit effort on a reasoning:false model still fails fast.
+  assert.throws(
+    () => assertPiModelThinking(nonReasoning, 'high', 'litellm', { explicit: true }),
+    /PI_REASONING_EFFORT_MISMATCH/,
+  );
+
+  const providers = [
+    {
+      id: 'litellm',
+      kind: 'litellm',
+      baseUrl: 'https://litellm.test/v1',
+      models: [nonReasoning, reasoning],
+    },
+  ];
+  const recorded = [];
+  const wrapped = providerReasoningFetch(
+    async () => new Response('{}', { status: 200 }),
+    providers,
+    (config) => recorded.push(config),
+    'high',
+    undefined,
+    { explicit: false },
+  );
+
+  // Non-reasoning model with omitted wire reasoning_effort succeeds when explicit=false.
+  await wrapped('https://litellm.test/v1/chat/completions', {
+    method: 'POST',
+    body: JSON.stringify({ model: nonReasoning.id, messages: [] }),
+  });
+  assert.equal(recorded.at(-1)?.effectiveReasoning?.mode, 'omitted');
+
+  // Reasoning model still enforces the wire guard when explicit=false.
+  await assert.rejects(
+    wrapped('https://litellm.test/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: reasoning.id, messages: [] }),
+    }),
+    /PI_REASONING_EFFORT_MISMATCH/,
+  );
+});

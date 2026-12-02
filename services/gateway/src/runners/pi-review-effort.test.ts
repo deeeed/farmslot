@@ -196,4 +196,71 @@ test('dispatch clamps incompatible inherited Pi flow default effort to off while
   });
   assert.equal(reasoningInherited.model, reasoningModel);
   assert.equal(reasoningInherited.effort, 'high');
+
+  // Native transport checks nativeReasoning instead of extension reasoning.
+  const transportSplitModel = 'litellm/transport-split-flow-fixture';
+  nodeModelCatalogs.record('pi', machine, [transportSplitModel], {}, undefined, {
+    reasoning: { [transportSplitModel]: true },
+    nativeReasoning: { [transportSplitModel]: false },
+  });
+  const nativeClamped = resolveDispatchRunnerModelEffort({
+    paramsModel: transportSplitModel,
+    defaultFlowKey: 'dev',
+    projectJson,
+    machine,
+    transport: 'native',
+  });
+  assert.equal(nativeClamped.effort, 'off');
+  const tmuxKept = resolveDispatchRunnerModelEffort({
+    paramsModel: transportSplitModel,
+    defaultFlowKey: 'dev',
+    projectJson,
+    machine,
+    transport: 'tmux',
+  });
+  assert.equal(tmuxKept.effort, 'high');
+});
+
+test('omitted Pi effort marks FARMSLOT_THINKING_EXPLICIT=0 while explicit effort stays strict', () => {
+  const uncatalogedModel = 'litellm/uncataloged-cold-start-model';
+  const omittedWorker = buildPiLaunch({
+    binary: 'pi',
+    model: uncatalogedModel,
+    repo: '/tmp/repo',
+    machine: 'pi-cold-start-node',
+  });
+  assert.match(omittedWorker, /FARMSLOT_THINKING='high'/);
+  assert.match(omittedWorker, /FARMSLOT_THINKING_EXPLICIT='0'/);
+
+  const explicitWorker = buildPiLaunch({
+    binary: 'pi',
+    model: uncatalogedModel,
+    repo: '/tmp/repo',
+    machine: 'pi-cold-start-node',
+    effort: 'high',
+  });
+  assert.match(explicitWorker, /FARMSLOT_THINKING='high'/);
+  assert.doesNotMatch(explicitWorker, /FARMSLOT_THINKING_EXPLICIT/);
+
+  const omittedReview = buildInteractiveRefinementRunnerCommand({
+    runner: 'pi',
+    repo: '/tmp/review.source',
+    promptPath: '/tmp/task/prompt.txt',
+    model: uncatalogedModel,
+    machineName: 'pi-cold-start-node',
+    workspaceTrust: 'untrusted',
+  });
+  assert.match(omittedReview ?? '', /FARMSLOT_THINKING='high'/);
+  assert.match(omittedReview ?? '', /FARMSLOT_THINKING_EXPLICIT='0'/);
+
+  const explicitReview = buildInteractiveRefinementRunnerCommand({
+    runner: 'pi',
+    repo: '/tmp/review.source',
+    promptPath: '/tmp/task/prompt.txt',
+    model: uncatalogedModel,
+    machineName: 'pi-cold-start-node',
+    workspaceTrust: 'untrusted',
+    effort: 'high',
+  });
+  assert.doesNotMatch(explicitReview ?? '', /FARMSLOT_THINKING_EXPLICIT/);
 });

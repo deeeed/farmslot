@@ -808,20 +808,39 @@ function piReasoningMismatch(model, requestedEffort, detail, kind = model.provid
   );
 }
 
+/**
+ * Resolve the effective requested thinking level for a model.
+ * Explicit requests are always preserved so unsupported efforts fail fast;
+ * omitted/default requests (`explicit === false`) clamp to `'off'` when the
+ * selected model declares `reasoning === false` (for instance before the
+ * gateway has sampled the node's model catalog).
+ */
+export function effectivePiRequestedThinking(model, requestedEffort, options = {}) {
+  if (!requestedEffort) return requestedEffort;
+  if (options.explicit === false && model && !model.reasoning) return 'off';
+  return requestedEffort;
+}
+
 /** Check the selected model before Pi can clamp thinking and enter the SDK retry loop. */
-export function assertPiModelThinking(model, requestedEffort, kind = model?.provider) {
-  if (!model || !requestedEffort || requestedEffort === 'off') return;
+export function assertPiModelThinking(
+  model,
+  requestedEffort,
+  kind = model?.provider,
+  options = {},
+) {
+  const effectiveEffort = effectivePiRequestedThinking(model, requestedEffort, options);
+  if (!model || !effectiveEffort || effectiveEffort === 'off') return;
   if (!model.reasoning)
     throw piReasoningMismatch(
       model,
-      requestedEffort,
+      effectiveEffort,
       'but the model declares reasoning=false',
       kind,
     );
-  if (model.thinkingLevelMap?.[requestedEffort] === null)
+  if (model.thinkingLevelMap?.[effectiveEffort] === null)
     throw piReasoningMismatch(
       model,
-      requestedEffort,
+      effectiveEffort,
       'but the model declares that level unsupported',
       kind,
     );
@@ -834,6 +853,7 @@ export function assertPiModelThinking(model, requestedEffort, kind = model?.prov
  * @param {(configuration: PiModelRequestConfiguration) => void} [onRequest]
  * @param {string} [requestedEffort]
  * @param {(error: PiProviderConfigurationError) => void} [onMismatch] Fatal worker handler, outside SDK retries.
+ * @param {{ explicit?: boolean }} [guardOptions]
  */
 export function providerReasoningFetch(
   fetchImpl,
@@ -841,6 +861,7 @@ export function providerReasoningFetch(
   onRequest,
   requestedEffort,
   onMismatch,
+  guardOptions = {},
 ) {
   const byUrl = new Map(providers.map((source) => [`${source.baseUrl}/chat/completions`, source]));
   if (byUrl.size === 0) return fetchImpl;
@@ -853,14 +874,15 @@ export function providerReasoningFetch(
       const payload = JSON.parse(raw);
       const model = provider.models.find((entry) => entry.id === payload.model);
       const effort = payload.reasoning_effort;
-      if (model && requestedEffort) {
-        const mapped = model.thinkingLevelMap?.[requestedEffort];
+      const effectiveEffort = effectivePiRequestedThinking(model, requestedEffort, guardOptions);
+      if (model && effectiveEffort) {
+        const mapped = model.thinkingLevelMap?.[effectiveEffort];
         const expected =
-          mapped === undefined ? (requestedEffort === 'off' ? undefined : requestedEffort) : mapped;
+          mapped === undefined ? (effectiveEffort === 'off' ? undefined : effectiveEffort) : mapped;
         if (effort !== expected) {
           const error = piReasoningMismatch(
             { ...model, provider: provider.id },
-            requestedEffort,
+            effectiveEffort,
             `mapped to ${expected}, but wire effort was ${effort}`,
             provider.kind,
           );
