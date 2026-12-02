@@ -10,6 +10,13 @@ export const REMOTE_USAGE_DETAIL_NOTE = 'Checklist breakdown exceeds the remote 
 
 const localRequire = createRequire(import.meta.url);
 
+const IGNORABLE_RESOLVE_CODES = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'MODULE_NOT_FOUND',
+  'ERR_PACKAGE_PATH_NOT_EXPORTED',
+]);
+
 /** Resolve this process's own `@farmslot/slot-config` session-usage module without relying on PATH. */
 export function resolveLocalSessionUsageModulePath(): string | undefined {
   try {
@@ -18,8 +25,10 @@ export function resolveLocalSessionUsageModulePath(): string | undefined {
     if (existsSync(sibling)) return sibling;
     const source = path.resolve(path.dirname(entry), '..', 'src', 'session-usage.ts');
     if (existsSync(source)) return source;
-  } catch {
-    // Fall through to subprocess discovery when the workspace package is unavailable.
+  } catch (error) {
+    // Expected only when running outside an installed workspace; subprocess discovery handles fallback.
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+    if (!IGNORABLE_RESOLVE_CODES.has(code)) throw error;
   }
   return undefined;
 }
@@ -78,36 +87,35 @@ const tryResolveFrom = async (anchor) => {
   return candidate;
 };
 if (!modulePath) {
-  for (const candidate of [
-    path.join(process.cwd(), 'node_modules', '@farmslot', 'slot-config', 'dist', 'session-usage.js'),
-    path.join(process.cwd(), 'packages', 'slot-config', 'dist', 'session-usage.js'),
-  ]) {
-    try {
-      await access(candidate);
-      modulePath = candidate;
-      break;
-    } catch (error) {
-      if (!ignorableResolveError(error)) throw error;
-    }
-  }
-}
-if (!modulePath) {
   for (const directory of (process.env.PATH || '').split(path.delimiter)) {
     if (!directory) continue;
+    let cli;
     try {
-      const cli = await realpath(path.join(directory, 'farmslot'));
+      cli = await realpath(path.join(directory, 'farmslot'));
+    } catch (error) {
+      if (!ignorableResolveError(error)) throw error;
+      continue;
+    }
+    try {
       modulePath = await tryResolveFrom(cli);
       break;
     } catch (error) {
       if (!ignorableResolveError(error)) throw error;
     }
-  }
-}
-if (!modulePath) {
-  try {
-    modulePath = await tryResolveFrom(path.join(process.cwd(), 'package.json'));
-  } catch (error) {
-    if (!ignorableResolveError(error)) throw error;
+    const snapshotRoot = path.resolve(path.dirname(cli), '..', '..', '..');
+    for (const candidate of [
+      path.join(snapshotRoot, 'packages', 'slot-config', 'dist', 'session-usage.js'),
+      path.join(snapshotRoot, 'packages', 'slot-config', 'src', 'session-usage.js'),
+    ]) {
+      try {
+        await access(candidate);
+        modulePath = candidate;
+        break;
+      } catch (error) {
+        if (!ignorableResolveError(error)) throw error;
+      }
+    }
+    if (modulePath) break;
   }
 }
 if (!modulePath) throw Error('Installed CLI accounting module is unavailable');
@@ -357,7 +365,7 @@ for (const request of input) {
     const key = JSON.stringify([request.provider, request.runnerSessionId, file, request.liteLlmPrices, usageWindow, request.checklistMarks]);
     let output = measured.get(key);
     if (!output) {
-      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : {}) });
+      output = await runSessionUsage({ repo: '', slotId: request.slotId, action: 'total', forcedPath: file, forcedRunner: request.runner, usageWindow, checklistMarks: request.checklistMarks, ...(request.liteLlmPrices ? { liteLlmPrices: new Map(request.liteLlmPrices) } : { environment: {} }) });
       if (usageWindow && !output.split('\n').includes('usage_window=' + JSON.stringify(usageWindow)))
         throw Error('Installed accounting module did not apply the requested run usage window');
       measured.set(key, output);

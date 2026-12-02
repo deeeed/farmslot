@@ -19,6 +19,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 
+import { liteLlmEndpointId } from '@farmslot/agent-runtime/scripts/litellm-endpoint.cjs';
 import {
   antigravityToolUsageStream,
   type ChecklistMark,
@@ -691,11 +692,26 @@ interface LiteLlmPricingOptions {
   requireDirectResponse?: boolean;
   /** Allow falling back to Pi's models.json when LITELLM_URL/LITELLM_BASE_URL is unset. */
   allowPiModelsFallback?: boolean;
+  /** Fine-grained opt-out when a launch/project explicitly unset LiteLLM URL variables. */
+  allowPiModelsUrlFallback?: boolean;
+  /** Fine-grained opt-out when a launch/project explicitly unset LITELLM_API_KEY. */
+  allowPiModelsApiKeyFallback?: boolean;
 }
 
 interface ResolvedLiteLlmConfig {
   baseUrl?: string;
   apiKey?: string;
+  fromPiModels?: boolean;
+}
+
+function stripJsonc(text: string): string {
+  const withoutComments = text.replace(
+    /"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    (match) => (match[0] === '"' ? match : ''),
+  );
+  return withoutComments.replace(/"(?:\\.|[^"\\])*"|,(\s*[}\]])/g, (match, closing?: string) =>
+    closing === undefined ? match : closing,
+  );
 }
 
 function resolvePiModelsApiKey(raw: unknown, environment: NodeJS.ProcessEnv): string | undefined {
@@ -723,52 +739,99 @@ async function readPiModelsLiteLlmConfig(
       ? path.join(home, '.pi', 'agent')
       : undefined;
   if (!agentDir) return {};
+  const modelsPath = path.join(agentDir, 'models.json');
+  let raw: string;
   try {
-    const parsed: unknown = JSON.parse(await readFile(path.join(agentDir, 'models.json'), 'utf8'));
-    if (!object(parsed) || !object(parsed.providers) || !object(parsed.providers.litellm))
-      return {};
-    const entry = parsed.providers.litellm;
-    const rawUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : '';
-    const baseUrl =
-      rawUrl && URL.canParse(rawUrl) && ['http:', 'https:'].includes(new URL(rawUrl).protocol)
-        ? rawUrl.replace(/\/+$/, '')
-        : undefined;
-    const apiKey = resolvePiModelsApiKey(entry.apiKey, environment);
-    return { baseUrl, apiKey };
-  } catch {
+    raw = await readFile(modelsPath, 'utf8');
+  } catch (error) {
+    // Absent Pi configuration is expected on machines without a local models.json.
+    if (object(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return {};
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonc(raw));
+  } catch (error) {
+    // Malformed Pi models.json is surfaced to operators while keeping token accounting usable.
+    console.warn(
+      `[session-usage] Invalid Pi models.json at ${modelsPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return {};
   }
+  if (!object(parsed) || !object(parsed.providers) || !object(parsed.providers.litellm)) return {};
+  const entry = parsed.providers.litellm;
+  const rawUrl = typeof entry.baseUrl === 'string' ? entry.baseUrl.trim() : '';
+  const baseUrl =
+    rawUrl && URL.canParse(rawUrl) && ['http:', 'https:'].includes(new URL(rawUrl).protocol)
+      ? rawUrl.replace(/\/+$/, '')
+      : undefined;
+  const apiKey = resolvePiModelsApiKey(entry.apiKey, environment);
+  return { baseUrl, apiKey, fromPiModels: true };
 }
 
 async function resolveLiteLlmConfig(
   environment: NodeJS.ProcessEnv,
-  options: Pick<LiteLlmPricingOptions, 'baseUrl' | 'apiKey' | 'allowPiModelsFallback'> = {},
+  options: Pick<
+    LiteLlmPricingOptions,
+    | 'baseUrl'
+    | 'apiKey'
+    | 'allowPiModelsFallback'
+    | 'allowPiModelsUrlFallback'
+    | 'allowPiModelsApiKeyFallback'
+  > = {},
 ): Promise<ResolvedLiteLlmConfig> {
   const envUrl = (environment.LITELLM_URL || environment.LITELLM_BASE_URL)?.trim();
   const envKey = environment.LITELLM_API_KEY?.trim();
   const explicitUrl = options.baseUrl?.trim();
   const explicitKey = options.apiKey?.trim();
+  const configuredUrl = (explicitUrl || envUrl)?.replace(/\/+$/, '');
+  const configuredKey = explicitKey || envKey;
   const urlDisabled =
     options.allowPiModelsFallback === false ||
+    options.allowPiModelsUrlFallback === false ||
     environment.LITELLM_URL === '' ||
     environment.LITELLM_BASE_URL === '';
-  const keyDisabled = options.allowPiModelsFallback === false || environment.LITELLM_API_KEY === '';
+  const keyDisabled =
+    options.allowPiModelsFallback === false ||
+    options.allowPiModelsApiKeyFallback === false ||
+    environment.LITELLM_API_KEY === '';
 
-  let baseUrl = (explicitUrl || envUrl)?.replace(/\/+$/, '');
-  let apiKey = explicitKey || envKey;
-
-  if ((!baseUrl && !urlDisabled) || (!apiKey && !keyDisabled)) {
-    const fallback = await readPiModelsLiteLlmConfig(environment);
-    if (!baseUrl && !urlDisabled) baseUrl = fallback.baseUrl;
-    if (!apiKey && !keyDisabled) apiKey = fallback.apiKey;
+  // 1. Explicit/env supplies a complete bound pair.
+  if (configuredUrl && configuredKey) {
+    return { baseUrl: configuredUrl, apiKey: configuredKey, fromPiModels: false };
   }
-  return { baseUrl, apiKey };
+
+  // 2. Explicit/env supplies a baseUrl without an apiKey: only accept a models.json key
+  // when models.json declares the exact same canonical LiteLLM endpoint.
+  if (configuredUrl) {
+    if (keyDisabled) return { baseUrl: configuredUrl, apiKey: undefined, fromPiModels: false };
+    const fallback = await readPiModelsLiteLlmConfig(environment);
+    const configuredEndpoint = liteLlmEndpointId(configuredUrl);
+    const fallbackEndpoint = fallback.baseUrl ? liteLlmEndpointId(fallback.baseUrl) : undefined;
+    const matchedKey =
+      configuredEndpoint && fallbackEndpoint === configuredEndpoint ? fallback.apiKey : undefined;
+    return { baseUrl: configuredUrl, apiKey: matchedKey, fromPiModels: false };
+  }
+
+  // 3. Explicit/env supplies no baseUrl: use models.json strictly as a bound pair (never
+  // combining models.json's baseUrl with an unrelated environment LITELLM_API_KEY).
+  if (urlDisabled) return { baseUrl: undefined, apiKey: undefined, fromPiModels: false };
+  const fallback = await readPiModelsLiteLlmConfig(environment);
+  if (!fallback.baseUrl) return { baseUrl: undefined, apiKey: undefined, fromPiModels: false };
+  return {
+    baseUrl: fallback.baseUrl,
+    apiKey: keyDisabled ? undefined : fallback.apiKey,
+    fromPiModels: true,
+  };
 }
 
 /** Resolve the LiteLLM base URL from environment, falling back to Pi's models.json when allowed. */
 export async function resolveLiteLlmBaseUrl(
   environment: NodeJS.ProcessEnv = process.env,
-  options: Pick<LiteLlmPricingOptions, 'allowPiModelsFallback'> = {},
+  options: Pick<
+    LiteLlmPricingOptions,
+    'allowPiModelsFallback' | 'allowPiModelsUrlFallback' | 'allowPiModelsApiKeyFallback'
+  > = {},
 ): Promise<string | undefined> {
   return (await resolveLiteLlmConfig(environment, options)).baseUrl;
 }
@@ -1117,6 +1180,7 @@ async function summarizePi(
   let completeCost = true;
   const prices = new Map<string, PiRequestCost>();
   let gatewayPrices = liteLlmPrices;
+  let fallbackGatewayRoute: { endpointId: string; fromPiModels: boolean } | undefined;
   let triedGatewayPrices = false;
   const routes = new Map<string, PiRequestRoute>();
   const seen = new Set<string>();
@@ -1125,7 +1189,7 @@ async function summarizePi(
     if (quote) {
       prices.set(quote.key, quote.cost);
       const data = record.data;
-      if (liteLlmRoute && typeof record.id === 'string' && object(data))
+      if (typeof record.id === 'string' && object(data))
         routes.set(record.id, {
           provider: String(data.provider),
           model: String(data.model),
@@ -1144,14 +1208,62 @@ async function summarizePi(
       message.provider === 'litellm'
     ) {
       triedGatewayPrices = true;
-      const loaded = await loadLiteLlmPrices({ environment });
-      if (loaded.size > 0) gatewayPrices = loaded;
+      const resolved = await resolveLiteLlmConfig(environment);
+      if (resolved.baseUrl && resolved.apiKey) {
+        const loaded = await loadLiteLlmPrices({
+          environment,
+          baseUrl: resolved.baseUrl,
+          apiKey: resolved.apiKey,
+        });
+        const endpointId = liteLlmEndpointId(resolved.baseUrl);
+        if (loaded.size > 0) {
+          gatewayPrices = loaded;
+          if (endpointId) {
+            fallbackGatewayRoute = {
+              endpointId,
+              fromPiModels: resolved.fromPiModels === true,
+            };
+          }
+        }
+      }
     }
-    const usage = readPiAssistantUsage(
-      record,
-      prices,
-      liteLlmRoute ? piRoutePrices(record, routes, liteLlmRoute) : gatewayPrices,
-    );
+    let turnGatewayPrices: ReadonlyMap<string, PiModelCostMetadata> | undefined;
+    if (liteLlmRoute) {
+      turnGatewayPrices = piRoutePrices(record, routes, liteLlmRoute);
+    } else if (gatewayPrices && fallbackGatewayRoute) {
+      const parentRoute =
+        typeof record.parentId === 'string' ? routes.get(record.parentId) : undefined;
+      if (parentRoute?.endpoint) {
+        const matchesEndpoint =
+          parentRoute.endpoint === fallbackGatewayRoute.endpointId &&
+          object(message) &&
+          message.provider === parentRoute.provider &&
+          message.model === parentRoute.model;
+        if (matchesEndpoint) {
+          turnGatewayPrices = gatewayPrices;
+        } else if (fallbackGatewayRoute.fromPiModels) {
+          // Fallback prices from Pi's models.json for another endpoint must never overwrite
+          // a verified quote or misprice a turn served by a different endpoint.
+          turnGatewayPrices = undefined;
+        } else {
+          // Preserve a verified request quote from another endpoint even when env LITELLM_URL is set.
+          const requestQuote =
+            object(message) &&
+            typeof message.provider === 'string' &&
+            typeof message.model === 'string'
+              ? prices.get(piPricingKey(message.provider, message.model))
+              : undefined;
+          const hasVerifiedQuote =
+            requestQuote !== undefined && requestQuote !== null && requestQuote !== 'legacy';
+          turnGatewayPrices = hasVerifiedQuote ? undefined : gatewayPrices;
+        }
+      } else {
+        turnGatewayPrices = gatewayPrices;
+      }
+    } else {
+      turnGatewayPrices = gatewayPrices;
+    }
+    const usage = readPiAssistantUsage(record, prices, turnGatewayPrices);
     if (!usage) continue;
     if (window) {
       if (typeof record.id !== 'string') throw new Error('Run usage requires Pi entry ids');

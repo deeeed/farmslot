@@ -110,7 +110,8 @@ interface NativeAgentUsageResolution {
 
 export interface UsageLiteLlmPricingEnvironment {
   environment: NodeJS.ProcessEnv;
-  allowPiModelsFallback: boolean;
+  allowPiModelsUrlFallback: boolean;
+  allowPiModelsApiKeyFallback: boolean;
 }
 
 /**
@@ -136,6 +137,7 @@ export async function usageLiteLlmPricingEnvironment(
           });
   const environment = { ...process.env };
   let unsetLiteLlmUrl = false;
+  let unsetLiteLlmApiKey = false;
   if (vars.projectName) {
     const project = await loadProjectVars(vars.projectName);
     const domainEnvironment = vars.domain
@@ -159,11 +161,24 @@ export async function usageLiteLlmPricingEnvironment(
     Object.assign(environment, mutation.set);
     unsetLiteLlmUrl =
       mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL');
+    unsetLiteLlmApiKey = mutation.unset.includes('LITELLM_API_KEY');
   }
   Object.assign(environment, machineShellEnv({ machineEnv: poolEnv }));
   const explicitlyUnsetUrl =
     unsetLiteLlmUrl && !environment.LITELLM_URL && !environment.LITELLM_BASE_URL;
-  return { environment, allowPiModelsFallback: !explicitlyUnsetUrl };
+  const explicitlyUnsetApiKey = unsetLiteLlmApiKey && !environment.LITELLM_API_KEY;
+  if (explicitlyUnsetUrl) {
+    environment.LITELLM_URL = '';
+    environment.LITELLM_BASE_URL = '';
+  }
+  if (explicitlyUnsetApiKey) {
+    environment.LITELLM_API_KEY = '';
+  }
+  return {
+    environment,
+    allowPiModelsUrlFallback: !explicitlyUnsetUrl,
+    allowPiModelsApiKeyFallback: !explicitlyUnsetApiKey,
+  };
 }
 
 export async function usageLiteLlmEnvironment(
@@ -219,12 +234,14 @@ export async function resolveNativeAgentSessionUsage(
         ? os.hostname().split('.')[0]
         : nativeSession.executionNodeId;
     const pricingEnv = await usageLiteLlmPricingEnvironment(vars, machine, input.commandEnvOptions);
-    request.liteLlmPrices = [
+    const loadedLiteLlmPrices = [
       ...(await loadLiteLlmPrices({
         environment: pricingEnv.environment,
-        allowPiModelsFallback: pricingEnv.allowPiModelsFallback,
+        allowPiModelsUrlFallback: pricingEnv.allowPiModelsUrlFallback,
+        allowPiModelsApiKeyFallback: pricingEnv.allowPiModelsApiKeyFallback,
       })),
     ];
+    if (loadedLiteLlmPrices.length > 0) request.liteLlmPrices = loadedLiteLlmPrices;
     const local = nativeSession.executionNodeId === 'local';
     if (local) request.parentChecklistMarks = input.parentChecklistMarks;
     const argv = nativeSessionUsageArgv(

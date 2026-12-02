@@ -879,14 +879,9 @@ test('native Antigravity accounting reads the bound host journal within its task
   assert.match(String(foreign.error), /does not bind the recorded conversation/);
 });
 
-test('accounting subprocess resolves @farmslot/slot-config from cwd when PATH/farmslot lacks it', async (t) => {
+test('accounting subprocess resolves trusted CLI snapshot modules and never loads from untrusted cwd', async (t) => {
   const f = await fixture(t);
-  const cliBin = path.join(f.root, 'cli-snapshot', 'bin');
-  await mkdir(cliBin, { recursive: true });
-  // Simulate deploy-node.sh --refresh-cli: farmslot exists on PATH without node_modules/@farmslot/slot-config.
-  await writeFile(path.join(cliBin, 'farmslot'), '#!/usr/bin/env node\n', { mode: 0o755 });
-
-  const transcript = path.join(f.root, 'pi-cwd.jsonl');
+  const transcript = path.join(f.root, 'pi-snapshot.jsonl');
   await writeFile(
     transcript,
     [
@@ -906,23 +901,65 @@ test('accounting subprocess resolves @farmslot/slot-config from cwd when PATH/fa
   );
   const stubSource = `export async function runSessionUsage() { return 'turns=1\\ntotal_tokens=15\\ncost_usd=0.0010000000\\n'; }\n`;
 
-  for (const layout of [
-    ['node_modules', '@farmslot', 'slot-config', 'dist', 'session-usage.js'],
+  // Simulate deploy-node.sh --refresh-cli: ~/.local/bin/farmslot -> <snapshot>/packages/cli/bin/farmslot.mjs
+  // with prebuilt <snapshot>/packages/slot-config/src/session-usage.js (and no dist/ or node_modules).
+  for (const relativeModule of [
+    ['packages', 'slot-config', 'src', 'session-usage.js'],
     ['packages', 'slot-config', 'dist', 'session-usage.js'],
   ]) {
-    const workDir = path.join(f.root, 'cwd-' + layout[0]);
-    const target = path.join(workDir, ...layout);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, stubSource);
-    const argv = forcedSessionUsageArgv('slot-cwd', 'pi', transcript, undefined);
+    const snapshotRoot = path.join(f.root, 'snapshot-' + relativeModule[2]);
+    const cliEntry = path.join(snapshotRoot, 'packages', 'cli', 'bin', 'farmslot.mjs');
+    const pathBin = path.join(f.root, 'bin-' + relativeModule[2]);
+    const moduleFile = path.join(snapshotRoot, ...relativeModule);
+    await mkdir(path.dirname(cliEntry), { recursive: true });
+    await mkdir(pathBin, { recursive: true });
+    await mkdir(path.dirname(moduleFile), { recursive: true });
+    await writeFile(cliEntry, '#!/usr/bin/env node\n', { mode: 0o755 });
+    await writeFile(moduleFile, stubSource);
+    const { symlink } = await import('node:fs/promises');
+    await symlink(cliEntry, path.join(pathBin, 'farmslot'));
+
+    const argv = forcedSessionUsageArgv('slot-snapshot', 'pi', transcript, undefined);
     const result = await execute(process.execPath, argv.slice(1), {
-      cwd: workDir,
+      cwd: f.cwd,
       encoding: 'utf8',
-      env: { ...process.env, PATH: cliBin, HOME: f.root, FORCE_COLOR: '0' },
+      env: { ...process.env, PATH: pathBin, HOME: f.root, FORCE_COLOR: '0' },
     });
     assert.match(result.stdout, /total_tokens=15/);
     assert.match(result.stdout, /cost_usd=0\.0010000000/);
   }
+
+  // Negative security check: an untrusted checkout cwd containing @farmslot/slot-config must NEVER execute.
+  const untrustedCwd = path.join(f.root, 'untrusted-pr-checkout');
+  const planted = path.join(
+    untrustedCwd,
+    'node_modules',
+    '@farmslot',
+    'slot-config',
+    'dist',
+    'session-usage.js',
+  );
+  await mkdir(path.dirname(planted), { recursive: true });
+  await writeFile(planted, `throw new Error('UNTRUSTED_CWD_CODE_EXECUTED');\n`);
+  const emptyBin = path.join(f.root, 'empty-cli-bin');
+  await mkdir(emptyBin, { recursive: true });
+  await writeFile(path.join(emptyBin, 'farmslot'), '#!/usr/bin/env node\n', { mode: 0o755 });
+
+  const argv = forcedSessionUsageArgv('slot-untrusted', 'pi', transcript, undefined);
+  await assert.rejects(
+    execute(process.execPath, argv.slice(1), {
+      cwd: untrustedCwd,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: emptyBin, HOME: f.root, FORCE_COLOR: '0' },
+    }),
+    (error: unknown) => {
+      const stderr =
+        error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
+      assert.match(stderr, /Installed CLI accounting module is unavailable/);
+      assert.doesNotMatch(stderr, /UNTRUSTED_CWD_CODE_EXECUTED/);
+      return true;
+    },
+  );
 
   const localModule = resolveLocalSessionUsageModulePath();
   assert.ok(localModule && /session-usage\.(js|ts)$/.test(localModule), String(localModule));

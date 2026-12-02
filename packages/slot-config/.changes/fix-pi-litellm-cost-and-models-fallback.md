@@ -1,1 +1,1 @@
-- Preserve verified `farmslot-model-request` Pi LiteLLM cost quotes when gateway pricing cannot be loaded (e.g. `LITELLM_URL` without `LITELLM_API_KEY`), and fall back to Pi's `models.json` `providers.litellm.baseUrl` / `apiKey` in `loadLiteLlmPrices` and `resolveLiteLlmBaseUrl` unless explicitly disabled or unset.
+- Preserve verified `farmslot-model-request` Pi LiteLLM cost quotes when gateway pricing cannot be loaded, and fall back to Pi's JSONC `models.json` `providers.litellm` endpoint/key as a canonical-endpoint-bound pair unless explicitly unset or disabled.

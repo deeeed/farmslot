@@ -137,6 +137,15 @@ try {
               cache_creation_input_token_cost: 0.0000025,
             },
           },
+          {
+            model_name: 'deepseek-v4p1-flash',
+            model_info: {
+              input_cost_per_token: 2.2e-7,
+              output_cost_per_token: 6.6e-7,
+              cache_read_input_token_cost: 7e-9,
+              cache_creation_input_token_cost: null,
+            },
+          },
         ],
       }),
     );
@@ -289,6 +298,8 @@ try {
       { type: 'session', id: 'native-conversation' },
       {
         type: 'message',
+        id: 'native-answer-1',
+        timestamp: '2026-01-01T00:00:05.000Z',
         message: {
           role: 'assistant',
           provider: 'litellm',
@@ -325,6 +336,93 @@ try {
   const native = run('native');
   native.sessionUsage = [{ ...usage, role: 'dev' }];
   runs.push(native);
+
+  // Proof of Pi models.json JSONC fallback: LITELLM_URL/LITELLM_API_KEY omitted from env and pool,
+  // supplied solely via PI_CODING_AGENT_DIR/models.json pointing at the synthetic pricing server.
+  const piModelsDir = path.join(fixture, 'pi-models-agent');
+  await mkdir(piModelsDir, { recursive: true });
+  await writeFile(
+    path.join(piModelsDir, 'models.json'),
+    [
+      '// JSONC models.json fallback proof',
+      '{',
+      '  "providers": {',
+      '    "litellm": {',
+      `      "baseUrl": "http://127.0.0.1:${address.port}/v1",`,
+      '      "apiKey": "$MODELS_FALLBACK_KEY",',
+      '    },',
+      '  },',
+      '}',
+    ].join('\n'),
+  );
+  const modelsTranscript = path.join(fixture, 'native-models-fallback.jsonl');
+  await writeFile(
+    modelsTranscript,
+    [
+      { type: 'session', id: 'models-fallback-conversation' },
+      {
+        type: 'message',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'deepseek-v4p1-flash',
+          usage: { input: 5800, output: 612, cacheRead: 21046, cacheWrite: 0, cost: { total: 0 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const expectedModelsCost = Number(
+    ((5800 * 0.22 + 612 * 0.66 + 21046 * 0.007) / 1_000_000).toFixed(10),
+  );
+  const previousModelsEnv = {
+    LITELLM_URL: process.env.LITELLM_URL,
+    LITELLM_BASE_URL: process.env.LITELLM_BASE_URL,
+    LITELLM_API_KEY: process.env.LITELLM_API_KEY,
+    PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+    MODELS_FALLBACK_KEY: process.env.MODELS_FALLBACK_KEY,
+    FARMSLOT_LITELLM_PRICING_CACHE_DIR: process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR,
+  };
+  delete process.env.LITELLM_URL;
+  delete process.env.LITELLM_BASE_URL;
+  delete process.env.LITELLM_API_KEY;
+  process.env.PI_CODING_AGENT_DIR = piModelsDir;
+  process.env.MODELS_FALLBACK_KEY = 'synthetic-models-key';
+  process.env.FARMSLOT_LITELLM_PRICING_CACHE_DIR = path.join(fixture, 'prices-models');
+  let modelsFallbackUsage: RunnerSessionUsage;
+  try {
+    modelsFallbackUsage = await extractNativeAgentSessionUsage({
+      vars: {
+        slotId: 'fixture-models-fallback',
+        remoteRepo: fixture,
+        projectName: '',
+        machine,
+        machineEnv: {},
+      } as Parameters<typeof extractNativeAgentSessionUsage>[0]['vars'],
+      runner: 'pi',
+      runnerSessionId: 'models-fallback-conversation',
+      runnerSessionPath: modelsTranscript,
+      nativeSession: {
+        sessionId: 'fixture-models-host',
+        ownerPrincipalId: 'fixture-owner',
+        executionNodeId: 'local',
+      },
+    });
+  } finally {
+    for (const [key, value] of Object.entries(previousModelsEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.equal(modelsFallbackUsage.source, 'runner-transcript', modelsFallbackUsage.error);
+  assert.equal(modelsFallbackUsage.totalTokens, 27458);
+  assert.equal(modelsFallbackUsage.costUsd, expectedModelsCost);
+  assert.equal(requests, 2, 'models.json fallback fetches metadata once without inference');
+  const modelsFallbackRun = run('native-models-fallback');
+  modelsFallbackRun.metrics.model = 'litellm/deepseek-v4p1-flash';
+  modelsFallbackRun.sessionUsage = [{ ...modelsFallbackUsage, role: 'review' }];
+  runs.push(modelsFallbackRun);
   const slotless = run('native-slotless-review');
   slotless.flowType = 'review-pr';
   slotless.transport = 'native';
@@ -346,6 +444,35 @@ try {
       environment: { RECIPE_LIBRARY_PATH: 'trading={{support}}/libraries/trading' },
     },
   };
+  const slotlessStateDir = path.join(fixture, 'native/workers/fixture-owner/fixture-host');
+  await mkdir(slotlessStateDir, { recursive: true });
+  await mkdir(path.join(fixture, 'native/sessions'), { recursive: true });
+  await writeFile(
+    path.join(fixture, 'native/sessions/fixture-host.journal'),
+    [
+      {
+        context: { home: fixture },
+        info: {
+          id: 'fixture-host',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'fixture-owner',
+          executionNodeId: 'local',
+          runner: 'pi',
+          cwd: fixture,
+        },
+      },
+      {
+        commands: [{ leaseId: 'fixture-lease', commandId: 'fixture-command' }],
+        event: {
+          type: 'command.submitted',
+          commandId: 'fixture-command',
+          at: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
   slotless.agentContexts = [
     {
       id: 'review',
@@ -358,14 +485,15 @@ try {
       runnerSessionPath: transcript,
       status: 'complete',
       startedAt: now,
-      completedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
       nativeSession: {
         sessionId: 'fixture-host',
+        stateDirectory: slotlessStateDir,
         ownerPrincipalId: 'fixture-owner',
         executionNodeId: 'local',
         leaseId: 'fixture-lease',
         commandId: 'fixture-command',
-        releasedAt: now,
+        releasedAt: '2026-01-01T00:01:00.000Z',
       },
     },
   ];
@@ -378,7 +506,7 @@ try {
       source: 'unavailable',
       measuredAt: now,
       startedAt: now,
-      completedAt: now,
+      completedAt: '2026-01-01T00:01:00.000Z',
       nativeSession: slotless.agentContexts[0].nativeSession,
     },
   ];
@@ -393,7 +521,7 @@ try {
   assert.equal(slotlessUsage?.source, 'runner-transcript', slotlessUsage?.error);
   assert.equal(slotlessUsage.totalTokens, 38203);
   assert.equal(slotlessUsage.costUsd, 0.007687);
-  assert.equal(requests, 1, 'slotless native review reuses the cached metadata without inference');
+  assert.equal(requests, 2, 'slotless native review reuses the cached metadata without inference');
   const port = await freePort();
   const url = `ws://127.0.0.1:${port}`;
   const credentials = new CredentialStoreWriter(
@@ -433,6 +561,9 @@ try {
       assert.equal(summary.reviewRounds?.[0].costScope, 'shared-session');
       assert.equal(summary.reviewRounds?.[0].costUsd, null);
       if (entry.id === earlier.id) assert.equal(summary.familyCostUsd, 0.15);
+    } else if (entry.id === modelsFallbackRun.id) {
+      assert.equal(summary.familyCostUsd, expectedModelsCost);
+      assert.equal(summary.familyTotalTokens, 27458);
     } else assert.equal(summary.familyCostUsd, 0.007687);
     results.push({ runId: entry.id, summary });
   }

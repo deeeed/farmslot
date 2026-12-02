@@ -9,6 +9,7 @@ import {
 } from '@farmslot/agent-runtime/tool-usage';
 import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
 import {
+  isMissingProjectConfigError,
   loadLiteLlmPrices,
   resolveLiteLlmBaseUrl,
   runSessionUsage,
@@ -80,7 +81,55 @@ async function launchEnvironment(launch: LaunchPricing): Promise<UsageLiteLlmPri
     (mutation.unset.includes('LITELLM_URL') || mutation.unset.includes('LITELLM_BASE_URL')) &&
     !environment.LITELLM_URL &&
     !environment.LITELLM_BASE_URL;
-  return { environment, allowPiModelsFallback: !explicitlyUnsetUrl };
+  const explicitlyUnsetApiKey =
+    mutation.unset.includes('LITELLM_API_KEY') && !environment.LITELLM_API_KEY;
+  if (explicitlyUnsetUrl) {
+    environment.LITELLM_URL = '';
+    environment.LITELLM_BASE_URL = '';
+  }
+  if (explicitlyUnsetApiKey) {
+    environment.LITELLM_API_KEY = '';
+  }
+  return {
+    environment,
+    allowPiModelsUrlFallback: !explicitlyUnsetUrl,
+    allowPiModelsApiKeyFallback: !explicitlyUnsetApiKey,
+  };
+}
+
+/** Local tmux accounting environment, honoring explicit LiteLLM opt-outs from launch or project config. */
+async function localLiteLlmEnvironment(
+  vars: SlotVars | undefined,
+  launchPricing?: LaunchPricing,
+): Promise<NodeJS.ProcessEnv> {
+  const environment: NodeJS.ProcessEnv = { ...process.env, ...vars?.machineEnv };
+  if (launchPricing) {
+    const launch = await launchEnvironment(launchPricing);
+    if (!launch.allowPiModelsUrlFallback) {
+      environment.LITELLM_URL = '';
+      environment.LITELLM_BASE_URL = '';
+    }
+    if (!launch.allowPiModelsApiKeyFallback) {
+      environment.LITELLM_API_KEY = '';
+    }
+    return environment;
+  }
+  if (vars?.projectName) {
+    try {
+      const resolved = await usageLiteLlmPricingEnvironment(vars, vars.machine);
+      if (!resolved.allowPiModelsUrlFallback) {
+        environment.LITELLM_URL = '';
+        environment.LITELLM_BASE_URL = '';
+      }
+      if (!resolved.allowPiModelsApiKeyFallback) {
+        environment.LITELLM_API_KEY = '';
+      }
+    } catch (error) {
+      // Synthetic local test slots may reference a project name without a fixture on disk.
+      if (!isMissingProjectConfigError(error)) throw error;
+    }
+  }
+  return environment;
 }
 
 /**
@@ -96,16 +145,17 @@ async function piLiteLlmRoute(
     const resolved = await environment();
     // The endpoint the pricing loader queries, in its own precedence (including Pi's models.json).
     const baseUrl = await resolveLiteLlmBaseUrl(resolved.environment, {
-      allowPiModelsFallback: resolved.allowPiModelsFallback,
+      allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
+      allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
     });
     const endpointId = liteLlmEndpointId(baseUrl);
     if (!endpointId) return undefined;
     const prices = [
       ...(await loadLiteLlmPrices({
         environment: resolved.environment,
-        baseUrl,
         requireDirectResponse: true,
-        allowPiModelsFallback: resolved.allowPiModelsFallback,
+        allowPiModelsUrlFallback: resolved.allowPiModelsUrlFallback,
+        allowPiModelsApiKeyFallback: resolved.allowPiModelsApiKeyFallback,
       })),
     ];
     return prices.length ? { endpointId, prices } : undefined;
@@ -210,7 +260,7 @@ export async function extractRunnerSessionUsage({
       action: 'total',
       forcedPath: runnerSessionPath,
       forcedRunner: runner ?? null,
-      environment: { ...process.env, ...vars?.machineEnv },
+      environment: await localLiteLlmEnvironment(vars, launchPricing),
       checklistMarks,
     });
     return parseSessionUsageOutput(output, {
@@ -259,7 +309,9 @@ async function archivedSessionUsage(
       action: 'total',
       forcedPath: archived,
       forcedRunner: run.metrics.runner,
-      environment: { ...process.env, ...vars?.machineEnv },
+      environment: remotePi
+        ? { ...process.env, ...vars?.machineEnv }
+        : await localLiteLlmEnvironment(vars),
       usageWindow: nativeUsageWindow,
       checklistMarks: marks,
       ...(remotePi ? { liteLlmPrices: new Map() } : {}),

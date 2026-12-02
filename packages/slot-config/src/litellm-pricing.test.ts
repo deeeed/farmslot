@@ -438,3 +438,259 @@ test('loadLiteLlmPrices falls back to Pi models.json baseUrl while honoring expl
   );
   assert.equal(calls, 1);
 });
+
+test('models.json supports JSONC comments, trailing commas, and keeps credentials bound to their endpoint', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-jsonc-bound-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  const cacheDir = path.join(root, 'cache');
+  await mkdir(piDir, { recursive: true });
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    [
+      '// Pi models.json with JSONC comments and trailing commas',
+      '{',
+      '  /* block comment */',
+      '  "providers": {',
+      '    "litellm": {',
+      '      "baseUrl": "https://endpoint-b.invalid/v1", // inline comment after URL',
+      '      "apiKey": "sk-endpoint-b-literal",',
+      '    },',
+      '  },',
+      '}',
+    ].join('\n'),
+  );
+  const seen: Array<{ url: string; auth: string | null }> = [];
+  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), auth: new Headers(init?.headers).get('Authorization') });
+    return Response.json(payload);
+  };
+
+  // Cross-endpoint rejection 1: env URL (endpoint A) without key must NEVER use endpoint B's key from models.json.
+  assert.equal(
+    (
+      await loadLiteLlmPrices({
+        environment: { HOME: root, LITELLM_URL: 'https://endpoint-a.invalid/v1' },
+        cacheDir,
+        fetchImpl,
+      })
+    ).size,
+    0,
+  );
+  assert.equal(seen.length, 0);
+
+  // Matching canonical endpoint (with or without /v1) accepts the bound key from JSONC models.json.
+  const matched = await loadLiteLlmPrices({
+    environment: { HOME: root, LITELLM_URL: 'https://endpoint-b.invalid' },
+    cacheDir,
+    fetchImpl,
+  });
+  assert.equal(matched.get('fixture-sonnet')?.input, 2);
+  assert.deepEqual(seen, [
+    { url: 'https://endpoint-b.invalid/v1/model/info', auth: 'Bearer sk-endpoint-b-literal' },
+  ]);
+
+  // Explicit LITELLM_API_KEY opt-out prevents using models.json's key even for the matching endpoint.
+  assert.equal(
+    (
+      await loadLiteLlmPrices({
+        environment: { HOME: root, LITELLM_URL: 'https://endpoint-b.invalid', LITELLM_API_KEY: '' },
+        cacheDir,
+        fetchImpl,
+      })
+    ).size,
+    0,
+  );
+  assert.equal(seen.length, 1);
+
+  // Cross-endpoint rejection 2: models.json without apiKey must NEVER pair its baseUrl with an unrelated env LITELLM_API_KEY.
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    JSON.stringify({ providers: { litellm: { baseUrl: 'https://endpoint-c.invalid/v1' } } }),
+  );
+  assert.equal(
+    (
+      await loadLiteLlmPrices({
+        environment: { HOME: root, LITELLM_API_KEY: 'sk-unrelated-env-key' },
+        cacheDir,
+        fetchImpl,
+      })
+    ).size,
+    0,
+  );
+  assert.equal(seen.length, 1);
+});
+
+test('models.json fallback prices do not overwrite or misprice turns served by another endpoint', async (t) => {
+  const { liteLlmEndpointId } =
+    await import('@farmslot/agent-runtime/scripts/litellm-endpoint.cjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'litellm-endpoint-match-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const piDir = path.join(root, '.pi', 'agent');
+  const cacheDir = path.join(root, 'cache');
+  await mkdir(piDir, { recursive: true });
+  const endpointA = 'https://endpoint-a.invalid/v1';
+  const endpointB = 'https://endpoint-b.invalid/v1';
+  await writeFile(
+    path.join(piDir, 'models.json'),
+    JSON.stringify({
+      providers: { litellm: { baseUrl: endpointB, apiKey: '$LITELLM_API_KEY' } },
+    }),
+  );
+  // Endpoint B quotes 10x higher prices for the same model id.
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    assert.equal(String(url), `${endpointB}/model/info`);
+    return Response.json({
+      data: [
+        {
+          model_name: 'shared-model',
+          model_info: { input_cost_per_token: 0.00001, output_cost_per_token: 0.00002 },
+        },
+      ],
+    });
+  });
+
+  const env = {
+    HOME: root,
+    LITELLM_API_KEY: 'fallback-key',
+    FARMSLOT_LITELLM_PRICING_CACHE_DIR: cacheDir,
+  };
+
+  // Turn served by endpoint A with a verified quote: endpoint B fallback must NOT override it.
+  const quotedFile = path.join(root, 'quoted-a.jsonl');
+  await writeFile(
+    quotedFile,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'shared-model',
+          cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+          endpoint: liteLlmEndpointId(endpointA),
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'shared-model',
+          stopReason: 'stop',
+          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0.0012 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  assert.match(
+    await runSessionUsage({
+      repo: '',
+      slotId: 'quoted-a',
+      action: 'total',
+      forcedPath: quotedFile,
+      forcedRunner: 'pi',
+      environment: env,
+    }),
+    /cost_usd=0\.0012000000/,
+  );
+
+  // Turn served by endpoint A with cost: null: endpoint B fallback must NOT misprice it.
+  const unquotedAFile = path.join(root, 'unquoted-a.jsonl');
+  await writeFile(
+    unquotedAFile,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'shared-model',
+          cost: null,
+          endpoint: liteLlmEndpointId(endpointA),
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'shared-model',
+          stopReason: 'stop',
+          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  assert.doesNotMatch(
+    await runSessionUsage({
+      repo: '',
+      slotId: 'unquoted-a',
+      action: 'total',
+      forcedPath: unquotedAFile,
+      forcedRunner: 'pi',
+      environment: env,
+    }),
+    /cost_usd=/,
+  );
+
+  // Turn served by endpoint B (matching models.json): priced cleanly at endpoint B rates (0.012).
+  const matchedBFile = path.join(root, 'matched-b.jsonl');
+  await writeFile(
+    matchedBFile,
+    [
+      { type: 'message', id: 'u1', parentId: null, message: { role: 'user' } },
+      {
+        type: 'custom',
+        customType: 'farmslot-model-request',
+        id: 'r1',
+        parentId: 'u1',
+        data: {
+          provider: 'litellm',
+          model: 'shared-model',
+          cost: null,
+          endpoint: liteLlmEndpointId(endpointB),
+        },
+      },
+      {
+        type: 'message',
+        id: 'a1',
+        parentId: 'r1',
+        message: {
+          role: 'assistant',
+          provider: 'litellm',
+          model: 'shared-model',
+          stopReason: 'stop',
+          usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  assert.match(
+    await runSessionUsage({
+      repo: '',
+      slotId: 'matched-b',
+      action: 'total',
+      forcedPath: matchedBFile,
+      forcedRunner: 'pi',
+      environment: env,
+    }),
+    /cost_usd=0\.0120000000/,
+  );
+});
