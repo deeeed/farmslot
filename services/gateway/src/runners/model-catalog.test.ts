@@ -511,3 +511,47 @@ test('only runners with a per-node model catalog refuse a model at dispatch admi
     );
   }
 });
+
+test('Pi model catalogs carry reasoning=false into NodeModelCatalogs and RunnerCatalogModel reasoningModes', () => {
+  const table = [
+    'provider model context max-out thinking images',
+    'litellm DeepSeek-V4-Flash 1.0M 131.1K no yes',
+    'litellm glm-5p3 1.0M 128K yes yes',
+  ].join('\n');
+  const fromTable = parsePiModelCatalog(table);
+  assert.deepEqual(fromTable.reasoning, {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+  });
+
+  const fromJson = parsePiModelCatalog(
+    JSON.stringify({
+      ids: ['litellm/DeepSeek-V4-Flash', 'litellm/glm-5p3'],
+      aliases: {},
+      reasoning: { 'litellm/DeepSeek-V4-Flash': false, 'litellm/glm-5p3': true },
+    }),
+  );
+  assert.deepEqual(fromJson.reasoning, {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+  });
+
+  for (const bad of [
+    { ids: ['litellm/DeepSeek-V4-Flash'], aliases: {}, reasoning: 'bad' },
+    { ids: ['litellm/DeepSeek-V4-Flash'], aliases: {}, reasoning: { 'litellm/a': 'no' } },
+  ]) {
+    assert.throws(() => parsePiModelCatalog(JSON.stringify(bad)), ModelCatalogFormatError);
+  }
+
+  const store = new NodeModelCatalogs();
+  assert.equal(store.accept('pi', 'macwork', fromJson), true);
+  assert.equal(store.modelReasoning('pi', 'litellm/DeepSeek-V4-Flash', 'macwork'), false);
+  assert.equal(store.modelReasoning('pi', 'litellm/glm-5p3', 'macwork'), true);
+  assert.equal(store.modelReasoning('pi', 'litellm/unknown', 'macwork'), undefined);
+
+  const result = store.result('pi');
+  assert.deepEqual(result.models, [
+    { id: 'litellm/DeepSeek-V4-Flash', reasoningModes: ['off'], listed: true },
+    { id: 'litellm/glm-5p3', reasoningModes: [], listed: true },
+  ]);
+});

@@ -1761,3 +1761,32 @@ test('a request entry carries the endpoint digest only after a direct successful
     assert.equal(Object.hasOwn(record, 'endpoint'), false);
   }
 });
+
+test('decodePiModelReasoning and listPiModelCatalog preserve declared thinking capability', async (t) => {
+  const { decodePiModelReasoning, listPiModelCatalog } =
+    await import('./pi-farmslot-providers.mjs');
+  const table = [
+    'provider        model                  context  max-out  thinking  images',
+    'litellm         DeepSeek-V4-Flash      1.0M     131.1K   no        yes',
+    'litellm         glm-5p3                1.0M     128K     yes       yes',
+    'xai             grok-4.7               500K     500K     yes       yes',
+  ].join('\n');
+  assert.deepEqual(decodePiModelReasoning(table), {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+    'xai/grok-4.7': true,
+  });
+  assert.deepEqual(decodePiModelReasoning('provider model\nxai grok-4.7\n'), {});
+
+  const dir = mkdtempSync(join(tmpdir(), 'pi-reasoning-catalog-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const binary = join(dir, 'pi-fixture');
+  writeFileSync(binary, `#!/bin/sh\ncat <<'EOF'\n${table}\nEOF\n`, { mode: 0o755 });
+  const catalog = await listPiModelCatalog(binary, { FARMSLOT_PI_OLLAMA: '0' });
+  assert.deepEqual(catalog.ids, ['litellm/DeepSeek-V4-Flash', 'litellm/glm-5p3', 'xai/grok-4.7']);
+  assert.deepEqual(catalog.reasoning, {
+    'litellm/DeepSeek-V4-Flash': false,
+    'litellm/glm-5p3': true,
+    'xai/grok-4.7': true,
+  });
+});

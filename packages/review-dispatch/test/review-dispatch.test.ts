@@ -24,6 +24,8 @@ import {
   catalogForNativeRunners,
   catalogWithRunnerModels,
   createReviewDispatchCatalog,
+  defaultEffortForRunner,
+  effortsForRunner,
   executionModelFromSelection,
   executionModelsFromReviewSequence,
   parseReviewRequestContext,
@@ -1200,4 +1202,47 @@ test('an explicit fresh chain overrides a configured WARM default when mode is o
     }),
     'cold',
   );
+});
+
+test('non-reasoning Pi models default to off and restrict effort choices to off', () => {
+  const catalog = createReviewDispatchCatalog({
+    runnerModels: [
+      {
+        runner: 'pi',
+        status: 'ready',
+        source: 'catalog-command',
+        models: [
+          { id: 'litellm/DeepSeek-V4-Flash', reasoningModes: ['off'], listed: true },
+          { id: 'litellm/glm-5p3', reasoningModes: [], listed: true },
+        ],
+      },
+    ],
+  });
+
+  assert.deepEqual(effortsForRunner('pi', 'litellm/DeepSeek-V4-Flash', catalog), ['off']);
+  assert.equal(defaultEffortForRunner('pi', 'litellm/DeepSeek-V4-Flash', catalog), 'off');
+  assert.equal(
+    executionModelFromSelection(
+      { runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' },
+      catalog,
+    ).effort,
+    'off',
+  );
+
+  // Reasoning Pi models keep full thinking levels and default to high.
+  assert.equal(defaultEffortForRunner('pi', 'litellm/glm-5p3', catalog), 'high');
+  assert.ok(effortsForRunner('pi', 'litellm/glm-5p3', catalog).includes('high'));
+
+  const vm = new ReviewDispatchViewModel({
+    context: { allowedActions: ['dispatch'] },
+    catalog,
+    sequence: [{ runner: 'pi', model: 'litellm/glm-5p3', effort: 'high', mode: 'cold' }],
+  });
+  // Switching from a reasoning model with high effort to a non-reasoning model clears the incompatible effort.
+  vm.setModel(vm.rows[0].id, 'litellm/DeepSeek-V4-Flash');
+  assert.equal(vm.selection?.effort, null);
+  assert.deepEqual(vm.effortChoices(vm.rows[0].id), [
+    { value: null, label: 'Runner default · off' },
+    { value: 'off', label: 'off' },
+  ]);
 });

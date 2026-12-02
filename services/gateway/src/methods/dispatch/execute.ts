@@ -2454,7 +2454,11 @@ export function resolveDispatchRunnerModelEffort(
       : '';
   const inheritedDefaultEffort =
     rawDefaultFlowEffort &&
-    runnerSupportsEffort(runner, model, resolveRunnerEffort(runner, rawDefaultFlowEffort))
+    runnerSupportsEffort(
+      runner,
+      model,
+      resolveRunnerEffort(runner, rawDefaultFlowEffort, model, input.machine),
+    )
       ? rawDefaultFlowEffort
       : undefined;
 

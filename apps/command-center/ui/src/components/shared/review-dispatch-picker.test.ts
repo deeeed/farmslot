@@ -125,6 +125,39 @@ test('pi models load in place, then group by provider with hints for nodes that 
   assert.doesNotMatch(rendered, /xai\/grok-4\.7 <small/);
 });
 
+test('non-reasoning Pi model renders off-only effort choices with Runner default · off label and hint', () => {
+  const picker = new ReviewDispatchPicker();
+  const vm = new ReviewDispatchViewModel({
+    context: { allowedActions: ['dispatch'] },
+    sequence: [{ runner: 'pi', model: 'litellm/DeepSeek-V4-Flash', effort: null, mode: 'cold' }],
+  });
+  vm.setCatalog(
+    catalogWithRunnerModels(vm.catalog, {
+      runner: 'pi',
+      status: 'ready',
+      source: 'catalog-command',
+      models: [
+        { id: 'litellm/DeepSeek-V4-Flash', reasoningModes: ['off'], listed: true },
+        { id: 'litellm/glm-5p3', reasoningModes: [], listed: true },
+      ],
+    }),
+  );
+  picker.viewModel = vm;
+  const rendered = markup(picker.render());
+  assert.match(rendered, /Runner default · off/);
+  assert.match(rendered, /data-testid=review-dispatch-effort-off/);
+  assert.doesNotMatch(rendered, /data-testid=review-dispatch-effort-high/);
+  assert.doesNotMatch(rendered, /data-testid=review-dispatch-effort-medium/);
+  assert.match(rendered, /data-testid="review-dispatch-effort-hint"/);
+  assert.match(rendered, /Model does not support thinking \(off only\)/);
+
+  vm.setModel(vm.rows[0].id, 'litellm/glm-5p3');
+  const reasoningRendered = markup(picker.render());
+  assert.match(reasoningRendered, /Runner default · high/);
+  assert.match(reasoningRendered, /data-testid=review-dispatch-effort-high/);
+  assert.doesNotMatch(reasoningRendered, /data-testid="review-dispatch-effort-hint"/);
+});
+
 test('dispatch execution options stay visible without a disclosure', () => {
   const source = readFileSync(
     new URL('../dispatch/dispatch-wizard-primary-controls-renderer.ts', import.meta.url),

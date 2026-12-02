@@ -43,6 +43,7 @@ import {
   withBlindTrialBoundary,
 } from '../evals/blind-git.js';
 
+import { nodeModelCatalogs } from './model-catalog.js';
 import {
   assertRunnerTransport,
   assertSafeRunnerArgumentValue,
@@ -144,14 +145,29 @@ function withModelQuestionsEnvironment(
   return Object.keys(environment).length ? withExportedEnvironment(environment, command) : command;
 }
 
-export function resolveRunnerEffort(runnerId: string, effort?: string | null): string | undefined {
+function defaultPiThinkingLevel(model?: string | null, machine?: string): string {
+  if (model && model !== 'unknown') {
+    const cliModel = resolvePiModel(model);
+    if (nodeModelCatalogs.modelReasoning('pi', cliModel, machine) === false) {
+      return 'off';
+    }
+  }
+  return DEFAULT_PI_THINKING;
+}
+
+export function resolveRunnerEffort(
+  runnerId: string,
+  effort?: string | null,
+  model?: string | null,
+  machine?: string,
+): string | undefined {
   const runner = normalizeRunner(runnerId);
   const trimmed = effort?.trim();
   if (trimmed?.toLowerCase() === 'auto') return undefined;
   if (trimmed) return trimmed;
   if (runner === 'codex') return DEFAULT_CODEX_EFFORT;
   if (runner === 'grok') return DEFAULT_GROK_EFFORT;
-  if (runner === 'pi') return DEFAULT_PI_THINKING;
+  if (runner === 'pi') return defaultPiThinkingLevel(model, machine);
   return undefined;
 }
 
@@ -277,6 +293,7 @@ export function buildPiLaunch(options: {
   repo: string;
   runtimeDir?: string;
   slotId?: string;
+  machine?: string;
   safetyTier?: SafetyTier;
   effort?: string | null;
   taskFile?: string | null;
@@ -287,8 +304,8 @@ export function buildPiLaunch(options: {
   const extension = piObservabilityExtensionPath(options.repo, runtimeDir);
   const flagList = runnerFlagsForTier('pi', options.safetyTier);
   const flagFragment = flagList.length ? ` ${flagList.join(' ')}` : '';
-  const thinkingFlag = piThinkingFlag(options.effort);
-  const thinking = resolvePiThinkingLevel(options.effort);
+  const thinkingFlag = piThinkingFlag(options.effort, cliModel, options.machine);
+  const thinking = resolvePiThinkingLevel(options.effort, cliModel, options.machine);
   const taskFile = options.taskFile?.trim()
     ? path.isAbsolute(options.taskFile)
       ? options.taskFile
@@ -556,12 +573,12 @@ export function buildInteractiveRefinementRunnerCommand(options: {
         `FARMSLOT_OBS_DIR=${shellQuote(getRunnerDefinition(runnerId).reviewObservabilityDir!(taskDir))}`,
         `FARMSLOT_TASK_FILE=${shellQuote(path.posix.join(taskDir, 'TASK.md'))}`,
         `FARMSLOT_RUNNER=${shellQuote('pi')}`,
-        `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort))}`,
+        `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort, cliModel))}`,
         `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
         "FARMSLOT_PI_WORKSPACE_TRUST='untrusted'",
         shellQuote(binary),
         reviewFlags,
-        piThinkingFlag(options.effort).trim(),
+        piThinkingFlag(options.effort, cliModel).trim(),
         `-e ${shellQuote(path.posix.join(support, 'bin/pi-farmslot-observability.ts'))}`,
         `--model ${shellQuote(cliModel)}`,
         resume,
@@ -822,6 +839,7 @@ export function buildRunnerSessionReloadCommand(
             repo,
             runtimeDir: opts.runtimeDir,
             slotId: vars.slotId,
+            machine: vars.machine,
             safetyTier: tier,
             effort: opts.effort,
             taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
@@ -924,12 +942,18 @@ function codexReasoningEffortFlag(effort?: string | null, model?: string | null)
   return ` --config ${shellQuote(`model_reasoning_effort="${effective}"`)}`;
 }
 
-function resolvePiThinkingLevel(effort?: string | null): string {
-  return (effort?.trim() || DEFAULT_PI_THINKING).toLowerCase();
+function resolvePiThinkingLevel(
+  effort?: string | null,
+  model?: string | null,
+  machine?: string,
+): string {
+  const trimmed = effort?.trim();
+  if (trimmed && trimmed.toLowerCase() !== 'auto') return trimmed.toLowerCase();
+  return defaultPiThinkingLevel(model, machine);
 }
 
-function piThinkingFlag(effort?: string | null): string {
-  const normalized = resolvePiThinkingLevel(effort);
+function piThinkingFlag(effort?: string | null, model?: string | null, machine?: string): string {
+  const normalized = resolvePiThinkingLevel(effort, model, machine);
   if (!isPiThinkingLevel(normalized)) {
     throw new Error(`Invalid PI thinking level: ${effort}`);
   }
@@ -1216,7 +1240,7 @@ export function buildLaunchCommand(
   const safetyFlagsString = runnerFlagsForTier(runner, tier).join(' ');
   // Resolve defaults before template expansion so `{effort}` placeholders get
   // the runner default when the operator left effort unset.
-  const resolvedEffort = resolveRunnerEffort(runner, opts.effort);
+  const resolvedEffort = resolveRunnerEffort(runner, opts.effort, model, vars.machine);
   // Assert once, before any expansion, for every runner path. A dispatch_cmd
   // carrying `{model}` or `{effort}` is filled in by expandDispatchCmd and never
   // reaches the per-flag helpers that validate, so `--effort --help` would
@@ -1445,6 +1469,7 @@ export function buildLaunchCommand(
           repo,
           runtimeDir: opts.runtimeDir,
           slotId: vars.slotId,
+          machine: vars.machine,
           safetyTier: tier,
           effort: resolvedEffort,
           taskFile: opts.taskFile,

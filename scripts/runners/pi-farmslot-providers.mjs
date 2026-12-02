@@ -289,6 +289,31 @@ export function decodePiModelList(output) {
   return [...new Set(ids)];
 }
 
+/** `pi --list-models`: read declared `thinking` column (`yes`/`no`) when present. */
+export function decodePiModelReasoning(output) {
+  const rows = stripVTControlCharacters(output)
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/));
+  const header = rows.findIndex(
+    ([provider, model]) => provider === 'provider' && model === 'model',
+  );
+  if (header < 0) return {};
+  const thinkingIndex = rows[header].indexOf('thinking');
+  if (thinkingIndex < 2) return {};
+  /** @type {Record<string, boolean>} */
+  const reasoning = {};
+  for (const row of rows.slice(header + 1)) {
+    const [provider, model] = row;
+    if (!model || !/^[a-z0-9][\w.-]*$/i.test(provider)) continue;
+    const id = `${provider}/${model}`;
+    if (Object.hasOwn(reasoning, id)) continue;
+    const raw = row[thinkingIndex]?.toLowerCase();
+    if (raw === 'yes' || raw === 'true') reasoning[id] = true;
+    else if (raw === 'no' || raw === 'false') reasoning[id] = false;
+  }
+  return reasoning;
+}
+
 /** Pi's extension reports discovery separately from the native model table. Older nodes omit it. */
 export function parsePiProviderDiscovery(output, ids) {
   const configuredProviders = [];
@@ -348,6 +373,7 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
   };
   const output = list(opts.args ?? []).stdout;
   const listed = decodePiModelList(output);
+  const listedReasoning = decodePiModelReasoning(output);
   const discovery = parsePiProviderDiscovery(output, listed);
   // Native RPC omits the worker extension, so its registry needs its own evidence.
   // Reuse the table when no extension arguments were supplied.
@@ -374,6 +400,7 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
       aliases,
       nativeIds: native,
       configuredProviders: discovery.configuredProviders,
+      ...(Object.keys(listedReasoning).length ? { reasoning: listedReasoning } : {}),
     };
   }
   const reports = [];
@@ -384,13 +411,17 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
   );
   const aliases = {};
   const ids = new Set(listed);
+  const reasoning = { ...listedReasoning };
   for (const source of sources) {
     // Provider registration replaces its entire model list, including legacy aliases.
     const replaced = new Set([source.id, ...(source.aliases ?? [])]);
     for (const id of ids) if (replaced.has(id.slice(0, id.indexOf('/')))) ids.delete(id);
+    for (const id of Object.keys(reasoning))
+      if (replaced.has(id.slice(0, id.indexOf('/')))) delete reasoning[id];
     for (const model of source.models) {
       const canonical = `${source.id}/${model.id}`;
       ids.add(canonical);
+      if (typeof model.reasoning === 'boolean') reasoning[canonical] = model.reasoning;
       for (const alias of source.aliases ?? []) {
         const id = `${alias}/${model.id}`;
         aliases[id] = canonical;
@@ -403,7 +434,13 @@ export async function listPiModelCatalog(binary, env = process.env, opts = {}) {
     JSON.stringify({ type: 'farmslot.pi-provider-discovery', sources: reports }),
     [...ids],
   );
-  return { ids: [...ids], aliases, nativeIds: native, configuredProviders };
+  return {
+    ids: [...ids],
+    aliases,
+    nativeIds: native,
+    configuredProviders,
+    ...(Object.keys(reasoning).length ? { reasoning } : {}),
+  };
 }
 
 export function listPiProviderSources(env = process.env) {

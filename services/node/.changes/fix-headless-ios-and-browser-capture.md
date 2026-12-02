@@ -1,0 +1,1 @@
+- Auto-open `Simulator.app` once and retry window capture when a booted headless iOS simulator has no GUI window yet, and return a clear headless-mode error without spawning `capture-helper` when capturing a `--headless` Chromium process.

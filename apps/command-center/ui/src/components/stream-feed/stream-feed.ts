@@ -87,6 +87,7 @@ export class StreamFeed extends LitElement {
   @state() private _fps = 0;
   @state() private _frameCount = 0;
   @state() private _error = '';
+  @state() private _infoNotice = '';
 
   private _decoder: H264Decoder | null = null;
   private _canvas: HTMLCanvasElement | null = null;
@@ -232,6 +233,23 @@ export class StreamFeed extends LitElement {
       opacity: 0.3;
     }
 
+    .headless-state {
+      padding: ${unsafeCSS(spacing.xl)};
+      text-align: center;
+      max-width: 320px;
+    }
+
+    .headless-title {
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: ${unsafeCSS(fonts.sizeSm)};
+    }
+
+    .headless-detail {
+      color: ${unsafeCSS(colors.textMuted)};
+      font-size: ${unsafeCSS(fonts.sizeXs)};
+      line-height: 1.5;
+    }
+
     .standby-play-btn {
       font-family: ${unsafeCSS(fonts.mono)};
       font-size: ${unsafeCSS(fonts.sizeXs)};
@@ -312,6 +330,7 @@ export class StreamFeed extends LitElement {
       this._unsubscribeGateway();
       this._frameCount = 0;
       this._error = '';
+      this._infoNotice = '';
       if (!this.paused) {
         this._setupDecoder();
         this._subscribeGateway();
@@ -325,6 +344,7 @@ export class StreamFeed extends LitElement {
         this._log('paused (unsubscribed)');
       } else {
         this._error = '';
+        this._infoNotice = '';
         this._setupDecoder(); // fresh decoder — needs keyframe after resubscribe
         this._subscribeGateway();
         this._log('resumed (resubscribed)');
@@ -366,6 +386,9 @@ export class StreamFeed extends LitElement {
   private _onVideoFrame(frame: VideoFrame) {
     if (this._error) {
       this._error = '';
+    }
+    if (this._infoNotice) {
+      this._infoNotice = '';
     }
     // Track dimensions
     if (frame.displayWidth !== this._width || frame.displayHeight !== this._height) {
@@ -553,10 +576,18 @@ export class StreamFeed extends LitElement {
         }
         this._subscriptionReady = true;
         this._error = '';
+        this._infoNotice = '';
       } catch (err) {
         if (generation !== this._subscribeGeneration) return;
-        this._log('subscribe-error', (err as Error).message);
-        this._error = `Feed error: ${(err as Error).message}`;
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        this._log('subscribe-error', rawMessage);
+        if (/headless mode/i.test(rawMessage)) {
+          this._infoNotice = rawMessage;
+          this._error = '';
+        } else {
+          this._infoNotice = '';
+          this._error = `Feed error: ${rawMessage}`;
+        }
         // Tear down binary listener — no valid subscription, don't decode stale frames
         this._unsubBinary?.();
         this._unsubBinary = null;
@@ -662,14 +693,22 @@ export class StreamFeed extends LitElement {
                   <span>Stream paused</span>
                 </div>
               `
-            : html`
-                <div class="empty-state">
-                  <div class="empty-icon">&#9654;</div>
-                  <span
-                    >${this._subscriptionReady ? 'Waiting for frames...' : 'Subscribing...'}</span
-                  >
-                </div>
-              `
+            : this._infoNotice
+              ? html`
+                  <div class="empty-state headless-state" data-testid="stream-headless-notice">
+                    <div class="empty-icon">&#9675;</div>
+                    <span class="headless-title">Headless browser</span>
+                    <span class="headless-detail">${this._infoNotice}</span>
+                  </div>
+                `
+              : html`
+                  <div class="empty-state">
+                    <div class="empty-icon">&#9654;</div>
+                    <span
+                      >${this._subscriptionReady ? 'Waiting for frames...' : 'Subscribing...'}</span
+                    >
+                  </div>
+                `
           : ''}
         <canvas
           width=${this._width || 360}

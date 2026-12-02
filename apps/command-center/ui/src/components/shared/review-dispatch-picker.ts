@@ -450,18 +450,18 @@ export class ReviewDispatchPicker extends LitElement {
               ${renderChoiceButtons({
                 options: efforts.map((effort) => effort.value ?? ''),
                 labels: Object.fromEntries(
-                  efforts.map((effort) => [
-                    effort.value ?? '',
-                    effort.value === null
-                      ? `Supported default${runner?.defaultEffort ? ` · ${runner.defaultEffort}` : ''}`
-                      : effort.label,
-                  ]),
+                  efforts.map((effort) => [effort.value ?? '', effort.label]),
                 ),
                 value: selected.effort ?? '',
                 testId: 'review-dispatch-effort',
                 disabled: executionDisabled || efforts.every((effort) => effort.value === null),
                 onSelect: (value) => this.change(() => vm.setEffort(row.id, value || null)),
               })}
+              ${efforts.length === 2 && efforts[1]?.value === 'off'
+                ? html`<span class="hint" data-testid="review-dispatch-effort-hint"
+                    >Model does not support thinking (off only)</span
+                  >`
+                : nothing}
             </div>
           </div>
           ${this.discover

@@ -11,6 +11,7 @@ import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
 
 import {
   getMacOsCaptureOwnerStatus,
+  HEADLESS_BROWSER_CAPTURE_ERROR,
   resolveAdbBinary,
   setScreenCaptureHooksForTests,
   startCapture,
@@ -114,6 +115,10 @@ function setupFakeHelper(
   t: test.TestContext,
   options?: {
     ensureLiveBrowserPid?: (config: Parameters<typeof startCapture>[0]) => Promise<number>;
+    findBootedSimulatorUdid?: (name: string) => Promise<string | null>;
+    openSimulatorApp?: (udid: string) => Promise<void>;
+    isHeadlessBrowserProcess?: (pid: number) => Promise<boolean>;
+    simulatorGuiWaitMs?: number;
     killGraceMs?: number;
     postKillGraceMs?: number;
     waitTimeoutMs?: number;
@@ -125,6 +130,10 @@ function setupFakeHelper(
 
   setScreenCaptureHooksForTests({
     captureHelperPath: () => '/fake/capture-helper',
+    findBootedSimulatorUdid: options?.findBootedSimulatorUdid ?? (async () => null),
+    openSimulatorApp: options?.openSimulatorApp ?? (async () => {}),
+    isHeadlessBrowserProcess: options?.isHeadlessBrowserProcess ?? (async () => false),
+    simulatorGuiWaitMs: options?.simulatorGuiWaitMs ?? 10,
     killGraceMs: options?.killGraceMs ?? 50,
     postKillGraceMs: options?.postKillGraceMs ?? 50,
     waitTimeoutMs: options?.waitTimeoutMs ?? 500,
@@ -1005,6 +1014,7 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
 
   setScreenCaptureHooksForTests({
     captureHelperPath: () => helperBin,
+    findBootedSimulatorUdid: async () => null,
     killGraceMs: 120,
     spawn: (command, args, options) => {
       const child = spawn(command, args, options);
@@ -1302,4 +1312,130 @@ test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotI
   assert.equal(decodeNodeFrame(browserFrames[0]!)?.slotId, 'macpro-audiolab-1:browser');
   assert.equal(decodeNodeFrame(simFrames[0]!)?.slotId, 'macpro-audiolab-1:ios-sim');
   assert.equal(decodeNodeFrame(olderGatewayFrames[0]!)?.slotId, 'macpro-legacy-1');
+});
+
+test('booted headless iOS simulator opens Simulator.app once and retries add-window', async (t) => {
+  const openedUdids: string[] = [];
+  const lookedUpNames: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async (name) => {
+      lookedUpNames.push(name);
+      return name === 'mm-1' ? 'SIM-UDID-123' : null;
+    },
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-1', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-1' },
+    () => {},
+  );
+
+  // First attempt fails because Simulator.app GUI is not open yet.
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-1' in Simulator (visible: ; all: )",
+  });
+
+  // Auto-GUI opens Simulator.app once and retries on a new capture-helper once the idle one exits.
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  assert.deepEqual(lookedUpNames, ['mm-1']);
+  assert.deepEqual(openedUdids, ['SIM-UDID-123']);
+  assert.deepEqual(secondProc.commands, ['+match Simulator\tmm-1']);
+
+  secondProc.emitStderrJson({ type: 'added', index: 0, width: 390, height: 844 });
+  await startPromise;
+  assert.equal(getMacOsCaptureOwnerStatus().sessionCount, 1);
+});
+
+test('booted headless iOS simulator retries add-window at most once when retry still fails', async (t) => {
+  const openedUdids: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => 'SIM-UDID-456',
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-2', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-2' },
+    () => {},
+  );
+
+  const firstProc = await waitForProc(procs, 0);
+  await waitForCommands(firstProc, 1);
+  firstProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-2' in Simulator (visible: ; all: )",
+  });
+
+  const secondProc = await waitForProc(procs, 1);
+  await waitForCommands(secondProc, 1);
+  secondProc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-2' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(startPromise, /no window matching 'mm-2' in Simulator/);
+  assert.deepEqual(openedUdids, ['SIM-UDID-456']);
+  assert.equal(procs.length, 2);
+});
+
+test('unbooted iOS simulator does not open Simulator.app on missing window', async (t) => {
+  const openedUdids: string[] = [];
+  const { procs } = setupFakeHelper(t, {
+    findBootedSimulatorUdid: async () => null,
+    openSimulatorApp: async (udid) => {
+      openedUdids.push(udid);
+    },
+    simulatorGuiWaitMs: 5,
+  });
+
+  const startPromise = startCapture(
+    { slotId: 'mini-mm-3', platform: 'ios', windowAppName: 'Simulator', iosWindowName: 'mm-3' },
+    () => {},
+  );
+
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({
+    type: 'add_failed',
+    error: "no window matching 'mm-3' in Simulator (visible: ; all: )",
+  });
+
+  await assert.rejects(startPromise, /no window matching 'mm-3' in Simulator/);
+  assert.deepEqual(openedUdids, []);
+  assert.equal(procs.length, 1);
+});
+
+test('headless browser process fails cleanly without spawning capture-helper', async (t) => {
+  const inspectedPids: number[] = [];
+  const { procs } = setupFakeHelper(t, {
+    ensureLiveBrowserPid: async () => 55_123,
+    isHeadlessBrowserProcess: async (pid) => {
+      inspectedPids.push(pid);
+      return pid === 55_123;
+    },
+  });
+
+  await assert.rejects(
+    startCapture(
+      {
+        slotId: 'macpro-audiolab-1',
+        resourceId: 'browser',
+        platform: 'web',
+        browserPid: 55_123,
+      },
+      () => {},
+    ),
+    (err: unknown) => err instanceof Error && err.message === HEADLESS_BROWSER_CAPTURE_ERROR,
+  );
+  assert.deepEqual(inspectedPids, [55_123]);
+  assert.equal(procs.length, 0);
 });
