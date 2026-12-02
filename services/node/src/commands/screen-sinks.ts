@@ -8,11 +8,13 @@ export function buildStreamSink(
   key: string,
   slotId: string,
   onFrame: (frame: Buffer) => void,
+  frameKey = slotId,
 ): StreamSink {
   return {
     key,
     sinkType: 'stream',
     slotId,
+    frameKey,
     onFrame,
     stats: createSinkStats(),
   };

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 
+import { decodeNodeFrame } from '@farmslot/capabilities/screen-frame';
+
 import {
   getMacOsCaptureOwnerStatus,
+  resolveAdbBinary,
   setScreenCaptureHooksForTests,
   startCapture,
   startMacOsProbe,
@@ -1048,4 +1051,255 @@ test('real child process that traps SIGTERM is force-killed with SIGKILL on add_
   });
   assert.equal(child.signalCode, 'SIGKILL');
   assert.equal(getMacOsCaptureOwnerStatus().helperPid, null);
+});
+
+test('resolveAdbBinary finds adb across ANDROID_HOME, ANDROID_SDK_ROOT, and standard macOS/Linux SDK paths', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-adb-resolve-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const emptyBin = path.join(root, 'empty-bin');
+  mkdirSync(emptyBin, { recursive: true });
+
+  const makeExec = (filePath: string) => {
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(filePath, '#!/bin/sh\nexit 0\n');
+    chmodSync(filePath, 0o755);
+  };
+
+  // Standard macOS ~/Library/Android/sdk/platform-tools/adb when PATH lacks platform-tools
+  const macAdb = path.join(root, 'home-mac', 'Library', 'Android', 'sdk', 'platform-tools', 'adb');
+  makeExec(macAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    macAdb,
+  );
+
+  // ANDROID_HOME takes precedence over ~/Library/Android/sdk
+  const envHomeAdb = path.join(root, 'sdk-home', 'platform-tools', 'adb');
+  makeExec(envHomeAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin, ANDROID_HOME: path.join(root, 'sdk-home') },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    envHomeAdb,
+  );
+
+  // ANDROID_SDK_ROOT works when ANDROID_HOME is unset
+  const sdkRootAdb = path.join(root, 'sdk-root', 'platform-tools', 'adb');
+  makeExec(sdkRootAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin, ANDROID_SDK_ROOT: path.join(root, 'sdk-root') },
+      homeDir: path.join(root, 'empty-home'),
+    }),
+    sdkRootAdb,
+  );
+
+  // Standard Linux ~/Android/Sdk/platform-tools/adb
+  const linuxAdb = path.join(root, 'home-linux', 'Android', 'Sdk', 'platform-tools', 'adb');
+  makeExec(linuxAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin },
+      homeDir: path.join(root, 'home-linux'),
+    }),
+    linuxAdb,
+  );
+
+  // Explicit PATH entry wins over SDK directories
+  const pathAdb = path.join(root, 'custom-bin', 'adb');
+  makeExec(pathAdb);
+  assert.equal(
+    resolveAdbBinary({
+      env: {
+        PATH: `${path.join(root, 'custom-bin')}:${emptyBin}`,
+        ANDROID_HOME: path.join(root, 'sdk-home'),
+      },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    pathAdb,
+  );
+
+  // Non-executable file is skipped
+  const nonExecAdb = path.join(root, 'non-exec', 'platform-tools', 'adb');
+  mkdirSync(path.dirname(nonExecAdb), { recursive: true });
+  writeFileSync(nonExecAdb, '#!/bin/sh\nexit 0\n');
+  chmodSync(nonExecAdb, 0o644);
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin, ANDROID_HOME: path.join(root, 'non-exec') },
+      homeDir: path.join(root, 'home-mac'),
+    }),
+    macAdb,
+  );
+});
+
+test('spawnAndroid uses login env for adb resolution, rejects on ENOENT without restart loop, and honors opt-in frameKey', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-spawn-android-login-'));
+  const emptyBin = path.join(root, 'empty-bin');
+  mkdirSync(emptyBin, { recursive: true });
+  const loginSdkAdb = path.join(root, 'login-sdk', 'platform-tools', 'adb');
+  mkdirSync(path.dirname(loginSdkAdb), { recursive: true });
+  writeFileSync(loginSdkAdb, '#!/bin/sh\nexit 0\n');
+  chmodSync(loginSdkAdb, 0o755);
+
+  const spawned: Array<{ command: string; args: readonly string[]; proc: FakeCaptureHelper }> = [];
+
+  setScreenCaptureHooksForTests({
+    resolveLoginEnvironment: async () => ({
+      PATH: emptyBin,
+      HOME: path.join(root, 'empty-home'),
+      ANDROID_HOME: path.join(root, 'login-sdk'),
+    }),
+    spawn: (command, args) => {
+      const proc = new FakeCaptureHelper(undefined);
+      spawned.push({ command, args, proc });
+      return proc;
+    },
+  });
+
+  t.after(() => {
+    stopAllCaptures();
+    setScreenCaptureHooksForTests();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const config = {
+    slotId: 'macpro-mm-pixel6',
+    resourceId: 'android-device',
+    frameKey: 'macpro-mm-pixel6:android-device',
+    platform: 'android',
+    androidSerial: '49011FDKD0012X',
+    maxSize: 720,
+  };
+
+  // 1) ENOENT before spawn must reject startCapture cleanly and never trigger a restart loop.
+  const failingStart = startCapture(config, () => {});
+  const firstProc = await (async () => {
+    for (let i = 0; i < 100; i += 1) {
+      if (spawned[0]) return spawned[0]!;
+      await sleep(5);
+    }
+    throw new Error('timed out waiting for adb spawn');
+  })();
+  assert.equal(firstProc.command, loginSdkAdb);
+  assert.deepEqual(firstProc.args, [
+    '-s',
+    '49011FDKD0012X',
+    'exec-out',
+    'screenrecord',
+    '--output-format=h264',
+    '--size',
+    '720x720',
+    '--bit-rate',
+    '500000',
+    '-',
+  ]);
+
+  const enoent = Object.assign(new Error('spawn adb ENOENT'), { code: 'ENOENT' });
+  firstProc.proc.emit('error', enoent);
+  await assert.rejects(failingStart, /ENOENT/);
+
+  firstProc.proc.finish(1);
+  assert.equal(spawned.length, 1, 'spawn error must not trigger a restart loop');
+
+  // Entry was already cleaned up so stopCapture should not attempt to kill it.
+  stopCapture(config);
+  assert.deepEqual(firstProc.proc.signals, []);
+
+  // 2) Successful spawn resolves startCapture and encodes opted-in frameKey.
+  const receivedFrames: Buffer[] = [];
+  const okStart = startCapture(config, (frame) => receivedFrames.push(frame));
+  const secondProc = await (async () => {
+    for (let i = 0; i < 100; i += 1) {
+      if (spawned[1]) return spawned[1]!;
+      await sleep(5);
+    }
+    throw new Error('timed out waiting for second adb spawn');
+  })();
+  secondProc.proc.pid = 51_000;
+  secondProc.proc.emit('spawn');
+  await okStart;
+
+  // Emit Annex B SPS + IDR + next frame boundary so the H.264 splitter flushes a frame.
+  secondProc.proc.stdout.write(
+    Buffer.from([
+      0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84,
+      0x00, 0x00, 0x00, 0x01, 0x41, 0x9a,
+    ]),
+  );
+  assert.ok(receivedFrames.length >= 1, 'expected at least one decoded H.264 frame');
+  const decoded = decodeNodeFrame(receivedFrames[0]!);
+  assert.ok(decoded);
+  assert.equal(decoded.slotId, 'macpro-mm-pixel6:android-device');
+});
+
+test('concurrent macOS streams honor opt-in frameKey and fall back to bare slotId when omitted by older gateways', async (t) => {
+  const { procs } = setupFakeHelper(t, {
+    ensureLiveBrowserPid: async () => 77_001,
+  });
+
+  const browserFrames: Buffer[] = [];
+  const simFrames: Buffer[] = [];
+  const olderGatewayFrames: Buffer[] = [];
+
+  const browserStart = startCapture(
+    {
+      slotId: 'macpro-audiolab-1',
+      resourceId: 'browser',
+      frameKey: 'macpro-audiolab-1:browser',
+      platform: 'web',
+      browserPid: 77_001,
+    },
+    (frame) => browserFrames.push(frame),
+  );
+  const proc = await waitForProc(procs, 0);
+  await waitForCommands(proc, 1);
+  proc.emitStderrJson({ type: 'added', index: 0, width: 1280, height: 720 });
+  await browserStart;
+
+  const simStart = startCapture(
+    {
+      slotId: 'macpro-audiolab-1',
+      resourceId: 'ios-sim',
+      frameKey: 'macpro-audiolab-1:ios-sim',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'audiolab-1',
+    },
+    (frame) => simFrames.push(frame),
+  );
+  await waitForCommands(proc, 2);
+  proc.emitStderrJson({ type: 'added', index: 1, width: 390, height: 844 });
+  await simStart;
+
+  // Older gateway sends resourceId without frameKey (node-first rollout): node must send bare slotId.
+  const legacyStart = startCapture(
+    {
+      slotId: 'macpro-legacy-1',
+      resourceId: 'ios-sim',
+      platform: 'ios',
+      windowAppName: 'Simulator',
+      iosWindowName: 'legacy-1',
+    },
+    (frame) => olderGatewayFrames.push(frame),
+  );
+  await waitForCommands(proc, 3);
+  proc.emitStderrJson({ type: 'added', index: 2, width: 390, height: 844 });
+  await legacyStart;
+
+  proc.emitFramedVideo(0, new Uint8Array([0x01, 0x02]), true);
+  proc.emitFramedVideo(1, new Uint8Array([0x03, 0x04]), true);
+  proc.emitFramedVideo(2, new Uint8Array([0x05, 0x06]), true);
+
+  assert.equal(browserFrames.length, 1);
+  assert.equal(simFrames.length, 1);
+  assert.equal(olderGatewayFrames.length, 1);
+  assert.equal(decodeNodeFrame(browserFrames[0]!)?.slotId, 'macpro-audiolab-1:browser');
+  assert.equal(decodeNodeFrame(simFrames[0]!)?.slotId, 'macpro-audiolab-1:ios-sim');
+  assert.equal(decodeNodeFrame(olderGatewayFrames[0]!)?.slotId, 'macpro-legacy-1');
 });

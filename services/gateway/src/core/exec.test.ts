@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
-import { COMMAND_WATCHDOG, execFileArgv, execLocal } from './exec.js';
+import {
+  buildLocalCommandPath,
+  COMMAND_WATCHDOG,
+  execFileArgv,
+  execLocal,
+  localCommandEnvironment,
+  resolveAdbBinary,
+} from './exec.js';
 
 test('execLocal maxBuffer preserves bytes up to the limit and reports overflow', async () => {
   const result = await execLocal('printf abcdef; sleep 1', { maxBuffer: 4 });
@@ -119,4 +136,83 @@ test('the command watchdog kills only still-registered groups when its pipe clos
     assert.equal(groups[2].signalCode, 'SIGKILL', `${shell} kills every registered group`);
     assert.equal(alive(exited), true, `${shell} leaves an unregistered group alone`);
   }
+});
+
+test('buildLocalCommandPath appends existing Android SDK platform-tools dirs omitted from launchd PATH', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-exec-android-path-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const envSdkTools = path.join(root, 'env-sdk', 'platform-tools');
+  const macSdkTools = path.join(root, 'home', 'Library', 'Android', 'sdk', 'platform-tools');
+  mkdirSync(envSdkTools, { recursive: true });
+  mkdirSync(macSdkTools, { recursive: true });
+
+  const built = buildLocalCommandPath(
+    '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+    { ANDROID_HOME: path.join(root, 'env-sdk'), ANDROID_SDK_ROOT: path.join(root, 'missing-sdk') },
+    path.join(root, 'home'),
+  );
+  const parts = built.split(path.delimiter);
+
+  assert.equal(parts[0], path.join(root, 'home', '.asdf', 'shims'));
+  assert.ok(parts.includes(envSdkTools), `expected ${envSdkTools} in ${built}`);
+  assert.ok(parts.includes(macSdkTools), `expected ${macSdkTools} in ${built}`);
+  assert.ok(
+    !parts.includes(path.join(root, 'missing-sdk', 'platform-tools')),
+    'non-existent SDK dirs should not be added',
+  );
+  assert.equal(new Set(parts).size, parts.length, 'PATH entries should be deduplicated');
+});
+
+test('execLocal runs local Android resource health commands when launchd PATH omits platform-tools', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'farmslot-exec-local-adb-'));
+  const previousAndroidHome = process.env.ANDROID_HOME;
+  t.after(() => {
+    if (previousAndroidHome === undefined) delete process.env.ANDROID_HOME;
+    else process.env.ANDROID_HOME = previousAndroidHome;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const platformTools = path.join(root, 'sdk', 'platform-tools');
+  mkdirSync(platformTools, { recursive: true });
+  const fakeAdb = path.join(platformTools, 'adb');
+  writeFileSync(
+    fakeAdb,
+    '#!/bin/sh\nif [ "$1" = "-s" ] && [ "$2" = "PIXEL6TEST" ] && [ "$3" = "get-state" ]; then echo device; exit 0; fi\nexit 1\n',
+  );
+  chmodSync(fakeAdb, 0o755);
+
+  // Simulate a launchd gateway process whose PATH lacks Android platform-tools
+  // (using a fixture-only bin dir so host /usr/bin/adb cannot interfere).
+  const fixtureBin = path.join(root, 'fixture-bin');
+  mkdirSync(fixtureBin, { recursive: true });
+  for (const shell of ['bash', 'sh']) {
+    const candidate = existsSync(`/bin/${shell}`) ? `/bin/${shell}` : `/usr/bin/${shell}`;
+    if (existsSync(candidate)) symlinkSync(candidate, path.join(fixtureBin, shell));
+  }
+  const emptyBin = path.join(root, 'empty-bin');
+  mkdirSync(emptyBin, { recursive: true });
+
+  process.env.ANDROID_HOME = path.join(root, 'sdk');
+  assert.ok(
+    (localCommandEnvironment().PATH ?? '').split(path.delimiter).includes(platformTools),
+    'localCommandEnvironment().PATH should include existing ANDROID_HOME/platform-tools',
+  );
+  const launchdPath = buildLocalCommandPath(
+    fixtureBin,
+    { ANDROID_HOME: path.join(root, 'sdk') },
+    path.join(root, 'empty-home'),
+  );
+  const result = await execLocal('adb -s "PIXEL6TEST" get-state', {
+    env: { PATH: launchdPath },
+  });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'device');
+  assert.equal(
+    resolveAdbBinary({
+      env: { PATH: emptyBin, ANDROID_HOME: path.join(root, 'sdk') },
+      homeDir: path.join(root, 'empty-home'),
+    }),
+    fakeAdb,
+  );
 });

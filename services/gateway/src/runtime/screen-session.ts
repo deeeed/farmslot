@@ -11,6 +11,7 @@ import {
 } from '@farmslot/capabilities/screen-h264';
 import type { BrowserContextParams, ResourceRelaunchedPayload } from '@farmslot/protocol';
 
+import { resolveAdbBinary } from '../core/adb-path.js';
 import { loadProjectVars, loadSlotVars } from '../core/config.js';
 import { SSH_CONNECT_OPTIONS } from '../core/ssh-options.js';
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
@@ -77,6 +78,20 @@ function log(action: string, sessionKey: string, detail?: string) {
   console.log(parts.join(' '));
 }
 
+export function resolveCapturePlatform(
+  slotPlatform: string,
+  platformOverride?: string,
+  resourceId?: string,
+): string {
+  if (platformOverride) return platformOverride;
+  if (resourceId === 'browser' || resourceId === 'browser-cdp') {
+    return slotPlatform === 'chrome-extension' ? 'chrome-extension' : 'web';
+  }
+  if (resourceId === 'ios-sim') return 'ios';
+  if (resourceId === 'android-device' || resourceId === 'android-emu') return 'android';
+  return slotPlatform;
+}
+
 function resolveSlotInfo(slotId: string): { platform: string; ssh?: string } {
   const fleet = getCachedFleet();
   if (fleet) {
@@ -98,7 +113,11 @@ function spawnAndroid(
   maxSize: number,
   ssh?: string,
   restartCount = 0,
-): ScreenSession {
+  initialHandlers?: Iterable<ScreenFrameHandler>,
+): Promise<ScreenSession> {
+  if (!serial) {
+    return Promise.reject(new Error(`No Android serial for slot ${slotId}`));
+  }
   const id = ++nextId;
   const sizeArg = `${maxSize}x${maxSize}`;
   log(
@@ -132,7 +151,7 @@ function spawnAndroid(
     );
   } else {
     // Local: run adb directly
-    proc = spawn('adb', adbArgs, {
+    proc = spawn(resolveAdbBinary(), adbArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
@@ -145,7 +164,7 @@ function spawnAndroid(
     resourceId,
     width: 0,
     height: 0,
-    handlers: new Set(),
+    handlers: new Set(initialHandlers),
     id,
     mode: 'direct',
   };
@@ -157,34 +176,79 @@ function spawnAndroid(
 
   wireStderrLogs(proc, ss);
 
-  // screenrecord has a 180s limit — restart on exit if handlers still active
-  proc.on('exit', (code) => {
-    const current = sessions.get(sessionKey);
-    if (current === ss && ss.handlers.size > 0) {
-      const nextRestart = restartCount + 1;
-      if (nextRestart >= 3) {
-        log(
-          'error',
-          sessionKey,
-          `screenrecord exited code=${code}, max restarts (${nextRestart}) reached — stopping`,
-        );
-        sessions.delete(sessionKey);
-        return;
-      }
-      log('restart', sessionKey, `screenrecord exited code=${code}, restarting (${nextRestart}/3)`);
-      const newSs = spawnAndroid(sessionKey, slotId, resourceId, serial, maxSize, ssh, nextRestart);
-      // Transfer handlers
-      for (const h of ss.handlers) newSs.handlers.add(h);
-    } else if (current === ss) {
-      sessions.delete(sessionKey);
-      log('exit', sessionKey, `code=${code}`);
-    }
-  });
-
   ss.ownerRunId = getCachedFleet()?.slots.find((slot) => slot.slot === slotId)?.currentRunId;
 
   sessions.set(sessionKey, ss);
-  return ss;
+
+  return new Promise<ScreenSession>((resolve, reject) => {
+    let settled = false;
+
+    proc.on('spawn', () => {
+      if (settled) return;
+      settled = true;
+      resolve(ss);
+    });
+
+    proc.on('error', (err) => {
+      log('error', sessionKey, `adb spawn error: ${err.message}`);
+      if (sessions.get(sessionKey) === ss) {
+        sessions.delete(sessionKey);
+      }
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+
+    // screenrecord has a 180s limit — restart on exit if handlers still active
+    proc.on('exit', (code) => {
+      const current = sessions.get(sessionKey);
+      if (!settled) {
+        settled = true;
+        if (current === ss) {
+          sessions.delete(sessionKey);
+        }
+        reject(new Error(`adb screenrecord exited before spawn (code=${code ?? 'null'})`));
+        return;
+      }
+      if (current === ss && ss.handlers.size > 0) {
+        const nextRestart = restartCount + 1;
+        if (nextRestart >= 3) {
+          log(
+            'error',
+            sessionKey,
+            `screenrecord exited code=${code}, max restarts (${nextRestart}) reached — stopping`,
+          );
+          sessions.delete(sessionKey);
+          return;
+        }
+        log(
+          'restart',
+          sessionKey,
+          `screenrecord exited code=${code}, restarting (${nextRestart}/3)`,
+        );
+        void spawnAndroid(
+          sessionKey,
+          slotId,
+          resourceId,
+          serial,
+          maxSize,
+          ssh,
+          nextRestart,
+          ss.handlers,
+        ).catch((err: unknown) => {
+          log(
+            'error',
+            sessionKey,
+            `adb restart failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
+      } else if (current === ss) {
+        sessions.delete(sessionKey);
+        log('exit', sessionKey, `code=${code}`);
+      }
+    });
+  });
 }
 
 // --- Shared helpers ---
@@ -315,8 +379,8 @@ export async function subscribeScreen(
   resourceId?: string,
 ): Promise<void> {
   const info = resolveSlotInfo(slotId);
-  const devInfo = await resolveSlotStreamAsync(slotId);
-  const platform = platformOverride ?? info.platform;
+  const platform = resolveCapturePlatform(info.platform, platformOverride, resourceId);
+  const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
   const key = `${slotId}:${resourceId ?? platform}`;
 
   let ss = sessions.get(key);
@@ -346,12 +410,13 @@ export async function subscribeScreen(
       const subscribeParams = {
         slotId,
         resourceId,
+        frameKey: key,
         platform,
         maxFps,
         maxSize,
         windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-        iosWindowName: devInfo.iosWindowName,
-        androidSerial: devInfo.androidSerial,
+        iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
+        androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
         browserPid,
         cdpPort: ctx.cdpPort,
         repo: ctx.repo,
@@ -402,7 +467,7 @@ export async function subscribeScreen(
         );
       // Direct fallback: existing spawn logic
       if (platform === 'android') {
-        ss = spawnAndroid(key, slotId, resourceId, devInfo.androidSerial, maxSize, info.ssh);
+        ss = await spawnAndroid(key, slotId, resourceId, devInfo.androidSerial, maxSize, info.ssh);
       } else {
         log(
           'error',
@@ -465,16 +530,26 @@ export function hasScreenSession(key: string): boolean {
   return !!ss && ss.handlers.size > 0;
 }
 
-/** Ingest a decoded binary frame from a node — relay to all node-mode subscribers for this slot */
+/** Ingest a decoded binary frame from a node — route to the matching resource session.
+ *  Frames carrying a resource-qualified key (`slotId:resourceId`) match only that session;
+ *  legacy bare `slotId` frames fall back to fan-out across node-mode sessions for that slot. */
 export function ingestNodeFrame(
-  slotId: string,
+  frameKey: string,
   payload: Uint8Array,
   keyFrame: boolean,
   width: number,
   height: number,
 ): void {
+  const exact = sessions.get(frameKey);
+  if (exact && exact.mode === 'node') {
+    if (width > 0) exact.width = width;
+    if (height > 0) exact.height = height;
+    emitFrame(exact, payload, keyFrame);
+    return;
+  }
+  if (frameKey.includes(':')) return;
   for (const [key, ss] of sessions) {
-    if (key.startsWith(slotId + ':') && ss.mode === 'node') {
+    if (key.startsWith(frameKey + ':') && ss.mode === 'node') {
       if (width > 0) ss.width = width;
       if (height > 0) ss.height = height;
       emitFrame(ss, payload, keyFrame);
@@ -557,7 +632,6 @@ async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promis
     if (!node) continue;
 
     try {
-      const devInfo = await resolveSlotStreamAsync(slotId);
       const ctx = await resolveBrowserContext(node, slotId);
       log('node-rebind', key, `oldPid=${payload.oldPid} newPid=${newPid}`);
       await sendNodeRequest(
@@ -566,11 +640,10 @@ async function rebindBrowserSessions(payload: ResourceRelaunchedPayload): Promis
         {
           slotId,
           ...(ss.resourceId ? { resourceId: ss.resourceId } : {}),
+          frameKey: key,
           platform: ss.platform,
           maxFps: 15,
           maxSize: 720,
-          iosWindowName: devInfo.iosWindowName,
-          androidSerial: devInfo.androidSerial,
           browserPid: newPid,
           cdpPort: ctx.cdpPort,
           repo: ctx.repo,
@@ -631,7 +704,7 @@ export async function resubscribeAgentScreenSessions(machine: string): Promise<v
     const resourceId = ss.resourceId;
 
     try {
-      const devInfo = await resolveSlotStreamAsync(slotId);
+      const devInfo = await resolveSlotStreamAsync(slotId, resourceId);
       let browserPid: number | null = null;
       let ctx: BrowserContextParams = { browserPid: null };
       if (platform === 'chrome-extension' || platform === 'web') {
@@ -652,12 +725,13 @@ export async function resubscribeAgentScreenSessions(machine: string): Promise<v
         {
           slotId,
           ...(resourceId ? { resourceId } : {}),
+          frameKey: key,
           platform,
           maxFps: 15,
           maxSize: 720,
           windowAppName: platform === 'ios' ? 'Simulator' : undefined,
-          iosWindowName: devInfo.iosWindowName,
-          androidSerial: devInfo.androidSerial,
+          iosWindowName: platform === 'ios' ? devInfo.iosWindowName : undefined,
+          androidSerial: platform === 'android' ? devInfo.androidSerial : undefined,
           browserPid,
           cdpPort: ctx.cdpPort,
           repo: ctx.repo,

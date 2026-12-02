@@ -5,7 +5,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { loadProjectVars } from '../core/config.js';
-import { getCachedFleet, loadPoolConfigs } from '../fleet/state.js';
+import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
+import { getCachedFleet } from '../fleet/state.js';
 
 export interface SlotStreamInfo {
   iosWindowName: string;
@@ -13,21 +14,37 @@ export interface SlotStreamInfo {
   browserPid: number | null;
 }
 
-let poolCache: Awaited<ReturnType<typeof loadPoolConfigs>> | null = null;
-
-async function getPoolSlot(slotId: string) {
-  if (!poolCache) poolCache = await loadPoolConfigs();
-  for (const pool of poolCache) {
-    const slot = pool.slots.find((s) => s.id === slotId);
-    if (slot) return { poolSlot: slot, pool };
-  }
-  return null;
+function getPoolSlot(slotId: string) {
+  const entries = readMachinePoolSnapshot().poolBySlot.get(slotId);
+  const pool = entries?.[0]?.pool;
+  if (!pool) return null;
+  const poolSlot = pool.slots?.find((s) => s.id === slotId);
+  if (!poolSlot) return null;
+  return { poolSlot, pool };
 }
 
-export async function resolveSlotStreamAsync(slotId: string): Promise<SlotStreamInfo> {
+export function resolveAndroidSerialFromResources(
+  resources: Record<string, Record<string, unknown>> | undefined,
+  resourceId?: string,
+): string {
+  const emuSerial = (resources?.['android-emu']?.adb_serial as string) || '';
+  const deviceSerial = (resources?.['android-device']?.adb_serial as string) || '';
+  if (resourceId === 'android-device') {
+    return deviceSerial;
+  }
+  if (resourceId === 'android-emu') {
+    return emuSerial;
+  }
+  return emuSerial || deviceSerial;
+}
+
+export async function resolveSlotStreamAsync(
+  slotId: string,
+  resourceId?: string,
+): Promise<SlotStreamInfo> {
   const fleet = getCachedFleet();
   const slot = fleet?.slots.find((s) => s.slot === slotId);
-  const poolResult = await getPoolSlot(slotId);
+  const poolResult = getPoolSlot(slotId);
 
   // Default: derive from slot ID
   let iosWindowName = slotId;
@@ -54,8 +71,14 @@ export async function resolveSlotStreamAsync(slotId: string): Promise<SlotStream
     const iosSim = (resources['ios-sim']?.simulator as string) || '';
     if (iosSim) iosWindowName = iosSim;
 
-    const adbSerial = (resources['android-emu']?.adb_serial as string) || '';
-    if (adbSerial) androidSerial = adbSerial;
+    const adbSerial = resolveAndroidSerialFromResources(resources, resourceId);
+    if (resourceId === 'android-device' || resourceId === 'android-emu') {
+      androidSerial = adbSerial;
+    } else if (adbSerial) {
+      androidSerial = adbSerial;
+    }
+  } else if (resourceId === 'android-device' || resourceId === 'android-emu') {
+    androidSerial = '';
   }
 
   return { iosWindowName, androidSerial, browserPid: null };
@@ -89,7 +112,7 @@ export function resolveSlotStream(slotId: string): SlotStreamInfo {
  *  Prefers chromium.pid (written by launch-browser.sh), falls back to browser.pid + child-walk.
  */
 export async function resolveBrowserPid(slotId: string): Promise<number | null> {
-  const result = await getPoolSlot(slotId);
+  const result = getPoolSlot(slotId);
   if (!result) return null;
   const projectName = result.poolSlot.project ?? result.pool.project;
   const projectVars = await loadProjectVars(projectName);
