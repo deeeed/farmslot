@@ -11,6 +11,7 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 - Reuse `@farmslot/protocol`'s `RECIPE_REDACTED_PARAM_KEY_PATTERN` and `RECIPE_PUBLIC_PARAM_KEY_PATTERN` in `redactRecipeParams` so runtime redaction and authoring validation stay in sync.
 - Operation records count their stages (`stageCount`) and keep the last three finished ones (`recentStages`, oldest first); `readOperationProgress` reads them back and ignores malformed entries.
 - `run` binds its operation to the run folder it writes (`runDir`), so observers read that run's flow and no other.
+- `loneCaptureInterruption` takes the trace entries a caller already read (or `null` when its read failed), so capture detection and failure classification judge the same snapshot without a second read.
 
 ## 0.52.8 - 2026-11-30
 

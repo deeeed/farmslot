@@ -1,1 +1,0 @@
-- `loneCaptureInterruption` takes the trace entries a caller already read (or `null` when its read failed), so capture detection and failure classification judge the same snapshot without a second read.
