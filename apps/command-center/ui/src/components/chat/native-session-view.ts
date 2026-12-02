@@ -900,6 +900,9 @@ export class NativeSessionView extends LitElement {
       ) {
         this.syncRunProgressObservation();
         this.syncCopilotObservation();
+        if (changed.has('fixedTarget') && this.compact) {
+          this.loadLocal();
+        }
       }
       if (!changed.has('worker') || !this.isConnected) return;
       const previous = changed.get('worker') as NativeWorkerViewTarget | undefined;
@@ -1489,7 +1492,18 @@ export class NativeSessionView extends LitElement {
           >
             Implement
           </button>`
-        : nothing}`;
+        : this.compact &&
+            this.session &&
+            nativeImplementableKey(
+              this.session,
+              this.rows,
+              this.requests,
+              Boolean(this.localCommand),
+            ) === entry.key
+          ? html`<span class="meta" data-testid="native-plan-open-full-hint"
+              >Open full to implement this plan.</span
+            >`
+          : nothing}`;
   }
 
   /** What a turn changed in the working tree; each file opens its diff between the turn's checkpoints. */
@@ -1853,18 +1867,22 @@ ${JSON.stringify(
     this.syncTaskProgressObservation();
   }
 
-  private syncCopilotObservation() {
+  private get hasFarmWorkspaceAccess(): boolean {
     const appState = getState();
     const workspaceAccess =
       appState.workspaceAccess && appState.workspaceAccess !== 'none'
         ? appState.workspaceAccess
         : getResourceWorkspaceAccess();
+    return workspaceAccess === 'farm';
+  }
+
+  private syncCopilotObservation() {
     const shouldObserve =
       !this.fixture &&
       !this.worker &&
       !this.fixedTarget &&
       !this.compact &&
-      workspaceAccess === 'farm';
+      this.hasFarmWorkspaceAccess;
     this.copilotQuery.setQuery(
       shouldObserve ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
     );
@@ -2150,9 +2168,10 @@ ${JSON.stringify(
     }
     if (this.fixedTarget) {
       this.stopRunProgressObservation();
-      if (this.selectedId !== this.initialSessionId)
-        this.select(this.initialSessionId, this.initialExecutionNodeId || 'local');
-      if (!this.selectedId) this.creating = true;
+      const targetNode = this.initialExecutionNodeId || 'local';
+      if (this.selectedId !== this.initialSessionId || this.selectedNodeId !== targetNode)
+        this.select(this.initialSessionId, targetNode);
+      if (!this.selectedId && !this.compact) this.creating = true;
       this.observeHistory();
       return;
     }
@@ -2232,7 +2251,7 @@ ${JSON.stringify(
           'Saved delivery receipt could not be read. Use another session to avoid duplicate delivery.';
       }
     }
-    if (this.fixedTarget && this.selectedId && !this.localCommand) {
+    if (this.fixedTarget && !this.compact && this.selectedId && !this.localCommand) {
       const pending = safeLsGet(this.key('new-prompt'));
       if (pending) {
         const previous = this.draft;
@@ -2557,7 +2576,7 @@ ${JSON.stringify(
       safeLsSet(this.key('selected-node'), executionNodeId);
     }
     this.loadLocal();
-    if (this.fixedTarget && parseHashRoute().route === 'copilot') {
+    if (this.fixedTarget && !this.compact && parseHashRoute().route === 'copilot') {
       const params = hashParams();
       if (id) {
         params.set('sessionId', id);
@@ -3171,6 +3190,7 @@ ${JSON.stringify(
     if (
       !source ||
       this.worker ||
+      this.compact ||
       this.busy ||
       !this.connected ||
       !this.historyCurrent ||
@@ -3416,7 +3436,7 @@ ${JSON.stringify(
   render() {
     const session = this.session;
     const implementable = Boolean(
-      session && !this.worker && this.historyCurrent && this.inputAllowed,
+      session && !this.worker && !this.compact && this.historyCurrent && this.inputAllowed,
     );
     // Rows once per render: they feed both Implement and the timeline.
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
@@ -3433,6 +3453,7 @@ ${JSON.stringify(
     const canResume =
       !this.worker &&
       !this.fixedTarget &&
+      !this.compact &&
       session &&
       session.capabilities.resume &&
       session.nativeSessionId &&
@@ -3444,6 +3465,7 @@ ${JSON.stringify(
       worker: this.worker,
       fixedTarget: this.fixedTarget,
       copilotTarget: this.resolvedCopilotTarget(),
+      pinAllowed: this.hasFarmWorkspaceAccess,
       sessions: this.sessions,
       selectedId: this.selectedId,
       selectedNodeId: this.selectedNodeId,
@@ -4066,12 +4088,33 @@ ${JSON.stringify(
                   </div>
                 </section>
                 ${this.workspace && this.workspaceAllowed
-                  ? html`<native-workspace
-                      .sessionId=${session.id}
-                      .executionNodeId=${session.executionNodeId}
-                      .api=${this.api}
-                      .worker=${this.worker ? nativeWorkerViewPin(this.worker) : undefined}
-                    ></native-workspace>`
+                  ? this.compact
+                    ? html`<div class="compact-workspace-pane">
+                        <div class="compact-workspace-bar">
+                          <span>Files / Changes</span>
+                          <button
+                            type="button"
+                            data-testid="native-compact-workspace-close"
+                            @click=${() => {
+                              this.workspace = false;
+                            }}
+                          >
+                            Close workspace
+                          </button>
+                        </div>
+                        <native-workspace
+                          .sessionId=${session.id}
+                          .executionNodeId=${session.executionNodeId}
+                          .api=${this.api}
+                          .worker=${this.worker ? nativeWorkerViewPin(this.worker) : undefined}
+                        ></native-workspace>
+                      </div>`
+                    : html`<native-workspace
+                        .sessionId=${session.id}
+                        .executionNodeId=${session.executionNodeId}
+                        .api=${this.api}
+                        .worker=${this.worker ? nativeWorkerViewPin(this.worker) : undefined}
+                      ></native-workspace>`
                   : nothing}
               </div>
             `

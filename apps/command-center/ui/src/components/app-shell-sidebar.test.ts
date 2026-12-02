@@ -14,7 +14,9 @@ import { navigationHash } from '../utils/url-state.js';
 
 import {
   contentClassForRoute,
+  indexNativeSessions,
   isPinnedNativeSessionVisible,
+  nativeSessionIndexKey,
   pinnedWorkerReadError,
   resolvePinnedNativeSessionDisplay,
 } from './app-shell-nav-model.js';
@@ -145,6 +147,10 @@ test('pinned native session sidebar display resolves live status, Co-Pilot route
     nativeSession: { sessionId: 'sess-cp-9999', executionNodeId: 'local' },
   } as CopilotRuntimeSession;
 
+  const indexedSessions = indexNativeSessions([liveSession, copilotNative]);
+  assert.equal(indexedSessions.get(nativeSessionIndexKey('mini', 'sess-live-1234')), liveSession);
+  assert.equal(indexedSessions.get(nativeSessionIndexKey('local', 'sess-cp-9999')), copilotNative);
+
   const standalonePin: PinnedNativeSessionPreference = {
     nativeSessionId: 'sess-live-1234',
     executionNodeId: 'mini',
@@ -152,7 +158,7 @@ test('pinned native session sidebar display resolves live status, Co-Pilot route
     updatedAt: now,
   };
   const standalone = resolvePinnedNativeSessionDisplay(standalonePin, {
-    nativeSessions: [liveSession, copilotNative],
+    nativeSessions: indexedSessions,
     copilotSession: copilotRuntime,
     route: 'native',
     nativeSessionParam: 'sess-live-1234',

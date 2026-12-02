@@ -1067,4 +1067,37 @@ export const nativeSessionStyles = css`
   :host([compact]) .turn-file {
     min-height: 28px;
   }
+  :host([compact]) .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :host([compact]) .layout.workspace-visible .conversation {
+    display: none;
+  }
+  :host([compact]) .compact-workspace-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  :host([compact]) .compact-workspace-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgSurface)};
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  :host([compact]) .compact-workspace-bar button {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .compact-workspace-pane native-workspace {
+    flex: 1;
+    min-height: 0;
+    border-left: 0;
+  }
 `;

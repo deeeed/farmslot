@@ -13,6 +13,7 @@ import {
   hasUnsettledRunExecution,
   refreshTmuxWorkerWatchItem,
   tmuxWorkerWatchId,
+  viewListField,
   viewToggleField,
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
@@ -54,6 +55,7 @@ export const RUN_PANES_KEY = 'farmslot:split-view:run-panes';
 export const WORKER_FILTER_KEY = 'farmslot:terminal-worker-filter';
 export const SESSION_TRANSPORT_FILTER_KEY = 'farmslot:sessions-transport-filter';
 export const SHOW_CLOSED_NATIVE_FIELD = viewToggleField('panels', 'sessions-show-closed', false);
+export const NATIVE_PANES_FIELD = viewListField('nativePanes');
 
 export interface NativeSessionPaneRef {
   sessionId: string;
@@ -134,6 +136,43 @@ export function encodeNativePaneKey(
   ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
 ): string {
   return `native:${ref.executionNodeId}:${ref.sessionId}`;
+}
+
+export function encodeNativePaneUrlEntry(
+  ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): string {
+  return `${encodeURIComponent(ref.executionNodeId)}:${encodeURIComponent(ref.sessionId)}`;
+}
+
+export function decodeNativePaneUrlEntry(raw: string): NativeSessionPaneRef | null {
+  const at = raw.indexOf(':');
+  if (at <= 0 || at >= raw.length - 1) return null;
+  try {
+    const executionNodeId = decodeURIComponent(raw.slice(0, at)).trim();
+    const sessionId = decodeURIComponent(raw.slice(at + 1)).trim();
+    if (!executionNodeId || !sessionId) return null;
+    return { executionNodeId, sessionId };
+  } catch {
+    return null;
+  }
+}
+
+export function reconcileNativePanesFromUrl(
+  urlEntries: readonly string[],
+  current: readonly NativeSessionPaneRef[],
+): NativeSessionPaneRef[] {
+  const existing = new Map(current.map((item) => [encodeNativePaneKey(item), item]));
+  const seen = new Set<string>();
+  const out: NativeSessionPaneRef[] = [];
+  for (const raw of urlEntries) {
+    const decoded = decodeNativePaneUrlEntry(raw);
+    if (!decoded) continue;
+    const key = encodeNativePaneKey(decoded);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(existing.get(key) ?? decoded);
+  }
+  return out;
 }
 
 export function sameNativeSessionPane(
@@ -237,12 +276,11 @@ export function resolveNativePaneHeaderInfo(
       candidate.id === ref.sessionId && candidate.executionNodeId === ref.executionNodeId,
   );
   const copilotActive = isCopilotSessionActive(copilot);
-  const matchesCopilot = Boolean(
+  const isCopilot = Boolean(
     copilotActive &&
     copilot?.nativeSession?.sessionId === ref.sessionId &&
     (copilot.nativeSession.executionNodeId ?? 'local') === ref.executionNodeId,
   );
-  const isCopilot = matchesCopilot || Boolean(ref.copilot && copilotActive);
   const statusLabel = isCopilot
     ? (session?.state ?? copilot?.status ?? 'running')
     : (session?.state ?? 'offline');

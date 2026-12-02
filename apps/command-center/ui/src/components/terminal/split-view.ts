@@ -52,11 +52,12 @@ import {
   listPinnedWorkspaces,
 } from '../../utils/pinned-slots.js';
 import { hashParams } from '../../utils/url-state.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
   encodeNativePaneKey,
+  encodeNativePaneUrlEntry,
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
   isCopilotSessionActive,
@@ -66,6 +67,7 @@ import {
   isWorkerPaneFilter,
   LAYOUT_KEY,
   type LayoutMode,
+  NATIVE_PANES_FIELD,
   NATIVE_PANES_KEY,
   nativeSessionHref,
   type NativeSessionPaneRef,
@@ -76,6 +78,7 @@ import {
   parseWorkerRefs,
   parseWorkerRouteParam,
   partitionStandaloneNativeSessions,
+  reconcileNativePanesFromUrl,
   reconcileTerminalWatchlist,
   removeNativeSessionPane,
   resolveLocalGatewayMachine,
@@ -135,6 +138,8 @@ export class TerminalSplitView extends LitElement {
   @state() private _copilotSession: CopilotRuntimeSession | null = null;
   @state() private _localGatewayMachine?: string;
 
+  private _nativePanesRestoredFromUrl = false;
+
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
       SHOW_CLOSED_NATIVE_FIELD,
@@ -143,6 +148,35 @@ export class TerminalSplitView extends LitElement {
         this._showClosedNative = value;
       },
     ),
+    (() => {
+      let previous = '';
+      return {
+        restore: (values) => {
+          const entries = values.get(NATIVE_PANES_FIELD);
+          const next = reconcileNativePanesFromUrl(entries, this._selectedNativeSessions);
+          const nextSnapshot = JSON.stringify(next.map(encodeNativePaneUrlEntry));
+          const changed =
+            JSON.stringify(this._selectedNativeSessions.map(encodeNativePaneUrlEntry)) !==
+            nextSnapshot;
+          previous = nextSnapshot;
+          if (entries.length > 0) this._nativePanesRestoredFromUrl = true;
+          if (changed) {
+            this._selectedNativeSessions = next;
+            localStorage.setItem(NATIVE_PANES_KEY, JSON.stringify(next));
+            if (this.isConnected) this._syncNativeAndCopilotQueries();
+          }
+          return changed;
+        },
+        persist: (values) => {
+          const encoded = this._selectedNativeSessions.map(encodeNativePaneUrlEntry);
+          const snapshot = JSON.stringify(encoded);
+          if (snapshot !== previous) {
+            previous = snapshot;
+            values.set(NATIVE_PANES_FIELD, encoded);
+          }
+        },
+      };
+    })(),
   ]);
 
   private _unsubState?: () => void;
@@ -354,6 +388,24 @@ export class TerminalSplitView extends LitElement {
     }
 
     terminal-view {
+      min-height: 0;
+    }
+
+    .pane-slot {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    .pane-slot[hidden] {
+      display: none;
+    }
+
+    .pane-slot > terminal-view,
+    .pane-slot > .native-grid-pane,
+    .pane-slot > .empty-slot {
+      flex: 1;
       min-height: 0;
     }
 
@@ -738,9 +790,18 @@ export class TerminalSplitView extends LitElement {
         ? savedRuns.filter((id): id is string => typeof id === 'string' && id.length > 0)
         : [];
       this._selectedWorkers = parseWorkerRefs(localStorage.getItem(WORKER_PANES_KEY));
-      this._selectedNativeSessions = parseNativeSessionPanes(
-        localStorage.getItem(NATIVE_PANES_KEY),
-      );
+      if (!this._nativePanesRestoredFromUrl) {
+        this._selectedNativeSessions = parseNativeSessionPanes(
+          localStorage.getItem(NATIVE_PANES_KEY),
+        );
+        if (this._selectedNativeSessions.length > 0) {
+          browserViewState.set(
+            NATIVE_PANES_FIELD,
+            this._selectedNativeSessions.map(encodeNativePaneUrlEntry),
+            'replace',
+          );
+        }
+      }
       this._workerWatchItems = parseWatchItems(localStorage.getItem(WORKER_WATCHLIST_KEY));
       const workerFilter = localStorage.getItem(WORKER_FILTER_KEY);
       if (isWorkerPaneFilter(workerFilter)) this._workerPaneFilter = workerFilter;
@@ -1327,7 +1388,8 @@ export class TerminalSplitView extends LitElement {
       </header>
       <native-session-view
         compact
-        navigationRoute="terminal"
+        ?fixedTarget=${info.isCopilot}
+        navigationRoute=${info.isCopilot ? 'copilot' : 'terminal'}
         .initialSessionId=${ref.sessionId}
         .initialExecutionNodeId=${ref.executionNodeId}
       ></native-session-view>
@@ -1680,10 +1742,12 @@ export class TerminalSplitView extends LitElement {
           : pane.type === 'worker'
             ? `worker:${pane.ref.nodeId}:${pane.ref.target}`
             : `slot:${pane.slotId || pane.index}`;
-    const panes = this._expandedPane
-      ? allPanes.filter((pane) => paneKey(pane) === this._expandedPane)
-      : allPanes.slice(0, max);
-    const paneCount = panes.length || 1;
+    const panes = allPanes.slice(0, max);
+    const activeExpandedPane =
+      this._expandedPane && panes.some((pane) => paneKey(pane) === this._expandedPane)
+        ? this._expandedPane
+        : null;
+    const paneCount = activeExpandedPane ? 1 : panes.length || 1;
     const workerScope = JSON.stringify([getResourceWorkspaceKey(), gateway.resourceConnectionId]);
     // Keep the current view during a routine reread of held inventory. A
     // missing exact session or a failed observation cannot retain the PTY.
@@ -1803,67 +1867,77 @@ export class TerminalSplitView extends LitElement {
       this._hydrating
         ? html`<farm-hydrating message="Loading fleet data…"></farm-hydrating>`
         : html` <div
-            class="grid ${this._expandedPane ? 'expanded' : ''}"
-            style="${this._expandedPane ? '' : this._gridStyle(paneCount)}"
+            class="grid ${activeExpandedPane ? 'expanded' : ''}"
+            style="${activeExpandedPane ? '' : this._gridStyle(paneCount)}"
           >
-            ${repeat(panes, paneKey, (pane) =>
-              pane.type === 'native'
-                ? this._renderNativeGridPane(pane.ref)
-                : pane.type === 'run'
-                  ? this._runs.some(
-                      (run) =>
-                        run.id === pane.runId &&
-                        run.reviewWorkspace &&
-                        !run.reviewWorkspace.cleanedAt,
-                    )
-                    ? this._renderContextTerminal(pane.runId)
-                    : html`<div class="empty-slot">
-                        ${this._runs.find((run) => run.id === pane.runId)?.reviewWorkspace
-                          ?.cleanedAt
-                          ? 'This worktree has been cleaned up.'
-                          : 'Worktree unavailable.'}
-                        <a href=${`#run/${encodeURIComponent(pane.runId)}`}
-                          >Open run and saved review</a
-                        ><button
-                          @click=${() => {
-                            this._selectedRuns = this._selectedRuns.filter(
-                              (id) => id !== pane.runId,
-                            );
-                            this._expandedPane = null;
-                            this._save();
-                          }}
-                        >
-                          Close
-                        </button>
-                      </div>`
-                  : pane.type === 'worker'
-                    ? shouldRenderWorkerTerminal({
-                        ready: this.workerQuery.ready,
-                        status: this._workerObservation.status,
-                        targetPresent: this._workerSessions.has(encodeWorkerTerminalRef(pane.ref)),
-                        mountedOnCurrentConnection:
-                          mountedWorkers?.has(encodeWorkerTerminalRef(pane.ref)) ?? false,
-                      })
-                      ? keyed(
-                          workerScope,
-                          html`<terminal-view
-                            .canAttachWorker=${this._hasCurrentWorkerSession(pane.ref)
-                              ? this._hasCurrentWorkerSession
-                              : waitForCurrentWorkerInventory}
-                            .workerRefJson=${encodeWorkerTerminalRef(pane.ref)}
-                            @terminal-close=${this._handleTerminalClose}
-                          ></terminal-view>`,
+            ${repeat(
+              panes,
+              paneKey,
+              (pane) =>
+                html`<div
+                  class="pane-slot"
+                  ?hidden=${Boolean(activeExpandedPane && paneKey(pane) !== activeExpandedPane)}
+                >
+                  ${pane.type === 'native'
+                    ? this._renderNativeGridPane(pane.ref)
+                    : pane.type === 'run'
+                      ? this._runs.some(
+                          (run) =>
+                            run.id === pane.runId &&
+                            run.reviewWorkspace &&
+                            !run.reviewWorkspace.cleanedAt,
                         )
-                      : html`<div class="empty-slot">
-                          Saved terminal selection. Wait for current worker inventory before
-                          connecting.
-                        </div>`
-                    : pane.slotId
-                      ? this._renderContextTerminal(
-                          this._currentRunIdForSlot(pane.slotId),
-                          pane.slotId,
-                        )
-                      : html`<div class="empty-slot">Select a slot</div>`,
+                        ? this._renderContextTerminal(pane.runId)
+                        : html`<div class="empty-slot">
+                            ${this._runs.find((run) => run.id === pane.runId)?.reviewWorkspace
+                              ?.cleanedAt
+                              ? 'This worktree has been cleaned up.'
+                              : 'Worktree unavailable.'}
+                            <a href=${`#run/${encodeURIComponent(pane.runId)}`}
+                              >Open run and saved review</a
+                            ><button
+                              @click=${() => {
+                                this._selectedRuns = this._selectedRuns.filter(
+                                  (id) => id !== pane.runId,
+                                );
+                                this._expandedPane = null;
+                                this._save();
+                              }}
+                            >
+                              Close
+                            </button>
+                          </div>`
+                      : pane.type === 'worker'
+                        ? shouldRenderWorkerTerminal({
+                            ready: this.workerQuery.ready,
+                            status: this._workerObservation.status,
+                            targetPresent: this._workerSessions.has(
+                              encodeWorkerTerminalRef(pane.ref),
+                            ),
+                            mountedOnCurrentConnection:
+                              mountedWorkers?.has(encodeWorkerTerminalRef(pane.ref)) ?? false,
+                          })
+                          ? keyed(
+                              workerScope,
+                              html`<terminal-view
+                                .canAttachWorker=${this._hasCurrentWorkerSession(pane.ref)
+                                  ? this._hasCurrentWorkerSession
+                                  : waitForCurrentWorkerInventory}
+                                .workerRefJson=${encodeWorkerTerminalRef(pane.ref)}
+                                @terminal-close=${this._handleTerminalClose}
+                              ></terminal-view>`,
+                            )
+                          : html`<div class="empty-slot">
+                              Saved terminal selection. Wait for current worker inventory before
+                              connecting.
+                            </div>`
+                        : pane.slotId
+                          ? this._renderContextTerminal(
+                              this._currentRunIdForSlot(pane.slotId),
+                              pane.slotId,
+                            )
+                          : html`<div class="empty-slot">Select a slot</div>`}
+                </div>`,
             )}
           </div>`}
     `;

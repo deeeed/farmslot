@@ -12,7 +12,9 @@ import type {
 } from '@farmslot/protocol';
 
 import {
+  decodeNativePaneUrlEntry,
   encodeNativePaneKey,
+  encodeNativePaneUrlEntry,
   encodeWorkerRouteParam,
   encodeWorkerTerminalRef,
   filterSlotsByGlobalFilters,
@@ -26,6 +28,7 @@ import {
   isSessionTransportFilter,
   isWorkerPaneFilter,
   meaningfulPaneTitle,
+  NATIVE_PANES_FIELD,
   nativeSessionHref,
   type NativeSessionPaneRef,
   nativeSessionSearchText,
@@ -35,6 +38,7 @@ import {
   parseWorkerRefs,
   parseWorkerRouteParam,
   partitionStandaloneNativeSessions,
+  reconcileNativePanesFromUrl,
   reconcileTerminalWatchlist,
   removeNativeSessionPane,
   resolveLocalGatewayMachine,
@@ -830,4 +834,40 @@ test('inline native session grid panes parse, toggle, remove, cap, and resolve l
   const offlineHeader = resolveNativePaneHeaderInfo(paneA, [liveSession], null);
   assert.equal(offlineHeader.statusLabel, 'offline');
   assert.equal(offlineHeader.title, 'claude · farmslot');
+
+  // A stale persisted tile marked `copilot: true` must NOT route to #copilot after Co-Pilot restarts with a new sessionId.
+  const restartedCopilot = {
+    status: 'running',
+    runner: 'claude',
+    model: 'opus',
+    nativeSession: { sessionId: 'sess-cp-new', executionNodeId: 'local' },
+  } as Pick<CopilotRuntimeSession, 'status' | 'runner' | 'model' | 'nativeSession'>;
+  const staleCopilotHeader = resolveNativePaneHeaderInfo(
+    paneCopilot,
+    [liveSession],
+    restartedCopilot,
+  );
+  assert.equal(staleCopilotHeader.isCopilot, false);
+  assert.equal(staleCopilotHeader.badge, 'Native');
+  assert.equal(staleCopilotHeader.href, '#native?sessionId=sess-cp&executionNodeId=local');
+
+  // Shared URL state (`nativePanes`) round-trips, rejects malformed entries, and preserves existing metadata.
+  const urlParams = new URLSearchParams();
+  assert.deepEqual(NATIVE_PANES_FIELD.read(urlParams), []);
+  NATIVE_PANES_FIELD.write(urlParams, [
+    encodeNativePaneUrlEntry(paneA),
+    encodeNativePaneUrlEntry(paneB),
+  ]);
+  assert.deepEqual(urlParams.getAll('nativePanes'), ['local:sess-a', 'mini:sess-b']);
+  assert.deepEqual(decodeNativePaneUrlEntry('local:sess-a'), {
+    executionNodeId: 'local',
+    sessionId: 'sess-a',
+  });
+  assert.equal(decodeNativePaneUrlEntry('invalid-no-colon'), null);
+  assert.equal(decodeNativePaneUrlEntry(':missing-node'), null);
+  assert.equal(decodeNativePaneUrlEntry('local:%E0%A4%A'), null);
+  assert.deepEqual(
+    reconcileNativePanesFromUrl(['local:sess-a', 'local:sess-a', 'mini:sess-b', 'bad'], [paneA]),
+    [paneA, { executionNodeId: 'mini', sessionId: 'sess-b' }],
+  );
 });

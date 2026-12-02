@@ -47,6 +47,7 @@ interface NativeSessionHeaderContext {
   worker?: NativeWorkerViewTarget;
   fixedTarget?: boolean;
   copilotTarget?: NativeSessionCopilotTarget;
+  pinAllowed?: boolean;
   sessions: NativeSessionInfo[];
   selectedId: string;
   selectedNodeId: string;
@@ -193,7 +194,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                     New session
                   </button>`
                 : nothing} `}
-      ${session && !ctx.worker
+      ${session && !ctx.worker && ctx.pinAllowed !== false
         ? html`<workspace-pin
             data-testid="native-session-pin"
             .nativeSessionId=${session.id}

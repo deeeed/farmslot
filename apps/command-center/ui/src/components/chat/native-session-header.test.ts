@@ -271,4 +271,27 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     sessionChoice: (item) => item.id,
   });
   assert.doesNotMatch(litText(workerTemplate), /<workspace-pin/);
+
+  // Native-only accounts without a farm sidebar hide workspace-pin.
+  const nativeOnlyTemplate = renderNativeSessionHeader({
+    pinAllowed: false,
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item) => item.id,
+  });
+  assert.doesNotMatch(litText(nativeOnlyTemplate), /<workspace-pin/);
 });

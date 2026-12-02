@@ -7,6 +7,7 @@ import {
   type NativeCommandReceipt,
   type NativeSessionCatalogResult,
   type NativeSessionEvent,
+  type NativeSessionInfo,
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
 import {
@@ -2045,4 +2046,151 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
   } finally {
     gatewayRequestMock = undefined;
   }
+});
+
+test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilot draft/lock storage, and offer Close workspace', async () => {
+  stored.clear();
+  const planSession: NativeSessionInfo = {
+    id: 'sess-compact-plan',
+    executionNodeId: 'local',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    mode: 'plan',
+    cwd: '/Users/me/farmslot',
+    state: 'idle',
+    generation: 'gen-1',
+    version: '1.0.0',
+    hostPid: 1234,
+    executable: '/usr/local/bin/codex',
+    accountMode: 'native',
+    nativeSessionId: 'native-plan',
+    accountContextId: 'acct-1',
+    ownerPrincipalId: 'principal-1',
+    capabilities: {
+      modes: ['default', 'plan'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      resume: true,
+      steer: false,
+      interrupt: true,
+    },
+  };
+  const planEvents: NativeSessionEvent[] = [
+    {
+      sessionId: planSession.id,
+      generation: 'gen-1',
+      sequence: 1,
+      at: '2026-12-02T00:00:00Z',
+      type: 'plan.updated',
+      plan: { kind: 'proposal', text: '1. Fix all review findings' },
+    },
+    {
+      sessionId: planSession.id,
+      generation: 'gen-1',
+      sequence: 2,
+      at: '2026-12-02T00:00:01Z',
+      type: 'turn.completed',
+    },
+  ];
+
+  // 1. Compact tile omits Implement on proposed plans and blocks direct implement() calls.
+  let createCalls = 0;
+  const compactView = new NativeSessionView();
+  compactView.compact = true;
+  compactView.fixture = {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({}) as NativeSessionReadResult,
+  };
+  compactView.api = {
+    async request<T>(): Promise<T> {
+      createCalls += 1;
+      return {} as T;
+    },
+  };
+  Reflect.set(compactView, 'connected', true);
+  Reflect.set(compactView, 'caughtUp', true);
+  Reflect.set(compactView, 'selectedId', planSession.id);
+  Reflect.set(compactView, 'selectedNodeId', 'local');
+  Reflect.set(compactView, 'session', planSession);
+  Reflect.set(compactView, 'historyObservation', {
+    status: 'ready',
+    data: {
+      session: planSession,
+      events: planEvents,
+      cursor: 2,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    },
+  });
+  Reflect.set(compactView, 'transcript', { events: planEvents, cursor: 2 });
+  compactView.render();
+  assert.equal(Reflect.get(compactView, 'implementKey'), undefined);
+  const planEntry = Reflect.get(compactView, 'timeline').call(compactView)[0];
+  const compactPlanMarkup = litText(
+    Reflect.get(compactView, 'renderPlan').call(compactView, planEntry, true),
+  );
+  assert.doesNotMatch(compactPlanMarkup, /data-testid="native-plan-implement"/);
+  assert.match(compactPlanMarkup, /data-testid="native-plan-open-full-hint"/);
+  assert.match(compactPlanMarkup, /Open full to implement this plan\./);
+
+  // Full view on the exact same session computes implementKey and renders Implement.
+  compactView.compact = false;
+  compactView.render();
+  assert.equal(Reflect.get(compactView, 'implementKey'), planEntry.key);
+  const fullPlanMarkup = litText(
+    Reflect.get(compactView, 'renderPlan').call(compactView, planEntry, true),
+  );
+  assert.match(fullPlanMarkup, /data-testid="native-plan-implement"/);
+  compactView.compact = true;
+
+  await Reflect.get(compactView, 'implement').call(compactView, '1. Fix all review findings');
+  assert.equal(createCalls, 0);
+
+  // 2. Compact tile with workspace open renders a Close workspace button so file links are reversible.
+  Reflect.set(compactView, 'workspace', true);
+  const workspaceMarkup = litText(compactView.render());
+  assert.match(workspaceMarkup, /data-testid="native-compact-workspace-close"/);
+  assert.match(workspaceMarkup, /Close workspace/);
+
+  // 3. Compact Co-Pilot tile (compact + fixedTarget) shares the exact farmslot-copilot draft and delivery lock keys.
+  const fullCopilot = new NativeSessionView();
+  fullCopilot.fixedTarget = true;
+  Reflect.set(fullCopilot, 'storageScope', 'ws-shared');
+  Reflect.set(fullCopilot, 'selectedId', 'copilot-sess-1');
+  Reflect.set(fullCopilot, 'selectedNodeId', 'local');
+
+  const compactCopilot = new NativeSessionView();
+  compactCopilot.compact = true;
+  compactCopilot.fixedTarget = true;
+  Reflect.set(compactCopilot, 'storageScope', 'ws-shared');
+  Reflect.set(compactCopilot, 'selectedId', 'copilot-sess-1');
+  Reflect.set(compactCopilot, 'selectedNodeId', 'local');
+
+  const fullDraftKey = Reflect.get(fullCopilot, 'sessionKey').call(
+    fullCopilot,
+    'draft:copilot-sess-1',
+  );
+  const compactDraftKey = Reflect.get(compactCopilot, 'sessionKey').call(
+    compactCopilot,
+    'draft:copilot-sess-1',
+  );
+  assert.equal(fullDraftKey, 'farmslot-copilot:ws-shared:draft:copilot-sess-1');
+  assert.equal(compactDraftKey, fullDraftKey);
+
+  const lockPayload = JSON.stringify({
+    sessionId: 'copilot-sess-1',
+    executionNodeId: 'local',
+    generation: 'gen-1',
+    commandId: 'cmd-shared-1',
+    text: 'Check status',
+  });
+  stored.set(fullDraftKey, 'Draft typed in full Co-Pilot');
+  stored.set('farmslot-copilot:ws-shared:command:copilot-sess-1', lockPayload);
+  Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
+  assert.equal(Reflect.get(compactCopilot, 'draft'), 'Draft typed in full Co-Pilot');
+  assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
 });

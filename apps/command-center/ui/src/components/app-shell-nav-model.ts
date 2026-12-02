@@ -204,20 +204,38 @@ export interface PinnedNativeSessionDisplay {
   session?: NativeSessionInfo;
 }
 
+export function nativeSessionIndexKey(executionNodeId: string, id: string): string {
+  return `${executionNodeId}:${id}`;
+}
+
+export function indexNativeSessions(
+  sessions: readonly NativeSessionInfo[],
+): ReadonlyMap<string, NativeSessionInfo> {
+  const index = new Map<string, NativeSessionInfo>();
+  for (const session of sessions) {
+    index.set(nativeSessionIndexKey(session.executionNodeId, session.id), session);
+  }
+  return index;
+}
+
 export function resolvePinnedNativeSessionDisplay(
   pin: PinnedNativeSessionPreference,
   context: {
-    nativeSessions: readonly NativeSessionInfo[];
+    nativeSessions: ReadonlyMap<string, NativeSessionInfo> | readonly NativeSessionInfo[];
     copilotSession?: CopilotRuntimeSession | null;
     route: ShellRoute;
     nativeSessionParam: string;
     nativeNodeParam: string;
   },
 ): PinnedNativeSessionDisplay {
-  const session = context.nativeSessions.find(
-    (candidate) =>
-      candidate.id === pin.nativeSessionId && candidate.executionNodeId === pin.executionNodeId,
-  );
+  const session =
+    'get' in context.nativeSessions
+      ? context.nativeSessions.get(nativeSessionIndexKey(pin.executionNodeId, pin.nativeSessionId))
+      : context.nativeSessions.find(
+          (candidate) =>
+            candidate.id === pin.nativeSessionId &&
+            candidate.executionNodeId === pin.executionNodeId,
+        );
   const copilot = context.copilotSession;
   const copilotActive = Boolean(
     copilot && ['starting', 'running', 'reconnecting'].includes(copilot.status),

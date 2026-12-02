@@ -157,6 +157,7 @@ import {
   clampSidebarWidth,
   contentClassForRoute,
   DEFAULT_SIDEBAR_WIDTH,
+  indexNativeSessions,
   isCopilotShortcutKey,
   isPinnedNativeSessionVisible,
   navItemTitle,
@@ -275,16 +276,16 @@ export class FarmApp extends LitElement {
   @state() private nativeSessionParam = '';
   @state() private nativeNodeParam = '';
   @state() private pinnedSlots: PinnedWorkspacePreference[] = [];
-  @state() private pinnedNativeSessions: NativeSessionInfo[] = [];
+  @state() private pinnedNativeSessionsByKey: ReadonlyMap<string, NativeSessionInfo> = new Map();
   @state() private pinnedCopilotSession: CopilotRuntimeSession | null = null;
   @state() private globalFilters: GlobalFilters = { projects: [], machines: [] };
   @state() private tmuxWorkers: TmuxWorkerSummary[] = [];
   private readonly pinnedNativeSessionsQuery = new ResourceQueryController<NativeSessionListResult>(
     this,
     (state) => {
-      this.pinnedNativeSessions = this.pinnedNativeSessionsQuery.belongsToWorkspace
-        ? (state.data?.sessions ?? [])
-        : [];
+      this.pinnedNativeSessionsByKey = this.pinnedNativeSessionsQuery.belongsToWorkspace
+        ? indexNativeSessions(state.data?.sessions ?? [])
+        : new Map();
     },
   );
   private readonly pinnedCopilotQuery = new ResourceQueryController<CopilotStatusResult>(
@@ -493,7 +494,7 @@ export class FarmApp extends LitElement {
     if (!hasNativePins) {
       this.pinnedNativeSessionsQuery.setQuery(undefined);
       this.pinnedCopilotQuery.setQuery(undefined);
-      this.pinnedNativeSessions = [];
+      this.pinnedNativeSessionsByKey = new Map();
       this.pinnedCopilotSession = null;
       return;
     }
@@ -1872,7 +1873,7 @@ export class FarmApp extends LitElement {
 
   private renderPinnedNativeSessionShortcut(pin: PinnedNativeSessionPreference) {
     const view = resolvePinnedNativeSessionDisplay(pin, {
-      nativeSessions: this.pinnedNativeSessions,
+      nativeSessions: this.pinnedNativeSessionsByKey,
       copilotSession: this.pinnedCopilotSession,
       route: this.route,
       nativeSessionParam: this.nativeSessionParam,
