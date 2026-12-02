@@ -1,4 +1,4 @@
-import type { RunDecision, RunRecipeRunsForRunResult } from '@farmslot/protocol';
+import type { RunDecision } from '@farmslot/protocol';
 
 import {
   type ArtifactManifestEntry,
@@ -48,9 +48,17 @@ function stampPinnedTaskRelative(
   }));
 }
 
+export interface PinnedDiffRecordedEvidence {
+  report?: {
+    artifactBundle?: { bundleDigest?: string | null } | null;
+    artifactManifest: readonly ArtifactManifestEntry[];
+  } | null;
+}
+
 /**
  * Resolve pinned-snapshot rules for Companion's Run Diff screen.
  * When a `decisionId` or `bundleDigest` pin is present:
+ * - While `run` has not loaded yet, stay in a loading pinned state so no unpinned diff fetch runs.
  * - Never fall back to live slot workspace diff (`allowLiveWorkspaceDiff === false`).
  * - For `ready` decisions (open OR resolved), bind `gateDiffDecision` to that exact decision so
  *   `reviewSnapshot.diffPath` is loaded and verified against `diffHash` from the pinned bundle.
@@ -62,10 +70,25 @@ export function resolveRunDiffPinContext(input: {
   run: RunEvidenceSource | null | undefined;
   requestedDecisionId?: string | null;
   requestedBundleDigest?: string | null;
-  recordedEvidence?: RunRecipeRunsForRunResult['recordedEvidence'] | null;
+  recordedEvidence?: PinnedDiffRecordedEvidence | null;
   recipeLoaded: boolean;
   recipeError?: string | null;
 }): RunDiffPinContext {
+  const hasExplicitPin = Boolean(
+    input.requestedDecisionId?.trim() || input.requestedBundleDigest?.trim(),
+  );
+  if (!input.run && hasExplicitPin) {
+    return {
+      pin: { status: 'default' },
+      pinnedActive: true,
+      gateDiffDecision: null,
+      allowOpenGateDiff: false,
+      allowLiveWorkspaceDiff: false,
+      pinnedManifest: [],
+      loading: true,
+      unavailableReason: null,
+    };
+  }
   const pin = resolveRunEvidencePin(
     input.run,
     input.requestedDecisionId,

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
-import type { SlotView } from './slot-view.js';
-import type { SlotViewActivityTarget, SlotViewUrlSyncTarget } from './slot-view-url-effects.js';
+import type {
+  SlotViewActivityTarget,
+  SlotViewHashChangeTarget,
+  SlotViewUrlSyncTarget,
+} from './slot-view-url-effects.js';
 
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 mock.module('./slot-view-live-effects.js', {
@@ -131,7 +134,7 @@ test('slot-view ?tab=diff restores Branch Changes without eager diff load and re
   assert.equal(sourceView._sidebarOpen, true);
 
   // Hashchange updates ?tab=diff and Back even while initial file hydration (_fileUrlReady === false) is still pending.
-  const pendingHydrationView = {
+  const pendingHydrationView: SlotViewHashChangeTarget = {
     slotId: 'runner-1',
     isConnected: true,
     _fileUrlReady: false,
@@ -139,7 +142,7 @@ test('slot-view ?tab=diff restores Branch Changes without eager diff load and re
     _sidebarOpen: true,
     _historyOpen: false,
     _historyRunId: '',
-  } as unknown as SlotView;
+  };
   location.hash = '#slot/runner-1?tab=diff&history=1&historyRun=run-1';
   handleSlotViewHashChange(pendingHydrationView);
   assert.equal(pendingHydrationView._activity, 'changes');

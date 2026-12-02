@@ -233,10 +233,17 @@ export default function DiffViewerScreen() {
     ? requestedDiffPath
     : (diffArtifact?.path ?? '');
   const focusedFilePath = diffFocusedFilePathFromRequest(requestedDiffPath, manifest);
+  const pinnedGateDiffPath =
+    diffPin.gateDiffDecision?.payload?.kind === 'ready'
+      ? diffPin.gateDiffDecision.payload.prPackage?.reviewSnapshot?.diffPath?.trim()
+      : undefined;
+  const requestedOtherDiffArtifact =
+    requestedPathIsDiffArtifact &&
+    (!pinnedGateDiffPath || requestedDiffPath !== pinnedGateDiffPath);
   // An open gate (or an explicitly pinned ready gate, open or resolved) shows its retained
   // package diff verified by `diffHash`, before any inferred diff artifact.
   const gateDiff = useGateDiffContent(
-    diffPin.gateDiffDecision === null || selectedRecipeRun || requestedPathIsDiffArtifact
+    diffPin.gateDiffDecision === null || selectedRecipeRun || requestedOtherDiffArtifact
       ? null
       : run,
     diffPin.gateDiffDecision ?? undefined,

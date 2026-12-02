@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  RunArtifactBundleRef,
-  RunDecision,
-  RunRecipeRunsForRunResult,
-} from '@farmslot/protocol';
+import type { RunArtifactBundleRef, RunDecision } from '@farmslot/protocol';
 
 import type { RunEvidenceSource } from '../run-detail/run-evidence';
 
-import { buildPinnedDiffCockpitLinks, resolveRunDiffPinContext } from './pinned-run-diff';
+import {
+  buildPinnedDiffCockpitLinks,
+  type PinnedDiffRecordedEvidence,
+  resolveRunDiffPinContext,
+} from './pinned-run-diff';
 
 function bundleRef(bundleDigest: string, manifestDigest: string): RunArtifactBundleRef {
   return {
@@ -127,16 +127,12 @@ test('resolveRunDiffPinContext blocks live workspace and newer gate fallback for
   assert.deepEqual(loading.pinnedManifest, []);
 
   // Once the pinned report arrives, manifest is strictly the historical bundle's manifest stamped with its digest.
-  const recordedEvidence = {
-    artifactPrefix: 'artifacts/',
-    contractVersion: 1,
-    errors: [],
+  const recordedEvidence: PinnedDiffRecordedEvidence = {
     report: {
-      manifestDigest: 'manifest-old',
       artifactBundle: bundleRef(historicalDigest, 'manifest-old'),
       artifactManifest: [{ path: 'artifacts/old.patch', purpose: 'diff' }],
     },
-  } as unknown as RunRecipeRunsForRunResult['recordedEvidence'];
+  };
   const loaded = resolveRunDiffPinContext({
     run,
     requestedDecisionId: 'dec-old',
@@ -330,4 +326,35 @@ test('buildPinnedDiffCockpitLinks preserves evidenceDecision and bundleDigest ac
   assert.equal(links.compareFiles.pathname, '/workspace/run/[runId]/files');
   assert.equal(links.recipeFiles.pathname, '/workspace/run/[runId]/files');
   assert.equal(links.runEvidence.pathname, '/workspace/run/[runId]/evidence');
+});
+
+test('resolveRunDiffPinContext blocks unpinned reads while run is still loading on cold open', () => {
+  const byDecision = resolveRunDiffPinContext({
+    run: null,
+    requestedDecisionId: 'dec-hist',
+    requestedBundleDigest: null,
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(byDecision.pinnedActive, true);
+  assert.equal(byDecision.loading, true);
+  assert.equal(byDecision.allowLiveWorkspaceDiff, false);
+  assert.equal(byDecision.allowOpenGateDiff, false);
+  assert.equal(byDecision.gateDiffDecision, null);
+  assert.deepEqual(byDecision.pinnedManifest, []);
+  assert.equal(byDecision.unavailableReason, null);
+
+  const byBundle = resolveRunDiffPinContext({
+    run: undefined,
+    requestedDecisionId: null,
+    requestedBundleDigest: 'b'.repeat(64),
+    recordedEvidence: null,
+    recipeLoaded: false,
+  });
+  assert.equal(byBundle.pinnedActive, true);
+  assert.equal(byBundle.loading, true);
+  assert.equal(byBundle.allowLiveWorkspaceDiff, false);
+  assert.equal(byBundle.gateDiffDecision, null);
+  assert.deepEqual(byBundle.pinnedManifest, []);
+  assert.equal(byBundle.unavailableReason, null);
 });

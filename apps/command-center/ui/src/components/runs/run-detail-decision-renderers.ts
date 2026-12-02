@@ -225,10 +225,29 @@ function renderOutputEvidence(run: Run, context: RunDecisionRenderContext) {
       : nothing}`;
 }
 
-function renderReadReportLink(run: Run, reportPath: string, context: RunDecisionRenderContext) {
+export function outputReportHref(
+  runId: string,
+  reportPath: string,
+  pin?: { decisionId?: string; bundleDigest?: string },
+): string {
+  const params = new URLSearchParams({
+    artifactRun: runId,
+    artifact: reportPath,
+  });
+  if (pin?.decisionId) params.set('snapshotDecision', pin.decisionId);
+  if (pin?.bundleDigest) params.set('snapshotBundle', pin.bundleDigest);
+  return `#run/${runId}?${params.toString()}`;
+}
+
+function renderReadReportLink(
+  run: Run,
+  reportPath: string,
+  context: RunDecisionRenderContext,
+  pin?: { decisionId?: string; bundleDigest?: string },
+) {
   return html`<a
     class="evidence-link"
-    href=${`#run/${run.id}?artifactRun=${encodeURIComponent(run.id)}&artifact=${encodeURIComponent(reportPath)}`}
+    href=${outputReportHref(run.id, reportPath, pin)}
     @click=${(event: MouseEvent) => {
       if (context.openOutputReport) {
         event.preventDefault();
@@ -451,6 +470,14 @@ function renderOutputReviewDecisionSection(
   context: RunDecisionRenderContext,
 ) {
   const isResolved = Boolean(decision.resolvedAt);
+  const activePin = linkedRunEvidencePin(run);
+  const bundleDigest =
+    (activePin?.status === 'output-review' ? activePin.bundleDigest : undefined) ??
+    decisionBundleDigest(decision, run);
+  const reportPin =
+    isResolved || activePin?.status === 'output-review'
+      ? { decisionId: decision.id, ...(bundleDigest ? { bundleDigest } : {}) }
+      : undefined;
   return html`<section
     class="gate-section"
     data-testid=${isResolved ? 'retained-output-review-gate' : 'output-review-gate'}
@@ -471,7 +498,7 @@ function renderOutputReviewDecisionSection(
     <p>Report snapshot ${decision.payload.manifestDigest}</p>
     ${renderOutputEvidence(run, context)}
     <div class="evidence-actions">
-      ${renderReadReportLink(run, decision.payload.reportPath, context)}
+      ${renderReadReportLink(run, decision.payload.reportPath, context, reportPin)}
       ${!isResolved
         ? html`<button
               class="gate-action-btn evidence-link"

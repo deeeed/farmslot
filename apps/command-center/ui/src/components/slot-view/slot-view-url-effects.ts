@@ -36,7 +36,14 @@ import {
   slotViewHash,
 } from './slot-view-url-state.js';
 
-export function handleSlotViewHashChange(view: SlotView): void {
+export type SlotViewHashChangeTarget =
+  | SlotView
+  | (Pick<
+      SlotView,
+      'slotId' | 'isConnected' | '_activity' | '_sidebarOpen' | '_historyOpen' | '_historyRunId'
+    > & { _fileUrlReady: false });
+
+export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
   if (!isSlotViewHashForSlot(view.slotId)) return;
   // Hydrate URL-pinned history and sidebar activity even while initial file hydration is pending
   // so Back/Forward navigation to/from ?tab=diff is never overwritten when file hydration finishes.
@@ -127,7 +134,9 @@ export function restoreSlotViewActivityFromUrl(view: SlotViewActivityTarget): vo
 }
 
 /** Read ?history=1&historyRun=<id> from the current hash and apply. */
-export function restoreSlotViewHistoryFromUrl(view: SlotView): void {
+export function restoreSlotViewHistoryFromUrl(
+  view: Pick<SlotView, '_historyOpen' | '_historyRunId'>,
+): void {
   const wantOpen = getSlotViewHashParam('history') === '1';
   const wantRun = getSlotViewHashParam('historyRun') ?? '';
   if (view._historyOpen !== wantOpen) view._historyOpen = wantOpen;

@@ -7,6 +7,7 @@ import {
   decisionActionHelp,
   linkedPublicationGate,
   linkedRunEvidencePin,
+  outputReportHref,
   publicationGateWaitingTitle,
   retainedEvidenceGate,
 } from './run-detail-decision-renderers.js';
@@ -245,5 +246,18 @@ test('linkedRunEvidencePin routes output-review decisions cleanly and enforces a
       `#run/run-1?tab=diff&artifactSearch=contents&artifactFile=a.ts&artifactBundle=${digestA}`,
     ),
     undefined,
+  );
+
+  // Saved output review Read report link carries snapshotDecision and snapshotBundle pins.
+  assert.equal(
+    outputReportHref('run-1', 'artifacts/report.md', {
+      decisionId: 'out-rev-1',
+      bundleDigest: digestA,
+    }),
+    `#run/run-1?artifactRun=run-1&artifact=artifacts%2Freport.md&snapshotDecision=out-rev-1&snapshotBundle=${digestA}`,
+  );
+  assert.equal(
+    outputReportHref('run-1', 'artifacts/report.md'),
+    '#run/run-1?artifactRun=run-1&artifact=artifacts%2Freport.md',
   );
 });
