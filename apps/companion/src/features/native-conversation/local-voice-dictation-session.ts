@@ -78,13 +78,15 @@ export interface LocalVoiceDictationSessionState {
   modelState: DictationModelSnapshot | null;
 }
 
+export type DictationAppState = 'active' | 'inactive' | 'background';
+
 export interface LocalVoiceDictationContext {
   sessionScope: string;
   draft: string;
   editable: boolean;
   composerVisible: boolean;
   focused: boolean;
-  appActive?: boolean;
+  appState?: DictationAppState;
   canSendInput: boolean;
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
@@ -133,6 +135,7 @@ function joinDirUri(dirUri: string, filename: string): string {
 export interface LocalVoiceDictationSession {
   getState: () => LocalVoiceDictationSessionState;
   updateContext: (next: LocalVoiceDictationContext) => void;
+  handleAppStateChange: (nextAppState: DictationAppState) => void;
   initialize: () => Promise<void>;
   refreshModelState: () => Promise<DictationModelSnapshot>;
   sweepAbandonedTempFiles: () => Promise<number>;
@@ -331,7 +334,7 @@ export function createLocalVoiceDictationSession(
       !context.editable ||
       !context.composerVisible ||
       !context.focused ||
-      context.appActive === false ||
+      (context.appState !== undefined && context.appState !== 'active') ||
       context.attachModalOpen
     ) {
       return;
@@ -635,13 +638,28 @@ export function createLocalVoiceDictationSession(
     }
   }
 
+  function handleAppStateChange(nextAppState: DictationAppState): void {
+    context = { ...context, appState: nextAppState };
+    const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
+    if (!hasActiveDictation) return;
+    if (nextAppState === 'background') {
+      void discardActive();
+      return;
+    }
+    // On iOS, the system microphone permission alert briefly moves AppState to 'inactive'
+    // while phase === 'preparing' is awaiting ensurePermission(). Keep that flow alive so
+    // tapping Allow proceeds into recording, while still canceling active/starting recordings.
+    if (nextAppState === 'inactive' && (recording || inFlightStartAttempt !== null)) {
+      void discardActive();
+    }
+  }
+
   function updateContext(next: LocalVoiceDictationContext): void {
     const prev = context;
     context = next;
 
     const sessionChanged = prev.sessionScope !== next.sessionScope;
-    const lostVisibilityOrFocus =
-      !next.focused || !next.composerVisible || next.appActive === false;
+    const lostVisibilityOrFocus = !next.focused || !next.composerVisible;
     const modalOpened = next.attachModalOpen;
     const hasActiveDictation = recording || busy || isVoiceDictationActive(state.phase);
 
@@ -654,6 +672,11 @@ export function createLocalVoiceDictationSession(
 
     if ((lostVisibilityOrFocus || modalOpened) && hasActiveDictation) {
       void discardActive();
+      return;
+    }
+
+    if (next.appState && next.appState !== 'active' && hasActiveDictation) {
+      handleAppStateChange(next.appState);
       return;
     }
 
@@ -682,6 +705,7 @@ export function createLocalVoiceDictationSession(
   return {
     getState: () => state,
     updateContext,
+    handleAppStateChange,
     initialize,
     refreshModelState,
     sweepAbandonedTempFiles,

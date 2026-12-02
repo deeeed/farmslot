@@ -29,10 +29,17 @@ import {
 } from './local-voice-dictation';
 import {
   createLocalVoiceDictationSession,
+  type DictationAppState,
   type LocalVoiceDictationContext,
   type LocalVoiceDictationSession,
   type LocalVoiceDictationSessionState,
 } from './local-voice-dictation-session';
+
+function normalizeAppState(state: string | null | undefined): DictationAppState {
+  if (!state || state === 'active') return 'active';
+  if (state === 'inactive') return 'inactive';
+  return 'background';
+}
 
 export interface UseLocalVoiceDictationOptions {
   sessionScope: string;
@@ -102,8 +109,8 @@ export function useLocalVoiceDictation({
 
   const [sessionState, setSessionState] =
     useState<LocalVoiceDictationSessionState>(INITIAL_SESSION_STATE);
-  const [appActive, setAppActive] = useState<boolean>(
-    () => (AppState.currentState ?? 'active') === 'active',
+  const [appState, setAppState] = useState<DictationAppState>(() =>
+    normalizeAppState(AppState.currentState),
   );
 
   const buildContext = useCallback(
@@ -113,7 +120,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
-      appActive,
+      appState,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -132,7 +139,7 @@ export function useLocalVoiceDictation({
       editable,
       composerVisible,
       focused,
-      appActive,
+      appState,
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
@@ -187,12 +194,11 @@ export function useLocalVoiceDictation({
     const session = sessionRef.current!;
     void session.initialize();
     const subscription = AppState.addEventListener('change', (nextState: AppStateStatus) => {
-      const isForeground = nextState === 'active';
-      setAppActive(isForeground);
-      if (!isForeground) {
-        // ADR-033 foreground-only audio: release microphone immediately on background/screen lock.
-        void session.cancel();
-      }
+      const normalized = normalizeAppState(nextState);
+      setAppState(normalized);
+      // ADR-033 foreground-only audio: release microphone on background/lock, while keeping
+      // an in-progress OS microphone permission alert ('inactive' during 'preparing') alive.
+      session.handleAppStateChange(normalized);
     });
     return () => {
       subscription.remove();

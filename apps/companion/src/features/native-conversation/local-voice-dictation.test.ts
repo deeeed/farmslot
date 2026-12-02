@@ -774,22 +774,53 @@ test('formatStartRecordingError maps audio-studio v4 StartRecordingErrorCode val
   assert.equal(formatStartRecordingError('START_FAILED', ''), 'Could not start dictation.');
 });
 
-test('dictation configures Android voiceRecognition audioSource, maps v4 start errors, and stops when app leaves foreground', async () => {
+test('dictation configures Android voiceRecognition audioSource, maps v4 start errors, and handles AppState transitions cleanly', async () => {
   const h = createHarness();
   await h.session.initialize();
   await h.session.start();
   assert.deepEqual(h.startedConfigs[0]!.android, { audioSource: 'voiceRecognition' });
 
-  // App backgrounding / screen lock (AppState !== 'active') cancels recording immediately.
-  h.session.updateContext({ ...h.context, appActive: false });
+  // AppState 'inactive' while actively recording (e.g. Control Center / lock screen) cancels immediately.
+  h.session.handleAppStateChange('inactive');
   await Promise.resolve();
   assert.equal(h.session.getState().phase, 'idle');
   assert.equal(h.getStopCount(), 1);
   assert.equal(h.deletedFiles.length, 1);
 
-  // Refuses to start while app is backgrounded.
+  // AppState 'background' also cancels active recording and blocks new starts.
+  h.session.handleAppStateChange('active');
   await h.session.start();
-  assert.equal(h.startedConfigs.length, 1);
+  assert.equal(h.session.getState().phase, 'recording');
+  h.session.handleAppStateChange('background');
+  await Promise.resolve();
+  assert.equal(h.session.getState().phase, 'idle');
+  assert.equal(h.getStopCount(), 2);
+
+  await h.session.start();
+  assert.equal(h.startedConfigs.length, 2);
+
+  // iOS microphone permission alert sets AppState='inactive' while phase==='preparing':
+  // must NOT cancel so tapping Allow proceeds straight into recording.
+  const permGate = createDeferred<{ granted: boolean }>();
+  const firstUse = createHarness({
+    deps: {
+      ensurePermission: () => permGate.promise,
+    },
+  });
+  await firstUse.session.initialize();
+  const startPromise = firstUse.session.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(firstUse.session.getState().phase, 'preparing');
+
+  firstUse.session.handleAppStateChange('inactive');
+  assert.equal(firstUse.session.getState().phase, 'preparing');
+
+  firstUse.session.handleAppStateChange('active');
+  permGate.resolve({ granted: true });
+  await startPromise;
+  assert.equal(firstUse.session.getState().phase, 'recording');
+  assert.equal(firstUse.startedConfigs.length, 1);
+  await firstUse.session.dispose();
 
   // Typed v4 ONGOING_CALL rejection surfaces clear message without crashing.
   const callBlocked = createHarness({
