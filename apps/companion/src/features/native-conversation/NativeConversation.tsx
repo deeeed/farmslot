@@ -1,16 +1,21 @@
-import { Stack, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { Stack, useIsFocused, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import {
+  type CopilotStatusResult,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
+  Methods,
   resolveCompanionCardTarget,
 } from '@farmslot/protocol';
+import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
+import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
+import { resolveNativePickerSessionRoute } from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
@@ -79,6 +84,8 @@ function openCompanionCardTarget(
   }
 }
 
+const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+
 export function NativeConversation({
   params,
   embedded = false,
@@ -87,11 +94,35 @@ export function NativeConversation({
   embedded?: boolean;
 }) {
   const router = useRouter();
+  const focused = useIsFocused();
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
+  const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const access = useWorkspaceRenderAccess();
+  // Observe the shared copilot.status cache entry only while the standalone picker is focused
+  // so pushing a conversation over it never triggers background Co-Pilot status reads.
+  const observeCopilot = focused && !embedded && !params.sessionId && access === 'farm';
+  const liveCopilotObservation = useResourceQuery(observeCopilot ? copilotStatusQuery : undefined);
+  const lastFocusedCopilot = useRef<{
+    epoch: number;
+    observation: typeof liveCopilotObservation;
+  }>({ epoch: authorityEpoch, observation: liveCopilotObservation });
+  if (observeCopilot || lastFocusedCopilot.current.epoch !== authorityEpoch) {
+    lastFocusedCopilot.current = { epoch: authorityEpoch, observation: liveCopilotObservation };
+  }
+  const copilotObservation = observeCopilot
+    ? liveCopilotObservation
+    : lastFocusedCopilot.current.observation;
+  const copilotRuntime = copilotObservation.data?.session ?? null;
   const [openedMediaItem, setOpenedMediaItem] = useState<InteractiveMediaItem | null>(null);
   const screen = useNativeConversationController(params);
+  // Wait for a confirmed current Co-Pilot identity while connected (both cold load and stale refresh
+  // with no error) so stale offline cache cannot misroute taps; cached data remains visible for display.
+  const copilotIdentityPending =
+    observeCopilot &&
+    screen.viewModel.connected &&
+    !copilotObservation.error &&
+    (copilotObservation.status === 'loading' || copilotObservation.status === 'stale');
   const selected = screen.viewModel.session;
   const handleNavigateCard = useCallback(
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
@@ -135,6 +166,18 @@ export function NativeConversation({
     () => (access === 'farm' ? () => router.push('/(tabs)/settings') : undefined),
     [access, router],
   );
+  const handleOpenCopilot = useMemo(
+    () =>
+      access === 'farm'
+        ? () =>
+            router.push(
+              params.draft
+                ? { pathname: '/(tabs)/copilot', params: { draft: params.draft } }
+                : '/(tabs)/copilot',
+            )
+        : undefined,
+    [access, params.draft, router],
+  );
   useSharedViewSelection(
     useMemo(
       () => ({
@@ -174,15 +217,16 @@ export function NativeConversation({
           {...screen}
           embedded={embedded}
           selected={!!params.sessionId}
+          copilotNativeSession={copilotRuntime?.nativeSession}
+          copilotIdentityPending={copilotIdentityPending}
+          onOpenCopilot={handleOpenCopilot}
           onSelect={(session) =>
-            router.push({
-              pathname: '/native',
-              params: {
-                sessionId: session.id,
-                executionNodeId: session.executionNodeId,
-                ...(params.draft ? { draft: params.draft } : {}),
-              },
-            })
+            router.push(
+              resolveNativePickerSessionRoute(session, {
+                copilot: copilotRuntime,
+                draft: params.draft,
+              }),
+            )
           }
           onNavigateCard={handleNavigateCard}
           onOpenMediaItem={handleOpenMediaItem}
