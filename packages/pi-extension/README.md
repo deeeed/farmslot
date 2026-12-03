@@ -1,0 +1,99 @@
+# `@farmslot/pi-extension` (`pi-farmslot-v1`)
+
+Thin, versioned, optional extension for [`pi`](https://pi.dev) (`@earendil-works/pi-coding-agent` v1.7.0+) implementing the `pi-farmslot-v1` harness profile while keeping `pi-stock` vs `pi-farmslot-v1` vs `pi-farmslot-v1+subagent` strictly A/B-testable.
+
+## Capabilities
+
+1. **Compaction Task-Anchor Hook**
+   - Reads `$FARMSLOT_TASK_DIR` (or `$FARMSLOT_TASK_FILE`'s parent directory, or `<cwd>/.task/`) — `TASK.md`, `CHECKLIST.md` / `checklist-target.json`, `progress.json`, role-matched `SIGNAL.json` (deriving `<ROLE>-SIGNAL.json` for role checklists such as `REVIEW.md`), and `./mark` path.
+   - Injects a concise, strictly bounded (<2 KB UTF-8) task-anchor section on `before_agent_start` (via `event.systemPromptOptions.sections.farmslot_task_anchor` to preserve prompt caching) and immediately refreshes it before the next LLM request after `session_compact` and `session_tree` via the `context` hook. Auto-discovered `.task/` files require explicit project trust (`ctx.isProjectTrusted()`).
+   - Safe no-op outside a Farmslot task workspace.
+2. **Structured Farmslot Tools**
+   - `farmslot_task_status`: read-only structured snapshot of the current task workspace (`TASK.md` header, checklist progress, `progress.json`, active phase/step, recent `SIGNAL.json`, and mark command path).
+   - `farmslot_mark`: typed, shell-injection-safe wrapper around `<taskDir>/mark` (or `farmslot-agent mark <taskDir>` fallback) validating subcommands (`start`, `step`, `done`, `complete`, `blocked`, `no-change`, `wait`, `resume`, `note`, `phase`), accepting legacy `{ action }` compatibility arguments, requiring explicit project trust (`ctx.isProjectTrusted()`) or `$FARMSLOT_TASK_DIR` before running repo-local `./mark`, invoking via `spawn(..., { shell: false, detached: true })`, and terminating the child process group on abort or timeout.
+3. **Opt-In Bounded Read-Only Subagent (`FARMSLOT_PI_SUBAGENT=1`, OFF by default)**
+   - Disabled by default so baseline `pi-farmslot-v1` adds zero subagent prompt overhead.
+   - When enabled via `FARMSLOT_PI_SUBAGENT=1` or `--farmslot-subagent`, registers `farmslot_explore`:
+     - Hard recursion depth cap (`depth = 1`, enforced via `FARMSLOT_PI_SUBAGENT_DEPTH` and `--no-extensions`).
+     - In-process `dist/explore-guard.js` guard extension loaded into the child (`--no-extensions -e dist/explore-guard.js`) that enforces read-only tool allowlist (`read`, `grep`, `find`, `ls`), canonical workspace-root confinement BEFORE filesystem access (`tool_call`), and hard turn stopping BEFORE the next model request (`turn_end` + `ctx.abort()`).
+     - Disables ambient context/project files (`--no-context-files --no-approve --no-skills --no-prompt-templates --no-themes --no-mcp`) and wraps the query with a non-`@` literal prefix so `pi` never treats query text as `@file` attachments.
+     - Fails closed if the guard extension is missing, propagates model `stopReason: "error" | "aborted"` as tool failures, and caps output at 16 KB UTF-8.
+     - Optional `FARMSLOT_PI_EXPLORE_PROVIDER` / `FARMSLOT_PI_EXPLORE_MODEL` overrides allow choosing an independently configured provider/model when the parent session uses an extension-registered provider.
+
+## Loading in `pi` (A/B Evals vs Persistent Config)
+
+Load `@farmslot/pi-extension` standalone with `--no-extensions -e ...` rather than alongside internal Farmslot gateway observability extensions (which register their own slot-coupled `farmslot_mark` tool).
+
+### Per-run loading (recommended for A/B evals)
+
+```bash
+# 1. Baseline stock pi (harnessProfile: "pi-stock")
+pi --no-extensions -p "Solve the task"
+
+# 2. Extension enabled, subagent OFF (harnessProfile: "pi-farmslot-v1")
+EXT_PATH="$(farmslot-pi-extension path)"
+pi --no-extensions -e "$EXT_PATH" -p "Solve the task"
+
+# 3. Extension enabled + bounded read-only explore subagent (pi-farmslot-v1+subagent)
+FARMSLOT_PI_SUBAGENT=1 pi --no-extensions -e "$EXT_PATH" -p "Solve the task"
+# or via CLI flag:
+pi --no-extensions -e "$EXT_PATH" --farmslot-subagent -p "Solve the task"
+```
+
+You can also pass the package directory directly (`pi -e ./packages/pi-extension`) because `package.json` declares `"pi": { "extensions": ["./dist/extension.js"] }`.
+
+### Persistent installation in `pi` settings
+
+```bash
+# Personal settings (~/.pi/agent/settings.json)
+farmslot-pi-extension install
+
+# Project-local settings (.pi/settings.json)
+farmslot-pi-extension install --local
+
+# Preview command without modifying settings
+farmslot-pi-extension install --dry-run
+```
+
+## Mapping to `harnessProfile: "pi-farmslot-v1"`
+
+The package exports `PI_EXTENSION_PROFILE` and `resolvePiExtensionProfile(env?)` so eval runners and manifests record the exact active profile and capability flags:
+
+```ts
+import { PI_EXTENSION_PROFILE, resolvePiExtensionProfile } from '@farmslot/pi-extension';
+
+PI_EXTENSION_PROFILE.id; // 'pi-farmslot-v1'
+PI_EXTENSION_PROFILE.capabilities(process.env);
+// { compactionTaskAnchor: true, structuredTaskStatus: true, structuredMark: true, boundedExploreSubagent: false }
+
+resolvePiExtensionProfile({ FARMSLOT_PI_SUBAGENT: '1' }).variant;
+// 'pi-farmslot-v1+subagent'
+```
+
+## Source layout
+
+- `src/extension.ts` — Default `pi` extension factory (`(pi) => void`), tool registrations, `/farmslot-status` command, and lifecycle hooks (`session_start`, `before_agent_start`, `session_compact`, `session_tree`).
+- `src/task-workspace.ts` — Task workspace resolution, `TASK.md` / `CHECKLIST.md` / `checklist-target.json` / `progress.json` / `SIGNAL.json` inspection, and UTF-8 byte-bounded (<2 KB) task-anchor formatting.
+- `src/mark.ts` — Typed argv validation, trust checks, shell/option injection guards, and process-group-managed `spawn` runner for `./mark` and `farmslot-agent` fallback.
+- `src/explore.ts` — Opt-in bounded read-only `farmslot_explore` launcher with depth=1 cap, realpath workspace confinement, literal prompt framing, and turn/error/output enforcement.
+- `src/explore-guard.ts` — In-process `pi` guard extension loaded into `farmslot_explore` children to enforce tool/path confinement before filesystem access and turn caps before the next model request.
+- `src/profile.ts` — `PI_EXTENSION_PROFILE` metadata (version read from `package.json`) and `FARMSLOT_PI_SUBAGENT` capability resolution.
+- `src/pi-types.ts` — Dependency-free structural types matching `@earendil-works/pi-coding-agent` v1.7.0 `ExtensionAPI`.
+- `src/cli.ts` & `bin/farmslot-pi-extension.mjs` — Thin CLI helper (`path`, `print-args`, `profile`, `install`).
+- `test/*.test.ts` — Unit tests covering all hooks, tools, guardrails, real `farmslot-agent` execution, and credential-free offline `pi` RPC load verification.
+
+## Maintenance rules
+
+1. Keep this package strictly optional, public-safe (MIT), and free of runtime dependencies or gateway/service coupling.
+2. Never add host-provided `pi` packages (`@earendil-works/pi-*`, `typebox`) to `dependencies`; keep them optional `peerDependencies` (`"*"`) per `pi`'s package contract.
+3. Keep `farmslot_explore` strictly OFF by default so `pi-farmslot-v1` remains cleanly A/B-comparable against `pi-stock` and `pi-farmslot-v1+subagent`.
+4. Never shell out through `sh -c` or `shell: true` in `farmslot_mark` or `farmslot_explore`, and never execute untrusted repo-local `./mark` shims without explicit project trust or `$FARMSLOT_TASK_DIR`.
+5. Keep the compaction task anchor strictly under 2 KB UTF-8 regardless of input file sizes.
+
+## Local quality
+
+```bash
+yarn workspace @farmslot/pi-extension quality
+yarn workspace @farmslot/pi-extension build
+yarn workspace @farmslot/pi-extension test
+```
