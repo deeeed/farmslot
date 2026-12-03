@@ -125,4 +125,15 @@ actual="$(
 expected_native="$(cd "$WRAPPER_PKG/native" && pwd -P)/capture-helper"
 assert_eq "CAPTURE_HELPER_PATH unwraps wrapper shim" "$actual" "$expected_native"
 
+# 8. install.sh capture_helper_bin propagates CLONE to resolve_capture_helper_bin
+mkdir -p "$FAKE_REPO/scripts/lib"
+cp "$HELPER_LIB" "$FAKE_REPO/scripts/lib/capture-helper.sh"
+INSTALL_FN="$(awk '/^capture_helper_bin\(\)/,/^}/' "$REPO_ROOT/install.sh")"
+actual="$(
+  env -i PATH="$STUB_BIN:/usr/bin:/bin" HOME="$WORK/empty-home" \
+    CLONE="$FAKE_REPO" \
+    bash -c "${INSTALL_FN}; capture_helper_bin"
+)"
+assert_eq "install.sh capture_helper_bin resolves monorepo native binary" "$actual" "$MONOREPO_BIN"
+
 echo "[capture-helper-resolve] PASS"

@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- Import `capture-helper` v0.4.2 into the Farmslot monorepo as `@farmslot/capture-helper` with workspace-safe scripts (no implicit `postinstall` build during `yarn install`) and cross-platform JS test wiring.
-
 ## [0.4.2] - 2026-12-02
 
 ### Fixed

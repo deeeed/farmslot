@@ -323,6 +323,30 @@ const packages = [
       'scripts/lib/native-binary.js',
       'src/linux/x11-grabber.c',
     ],
+    strictPublishRequiredFiles: ['native/capture-helper', 'native/capture-helper.sha256'],
+    strictPublishCheck: (pkg) => {
+      if (process.platform !== 'darwin') {
+        return `${pkg.name} strict publish must run on macOS so the signed universal native binary is bundled.`;
+      }
+      const binaryPath = path.join('packages/capture-helper', 'native/capture-helper');
+      const archs = spawnSync('lipo', ['-archs', binaryPath], { encoding: 'utf8' });
+      const archText = archs.status === 0 ? archs.stdout.trim() : '';
+      if (!archText.includes('arm64') || !archText.includes('x86_64')) {
+        return `${pkg.name} native/capture-helper must be a universal binary (arm64 + x86_64), got: ${archText || 'unknown'}.`;
+      }
+      const ver = spawnSync(binaryPath, ['version', '--json'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      if (ver.status !== 0) {
+        return `${pkg.name} native/capture-helper version --json failed: ${ver.stderr || ver.stdout}`;
+      }
+      const parsed = JSON.parse(ver.stdout);
+      if (parsed.version !== pkg.version) {
+        return `${pkg.name} native/capture-helper reports version ${parsed.version}, expected ${pkg.version} (sync BuildInfo.swift before publishing).`;
+      }
+      return null;
+    },
     importCheck:
       "const m = await import('./packages/capture-helper/scripts/lib/native-binary.js'); if (typeof m.decidePostinstallOutcome !== 'function' || typeof m.isMonorepoWorkspace !== 'function') throw new Error('missing capture-helper native-binary exports');",
   },
@@ -426,6 +450,15 @@ function checkPackage(pkgSpec) {
       fail(`${pkg.name} is still private; keep this until final publish approval.`);
     if (!pkg.publishConfig || pkg.publishConfig.access !== 'public') {
       fail(`${pkg.name} strict publish requires publishConfig.access=public.`);
+    }
+    for (const file of pkgSpec.strictPublishRequiredFiles ?? []) {
+      if (!existsSync(path.join(pkgSpec.dir, file))) {
+        fail(`${pkg.name} strict publish required file missing from checkout: ${file}.`);
+      }
+    }
+    if (typeof pkgSpec.strictPublishCheck === 'function') {
+      const problem = pkgSpec.strictPublishCheck(pkg);
+      if (problem) fail(problem);
     }
   }
   if (requireChangelog) checkPublishChangelog(pkg, changelogPath);
@@ -578,7 +611,11 @@ function checkPack(pkgSpec) {
     .map((line) => JSON.parse(line))
     .filter((entry) => typeof entry.location === 'string')
     .map((entry) => entry.location);
-  for (const required of pkgSpec.packRequiredFiles ?? pkgSpec.requiredFiles) {
+  const requiredPackFiles = [
+    ...(pkgSpec.packRequiredFiles ?? pkgSpec.requiredFiles),
+    ...(strictPublish ? (pkgSpec.strictPublishRequiredFiles ?? []) : []),
+  ];
+  for (const required of requiredPackFiles) {
     if (!files.includes(required)) fail(`${pkgSpec.name} pack output missing ${required}.`);
   }
   const forbidden = files.filter(

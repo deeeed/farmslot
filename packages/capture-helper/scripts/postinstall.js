@@ -20,8 +20,8 @@ const root = join(__dirname, '..');
 
 // In the Farmslot monorepo workspace, never compile Swift/C or touch the network during
 // `yarn install`. Native builds run explicitly via `yarn workspace @farmslot/capture-helper build:native`
-// or `install.sh`.
-if (isMonorepoWorkspace(root)) {
+// (macOS), `yarn workspace @farmslot/capture-helper build:linux` (Linux), or `install.sh`.
+if (isMonorepoWorkspace(root) && !process.env.CAPTURE_HELPER_FORCE_BUILD) {
   process.exit(0);
 }
 
@@ -56,9 +56,10 @@ if (swiftAvailable) {
     if (releaseBin) {
       mkdirSync(dirname(nativeBin), { recursive: true });
       copyFileSync(releaseBin, nativeBin);
-      try {
-        spawnSync(join(root, 'scripts', 'sign-macos-binary.sh'), [nativeBin], { stdio: 'inherit' });
-      } catch {
+      const sign = spawnSync(join(root, 'scripts', 'sign-macos-binary.sh'), [nativeBin], {
+        stdio: 'inherit',
+      });
+      if (sign.status !== 0) {
         spawnSync('codesign', ['-s', '-', '--force', '--options', 'runtime', nativeBin], {
           stdio: 'ignore',
         });

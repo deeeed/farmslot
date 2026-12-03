@@ -21,8 +21,8 @@ command -v node >/dev/null 2>&1 || die "node not found on PATH"
 
 run_linux() {
   if [ -z "${CAPTURE_HELPER:-}" ] && [ ! -x "$ROOT/native/x11-grabber" ]; then
-    log "building x11-grabber (postinstall)"
-    node "$ROOT/scripts/postinstall.js" || true
+    log "building x11-grabber (build:linux)"
+    CAPTURE_HELPER_FORCE_BUILD=1 node "$ROOT/scripts/postinstall.js" || true
     [ -x "$ROOT/native/x11-grabber" ] || die "x11-grabber not built — run: bash scripts/setup-linux-node.sh"
   fi
 

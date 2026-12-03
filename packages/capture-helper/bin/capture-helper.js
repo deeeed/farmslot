@@ -6,6 +6,7 @@ const os = require('node:os');
 const https = require('node:https');
 const {
   assessNativeBinary,
+  binaryWorks,
   teachMessage,
   wrapperDoctorHuman,
   wrapperDoctorPayload,
@@ -86,7 +87,7 @@ function resolveDarwinBinary() {
   const packageAssessment = assessNativeBinary(ROOT, packageNative);
 
   for (const { key, path } of envOverrideCandidates()) {
-    const overrideAssessment = assessNativeBinary(ROOT, path);
+    const overrideAssessment = path === packageNative ? packageAssessment : binaryWorks(path);
     if (overrideAssessment.ok) return { ok: true, path };
     if (packageAssessment.ok) {
       return {
@@ -119,7 +120,7 @@ function resolveDarwinBinary() {
   let lastAssessment = packageAssessment;
   for (const candidate of candidates) {
     if (!existsSync(candidate)) continue;
-    const assessment = assessNativeBinary(ROOT, candidate);
+    const assessment = binaryWorks(candidate);
     if (assessment.ok) return { ok: true, path: candidate };
     lastAssessment = assessment;
   }

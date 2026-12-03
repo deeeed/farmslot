@@ -365,8 +365,8 @@ capture_helper_bin() {
   local helper_script="${CLONE:-}/scripts/lib/capture-helper.sh"
   [ -f "$helper_script" ] || return 1
   # shellcheck disable=SC1090
-  FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$CLONE" . "$helper_script"
-  resolve_capture_helper_bin
+  . "$helper_script"
+  FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$CLONE" resolve_capture_helper_bin
 }
 
 capture_helper_doctor() {

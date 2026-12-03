@@ -137,6 +137,62 @@ setInterval(() => {}, 1000);
   }
 });
 
+test('wrapper honors external CAPTURE_HELPER_PATH even when bundled checksum differs', async (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('darwin wrapper override resolution applies on macOS only');
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), 'capture-helper-override-'));
+  try {
+    mkdirSync(join(root, 'bin'), { recursive: true });
+    mkdirSync(join(root, 'native'), { recursive: true });
+    mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+    copyFileSync(
+      join(__dirname, '..', '..', 'bin', 'capture-helper.js'),
+      join(root, 'bin', 'capture-helper.js'),
+    );
+    copyFileSync(
+      join(__dirname, '..', 'lib', 'native-binary.js'),
+      join(root, 'scripts', 'lib', 'native-binary.js'),
+    );
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ name: '@farmslot/capture-helper', version: '0.0.0-test' }),
+    );
+    const bundled = join(root, 'native', 'capture-helper');
+    writeFileSync(bundled, '#!/bin/sh\nprintf \'{"version":"bundled"}\\n\'\n');
+    chmodSync(bundled, 0o755);
+    writeFileSync(join(root, 'native', 'capture-helper.sha256'), `${'0'.repeat(64)}\n`);
+
+    const external = join(root, 'external-capture-helper');
+    writeFileSync(external, '#!/bin/sh\nprintf \'{"version":"external-override"}\\n\'\n');
+    chmodSync(external, 0o755);
+
+    const child = spawn(
+      process.execPath,
+      [join(root, 'bin', 'capture-helper.js'), 'version', '--no-update-check'],
+      {
+        env: {
+          ...process.env,
+          CAPTURE_HELPER_PATH: external,
+          CAPTURE_HELPER_SKIP_UPDATE_CHECK: '1',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+    let stdout = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    const exit = await waitForExit(child, 3000);
+    assert.deepEqual(exit, { code: 0, signal: null });
+    assert.match(stdout, /external-override/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 async function waitFor(predicate, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {

@@ -1,5 +1,5 @@
 const { existsSync, readFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { basename, dirname, join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 
@@ -155,11 +155,12 @@ function assessNativeBinary(root, binaryPath) {
 }
 
 function isMonorepoWorkspace(root) {
+  if (basename(dirname(root)) !== 'packages') return false;
   const repoManifestPath = join(root, '..', '..', 'package.json');
   if (!existsSync(repoManifestPath)) return false;
   try {
     const manifest = JSON.parse(readFileSync(repoManifestPath, 'utf8'));
-    return manifest?.name === 'farmslot' && Array.isArray(manifest?.workspaces);
+    return Array.isArray(manifest?.workspaces);
   } catch {
     return false;
   }

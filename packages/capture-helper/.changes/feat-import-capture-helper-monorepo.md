@@ -1,0 +1,1 @@
+- Import `capture-helper` v0.4.2 into the Farmslot monorepo as `@farmslot/capture-helper` with workspace-safe scripts (no implicit `postinstall` build during `yarn install`), cross-platform JS tests, and strict publish readiness validation.

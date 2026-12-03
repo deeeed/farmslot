@@ -13,6 +13,7 @@
     "bin/",
     "native/",
     "Sources/",
+    "Tests/",
     "src/",
     "Package.swift",
     "README.md",
@@ -27,6 +28,7 @@
   ],
   "scripts": {
     "build:native": "bash scripts/build.sh",
+    "build:linux": "CAPTURE_HELPER_FORCE_BUILD=1 node scripts/postinstall.js",
     "typecheck": "node --check bin/capture-helper.js && node --check bin/backend.js && node --check bin/platforms/linux.js && node --check scripts/lib/native-binary.js && node --check scripts/postinstall.js",
     "test": "node --test scripts/test/*.test.js",
     "test:js": "node --test scripts/test/*.test.js",

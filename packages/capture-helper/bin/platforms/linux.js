@@ -251,7 +251,7 @@ module.exports = {
   ffmpegRequired: true,
   grabberBin: GRABBER,
   grabberMissingHint:
-    'native grabber not built; run scripts/postinstall.js (needs gcc + libxcomposite-dev libxdamage-dev libxfixes-dev libxext-dev)',
+    'native grabber not built; run CAPTURE_HELPER_FORCE_BUILD=1 node scripts/postinstall.js (needs gcc + libxcomposite-dev libxdamage-dev libxfixes-dev libxext-dev)',
   env: ENV,
   readinessChecks,
   openFile,

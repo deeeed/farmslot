@@ -1377,6 +1377,31 @@ final class CaptureHelperTests: XCTestCase {
         return candidates[0]
     }
 
+    func testRecordRefusesDirectoryOutputWithoutDeletingIt() throws {
+        let parentDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("capture-helper-dir-guard-\(UUID().uuidString)")
+        let dir = parentDir.appendingPathComponent("existing-output-dir")
+        let sentinel = dir.appendingPathComponent("keep.txt")
+        let lockPath = parentDir.appendingPathComponent("access.lock").path
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: sentinel)
+        defer { try? FileManager.default.removeItem(at: parentDir) }
+
+        var env = ProcessInfo.processInfo.environment
+        env["CAPTURE_HELPER_NO_BROKER"] = "1"
+        env["CAPTURE_HELPER_TEST_ACCESS_PATH"] = lockPath
+        let result = try runCommand(
+            executableURL: helperURL(),
+            arguments: ["record", "--window-id", "1", "--output", dir.path],
+            environment: env
+        )
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sentinel.path))
+        let event = try parseLastJSONLine(result.stderr)
+        XCTAssertEqual(event["code"] as? String, "record_failed")
+        XCTAssertTrue((event["message"] as? String ?? "").contains("is a directory"))
+    }
+
     private func parseJSONEvents(_ text: String) throws -> [[String: Any]] {
         try text.split(separator: "\n")
             .filter { $0.hasPrefix("{") }.map { try parseJSONObject(String($0)) }

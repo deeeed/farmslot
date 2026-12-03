@@ -71,6 +71,20 @@ enum ActiveRecordingPaths {
     }
 }
 
+private func removeExistingRegularFile(
+    atPath path: String,
+    label: String,
+    fm: FileManager,
+    makeError: (String) -> CaptureError = { CaptureError.recordFailed($0) }
+) throws {
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: path, isDirectory: &isDir) else { return }
+    if isDir.boolValue {
+        throw makeError("\(label) is a directory: \(path)")
+    }
+    try fm.removeItem(atPath: path)
+}
+
 func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     guard let outputPath = config.outputPath else {
         throw CaptureError.targetRequired("record requires --output PATH")
@@ -93,11 +107,9 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     if !fm.fileExists(atPath: outputDir) {
         try fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
     }
-    if fm.fileExists(atPath: outputURL.path) {
-        try fm.removeItem(at: outputURL)
-    }
+    try removeExistingRegularFile(atPath: outputURL.path, label: "output path", fm: fm)
     let priorTiming = outputURL.path + ".timing.json"
-    if fm.fileExists(atPath: priorTiming) { try fm.removeItem(atPath: priorTiming) }
+    try removeExistingRegularFile(atPath: priorTiming, label: "timing sidecar path", fm: fm)
 
     let source: RecordSource
     var start: [String: Any] = ["type": "record_start", "engine": "native", "output": outputPath]
@@ -455,9 +467,12 @@ private final class NativeRecordDelegate: NSObject, SCStreamOutput, SCStreamDele
         if !fm.fileExists(atPath: outputDir) {
             try fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
         }
-        if fm.fileExists(atPath: snapshotURL.path) {
-            try fm.removeItem(at: snapshotURL)
-        }
+        try removeExistingRegularFile(
+            atPath: snapshotURL.path,
+            label: "snapshot output path",
+            fm: fm,
+            makeError: { CaptureError.snapshotFailed($0) }
+        )
 
         let png = try pngDataFromBgraPixelBuffer(pixelBuffer)
         try png.write(to: snapshotURL, options: .atomic)

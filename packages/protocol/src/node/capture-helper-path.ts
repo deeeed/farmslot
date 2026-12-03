@@ -72,6 +72,7 @@ function workspaceNativeCandidates(): string[] {
     return [
       join(explicitRepoRoot, 'packages/capture-helper/native/capture-helper'),
       join(explicitRepoRoot, 'node_modules/@farmslot/capture-helper/native/capture-helper'),
+      join(explicitRepoRoot, 'node_modules/@siteed/capture-helper/native/capture-helper'),
     ];
   }
 
@@ -85,6 +86,7 @@ function workspaceNativeCandidates(): string[] {
     return [
       join(repoRoot, 'packages/capture-helper/native/capture-helper'),
       join(repoRoot, 'node_modules/@farmslot/capture-helper/native/capture-helper'),
+      join(repoRoot, 'node_modules/@siteed/capture-helper/native/capture-helper'),
     ];
   }
 
@@ -95,6 +97,7 @@ function workspaceNativeCandidates(): string[] {
       candidates.unshift(
         join(dirname(grandParent), 'packages/capture-helper/native/capture-helper'),
       );
+      candidates.push(join(grandParent, '@siteed/capture-helper/native/capture-helper'));
     }
     return candidates;
   }
