@@ -61,6 +61,7 @@ import { getAllSessions, initChatStore } from './chat/chat-store.js';
 import { initCopilotObserver, routeEventToObserver } from './chat/copilot-observer.js';
 import { initCIMonitor } from './ci-monitor/service.js';
 import { initCopilotRuntime } from './copilot-runtime/controller.js';
+import { loadGatewayEnvFiles } from './core/env-loader.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
 import { extractCertSanEntries, loadGatewayTlsMaterial } from './core/gateway-tls.js';
 import { isGatewayTestProcess } from './core/isolated-test-path.js';
@@ -340,51 +341,24 @@ async function main(): Promise<void> {
     void shutdown(143);
   });
 
-  // Load env files from farmslot root — force-override existing env vars
-  // (Node --env-file won't override, causing stale values after tsx watch reload).
-  // Checkout files contain bind and node settings. Gateway identity is read
-  // from the credential store, never imported from an environment secret.
-  for (const name of ['.env']) {
-    const envPath = resolve(farmslotRoot(), name);
-    try {
-      const content = readFileSync(envPath, 'utf-8');
-      for (const line of content.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx < 0) continue;
-        const key = trimmed.slice(0, eqIdx).trim();
-        const value = trimmed.slice(eqIdx + 1).trim();
-        if (key === 'FARMSLOT_HOME' && pinnedFarmslotHome) {
-          if (value && value !== pinnedFarmslotHome) {
-            console.warn(
-              `[env] ignoring FARMSLOT_HOME=${value} from ${envPath}; keeping pinned FARMSLOT_HOME=${pinnedFarmslotHome}`,
-            );
-          }
-          continue;
-        }
-        if (key === 'GATEWAY_HOST' && pinnedGatewayHost) {
-          if (value && value !== pinnedGatewayHost) {
-            console.warn(
-              `[env] ignoring GATEWAY_HOST=${value} from ${envPath}; keeping pinned GATEWAY_HOST=${pinnedGatewayHost}`,
-            );
-          }
-          continue;
-        }
-        process.env[key] = value;
-      }
-      console.log(`[env] loaded ${envPath}`);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') {
-        console.warn(
-          `[env] ${envPath} not found — should be configured (see ${name}.sample if available)`,
-        );
-      } else {
-        console.warn(`[env] failed to load ${envPath}: ${(err as Error).message}`);
-      }
-    }
-  }
+  // Load env files from farmslot root, then $FARMSLOT_HOME/.env as a per-instance overlay
+  // — force-overriding existing env vars (Node --env-file won't override, causing stale
+  // values after tsx watch reload). Checkout files contain bind and node settings; home
+  // overlays hold per-instance secrets. Gateway identity is read from the credential store,
+  // never imported from an environment secret.
+  loadGatewayEnvFiles({
+    rootDir: farmslotRoot(),
+    homeDir: (env) => farmslotHome(env),
+    env: process.env,
+    pinnedFarmslotHome,
+    pinnedGatewayHost,
+    pinnedGatewayPort: String(PORT),
+  });
+  // Re-validate pressure admission env settings after applying .env overlays so
+  // typos in checkout or home .env fail loud before binding.
+  assertHostPressureAdmissionEnvValid();
+  assertDispatchPressureAdmissionEnvValid();
+  assertPressureAdmissionConfigValid();
 
   const gatewayAuthRuntime = createGatewayAuthRuntime();
   const host =
