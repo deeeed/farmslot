@@ -5,6 +5,11 @@ import {
   type ChatAbortResult,
   ChatMethods,
   type ChatSendResult,
+  type CopilotMemoryAppendParams,
+  type CopilotMemoryAppendResult,
+  type CopilotMemoryGetResult,
+  type CopilotMemorySetParams,
+  type CopilotMemorySetResult,
   CopilotRuntimeMethods,
   type CopilotRuntimeSession,
   type CopilotSoulGetResult,
@@ -13,6 +18,7 @@ import {
   type CopilotStartParams,
   type CopilotStatusResult,
   Events,
+  MAX_COPILOT_MEMORY_BYTES,
   MAX_COPILOT_SOUL_BYTES,
   Methods,
 } from '../src/index.js';
@@ -25,6 +31,9 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
     stop: 'copilot.stop',
     soulGet: 'copilot.soul.get',
     soulSet: 'copilot.soul.set',
+    memoryGet: 'copilot.memory.get',
+    memorySet: 'copilot.memory.set',
+    memoryAppend: 'copilot.memory.append',
   });
   assert.equal(CopilotRuntimeMethods.status, Methods.COPILOT_STATUS);
   assert.equal(CopilotRuntimeMethods.configure, Methods.COPILOT_CONFIGURE);
@@ -32,7 +41,11 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
   assert.equal(CopilotRuntimeMethods.stop, Methods.COPILOT_STOP);
   assert.equal(CopilotRuntimeMethods.soulGet, Methods.COPILOT_SOUL_GET);
   assert.equal(CopilotRuntimeMethods.soulSet, Methods.COPILOT_SOUL_SET);
+  assert.equal(CopilotRuntimeMethods.memoryGet, Methods.COPILOT_MEMORY_GET);
+  assert.equal(CopilotRuntimeMethods.memorySet, Methods.COPILOT_MEMORY_SET);
+  assert.equal(CopilotRuntimeMethods.memoryAppend, Methods.COPILOT_MEMORY_APPEND);
   assert.equal(MAX_COPILOT_SOUL_BYTES, 16 * 1024);
+  assert.equal(MAX_COPILOT_MEMORY_BYTES, 4096);
   const soulGet: CopilotSoulGetResult = {
     path: '/home/operator/.farmslot/state/copilot-runtime/SOUL.md',
     content: '# Soul',
@@ -49,6 +62,39 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
   assert.equal(soulSetParams.content, soulSetResult.content);
   assert.equal(soulSetResult.bootstrapRefreshed, true);
   assert.equal(soulSetResult.restartRecommended, true);
+  const memoryGet: CopilotMemoryGetResult = {
+    path: '/home/operator/.farmslot/state/copilot-runtime/MEMORY.md',
+    enabled: false,
+    content: '',
+    byteLength: 0,
+    maxBytes: MAX_COPILOT_MEMORY_BYTES,
+  };
+  const memorySetParams: CopilotMemorySetParams = {
+    enabled: true,
+    content: '## Preferences\n- Keep answers concise.\n',
+  };
+  const memorySetResult: CopilotMemorySetResult = {
+    ...memoryGet,
+    enabled: true,
+    content: memorySetParams.content ?? '',
+    byteLength: Buffer.byteLength(memorySetParams.content ?? '', 'utf8'),
+    updatedAt: '2026-12-03T00:00:00.000Z',
+    bootstrapRefreshed: true,
+    restartRecommended: true,
+  };
+  const memoryAppendParams: CopilotMemoryAppendParams = {
+    entry: 'Prefer macpro for canary builds.',
+    section: 'Preferences',
+  };
+  const memoryAppendResult: CopilotMemoryAppendResult = {
+    ...memorySetResult,
+    appended: true,
+    duplicate: false,
+  };
+  assert.equal(memorySetResult.enabled, true);
+  assert.equal(memoryAppendParams.section, 'Preferences');
+  assert.equal(memoryAppendResult.appended, true);
+  assert.equal(memoryAppendResult.duplicate, false);
   assert.equal('send' in ChatMethods, false);
   assert.equal(ChatMethods.archive, 'chat.archive');
   assert.equal('abort' in ChatMethods, false);

@@ -177,3 +177,64 @@ test('sanitizeRepoIdentity strips embedded URL credentials and preserves SSH rem
   );
   assert.equal(sanitizeRepoIdentity('   '), undefined);
 });
+
+test('bootstrap brief injects Operator Memory right after SOUL.md only when enabled and non-empty', () => {
+  const baseInput = {
+    generatedAt: '2026-12-03T00:00:00.000Z',
+    gatewayPort: '8844',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'sandboxed',
+    },
+    checkout: testCheckout('/operator/farmslot'),
+    savedMemory: '',
+    monitoringPaths: {
+      home: '/home/operator/.farmslot',
+      logsDir: '/home/operator/.farmslot/state/logs',
+      extraLogDirs: [],
+      runArchiveDir: '/home/operator/.farmslot/data/run-archive',
+      copilotRuntimeDir: '/home/operator/.farmslot/state/copilot-runtime',
+      projectsDir: '/home/operator/.farmslot/projects',
+      poolDir: '/home/operator/.farmslot/pool',
+    },
+  };
+
+  // Disabled -> completely omitted even when content exists.
+  const disabledBrief = buildCopilotBootstrapBrief({
+    ...baseInput,
+    operatorMemory: { enabled: false, content: '## Preferences\n- Hidden preference.\n' },
+  });
+  assert.doesNotMatch(disabledBrief, /## Operator Memory \(Curated\)/);
+  assert.doesNotMatch(disabledBrief, /Hidden preference/);
+  assert.doesNotMatch(disabledBrief, /MEMORY\.md/);
+
+  // Enabled but empty -> section omitted.
+  const emptyBrief = buildCopilotBootstrapBrief({
+    ...baseInput,
+    operatorMemory: { enabled: true, content: '   \n  ' },
+  });
+  assert.doesNotMatch(emptyBrief, /## Operator Memory \(Curated\)/);
+
+  // Enabled and non-empty -> injected right after SOUL.md and before Runtime identity, with secret redaction.
+  const enabledBrief = buildCopilotBootstrapBrief({
+    ...baseInput,
+    operatorMemory: {
+      enabled: true,
+      content: '## Preferences\n- Prefer macpro.\n- leaked sk-1234567890abcdef\n',
+    },
+  });
+  const soulIdx = enabledBrief.indexOf('## Co-Pilot Soul (SOUL.md)');
+  const memIdx = enabledBrief.indexOf('## Operator Memory (Curated)');
+  const runtimeIdx = enabledBrief.indexOf('## Runtime identity');
+  assert.ok(soulIdx > 0 && memIdx > soulIdx && memIdx < runtimeIdx);
+  assert.match(enabledBrief, /copilot\.memory\.append/);
+  assert.match(enabledBrief, /copilot\.memory\.set/);
+  assert.match(enabledBrief, /Never save secrets/);
+  assert.match(enabledBrief, /Prefer macpro\./);
+  assert.doesNotMatch(enabledBrief, /sk-1234567890abcdef/);
+  assert.match(
+    enabledBrief,
+    /"memoryPath": "\/home\/operator\/\.farmslot\/state\/copilot-runtime\/MEMORY\.md"/,
+  );
+});

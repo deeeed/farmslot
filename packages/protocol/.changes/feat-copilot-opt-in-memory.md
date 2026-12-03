@@ -1,0 +1,1 @@
+- Add typed `copilot.memory.get`, `copilot.memory.set`, and `copilot.memory.append` RPC methods, contracts, `MAX_COPILOT_MEMORY_BYTES` (4096), and memory-only client-cache registration for opt-in curated Co-Pilot memory (`MEMORY.md`).

@@ -8,6 +8,11 @@ import {
   type CopilotConfigureParams,
   type CopilotConfigureResult,
   type CopilotDelivery,
+  type CopilotMemoryAppendParams,
+  type CopilotMemoryAppendResult,
+  type CopilotMemoryGetResult,
+  type CopilotMemorySetParams,
+  type CopilotMemorySetResult,
   type CopilotRuntimeSession,
   type CopilotSoulGetResult,
   type CopilotSoulSetParams,
@@ -60,6 +65,7 @@ import {
   validateCopilotUnavailablePolicy,
 } from './launcher.js';
 import { inspectCopilotCheckout } from './live-fix-policy.js';
+import { appendCopilotMemory, readCopilotMemory, writeCopilotMemory } from './memory.js';
 import { buildCopilotWorkloadSnapshot, type WorkloadResourceInput } from './resource-policy.js';
 import {
   type CopilotAuditRecord,
@@ -813,33 +819,9 @@ export class CopilotRuntimeController {
       authorize();
       const result = await writeCopilotSoul(this.store, params);
       resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
-      const session = this.persisted?.session;
-      let bootstrapRefreshed = true;
-      let checkout = session?.checkout;
-      try {
-        checkout ??= await this.inspectCheckout(this.checkout);
-        const resolved = session
-          ? { runner: session.runner, model: session.model }
-          : resolveCopilotRunner();
-        const brief = await this.buildBootstrap({
-          runtime: {
-            runner: resolved.runner,
-            model: resolved.model,
-            safetyTier: session?.safetyTier ?? initialSafetyTier(),
-            ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
-          },
-          checkout,
-          store: this.store,
-        });
-        await this.store.writeBootstrap(brief);
-      } catch (error) {
-        bootstrapRefreshed = false;
-        console.warn(
-          '[copilot] SOUL.md saved, but failed to refresh bootstrap.md:',
-          error instanceof Error ? error.message : String(error),
-        );
-      }
-      await this.auditSoulUpdate(
+      const { bootstrapRefreshed, checkout } = await this.refreshBootstrap('SOUL.md');
+      await this.auditConfigUpdate(
+        'soul-update',
         {
           reset: Boolean(params.reset),
           isCustom: result.isCustom,
@@ -851,18 +833,105 @@ export class CopilotRuntimeController {
       return { ...result, bootstrapRefreshed };
     });
   }
-  private async auditSoulUpdate(
+  async getMemory(): Promise<CopilotMemoryGetResult> {
+    await this.initialize();
+    return readCopilotMemory(this.store);
+  }
+  async setMemory(
+    params: CopilotMemorySetParams,
+    authorize: () => void = () => {},
+  ): Promise<CopilotMemorySetResult> {
+    await this.initialize();
+    return this.enqueueBootstrapWrite(async () => {
+      authorize();
+      const result = await writeCopilotMemory(this.store, params);
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+      const { bootstrapRefreshed, checkout } = await this.refreshBootstrap('MEMORY.md');
+      await this.auditConfigUpdate(
+        'memory-update',
+        {
+          operation: 'set',
+          enabled: result.enabled,
+          updatedContent: params.content !== undefined,
+          bootstrapRefreshed,
+          bytes: result.byteLength,
+        },
+        checkout,
+      );
+      return { ...result, bootstrapRefreshed };
+    });
+  }
+  async appendMemory(
+    params: CopilotMemoryAppendParams,
+    authorize: () => void = () => {},
+  ): Promise<CopilotMemoryAppendResult> {
+    await this.initialize();
+    return this.enqueueBootstrapWrite(async () => {
+      authorize();
+      const result = await appendCopilotMemory(this.store, params);
+      if (result.duplicate) {
+        return result;
+      }
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+      const { bootstrapRefreshed, checkout } = await this.refreshBootstrap('MEMORY.md');
+      await this.auditConfigUpdate(
+        'memory-update',
+        {
+          operation: 'append',
+          enabled: result.enabled,
+          hasSection: Boolean(params.section?.trim()),
+          bootstrapRefreshed,
+          bytes: result.byteLength,
+        },
+        checkout,
+      );
+      return { ...result, bootstrapRefreshed };
+    });
+  }
+  private async refreshBootstrap(
+    label: string,
+  ): Promise<{ bootstrapRefreshed: boolean; checkout?: CopilotCheckoutIdentity }> {
+    const session = this.persisted?.session;
+    let bootstrapRefreshed = true;
+    let checkout = session?.checkout;
+    try {
+      checkout ??= await this.inspectCheckout(this.checkout);
+      const resolved = session
+        ? { runner: session.runner, model: session.model }
+        : resolveCopilotRunner();
+      const brief = await this.buildBootstrap({
+        runtime: {
+          runner: resolved.runner,
+          model: resolved.model,
+          safetyTier: session?.safetyTier ?? initialSafetyTier(),
+          ...(session?.nativeSession ? { nativeSession: session.nativeSession } : {}),
+        },
+        checkout,
+        store: this.store,
+      });
+      await this.store.writeBootstrap(brief);
+    } catch (error) {
+      bootstrapRefreshed = false;
+      console.warn(
+        `[copilot] ${label} saved, but failed to refresh bootstrap.md:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    return { bootstrapRefreshed, checkout };
+  }
+  private async auditConfigUpdate(
+    action: 'soul-update' | 'memory-update',
     detail: Record<string, unknown>,
     checkout?: CopilotCheckoutIdentity,
   ): Promise<void> {
     if (this.persisted?.session) {
-      await this.audit('soul-update', detail);
+      await this.audit(action, detail);
       return;
     }
     await this.store.appendAudit({
       id: randomUUID(),
       ts: this.timestamp(),
-      action: 'soul-update',
+      action,
       runtimeId: 'gateway-copilot',
       safetyTier: initialSafetyTier(),
       checkout: checkout?.path ?? this.checkout,
