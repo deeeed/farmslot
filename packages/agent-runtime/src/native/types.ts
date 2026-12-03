@@ -46,6 +46,10 @@ export interface NativeAdapterOptions {
   approvalMode?: NativeApprovalMode;
   /** Removes the model's own question tool (modelQuestionsOffByRunner). */
   modelQuestions?: 'off';
+  /** Optional built-in harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string;
+  /** Optional explicit override path for `@farmslot/pi-extension` entry file. */
+  piExtensionPath?: string;
   filesystemPolicy?: NativeWorkerFilesystemPolicy;
   processSandbox?: NativeProcessSandbox;
 }

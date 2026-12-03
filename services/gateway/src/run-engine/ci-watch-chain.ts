@@ -1,6 +1,7 @@
 import {
   adoptedPublicationTarget,
   type FlowType,
+  isPiFarmslotHarnessProfileId,
   PR_BOUND_FLOW_TYPES,
   publishedBranchOf,
   type Run,
@@ -38,6 +39,8 @@ export function buildCIWatchChainedRunParams(
     | 'backlogItemId'
     | 'ticketData'
     | 'effort'
+    | 'requestedHarnessProfile'
+    | 'harnessProfile'
   >,
   dispatchAction: string | null | undefined,
   ciRepo?: string | null,
@@ -78,6 +81,11 @@ export function buildCIWatchChainedRunParams(
       // project config, not hard-coded constants — see project.json.
       model: current.metrics.model ?? undefined,
       runner: current.metrics.runner ?? undefined,
+      ...(current.requestedHarnessProfile
+        ? { harnessProfile: current.requestedHarnessProfile }
+        : current.harnessProfile && isPiFarmslotHarnessProfileId(current.harnessProfile.id)
+          ? { harnessProfile: current.harnessProfile.id }
+          : {}),
       effort: current.effort,
       // Continue the execution mode the operator chose for this run family.
       mode: current.mode,

@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { isAbsolute, relative, sep } from 'node:path';
 
-import type { NativeSessionCreateParams, NativeSessionInfo, SafetyTier } from '@farmslot/protocol';
+import {
+  isPiFarmslotHarnessProfileId,
+  type NativeSessionCreateParams,
+  type NativeSessionInfo,
+  normalizeHarnessProfileId,
+  type SafetyTier,
+} from '@farmslot/protocol';
 
 const workerEnvironment = createRequire(import.meta.url)('../../scripts/native-worker-env.cjs') as {
   nativeWorkerProcessEnvironment(
@@ -26,6 +32,8 @@ export interface NativeWorkerLaunch {
   approvalPolicy?: 'never';
   /** Gateway-owned: an autonomous run removes the model's own question tool. */
   modelQuestions?: 'off';
+  /** Optional built-in harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string;
   filesystemPolicy?: NativeWorkerFilesystemPolicy;
 }
 
@@ -152,6 +160,7 @@ export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
         'safetyTier',
         'approvalPolicy',
         'modelQuestions',
+        'harnessProfileId',
         'filesystemPolicy',
         'reviewerEnvironmentKeys',
       ].includes(key),
@@ -174,6 +183,12 @@ export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
     throw new Error('Invalid native worker approval policy');
   if (launch.modelQuestions !== undefined && launch.modelQuestions !== 'off')
     throw new Error('Invalid native worker model questions setting');
+  if (
+    launch.harnessProfileId !== undefined &&
+    (typeof launch.harnessProfileId !== 'string' ||
+      !/^[a-z0-9][a-z0-9_+.-]{0,63}$/i.test(launch.harnessProfileId.trim()))
+  )
+    throw new Error('Invalid native worker harness profile');
   const environment = object(launch.environment);
   if (Object.keys(environment).some((key) => !['set', 'unset'].includes(key)))
     throw new Error('Unsupported native worker environment field');
@@ -205,6 +220,9 @@ export function decodeNativeWorkerLaunch(value: unknown): NativeWorkerLaunch {
     safetyTier: launch.safetyTier as SafetyTier,
     ...(launch.approvalPolicy === 'never' ? { approvalPolicy: 'never' } : {}),
     ...(launch.modelQuestions === 'off' ? { modelQuestions: 'off' } : {}),
+    ...(typeof launch.harnessProfileId === 'string'
+      ? { harnessProfileId: launch.harnessProfileId.trim() }
+      : {}),
     ...(launch.filesystemPolicy === undefined
       ? {}
       : {
@@ -236,6 +254,9 @@ export function nativeWorkerLaunchDigest(launch: NativeWorkerLaunch): string {
         accountLabel: launch.accountLabel,
         safetyTier: launch.safetyTier,
         effort: launch.effort,
+        ...(isPiFarmslotHarnessProfileId(launch.harnessProfileId)
+          ? { harnessProfileId: normalizeHarnessProfileId(launch.harnessProfileId) }
+          : {}),
         ...(launch.filesystemPolicy ? { filesystemPolicy: launch.filesystemPolicy } : {}),
         environment: {
           set: Object.entries(launch.environment.set)

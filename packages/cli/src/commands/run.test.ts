@@ -1506,3 +1506,24 @@ test('fresh review chain CLI uses the shared COLD context and refuses conflictin
     /without a retained lineage/,
   );
 });
+
+test('run create CLI forwards --harness-profile into run.create params', () => {
+  const params = buildRunCreateParams({
+    project: 'fixture',
+    flowType: 'fix-bug',
+    ticket: 'FIX-100',
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfile: 'pi-farmslot-v1',
+  });
+  assert.equal(params.harnessProfile, 'pi-farmslot-v1');
+
+  const program = new Command();
+  registerRunCommand(program);
+  assert.ok(
+    program.commands
+      .find((c) => c.name() === 'run')!
+      .commands.find((c) => c.name() === 'create')!
+      .options.some((o) => o.long === '--harness-profile'),
+  );
+});

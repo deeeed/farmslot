@@ -1,0 +1,1 @@
+- Allow `resolveExploreGuardExtensionPath` to fall back to `src/explore-guard.ts` when loaded from source bundles via `pi` jiti.

@@ -6,6 +6,8 @@ import {
   agentDispatchWindow,
   Events,
   type FlowType,
+  type HarnessProfile,
+  isPiFarmslotHarnessProfileId,
   isTerminalRunStatus,
   primaryRoleForFlow,
 } from '@farmslot/protocol';
@@ -33,6 +35,7 @@ import {
 } from '../../runners/native/worker.js';
 import {
   normalizeRunner,
+  resolveHarnessProfile,
   resolveSafeSendTimeoutMs,
   runnerSupportsTmuxNudges,
   sendRunnerInstructionSafely,
@@ -248,7 +251,13 @@ export interface NudgeDispatchParams {
 export async function nudgeDispatch(
   params: NudgeDispatchParams,
   emit: EventEmitter,
-): Promise<{ nudged: boolean; workerTarget: string; runner: string; model: string | null }> {
+): Promise<{
+  nudged: boolean;
+  workerTarget: string;
+  runner: string;
+  model: string | null;
+  harnessProfile: HarnessProfile;
+}> {
   const vars = await loadSlotVars(params.slotId);
   if (vars.slotMode === 'disabled') throw new Error(`Slot ${params.slotId} is disabled`);
 
@@ -334,6 +343,28 @@ export async function nudgeDispatch(
   const runner = normalizeRunner(slotRunnerRaw ?? 'claude');
   if (!runnerSupportsTmuxNudges(runner)) {
     throw new Error(`Runner '${runner}' on slot ${params.slotId} does not support tmux nudges`);
+  }
+  // A live worker keeps the extensions and launch env it started with:
+  // 1. Refuse an explicit harnessProfile mismatch (even across different runners, e.g. pi-farmslot-v1
+  //    must never adopt a live Claude or pi-stock worker).
+  // 2. Refuse in-place tmux nudges on live pi-farmslot-v1 workers because @farmslot/pi-extension
+  //    binds to the launch-time FARMSLOT_TASK_FILE and would anchor/mark the previous task.
+  const priorHarnessProfile =
+    priorOwner?.harnessProfile && priorOwner.harnessProfile.runner === runner
+      ? priorOwner.harnessProfile
+      : resolveHarnessProfile(runner);
+  if (
+    requestingRun.requestedHarnessProfile &&
+    requestingRun.requestedHarnessProfile !== priorHarnessProfile.id
+  ) {
+    throw new Error(
+      `Branch-affinity nudge no longer valid: live worker runs harnessProfile '${priorHarnessProfile.id}', but run requires '${requestingRun.requestedHarnessProfile}'`,
+    );
+  }
+  if (isPiFarmslotHarnessProfileId(priorHarnessProfile.id)) {
+    throw new Error(
+      `Branch-affinity nudge no longer valid: live '${priorHarnessProfile.id}' worker binds FARMSLOT_TASK_FILE at launch and cannot switch tasks in-place; relaunch instead`,
+    );
   }
 
   const taskDirName = resolveProjectTaskDirName(projectJson);
@@ -586,5 +617,11 @@ export async function nudgeDispatch(
   }
 
   emit('dispatch.done', { slotId: params.slotId, taskId: taskFolderId, runner });
-  return { nudged: true, workerTarget, runner, model: slotModelRaw };
+  return {
+    nudged: true,
+    workerTarget,
+    runner,
+    model: slotModelRaw,
+    harnessProfile: priorHarnessProfile,
+  };
 }

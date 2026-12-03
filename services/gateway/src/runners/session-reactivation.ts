@@ -71,6 +71,8 @@ export interface RunnerSessionReactivationOptions {
   safetyTier?: SafetyTier;
   /** 'off' for an autonomous run: a relaunched or resumed model has no question tool. */
   modelQuestions?: 'off';
+  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string | null;
   runtimeDir?: string;
   taskDir?: string;
   taskFile?: string;
@@ -282,6 +284,7 @@ async function relaunchRunnerWithArgvPrompt(
       taskDir: options.taskDir,
       taskFile: options.taskFile,
       modelQuestions: options.modelQuestions,
+      harnessProfileId: options.harnessProfileId,
     },
   );
   try {
@@ -477,6 +480,7 @@ async function reactivateRunnerSessionWithPrompt(
         effort: options.effort,
         safetyTier: options.safetyTier,
         modelQuestions: options.modelQuestions,
+        harnessProfileId: options.harnessProfileId,
         runtimeDir,
         taskDir: options.taskDir,
         initialPrompt: options.prompt,

@@ -89,6 +89,7 @@ import {
   blindLaunchEnvironment,
   buildLaunchCommand,
   effectiveModelQuestionsForRun,
+  explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
   resolvePiModel,
   resolveRunnerEffort,
@@ -2008,6 +2009,7 @@ export async function dispatchExecute(
     codexAccountLabel: accountBind?.bind.launchAccountLabel ?? null,
     blindTrialBoundary,
     modelQuestions: modelQuestionsForRun(currentRun),
+    harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
   });
 
   agentLaunch = wrapWorkerShellCommand(agentLaunch, {
@@ -2096,6 +2098,7 @@ export async function dispatchExecute(
         effort: resumeEffort,
         safetyTier,
         modelQuestions: modelQuestionsForRun(currentRun),
+        harnessProfileId: explicitPiHarnessProfileForRun(currentRun, runner),
         runtimeDir: projectVars?.runtimeDir,
         taskDir: workerTaskDir,
         launchAckSignalPath: `${workerTaskDir}/SIGNAL.json`,

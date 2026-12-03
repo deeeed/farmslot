@@ -166,6 +166,11 @@ export interface RunCreateParams {
   prNumber?: number;
   model?: string;
   runner?: string;
+  /**
+   * Optional built-in harness profile id for this run (e.g. `"pi-stock"`, `"pi-farmslot-v1"`,
+   * `"pi-farmslot-v1+subagent"`). Must match `runner` when both are provided.
+   */
+  harnessProfile?: string;
   /** Opt in to structured execution without changing runner/model identity. Defaults to tmux. */
   transport?: import('../contracts/index.js').WorkerTransport;
   /** Optional configuration for this runner; another reviewer runner keeps its own default. */

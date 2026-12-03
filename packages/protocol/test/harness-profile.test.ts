@@ -2,11 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  BUILT_IN_HARNESS_PROFILES,
+  builtInHarnessProfilesForRunner,
+  findBuiltInHarnessProfile,
   formatHarnessModelLabel,
   harnessCapabilityChips,
   type HarnessProfile,
   isHarnessCapabilities,
   isHarnessProfile,
+  isPiFarmslotHarnessProfileId,
+  normalizeHarnessProfileId,
+  PI_FARMSLOT_V1_HARNESS_PROFILE_ID,
+  PI_STOCK_HARNESS_PROFILE_ID,
   resolveEvalHarnessIdentity,
 } from '../src/contracts/harness-profile.js';
 import {
@@ -159,4 +166,45 @@ test('stored runner catalog and visible-model serializers clone and preserve har
   });
   assert.deepEqual(storedCatalog.harnessProfile, CLAUDE_PROFILE);
   assert.notEqual(storedCatalog.harnessProfile, CLAUDE_PROFILE);
+
+  const piProfiles = builtInHarnessProfilesForRunner('pi');
+  const storedWithList = runnerModelCatalogStoredData({
+    runner: 'pi',
+    status: 'ready',
+    source: 'structured-file',
+    models: [],
+    harnessProfile: piProfiles[0],
+    harnessProfiles: piProfiles,
+  });
+  assert.deepEqual(
+    storedWithList.harnessProfiles?.map((p) => p.id),
+    [PI_STOCK_HARNESS_PROFILE_ID, PI_FARMSLOT_V1_HARNESS_PROFILE_ID],
+  );
+  assert.ok(storedWithList.harnessProfiles?.[1]?.description?.includes('compaction task-anchor'));
+});
+
+test('BUILT_IN_HARNESS_PROFILES registers pi-farmslot-v1 alongside pi-stock with truthful metadata', () => {
+  assert.ok(BUILT_IN_HARNESS_PROFILES.length >= 10);
+  const piStock = findBuiltInHarnessProfile('pi-stock');
+  const piFarmslot = findBuiltInHarnessProfile('pi-farmslot-v1');
+  const piFarmslotAlias = findBuiltInHarnessProfile('@farmslot/pi-extension');
+
+  assert.equal(piStock?.id, 'pi-stock');
+  assert.equal(piStock?.capabilities.compactionGuard, false);
+  assert.equal(piStock?.capabilities.subagents, false);
+
+  assert.equal(piFarmslot?.id, 'pi-farmslot-v1');
+  assert.equal(piFarmslot?.runner, 'pi');
+  assert.equal(piFarmslot?.capabilities.compactionGuard, true);
+  assert.equal(piFarmslot?.capabilities.structuredTools, true);
+  assert.equal(piFarmslot?.capabilities.subagents, false);
+  assert.ok(piFarmslot?.description?.includes('farmslot_mark'));
+  assert.ok(piFarmslot?.description?.includes('explore-guard'));
+  assert.deepEqual(piFarmslotAlias, piFarmslot);
+
+  assert.equal(normalizeHarnessProfileId('  @farmslot/pi-extension '), 'pi-farmslot-v1');
+  assert.equal(isPiFarmslotHarnessProfileId('pi-stock'), false);
+  assert.equal(isPiFarmslotHarnessProfileId('pi-farmslot-v1'), true);
+  assert.equal(isHarnessProfile({ ...PI_EXT_PROFILE, description: '   ' }), false);
+  assert.equal(isHarnessProfile({ ...PI_EXT_PROFILE, description: 'Valid description' }), true);
 });

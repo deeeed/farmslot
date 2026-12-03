@@ -56,7 +56,11 @@ import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { currentSessionOriginator } from '../../security/work-originator.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { unwatchContext, watchContext } from '../../tasks/watcher.js';
-import { modelQuestionsForRun, RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../launch-command.js';
+import {
+  explicitPiHarnessProfileForRun,
+  modelQuestionsForRun,
+  RUNNER_LAUNCH_READY_TIMEOUT_MS,
+} from '../launch-command.js';
 
 import { assertNativeRunnerAuthReady, classifyRunnerAuthRequiredError } from './auth-preflight.js';
 import { waitForNativeHostReady } from './host-wait.js';
@@ -781,6 +785,7 @@ export async function dispatchNativeWorker(input: {
     ...input,
     reviewValidationDepth: context.reviewValidationDepth,
     modelQuestions: modelQuestionsForRun(run),
+    harnessProfileId: explicitPiHarnessProfileForRun(run, input.runner),
     vars,
     taskLibraries: runTaskLibraries(run),
     taskDir: path.posix.dirname(input.taskFile),

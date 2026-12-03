@@ -30,6 +30,7 @@ const REQUEST_FIELDS = {
   prNumber: true,
   model: true,
   runner: true,
+  harnessProfile: true,
   transport: true,
   nativeProfile: true,
   scripted: true,

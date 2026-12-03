@@ -112,6 +112,8 @@ export interface RunnerModelCatalogResult {
   models: RunnerCatalogModel[];
   /** Deterministic harness capability profile exposed by the gateway registry. */
   harnessProfile?: HarnessProfile;
+  /** All built-in harness profiles available for this runner (e.g. pi-stock, pi-farmslot-v1). */
+  harnessProfiles?: HarnessProfile[];
   /** Present for gateway-collected sources; absent for runners without a catalog. */
   observation?: UpstreamObservation;
 }
@@ -135,6 +137,8 @@ export interface RunnerVisibleModelState {
   retainedModel?: string;
   /** Deterministic harness capability profile exposed by the gateway registry. */
   harnessProfile?: HarnessProfile;
+  /** All built-in harness profiles available for this runner (e.g. pi-stock, pi-farmslot-v1). */
+  harnessProfiles?: HarnessProfile[];
 }
 
 export interface RunnerVisibleModelsGetResult {
@@ -211,6 +215,7 @@ function cloneHarnessProfile(profile: HarnessProfile | undefined): HarnessProfil
     id: profile.id,
     runner: profile.runner,
     label: profile.label,
+    ...(profile.description === undefined ? {} : { description: profile.description }),
     ...(profile.extensionVersion === undefined
       ? {}
       : { extensionVersion: profile.extensionVersion }),
@@ -225,11 +230,21 @@ function cloneHarnessProfile(profile: HarnessProfile | undefined): HarnessProfil
   };
 }
 
+function cloneHarnessProfiles(
+  profiles: readonly HarnessProfile[] | undefined,
+): HarnessProfile[] | undefined {
+  if (!profiles?.length) return undefined;
+  return profiles
+    .map((profile) => cloneHarnessProfile(profile))
+    .filter((profile): profile is HarnessProfile => profile !== undefined);
+}
+
 /** Durable catalog: IDs, labels, reasoning/visibility/node fields and the source observation only. */
 export function runnerModelCatalogStoredData(data: unknown): RunnerModelCatalogResult {
   const result = data as RunnerModelCatalogResult;
   const observation = result.observation;
   const harnessProfile = cloneHarnessProfile(result.harnessProfile);
+  const harnessProfiles = cloneHarnessProfiles(result.harnessProfiles);
   return {
     runner: result.runner,
     status: result.status,
@@ -243,6 +258,7 @@ export function runnerModelCatalogStoredData(data: unknown): RunnerModelCatalogR
       ...(nodes === undefined ? {} : { nodes: [...nodes] }),
     })),
     ...(harnessProfile ? { harnessProfile } : {}),
+    ...(harnessProfiles ? { harnessProfiles } : {}),
     ...(observation
       ? {
           observation: {
@@ -263,6 +279,7 @@ export function runnerVisibleModelsStoredData(data: unknown): RunnerVisibleModel
   return {
     runners: result.runners.map((state) => {
       const harnessProfile = cloneHarnessProfile(state.harnessProfile);
+      const harnessProfiles = cloneHarnessProfiles(state.harnessProfiles);
       return {
         runner: state.runner,
         defaultModel: state.defaultModel,
@@ -272,6 +289,7 @@ export function runnerVisibleModelsStoredData(data: unknown): RunnerVisibleModel
         pickerModels: [...state.pickerModels],
         ...(state.retainedModel === undefined ? {} : { retainedModel: state.retainedModel }),
         ...(harnessProfile ? { harnessProfile } : {}),
+        ...(harnessProfiles ? { harnessProfiles } : {}),
       };
     }),
   };

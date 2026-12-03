@@ -79,7 +79,7 @@ import { buildSmartBranch, ticketSlug } from '../intelligence/engine.js';
 import { resolveReviewRunnerModel } from '../review/orchestrator.js';
 import { getReviewConfig } from '../review/templates.js';
 import { resolveProjectSourceDiffFilter } from '../run-engine/diff-artifacts.js';
-import { isKnownRunner } from '../runners/registry.js';
+import { isKnownRunner, resolveRequestedHarnessProfile } from '../runners/registry.js';
 import { getRun, updateRun } from '../runs/store.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
 
@@ -500,6 +500,7 @@ const EVAL_TRIAL_START_PARAMS: Record<keyof EvalTrialStartParams, true> = {
   label: true,
   startRef: true,
   runner: true,
+  harnessProfile: true,
   model: true,
   transport: true,
   nativeProfile: true,
@@ -754,6 +755,13 @@ export async function evalTrialStart(
   }
   if (params.reviewRunner !== undefined && !isKnownRunner(params.reviewRunner))
     throw new Error(`Unknown review runner: ${params.reviewRunner}`);
+  const requestedHarness =
+    params.harnessProfile !== undefined
+      ? resolveRequestedHarnessProfile(
+          params.runner ?? params.axes.runner?.name,
+          params.harnessProfile,
+        )
+      : undefined;
   const experimentManifest = await readEvalExperimentManifest(params.experimentManifestPath);
   if (experimentManifest.project !== params.project)
     throw new Error(
@@ -817,6 +825,7 @@ export async function evalTrialStart(
     taskProfile: evalCase.taskProfile,
     prepareProfile,
     domain,
+    ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
     ...(skillsSourceOverride
       ? { skillsSource: toPortableSkillsSourceOverride(skillsSourceOverride) }
       : {}),
@@ -1019,7 +1028,8 @@ export async function evalTrialStart(
       variant,
       slotId: params.slotId,
       allowedSlots: params.allowedSlots,
-      runner: params.runner,
+      runner: params.runner ?? requestedHarness?.runner,
+      ...(requestedHarness ? { harnessProfile: requestedHarness.profile.id } : {}),
       model: params.model,
       effort: params.effort,
       ...(params.transport ? { transport: params.transport } : {}),

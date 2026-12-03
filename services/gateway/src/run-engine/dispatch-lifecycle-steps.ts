@@ -1049,7 +1049,7 @@ export async function executeDispatchStep(
     // the slot — adopt its truth as the run's truth from this step forward.
     updateRun(runId, {
       activeTaskFile: current.taskFile ?? undefined,
-      harnessProfile: resolveHarnessProfile(result.runner),
+      harnessProfile: result.harnessProfile ?? resolveHarnessProfile(result.runner),
       metrics: {
         ...current.metrics,
         runner: result.runner,

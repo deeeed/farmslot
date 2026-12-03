@@ -95,3 +95,77 @@ test('buildRunRecord stamps deterministic harnessProfile when runner is known an
   });
   assert.equal(deferredRun.harnessProfile, undefined);
 });
+
+test('buildRunRecord resolves explicit pi-farmslot-v1 and pi-stock harnessProfile and rejects mismatches', () => {
+  const stockRun = buildRunRecord({
+    flowType: 'fix-bug',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-AB-1',
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfile: 'pi-stock',
+  });
+  assert.equal(stockRun.metrics.runner, 'pi');
+  assert.equal(stockRun.requestedHarnessProfile, 'pi-stock');
+  assert.equal(stockRun.harnessProfile?.id, 'pi-stock');
+  assert.equal(stockRun.harnessProfile?.capabilities.compactionGuard, false);
+  assert.equal(stockRun.harnessProfile?.extensionVersion, undefined);
+
+  const defaultPiRun = buildRunRecord({
+    flowType: 'fix-bug',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-AB-DEFAULT',
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+  });
+  assert.equal(defaultPiRun.requestedHarnessProfile, undefined);
+  assert.equal(defaultPiRun.harnessProfile?.id, 'pi-stock');
+
+  const v1Run = buildRunRecord({
+    flowType: 'fix-bug',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-AB-2',
+    runner: 'pi',
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfile: 'pi-farmslot-v1',
+  });
+  assert.equal(v1Run.metrics.runner, 'pi');
+  assert.equal(v1Run.requestedHarnessProfile, 'pi-farmslot-v1');
+  assert.equal(v1Run.harnessProfile?.id, 'pi-farmslot-v1');
+  assert.equal(v1Run.harnessProfile?.capabilities.compactionGuard, true);
+  assert.equal(v1Run.harnessProfile?.capabilities.subagents, false);
+  assert.ok(v1Run.harnessProfile?.extensionVersion);
+
+  const inferredRunnerRun = buildRunRecord({
+    flowType: 'fix-bug',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-AB-3',
+    harnessProfile: 'pi-farmslot-v1',
+  });
+  assert.equal(inferredRunnerRun.metrics.runner, 'pi');
+  assert.equal(inferredRunnerRun.harnessProfile?.id, 'pi-farmslot-v1');
+
+  assert.throws(
+    () =>
+      buildRunRecord({
+        flowType: 'fix-bug',
+        project: 'fixture',
+        ticketOrPr: 'HARNESS-MISMATCH',
+        runner: 'claude',
+        harnessProfile: 'pi-farmslot-v1',
+      }),
+    /requires runner 'pi', got 'claude'/,
+  );
+
+  assert.throws(
+    () =>
+      buildRunRecord({
+        flowType: 'fix-bug',
+        project: 'fixture',
+        ticketOrPr: 'HARNESS-UNKNOWN',
+        runner: 'pi',
+        harnessProfile: 'pi-unknown-v9',
+      }),
+    /Unknown harnessProfile/,
+  );
+});

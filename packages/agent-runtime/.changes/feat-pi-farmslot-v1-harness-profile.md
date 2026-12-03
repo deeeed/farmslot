@@ -1,0 +1,1 @@
+- Wire `pi-farmslot-v1` harness profile into native `pi --mode rpc` launches by injecting `@farmslot/pi-extension` fail-closed, isolating ambient Pi extensions, and including the active harness profile in the worker launch digest.

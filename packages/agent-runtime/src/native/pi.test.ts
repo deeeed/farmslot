@@ -6,7 +6,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { observePiAccount, piAccountState } from './account-pi.js';
-import { piNativeAdapter, piToolTitle } from './pi.js';
+import {
+  buildPiNativeArgs,
+  buildPiNativeEnv,
+  piNativeAdapter,
+  piToolTitle,
+  resolveWorkspacePiExtensionPath,
+} from './pi.js';
 import { PiRpc } from './pi-rpc.js';
 import type { NativeEventInput } from './types.js';
 
@@ -543,4 +549,67 @@ test('piToolTitle formats concise titles for file, command, and search tools', (
   assert.ok(grepTitle?.endsWith('…'));
   assert.equal(piToolTitle('custom_tool', { foo: 'bar' }), undefined);
   assert.equal(piToolTitle('read', {}), undefined);
+});
+
+test('buildPiNativeArgs and buildPiNativeEnv load @farmslot/pi-extension only for pi-farmslot-v1 and fail closed on missing paths', () => {
+  const resolvedExt = resolveWorkspacePiExtensionPath();
+  assert.match(resolvedExt, /pi-extension\/(?:dist\/extension\.js|src\/extension\.ts)$/);
+  assert.throws(
+    () => resolveWorkspacePiExtensionPath('/nonexistent/path/to/pi-extension.js'),
+    /pi-farmslot-v1 extension entry not found/,
+  );
+
+  const defaultArgs = buildPiNativeArgs({
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+  });
+  assert.deepEqual(defaultArgs, [
+    '--extension',
+    bashTimeoutExtension,
+    '--mode',
+    'rpc',
+    '--model',
+    'localsparks/DeepSeek-V4.1-Flash',
+  ]);
+
+  const stockArgs = buildPiNativeArgs({
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfileId: 'pi-stock',
+  });
+  assert.deepEqual(stockArgs, [
+    '--no-extensions',
+    '--extension',
+    bashTimeoutExtension,
+    '--mode',
+    'rpc',
+    '--model',
+    'localsparks/DeepSeek-V4.1-Flash',
+  ]);
+  const stockEnv = buildPiNativeEnv({
+    env: { FOO: 'bar', FARMSLOT_PI_SUBAGENT: '1' },
+    harnessProfileId: 'pi-stock',
+  });
+  assert.equal(stockEnv?.FARMSLOT_HARNESS_PROFILE, 'pi-stock');
+  assert.equal(stockEnv?.FARMSLOT_PI_SUBAGENT, '0');
+
+  const v1Args = buildPiNativeArgs({
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfileId: 'pi-farmslot-v1',
+  });
+  assert.deepEqual(v1Args, [
+    '--no-extensions',
+    '--extension',
+    bashTimeoutExtension,
+    '--extension',
+    resolvedExt,
+    '--mode',
+    'rpc',
+    '--model',
+    'localsparks/DeepSeek-V4.1-Flash',
+  ]);
+  const v1Env = buildPiNativeEnv({
+    env: { FOO: 'bar', FARMSLOT_PI_SUBAGENT: '1' },
+    harnessProfileId: 'pi-farmslot-v1',
+  });
+  assert.equal(v1Env?.FARMSLOT_HARNESS_PROFILE, 'pi-farmslot-v1');
+  assert.equal(v1Env?.FARMSLOT_PI_SUBAGENT, '0');
 });

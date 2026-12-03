@@ -1191,6 +1191,7 @@ export class NativeSessionManager {
                 safetyTier: workerLaunch.safetyTier,
                 approvalPolicy: workerLaunch.approvalPolicy,
                 modelQuestions: workerLaunch.modelQuestions,
+                harnessProfileId: workerLaunch.harnessProfileId,
                 filesystemPolicy,
               }
             : {}),

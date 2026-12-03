@@ -29,6 +29,7 @@ import {
   getRunnerDefinition,
   isKnownRunner,
   KNOWN_RUNNERS,
+  listHarnessProfiles,
   normalizeRunner,
   resolveHarnessProfile,
   runnerArgumentValueIsSafe,
@@ -124,6 +125,7 @@ export async function runnerModelCatalog(
   return {
     ...result,
     harnessProfile: resolveHarnessProfile(runner),
+    harnessProfiles: listHarnessProfiles(runner),
   };
 }
 

@@ -63,6 +63,7 @@ import { runSupersededSince } from '../run-engine/run-generation.js';
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
 import {
   buildLaunchCommand,
+  explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
@@ -3192,6 +3193,7 @@ async function sendOwnedFeedbackToWorker(
         ),
         safetyTier: latestRun?.safetyTier,
         modelQuestions: modelQuestionsForRun(latestRun),
+        harnessProfileId: explicitPiHarnessProfileForRun(latestRun, runner),
         runtimeDir,
         taskDir,
         taskFile: fixTaskFile,
@@ -3611,6 +3613,7 @@ export async function relaunchWorkerForFix(
     ...(await scriptedRelaunchOptions(runner, parentRun)),
     supportDir: nodeSupport?.supportDir,
     modelQuestions: modelQuestionsForRun(parentRun),
+    harnessProfileId: explicitPiHarnessProfileForRun(parentRun, runner),
   });
   // In the respawned command, so the replaced worker is gone: its signal cannot confirm this one,
   // however late it wrote it and whatever its clock says.

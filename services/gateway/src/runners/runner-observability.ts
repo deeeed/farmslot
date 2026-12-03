@@ -35,10 +35,18 @@ export function runnerObservabilitySnapshotFiles(prefix: string) {
   return [
     ...gatewayBundle.files
       .filter((file) => RUNNER_OBSERVABILITY_COPY_PATHS.includes(file.relativePath))
-      .map((file) => ({
-        ...file,
-        relativePath: path.posix.join(prefix, 'bin', path.posix.basename(file.relativePath)),
-      })),
+      .map((file) => {
+        const entry = RUNNER_OBSERVABILITY_COPY_FILES.find(
+          (item) => item.relativePath === file.relativePath,
+        );
+        return {
+          ...file,
+          relativePath: path.posix.join(
+            prefix,
+            entry?.sourcePath ?? path.posix.join('bin', path.posix.basename(file.relativePath)),
+          ),
+        };
+      }),
     {
       relativePath: path.posix.join(prefix, 'install.json'),
       contentBase64: Buffer.from(JSON.stringify({ bundleHash: gatewayBundle.hash })).toString(
