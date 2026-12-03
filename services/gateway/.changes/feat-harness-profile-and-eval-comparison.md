@@ -1,0 +1,1 @@
+- Add `resolveHarnessProfile` in the runner registry (including `@farmslot/pi-extension` / `pi-farmslot-v1` detection), stamp `harnessProfile` receipts on runs and eval packages/trials, and expose `harnessProfile` in runner catalog responses.

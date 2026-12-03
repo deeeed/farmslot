@@ -5,6 +5,8 @@ import {
   type EvalBenchPatch,
   type EvalBenchTab,
   type EvalBenchUsage,
+  formatHarnessModelLabel,
+  resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
 
 export const EVAL_COMPARISON_TABS = EVAL_BENCH_TABS;
@@ -44,8 +46,30 @@ function patchSummary(patch: EvalBenchPatch): string {
 function overview(data: EvalBenchComparison): string {
   const trials = data.trials;
   const original = data.original;
+  const trialHarness = (trial: EvalBenchComparison['trials'][number]['trial']) =>
+    resolveEvalHarnessIdentity({
+      harnessProfile: trial.harnessProfile,
+      runner: trial.runner,
+      route: trial.route,
+    });
   let result = `<header><h2>${escape(data.item)} · Compare outputs</h2><p>Vs pre-review original is the main score. Vs merged and mergeability are separate assessments.</p><p>${escape(data.reference.repo)} · ${escape(data.reference.base || 'Base unavailable')} → ${escape(data.reference.head || 'Original unavailable')}</p></header>`;
-  result += `<div class="table-scroll"><table><thead><tr><th>Measure</th><th class="original-col">Pinned original<br />${escape(original?.model ?? 'Pre-review output')}</th>${trials.map((t) => `<th>${escape(t.trial.model)}<br /><small>${escape(t.trial.route)} · ${escape(t.trial.effort)}<br />${escape(t.trial.runId)}</small></th>`).join('')}</tr></thead><tbody>`;
+  result += `<div class="table-scroll"><table><thead><tr><th>Measure</th><th class="original-col">Pinned original<br />${escape(original?.model ?? 'Pre-review output')}</th>${trials
+    .map((t) => {
+      const harness = trialHarness(t.trial);
+      return `<th>${escape(formatHarnessModelLabel(harness.id, t.trial.model))}<br /><small>${escape(t.trial.route)} · ${escape(t.trial.effort)}<br />${escape(t.trial.runId)}</small></th>`;
+    })
+    .join('')}</tr></thead><tbody>`;
+  result += row(
+    'Harness profile',
+    'Reference',
+    trials.map((t) => {
+      const harness = trialHarness(t.trial);
+      const ext = t.trial.harnessProfile?.extensionVersion
+        ? ` (v${t.trial.harnessProfile.extensionVersion})`
+        : '';
+      return escape(`${harness.id}${ext}${harness.inferred ? ' · inferred' : ''}`);
+    }),
+  );
   result += row(
     'Vs pre-review original',
     'Reference',

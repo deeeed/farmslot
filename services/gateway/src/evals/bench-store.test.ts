@@ -119,3 +119,40 @@ test('missing and malformed sources do not expose root paths or private JSON fra
   await assert.rejects(readEvalBench(root), hidden);
   await assert.rejects(readEvalBench(path.join(root, 'missing-directory')), hidden);
 });
+
+test('parseBenchTrial parses valid harnessProfile cleanly, strips extra fields, and rejects malformed ones', () => {
+  const validProfile = {
+    id: 'pi-farmslot-v1',
+    runner: 'pi',
+    label: 'Pi (Farmslot v1)',
+    extensionVersion: '1.0.0',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: false,
+      nativeChat: true,
+    },
+    secretLeak: 'do-not-expose',
+  };
+  const parsed = parseBenchTrial({ ...fixture(), harnessProfile: validProfile }, 'hash');
+  assert.equal(parsed.harnessProfile?.id, 'pi-farmslot-v1');
+  assert.equal(parsed.harnessProfile?.extensionVersion, '1.0.0');
+  assert.equal(JSON.stringify(parsed).includes('do-not-expose'), false);
+
+  const fromArm = parseBenchTrial(
+    {
+      ...fixture(),
+      arm: { ...fixture().arm, runner: 'pi' },
+    },
+    'hash',
+  );
+  assert.equal(fromArm.runner, 'pi');
+  assert.equal(fromArm.harnessProfile, undefined);
+
+  assert.throws(
+    () => parseBenchTrial({ ...fixture(), harnessProfile: { id: 'bad' } }, 'hash'),
+    /Invalid benchmark harness profile/,
+  );
+});

@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit';
 
-import type { DevInteractiveProfile, FlowType } from '@farmslot/protocol';
+import type { DevInteractiveProfile, FlowType, HarnessProfile } from '@farmslot/protocol';
 import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
@@ -49,6 +49,7 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   interstitialContent: unknown;
   taskTemplateSelector: unknown;
   executionPicker: ReviewDispatchViewModel;
+  harnessProfiles?: Readonly<Record<string, HarnessProfile>>;
   executionChanged: () => void;
   workflowControls: unknown;
   skipPrepare: boolean;
@@ -248,6 +249,7 @@ function renderAppSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
 function renderRunnerModelConfig(ctx: DispatchWizardPrimaryControlsRenderContext) {
   return html`<review-dispatch-picker
     .viewModel=${ctx.executionPicker}
+    .harnessProfiles=${ctx.harnessProfiles}
     .review=${ctx.flowType === 'review-pr'}
     .discover=${ctx.discoverModels !== false}
     @review-dispatch-change=${ctx.executionChanged}

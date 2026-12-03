@@ -1,4 +1,5 @@
 import { canonicalResourceJson, type ResourceKey } from '../client-cache/keys.js';
+import type { HarnessProfile } from '../contracts/harness-profile.js';
 import { normalizeRunner } from '../contracts/runner-ids.js';
 import {
   DEFAULT_CODEX_MODEL,
@@ -109,6 +110,8 @@ export interface RunnerModelCatalogResult {
   detail?: string;
   /** Retained last-success models. A failed source keeps them with its original success time. */
   models: RunnerCatalogModel[];
+  /** Deterministic harness capability profile exposed by the gateway registry. */
+  harnessProfile?: HarnessProfile;
   /** Present for gateway-collected sources; absent for runners without a catalog. */
   observation?: UpstreamObservation;
 }
@@ -130,6 +133,8 @@ export interface RunnerVisibleModelState {
   /** Visible models plus the retained explicit selection, in picker order. */
   pickerModels: string[];
   retainedModel?: string;
+  /** Deterministic harness capability profile exposed by the gateway registry. */
+  harnessProfile?: HarnessProfile;
 }
 
 export interface RunnerVisibleModelsGetResult {
@@ -200,10 +205,31 @@ export function runnerModelCatalogResourceKey(params: unknown): ResourceKey {
   };
 }
 
+function cloneHarnessProfile(profile: HarnessProfile | undefined): HarnessProfile | undefined {
+  if (!profile) return undefined;
+  return {
+    id: profile.id,
+    runner: profile.runner,
+    label: profile.label,
+    ...(profile.extensionVersion === undefined
+      ? {}
+      : { extensionVersion: profile.extensionVersion }),
+    capabilities: {
+      subagents: profile.capabilities.subagents,
+      planMode: profile.capabilities.planMode,
+      compactionGuard: profile.capabilities.compactionGuard,
+      structuredTools: profile.capabilities.structuredTools,
+      mcp: profile.capabilities.mcp,
+      nativeChat: profile.capabilities.nativeChat,
+    },
+  };
+}
+
 /** Durable catalog: IDs, labels, reasoning/visibility/node fields and the source observation only. */
 export function runnerModelCatalogStoredData(data: unknown): RunnerModelCatalogResult {
   const result = data as RunnerModelCatalogResult;
   const observation = result.observation;
+  const harnessProfile = cloneHarnessProfile(result.harnessProfile);
   return {
     runner: result.runner,
     status: result.status,
@@ -216,6 +242,7 @@ export function runnerModelCatalogStoredData(data: unknown): RunnerModelCatalogR
       listed,
       ...(nodes === undefined ? {} : { nodes: [...nodes] }),
     })),
+    ...(harnessProfile ? { harnessProfile } : {}),
     ...(observation
       ? {
           observation: {
@@ -234,14 +261,18 @@ export function runnerModelCatalogStoredData(data: unknown): RunnerModelCatalogR
 export function runnerVisibleModelsStoredData(data: unknown): RunnerVisibleModelsGetResult {
   const result = data as RunnerVisibleModelsGetResult;
   return {
-    runners: result.runners.map((state) => ({
-      runner: state.runner,
-      defaultModel: state.defaultModel,
-      defaultConfigured: state.defaultConfigured,
-      configured: state.configured,
-      models: [...state.models],
-      pickerModels: [...state.pickerModels],
-      ...(state.retainedModel === undefined ? {} : { retainedModel: state.retainedModel }),
-    })),
+    runners: result.runners.map((state) => {
+      const harnessProfile = cloneHarnessProfile(state.harnessProfile);
+      return {
+        runner: state.runner,
+        defaultModel: state.defaultModel,
+        defaultConfigured: state.defaultConfigured,
+        configured: state.configured,
+        models: [...state.models],
+        pickerModels: [...state.pickerModels],
+        ...(state.retainedModel === undefined ? {} : { retainedModel: state.retainedModel }),
+        ...(harnessProfile ? { harnessProfile } : {}),
+      };
+    }),
   };
 }

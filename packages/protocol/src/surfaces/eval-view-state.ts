@@ -1,10 +1,24 @@
 import { viewChoiceField, viewListField, viewTextField } from './view-state.js';
 
 export const EVAL_BENCH_VIEW = viewChoiceField('view', 'results', ['results', 'plan']);
+export const EVAL_BENCH_GROUP_MODES = ['harness-model', 'model'] as const;
+export type EvalBenchGroupMode = (typeof EVAL_BENCH_GROUP_MODES)[number];
+export const EVAL_BENCH_GROUP_BY = viewChoiceField(
+  'groupBy',
+  'harness-model',
+  EVAL_BENCH_GROUP_MODES,
+);
+export const EVAL_PACKAGE_HARNESS = viewTextField('pkgHarness');
+export const EVAL_PACKAGE_GROUP = viewChoiceField(
+  'pkgGroup',
+  'harness-model',
+  EVAL_BENCH_GROUP_MODES,
+);
 export const EVAL_BENCH_FILTERS = {
   problem: viewTextField('problem'),
   area: viewTextField('area'),
   size: viewTextField('size'),
+  harness: viewTextField('harness'),
   model: viewTextField('model'),
 };
 export type EvalBenchFilter = keyof typeof EVAL_BENCH_FILTERS;

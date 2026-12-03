@@ -3,13 +3,18 @@ import { customElement } from 'lit/decorators.js';
 
 import {
   EVAL_BENCH_COMPARE,
+  EVAL_BENCH_FILTERS,
+  EVAL_BENCH_GROUP_BY,
+  EVAL_BENCH_VIEW,
   evalBenchCostSaving,
+  type EvalBenchFilter,
+  type EvalBenchGroupMode,
   type EvalBenchResult,
   evalBenchRollups,
   type EvalBenchTrial,
   Methods,
+  resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
-import { EVAL_BENCH_FILTERS, EVAL_BENCH_VIEW, type EvalBenchFilter } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './eval-bench-comparison-view.js';
@@ -42,6 +47,19 @@ export class EvalBenchView extends LitElement {
   }
   private filter(key: EvalBenchFilter): string {
     return this.view.state.get(EVAL_BENCH_FILTERS[key]);
+  }
+  private groupBy(): EvalBenchGroupMode {
+    return this.view.state.get(EVAL_BENCH_GROUP_BY);
+  }
+  private setGroupBy(mode: EvalBenchGroupMode): void {
+    this.view.state.set(EVAL_BENCH_GROUP_BY, mode);
+  }
+  private trialHarness(trial: EvalBenchTrial) {
+    return resolveEvalHarnessIdentity({
+      harnessProfile: trial.harnessProfile,
+      runner: trial.runner,
+      route: trial.route,
+    });
   }
   private select(key: EvalBenchFilter, label: string, values: string[]) {
     return html`<label
@@ -93,19 +111,21 @@ export class EvalBenchView extends LitElement {
       </div>`;
     if (this.view.state.get(EVAL_BENCH_COMPARE).length)
       return html`<eval-bench-comparison-view .bench=${data}></eval-bench-comparison-view>`;
+    const groupBy = this.groupBy();
     const trials = data.trials.filter(
       (t) =>
         (!this.filter('problem') || t.problemType === this.filter('problem')) &&
         (!this.filter('area') || t.area === this.filter('area')) &&
         (!this.filter('size') || t.sizeClass === this.filter('size')) &&
+        (!this.filter('harness') || this.trialHarness(t).id === this.filter('harness')) &&
         (!this.filter('model') || t.modelId === this.filter('model')),
     );
-    const rows = evalBenchRollups(trials);
+    const rows = evalBenchRollups(trials, { groupBy });
     return html`<div class="eval-cockpit">
       <section class="eval-hero">
         <div>
           <div class="eyebrow">Eval cockpit</div>
-          <h2>Results by problem type and model</h2>
+          <h2>Results by problem type and Harness × Model</h2>
           <p>Main score: original before review. Merged output is a separate comparison.</p>
           <small>${data.dataset ?? 'No benchmark dataset configured'}</small>
         </div>
@@ -135,10 +155,36 @@ export class EvalBenchView extends LitElement {
                 data.trials.map((t) => t.sizeClass),
               )}
               ${this.select(
+                'harness',
+                'Harness',
+                data.trials.map((t) => this.trialHarness(t).id),
+              )}
+              ${this.select(
                 'model',
                 'Model ID',
                 data.trials.map((t) => t.modelId),
               )}
+              <div class="eval-group-toggle" role="group" aria-label="Grouping mode">
+                <span class="group-label">Group by</span>
+                <button
+                  type="button"
+                  class="chip ${groupBy === 'harness-model' ? 'active' : ''}"
+                  data-testid="eval-bench-group-harness-model"
+                  aria-pressed=${String(groupBy === 'harness-model')}
+                  @click=${() => this.setGroupBy('harness-model')}
+                >
+                  Harness × Model
+                </button>
+                <button
+                  type="button"
+                  class="chip ${groupBy === 'model' ? 'active' : ''}"
+                  data-testid="eval-bench-group-model"
+                  aria-pressed=${String(groupBy === 'model')}
+                  @click=${() => this.setGroupBy('model')}
+                >
+                  Model only
+                </button>
+              </div>
             </section>
             <section class="eval-panel">
               <h3>Across cases</h3>
@@ -150,7 +196,8 @@ export class EvalBenchView extends LitElement {
                 <table data-testid="eval-bench-rollup">
                   <thead>
                     <tr>
-                      <th>Problem / model</th>
+                      <th>Harness × Model</th>
+                      <th>Problem / arm</th>
                       <th>Cases / trials</th>
                       <th>Solved</th>
                       <th>Mergeable</th>
@@ -163,11 +210,27 @@ export class EvalBenchView extends LitElement {
                     ${rows.map(
                       (r) =>
                         html`<tr>
-                          <td>
-                            ${r.problemType} · <strong>${r.model}</strong><br /><small
-                              >${r.route} · ${r.effort}</small
-                            >
+                          <td data-testid="eval-bench-harness-model">
+                            <span class="harness-model-cell">
+                              <span
+                                class="harness-badge ${r.harnessInferred ? 'inferred' : ''}"
+                                title=${r.harnessInferred
+                                  ? 'Inferred from historical record (no harnessProfile receipt)'
+                                  : (r.harnessProfile?.label ??
+                                    r.harnessLabel ??
+                                    r.harnessId ??
+                                    '')}
+                                >${r.harnessId ?? 'legacy'}${r.harnessProfile?.extensionVersion
+                                  ? ` v${r.harnessProfile.extensionVersion}`
+                                  : r.harnessLabel?.includes('mixed versions')
+                                    ? ' · mixed versions'
+                                    : ''}</span
+                              >
+                              <span class="harness-sep">×</span>
+                              <strong>${r.model}</strong>
+                            </span>
                           </td>
+                          <td>${r.problemType}<br /><small>${r.route} · ${r.effort}</small></td>
                           <td>${r.cases} / ${r.trials}</td>
                           <td>${r.solved} / ${r.scored}</td>
                           <td>${r.mergeable} / ${r.mergeabilityKnown}</td>
@@ -198,7 +261,7 @@ export class EvalBenchView extends LitElement {
                 <table data-testid="eval-bench-trials">
                   <thead>
                     <tr>
-                      <th>Case / trial</th>
+                      <th>Case / Harness × Model</th>
                       <th>Vs pre-review original</th>
                       <th>Vs merged</th>
                       <th>Mergeability</th>
@@ -207,43 +270,56 @@ export class EvalBenchView extends LitElement {
                     </tr>
                   </thead>
                   <tbody>
-                    ${trials.map(
-                      (t) =>
-                        html`<tr>
-                          <td>
-                            <strong>${t.item} · ${t.model}</strong><br /><button
-                              @click=${() => this.view.state.set(EVAL_BENCH_COMPARE, [t.runId])}
+                    ${trials.map((t) => {
+                      const harness = this.trialHarness(t);
+                      return html`<tr>
+                        <td>
+                          <strong>${t.item}</strong><br />
+                          <span class="harness-model-cell" data-testid="eval-bench-trial-harness">
+                            <span
+                              class="harness-badge ${harness.inferred ? 'inferred' : ''}"
+                              title=${harness.inferred
+                                ? 'Inferred from historical record (no harnessProfile receipt)'
+                                : harness.label}
+                              >${harness.id}${t.harnessProfile?.extensionVersion
+                                ? ` v${t.harnessProfile.extensionVersion}`
+                                : ''}</span
                             >
-                              Compare</button
-                            ><br /><small
-                              >${t.area} · ${t.sizeClass} · ${t.route} · ${t.effort}</small
-                            ><br /><a href=${`#run/${encodeURIComponent(t.runId)}`}
-                              >${t.runId.slice(0, 8)}</a
-                            ><br /><small
-                              >${t.reference.base || 'Base unavailable'} →
-                              ${t.reference.head || 'Original unavailable'}</small
-                            >
-                          </td>
-                          <td>
-                            ${t.unscored ? `Unscored: ${t.unscored}` : (t.verdict ?? 'Unjudged')}
-                          </td>
-                          <td>${t.verdictVsMerged ?? 'Unjudged'}</td>
-                          <td>${t.unscored ? 'Unscored' : (t.mergeable ?? 'Not assessed')}</td>
-                          <td>
-                            ${cost(t.usage.costUsd)} · ${display(t.usage.turns)} turns<br />${display(
-                              t.usage.wallMinutes,
-                            )}
-                            min<br />
-                            <small
-                              >In ${display(t.usage.inputTokens)} / out
-                              ${display(t.usage.outputTokens)}<br />Cache read
-                              ${display(t.usage.cacheReadTokens)} / write
-                              ${display(t.usage.cacheWriteTokens)}</small
-                            >
-                          </td>
-                          <td>${this.original(t)}</td>
-                        </tr>`,
-                    )}
+                            <span class="harness-sep">×</span>
+                            <strong>${t.model}</strong>
+                          </span>
+                          <br /><button
+                            @click=${() => this.view.state.set(EVAL_BENCH_COMPARE, [t.runId])}
+                          >
+                            Compare</button
+                          ><br /><small>${t.area} · ${t.sizeClass} · ${t.route} · ${t.effort}</small
+                          ><br /><a href=${`#run/${encodeURIComponent(t.runId)}`}
+                            >${t.runId.slice(0, 8)}</a
+                          ><br /><small
+                            >${t.reference.base || 'Base unavailable'} →
+                            ${t.reference.head || 'Original unavailable'}</small
+                          >
+                        </td>
+                        <td>
+                          ${t.unscored ? `Unscored: ${t.unscored}` : (t.verdict ?? 'Unjudged')}
+                        </td>
+                        <td>${t.verdictVsMerged ?? 'Unjudged'}</td>
+                        <td>${t.unscored ? 'Unscored' : (t.mergeable ?? 'Not assessed')}</td>
+                        <td>
+                          ${cost(t.usage.costUsd)} · ${display(t.usage.turns)} turns<br />${display(
+                            t.usage.wallMinutes,
+                          )}
+                          min<br />
+                          <small
+                            >In ${display(t.usage.inputTokens)} / out
+                            ${display(t.usage.outputTokens)}<br />Cache read
+                            ${display(t.usage.cacheReadTokens)} / write
+                            ${display(t.usage.cacheWriteTokens)}</small
+                          >
+                        </td>
+                        <td>${this.original(t)}</td>
+                      </tr>`;
+                    })}
                   </tbody>
                 </table>
               </div>

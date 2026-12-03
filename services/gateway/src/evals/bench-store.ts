@@ -8,6 +8,8 @@ import {
   evalBenchRollups,
   type EvalBenchTrial,
   type EvalBenchUsage,
+  type HarnessProfile,
+  isHarnessProfile,
   isRecord,
 } from '@farmslot/protocol';
 
@@ -120,6 +122,33 @@ function original(value: unknown): EvalBenchOriginal {
   };
 }
 
+function parseBenchHarnessProfile(
+  trial: Record<string, unknown>,
+  arm: Record<string, unknown>,
+): HarnessProfile | undefined {
+  const raw = trial.harnessProfile ?? arm.harnessProfile;
+  if (raw !== undefined && raw !== null) {
+    if (!isHarnessProfile(raw)) throw new Error('Invalid benchmark harness profile');
+    return {
+      id: raw.id.trim(),
+      runner: raw.runner.trim(),
+      label: raw.label.trim(),
+      ...(raw.extensionVersion !== undefined
+        ? { extensionVersion: raw.extensionVersion.trim() }
+        : {}),
+      capabilities: {
+        subagents: raw.capabilities.subagents,
+        planMode: raw.capabilities.planMode,
+        compactionGuard: raw.capabilities.compactionGuard,
+        structuredTools: raw.capabilities.structuredTools,
+        mcp: raw.capabilities.mcp,
+        nativeChat: raw.capabilities.nativeChat,
+      },
+    };
+  }
+  return undefined;
+}
+
 export function parseBenchTrial(
   value: unknown,
   sha256: string,
@@ -139,6 +168,8 @@ export function parseBenchTrial(
   const head = optionalString(pre.head) ?? '';
   const matches = originals.filter((o) => o.repo === repo && o.head === head);
   if (matches.length > 1) throw new Error('Ambiguous original usage receipt');
+  const runner = optionalString(arm.runner);
+  const harnessProfile = parseBenchHarnessProfile(v, arm);
   return {
     runId: string(v.runId, 'run ID'),
     sourceSha256: sha256,
@@ -151,6 +182,8 @@ export function parseBenchTrial(
     modelId: string(arm.modelId, 'model ID'),
     route: string(arm.route, 'route'),
     effort: string(arm.effort, 'effort'),
+    ...(runner ? { runner } : {}),
+    ...(harnessProfile ? { harnessProfile } : {}),
     reference: { repo, base: optionalString(pre.base) ?? '', head, pr: number(task.refPr) },
     verdict: optionalString(judgedPre.verdict),
     verdictVsMerged: optionalString(judgedMerged.verdict),

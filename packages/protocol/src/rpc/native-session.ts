@@ -1,3 +1,4 @@
+import type { HarnessProfile } from '../contracts/harness-profile.js';
 import type {
   NativeResultSchema,
   NativeStructuredResult,
@@ -540,6 +541,8 @@ export interface NativeRunnerOption {
   supportsQueuedWorkers?: boolean;
   /** Managed static reviews enforce a read-only checkout without leasing an app slot. */
   supportsWorkspaceReviews?: boolean;
+  /** Deterministic harness capability profile exposed by the gateway registry. */
+  harnessProfile?: HarnessProfile;
 }
 
 /** The models a new session on `executionNodeId` can choose. */

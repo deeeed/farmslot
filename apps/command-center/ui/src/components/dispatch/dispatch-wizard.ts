@@ -9,6 +9,7 @@ import type {
   DispatchCandidatesResult,
   ExecutionTemplateCatalogOption,
   FlowType,
+  HarnessProfile,
   NativeSessionCatalogResult,
   PRStatus,
   QaInput,
@@ -470,6 +471,13 @@ export class DispatchWizard extends DispatchWizardState {
     return (
       this._nativeCatalog?.runners.find((entry) => entry.runner === runner)?.nativeOnly === true
     );
+  }
+
+  private _nativeHarnessProfiles(): Readonly<Record<string, HarnessProfile>> | undefined {
+    const entries = (this._nativeCatalog?.runners ?? []).flatMap((entry) =>
+      entry.harnessProfile ? ([[entry.runner, entry.harnessProfile]] as const) : [],
+    );
+    return entries.length ? Object.fromEntries(entries) : undefined;
   }
 
   private async _loadNativeWorkers(refresh = false): Promise<void> {
@@ -2213,6 +2221,7 @@ export class DispatchWizard extends DispatchWizardState {
         this.requestUpdate();
       },
       executionPicker: this._executionPicker,
+      harnessProfiles: this._nativeHarnessProfiles(),
       executionChanged: () => this._executionChanged(),
       publicationReviewQaPreset: this._effectiveQaPresetTitle(),
       runnerOptions: RUNNER_OPTIONS,

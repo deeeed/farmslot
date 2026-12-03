@@ -1,3 +1,5 @@
+import type { HarnessProfile } from './harness-profile.js';
+
 /** Read-only imported benchmark data. Scores remain the source judge's verdicts. */
 export interface EvalBenchUsage {
   inputTokens: number | null;
@@ -35,6 +37,10 @@ export interface EvalBenchTrial {
   modelId: string;
   route: string;
   effort: string;
+  /** Recorded runner name when present in benchmark arm metadata without a full harness profile. */
+  runner?: string;
+  /** Deterministic harness profile receipt when recorded on the trial. */
+  harnessProfile?: HarnessProfile;
   reference: { repo: string; base: string; head: string; pr: number | null };
   verdict: string | null;
   verdictVsMerged: string | null;
@@ -50,6 +56,11 @@ export interface EvalBenchRollup {
   modelId: string;
   route: string;
   effort: string;
+  /** Resolved harness identity for `(Harness × Model)` grouping. */
+  harnessId?: string;
+  harnessLabel?: string;
+  harnessInferred?: boolean;
+  harnessProfile?: HarnessProfile;
   trials: number;
   cases: number;
   scored: number;

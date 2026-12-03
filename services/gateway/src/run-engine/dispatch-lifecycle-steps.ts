@@ -38,7 +38,11 @@ import {
   hostMarkAccountExhausted,
   hostRecordAccountSuccess,
 } from '../runners/provider-account-host.js';
-import { normalizeRunner, runnerNeedsPostLaunchPrompt } from '../runners/registry.js';
+import {
+  normalizeRunner,
+  resolveHarnessProfile,
+  runnerNeedsPostLaunchPrompt,
+} from '../runners/registry.js';
 import {
   getRunnerStatusProvider,
   listRunnerFailoverCandidates,
@@ -1045,6 +1049,7 @@ export async function executeDispatchStep(
     // the slot — adopt its truth as the run's truth from this step forward.
     updateRun(runId, {
       activeTaskFile: current.taskFile ?? undefined,
+      harnessProfile: resolveHarnessProfile(result.runner),
       metrics: {
         ...current.metrics,
         runner: result.runner,

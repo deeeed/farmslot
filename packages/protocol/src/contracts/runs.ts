@@ -24,6 +24,7 @@ import type {
 } from './agents.js';
 import type { FailureCategory, RunRecoveryProposalConfidence } from './chat.js';
 import type { TaskTemplateSelection, TemplateProvenance } from './evals.js';
+import type { HarnessProfile } from './harness-profile.js';
 import type { EvidenceQualityReport, RecipeQualityArtifact } from './recipes.js';
 import type { ResourcePostureWaitPolicy, RunResourcePostureState } from './resource-posture.js';
 import type { ResourceType } from './resources.js';
@@ -3280,6 +3281,8 @@ export interface Run {
    */
   branchUpdateStrategy?: BranchUpdateStrategy;
   effort?: string;
+  /** Deterministic harness capability snapshot stamped when the run's runner is resolved. */
+  harnessProfile?: HarnessProfile;
   /** Worker scripted-runner config when metrics.runner='scripted'. */
   scripted?: ScriptedRunnerConfig;
   slotId: string | null;

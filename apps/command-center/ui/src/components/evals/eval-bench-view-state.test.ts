@@ -6,8 +6,11 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_FILTERS,
+  EVAL_BENCH_GROUP_BY,
   EVAL_BENCH_TAB,
   EVAL_BENCH_VIEW,
+  EVAL_PACKAGE_GROUP,
+  EVAL_PACKAGE_HARNESS,
 } from '@farmslot/protocol';
 import { validViewRoute } from '@farmslot/protocol/surfaces/view-links';
 
@@ -47,5 +50,22 @@ test('comparison selections, tab and file preserve order and survive the shared 
   assert.deepEqual(EVAL_BENCH_COMPARE.read(params), ['second-trial', 'first-trial']);
   assert.equal(EVAL_BENCH_TAB.read(params), 'acceptance');
   assert.equal(EVAL_BENCH_FILE.read(params), 'src/example.ts');
+  assert.equal(validViewRoute('#evals?' + params.toString()), true);
+});
+
+test('harness filter and groupBy choices survive the shared view-link contract and omit defaults', () => {
+  const params = new URLSearchParams();
+  EVAL_BENCH_FILTERS.harness.write(params, 'pi-farmslot-v1');
+  EVAL_BENCH_GROUP_BY.write(params, 'harness-model');
+  EVAL_PACKAGE_HARNESS.write(params, 'pi-stock');
+  EVAL_PACKAGE_GROUP.write(params, 'harness-model');
+  assert.equal(params.has('groupBy'), false);
+  assert.equal(params.has('pkgGroup'), false);
+  assert.equal(EVAL_BENCH_FILTERS.harness.read(params), 'pi-farmslot-v1');
+  assert.equal(EVAL_PACKAGE_HARNESS.read(params), 'pi-stock');
+  EVAL_BENCH_GROUP_BY.write(params, 'model');
+  EVAL_PACKAGE_GROUP.write(params, 'model');
+  assert.equal(params.get('groupBy'), 'model');
+  assert.equal(params.get('pkgGroup'), 'model');
   assert.equal(validViewRoute('#evals?' + params.toString()), true);
 });

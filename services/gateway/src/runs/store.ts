@@ -102,6 +102,7 @@ import {
   assertSupportedRunnerSpelling,
   getRunnerDefinition,
   normalizeRunner,
+  resolveHarnessProfile,
   runnerDefaultModel,
   runnerDefaultSafetyTier,
 } from '../runners/registry.js';
@@ -1309,6 +1310,7 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
     ...(params.waitPolicy ? { waitPolicy: params.waitPolicy } : {}),
     ...(params.branchUpdateStrategy ? { branchUpdateStrategy: params.branchUpdateStrategy } : {}),
     effort: params.effort,
+    ...(normalizedRunner ? { harnessProfile: resolveHarnessProfile(normalizedRunner) } : {}),
     scripted: params.scripted,
     slotId: params.slotId ?? null,
     // Only a caller's request pins. A chained run's slot is the engine's own placement.

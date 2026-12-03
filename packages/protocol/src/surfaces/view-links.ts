@@ -5,8 +5,11 @@ import {
   EVAL_BENCH_COMPARE,
   EVAL_BENCH_FILE,
   EVAL_BENCH_FILTERS,
+  EVAL_BENCH_GROUP_BY,
   EVAL_BENCH_TAB,
   EVAL_BENCH_VIEW,
+  EVAL_PACKAGE_GROUP,
+  EVAL_PACKAGE_HARNESS,
 } from './eval-view-state.js';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM, RUN_VIEW_FIELDS } from './run-view-state.js';
 import { VIEW_STATE_PARAMETERS, viewListField, viewStateSearchParams } from './view-state.js';
@@ -67,6 +70,9 @@ export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
   ).split(' '),
   ...ARTIFACT_BROWSER_PARAMS,
   EVAL_BENCH_VIEW.key,
+  EVAL_BENCH_GROUP_BY.key,
+  EVAL_PACKAGE_HARNESS.key,
+  EVAL_PACKAGE_GROUP.key,
   EVAL_BENCH_COMPARE.key,
   EVAL_BENCH_TAB.key,
   EVAL_BENCH_FILE.key,

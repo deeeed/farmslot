@@ -845,3 +845,58 @@ test('a judge skipped by review config finalizes without a verdict or review evi
   assert.equal(finalized?.status, 'final');
   assert.deepEqual(finalized?.reviewEvidence, []);
 });
+
+test('finalizeEvalResultPackageForRun prefers the launched run harnessProfile and records actualModel', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-harness-actual-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const baseRun = makeRun(root);
+  baseRun.metrics.runner = 'claude';
+  baseRun.metrics.model = 'opus';
+  baseRun.metrics.actualModel = 'claude-opus-5-20260601';
+  baseRun.harnessProfile = {
+    id: 'claude-official',
+    runner: 'claude',
+    label: 'Claude Code',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  };
+  const run = await firstOutputFixture(root, baseRun);
+  const pkgPath = run.engineState!.evalExperiment!.packagePath;
+  const draft = await readResultPackageManifest(pkgPath);
+  await writeResultPackageManifest(pkgPath, {
+    ...draft,
+    axes: { runner: { name: 'codex' } },
+    harnessProfile: {
+      id: 'codex-official',
+      runner: 'codex',
+      label: 'Codex CLI',
+      capabilities: {
+        subagents: true,
+        planMode: true,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
+  });
+  await freezeEvalFirstOutputPackage(run, {});
+  run.steps = [
+    {
+      name: 'review',
+      status: 'done',
+      outputs: { skipped: true, reason: 'disabled-for-project', retryCount: 0 },
+    },
+  ];
+  const finalized = await finalizeEvalResultPackageForRun(run);
+  assert.equal(finalized?.harnessProfile?.id, 'claude-official');
+  assert.equal(finalized?.axes.runner?.name, 'claude');
+  assert.equal(finalized?.axes.model?.name, 'opus');
+  assert.equal(finalized?.axes.actualModel?.name, 'claude-opus-5-20260601');
+});

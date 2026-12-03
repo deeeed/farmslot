@@ -1,4 +1,5 @@
 import type {
+  HarnessProfile,
   ReviewContinuationContext,
   ReviewLineageOption,
   ReviewMode,
@@ -38,6 +39,8 @@ export interface ReviewDispatchRunnerOption {
   efforts: readonly string[];
   defaultEffort: string | null;
   allowCustomModels?: boolean;
+  /** Deterministic harness capability profile exposed by the gateway registry. */
+  harnessProfile?: HarnessProfile;
 }
 export interface ReviewDispatchCatalog {
   runners: readonly ReviewDispatchRunnerOption[];

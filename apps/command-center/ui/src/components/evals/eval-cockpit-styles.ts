@@ -828,6 +828,64 @@ export const evalCockpitStyles = css`
     padding: 7px 0;
     text-align: left;
   }
+  .harness-model-cell {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .harness-badge {
+    display: inline-block;
+    font-size: 10px;
+    line-height: 1.4;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid ${unsafeCSS(colors.accent)}44;
+    background: ${unsafeCSS(colors.accent)}12;
+    color: ${unsafeCSS(colors.accent)};
+    font-weight: 600;
+  }
+  .harness-badge.inferred {
+    border-color: ${unsafeCSS(colors.textMuted)}33;
+    background: ${unsafeCSS(colors.textMuted)}14;
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .harness-sep {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 11px;
+  }
+  .eval-group-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .eval-group-toggle .group-label {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .package-controls {
+    display: flex;
+    align-items: end;
+    gap: ${unsafeCSS(spacing.sm)};
+    flex-wrap: wrap;
+  }
+  .package-harness-filter {
+    min-width: 150px;
+  }
+  .package-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 980px;
+    padding: 5px ${unsafeCSS(spacing.sm)};
+    border-radius: ${unsafeCSS(radii.sm)};
+    background: ${unsafeCSS(colors.bgBase)};
+    border: 1px solid ${unsafeCSS(colors.textMuted)}22;
+  }
   a {
     color: ${unsafeCSS(colors.accent)};
     text-decoration: none;

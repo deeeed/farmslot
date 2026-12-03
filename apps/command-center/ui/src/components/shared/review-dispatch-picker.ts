@@ -2,6 +2,7 @@ import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
+  type HarnessProfile,
   Methods,
   REVIEW_MODES,
   type ReviewSelection,
@@ -33,6 +34,10 @@ import {
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
 
 import type { ChoicePicker } from './choice-picker.js';
+import {
+  harnessCapabilityStripStyles,
+  renderHarnessCapabilityStrip,
+} from './harness-capability-strip.js';
 import { planningChoiceStyles, renderChoiceButtons } from './planning-controls.js';
 import { ResourceQueryController } from './resource-query-controller.js';
 
@@ -52,6 +57,7 @@ export class ReviewDispatchPicker extends LitElement {
   @property({ type: Boolean }) review = false;
   @property({ type: Boolean }) disabled = false;
   @property({ type: Boolean }) discover = true;
+  @property({ attribute: false }) harnessProfiles?: Readonly<Record<string, HarnessProfile>>;
   @property({ attribute: false }) renderRowResources?: (
     row: ReviewDispatchRow,
     index: number,
@@ -72,6 +78,7 @@ export class ReviewDispatchPicker extends LitElement {
 
   static styles = css`
     ${planningChoiceStyles}
+    ${harnessCapabilityStripStyles}
     :host {
       display: block;
       min-width: 0;
@@ -338,6 +345,9 @@ export class ReviewDispatchPicker extends LitElement {
                   vm.setRunner(row.id, value);
                 }),
             })}
+            ${renderHarnessCapabilityStrip(
+              runner?.harnessProfile ?? this.harnessProfiles?.[selected.runner],
+            )}
           </div>
           <div class="model-effort">
             <div
