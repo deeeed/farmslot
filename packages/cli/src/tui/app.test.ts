@@ -289,6 +289,7 @@ test('runTuiShell unmounts Ink, launches pi-tui chat, and remounts Ink on return
       assert.equal(opts.gatewayUrl, 'ws://test:1');
       assert.equal(opts.connection, connection);
       lifecycle.push('pi-tui:detach');
+      return { reason: 'detach' };
     },
   });
 
@@ -302,4 +303,27 @@ test('runTuiShell unmounts Ink, launches pi-tui chat, and remounts Ink on return
     'ink:unmount:chat',
   ]);
   assert.equal(connection.closed, false);
+});
+
+test('runTuiShell exits without remounting Ink when pi-tui exits due to SIGTERM', async () => {
+  const session = makeNativeSession();
+  const connection = fakeConnection();
+  let mountCount = 0;
+
+  await runTuiShell(connection, 'ws://test:1', {
+    async renderApp({ onLaunchChat }) {
+      mountCount += 1;
+      onLaunchChat({
+        returnSurface: 'chat',
+        initialSession: session,
+        sessions: [session],
+        slotBySessionKey: new Map(),
+      });
+    },
+    async launchChat() {
+      return { reason: 'signal', signal: 'SIGTERM' };
+    },
+  });
+
+  assert.equal(mountCount, 1);
 });

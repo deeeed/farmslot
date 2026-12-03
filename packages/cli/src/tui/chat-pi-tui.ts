@@ -99,10 +99,14 @@ export interface ChatPiTuiOptions {
   onDetach?: () => void;
 }
 
+export type ChatPiTuiExitReason =
+  | { reason: 'detach' }
+  | { reason: 'signal'; signal: NodeJS.Signals };
+
 export interface ChatPiTuiHandle {
   tui: TuiAltScreen;
-  done: Promise<void>;
-  detach: () => void;
+  done: Promise<ChatPiTuiExitReason>;
+  detach: (exitReason?: ChatPiTuiExitReason) => void;
 }
 
 const HELP_LINE =
@@ -166,8 +170,8 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     scrollToEndIndicator: () => ansi.dim(' ↓ latest '),
   });
 
-  let resolveDone!: () => void;
-  const done = new Promise<void>((resolve) => {
+  let resolveDone!: (exitReason: ChatPiTuiExitReason) => void;
+  const done = new Promise<ChatPiTuiExitReason>((resolve) => {
     resolveDone = resolve;
   });
 
@@ -182,9 +186,13 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   let notice = '';
   let busy = false;
   let busyLabel = '';
+  let sendingInFlight = false;
+  let interrupting = false;
   let navEpoch = 0;
   let pickerSubMode: PickerSubMode =
-    options.initialCreateNew && !selectedSession && !focusedStoppedCopilot ? 'new' : 'list';
+    options.initialCreateNew && !slotFilter && !selectedSession && !focusedStoppedCopilot
+      ? 'new'
+      : 'list';
   let retainedContextFill: { key: string; metrics: NativeContextFillMetrics } | null = null;
   let draftTarget: DraftTarget = null;
   let previousDraftTarget: DraftTarget = null;
@@ -238,22 +246,73 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     scrollbar: 'auto',
   });
   const bannersContainer = new Container();
+  const bannersScrollView = new ScrollView(bannersContainer, {
+    follow: 'none',
+    primary: false,
+    scrollbar: 'auto',
+  });
   const loader = new Loader(tui, ansi.cyan, ansi.dim, 'Working…');
   loader.stop();
   let loaderRunning = false;
   const loaderContainer = new Container();
   const composerPromptText = new Text('', 1, 0);
-  const editor = new Editor(tui, CHAT_EDITOR_THEME, { paddingX: 1, autocompleteMaxVisible: 6 });
-  editor.setAutocompleteProvider(createChatSlashAutocompleteProvider());
+  const slashAutocompleteProvider = createChatSlashAutocompleteProvider();
+  const editorSlot = new Container();
+
+  function createSessionEditor(): Editor {
+    const instance = new Editor(tui, CHAT_EDITOR_THEME, { paddingX: 1, autocompleteMaxVisible: 6 });
+    instance.setAutocompleteProvider(slashAutocompleteProvider);
+    instance.disableSubmit = busy;
+    instance.onChange = (text) => {
+      if (!text) {
+        if (draftTarget) previousDraftTarget = draftTarget;
+        draftTarget = null;
+        return;
+      }
+      previousDraftTarget = null;
+      if (!draftTarget) {
+        const req = getActiveRequest();
+        const reqId = req?.type === 'question.requested' ? req.request?.id : undefined;
+        if (reqId) {
+          const step =
+            questionState && questionState.requestId === reqId ? questionState.stepIndex : 0;
+          draftTarget = { kind: 'question', requestId: reqId, stepIndex: step };
+        } else {
+          draftTarget = { kind: 'chat' };
+        }
+      }
+    };
+    instance.onSubmit = (text) => {
+      if (busy) return;
+      void submitComposer(text);
+    };
+    return instance;
+  }
+
+  let editor = createSessionEditor();
+  editorSlot.addChild(editor);
+
+  /** Recreate the editor on session switch so undo history and kill-ring state stay session-scoped. */
+  function resetEditor(): void {
+    editor = createSessionEditor();
+    editorSlot.clear();
+    editorSlot.addChild(editor);
+    draftTarget = null;
+    previousDraftTarget = null;
+    if (lastLayoutMode === 'conversation') {
+      tui.setFocus(editor);
+    }
+  }
+
   const footerText = new Text('', 1, 0);
   const conversationLayout = new VStack([
     { component: headerText, shrink: 0 },
     { component: new Spacer(1), shrink: 0 },
-    { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 4 },
-    { component: bannersContainer, shrink: 0 },
+    { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 2 },
+    { component: bannersScrollView, shrink: 1, minSize: 0 },
     { component: loaderContainer, shrink: 0 },
     { component: composerPromptText, shrink: 0 },
-    { component: editor, shrink: 0 },
+    { component: editorSlot, shrink: 0, minSize: 3 },
     { component: footerText, shrink: 0 },
   ]);
 
@@ -352,6 +411,25 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   // --- Render synchronization ---
   let lastLayoutMode: 'picker' | 'conversation' | null = null;
 
+  function scrollPickerToSelection(): void {
+    const contentWidth = Math.max(24, pickerScrollView.getContentWidth(terminal.columns));
+    const range = pickerList.getSelectedLineRange(contentWidth);
+    if (!range) {
+      pickerScrollView.scrollToStart();
+      return;
+    }
+    const viewportHeight = Math.max(
+      1,
+      pickerScrollView.viewportHeight || Math.max(4, terminal.rows - 6),
+    );
+    const currentTop = pickerScrollView.scrollTop;
+    if (range.start < currentTop) {
+      pickerScrollView.scrollTo(range.start);
+    } else if (range.end > currentTop + viewportHeight) {
+      pickerScrollView.scrollTo(Math.max(0, range.end - viewportHeight));
+    }
+  }
+
   function renderPickerUi(): void {
     const entries = buildChatPickerEntries(sessions, {
       executionNodeId,
@@ -360,16 +438,18 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       copilot: copilotState,
     });
     pickerList.setEntries(entries);
+    scrollPickerToSelection();
     const highlighted = pickerList.getSelectedEntry();
 
+    const newHint = slotFilter ? '' : ' · n:new';
     const hints =
       pickerSubMode === 'filter'
         ? 'type to filter · ↑/↓:select · enter:attach · esc:clear filter'
         : pickerSubMode === 'new'
           ? 'enter:create & attach · esc:cancel'
           : highlighted?.canStartCopilot
-            ? 'enter:inspect · s:start copilot · n:new · /:filter · r:refresh · q:detach'
-            : 'enter:attach · n:new · /:filter · r:refresh · q:detach';
+            ? `enter:inspect · s:start copilot${newHint} · /:filter · r:refresh · q:detach`
+            : `enter:attach${newHint} · /:filter · r:refresh · q:detach`;
 
     const headerParts = [
       ansi.boldCyan('farmslot chat'),
@@ -837,15 +917,22 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     };
   }
 
+  function isSameSessionTarget(epoch: number, sessionId: string, nodeId: string): boolean {
+    return (
+      !stopped &&
+      navEpoch === epoch &&
+      selectedSession?.id === sessionId &&
+      selectedSession?.executionNodeId === nodeId
+    );
+  }
+
   // --- Navigation & Gateway RPC actions ---
   function openPickerEntry(entry: ChatPickerEntry): void {
     navEpoch += 1;
     pickerSubMode = 'list';
     filterInput.setValue('');
     pickerList.setFilter('');
-    editor.setText('');
-    draftTarget = null;
-    previousDraftTarget = null;
+    resetEditor();
     notice = '';
     if (entry.isCopilot && !entry.isActive) {
       focusedStoppedCopilot = true;
@@ -865,9 +952,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     focusedStoppedCopilot = false;
     pickerSubMode = 'list';
     pickerList.resetSelection();
-    editor.setText('');
-    draftTarget = null;
-    previousDraftTarget = null;
+    resetEditor();
     teardownConversationSub();
     snapshot = undefined;
     syncUi(true);
@@ -932,9 +1017,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       ];
       // Only auto-attach if the operator did not navigate to another session while starting.
       if (navEpoch === startEpoch) {
-        editor.setText('');
-        draftTarget = null;
-        previousDraftTarget = null;
+        resetEditor();
         focusedStoppedCopilot = false;
         selectedSession = started;
         syncConversationSubscription();
@@ -961,6 +1044,13 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
   async function createNewSessionFromPicker(rawName: string): Promise<void> {
     if (busy) return;
+    if (slotFilter) {
+      pickerSubMode = 'list';
+      newSessionInput.setValue('');
+      notice = `Cannot create sessions inside slot-filtered picker (${slotFilter}); switch to 8:chat or use \`farmslot chat new\`.`;
+      syncUi();
+      return;
+    }
     const trimmed = rawName.trim();
     const createEpoch = navEpoch;
     setBusyState(true, 'creating session…');
@@ -982,6 +1072,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         ),
       ];
       if (navEpoch === createEpoch) {
+        resetEditor();
         focusedStoppedCopilot = false;
         selectedSession = created.session;
         syncConversationSubscription();
@@ -1006,18 +1097,23 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   ): Promise<void> {
     const live = getLiveSession();
     if (!live || busy) return;
+    const reqEpoch = navEpoch;
+    const targetId = live.id;
+    const targetNode = live.executionNodeId;
     setBusyState(true, decision === 'approve' ? 'approving…' : 'rejecting…');
     syncUi();
     try {
       await connection.call(Methods.NATIVE_SESSION_RESPOND, {
-        sessionId: live.id,
-        executionNodeId: live.executionNodeId,
+        sessionId: targetId,
+        executionNodeId: targetNode,
         requestId,
         decision,
       });
-      if (!stopped) notice = decision === 'approve' ? 'approved request' : 'rejected request';
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+        notice = decision === 'approve' ? 'approved request' : 'rejected request';
+      }
     } catch (err) {
-      if (!stopped) {
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
         notice = `respond failed: ${err instanceof Error ? err.message : String(err)}`;
       }
     } finally {
@@ -1049,6 +1145,14 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
     const parsed = parseQuestionAnswerInput(currentQuestion, answerText);
     if (!parsed.ok) {
+      // Editor clears before calling onSubmit: restore the rejected answer so the user can fix it.
+      editor.setText(answerText);
+      draftTarget = {
+        kind: 'question',
+        requestId: requestEvent.request.id,
+        stepIndex: currentState.stepIndex,
+      };
+      previousDraftTarget = null;
       notice = parsed.error;
       syncUi();
       return;
@@ -1080,16 +1184,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       return;
     }
 
+    const reqEpoch = navEpoch;
+    const targetId = live.id;
+    const targetNode = live.executionNodeId;
     setBusyState(true, 'submitting answer…');
     syncUi();
     try {
       await connection.call(Methods.NATIVE_SESSION_RESPOND, {
-        sessionId: live.id,
-        executionNodeId: live.executionNodeId,
+        sessionId: targetId,
+        executionNodeId: targetNode,
         requestId: requestEvent.request.id,
         answers: nextAnswers,
       });
-      if (!stopped) {
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
         questionState = null;
         notice =
           questions.length > 1
@@ -1097,7 +1204,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
             : `answered: ${parsed.values.join(', ')}`;
       }
     } catch (err) {
-      if (!stopped) {
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
         notice = `answer failed: ${err instanceof Error ? err.message : String(err)}`;
       }
     } finally {
@@ -1110,27 +1217,33 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
   async function interruptTurn(): Promise<void> {
     const live = getLiveSession();
-    if (!live || busy) return;
-    if (!['running', 'waiting'].includes(live.state)) {
+    if (!live || interrupting) return;
+    if (!['running', 'waiting'].includes(live.state) && !sendingInFlight) {
       notice = 'no active turn to stop';
       syncUi();
       return;
     }
-    setBusyState(true, 'interrupting…');
+    const reqEpoch = navEpoch;
+    const targetId = live.id;
+    const targetNode = live.executionNodeId;
+    interrupting = true;
+    notice = 'interrupting…';
     syncUi();
     try {
       await connection.call(Methods.NATIVE_SESSION_INTERRUPT, {
-        sessionId: live.id,
-        executionNodeId: live.executionNodeId,
+        sessionId: targetId,
+        executionNodeId: targetNode,
       });
-      if (!stopped) notice = 'interrupt requested';
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+        notice = 'interrupt requested';
+      }
     } catch (err) {
-      if (!stopped) {
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
         notice = `stop failed: ${err instanceof Error ? err.message : String(err)}`;
       }
     } finally {
+      interrupting = false;
       if (!stopped) {
-        setBusyState(false);
         syncUi();
       }
     }
@@ -1239,23 +1352,33 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           syncUi();
           return;
         }
+        const reqEpoch = navEpoch;
+        const targetId = live.id;
+        const targetNode = live.executionNodeId;
         setBusyState(true, 'updating approval mode…');
         syncUi();
         try {
           const updated = await connection.call<{ session: NativeSessionInfo }>(
             Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
             {
-              sessionId: live.id,
-              executionNodeId: live.executionNodeId,
+              sessionId: targetId,
+              executionNodeId: targetNode,
               approvalMode: action.approvalMode,
             },
           );
           if (!stopped) {
-            selectedSession = updated.session;
-            notice = `session approval mode set to ${action.approvalMode}`;
+            sessions = sessions.map((s) =>
+              s.id === updated.session.id && s.executionNodeId === updated.session.executionNodeId
+                ? updated.session
+                : s,
+            );
+            if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+              selectedSession = updated.session;
+              notice = `session approval mode set to ${action.approvalMode}`;
+            }
           }
         } catch (err) {
-          if (!stopped) {
+          if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
             notice = `approval mode failed: ${err instanceof Error ? err.message : String(err)}`;
           }
         } finally {
@@ -1275,30 +1398,35 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           syncUi();
           return;
         }
+        const reqEpoch = navEpoch;
+        const targetId = live.id;
+        const targetNode = live.executionNodeId;
         setBusyState(true, 'renaming session…');
         syncUi();
         try {
           const renamed = await connection.call<NativeSessionRenameResult>(
             Methods.NATIVE_SESSION_RENAME,
             {
-              sessionId: live.id,
-              executionNodeId: live.executionNodeId,
+              sessionId: targetId,
+              executionNodeId: targetNode,
               name: action.name,
             },
           );
           if (!stopped) {
-            selectedSession = renamed.session;
             sessions = sessions.map((s) =>
               s.id === renamed.session.id && s.executionNodeId === renamed.session.executionNodeId
                 ? renamed.session
                 : s,
             );
-            notice = renamed.session.name
-              ? `renamed session to ${renamed.session.name}`
-              : 'cleared custom session name';
+            if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+              selectedSession = renamed.session;
+              notice = renamed.session.name
+                ? `renamed session to ${renamed.session.name}`
+                : 'cleared custom session name';
+            }
           }
         } catch (err) {
-          if (!stopped) {
+          if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
             notice = `rename failed: ${err instanceof Error ? err.message : String(err)}`;
           }
         } finally {
@@ -1316,6 +1444,10 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           syncUi();
           return;
         }
+        const reqEpoch = navEpoch;
+        const targetId = live.id;
+        const targetNode = live.executionNodeId;
+        sendingInFlight = true;
         setBusyState(true, action.kind === 'steer' ? 'steering…' : 'sending…');
         syncUi();
         try {
@@ -1323,22 +1455,23 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           const receipt = await connection.call<NativeSessionSendResult>(
             Methods.NATIVE_SESSION_SEND,
             {
-              sessionId: live.id,
-              executionNodeId: live.executionNodeId,
+              sessionId: targetId,
+              executionNodeId: targetNode,
               commandId,
               text: action.text,
               ...(action.kind === 'steer' ? { delivery: 'steer' } : {}),
             },
           );
-          if (!stopped) {
+          if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
             transcriptScrollView.scrollToEnd();
             notice = describeSendReceipt(receipt);
           }
         } catch (err) {
-          if (!stopped) {
+          if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
             notice = `send failed: ${err instanceof Error ? err.message : String(err)}`;
           }
         } finally {
+          sendingInFlight = false;
           if (!stopped) {
             setBusyState(false);
             syncUi();
@@ -1387,31 +1520,6 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     newSessionInput.setValue('');
     pickerSubMode = 'list';
     syncUi();
-  };
-
-  editor.onChange = (text) => {
-    if (!text) {
-      if (draftTarget) previousDraftTarget = draftTarget;
-      draftTarget = null;
-      return;
-    }
-    previousDraftTarget = null;
-    if (!draftTarget) {
-      const req = getActiveRequest();
-      const reqId = req?.type === 'question.requested' ? req.request?.id : undefined;
-      if (reqId) {
-        const step =
-          questionState && questionState.requestId === reqId ? questionState.stepIndex : 0;
-        draftTarget = { kind: 'question', requestId: reqId, stepIndex: step };
-      } else {
-        draftTarget = { kind: 'chat' };
-      }
-    }
-  };
-
-  editor.onSubmit = (text) => {
-    if (busy) return;
-    void submitComposer(text);
   };
 
   // --- Global input routing ---
@@ -1464,6 +1572,11 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         return { consume: true };
       }
       if (data === 'n') {
+        if (slotFilter) {
+          notice = `Cannot create sessions inside slot-filtered picker (${slotFilter}); switch to 8:chat or use \`farmslot chat new\`.`;
+          syncUi();
+          return { consume: true };
+        }
         pickerSubMode = 'new';
         newSessionInput.setValue('');
         syncUi();
@@ -1510,7 +1623,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         return { consume: true };
       }
       const live = getLiveSession();
-      if (live && (live.state === 'running' || live.state === 'waiting')) {
+      if (live && (live.state === 'running' || live.state === 'waiting' || sendingInFlight)) {
         void interruptTurn();
         return { consume: true };
       }
@@ -1578,6 +1691,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           isActiveNativeSession(matched) &&
           navEpoch === eventEpoch
         ) {
+          resetEditor();
           focusedStoppedCopilot = false;
           selectedSession = matched;
           syncConversationSubscription();
@@ -1592,16 +1706,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   });
 
   // --- Signal handling & safe teardown ---
-  const onSignal = (): void => {
-    detach();
+  const onSigInt = (): void => {
+    detach({ reason: 'signal', signal: 'SIGINT' });
+  };
+  const onSigTerm = (): void => {
+    detach({ reason: 'signal', signal: 'SIGTERM' });
   };
 
-  function detach(): void {
+  function detach(exitReason: ChatPiTuiExitReason = { reason: 'detach' }): void {
     if (stopped) return;
     stopped = true;
     navEpoch += 1;
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
+    process.off('SIGINT', onSigInt);
+    process.off('SIGTERM', onSigTerm);
     if (loaderRunning) {
       loader.stop();
       loaderRunning = false;
@@ -1610,11 +1727,11 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     teardownConversationSub();
     tui.stop();
     onDetach?.();
-    resolveDone();
+    resolveDone(exitReason);
   }
 
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
 
   // --- Startup ---
   try {
@@ -1638,8 +1755,9 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 }
 
 /**
- * Run the interactive `@earendil-works/pi-tui` chat client until the operator detaches.
+ * Run the interactive `@earendil-works/pi-tui` chat client until the operator detaches
+ * or the process receives a termination signal.
  */
-export function runChatTui(options: ChatPiTuiOptions): Promise<void> {
+export function runChatTui(options: ChatPiTuiOptions): Promise<ChatPiTuiExitReason> {
   return startChatPiTui(options).done;
 }

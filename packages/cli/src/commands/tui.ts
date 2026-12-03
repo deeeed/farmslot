@@ -4,7 +4,7 @@ import { resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import type { GatewayConnection } from '../gateway-client.js';
 import type { ChatLaunchRequest, Surface } from '../tui/app.js';
-import type { ChatPiTuiOptions } from '../tui/chat-pi-tui.js';
+import type { ChatPiTuiExitReason, ChatPiTuiOptions } from '../tui/chat-pi-tui.js';
 
 export interface TuiShellRuntime {
   renderApp: (props: {
@@ -13,7 +13,7 @@ export interface TuiShellRuntime {
     initialSurface: Surface;
     onLaunchChat: (request: ChatLaunchRequest) => void;
   }) => Promise<void>;
-  launchChat: (options: ChatPiTuiOptions) => Promise<void>;
+  launchChat: (options: ChatPiTuiOptions) => Promise<ChatPiTuiExitReason | void>;
 }
 
 /**
@@ -43,7 +43,7 @@ export async function runTuiShell(
     runtime?.launchChat ??
     (async (options) => {
       const { runChatTui } = await import('../tui/chat-pi-tui.js');
-      await runChatTui(options);
+      return runChatTui(options);
     });
 
   let resumeSurface: Surface = 'fleet';
@@ -60,7 +60,7 @@ export async function runTuiShell(
     });
     if (!pendingChat) break;
     const req: ChatLaunchRequest = pendingChat;
-    await launchChat({
+    const outcome = await launchChat({
       connection,
       gatewayUrl,
       initialSession: req.initialSession,
@@ -71,6 +71,8 @@ export async function runTuiShell(
       slotFilter: req.slotFilter,
       slotBySessionKey: req.slotBySessionKey,
     });
+    // Process termination signals (SIGTERM / SIGINT) exit the shell cleanly instead of remounting Ink.
+    if (outcome?.reason === 'signal') break;
   }
 }
 

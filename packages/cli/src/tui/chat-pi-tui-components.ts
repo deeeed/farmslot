@@ -214,6 +214,8 @@ export class ChatPickerListComponent implements Component {
   private filterQuery = '';
   private selectedIndex = 0;
   private rowLineRanges: Array<{ start: number; end: number; index: number }> = [];
+  private rangesDirty = true;
+  private lastRenderedWidth = 0;
 
   onSelect?: (entry: ChatPickerEntry) => void;
   onSelectionChange?: (entry: ChatPickerEntry | undefined) => void;
@@ -248,6 +250,14 @@ export class ChatPickerListComponent implements Component {
 
   getSelectedIndex(): number {
     return this.selectedIndex;
+  }
+
+  getSelectedLineRange(width: number): { start: number; end: number } | undefined {
+    if (this.filteredEntries.length === 0) return undefined;
+    if (this.rangesDirty || this.lastRenderedWidth !== width) {
+      this.render(width);
+    }
+    return this.rowLineRanges.find((r) => r.index === this.selectedIndex);
   }
 
   moveSelection(delta: number): void {
@@ -285,10 +295,11 @@ export class ChatPickerListComponent implements Component {
         Math.max(0, this.filteredEntries.length - 1),
       );
     }
+    this.rangesDirty = true;
   }
 
   invalidate(): void {
-    // Recomputed on render
+    this.rangesDirty = true;
   }
 
   handleInput(data: string): void {
@@ -333,6 +344,8 @@ export class ChatPickerListComponent implements Component {
 
   render(width: number): string[] {
     this.rowLineRanges = [];
+    this.lastRenderedWidth = width;
+    this.rangesDirty = false;
     const safeWidth = Math.max(24, width);
     if (this.allEntries.length === 0) {
       return [

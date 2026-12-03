@@ -1121,3 +1121,220 @@ test('pi-tui surfaces send/rename errors and gateway close cleanly without crash
   await handle.done;
   assert.equal(terminal.stopped, true);
 });
+
+test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls selection, short pane keeps composer visible, invalid question answer stays editable, late rename ignored, Esc interrupts pending send, undo stays session-scoped, and SIGTERM reports signal exit', async () => {
+  const sessionA = makeSession({
+    id: 'aaaaaaaa-1111-4111-8111-111111111111',
+    name: 'session-alpha',
+    state: 'idle',
+  });
+  const sessionB = makeSession({
+    id: 'bbbbbbbb-2222-4222-8222-222222222222',
+    name: 'session-beta',
+    state: 'idle',
+  });
+  const calls: Array<{ method: string; params: unknown }> = [];
+  let resolveRename!: (value: unknown) => void;
+  const renamePending = new Promise((resolve) => {
+    resolveRename = resolve;
+  });
+  let resolveSend!: (value: unknown) => void;
+  const sendPending = new Promise((resolve) => {
+    resolveSend = resolve;
+  });
+
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [sessionA, sessionB] } as T;
+      }
+      if (method === Methods.COPILOT_STATUS) {
+        throw Object.assign(new Error('unknown method: copilot.status'), {
+          code: 'METHOD_NOT_FOUND',
+        });
+      }
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        const subId = (params as { sessionId: string }).sessionId;
+        const target = subId === sessionB.id ? sessionB : sessionA;
+        return makeSubscribeResult(target, [
+          {
+            sessionId: target.id,
+            sequence: 1,
+            generation: target.generation,
+            at: '2026-12-03T00:00:01Z',
+            type: 'text.delta',
+            commandId: 'c0',
+            text: `Body for ${target.name}`,
+          },
+        ]) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_RENAME) return (await renamePending) as T;
+      if (method === Methods.NATIVE_SESSION_SEND) return (await sendPending) as T;
+      if (method === Methods.NATIVE_SESSION_INTERRUPT) return { interrupted: true } as T;
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent() {
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  // 1. Slot-filtered picker blocks `n` session creation without calling NATIVE_SESSION_CREATE.
+  const slotTerm = new VirtualTerminal(100, 20);
+  const slotHandle = startChatPiTui({
+    connection,
+    gatewayUrl: 'ws://test:1',
+    sessions: [sessionA],
+    slotFilter: 'fs-1',
+    slotBySessionKey: new Map([[`${sessionA.executionNodeId}:${sessionA.id}`, 'fs-1']]),
+    terminal: slotTerm,
+  });
+  await waitForScreen(slotHandle, /slot:fs-1/u);
+  slotTerm.send('n');
+  await waitForScreen(slotHandle, /Cannot create sessions inside slot-filtered picker/u);
+  assert.equal(
+    calls.some((c) => c.method === Methods.NATIVE_SESSION_CREATE),
+    false,
+  );
+  slotHandle.detach();
+  await slotHandle.done;
+
+  // 2. Picker scrolls to keep selected row visible on a short 10-row terminal.
+  const manySessions = Array.from({ length: 14 }, (_, idx) =>
+    makeSession({
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      name: `worker-session-${String(idx + 1).padStart(2, '0')}`,
+      state: 'idle',
+    }),
+  );
+  const scrollTerm = new VirtualTerminal(100, 10);
+  const scrollHandle = startChatPiTui({
+    connection,
+    gatewayUrl: 'ws://test:1',
+    sessions: manySessions,
+    terminal: scrollTerm,
+  });
+  await waitForScreen(scrollHandle, /worker-session-01/u);
+  for (let i = 0; i < 13; i++) {
+    scrollTerm.send('\x1b[B');
+  }
+  const scrolledPicker = await waitForScreen(scrollHandle, /worker-session-14/u);
+  assert.match(scrolledPicker, /14\/14/u);
+  scrollHandle.detach();
+  await scrollHandle.done;
+
+  // 3. Short pane (14 rows) with tall question banner still shows composer, and invalid answer stays editable.
+  const tallQuestionEvent = {
+    sessionId: sessionA.id,
+    sequence: 2,
+    generation: sessionA.generation,
+    at: '2026-12-03T00:00:02Z',
+    type: 'question.requested' as const,
+    request: {
+      id: 'q-tall',
+      title: 'Pick target',
+      questions: [
+        {
+          id: 'target',
+          prompt: 'Which target should run?',
+          options: Array.from({ length: 8 }, (_, idx) => ({
+            label: `option-${idx + 1}`,
+            description: `Description for option ${idx + 1}`,
+          })),
+        },
+      ],
+    },
+  };
+  const tallConn: GatewayConnection = {
+    ...connection,
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return makeSubscribeResult(
+          { ...sessionA, state: 'waiting' },
+          [tallQuestionEvent],
+          [tallQuestionEvent],
+        ) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+  };
+  const shortTerm = new VirtualTerminal(90, 14);
+  const shortHandle = startChatPiTui({
+    connection: tallConn,
+    gatewayUrl: 'ws://test:1',
+    initialSession: { ...sessionA, state: 'waiting' },
+    terminal: shortTerm,
+  });
+  const shortScreen = await waitForScreen(shortHandle, /answer 1\/1>/u);
+  assert.match(shortScreen, /answer 1\/1>/u);
+  // Submit out-of-range option '99' -> error shown AND '99' restored into composer for correction.
+  shortTerm.type('99');
+  shortTerm.send('\r');
+  const invalidScreen = await waitForScreen(shortHandle, /Option 99 is out of range/u);
+  assert.match(invalidScreen, /99/u);
+  shortHandle.detach();
+  await shortHandle.done;
+
+  // 4. Late /rename reply does not hijack session B, undo history stays scoped per session,
+  //    Esc interrupts while send is pending, and SIGTERM returns { reason: 'signal', signal: 'SIGTERM' }.
+  const raceTerm = new VirtualTerminal(110, 28);
+  const raceHandle = startChatPiTui({
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: sessionA,
+    sessions: [sessionA, sessionB],
+    terminal: raceTerm,
+  });
+  await waitForScreen(raceHandle, /Body for session-alpha/u);
+
+  // Type a draft in A, clear it, then start a pending /rename on A and switch to B before it resolves.
+  raceTerm.type('secret-draft-from-A');
+  raceTerm.send('\x1b'); // clears draft
+  raceTerm.type('/rename renamed-alpha');
+  raceTerm.send('\r');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  raceTerm.send('\x1b'); // back to picker
+  await waitForScreen(raceHandle, /session-beta/u);
+  raceTerm.send('\x1b[B'); // highlight session-beta
+  raceTerm.send('\r');
+  await waitForScreen(raceHandle, /Body for session-beta/u);
+
+  // Undo (Ctrl+- -> \x1f) in session B must NOT resurrect session A's draft!
+  raceTerm.send('\x1f');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.doesNotMatch(screenText(raceHandle), /secret-draft-from-A/u);
+
+  // Resolve the earlier /rename for A — session B must remain selected!
+  resolveRename({ session: { ...sessionA, name: 'renamed-alpha' } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.match(screenText(raceHandle), /session-beta/u);
+  assert.match(screenText(raceHandle), /Body for session-beta/u);
+  assert.doesNotMatch(screenText(raceHandle), /renamed session to renamed-alpha/u);
+
+  // Start a pending send on session B, then press Esc -> must fire NATIVE_SESSION_INTERRUPT!
+  raceTerm.type('long running prompt');
+  raceTerm.send('\r');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  raceTerm.send('\x1b');
+  await waitForScreen(raceHandle, /interrupt requested/u);
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.method === Methods.NATIVE_SESSION_INTERRUPT &&
+        (c.params as { sessionId?: string }).sessionId === sessionB.id,
+    ),
+  );
+  resolveSend({ commandId: 'c-late', submitted: true, accepted: true, state: 'accepted' });
+
+  // External SIGTERM resolves with { reason: 'signal', signal: 'SIGTERM' }.
+  process.emit('SIGTERM');
+  const exitReason = await raceHandle.done;
+  assert.deepEqual(exitReason, { reason: 'signal', signal: 'SIGTERM' });
+  assert.equal(raceTerm.stopped, true);
+});
