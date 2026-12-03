@@ -1,0 +1,1 @@
+- Update worker interface probe copy to CLI Terminal and Farmslot Chat

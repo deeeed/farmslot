@@ -85,7 +85,7 @@ export function renderDispatchWizardPrimaryControls(
             id="worker-interface-label"
             title=${DISPATCH_HELP.interface.text}
           >
-            Worker interface
+            Interface
           </div>
           <div
             class="pill-row"
@@ -100,11 +100,11 @@ export function renderDispatchWizardPrimaryControls(
               aria-pressed=${ctx.transport === 'tmux'}
               ?disabled=${ctx.terminalWorkerAvailable === false}
               title=${ctx.terminalWorkerAvailable === false
-                ? 'Terminal transport is not supported for this runner'
-                : 'Run inside an interactive terminal (tmux) session'}
+                ? 'CLI Terminal is not supported for this runner'
+                : 'Run the official runner CLI inside a tmux terminal session'}
               @click=${() => ctx.setTransport('tmux')}
             >
-              Terminal
+              CLI Terminal
             </button>
             <button
               type="button"
@@ -113,23 +113,22 @@ export function renderDispatchWizardPrimaryControls(
               aria-pressed=${ctx.transport === 'native'}
               ?disabled=${!ctx.nativeWorkerAvailable}
               title=${ctx.nativeWorkerAvailable
-                ? 'Messages, tools and approvals in Farmslot'
-                : 'Native workers are unavailable for this runner'}
+                ? 'Run the same official runner with structured messages, tools, and approvals inside Farmslot'
+                : 'Farmslot Chat workers are unavailable for this runner'}
               @click=${() => ctx.setTransport('native')}
             >
-              Conversation
+              Farmslot Chat
             </button>
           </div>
         </div>
         ${ctx.nativeCatalogError
           ? html`<p class="section-help" role="status">${ctx.nativeCatalogError}</p>`
           : nothing}
-        ${ctx.transport === 'native'
-          ? html`<p class="section-help" data-testid="dispatch-interface-help">
-              Messages, tools and approvals appear in Farmslot. The selected runner keeps its own
-              login and model.
-            </p>`
-          : nothing}
+        <p class="section-help" data-testid="dispatch-interface-help">
+          ${ctx.transport === 'native'
+            ? 'Runs the same official runner with structured messages, tools, and approvals inside Farmslot, using its own login and model.'
+            : 'Runs the selected runner’s official CLI inside a tmux terminal session, using its own login and model.'}
+        </p>
         ${ctx.transport === 'native' ? ctx.nativeProfileControl : nothing}`}
     </section>
     ${renderPrepareToggle(ctx)} ${renderInteractiveDevProfile(ctx)}

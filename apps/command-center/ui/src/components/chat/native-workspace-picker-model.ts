@@ -1,7 +1,14 @@
-import type { NativeSessionCatalogResult, NativeSessionInfo } from '@farmslot/protocol';
+import type {
+  NativeSessionCatalogResult,
+  NativeSessionInfo,
+  NativeSessionListResult,
+} from '@farmslot/protocol';
 import type { NativeLaunchChoice } from '@farmslot/review-dispatch';
 
 export type NativeCatalogNode = NonNullable<NativeSessionCatalogResult['executionNodes']>[number];
+export type NativeUnavailableNode = NonNullable<
+  NativeSessionListResult['unavailableExecutionNodes']
+>[number];
 
 export interface NativePickerNode {
   id: string;
@@ -19,6 +26,14 @@ export interface NativeNodeFilterPill {
   label: string;
   count: number;
   available: boolean;
+  unavailableReason: string | null;
+}
+
+export interface NativeWorkspaceEmptyState {
+  kind: 'node-unavailable' | 'all-nodes-unavailable' | 'no-matches';
+  message: string;
+  showCustomFolderAction: boolean;
+  nodeReasons?: Array<{ id: string; label: string; reason: string }>;
 }
 
 export interface NativeNodeSelectionState {
@@ -127,9 +142,9 @@ export function expandCustomFolderPath(
 export function extractNativePickerNodes(
   choices: readonly NativeLaunchChoice[],
   catalogNodes: readonly NativeCatalogNode[] = [],
-  unavailableNodes: readonly { executionNodeId: string }[] = [],
+  unavailableNodes: readonly NativeUnavailableNode[] = [],
 ): NativePickerNode[] {
-  const unavailableSet = new Set(unavailableNodes.map((node) => node.executionNodeId));
+  const unavailableById = new Map(unavailableNodes.map((node) => [node.executionNodeId, node]));
   const catalogById = new Map(catalogNodes.map((node) => [node.executionNodeId, node]));
   const ids = new Set<string>();
   if (choices.length > 0) {
@@ -149,13 +164,15 @@ export function extractNativePickerNodes(
     const workspaceCount = choices.filter(
       (choice) => choice.kind === 'workspace' && choice.executionNodeId === id,
     ).length;
+    const catalogReason = catalogNode?.unavailableReason?.trim() || null;
+    const listReason = unavailableById.get(id)?.message?.trim() || null;
     const nodeUnavailableReason =
-      catalogNode?.unavailableReason ?? (unavailableSet.has(id) ? 'Node unavailable' : null);
+      catalogReason ?? listReason ?? (unavailableById.has(id) ? 'Node unavailable' : null);
     const customUnavailableReason =
       nodeUnavailableReason ??
       (!customChoice
         ? 'Custom folders are unavailable on this node.'
-        : (customChoice.unavailableReason ?? null));
+        : customChoice.unavailableReason?.trim() || null);
     nodes.push({
       id,
       label: catalogNode?.label || id,
@@ -217,13 +234,20 @@ export function resolveNativeNodeSelectionState(
       requestedFilter === 'all' || nodes.some((node) => node.id === requestedFilter);
     const effectiveNodeFilter = filterValid ? requestedFilter : 'all';
 
-    const pillCandidates = [
-      { id: 'all', label: 'All', count: totalWorkspaces, available: true },
+    const pillCandidates: NativeNodeFilterPill[] = [
+      {
+        id: 'all',
+        label: 'All',
+        count: totalWorkspaces,
+        available: true,
+        unavailableReason: null,
+      },
       ...nodes.map((node) => ({
         id: node.id,
         label: node.label,
         count: node.workspaceCount,
         available: node.available,
+        unavailableReason: node.unavailableReason,
       })),
     ];
 
@@ -269,14 +293,21 @@ export function resolveNativeNodeSelectionState(
       ? requestedFilter
       : 'all');
 
-  const filterPills = showNodePills
+  const filterPills: NativeNodeFilterPill[] = showNodePills
     ? [
-        { id: 'all', label: 'All', count: totalWorkspaces, available: false },
+        {
+          id: 'all',
+          label: 'All',
+          count: totalWorkspaces,
+          available: false,
+          unavailableReason: 'All execution nodes are unavailable.',
+        },
         ...nodes.map((node) => ({
           id: node.id,
           label: node.label,
           count: node.workspaceCount,
           available: false,
+          unavailableReason: node.unavailableReason,
         })),
       ]
     : [];
@@ -291,6 +322,41 @@ export function resolveNativeNodeSelectionState(
     filterPills,
     customTargetNodeId:
       explicitCustomNodeId || options.currentExecutionNodeId || nodes[0]?.id || '',
+  };
+}
+
+export function resolveWorkspaceEmptyState(
+  nodeState: NativeNodeSelectionState,
+): NativeWorkspaceEmptyState {
+  const selectedNode =
+    nodeState.effectiveNodeFilter !== 'all'
+      ? nodeState.nodes.find((node) => node.id === nodeState.effectiveNodeFilter)
+      : undefined;
+  if (selectedNode && !selectedNode.available) {
+    const reason = selectedNode.unavailableReason ?? 'Execution node is unavailable.';
+    return {
+      kind: 'node-unavailable',
+      message: `${selectedNode.label} is unavailable: ${reason}`,
+      showCustomFolderAction: false,
+    };
+  }
+  if (nodeState.nodes.length > 0 && nodeState.availableNodes.length === 0) {
+    return {
+      kind: 'all-nodes-unavailable',
+      message: 'All execution nodes are unavailable.',
+      showCustomFolderAction: false,
+      nodeReasons: nodeState.nodes.map((node) => ({
+        id: node.id,
+        label: node.label,
+        reason: node.unavailableReason ?? 'Execution node is unavailable.',
+      })),
+    };
+  }
+  const customTargetNode = nodeState.nodes.find((node) => node.id === nodeState.customTargetNodeId);
+  return {
+    kind: 'no-matches',
+    message: 'No matching workspaces found.',
+    showCustomFolderAction: Boolean(customTargetNode?.available && customTargetNode?.customAllowed),
   };
 }
 

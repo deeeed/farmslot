@@ -34,7 +34,7 @@
 # Set FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID to opt this node into native sessions
 # for that gateway principal. Runner installation and login remain node-owned.
 # An explicit caller value (including empty) controls enrollment;
-# ordinary macOS updates retain the target instance's installed native owner.
+# ordinary updates retain the target instance's installed native owner.
 #
 # One-time prerequisites:
 #   macOS: node installed + Screen Recording permission for `node` binary
@@ -452,15 +452,99 @@ if [[ "$REMOTE_OS" == "Darwin" ]]; then
 fi
 # Updates retain the target instance's native enrollment unless explicitly overridden.
 # An explicit empty value still disables native execution. Read only this public field.
-if [[ "$DRY_RUN" != true && "$NATIVE_OWNER_EXPLICIT" != x && "$REMOTE_OS" == Darwin ]]; then
-  native_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
-  native_plist_quoted=$(printf '%q' "$native_plist")
-  if run "test -f $native_plist_quoted"; then
-    run "/usr/bin/plutil -lint $native_plist_quoted" > /dev/null
-    native_key=EnvironmentVariables.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID
-    if run "/usr/bin/plutil -extract $native_key raw -o /dev/null $native_plist_quoted"; then
-      FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=$(run "/usr/bin/plutil -extract $native_key raw -o - $native_plist_quoted")
+if [[ "$DRY_RUN" != true && "$NATIVE_OWNER_EXPLICIT" != x ]]; then
+  if [[ "$REMOTE_OS" == Darwin ]]; then
+    native_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
+    native_plist_quoted=$(printf '%q' "$native_plist")
+    if run "test -f $native_plist_quoted"; then
+      run "/usr/bin/plutil -lint $native_plist_quoted" > /dev/null
+      native_key=EnvironmentVariables.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID
+      if run "/usr/bin/plutil -extract $native_key raw -o /dev/null $native_plist_quoted" 2>/dev/null; then
+        FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=$(run "/usr/bin/plutil -extract $native_key raw -o - $native_plist_quoted")
+      fi
     fi
+  elif [[ "$REMOTE_OS" == Linux ]]; then
+    native_unit="$REMOTE_HOME/.config/systemd/user/${UNIT_NAME}.service"
+    native_unit_quoted=$(printf '%q' "$native_unit")
+    # Parse the systemd unit on the execution node and return only the effective
+    # public FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID value (last assignment wins, never
+    # transporting unrelated Environment= values or credentials over SSH/argv).
+    LINUX_NATIVE_OWNER_READER='import os, sys
+path = sys.argv[1]
+if not os.path.lexists(path):
+    sys.exit(0)
+if not os.path.isfile(path):
+    print("not a regular file", file=sys.stderr)
+    sys.exit(1)
+with open(path, encoding="utf-8", errors="replace") as fh:
+    raw_lines = fh.read().splitlines()
+# Join systemd backslash line continuations within [Service].
+lines = []
+buf = ""
+for raw in raw_lines:
+    stripped = raw.lstrip()
+    if not buf and (not stripped or stripped.startswith("#") or stripped.startswith(";")):
+        continue
+    if raw.endswith("\\"):
+        buf += raw[:-1]
+    else:
+        lines.append(buf + raw)
+        buf = ""
+if buf:
+    lines.append(buf)
+in_service = False
+key = "FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="
+effective = ""
+for line in lines:
+    s = line.strip()
+    if s.startswith("[") and s.endswith("]"):
+        in_service = (s == "[Service]")
+        continue
+    if not in_service or not s.startswith("Environment="):
+        continue
+    rest = s[len("Environment="):].strip()
+    if not rest:
+        effective = ""
+        continue
+    i = 0
+    n = len(rest)
+    while i < n:
+        while i < n and rest[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if rest[i] == "\"":
+            i += 1
+            tok = []
+            while i < n and rest[i] != "\"":
+                if rest[i] == "\\" and i + 1 < n and rest[i + 1] in ("\\", "\""):
+                    tok.append(rest[i + 1])
+                    i += 2
+                elif rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
+                    tok.append("%")
+                    i += 2
+                else:
+                    tok.append(rest[i])
+                    i += 1
+            if i < n and rest[i] == "\"":
+                i += 1
+            token = "".join(tok)
+        else:
+            tok = []
+            while i < n and not rest[i].isspace():
+                if rest[i] == "%" and i + 1 < n and rest[i + 1] == "%":
+                    tok.append("%")
+                    i += 2
+                else:
+                    tok.append(rest[i])
+                    i += 1
+            token = "".join(tok)
+        if token.startswith(key):
+            effective = token[len(key):]
+if effective:
+    sys.stdout.write(effective)
+'
+    FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=$(run "python3 -c $(printf '%q' "$LINUX_NATIVE_OWNER_READER") $native_unit_quoted")
   fi
 fi
 

@@ -186,7 +186,7 @@ export class TerminalLaunchView extends LitElement {
         <a href="#terminal">← Sessions</a>
         ${renderChoiceButtons({
           options: ['native', 'tmux'],
-          labels: { native: 'Native session', tmux: 'Terminal' },
+          labels: { native: 'Farmslot Chat', tmux: 'CLI Terminal' },
           value: this.transport,
           testId: 'terminal-launch-transport',
           disabled: this.busy,
