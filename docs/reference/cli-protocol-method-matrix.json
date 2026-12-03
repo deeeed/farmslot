@@ -301,12 +301,16 @@
       "note": "Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.set [json]` until a typed CLI lifecycle command is promoted."
     },
     "copilot.start": {
-      "surface": "rpc-only",
-      "note": "Shared Co-Pilot runtime lifecycle is client-neutral; use `farmslot rpc copilot.start [json]` until a typed CLI lifecycle command is promoted."
+      "surface": "typed-command",
+      "command": "farmslot chat copilot --start",
+      "tui": true,
+      "note": "Safe start/reconnect from `farmslot chat` TUI (`s` / `/start`) and `farmslot chat copilot --start` / `farmslot chat send copilot --start`; explicit dangerous confirmation stays on `farmslot rpc copilot.start`."
     },
     "copilot.status": {
-      "surface": "rpc-only",
-      "note": "Shared Co-Pilot runtime lifecycle is client-neutral; use `farmslot rpc copilot.status` until a typed CLI lifecycle command is promoted."
+      "surface": "typed-command",
+      "command": "farmslot chat list",
+      "tui": true,
+      "note": "Queried best-effort by `farmslot chat` (TUI picker, `list`, `read`, `send`, `steer`, `wait`) to pin and tag Co-Pilot even when stopped."
     },
     "copilot.stop": {
       "surface": "rpc-only",

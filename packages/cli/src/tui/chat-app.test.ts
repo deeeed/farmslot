@@ -5,6 +5,7 @@ import { render } from 'ink-testing-library';
 import { createElement } from 'react';
 
 import {
+  type CopilotRuntimeSession,
   type EventFrame,
   Events,
   Methods,
@@ -18,6 +19,7 @@ import type { GatewayConnection } from '../gateway-client.js';
 import { ChatApp } from './chat-app.js';
 import {
   buildChatHeaderViewModel,
+  buildChatPickerEntries,
   buildChatTranscriptRows,
   cycleChatDisplayMode,
   parseChatComposerInput,
@@ -53,6 +55,69 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
       interrupt: true,
       resume: true,
       steer: true,
+    },
+    ...overrides,
+  };
+}
+
+function makeCopilotRuntime(overrides: Partial<CopilotRuntimeSession> = {}): CopilotRuntimeSession {
+  return {
+    runtimeId: 'gateway-copilot',
+    status: 'stopped',
+    nativeSession: {
+      sessionId: 'cccccccc-0000-4000-8000-000000000001',
+      executionNodeId: 'local',
+    },
+    runner: 'claude',
+    model: 'claude-sonnet-4-6',
+    autostart: false,
+    safetyTier: 'sandboxed',
+    checkout: {
+      path: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      dirtyPaths: [],
+    },
+    workload: {
+      severity: 'normal',
+      totals: {
+        implementation: 0,
+        review: 0,
+        reviewRework: 0,
+        ciFix: 0,
+        fullQa: 0,
+        recipe: 0,
+        prepare: 0,
+        devServer: 0,
+        copilot: 0,
+        total: 0,
+      },
+      hosts: [],
+      policy: {
+        singleton: true,
+        automaticCancellation: false,
+        automaticDispatch: false,
+        automaticFanOut: false,
+      },
+    },
+    lastDelivery: {
+      id: 'del-1',
+      state: 'idle',
+      requestedAt: '2026-12-03T00:00:00Z',
+    },
+    updatedAt: '2026-12-03T00:00:00Z',
+    dangerousLaunch: {
+      fingerprint: 'fp-1',
+      typedPhrase: 'RUN DANGEROUS COPILOT',
+      warning: 'Dangerous mode grants unrestricted tool execution.',
+      checkout: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      runner: 'claude',
+      model: 'claude-sonnet-4-6',
+      safetyTier: 'dangerous',
     },
     ...overrides,
   };
@@ -424,4 +489,552 @@ test('ChatApp collects all answers for multi-question requests before calling na
     answers: { env: ['staging'], platforms: ['ios', 'android'] },
   });
   unmount();
+});
+
+test('chat-view-model parses /start, tags Co-Pilot header, and pins Co-Pilot first in picker without duplication', () => {
+  assert.deepEqual(parseChatComposerInput('/start'), { kind: 'start-copilot' });
+
+  const copilotSession = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: 'ops',
+    state: 'idle',
+  });
+  const regular = makeSession({
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'lead',
+    state: 'idle',
+  });
+  const runningCopilot = makeCopilotRuntime({
+    status: 'running',
+    nativeSession: { sessionId: copilotSession.id, executionNodeId: 'local' },
+  });
+
+  const header = buildChatHeaderViewModel(copilotSession, [], {
+    displayMode: 'standard',
+    isCopilot: true,
+    copilotStatus: 'running',
+  });
+  assert.equal(header.isCopilot, true);
+  assert.equal(header.copilotStatus, 'running');
+  assert.equal(header.title, 'ops');
+
+  // Running Co-Pilot pinned first and deduplicated from regular list.
+  const runningEntries = buildChatPickerEntries([regular, copilotSession], {
+    copilot: runningCopilot,
+  });
+  assert.equal(runningEntries.length, 2);
+  assert.equal(runningEntries[0]!.isCopilot, true);
+  assert.equal(runningEntries[0]!.label, '[copilot] ops');
+  assert.equal(runningEntries[0]!.statusLabel, 'copilot · running');
+  assert.equal(runningEntries[0]!.canStartCopilot, false);
+  assert.equal(runningEntries[1]!.label, 'lead');
+
+  // Stopped Co-Pilot pinned first with canStartCopilot=true; respects --node filter.
+  const stoppedCopilot = makeCopilotRuntime({
+    status: 'stopped',
+    nativeSession: undefined,
+  });
+  const stoppedEntries = buildChatPickerEntries([regular], { copilot: stoppedCopilot });
+  assert.equal(stoppedEntries.length, 2);
+  assert.equal(stoppedEntries[0]!.isCopilot, true);
+  assert.equal(stoppedEntries[0]!.statusLabel, 'copilot · stopped');
+  assert.equal(stoppedEntries[0]!.canStartCopilot, true);
+
+  const remoteFiltered = buildChatPickerEntries([regular], {
+    executionNodeId: 'remote-node',
+    copilot: stoppedCopilot,
+  });
+  assert.equal(remoteFiltered.length, 0);
+
+  // Ambiguous Co-Pilot cannot be started directly.
+  const ambiguousEntries = buildChatPickerEntries([], {
+    copilot: makeCopilotRuntime({ status: 'ambiguous' }),
+  });
+  assert.equal(ambiguousEntries[0]!.canStartCopilot, false);
+});
+
+test('ChatApp picker pins stopped Co-Pilot first and starts it safely on "s" into live streaming view', async () => {
+  const regular = makeSession({
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'lead',
+    state: 'idle',
+  });
+  const closedCopilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: undefined,
+    state: 'closed',
+  });
+  const startedCopilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000009',
+    name: undefined,
+    state: 'idle',
+  });
+  const stoppedCopilot = makeCopilotRuntime({
+    status: 'stopped',
+    nativeSession: { sessionId: closedCopilotNative.id, executionNodeId: 'local' },
+  });
+  const calls: Array<{ method: string; params: unknown }> = [];
+
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.COPILOT_START) {
+        return {
+          session: makeCopilotRuntime({
+            status: 'running',
+            nativeSession: { sessionId: startedCopilotNative.id, executionNodeId: 'local' },
+          }),
+          nativeSession: startedCopilotNative,
+          reused: false,
+          reconnected: false,
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return {
+          subscriptionId: 'sub-cp',
+          kind: 'reset',
+          cursor: {
+            executionNodeId: 'local',
+            hostGeneration: 'h1',
+            sessionId: startedCopilotNative.id,
+            generation: startedCopilotNative.generation,
+            sequence: 1,
+          },
+          snapshot: {
+            session: startedCopilotNative,
+            events: [
+              {
+                sessionId: startedCopilotNative.id,
+                sequence: 1,
+                generation: startedCopilotNative.generation,
+                at: '2026-12-03T00:00:01Z',
+                type: 'text.delta',
+                commandId: 'boot',
+                text: 'Co-Pilot ready.',
+              },
+            ],
+            cursor: 1,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+            historyBefore: 0,
+            truncated: false,
+          },
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent() {
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const { lastFrame, stdin, unmount } = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      sessions: [regular, closedCopilotNative],
+      copilot: stoppedCopilot,
+    }),
+  );
+
+  const pickerFrame = await waitForFrame(lastFrame, /copilot · stopped/u);
+  assert.match(pickerFrame, /\[copilot\]/u);
+  assert.match(pickerFrame, /s:start copilot/u);
+  assert.match(pickerFrame, /lead/u);
+
+  // Press 's' on the pinned stopped Co-Pilot entry to start via copilot.start({}).
+  stdin.write('s');
+  const liveFrame = await waitForFrame(lastFrame, /Co-Pilot ready\./u);
+  assert.match(liveFrame, /\[copilot\]/u);
+  assert.match(liveFrame, /started Co-Pilot/u);
+  const startCall = calls.find((c) => c.method === Methods.COPILOT_START);
+  assert.deepEqual(startCall?.params, {});
+  unmount();
+});
+
+test('ChatApp stopped Co-Pilot view blocks plain send, shows saved history, and surfaces dangerous-confirmation guidance cleanly', async () => {
+  const closedCopilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: undefined,
+    state: 'closed',
+  });
+  const stoppedCopilot = makeCopilotRuntime({
+    status: 'stopped',
+    autostartSafetyTier: 'dangerous',
+    nativeSession: { sessionId: closedCopilotNative.id, executionNodeId: 'local' },
+    terminalReason: 'gateway-restarted',
+  });
+  const calls: Array<{ method: string; params: unknown }> = [];
+
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return {
+          subscriptionId: 'sub-hist',
+          kind: 'reset',
+          cursor: {
+            executionNodeId: 'local',
+            hostGeneration: 'h1',
+            sessionId: closedCopilotNative.id,
+            generation: closedCopilotNative.generation,
+            sequence: 1,
+          },
+          snapshot: {
+            session: closedCopilotNative,
+            events: [
+              {
+                sessionId: closedCopilotNative.id,
+                sequence: 1,
+                generation: closedCopilotNative.generation,
+                at: '2026-12-03T00:00:01Z',
+                type: 'text.delta',
+                commandId: 'c-old',
+                text: 'Previous Co-Pilot summary.',
+              },
+            ],
+            cursor: 1,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+            historyBefore: 0,
+            truncated: false,
+          },
+        } as T;
+      }
+      if (method === Methods.COPILOT_START) {
+        throw new Error('Dangerous launch confirmation typedPhrase is required');
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent() {
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const { lastFrame, stdin, unmount } = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      initialSession: closedCopilotNative,
+      sessions: [closedCopilotNative],
+      copilot: stoppedCopilot,
+      initialFocusCopilot: true,
+    }),
+  );
+
+  const histFrame = await waitForFrame(lastFrame, /Previous Co-Pilot summary\./u);
+  assert.match(histFrame, /Co-Pilot is stopped/u);
+  assert.match(histFrame, /gateway-restarted/u);
+  assert.match(histFrame, /Run \/start to start Co-Pilot/u);
+
+  // Typing a message starting with 's' in the stopped-session composer must NOT auto-start Co-Pilot!
+  stdin.write('s');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  stdin.write('ummarize');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    calls.some((c) => c.method === Methods.COPILOT_START),
+    false,
+  );
+  stdin.write('\r');
+  await waitForFrame(lastFrame, /Run \/start to start Co-Pilot before sending/u);
+  assert.equal(
+    calls.some((c) => c.method === Methods.NATIVE_SESSION_SEND),
+    false,
+  );
+
+  // Running /start when gateway requires dangerous confirmation shows guidance without bypassing safety.
+  stdin.write('/start');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  stdin.write('\r');
+  const errFrame = await waitForFrame(lastFrame, /Explicit dangerous confirmation is required/u);
+  assert.match(errFrame, /copilot\.start/u);
+  unmount();
+});
+
+test('ChatApp observes copilot.runtime.updated when stopped remotely and preserves long names in picker', async () => {
+  const copilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: undefined,
+    state: 'idle',
+  });
+  const longAlpha = makeSession({
+    id: '99999991-1111-4111-8111-111111111111',
+    name: 'release-validation-alpha',
+    state: 'idle',
+  });
+  const longBeta = makeSession({
+    id: '99999992-2222-4222-8222-222222222222',
+    name: 'release-validation-beta',
+    state: 'idle',
+  });
+  const runningCopilot = makeCopilotRuntime({
+    status: 'running',
+    nativeSession: { sessionId: copilotNative.id, executionNodeId: 'local' },
+  });
+  const listeners = new Set<(frame: EventFrame) => void>();
+  const calls: Array<{ method: string; params: unknown }> = [];
+
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return {
+          subscriptionId: 'sub-live',
+          kind: 'reset',
+          cursor: {
+            executionNodeId: 'local',
+            hostGeneration: 'h1',
+            sessionId: copilotNative.id,
+            generation: copilotNative.generation,
+            sequence: 1,
+          },
+          snapshot: {
+            session: copilotNative,
+            events: [],
+            cursor: 1,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+            historyBefore: 0,
+            truncated: false,
+          },
+        } as T;
+      }
+      if (method === Methods.COPILOT_START) {
+        return {
+          session: runningCopilot,
+          nativeSession: copilotNative,
+          reused: false,
+          reconnected: false,
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent(handler) {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  // Picker keeps long session names distinguishable without truncating at 18 chars.
+  const pickerRender = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      sessions: [longAlpha, longBeta],
+    }),
+  );
+  const pickerFrame = await waitForFrame(pickerRender.lastFrame, /release-validation-beta/u);
+  assert.match(pickerFrame, /release-validation-alpha/u);
+  assert.match(pickerFrame, /release-validation-beta/u);
+  pickerRender.unmount();
+
+  // Attached Co-Pilot receives remote stop event + closed native delta, updates banner to stopped, and accepts /start.
+  const { lastFrame, stdin, unmount } = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      initialSession: copilotNative,
+      sessions: [copilotNative],
+      copilot: runningCopilot,
+    }),
+  );
+  await waitForFrame(lastFrame, /\[copilot\]/u);
+  const stopEvent: EventFrame = {
+    type: 'event',
+    event: Events.COPILOT_RUNTIME_UPDATED,
+    payload: {
+      session: makeCopilotRuntime({
+        status: 'stopped',
+        nativeSession: { sessionId: copilotNative.id, executionNodeId: 'local' },
+        terminalReason: 'stopped-by-operator',
+      }),
+    },
+  };
+  for (const fn of listeners) fn(stopEvent);
+  const stoppedFrame = await waitForFrame(lastFrame, /Co-Pilot is stopped/u);
+  assert.match(stoppedFrame, /stopped-by-operator/u);
+
+  stdin.write('/start');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  stdin.write('\r');
+  await waitForFrame(lastFrame, /started Co-Pilot/u);
+  assert.ok(calls.some((c) => c.method === Methods.COPILOT_START));
+  unmount();
+});
+
+test('ChatApp keeps pending Co-Pilot start from hijacking another chat and reconciles remote fresh-UUID restarts', async () => {
+  const lead = makeSession({
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'lead',
+    state: 'idle',
+  });
+  const oldCopilot = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: undefined,
+    state: 'closed',
+  });
+  const newCopilot = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000099',
+    name: undefined,
+    state: 'idle',
+  });
+  const stoppedCopilot = makeCopilotRuntime({
+    status: 'stopped',
+    nativeSession: { sessionId: oldCopilot.id, executionNodeId: 'local' },
+  });
+
+  // 1. Start Co-Pilot from picker, navigate into `lead` while start is pending, verify `lead` & its draft stay intact.
+  let resolveStart!: (value: unknown) => void;
+  const startPending = new Promise((resolve) => {
+    resolveStart = resolve;
+  });
+  const sentTargets: string[] = [];
+  const listeners = new Set<(frame: EventFrame) => void>();
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      if (method === Methods.COPILOT_START) {
+        return (await startPending) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [lead, newCopilot] } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        const subId = (params as { sessionId: string }).sessionId;
+        const targetSession =
+          subId === lead.id ? lead : subId === newCopilot.id ? newCopilot : oldCopilot;
+        return {
+          subscriptionId: `sub-${subId}`,
+          kind: 'reset',
+          cursor: {
+            executionNodeId: 'local',
+            hostGeneration: 'h1',
+            sessionId: targetSession.id,
+            generation: targetSession.generation,
+            sequence: 1,
+          },
+          snapshot: {
+            session: targetSession,
+            events: [
+              {
+                sessionId: targetSession.id,
+                sequence: 1,
+                generation: targetSession.generation,
+                at: '2026-12-03T00:00:01Z',
+                type: 'text.delta',
+                commandId: 'c0',
+                text: `Transcript for ${targetSession.id.slice(-2)}`,
+              },
+            ],
+            cursor: 1,
+            hasMore: false,
+            commands: [],
+            pendingRequests: [],
+            historyBefore: 0,
+            truncated: false,
+          },
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { sessionId: string; commandId: string };
+        sentTargets.push(p.sessionId);
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent(handler) {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const navRender = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      sessions: [lead, oldCopilot],
+      copilot: stoppedCopilot,
+    }),
+  );
+  await waitForFrame(navRender.lastFrame, /copilot · stopped/u);
+  // Kick off Co-Pilot start in background, then immediately move down to `lead` and attach.
+  navRender.stdin.write('s');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  navRender.stdin.write('\x1b[B'); // Down arrow
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  navRender.stdin.write('\r');
+  await waitForFrame(navRender.lastFrame, /Transcript for 11/u);
+  navRender.stdin.write('stay on lead');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // Now resolve the earlier `copilot.start` — must NOT switch away from `lead` or steal the draft!
+  resolveStart({
+    session: makeCopilotRuntime({
+      status: 'running',
+      nativeSession: { sessionId: newCopilot.id, executionNodeId: 'local' },
+    }),
+    nativeSession: newCopilot,
+    reused: false,
+    reconnected: false,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  navRender.stdin.write('\r');
+  await waitForFrame(navRender.lastFrame, /accepted/u);
+  assert.deepEqual(sentTargets, [lead.id]);
+  navRender.unmount();
+
+  // 2. When viewing stopped Co-Pilot and another client starts Co-Pilot with a fresh UUID,
+  //    ChatApp reconciles inventory, drops the old snapshot, and attaches to the new UUID.
+  const remoteRender = render(
+    createElement(ChatApp, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      initialSession: oldCopilot,
+      sessions: [oldCopilot],
+      copilot: stoppedCopilot,
+      initialFocusCopilot: true,
+    }),
+  );
+  await waitForFrame(remoteRender.lastFrame, /Transcript for 01/u);
+  for (const fn of listeners) {
+    fn({
+      type: 'event',
+      event: Events.COPILOT_RUNTIME_UPDATED,
+      payload: {
+        session: makeCopilotRuntime({
+          status: 'running',
+          nativeSession: { sessionId: newCopilot.id, executionNodeId: 'local' },
+        }),
+      },
+    });
+  }
+  const reconciled = await waitForFrame(remoteRender.lastFrame, /Transcript for 99/u);
+  assert.match(reconciled, /Co-Pilot restarted on a new session/u);
+  remoteRender.unmount();
 });

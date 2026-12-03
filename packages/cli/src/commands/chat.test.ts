@@ -8,6 +8,7 @@ import test from 'node:test';
 import { Command } from 'commander';
 
 import {
+  type CopilotRuntimeSession,
   type EventFrame,
   Events,
   Methods,
@@ -25,11 +26,13 @@ import {
   readChatSession,
   registerChatCommand,
   renameChatSession,
+  renderSessionTable,
   resolveMessageInput,
   sendChatMessage,
   waitForChatTurn,
 } from './chat.js';
 import {
+  buildChatSessionList,
   describeSendReceipt,
   evaluateChatWaitState,
   formatInteractiveCardsPlainText,
@@ -64,6 +67,69 @@ function makeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
       interrupt: true,
       resume: true,
       steer: true,
+    },
+    ...overrides,
+  };
+}
+
+function makeCopilotRuntime(overrides: Partial<CopilotRuntimeSession> = {}): CopilotRuntimeSession {
+  return {
+    runtimeId: 'gateway-copilot',
+    status: 'running',
+    nativeSession: {
+      sessionId: 'cccccccc-0000-4000-8000-000000000001',
+      executionNodeId: 'local',
+    },
+    runner: 'claude',
+    model: 'claude-sonnet-4-6',
+    autostart: true,
+    safetyTier: 'sandboxed',
+    checkout: {
+      path: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      dirtyPaths: [],
+    },
+    workload: {
+      severity: 'normal',
+      totals: {
+        implementation: 0,
+        review: 0,
+        reviewRework: 0,
+        ciFix: 0,
+        fullQa: 0,
+        recipe: 0,
+        prepare: 0,
+        devServer: 0,
+        copilot: 1,
+        total: 1,
+      },
+      hosts: [],
+      policy: {
+        singleton: true,
+        automaticCancellation: false,
+        automaticDispatch: false,
+        automaticFanOut: false,
+      },
+    },
+    lastDelivery: {
+      id: 'del-1',
+      state: 'idle',
+      requestedAt: '2026-12-03T00:00:00Z',
+    },
+    updatedAt: '2026-12-03T00:00:00Z',
+    dangerousLaunch: {
+      fingerprint: 'fp-1',
+      typedPhrase: 'RUN DANGEROUS COPILOT',
+      warning: 'Dangerous mode grants unrestricted tool execution.',
+      checkout: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      runner: 'claude',
+      model: 'claude-sonnet-4-6',
+      safetyTier: 'dangerous',
     },
     ...overrides,
   };
@@ -679,4 +745,528 @@ test('farmslot chat refuses interactive TUI in non-TTY / --json mode with CHAT_T
   assert.equal(envelope.status, 'error');
   assert.equal(envelope.error?.code, 'CHAT_TUI_REQUIRES_TTY');
   assert.match(envelope.error?.userAction ?? '', /farmslot chat read/u);
+});
+
+test('Co-Pilot running: pinned first without duplication, tagged in JSON/table, and copilot alias resolves deterministically', async () => {
+  const copilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000001',
+    name: 'ops-lead',
+    runner: 'claude',
+    model: 'claude-sonnet-4-6',
+    state: 'idle',
+  });
+  const regular = makeSession({
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'lead',
+    state: 'idle',
+  });
+  const manuallyNamedCopilot = makeSession({
+    id: '22222222-2222-4222-8222-222222222222',
+    name: 'copilot',
+    state: 'idle',
+  });
+  const copilot = makeCopilotRuntime({
+    status: 'running',
+    nativeSession: { sessionId: copilotNative.id, executionNodeId: 'local' },
+  });
+
+  // Reserved `copilot` alias (case-insensitive) resolves deterministically to gateway Co-Pilot
+  // even when another session was manually named `copilot` or a remote node is unavailable.
+  for (const alias of ['copilot', 'CoPilot', 'COPILOT']) {
+    const resolved = resolveChatTarget([regular, manuallyNamedCopilot, copilotNative], alias, {
+      copilot,
+      unavailableExecutionNodes: [{ executionNodeId: 'remote-node', message: 'offline' }],
+    });
+    assert.equal(resolved.id, copilotNative.id);
+  }
+  // Manually named `copilot` session remains addressable by exact full UUID.
+  assert.equal(
+    resolveChatTarget([regular, manuallyNamedCopilot, copilotNative], manuallyNamedCopilot.id, {
+      copilot,
+    }).id,
+    manuallyNamedCopilot.id,
+  );
+  // Node filter rejects `copilot` when filtered to a different node.
+  assert.throws(
+    () =>
+      resolveChatTarget([regular, copilotNative], 'copilot', {
+        executionNodeId: 'remote-node',
+        copilot,
+      }),
+    (err: unknown) => (err as { code?: string }).code === 'CHAT_TARGET_NOT_FOUND',
+  );
+
+  // buildChatSessionList pins Co-Pilot first without duplicating it, and excludes it on other nodes.
+  const listedAll = buildChatSessionList([regular, copilotNative], { all: true, copilot });
+  assert.equal(listedAll.length, 2);
+  assert.equal(listedAll[0]!.id, copilotNative.id);
+  assert.equal(listedAll[0]!.name, 'ops-lead');
+  assert.equal(listedAll[0]!.isCopilot, true);
+  assert.equal(listedAll[0]!.copilotStatus, 'running');
+  // Non-copilot session omits additive Co-Pilot fields for backward-compatible JSON schema.
+  assert.equal('isCopilot' in listedAll[1]!, false);
+  assert.equal('copilotStatus' in listedAll[1]!, false);
+
+  const remoteOnly = buildChatSessionList([regular, copilotNative], {
+    executionNodeId: 'remote-node',
+    copilot,
+  });
+  assert.equal(remoteOnly.length, 0);
+
+  // Rendered table shows [copilot] badge, preserves custom name + short ID, and shows copilot status.
+  const table = renderSessionTable(listedAll);
+  assert.match(table, /\[copilot\] ops-lead/u);
+  assert.match(table, /cccccccc/u);
+  assert.match(table, /copilot · running/u);
+
+  // Driver commands route `copilot` seamlessly to the backing native session.
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const client: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.COPILOT_STATUS) return { session: copilot } as T;
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [regular, copilotNative] } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string; sessionId: string };
+        return {
+          commandId: p.commandId,
+          submitted: true,
+          accepted: true,
+          state: 'accepted',
+        } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+
+  const listed = await listChatSessions(client);
+  assert.equal(listed.sessions.length, 2);
+  assert.equal(listed.sessions[0]!.id, copilotNative.id);
+  assert.equal(listed.sessions[0]!.isCopilot, true);
+
+  const sent = await sendChatMessage(client, 'CoPilot', 'Summarize fleet');
+  assert.equal(sent.session.id, copilotNative.id);
+  assert.equal(sent.session.isCopilot, true);
+  assert.equal(sent.session.copilotStatus, 'running');
+  const sendCall = calls.find((c) => c.method === Methods.NATIVE_SESSION_SEND);
+  assert.equal((sendCall?.params as { sessionId?: string }).sessionId, copilotNative.id);
+});
+
+test('Co-Pilot stopped: stays visible at top of list, allows reading history, and handles safe --start vs dangerous confirmation', async () => {
+  const closedCopilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000002',
+    name: undefined,
+    state: 'closed',
+    runner: 'pi',
+    model: 'example/copilot-model',
+  });
+  const closedOther = makeSession({
+    id: '33333333-3333-4333-8333-333333333333',
+    name: 'old-task',
+    state: 'closed',
+  });
+  const activeOther = makeSession({
+    id: '44444444-4444-4444-8444-444444444444',
+    name: 'worker',
+    state: 'idle',
+  });
+  const stoppedCopilot = makeCopilotRuntime({
+    status: 'stopped',
+    runner: 'pi',
+    model: 'example/copilot-model',
+    nativeSession: { sessionId: closedCopilotNative.id, executionNodeId: 'local' },
+    terminalReason: 'gateway-restarted',
+  });
+  const freshCopilotNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000003',
+    state: 'idle',
+    runner: 'pi',
+    model: 'example/copilot-model',
+  });
+
+  let startMode: 'ok' | 'dangerous-required' = 'ok';
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const client: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.COPILOT_STATUS) return { session: stoppedCopilot } as T;
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [activeOther, closedOther, closedCopilotNative] } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_READ) {
+        return {
+          session: closedCopilotNative,
+          events: [
+            {
+              sessionId: closedCopilotNative.id,
+              sequence: 1,
+              generation: closedCopilotNative.generation,
+              at: '2026-12-03T00:00:01Z',
+              type: 'command.submitted',
+              commandId: 'c1',
+              text: 'Earlier question',
+            },
+            {
+              sessionId: closedCopilotNative.id,
+              sequence: 2,
+              generation: closedCopilotNative.generation,
+              at: '2026-12-03T00:00:02Z',
+              type: 'text.delta',
+              commandId: 'c1',
+              text: 'Saved Co-Pilot answer.',
+            },
+            {
+              sessionId: closedCopilotNative.id,
+              sequence: 3,
+              generation: closedCopilotNative.generation,
+              at: '2026-12-03T00:00:03Z',
+              type: 'turn.completed',
+              commandId: 'c1',
+              status: 'completed',
+            },
+          ],
+          cursor: 3,
+          hasMore: false,
+          commands: [],
+          pendingRequests: [],
+        } as T;
+      }
+      if (method === Methods.COPILOT_START) {
+        if (startMode === 'dangerous-required') {
+          throw new Error('Dangerous launch confirmation typedPhrase is required');
+        }
+        return {
+          session: makeCopilotRuntime({
+            status: 'running',
+            runner: 'pi',
+            model: 'example/copilot-model',
+            nativeSession: { sessionId: freshCopilotNative.id, executionNodeId: 'local' },
+          }),
+          nativeSession: freshCopilotNative,
+          reused: false,
+          reconnected: false,
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string };
+        return {
+          commandId: p.commandId,
+          submitted: true,
+          accepted: true,
+          state: 'accepted',
+        } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+
+  // Active-only list STILL pins stopped Co-Pilot first while hiding other closed sessions.
+  const listed = await listChatSessions(client);
+  assert.equal(listed.sessions.length, 2);
+  assert.equal(listed.sessions[0]!.id, closedCopilotNative.id);
+  assert.equal(listed.sessions[0]!.isCopilot, true);
+  assert.equal(listed.sessions[0]!.copilotStatus, 'stopped');
+  assert.equal(listed.sessions[1]!.id, activeOther.id);
+
+  // --all includes other closed sessions without duplicating Co-Pilot.
+  const listedAll = await listChatSessions(client, { all: true });
+  assert.equal(listedAll.sessions.length, 3);
+  assert.equal(listedAll.sessions.filter((s) => s.id === closedCopilotNative.id).length, 1);
+
+  const table = renderSessionTable(listed.sessions);
+  assert.match(table, /copilot/u);
+  assert.match(table, /copilot · stopped/u);
+
+  // `read copilot` reads saved transcript history even while Co-Pilot is stopped.
+  const history = await readChatSession(client, 'copilot');
+  assert.equal(history.session.id, closedCopilotNative.id);
+  assert.equal(history.session.isCopilot, true);
+  assert.equal(history.session.copilotStatus, 'stopped');
+  assert.equal(history.turns.length, 1);
+  assert.equal(history.turns[0]!.assistantText, 'Saved Co-Pilot answer.');
+
+  // `send copilot` without --start fails closed without sending or starting.
+  await assert.rejects(sendChatMessage(client, 'copilot', 'hello'), (err: unknown) => {
+    const rich = err as { code?: string; userAction?: string };
+    assert.equal(rich.code, 'CHAT_COPILOT_STOPPED');
+    assert.match(rich.userAction ?? '', /--start/u);
+    assert.match(rich.userAction ?? '', /farmslot chat read copilot/u);
+    return true;
+  });
+  assert.equal(
+    calls.some(
+      (c) => c.method === Methods.COPILOT_START || c.method === Methods.NATIVE_SESSION_SEND,
+    ),
+    false,
+  );
+
+  // `steer copilot` refuses to auto-start even if start is set.
+  await assert.rejects(
+    sendChatMessage(client, 'copilot', 'redirect', { delivery: 'steer', start: true }),
+    { code: 'CHAT_COPILOT_STOPPED' },
+  );
+
+  // `send copilot --start` calls `copilot.start({})` safely (no fabricated confirmation) and sends.
+  const startedSend = await sendChatMessage(client, 'copilot', 'hello again', { start: true });
+  assert.equal(startedSend.session.id, freshCopilotNative.id);
+  assert.equal(startedSend.session.isCopilot, true);
+  assert.equal(startedSend.session.copilotStatus, 'running');
+  const startCall = calls.find((c) => c.method === Methods.COPILOT_START);
+  assert.deepEqual(startCall?.params, {});
+
+  // If gateway demands dangerous confirmation, surface structured error without bypassing safety.
+  startMode = 'dangerous-required';
+  await assert.rejects(
+    sendChatMessage(client, 'copilot', 'needs confirm', { start: true }),
+    (err: unknown) => {
+      const rich = err as { code?: string; userAction?: string };
+      assert.equal(rich.code, 'CHAT_COPILOT_CONFIRMATION_REQUIRED');
+      assert.match(rich.userAction ?? '', /copilot\.start/u);
+      return true;
+    },
+  );
+
+  // Co-Pilot never started (`nativeSession` absent): still appears in list, `read copilot` fails clearly.
+  const neverStarted = makeCopilotRuntime({
+    status: 'stopped',
+    nativeSession: undefined,
+    terminalReason: 'not-started',
+  });
+  const neverStartedClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) return { session: neverStarted } as T;
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  const neverStartedList = await listChatSessions(neverStartedClient);
+  assert.equal(neverStartedList.sessions.length, 1);
+  assert.equal(neverStartedList.sessions[0]!.id, 'gateway-copilot');
+  assert.equal(neverStartedList.sessions[0]!.isCopilot, true);
+  assert.equal(neverStartedList.sessions[0]!.copilotStatus, 'stopped');
+  const neverStartedTable = renderSessionTable(neverStartedList.sessions);
+  assert.match(neverStartedTable, /copilot · stopped/u);
+  await assert.rejects(readChatSession(neverStartedClient, 'copilot'), {
+    code: 'CHAT_COPILOT_NOT_STARTED',
+  });
+});
+
+test('graceful degradation when gateway does not expose copilot.status', async () => {
+  const s1 = makeSession({ id: '55555555-5555-4555-8555-555555555555', name: 'lead' });
+  const client: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) {
+        throw new Error('Unknown method: copilot.status');
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [s1] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  const listed = await listChatSessions(client);
+  assert.equal(listed.sessions.length, 1);
+  assert.equal(listed.sessions[0]!.id, s1.id);
+  assert.equal('isCopilot' in listed.sessions[0]!, false);
+  assert.equal('copilotStatus' in listed.sessions[0]!, false);
+
+  // Legacy name fallback still works when gateway definitively lacks copilot.status.
+  const standaloneNamedCopilot = makeSession({
+    id: '66666666-6666-4666-8666-666666666666',
+    name: 'copilot',
+    state: 'idle',
+  });
+  const legacyClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) throw new Error('Unknown method: copilot.status');
+      if (method === Methods.NATIVE_SESSION_LIST)
+        return { sessions: [standaloneNamedCopilot] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string };
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  const legacySend = await sendChatMessage(legacyClient, 'copilot', 'hello legacy');
+  assert.equal(legacySend.session.id, standaloneNamedCopilot.id);
+});
+
+test('fail closed on copilot.status error, require confirmed bootstrap on starting, and skip copilot.status for ordinary targets', async () => {
+  const standaloneNamedCopilot = makeSession({
+    id: '77777777-7777-4777-8777-777777777777',
+    name: 'copilot',
+    state: 'idle',
+  });
+  const ordinary = makeSession({
+    id: '88888888-8888-4888-8888-888888888888',
+    name: 'lead',
+    state: 'idle',
+  });
+
+  // 1. Timeout / transient failure on copilot.status MUST NOT route `copilot` to a standalone session named `copilot`.
+  let sendCalled = false;
+  const timeoutClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) throw new Error('Request timed out after 5000ms');
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [standaloneNamedCopilot, ordinary] } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        sendCalled = true;
+        return { commandId: 'x', submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  await assert.rejects(sendChatMessage(timeoutClient, 'copilot', 'do not misroute'), {
+    code: 'CHAT_COPILOT_STATUS_UNAVAILABLE',
+  });
+  assert.equal(sendCalled, false);
+
+  // 1b. Structured non-method-not-found errors with generic text ("not implemented") MUST also fail closed.
+  const structuredErrorClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) {
+        throw Object.assign(new Error('upstream provider not implemented'), {
+          code: 'INTERNAL_ERROR',
+        });
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) {
+        return { sessions: [standaloneNamedCopilot] } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        sendCalled = true;
+        return { commandId: 'x', submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  await assert.rejects(sendChatMessage(structuredErrorClient, 'copilot', 'do not misroute'), {
+    code: 'CHAT_COPILOT_STATUS_UNAVAILABLE',
+  });
+  assert.equal(sendCalled, false);
+
+  // 2. Ordinary non-copilot targets skip copilot.status completely (no unnecessary git/workload scans).
+  const ordinaryCalls: string[] = [];
+  const ordinaryClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      ordinaryCalls.push(method);
+      if (method === Methods.COPILOT_STATUS) {
+        throw new Error('copilot.status should not be called for ordinary targets');
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [ordinary] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string };
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_READ) {
+        return {
+          session: ordinary,
+          events: [],
+          cursor: 0,
+          hasMore: false,
+          commands: [],
+          pendingRequests: [],
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_RENAME) {
+        return { session: { ...ordinary, name: 'renamed' } } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  await sendChatMessage(ordinaryClient, ordinary.id, 'ping');
+  await readChatSession(ordinaryClient, ordinary.id);
+  await renameChatSession(ordinaryClient, ordinary.id, 'renamed');
+  assert.equal(ordinaryCalls.includes(Methods.COPILOT_STATUS), false);
+
+  // 3. Interrupted `starting` state (idle native session before bootstrap) refuses plain send and uses copilot.start with --start.
+  const startingNative = makeSession({
+    id: 'cccccccc-0000-4000-8000-000000000010',
+    state: 'idle',
+  });
+  const startingCopilot = makeCopilotRuntime({
+    status: 'starting',
+    nativeSession: { sessionId: startingNative.id, executionNodeId: 'local' },
+  });
+  let statusCalls = 0;
+  let startCalled = false;
+  const startingClient: Pick<GatewayClient, 'call' | 'connect'> = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      if (method === Methods.COPILOT_STATUS) {
+        statusCalls++;
+        // First call simulates transient RESOURCE_OBSERVATION_CHANGED; retry returns `starting`.
+        if (statusCalls === 1) {
+          throw Object.assign(new Error('checkout changed'), {
+            code: 'RESOURCE_OBSERVATION_CHANGED',
+          });
+        }
+        return { session: startingCopilot } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [startingNative] } as T;
+      if (method === Methods.NATIVE_SESSION_CATALOG) return { runners: [], contexts: [] } as T;
+      if (method === Methods.COPILOT_START) {
+        startCalled = true;
+        return {
+          session: makeCopilotRuntime({
+            status: 'running',
+            nativeSession: { sessionId: startingNative.id, executionNodeId: 'local' },
+          }),
+          nativeSession: startingNative,
+          reused: true,
+          reconnected: true,
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string };
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    connect: async () => {
+      throw new Error('unused');
+    },
+  };
+  await assert.rejects(sendChatMessage(startingClient, 'copilot', 'too early'), {
+    code: 'CHAT_COPILOT_STOPPED',
+  });
+  assert.equal(startCalled, false);
+  const confirmed = await sendChatMessage(startingClient, 'copilot', 'after bootstrap', {
+    start: true,
+  });
+  assert.equal(startCalled, true);
+  assert.equal(confirmed.session.copilotStatus, 'running');
 });

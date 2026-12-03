@@ -2,6 +2,8 @@
 // interactive-card compact formatting for `farmslot chat` CLI and Ink TUI.
 
 import {
+  type CopilotRuntimeSession,
+  type CopilotRuntimeStatus,
   type NativeCommandReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
@@ -23,6 +25,8 @@ export interface ChatSessionSummary {
   slotId?: string;
   mode: NativeSessionInfo['mode'];
   approvalMode?: NativeSessionInfo['approvalMode'];
+  isCopilot?: true;
+  copilotStatus?: CopilotRuntimeStatus;
 }
 
 export interface ChatPendingRequestSummary {
@@ -76,21 +80,207 @@ export interface ResolveChatTargetOptions {
   preferActive?: boolean;
   /** Nodes that failed to report sessions during inventory lookup. */
   unavailableExecutionNodes?: ReadonlyArray<{ executionNodeId: string; message: string }>;
+  /** Gateway Co-Pilot runtime snapshot from `copilot.status`, when available. */
+  copilot?: CopilotRuntimeSession;
+  /** Allow resolving the reserved `copilot` target even while stopped (for history reads/rename). */
+  allowStoppedCopilot?: boolean;
 }
 
 export function isActiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
   return session.state !== 'closed' && session.state !== 'failed';
 }
 
+export function isCopilotTargetAlias(target: string): boolean {
+  return target.trim().toLowerCase() === 'copilot';
+}
+
+export function copilotExecutionNodeId(
+  copilot: Pick<CopilotRuntimeSession, 'nativeSession'>,
+): string {
+  return copilot.nativeSession?.executionNodeId ?? 'local';
+}
+
+/**
+ * True only when the gateway has confirmed Co-Pilot bootstrap and transitioned to `running`.
+ * Interrupted `starting` or `reconnecting` states still require an explicit Start/reconnect
+ * before user prompts may be sent.
+ */
+export function isCopilotRuntimeReady(copilot: Pick<CopilotRuntimeSession, 'status'>): boolean {
+  return copilot.status === 'running';
+}
+
+export function canStartCopilotRuntime(copilot: Pick<CopilotRuntimeSession, 'status'>): boolean {
+  return (
+    copilot.status !== 'running' && copilot.status !== 'stopping' && copilot.status !== 'ambiguous'
+  );
+}
+
+export function isCopilotStatusUnsupportedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
+  if (code === 'METHOD_NOT_FOUND' || code === 'UNKNOWN_METHOD') {
+    return true;
+  }
+  // Honor structured error codes: never fall back to legacy name lookup when the
+  // gateway returned a different failure code whose message happens to contain generic text.
+  if (code) return false;
+  const message = err instanceof Error ? err.message : String(err);
+  return /^unknown method:\s*copilot\.status$/i.test(message.trim());
+}
+
+export function isObservationChangedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
+  if (code === 'RESOURCE_OBSERVATION_CHANGED') return true;
+  const message = err instanceof Error ? err.message : String(err);
+  return /RESOURCE_OBSERVATION_CHANGED/i.test(message);
+}
+
+export function copilotStatusUnavailableError(err: unknown): Error {
+  const base = err instanceof Error ? err : new Error(String(err));
+  const existing = err as { code?: string };
+  return Object.assign(
+    new Error(`Unable to verify Co-Pilot status from gateway: ${base.message}`),
+    {
+      code: 'CHAT_COPILOT_STATUS_UNAVAILABLE',
+      userAction:
+        'Retry once the gateway responds to `copilot.status`, or pass an explicit session UUID to target a standalone session.',
+      ...(existing.code ? { details: { causeCode: existing.code } } : {}),
+    },
+  );
+}
+
+export function copilotEffectiveRunnerModel(
+  copilot: Pick<CopilotRuntimeSession, 'runner' | 'model' | 'activeFallback'>,
+): { runner: string; model?: string } {
+  const runner = copilot.activeFallback?.runner ?? copilot.runner;
+  const model = copilot.activeFallback?.model ?? copilot.model;
+  return {
+    runner,
+    ...(model && model !== 'unknown' ? { model } : {}),
+  };
+}
+
+export function matchesCopilotNativeSession(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  copilot: Pick<CopilotRuntimeSession, 'nativeSession'> | undefined,
+): boolean {
+  if (!copilot?.nativeSession?.sessionId) return false;
+  return (
+    session.id === copilot.nativeSession.sessionId &&
+    session.executionNodeId === copilotExecutionNodeId(copilot)
+  );
+}
+
+export function copilotStoppedError(
+  copilot: CopilotRuntimeSession,
+  options: { forRead?: boolean; allowStartFlag?: boolean } = {},
+): Error {
+  const { runner, model } = copilotEffectiveRunnerModel(copilot);
+  const runnerLabel = model ? `${runner}/${model}` : runner;
+  const hasHistory = Boolean(copilot.nativeSession?.sessionId);
+  const reason = copilot.terminalReason ?? copilot.providerStatus?.reason;
+  const reasonSuffix = reason ? ` (${reason})` : '';
+
+  if (options.forRead && !hasHistory) {
+    return Object.assign(
+      new Error(
+        `Co-Pilot has not been started yet (status: ${copilot.status}, ${runnerLabel})${reasonSuffix}.`,
+      ),
+      {
+        code: 'CHAT_COPILOT_NOT_STARTED',
+        userAction:
+          copilot.status === 'ambiguous'
+            ? 'Resolve the legacy Co-Pilot terminal session before starting native Co-Pilot.'
+            : "Start Co-Pilot with `farmslot chat copilot --start` or `farmslot rpc copilot.start '{}'`.",
+        details: {
+          copilotStatus: copilot.status,
+          runner,
+          ...(model ? { model } : {}),
+          safetyTier: copilot.safetyTier,
+          hasHistory: false,
+          ...(reason ? { terminalReason: reason } : {}),
+        },
+      },
+    );
+  }
+
+  let userAction: string;
+  if (copilot.status === 'ambiguous') {
+    userAction =
+      'Resolve the ambiguous legacy Co-Pilot tmux session before starting Co-Pilot via `copilot.start`.';
+  } else if (copilot.status === 'stopping') {
+    userAction = 'Wait for Co-Pilot to finish stopping, then run `farmslot chat copilot --start`.';
+  } else {
+    const startHints = options.allowStartFlag
+      ? 'Start it with `farmslot chat copilot --start`, pass `--start` to `farmslot chat send copilot --start --message "..."`, or run `farmslot rpc copilot.start \'{}\'`.'
+      : "Start it with `farmslot chat copilot --start` or `farmslot rpc copilot.start '{}'`.";
+    const historyHint = hasHistory ? ' Read saved history with `farmslot chat read copilot`.' : '';
+    userAction = `${startHints}${historyHint}`;
+  }
+
+  return Object.assign(
+    new Error(`Co-Pilot is currently ${copilot.status} (${runnerLabel})${reasonSuffix}.`),
+    {
+      code: 'CHAT_COPILOT_STOPPED',
+      userAction,
+      details: {
+        copilotStatus: copilot.status,
+        runner,
+        ...(model ? { model } : {}),
+        safetyTier: copilot.safetyTier,
+        hasHistory,
+        ...(reason ? { terminalReason: reason } : {}),
+      },
+    },
+  );
+}
+
+export function formatCopilotStartError(err: unknown, copilot?: CopilotRuntimeSession): Error {
+  const base = err instanceof Error ? err : new Error(String(err));
+  const existing = err as { code?: string; userAction?: string; details?: unknown };
+  const message = base.message;
+  const needsDangerousConfirm = /dangerous|typedPhrase|typed phrase|confirmation/i.test(message);
+
+  if (needsDangerousConfirm) {
+    const binding = copilot?.dangerousLaunch;
+    const hint = binding
+      ? `Explicit dangerous confirmation is required for ${binding.runner}/${binding.model} on ${binding.checkout} (${binding.branch}). Run \`farmslot rpc copilot.start\` with an explicit \`confirmation\` matching \`copilot.status\`'s \`dangerousLaunch\`, or start in sandboxed mode with \`farmslot rpc copilot.start '{"safetyTier":"sandboxed"}'\`.`
+      : `Explicit dangerous confirmation is required. Inspect \`farmslot rpc copilot.status\` and call \`farmslot rpc copilot.start\` with explicit confirmation, or start sandboxed via \`farmslot rpc copilot.start '{"safetyTier":"sandboxed"}'\`.`;
+    return Object.assign(new Error(`Unable to start Co-Pilot: ${message}`), {
+      code: existing.code ?? 'CHAT_COPILOT_CONFIRMATION_REQUIRED',
+      userAction: hint,
+      ...(existing.details !== undefined ? { details: existing.details } : {}),
+    });
+  }
+
+  return Object.assign(new Error(`Unable to start Co-Pilot: ${message}`), {
+    code: existing.code ?? 'CHAT_COPILOT_START_FAILED',
+    userAction:
+      existing.userAction ??
+      'Inspect Co-Pilot status with `farmslot rpc copilot.status` and retry `farmslot chat copilot --start`.',
+    ...(existing.details !== undefined ? { details: existing.details } : {}),
+  });
+}
+
 export function chatSessionScopeKey(executionNodeId: string | undefined, cwd: string): string {
   return `${executionNodeId ?? 'local'}:${cwd.replace(/\/+$/, '') || '/'}`;
+}
+
+function copilotStatusToNativeState(status: CopilotRuntimeStatus): NativeSessionInfo['state'] {
+  if (status === 'running') return 'running';
+  if (status === 'starting' || status === 'reconnecting') return 'starting';
+  if (status === 'failed' || status === 'ambiguous') return 'failed';
+  return 'closed';
 }
 
 export function summarizeChatSession(
   session: NativeSessionInfo,
   slotByScope?: ReadonlyMap<string, string>,
+  copilot?: CopilotRuntimeSession,
 ): ChatSessionSummary {
   const slotId = slotByScope?.get(chatSessionScopeKey(session.executionNodeId, session.cwd));
+  const isCopilot = matchesCopilotNativeSession(session, copilot);
   return {
     id: session.id,
     ...(session.name ? { name: session.name } : {}),
@@ -104,7 +294,80 @@ export function summarizeChatSession(
     ...(slotId ? { slotId } : {}),
     mode: session.mode,
     ...(session.approvalMode ? { approvalMode: session.approvalMode } : {}),
+    ...(isCopilot && copilot ? { isCopilot: true as const, copilotStatus: copilot.status } : {}),
   };
+}
+
+export function summarizeCopilotRuntime(
+  copilot: CopilotRuntimeSession,
+  matchedSession?: NativeSessionInfo,
+  slotByScope?: ReadonlyMap<string, string>,
+): ChatSessionSummary {
+  if (matchedSession) {
+    return {
+      ...summarizeChatSession(matchedSession, slotByScope),
+      isCopilot: true,
+      copilotStatus: copilot.status,
+    };
+  }
+  const executionNodeId = copilotExecutionNodeId(copilot);
+  const cwd = copilot.checkout.path;
+  const slotId = slotByScope?.get(chatSessionScopeKey(executionNodeId, cwd));
+  const { runner, model } = copilotEffectiveRunnerModel(copilot);
+  return {
+    id: copilot.nativeSession?.sessionId ?? copilot.runtimeId,
+    runner,
+    ...(model ? { model } : {}),
+    executionNodeId,
+    cwd,
+    status: copilotStatusToNativeState(copilot.status),
+    ...(slotId ? { slotId } : {}),
+    mode: 'default',
+    approvalMode: copilot.safetyTier === 'dangerous' ? 'bypass' : 'ask',
+    isCopilot: true,
+    copilotStatus: copilot.status,
+  };
+}
+
+export function buildChatSessionList(
+  sessions: readonly NativeSessionInfo[],
+  options: {
+    all?: boolean;
+    executionNodeId?: string;
+    copilot?: CopilotRuntimeSession;
+    slotByScope?: ReadonlyMap<string, string>;
+  } = {},
+): ChatSessionSummary[] {
+  const includeCopilot =
+    Boolean(options.copilot) &&
+    (!options.executionNodeId ||
+      copilotExecutionNodeId(options.copilot!) === options.executionNodeId);
+
+  const matchedCopilot = includeCopilot
+    ? sessions.find((session) => matchesCopilotNativeSession(session, options.copilot))
+    : undefined;
+
+  const copilotSummary = includeCopilot
+    ? summarizeCopilotRuntime(options.copilot!, matchedCopilot, options.slotByScope)
+    : undefined;
+
+  const scoped = options.executionNodeId
+    ? sessions.filter((session) => session.executionNodeId === options.executionNodeId)
+    : sessions;
+
+  const withoutCopilot = matchedCopilot
+    ? scoped.filter(
+        (session) =>
+          !(
+            session.id === matchedCopilot.id &&
+            session.executionNodeId === matchedCopilot.executionNodeId
+          ),
+      )
+    : scoped;
+
+  const visible = options.all ? withoutCopilot : withoutCopilot.filter(isActiveNativeSession);
+  const summaries = visible.map((session) => summarizeChatSession(session, options.slotByScope));
+  return copilotSummary ? [copilotSummary, ...summaries] : summaries;
 }
 
 function formatCandidate(session: NativeSessionInfo): string {
@@ -139,6 +402,8 @@ function ambiguousTargetError(target: string, matches: NativeSessionInfo[]): Err
 
 /**
  * Resolve a user-supplied session target fail-closed:
+ * 0. Reserved `copilot` alias (case-insensitive) deterministically targets the gateway Co-Pilot
+ *    runtime whenever exposed by the gateway (never hijacked by a manually named session).
  * 1. Exact full session UUID (globally authoritative even if another node is unreachable).
  * 2. When inventory is incomplete (unavailable nodes without an explicit `--node` filter),
  *    refuse alias/prefix resolution so we never silently route to a reachable sibling session.
@@ -160,6 +425,47 @@ export function resolveChatTarget(
       },
     );
   }
+
+  // 0. Reserved `copilot` alias resolves deterministically to the gateway Co-Pilot runtime.
+  if (isCopilotTargetAlias(query) && options.copilot) {
+    const copilotNode = copilotExecutionNodeId(options.copilot);
+    if (options.executionNodeId && options.executionNodeId !== copilotNode) {
+      throw Object.assign(
+        new Error(
+          `Co-Pilot runs on execution node '${copilotNode}', not '${options.executionNodeId}'.`,
+        ),
+        {
+          code: 'CHAT_TARGET_NOT_FOUND',
+          userAction: `Omit --node or pass --node ${copilotNode} to target Co-Pilot.`,
+        },
+      );
+    }
+    const unavailable = options.unavailableExecutionNodes ?? [];
+    const copilotNodeUnavailable = unavailable.find((n) => n.executionNodeId === copilotNode);
+    if (copilotNodeUnavailable) {
+      throw Object.assign(
+        new Error(
+          `Cannot resolve Co-Pilot because execution node '${copilotNode}' is unavailable: ${copilotNodeUnavailable.message}.`,
+        ),
+        {
+          code: 'CHAT_INVENTORY_INCOMPLETE',
+          userAction: 'Inspect node availability with `farmslot chat list` and retry.',
+          details: { target: query, unavailableExecutionNodes: unavailable },
+        },
+      );
+    }
+    const matched = sessions.find((session) =>
+      matchesCopilotNativeSession(session, options.copilot),
+    );
+    if (isCopilotRuntimeReady(options.copilot) && matched && isActiveNativeSession(matched)) {
+      return matched;
+    }
+    if (options.allowStoppedCopilot && matched) {
+      return matched;
+    }
+    throw copilotStoppedError(options.copilot);
+  }
+
   const pool = options.executionNodeId
     ? sessions.filter((session) => session.executionNodeId === options.executionNodeId)
     : [...sessions];
@@ -467,6 +773,7 @@ export function evaluateChatWaitState(
   >,
   commandId?: string,
   slotByScope?: ReadonlyMap<string, string>,
+  copilot?: CopilotRuntimeSession,
 ): ChatWaitOutcome | null {
   const pendingRequests = summarizePendingRequests(snapshot.pendingRequests);
   const turns = projectChatTurns(snapshot.events, snapshot.commands);
@@ -474,7 +781,7 @@ export function evaluateChatWaitState(
     ? [...turns].reverse().find((turn) => turn.commandId === commandId)
     : turns.at(-1);
   const lastAssistantText = targetTurn?.assistantText?.trim() || undefined;
-  const session = summarizeChatSession(snapshot.session, slotByScope);
+  const session = summarizeChatSession(snapshot.session, slotByScope, copilot);
   const receipt = commandId
     ? snapshot.commands.find((cmd) => cmd.commandId === commandId)
     : undefined;
