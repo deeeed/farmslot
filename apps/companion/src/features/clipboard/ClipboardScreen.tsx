@@ -1,23 +1,30 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
+import { useRouter } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { type Clip, clipLinkUrl } from '@farmslot/protocol';
-import { textLinkParts } from '@farmslot/protocol/client-cache';
+import { type Clip, clipTextLinkParts } from '@farmslot/protocol';
 
 import { useShownMarker } from '../../hooks/useShownMarker';
+import {
+  openResolvedClipLink,
+  resolveActionableClipLink,
+  resolveClipLink,
+} from '../../lib/clip-link';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 
-import { useClips } from './use-clips';
+import { useClipOpenContext, useClips } from './use-clips';
 
 /** Links and copy-ready text agents sent with `farmslot clip`, newest first. */
 export default function ClipboardScreen() {
   useShownMarker('companion-screen-clipboard');
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const state = useClips();
+  const { workspaceKey, authorityEpoch } = useClipOpenContext();
   const [copiedId, setCopiedId] = useState('');
   const [error, setError] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -38,34 +45,41 @@ export default function ClipboardScreen() {
       (reason: unknown) =>
         setError(`Copy failed: ${reason instanceof Error ? reason.message : String(reason)}`),
     );
-  // Opens only a validated http(s) URL, whatever the gateway sent.
-  const open = (text: string) => {
-    const url = clipLinkUrl(text);
-    if (!url) {
-      setError('Not a web link; copy it instead.');
-      return;
-    }
-    Linking.openURL(url.href).catch((reason: unknown) =>
-      setError(`Could not open link: ${reason instanceof Error ? reason.message : String(reason)}`),
-    );
+
+  // Opens only validated http(s) URLs externally or allowlisted Farmslot deep links in-app.
+  const open = async (text: string) => {
+    const result = await openResolvedClipLink(text, {
+      pushRoute: (href) => router.push(href),
+      openExternal: (href) => Linking.openURL(href),
+      workspaceKey,
+      authorityEpoch,
+    });
+    if (result.ok) setError('');
+    else setError(result.error);
   };
 
-  const copyButton = (clip: Clip) => (
-    <Pressable
-      testID={`clip-copy-${clip.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={`Copy ${clip.label ?? 'clip'}`}
-      style={styles.copy}
-      onPress={() => void copy(clip)}
-    >
-      <Ionicons
-        name={copiedId === clip.id ? 'checkmark' : 'copy-outline'}
-        size={16}
-        color={colors.bgBase}
-      />
-      <Text style={styles.copyText}>{copiedId === clip.id ? 'Copied' : 'Copy'}</Text>
-    </Pressable>
-  );
+  const copyButton = (clip: Clip, variant: 'primary' | 'secondary' = 'primary') => {
+    const isSecondary = variant === 'secondary';
+    const iconColor = isSecondary ? colors.textPrimary : colors.bgBase;
+    return (
+      <Pressable
+        testID={`clip-copy-${clip.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={`Copy ${clip.label ?? 'clip'}`}
+        style={isSecondary ? styles.copySecondary : styles.copy}
+        onPress={() => void copy(clip)}
+      >
+        <Ionicons
+          name={copiedId === clip.id ? 'checkmark' : 'copy-outline'}
+          size={16}
+          color={iconColor}
+        />
+        <Text style={isSecondary ? styles.copySecondaryText : styles.copyText}>
+          {copiedId === clip.id ? 'Copied' : 'Copy'}
+        </Text>
+      </Pressable>
+    );
+  };
 
   return (
     <ScrollView
@@ -84,23 +98,51 @@ export default function ClipboardScreen() {
       ) : null}
 
       {links.length ? <Text style={styles.section}>Links</Text> : null}
-      {links.map((clip) => (
-        <View key={clip.id} style={styles.card} testID={`clip-link-${clip.id}`}>
-          <Pressable
-            accessibilityRole="link"
-            style={styles.linkBody}
-            onPress={() => open(clip.text)}
-          >
-            <Text style={styles.label} numberOfLines={1}>
-              {clip.label ?? clipLinkUrl(clip.text)?.host ?? clip.text}
-            </Text>
-            <Text style={styles.meta} numberOfLines={1}>
-              {clipLinkUrl(clip.text)?.host} · {clip.source ?? clip.principalId}
-            </Text>
-          </Pressable>
-          {copyButton(clip)}
-        </View>
-      ))}
+      {links.map((clip) => {
+        const resolved = resolveClipLink(clip.text);
+        const actionable =
+          resolved && resolved.kind !== 'unsupported-deeplink' ? resolved : undefined;
+        const subtitle = actionable ? actionable.subtitle : 'Unsupported link';
+        return (
+          <View key={clip.id} style={styles.linkCard} testID={`clip-link-${clip.id}`}>
+            <Pressable
+              accessibilityRole="link"
+              style={styles.linkBody}
+              onPress={() => void open(clip.text)}
+            >
+              <Text style={styles.label} numberOfLines={1}>
+                {clip.label ?? actionable?.subtitle ?? clip.text}
+              </Text>
+              <Text style={styles.meta} numberOfLines={1}>
+                {subtitle} · {clip.source ?? clip.principalId}
+              </Text>
+            </Pressable>
+            <View style={styles.linkActions}>
+              {actionable ? (
+                <Pressable
+                  testID={`clip-open-${clip.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    actionable.kind === 'in-app'
+                      ? `Open ${clip.label ?? actionable.subtitle} in app`
+                      : `Open ${clip.label ?? actionable.host}`
+                  }
+                  style={styles.openButton}
+                  onPress={() => void open(clip.text)}
+                >
+                  <Ionicons
+                    name={actionable.kind === 'in-app' ? 'arrow-forward-outline' : 'open-outline'}
+                    size={16}
+                    color={colors.bgBase}
+                  />
+                  <Text style={styles.openButtonText}>{actionable.label}</Text>
+                </Pressable>
+              ) : null}
+              {copyButton(clip, actionable ? 'secondary' : 'primary')}
+            </View>
+          </View>
+        );
+      })}
 
       {texts.length ? <Text style={styles.section}>Clipboard</Text> : null}
       {texts.map((clip) => (
@@ -117,19 +159,30 @@ export default function ClipboardScreen() {
             {copyButton(clip)}
           </View>
           <Text style={styles.body} selectable numberOfLines={12}>
-            {textLinkParts(clip.text).map((part, index) =>
-              part.href ? (
-                <Text
-                  key={index}
-                  style={styles.inlineLink}
-                  onPress={() => open(part.href!)}
-                  accessibilityRole="link"
-                >
-                  {part.text}
-                </Text>
-              ) : (
-                part.text
-              ),
+            {resolveActionableClipLink(clip.text) ? (
+              <Text
+                style={styles.inlineLink}
+                onPress={() => void open(clip.text)}
+                accessibilityRole="link"
+              >
+                {clip.text.trim()}
+              </Text>
+            ) : (
+              clipTextLinkParts(clip.text).map((part, index) => {
+                const { href } = part;
+                return href ? (
+                  <Text
+                    key={index}
+                    style={styles.inlineLink}
+                    onPress={() => void open(href)}
+                    accessibilityRole="link"
+                  >
+                    {part.text}
+                  </Text>
+                ) : (
+                  part.text
+                );
+              })
             )}
           </Text>
         </View>
@@ -149,13 +202,11 @@ const styles = StyleSheet.create({
   },
   hint: { color: colors.textSecondary, fontSize: fonts.sizeMd, lineHeight: 21 },
   error: { color: colors.statusFail, fontSize: fonts.sizeSm },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+  linkCard: {
     backgroundColor: colors.bgCard,
     borderRadius: radii.md,
     padding: spacing.lg,
+    gap: spacing.md,
   },
   textCard: {
     backgroundColor: colors.bgCard,
@@ -163,13 +214,28 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
   },
-  linkBody: { flex: 1, gap: spacing.xs },
+  linkBody: { gap: spacing.xs },
+  linkActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   head: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   headText: { flex: 1, gap: spacing.xs },
   label: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '700' },
   meta: { color: colors.textMuted, fontSize: fonts.sizeXs },
   body: { color: colors.textPrimary, fontSize: fonts.sizeSm, lineHeight: 18 },
   inlineLink: { color: colors.accentHover, textDecorationLine: 'underline' },
+  openButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: colors.accent,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  openButtonText: { color: colors.bgBase, fontSize: fonts.sizeSm, fontWeight: '700' },
   copy: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -180,4 +246,16 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   copyText: { color: colors.bgBase, fontSize: fonts.sizeSm, fontWeight: '700' },
+  copySecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.textMuted,
+    borderWidth: 1,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  copySecondaryText: { color: colors.textPrimary, fontSize: fonts.sizeSm, fontWeight: '700' },
 });

@@ -352,7 +352,7 @@ export function useNativeConversationController(params: NativeConversationParams
           : undefined;
         // Consume one-shot Ask handoff only when opening a concrete conversation.
         const queuedDraft = params.sessionId
-          ? takeCompanionCopilotDraftEntry(String(authorityEpoch))
+          ? takeCompanionCopilotDraftEntry(String(authorityEpoch), params.sessionId)
           : undefined;
         const resolved = resolveRestoredConversationControls({
           saved: parsed,

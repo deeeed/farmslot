@@ -49,7 +49,10 @@ export function clipPushParams(
   if (text === undefined || !text.trim())
     throw clipError('Nothing to clip', 'Pass --text "...", --link <url>, or pipe text on stdin.');
   if (kind === 'link' && !clipLinkUrl(text))
-    throw clipError(`Not an http(s) URL: ${text}`, 'Pass one full URL to --link.');
+    throw clipError(
+      `Not an http(s) or Farmslot URL: ${text}`,
+      'Pass one full http(s) or Farmslot URL to --link.',
+    );
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes > CLIP_TEXT_MAX_BYTES)
     throw clipError(

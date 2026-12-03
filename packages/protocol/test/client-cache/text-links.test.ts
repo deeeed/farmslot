@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { textLinkParts } from '../../src/client-cache/text-links.js';
+import { clipTextLinkParts, textLinkParts } from '../../src/client-cache/text-links.js';
 
 const links = (text: string) =>
   textLinkParts(text)
@@ -142,4 +142,48 @@ test('long inputs parse in linear time', () => {
 test('text without an address is one plain part', () => {
   assert.deepEqual(textLinkParts('no links here'), [{ text: 'no links here' }]);
   assert.deepEqual(textLinkParts(''), []);
+});
+
+test('clipTextLinkParts links allowlisted Farmslot deep links while rejecting untrusted schemes', () => {
+  const clipLinks = (text: string) =>
+    clipTextLinkParts(text)
+      .filter((part) => part.href)
+      .map((part) => part.href);
+
+  assert.deepEqual(
+    clipLinks(
+      'Check (farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1) and farmslot-development:///run/r2.',
+    ),
+    ['farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1', 'farmslot-development:///run/r2'],
+  );
+  assert.deepEqual(
+    clipLinks('Use farmslot-preview://copilot?draft=hello%20world or farmslot://pair?payload=abc!'),
+    ['farmslot-preview://copilot?draft=hello%20world', 'farmslot://pair?payload=abc'],
+  );
+  // HTTP(S) links keep their existing boundary (e.g. diff `+https://...` lines stay tappable).
+  assert.deepEqual(clipLinks('+https://example.com/report'), ['https://example.com/report']);
+  for (const text of [
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,<b>x</b>',
+    'mailto:ops@example.com',
+    'tel:+15551234',
+    'intent://scan/#Intent;end',
+    'metamask://open',
+    'farmslot-evil://run/1',
+    'not-farmslot://run/1',
+    'foo+farmslot://run/1',
+    'bar.farmslot://run/1',
+    'farmslot://',
+    'farmslot:///',
+    'farmslot://.',
+  ]) {
+    assert.deepEqual(clipTextLinkParts(text), [{ text }], text);
+  }
+  const longDeep = 'farmslot-dev://view/#slot/a/' + ')'.repeat(100_000);
+  const ms = cpuMs(() => {
+    const parts = clipTextLinkParts(longDeep);
+    assert.equal(parts.map((part) => part.text).join(''), longDeep);
+  });
+  assert.ok(ms < 50, `longDeep: ${ms.toFixed(1)} ms`);
 });
