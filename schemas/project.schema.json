@@ -570,6 +570,23 @@
     "vars": {
       "type": "object",
       "description": "Project-level template variables available to hooks, fixtures, and worker task templates.",
+      "properties": {
+        "knowledge_destination": {
+          "type": "object",
+          "description": "Canonical repository and file path for curated domain learnings and anti-pattern drafts.",
+          "required": ["repo", "path"],
+          "properties": {
+            "repo": { "type": "string", "minLength": 1 },
+            "path": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "knowledge_clients": {
+          "type": "object",
+          "description": "Optional mapping from evidence repository identifier to canonical client slug.",
+          "additionalProperties": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+        }
+      },
       "additionalProperties": {
         "type": "string"
       }

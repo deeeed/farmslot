@@ -1,27 +1,60 @@
 # @farmslot/skills
 
-Generic Farmslot recipe skills for Claude, Codex, Cursor, and repo-local agent skill folders.
+Generic Farmslot skills for Claude, Codex, Cursor, and repo-local agent skill folders.
 
 Public guide: https://farmslot.io/docs/guides/recipe-skills-adoption
 
 ## What This Package Is
 
-`@farmslot/skills` is the recipe-first adoption kit. It teaches an agent how to write, review, diagnose, and adopt validation recipes before a team installs the full Farmslot framework.
+`@farmslot/skills` is the recipe-first and L0→L5 Farmslot adoption kit. It teaches agents how to adopt Farmslot incrementally, author and review validation recipes, resume tasks safely after compaction, review worker prompt templates, and bulk-curate retrospectives.
 
 It does not require Gateway, Command Center, a pool file, slots, or Companion for first use.
 
 ## Install
 
-Install all skills into a repo-local generic agent folder:
+### Recommended for JS/TS repos (`devDependency` + zero-drift symlinks)
+
+Install `@farmslot/skills` as a `devDependency` and link skills with `farmslot-skills sync`:
 
 ```bash
-npx @farmslot/skills install --target . --layout agents
+yarn add -D @farmslot/skills
+npx farmslot-skills sync
 ```
 
-Install a subset:
+Add scripts and optional layout config in `package.json`:
+
+```json
+{
+  "scripts": {
+    "skills:sync": "farmslot-skills sync",
+    "skills:check": "farmslot-skills check"
+  },
+  "farmslot": {
+    "skills": {
+      "layouts": ["agents", "claude"]
+    }
+  }
+}
+```
+
+- `farmslot-skills sync` creates clean relative symlinks (for example `.agents/skills/project-adopt -> ../../node_modules/@farmslot/skills/skills/project-adopt`) so upgrading `@farmslot/skills` updates every linked skill automatically with zero copy drift, and prunes dangling symlinks previously pointing into `@farmslot/skills/skills/`. Requires a `node_modules` linker (npm, pnpm, or Yarn with `nodeLinker: node-modules`); Yarn Plug'n'Play (PnP) repos should use copy mode instead.
+- `farmslot-skills check` verifies in CI that every installed or linked skill matches the current `@farmslot/skills` package and exits non-zero with a remediation list when skills are missing, broken, or drifted. Declare `farmslot.skills.layouts` in `package.json` (or pass `--layouts`) so CI also detects a removed layout directory.
+- Non-symlink directories and foreign symlinks are never overwritten unless `--force` is passed.
+
+### Zero-`node_modules` / Copy Install (`npx`)
+
+Install file copies directly into a repo-local agent folder (default mode for `install` / `init`):
 
 ```bash
-npx @farmslot/skills install --target . --layout agents --include recipe-cook,recipe-doctor
+npx --package=@farmslot/skills farmslot-skills install --target . --layout agents
+```
+
+Install into multiple layouts or install a subset:
+
+```bash
+npx --package=@farmslot/skills farmslot-skills install --target . --layouts agents,claude
+npx --package=@farmslot/skills farmslot-skills install --target . --layout agents --include recipe-cook,recipe-doctor
+npx --package=@farmslot/skills farmslot-skills check --target . --layout agents
 ```
 
 Supported layouts:
@@ -35,14 +68,17 @@ Supported layouts:
 
 ## Skills
 
-| Skill            | Purpose                                                                                         |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| `recipe-cook`    | Turn acceptance criteria, PR intent, or investigation findings into a validation recipe.        |
-| `recipe-quality` | Critique recipe and evidence quality; flag fake proof, hidden state injection, and weak claims. |
-| `recipe-doctor`  | Check local readiness for recipe authoring or execution.                                        |
-| `recipe-harness` | Help install or run the local recipe runtime when the project has one.                          |
-| `project-adopt`  | Recommend the smallest useful Farmslot integration level for the project.                       |
-| `packet`         | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.       |
+| Skill                     | Purpose                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `project-adopt`           | Audit, plan, scaffold, and verify Farmslot integration from L0 (skills only) to L5 (self-improvement).  |
+| `recipe-cook`             | Turn acceptance criteria, PR intent, or investigation findings into a validation recipe.                |
+| `recipe-quality`          | Critique recipe and evidence quality; flag fake proof, hidden state injection, and weak claims.         |
+| `recipe-doctor`           | Check local readiness for recipe authoring or execution.                                                |
+| `recipe-harness`          | Help install or run the local recipe runtime when the project has one.                                  |
+| `task-resume`             | Discover and safely resume Farmslot-compatible tasks after compaction, restart, or agent switch.        |
+| `worker-template-quality` | Lint and review Farmslot worker/execution prompt templates against contract and quality rubrics.        |
+| `retro-bulk`              | Bulk-curate pending Farmslot retrospectives into canonical learnings and resolve decisions in one pass. |
+| `packet`                  | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.               |
 
 ## Checklist-shaped skills
 
@@ -65,42 +101,43 @@ uses:
 A template step registers the installed skill and finishes it:
 
 ```bash
-{{TASK_DIR}}/mark sub start perps-review --step 21 --from .agents/skills/mms-perps-review-pr/skill.md
-{{TASK_DIR}}/mark sub perps-review 1-4      # rows done so far, in one call: n or 2,4-6
-{{TASK_DIR}}/mark sub perps-review complete --rows 5-9 --report artifacts/review.md
+{{TASK_DIR}}/mark sub start review-pass --step 21 --from .agents/skills/my-review-skill/SKILL.md
+{{TASK_DIR}}/mark sub review-pass 1-4      # rows done so far, in one call: n or 2,4-6
+{{TASK_DIR}}/mark sub review-pass complete --rows 5-9 --report artifacts/review.md
 ```
 
 The step's own box is ticked by that `complete`, so the template says what to register, and the
 skill owns what to check.
 
-## Adoption Ladder
+## Adoption Ladder (L0 → L5)
 
-1. Skills only: author and review recipes without a runner.
-2. Recipe runner: add a local command that can execute one recipe and emit artifacts.
-3. Project recipe layer: add recipes, runner manifests, project actions, and artifact conventions.
-4. Farmslot project integration: add `project.json` hooks for Command Center and slots.
-5. Full framework: adopt multi-slot dispatch, live steering, Companion supervision, and retrospectives.
+0. **L0 — Skills only:** install `@farmslot/skills` and sync via `farmslot-skills sync` / `check`.
+1. **L1 — Pack & hooks:** add `projects/<name>-farm/project.json`, slot pool entry, lifecycle hooks, and `ci.local_check`.
+2. **L2 — Agent docs & compaction contract:** canonical `AGENTS.md` + `CLAUDE.md -> AGENTS.md` symlink, task-dir contract, `worker_terminal.requireSignal: true`, and `farmslot-agent` completion flow.
+3. **L3 — Executable recipes:** wire `recipe_action_manifest`, `recipe_doctor`, `recipe_run`, and a starter smoke recipe emitting Recipe Protocol v1 evidence with isolated ports/devices.
+4. **L4 — Execution templates & acceptance:** configure `execution_templates`, per-flow `acceptance.require: true`, and automated review loops.
+5. **L5 — Self-improvement loop:** enable `debrief`, `postRunDebrief: true` on non-read-only templates, `# Learnings v1` checklists, and `vars.knowledge_destination` for domain antipattern curation.
 
 ## Source layout
 
-- `src/`: TypeScript CLI and install-library entry points.
-- `skills/`: Packaged skill directories copied into consumer repos.
+- `bin/`: CLI entry points (`farmslot-skills`, `farmslot-checklist`).
+- `src/`: TypeScript metadata and type exports.
+- `skills/`: Packaged skill directories installed or linked into consumer repos.
 - `scripts/`: Compatibility shims for legacy runtime paths. Runtime logic lives in `@farmslot/agent-runtime`.
 - `templates/`: Scenario fixtures and task templates used by the recipe-cook workflow.
-- `test/`: Node TAP-style smoke and behavior tests for installers and runner scripts.
+- `test/`: Node smoke and behavior tests for CLI commands, installers, and runner scripts.
 
 ## Maintenance rules
 
 - `scripts/mark-checklist-step.cjs`, `scripts/worker-terminal-contract.cjs`, and `scripts/check-task-artifact-contract.mjs` are compatibility shims that delegate to `@farmslot/agent-runtime`.
 - Keep package payloads self-contained; consumers should not need the Farmslot monorepo.
-- Update `CHANGELOG.md` before packaging or publishing.
+- Update `CHANGELOG.md` (or add a `.changes/*.md` fragment) before packaging or publishing.
 - Run the package readiness guard when files move, bins change, or exports are added.
 
 ## Local quality
 
 ```bash
-yarn workspace @farmslot/skills build
-yarn workspace @farmslot/skills test
+yarn workspace @farmslot/skills quality
 node scripts/quality/check-farmslot-package-readiness.mjs --packages @farmslot/skills
 ```
 

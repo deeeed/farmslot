@@ -19,6 +19,9 @@ for (const skillName of [
   'recipe-harness',
   'project-adopt',
   'packet',
+  'task-resume',
+  'retro-bulk',
+  'worker-template-quality',
 ]) {
   assert.ok(fs.existsSync(path.join(packageRoot, 'skills', skillName, 'SKILL.md')));
 }
