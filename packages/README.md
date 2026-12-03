@@ -2,17 +2,18 @@
 
 `packages/` contains reusable libraries and command-line tools. Long-running runtime processes live under `services/`; product surfaces live under `apps/`.
 
-| Package          | Owns                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| `protocol/`      | Shared Farmslot API, event, run, slot, recipe, manifest, and artifact contracts.           |
-| `recipe-runner/` | Generic Recipe Protocol v1 runner, adapters, CLI runner support, and artifact writers.     |
-| `recipe-cli/`    | Library-wide recipe/action discovery and the harness SDK behind `farmslot recipe`.         |
-| `adapter-sdk/`   | The platform adapter contract: `ProjectRuntime`, `defineAdapter`, the adapter registry.    |
-| `adapter-node/`  | Headless Node adapter: `createNodeAdapter`, the dependency check, tsx workspace paths.     |
-| `adapter-web/`   | Web platform pieces: browser resolve/launch, CDP-port ownership, extension loading, focus. |
-| `adapter-rn/`    | React Native (Expo) adapter: scaffold, doctor, Metro bridge and native UI transports.      |
-| `cli/`           | Human/operator CLI for talking to a running Gateway and validating recipe artifacts.       |
-| `theme/`         | Shared color, label, lifecycle, flow, and runner presentation tokens for Farmslot clients. |
+| Package           | Owns                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `protocol/`       | Shared Farmslot API, event, run, slot, recipe, manifest, and artifact contracts.           |
+| `recipe-runner/`  | Generic Recipe Protocol v1 runner, adapters, CLI runner support, and artifact writers.     |
+| `recipe-cli/`     | Library-wide recipe/action discovery and the harness SDK behind `farmslot recipe`.         |
+| `adapter-sdk/`    | The platform adapter contract: `ProjectRuntime`, `defineAdapter`, the adapter registry.    |
+| `adapter-node/`   | Headless Node adapter: `createNodeAdapter`, the dependency check, tsx workspace paths.     |
+| `adapter-web/`    | Web platform pieces: browser resolve/launch, CDP-port ownership, extension loading, focus. |
+| `adapter-rn/`     | React Native (Expo) adapter: scaffold, doctor, Metro bridge and native UI transports.      |
+| `cli/`            | Human/operator CLI for talking to a running Gateway and validating recipe artifacts.       |
+| `capture-helper/` | Generic window-capture CLI (macOS ScreenCaptureKit + Linux/X11) for screenshots and video. |
+| `theme/`          | Shared color, label, lifecycle, flow, and runner presentation tokens for Farmslot clients. |
 
 ## Maintenance rules
 
@@ -46,5 +47,6 @@ yarn workspace @farmslot/theme quality
 - Put browser process and CDP mechanics for web platforms in `adapter-web/`.
 - Put Expo/React Native scaffolding, checks and transports in `adapter-rn/`.
 - Put Gateway operator commands in `cli/`.
+- Put generic OS window-capture, screenshot, and MP4 recording primitives in `capture-helper/`.
 - Put UI-neutral visual tokens in `theme/`.
 - Put daemon/service behavior in `services/*`, not here.

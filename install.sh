@@ -541,7 +541,23 @@ step_capture_helper() {
   local helper_bin=""
   helper_bin="$(capture_helper_bin || true)"
   if [ -z "$helper_bin" ]; then
-    if command -v brew >/dev/null 2>&1 \
+    if [ -f "${CLONE}/packages/capture-helper/Package.swift" ] \
+      && [ -f "${CLONE}/packages/capture-helper/scripts/build.sh" ] \
+      && command -v swift >/dev/null 2>&1 \
+      && ask_yes_no "capture-helper is missing. Build it locally from ${CLONE}/packages/capture-helper with Swift now?"; then
+      if bash "${CLONE}/packages/capture-helper/scripts/build.sh"; then
+        helper_bin="$(capture_helper_bin || true)"
+        if [ -n "$helper_bin" ] && [ -x "$helper_bin" ]; then
+          mkdir -p "$BIN_DIR"
+          ln -sf "$helper_bin" "${BIN_DIR}/capture-helper"
+          green "  [OK] capture-helper built locally and linked at ${BIN_DIR}/capture-helper"
+        fi
+      else
+        yellow "  [WARN] Local Swift build of capture-helper failed; trying Homebrew/npm if allowed"
+      fi
+    fi
+    if [ -z "$helper_bin" ] \
+      && command -v brew >/dev/null 2>&1 \
       && ask_yes_no "capture-helper is missing. Install ${brew_formula} with Homebrew now?"; then
       if brew install "$brew_formula"; then
         green "  [OK] capture-helper installed via Homebrew"

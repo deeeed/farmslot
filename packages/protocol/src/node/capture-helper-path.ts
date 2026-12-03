@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** Where a resolved capture-helper binary came from, for provenance reporting. */
 export type CaptureHelperSource =
   | 'env:CAPTURE_HELPER_PATH'
   | 'env:SITEED_CAPTURE_HELPER_BIN'
+  | 'workspace'
   | 'npm-global'
   | 'npm-root'
   | 'PATH'
@@ -36,19 +38,24 @@ function resolveNativeCaptureHelperPathInfo(): CaptureHelperPathInfo | null {
   const candidates: { path: string | null | undefined; source: CaptureHelperSource }[] = [
     { path: process.env.CAPTURE_HELPER_PATH, source: 'env:CAPTURE_HELPER_PATH' },
     { path: process.env.SITEED_CAPTURE_HELPER_BIN, source: 'env:SITEED_CAPTURE_HELPER_BIN' },
-    {
-      path: process.env.HOME
-        ? join(
-            process.env.HOME,
-            '.npm-global/lib/node_modules/@siteed/capture-helper/native/capture-helper',
-          )
-        : undefined,
-      source: 'npm-global',
-    },
-    { path: npmGlobalNativePath(), source: 'npm-root' },
-    { path: commandPath('capture-helper'), source: 'PATH' },
+    ...workspaceNativeCandidates().map((path) => ({ path, source: 'workspace' as const })),
+    ...npmGlobalHomeNativeCandidates().map((path) => ({ path, source: 'npm-global' as const })),
   ];
 
+  const firstMatch = firstExecutableCandidate(candidates);
+  if (firstMatch) return firstMatch;
+
+  const npmRootMatch = firstExecutableCandidate(
+    npmGlobalRootNativeCandidates().map((path) => ({ path, source: 'npm-root' as const })),
+  );
+  if (npmRootMatch) return npmRootMatch;
+
+  return firstExecutableCandidate([{ path: commandPath('capture-helper'), source: 'PATH' }]);
+}
+
+function firstExecutableCandidate(
+  candidates: { path: string | null | undefined; source: CaptureHelperSource }[],
+): CaptureHelperPathInfo | null {
   for (const { path, source } of candidates) {
     if (!path) continue;
     const native = nativePathForWrapper(path);
@@ -58,12 +65,62 @@ function resolveNativeCaptureHelperPathInfo(): CaptureHelperPathInfo | null {
   return null;
 }
 
-function npmGlobalNativePath(): string | null {
+function workspaceNativeCandidates(): string[] {
+  const explicitRepoRoot = process.env.FARMSLOT_CAPTURE_HELPER_REPO_ROOT;
+  if (explicitRepoRoot !== undefined) {
+    if (!explicitRepoRoot) return [];
+    return [
+      join(explicitRepoRoot, 'packages/capture-helper/native/capture-helper'),
+      join(explicitRepoRoot, 'node_modules/@farmslot/capture-helper/native/capture-helper'),
+    ];
+  }
+
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const protocolRoot = dirname(dirname(moduleDir));
+  const parentDir = dirname(protocolRoot);
+  const parentName = basename(parentDir);
+
+  if (parentName === 'packages') {
+    const repoRoot = dirname(parentDir);
+    return [
+      join(repoRoot, 'packages/capture-helper/native/capture-helper'),
+      join(repoRoot, 'node_modules/@farmslot/capture-helper/native/capture-helper'),
+    ];
+  }
+
+  if (parentName === '@farmslot') {
+    const candidates = [join(parentDir, 'capture-helper/native/capture-helper')];
+    const grandParent = dirname(parentDir);
+    if (basename(grandParent) === 'node_modules') {
+      candidates.unshift(
+        join(dirname(grandParent), 'packages/capture-helper/native/capture-helper'),
+      );
+    }
+    return candidates;
+  }
+
+  return [];
+}
+
+function npmGlobalHomeNativeCandidates(): string[] {
+  if (!process.env.HOME) return [];
+  const base = join(process.env.HOME, '.npm-global/lib/node_modules');
+  return [
+    join(base, '@farmslot/capture-helper/native/capture-helper'),
+    join(base, '@siteed/capture-helper/native/capture-helper'),
+  ];
+}
+
+function npmGlobalRootNativeCandidates(): string[] {
   const npm = commandPath('npm');
-  if (!npm) return null;
+  if (!npm) return [];
   const result = spawnSync(npm, ['root', '-g'], { encoding: 'utf-8', timeout: 2_000 });
   const root = result.status === 0 ? result.stdout.trim() : '';
-  return root ? join(root, '@siteed/capture-helper/native/capture-helper') : null;
+  if (!root) return [];
+  return [
+    join(root, '@farmslot/capture-helper/native/capture-helper'),
+    join(root, '@siteed/capture-helper/native/capture-helper'),
+  ];
 }
 
 function nativePathForWrapper(path: string): string | null {

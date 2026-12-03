@@ -4912,6 +4912,14 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@farmslot/capture-helper@workspace:packages/capture-helper":
+  version: 0.0.0-use.local
+  resolution: "@farmslot/capture-helper@workspace:packages/capture-helper"
+  bin:
+    capture-helper: bin/capture-helper.js
+  languageName: unknown
+  linkType: soft
+
 "@farmslot/cli@workspace:packages/cli":
   version: 0.0.0-use.local
   resolution: "@farmslot/cli@workspace:packages/cli"

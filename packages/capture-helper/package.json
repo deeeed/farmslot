@@ -1,0 +1,76 @@
+{
+  "name": "@farmslot/capture-helper",
+  "version": "0.4.2",
+  "description": "Generic window-capture CLI for window discovery, capture, recording, and agent evidence streams. macOS (ScreenCaptureKit) and Linux/X11 (XComposite + ffmpeg).",
+  "license": "MIT",
+  "main": "./scripts/lib/native-binary.js",
+  "bin": "bin/capture-helper.js",
+  "exports": {
+    ".": "./scripts/lib/native-binary.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin/",
+    "native/",
+    "Sources/",
+    "src/",
+    "Package.swift",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs/",
+    "scripts/build.sh",
+    "scripts/postinstall.js",
+    "scripts/setup-linux-node.sh",
+    "scripts/sign-macos-binary.sh",
+    "scripts/lib/"
+  ],
+  "scripts": {
+    "build:native": "bash scripts/build.sh",
+    "typecheck": "node --check bin/capture-helper.js && node --check bin/backend.js && node --check bin/platforms/linux.js && node --check scripts/lib/native-binary.js && node --check scripts/postinstall.js",
+    "test": "node --test scripts/test/*.test.js",
+    "test:js": "node --test scripts/test/*.test.js",
+    "test:native": "swift test",
+    "quality": "yarn typecheck && yarn test",
+    "postinstall": "node scripts/postinstall.js",
+    "e2e": "bash scripts/e2e/validate.sh",
+    "doctor": "node bin/capture-helper.js doctor --json",
+    "list": "node bin/capture-helper.js list --json",
+    "version:helper": "node bin/capture-helper.js version",
+    "pack:dry-run": "npm pack --dry-run",
+    "record:smoke": "E2E_SKIP_STREAM=1 bash scripts/e2e/validate.sh",
+    "resolve:smoke": "node bin/capture-helper.js resolve --window-id 1 || true",
+    "snapshot:smoke": "node bin/capture-helper.js snapshot --window-id 1 --output /tmp/capture-helper-smoke.png || true"
+  },
+  "keywords": [
+    "macos",
+    "screencapturekit",
+    "screen-capture",
+    "window-capture",
+    "agent",
+    "evidence"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deeeed/farmslot.git",
+    "directory": "packages/capture-helper"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "arm64",
+    "x64"
+  ],
+  "bugs": {
+    "url": "https://github.com/deeeed/farmslot/issues"
+  },
+  "homepage": "https://farmslot.io/docs/architecture/resource-management-and-streaming"
+}

@@ -295,6 +295,37 @@ const packages = [
     importCheck:
       "const m = await import('./packages/handoff/dist/index.js'); if (typeof m.assembleLearningPackage !== 'function' || m.SCHEMA_VERSION !== 1) throw new Error('missing handoff root exports');",
   },
+  {
+    name: '@farmslot/capture-helper',
+    dir: 'packages/capture-helper',
+    publicDoc: 'https://farmslot.io/docs/architecture/resource-management-and-streaming',
+    requiredFiles: [
+      'README.md',
+      'LICENSE',
+      'CHANGELOG.md',
+      'Package.swift',
+      'bin/capture-helper.js',
+      'bin/backend.js',
+      'bin/platforms/linux.js',
+      'scripts/postinstall.js',
+      'scripts/lib/native-binary.js',
+      'src/linux/x11-grabber.c',
+    ],
+    packRequiredFiles: [
+      'README.md',
+      'LICENSE',
+      'CHANGELOG.md',
+      'Package.swift',
+      'bin/capture-helper.js',
+      'bin/backend.js',
+      'bin/platforms/linux.js',
+      'scripts/postinstall.js',
+      'scripts/lib/native-binary.js',
+      'src/linux/x11-grabber.c',
+    ],
+    importCheck:
+      "const m = await import('./packages/capture-helper/scripts/lib/native-binary.js'); if (typeof m.decidePostinstallOutcome !== 'function' || typeof m.isMonorepoWorkspace !== 'function') throw new Error('missing capture-helper native-binary exports');",
+  },
 ];
 
 const failures = [];
