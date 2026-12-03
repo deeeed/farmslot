@@ -53,7 +53,6 @@ import {
   type NativeConversationState,
   nativeDeliveryLabel,
   nativeEntryPreview,
-  nativeFoldWatched,
   type NativeFollow,
   nativeFollowGrew,
   nativeFollowLabel,
@@ -135,6 +134,11 @@ import {
 
 import type { ChatOpenFileDetail } from './chat-message.js';
 import {
+  type ConversationArtifactItem,
+  extractConversationArtifacts,
+  renderConversationArtifactsDrawer,
+} from './native-artifacts-drawer.js';
+import {
   type DraftNativeAttachment,
   extractFilesFromDataTransfer,
   renderAttachButton,
@@ -144,6 +148,17 @@ import {
   validateDraftAttachments,
 } from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
+import {
+  buildNativeDisplayRowsForMode,
+  type NativeDisplayMode,
+  nextNativeDisplayMode,
+  readNativeDisplayMode,
+  renderQuietTurnPill,
+  resolveFoldOpenForMode,
+  resolveThinkingOpenForMode,
+  resolveToolExpandedForMode,
+  writeNativeDisplayMode,
+} from './native-display-mode.js';
 import type {
   NativeInteractiveCardSubmitDetail,
   NativeInteractiveCardSubmitOutcome,
@@ -167,8 +182,6 @@ import {
 } from './native-session-observation.js';
 import { renderNativeSessionRequest } from './native-session-request.js';
 import {
-  buildNativeDisplayRows,
-  isThinkingEntryOpen,
   isThinkingRowStreaming,
   isToolEntryInProgress,
   isToolRowLive,
@@ -181,6 +194,13 @@ import {
   summarizeToolDiffs,
 } from './native-session-streaming.js';
 import { nativeSessionStyles } from './native-session-styles.js';
+import {
+  dispatchSlashCommand,
+  matchSlashCommandQuery,
+  type NativeSlashCommandSpec,
+  renderSlashCommandMenu,
+  selectSlashCommandItem,
+} from './native-slash-commands.js';
 import {
   assertNativeWorkerViewPage,
   nativeWorkerAttemptKey,
@@ -690,6 +710,27 @@ export class NativeSessionView extends LitElement {
   @state() private expandedToolDiffs = new Set<number>();
   /** Activity groups (consecutive reads/searches) explicitly expanded, keyed by first entry key. */
   @state() private expandedActivityGroups = new Set<number>();
+  /** User-selected conversation display density (`quiet` | `standard` | `verbose`). */
+  @state() private displayMode: NativeDisplayMode = readNativeDisplayMode();
+  /** Quiet-mode turn pills explicitly expanded by the reader, keyed by `turnKey`. */
+  @state() private expandedQuietTurns = new Set<string>();
+  /** Tool disclosures explicitly collapsed while in verbose mode. */
+  @state() private collapsedVerboseTools = new Set<string>();
+  /** Slash-command popup navigation state and local feedback notice. */
+  @state() private slashActiveIndex = 0;
+  @state() private slashDismissedDraft = '';
+  @state() private slashNotice = '';
+  /** Whether the conversation artifacts drawer is open. */
+  @state() private artifactsDrawerOpen = false;
+  /** Temporarily highlighted entry key jumped to from the artifacts drawer. */
+  @state() private highlightedArtifactEntryKey?: number;
+  private artifactHighlightTimer?: ReturnType<typeof setTimeout>;
+  private artifactsCache?: {
+    entries: readonly NativeTimelineEntry[];
+    receipts: ReadonlyMap<string, InteractiveCardReceipt>;
+    sessionScope: string;
+    items: ConversationArtifactItem[];
+  };
   /** Explicit operator decision receipts for interactive cards, persisted across reloads per session/card key. */
   @state() private cardReceipts = loadPersistedCardReceipts();
   private supersededCardsCache?: { entries: readonly NativeTimelineEntry[]; keys: Set<number> };
@@ -748,7 +789,89 @@ export class NativeSessionView extends LitElement {
 
   private foldIsOpen(key: number) {
     const fold = this.folds.get(key);
-    return this.foldOpen.get(key) ?? (fold ? nativeFoldWatched(fold, this.watchedTools) : true);
+    return resolveFoldOpenForMode(key, fold, this.watchedTools, this.foldOpen, this.displayMode);
+  }
+
+  private applyDisplayMode(next: NativeDisplayMode, notice = '') {
+    this.displayMode = next;
+    writeNativeDisplayMode(next);
+    this.collapsedVerboseTools = new Set();
+    this.slashNotice = notice;
+  }
+
+  private cycleDisplayMode() {
+    const next = nextNativeDisplayMode(this.displayMode);
+    this.applyDisplayMode(next);
+  }
+
+  private toggleQuietTurn(turnKey: string) {
+    const next = new Set(this.expandedQuietTurns);
+    if (!next.delete(turnKey)) next.add(turnKey);
+    this.expandedQuietTurns = next;
+  }
+
+  private handleSelectSlashCommand(spec: NativeSlashCommandSpec) {
+    const action = selectSlashCommandItem(spec);
+    if (action.kind === 'set-display-mode') {
+      this.applyDisplayMode(action.mode, action.notice);
+      this.draft = '';
+      if (this.selectedId) safeLsRemove(this.sessionKey(`draft:${this.selectedId}`));
+    } else if (action.kind === 'update-draft') {
+      this.draft = action.draft;
+      if (this.selectedId) safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+      this.slashNotice = action.notice ?? '';
+    }
+    this.slashActiveIndex = 0;
+    this.slashDismissedDraft = '';
+    const textarea = this.renderRoot?.querySelector<HTMLTextAreaElement>(
+      '[data-testid="native-message"]',
+    );
+    textarea?.focus();
+  }
+
+  private scrollToArtifact(item: ConversationArtifactItem) {
+    this.artifactsDrawerOpen = false;
+    this.highlightedArtifactEntryKey = item.entryKey;
+    if (this.artifactHighlightTimer) clearTimeout(this.artifactHighlightTimer);
+    this.artifactHighlightTimer = setTimeout(() => {
+      this.highlightedArtifactEntryKey = undefined;
+    }, 1800);
+    const escapedKey =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(item.cardKey)
+        : item.cardKey.replace(/"/g, '\\"');
+    const cardTarget = this.renderRoot?.querySelector<HTMLElement>(
+      `native-interactive-card[data-card-key="${escapedKey}"]`,
+    );
+    const target =
+      cardTarget ??
+      this.renderRoot?.querySelector<HTMLElement>(`article[data-sequence="${item.entryKey}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  private cachedArtifacts(
+    entries: readonly NativeTimelineEntry[],
+    sessionScope: string,
+  ): ConversationArtifactItem[] {
+    if (
+      this.artifactsCache &&
+      this.artifactsCache.entries === entries &&
+      this.artifactsCache.receipts === this.cardReceipts &&
+      this.artifactsCache.sessionScope === sessionScope
+    ) {
+      return this.artifactsCache.items;
+    }
+    const items = extractConversationArtifacts(entries, {
+      sessionScope,
+      cardReceipts: this.cardReceipts,
+    });
+    this.artifactsCache = {
+      entries,
+      receipts: this.cardReceipts,
+      sessionScope,
+      items,
+    };
+    return items;
   }
 
   private work() {
@@ -1246,8 +1369,18 @@ export class NativeSessionView extends LitElement {
       !hidden && entry.kind === 'tool' ? summarizeToolDiffs(entry.event.tool?.diffs) : undefined;
     const thinkingStreaming = options?.thinkingStreaming ?? false;
     const turnUsage = options ? options.turnUsage : entry.usage;
+    const toolExpanded =
+      entry.kind === 'tool'
+        ? resolveToolExpandedForMode(
+            entry.key,
+            this.displayMode,
+            this.expandedMessages,
+            this.collapsedVerboseTools,
+          )
+        : false;
+    const highlighted = this.highlightedArtifactEntryKey === entry.key;
     return html`<article
-      class="${entry.kind}${proposal ? ' proposal' : ''}"
+      class="${entry.kind}${proposal ? ' proposal' : ''}${highlighted ? ' artifact-highlight' : ''}"
       data-sequence=${entry.key}
       ?hidden=${hidden}
     >
@@ -1257,17 +1390,31 @@ export class NativeSessionView extends LitElement {
           ? renderThinkingDrawer({
               entry,
               streaming: thinkingStreaming,
-              open: isThinkingEntryOpen(entry.key, thinkingStreaming, this.thinkingOpen),
+              open: resolveThinkingOpenForMode(
+                entry.key,
+                thinkingStreaming,
+                this.thinkingOpen,
+                this.displayMode,
+              ),
               onToggle: (key, nextOpen) => {
                 this.thinkingOpen = new Map(this.thinkingOpen).set(key, nextOpen);
               },
             })
           : entry.kind === 'tool'
             ? html`<details
-                  .open=${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))}
+                  .open=${toolExpanded}
                   @toggle=${(event: Event) => {
                     const details = event.currentTarget as HTMLDetailsElement;
                     const key = nativeToolDisclosureKey(entry.key);
+                    if (this.displayMode === 'verbose') {
+                      const currentlyOpen = !this.collapsedVerboseTools.has(key);
+                      if (details.open === currentlyOpen) return;
+                      const next = new Set(this.collapsedVerboseTools);
+                      if (details.open) next.delete(key);
+                      else next.add(key);
+                      this.collapsedVerboseTools = next;
+                      return;
+                    }
                     if (details.open === this.expandedMessages.has(key)) return;
                     const next = new Set(this.expandedMessages);
                     if (details.open) next.add(key);
@@ -1285,7 +1432,7 @@ export class NativeSessionView extends LitElement {
                       ? html`<span class="tool-diff-stats">${diffSummary.label}</span>`
                       : nothing}
                   </summary>
-                  ${this.expandedMessages.has(nativeToolDisclosureKey(entry.key))
+                  ${toolExpanded
                     ? this.renderToolBody(entry.event.tool, {
                         skipDiffs: Boolean(diffSummary),
                         skipCommand: Boolean(toolTail),
@@ -1421,6 +1568,7 @@ export class NativeSessionView extends LitElement {
       }
       const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
       return html`<native-interactive-card
+        data-card-key=${cardKey}
         .card=${segment.card}
         .cardKey=${cardKey}
         .receipt=${this.cardReceipts.get(cardKey)}
@@ -1999,6 +2147,10 @@ ${JSON.stringify(
   }
 
   disconnectedCallback() {
+    if (this.artifactHighlightTimer) {
+      clearTimeout(this.artifactHighlightTimer);
+      this.artifactHighlightTimer = undefined;
+    }
     super.disconnectedCallback();
     cardReceiptListeners.delete(this.syncCardReceipts);
     this.removeEventListener('chat-open-file', this.openFile);
@@ -2223,6 +2375,11 @@ ${JSON.stringify(
       this.thinkingOpen = new Map();
       this.expandedToolDiffs = new Set();
       this.expandedActivityGroups = new Set();
+      this.expandedQuietTurns = new Set();
+      this.collapsedVerboseTools = new Set();
+      this.artifactsDrawerOpen = false;
+      this.slashNotice = '';
+      this.slashDismissedDraft = '';
       this.follow = NATIVE_FOLLOW_LATEST;
       this.historyScope = undefined;
       this.requests = [];
@@ -2605,6 +2762,11 @@ ${JSON.stringify(
     this.thinkingOpen = new Map();
     this.expandedToolDiffs = new Set();
     this.expandedActivityGroups = new Set();
+    this.expandedQuietTurns = new Set();
+    this.collapsedVerboseTools = new Set();
+    this.artifactsDrawerOpen = false;
+    this.slashNotice = '';
+    this.slashDismissedDraft = '';
     this.cardReceipts = loadPersistedCardReceipts();
     this.supersededCardsCache = undefined;
     this.planCopy = undefined;
@@ -3060,6 +3222,30 @@ ${JSON.stringify(
     const hasDraft = Boolean(this.draft.trim());
     const currentAttachments = this.draftAttachments ?? [];
     const hasAttachments = currentAttachments.length > 0;
+    let promptText = this.draft.trim();
+    if (hasDraft) {
+      const slash = dispatchSlashCommand(this.draft);
+      if (slash.kind === 'set-display-mode') {
+        this.applyDisplayMode(slash.mode, slash.notice);
+        this.draft = '';
+        if (this.selectedId) safeLsRemove(this.sessionKey(`draft:${this.selectedId}`));
+        this.slashActiveIndex = 0;
+        this.slashDismissedDraft = '';
+        return;
+      }
+      if (slash.kind === 'update-draft') {
+        this.draft = slash.draft;
+        if (this.selectedId) safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+        this.slashNotice = slash.notice ?? '';
+        this.slashActiveIndex = 0;
+        this.slashDismissedDraft = '';
+        return;
+      }
+      if (slash.kind === 'send-prompt') {
+        promptText = slash.prompt;
+        this.slashNotice = '';
+      }
+    }
     if (!this.canSend || (!hasDraft && !hasAttachments) || !this.session) return;
     if (currentAttachments.some((item) => item.status === 'uploading')) {
       this.error = 'Wait for attachments to finish uploading before sending.';
@@ -3082,7 +3268,7 @@ ${JSON.stringify(
       executionNodeId: this.session.executionNodeId,
       generation: this.session.generation,
       commandId: crypto.randomUUID(),
-      text: this.draft.trim(),
+      text: promptText,
       ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
     };
     if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
@@ -3512,9 +3698,24 @@ ${JSON.stringify(
     );
     // Rows once per render: they feed both Implement and the timeline.
     const rows = implementable || (session && !this.creating) ? this.timelineRows() : [];
-    const displayRows = buildNativeDisplayRows(rows, { expandedMessages: this.expandedMessages });
+    const displayRows = buildNativeDisplayRowsForMode(rows, {
+      mode: this.displayMode,
+      expandedMessages: this.expandedMessages,
+      sessionState: session?.state,
+      inspectVerb: 'Click',
+    });
     const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
-    const supersededCardKeys = this.resolveSupersededCards(this.timeline());
+    const timelineEntries = this.timeline();
+    const supersededCardKeys = this.resolveSupersededCards(timelineEntries);
+    const artifacts = session
+      ? this.cachedArtifacts(timelineEntries, `${session.executionNodeId}:${session.id}`)
+      : [];
+    const slashMatches =
+      this.draft && this.draft !== this.slashDismissedDraft
+        ? matchSlashCommandQuery(this.draft)
+        : [];
+    const localSlashReady =
+      Boolean(this.draft.trim()) && dispatchSlashCommand(this.draft).kind === 'set-display-mode';
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))
@@ -3593,6 +3794,13 @@ ${JSON.stringify(
       toggleWorkspace: () => {
         this.workspace = !this.workspace;
       },
+      displayMode: this.displayMode,
+      onCycleDisplayMode: () => this.cycleDisplayMode(),
+      artifactCount: artifacts.length,
+      artifactsOpen: this.artifactsDrawerOpen,
+      onToggleArtifacts: () => {
+        this.artifactsDrawerOpen = !this.artifactsDrawerOpen;
+      },
     };
     const showCompactStatus =
       this.compact &&
@@ -3645,6 +3853,14 @@ ${JSON.stringify(
             ></native-read-status>`
           : nothing
         : renderNativeSessionHeader(headerContext)}
+      ${renderConversationArtifactsDrawer({
+        open: this.artifactsDrawerOpen,
+        items: artifacts,
+        onClose: () => {
+          this.artifactsDrawerOpen = false;
+        },
+        onSelect: (item) => this.scrollToArtifact(item),
+      })}
       ${this.linkedRun
         ? renderNativeRunProgressStrip({
             run: this.linkedRun,
@@ -3936,74 +4152,99 @@ ${JSON.stringify(
                             ? `work:${item.key}`
                             : item.kind === 'activity-group'
                               ? `activity:${item.key}`
-                              : item.key,
+                              : item.kind === 'quiet-turn'
+                                ? item.turnKey
+                                : item.key,
                         (item) =>
-                          item.kind === 'work'
-                            ? html`<article class="work">
-                                <button
-                                  class="work-toggle"
-                                  data-testid="native-work-fold"
-                                  aria-expanded=${this.foldIsOpen(item.key) ? 'true' : 'false'}
-                                  @click=${(event: Event) => {
-                                    const open = this.foldIsOpen(item.key);
-                                    const toggle = () => {
-                                      this.foldOpen = new Map(this.foldOpen).set(item.key, !open);
-                                    };
-                                    void this.toggleInPlace(event.currentTarget, open, toggle);
-                                  }}
-                                >
-                                  ${item.label}
-                                </button>
-                              </article>`
-                            : item.kind === 'activity-group'
-                              ? html`<article
-                                  class="activity-group-row"
-                                  data-sequence=${item.key}
-                                  ?hidden=${item.fold !== undefined && !this.foldIsOpen(item.fold)}
-                                >
-                                  <details
-                                    class="activity-group"
-                                    data-testid="native-activity-group"
-                                    .open=${this.expandedActivityGroups.has(item.key)}
-                                    @toggle=${(event: Event) => {
-                                      const details = event.currentTarget as HTMLDetailsElement;
-                                      if (
-                                        details.open === this.expandedActivityGroups.has(item.key)
-                                      )
-                                        return;
-                                      const next = new Set(this.expandedActivityGroups);
-                                      if (details.open) next.add(item.key);
-                                      else next.delete(item.key);
-                                      this.expandedActivityGroups = next;
+                          item.kind === 'quiet-turn'
+                            ? renderQuietTurnPill({
+                                item,
+                                expanded: this.expandedQuietTurns.has(item.turnKey),
+                                onToggle: (turnKey) => this.toggleQuietTurn(turnKey),
+                                renderHiddenEntry: ({ row, rowIndex }) =>
+                                  this.renderEntry(
+                                    row.entry,
+                                    session,
+                                    false,
+                                    nativePlanOpen(row, this.watchedTools),
+                                    {
+                                      thinkingStreaming: isThinkingRowStreaming(rows, rowIndex),
+                                      toolLive: isToolRowLive(rows, rowIndex, session.state),
+                                      turnUsage: turnUsageByEntryKey.get(row.key),
+                                      supersededCard: supersededCardKeys.has(row.key),
+                                    },
+                                  ),
+                              })
+                            : item.kind === 'work'
+                              ? html`<article class="work">
+                                  <button
+                                    class="work-toggle"
+                                    data-testid="native-work-fold"
+                                    aria-expanded=${this.foldIsOpen(item.key) ? 'true' : 'false'}
+                                    @click=${(event: Event) => {
+                                      const open = this.foldIsOpen(item.key);
+                                      const toggle = () => {
+                                        this.foldOpen = new Map(this.foldOpen).set(item.key, !open);
+                                      };
+                                      void this.toggleInPlace(event.currentTarget, open, toggle);
                                     }}
                                   >
-                                    <summary>${item.summary}</summary>
-                                    <div class="activity-group-items">
-                                      ${this.expandedActivityGroups.has(item.key)
-                                        ? item.entries.map(({ row }) =>
-                                            this.renderEntry(
-                                              row.entry,
-                                              session,
-                                              false,
-                                              nativePlanOpen(row, this.watchedTools),
-                                            ),
-                                          )
-                                        : nothing}
-                                    </div>
-                                  </details>
+                                    ${item.label}
+                                  </button>
                                 </article>`
-                              : this.renderEntry(
-                                  item.row.entry,
-                                  session,
-                                  item.row.fold !== undefined && !this.foldIsOpen(item.row.fold),
-                                  nativePlanOpen(item.row, this.watchedTools),
-                                  {
-                                    thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
-                                    toolLive: isToolRowLive(rows, item.rowIndex, session.state),
-                                    turnUsage: turnUsageByEntryKey.get(item.row.key),
-                                    supersededCard: supersededCardKeys.has(item.row.key),
-                                  },
-                                ),
+                              : item.kind === 'activity-group'
+                                ? html`<article
+                                    class="activity-group-row"
+                                    data-sequence=${item.key}
+                                    ?hidden=${item.fold !== undefined &&
+                                    !this.foldIsOpen(item.fold)}
+                                  >
+                                    <details
+                                      class="activity-group"
+                                      data-testid="native-activity-group"
+                                      .open=${this.expandedActivityGroups.has(item.key)}
+                                      @toggle=${(event: Event) => {
+                                        const details = event.currentTarget as HTMLDetailsElement;
+                                        if (
+                                          details.open === this.expandedActivityGroups.has(item.key)
+                                        )
+                                          return;
+                                        const next = new Set(this.expandedActivityGroups);
+                                        if (details.open) next.add(item.key);
+                                        else next.delete(item.key);
+                                        this.expandedActivityGroups = next;
+                                      }}
+                                    >
+                                      <summary>${item.summary}</summary>
+                                      <div class="activity-group-items">
+                                        ${this.expandedActivityGroups.has(item.key)
+                                          ? item.entries.map(({ row }) =>
+                                              this.renderEntry(
+                                                row.entry,
+                                                session,
+                                                false,
+                                                nativePlanOpen(row, this.watchedTools),
+                                              ),
+                                            )
+                                          : nothing}
+                                      </div>
+                                    </details>
+                                  </article>`
+                                : this.renderEntry(
+                                    item.row.entry,
+                                    session,
+                                    item.row.fold !== undefined && !this.foldIsOpen(item.row.fold),
+                                    nativePlanOpen(item.row, this.watchedTools),
+                                    {
+                                      thinkingStreaming: isThinkingRowStreaming(
+                                        rows,
+                                        item.rowIndex,
+                                      ),
+                                      toolLive: isToolRowLive(rows, item.rowIndex, session.state),
+                                      turnUsage: turnUsageByEntryKey.get(item.row.key),
+                                      supersededCard: supersededCardKeys.has(item.row.key),
+                                    },
+                                  ),
                       ),
                     )}
                     ${this.localCommand &&
@@ -4082,6 +4323,21 @@ ${JSON.stringify(
                         void this.uploadDraftAttachment(id);
                       },
                     )}
+                    ${renderSlashCommandMenu({
+                      matches: slashMatches,
+                      activeIndex: this.slashActiveIndex,
+                      currentMode: this.displayMode,
+                      onSelect: (spec) => this.handleSelectSlashCommand(spec),
+                    })}
+                    ${this.slashNotice
+                      ? html`<p
+                          class="slash-notice"
+                          role="status"
+                          data-testid="native-slash-notice"
+                        >
+                          ${this.slashNotice}
+                        </p>`
+                      : nothing}
                     ${renderVoiceDictationBar({
                       controller: this.voiceDictation,
                       target: 'draft',
@@ -4094,12 +4350,50 @@ ${JSON.stringify(
                         @paste=${(e: ClipboardEvent) => this.handleComposerPaste(e, false)}
                         @input=${(e: Event) => {
                           this.draft = (e.target as HTMLTextAreaElement).value;
+                          this.slashActiveIndex = 0;
+                          if (this.draft !== this.slashDismissedDraft) {
+                            this.slashDismissedDraft = '';
+                          }
+                          if (this.slashNotice) this.slashNotice = '';
                           safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
                         }}
                         @keydown=${(e: KeyboardEvent) => {
                           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                             e.preventDefault();
                             void this.send();
+                            return;
+                          }
+                          if (slashMatches.length > 0) {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              this.slashActiveIndex =
+                                (this.slashActiveIndex + 1) % slashMatches.length;
+                              return;
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              this.slashActiveIndex =
+                                (this.slashActiveIndex - 1 + slashMatches.length) %
+                                slashMatches.length;
+                              return;
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              this.slashDismissedDraft = this.draft;
+                              return;
+                            }
+                            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                              e.preventDefault();
+                              const selected =
+                                slashMatches[
+                                  Math.max(
+                                    0,
+                                    Math.min(this.slashActiveIndex, slashMatches.length - 1),
+                                  )
+                                ];
+                              if (selected) this.handleSelectSlashCommand(selected);
+                              return;
+                            }
                           }
                         }}
                       ></textarea>
@@ -4108,7 +4402,7 @@ ${JSON.stringify(
                       <button
                         class="primary"
                         data-testid="native-send"
-                        ?disabled=${!this.canSend ||
+                        ?disabled=${(!this.canSend && !localSlashReady) ||
                         (!this.draft.trim() && !(this.draftAttachments?.length ?? 0)) ||
                         (this.draftAttachments ?? []).some((item) => item.status === 'uploading')}
                         @click=${() => this.send()}

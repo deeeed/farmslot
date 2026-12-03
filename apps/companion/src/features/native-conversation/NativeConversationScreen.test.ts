@@ -588,3 +588,48 @@ test('inline local voice dictation bar renders recording controls, inline downlo
     lastVoiceDictationOptions = undefined;
   }
 });
+
+test('header renders display mode pill, Artifacts (N) badge when cards exist, and composer slash menu on `/`', async () => {
+  const cardText = [
+    'Review this diff:',
+    '```farmslot-card',
+    JSON.stringify({
+      kind: 'diff',
+      title: 'Auth refactor',
+      summary: { filesChanged: 1, additions: 4, deletions: 1 },
+      files: [{ path: 'auth.ts', additions: 4, deletions: 1 }],
+    }),
+    '```',
+  ].join('\n');
+
+  const withoutCards = await renderConversation('idle');
+  assert.match(withoutCards, /companion-native-display-mode-toggle/);
+  assert.match(withoutCards, /Standard/);
+  assert.doesNotMatch(withoutCards, /companion-native-artifacts-toggle/);
+  assert.doesNotMatch(withoutCards, /companion-native-slash-menu/);
+
+  const withCardsAndSlash = await renderConversation('idle', {
+    draft: '/',
+    entries: [
+      {
+        key: 2,
+        kind: 'assistant',
+        text: cardText,
+        event: {
+          sessionId: 'session-1',
+          generation: '1',
+          sequence: 2,
+          at: '2026-01-01T00:00:02.000Z',
+          type: 'text.delta',
+          text: cardText,
+        },
+      },
+    ],
+  });
+  assert.match(withCardsAndSlash, /companion-native-artifacts-toggle/);
+  assert.match(withCardsAndSlash, /Artifacts \(1\)/);
+  assert.match(withCardsAndSlash, /companion-native-slash-menu/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-quiet/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-visual/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-compact/);
+});

@@ -27,7 +27,6 @@ import {
 import {
   NATIVE_FOLLOW_LATEST,
   nativeDeliveryLabel,
-  nativeFoldWatched,
   type NativeFollow,
   nativeFollowGrew,
   nativeFollowLabel,
@@ -40,39 +39,57 @@ import {
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useViewChoice } from '../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
+import {
+  type ConversationArtifactItem,
+  extractConversationArtifacts,
+} from '../../lib/native-artifacts';
 import { resolveNativeComposerState } from '../../lib/native-composer';
 import {
   nativeAwayFromEnd,
   type NativeTranscriptItem,
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
-  nativeTranscriptList,
+  nativeTranscriptListForMode,
 } from '../../lib/native-conversation';
+import {
+  nativeDisplayModeLabel,
+  resolveFoldOpenForMode,
+  resolveThinkingOpenForMode,
+} from '../../lib/native-display-mode';
+import {
+  dispatchSlashCommand,
+  matchSlashCommandQuery,
+  type NativeSlashCommandSpec,
+  selectSlashCommandItem,
+} from '../../lib/native-slash-commands';
 import {
   resolveLiveToolKeys,
   resolveStreamingThinkingKeys,
-  resolveThinkingOpen,
   resolveTurnUsageByEntryKey,
   resolveWorkFoldLabels,
 } from '../../lib/native-streaming-ui';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import { colors } from '../../lib/theme';
 
+import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
 import {
   NativeAttachmentPickerModal,
   NativeAttachmentPreviewStrip,
 } from './components/NativeAttachmentBar';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
+import { NativeQuietTurnCard } from './components/NativeQuietTurnCard';
 import { NativeRequestCard } from './components/NativeRequestCard';
 import { NativeRunProgressStrip } from './components/NativeRunProgressStrip';
 import { NativeSessionSetup } from './components/NativeSessionSetup';
 import { NativeSessionState } from './components/NativeSessionState';
+import { NativeSlashCommandBar } from './components/NativeSlashCommandBar';
 import { NativePendingMessageCard, NativeTimelineCard } from './components/NativeTimelineCard';
 import { NativeVoiceDictationBar } from './components/NativeVoiceDictationBar';
 import { NativeWorkCard } from './components/NativeWorkCard';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
 import { useLocalVoiceDictation } from './use-local-voice-dictation';
 import type { useNativeConversationController } from './use-native-conversation-controller';
+import { useNativeDisplayMode } from './use-native-display-mode';
 
 type Screen = ReturnType<typeof useNativeConversationController>;
 export function NativeConversationScreen({
@@ -123,12 +140,25 @@ export function NativeConversationScreen({
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
   /** Manual expand/collapse toggles for thinking entries, keyed by entry sequence. */
   const [thinkingOverrides, setThinkingOverrides] = useState<Record<string, boolean>>({});
+  /** Persisted display mode (`quiet` | `standard` | `verbose`), defaulting to `standard`. */
+  const displayModeController = useNativeDisplayMode();
+  const displayMode = displayModeController.mode;
+  /** Quiet-mode turn pills expanded inline by the reader. */
+  const [expandedQuietTurns, setExpandedQuietTurns] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  /** Conversation artifacts sheet visibility and local slash-command feedback. */
+  const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [slashNotice, setSlashNotice] = useState('');
   const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
   const entryCount = useRef(vm.entries.length);
   useEffect(() => {
     entryCount.current = vm.entries.length;
     watchedTools.current = new Set();
     setThinkingOverrides({});
+    setExpandedQuietTurns(new Set());
+    setArtifactsOpen(false);
+    setSlashNotice('');
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
   const live = vm.historyObservation.status === 'ready';
@@ -138,6 +168,14 @@ export function NativeConversationScreen({
   // The view state reads a new object each render; its content is what changes the list.
   const foldChoices = JSON.stringify(foldOpen);
   const pendingCommandId = vm.pendingText !== undefined ? vm.pending?.commandId : undefined;
+  const artifacts = useMemo(
+    () =>
+      extractConversationArtifacts(vm.entries, {
+        sessionScope: cardSessionScope,
+        cardReceipts: vm.cardReceipts,
+      }),
+    [vm.entries, cardSessionScope, vm.cardReceipts],
+  );
   const {
     items,
     openFolds,
@@ -150,22 +188,44 @@ export function NativeConversationScreen({
     const folds = new Map(
       vm.rows.flatMap((row) => (row.kind === 'work' ? [[row.key, row] as const] : [])),
     );
-    const foldIsOpen = (key: number) => {
-      const fold = folds.get(key);
-      return foldOpen[String(key)] ?? (fold ? nativeFoldWatched(fold, watchedTools.current) : true);
-    };
+    const foldIsOpen = (key: number) =>
+      resolveFoldOpenForMode(key, folds.get(key), watchedTools.current, foldOpen, displayMode);
     return {
-      ...nativeTranscriptList(vm.rows, foldIsOpen, pendingCommandId, vm.requests),
+      ...nativeTranscriptListForMode(vm.rows, {
+        mode: displayMode,
+        foldIsOpen,
+        expandedQuietTurns,
+        sessionState: vm.session?.state,
+        pendingCommandId,
+        requests: vm.requests,
+      }),
       workFoldLabels: resolveWorkFoldLabels(vm.rows),
       streamingThinkingKeys: resolveStreamingThinkingKeys(vm.rows),
       liveToolKeys: resolveLiveToolKeys(vm.rows, vm.session?.state),
       turnUsageByEntryKey: resolveTurnUsageByEntryKey(vm.rows),
       supersededCardKeys: resolveSupersededCardEntryKeys(vm.entries),
     };
-  }, [vm.rows, vm.entries, vm.session?.state, foldChoices, pendingCommandId, vm.requests]);
+  }, [
+    vm.rows,
+    vm.entries,
+    vm.session?.state,
+    foldChoices,
+    displayMode,
+    expandedQuietTurns,
+    pendingCommandId,
+    vm.requests,
+  ]);
   const toggleThinking = useCallback((key: number, nextOpen: boolean) => {
     disclosed.current = true;
     setThinkingOverrides((current) => ({ ...current, [String(key)]: nextOpen }));
+  }, []);
+  const toggleQuietTurn = useCallback((turnKey: string) => {
+    disclosed.current = true;
+    setExpandedQuietTurns((current) => {
+      const next = new Set(current);
+      if (!next.delete(turnKey)) next.add(turnKey);
+      return next;
+    });
   }, []);
   useEffect(() => {
     const added = vm.entries.length - entryCount.current;
@@ -227,6 +287,16 @@ export function NativeConversationScreen({
   const renderItem = useCallback(
     ({ item }: ListRenderItemInfo<NativeTranscriptItem>) => {
       switch (item.kind) {
+        case 'quiet-turn':
+          return (
+            <NativeQuietTurnCard
+              turnKey={item.turnKey}
+              label={item.label}
+              streaming={item.streaming}
+              open={expandedQuietTurns.has(item.turnKey)}
+              onToggle={toggleQuietTurn}
+            />
+          );
         case 'work':
           return (
             <NativeWorkCard
@@ -245,9 +315,15 @@ export function NativeConversationScreen({
               onDisclosure={disclose}
               planOpen={nativePlanOpen(item, watchedTools.current)}
               thinkingStreaming={thinkingStreaming}
-              thinkingOpen={resolveThinkingOpen(item.key, thinkingStreaming, thinkingOverrides)}
+              thinkingOpen={resolveThinkingOpenForMode(
+                item.key,
+                thinkingStreaming,
+                thinkingOverrides,
+                displayMode,
+              )}
               onToggleThinking={toggleThinking}
               toolLive={liveToolKeys.has(item.key)}
+              defaultToolExpanded={displayMode === 'verbose'}
               turnUsage={turnUsageByEntryKey.get(item.key)}
               implementing={implement && vm.implementing}
               onImplement={implement ? implementPlan : undefined}
@@ -307,6 +383,9 @@ export function NativeConversationScreen({
     },
     [
       openFolds,
+      expandedQuietTurns,
+      toggleQuietTurn,
+      displayMode,
       workFoldLabels,
       streamingThinkingKeys,
       liveToolKeys,
@@ -345,6 +424,80 @@ export function NativeConversationScreen({
   const [attachOpen, setAttachOpen] = useState(false);
   const composerVisible = selected && !vm.resume.available;
   const composerEditable = vm.writable && !vm.busy && !vm.pending;
+  const slashMatches = useMemo(
+    () => (composerVisible && composerEditable ? matchSlashCommandQuery(vm.draft) : []),
+    [composerVisible, composerEditable, vm.draft],
+  );
+  const localSlashReady = useMemo(
+    () => Boolean(vm.draft.trim()) && dispatchSlashCommand(vm.draft).kind === 'set-display-mode',
+    [vm.draft],
+  );
+  const handleSelectSlashCommand = useCallback(
+    (spec: NativeSlashCommandSpec) => {
+      const action = selectSlashCommandItem(spec);
+      if (action.kind === 'set-display-mode') {
+        displayModeController.setMode(action.mode);
+        actions.setDraft('');
+        setSlashNotice(action.notice);
+      } else if (action.kind === 'update-draft') {
+        actions.setDraft(action.draft);
+        setSlashNotice(action.notice ?? '');
+      }
+    },
+    [displayModeController, actions],
+  );
+  const handleSend = useCallback(
+    (delivery?: 'steer') => {
+      if (vm.draft.trim()) {
+        const slash = dispatchSlashCommand(vm.draft);
+        if (slash.kind === 'set-display-mode') {
+          displayModeController.setMode(slash.mode);
+          actions.setDraft('');
+          setSlashNotice(slash.notice);
+          return;
+        }
+        if (slash.kind === 'update-draft') {
+          actions.setDraft(slash.draft);
+          setSlashNotice(slash.notice ?? '');
+          return;
+        }
+        if (slash.kind === 'send-prompt') {
+          setSlashNotice('');
+          void actions.send(delivery, slash.prompt);
+          return;
+        }
+      }
+      setSlashNotice('');
+      void actions.send(delivery);
+    },
+    [vm.draft, displayModeController, actions],
+  );
+  const handleSelectArtifact = useCallback(
+    (item: ConversationArtifactItem) => {
+      setArtifactsOpen(false);
+      const targetIndex = items.findIndex(
+        (row) => row.kind === 'entry' && row.key === item.entryKey,
+      );
+      if (targetIndex >= 0) {
+        try {
+          void list.current?.scrollToIndex({
+            index: targetIndex,
+            animated: true,
+            viewPosition: 0.25,
+          });
+        } catch {
+          // Ignore scroll race when FlashList hasn't measured all rows yet.
+        }
+        return;
+      }
+      if (item.card.kind === 'media' && item.card.items[0] && onOpenMediaItem) {
+        onOpenMediaItem(item.card.items[0]);
+      } else if (item.card.kind === 'navigate' && item.card.links[0] && onNavigateCard) {
+        onNavigateCard(item.card.links[0].target);
+      }
+    },
+    [items, onOpenMediaItem, onNavigateCard],
+  );
   const hasUploadingAttachments = Boolean(
     vm.attachments?.some((item) => item.status === 'uploading'),
   );
@@ -462,6 +615,12 @@ export function NativeConversationScreen({
           </View>
         </View>
       </Modal>
+      <NativeArtifactsSheet
+        visible={artifactsOpen}
+        items={artifacts}
+        onClose={() => setArtifactsOpen(false)}
+        onSelect={handleSelectArtifact}
+      />
       {vm.historyNotice ? (
         <View testID="companion-native-history-notice" style={styles.historyNotice}>
           <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
@@ -513,6 +672,43 @@ export function NativeConversationScreen({
               ) : null}
             </View>
           </View>
+          {vm.session ? (
+            <View style={styles.headerControlsRow}>
+              <Pressable
+                testID="companion-native-display-mode-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={`Display mode: ${nativeDisplayModeLabel(displayMode)}. Tap to cycle.`}
+                style={[
+                  styles.displayModePill,
+                  displayMode === 'quiet' && styles.displayModePillQuiet,
+                  displayMode === 'verbose' && styles.displayModePillVerbose,
+                ]}
+                onPress={displayModeController.cycleMode}
+              >
+                <View
+                  style={[
+                    styles.displayModeDot,
+                    displayMode === 'quiet' && styles.displayModeDotQuiet,
+                    displayMode === 'verbose' && styles.displayModeDotVerbose,
+                  ]}
+                />
+                <Text style={styles.displayModePillText}>
+                  {nativeDisplayModeLabel(displayMode)}
+                </Text>
+              </Pressable>
+              {artifacts.length > 0 ? (
+                <Pressable
+                  testID="companion-native-artifacts-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Artifacts (${artifacts.length})`}
+                  style={styles.artifactsBadge}
+                  onPress={() => setArtifactsOpen(true)}
+                >
+                  <Text style={styles.artifactsBadgeText}>Artifacts ({artifacts.length})</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           {vm.session ? (
             <Text
               selectable
@@ -767,6 +963,18 @@ export function NativeConversationScreen({
             onClose={() => setAttachOpen(false)}
             onAttach={actions.addAttachment}
           />
+          {slashMatches.length > 0 ? (
+            <NativeSlashCommandBar
+              matches={slashMatches}
+              currentMode={displayMode}
+              onSelect={handleSelectSlashCommand}
+            />
+          ) : null}
+          {slashNotice ? (
+            <Text testID="companion-native-slash-notice" style={styles.slashNotice}>
+              {slashNotice}
+            </Text>
+          ) : null}
           {voiceDictation.showBar ? (
             <NativeVoiceDictationBar
               phase={voiceDictation.phase}
@@ -811,7 +1019,10 @@ export function NativeConversationScreen({
               style={styles.input}
               editable={composerEditable && voiceDictation.phase !== 'transcribing'}
               value={vm.draft}
-              onChangeText={actions.setDraft}
+              onChangeText={(value) => {
+                if (slashNotice) setSlashNotice('');
+                actions.setDraft(value);
+              }}
               onBlur={() => void actions.saveDraft()}
             />
             <Pressable
@@ -861,7 +1072,7 @@ export function NativeConversationScreen({
                     styles.composerSecondaryButton,
                     (composer.secondaryAction.disabled || transcribingDictation) && styles.disabled,
                   ]}
-                  onPress={() => void actions.send(composer.secondaryAction?.delivery)}
+                  onPress={() => handleSend(composer.secondaryAction?.delivery)}
                 >
                   <Text style={styles.composerSecondaryButtonText}>
                     {composer.secondaryAction.label}
@@ -874,13 +1085,17 @@ export function NativeConversationScreen({
                   accessibilityRole="button"
                   accessibilityLabel={composer.primaryAction.accessibilityLabel}
                   accessibilityHint={composer.primaryAction.accessibilityHint}
-                  disabled={composer.primaryAction.disabled || transcribingDictation}
+                  disabled={
+                    (!localSlashReady && composer.primaryAction.disabled) || transcribingDictation
+                  }
                   style={[
                     styles.composerPrimaryButton,
                     composer.primaryAction.kind === 'steer' && styles.composerSteerButton,
-                    (composer.primaryAction.disabled || transcribingDictation) && styles.disabled,
+                    ((!localSlashReady && composer.primaryAction.disabled) ||
+                      transcribingDictation) &&
+                      styles.disabled,
                   ]}
-                  onPress={() => void actions.send(composer.primaryAction?.delivery)}
+                  onPress={() => handleSend(composer.primaryAction?.delivery)}
                 >
                   <Text
                     style={[

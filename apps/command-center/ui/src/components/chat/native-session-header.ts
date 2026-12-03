@@ -10,6 +10,8 @@ import '../shared/workspace-pin.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { SleekPickerFilterPill } from '../shared/sleek-picker-model.js';
 
+import type { NativeDisplayMode } from './native-display-mode.js';
+import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
@@ -74,6 +76,11 @@ interface NativeSessionHeaderContext {
   work?: NativeWork;
   refresh(): void;
   toggleWorkspace(): void;
+  displayMode?: NativeDisplayMode;
+  onCycleDisplayMode?: () => void;
+  artifactCount?: number;
+  artifactsOpen?: boolean;
+  onToggleArtifacts?: () => void;
 }
 
 export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
@@ -213,6 +220,31 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
             ${ctx.workspace ? 'Conversation' : 'Files / Changes'}${ctx.requestCount
               ? ` · ${ctx.requestCount} waiting`
               : ''}
+          </button>`
+        : nothing}
+      ${ctx.onCycleDisplayMode && ctx.displayMode
+        ? html`<button
+            type="button"
+            class="display-mode-pill"
+            data-mode=${ctx.displayMode}
+            data-testid="native-display-mode-toggle"
+            aria-label=${`Display mode: ${nativeDisplayModeLabel(ctx.displayMode)}. Click to cycle.`}
+            title=${`${nativeDisplayModeLabel(ctx.displayMode)} mode: ${nativeDisplayModeDescription(ctx.displayMode)}`}
+            @click=${ctx.onCycleDisplayMode}
+          >
+            <span class="display-mode-dot" aria-hidden="true"></span>
+            ${nativeDisplayModeLabel(ctx.displayMode)}
+          </button>`
+        : nothing}
+      ${session && (ctx.artifactCount ?? 0) > 0 && ctx.onToggleArtifacts
+        ? html`<button
+            type="button"
+            class="artifacts-badge"
+            aria-pressed=${ctx.artifactsOpen ? 'true' : 'false'}
+            data-testid="native-artifacts-toggle"
+            @click=${ctx.onToggleArtifacts}
+          >
+            Artifacts (${ctx.artifactCount})
           </button>`
         : nothing}
       <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
