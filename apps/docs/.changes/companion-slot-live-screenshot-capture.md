@@ -1,0 +1,1 @@
+- docs(gateway-api): document the `slot.captureScreenshot` RPC method.

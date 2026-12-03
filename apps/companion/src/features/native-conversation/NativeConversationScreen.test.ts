@@ -4,7 +4,11 @@ import test, { mock } from 'node:test';
 import React, { type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import type { NativeProfileInfo, NativeSessionInfo } from '@farmslot/protocol';
+import {
+  NATIVE_ATTACHMENT_MAX_COUNT,
+  type NativeProfileInfo,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 
 import type { NativeConversationScreen } from './NativeConversationScreen';
 
@@ -80,9 +84,15 @@ const capturedAnnotatorState: {
     visible?: boolean;
     target?: import('../../lib/universal-visual-feedback').UniversalImageTarget | null;
     primaryActionLabel?: string;
+    primaryActionDisabledReason?: string | null;
+    secondaryActionLabel?: string;
+    showCopyAction?: boolean;
     onSubmit?: (
       result: import('../visual-review/components/ImageAnnotatorModal').ImageAnnotatorModalResult,
-    ) => void;
+    ) => Promise<void> | void;
+    onSecondaryAction?: (
+      result: import('../visual-review/components/ImageAnnotatorModal').ImageAnnotatorModalResult,
+    ) => Promise<void> | void;
     onClose?: () => void;
   } | null;
 } = {
@@ -201,6 +211,8 @@ async function renderConversation(
     onOpenCopilot?: ScreenProps['onOpenCopilot'];
     onSelect?: ScreenProps['onSelect'];
     onOpenVoiceSettings?: () => void;
+    liveSlotCapture?: ScreenProps['liveSlotCapture'];
+    onOpenSlotEvidence?: ScreenProps['onOpenSlotEvidence'];
     actions?: Partial<ScreenProps['actions']>;
   },
 ) {
@@ -371,6 +383,8 @@ async function renderConversation(
       onOpenCopilot: extra?.onOpenCopilot,
       onSelect: extra?.onSelect ?? (() => {}),
       onOpenVoiceSettings: extra?.onOpenVoiceSettings,
+      liveSlotCapture: extra?.liveSlotCapture,
+      onOpenSlotEvidence: extra?.onOpenSlotEvidence,
     }),
   );
 }
@@ -859,4 +873,170 @@ test('composer wires attachment onAnnotate and ImageAnnotatorModal appends forma
   assert.deepEqual(drafts, [
     'Check layout on iPhone SE.\n\n### Visual feedback: `checkout.png`\n\n**Annotations:**\n1. **Point** `(x=0.50, y=0.20)` — Move CTA up',
   ]);
+});
+
+test('composer renders 1-tap live slot capture button, sends annotated screenshot directly, and surfaces unavailable reason', async () => {
+  resetCapturedAnnotatorState();
+  pressHandlers.clear();
+
+  let captureCalls = 0;
+  let consumedCalls = 0;
+  let dismissedCalls = 0;
+  let openedEvidence = 0;
+  const attachedPayloads: Array<{ payload: unknown; options?: unknown }> = [];
+  const sentMessages: Array<{ delivery?: string; text?: string }> = [];
+
+  const liveCapture: import('../slot-workspace/use-slot-live-screenshot').SlotLiveScreenshotBridge =
+    {
+      capturing: false,
+      capture: {
+        slotId: 'worker-a-ios-1',
+        runId: 'run-77',
+        uri: 'file:///tmp/cache/slot-capture-mm-1.png',
+        cacheFileUri: 'file:///tmp/cache/slot-capture-mm-1.png',
+        filename: 'slot-capture-mm-1.png',
+        mimeType: 'image/png',
+        base64: 'iVBORw0KGgo=',
+        width: 1179,
+        height: 2556,
+        targetLabel: 'iOS · mm-1',
+        source: 'ios',
+        capturedAt: '2026-12-03T10:15:30.000Z',
+      },
+      unavailableReason: null,
+      captureNow: async () => {
+        captureCalls += 1;
+      },
+      dismissError: () => {
+        dismissedCalls += 1;
+      },
+      consumeCapture: () => {
+        consumedCalls += 1;
+      },
+      cancelCapture: () => undefined,
+    };
+
+  const markup = await renderConversation(
+    'idle',
+    { draft: 'Fix header spacing.', canSendInput: true },
+    {
+      liveSlotCapture: liveCapture,
+      onOpenSlotEvidence: () => {
+        openedEvidence += 1;
+      },
+      actions: {
+        addAttachment: (payload: unknown, options?: unknown) => {
+          attachedPayloads.push({ payload, options });
+        },
+        send: async (delivery?: 'steer', overrideText?: string) => {
+          sentMessages.push({ delivery, text: overrideText });
+        },
+      },
+    },
+  );
+
+  assert.match(markup, /data-testid="companion-native-capture-screen-button"/);
+  assert.match(markup, /data-testid="mock-image-annotator-modal"/);
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.visible, true);
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionLabel, 'Send');
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionDisabledReason, null);
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel, 'Add to draft');
+  assert.deepEqual(capturedAnnotatorState.imageAnnotatorProps?.target, {
+    uri: 'file:///tmp/cache/slot-capture-mm-1.png',
+    label: 'iOS · mm-1',
+    width: 1179,
+    height: 2556,
+    runId: 'run-77',
+  });
+
+  pressHandlers.get('companion-native-capture-screen-button')?.();
+  assert.equal(captureCalls, 1);
+
+  await capturedAnnotatorState.imageAnnotatorProps?.onSubmit?.({
+    markdown: '### Visual feedback: `iOS · mm-1`\n\n**Overall note:** Tighten header gap',
+    workerMessage: 'Operator visual feedback',
+    annotations: [],
+    overallNote: 'Tighten header gap',
+  });
+
+  assert.equal(consumedCalls, 1);
+  assert.equal(attachedPayloads.length, 1);
+  assert.deepEqual(attachedPayloads[0], {
+    payload: {
+      filename: 'slot-capture-mm-1.png',
+      mimeType: 'image/png',
+      base64: 'iVBORw0KGgo=',
+      previewUri: 'file:///tmp/cache/slot-capture-mm-1.png',
+    },
+    options: { deferUpload: true },
+  });
+  assert.deepEqual(sentMessages, [
+    {
+      delivery: undefined,
+      text: 'Fix header spacing.\n\n### Visual feedback: `iOS · mm-1`\n\n**Overall note:** Tighten header gap',
+    },
+  ]);
+
+  // Unavailable target renders inline error banner with Pick photo + Evidence + dismiss actions.
+  pressHandlers.clear();
+  const errorMarkup = await renderConversation(
+    'idle',
+    {},
+    {
+      liveSlotCapture: {
+        ...liveCapture,
+        capture: null,
+        unavailableReason: 'iOS · mm-1 is not booted.',
+      },
+      onOpenSlotEvidence: () => {
+        openedEvidence += 1;
+      },
+    },
+  );
+  assert.match(errorMarkup, /data-testid="companion-native-capture-error"/);
+  assert.match(errorMarkup, /iOS · mm-1 is not booted/);
+  assert.match(errorMarkup, /data-testid="companion-native-capture-error-pick-photo"/);
+  assert.match(errorMarkup, /data-testid="companion-native-capture-error-evidence"/);
+  pressHandlers.get('companion-native-capture-error-evidence')?.();
+  assert.equal(dismissedCalls, 1);
+  assert.equal(openedEvidence, 1);
+
+  // Attachment limit reached disables Send and omits silent downgrade to text-only draft.
+  resetCapturedAnnotatorState();
+  const fullAttachments = Array.from({ length: NATIVE_ATTACHMENT_MAX_COUNT }, (_, idx) => ({
+    attachmentId: `att-${idx}`,
+    filename: `img-${idx}.png`,
+    mimeType: 'image/png' as const,
+    kind: 'image' as const,
+    byteLength: 128,
+    base64: 'iVBORw0KGgo=',
+    status: 'uploaded' as const,
+    progress: 1,
+  }));
+  await renderConversation(
+    'idle',
+    { canSendInput: true, attachments: fullAttachments },
+    { liveSlotCapture: liveCapture },
+  );
+  assert.match(
+    capturedAnnotatorState.imageAnnotatorProps?.primaryActionDisabledReason ?? '',
+    /Attachment limit/,
+  );
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel, undefined);
+
+  // Text-only model explicitly labels actions as notes-only rather than silently dropping the image.
+  resetCapturedAnnotatorState();
+  await renderConversation(
+    'idle',
+    {
+      canSendInput: true,
+      multimodal: { supported: false, kinds: [], reason: 'Text-only model' },
+    },
+    { liveSlotCapture: liveCapture },
+  );
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionLabel, 'Send notes only');
+  assert.equal(
+    capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel,
+    'Add notes to draft',
+  );
 });

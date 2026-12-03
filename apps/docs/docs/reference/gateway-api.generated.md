@@ -383,6 +383,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `slot.action.list`                      | slot             | read-only     | —                                  | —                                  | Slot Action List gateway method.                      |
 | `slot.action.run`                       | slot             | bounded-write | —                                  | —                                  | Slot Action Run gateway method.                       |
 | `slot.autoRefresh`                      | slot             | bounded-write | —                                  | —                                  | Slot AutoRefresh gateway method.                      |
+| `slot.captureScreenshot`                | slot             | bounded-write | —                                  | —                                  | Slot CaptureScreenshot gateway method.                |
 | `slot.check`                            | slot             | bounded-write | `SlotCheckParams`                  | `SlotCheckResult`                  | Slot Check gateway method.                            |
 | `slot.cleanup`                          | slot             | bounded-write | —                                  | —                                  | Slot Cleanup gateway method.                          |
 | `slot.fixtureRefresh`                   | slot             | bounded-write | —                                  | —                                  | Slot FixtureRefresh gateway method.                   |

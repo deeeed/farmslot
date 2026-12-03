@@ -50,6 +50,7 @@ export const Methods = {
   SLOT_SOFT_REFRESH: 'slot.softRefresh',
   SLOT_REOPEN: 'slot.reopen',
   SLOT_AUTO_REFRESH: 'slot.autoRefresh',
+  SLOT_CAPTURE_SCREENSHOT: 'slot.captureScreenshot',
 
   // Fleet-bulk
   FLEET_REFRESH_SLOTS: 'fleet.refreshSlots',

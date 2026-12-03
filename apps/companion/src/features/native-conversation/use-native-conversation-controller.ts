@@ -329,16 +329,6 @@ export function useNativeConversationController(params: NativeConversationParams
     responsesRef.current = [];
     setDraft(params.draft ?? '');
     draftRef.current = params.draft ?? '';
-    for (const item of attachmentsRef.current) {
-      if (isManagedSharedCacheUri(item.previewUri)) {
-        void deleteLocalTempFile(item.previewUri!);
-      }
-    }
-    for (const uri of Object.values(sentAttachmentPreviewsRef.current)) {
-      if (isManagedSharedCacheUri(uri)) {
-        void deleteLocalTempFile(uri);
-      }
-    }
     setAttachments([]);
     attachmentsRef.current = [];
     sentAttachmentPreviewsRef.current = {};
@@ -383,6 +373,12 @@ export function useNativeConversationController(params: NativeConversationParams
     return () => {
       restoring = false;
       alive.current = false;
+      for (const item of attachmentsRef.current) {
+        if (isManagedSharedCacheUri(item.previewUri)) void deleteLocalTempFile(item.previewUri!);
+      }
+      for (const uri of Object.values(sentAttachmentPreviewsRef.current)) {
+        if (isManagedSharedCacheUri(uri)) void deleteLocalTempFile(uri);
+      }
     };
   }, [storageKey, params.draft, params.sessionId, authorityEpoch, persist]);
 

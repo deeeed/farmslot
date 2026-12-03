@@ -194,3 +194,42 @@ test('SlotRunHud renders muted 1-line idle bar with branch and Start Run CTA onl
   assert.match(manualMarkup, /Manual/);
   assert.doesNotMatch(manualMarkup, /companion-slot-hud-start-run/);
 });
+
+test('SlotRunHud shows 1-tap Screen capture pill on live slots and hides it on pinned historical runs', async () => {
+  pressHandlers.clear();
+  let captureTaps = 0;
+  const { SlotRunHud } = await import('./SlotRunHud');
+
+  const activeMarkup = renderToStaticMarkup(
+    React.createElement(SlotRunHud, {
+      model: makeActiveModel(),
+      onOpenInspector: () => undefined,
+      onCaptureScreen: () => {
+        captureTaps += 1;
+      },
+    }),
+  );
+  assert.match(activeMarkup, /data-testid="companion-slot-hud-capture"/);
+  assert.match(activeMarkup, /Screen/);
+  pressHandlers.get('companion-slot-hud-capture')?.();
+  assert.equal(captureTaps, 1);
+
+  const busyMarkup = renderToStaticMarkup(
+    React.createElement(SlotRunHud, {
+      model: makeActiveModel(),
+      onOpenInspector: () => undefined,
+      onCaptureScreen: () => undefined,
+      capturingScreen: true,
+    }),
+  );
+  assert.match(busyMarkup, /Capturing…/);
+
+  const historicalMarkup = renderToStaticMarkup(
+    React.createElement(SlotRunHud, {
+      model: makeActiveModel({ mode: 'idle', statusKind: 'historical', pinnedHistoricalRun: true }),
+      onOpenInspector: () => undefined,
+      onCaptureScreen: () => undefined,
+    }),
+  );
+  assert.doesNotMatch(historicalMarkup, /companion-slot-hud-capture/);
+});

@@ -1,0 +1,1 @@
+- feat(companion): add 1-tap live slot screenshot capture from the Unified Slot View (composer, HUD, and Slot inspector) straight into `ImageAnnotatorModal` with direct attach-and-send, draft handoff, and inline unavailable fallback actions.

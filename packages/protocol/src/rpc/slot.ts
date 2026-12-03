@@ -38,6 +38,7 @@ export const SlotMethods = {
   softRefresh: Methods.SLOT_SOFT_REFRESH,
   reopen: Methods.SLOT_REOPEN,
   autoRefresh: Methods.SLOT_AUTO_REFRESH,
+  captureScreenshot: Methods.SLOT_CAPTURE_SCREENSHOT,
 } as const;
 
 export type SlotParkedParams =
@@ -445,3 +446,31 @@ export interface SlotActionRunResult {
   exitCode?: number;
   refresh?: import('../contracts/index.js').SlotActionRefreshTarget[];
 }
+
+export type SlotScreenshotSource = 'android' | 'ios' | 'cdp';
+
+export interface SlotCaptureScreenshotParams {
+  slotId: string;
+  /** Optional resource id disambiguator (e.g. 'android-device', 'android-emu', 'ios-sim', 'browser'). */
+  resourceId?: string;
+  /** Optional maximum pixel dimension (0 = full resolution within transport frame budget). */
+  maxWidth?: number;
+}
+
+export type SlotCaptureScreenshotResult =
+  | {
+      ok: true;
+      mimeType: 'image/png' | 'image/jpeg';
+      dataBase64: string;
+      width?: number;
+      height?: number;
+      targetLabel: string;
+      source: SlotScreenshotSource;
+      capturedAt: string;
+    }
+  | {
+      ok: false;
+      unavailableReason: string;
+      source?: SlotScreenshotSource;
+      targetLabel?: string;
+    };

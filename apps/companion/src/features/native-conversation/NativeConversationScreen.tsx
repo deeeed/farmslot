@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListRef, type ListRenderItemInfo } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   type NativeScrollEvent,
@@ -74,12 +75,17 @@ import {
 } from '../../lib/native-streaming-ui';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import { isCopilotNativeSession } from '../../lib/sessions-screen';
+import {
+  toAttachmentPayloadFromLiveCapture,
+  toUniversalTargetFromLiveCapture,
+} from '../../lib/slot-live-screenshot';
 import { colors } from '../../lib/theme';
 import {
   appendVisualFeedbackToDraft,
   resolveAttachmentImageUri,
   type UniversalImageTarget,
 } from '../../lib/universal-visual-feedback';
+import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
 import {
   ImageAnnotatorModal,
   type ImageAnnotatorModalResult,
@@ -127,6 +133,8 @@ export function NativeConversationScreen({
   artifactAuthHeaders,
   onOpenVoiceSettings,
   onNewSessionHere,
+  liveSlotCapture,
+  onOpenSlotEvidence,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
@@ -142,6 +150,8 @@ export function NativeConversationScreen({
   artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
   onNewSessionHere?: () => void;
+  liveSlotCapture?: SlotLiveScreenshotBridge;
+  onOpenSlotEvidence?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -498,6 +508,12 @@ export function NativeConversationScreen({
     if (!uri) return null;
     return { uri, label: annotatingAttachment.filename };
   }, [annotatingAttachment]);
+  const activeLiveCapture = annotatingAttachment ? null : (liveSlotCapture?.capture ?? null);
+  const effectiveAnnotatorTarget = useMemo<UniversalImageTarget | null>(() => {
+    if (annotatorTarget) return annotatorTarget;
+    if (!activeLiveCapture) return null;
+    return toUniversalTargetFromLiveCapture(activeLiveCapture);
+  }, [activeLiveCapture, annotatorTarget]);
   const handleApplyVisualFeedback = useCallback(
     (result: ImageAnnotatorModalResult) => {
       if (slashNotice) setSlashNotice('');
@@ -505,6 +521,71 @@ export function NativeConversationScreen({
       setAnnotatingAttachmentId(null);
     },
     [actions, slashNotice, vm.draft],
+  );
+  const supportsImageAttachments = Boolean(
+    vm.multimodal?.supported && vm.multimodal.kinds.includes('image'),
+  );
+  const attachmentSlotsFull =
+    supportsImageAttachments && (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
+  const canAttachLiveCaptureImage = supportsImageAttachments && !attachmentSlotsFull;
+  const handleAddLiveCaptureToDraft = useCallback(
+    (result: ImageAnnotatorModalResult) => {
+      if (!activeLiveCapture || !liveSlotCapture) return;
+      if (attachmentSlotsFull) {
+        throw new Error(
+          `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
+        );
+      }
+      if (slashNotice) setSlashNotice('');
+      if (canAttachLiveCaptureImage) {
+        actions.addAttachment(toAttachmentPayloadFromLiveCapture(activeLiveCapture));
+        liveSlotCapture.consumeCapture();
+      } else {
+        // Explicit text-only model flow ("Add notes to draft").
+        liveSlotCapture.cancelCapture();
+      }
+      actions.setDraft(appendVisualFeedbackToDraft(vm.draft, result.markdown));
+    },
+    [
+      actions,
+      activeLiveCapture,
+      attachmentSlotsFull,
+      canAttachLiveCaptureImage,
+      liveSlotCapture,
+      slashNotice,
+      vm.draft,
+    ],
+  );
+  const handleSendLiveCapture = useCallback(
+    async (result: ImageAnnotatorModalResult) => {
+      if (!activeLiveCapture || !liveSlotCapture) return;
+      if (attachmentSlotsFull) {
+        throw new Error(
+          `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
+        );
+      }
+      if (slashNotice) setSlashNotice('');
+      if (canAttachLiveCaptureImage) {
+        actions.addAttachment(toAttachmentPayloadFromLiveCapture(activeLiveCapture), {
+          deferUpload: true,
+        });
+        liveSlotCapture.consumeCapture();
+      } else {
+        // Explicit text-only model flow ("Send notes only").
+        liveSlotCapture.cancelCapture();
+      }
+      const nextDraft = appendVisualFeedbackToDraft(vm.draft, result.markdown);
+      await actions.send(undefined, nextDraft);
+    },
+    [
+      actions,
+      activeLiveCapture,
+      attachmentSlotsFull,
+      canAttachLiveCaptureImage,
+      liveSlotCapture,
+      slashNotice,
+      vm.draft,
+    ],
   );
   useEffect(() => {
     setAnnotatingAttachmentId(null);
@@ -595,7 +676,7 @@ export function NativeConversationScreen({
     composerVisible,
     canSendInput: vm.canSendInput,
     hasUploadingAttachments,
-    attachModalOpen: attachOpen || Boolean(annotatorTarget),
+    attachModalOpen: attachOpen || Boolean(effectiveAnnotatorTarget),
     focused: vm.focused,
     onApplyDraft: actions.setDraft,
     onAutoSendDraft: (nextDraft) => actions.send(undefined, nextDraft),
@@ -603,8 +684,40 @@ export function NativeConversationScreen({
   const attachDisabled =
     !composerEditable ||
     voiceDictation.active ||
+    Boolean(liveSlotCapture?.capturing) ||
     !vm.multimodal?.supported ||
     (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
+  const liveCaptureDisabled = Boolean(
+    !liveSlotCapture ||
+    liveSlotCapture.capturing ||
+    attachOpen ||
+    !vm.connected ||
+    voiceDictation.active,
+  );
+  const liveCaptureSendDisabledReason = useMemo(() => {
+    if (!activeLiveCapture) return null;
+    if (attachmentSlotsFull) {
+      return `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`;
+    }
+    if (!vm.writable || !vm.canSendInput) {
+      return 'Session cannot accept messages right now. Use Add to draft or Copy instead.';
+    }
+    if (vm.busy || vm.pending) {
+      return 'Wait for the current send to finish, or use Add to draft.';
+    }
+    if (hasUploadingAttachments) {
+      return 'Wait for attachments to finish uploading, or use Add to draft.';
+    }
+    return null;
+  }, [
+    activeLiveCapture,
+    attachmentSlotsFull,
+    hasUploadingAttachments,
+    vm.busy,
+    vm.canSendInput,
+    vm.pending,
+    vm.writable,
+  ]);
   const transcribingDictation = voiceDictation.phase === 'transcribing';
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
@@ -1116,12 +1229,84 @@ export function NativeConversationScreen({
             onAttach={actions.addAttachment}
           />
           <ImageAnnotatorModal
-            visible={Boolean(annotatorTarget)}
-            target={annotatorTarget}
-            primaryActionLabel="Add to draft"
-            onSubmit={handleApplyVisualFeedback}
-            onClose={() => setAnnotatingAttachmentId(null)}
+            visible={Boolean(effectiveAnnotatorTarget) && !attachOpen}
+            target={effectiveAnnotatorTarget}
+            primaryActionLabel={
+              activeLiveCapture
+                ? supportsImageAttachments
+                  ? 'Send'
+                  : 'Send notes only'
+                : 'Add to draft'
+            }
+            primaryActionDisabledReason={
+              activeLiveCapture ? liveCaptureSendDisabledReason : undefined
+            }
+            onSubmit={activeLiveCapture ? handleSendLiveCapture : handleApplyVisualFeedback}
+            secondaryActionLabel={
+              activeLiveCapture && composerEditable && !attachmentSlotsFull
+                ? supportsImageAttachments
+                  ? 'Add to draft'
+                  : 'Add notes to draft'
+                : undefined
+            }
+            onSecondaryAction={
+              activeLiveCapture && composerEditable && !attachmentSlotsFull
+                ? handleAddLiveCaptureToDraft
+                : undefined
+            }
+            showCopyAction={Boolean(activeLiveCapture)}
+            onClose={() => {
+              if (annotatingAttachmentId) {
+                setAnnotatingAttachmentId(null);
+              } else {
+                liveSlotCapture?.cancelCapture();
+              }
+            }}
           />
+          {liveSlotCapture?.unavailableReason ? (
+            <View testID="companion-native-capture-error" style={styles.composerCaptureErrorBanner}>
+              <Text style={styles.composerCaptureErrorText}>
+                {liveSlotCapture.unavailableReason}
+              </Text>
+              {!attachDisabled ? (
+                <Pressable
+                  testID="companion-native-capture-error-pick-photo"
+                  accessibilityRole="button"
+                  accessibilityLabel="Pick photo instead"
+                  style={styles.composerCaptureErrorAction}
+                  onPress={() => {
+                    liveSlotCapture.dismissError();
+                    setAttachOpen(true);
+                  }}
+                >
+                  <Text style={styles.composerCaptureErrorActionText}>Pick photo</Text>
+                </Pressable>
+              ) : null}
+              {onOpenSlotEvidence ? (
+                <Pressable
+                  testID="companion-native-capture-error-evidence"
+                  accessibilityRole="button"
+                  accessibilityLabel="Open slot evidence"
+                  style={styles.composerCaptureErrorAction}
+                  onPress={() => {
+                    liveSlotCapture.dismissError();
+                    onOpenSlotEvidence();
+                  }}
+                >
+                  <Text style={styles.composerCaptureErrorActionText}>Evidence</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                testID="companion-native-capture-error-dismiss"
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss screenshot error"
+                style={styles.composerCaptureErrorDismiss}
+                onPress={liveSlotCapture.dismissError}
+              >
+                <Text style={styles.composerCaptureErrorDismissText}>×</Text>
+              </Pressable>
+            </View>
+          ) : null}
           {slashMatches.length > 0 ? (
             <NativeSlashCommandBar
               matches={slashMatches}
@@ -1167,6 +1352,30 @@ export function NativeConversationScreen({
             >
               <Text style={styles.composerAttachButtonText}>+</Text>
             </Pressable>
+            {liveSlotCapture ? (
+              <Pressable
+                testID="companion-native-capture-screen-button"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  liveSlotCapture.capturing
+                    ? 'Capturing live slot screen'
+                    : 'Capture live slot screen'
+                }
+                accessibilityState={{
+                  disabled: liveCaptureDisabled,
+                  busy: liveSlotCapture.capturing,
+                }}
+                disabled={liveCaptureDisabled}
+                style={[styles.composerAttachButton, liveCaptureDisabled && styles.disabled]}
+                onPress={() => void liveSlotCapture.captureNow()}
+              >
+                {liveSlotCapture.capturing ? (
+                  <ActivityIndicator size="small" color={colors.accent} />
+                ) : (
+                  <Ionicons name="camera-outline" size={18} color={colors.accent} />
+                )}
+              </Pressable>
+            ) : null}
             <TextInput
               testID="companion-native-draft"
               accessibilityLabel="Message to agent"

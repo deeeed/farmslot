@@ -113,6 +113,7 @@ export default function SlotWorkspaceScreen() {
     openBlockedAlert,
     startRunOnSlot,
     switchToLiveSlot,
+    liveSlotCapture,
   } = useSlotWorkspaceController();
 
   const insideSlotWorkspaceTabs = useSlotWorkspaceTabs();
@@ -167,6 +168,14 @@ export default function SlotWorkspaceScreen() {
     };
   }, [unifiedHudModel.nativeTarget]);
 
+  const inNativeMode = conversationMode === 'native' && Boolean(nativeConversationParams);
+  const activeLiveSlotCapture = !unifiedHudModel.pinnedHistoricalRun ? liveSlotCapture : undefined;
+  const onCaptureLiveScreen = activeLiveSlotCapture
+    ? () => {
+        void activeLiveSlotCapture.captureNow();
+      }
+    : undefined;
+
   if (!slot && !currentRun) {
     return (
       <View style={[baseStyles.container, styles.center, { paddingBottom: insets.bottom }]}>
@@ -189,7 +198,40 @@ export default function SlotWorkspaceScreen() {
         onPressBlockedAlert={openBlockedAlert}
         onStartRun={startRunOnSlot}
         onSwitchToLiveSlot={switchToLiveSlot}
+        onCaptureScreen={onCaptureLiveScreen}
+        capturingScreen={Boolean(activeLiveSlotCapture?.capturing)}
       />
+
+      {!inNativeMode && activeLiveSlotCapture?.unavailableReason ? (
+        <View testID="companion-slot-capture-error" style={unifiedStyles.captureErrorBanner}>
+          <Text style={unifiedStyles.captureErrorText}>
+            {activeLiveSlotCapture.unavailableReason}
+          </Text>
+          {unifiedHudModel.availableSheetTabs.includes('evidence') ? (
+            <Pressable
+              testID="companion-slot-capture-error-evidence"
+              accessibilityRole="button"
+              accessibilityLabel="Open slot evidence"
+              style={unifiedStyles.captureErrorAction}
+              onPress={() => {
+                activeLiveSlotCapture.dismissError();
+                openInspector('evidence');
+              }}
+            >
+              <Text style={unifiedStyles.captureErrorActionText}>Evidence</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            testID="companion-slot-capture-error-dismiss"
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss screenshot error"
+            style={unifiedStyles.captureErrorDismiss}
+            onPress={activeLiveSlotCapture.dismissError}
+          >
+            <Text style={unifiedStyles.captureErrorDismissText}>×</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <ResourceReadStatus
         observations={readObservations}
@@ -199,7 +241,7 @@ export default function SlotWorkspaceScreen() {
       />
 
       <View testID="companion-slot-conversation-viewport" style={unifiedStyles.conversationBody}>
-        {conversationMode === 'native' && nativeConversationParams ? (
+        {inNativeMode && nativeConversationParams ? (
           <NativeConversation
             key={`${nativeConversationParams.executionNodeId}:${nativeConversationParams.sessionId}:${nativeConversationParams.leaseId ?? ''}`}
             embedded
@@ -208,6 +250,12 @@ export default function SlotWorkspaceScreen() {
             suppressSharedViewSelection
             forceReadOnly={unifiedHudModel.pinnedHistoricalRun}
             params={nativeConversationParams}
+            liveSlotCapture={activeLiveSlotCapture}
+            onOpenSlotEvidence={
+              unifiedHudModel.availableSheetTabs.includes('evidence')
+                ? () => openInspector('evidence')
+                : undefined
+            }
           />
         ) : unifiedHudModel.pinnedHistoricalRun ? (
           <View
@@ -279,6 +327,9 @@ export default function SlotWorkspaceScreen() {
         gatewayUrl={gatewayUrl}
         artifactAuthHeaders={artifactAuthHeaders}
         onOpenTerminal={openLiveTerminal}
+        onCaptureScreen={onCaptureLiveScreen}
+        capturingScreen={Boolean(activeLiveSlotCapture?.capturing)}
+        terminalLiveSlotCapture={inNativeMode ? undefined : activeLiveSlotCapture}
         onSelectRecipeRun={(recipeRunId) => {
           setSelectedRecipeRunId(recipeRunId);
           router.setParams({
@@ -297,6 +348,44 @@ const unifiedStyles = StyleSheet.create({
   conversationBody: {
     flex: 1,
     minHeight: 0,
+  },
+  captureErrorBanner: {
+    alignItems: 'center',
+    backgroundColor: colors.statusWarn + '16',
+    borderBottomColor: colors.statusWarn + '55',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+  },
+  captureErrorText: {
+    color: colors.textPrimary,
+    flex: 1,
+    fontSize: fonts.sizeXs,
+    lineHeight: 16,
+  },
+  captureErrorAction: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.accent + '66',
+    borderRadius: 6,
+    borderWidth: 1,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+  },
+  captureErrorActionText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  captureErrorDismiss: {
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 2,
+  },
+  captureErrorDismissText: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
   },
   inlineModeBar: {
     alignItems: 'flex-end',
