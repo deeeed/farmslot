@@ -69,6 +69,15 @@ actual="$(
 )"
 assert_eq "legacy @siteed npm-root beats PATH" "$actual" "$LEGACY_NPM_ROOT"
 
+# 2b. Legacy @siteed/capture-helper still resolves even when FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE=@farmslot/capture-helper
+actual="$(
+  env -i PATH="$FAKE_PATH_BIN:$STUB_BIN:/usr/bin:/bin" HOME="$FAKE_HOME" \
+    FARMSLOT_CAPTURE_HELPER_REPO_ROOT="$FAKE_REPO" \
+    FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE="@farmslot/capture-helper" \
+    bash -c ". '$HELPER_LIB' && resolve_capture_helper_bin"
+)"
+assert_eq "legacy @siteed fallback preserved with @farmslot npm pkg" "$actual" "$LEGACY_NPM_ROOT"
+
 # 3. Legacy @siteed/capture-helper in HOME/.npm-global beats npm root -g
 LEGACY_HOME_GLOBAL="$FAKE_HOME/.npm-global/lib/node_modules/@siteed/capture-helper/native/capture-helper"
 make_exec "$LEGACY_HOME_GLOBAL"
@@ -135,5 +144,10 @@ actual="$(
     bash -c "${INSTALL_FN}; capture_helper_bin"
 )"
 assert_eq "install.sh capture_helper_bin resolves monorepo native binary" "$actual" "$MONOREPO_BIN"
+
+# 9. install.sh defaults FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE to @farmslot/capture-helper
+default_npm_expr="$(grep -oE 'FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-[^}"]+' "$REPO_ROOT/install.sh" | head -1)"
+default_npm_pkg="${default_npm_expr#FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-}"
+assert_eq "install.sh default npm package" "$default_npm_pkg" "@farmslot/capture-helper"
 
 echo "[capture-helper-resolve] PASS"

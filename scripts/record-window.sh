@@ -61,7 +61,7 @@ done
 
 # Verify prerequisites
 if ! command -v "$CAPTURE_HELPER" >/dev/null 2>&1; then
-  echo "Error: capture-helper not found. Install @siteed/capture-helper or set CAPTURE_HELPER_PATH." >&2
+  echo "Error: capture-helper not found. Install @farmslot/capture-helper or set CAPTURE_HELPER_PATH." >&2
   exit 1
 fi
 command -v "$FFMPEG" &>/dev/null || { echo "Error: ffmpeg not found at $FFMPEG" >&2; exit 1; }

@@ -557,7 +557,7 @@ function captureHelperSection(): DoctorSection {
           ok: true,
           warn: true,
           detail: 'not found',
-          hint: 'install: npm install -g @siteed/capture-helper (or the Homebrew formula)',
+          hint: 'install: npm install -g @farmslot/capture-helper (or the Homebrew formula)',
         },
       ],
     };

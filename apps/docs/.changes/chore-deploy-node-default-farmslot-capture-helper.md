@@ -1,0 +1,1 @@
+- docs: update onboarding capture-helper npm install reference from `@siteed/capture-helper` to `@farmslot/capture-helper`.
