@@ -5,6 +5,15 @@ import path from 'node:path';
 import type { CopilotDangerousConfirmation, CopilotRuntimeSession } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+export interface PersistedPendingRollover {
+  fromSessionId: string;
+  successorSessionId: string;
+  reason: string;
+  rolledOverAt: string;
+  safetyTier: 'sandboxed' | 'dangerous';
+  automatic: boolean;
+}
+
 export interface PersistedCopilotRuntime {
   schemaVersion: 1;
   session: CopilotRuntimeSession;
@@ -13,6 +22,8 @@ export interface PersistedCopilotRuntime {
   stoppedNativeSessionId?: string;
   /** Set true on explicit operator `copilot.stop()`, cleared on launch so disconnects never override an intentional stop. */
   operatorStopped?: boolean;
+  /** Durably persisted before closing the retiring session so a crash mid-rollover finishes cleanly on startup. */
+  pendingRollover?: PersistedPendingRollover;
   approvedDangerousConfirmation?: CopilotDangerousConfirmation;
   approvedDangerousDirtyPaths?: string[];
 }
@@ -68,6 +79,21 @@ function isValidPersistedConfirmation(value: unknown): value is CopilotDangerous
     typeof record.typedPhrase === 'string' &&
     record.typedPhrase.length > 0 &&
     record.warningAcknowledged === true
+  );
+}
+
+function isValidPendingRollover(value: unknown): value is PersistedPendingRollover {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.fromSessionId === 'string' &&
+    record.fromSessionId.length > 0 &&
+    typeof record.successorSessionId === 'string' &&
+    record.successorSessionId.length > 0 &&
+    typeof record.reason === 'string' &&
+    typeof record.rolledOverAt === 'string' &&
+    (record.safetyTier === 'sandboxed' || record.safetyTier === 'dangerous') &&
+    typeof record.automatic === 'boolean'
   );
 }
 
@@ -131,6 +157,9 @@ export class CopilotRuntimeStore {
           ? { pendingNativeSessionId: parsed.pendingNativeSessionId }
           : {}),
         ...(parsed.operatorStopped === true ? { operatorStopped: true } : {}),
+        ...(isValidPendingRollover(parsed.pendingRollover)
+          ? { pendingRollover: { ...parsed.pendingRollover } }
+          : {}),
         ...(isValidPersistedConfirmation(parsed.approvedDangerousConfirmation)
           ? {
               approvedDangerousConfirmation: {

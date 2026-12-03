@@ -1067,7 +1067,12 @@ export class NativeSessionClient {
   interrupt(owner: string, id: string) {
     return this.call<void>({ method: 'interrupt', owner, id });
   }
-  close(owner: string, id: string) {
-    return this.call<void>({ method: 'close', owner, id });
+  close(owner: string, id: string, options?: { ifIdle?: boolean }) {
+    return this.call<void>({
+      method: 'close',
+      owner,
+      id,
+      ...(options?.ifIdle ? { ifIdle: true } : {}),
+    });
   }
 }

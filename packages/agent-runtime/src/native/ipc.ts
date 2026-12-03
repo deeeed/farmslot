@@ -223,7 +223,8 @@ export type HostRequest =
       requestId: string;
       response: NativeSessionResponse;
     }
-  | { method: 'interrupt' | 'close'; owner: string; id: string };
+  | { method: 'interrupt'; owner: string; id: string }
+  | { method: 'close'; owner: string; id: string; ifIdle?: boolean };
 export function socketDirectory(root: string): string {
   return join(
     '/tmp',
@@ -547,7 +548,12 @@ export function decodeRequest(value: unknown): HostRequest {
   if (method === 'uploadAttachment')
     return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
   if (method === 'cancelCommand') return { method, owner, id, commandId: string(p, 'commandId') };
-  if (method === 'close' || method === 'interrupt') return { method, owner, id };
+  if (method === 'interrupt') return { method, owner, id };
+  if (method === 'close') {
+    if (p.ifIdle !== undefined && typeof p.ifIdle !== 'boolean')
+      throw new Error('Invalid native close ifIdle flag');
+    return { method, owner, id, ...(p.ifIdle ? { ifIdle: true } : {}) };
+  }
   if (method === 'respond' || method === NATIVE_WORKER_RESPOND) {
     const v = object(p.response);
     const response: NativeSessionResponse = {};

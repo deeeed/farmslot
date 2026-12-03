@@ -132,13 +132,13 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
     lines.push(`- Context at rollover: ${input.contextFill.detailLabel}`);
   }
 
-  // Recent non-bootstrap operator prompts (newest last, capped).
+  // Recent non-bootstrap operator prompts (redact full text BEFORE truncating so partial secrets never slip through).
   const operatorTopics: string[] = [];
   for (const event of events) {
     if (event.type !== 'command.submitted' || !event.text) continue;
     if (event.commandId?.startsWith('copilot-bootstrap:')) continue;
     if (event.commandId?.startsWith('copilot-compact:')) continue;
-    const summary = collapseOneLine(event.text, MAX_TOPIC_CHARS);
+    const summary = collapseOneLine(redactCopilotSecretText(event.text), MAX_TOPIC_CHARS);
     if (summary) operatorTopics.push(summary);
   }
   const recentTopics = operatorTopics.slice(-MAX_RECENT_TOPICS);
@@ -149,7 +149,7 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
     }
   }
 
-  // Assemble the latest non-bootstrap assistant reply from text.delta chunks.
+  // Assemble the latest non-bootstrap assistant reply from text.delta chunks (redact full reply BEFORE truncating).
   const repliesByKey = new Map<string, string[]>();
   const replyOrder: string[] = [];
   for (const event of events) {
@@ -167,14 +167,16 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
   }
   const latestReplyKey = replyOrder.at(-1);
   if (latestReplyKey) {
-    const rawReply = stripLargeFencedBlocks((repliesByKey.get(latestReplyKey) ?? []).join(''));
+    const rawReply = stripLargeFencedBlocks(
+      redactCopilotSecretText((repliesByKey.get(latestReplyKey) ?? []).join('')),
+    );
     const compactReply = collapseOneLine(rawReply, MAX_ASSISTANT_SUMMARY_CHARS);
     if (compactReply) {
       lines.push('', '### Latest active follow-up / summary', compactReply);
     }
   }
 
-  // Latest plan/checklist (only open items or proposal summary).
+  // Latest plan/checklist (only open items or proposal summary; redact BEFORE truncating).
   let latestPlan: NativeSessionEvent['plan'];
   for (let i = events.length - 1; i >= 0; i -= 1) {
     if (events[i]?.type === 'plan.updated' && events[i]?.plan) {
@@ -188,11 +190,17 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
       if (openSteps.length > 0) {
         lines.push('', '### Open checklist items');
         for (const step of openSteps.slice(0, 6)) {
-          lines.push(`- [${step.status}] ${collapseOneLine(step.text, 160)}`);
+          lines.push(
+            `- [${step.status}] ${collapseOneLine(redactCopilotSecretText(step.text), 160)}`,
+          );
         }
       }
     } else if (latestPlan.text) {
-      lines.push('', '### Active proposal', collapseOneLine(latestPlan.text, 300));
+      lines.push(
+        '',
+        '### Active proposal',
+        collapseOneLine(redactCopilotSecretText(latestPlan.text), 300),
+      );
     }
   }
 
@@ -201,8 +209,10 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
   if (pendingRequests.length > 0) {
     lines.push('', '### Pending decisions / requests');
     for (const req of pendingRequests.slice(0, 5)) {
-      const title = req.request?.title ?? req.type;
-      const detail = req.request?.detail ? ` — ${collapseOneLine(req.request.detail, 120)}` : '';
+      const title = redactCopilotSecretText(req.request?.title ?? req.type);
+      const detail = req.request?.detail
+        ? ` — ${collapseOneLine(redactCopilotSecretText(req.request.detail), 120)}`
+        : '';
       lines.push(`- ${collapseOneLine(title, 120)}${detail}`);
     }
   }

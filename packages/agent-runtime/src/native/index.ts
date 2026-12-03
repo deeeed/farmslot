@@ -14,7 +14,7 @@ export {
   type RunnerAuthErrorOptions,
   type RunnerLoginSpec,
 } from './auth-error.js';
-export { NativeSessionClient } from './client.js';
+export { NativeSessionClient, observeExistingNativeHost } from './client.js';
 export { cursorNativeAdapter } from './cursor.js';
 export { grokNativeAdapter } from './grok.js';
 export { NativeSessionManager, resolveNativeExecutable } from './manager.js';

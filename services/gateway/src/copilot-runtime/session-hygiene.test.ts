@@ -511,3 +511,204 @@ test('HANDOVER.md overwrites (never appends), bounds to 4096 bytes, redacts secr
   assert.match(resilientBrief, /## Co-Pilot Soul \(SOUL\.md\)/);
   assert.doesNotMatch(resilientBrief, /## Previous session handover/);
 });
+
+test('automatic rollover revalidates dangerous approval against fresh checkout and never escalates stale approval', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-rollover-tier-revalidate-'));
+  let nowMs = Date.parse('2026-12-03T16:00:00.000Z');
+  let checkoutState = testCheckout(home);
+  const native = new FakeCopilotNative();
+  const { controller } = testController({
+    home,
+    checkout: home,
+    native,
+    now: () => new Date(nowMs),
+    inspectCheckout: async () => ({ ...checkoutState }),
+    buildBootstrap: withLiveBootstrap(home),
+  });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  // Start manually in dangerous mode while autostartSafetyTier remains sandboxed.
+  const configured = await controller.configure({
+    runner: 'codex',
+    model: 'gpt-6-astra',
+    effort: 'low',
+    safetyTier: 'sandboxed',
+  });
+  const started = await controller.start({
+    safetyTier: 'dangerous',
+    confirmation: {
+      fingerprint: configured.session.dangerousLaunch.fingerprint,
+      typedPhrase: configured.session.dangerousLaunch.typedPhrase,
+      warningAcknowledged: true,
+    },
+  });
+  assert.equal(started.session.safetyTier, 'dangerous');
+  const firstId = started.session.nativeSession!.sessionId;
+
+  // Checkout HEAD moves before idle rollover -> stale dangerous approval must NOT be reused!
+  checkoutState = {
+    ...checkoutState,
+    head: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  };
+  native.appendEvent(firstId, {
+    at: new Date(nowMs).toISOString(),
+    type: 'turn.completed',
+    status: 'completed',
+    usage: { context: { used: 180_000, size: 200_000 } }, // 90%
+  });
+  nowMs += 20 * 60_000;
+  const rolled = await controller.checkSessionHygiene();
+  assert.equal(rolled.action, 'rolled-over');
+  assert.equal(controller.currentSession()?.safetyTier, 'sandboxed');
+  assert.equal(native.requests[1]?.params.approvalMode, 'ask');
+});
+
+test('atomic ifIdle close aborts rollover when input arrives mid-handover and rotating a stopped session reads archived continuity', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-rollover-busy-and-archive-'));
+  let nowMs = Date.parse('2026-12-03T17:00:00.000Z');
+  const native = new FakeCopilotNative();
+  const { controller } = testController({
+    home,
+    checkout: home,
+    native,
+    now: () => new Date(nowMs),
+    buildBootstrap: withLiveBootstrap(home),
+  });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  const started = await controller.start({ runner: 'cursor', model: 'test-model' });
+  const firstId = started.session.nativeSession!.sessionId;
+  native.appendEvent(firstId, {
+    at: new Date(nowMs).toISOString(),
+    type: 'command.submitted',
+    commandId: 'cmd-archive-1',
+    text: 'Track release readiness on PR 2700',
+  });
+
+  // Simulate a prompt arriving right at native close (atomic ifIdle guard returns NATIVE_SESSION_BUSY).
+  const realClose = native.close.bind(native);
+  let injectBusyOnce = true;
+  native.close = async (owner, id, options) => {
+    if (injectBusyOnce && options?.ifIdle) {
+      injectBusyOnce = false;
+      throw Object.assign(
+        new Error('Cannot close native session while a turn, request, or queued input is active'),
+        { code: 'NATIVE_SESSION_BUSY' },
+      );
+    }
+    return realClose(owner, id, options);
+  };
+
+  await assert.rejects(
+    () => controller.start({ mode: 'rotate', reason: 'raced-rotate' }),
+    /Cannot rotate Co-Pilot while a turn is active/,
+  );
+  assert.equal(native.sessions.get(firstId)?.state, 'idle');
+  assert.equal(controller.currentSession()?.nativeSession?.sessionId, firstId);
+  assert.equal((await new CopilotRuntimeStore(home).load())?.pendingRollover, undefined);
+
+  // Stop, dispose, recreate controller (empty in-memory cache), and manually rotate the stopped session.
+  await controller.stop({ reason: 'before-restart' });
+  await controller.dispose();
+
+  const restarted = testController({
+    home,
+    checkout: home,
+    native,
+    now: () => new Date(nowMs + 60_000),
+    buildBootstrap: withLiveBootstrap(home),
+  }).controller;
+  t.after(async () => {
+    await restarted.dispose();
+  });
+  const rotated = await restarted.start({ mode: 'rotate', reason: 'post-stop-rotate' });
+  assert.equal(rotated.rotated, true);
+  assert.equal(rotated.session.previousSessionId, firstId);
+  const handover = await readCopilotHandover(new CopilotRuntimeStore(home));
+  assert.match(handover, /Track release readiness on PR 2700/);
+});
+
+test('crash-recoverable pendingRollover finishes admitted rollover on startup even with autostart disabled', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-rollover-crash-resume-'));
+  const native = new FakeCopilotNative();
+  const { controller } = testController({
+    home,
+    checkout: home,
+    native,
+    buildBootstrap: withLiveBootstrap(home),
+  });
+  await controller.configure({ autostart: false });
+  const started = await controller.start({ runner: 'cursor', model: 'test-model' });
+  const firstId = started.session.nativeSession!.sessionId;
+  await controller.dispose();
+
+  // Simulate crash right after closing old session with pendingRollover persisted.
+  const oldInfo = native.sessions.get(firstId)!;
+  native.sessions.set(firstId, { ...oldInfo, state: 'closed', processStopped: true });
+  const store = new CopilotRuntimeStore(home);
+  const persisted = (await store.load())!;
+  persisted.stoppedNativeSessionId = firstId;
+  persisted.pendingRollover = {
+    fromSessionId: firstId,
+    successorSessionId: '11111111-1111-4111-8111-111111111111',
+    reason: 'idle-context-threshold',
+    rolledOverAt: '2026-12-03T18:00:00.000Z',
+    safetyTier: 'sandboxed',
+    automatic: true,
+  };
+  persisted.session.status = 'stopped';
+  await store.save(persisted);
+
+  const resumed = testController({
+    home,
+    checkout: home,
+    native,
+    buildBootstrap: withLiveBootstrap(home),
+  }).controller;
+  t.after(async () => {
+    await resumed.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  await resumed.initialize();
+
+  const deadline = Date.now() + 2_000;
+  while (
+    resumed.currentSession()?.status !== 'running' ||
+    resumed.currentSession()?.nativeSession?.sessionId !== '11111111-1111-4111-8111-111111111111' ||
+    resumed.currentSession()?.workload.totals.copilot !== 1
+  ) {
+    assert(Date.now() < deadline, 'interrupted pendingRollover did not finish on startup');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(resumed.currentSession()?.previousSessionId, firstId);
+  assert.equal(resumed.currentSession()?.rolloverReason, 'idle-context-threshold');
+  assert.equal((await store.load())?.pendingRollover, undefined);
+});
+
+test('buildCopilotHandoverMarkdown redacts secrets before truncating long excerpts', () => {
+  const longPrefix = 'A'.repeat(155);
+  const built = buildCopilotHandoverMarkdown({
+    previousSessionId: 'sess-redact',
+    rolledOverAt: '2026-12-03T18:30:00.000Z',
+    rolloverReason: 'operator-requested',
+    events: [
+      {
+        sessionId: 'sess-redact',
+        sequence: 1,
+        generation: 'p1',
+        at: '2026-12-03T18:20:00.000Z',
+        type: 'command.submitted',
+        commandId: 'cmd-1',
+        text: `${longPrefix} API_TOKEN="supersecretvalue9876543210"`,
+      },
+    ],
+  });
+  assert.doesNotMatch(built, /supersecretvalue/);
+  assert.match(built, /\[REDACTED\]/);
+});

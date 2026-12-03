@@ -2753,7 +2753,7 @@ export class NativeSessionManager {
       throw new Error('Native session has no running turn');
     await record.adapter!.interrupt();
   }
-  async close(owner: string, id: string): Promise<void> {
+  async close(owner: string, id: string, options?: { ifIdle?: boolean }): Promise<void> {
     const record = this.owned(owner, id);
     const cancelQueued = () => {
       for (const command of record.commands.values()) {
@@ -2772,6 +2772,22 @@ export class NativeSessionManager {
       await this.dropCheckpoints(record);
       this.attachments.cleanupSession(record.info.id);
       return;
+    }
+    if (options?.ifIdle) {
+      const hasQueuedOrPendingCommand = [...record.commands.values()].some(
+        (command) => command.queued === true || command.state === 'pending',
+      );
+      if (
+        record.info.state !== 'idle' ||
+        record.pendingRequests.size > 0 ||
+        hasQueuedOrPendingCommand ||
+        Boolean(record.turnEnd)
+      ) {
+        throw Object.assign(
+          new Error('Cannot close native session while a turn, request, or queued input is active'),
+          { code: 'NATIVE_SESSION_BUSY' },
+        );
+      }
     }
     record.info.state = 'closing';
     this.persist(record);

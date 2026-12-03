@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import os from 'node:os';
 
-import type { NativeSessionClient } from '@farmslot/agent-runtime/native';
+import {
+  type NativeSessionClient,
+  observeExistingNativeHost,
+} from '@farmslot/agent-runtime/native';
 import {
   type CopilotCheckoutIdentity,
   type CopilotConfigureParams,
@@ -26,6 +29,7 @@ import {
   DEFAULT_COPILOT_HYGIENE_POLICY,
   Events,
   type NativeCommandObservation,
+  type NativeCommandReceipt,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionRequester,
@@ -80,6 +84,7 @@ import {
   type CopilotAuditRecord,
   CopilotRuntimeStore,
   type PersistedCopilotRuntime,
+  type PersistedPendingRollover,
 } from './session-store.js';
 import { readCopilotSoul, writeCopilotSoul } from './soul.js';
 
@@ -105,6 +110,7 @@ const DEFAULT_HYGIENE_CHECK_INTERVAL_MS = 60_000;
 const AUTO_ROLLOVER_FAILURE_COOLDOWN_MS = 5 * 60 * 1000;
 const MAX_OBSERVED_RECENT_EVENTS = 200;
 const MAX_HYGIENE_READ_PAGES = 10;
+const MAX_HANDOVER_READ_PAGES = 50;
 
 export interface CopilotHygieneCheckResult {
   action: 'none' | 'deferred-active-turn' | 'compacted' | 'rolled-over';
@@ -261,6 +267,30 @@ export class CopilotRuntimeController {
     await this.reconcile();
     this.initialized = true;
     this.startHygieneTimer();
+    const pendingRollover = this.persisted?.pendingRollover;
+    if (pendingRollover && this.persisted) {
+      if (
+        this.persisted.session.status === 'running' &&
+        this.persisted.session.nativeSession?.sessionId === pendingRollover.fromSessionId
+      ) {
+        // Crash occurred before the retiring session was actually closed; clear stale intent.
+        delete this.persisted.pendingRollover;
+        await this.persist();
+      } else if (
+        !this.operatorStopped &&
+        !this.legacyCandidates.length &&
+        ['stopped', 'failed'].includes(this.persisted.session.status)
+      ) {
+        // Complete the specific admitted rollover that was interrupted mid-flight, even with autostart off.
+        void this.startWithPolicy(
+          { mode: 'rotate', reason: pendingRollover.reason },
+          true,
+          () => {},
+          pendingRollover,
+        ).catch((error) => this.backgroundFailed(error));
+        return;
+      }
+    }
     const shouldAutostart =
       (this.persisted?.session.autostart ?? initialAutostartEnabled()) &&
       !this.legacyCandidates.length &&
@@ -463,9 +493,10 @@ export class CopilotRuntimeController {
     params: CopilotStartParams,
     localAutostart: boolean,
     authorize: () => void = () => {},
+    resumePendingRollover?: PersistedPendingRollover,
   ): Promise<CopilotStartResult> {
     if (this.startPromise) return this.startPromise;
-    this.startPromise = this.startOnce(params, localAutostart, authorize)
+    this.startPromise = this.startOnce(params, localAutostart, authorize, resumePendingRollover)
       .catch(async (error) => {
         if (this.disposed) throw error;
         if (this.persisted?.session.status === 'starting') {
@@ -485,9 +516,11 @@ export class CopilotRuntimeController {
     params: CopilotStartParams,
     localAutostart: boolean,
     authorize: () => void,
+    resumePendingRollover?: PersistedPendingRollover,
   ): Promise<CopilotStartResult> {
     const isRotate = params.mode === 'rotate';
-    const rolloverReason = params.reason?.trim() || 'operator-requested';
+    const rolloverReason =
+      resumePendingRollover?.reason ?? (params.reason?.trim() || 'operator-requested');
     const { session } = await this.actionStatus();
     this.legacyCandidates = await this.tmux.listCandidates(COPILOT_TMUX_SESSION);
     if (this.legacyCandidates.length) throw new Error(this.legacyReason());
@@ -498,6 +531,7 @@ export class CopilotRuntimeController {
           id: string;
           active: boolean;
           pendingRequests: NativeSessionEvent[];
+          commands: NativeCommandReceipt[];
         }
       | undefined;
     if (session.status === 'stopping') throw new Error('Wait for the original Co-Pilot to stop');
@@ -517,10 +551,16 @@ export class CopilotRuntimeController {
         throw new Error(session.terminalReason);
       }
       if (isRotate) {
-        if (stopped) {
-          rotateFrom = { id, active: false, pendingRequests: [] };
+        if (resumePendingRollover && stopped && id === resumePendingRollover.fromSessionId) {
+          // Resuming an already-closed rollover mid-flight; successor UUID is pre-reserved.
+          this.persisted!.pendingNativeSessionId = resumePendingRollover.successorSessionId;
+          session.previousSessionId = resumePendingRollover.fromSessionId;
+          session.lastRolledOverAt = resumePendingRollover.rolledOverAt;
+          session.rolloverReason = resumePendingRollover.reason;
+        } else if (stopped) {
+          rotateFrom = { id, active: false, pendingRequests: [], commands: [] };
         } else {
-          const snapshot = await this.inspectOrPollSession(owner, id);
+          const snapshot = await this.inspectOrPollSession(owner, id, MAX_HANDOVER_READ_PAGES);
           if (snapshot) {
             this.assertNative(snapshot.session, owner, id);
             if (['closed', 'failed'].includes(snapshot.session.state)) {
@@ -532,17 +572,29 @@ export class CopilotRuntimeController {
               delete this.persisted!.pendingNativeSessionId;
               session.status = 'stopped';
               await this.persist();
-              rotateFrom = { id, active: false, pendingRequests: snapshot.pendingRequests };
+              rotateFrom = {
+                id,
+                active: false,
+                pendingRequests: snapshot.pendingRequests,
+                commands: snapshot.commands,
+              };
             } else {
-              if (isActiveNativeTurn(snapshot.session, snapshot.pendingRequests)) {
+              if (
+                isActiveNativeTurn(snapshot.session, snapshot.pendingRequests, snapshot.commands)
+              ) {
                 throw new Error(
                   'Cannot rotate Co-Pilot while a turn is active; wait for it to finish or stop first',
                 );
               }
-              rotateFrom = { id, active: true, pendingRequests: snapshot.pendingRequests };
+              rotateFrom = {
+                id,
+                active: true,
+                pendingRequests: snapshot.pendingRequests,
+                commands: snapshot.commands,
+              };
             }
           } else {
-            rotateFrom = { id, active: false, pendingRequests: [] };
+            rotateFrom = { id, active: false, pendingRequests: [], commands: [] };
           }
         }
       } else if (!stopped) {
@@ -665,26 +717,48 @@ export class CopilotRuntimeController {
       effort,
     });
     let preservedDangerous = false;
+    const checkReusableDangerousApproval = async () => {
+      if (
+        !isMatchingDangerousConfirmation(
+          effectiveBinding,
+          this.persisted?.approvedDangerousConfirmation,
+        ) ||
+        !sameDirtyPaths(session.checkout.dirtyPaths, this.persisted?.approvedDangerousDirtyPaths)
+      ) {
+        return false;
+      }
+      // Revalidate the live checkout after async provider probing so a mid-probe branch, HEAD,
+      // or dirty-path mutation can never inherit a prior dangerous-launch approval.
+      const liveCheckout = await this.inspectCheckout(this.checkout);
+      return sameCheckout(session.checkout, liveCheckout);
+    };
     if (
       !continuation &&
       !localAutostart &&
       params.safetyTier === undefined &&
-      session.autostartSafetyTier === 'dangerous' &&
-      isMatchingDangerousConfirmation(
-        effectiveBinding,
-        this.persisted?.approvedDangerousConfirmation,
-      ) &&
-      sameDirtyPaths(session.checkout.dirtyPaths, this.persisted?.approvedDangerousDirtyPaths)
+      session.autostartSafetyTier === 'dangerous'
     ) {
-      // Revalidate the live checkout after async provider probing so a mid-probe branch, HEAD,
-      // or dirty-path mutation can never inherit a prior dangerous-launch approval.
-      const liveCheckout = await this.inspectCheckout(this.checkout);
-      preservedDangerous = sameCheckout(session.checkout, liveCheckout);
+      preservedDangerous = await checkReusableDangerousApproval();
     }
-    const safetyTier = continuation
-      ? session.safetyTier
-      : (params.safetyTier ??
-        (localAutostart ? autostartTier : preservedDangerous ? 'dangerous' : 'sandboxed'));
+    let safetyTier: 'sandboxed' | 'dangerous' | 'full-auto';
+    if (continuation) {
+      safetyTier = session.safetyTier;
+    } else if (isRotate && localAutostart) {
+      // Automatic rollover NEVER escalates a sandboxed session, and revalidates dangerous approval
+      // against the effective target (including fallbacks) and fresh live checkout.
+      const priorTier = resumePendingRollover?.safetyTier ?? session.safetyTier;
+      if (priorTier !== 'dangerous') {
+        safetyTier = 'sandboxed';
+      } else if (autostartTier === 'dangerous') {
+        safetyTier = 'dangerous';
+      } else {
+        safetyTier = (await checkReusableDangerousApproval()) ? 'dangerous' : 'sandboxed';
+      }
+    } else {
+      safetyTier =
+        params.safetyTier ??
+        (localAutostart ? autostartTier : preservedDangerous ? 'dangerous' : 'sandboxed');
+    }
     if (safetyTier === 'full-auto')
       throw new Error('Co-Pilot supports sandboxed or explicitly confirmed dangerous starts');
     // Bind manual dangerous confirmation strictly to the runner/model that will actually launch.
@@ -695,11 +769,14 @@ export class CopilotRuntimeController {
     // Recheck caller authority after async provider preflight before persisting launch state.
     authorize();
     if (isRotate && rotateFrom) {
+      const successorSessionId = randomUUID();
       await this.retireSessionForRollover({
         owner,
         previousSessionId: rotateFrom.id,
+        successorSessionId,
         wasActive: rotateFrom.active,
         rolloverReason,
+        safetyTier,
         localAutostart,
         startStopSeq,
       });
@@ -811,6 +888,9 @@ export class CopilotRuntimeController {
     const observed = await this.native.commandStatus(owner, attempt, commandId, true);
     if (this.disposed) throw new Error('Co-Pilot controller closed during launch');
     this.applyCommandObservation(observed);
+    if (session.status === 'running') {
+      delete this.persisted!.pendingRollover;
+    }
     await this.persist();
     this.emitRuntime();
     if (session.status !== 'running')
@@ -835,6 +915,7 @@ export class CopilotRuntimeController {
     }
     session.workload = this.workload(true);
     session.updatedAt = this.timestamp();
+    delete this.persisted!.pendingRollover;
     await this.persist();
     await this.audit('start', {
       runner,
@@ -842,7 +923,12 @@ export class CopilotRuntimeController {
       effort,
       safetyTier,
       sessionId: attempt,
-      ...(isRotate ? { rotatedFrom: rotateFrom?.id, rolloverReason } : {}),
+      ...(isRotate
+        ? {
+            rotatedFrom: rotateFrom?.id ?? resumePendingRollover?.fromSessionId,
+            rolloverReason,
+          }
+        : {}),
     });
     this.emitRuntime();
     return {
@@ -915,6 +1001,7 @@ export class CopilotRuntimeController {
     session.workload = this.workload(false);
     this.operatorStopped = true;
     this.persisted!.operatorStopped = true;
+    delete this.persisted!.pendingRollover;
     this.pendingHardRollover = false;
     this.clearAutoRecoveryTimer();
     delete this.persisted!.pendingNativeSessionId;
@@ -1087,7 +1174,9 @@ export class CopilotRuntimeController {
             !this.startPromise &&
             this.persisted?.session.status === 'running'
           ) {
-            void this.checkSessionHygiene().catch(() => undefined);
+            void this.checkSessionHygiene().catch((error) =>
+              this.reportBackgroundHygieneFailure(error),
+            );
           }
         })
         .catch((error) => this.backgroundFailed(error));
@@ -1256,7 +1345,9 @@ export class CopilotRuntimeController {
       if (
         previousStatus === 'reconnecting' &&
         isNotFoundError(error) &&
-        !this.hasStopIntent(expected)
+        !this.hasStopIntent(expected) &&
+        !this.startPromise &&
+        this.persisted?.pendingNativeSessionId !== expected
       ) {
         session.status = 'stopped';
         session.terminalReason = 'native-session-not-found';
@@ -1320,15 +1411,23 @@ export class CopilotRuntimeController {
       return { action: 'none' };
     }
 
-    const snapshot = await this.inspectOrPollSession(owner, id);
+    const snapshot = await this.inspectOrPollSession(owner, id, MAX_HYGIENE_READ_PAGES);
     if (!snapshot || this.disposed || this.persisted?.session.nativeSession?.sessionId !== id) {
       return { action: 'none' };
     }
     if (['closed', 'failed', 'closing'].includes(snapshot.session.state)) {
       return { action: 'none' };
     }
+    // Defer decisions until the incremental journal cursor has caught up to the tail.
+    if (!snapshot.caughtUp) {
+      return { action: 'none' };
+    }
 
-    const activeTurn = isActiveNativeTurn(snapshot.session, snapshot.pendingRequests);
+    const activeTurn = isActiveNativeTurn(
+      snapshot.session,
+      snapshot.pendingRequests,
+      snapshot.commands,
+    );
     const fillPercent = this.observedContextFill?.fillPercent;
     const overHardThreshold =
       (fillPercent !== undefined && fillPercent >= policy.hardContextPercent) ||
@@ -1353,20 +1452,27 @@ export class CopilotRuntimeController {
         this.pendingHardRollover = false;
         const compactCommandId = `copilot-compact:${id}:${this.now().getTime()}`;
         try {
-          await this.native.send(
+          const sendResult = await this.native.send(
             owner,
             id,
             compactCommandId,
             '/compact Preserve active operator continuity, open follow-ups, pending decisions, and recent findings; drop stale verbose tool logs.',
           );
-          await this.audit('compact', {
-            sessionId: id,
-            reason: hardReason,
-            ...(fillPercent !== undefined ? { contextFillPercent: fillPercent } : {}),
-          });
-          return { action: 'compacted', reason: hardReason };
+          let accepted = sendResult.accepted && !sendResult.queued;
+          if (!accepted && !sendResult.queued) {
+            const observed = await this.native.commandStatus(owner, id, compactCommandId, true);
+            accepted = Boolean(observed.receipt?.accepted && !observed.receipt?.queued);
+          }
+          if (accepted) {
+            await this.audit('compact', {
+              sessionId: id,
+              reason: hardReason,
+              ...(fillPercent !== undefined ? { contextFillPercent: fillPercent } : {}),
+            });
+            return { action: 'compacted', reason: hardReason };
+          }
         } catch {
-          // Fall through to post-turn rollover if /compact delivery failed.
+          // Fall through to post-turn rollover if /compact delivery failed or was unconfirmed.
         }
       }
 
@@ -1375,7 +1481,7 @@ export class CopilotRuntimeController {
           ? `hard-context-after-compaction (${fillPercent ?? policy.hardContextPercent}% >= ${policy.hardContextPercent}%)`
           : hardReason;
       this.pendingHardRollover = false;
-      return this.runAutomaticRollover(session, rolloverReason);
+      return this.runAutomaticRollover(rolloverReason);
     }
 
     // Soft context threshold and max session age ONLY trigger when idle >= idleMinutesBeforeRollover and no turn is active.
@@ -1395,7 +1501,7 @@ export class CopilotRuntimeController {
 
     if (fillPercent !== undefined && fillPercent >= policy.rolloverContextPercent) {
       const reason = `idle-context-threshold (${fillPercent}% >= ${policy.rolloverContextPercent}%)`;
-      return this.runAutomaticRollover(session, reason);
+      return this.runAutomaticRollover(reason);
     }
 
     if (Number.isFinite(startedMs)) {
@@ -1404,38 +1510,24 @@ export class CopilotRuntimeController {
       if (ageMs >= maxAgeMs) {
         const ageHours = (ageMs / 3_600_000).toFixed(1);
         const reason = `max-session-age (${ageHours}h >= ${policy.maxSessionAgeHours}h)`;
-        return this.runAutomaticRollover(session, reason);
+        return this.runAutomaticRollover(reason);
       }
     }
 
     return { action: 'none' };
   }
-  private async runAutomaticRollover(
-    session: CopilotRuntimeSession,
-    reason: string,
-  ): Promise<CopilotHygieneCheckResult> {
+  private async runAutomaticRollover(reason: string): Promise<CopilotHygieneCheckResult> {
     const nowMs = this.now().getTime();
     if (nowMs - this.lastAutoRolloverFailureMs < AUTO_ROLLOVER_FAILURE_COOLDOWN_MS) {
       return { action: 'none' };
     }
-    const autostartTier =
-      session.autostartSafetyTier ?? (dangerousAutostartEnabled() ? 'dangerous' : 'sandboxed');
-    const canKeepDangerous =
-      session.safetyTier === 'dangerous' &&
-      (autostartTier === 'dangerous' ||
-        (isMatchingDangerousConfirmation(
-          session.dangerousLaunch,
-          this.persisted?.approvedDangerousConfirmation,
-        ) &&
-          sameDirtyPaths(
-            session.checkout.dirtyPaths,
-            this.persisted?.approvedDangerousDirtyPaths,
-          )));
-    const rolloverSafetyTier = canKeepDangerous ? 'dangerous' : 'sandboxed';
     try {
-      await this.startWithPolicy({ mode: 'rotate', reason, safetyTier: rolloverSafetyTier }, true);
+      await this.startWithPolicy({ mode: 'rotate', reason }, true);
       return { action: 'rolled-over', reason };
     } catch (error) {
+      if (isBusyNativeError(error)) {
+        return { action: 'deferred-active-turn', reason };
+      }
       this.lastAutoRolloverFailureMs = this.now().getTime();
       await this.audit('rollover', {
         reason,
@@ -1449,23 +1541,34 @@ export class CopilotRuntimeController {
   private async inspectOrPollSession(
     owner: string,
     sessionId: string,
-  ): Promise<{ session: NativeSessionInfo; pendingRequests: NativeSessionEvent[] } | null> {
+    maxPages = MAX_HYGIENE_READ_PAGES,
+  ): Promise<{
+    session: NativeSessionInfo;
+    pendingRequests: NativeSessionEvent[];
+    commands: NativeCommandReceipt[];
+    caughtUp: boolean;
+  } | null> {
     if (this.observedSessionId !== sessionId) {
       this.resetObservedSession(sessionId);
     }
     if (this.native.read) {
       let latestSession: NativeSessionInfo | undefined;
       let pendingRequests: NativeSessionEvent[] = [];
-      for (let pageIndex = 0; pageIndex < MAX_HYGIENE_READ_PAGES; pageIndex += 1) {
+      let commands: NativeCommandReceipt[] = [];
+      let caughtUp = true;
+      for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
         let page;
         try {
-          page = await this.native.read(owner, sessionId, this.observedCursor, 500);
+          page = await observeExistingNativeHost(() =>
+            this.native.read!(owner, sessionId, this.observedCursor, 500),
+          );
         } catch (error) {
           if (isNotFoundError(error)) return null;
           throw error;
         }
         latestSession = page.session;
         pendingRequests = page.pendingRequests;
+        commands = page.commands;
         if (page.cursor > this.observedCursor) {
           this.observedCursor = page.cursor;
         }
@@ -1487,10 +1590,14 @@ export class CopilotRuntimeController {
           page.events,
           this.observedContextFill,
         );
-        if (!page.hasMore || page.events.length === 0) break;
+        if (!page.hasMore || page.events.length === 0) {
+          caughtUp = true;
+          break;
+        }
+        caughtUp = false;
       }
       if (!latestSession) return null;
-      return { session: latestSession, pendingRequests };
+      return { session: latestSession, pendingRequests, commands, caughtUp };
     }
     try {
       const info = await this.native.inspect(owner, sessionId);
@@ -1499,7 +1606,7 @@ export class CopilotRuntimeController {
         [],
         this.observedContextFill,
       );
-      return { session: info, pendingRequests: [] };
+      return { session: info, pendingRequests: [], commands: [], caughtUp: true };
     } catch (error) {
       if (isNotFoundError(error)) return null;
       throw error;
@@ -1508,27 +1615,49 @@ export class CopilotRuntimeController {
   private async retireSessionForRollover(input: {
     owner: string;
     previousSessionId: string;
+    successorSessionId: string;
     wasActive: boolean;
     rolloverReason: string;
+    safetyTier: 'sandboxed' | 'dangerous';
     localAutostart: boolean;
     startStopSeq: number;
   }): Promise<void> {
     const session = this.persisted!.session;
-    const { owner, previousSessionId, wasActive, rolloverReason, localAutostart, startStopSeq } =
-      input;
+    const {
+      owner,
+      previousSessionId,
+      successorSessionId,
+      wasActive,
+      rolloverReason,
+      safetyTier,
+      localAutostart,
+      startStopSeq,
+    } = input;
+    const readOwner = this.persisted?.nativeOwnerPrincipalId ?? owner;
     let pendingRequests: NativeSessionEvent[] = [];
-    if (wasActive) {
-      const fresh = await this.inspectOrPollSession(owner, previousSessionId);
-      if (this.disposed || this.stopSequence !== startStopSeq)
-        throw new Error('Co-Pilot start was stopped');
-      if (fresh && !['closed', 'failed'].includes(fresh.session.state)) {
-        if (isActiveNativeTurn(fresh.session, fresh.pendingRequests)) {
-          throw new Error(
+    // Always read the retiring session journal (active or archived/stopped) so HANDOVER.md captures continuity.
+    let fresh: Awaited<ReturnType<CopilotRuntimeController['inspectOrPollSession']>> = null;
+    try {
+      fresh = await this.inspectOrPollSession(
+        readOwner,
+        previousSessionId,
+        MAX_HANDOVER_READ_PAGES,
+      );
+    } catch (error) {
+      if (wasActive || !isSourceUnavailableError(error)) throw error;
+    }
+    if (this.disposed || this.stopSequence !== startStopSeq)
+      throw new Error('Co-Pilot start was stopped');
+    if (wasActive && fresh && !['closed', 'failed'].includes(fresh.session.state)) {
+      if (isActiveNativeTurn(fresh.session, fresh.pendingRequests, fresh.commands)) {
+        throw Object.assign(
+          new Error(
             'Cannot rotate Co-Pilot while a turn is active; wait for it to finish or stop first',
-          );
-        }
-        pendingRequests = fresh.pendingRequests;
+          ),
+          { code: 'NATIVE_SESSION_BUSY' },
+        );
       }
+      pendingRequests = fresh.pendingRequests;
     }
     const rolledOverAt = this.timestamp();
     const contextFill = this.observedContextFill;
@@ -1543,15 +1672,60 @@ export class CopilotRuntimeController {
     this.rollingOver = true;
     try {
       await this.enqueueBootstrapWrite(() => writeCopilotHandover(this.store, handoverMarkdown));
+      if (this.disposed || this.stopSequence !== startStopSeq)
+        throw new Error('Co-Pilot start was stopped');
       if (wasActive) {
+        // Re-check idle state after HANDOVER.md write, persist crash-recoverable rollover intent,
+        // and enforce atomic ifIdle guard inside native close.
+        const preClose = await this.inspectOrPollSession(owner, previousSessionId, 4);
+        if (
+          preClose &&
+          !['closed', 'failed'].includes(preClose.session.state) &&
+          isActiveNativeTurn(preClose.session, preClose.pendingRequests, preClose.commands)
+        ) {
+          throw Object.assign(
+            new Error(
+              'Cannot rotate Co-Pilot while a turn is active; wait for it to finish or stop first',
+            ),
+            { code: 'NATIVE_SESSION_BUSY' },
+          );
+        }
+        this.persisted!.pendingRollover = {
+          fromSessionId: previousSessionId,
+          successorSessionId,
+          reason: rolloverReason,
+          rolledOverAt,
+          safetyTier,
+          automatic: localAutostart,
+        };
+        await this.persist();
         try {
-          await this.native.close(owner, previousSessionId);
+          await this.native.close(owner, previousSessionId, { ifIdle: true });
         } catch (error) {
+          delete this.persisted!.pendingRollover;
+          await this.persist();
+          if (isBusyNativeError(error)) {
+            throw Object.assign(
+              new Error(
+                'Cannot rotate Co-Pilot while a turn is active; wait for it to finish or stop first',
+              ),
+              { code: 'NATIVE_SESSION_BUSY' },
+            );
+          }
           if (!isNotFoundError(error)) throw error;
         }
+      } else {
+        this.persisted!.pendingRollover = {
+          fromSessionId: previousSessionId,
+          successorSessionId,
+          reason: rolloverReason,
+          rolledOverAt,
+          safetyTier,
+          automatic: localAutostart,
+        };
       }
       this.persisted!.stoppedNativeSessionId = previousSessionId;
-      delete this.persisted!.pendingNativeSessionId;
+      this.persisted!.pendingNativeSessionId = successorSessionId;
       session.previousSessionId = previousSessionId;
       session.lastRolledOverAt = rolledOverAt;
       session.rolloverReason = rolloverReason;
@@ -1562,6 +1736,7 @@ export class CopilotRuntimeController {
       await this.persist();
       await this.audit('rollover', {
         previousSessionId,
+        successorSessionId,
         reason: rolloverReason,
         automatic: localAutostart,
         ...(contextFill ? { contextFillPercent: contextFill.fillPercent } : {}),
@@ -1591,30 +1766,30 @@ export class CopilotRuntimeController {
     this.autoRecoveryTimestamps.push(nowMs);
     const delayMs = this.autoRecoveryBackoffMs[attemptIndex] ?? 0;
     const expectedStopSeq = this.stopSequence;
+    const canAdmitRecovery = (): boolean =>
+      !this.disposed &&
+      !this.operatorStopped &&
+      !this.persisted?.operatorStopped &&
+      this.stopSequence === expectedStopSeq &&
+      !this.startPromise &&
+      !this.rollingOver &&
+      !this.legacyCandidates.length &&
+      Boolean(this.persisted?.session.autostart) &&
+      this.persisted?.session.nativeSession?.sessionId === previousSessionId &&
+      ['stopped', 'failed'].includes(this.persisted?.session.status ?? '');
     const run = async () => {
       this.autoRecoveryTimer = undefined;
       if (this.startPromise) {
         await Promise.allSettled([this.startPromise]);
       }
-      if (
-        this.disposed ||
-        this.operatorStopped ||
-        this.persisted?.operatorStopped ||
-        this.stopSequence !== expectedStopSeq ||
-        this.startPromise ||
-        this.rollingOver ||
-        this.legacyCandidates.length ||
-        !this.persisted?.session.autostart ||
-        this.persisted.session.nativeSession?.sessionId !== previousSessionId ||
-        !['stopped', 'failed'].includes(this.persisted.session.status)
-      ) {
-        return;
-      }
+      if (!canAdmitRecovery()) return;
       await this.audit('auto-recovery', {
         previousSessionId,
         reason: reason ?? 'disconnect',
         attempt: attemptIndex + 1,
       }).catch(() => undefined);
+      // Recheck stop intent, autostart setting, and target identity right after async audit write.
+      if (!canAdmitRecovery()) return;
       await this.startWithPolicy({}, true).catch(async (error) => {
         if (this.disposed) return;
         await this.audit('auto-recovery', {
@@ -1634,9 +1809,20 @@ export class CopilotRuntimeController {
   private startHygieneTimer(): void {
     if (this.hygieneTimer || this.disposed || this.hygieneCheckIntervalMs <= 0) return;
     this.hygieneTimer = setInterval(() => {
-      void this.checkSessionHygiene().catch(() => undefined);
+      void this.checkSessionHygiene().catch((error) => this.reportBackgroundHygieneFailure(error));
     }, this.hygieneCheckIntervalMs);
     this.hygieneTimer.unref?.();
+  }
+  private reportBackgroundHygieneFailure(error: unknown): void {
+    if (this.disposed || isSourceUnavailableError(error) || isNotFoundError(error)) return;
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[copilot] Background session hygiene check failed:', message);
+    void this.audit('rollover', {
+      automatic: true,
+      failed: true,
+      stage: 'hygiene-check',
+      error: message,
+    }).catch(() => undefined);
   }
   private clearAutoRecoveryTimer(): void {
     if (this.autoRecoveryTimer) {
@@ -1750,12 +1936,30 @@ function isNotFoundError(error: unknown): boolean {
   );
 }
 
+function isBusyNativeError(error: unknown): boolean {
+  return Boolean(
+    error && typeof error === 'object' && 'code' in error && error.code === 'NATIVE_SESSION_BUSY',
+  );
+}
+
+function isSourceUnavailableError(error: unknown): boolean {
+  return Boolean(
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    error.code === 'NATIVE_SOURCE_UNAVAILABLE',
+  );
+}
+
 function isActiveNativeTurn(
   info: NativeSessionInfo,
   pendingRequests: readonly NativeSessionEvent[],
+  commands: readonly NativeCommandReceipt[] = [],
 ): boolean {
   return (
-    ['starting', 'running', 'waiting', 'closing'].includes(info.state) || pendingRequests.length > 0
+    ['starting', 'running', 'waiting', 'closing'].includes(info.state) ||
+    pendingRequests.length > 0 ||
+    commands.some((command) => command.queued === true || command.state === 'pending')
   );
 }
 

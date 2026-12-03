@@ -230,8 +230,20 @@ export class FakeCopilotNative {
     this.publish();
     return result;
   }
-  async close(owner: string, id: string): Promise<void> {
+  async close(owner: string, id: string, options?: { ifIdle?: boolean }): Promise<void> {
     const info = await this.inspect(owner, id);
+    if (options?.ifIdle && !['closed', 'failed'].includes(info.state)) {
+      const pending = this.pendingRequestsBySession.get(id) ?? [];
+      const hasQueuedOrPending = [...this.sends.values()].some(
+        (cmd) => cmd.queued === true || cmd.state === 'pending',
+      );
+      if (info.state !== 'idle' || pending.length > 0 || hasQueuedOrPending) {
+        throw Object.assign(
+          new Error('Cannot close native session while a turn, request, or queued input is active'),
+          { code: 'NATIVE_SESSION_BUSY' },
+        );
+      }
+    }
     info.state = 'closed';
     info.processStopped = true;
     this.sessions.set(id, info);
