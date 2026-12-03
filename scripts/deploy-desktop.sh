@@ -238,7 +238,11 @@ find_running_app_pids() {
   if [[ "${physical_prefix}" == /private/* ]]; then
     mac_alias_prefix="${physical_prefix#/private}"
   fi
-  env -u LC_ALL LC_CTYPE=UTF-8 ps -axo pid=,command= 2>/dev/null | LC_ALL=C awk \
+  local ps_locale="C.UTF-8"
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    ps_locale="UTF-8"
+  fi
+  env -u LC_ALL LC_CTYPE="${ps_locale}" ps -eww -o pid=,args= 2>/dev/null | LC_ALL=C awk \
     -v p1="${logical_prefix}" \
     -v p2="${physical_prefix}" \
     -v p3="${mac_alias_prefix}" \
