@@ -14,6 +14,7 @@ import {
   buildSessionListItems,
   buildSessionReadObservations,
   filterStandaloneNativeSessions,
+  isCopilotNativeSession,
   isCopilotSessionActive,
   isLiveNativeSession,
   nativeSessionRouteParams,
@@ -21,6 +22,7 @@ import {
   nativeSessionTitle,
   partitionStandaloneNativeSessions,
   resolveLocalGatewayMachine,
+  resolveNativePickerSessionRoute,
   sessionsEmptyText,
   sessionTransportCounts,
   shouldObserveNativeSessions,
@@ -85,6 +87,31 @@ test('buildCopilotCardModel formats pinned Co-Pilot status, runner/model, and ro
     }),
     { all: 3, native: 1, tmux: 2 },
   );
+
+  const failedWithReason = buildCopilotCardModel(
+    makeCopilotRuntime({
+      status: 'failed',
+      terminalReason:
+        'This Co-Pilot was resumed from another native view. Stop it before starting another.',
+    }),
+    true,
+    false,
+  );
+  assert.equal(failedWithReason.statusLabel, 'failed');
+  assert.equal(failedWithReason.statusTone, 'warn');
+  assert.equal(failedWithReason.active, false);
+  assert.equal(
+    failedWithReason.statusLine,
+    'Co-Pilot is failed · This Co-Pilot was resumed from another native view. Stop it before starting another.',
+  );
+
+  const runningWithStaleReason = buildCopilotCardModel(
+    makeCopilotRuntime({ status: 'running', terminalReason: 'stale reason' }),
+    true,
+    false,
+  );
+  assert.equal(runningWithStaleReason.statusTone, 'ok');
+  assert.equal(runningWithStaleReason.statusLine, 'Co-Pilot is running');
 
   const offline = buildCopilotCardModel(null, false, false);
   assert.equal(offline.statusLabel, 'offline');
@@ -202,6 +229,137 @@ test('filterStandaloneNativeSessions excludes workers and pinned Co-Pilot and ap
   assert.deepEqual(
     partitioned.closed.map((session) => session.id),
     ['failed-1', 'closed-1'],
+  );
+});
+
+test('filterStandaloneNativeSessions deduplicates Co-Pilot nativeSession across every runtime status', () => {
+  const copilotLive = makeNativeSession('copilot-native', {
+    executionNodeId: 'local',
+    runner: 'pi',
+    model: 'localsparks/deepseek',
+    state: 'idle',
+  });
+  const copilotClosed = makeNativeSession('copilot-native', {
+    executionNodeId: 'local',
+    state: 'closed',
+  });
+  const otherSameIdOtherNode = makeNativeSession('copilot-native', {
+    executionNodeId: 'mini',
+    state: 'idle',
+  });
+  const standalone = makeNativeSession('standalone-1', {
+    executionNodeId: 'local',
+    state: 'running',
+  });
+
+  const statuses = [
+    'starting',
+    'running',
+    'reconnecting',
+    'stopping',
+    'stopped',
+    'failed',
+    'ambiguous',
+  ] as const;
+
+  for (const status of statuses) {
+    const runtime = makeCopilotRuntime({
+      status,
+      nativeSession: { sessionId: 'copilot-native', executionNodeId: 'local' },
+      ...(status === 'failed'
+        ? {
+            terminalReason:
+              'This Co-Pilot was resumed from another native view. Stop it before starting another.',
+          }
+        : {}),
+    });
+
+    const filtered = filterStandaloneNativeSessions(
+      [copilotLive, otherSameIdOtherNode, standalone],
+      { projects: [], machines: [] },
+      runtime,
+    );
+    assert.deepEqual(
+      filtered.map((session) => `${session.executionNodeId}:${session.id}`),
+      ['local:standalone-1', 'mini:copilot-native'],
+      `status=${status} must not leak Co-Pilot nativeSession into standalone native list`,
+    );
+
+    const partitioned = partitionStandaloneNativeSessions(
+      [copilotClosed, standalone],
+      { projects: [], machines: [] },
+      runtime,
+    );
+    assert.deepEqual(
+      partitioned.active.map((session) => session.id),
+      ['standalone-1'],
+    );
+    assert.deepEqual(
+      partitioned.closed.map((session) => session.id),
+      [],
+      `status=${status} must not leak closed Co-Pilot nativeSession into closed list`,
+    );
+
+    // Verify transport counts never double-count Co-Pilot + its own native session.
+    const solo = partitionStandaloneNativeSessions(
+      [copilotLive],
+      { projects: [], machines: [] },
+      runtime,
+    );
+    assert.equal(solo.active.length, 0);
+    const counts = sessionTransportCounts({
+      copilotActive: isCopilotSessionActive(runtime),
+      nativeCount: solo.active.length,
+      tmuxCount: 0,
+    });
+    assert.equal(
+      counts.native,
+      isCopilotSessionActive(runtime) ? 1 : 0,
+      `status=${status} must never double-count Co-Pilot`,
+    );
+  }
+
+  // Omitted executionNodeId on copilot.nativeSession defaults to 'local'.
+  const runtimeWithoutNode = makeCopilotRuntime({
+    status: 'failed',
+    nativeSession: { sessionId: 'copilot-native' },
+  });
+  assert.equal(isCopilotNativeSession(copilotLive, runtimeWithoutNode), true);
+  assert.equal(isCopilotNativeSession(otherSameIdOtherNode, runtimeWithoutNode), false);
+  assert.equal(isCopilotNativeSession(standalone, runtimeWithoutNode), false);
+});
+
+test('resolveNativePickerSessionRoute routes Co-Pilot session to Co-Pilot tab and standalone sessions to /native', () => {
+  const copilotSession = makeNativeSession('copilot-native', { executionNodeId: 'local' });
+  const standaloneSession = makeNativeSession('standalone-1', { executionNodeId: 'mini' });
+  const failedCopilot = makeCopilotRuntime({
+    status: 'failed',
+    nativeSession: { sessionId: 'copilot-native', executionNodeId: 'local' },
+  });
+
+  assert.deepEqual(resolveNativePickerSessionRoute(copilotSession, { copilot: failedCopilot }), {
+    pathname: '/(tabs)/copilot',
+  });
+  assert.deepEqual(
+    resolveNativePickerSessionRoute(copilotSession, {
+      copilot: failedCopilot,
+      draft: 'Check status',
+    }),
+    { pathname: '/(tabs)/copilot', params: { draft: 'Check status' } },
+  );
+  assert.deepEqual(resolveNativePickerSessionRoute(standaloneSession, { copilot: failedCopilot }), {
+    pathname: '/native',
+    params: { sessionId: 'standalone-1', executionNodeId: 'mini' },
+  });
+  assert.deepEqual(
+    resolveNativePickerSessionRoute(standaloneSession, {
+      copilot: failedCopilot,
+      draft: 'Hello',
+    }),
+    {
+      pathname: '/native',
+      params: { sessionId: 'standalone-1', executionNodeId: 'mini', draft: 'Hello' },
+    },
   );
 });
 

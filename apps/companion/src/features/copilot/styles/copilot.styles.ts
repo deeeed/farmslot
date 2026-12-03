@@ -195,5 +195,54 @@ export const copilotStyles = StyleSheet.create({
     backgroundColor: colors.statusWarn + '1a',
     borderColor: colors.statusWarn + '66',
   },
+  terminalBanner: {
+    alignItems: 'flex-start',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  terminalBannerBody: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  terminalBannerError: {
+    backgroundColor: colors.statusFail + '16',
+    borderBottomColor: colors.statusFail + '55',
+  },
+  terminalBannerIcon: {
+    marginTop: 1,
+  },
+  terminalBannerMuted: {
+    backgroundColor: colors.bgCard,
+    borderBottomColor: colors.bgCardHover,
+  },
+  terminalBannerReason: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeXs,
+    lineHeight: 17,
+  },
+  terminalBannerScroll: {
+    maxHeight: 84,
+  },
+  terminalBannerTitle: {
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
+  },
+  terminalBannerTitleError: {
+    color: colors.statusFail,
+  },
+  terminalBannerTitleMuted: {
+    color: colors.textPrimary,
+  },
+  terminalBannerTitleWarn: {
+    color: colors.statusWarn,
+  },
+  terminalBannerWarn: {
+    backgroundColor: colors.statusWarn + '16',
+    borderBottomColor: colors.statusWarn + '55',
+  },
   title: { color: colors.textPrimary, fontSize: 24, fontWeight: '900' },
 });

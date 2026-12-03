@@ -408,7 +408,7 @@ function WorkersScreen() {
               </Text>
             ) : null}
             {card.statusLine ? (
-              <Text style={styles.workerStatus} numberOfLines={1}>
+              <Text style={styles.workerStatus} numberOfLines={2}>
                 {card.statusLine}
               </Text>
             ) : null}

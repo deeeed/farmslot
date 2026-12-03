@@ -1,0 +1,1 @@
+- Document `copilot.memory.get`, `copilot.memory.set`, and `copilot.memory.append` in the generated Gateway API reference.

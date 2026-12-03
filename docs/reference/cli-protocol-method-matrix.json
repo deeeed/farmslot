@@ -280,6 +280,18 @@
       "surface": "na",
       "note": "Command Center copilot surface (web UI)."
     },
+    "copilot.memory.append": {
+      "surface": "rpc-only",
+      "note": "Shared Co-Pilot opt-in MEMORY.md curation is client-neutral; use `farmslot rpc copilot.memory.append [json]` until a typed CLI lifecycle command is promoted."
+    },
+    "copilot.memory.get": {
+      "surface": "rpc-only",
+      "note": "Shared Co-Pilot opt-in MEMORY.md configuration is client-neutral; use `farmslot rpc copilot.memory.get` until a typed CLI lifecycle command is promoted."
+    },
+    "copilot.memory.set": {
+      "surface": "rpc-only",
+      "note": "Shared Co-Pilot opt-in MEMORY.md configuration is client-neutral; use `farmslot rpc copilot.memory.set [json]` until a typed CLI lifecycle command is promoted."
+    },
     "copilot.soul.get": {
       "surface": "rpc-only",
       "note": "Shared Co-Pilot SOUL.md configuration is client-neutral; use `farmslot rpc copilot.soul.get` until a typed CLI lifecycle command is promoted."

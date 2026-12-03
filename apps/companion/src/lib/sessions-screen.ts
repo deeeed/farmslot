@@ -6,7 +6,7 @@ import type {
 } from '@farmslot/protocol';
 import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
-import { copilotStatusLine } from '../features/copilot/copilot-status';
+import { copilotStatusLine, copilotTerminalNotice } from '../features/copilot/copilot-status';
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
 
 import type { LabelledReadObservation } from './resource-read-status';
@@ -68,6 +68,17 @@ export function isCopilotSessionActive(
   return ['starting', 'running', 'reconnecting'].includes(runtime.status);
 }
 
+export function isCopilotNativeSession(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null,
+): boolean {
+  const copilotTarget = copilot?.nativeSession;
+  if (!copilotTarget) return false;
+  const copilotNode = copilotTarget.executionNodeId || 'local';
+  const sessionNode = session.executionNodeId || 'local';
+  return session.id === copilotTarget.sessionId && sessionNode === copilotNode;
+}
+
 export function resolveLocalGatewayMachine(
   slots: readonly Pick<SlotStatus, 'machine' | 'health'>[] | undefined,
 ): string | undefined {
@@ -87,15 +98,20 @@ export function buildCopilotCardModel(
       ? 'ok'
       : runtime?.status === 'reconnecting' ||
           runtime?.status === 'stopping' ||
-          runtime?.status === 'ambiguous'
+          runtime?.status === 'ambiguous' ||
+          runtime?.status === 'failed'
         ? 'warn'
         : 'muted';
   const modelLine = runtime
     ? [runtime.runner, runtime.model, runtime.effort].filter(Boolean).join(' · ')
     : '';
+  const baseStatusLine = copilotStatusLine(runtime, connected, loading);
+  const terminalReason = copilotTerminalNotice(runtime)?.reason;
+  const statusLine =
+    terminalReason && baseStatusLine ? `${baseStatusLine} · ${terminalReason}` : baseStatusLine;
   return {
     title: 'Co-Pilot',
-    statusLine: copilotStatusLine(runtime, connected, loading),
+    statusLine,
     modelLine,
     statusLabel,
     statusTone,
@@ -111,25 +127,17 @@ export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): 
 export function filterStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
-  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null,
   localGatewayMachine?: string,
   options?: { includeClosed?: boolean },
 ): NativeSessionInfo[] {
   const includeClosed = options?.includeClosed ?? false;
   const normalized = normalizeFilters(filters);
-  const copilotTarget = isCopilotSessionActive(copilot) ? copilot?.nativeSession : undefined;
-  const copilotNode = copilotTarget?.executionNodeId ?? 'local';
   return sessions
     .filter((session) => {
       if (session.workerManaged) return false;
       if (!includeClosed && !isLiveNativeSession(session)) return false;
-      if (
-        copilotTarget &&
-        session.id === copilotTarget.sessionId &&
-        session.executionNodeId === copilotNode
-      ) {
-        return false;
-      }
+      if (isCopilotNativeSession(session, copilot)) return false;
       if (normalized.machines.length > 0) {
         const matchesNode = normalized.machines.includes(session.executionNodeId);
         const matchesLocalGateway =
@@ -146,7 +154,7 @@ export function filterStandaloneNativeSessions(
 export function partitionStandaloneNativeSessions(
   sessions: readonly NativeSessionInfo[],
   filters: GlobalFilters,
-  copilot?: Pick<CopilotRuntimeSession, 'status' | 'nativeSession'> | null,
+  copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null,
   localGatewayMachine?: string,
 ): { active: NativeSessionInfo[]; closed: NativeSessionInfo[] } {
   const all = filterStandaloneNativeSessions(sessions, filters, copilot, localGatewayMachine, {
@@ -179,6 +187,34 @@ export function nativeSessionRouteParams(
   return {
     sessionId: session.id,
     executionNodeId: session.executionNodeId,
+  };
+}
+
+export type NativePickerSessionRoute =
+  | { pathname: '/(tabs)/copilot'; params?: { draft: string } }
+  | {
+      pathname: '/native';
+      params: { sessionId: string; executionNodeId: string; draft?: string };
+    };
+
+export function resolveNativePickerSessionRoute(
+  session: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>,
+  options?: {
+    copilot?: Pick<CopilotRuntimeSession, 'nativeSession'> | null;
+    draft?: string;
+  },
+): NativePickerSessionRoute {
+  if (isCopilotNativeSession(session, options?.copilot)) {
+    return options?.draft
+      ? { pathname: '/(tabs)/copilot', params: { draft: options.draft } }
+      : { pathname: '/(tabs)/copilot' };
+  }
+  return {
+    pathname: '/native',
+    params: {
+      ...nativeSessionRouteParams(session),
+      ...(options?.draft ? { draft: options.draft } : {}),
+    },
   };
 }
 

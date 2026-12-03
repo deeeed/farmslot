@@ -11,8 +11,11 @@ import {
 } from '../../src/client-cache/index.js';
 import { Methods } from '../../src/rpc/registry.js';
 
-/** Raw operator-authored SOUL.md stays memory-only so it is never copied into browser offline storage. */
-const MEMORY_ONLY_REGISTERED_READS = new Set<string>([Methods.COPILOT_SOUL_GET]);
+/** Raw operator-authored SOUL.md and opt-in MEMORY.md stay memory-only so they are never copied into browser offline storage. */
+const MEMORY_ONLY_REGISTERED_READS = new Set<string>([
+  Methods.COPILOT_SOUL_GET,
+  Methods.COPILOT_MEMORY_GET,
+]);
 
 test('every registered read is persisted and bounded (ADR-071 Amendment 2)', () => {
   for (const [method, registered] of Object.entries(RESOURCE_QUERY_DEFINITIONS)) {
