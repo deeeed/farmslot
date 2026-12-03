@@ -28,6 +28,7 @@ import {
 } from '@farmslot/protocol';
 
 import { inferArtifactPurpose } from '../core/index.js';
+import { resolveHarnessProfile } from '../runners/registry.js';
 
 import { blindTrialEligibility } from './blind-inputs.js';
 
@@ -613,6 +614,41 @@ async function captureEvalPackage(
     : currentPackage.templateProvenance
       ? portableTemplateProvenance(currentPackage.templateProvenance)
       : undefined;
+  const harnessProfile =
+    run.harnessProfile ??
+    (run.metrics.runner ? resolveHarnessProfile(run.metrics.runner) : undefined) ??
+    currentPackage.harnessProfile;
+  const resolvedRequestedModel =
+    currentPackage.axes.model ??
+    (run.metrics.model && run.metrics.model !== 'unknown'
+      ? { name: run.metrics.model }
+      : undefined);
+  const resolvedActualModel =
+    run.metrics.actualModel && run.metrics.actualModel !== 'unknown'
+      ? { name: run.metrics.actualModel }
+      : currentPackage.axes.actualModel;
+  const resolvedRunnerAxis = run.metrics.runner
+    ? { name: run.metrics.runner }
+    : currentPackage.axes.runner;
+  const finalizedAxes: EvalPackageAxes = {
+    ...currentPackage.axes,
+    ...(resolvedRunnerAxis ? { runner: resolvedRunnerAxis } : {}),
+    ...(resolvedRequestedModel ? { model: resolvedRequestedModel } : {}),
+    ...(resolvedActualModel ? { actualModel: resolvedActualModel } : {}),
+    ...(portableProvenance
+      ? {
+          template: {
+            ...currentPackage.axes.template,
+            path: portableProvenance.templatePath,
+            name:
+              currentPackage.axes.template?.name ??
+              portableProvenance.templateName.replace(/\.md$/, ''),
+            hash: portableProvenance.contentHash,
+            ref: portableProvenance.projectRepoHeadSha ?? currentPackage.axes.template?.ref,
+          },
+        }
+      : {}),
+  };
   return {
     ...currentPackage,
     comparisonEligibility: blindTrialEligibility(link.blind),
@@ -624,21 +660,9 @@ async function captureEvalPackage(
     runId: run.id,
     familyId: run.familyId,
     diff,
-    axes: portableProvenance
-      ? {
-          ...currentPackage.axes,
-          template: {
-            ...currentPackage.axes.template,
-            path: portableProvenance.templatePath,
-            name:
-              currentPackage.axes.template?.name ??
-              portableProvenance.templateName.replace(/\.md$/, ''),
-            hash: portableProvenance.contentHash,
-            ref: portableProvenance.projectRepoHeadSha ?? currentPackage.axes.template?.ref,
-          },
-        }
-      : currentPackage.axes,
+    axes: finalizedAxes,
     templateProvenance: portableProvenance,
+    ...(harnessProfile ? { harnessProfile } : {}),
     visualEvidence,
     validationEvidence,
     evidenceRequirements: finalizeEvidenceRequirements(currentPackage.evidenceRequirements, {
@@ -805,6 +829,9 @@ export async function finalizeEvalResultPackageForRun(
       comparisonEligibility: finalized.comparisonEligibility,
       packagePath: link.packagePath,
       completedAt: new Date().toISOString(),
+      ...((finalized.harnessProfile ?? trial.harnessProfile)
+        ? { harnessProfile: finalized.harnessProfile ?? trial.harnessProfile }
+        : {}),
       missingData: finalized.missingData,
     };
   });

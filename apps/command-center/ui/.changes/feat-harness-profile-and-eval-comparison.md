@@ -1,0 +1,1 @@
+- Add the Dispatch harness capability strip under the selected runner and `(Harness × Model)` grouping, badges, and harness filters in Command Center Evals.

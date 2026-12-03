@@ -12,7 +12,11 @@ import type {
   RunListRow,
   WorkerTemplateOption,
 } from '@farmslot/protocol';
-import { evalTaskProfileFlow, isTerminalRunStatus } from '@farmslot/protocol';
+import {
+  evalTaskProfileFlow,
+  isTerminalRunStatus,
+  resolveEvalHarnessIdentity,
+} from '@farmslot/protocol';
 import { defaultModelForRunner, modelsForRunner } from '@farmslot/review-dispatch';
 
 import {
@@ -360,6 +364,7 @@ export function packageProjectionFromManifest(
     runId: pkg.runId,
     source: pkg.source,
     axes: pkg.axes,
+    ...(pkg.harnessProfile ? { harnessProfile: pkg.harnessProfile } : {}),
     comparisonEligibility: pkg.comparisonEligibility,
     status: pkg.status,
     diff: pkg.diff,
@@ -663,6 +668,7 @@ export function packageRowsForEvalCockpit(input: {
         runId: trial.runId,
         candidateStrategyFingerprint: strategy?.candidateStrategyFingerprint,
         axes: strategy?.axes,
+        ...(trial.harnessProfile ? { harnessProfile: trial.harnessProfile } : {}),
         status: 'draft',
         diff: {
           source: 'unavailable',
@@ -713,4 +719,88 @@ export function packageRowsForEvalCockpit(input: {
     else rows.push(row);
   }
   return rows;
+}
+
+export interface EvalPackageHarnessModel {
+  harnessId: string;
+  harnessLabel: string;
+  inferred: boolean;
+  extensionVersion?: string;
+  model: string;
+  groupKey: string;
+}
+
+export function evalPackageHarnessModel(row: PackageRow): EvalPackageHarnessModel {
+  const harness = resolveEvalHarnessIdentity({
+    harnessProfile: row.harnessProfile,
+    runner: row.axes?.runner?.name,
+  });
+  const model = row.axes?.actualModel?.name ?? row.axes?.model?.name ?? 'model —';
+  const extensionVersion = row.harnessProfile?.extensionVersion;
+  const harnessDisplay = extensionVersion ? `${harness.id} v${extensionVersion}` : harness.id;
+  return {
+    harnessId: harness.id,
+    harnessLabel: harness.label,
+    inferred: harness.inferred,
+    ...(extensionVersion ? { extensionVersion } : {}),
+    model,
+    groupKey: `${harnessDisplay} × ${model}`,
+  };
+}
+
+export interface EvalPackageHarnessModelGroup {
+  groupKey: string;
+  harnessId: string;
+  harnessLabel: string;
+  inferred: boolean;
+  extensionVersion?: string;
+  model: string;
+  rows: PackageRow[];
+}
+
+export function filterPackageRowsByHarness(
+  rows: readonly PackageRow[],
+  harnessFilter: string,
+): PackageRow[] {
+  const trimmed = harnessFilter.trim();
+  if (!trimmed) return [...rows];
+  return rows.filter(
+    (row) => row.role === 'reference' || evalPackageHarnessModel(row).harnessId === trimmed,
+  );
+}
+
+export function groupPackageRowsByHarnessModel(
+  rows: readonly PackageRow[],
+): EvalPackageHarnessModelGroup[] {
+  const groups = new Map<string, EvalPackageHarnessModelGroup>();
+  for (const row of rows) {
+    const hm = evalPackageHarnessModel(row);
+    const key =
+      row.role === 'reference'
+        ? 'reference'
+        : `${hm.groupKey}\0${hm.inferred ? 'inferred' : 'recorded'}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      groups.set(key, {
+        groupKey: row.role === 'reference' ? 'Reference' : hm.groupKey,
+        harnessId: row.role === 'reference' ? 'reference' : hm.harnessId,
+        harnessLabel: row.role === 'reference' ? 'Reference' : hm.harnessLabel,
+        inferred: row.role === 'reference' ? false : hm.inferred,
+        ...(hm.extensionVersion ? { extensionVersion: hm.extensionVersion } : {}),
+        model: row.role === 'reference' ? 'baseline' : hm.model,
+        rows: [row],
+      });
+    }
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.harnessId === 'reference') return -1;
+    if (b.harnessId === 'reference') return 1;
+    return (
+      a.model.localeCompare(b.model) ||
+      a.harnessId.localeCompare(b.harnessId) ||
+      (a.extensionVersion ?? '').localeCompare(b.extensionVersion ?? '')
+    );
+  });
 }

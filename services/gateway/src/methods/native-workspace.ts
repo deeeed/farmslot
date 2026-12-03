@@ -17,6 +17,7 @@ import {
   DEFAULT_COPILOT_RUNNER,
   getRunnerDefinition,
   KNOWN_RUNNERS,
+  resolveHarnessProfile,
   runnerModelNodeBlocker,
   runnerSupportsNativeTaskReuse,
 } from '../runners/registry.js';
@@ -116,6 +117,7 @@ export async function nativeCatalog(
         return [
           {
             runner: definition.id,
+            harnessProfile: resolveHarnessProfile(definition.id),
             ...(definition.nativeOnly ? { nativeOnly: true } : {}),
             supportsWorkers: allowWorkers && runnerSupportsNativeTaskReuse(definition.id),
             supportsQueuedWorkers: allowWorkers && runnerSupportsNativeTaskReuse(definition.id),

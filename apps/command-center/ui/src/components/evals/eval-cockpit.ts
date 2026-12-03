@@ -11,7 +11,13 @@ import type {
   ResultPackageManifest,
   RunListRow,
 } from '@farmslot/protocol';
-import { EVAL_BENCH_VIEW, evalTaskProfileFlow, Methods } from '@farmslot/protocol';
+import {
+  EVAL_BENCH_VIEW,
+  EVAL_PACKAGE_GROUP,
+  EVAL_PACKAGE_HARNESS,
+  evalTaskProfileFlow,
+  Methods,
+} from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 import { defaultModelForRunner } from '@farmslot/review-dispatch';
 
@@ -936,7 +942,17 @@ export class EvalCockpit extends EvalCockpitState {
       renderCaseBrowser: () => this._renderCaseBrowser(),
       renderCandidateMatrix: () => this._renderCandidateMatrix(),
       renderOperationalSummary: () => this._renderOperationalSummary(),
-      renderPackageMatrix: () => renderEvalCockpitPackageMatrix(this._packageRows()),
+      renderPackageMatrix: () =>
+        renderEvalCockpitPackageMatrix(this._packageRows(), {
+          harnessFilter: this._benchView.state.get(EVAL_PACKAGE_HARNESS),
+          groupByHarnessModel: this._benchView.state.get(EVAL_PACKAGE_GROUP) !== 'model',
+          onHarnessFilterChange: (harnessId) => {
+            this._benchView.state.set(EVAL_PACKAGE_HARNESS, harnessId);
+          },
+          onGroupByChange: (grouped) => {
+            this._benchView.state.set(EVAL_PACKAGE_GROUP, grouped ? 'harness-model' : 'model');
+          },
+        }),
     });
   }
 

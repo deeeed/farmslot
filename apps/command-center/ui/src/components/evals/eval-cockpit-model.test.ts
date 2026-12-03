@@ -24,8 +24,12 @@ import {
   capGroupIdForDataset,
   datasetIdForSelectedCases,
   defaultRows,
+  evalPackageHarnessModel,
+  filterPackageRowsByHarness,
+  groupPackageRowsByHarnessModel,
   manualEvalProjectOptions,
   manualEvalProjectValue,
+  packageProjectionFromManifest,
   packageRowsForEvalCockpit,
   queuedEvalItemsForCapGroup,
   sanitizeCandidateRows,
@@ -568,4 +572,108 @@ test('sanitizeCandidateRows keeps a restored model for a valid runner before vis
   assert.equal(row.model, 'gpt-6-luna');
   const [unsafe] = sanitizeCandidateRows([{ id: 'candidate-b', runner: 'codex', model: '--yolo' }]);
   assert.equal(unsafe.model, defaultRows()[0].model);
+});
+
+test('eval package helpers group and filter candidate packages by Harness × Model with legacy fallback', () => {
+  const piStockPkg = makePackage({
+    packageId: 'pkg-pi-stock',
+    role: 'candidate',
+    axes: { runner: { name: 'pi' }, model: { name: 'DeepSeek-V4.1-Flash' } },
+    harnessProfile: {
+      id: 'pi-stock',
+      runner: 'pi',
+      label: 'Pi (Stock)',
+      capabilities: {
+        subagents: false,
+        planMode: false,
+        compactionGuard: false,
+        structuredTools: true,
+        mcp: false,
+        nativeChat: true,
+      },
+    },
+  });
+  const piExtPkg = makePackage({
+    packageId: 'pkg-pi-ext',
+    role: 'candidate',
+    axes: { runner: { name: 'pi' }, model: { name: 'DeepSeek-V4.1-Flash' } },
+    harnessProfile: {
+      id: 'pi-farmslot-v1',
+      runner: 'pi',
+      label: 'Pi (Farmslot v1)',
+      extensionVersion: '1.0.0',
+      capabilities: {
+        subagents: true,
+        planMode: true,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: false,
+        nativeChat: true,
+      },
+    },
+  });
+  const piExtV2Pkg = makePackage({
+    packageId: 'pkg-pi-ext-v2',
+    role: 'candidate',
+    axes: { runner: { name: 'pi' }, actualModel: { name: 'DeepSeek-V4.1-Flash' } },
+    harnessProfile: {
+      id: 'pi-farmslot-v1',
+      runner: 'pi',
+      label: 'Pi (Farmslot v1)',
+      extensionVersion: '1.1.0',
+      capabilities: {
+        subagents: true,
+        planMode: false,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: false,
+        nativeChat: true,
+      },
+    },
+  });
+  const legacyPkg = makePackage({
+    packageId: 'pkg-legacy',
+    role: 'candidate',
+    axes: { runner: { name: 'claude' }, model: { name: 'sonnet' } },
+  });
+
+  const rows = [
+    packageProjectionFromManifest(makePackage({ packageId: 'pkg-ref', role: 'reference' }), {
+      label: 'reference',
+    }),
+    packageProjectionFromManifest(piStockPkg, { label: 'pi stock' }),
+    packageProjectionFromManifest(piExtPkg, { label: 'pi farmslot' }),
+    packageProjectionFromManifest(piExtV2Pkg, { label: 'pi farmslot v2' }),
+    packageProjectionFromManifest(legacyPkg, { label: 'legacy claude' }),
+  ];
+
+  assert.equal(evalPackageHarnessModel(rows[1]).groupKey, 'pi-stock × DeepSeek-V4.1-Flash');
+  assert.equal(
+    evalPackageHarnessModel(rows[2]).groupKey,
+    'pi-farmslot-v1 v1.0.0 × DeepSeek-V4.1-Flash',
+  );
+  assert.equal(
+    evalPackageHarnessModel(rows[3]).groupKey,
+    'pi-farmslot-v1 v1.1.0 × DeepSeek-V4.1-Flash',
+  );
+  assert.equal(evalPackageHarnessModel(rows[4]).harnessId, 'claude-official');
+  assert.equal(evalPackageHarnessModel(rows[4]).inferred, true);
+
+  const grouped = groupPackageRowsByHarnessModel(rows);
+  assert.deepEqual(
+    grouped.map((g) => g.groupKey),
+    [
+      'Reference',
+      'pi-farmslot-v1 v1.0.0 × DeepSeek-V4.1-Flash',
+      'pi-farmslot-v1 v1.1.0 × DeepSeek-V4.1-Flash',
+      'pi-stock × DeepSeek-V4.1-Flash',
+      'claude-official × sonnet',
+    ],
+  );
+
+  const onlyExt = filterPackageRowsByHarness(rows, 'pi-farmslot-v1');
+  assert.deepEqual(
+    onlyExt.map((row) => row.packageId),
+    ['pkg-ref', 'pkg-pi-ext', 'pkg-pi-ext-v2'],
+  );
 });

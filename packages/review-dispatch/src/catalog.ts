@@ -198,10 +198,12 @@ export function catalogWithVisibleModels(
                 ...(state.retainedModel ? [state.retainedModel] : []),
               ]),
             ];
+      const harnessProfile = state.harnessProfile ?? option.harnessProfile;
       return {
         ...option,
         defaultModel: state.defaultModel || null,
         models: ids.map((id) => option.models.find((model) => model.id === id) ?? { id }),
+        ...(harnessProfile ? { harnessProfile } : {}),
       };
     }),
   };
@@ -218,6 +220,7 @@ export function catalogWithRunnerModels(
         ? option
         : {
             ...option,
+            ...(result.harnessProfile ? { harnessProfile: result.harnessProfile } : {}),
             models: result.models.map((model) => {
               const group = runnerModelProviderLabel(model.id);
               return {
@@ -244,10 +247,12 @@ export function catalogForNativeRunners(
   return {
     runners: runners.map((native) => {
       const option = catalog.runners.find((entry) => entry.id === native.runner);
+      const harnessProfile = native.harnessProfile ?? option?.harnessProfile;
       return {
         id: native.runner,
         allowCustomModels: option?.allowCustomModels ?? true,
         defaultModel: nativeRunnerDefaultModel(native, executionNodeId) || null,
+        ...(harnessProfile ? { harnessProfile } : {}),
         // A host that omits PI effort uses the shared PI default.
         defaultEffort:
           native.defaultEffort !== undefined

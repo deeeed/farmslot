@@ -1073,10 +1073,12 @@ export async function evalTrialStart(
     templateProvenance: templateResolution.provenance ?? null,
   });
 
+  const resolvedHarnessProfile = run.harnessProfile;
   const candidatePackage = await writeResultPackageManifest(candidatePackagePath, {
     ...candidatePackageDraft,
     runId: run.id,
     familyId: run.familyId,
+    ...(resolvedHarnessProfile ? { harnessProfile: resolvedHarnessProfile } : {}),
   });
   const candidateStrategy: CandidateStrategy = {
     strategyId,
@@ -1095,6 +1097,7 @@ export async function evalTrialStart(
     packageHash: candidatePackage.packageHash,
     packagePath: candidatePackagePath,
     startedAt: run.createdAt,
+    ...(resolvedHarnessProfile ? { harnessProfile: resolvedHarnessProfile } : {}),
     missingData: candidatePackage.missingData,
   };
   const updatedEvalExperimentManifest: EvalExperimentManifest = {

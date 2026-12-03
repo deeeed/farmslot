@@ -9,7 +9,9 @@ import {
   EVAL_BENCH_TAB,
   type EvalBenchComparison,
   type EvalBenchResult,
+  formatHarnessModelLabel,
   Methods,
+  resolveEvalHarnessIdentity,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -145,12 +147,17 @@ export class EvalBenchComparisonView extends LitElement {
               this.setTrials(next, ids[1] === next ? '' : ids[1]);
             }}
           >
-            ${choices.map(
-              (t) =>
-                html`<option value=${t.runId} .selected=${ids[0] === t.runId}>
-                  ${t.model} · ${t.route} · ${t.effort} · ${t.runId.slice(0, 8)}
-                </option>`,
-            )}
+            ${choices.map((t) => {
+              const harness = resolveEvalHarnessIdentity({
+                harnessProfile: t.harnessProfile,
+                runner: t.runner,
+                route: t.route,
+              });
+              return html`<option value=${t.runId} .selected=${ids[0] === t.runId}>
+                ${formatHarnessModelLabel(harness.id, t.model)} · ${t.route} · ${t.effort} ·
+                ${t.runId.slice(0, 8)}
+              </option>`;
+            })}
           </select></label
         >
         <label
@@ -160,12 +167,17 @@ export class EvalBenchComparisonView extends LitElement {
             <option value="" .selected=${!ids[1]}>None</option>
             ${choices
               .filter((t) => t.runId !== ids[0])
-              .map(
-                (t) =>
-                  html`<option value=${t.runId} .selected=${ids[1] === t.runId}>
-                    ${t.model} · ${t.route} · ${t.effort} · ${t.runId.slice(0, 8)}
-                  </option>`,
-              )}
+              .map((t) => {
+                const harness = resolveEvalHarnessIdentity({
+                  harnessProfile: t.harnessProfile,
+                  runner: t.runner,
+                  route: t.route,
+                });
+                return html`<option value=${t.runId} .selected=${ids[1] === t.runId}>
+                  ${formatHarnessModelLabel(harness.id, t.model)} · ${t.route} · ${t.effort} ·
+                  ${t.runId.slice(0, 8)}
+                </option>`;
+              })}
           </select></label
         >
       </div>

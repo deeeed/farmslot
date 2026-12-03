@@ -40,6 +40,7 @@ import {
   DEFAULT_PI_MODEL,
   DEFAULT_RUNNER,
   type ExecResult,
+  type HarnessProfile,
   isPiThinkingLevel,
   isReviewerWindowName,
   type NativeResultSchema,
@@ -334,6 +335,8 @@ export interface RunnerDefinition {
    */
   modelCatalog?: RunnerModelCatalogSource;
   id: string;
+  /** Truthful default harness identity and capabilities for this runner. */
+  harnessProfile?: HarnessProfile;
   defaultLaunchMode: 'interactive' | 'exec';
   /** A command launched directly in a role pane does not need interactive shell startup time. */
   roleWindowStartupSettleMs?: number;
@@ -506,6 +509,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
     usesObservabilityBundle: true,
     supportsInitialPromptArg: true,
     id: 'claude',
+    harnessProfile: {
+      id: 'claude-official',
+      runner: 'claude',
+      label: 'Claude Code',
+      capabilities: {
+        subagents: true,
+        planMode: true,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
     blindModelEnvironment: () => [
       'ANTHROPIC_API_KEY',
       'ANTHROPIC_BASE_URL',
@@ -577,6 +593,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
     reviewResumeEnvironment: () => ['CODEX_HOME'],
     usesObservabilityBundle: true,
     id: 'codex',
+    harnessProfile: {
+      id: 'codex-official',
+      runner: 'codex',
+      label: 'Codex CLI',
+      capabilities: {
+        subagents: true,
+        planMode: true,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
     debriefModelRoute: codexDebriefRoute,
     blindModelEnvironment: () => [
       'OPENAI_API_KEY',
@@ -656,6 +685,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
     ],
     usesObservabilityBundle: true,
     id: 'cursor',
+    harnessProfile: {
+      id: 'cursor-official',
+      runner: 'cursor',
+      label: 'Cursor Agent',
+      capabilities: {
+        subagents: true,
+        planMode: true,
+        compactionGuard: false,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
     blindModelEnvironment: () => ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
     sessionContinuation: {
       native: true,
@@ -733,6 +775,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
     reviewResumeEnvironment: () => ['GROK_HOME', 'GROK_BASE_URL', 'XAI_BASE_URL'],
     usesObservabilityBundle: true,
     id: 'grok',
+    harnessProfile: {
+      id: 'grok-official',
+      runner: 'grok',
+      label: 'Grok',
+      capabilities: {
+        subagents: false,
+        planMode: false,
+        compactionGuard: false,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
     blindModelEnvironment: () => ['GROK_API_KEY', 'XAI_API_KEY'],
     sessionContinuation: {
       native: true,
@@ -788,6 +843,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
     usesObservabilityBundle: true,
     reviewObservabilityDir: (taskDir) => path.posix.join(taskDir, '.observability'),
     id: 'pi',
+    harnessProfile: {
+      id: 'pi-stock',
+      runner: 'pi',
+      label: 'Pi (Stock)',
+      capabilities: {
+        subagents: false,
+        planMode: false,
+        compactionGuard: false,
+        structuredTools: true,
+        mcp: false,
+        nativeChat: true,
+      },
+    },
     debriefModelRoute: piDebriefRoute,
     debriefText: projectPiDebriefText,
     blindModelEnvironment: (model, environment) => {
@@ -877,6 +945,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
       'XDG_STATE_HOME',
     ],
     id: 'opencode',
+    harnessProfile: {
+      id: 'opencode-official',
+      runner: 'opencode',
+      label: 'OpenCode',
+      capabilities: {
+        subagents: true,
+        planMode: false,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: true,
+        nativeChat: true,
+      },
+    },
     blindModelEnvironment: (model) => blindProviderEnvironment(model ?? ''),
     sessionContinuation: { native: true, terminal: null },
     nativeTransport: 'opencode-acp',
@@ -916,6 +997,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
   },
   none: {
     id: 'none',
+    harnessProfile: {
+      id: 'none',
+      runner: 'none',
+      label: 'None',
+      capabilities: {
+        subagents: false,
+        planMode: false,
+        compactionGuard: false,
+        structuredTools: false,
+        mcp: false,
+        nativeChat: false,
+      },
+    },
     sessionContinuation: { native: false, terminal: null },
     defaultLaunchMode: 'exec',
     processMatchers: [],
@@ -945,6 +1039,19 @@ export const KNOWN_RUNNERS: Record<string, RunnerDefinition> = {
   },
   scripted: {
     id: 'scripted',
+    harnessProfile: {
+      id: 'scripted',
+      runner: 'scripted',
+      label: 'Scripted',
+      capabilities: {
+        subagents: false,
+        planMode: false,
+        compactionGuard: false,
+        structuredTools: false,
+        mcp: false,
+        nativeChat: false,
+      },
+    },
     sessionContinuation: { native: false, terminal: null },
     deliverPrompt: async (options) =>
       (await import('./scripted-session.js')).deliverScriptedPrompt(options),
@@ -989,6 +1096,19 @@ KNOWN_RUNNERS['claude-acp'] = {
   sessionUsageProvider: KNOWN_RUNNERS.claude.sessionUsageProvider,
   sessionContinuation: { native: true, terminal: null },
   id: 'claude-acp',
+  harnessProfile: {
+    id: 'claude-acp',
+    runner: 'claude-acp',
+    label: 'Claude ACP',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
   nativeTransport: 'acp',
   nativeOnly: true,
   nativeChoices: {
@@ -1010,6 +1130,19 @@ KNOWN_RUNNERS.antigravity = {
   // Terminal capabilities fail closed; the native ACP adapter owns launch, progress, cancellation, and resume.
   ...KNOWN_RUNNERS.none,
   id: 'antigravity',
+  harnessProfile: {
+    id: 'antigravity-official',
+    runner: 'antigravity',
+    label: 'Antigravity',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
   // The native journal is the transcript: the ACP adapter records each turn's usage there.
   sessionUsageProvider: runnerSessionUsageProviders.get('antigravity') ?? null,
   reviewResumeEnvironment: () => ['HOME', 'FARMSLOT_AGY_EXECUTABLE'],
@@ -1170,6 +1303,96 @@ export function runnerDefaultSafetyTier(runnerId?: string | null): SafetyTier {
 export function runnerDefaultModel(runnerId?: string | null): string | null {
   if (!isKnownRunner(runnerId)) return null;
   return getRunnerDefinition(runnerId).defaultModel;
+}
+
+export interface ResolveHarnessProfileOptions {
+  /** Explicit override indicating an active `@farmslot/pi-extension` (`pi-farmslot-v1`) loaded by the launcher. */
+  piExtensionActive?: boolean;
+  /** Explicit version string for the active `@farmslot/pi-extension`. */
+  piExtensionVersion?: string;
+  /** Optional explicit harness profile id (`pi-farmslot-v1` or `pi-stock`) supplied by the launch adapter. */
+  harnessProfileId?: string;
+  /** Optional capability overrides declared by an active extension/adapter. */
+  capabilities?: Partial<HarnessProfile['capabilities']>;
+}
+
+const PI_FARMSLOT_V1_DEFAULT_VERSION = '1.0.0';
+
+function cloneHarnessProfile(
+  profile: HarnessProfile,
+  definition?: RunnerDefinition,
+): HarnessProfile {
+  return {
+    id: profile.id,
+    runner: profile.runner,
+    label: profile.label,
+    ...(profile.extensionVersion !== undefined
+      ? { extensionVersion: profile.extensionVersion }
+      : {}),
+    capabilities: {
+      ...profile.capabilities,
+      ...(definition ? { nativeChat: Boolean(definition.nativeTransport) } : {}),
+    },
+  };
+}
+
+function isPiFarmslotExtensionActive(opts: ResolveHarnessProfileOptions | undefined): boolean {
+  const requestedId = opts?.harnessProfileId?.trim().toLowerCase();
+  if (requestedId === 'pi-stock') return false;
+  if (requestedId === 'pi-farmslot-v1' || requestedId === '@farmslot/pi-extension') return true;
+  return opts?.piExtensionActive === true;
+}
+
+/**
+ * Resolve the deterministic harness capability snapshot for a runner from the
+ * registry definition and any active launch-adapter extension state.
+ * Never infers unwired capabilities from ambient environment variables.
+ */
+export function resolveHarnessProfile(
+  runner: string | null | undefined,
+  opts?: ResolveHarnessProfileOptions,
+): HarnessProfile {
+  const normalized = normalizeRunner(runner);
+  const definition = isKnownRunner(normalized) ? getRunnerDefinition(normalized) : undefined;
+  if (normalized === 'pi' && isPiFarmslotExtensionActive(opts)) {
+    const version = opts?.piExtensionVersion?.trim() || PI_FARMSLOT_V1_DEFAULT_VERSION;
+    const supportsPlanMode = definition?.nativeChoices?.modes.includes('plan') ?? false;
+    return {
+      id: 'pi-farmslot-v1',
+      runner: 'pi',
+      label: 'Pi (Farmslot v1)',
+      extensionVersion: version,
+      capabilities: {
+        subagents: true,
+        planMode: supportsPlanMode,
+        compactionGuard: true,
+        structuredTools: true,
+        mcp: false,
+        nativeChat: Boolean(definition?.nativeTransport),
+        ...opts?.capabilities,
+      },
+    };
+  }
+  if (definition?.harnessProfile) {
+    const cloned = cloneHarnessProfile(definition.harnessProfile, definition);
+    return opts?.capabilities
+      ? { ...cloned, capabilities: { ...cloned.capabilities, ...opts.capabilities } }
+      : cloned;
+  }
+  return {
+    id: `${normalized}-custom`,
+    runner: normalized,
+    label: normalized,
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: false,
+      mcp: false,
+      nativeChat: Boolean(definition?.nativeTransport),
+      ...opts?.capabilities,
+    },
+  };
 }
 
 /**

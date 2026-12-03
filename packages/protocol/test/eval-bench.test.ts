@@ -79,3 +79,100 @@ test('different routes and efforts stay separate and missing costs produce no sa
     null,
   );
 });
+
+test('rollup separates same model across harnesses in harness-model mode and merges in model mode', () => {
+  const piStock = {
+    id: 'pi-stock',
+    runner: 'pi',
+    label: 'Pi (Stock)',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: true,
+      mcp: false,
+      nativeChat: true,
+    },
+  };
+  const piFarmslot = {
+    id: 'pi-farmslot-v1',
+    runner: 'pi',
+    label: 'Pi (Farmslot v1)',
+    extensionVersion: '1.0.0',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: false,
+      nativeChat: true,
+    },
+  };
+  const trials = [
+    trial({
+      runId: 'run-stock',
+      model: 'DeepSeek-V4.1-Flash',
+      modelId: 'localsparks/deepseek-v4.1-flash',
+      route: 'local',
+      effort: 'medium',
+      harnessProfile: piStock,
+      verdict: 'PARTIAL',
+    }),
+    trial({
+      runId: 'run-ext',
+      model: 'DeepSeek-V4.1-Flash',
+      modelId: 'localsparks/deepseek-v4.1-flash',
+      route: 'local',
+      effort: 'medium',
+      harnessProfile: piFarmslot,
+      verdict: 'MATCHES-REF',
+    }),
+  ];
+
+  const byHarnessModel = evalBenchRollups(trials, { groupBy: 'harness-model' });
+  assert.equal(byHarnessModel.length, 2);
+  assert.deepEqual(
+    byHarnessModel.map((row) => [row.harnessId, row.solved, row.scored]),
+    [
+      ['pi-farmslot-v1', 1, 1],
+      ['pi-stock', 0, 1],
+    ],
+  );
+
+  const byModel = evalBenchRollups(trials, { groupBy: 'model' });
+  assert.equal(byModel.length, 1);
+  assert.equal(byModel[0].harnessId, 'multiple');
+  assert.equal(byModel[0].solved, 1);
+  assert.equal(byModel[0].scored, 2);
+
+  // Distinct extension versions under the same harness id stay separate in harness-model mode
+  // and report mixed versions rather than the first receipt's version in model mode.
+  const versionedTrials = [
+    trial({
+      runId: 'run-ext-v1',
+      model: 'DeepSeek-V4.1-Flash',
+      modelId: 'localsparks/deepseek-v4.1-flash',
+      route: 'local',
+      effort: 'medium',
+      harnessProfile: piFarmslot,
+    }),
+    trial({
+      runId: 'run-ext-v2',
+      model: 'DeepSeek-V4.1-Flash',
+      modelId: 'localsparks/deepseek-v4.1-flash',
+      route: 'local',
+      effort: 'medium',
+      harnessProfile: { ...piFarmslot, extensionVersion: '1.1.0' },
+    }),
+  ];
+  const byVersion = evalBenchRollups(versionedTrials, { groupBy: 'harness-model' });
+  assert.equal(byVersion.length, 2);
+  assert.deepEqual(
+    byVersion.map((row) => row.harnessProfile?.extensionVersion),
+    ['1.0.0', '1.1.0'],
+  );
+  const mergedVersions = evalBenchRollups(versionedTrials, { groupBy: 'model' });
+  assert.equal(mergedVersions.length, 1);
+  assert.equal(mergedVersions[0].harnessProfile, undefined);
+  assert.match(mergedVersions[0].harnessLabel ?? '', /mixed versions/);
+});

@@ -6,6 +6,7 @@ import type {
   ExecutionTemplateCatalogOption,
   ExecutionTemplateOptions,
   FlowType,
+  HarnessProfile,
   PressureAdmissionDecision,
   ProfileFitSuggestion,
   QueueItem,
@@ -100,6 +101,7 @@ interface DispatchWizardViewContext {
   reviewPicker: ReviewDispatchViewModel;
   reviewsChanged: () => void;
   executionPicker: ReviewDispatchViewModel;
+  harnessProfiles?: Readonly<Record<string, HarnessProfile>>;
   executionChanged: () => void;
   publicationReviewQaPreset: string | null | undefined;
   runnerOptions: readonly string[];
@@ -238,6 +240,7 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
                   ? nothing
                   : renderTaskTemplateSelector(ctx),
               executionPicker: ctx.executionPicker,
+              harnessProfiles: ctx.harnessProfiles,
               executionChanged: ctx.executionChanged,
               workflowControls: ctx.workflowControls,
               skipPrepare: ctx.skipPrepare,

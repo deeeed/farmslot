@@ -30,6 +30,7 @@ import {
   isKnownRunner,
   KNOWN_RUNNERS,
   normalizeRunner,
+  resolveHarnessProfile,
   runnerArgumentValueIsSafe,
   runnerSupportsModel,
 } from '../runners/registry.js';
@@ -118,7 +119,12 @@ export async function runnerModelCatalog(
   params: unknown,
   interest?: RunnerModelCatalogReadInterest,
 ): Promise<RunnerModelCatalogResult> {
-  return catalogObservation.read(runnerParam(params), interest);
+  const runner = runnerParam(params);
+  const result = await catalogObservation.read(runner, interest);
+  return {
+    ...result,
+    harnessProfile: resolveHarnessProfile(runner),
+  };
 }
 
 export function wakeRunnerModelCatalogObservation(): Promise<void> {

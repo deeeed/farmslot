@@ -4,6 +4,7 @@ import {
   isSkillsSourceOverrideProvenance,
   type SkillsSourceOverrideProvenance,
 } from './execution-templates.js';
+import { type HarnessProfile, isHarnessProfile } from './harness-profile.js';
 import { type QaProfileSelection, validateQaConfig } from './qa.js';
 import {
   type FamilyDiffProvenance,
@@ -426,6 +427,8 @@ export interface ResultPackageManifest {
   metrics?: ResultPackageMetrics;
   templateProvenance?: PortableTemplateProvenance;
   harnessLifecycle?: EvalHarnessLifecycle;
+  /** Deterministic harness capability snapshot stamped for this eval result package. */
+  harnessProfile?: HarnessProfile;
   missingData: string[];
   comparisonEligibility?: EvalComparisonEligibility;
 }
@@ -476,6 +479,8 @@ export interface ExperimentTrial {
   packagePath?: string;
   startedAt?: string;
   completedAt?: string;
+  /** Deterministic harness capability snapshot stamped when this trial ran. */
+  harnessProfile?: HarnessProfile;
   missingData: string[];
   comparisonEligibility?: EvalComparisonEligibility;
 }
@@ -514,6 +519,8 @@ export interface ResultPackageProjection {
   sourceBacklinks?: EvalPackageSourceBacklink[];
   candidateStrategyFingerprint?: string;
   axes?: EvalPackageAxes;
+  /** Deterministic harness capability snapshot when recorded on the package or trial. */
+  harnessProfile?: HarnessProfile;
   status: ResultPackageStatus;
   diff: FamilyDiffProvenance;
   metrics?: ResultPackageMetrics;
@@ -1013,6 +1020,7 @@ export function isResultPackageManifest(value: unknown): value is ResultPackageM
     return false;
   if (value.harnessLifecycle != null && !isEvalHarnessLifecycle(value.harnessLifecycle))
     return false;
+  if (value.harnessProfile != null && !isHarnessProfile(value.harnessProfile)) return false;
   return (
     Array.isArray(value.missingData) &&
     value.missingData.every((entry) => typeof entry === 'string')
@@ -1087,6 +1095,7 @@ function isExperimentTrial(value: unknown): value is ExperimentTrial {
     isOptionalString(value.packagePath) &&
     isOptionalString(value.startedAt) &&
     isOptionalString(value.completedAt) &&
+    (value.harnessProfile == null || isHarnessProfile(value.harnessProfile)) &&
     Array.isArray(value.missingData) &&
     value.missingData.every((entry) => typeof entry === 'string')
   );

@@ -65,3 +65,33 @@ test('a native run is refused at creation, before a slot is found, when its runn
     /Runner has no native transport: scripted/,
   );
 });
+
+test('buildRunRecord stamps deterministic harnessProfile when runner is known and defers otherwise', () => {
+  const piRun = buildRunRecord({
+    flowType: 'dev',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-PI',
+    runner: 'pi',
+  });
+  assert.equal(piRun.harnessProfile?.runner, 'pi');
+  assert.ok(
+    piRun.harnessProfile?.id === 'pi-stock' || piRun.harnessProfile?.id === 'pi-farmslot-v1',
+  );
+
+  const claudeRun = buildRunRecord({
+    flowType: 'dev',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-CLAUDE',
+    runner: 'claude',
+  });
+  assert.equal(claudeRun.harnessProfile?.id, 'claude-official');
+  assert.equal(claudeRun.harnessProfile?.capabilities.subagents, true);
+  assert.equal(claudeRun.harnessProfile?.capabilities.mcp, true);
+
+  const deferredRun = buildRunRecord({
+    flowType: 'dev',
+    project: 'fixture',
+    ticketOrPr: 'HARNESS-DEFERRED',
+  });
+  assert.equal(deferredRun.harnessProfile, undefined);
+});

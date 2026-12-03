@@ -70,6 +70,7 @@ async function experimentManifestProjection(
     trialId?: string;
     candidateStrategyFingerprint?: string;
     axes?: ResultPackageProjection['axes'];
+    harnessProfile?: ResultPackageProjection['harnessProfile'];
     source?: EvalPackageSource;
   }): Promise<void> => {
     const fallback = (
@@ -90,6 +91,7 @@ async function experimentManifestProjection(
       sourceBacklinks: sourceBacklinksForSource(source),
       candidateStrategyFingerprint: input.candidateStrategyFingerprint,
       axes: input.axes,
+      ...(input.harnessProfile ? { harnessProfile: input.harnessProfile } : {}),
       comparisonEligibility: { status: 'invalid', reason: missingReason },
       status: 'draft',
       diff: {
@@ -164,7 +166,10 @@ async function experimentManifestProjection(
       source: pkg.source,
       sourceBacklinks: sourceBacklinksForSource(pkg.source),
       candidateStrategyFingerprint: input.candidateStrategyFingerprint,
-      axes: input.axes ?? pkg.axes,
+      axes: pkg.axes ? { ...input.axes, ...pkg.axes } : input.axes,
+      ...((pkg.harnessProfile ?? input.harnessProfile)
+        ? { harnessProfile: pkg.harnessProfile ?? input.harnessProfile }
+        : {}),
       comparisonEligibility: evalComparisonEligibility({ ...pkg, role: input.role }),
       status: pkg.status,
       diff: pkg.diff,
@@ -203,6 +208,7 @@ async function experimentManifestProjection(
       runId: trial.runId,
       candidateStrategyFingerprint: strategy?.candidateStrategyFingerprint,
       axes: strategy?.axes,
+      harnessProfile: trial.harnessProfile,
     });
   }
 

@@ -128,6 +128,7 @@ import {
   nativeProfileAllowedSlots,
 } from '../runners/native/worker-profile.js';
 import {
+  resolveHarnessProfile,
   runnerDefaultSafetyTier,
   runnerModelNodeBlocker,
   runnerModelNodePreference,
@@ -2770,7 +2771,11 @@ async function findSlotAttempt(
   // dispatch and chained runs see a concrete posture.
   const tierUpdate =
     run.safetyTier === undefined ? { safetyTier: runnerDefaultSafetyTier(resolvedRunner) } : {};
-  updateRun(runId, { metrics: metricsUpdate, ...tierUpdate });
+  const harnessProfileUpdate =
+    !run.harnessProfile || run.harnessProfile.runner !== resolvedRunner
+      ? { harnessProfile: resolveHarnessProfile(resolvedRunner) }
+      : {};
+  updateRun(runId, { metrics: metricsUpdate, ...tierUpdate, ...harnessProfileUpdate });
 
   return {
     inputs,

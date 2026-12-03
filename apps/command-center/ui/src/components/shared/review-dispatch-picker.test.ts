@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
-import { catalogWithRunnerModels, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
+import {
+  catalogWithRunnerModels,
+  catalogWithVisibleModels,
+  ReviewDispatchViewModel,
+} from '@farmslot/review-dispatch';
 
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 Object.defineProperty(globalThis, 'location', {
@@ -355,4 +359,75 @@ test('a gate row with an unavailable session stays visible in WARM and explains 
     /data-testid="review-dispatch-note">Cannot resume this review: the retained reviewer belongs to a different slot/,
   );
   assert.equal(picker.viewModel.canInvoke('request-review'), false);
+});
+
+test('dispatch renders capability strip chips from gateway harnessProfile metadata', () => {
+  const picker = new ReviewDispatchPicker();
+  const vm = new ReviewDispatchViewModel({
+    context: { allowedActions: ['dispatch'] },
+    sequence: [{ runner: 'pi', model: null, effort: null, mode: 'cold' }],
+  });
+  vm.setCatalog(
+    catalogWithVisibleModels(vm.catalog, [
+      {
+        runner: 'pi',
+        defaultModel: 'localsparks/deepseek-v4.1-flash',
+        defaultConfigured: false,
+        configured: false,
+        models: [],
+        pickerModels: [],
+        harnessProfile: {
+          id: 'pi-stock',
+          runner: 'pi',
+          label: 'Pi (Stock)',
+          capabilities: {
+            subagents: false,
+            planMode: false,
+            compactionGuard: false,
+            structuredTools: true,
+            mcp: false,
+            nativeChat: true,
+          },
+        },
+      },
+      {
+        runner: 'claude',
+        defaultModel: 'sonnet',
+        defaultConfigured: false,
+        configured: false,
+        models: ['sonnet'],
+        pickerModels: ['sonnet'],
+        harnessProfile: {
+          id: 'claude-official',
+          runner: 'claude',
+          label: 'Claude Code',
+          capabilities: {
+            subagents: true,
+            planMode: true,
+            compactionGuard: true,
+            structuredTools: true,
+            mcp: true,
+            nativeChat: true,
+          },
+        },
+      },
+    ]),
+  );
+  picker.viewModel = vm;
+
+  const piHtml = markup(picker.render());
+  assert.match(piHtml, /data-testid="dispatch-harness-capabilities"/);
+  assert.match(piHtml, /data-harness-profile-id=pi-stock/);
+  assert.match(piHtml, />Single-threaded</);
+  assert.match(piHtml, />No subagents</);
+  assert.match(piHtml, />No plan mode</);
+  assert.match(piHtml, />No compaction guard</);
+
+  vm.setRunner(vm.rows[0].id, 'claude');
+  const claudeHtml = markup(picker.render());
+  assert.match(claudeHtml, /data-harness-profile-id=claude-official/);
+  assert.match(claudeHtml, />Subagents</);
+  assert.match(claudeHtml, />Plan mode</);
+  assert.match(claudeHtml, />Compaction</);
+  assert.match(claudeHtml, />MCP</);
 });
