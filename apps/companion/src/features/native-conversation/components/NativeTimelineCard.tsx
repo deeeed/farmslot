@@ -57,6 +57,8 @@ interface NativeTimelineCardProps {
   onToggleThinking?: (entryKey: number, nextOpen: boolean) => void;
   /** Whether an unfinished tool entry belongs to a turn/session that is still live. */
   toolLive?: boolean;
+  /** Whether tool disclosures default open (enabled in verbose display mode). */
+  defaultToolExpanded?: boolean;
   /** Per-turn telemetry attached to the turn's assistant (or fallback status) entry. */
   turnUsage?: NativeTurnUsage;
   /** On the proposal Implement is offered on (`nativeImplementableKey`); gets the plan text. */
@@ -107,6 +109,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
   thinkingOpen = false,
   onToggleThinking,
   toolLive,
+  defaultToolExpanded = false,
   turnUsage,
   onImplement,
   implementing = false,
@@ -126,7 +129,7 @@ export const NativeTimelineCard = memo(function NativeTimelineCard({
 }: NativeTimelineCardProps) {
   const [expanded, setExpanded] = useViewChoice(
     entry.kind === 'tool'
-      ? viewToggleField('messages', nativeToolDisclosureKey(entry.key), false)
+      ? viewToggleField('messages', nativeToolDisclosureKey(entry.key), defaultToolExpanded)
       : viewToggleField('panels', `native-entry:${entry.key}`, entry.kind === 'plan' && planOpen),
   );
   const [raw, setRaw] = useViewToggle(`native-raw:${entry.key}`);

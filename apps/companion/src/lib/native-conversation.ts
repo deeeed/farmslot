@@ -1,6 +1,7 @@
 import type {
   NativeCommandReceipt,
   NativeSessionEvent,
+  NativeSessionInfo,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
 import {
@@ -11,6 +12,12 @@ import {
   type NativeTimelineRow,
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
+
+import {
+  buildQuietTimelineRows,
+  type NativeDisplayMode,
+  type NativeQuietTurnItem,
+} from './native-display-mode';
 
 /**
  * Input is open for an open conversation this account may drive, while its history and run follow
@@ -52,6 +59,7 @@ export function nativeRetryAvailable(receipt: NativeCommandReceipt | undefined):
  */
 export type NativeTranscriptItem =
   | NativeTimelineRow
+  | NativeQuietTurnItem
   | { kind: 'pending'; commandId: string }
   | { kind: 'request'; event: NativeSessionEvent };
 
@@ -82,11 +90,49 @@ export function nativeTranscriptList(
   return { items, openFolds };
 }
 
+/**
+ * Mode-aware conversation cells:
+ * - `standard` / `verbose`: delegates to `nativeTranscriptList` with caller's `foldIsOpen`.
+ * - `quiet`: collapses thinking, tool, and work rows into one expandable `quiet-turn` pill per turn.
+ */
+export function nativeTranscriptListForMode(
+  rows: readonly NativeTimelineRow[],
+  options: {
+    mode: NativeDisplayMode;
+    foldIsOpen: (key: number) => boolean;
+    expandedQuietTurns: ReadonlySet<string>;
+    sessionState?: NativeSessionInfo['state'];
+    pendingCommandId: string | undefined;
+    requests: readonly NativeSessionEvent[];
+  },
+): NativeTranscriptList {
+  if (options.mode !== 'quiet') {
+    return nativeTranscriptList(
+      rows,
+      options.foldIsOpen,
+      options.pendingCommandId,
+      options.requests,
+    );
+  }
+  const items: NativeTranscriptItem[] = buildQuietTimelineRows(
+    rows,
+    options.expandedQuietTurns,
+    options.sessionState,
+  );
+  if (options.pendingCommandId !== undefined) {
+    items.push({ kind: 'pending', commandId: options.pendingCommandId });
+  }
+  for (const event of options.requests) items.push({ kind: 'request', event });
+  return { items, openFolds: new Set() };
+}
+
 /** A cell's key: the key each of these always had in the conversation. */
 export function nativeTranscriptItemKey(item: NativeTranscriptItem): string {
   switch (item.kind) {
     case 'work':
       return `work:${item.key}`;
+    case 'quiet-turn':
+      return item.turnKey;
     case 'entry':
       return String(item.key);
     case 'pending':
