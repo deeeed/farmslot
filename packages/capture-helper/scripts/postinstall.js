@@ -26,7 +26,10 @@ if (isMonorepoWorkspace(root) && !process.env.CAPTURE_HELPER_FORCE_BUILD) {
 }
 
 if (process.platform === 'linux') {
-  buildLinuxGrabber(root);
+  const ok = buildLinuxGrabber(root);
+  if (process.env.CAPTURE_HELPER_FORCE_BUILD && !ok) {
+    process.exit(1);
+  }
   process.exit(0);
 }
 
@@ -87,24 +90,24 @@ process.exit(outcome.exitCode || 1);
 function buildLinuxGrabber(rootDir) {
   const out = join(rootDir, 'native', 'x11-grabber');
   const src = join(rootDir, 'src', 'linux', 'x11-grabber.c');
-  if (existsSync(out)) return;
+  if (existsSync(out)) return true;
 
   if (!existsSync(src)) {
     console.warn(`capture-helper: grabber source missing at ${src}; Linux capture unavailable.`);
-    return;
+    return false;
   }
   if (spawnSync('gcc', ['--version'], { stdio: 'ignore' }).status !== 0) {
     console.warn(
       'capture-helper: gcc not found. Install build deps:\n  sudo apt install -y gcc ffmpeg libx11-dev libxcomposite-dev libxdamage-dev libxfixes-dev libxext-dev',
     );
-    return;
+    return false;
   }
   const header = '/usr/include/X11/extensions/Xcomposite.h';
   if (!existsSync(header)) {
     console.warn(
       'capture-helper: X11 development headers missing. Install:\n  sudo apt install -y libx11-dev libxcomposite-dev libxdamage-dev libxfixes-dev libxext-dev',
     );
-    return;
+    return false;
   }
 
   mkdirSync(dirname(out), { recursive: true });
@@ -113,11 +116,12 @@ function buildLinuxGrabber(rootDir) {
   });
   if (build.status !== 0) {
     console.warn('capture-helper: failed to compile x11-grabber; Linux capture unavailable.');
-    return;
+    return false;
   }
   if (spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status !== 0) {
     console.warn(
       'capture-helper: ffmpeg not found (required on Linux). Install: sudo apt install -y ffmpeg',
     );
   }
+  return existsSync(out);
 }

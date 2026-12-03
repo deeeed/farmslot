@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const { spawn } = require('node:child_process');
-const { existsSync, readFileSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { existsSync, readFileSync, realpathSync, writeFileSync } = require('node:fs');
+const { dirname, join, resolve } = require('node:path');
 const os = require('node:os');
 const https = require('node:https');
 const {
@@ -82,18 +82,51 @@ function dispatch(executable, executableArgs) {
   }
 }
 
+function safeRealpath(target) {
+  try {
+    return realpathSync(target);
+  } catch {
+    return resolve(target);
+  }
+}
+
+function unwrapCandidate(target) {
+  const real = safeRealpath(target);
+  if (real.endsWith(`${join('bin', 'capture-helper.js')}`)) {
+    return join(dirname(dirname(real)), 'native', 'capture-helper');
+  }
+  return target;
+}
+
+function isWrapperShimPath(target) {
+  if (target.endsWith(join('node_modules', '.bin', 'capture-helper'))) return true;
+  return safeRealpath(target).endsWith(join('bin', 'capture-helper.js'));
+}
+
 function resolveDarwinBinary() {
   const packageNative = join(ROOT, 'native', 'capture-helper');
+  const packageNativeReal = safeRealpath(packageNative);
   const packageAssessment = assessNativeBinary(ROOT, packageNative);
 
-  for (const { key, path } of envOverrideCandidates()) {
-    const overrideAssessment = path === packageNative ? packageAssessment : binaryWorks(path);
-    if (overrideAssessment.ok) return { ok: true, path };
+  for (const { key, path: rawPath } of envOverrideCandidates()) {
+    const candidate = unwrapCandidate(rawPath);
+    const isBundledAlias = safeRealpath(candidate) === packageNativeReal;
+    const overrideAssessment = isBundledAlias
+      ? packageAssessment
+      : isWrapperShimPath(candidate)
+        ? {
+            ok: false,
+            reason: 'invalid_output',
+            path: candidate,
+            detail: 'wrapper shim cannot self-invoke',
+          }
+        : binaryWorks(candidate);
+    if (overrideAssessment.ok) return { ok: true, path: candidate };
     if (packageAssessment.ok) {
       return {
         ok: true,
         path: packageNative,
-        staleOverride: { key, path, assessment: overrideAssessment },
+        staleOverride: { key, path: rawPath, assessment: overrideAssessment },
       };
     }
     return {
@@ -118,9 +151,12 @@ function resolveDarwinBinary() {
   ];
 
   let lastAssessment = packageAssessment;
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
-    const assessment = binaryWorks(candidate);
+  for (const rawCandidate of candidates) {
+    if (!existsSync(rawCandidate)) continue;
+    const candidate = unwrapCandidate(rawCandidate);
+    if (isWrapperShimPath(candidate)) continue;
+    const assessment =
+      safeRealpath(candidate) === packageNativeReal ? packageAssessment : binaryWorks(candidate);
     if (assessment.ok) return { ok: true, path: candidate };
     lastAssessment = assessment;
   }

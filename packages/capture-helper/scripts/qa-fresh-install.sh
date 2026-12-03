@@ -10,7 +10,15 @@ PKG_VERSION="$(node -p "require('./package.json').version")"
 TGZ_PREFIX="$(printf '%s' "$PKG_NAME" | sed 's/^@//; s|/|-|g')"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/capture-helper-qa-XXXXXX")"
-cleanup() { rm -rf "$WORK"; }
+LAST_LOG=""
+cleanup() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ -n "$LAST_LOG" ] && [ -f "$LAST_LOG" ]; then
+    echo "--- failing log: $(basename "$LAST_LOG") ---" >&2
+    tail -n 60 "$LAST_LOG" >&2
+  fi
+  rm -rf "$WORK"
+}
 trap cleanup EXIT
 
 pass=0
@@ -20,7 +28,8 @@ ok() { pass=$((pass + 1)); echo "PASS: $*"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $*" >&2; }
 
 note "build universal native + sign"
-bash scripts/build.sh >"${WORK}/build.log" 2>&1
+LAST_LOG="${WORK}/build.log"
+bash scripts/build.sh >"$LAST_LOG" 2>&1
 lipo -info native/capture-helper | grep -q 'x86_64' && lipo -info native/capture-helper | grep -q 'arm64' \
   && ok "universal binary (arm64 + x86_64)" || bad "not universal"
 test -f native/capture-helper.sha256 && ok "checksum sidecar present" || bad "missing checksum sidecar"
@@ -79,7 +88,9 @@ fi
 note "farmslot resolution"
 FSLOT="${FARMSLOT_ROOT:-$(cd "$ROOT/../.." && pwd)}"
 if [ -f "${FSLOT}/scripts/lib/capture-helper.sh" ]; then
-  RESOLVED="$(. "${FSLOT}/scripts/lib/capture-helper.sh" && FARMSLOT_CAPTURE_HELPER_REPO_ROOT="" resolve_capture_helper_bin)"
+  EMPTY_HOME="${WORK}/empty-home"
+  mkdir -p "$EMPTY_HOME"
+  RESOLVED="$(HOME="$EMPTY_HOME" FARMSLOT_CAPTURE_HELPER_REPO_ROOT="" bash -c ". '${FSLOT}/scripts/lib/capture-helper.sh' && resolve_capture_helper_bin")"
   if [ "$RESOLVED" = "$NATIVE" ]; then
     ok "farmslot resolve_capture_helper_bin -> isolated npm native"
   else

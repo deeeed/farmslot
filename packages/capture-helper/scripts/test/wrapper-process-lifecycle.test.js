@@ -143,6 +143,7 @@ test('wrapper honors external CAPTURE_HELPER_PATH even when bundled checksum dif
     return;
   }
   const root = mkdtempSync(join(tmpdir(), 'capture-helper-override-'));
+  let child;
   try {
     mkdirSync(join(root, 'bin'), { recursive: true });
     mkdirSync(join(root, 'native'), { recursive: true });
@@ -168,7 +169,7 @@ test('wrapper honors external CAPTURE_HELPER_PATH even when bundled checksum dif
     writeFileSync(external, '#!/bin/sh\nprintf \'{"version":"external-override"}\\n\'\n');
     chmodSync(external, 0o755);
 
-    const child = spawn(
+    child = spawn(
       process.execPath,
       [join(root, 'bin', 'capture-helper.js'), 'version', '--no-update-check'],
       {
@@ -189,6 +190,9 @@ test('wrapper honors external CAPTURE_HELPER_PATH even when bundled checksum dif
     assert.deepEqual(exit, { code: 0, signal: null });
     assert.match(stdout, /external-override/);
   } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });

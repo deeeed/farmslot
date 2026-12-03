@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +330,18 @@ const packages = [
         return `${pkg.name} strict publish must run on macOS so the signed universal native binary is bundled.`;
       }
       const binaryPath = path.join('packages/capture-helper', 'native/capture-helper');
+      const checksumPath = path.join('packages/capture-helper', 'native/capture-helper.sha256');
+      if (!existsSync(binaryPath) || !existsSync(checksumPath)) {
+        return `${pkg.name} strict publish requires built native/capture-helper and native/capture-helper.sha256.`;
+      }
+      const expectedHash = readFileSync(checksumPath, 'utf8').trim().split(/\s+/)[0];
+      if (!/^[0-9a-f]{64}$/i.test(expectedHash)) {
+        return `${pkg.name} native/capture-helper.sha256 must contain a valid 64-char SHA256 digest.`;
+      }
+      const actualHash = createHash('sha256').update(readFileSync(binaryPath)).digest('hex');
+      if (actualHash !== expectedHash.toLowerCase()) {
+        return `${pkg.name} native/capture-helper.sha256 (${expectedHash}) does not match native/capture-helper (${actualHash}).`;
+      }
       const archs = spawnSync('lipo', ['-archs', binaryPath], { encoding: 'utf8' });
       const archText = archs.status === 0 ? archs.stdout.trim() : '';
       if (!archText.includes('arm64') || !archText.includes('x86_64')) {
@@ -341,7 +354,12 @@ const packages = [
       if (ver.status !== 0) {
         return `${pkg.name} native/capture-helper version --json failed: ${ver.stderr || ver.stdout}`;
       }
-      const parsed = JSON.parse(ver.stdout);
+      let parsed;
+      try {
+        parsed = JSON.parse(ver.stdout);
+      } catch {
+        return `${pkg.name} native/capture-helper version --json returned invalid JSON.`;
+      }
       if (parsed.version !== pkg.version) {
         return `${pkg.name} native/capture-helper reports version ${parsed.version}, expected ${pkg.version} (sync BuildInfo.swift before publishing).`;
       }

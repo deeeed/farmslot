@@ -71,7 +71,7 @@ enum ActiveRecordingPaths {
     }
 }
 
-private func removeExistingRegularFile(
+private func assertNotDirectory(
     atPath path: String,
     label: String,
     fm: FileManager,
@@ -82,7 +82,18 @@ private func removeExistingRegularFile(
     if isDir.boolValue {
         throw makeError("\(label) is a directory: \(path)")
     }
-    try fm.removeItem(atPath: path)
+}
+
+private func removeExistingRegularFile(
+    atPath path: String,
+    label: String,
+    fm: FileManager,
+    makeError: (String) -> CaptureError = { CaptureError.recordFailed($0) }
+) throws {
+    try assertNotDirectory(atPath: path, label: label, fm: fm, makeError: makeError)
+    if fm.fileExists(atPath: path) {
+        try fm.removeItem(atPath: path)
+    }
 }
 
 func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
@@ -107,8 +118,10 @@ func runRecord(_ config: Config, session: SessionIO) async throws -> Int32 {
     if !fm.fileExists(atPath: outputDir) {
         try fm.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
     }
-    try removeExistingRegularFile(atPath: outputURL.path, label: "output path", fm: fm)
     let priorTiming = outputURL.path + ".timing.json"
+    try assertNotDirectory(atPath: outputURL.path, label: "output path", fm: fm)
+    try assertNotDirectory(atPath: priorTiming, label: "timing sidecar path", fm: fm)
+    try removeExistingRegularFile(atPath: outputURL.path, label: "output path", fm: fm)
     try removeExistingRegularFile(atPath: priorTiming, label: "timing sidecar path", fm: fm)
 
     let source: RecordSource
