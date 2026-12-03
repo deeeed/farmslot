@@ -8,6 +8,7 @@ export const green = (t: string) => wrap('0;32', t);
 export const red = (t: string) => wrap('0;31', t);
 export const yellow = (t: string) => wrap('0;33', t);
 export const cyan = (t: string) => wrap('0;36', t);
+export const magenta = (t: string) => wrap('0;35', t);
 export const dim = (t: string) => wrap('2', t);
 export const bold = (t: string) => wrap('1', t);
 export const boldRed = (t: string) => wrap('1;31', t);

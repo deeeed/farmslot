@@ -8,6 +8,9 @@ import { resolve as resolvePath } from 'node:path';
 import type { Command } from 'commander';
 
 import {
+  type CopilotRuntimeSession,
+  type CopilotStartResult,
+  type CopilotStatusResult,
   Events,
   Methods,
   type NativeApprovalMode,
@@ -29,7 +32,7 @@ import {
   type ResourceCacheConnection,
 } from '@farmslot/protocol/client-cache';
 
-import { bold, cyan, dim, green, red, yellow } from '../colors.js';
+import { bold, cyan, dim, green, magenta, red, yellow } from '../colors.js';
 import { type CommandContext, resolveContext } from '../context.js';
 import { createEmitter } from '../envelope.js';
 import type { GatewayClient, GatewayConnection } from '../gateway-client.js';
@@ -37,15 +40,25 @@ import type { OutputContext } from '../output.js';
 import { TableRenderer } from '../table.js';
 
 import {
+  buildChatSessionList,
   type ChatPendingRequestSummary,
   chatSessionScopeKey,
   type ChatSessionSummary,
   type ChatTurnSummary,
   type ChatWaitOutcome,
+  copilotExecutionNodeId,
+  copilotStatusUnavailableError,
+  copilotStoppedError,
   describeSendReceipt,
   evaluateChatWaitState,
+  formatCopilotStartError,
   formatInteractiveCardsPlainText,
   isActiveNativeSession,
+  isCopilotRuntimeReady,
+  isCopilotStatusUnsupportedError,
+  isCopilotTargetAlias,
+  isObservationChangedError,
+  matchesCopilotNativeSession,
   projectChatTurns,
   resolveChatTarget,
   sanitizeTerminalText,
@@ -142,6 +155,98 @@ async function fetchSessions(
   );
 }
 
+export type CopilotRuntimeLookupResult =
+  | { kind: 'ok'; session: CopilotRuntimeSession }
+  | { kind: 'unsupported' }
+  | { kind: 'error'; error: Error };
+
+/**
+ * Query `copilot.status`, distinguishing unsupported gateways from transient/real errors
+ * and retrying once on transient `RESOURCE_OBSERVATION_CHANGED` checkout churn.
+ */
+export async function fetchCopilotRuntimeResult(
+  client: Pick<GatewayClient, 'call'>,
+): Promise<CopilotRuntimeLookupResult> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await client.call<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+      if (result?.session) return { kind: 'ok', session: result.session };
+      return { kind: 'unsupported' };
+    } catch (err) {
+      if (isCopilotStatusUnsupportedError(err)) return { kind: 'unsupported' };
+      if (attempt === 0 && isObservationChangedError(err)) continue;
+      return { kind: 'error', error: err instanceof Error ? err : new Error(String(err)) };
+    }
+  }
+  return { kind: 'error', error: new Error('copilot.status failed') };
+}
+
+/**
+ * Best-effort `copilot.status` lookup for list/picker enrichment. Intentionally scoped
+ * to list/picker and explicit `copilot` alias commands (ordinary standalone-target commands
+ * skip it so they never pay for gateway checkout/workload inspection).
+ */
+export async function fetchCopilotRuntime(
+  client: Pick<GatewayClient, 'call'>,
+): Promise<CopilotRuntimeSession | undefined> {
+  const result = await fetchCopilotRuntimeResult(client);
+  return result.kind === 'ok' ? result.session : undefined;
+}
+
+/**
+ * Fail-closed `copilot.status` lookup when the user explicitly targets the reserved `copilot`
+ * alias: falls back to legacy name lookup ONLY when the gateway definitively lacks the RPC,
+ * and surfaces timeouts / transient errors instead of routing to a standalone session named `copilot`.
+ */
+async function resolveCopilotForAlias(
+  client: Pick<GatewayClient, 'call'>,
+): Promise<CopilotRuntimeSession | undefined> {
+  const result = await fetchCopilotRuntimeResult(client);
+  if (result.kind === 'ok') return result.session;
+  if (result.kind === 'unsupported') return undefined;
+  throw copilotStatusUnavailableError(result.error);
+}
+
+/**
+ * Start or reconnect Co-Pilot using the gateway's safe default contract (`copilot.start({})`):
+ * preserves an already-approved matching dangerous launch when valid, otherwise launches sandboxed,
+ * and never fabricates or bypasses a dangerous typed-phrase confirmation.
+ */
+export async function startCopilotSession(
+  client: Pick<GatewayClient, 'call'>,
+  copilot?: CopilotRuntimeSession,
+): Promise<{ session: NativeSessionInfo; copilot: CopilotRuntimeSession }> {
+  let result: CopilotStartResult;
+  try {
+    result = await client.call<CopilotStartResult>(Methods.COPILOT_START, {});
+  } catch (err) {
+    throw formatCopilotStartError(err, copilot);
+  }
+  if (!result.nativeSession) {
+    throw formatCopilotStartError(
+      new Error(
+        result.session.terminalReason ??
+          'Gateway did not return a native session for Co-Pilot after start.',
+      ),
+      result.session,
+    );
+  }
+  return { session: result.nativeSession, copilot: result.session };
+}
+
+function assertCopilotNodeMatch(copilot: CopilotRuntimeSession, node: string | undefined): void {
+  const copilotNode = copilotExecutionNodeId(copilot);
+  if (node && node !== copilotNode) {
+    throw Object.assign(
+      new Error(`Co-Pilot runs on execution node '${copilotNode}', not '${node}'.`),
+      {
+        code: 'CHAT_TARGET_NOT_FOUND',
+        userAction: `Omit --node or pass --node ${copilotNode} to target Co-Pilot.`,
+      },
+    );
+  }
+}
+
 export async function listChatSessions(
   client: Pick<GatewayClient, 'call'>,
   options: { all?: boolean; node?: string } = {},
@@ -149,15 +254,18 @@ export async function listChatSessions(
   sessions: ChatSessionSummary[];
   unavailableExecutionNodes?: NativeSessionListResult['unavailableExecutionNodes'];
 }> {
-  const [inventory, slotMap] = await Promise.all([
+  const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
+    fetchCopilotRuntime(client),
   ]);
-  const filtered = options.all
-    ? inventory.sessions
-    : inventory.sessions.filter(isActiveNativeSession);
   return {
-    sessions: filtered.map((session) => summarizeChatSession(session, slotMap)),
+    sessions: buildChatSessionList(inventory.sessions, {
+      all: options.all,
+      executionNodeId: options.node,
+      copilot,
+      slotByScope: slotMap,
+    }),
     ...(inventory.unavailableExecutionNodes?.length
       ? { unavailableExecutionNodes: inventory.unavailableExecutionNodes }
       : {}),
@@ -266,20 +374,23 @@ export async function renameChatSession(
       userAction: 'Pass a single-line name (max 80 chars) or --clear to remove the custom name.',
     });
   }
-  const [inventory, slotMap] = await Promise.all([
+  const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
+    isCopilotTargetAlias(target) ? resolveCopilotForAlias(client) : Promise.resolve(undefined),
   ]);
   const resolved = resolveChatTarget(inventory.sessions, target, {
     executionNodeId: options.node,
     unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+    copilot,
+    allowStoppedCopilot: true,
   });
   const result = await client.call<NativeSessionRenameResult>(Methods.NATIVE_SESSION_RENAME, {
     sessionId: resolved.id,
     executionNodeId: resolved.executionNodeId,
     name: parsed.name ?? null,
   });
-  return { session: summarizeChatSession(result.session, slotMap) };
+  return { session: summarizeChatSession(result.session, slotMap, copilot) };
 }
 
 export async function readChatSession(
@@ -294,21 +405,51 @@ export async function readChatSession(
   cursor: number;
   incomplete?: boolean;
 }> {
-  const [inventory, slotMap] = await Promise.all([
+  const [inventory, slotMap, copilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
+    isCopilotTargetAlias(target) ? resolveCopilotForAlias(client) : Promise.resolve(undefined),
   ]);
-  const resolved = resolveChatTarget(inventory.sessions, target, {
-    executionNodeId: options.node,
-    unavailableExecutionNodes: inventory.unavailableExecutionNodes,
-  });
+  let targetRef: { sessionId: string; executionNodeId: string };
+  if (isCopilotTargetAlias(target) && copilot) {
+    assertCopilotNodeMatch(copilot, options.node);
+    const copilotNode = copilotExecutionNodeId(copilot);
+    const unavailable = inventory.unavailableExecutionNodes?.find(
+      (n) => n.executionNodeId === copilotNode,
+    );
+    if (unavailable) {
+      throw Object.assign(
+        new Error(
+          `Cannot read Co-Pilot because execution node '${copilotNode}' is unavailable: ${unavailable.message}.`,
+        ),
+        {
+          code: 'CHAT_INVENTORY_INCOMPLETE',
+          userAction: 'Inspect node availability with `farmslot chat list` and retry.',
+        },
+      );
+    }
+    if (!copilot.nativeSession?.sessionId) {
+      throw copilotStoppedError(copilot, { forRead: true });
+    }
+    targetRef = {
+      sessionId: copilot.nativeSession.sessionId,
+      executionNodeId: copilotNode,
+    };
+  } else {
+    const resolved = resolveChatTarget(inventory.sessions, target, {
+      executionNodeId: options.node,
+      unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+      copilot,
+    });
+    targetRef = { sessionId: resolved.id, executionNodeId: resolved.executionNodeId };
+  }
   const allEvents: NativeSessionEvent[] = [];
   let after: number | undefined;
   let latestPage: NativeSessionReadResult | undefined;
   for (let pageIndex = 0; pageIndex < MAX_READ_PAGES; pageIndex++) {
     const page = await client.call<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, {
-      sessionId: resolved.id,
-      executionNodeId: resolved.executionNodeId,
+      sessionId: targetRef.sessionId,
+      executionNodeId: targetRef.executionNodeId,
       ...(after !== undefined ? { after } : {}),
       limit: 500,
     });
@@ -318,13 +459,13 @@ export async function readChatSession(
     after = page.cursor;
   }
   if (!latestPage) {
-    throw new Error(`Unable to read session ${resolved.id}`);
+    throw new Error(`Unable to read session ${targetRef.sessionId}`);
   }
   const allTurns = projectChatTurns(allEvents, latestPage.commands);
   const last = options.last ?? DEFAULT_READ_LAST_TURNS;
   const turns = allTurns.slice(-last);
   return {
-    session: summarizeChatSession(latestPage.session, slotMap),
+    session: summarizeChatSession(latestPage.session, slotMap, copilot),
     turns,
     totalTurns: allTurns.length,
     pendingRequests: summarizePendingRequests(latestPage.pendingRequests),
@@ -345,6 +486,7 @@ export async function waitForChatTurn(
     timeoutSec?: number;
     signal?: AbortSignal;
     slotByScope?: ReadonlyMap<string, string>;
+    copilot?: CopilotRuntimeSession;
   } = {},
 ): Promise<ChatWaitOutcome> {
   const timeoutMs = (options.timeoutSec ?? DEFAULT_WAIT_TIMEOUT_SEC) * 1000;
@@ -428,6 +570,7 @@ export async function waitForChatTurn(
         observation.data,
         pinnedCommandId,
         options.slotByScope,
+        options.copilot,
       );
       if (evaluated) {
         outcome = evaluated;
@@ -509,6 +652,7 @@ export async function sendChatMessage(
     wait?: boolean;
     timeoutSec?: number;
     node?: string;
+    start?: boolean;
     signal?: AbortSignal;
   } = {},
 ): Promise<{
@@ -517,14 +661,53 @@ export async function sendChatMessage(
   receipt: NativeSessionSendResult;
   wait?: ChatWaitOutcome;
 }> {
-  const [inventory, slotMap] = await Promise.all([
+  const [inventory, slotMap, fetchedCopilot] = await Promise.all([
     fetchSessions(client, options.node),
     loadSlotScopeMap(client),
+    isCopilotTargetAlias(target) ? resolveCopilotForAlias(client) : Promise.resolve(undefined),
   ]);
-  const resolved = resolveChatTarget(inventory.sessions, target, {
-    executionNodeId: options.node,
-    unavailableExecutionNodes: inventory.unavailableExecutionNodes,
-  });
+  let activeCopilot = fetchedCopilot;
+  let resolved: NativeSessionInfo;
+  if (isCopilotTargetAlias(target) && activeCopilot) {
+    assertCopilotNodeMatch(activeCopilot, options.node);
+    const copilotNode = copilotExecutionNodeId(activeCopilot);
+    const unavailable = inventory.unavailableExecutionNodes?.find(
+      (n) => n.executionNodeId === copilotNode,
+    );
+    if (unavailable) {
+      throw Object.assign(
+        new Error(
+          `Cannot target Co-Pilot because execution node '${copilotNode}' is unavailable: ${unavailable.message}.`,
+        ),
+        {
+          code: 'CHAT_INVENTORY_INCOMPLETE',
+          userAction: 'Inspect node availability with `farmslot chat list` and retry.',
+        },
+      );
+    }
+    const matched = inventory.sessions.find((s) => matchesCopilotNativeSession(s, activeCopilot));
+    if (isCopilotRuntimeReady(activeCopilot) && matched && isActiveNativeSession(matched)) {
+      resolved = matched;
+    } else if (options.start && !options.delivery) {
+      if (options.signal?.aborted) {
+        throw Object.assign(new Error('Send cancelled before starting Co-Pilot.'), {
+          code: 'CHAT_SEND_CANCELLED',
+          userAction: 'No prompt was submitted. Re-run the command when ready.',
+        });
+      }
+      const started = await startCopilotSession(client, activeCopilot);
+      resolved = started.session;
+      activeCopilot = started.copilot;
+    } else {
+      throw copilotStoppedError(activeCopilot, { allowStartFlag: !options.delivery });
+    }
+  } else {
+    resolved = resolveChatTarget(inventory.sessions, target, {
+      executionNodeId: options.node,
+      unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+      copilot: activeCopilot,
+    });
+  }
   if (options.signal?.aborted) {
     throw Object.assign(new Error('Send cancelled before submitting prompt to gateway.'), {
       code: 'CHAT_SEND_CANCELLED',
@@ -532,7 +715,7 @@ export async function sendChatMessage(
     });
   }
   const commandId = randomUUID();
-  const summary = summarizeChatSession(resolved, slotMap);
+  const summary = summarizeChatSession(resolved, slotMap, activeCopilot);
   let receipt: NativeSessionSendResult;
   try {
     receipt = await client.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
@@ -567,6 +750,7 @@ export async function sendChatMessage(
         timeoutSec: options.timeoutSec,
         signal: options.signal,
         slotByScope: slotMap,
+        copilot: activeCopilot,
       },
     );
     return { session: wait.session, commandId, receipt, wait };
@@ -602,7 +786,28 @@ function colorSessionStatus(status: NativeSessionInfo['state']): string {
   return dim(status);
 }
 
-function renderSessionTable(sessions: ChatSessionSummary[]): string {
+function formatSessionStatusCell(s: ChatSessionSummary): { plain: string; styled: string } {
+  if (s.isCopilot && s.copilotStatus) {
+    const plain =
+      s.copilotStatus === 'running' && s.status === 'waiting'
+        ? 'copilot · waiting'
+        : `copilot · ${s.copilotStatus}`;
+    const styled =
+      s.copilotStatus === 'running'
+        ? s.status === 'waiting'
+          ? yellow(plain)
+          : green(plain)
+        : s.copilotStatus === 'starting' || s.copilotStatus === 'reconnecting'
+          ? cyan(plain)
+          : s.copilotStatus === 'failed' || s.copilotStatus === 'ambiguous'
+            ? red(plain)
+            : yellow(plain);
+    return { plain, styled };
+  }
+  return { plain: s.status, styled: colorSessionStatus(s.status) };
+}
+
+export function renderSessionTable(sessions: ChatSessionSummary[]): string {
   if (sessions.length === 0) return dim('No native sessions found.');
   const table = new TableRenderer();
   table
@@ -615,10 +820,17 @@ function renderSessionTable(sessions: ChatSessionSummary[]): string {
     .addColumn('SLOT')
     .addColumn('CWD', { shrinkable: true, minWidth: 16 });
   for (const s of sessions) {
+    const displayName = s.isCopilot
+      ? s.name && s.name.toLowerCase() !== 'copilot'
+        ? `[copilot] ${s.name}`
+        : 'copilot'
+      : (s.name ?? '-');
+    const displayId = s.isCopilot && s.id === 'gateway-copilot' ? '-' : s.id.slice(0, 8);
+    const statusCell = formatSessionStatusCell(s);
     const plain = [
-      s.name ?? '-',
-      s.id.slice(0, 8),
-      s.status,
+      displayName,
+      displayId,
+      statusCell.plain,
       s.runner,
       s.model ?? '-',
       s.executionNodeId,
@@ -626,9 +838,9 @@ function renderSessionTable(sessions: ChatSessionSummary[]): string {
       s.cwd,
     ];
     table.addRow(plain, [
-      s.name ? bold(cyan(s.name)) : dim('-'),
-      dim(plain[1]),
-      colorSessionStatus(s.status),
+      s.isCopilot ? bold(magenta(displayName)) : s.name ? bold(cyan(s.name)) : dim('-'),
+      dim(displayId),
+      statusCell.styled,
       plain[3],
       plain[4],
       plain[5],
@@ -647,7 +859,13 @@ function renderReadTranscript(result: {
   incomplete?: boolean;
 }): string {
   const s = result.session;
-  const header = `${bold(s.name ?? s.id.slice(0, 8))} · ${s.runner}${s.model ? ` (${s.model})` : ''} · ${colorSessionStatus(s.status)} · ${dim(s.executionNodeId)}`;
+  const titleLabel = s.isCopilot
+    ? s.name && s.name.toLowerCase() !== 'copilot'
+      ? `[copilot] ${s.name}`
+      : 'copilot'
+    : (s.name ?? s.id.slice(0, 8));
+  const statusCell = formatSessionStatusCell(s);
+  const header = `${bold(s.isCopilot ? magenta(titleLabel) : titleLabel)} · ${s.runner}${s.model ? ` (${s.model})` : ''} · ${statusCell.styled} · ${dim(s.executionNodeId)}`;
   const lines: string[] = [header, dim(s.cwd), ''];
   if (result.incomplete) {
     lines.push(
@@ -696,7 +914,7 @@ function renderReadTranscript(result: {
 async function launchChatTui(
   ctx: CommandContext,
   initialTarget: string | undefined,
-  options: { node?: string; initialSession?: NativeSessionInfo } = {},
+  options: { node?: string; start?: boolean; initialSession?: NativeSessionInfo } = {},
 ): Promise<void> {
   const notifyTty = process.stderr.isTTY ?? false;
   if (notifyTty) process.stderr.write(`connecting to ${ctx.target.url}…`);
@@ -708,11 +926,19 @@ async function launchChatTui(
   }
   try {
     let initialSession = options.initialSession;
+    let initialFocusCopilot = false;
     let sessions: NativeSessionInfo[] = [];
+    let copilot: CopilotRuntimeSession | undefined;
     let unavailableExecutionNodes: NativeSessionListResult['unavailableExecutionNodes'];
     const slotBySessionKey = new Map<string, string>();
+    const targetingCopilotAlias = Boolean(initialTarget && isCopilotTargetAlias(initialTarget));
+    const loadInitialCopilot = (): Promise<CopilotRuntimeSession | undefined> => {
+      if (targetingCopilotAlias) return resolveCopilotForAlias(connection);
+      if (!initialTarget) return fetchCopilotRuntime(connection);
+      return Promise.resolve(undefined);
+    };
     try {
-      const [inventory, catalog] = await Promise.all([
+      const [inventory, catalog, copilotRuntime] = await Promise.all([
         connection.call<NativeSessionListResult>(
           Methods.NATIVE_SESSION_LIST,
           options.node ? { executionNodeId: options.node } : {},
@@ -720,8 +946,10 @@ async function launchChatTui(
         connection
           .call<NativeSessionCatalogResult>(Methods.NATIVE_SESSION_CATALOG, {})
           .catch(() => undefined),
+        loadInitialCopilot(),
       ]);
       sessions = inventory.sessions;
+      copilot = copilotRuntime;
       unavailableExecutionNodes = inventory.unavailableExecutionNodes;
       const scopeToSlot = new Map<string, string>();
       for (const item of catalog?.contexts ?? []) {
@@ -733,19 +961,72 @@ async function launchChatTui(
         const slot = scopeToSlot.get(chatSessionScopeKey(item.executionNodeId, item.cwd));
         if (slot) slotBySessionKey.set(`${item.executionNodeId}:${item.id}`, slot);
       }
-    } catch {
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'CHAT_COPILOT_STATUS_UNAVAILABLE') {
+        throw err;
+      }
       // If we already have initialSession, continue with it.
       if (!initialSession) throw new Error('Unable to list native sessions from gateway');
     }
 
     if (!initialSession && initialTarget) {
-      initialSession = resolveChatTarget(sessions, initialTarget, {
-        executionNodeId: options.node,
-        unavailableExecutionNodes,
-      });
+      if (isCopilotTargetAlias(initialTarget) && copilot) {
+        assertCopilotNodeMatch(copilot, options.node);
+        const copilotNode = copilotExecutionNodeId(copilot);
+        const unavailable = unavailableExecutionNodes?.find(
+          (n) => n.executionNodeId === copilotNode,
+        );
+        if (unavailable) {
+          throw Object.assign(
+            new Error(
+              `Cannot attach to Co-Pilot because execution node '${copilotNode}' is unavailable: ${unavailable.message}.`,
+            ),
+            {
+              code: 'CHAT_INVENTORY_INCOMPLETE',
+              userAction: 'Inspect node availability with `farmslot chat list` and retry.',
+            },
+          );
+        }
+        const matched = sessions.find((s) => matchesCopilotNativeSession(s, copilot));
+        if (isCopilotRuntimeReady(copilot) && matched && isActiveNativeSession(matched)) {
+          initialSession = matched;
+        } else if (options.start) {
+          const started = await startCopilotSession(connection, copilot);
+          copilot = started.copilot;
+          initialSession = started.session;
+          sessions = [
+            started.session,
+            ...sessions.filter(
+              (s) =>
+                !(
+                  s.id === started.session.id &&
+                  s.executionNodeId === started.session.executionNodeId
+                ),
+            ),
+          ];
+        } else {
+          initialFocusCopilot = true;
+          initialSession = matched;
+        }
+      } else {
+        initialSession = resolveChatTarget(sessions, initialTarget, {
+          executionNodeId: options.node,
+          unavailableExecutionNodes,
+          copilot,
+        });
+      }
     } else if (!initialSession) {
+      const copilotInScope =
+        Boolean(copilot) && (!options.node || copilotExecutionNodeId(copilot!) === options.node);
+      const copilotReadyInScope =
+        copilotInScope &&
+        isCopilotRuntimeReady(copilot!) &&
+        sessions.some((s) => matchesCopilotNativeSession(s, copilot) && isActiveNativeSession(s));
+      const copilotStoppedInScope = copilotInScope && !copilotReadyInScope;
       const active = sessions.filter(isActiveNativeSession);
-      if (active.length === 1 && !unavailableExecutionNodes?.length) initialSession = active[0];
+      if (active.length === 1 && !copilotStoppedInScope && !unavailableExecutionNodes?.length) {
+        initialSession = active[0];
+      }
     }
 
     const [{ render }, { ChatApp }, react] = await Promise.all([
@@ -759,6 +1040,8 @@ async function launchChatTui(
         gatewayUrl: ctx.target.url,
         initialSession,
         sessions,
+        copilot,
+        initialFocusCopilot,
         executionNodeId: options.node,
         slotBySessionKey,
       }),
@@ -792,18 +1075,28 @@ export function registerChatCommand(program: Command): void {
   const chat = program
     .command('chat')
     .description('Interactive native session TUI and structured native session driver (ADR-074)')
-    .argument('[target]', 'Session name, UUID, or unique UUID prefix to attach to')
+    .argument('[target]', 'Session name, UUID, unique UUID prefix, or `copilot`')
     .option('--node <id>', 'Filter/target a specific execution node')
-    .action(async (target: string | undefined, _opts: { node?: string }, cmd: Command) => {
-      const ctx = resolveContext(cmd);
-      const emit = createEmitter(ctx.output, cmd);
-      if (!requireTtyForInteractiveChat(emit)) return;
-      try {
-        await launchChatTui(ctx, target, { node: selectedNodeOption(cmd) });
-      } catch (err) {
-        emit.fail(err);
-      }
-    });
+    .option('--start', 'Start Co-Pilot in safe mode if stopped when targeting `copilot`')
+    .action(
+      async (
+        target: string | undefined,
+        _opts: { node?: string; start?: boolean },
+        cmd: Command,
+      ) => {
+        const ctx = resolveContext(cmd);
+        const emit = createEmitter(ctx.output, cmd);
+        if (!requireTtyForInteractiveChat(emit)) return;
+        try {
+          await launchChatTui(ctx, target, {
+            node: selectedNodeOption(cmd),
+            start: Boolean(cmd.optsWithGlobals().start),
+          });
+        } catch (err) {
+          emit.fail(err);
+        }
+      },
+    );
 
   chat
     .command('list')
@@ -979,6 +1272,7 @@ export function registerChatCommand(program: Command): void {
             wait: opts.wait,
             timeoutSec,
             node: selectedNodeOption(cmd),
+            start: Boolean(cmd.optsWithGlobals().start),
             signal: abort.signal,
           });
           if (emit.machine) {
@@ -1094,18 +1388,22 @@ export function registerChatCommand(program: Command): void {
           '--wait-timeout',
           DEFAULT_WAIT_TIMEOUT_SEC,
         );
-        const [inventory, slotMap] = await Promise.all([
+        const [inventory, slotMap, copilot] = await Promise.all([
           fetchSessions(ctx.client, node),
           loadSlotScopeMap(ctx.client),
+          isCopilotTargetAlias(target)
+            ? resolveCopilotForAlias(ctx.client)
+            : Promise.resolve(undefined),
         ]);
         const resolved = resolveChatTarget(inventory.sessions, target, {
           executionNodeId: node,
           unavailableExecutionNodes: inventory.unavailableExecutionNodes,
+          copilot,
         });
         const result = await waitForChatTurn(
           ctx.client,
           { sessionId: resolved.id, executionNodeId: resolved.executionNodeId },
-          { timeoutSec, signal: abort.signal, slotByScope: slotMap },
+          { timeoutSec, signal: abort.signal, slotByScope: slotMap, copilot },
         );
         if (emit.machine) {
           emit.ok(result);

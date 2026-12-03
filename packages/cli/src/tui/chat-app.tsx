@@ -11,6 +11,9 @@ import { Box, Text, useApp, useInput, useStdout } from 'ink';
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  type CopilotRuntimeSession,
+  type CopilotRuntimeUpdatedPayload,
+  type CopilotStartResult,
   type EventFrame,
   Events,
   Methods,
@@ -29,11 +32,21 @@ import {
   type ResourceCacheConnection,
 } from '@farmslot/protocol/client-cache';
 
-import { describeSendReceipt, isActiveNativeSession } from '../commands/chat-model.js';
+import { fetchCopilotRuntime } from '../commands/chat.js';
+import {
+  canStartCopilotRuntime,
+  copilotEffectiveRunnerModel,
+  describeSendReceipt,
+  formatCopilotStartError,
+  isActiveNativeSession,
+  isCopilotRuntimeReady,
+  matchesCopilotNativeSession,
+} from '../commands/chat-model.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
 import {
   buildChatHeaderViewModel,
+  buildChatPickerEntries,
   buildChatTranscriptRows,
   type ChatDisplayMode,
   cycleChatDisplayMode,
@@ -47,6 +60,10 @@ export interface ChatAppProps {
   gatewayUrl: string;
   initialSession?: NativeSessionInfo;
   sessions?: NativeSessionInfo[];
+  /** Gateway Co-Pilot runtime snapshot, when exposed by the gateway. */
+  copilot?: CopilotRuntimeSession;
+  /** Open directly into the Co-Pilot view even when stopped (e.g. `farmslot chat copilot`). */
+  initialFocusCopilot?: boolean;
   /** Optional execution node scope preserved across picker refreshes. */
   executionNodeId?: string;
   /** Optional slot filter preserved across picker refreshes when opened from a fleet slot. */
@@ -57,13 +74,15 @@ export interface ChatAppProps {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /steer <msg> · /stop · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /detach';
+  'Commands: /quiet /standard /verbose · /steer <msg> · /stop · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /detach';
 
 export function ChatApp({
   connection,
   gatewayUrl,
   initialSession,
   sessions: initialSessions = [],
+  copilot: initialCopilot,
+  initialFocusCopilot = false,
   executionNodeId,
   slotFilter,
   slotBySessionKey,
@@ -73,8 +92,14 @@ export function ChatApp({
   const { stdout } = useStdout();
 
   const [sessions, setSessions] = useState<NativeSessionInfo[]>(initialSessions);
+  const [copilotState, setCopilotState] = useState<CopilotRuntimeSession | undefined>(
+    initialCopilot,
+  );
   const [selectedSession, setSelectedSession] = useState<NativeSessionInfo | undefined>(
     initialSession,
+  );
+  const [focusedStoppedCopilot, setFocusedStoppedCopilot] = useState<boolean>(
+    Boolean(initialFocusCopilot && initialCopilot),
   );
   const [pickerCursor, setPickerCursor] = useState(0);
   const [snapshot, setSnapshot] = useState<NativeConversationSnapshot | undefined>(undefined);
@@ -99,51 +124,177 @@ export function ChatApp({
   const retainedContextFill = useRef<{ key: string; metrics: NativeContextFillMetrics } | null>(
     null,
   );
+  // Incremented whenever the operator switches sessions or returns to the picker so an
+  // in-flight `copilot.start` or remote runtime update never hijacks another conversation.
+  const navEpochRef = useRef(0);
   const detach = useCallback(() => {
+    navEpochRef.current += 1;
     if (onDetach) onDetach();
     else exit();
   }, [exit, onDetach]);
 
-  const orderedSessions = useMemo(() => {
-    let scoped = executionNodeId
-      ? sessions.filter((s) => s.executionNodeId === executionNodeId)
-      : sessions;
-    if (slotFilter && slotBySessionKey) {
-      scoped = scoped.filter(
-        (s) => slotBySessionKey.get(`${s.executionNodeId}:${s.id}`) === slotFilter,
-      );
-    }
-    const active = scoped.filter(isActiveNativeSession);
-    const closed = scoped.filter((s) => !isActiveNativeSession(s));
-    return [...active, ...closed];
-  }, [sessions, executionNodeId, slotFilter, slotBySessionKey]);
+  const pickerEntries = useMemo(
+    () =>
+      buildChatPickerEntries(sessions, {
+        executionNodeId,
+        slotFilter,
+        slotBySessionKey,
+        copilot: copilotState,
+      }),
+    [sessions, executionNodeId, slotFilter, slotBySessionKey, copilotState],
+  );
 
   useEffect(() => {
-    setPickerCursor((current) => Math.min(current, Math.max(0, orderedSessions.length - 1)));
-  }, [orderedSessions.length]);
+    setPickerCursor((current) => Math.min(current, Math.max(0, pickerEntries.length - 1)));
+  }, [pickerEntries.length]);
 
   const refreshSessions = useCallback(async () => {
     try {
-      const result = await connection.call<NativeSessionListResult>(
-        Methods.NATIVE_SESSION_LIST,
-        executionNodeId ? { executionNodeId } : {},
-      );
+      const [result, latestCopilot] = await Promise.all([
+        connection.call<NativeSessionListResult>(
+          Methods.NATIVE_SESSION_LIST,
+          executionNodeId ? { executionNodeId } : {},
+        ),
+        fetchCopilotRuntime(connection),
+      ]);
       setSessions(result.sessions);
+      if (latestCopilot !== undefined) {
+        setCopilotState(latestCopilot);
+      }
     } catch (err) {
       setNotice(`list failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [connection, executionNodeId]);
 
   useEffect(() => {
-    if (!selectedSession && sessions.length === 0) {
+    if (!selectedSession && !focusedStoppedCopilot && sessions.length === 0 && !copilotState) {
       void refreshSessions();
     }
-  }, [selectedSession, sessions.length, refreshSessions]);
+  }, [selectedSession, focusedStoppedCopilot, sessions.length, copilotState, refreshSessions]);
+
+  const viewingCopilotRef = useRef(false);
+  const selectedSessionRef = useRef<NativeSessionInfo | undefined>(selectedSession);
+  selectedSessionRef.current = selectedSession;
+
+  // Keep Co-Pilot runtime state in sync with live gateway lifecycle updates (e.g. stopped/started
+  // by another client while this TUI is attached or in the picker), reconciling the backing
+  // native session whenever Co-Pilot restarts with a fresh UUID.
+  useEffect(() => {
+    return connection.onEvent((frame: EventFrame) => {
+      if (frame.event !== Events.COPILOT_RUNTIME_UPDATED) return;
+      const next = (frame.payload as CopilotRuntimeUpdatedPayload | undefined)?.session;
+      if (!next) return;
+      const wasViewingCopilot = viewingCopilotRef.current;
+      const prevSelected = selectedSessionRef.current;
+      const eventEpoch = navEpochRef.current;
+      setCopilotState(next);
+      const nextSessionId = next.nativeSession?.sessionId;
+      const identityChanged = Boolean(
+        nextSessionId && (!prevSelected || prevSelected.id !== nextSessionId),
+      );
+      if (wasViewingCopilot && !isCopilotRuntimeReady(next)) {
+        // Keep the Co-Pilot view anchored even if its nativeSession UUID changes while stopped.
+        setFocusedStoppedCopilot(true);
+      }
+      if (!nextSessionId) return;
+      if (!identityChanged && isCopilotRuntimeReady(next)) return;
+      void (async () => {
+        try {
+          const result = await connection.call<NativeSessionListResult>(
+            Methods.NATIVE_SESSION_LIST,
+            executionNodeId ? { executionNodeId } : {},
+          );
+          setSessions(result.sessions);
+          const matched = result.sessions.find((s) => matchesCopilotNativeSession(s, next));
+          if (
+            wasViewingCopilot &&
+            matched &&
+            isCopilotRuntimeReady(next) &&
+            isActiveNativeSession(matched) &&
+            navEpochRef.current === eventEpoch
+          ) {
+            setSnapshot(undefined);
+            setFocusedStoppedCopilot(false);
+            setSelectedSession(matched);
+            setScrollOffset(0);
+            setNotice('Co-Pilot restarted on a new session');
+          }
+        } catch {
+          // Best-effort inventory reconciliation; operator can press r or /sessions to retry.
+        }
+      })();
+    });
+  }, [connection, executionNodeId]);
+
+  const startCopilot = useCallback(async () => {
+    if (busy) return;
+    const currentSession =
+      snapshot &&
+      selectedSession &&
+      snapshot.session.id === selectedSession.id &&
+      snapshot.session.executionNodeId === selectedSession.executionNodeId
+        ? snapshot.session
+        : selectedSession;
+    const backingClosed = Boolean(currentSession && !isActiveNativeSession(currentSession));
+    if (copilotState && !canStartCopilotRuntime(copilotState) && !backingClosed) {
+      setNotice(
+        copilotState.terminalReason
+          ? `cannot start Co-Pilot (${copilotState.status}): ${copilotState.terminalReason}`
+          : `Co-Pilot is ${copilotState.status}; cannot start right now`,
+      );
+      return;
+    }
+    const startEpoch = navEpochRef.current;
+    setBusy(true);
+    setNotice('starting Co-Pilot…');
+    try {
+      const result = await connection.call<CopilotStartResult>(Methods.COPILOT_START, {});
+      setCopilotState(result.session);
+      if (!result.nativeSession) {
+        if (navEpochRef.current === startEpoch) {
+          setNotice(
+            result.session.terminalReason ??
+              `Co-Pilot is ${result.session.status}; no active native session returned`,
+          );
+        }
+        return;
+      }
+      const started = result.nativeSession;
+      setSessions((prev) => [
+        started,
+        ...prev.filter(
+          (s) => !(s.id === started.id && s.executionNodeId === started.executionNodeId),
+        ),
+      ]);
+      // Only auto-attach if the operator did not navigate to another session while starting.
+      if (navEpochRef.current === startEpoch) {
+        setSnapshot(undefined);
+        setDraft('');
+        setDraftTarget(null);
+        setFocusedStoppedCopilot(false);
+        setSelectedSession(started);
+        setScrollOffset(0);
+        const effective = copilotEffectiveRunnerModel(result.session);
+        const modelLabel = effective.model
+          ? `${effective.runner}/${effective.model}`
+          : effective.runner;
+        setNotice(`started Co-Pilot (${modelLabel}, ${result.session.safetyTier})`);
+      }
+    } catch (err) {
+      if (navEpochRef.current === startEpoch) {
+        const formatted = formatCopilotStartError(err, copilotState);
+        const userAction = (formatted as { userAction?: string }).userAction;
+        setNotice(userAction ? `${formatted.message} — ${userAction}` : formatted.message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, connection, copilotState, selectedSession, snapshot]);
 
   // Subscribe to the selected session through the shared client-cache reducer.
   useEffect(() => {
+    setSnapshot(undefined);
     if (!selectedSession) {
-      setSnapshot(undefined);
       return;
     }
     const target = {
@@ -222,10 +373,41 @@ export function ChatApp({
     };
   }, [connection, gatewayUrl, selectedSession?.id, selectedSession?.executionNodeId]);
 
-  const liveSession = snapshot?.session ?? selectedSession;
-  const events: readonly NativeSessionEvent[] = snapshot?.events ?? [];
-  const pendingRequests: readonly NativeSessionEvent[] = snapshot?.pendingRequests ?? [];
+  // Only read snapshot data when it belongs to the currently selected session so switching
+  // sessions (e.g. Co-Pilot starting with a fresh UUID) never sends or renders stale state.
+  const matchingSnapshot =
+    snapshot &&
+    selectedSession &&
+    snapshot.session.id === selectedSession.id &&
+    snapshot.session.executionNodeId === selectedSession.executionNodeId
+      ? snapshot
+      : undefined;
+  const liveSession = matchingSnapshot?.session ?? selectedSession;
+  const events: readonly NativeSessionEvent[] = matchingSnapshot?.events ?? [];
+  const pendingRequests: readonly NativeSessionEvent[] = matchingSnapshot?.pendingRequests ?? [];
   const activeRequest = pendingRequests[0];
+
+  const isViewingCopilot = Boolean(
+    copilotState &&
+    (focusedStoppedCopilot ||
+      (liveSession && matchesCopilotNativeSession(liveSession, copilotState))),
+  );
+  viewingCopilotRef.current = isViewingCopilot;
+  const isStoppedCopilotView = Boolean(
+    isViewingCopilot &&
+    copilotState &&
+    (!isCopilotRuntimeReady(copilotState) || !liveSession || !isActiveNativeSession(liveSession)),
+  );
+  const effectiveCopilotDisplayStatus = copilotState
+    ? copilotState.status === 'running' && liveSession && !isActiveNativeSession(liveSession)
+      ? 'stopped'
+      : copilotState.status
+    : 'stopped';
+  const canStartStoppedCopilot = Boolean(
+    copilotState &&
+    (canStartCopilotRuntime(copilotState) || (liveSession && !isActiveNativeSession(liveSession))),
+  );
+  const inPickerMode = !liveSession && !focusedStoppedCopilot;
 
   // Reset collected multi-question answers whenever the active blocking request changes.
   const activeRequestId = activeRequest?.request?.id;
@@ -252,12 +434,22 @@ export function ChatApp({
       displayMode,
       slotId,
       retainedContextFill: retained,
+      isCopilot: isViewingCopilot,
+      copilotStatus: isViewingCopilot ? copilotState?.status : undefined,
     });
     if (vm.contextFill) {
       retainedContextFill.current = { key: sessionKey, metrics: vm.contextFill };
     }
     return vm;
-  }, [liveSession, events, displayMode, slotId, sessionKey]);
+  }, [
+    liveSession,
+    events,
+    displayMode,
+    slotId,
+    sessionKey,
+    isViewingCopilot,
+    copilotState?.status,
+  ]);
 
   const transcriptRows = useMemo(
     () => buildChatTranscriptRows(events, displayMode, liveSession?.runner ?? 'assistant'),
@@ -270,7 +462,7 @@ export function ChatApp({
     () => wrapTranscriptRows(transcriptRows, termCols),
     [transcriptRows, termCols],
   );
-  const blockingReserve = activeRequest ? 7 : 0;
+  const blockingReserve = (activeRequest ? 7 : 0) + (isStoppedCopilotView ? 6 : 0);
   const transcriptHeight = Math.max(4, termRows - 7 - blockingReserve);
   const maxScroll = Math.max(0, wrappedRows.length - transcriptHeight);
   const clampedScroll = Math.min(scrollOffset, maxScroll);
@@ -390,7 +582,7 @@ export function ChatApp({
 
   const submitComposer = useCallback(
     async (raw: string) => {
-      if (!liveSession) return;
+      if (!liveSession && !focusedStoppedCopilot) return;
       const trimmed = raw.trim();
       const isSlash = trimmed.startsWith('/');
       const currentQuestionId =
@@ -444,7 +636,9 @@ export function ChatApp({
           detach();
           return;
         case 'sessions':
+          navEpochRef.current += 1;
           setSelectedSession(undefined);
+          setFocusedStoppedCopilot(false);
           setSnapshot(undefined);
           setScrollOffset(0);
           void refreshSessions();
@@ -453,7 +647,22 @@ export function ChatApp({
           setDisplayMode(action.mode);
           setNotice(`display mode: ${action.mode}`);
           return;
+        case 'start-copilot':
+          if (!isViewingCopilot || !copilotState) {
+            setNotice('/start is only available for Co-Pilot sessions');
+            return;
+          }
+          if (!isStoppedCopilotView) {
+            setNotice('Co-Pilot is already running');
+            return;
+          }
+          await startCopilot();
+          return;
         case 'approval-mode':
+          if (!liveSession || isStoppedCopilotView) {
+            setNotice('start Co-Pilot before changing approval mode');
+            return;
+          }
           if (liveSession.state !== 'idle' || pendingRequests.length > 0) {
             setNotice(
               'wait for an idle session with no pending requests before changing approval mode',
@@ -482,6 +691,10 @@ export function ChatApp({
           await interruptTurn();
           return;
         case 'rename':
+          if (!liveSession) {
+            setNotice('start Co-Pilot before renaming its backing session');
+            return;
+          }
           setBusy(true);
           try {
             const renamed = await connection.call<NativeSessionRenameResult>(
@@ -506,6 +719,12 @@ export function ChatApp({
           return;
         case 'steer':
         case 'send': {
+          if (isStoppedCopilotView || !liveSession) {
+            setNotice(
+              `Co-Pilot is ${effectiveCopilotDisplayStatus}. Run /start to start Co-Pilot before sending.`,
+            );
+            return;
+          }
           setBusy(true);
           try {
             const commandId = randomUUID();
@@ -532,13 +751,19 @@ export function ChatApp({
     [
       activeRequest,
       connection,
+      copilotState,
       detach,
       draftTarget,
+      effectiveCopilotDisplayStatus,
+      focusedStoppedCopilot,
       interruptTurn,
+      isStoppedCopilotView,
+      isViewingCopilot,
       liveSession,
       pendingRequests.length,
       questionState,
       refreshSessions,
+      startCopilot,
       submitQuestionAnswer,
     ],
   );
@@ -551,7 +776,7 @@ export function ChatApp({
     }
 
     // Session picker mode
-    if (!liveSession) {
+    if (inPickerMode) {
       if (input === 'q' || key.escape) {
         detach();
         return;
@@ -561,17 +786,32 @@ export function ChatApp({
         return;
       }
       if (key.downArrow) {
-        setPickerCursor((c) => Math.min(c + 1, Math.max(0, orderedSessions.length - 1)));
+        setPickerCursor((c) => Math.min(c + 1, Math.max(0, pickerEntries.length - 1)));
         return;
       }
       if (key.upArrow) {
         setPickerCursor((c) => Math.max(0, c - 1));
         return;
       }
-      if (key.return && orderedSessions[pickerCursor]) {
-        setSelectedSession(orderedSessions[pickerCursor]);
-        setScrollOffset(0);
-        setNotice('');
+      const entry = pickerEntries[pickerCursor];
+      if (input === 's' && entry?.isCopilot && entry.canStartCopilot && !busy) {
+        void startCopilot();
+        return;
+      }
+      if (key.return && entry) {
+        navEpochRef.current += 1;
+        setSnapshot(undefined);
+        if (entry.isCopilot && !entry.isActive) {
+          setFocusedStoppedCopilot(true);
+          setSelectedSession(entry.session);
+          setScrollOffset(0);
+          setNotice('');
+        } else if (entry.session) {
+          setFocusedStoppedCopilot(false);
+          setSelectedSession(entry.session);
+          setScrollOffset(0);
+          setNotice('');
+        }
       }
       return;
     }
@@ -588,7 +828,7 @@ export function ChatApp({
 
     // Esc interrupts a running turn (or clears draft if idle).
     if (key.escape) {
-      if (['running', 'waiting'].includes(liveSession.state)) {
+      if (liveSession && ['running', 'waiting'].includes(liveSession.state)) {
         void interruptTurn();
       } else if (draft) {
         setDraft('');
@@ -652,13 +892,14 @@ export function ChatApp({
     }
   });
 
-  if (!liveSession) {
+  if (inPickerMode) {
     const pickerHeight = Math.max(5, termRows - 6);
     const pickerStart = Math.max(
       0,
-      Math.min(pickerCursor - pickerHeight + 1, orderedSessions.length - pickerHeight),
+      Math.min(pickerCursor - pickerHeight + 1, pickerEntries.length - pickerHeight),
     );
-    const pickerEnd = Math.min(orderedSessions.length, pickerStart + pickerHeight);
+    const pickerEnd = Math.min(pickerEntries.length, pickerStart + pickerHeight);
+    const highlighted = pickerEntries[pickerCursor];
     return (
       <Box flexDirection="column">
         <Box gap={2}>
@@ -667,28 +908,38 @@ export function ChatApp({
           </Text>
           <Text dimColor>{gatewayUrl}</Text>
           {executionNodeId && <Text color="blue">{`node:${executionNodeId}`}</Text>}
-          <Text dimColor>enter:attach · r:refresh · q:detach</Text>
+          <Text dimColor>
+            {highlighted?.canStartCopilot
+              ? 'enter:inspect · s:start copilot · r:refresh · q:detach'
+              : 'enter:attach · r:refresh · q:detach'}
+          </Text>
         </Box>
         <Box flexDirection="column" marginTop={1}>
-          {orderedSessions.length === 0 ? (
+          {pickerEntries.length === 0 ? (
             <Text dimColor>
               No native sessions found. Create one with `farmslot chat new --name lead --attach`.
             </Text>
           ) : (
             <>
-              {orderedSessions.slice(pickerStart, pickerEnd).map((s, sliceIdx) => {
+              {pickerEntries.slice(pickerStart, pickerEnd).map((entry, sliceIdx) => {
                 const idx = pickerStart + sliceIdx;
                 return (
-                  <Text key={`${s.executionNodeId}:${s.id}`} inverse={idx === pickerCursor}>
-                    {(s.name ?? s.id.slice(0, 8)).padEnd(18)} {s.state.padEnd(9)}{' '}
-                    {`${s.runner}${s.model ? `/${s.model}` : ''}`.slice(0, 26).padEnd(26)}{' '}
-                    {s.executionNodeId.padEnd(10)} {s.cwd}
+                  <Text
+                    key={entry.key}
+                    inverse={idx === pickerCursor}
+                    color={
+                      idx === pickerCursor ? undefined : entry.isCopilot ? 'magenta' : undefined
+                    }
+                  >
+                    {entry.label.padEnd(18)} {entry.statusLabel.padEnd(18)}{' '}
+                    {entry.runnerModel.slice(0, 26).padEnd(26)} {entry.executionNodeId.padEnd(10)}{' '}
+                    {entry.cwd}
                   </Text>
                 );
               })}
-              {orderedSessions.length > pickerHeight && (
+              {pickerEntries.length > pickerHeight && (
                 <Text dimColor>
-                  {pickerCursor + 1}/{orderedSessions.length} — scroll with arrows
+                  {pickerCursor + 1}/{pickerEntries.length} — scroll with arrows
                 </Text>
               )}
             </>
@@ -703,8 +954,17 @@ export function ChatApp({
     );
   }
 
-  const statusColor =
-    header?.status === 'idle'
+  const copilotRunnerModel = copilotState
+    ? (() => {
+        const eff = copilotEffectiveRunnerModel(copilotState);
+        return eff.model ? `${eff.runner}/${eff.model}` : eff.runner;
+      })()
+    : '';
+  const statusColor = isStoppedCopilotView
+    ? copilotState?.status === 'failed' || copilotState?.status === 'ambiguous'
+      ? 'red'
+      : 'yellow'
+    : header?.status === 'idle'
       ? 'green'
       : header?.status === 'running' || header?.status === 'starting'
         ? 'cyan'
@@ -721,7 +981,9 @@ export function ChatApp({
         ? 'yellow'
         : 'green';
 
-  const isRunning = liveSession.state === 'running' || liveSession.state === 'waiting';
+  const isRunning = Boolean(
+    liveSession && (liveSession.state === 'running' || liveSession.state === 'waiting'),
+  );
   const activeQuestions =
     activeRequest?.type === 'question.requested' ? (activeRequest.request?.questions ?? []) : [];
   const activeQuestionStep =
@@ -734,16 +996,27 @@ export function ChatApp({
     <Box flexDirection="column">
       {/* Single-line header */}
       <Box gap={1}>
-        <Text bold color="cyan">
-          {header?.title}
-        </Text>
-        <Text dimColor>{header?.runnerModel}</Text>
+        {isViewingCopilot && (
+          <Text bold color="magenta">
+            [copilot]
+          </Text>
+        )}
+        {(!isViewingCopilot || (header?.title && header.title.toLowerCase() !== 'copilot')) && (
+          <Text bold color="cyan">
+            {header?.title ?? 'copilot'}
+          </Text>
+        )}
+        <Text dimColor>{header?.runnerModel ?? copilotRunnerModel}</Text>
         {header?.slotId && <Text color="blue">{`[${header.slotId}]`}</Text>}
         {header?.contextFill && (
           <Text color={contextColor}>{`ctx:${header.contextFill.compactLabel}`}</Text>
         )}
         {header?.costLabel && <Text dimColor>{header.costLabel}</Text>}
-        <Text color={statusColor}>{`● ${header?.status}`}</Text>
+        <Text color={statusColor}>
+          {isStoppedCopilotView && copilotState
+            ? `● copilot · ${effectiveCopilotDisplayStatus}`
+            : `● ${header?.status ?? copilotState?.status ?? 'stopped'}`}
+        </Text>
         <Text dimColor>{`[${displayMode}]`}</Text>
       </Box>
 
@@ -751,7 +1024,15 @@ export function ChatApp({
       <Box flexDirection="column" marginTop={1} minHeight={4}>
         {visibleRows.length === 0 ? (
           <Text dimColor>
-            {snapshot ? 'Session ready. Type a message below and press Enter.' : 'Subscribing…'}
+            {isStoppedCopilotView && !liveSession
+              ? 'No prior Co-Pilot transcript recorded yet.'
+              : matchingSnapshot
+                ? isStoppedCopilotView
+                  ? 'No saved turns in previous Co-Pilot session.'
+                  : 'Session ready. Type a message below and press Enter.'
+                : liveSession
+                  ? 'Subscribing…'
+                  : 'Co-Pilot is not started.'}
           </Text>
         ) : (
           visibleRows.map((row) => (
@@ -776,6 +1057,54 @@ export function ChatApp({
           <Text dimColor>{`↑ scrolled ${clampedScroll} line(s) (PgDn to bottom)`}</Text>
         )}
       </Box>
+
+      {/* Stopped Co-Pilot control banner */}
+      {isStoppedCopilotView && copilotState && (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor={
+            copilotState.status === 'failed' || copilotState.status === 'ambiguous'
+              ? 'red'
+              : 'yellow'
+          }
+          paddingX={1}
+          marginTop={1}
+        >
+          <Text
+            bold
+            color={
+              copilotState.status === 'failed' || copilotState.status === 'ambiguous'
+                ? 'red'
+                : 'yellow'
+            }
+          >
+            {`Co-Pilot is ${effectiveCopilotDisplayStatus} · ${copilotRunnerModel} · ${copilotState.checkout.path} (${copilotState.checkout.branch})`}
+          </Text>
+          {(copilotState.terminalReason || copilotState.providerStatus?.reason) && (
+            <Text dimColor>
+              {copilotState.terminalReason ?? copilotState.providerStatus?.reason}
+            </Text>
+          )}
+          {canStartStoppedCopilot ? (
+            <>
+              <Text color="yellow">Run /start to start Co-Pilot (safe) · /sessions · /detach</Text>
+              {copilotState.autostartSafetyTier === 'dangerous' && (
+                <Text dimColor>
+                  Safe start uses sandboxed mode unless an approved dangerous launch matches; for
+                  explicit dangerous start use `farmslot rpc copilot.start` with confirmation.
+                </Text>
+              )}
+            </>
+          ) : (
+            <Text color="red">
+              {copilotState.status === 'ambiguous'
+                ? 'Resolve the legacy Co-Pilot terminal before starting via `copilot.start`.'
+                : 'Wait for Co-Pilot to finish stopping before starting again.'}
+            </Text>
+          )}
+        </Box>
+      )}
 
       {/* Inline blocking prompt */}
       {activeRequest?.type === 'approval.requested' && activeRequest.request && (

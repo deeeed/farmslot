@@ -11,6 +11,7 @@ import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import {
   type BacklogItem,
   buildRunResolveDecisionParams,
+  type CopilotRuntimeSession,
   type EventFrame,
   type FleetStatus,
   Methods,
@@ -23,10 +24,12 @@ import {
   type RunListRow,
 } from '@farmslot/protocol';
 
+import { fetchCopilotRuntime } from '../commands/chat.js';
 import { chatSessionScopeKey, isActiveNativeSession } from '../commands/chat-model.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
 import { ChatApp } from './chat-app.js';
+import { buildChatPickerEntries } from './chat-view-model.js';
 import {
   backlogViewModel,
   decisionsViewModel,
@@ -83,12 +86,17 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
   } | null>(null);
   const [runDetail, setRunDetail] = useState<Run | null>(null);
   const [nativeSessions, setNativeSessions] = useState<NativeSessionInfo[]>([]);
+  const [copilotRuntime, setCopilotRuntime] = useState<CopilotRuntimeSession | undefined>(
+    undefined,
+  );
   const [nativeSlotByKey, setNativeSlotByKey] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
   const [attachedChat, setAttachedChat] = useState<{
     session?: NativeSessionInfo;
     sessions: NativeSessionInfo[];
+    copilot?: CopilotRuntimeSession;
+    initialFocusCopilot?: boolean;
     slotFilter?: string;
     slotBySessionKey: ReadonlyMap<string, string>;
   } | null>(null);
@@ -191,11 +199,12 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
 
   const refreshNativeSessions = useCallback(async () => {
     try {
-      const [inventory, catalog] = await Promise.all([
+      const [inventory, catalog, copilot] = await Promise.all([
         connection.call<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}),
         connection
           .call<NativeSessionCatalogResult>(Methods.NATIVE_SESSION_CATALOG, {})
           .catch(() => undefined),
+        fetchCopilotRuntime(connection),
       ]);
       const scopeToSlot = new Map<string, string>();
       for (const item of catalog?.contexts ?? []) {
@@ -209,13 +218,23 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
         if (slot) slotMap.set(`${s.executionNodeId}:${s.id}`, slot);
       }
       setNativeSessions(inventory.sessions);
+      setCopilotRuntime(copilot);
       setNativeSlotByKey(slotMap);
-      return { sessions: inventory.sessions, slotBySessionKey: slotMap };
+      return { sessions: inventory.sessions, copilot, slotBySessionKey: slotMap };
     } catch (err) {
       setNotice(`chat list failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }
   }, [connection]);
+
+  const chatPickerEntries = useMemo(
+    () =>
+      buildChatPickerEntries(nativeSessions, {
+        slotBySessionKey: nativeSlotByKey,
+        copilot: copilotRuntime,
+      }),
+    [nativeSessions, nativeSlotByKey, copilotRuntime],
+  );
 
   const rowsForSurface = useMemo(() => {
     if (surface === 'fleet') return fleetVm?.rows.length ?? 0;
@@ -223,9 +242,9 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
     if (surface === 'roadmap') return roadmapVm.length;
     if (surface === 'decisions') return decisionsVm.length;
     if (surface === 'runs') return runsVm.length;
-    if (surface === 'chat') return nativeSessions.length;
+    if (surface === 'chat') return chatPickerEntries.length;
     return 0; // recovery and prepare have no selectable rows
-  }, [surface, fleetVm, backlogVm, roadmapVm, decisionsVm, runsVm, nativeSessions]);
+  }, [surface, fleetVm, backlogVm, roadmapVm, decisionsVm, runsVm, chatPickerEntries.length]);
 
   // Keep the cursor on a real row when the surface changes or data shrinks.
   useEffect(() => {
@@ -301,11 +320,13 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
     }
 
     if (surface === 'chat' && key.return) {
-      const target = nativeSessions[cursor];
-      if (target) {
+      const entry = chatPickerEntries[cursor];
+      if (entry) {
         setAttachedChat({
-          session: target,
+          session: entry.session,
           sessions: nativeSessions,
+          copilot: copilotRuntime,
+          initialFocusCopilot: entry.isCopilot && !entry.isActive,
           slotBySessionKey: nativeSlotByKey,
         });
       }
@@ -504,6 +525,8 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
         gatewayUrl={gatewayUrl}
         initialSession={attachedChat.session}
         sessions={attachedChat.sessions}
+        copilot={attachedChat.copilot}
+        initialFocusCopilot={attachedChat.initialFocusCopilot}
         slotFilter={attachedChat.slotFilter}
         slotBySessionKey={attachedChat.slotBySessionKey}
         onDetach={() => {
@@ -753,24 +776,24 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
       {surface === 'chat' && (
         <Box flexDirection="column" marginTop={1}>
           <Text dimColor>enter:attach chat · r:refresh (Ctrl+C or /detach returns here)</Text>
-          {nativeSessions.length === 0 ? (
+          {chatPickerEntries.length === 0 ? (
             <Text dimColor>
               no native sessions found (create one with `farmslot chat new --name lead`)
             </Text>
           ) : (
             (() => {
-              const { start, end } = windowFor(nativeSessions.length);
-              return nativeSessions.slice(start, end).map((session, sliceIndex) => {
+              const { start, end } = windowFor(chatPickerEntries.length);
+              return chatPickerEntries.slice(start, end).map((entry, sliceIndex) => {
                 const index = start + sliceIndex;
-                const label = session.name ?? session.id.slice(0, 8);
-                const slot = nativeSlotByKey.get(`${session.executionNodeId}:${session.id}`);
                 return (
-                  <Text key={`${session.executionNodeId}:${session.id}`} inverse={index === cursor}>
-                    {label.padEnd(18)} {session.state.padEnd(9)}{' '}
-                    {`${session.runner}${session.model ? `/${session.model}` : ''}`
-                      .slice(0, 24)
-                      .padEnd(24)}{' '}
-                    {(slot ?? session.executionNodeId).padEnd(14)} {session.cwd}
+                  <Text
+                    key={entry.key}
+                    inverse={index === cursor}
+                    color={index === cursor ? undefined : entry.isCopilot ? 'magenta' : undefined}
+                  >
+                    {entry.label.padEnd(18)} {entry.statusLabel.padEnd(18)}{' '}
+                    {entry.runnerModel.slice(0, 24).padEnd(24)}{' '}
+                    {(entry.slotId ?? entry.executionNodeId).padEnd(14)} {entry.cwd}
                   </Text>
                 );
               });

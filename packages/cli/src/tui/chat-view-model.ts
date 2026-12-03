@@ -1,15 +1,27 @@
 // chat-view-model.ts — pure view-model helpers for `farmslot chat` Ink TUI.
 // No React, no Ink, no I/O: fully unit-testable in isolation.
 
-import type { NativeApprovalMode, NativeSessionEvent, NativeSessionInfo } from '@farmslot/protocol';
+import type {
+  CopilotRuntimeSession,
+  CopilotRuntimeStatus,
+  NativeApprovalMode,
+  NativeSessionEvent,
+  NativeSessionInfo,
+} from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
 import {
+  canStartCopilotRuntime,
   type ChatTurnSummary,
+  copilotEffectiveRunnerModel,
+  copilotExecutionNodeId,
   formatInteractiveCardsPlainText,
+  isActiveNativeSession,
+  isCopilotRuntimeReady,
+  matchesCopilotNativeSession,
   projectChatTurns,
 } from '../commands/chat-model.js';
 
@@ -26,6 +38,7 @@ export type ChatSlashAction =
   | { kind: 'approval-mode'; approvalMode: NativeApprovalMode }
   | { kind: 'steer'; text: string }
   | { kind: 'stop' }
+  | { kind: 'start-copilot' }
   | { kind: 'rename'; name: string | null }
   | { kind: 'detach' }
   | { kind: 'sessions' }
@@ -58,6 +71,8 @@ export function parseChatComposerInput(raw: string): ChatSlashAction {
     case '/stop':
     case '/interrupt':
       return { kind: 'stop' };
+    case '/start':
+      return { kind: 'start-copilot' };
     case '/detach':
     case '/quit':
     case '/exit':
@@ -133,6 +148,8 @@ export interface ChatHeaderViewModel {
   slotId?: string;
   contextFill?: NativeContextFillMetrics;
   costLabel?: string;
+  isCopilot?: true;
+  copilotStatus?: CopilotRuntimeStatus;
 }
 
 export function buildChatHeaderViewModel(
@@ -142,6 +159,8 @@ export function buildChatHeaderViewModel(
     displayMode: ChatDisplayMode;
     slotId?: string;
     retainedContextFill?: NativeContextFillMetrics | null;
+    isCopilot?: boolean;
+    copilotStatus?: CopilotRuntimeStatus;
   },
 ): ChatHeaderViewModel {
   const model = session.observedModel ?? session.model;
@@ -159,8 +178,13 @@ export function buildChatHeaderViewModel(
       break;
     }
   }
+  const title = options.isCopilot
+    ? session.name && session.name.toLowerCase() !== 'copilot'
+      ? session.name
+      : 'copilot'
+    : (session.name ?? session.id.slice(0, 8));
   return {
-    title: session.name ?? session.id.slice(0, 8),
+    title,
     shortId: session.id.slice(0, 8),
     runnerModel,
     executionNodeId: session.executionNodeId,
@@ -169,7 +193,130 @@ export function buildChatHeaderViewModel(
     ...(options.slotId ? { slotId: options.slotId } : {}),
     ...(contextFill ? { contextFill } : {}),
     ...(costLabel ? { costLabel } : {}),
+    ...(options.isCopilot ? { isCopilot: true as const } : {}),
+    ...(options.isCopilot && options.copilotStatus ? { copilotStatus: options.copilotStatus } : {}),
   };
+}
+
+export interface ChatPickerEntry {
+  key: string;
+  session?: NativeSessionInfo;
+  isCopilot: boolean;
+  copilot?: CopilotRuntimeSession;
+  label: string;
+  statusLabel: string;
+  runnerModel: string;
+  executionNodeId: string;
+  cwd: string;
+  slotId?: string;
+  isActive: boolean;
+  canStartCopilot: boolean;
+}
+
+/**
+ * Build ordered session picker rows with Co-Pilot pinned first (including when stopped or
+ * not yet started) and without duplicating its backing native session.
+ */
+export function buildChatPickerEntries(
+  sessions: readonly NativeSessionInfo[],
+  options: {
+    executionNodeId?: string;
+    slotFilter?: string;
+    slotBySessionKey?: ReadonlyMap<string, string>;
+    copilot?: CopilotRuntimeSession;
+  } = {},
+): ChatPickerEntry[] {
+  const { executionNodeId, slotFilter, slotBySessionKey, copilot } = options;
+  let scoped = executionNodeId
+    ? sessions.filter((s) => s.executionNodeId === executionNodeId)
+    : [...sessions];
+  if (slotFilter && slotBySessionKey) {
+    scoped = scoped.filter(
+      (s) => slotBySessionKey.get(`${s.executionNodeId}:${s.id}`) === slotFilter,
+    );
+  }
+
+  const includeCopilot =
+    Boolean(copilot) &&
+    (!executionNodeId || copilotExecutionNodeId(copilot!) === executionNodeId) &&
+    !slotFilter;
+
+  const matchedCopilot = includeCopilot
+    ? sessions.find((s) => matchesCopilotNativeSession(s, copilot))
+    : undefined;
+
+  const entries: ChatPickerEntry[] = [];
+  if (includeCopilot && copilot) {
+    const active =
+      isCopilotRuntimeReady(copilot) &&
+      Boolean(matchedCopilot && isActiveNativeSession(matchedCopilot));
+    const copilotNode = copilotExecutionNodeId(copilot);
+    const effective = copilotEffectiveRunnerModel(copilot);
+    const runner = matchedCopilot && active ? matchedCopilot.runner : effective.runner;
+    const model =
+      matchedCopilot && active
+        ? (matchedCopilot.observedModel ?? matchedCopilot.model)
+        : effective.model;
+    const label =
+      matchedCopilot?.name && matchedCopilot.name.toLowerCase() !== 'copilot'
+        ? `[copilot] ${matchedCopilot.name}`
+        : '[copilot]';
+    const statusLabel = active
+      ? matchedCopilot?.state === 'waiting'
+        ? 'copilot · waiting'
+        : 'copilot · running'
+      : `copilot · ${copilot.status}`;
+    const slotId = matchedCopilot
+      ? slotBySessionKey?.get(`${matchedCopilot.executionNodeId}:${matchedCopilot.id}`)
+      : undefined;
+    entries.push({
+      key: matchedCopilot
+        ? `copilot:${matchedCopilot.executionNodeId}:${matchedCopilot.id}`
+        : `copilot:${copilotNode}:${copilot.runtimeId}`,
+      ...(matchedCopilot ? { session: matchedCopilot } : {}),
+      isCopilot: true,
+      copilot,
+      label,
+      statusLabel,
+      runnerModel: model ? `${runner}/${model}` : runner,
+      executionNodeId: copilotNode,
+      cwd: matchedCopilot?.cwd ?? copilot.checkout.path,
+      ...(slotId ? { slotId } : {}),
+      isActive: active,
+      canStartCopilot: !active && canStartCopilotRuntime(copilot),
+    });
+  }
+
+  const nonCopilot = matchedCopilot
+    ? scoped.filter(
+        (s) =>
+          !(s.id === matchedCopilot.id && s.executionNodeId === matchedCopilot.executionNodeId),
+      )
+    : scoped;
+  const ordered = [
+    ...nonCopilot.filter(isActiveNativeSession),
+    ...nonCopilot.filter((s) => !isActiveNativeSession(s)),
+  ];
+
+  for (const s of ordered) {
+    const model = s.observedModel ?? s.model;
+    const slotId = slotBySessionKey?.get(`${s.executionNodeId}:${s.id}`);
+    entries.push({
+      key: `${s.executionNodeId}:${s.id}`,
+      session: s,
+      isCopilot: false,
+      label: s.name ?? s.id.slice(0, 8),
+      statusLabel: s.state,
+      runnerModel: model ? `${s.runner}/${model}` : s.runner,
+      executionNodeId: s.executionNodeId,
+      cwd: s.cwd,
+      ...(slotId ? { slotId } : {}),
+      isActive: isActiveNativeSession(s),
+      canStartCopilot: false,
+    });
+  }
+
+  return entries;
 }
 
 export interface ChatTranscriptRow {

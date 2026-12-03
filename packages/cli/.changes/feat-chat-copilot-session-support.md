@@ -1,0 +1,1 @@
+- Add first-class Co-Pilot support to `farmslot chat` (interactive Ink TUI and structured CLI driver): best-effort `copilot.status` lookup, pinned/badged Co-Pilot entry even when stopped, case-insensitive `copilot` target alias, saved-history `read copilot`, and safe `copilot.start` resume (`--start` / `s` / `/start`).
