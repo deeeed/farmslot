@@ -84,27 +84,29 @@ export function formatTtft(ms: number): string {
   return `TTFT ${(Math.round(clamped / 100) / 10).toFixed(1)}s`;
 }
 
-/** Find the most recent running tool across turns and compute its live elapsed duration. */
+/** Find an active running tool on the latest turn only while the session is actively running. */
 export function findActiveRunningTool(
   turns: readonly ChatTurnSummary[],
   nowMs: number,
+  isRunning = true,
   fallbackStartMs?: ReadonlyMap<string, number>,
 ): ChatActiveToolTelemetry | undefined {
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    const turn = turns[i]!;
-    for (let j = turn.tools.length - 1; j >= 0; j -= 1) {
-      const tool: ChatToolCallSummary = turn.tools[j]!;
-      if (tool.status !== 'running') continue;
-      const toolKey = tool.nativeId ?? `${turn.commandId ?? i}:${j}:${tool.name}`;
-      const startedMs = parseIsoMs(tool.startedAt) ?? fallbackStartMs?.get(toolKey);
-      const elapsedMs = startedMs !== undefined ? Math.max(0, nowMs - startedMs) : 0;
-      const detail = tool.title ?? tool.command ?? tool.paths?.[0];
-      return {
-        name: tool.name,
-        elapsedMs,
-        ...(detail ? { detail } : {}),
-      };
-    }
+  if (!isRunning || turns.length === 0) return undefined;
+  const latestIdx = turns.length - 1;
+  const latestTurn = turns[latestIdx]!;
+  if (latestTurn.status !== 'running') return undefined;
+  for (let j = latestTurn.tools.length - 1; j >= 0; j -= 1) {
+    const tool: ChatToolCallSummary = latestTurn.tools[j]!;
+    if (tool.status !== 'running') continue;
+    const toolKey = tool.nativeId ?? `${latestTurn.commandId ?? latestIdx}:${j}:${tool.name}`;
+    const startedMs = parseIsoMs(tool.startedAt) ?? fallbackStartMs?.get(toolKey);
+    const elapsedMs = startedMs !== undefined ? Math.max(0, nowMs - startedMs) : 0;
+    const detail = tool.title ?? tool.command ?? tool.paths?.[0];
+    return {
+      name: tool.name,
+      elapsedMs,
+      ...(detail ? { detail } : {}),
+    };
   }
   return undefined;
 }
@@ -247,6 +249,7 @@ export function computeEventBasedTurnTelemetry(
 export class ChatTelemetryTracker {
   private readonly now: () => number;
   private lastObservedSequence = -1;
+  private lastGeneration: string | undefined;
   private seededInitial = false;
   private liveTurn: LiveTurnTracking | null = null;
   private lastCompletedRate: number | undefined;
@@ -259,6 +262,7 @@ export class ChatTelemetryTracker {
 
   reset(): void {
     this.lastObservedSequence = -1;
+    this.lastGeneration = undefined;
     this.seededInitial = false;
     this.liveTurn = null;
     this.lastCompletedRate = undefined;
@@ -269,9 +273,13 @@ export class ChatTelemetryTracker {
   /** Record new events from a snapshot/delta update without double-counting previously seen sequences. */
   observeEvents(events: readonly NativeSessionEvent[]): void {
     const arrivalMs = this.now();
+    if (events.length === 0) return;
+
+    const latestEvent = events[events.length - 1]!;
     if (!this.seededInitial) {
       this.seededInitial = true;
-      this.lastObservedSequence = events.length > 0 ? events[events.length - 1]!.sequence : 0;
+      this.lastObservedSequence = latestEvent.sequence;
+      this.lastGeneration = latestEvent.generation;
       const evTelemetry = computeEventBasedTurnTelemetry(events, false);
       if (evTelemetry.tokensPerSecond !== undefined) {
         this.lastCompletedRate = evTelemetry.tokensPerSecond;
@@ -282,9 +290,22 @@ export class ChatTelemetryTracker {
       return;
     }
 
+    // Reset rolling sequence tracking on session generation change or sequence reset (e.g. runner rollover).
+    const generationChanged =
+      this.lastGeneration !== undefined && latestEvent.generation !== this.lastGeneration;
+    const sequenceReset = latestEvent.sequence < this.lastObservedSequence;
+    if (generationChanged || sequenceReset) {
+      this.lastObservedSequence = -1;
+      this.lastGeneration = latestEvent.generation;
+      this.liveTurn = null;
+      this.toolFirstSeenMs.clear();
+    }
+
     for (const ev of events) {
+      if (generationChanged && ev.generation !== this.lastGeneration) continue;
       if (ev.sequence <= this.lastObservedSequence) continue;
       this.lastObservedSequence = ev.sequence;
+      this.lastGeneration = ev.generation;
 
       const turnKey = ev.commandId ?? ev.turnId ?? '__live__';
       if (ev.type === 'command.submitted' || ev.type === 'turn.started') {
@@ -390,7 +411,7 @@ export class ChatTelemetryTracker {
     const ttftMs =
       eventMetrics.ttftMs ?? liveTtft ?? (!isRunning ? this.lastCompletedTtftMs : undefined);
 
-    const activeTool = findActiveRunningTool(turns, nowMs, this.toolFirstSeenMs);
+    const activeTool = findActiveRunningTool(turns, nowMs, isRunning, this.toolFirstSeenMs);
     const isStreaming = Boolean(
       isRunning &&
       !activeTool &&

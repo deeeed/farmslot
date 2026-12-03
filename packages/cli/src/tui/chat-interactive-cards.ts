@@ -3,8 +3,8 @@
 // and Command Center-compatible structured reply formatting.
 
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,10 +55,20 @@ export type OpenExternalResult = { ok: true } | { ok: false; error: string };
 export type OpenExternalFn = (target: string) => Promise<OpenExternalResult>;
 
 export interface ExportedVisualCard {
+  dir: string;
   filePath: string;
   fileUrl: string;
   html: string;
   htmlHash: string;
+}
+
+export interface VisualCardExportStore {
+  getDir(): string | undefined;
+  exportCard(
+    card: InteractiveVisualCard,
+    options?: { cardKey?: string; theme?: VisualCardTheme; nonce?: string },
+  ): ExportedVisualCard;
+  dispose(): void;
 }
 
 export interface FlattenedChoiceOption {
@@ -89,6 +99,8 @@ export interface ChatInteractiveCardProps {
   phase: InteractiveCardPhase;
   receipt?: InteractiveCardReceipt;
   isActive: boolean;
+  /** True when the user explicitly entered Card Focus mode (`Ctrl+K` / `Tab`) for this card. */
+  isFocused?: boolean;
   gatewayUrl: string;
   selectedOptions?: ReadonlyMap<string, readonly string[]>;
   diffExpanded?: boolean;
@@ -104,7 +116,7 @@ interface HitZone {
   action: ChatCardUiAction;
 }
 
-const DEFAULT_VISUAL_CARDS_SUBDIR = 'farmslot-visual-cards';
+const VISUAL_DIR_PREFIX = 'farmslot-visual-';
 
 /** Hash visual HTML content to detect changes and generate stable temp filenames. */
 export function hashVisualHtml(html: string): string {
@@ -121,27 +133,104 @@ function safeVisualSlug(raw: string): string {
   return cleaned || 'visual-card';
 }
 
+function createPrivateVisualDir(parentDir?: string): string {
+  const parent = parentDir ?? tmpdir();
+  if (parentDir) {
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+  }
+  const privateDir = mkdtempSync(join(parent, VISUAL_DIR_PREFIX));
+  try {
+    chmodSync(privateDir, 0o700);
+  } catch {
+    // Best-effort on platforms/filesystems without POSIX chmod semantics.
+  }
+  return privateDir;
+}
+
+function writeVisualHtmlExclusive(
+  dir: string,
+  slug: string,
+  htmlHash: string,
+  doc: string,
+  uniqueToken: string,
+): string {
+  const filePath = join(dir, `${slug}-${htmlHash}-${uniqueToken}.html`);
+  writeFileSync(filePath, doc, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    // Best-effort on non-POSIX filesystems.
+  }
+  return filePath;
+}
+
+/**
+ * Per-process private temp-directory store for exported Lavish `visual` cards.
+ * Uses `mkdtempSync` (`0700`), writes every export exclusively (`flag: 'wx'`, `0600`) with a
+ * monotonic unique counter so it never follows symlinks or overwrites, and removes the directory
+ * cleanly on `dispose()`.
+ */
+export function createVisualCardExportStore(parentDir?: string): VisualCardExportStore {
+  let privateDir: string | undefined;
+  let counter = 0;
+
+  return {
+    getDir(): string | undefined {
+      return privateDir;
+    },
+    exportCard(
+      card: InteractiveVisualCard,
+      options: { cardKey?: string; theme?: VisualCardTheme; nonce?: string } = {},
+    ): ExportedVisualCard {
+      if (!privateDir) {
+        privateDir = createPrivateVisualDir(parentDir);
+      }
+      const cardId = card.id ?? options.cardKey ?? 'visual-card';
+      const htmlHash = hashVisualHtml(`${cardId}:${card.html}`);
+      const slug = safeVisualSlug(card.id ?? card.title);
+      const doc = buildVisualCardSrcDoc({
+        html: card.html,
+        cardId,
+        annotatable: card.annotatable,
+        theme: options.theme ?? 'dark',
+        ...(options.nonce ? { nonce: options.nonce } : {}),
+      });
+      counter += 1;
+      const filePath = writeVisualHtmlExclusive(privateDir, slug, htmlHash, doc, String(counter));
+      return {
+        dir: privateDir,
+        filePath,
+        fileUrl: pathToFileURL(filePath).href,
+        html: doc,
+        htmlHash,
+      };
+    },
+    dispose(): void {
+      if (!privateDir) return;
+      const toRemove = privateDir;
+      privateDir = undefined;
+      try {
+        rmSync(toRemove, { recursive: true, force: true });
+      } catch {
+        // Best-effort cleanup on process/TUI exit.
+      }
+    },
+  };
+}
+
 /**
  * Generate a sanitized, standalone offline HTML5 document for a Lavish `visual` card using
- * `@farmslot/protocol`'s `buildVisualCardSrcDoc(...)` and write it with 0600 permissions inside
- * `os.tmpdir()/farmslot-visual-cards/` (or a custom directory for tests).
+ * `@farmslot/protocol`'s `buildVisualCardSrcDoc(...)` and write it exclusively (`flag: 'wx'`,
+ * `0600` permissions) inside a private `0700` temp directory created via `mkdtempSync`.
  */
 export function exportVisualCardHtml(
   card: InteractiveVisualCard,
   options: { cardKey?: string; dir?: string; theme?: VisualCardTheme; nonce?: string } = {},
 ): ExportedVisualCard {
-  const dir = options.dir ?? join(tmpdir(), DEFAULT_VISUAL_CARDS_SUBDIR);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    chmodSync(dir, 0o700);
-  } catch {
-    // Best-effort on platforms/filesystems without POSIX chmod semantics.
-  }
-
+  const dir = createPrivateVisualDir(options.dir);
   const cardId = card.id ?? options.cardKey ?? 'visual-card';
   const htmlHash = hashVisualHtml(`${cardId}:${card.html}`);
   const slug = safeVisualSlug(card.id ?? card.title);
-  const filePath = join(dir, `${slug}-${htmlHash}.html`);
 
   const doc = buildVisualCardSrcDoc({
     html: card.html,
@@ -151,14 +240,11 @@ export function exportVisualCardHtml(
     ...(options.nonce ? { nonce: options.nonce } : {}),
   });
 
-  writeFileSync(filePath, doc, { encoding: 'utf8', mode: 0o600 });
-  try {
-    chmodSync(filePath, 0o600);
-  } catch {
-    // Best-effort on non-POSIX filesystems.
-  }
+  const uniqueToken = randomBytes(4).toString('hex');
+  const filePath = writeVisualHtmlExclusive(dir, slug, htmlHash, doc, uniqueToken);
 
   return {
+    dir,
     filePath,
     fileUrl: pathToFileURL(filePath).href,
     html: doc,
@@ -166,14 +252,28 @@ export function exportVisualCardHtml(
   };
 }
 
-/** Launch a local HTML file or HTTP URL in the system browser (`open` on macOS, `xdg-open` on Linux). */
+/** Resolve the platform-native command and argv to open a file or URL without invoking a shell. */
+export function resolveBrowserOpenCommand(
+  target: string,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === 'darwin') {
+    return { command: 'open', args: [target] };
+  }
+  if (platform === 'win32') {
+    // Use rundll32 directly instead of `cmd /c start` so `&` in query strings can never inject commands.
+    return { command: 'rundll32.exe', args: ['url.dll,FileProtocolHandler', target] };
+  }
+  return { command: 'xdg-open', args: [target] };
+}
+
+/** Launch a local HTML file or HTTP URL in the system browser without spawning a shell. */
 export function launchUrlOrPathInBrowser(
   target: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<OpenExternalResult> {
   return new Promise((resolve) => {
-    const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open';
-    const args = platform === 'win32' ? ['/c', 'start', '', target] : [target];
+    const { command, args } = resolveBrowserOpenCommand(target, platform);
     let settled = false;
     const finish = (result: OpenExternalResult): void => {
       if (settled) return;
@@ -221,6 +321,17 @@ export function resolveCardTargetUrl(gatewayUrl: string, target: InteractiveCard
   const base = resolveGatewayHttpBase(gatewayUrl).replace(/\/+$/, '');
   const hash = resolveCommandCenterCardTarget(target);
   return `${base}/${hash}`;
+}
+
+/** Extract run pinning scope (`bundleDigest` / `decisionId`) from a media card's `openTarget`. */
+export function resolveMediaCardScope(
+  card: Pick<InteractiveMediaCard, 'openTarget'>,
+): { bundleDigest?: string; decisionId?: string } | undefined {
+  if (card.openTarget?.view !== 'run') return undefined;
+  return {
+    ...(card.openTarget.bundleDigest ? { bundleDigest: card.openTarget.bundleDigest } : {}),
+    ...(card.openTarget.decisionId ? { decisionId: card.openTarget.decisionId } : {}),
+  };
 }
 
 /** Resolve an interactive media item to its gateway artifact HTTP URL. */
@@ -458,6 +569,7 @@ function phaseBadge(
   phase: InteractiveCardPhase,
   receipt: InteractiveCardReceipt | undefined,
   isActive: boolean,
+  isFocused: boolean,
 ): string {
   if (phase === 'submitted' && receipt?.phase === 'submitted') {
     return ansi.green(`✓ ${sanitizeTerminalText(receipt.summary)}`);
@@ -470,6 +582,7 @@ function phaseBadge(
   }
   if (phase === 'dismissed') return ansi.dim('dismissed');
   if (phase === 'replaced') return ansi.dim('replaced');
+  if (isActive && isFocused) return ansi.inverse(' CARD FOCUS · Esc to type ');
   if (isActive && isActionableReplyCard(card)) return ansi.boldCyan('ACTIVE');
   return '';
 }
@@ -536,11 +649,28 @@ export class ChatInteractiveCardComponent implements Component {
 
   render(width: number): string[] {
     this.hitZones = [];
+    const safeTotalWidth = Math.max(0, Math.floor(width));
+    if (safeTotalWidth === 0) return [];
+
     const { card, phase, receipt, isActive } = this.props;
-    const indent = width >= 30 ? '  ' : '';
-    const boxWidth = Math.max(20, width - indent.length);
-    const innerWidth = Math.max(8, boxWidth - 4);
-    const border = cardBorderStyle(card, phase, isActive);
+    const isFocused = Boolean(this.props.isFocused && isActive && phase === 'open');
+    const badge = cardKindBadge(card);
+    const status = phaseBadge(card, phase, receipt, isActive, isFocused);
+
+    // Ultra-narrow terminal fallback: avoid drawing borders wider than the viewport.
+    if (safeTotalWidth < 12) {
+      const compactLines = [
+        `[${card.kind}]`,
+        sanitizeTerminalText(card.title),
+        ...(status ? [status] : []),
+      ];
+      return compactLines.map((line) => truncateToWidth(line, safeTotalWidth));
+    }
+
+    const indent = safeTotalWidth >= 30 ? '  ' : '';
+    const boxWidth = safeTotalWidth - indent.length;
+    const innerWidth = Math.max(1, boxWidth - 4);
+    const border = isFocused ? ansi.boldYellow : cardBorderStyle(card, phase, isActive);
     const out: string[] = [];
 
     const pushWrapped = (
@@ -595,21 +725,21 @@ export class ChatInteractiveCardComponent implements Component {
     };
 
     const pushDivider = (): void => {
-      out.push(`${indent}${border(`├${'─'.repeat(Math.max(1, boxWidth - 2))}┤`)}`);
+      out.push(`${indent}${border(`├${'─'.repeat(Math.max(0, boxWidth - 2))}┤`)}`);
     };
 
     // --- Top border with badge & phase ---
-    const badge = cardKindBadge(card);
-    const status = phaseBadge(card, phase, receipt, isActive);
     const leftHeader = `─ ${badge} `;
     const rightHeader = status ? ` ${status} ─` : '';
     const dashBudget = boxWidth - 2 - visibleWidth(leftHeader) - visibleWidth(rightHeader);
-    if (dashBudget >= 1) {
-      out.push(
-        `${indent}${border('╭')}${border('─')} ${badge} ${border('─'.repeat(dashBudget))}${rightHeader ? ` ${status} ${border('─')}` : ''}${border('╮')}`,
-      );
+    const candidateTop =
+      dashBudget >= 1
+        ? `${indent}${border('╭')}${border('─')} ${badge} ${border('─'.repeat(dashBudget))}${rightHeader ? ` ${status} ${border('─')}` : ''}${border('╮')}`
+        : '';
+    if (candidateTop && visibleWidth(candidateTop) <= safeTotalWidth) {
+      out.push(candidateTop);
     } else {
-      out.push(`${indent}${border(`╭${'─'.repeat(Math.max(1, boxWidth - 2))}╮`)}`);
+      out.push(`${indent}${border(`╭${'─'.repeat(Math.max(0, boxWidth - 2))}╮`)}`);
       pushWrapped(status ? `${badge}  ${status}` : badge);
     }
 
@@ -653,7 +783,7 @@ export class ChatInteractiveCardComponent implements Component {
       this.renderEnvelopeLinks(card.links, pushWrapped);
     }
 
-    out.push(`${indent}${border(`╰${'─'.repeat(Math.max(1, boxWidth - 2))}╯`)}`);
+    out.push(`${indent}${border(`╰${'─'.repeat(Math.max(0, boxWidth - 2))}╯`)}`);
     return out;
   }
 
@@ -783,13 +913,14 @@ export class ChatInteractiveCardComponent implements Component {
       pushDivider();
       pushButtonRow([
         {
-          text: ansi.boldGreen(`[Enter] / [y] ${label}`),
+          text: ansi.boldGreen(`[y] ${label}`),
           action: { type: 'dispatch', decision: 'dispatch' },
         },
         {
           text: ansi.dim('[n] Dismiss'),
           action: { type: 'dispatch', decision: 'dismiss' },
         },
+        { text: ansi.dim('Tab/Ctrl+K: keys · /card') },
       ]);
     }
   }
@@ -965,13 +1096,7 @@ export class ChatInteractiveCardComponent implements Component {
     ) => void,
     pushDivider: () => void,
   ): void {
-    const scope =
-      card.openTarget?.view === 'run'
-        ? {
-            bundleDigest: card.openTarget.bundleDigest,
-            decisionId: card.openTarget.decisionId,
-          }
-        : undefined;
+    const scope = resolveMediaCardScope(card);
 
     for (let idx = 0; idx < card.items.length; idx += 1) {
       const item = card.items[idx]!;
