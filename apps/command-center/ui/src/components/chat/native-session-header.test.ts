@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
+import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litBinding, litText } from '../../testing/lit-text.js';
 
@@ -294,4 +295,66 @@ test('workspace-pin labels Co-Pilot cleanly and omits pin control for worker-man
     sessionChoice: (item) => item.id,
   });
   assert.doesNotMatch(litText(nativeOnlyTemplate), /<workspace-pin/);
+});
+
+test('header renders context fill pill only when real context metrics are available', () => {
+  const session = makeNativeSession('sess-ctx', { runner: 'claude', model: 'sonnet' });
+  const withoutMetrics = litText(
+    renderNativeSessionHeader({
+      sessions: [session],
+      selectedId: session.id,
+      selectedNodeId: session.executionNodeId,
+      session,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+      contextFill: null,
+      contextPopoverOpen: false,
+      onToggleContextPopover() {},
+    }),
+  );
+  assert.doesNotMatch(withoutMetrics, /native-context-meter-toggle/);
+
+  const metrics = buildContextFillMetrics({
+    usedTokens: 150_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+  const withMetrics = litText(
+    renderNativeSessionHeader({
+      sessions: [session],
+      selectedId: session.id,
+      selectedNodeId: session.executionNodeId,
+      session,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+      contextFill: metrics,
+      contextPopoverOpen: false,
+      onToggleContextPopover() {},
+    }),
+  );
+  assert.match(withMetrics, /data-testid="native-context-meter-toggle"/);
+  assert.match(withMetrics, /data-tone=warn/);
+  assert.match(withMetrics, /75%/);
 });

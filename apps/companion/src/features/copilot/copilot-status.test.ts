@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import type { CopilotRuntimeSession } from '@farmslot/protocol';
 
-import { copilotLiveStatusPill, copilotStatusLine } from './copilot-status';
+import { copilotLiveStatusPill, copilotStatusLine, copilotTerminalNotice } from './copilot-status';
 
 // A cold start with the gateway down must not read "Finding Co-Pilot…" forever.
 test('offline, Co-Pilot shows its saved status or nothing, never a read that cannot happen', () => {
@@ -87,5 +87,53 @@ test('live status pill gates Fallback on active states and Skipped on actual aut
       },
     }),
     { tone: 'warn', text: 'Provider offline · localsparks timeout' },
+  );
+});
+
+test('copilotTerminalNotice surfaces terminalReason for failed, ambiguous, and stopped states only', () => {
+  assert.equal(copilotTerminalNotice(null), null);
+  assert.equal(copilotTerminalNotice({ status: 'failed', terminalReason: '   ' }), null);
+  assert.equal(copilotTerminalNotice({ status: 'running', terminalReason: 'stale reason' }), null);
+  assert.equal(copilotTerminalNotice({ status: 'starting', terminalReason: 'stale reason' }), null);
+  assert.equal(
+    copilotTerminalNotice({ status: 'reconnecting', terminalReason: 'reconnecting' }),
+    null,
+  );
+  assert.equal(copilotTerminalNotice({ status: 'stopping', terminalReason: 'stopping' }), null);
+
+  assert.deepEqual(
+    copilotTerminalNotice({
+      status: 'failed',
+      terminalReason:
+        '  This Co-Pilot was resumed from another native view. Stop it before starting another.  ',
+    }),
+    {
+      tone: 'error',
+      title: 'Co-Pilot failed',
+      reason:
+        'This Co-Pilot was resumed from another native view. Stop it before starting another.',
+    },
+  );
+  assert.deepEqual(
+    copilotTerminalNotice({
+      status: 'ambiguous',
+      terminalReason: 'Multiple Co-Pilot sessions found',
+    }),
+    {
+      tone: 'warn',
+      title: 'Co-Pilot state ambiguous',
+      reason: 'Multiple Co-Pilot sessions found',
+    },
+  );
+  assert.deepEqual(
+    copilotTerminalNotice({
+      status: 'stopped',
+      terminalReason: 'operator-requested',
+    }),
+    {
+      tone: 'muted',
+      title: 'Co-Pilot stopped',
+      reason: 'operator-requested',
+    },
   );
 });

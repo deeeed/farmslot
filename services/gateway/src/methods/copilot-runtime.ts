@@ -1,6 +1,11 @@
 import type {
   CopilotConfigureParams,
   CopilotConfigureResult,
+  CopilotMemoryAppendParams,
+  CopilotMemoryAppendResult,
+  CopilotMemoryGetResult,
+  CopilotMemorySetParams,
+  CopilotMemorySetResult,
   CopilotSoulGetResult,
   CopilotSoulSetParams,
   CopilotSoulSetResult,
@@ -47,4 +52,22 @@ export function copilotSoulSet(
   authorize?: () => void,
 ): Promise<CopilotSoulSetResult> {
   return getCopilotRuntime().setSoul(params, authorize);
+}
+
+export function copilotMemoryGet(): Promise<CopilotMemoryGetResult> {
+  return getCopilotRuntime().getMemory();
+}
+
+export function copilotMemorySet(
+  params: CopilotMemorySetParams,
+  authorize?: () => void,
+): Promise<CopilotMemorySetResult> {
+  return getCopilotRuntime().setMemory(params, authorize);
+}
+
+export function copilotMemoryAppend(
+  params: CopilotMemoryAppendParams,
+  authorize?: () => void,
+): Promise<CopilotMemoryAppendResult> {
+  return getCopilotRuntime().appendMemory(params, authorize);
 }

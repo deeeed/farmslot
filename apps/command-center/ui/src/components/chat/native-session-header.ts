@@ -1,7 +1,11 @@
 import { html, nothing } from 'lit';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
-import type { NativeWork, ResourceQueryState } from '@farmslot/protocol/client-cache';
+import type {
+  NativeContextFillMetrics,
+  NativeWork,
+  ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 
 import './native-read-status-view.js';
 import '../shared/sleek-select.js';
@@ -10,6 +14,7 @@ import '../shared/workspace-pin.js';
 import { defaultNativeSessionPinLabel } from '../../utils/pinned-slots.js';
 import type { SleekPickerFilterPill } from '../shared/sleek-picker-model.js';
 
+import { renderContextFillPill } from './native-context-meter-ui.js';
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
@@ -81,6 +86,9 @@ interface NativeSessionHeaderContext {
   artifactCount?: number;
   artifactsOpen?: boolean;
   onToggleArtifacts?: () => void;
+  contextFill?: NativeContextFillMetrics | null;
+  contextPopoverOpen?: boolean;
+  onToggleContextPopover?: () => void;
 }
 
 export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
@@ -246,6 +254,13 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
           >
             Artifacts (${ctx.artifactCount})
           </button>`
+        : nothing}
+      ${session && ctx.contextFill && ctx.onToggleContextPopover
+        ? renderContextFillPill({
+            metrics: ctx.contextFill,
+            open: Boolean(ctx.contextPopoverOpen),
+            onToggle: ctx.onToggleContextPopover,
+          })
         : nothing}
       <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
         ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}

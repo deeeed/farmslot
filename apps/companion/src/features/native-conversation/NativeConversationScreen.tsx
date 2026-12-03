@@ -21,11 +21,13 @@ import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
+  type NativeSessionTargetParams,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
+  type NativeContextFillMetrics,
   nativeDeliveryLabel,
   type NativeFollow,
   nativeFollowGrew,
@@ -34,6 +36,7 @@ import {
   nativePlanOpen,
   nativeTimeline,
   nativeWatchTools,
+  resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
@@ -57,6 +60,7 @@ import {
   resolveThinkingOpenForMode,
 } from '../../lib/native-display-mode';
 import {
+  buildCompactSlashPrompt,
   dispatchSlashCommand,
   matchSlashCommandQuery,
   type NativeSlashCommandSpec,
@@ -69,6 +73,7 @@ import {
   resolveWorkFoldLabels,
 } from '../../lib/native-streaming-ui';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
+import { isCopilotNativeSession } from '../../lib/sessions-screen';
 import { colors } from '../../lib/theme';
 
 import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
@@ -76,6 +81,10 @@ import {
   NativeAttachmentPickerModal,
   NativeAttachmentPreviewStrip,
 } from './components/NativeAttachmentBar';
+import {
+  NativeContextFillPill,
+  NativeContextMeterSheet,
+} from './components/NativeContextMeterSheet';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeQuietTurnCard } from './components/NativeQuietTurnCard';
 import { NativeRequestCard } from './components/NativeRequestCard';
@@ -97,21 +106,29 @@ export function NativeConversationScreen({
   actions,
   selected,
   embedded = false,
+  copilotNativeSession,
+  copilotIdentityPending = false,
+  onOpenCopilot,
   onSelect,
   onNavigateCard,
   onOpenMediaItem,
   gatewayUrl,
   artifactAuthHeaders,
   onOpenVoiceSettings,
+  onNewSessionHere,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
+  copilotNativeSession?: NativeSessionTargetParams;
+  copilotIdentityPending?: boolean;
+  onOpenCopilot?: () => void;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
+  onNewSessionHere?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -147,8 +164,9 @@ export function NativeConversationScreen({
   const [expandedQuietTurns, setExpandedQuietTurns] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  /** Conversation artifacts sheet visibility and local slash-command feedback. */
+  /** Conversation artifacts & context meter sheet visibility plus local slash-command feedback. */
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [contextMeterOpen, setContextMeterOpen] = useState(false);
   const [slashNotice, setSlashNotice] = useState('');
   const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
   const entryCount = useRef(vm.entries.length);
@@ -158,6 +176,7 @@ export function NativeConversationScreen({
     setThinkingOverrides({});
     setExpandedQuietTurns(new Set());
     setArtifactsOpen(false);
+    setContextMeterOpen(false);
     setSlashNotice('');
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
@@ -175,6 +194,36 @@ export function NativeConversationScreen({
         cardReceipts: vm.cardReceipts,
       }),
     [vm.entries, cardSessionScope, vm.cardReceipts],
+  );
+  const retainedContextFill = useRef<{ scope: string; metrics: NativeContextFillMetrics } | null>(
+    null,
+  );
+  const contextFill = useMemo(() => {
+    const retained =
+      retainedContextFill.current?.scope === cardSessionScope
+        ? retainedContextFill.current.metrics
+        : null;
+    const resolved = resolveNativeSessionContextFill(vm.session, vm.events, retained);
+    if (resolved) {
+      retainedContextFill.current = { scope: cardSessionScope, metrics: resolved };
+    } else if (retainedContextFill.current?.scope !== cardSessionScope) {
+      retainedContextFill.current = null;
+    }
+    return resolved;
+  }, [vm.session, vm.events, cardSessionScope]);
+  const handleCompactContext = useCallback(() => {
+    setContextMeterOpen(false);
+    void actions.sendText(buildCompactSlashPrompt(''));
+  }, [actions]);
+  const handleNewSessionFromContext = useMemo(
+    () =>
+      onNewSessionHere
+        ? () => {
+            setContextMeterOpen(false);
+            onNewSessionHere();
+          }
+        : undefined,
+    [onNewSessionHere],
   );
   const {
     items,
@@ -621,6 +670,15 @@ export function NativeConversationScreen({
         onClose={() => setArtifactsOpen(false)}
         onSelect={handleSelectArtifact}
       />
+      <NativeContextMeterSheet
+        visible={contextMeterOpen}
+        metrics={contextFill}
+        canCompact={vm.canSendInput}
+        compactPending={vm.busy}
+        onClose={() => setContextMeterOpen(false)}
+        onCompact={handleCompactContext}
+        onNewSessionHere={handleNewSessionFromContext}
+      />
       {vm.historyNotice ? (
         <View testID="companion-native-history-notice" style={styles.historyNotice}>
           <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
@@ -706,6 +764,12 @@ export function NativeConversationScreen({
                 >
                   <Text style={styles.artifactsBadgeText}>Artifacts ({artifacts.length})</Text>
                 </Pressable>
+              ) : null}
+              {contextFill ? (
+                <NativeContextFillPill
+                  metrics={contextFill}
+                  onPress={() => setContextMeterOpen(true)}
+                />
               ) : null}
             </View>
           ) : null}
@@ -802,26 +866,67 @@ export function NativeConversationScreen({
                   : null}
               </View>
             ) : null}
-            {vm.sessions.map((session) => (
-              <Pressable
-                accessibilityRole="button"
-                key={`${session.executionNodeId}:${session.id}`}
-                testID={`companion-native-session-${session.id}`}
-                style={styles.card}
-                onPress={() => onSelect(session)}
-              >
-                <Text style={styles.heading}>
-                  {session.runner} · {session.model ?? 'Default model'}
-                </Text>
-                <Text style={styles.text}>
-                  {session.state} · {session.executionNodeId}
-                </Text>
-                <Text selectable style={styles.muted}>
-                  {session.cwd}
-                </Text>
-                <Text style={styles.muted}>{session.id}</Text>
-              </Pressable>
-            ))}
+            {copilotIdentityPending && vm.sessions.length > 0 ? (
+              <Text testID="companion-native-copilot-checking" style={styles.muted}>
+                Checking Co-Pilot session…
+              </Text>
+            ) : null}
+            {vm.sessions.map((session) => {
+              const isCopilot = isCopilotNativeSession(
+                session,
+                copilotNativeSession ? { nativeSession: copilotNativeSession } : null,
+              );
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  key={`${session.executionNodeId}:${session.id}`}
+                  testID={`companion-native-session-${session.id}`}
+                  disabled={copilotIdentityPending}
+                  style={[
+                    styles.card,
+                    isCopilot && styles.copilotSessionCard,
+                    copilotIdentityPending && styles.disabled,
+                  ]}
+                  onPress={() => {
+                    if (copilotIdentityPending) return;
+                    if (isCopilot && onOpenCopilot) {
+                      onOpenCopilot();
+                      return;
+                    }
+                    onSelect(session);
+                  }}
+                >
+                  <View style={styles.cardHeaderRow}>
+                    <Text style={[styles.heading, styles.sessionCardTitle]}>
+                      {session.runner} · {session.observedModel ?? session.model ?? 'Default model'}
+                    </Text>
+                    {isCopilot ? (
+                      <View
+                        testID={`companion-native-session-copilot-badge-${session.id}`}
+                        style={styles.copilotPill}
+                      >
+                        <Text style={styles.copilotPillText}>Co-Pilot</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {isCopilot ? (
+                    <Text
+                      testID={`companion-native-session-copilot-hint-${session.id}`}
+                      style={styles.copilotHint}
+                    >
+                      Managed by Co-Pilot tab · Tap to open in Co-Pilot
+                    </Text>
+                  ) : null}
+                  <Text style={styles.text}>
+                    {session.state} · {session.executionNodeId}
+                  </Text>
+                  <Text selectable style={styles.muted}>
+                    {session.cwd}
+                  </Text>
+                  <Text style={styles.muted}>{session.id}</Text>
+                </Pressable>
+              );
+            })}
             {vm.ready && !vm.sessions.length ? (
               <Text style={styles.muted}>
                 No conversations found. Choose a workspace and runner to start one.
