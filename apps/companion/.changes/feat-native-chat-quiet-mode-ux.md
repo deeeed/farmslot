@@ -1,1 +1,0 @@
-- Add native conversation display mode toggle (`quiet` / `standard` / `verbose`) with AsyncStorage persistence, single-pill quiet turn summaries, composer slash-command bar (`/quiet`, `/standard`, `/verbose`, `/visual`, `/compact`), and a Conversation Artifacts sheet indexing all emitted interactive cards.

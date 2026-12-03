@@ -6,6 +6,16 @@ All notable changes to `@farmslot/mobile` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.15.0 - 2026-12-03
+
+- Add photo/screenshot library picker (`expo-image-picker`) and device file picker (`expo-document-picker`) to the native conversation attachment picker, add Android Share Sheet intake (`Share → Farmslot`) via a local Expo module routing shared screenshots, files, and text into Co-Pilot, and upgrade `@siteed/audio-studio` to `4.0.0`.
+- Add `NativeVisualCard` and wire `visual` interactive cards in Companion using the existing sandboxed `react-native-webview` with `about:blank`-only navigation locking, fullscreen modal, and tap-to-annotate feedback dispatch.
+- Add a live Context Fill meter pill and action sheet in Native Conversation with exact token breakdown, one-tap Compact, and prefilled New session here actions.
+- Add native conversation display mode toggle (`quiet` / `standard` / `verbose`) with AsyncStorage persistence, single-pill quiet turn summaries, composer slash-command bar (`/quiet`, `/standard`, `/verbose`, `/visual`, `/compact`), and a Conversation Artifacts sheet indexing all emitted interactive cards.
+- Fix Companion Co-Pilot duplicate session listing and hidden `terminalReason` UX: deduplicate `copilot.nativeSession` from standalone native sessions across all Co-Pilot runtime statuses (including `failed`, `stopped`, `stopping`, and `ambiguous`), surface `terminalReason` inline in the embedded Co-Pilot screen and pinned Sessions card, and badge/route Co-Pilot's session in `/native` directly to the Co-Pilot tab.
+- fix: invoke `eas-cli` via `npx --yes` (with `EAS_CLI_BIN` override) in Companion release scripts instead of `yarn dlx` so Yarn Berry `npmMinimalAgeGate` does not block releases
+- Add opt-in gateway compressed voice dictation mode (`Auto`, `Gateway`, `On-device` engine selector in Settings) using `@siteed/audio-studio` compressed AAC recording and authenticated upload to `/api/voice/transcribe` without requiring local Sherpa-ONNX model downloads, with seamless on-device fallback when offline or disabled.
+
 ## 0.14.0 - 2026-12-02
 
 - feat: add contextual "Ask Co-Pilot" handoff buttons on Run Detail, Decision Workspace, and warning/offline Fleet machine cards navigating to `/(tabs)/copilot` with sanitized, length-capped drafts

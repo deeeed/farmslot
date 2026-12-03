@@ -1,1 +1,0 @@
-- fix: invoke `eas-cli` via `npx --yes` (with `EAS_CLI_BIN` override) in Companion release scripts instead of `yarn dlx` so Yarn Berry `npmMinimalAgeGate` does not block releases
