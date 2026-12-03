@@ -4,7 +4,7 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 ## Unreleased
 
-- Add optional `domains?: string[]` to `ProjectRecipeLibrary` (`recipe.libraries[]` schema and `validateProjectRecipeConfig`) so project recipe libraries can be scoped to specific domains, and add optional `defaultDomain` to `ProjectConfig`.
+- Add optional `domains?: string[]` to `ProjectRecipeLibrary` (`recipe.libraries[]` schema and `validateProjectRecipeConfig`) and export `libraryAppliesToDomain` so project recipe libraries can be scoped consistently to specific domains.
 - Active-development baseline; add user-facing changes here before release or package publication.
 
 ## 0.93.0 - 2026-12-02

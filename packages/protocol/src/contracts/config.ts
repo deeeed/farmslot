@@ -236,6 +236,27 @@ export interface ProjectRecipeLibrary {
   domains?: string[];
 }
 
+function normalizeRecipeDomain(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Whether a declared `recipe.libraries[]` entry applies to the active domain.
+ * Omitted or empty `domains` applies to every domain; otherwise requires a
+ * case-insensitive trimmed match against `activeDomain`.
+ */
+export function libraryAppliesToDomain(
+  library: Pick<ProjectRecipeLibrary, 'domains'>,
+  activeDomain: string | undefined,
+): boolean {
+  const domains = library.domains;
+  if (!domains || domains.length === 0) return true;
+  const normalizedActive = normalizeRecipeDomain(activeDomain);
+  if (!normalizedActive) return false;
+  return domains.some((domain) => normalizeRecipeDomain(domain) === normalizedActive);
+}
+
 export interface ProjectRecipeCheck {
   recipe: string;
   params?: Record<string, unknown>;
@@ -434,7 +455,6 @@ export interface ProjectConfig {
   name: string;
   repoUrl: string;
   defaultBranch: string;
-  defaultDomain?: string;
   /** Linked-worktree idle branch template (e.g. wt/{{session}}). See ADR-042. */
   slotTrackingBranch?: string;
   /** Automatic slot selection policy; absent selects any slot (`physicalDevices: 'any'`). */

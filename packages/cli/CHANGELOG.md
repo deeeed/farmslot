@@ -4,6 +4,7 @@ All notable changes to `@farmslot/cli` are tracked here.
 
 ## Unreleased
 
+- Forward `request.task.domain` through `hostedTaskRecipeHostOptions` and `projectRecipeHostOptions` during `internal.task-init` so domain-scoped `recipe.libraries[]` entries are skipped cleanly for non-matching task domains.
 - `farmslot task mark <dir> N --skip "<reason>"` is accepted. The engine's checklist-order refusal tells the worker to skip an `[OPTIONAL: <when>]` step with exactly that command, and the task directory's `./mark` wrapper routes through this CLI, which had no `--skip` and answered `unknown option --skip (Did you mean --step?)`. A live run only continued because the worker bypassed the wrapper and called the agent-runtime script directly.
 - Node task initialization no longer refuses an unattended run. `unattendedCompletion` is stamped per run by the gateway from the trial's `review: false`, so it can never appear in a node's configured contract; comparing it as terminal policy refused every such run at prepare with `TASK_INIT_POLICY_CHANGED` (run b7acd46b, a real fix-bug/core run on a normal slot). It is treated as the run projection it is, and carried into the written contract so the worker still ends an unattended run with its refusal instead of printing advice no operator reads.
 - `farmslot slot release --skip-artifacts` is removed: a slot release no longer copies artifacts, so there is nothing to skip (F313).

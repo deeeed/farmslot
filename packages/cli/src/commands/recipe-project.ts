@@ -478,8 +478,10 @@ export async function projectRecipeHostOptions(
   diagnosis.setOptionValue('json', true);
   diagnosis.args = [path.resolve(target ?? process.cwd())];
   const doctorArgs = projectCommandInvocation(diagnosis, {}).argv;
+  const domain = shared.optionString(options, 'domain');
   return {
     tokens,
+    ...(domain ? { domain } : {}),
     ...(sources
       ? {
           projects: [

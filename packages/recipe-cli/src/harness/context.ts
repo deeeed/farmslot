@@ -17,6 +17,7 @@ import { portableRepoIdentity } from '@farmslot/agent-runtime';
 import {
   DEFAULT_TASK_DIR,
   type ExecutionTemplateSourceRoot,
+  libraryAppliesToDomain,
   type ProjectConfig,
   type ProjectRecipeViewerConfig,
   type SourceEntryRef,
@@ -562,10 +563,7 @@ function missing(error: unknown): boolean {
 
 /** Registered pack metadata. `root` is the directory containing project.json. */
 export interface ConfiguredRecipeProject {
-  config: Pick<ProjectConfig, 'name' | 'repoUrl' | 'paths' | 'apps' | 'recipe'> & {
-    defaultDomain?: string;
-    default_domain?: string;
-  };
+  config: Pick<ProjectConfig, 'name' | 'repoUrl' | 'paths' | 'apps' | 'recipe'>;
   root: string;
 }
 
@@ -1017,15 +1015,27 @@ export async function resolveProjectContext(
     normalizeDomain(options.domain) ??
     normalizeDomain(optionValues(options.tokens, '--domain').at(-1)) ??
     normalizeDomain(optionString(options.options ?? {}, 'domain')) ??
-    normalizeDomain(environment.FARMSLOT_DOMAIN) ??
-    normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
     normalizeDomain(stringField(runtime, 'domain')) ??
     normalizeDomain(slot?.domain) ??
+    normalizeDomain(environment.FARMSLOT_DOMAIN) ??
+    normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
     normalizeDomain(pool?.domain) ??
-    normalizeDomain(recipe.domain) ??
-    normalizeDomain(config.defaultDomain ?? config.default_domain);
+    normalizeDomain(recipe.domain);
   for (const entry of recipe.libraries ?? []) {
-    if (!libraryAppliesToDomain(entry.domains, activeDomain)) continue;
+    if (!libraryAppliesToDomain(entry, activeDomain)) {
+      const explicitOverride = libraries.find((library) => library.name === entry.name);
+      const declaredDomains = entry.domains?.join(', ') ?? '';
+      if (explicitOverride) {
+        process.stderr.write(
+          `[recipe] warning: library "${entry.name}" is scoped to domain(s) [${declaredDomains}] (active domain: ${activeDomain ?? 'none'}); skipping project entry while keeping explicit --library override.\n`,
+        );
+      } else {
+        process.stderr.write(
+          `[recipe] skipping library "${entry.name}" (scoped to domain(s) [${declaredDomains}], active domain: ${activeDomain ?? 'none'}).\n`,
+        );
+      }
+      continue;
+    }
     const override = libraries.find((library) => library.name === entry.name);
     if (override) {
       const original =
@@ -1275,18 +1285,15 @@ export function readProject(file: string): ProjectConfig {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as ProjectConfig & {
     repo_url?: string;
     default_branch?: string;
-    default_domain?: string;
     ci: ProjectConfig['ci'] & { local_check?: string };
     paths: ProjectConfig['paths'] & { runtime_dir?: string; artifact_dir?: string };
   };
-  const defaultDomain = raw.defaultDomain ?? raw.default_domain;
   // project.json uses the existing pack spelling; registered protocol values
   // already use camelCase. Only the binding's fields need normalization here.
   return {
     ...raw,
     repoUrl: raw.repoUrl ?? raw.repo_url ?? '',
     defaultBranch: raw.defaultBranch ?? raw.default_branch ?? '',
-    ...(defaultDomain !== undefined ? { defaultDomain } : {}),
     ci: { ...raw.ci, localCheck: raw.ci?.localCheck ?? raw.ci?.local_check },
     paths: {
       runtimeDir: raw.paths?.runtimeDir || raw.paths?.runtime_dir || '.agent',
@@ -1298,16 +1305,6 @@ export function readProject(file: string): ProjectConfig {
 function normalizeDomain(value: string | undefined): string | undefined {
   const trimmed = value?.trim().toLowerCase();
   return trimmed ? trimmed : undefined;
-}
-
-function libraryAppliesToDomain(
-  domains: readonly string[] | undefined,
-  activeDomain: string | undefined,
-): boolean {
-  if (!domains || domains.length === 0) return true;
-  const normalizedActive = normalizeDomain(activeDomain);
-  if (!normalizedActive) return false;
-  return domains.some((domain) => normalizeDomain(domain) === normalizedActive);
 }
 
 function stringField(value: RuntimeContext | undefined, key: string): string | undefined {

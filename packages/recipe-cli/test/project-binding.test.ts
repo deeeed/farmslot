@@ -944,3 +944,86 @@ test('recipe libraries with omitted or empty domains preserve backward-compatibl
     );
   }
 });
+
+test('runtime and slot domains take precedence over ambient FARMSLOT_DOMAIN and emit skip diagnostics', async () => {
+  const directory = root();
+  const poolDirectory = root();
+  const customOverride = root();
+  const config = project(directory, {
+    recipe: {
+      adapter: 'headless',
+      domain: 'perps',
+      provider: { module: 'provider.mjs' },
+      libraries: [
+        {
+          name: 'perps',
+          source: { env: 'MISSING_PERPS_ROOT' },
+          owner: 'perps',
+          revision: 'a'.repeat(40),
+          domains: ['perps'],
+        },
+      ],
+    },
+  });
+  write(
+    poolDirectory,
+    'local.json',
+    JSON.stringify({
+      host: 'localhost',
+      project: 'headless',
+      slots: [{ id: 'slot-1', repo: directory, domain: 'confirmations' }],
+    }),
+  );
+
+  let stderr = '';
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    // Slot domain ("confirmations") overrides stale ambient FARMSLOT_DOMAIN="perps".
+    const fromSlot = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      slotPoolDir: poolDirectory,
+      tokens: [],
+      load: { env: { FARMSLOT_DOMAIN: 'perps' } },
+    });
+    assert.deepEqual(fromSlot.project?.libraries, []);
+    assert.match(stderr, /skipping library "perps".*active domain: confirmations/);
+
+    // Runtime binding domain ("generic") also overrides stale ambient FARMSLOT_DOMAIN="perps".
+    stderr = '';
+    write(
+      directory,
+      'temp/recipe/runtime/agentic-runtime.json',
+      JSON.stringify({ repoRoot: directory, domain: 'generic' }),
+    );
+    const fromRuntime = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      tokens: [],
+      load: { env: { FARMSLOT_DOMAIN: 'perps' } },
+    });
+    assert.deepEqual(fromRuntime.project?.libraries, []);
+    assert.match(stderr, /skipping library "perps".*active domain: generic/);
+
+    // Explicit --library override for a skipped domain-scoped library emits a warning while keeping the override.
+    stderr = '';
+    const withOverride = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      tokens: ['--library', `perps=${customOverride}`],
+      domain: 'confirmations',
+      load: { env: {} },
+    });
+    assert.deepEqual(
+      withOverride.project?.libraries.map((library) => library.name),
+      ['perps'],
+    );
+    assert.match(stderr, /warning: library "perps" is scoped to domain\(s\) \[perps\].*override/);
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+});

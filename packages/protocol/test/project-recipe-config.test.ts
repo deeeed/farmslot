@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { validateProjectRecipeConfig } from '../src/contracts/config.js';
+import { libraryAppliesToDomain, validateProjectRecipeConfig } from '../src/contracts/config.js';
 
 test('declared checks accept normalized library refs and JSON parameters', () => {
   validateProjectRecipeConfig({
@@ -71,13 +71,27 @@ test('recipe libraries accept optional non-blank domains arrays and reject inval
     libraries: [{ ...baseLibrary, domains: ['perps', ' confirmations '] }],
   });
   for (const domains of [null, 'perps', {}, [123], [''], ['   '], ['perps', '']]) {
+    const invalidConfig: unknown = {
+      provider,
+      libraries: [{ ...baseLibrary, domains }],
+    };
     assert.throws(
-      () =>
-        validateProjectRecipeConfig({
-          provider,
-          libraries: [{ ...baseLibrary, domains: domains as unknown as string[] }],
-        }),
+      () => validateProjectRecipeConfig(invalidConfig),
       /recipe\.libraries\[0\]\.domains/,
     );
   }
+});
+
+test('libraryAppliesToDomain matches omitted/empty domains universally and scopes non-empty domains case-insensitively', () => {
+  assert.equal(libraryAppliesToDomain({}, undefined), true);
+  assert.equal(libraryAppliesToDomain({}, 'confirmations'), true);
+  assert.equal(libraryAppliesToDomain({ domains: [] }, undefined), true);
+  assert.equal(libraryAppliesToDomain({ domains: [] }, 'generic'), true);
+
+  assert.equal(libraryAppliesToDomain({ domains: ['perps'] }, 'perps'), true);
+  assert.equal(libraryAppliesToDomain({ domains: [' Perps '] }, '  PERPS '), true);
+  assert.equal(libraryAppliesToDomain({ domains: ['perps'] }, 'confirmations'), false);
+  assert.equal(libraryAppliesToDomain({ domains: ['perps'] }, 'generic'), false);
+  assert.equal(libraryAppliesToDomain({ domains: ['perps'] }, undefined), false);
+  assert.equal(libraryAppliesToDomain({ domains: ['perps'] }, '   '), false);
 });
