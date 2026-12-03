@@ -27,7 +27,15 @@ test('--text and --link need no stdin; a link must be one URL', () => {
     clipPushParams({ link: 'https://en.wikipedia.org/wiki/Clipboard_(computing)' }, undefined).text,
     'https://en.wikipedia.org/wiki/Clipboard_(computing)',
   );
+  assert.deepEqual(
+    clipPushParams({ link: 'farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1' }, undefined),
+    {
+      text: 'farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1',
+      kind: 'link',
+    },
+  );
   assert.throws(() => clipPushParams({ link: 'github.com/pull/1' }, undefined), /Not an http/);
+  assert.throws(() => clipPushParams({ link: 'javascript:alert(1)' }, undefined), /Not an http/);
   assert.throws(
     () => clipPushParams({ link: 'https://example.com', text: 'x' }, undefined),
     /--link takes no other text/,

@@ -22,34 +22,39 @@ export interface QueuedCompanionCopilotDraft {
   preserveExisting?: boolean;
 }
 
-let pendingNativeDraft: { text: string; scope: string; preserveExisting?: boolean } | undefined;
+let pendingNativeDraft:
+  | { text: string; scope: string; sessionId?: string; preserveExisting?: boolean }
+  | undefined;
 
 /**
  * Keeps a one-shot Co-Pilot Ask draft in memory (never in route URL params) until an
- * operator opens a native conversation in the same authority scope.
+ * operator opens a native conversation in the same authority scope (and target session when set).
  */
 export function queueCompanionCopilotDraft(
   text: string,
   scope = '',
-  options?: { preserveExisting?: boolean },
+  options?: { preserveExisting?: boolean; sessionId?: string },
 ): void {
   const trimmed = text.trim();
   if (!trimmed) return;
   pendingNativeDraft = {
     text: trimmed,
     scope,
+    ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options?.preserveExisting ? { preserveExisting: true } : {}),
   };
 }
 
-/** Consumes the queued Ask draft entry once if it matches the current authority scope. */
+/** Consumes the queued Ask draft entry once if it matches the current authority scope and session. */
 export function takeCompanionCopilotDraftEntry(
   scope = '',
+  sessionId?: string,
 ): QueuedCompanionCopilotDraft | undefined {
   if (!pendingNativeDraft) return undefined;
   const current = pendingNativeDraft;
   pendingNativeDraft = undefined;
   if (current.scope !== scope) return undefined;
+  if (current.sessionId && current.sessionId !== sessionId) return undefined;
   return {
     text: current.text,
     ...(current.preserveExisting ? { preserveExisting: true } : {}),

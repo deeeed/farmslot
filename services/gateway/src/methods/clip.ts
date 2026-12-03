@@ -45,7 +45,10 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
       `Clip text is ${bytes} bytes; the limit is ${CLIP_TEXT_MAX_BYTES}`,
     );
   if (kind === 'link' && !clipLinkUrl(input.text))
-    throw new GatewayMethodError('INVALID_PARAMS', 'A link clip must be one http(s) URL');
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'A link clip must be one http(s) or Farmslot URL',
+    );
   const label = optionalText(input.label, 'label', CLIP_LABEL_MAX_LENGTH);
   const source = optionalText(input.source, 'source', CLIP_SOURCE_MAX_LENGTH);
   const text = redactLogContent(kind === 'link' ? input.text.trim() : input.text);

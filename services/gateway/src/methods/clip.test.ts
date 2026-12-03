@@ -56,6 +56,8 @@ test('rejects empty, oversized and malformed clips', (t) => {
   // Multi-byte text is measured in bytes, not characters.
   assert.throws(() => clipPush(lane, { text: 'é'.repeat(CLIP_TEXT_MAX_BYTES / 2 + 1) }), invalid);
   assert.throws(() => clipPush(lane, { text: 'not a url', kind: 'link' }), invalid);
+  assert.throws(() => clipPush(lane, { text: 'javascript:alert(1)', kind: 'link' }), invalid);
+  assert.throws(() => clipPush(lane, { text: 'intent://scan/#Intent;end', kind: 'link' }), invalid);
   assert.throws(() => clipPush(lane, { text: 'x', kind: 'file' }), invalid);
   assert.throws(() => clipPush(lane, { text: 'x', label: 'l'.repeat(200) }), invalid);
   // Fits before redaction (65,536 bytes) but its markers would store about 139 KB.
@@ -78,6 +80,13 @@ test('link clips keep one trimmed URL and text passes through log redaction', (t
   }).clip;
   assert.equal(link.kind, 'link');
   assert.equal(link.text, 'https://claude.ai/code/artifact/08f032a4');
+  const deeplink = clipPush(lane, {
+    text: ' farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1 ',
+    kind: 'link',
+    label: 'Audiolab slot',
+  }).clip;
+  assert.equal(deeplink.kind, 'link');
+  assert.equal(deeplink.text, 'farmslot-dev://view/#slot/macpro-audiolab-1?runId=r1');
   const text = clipPush(lane, { text: 'export GH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123' }).clip;
   assert.equal(text.kind, 'text');
   assert.equal(text.text, 'export GH_TOKEN=[REDACTED_GITHUB_TOKEN]');
