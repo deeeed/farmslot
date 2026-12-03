@@ -36,6 +36,7 @@ export interface ResolvedAuth {
 
 const PROVIDER_ENV_VARS: Record<string, string[]> = {
   'codex-lb': ['CODEX_LB_API_KEY'],
+  litellm: ['LITELLM_API_KEY'],
   anthropic: ['ANTHROPIC_API_KEY'],
   openai: ['OPENAI_API_KEY'],
   google: ['GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'],
@@ -68,6 +69,10 @@ export async function resolveAuth(provider: string): Promise<ResolvedAuth | null
   if (provider === 'codex-lb') {
     const apiKey = process.env.CODEX_LB_API_KEY?.trim();
     return apiKey ? { apiKey, source: 'env:CODEX_LB_API_KEY' } : null;
+  }
+  if (provider === 'litellm') {
+    const apiKey = process.env.LITELLM_API_KEY?.trim();
+    return apiKey ? { apiKey, source: 'env:LITELLM_API_KEY' } : null;
   }
   // 1. Farmslot's own store. OAuth credentials get a proactive refresh when
   // they're within the expiry window so the caller never sees an expired

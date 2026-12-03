@@ -10,8 +10,11 @@ import {
   type AgentRole,
   DEFAULT_CLAUDE_MODEL,
   type DispatchExecuteParams,
+  FLOW_STEPS,
   nativeWorkerBindingIsHeld,
   normalizeFlowType,
+  PipelineSteps,
+  pipelineStepsForRun,
   type PressureAdmissionDecision,
   type PressureAdmissionReference,
   type PressureAdmissionRejected,
@@ -69,6 +72,8 @@ import {
   invalidateArtifactTextCache,
   invalidateLiveRecipeContextMemo,
 } from '../../live-recipe/context.js';
+import { assertDispatchProviderAuth } from '../../llm/auth-preflight.js';
+import { pipelineReviewSelection } from '../../review/orchestrator.js';
 import { usesPreviousReviewDelta } from '../../review/session-mode.js';
 import {
   dispatchAppFromTask,
@@ -1276,6 +1281,50 @@ export async function dispatchExecute(
         : null,
   });
   assertRunnerLaunchPrerequisites(vars, runner);
+  const flowSteps = currentRun
+    ? pipelineStepsForRun(currentRun)
+    : flowType
+      ? (FLOW_STEPS[normalizeFlowType(flowType)] ?? [])
+      : [];
+  const flowRunsProjectReview =
+    flowSteps.includes(PipelineSteps.REVIEW) &&
+    currentRun?.engineState?.evalExperiment?.review !== false &&
+    currentRun?.pipelineReview !== 'none';
+  const selectedReview = currentRun ? pipelineReviewSelection(currentRun) : undefined;
+  const trialReviewRunner = currentRun?.engineState?.evalExperiment?.reviewRunner;
+  const trialReviewModel = currentRun?.engineState?.evalExperiment?.reviewModel;
+  const effectiveReviewRunner =
+    trialReviewRunner ?? selectedReview?.runner ?? projectJson.review?.runner;
+  const effectiveReviewModel =
+    trialReviewModel ?? selectedReview?.model ?? projectJson.review?.model;
+  // Check gateway-side provider auth before dispatchExecute claims the slot or launches a worker.
+  // (Runs alongside assertRunnerAuthBeforeLaunch because slot/host locality is resolved here.)
+  assertDispatchProviderAuth(
+    {
+      runner,
+      model,
+      review:
+        flowRunsProjectReview && (projectJson.review || selectedReview || trialReviewRunner)
+          ? {
+              project: vars.projectName,
+              enabled:
+                projectJson.review?.enabled === true ||
+                Boolean(selectedReview) ||
+                Boolean(trialReviewRunner),
+              runner: effectiveReviewRunner,
+              model: effectiveReviewModel,
+            }
+          : null,
+      isLocalSlot: isLocal(vars.host, vars.machine),
+      ...(params.providerAccountLabel ? { codexUsesLb: false } : {}),
+    },
+    (warning) => {
+      step('warn', `Provider auth preflight: ${warning.hint}`);
+      console.warn(
+        `[dispatch] provider auth preflight warning (${warning.provider}): ${warning.hint}`,
+      );
+    },
+  );
   await assertRunnerAuthBeforeLaunch(
     vars,
     runner,
