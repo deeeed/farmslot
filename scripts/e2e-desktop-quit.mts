@@ -228,8 +228,12 @@ try {
   assert.equal(value('location.hash'), '#runs');
   record('macOS relaunch starts a fresh connected client with its saved login and route');
 
-  // Verify real OS signals and programmatic quit exit cleanly without a modal quit sheet.
+  // Verify real OS signals and programmatic quit run clean teardown (immediately flushing
+  // window bounds before the 300ms resize debounce fires) without a modal quit sheet.
   const sigtermPid = pid;
+  const sigtermBounds = await native(
+    'const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:110,y:120,width:1040,height:720});return w.getNormalBounds();',
+  );
   process.kill(sigtermPid, 'SIGTERM');
   await wait(
     async () => !(await available(port)) && !(await available(inspector)),
@@ -239,13 +243,20 @@ try {
     () => process.kill(sigtermPid, 0),
     (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
   );
-  record('SIGTERM exits cleanly without blocking on a quit confirmation sheet');
+  assert.deepEqual(
+    JSON.parse(await readFile(path.join(profile, 'preferences.json'), 'utf8')).bounds,
+    sigtermBounds,
+  );
+  record('SIGTERM runs clean teardown and exits without blocking on a quit confirmation sheet');
 
   await launch();
   assert.notEqual(pid, sigtermPid);
   await connected();
   assert.equal(value('location.hash'), '#runs');
   const sigintPid = pid;
+  const sigintBounds = await native(
+    'const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:140,y:150,width:1080,height:740});return w.getNormalBounds();',
+  );
   process.kill(sigintPid, 'SIGINT');
   await wait(
     async () => !(await available(port)) && !(await available(inspector)),
@@ -255,13 +266,19 @@ try {
     () => process.kill(sigintPid, 0),
     (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
   );
-  record('SIGINT exits cleanly without blocking on a quit confirmation sheet');
+  assert.deepEqual(
+    JSON.parse(await readFile(path.join(profile, 'preferences.json'), 'utf8')).bounds,
+    sigintBounds,
+  );
+  record('SIGINT runs clean teardown and exits without blocking on a quit confirmation sheet');
 
   await launch();
   assert.notEqual(pid, sigintPid);
   await connected();
   const programmaticPid = pid;
-  await native('setTimeout(()=>e.app.quit(),50);return true;');
+  const programmaticBounds = await native(
+    'const w=e.BrowserWindow.getAllWindows()[0];w.setBounds({x:160,y:170,width:1100,height:760});const b=w.getNormalBounds();setTimeout(()=>e.app.quit(),20);return b;',
+  );
   await wait(
     async () => !(await available(port)) && !(await available(inspector)),
     'programmatic app.quit() clean exit',
@@ -270,7 +287,13 @@ try {
     () => process.kill(programmaticPid, 0),
     (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
   );
-  record('Programmatic app.quit() exits cleanly without blocking on a quit confirmation sheet');
+  assert.deepEqual(
+    JSON.parse(await readFile(path.join(profile, 'preferences.json'), 'utf8')).bounds,
+    programmaticBounds,
+  );
+  record(
+    'Programmatic app.quit() runs clean teardown and exits without blocking on a quit confirmation sheet',
+  );
 
   await writeFile(path.join(evidence, 'result.json'), JSON.stringify({ checks }, null, 2));
 } catch (error) {

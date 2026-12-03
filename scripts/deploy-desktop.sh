@@ -238,7 +238,7 @@ find_running_app_pids() {
   if [[ "${physical_prefix}" == /private/* ]]; then
     mac_alias_prefix="${physical_prefix#/private}"
   fi
-  ps -axo pid=,command= 2>/dev/null | awk \
+  env -u LC_ALL LC_CTYPE=UTF-8 ps -axo pid=,command= 2>/dev/null | LC_ALL=C awk \
     -v p1="${logical_prefix}" \
     -v p2="${physical_prefix}" \
     -v p3="${mac_alias_prefix}" \

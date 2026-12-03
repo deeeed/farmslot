@@ -240,7 +240,7 @@ test('deploy-desktop.sh atomic_install_app swaps existing bundles atomically and
 });
 
 test('deploy-desktop.sh stop_running_app terminates only the target profile via SIGTERM', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-stop-'));
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-stop-Équipe-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const prodApp = join(dir, 'Farmslot.app');
@@ -294,11 +294,12 @@ test('deploy-desktop.sh stop_running_app terminates only the target profile via 
   assert.ok(fnStart > 0 && fnEnd > fnStart);
   const helpers = scriptSource.slice(fnStart, fnEnd);
 
-  // Pass a relative path with a trailing slash to verify path resolution before prefix matching.
+  // Pass a relative path with a trailing slash under LC_ALL=C and a non-ASCII directory
+  // to verify path resolution and unescaped UTF-8 process matching.
   execFileSync(
     'bash',
     ['-euo', 'pipefail', '-c', `${helpers}\nstop_running_app "$1"`, '_', './Farmslot.app/'],
-    { cwd: dir, timeout: 10_000 },
+    { cwd: dir, env: { ...process.env, LC_ALL: 'C' }, timeout: 10_000 },
   );
   const [prodCode] = await prodExited;
   assert.equal(prodCode, 0);
