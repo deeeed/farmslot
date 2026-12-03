@@ -67,10 +67,14 @@ export function WorkspaceSectionTabs({
 
 export function WorkspaceTabsLayout({
   fallbackHref,
+  headerRight,
+  hideTabList = false,
   tabs,
   title,
 }: {
   fallbackHref: Href;
+  headerRight?: ReactNode;
+  hideTabList?: boolean;
   tabs: WorkspaceTabDefinition[];
   title: string;
 }) {
@@ -91,13 +95,24 @@ export function WorkspaceTabsLayout({
     <View style={styles.container}>
       <SafeAreaView edges={['top']} style={styles.header}>
         <HeaderBackButton onPress={exitWorkspace} />
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Text
+          style={[styles.headerTitle, headerRight ? styles.headerTitleWithAction : undefined]}
+          numberOfLines={1}
+        >
           {title}
         </Text>
-        <View style={styles.headerRight} />
+        {headerRight ? (
+          <View style={styles.headerRightCustom}>{headerRight}</View>
+        ) : (
+          <View style={styles.headerRight} />
+        )}
       </SafeAreaView>
       <Tabs options={{ backBehavior: 'none' }} style={styles.tabs}>
-        <TabList accessibilityRole="tablist" style={styles.tabList}>
+        <TabList
+          accessibilityRole="tablist"
+          pointerEvents={hideTabList ? 'none' : 'auto'}
+          style={hideTabList ? styles.tabListHidden : styles.tabList}
+        >
           {tabs.map((tab) => (
             <TabTrigger
               key={tab.name}
@@ -169,8 +184,17 @@ const styles = StyleSheet.create({
     minWidth: 0,
     textAlign: 'center',
   },
+  headerTitleWithAction: {
+    textAlign: 'left',
+  },
   headerRight: {
     width: 44,
+  },
+  headerRightCustom: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    paddingRight: spacing.md,
   },
   tabs: {
     flex: 1,
@@ -181,6 +205,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     flexDirection: 'row',
     paddingRight: floatingCopilotGutter,
+  },
+  tabListHidden: {
+    display: 'none',
   },
   sectionTabScroller: {
     backgroundColor: colors.bgSurface,

@@ -168,6 +168,7 @@ export function TerminalPane({
   title: titleText,
   slotTarget = null,
   embedded = false,
+  suppressSharedViewSelection = false,
   initialDraft = '',
   unavailableReason,
   proof,
@@ -177,6 +178,7 @@ export function TerminalPane({
   slotTarget?: SlotAgentTargetParams | null;
   /** Inside the slot workspace tabs, which own back navigation and the top inset. */
   embedded?: boolean;
+  suppressSharedViewSelection?: boolean;
   initialDraft?: string;
   /** Why there is no pane yet, in a few words. */
   unavailableReason?: string;
@@ -798,12 +800,15 @@ export function TerminalPane({
   const quickVoiceKey = worker ? quickVoiceWorkerKey(worker) : '';
   useSharedViewSelection(
     useMemo(
-      () => ({
-        pathname: '/terminal/worker',
-        params: {},
-        workerSelection: worker ?? undefined,
-      }),
-      [worker],
+      () =>
+        suppressSharedViewSelection
+          ? null
+          : {
+              pathname: '/terminal/worker',
+              params: {},
+              workerSelection: worker ?? undefined,
+            },
+      [suppressSharedViewSelection, worker],
     ),
   );
   useEffect(() => {

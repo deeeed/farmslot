@@ -34,6 +34,7 @@ import {
 import { RunTitle } from '../../components/RunTitle';
 import { useViewChoice, withViewState } from '../../components/view-state';
 import { useSharedViewSelection } from '../../features/quick-actions/QuickActionsProvider';
+import { resolveRunCardHref } from '../../features/slot-workspace/unified-slot-hud-model';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
   type ArtifactHttpHeaders,
@@ -42,7 +43,6 @@ import {
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   groupVisualArtifactPairs,
 } from '../../lib/artifact-url';
-import { runWorkspacePathnameForStatus } from '../../lib/legacy-run-route';
 import { openNativeRunHistory } from '../../lib/run-collections';
 import {
   type RunEvidenceSignal,
@@ -174,12 +174,7 @@ const RunCard = React.memo(function RunCard({
           isFamilyRoot && styles.rootRunCard,
           isEvalRun(run) && styles.evalRunCard,
         ]}
-        onPress={() =>
-          router.push({
-            pathname: runWorkspacePathnameForStatus(run.status),
-            params: { runId: run.id, recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM },
-          })
-        }
+        onPress={() => router.push(resolveRunCardHref(run))}
       >
         <View style={styles.row}>
           <View style={styles.runBadgeRow}>

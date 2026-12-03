@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   cancelledRunSlotHold,
+  isTerminalRunStatus,
   type MachineHealth,
   type Run,
   type RunListRow,
@@ -68,6 +69,9 @@ function SlotCard({
   const displayTitle = contextRun
     ? runDisplayTitle(contextRun)
     : { title: slot.currentTicketOrPr ?? slot.branch, subtitle: slot.branch };
+  const activeSlotRunId =
+    slot.currentRunId ??
+    (contextRun && !isTerminalRunStatus(contextRun.status) ? contextRun.id : null);
   return (
     <Pressable
       style={styles.slotCard}
@@ -76,9 +80,9 @@ function SlotCard({
           pathname: '/workspace/slot/[slotId]/slot',
           params: {
             slotId: slot.slot,
-            ...(contextRunId
+            ...(activeSlotRunId
               ? {
-                  runId: contextRunId,
+                  runId: activeSlotRunId,
                   recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
                 }
               : {}),

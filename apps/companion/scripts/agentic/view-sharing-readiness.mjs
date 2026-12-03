@@ -51,11 +51,22 @@ export function viewSharingScreenReady(screen, kind, slotId) {
   const nodes = visible(screen);
   if (nodes.some((node) => node.identifier === 'companion-screen-review')) return false;
   if (kind === 'slot') {
-    return (
+    const hasSlotTitle = nodes.some((node) => text(node) === slotId);
+    const legacySlotReady =
       nodes.some((node) => node.identifier === 'companion-slot-tab-slot') &&
-      nodes.some((node) => node.identifier === 'companion-workspace-shortcut-run') &&
-      nodes.some((node) => text(node) === slotId)
-    );
+      nodes.some((node) => node.identifier === 'companion-workspace-shortcut-run');
+    const unifiedSlotReady =
+      nodes.some(
+        (node) =>
+          node.identifier === 'companion-slot-hud-active' ||
+          node.identifier === 'companion-slot-hud-idle',
+      ) &&
+      nodes.some(
+        (node) =>
+          node.identifier === 'companion-slot-hud-expand' ||
+          node.identifier === 'companion-slot-historical-readonly',
+      );
+    return hasSlotTitle && (legacySlotReady || unifiedSlotReady);
   }
   if (kind === 'terminal' || kind === 'run-terminal') {
     return (

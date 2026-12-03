@@ -40,7 +40,7 @@
       "run_id": {
         "type": "string",
         "default": "none",
-        "description": "A run on the Review queue to open and close; none skips the run detail flow."
+        "description": "A completed or detached run on the Review queue to open and close without attaching to a live terminal pane; none skips the run detail flow."
       },
       "terminal_open": {
         "type": "string",
