@@ -89,9 +89,17 @@ const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_ST
 export function NativeConversation({
   params,
   embedded = false,
+  bottomSafeArea,
+  hideRunProgressStrip = false,
+  suppressSharedViewSelection = false,
+  forceReadOnly = false,
 }: {
   params: NativeConversationParams;
   embedded?: boolean;
+  bottomSafeArea?: boolean;
+  hideRunProgressStrip?: boolean;
+  suppressSharedViewSelection?: boolean;
+  forceReadOnly?: boolean;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -194,17 +202,39 @@ export function NativeConversation({
   );
   useSharedViewSelection(
     useMemo(
-      () => ({
-        pathname: '/native',
-        params: {
-          sessionId: selected?.id,
-          executionNodeId: selected?.executionNodeId,
-          sessionObserved: selected ? '1' : '0',
-          workerManaged: selected?.workerManaged ? '1' : '0',
-        },
-      }),
-      [selected?.id, selected?.executionNodeId, selected?.workerManaged],
+      () =>
+        suppressSharedViewSelection
+          ? null
+          : {
+              pathname: '/native',
+              params: {
+                sessionId: selected?.id,
+                executionNodeId: selected?.executionNodeId,
+                sessionObserved: selected ? '1' : '0',
+                workerManaged: selected?.workerManaged ? '1' : '0',
+              },
+            },
+      [
+        selected?.id,
+        selected?.executionNodeId,
+        selected?.workerManaged,
+        suppressSharedViewSelection,
+      ],
     ),
+  );
+  const effectiveViewModel = useMemo(
+    () =>
+      forceReadOnly
+        ? {
+            ...screen.viewModel,
+            writable: false,
+            canSend: false,
+            canSendInput: false,
+            canSteer: false,
+            canStop: false,
+          }
+        : screen.viewModel,
+    [forceReadOnly, screen.viewModel],
   );
   return (
     <>
@@ -229,7 +259,10 @@ export function NativeConversation({
       <OfflineShown.Provider value={true}>
         <NativeConversationScreen
           {...screen}
+          viewModel={effectiveViewModel}
           embedded={embedded}
+          bottomSafeArea={bottomSafeArea}
+          hideRunProgressStrip={hideRunProgressStrip}
           selected={!!params.sessionId}
           copilotNativeSession={copilotRuntime?.nativeSession}
           copilotIdentityPending={copilotIdentityPending}

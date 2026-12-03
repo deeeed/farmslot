@@ -115,6 +115,8 @@ export function NativeConversationScreen({
   actions,
   selected,
   embedded = false,
+  bottomSafeArea,
+  hideRunProgressStrip = false,
   copilotNativeSession,
   copilotIdentityPending = false,
   onOpenCopilot,
@@ -128,6 +130,8 @@ export function NativeConversationScreen({
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
+  bottomSafeArea?: boolean;
+  hideRunProgressStrip?: boolean;
   copilotNativeSession?: NativeSessionTargetParams;
   copilotIdentityPending?: boolean;
   onOpenCopilot?: () => void;
@@ -648,10 +652,11 @@ export function NativeConversationScreen({
         Read-only: no live input owner
       </Text>
     ) : null;
+  const applyBottomSafeArea = bottomSafeArea ?? !embedded;
   return (
     <KeyboardAvoidingView
       testID="companion-screen-native"
-      style={[styles.container, { paddingBottom: embedded ? 0 : insets.bottom }]}
+      style={[styles.container, { paddingBottom: applyBottomSafeArea ? insets.bottom : 0 }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={embedded ? 90 : 100}
     >
@@ -854,7 +859,7 @@ export function NativeConversationScreen({
       {readObservations.length > 0 ? (
         <ResourceReadStatus observations={readObservations} collapseWhenIdle />
       ) : null}
-      {selected && vm.runProgress ? (
+      {selected && vm.runProgress && !hideRunProgressStrip ? (
         <NativeRunProgressStrip
           progress={vm.runProgress}
           error={vm.runProgressError}

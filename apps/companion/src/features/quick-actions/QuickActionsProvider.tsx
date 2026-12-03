@@ -209,7 +209,7 @@ export function useQuickActionVoiceTarget(
   );
 }
 
-export function useSharedViewSelection(location: CompanionViewLocation) {
+export function useSharedViewSelection(location: CompanionViewLocation | null) {
   const latestLocation = useRef(location);
   useLayoutEffect(() => {
     latestLocation.current = location;
@@ -220,7 +220,7 @@ export function useSharedViewSelection(location: CompanionViewLocation) {
   const scope = useQuickActionsField('scope');
   useFocusEffect(
     useCallback(() => {
-      if (!register || !scope) return;
+      if (!register || !scope || !latestLocation.current) return;
       return register(latestLocation.current, scope, ownerPath);
     }, [selectionKey, ownerPath, register, scope]),
   );

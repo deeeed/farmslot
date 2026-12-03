@@ -19,7 +19,11 @@ import { useFleetStore } from '../../store/fleet';
  * The pane and target keep their identity while their values hold, so a run refresh never
  * restarts the terminal's stream or drops its queued keys.
  */
-export function useResolvedTerminal(selector: TerminalSelector) {
+export function useResolvedTerminal(
+  selector: TerminalSelector,
+  options?: { autoReinit?: boolean },
+) {
+  const autoReinit = options?.autoReinit ?? true;
   const client = useConnectionStore((s) => s.client);
   const { slotId = '', runId, contextId, role } = selector;
   // A native run's slot can still open the slot's own shell.
@@ -81,26 +85,46 @@ export function useResolvedTerminal(selector: TerminalSelector) {
   // kept), then the inventory is read again. A pane the worker filter hides is said so only
   // when it is still missing after that.
   const [reinit, setReinit] = useState<string>('idle');
+  const [manualReinitNonce, setManualReinitNonce] = useState(0);
   const reinitKey = JSON.stringify([stable, machine]);
   const reinitFor = useRef('');
+  const handledNonce = useRef(0);
+  const reinitInFlight = useRef(false);
   useEffect(() => {
-    // A session that goes away while the terminal stays open is created again next time.
+    reinitFor.current = '';
+    handledNonce.current = manualReinitNonce;
+    reinitInFlight.current = false;
+    setReinit('idle');
+  }, [reinitKey]);
+  useEffect(() => {
+    // A session that goes away while the terminal stays open is created again next time
+    // when autoReinit is enabled; passive mode always requires an explicit Start shell tap.
     if (resolved.status === 'ready') {
       reinitFor.current = '';
+      reinitInFlight.current = false;
+      setReinit('idle');
       return;
     }
-    if (resolved.status !== 'no-pane' || !client) return;
-    if (reinitFor.current === reinitKey) return;
-    reinitFor.current = reinitKey;
+    if (resolved.status !== 'no-pane' || !client || reinitInFlight.current) return;
+    const manualTriggered = !autoReinit && manualReinitNonce > handledNonce.current;
+    if (!autoReinit && !manualTriggered) return;
+    if (autoReinit && reinitFor.current === reinitKey) return;
+    if (autoReinit) reinitFor.current = reinitKey;
+    if (manualTriggered) handledNonce.current = manualReinitNonce;
+    reinitInFlight.current = true;
     setReinit('running');
     client
       .request(Methods.TERMINAL_REINIT, resolved.target, 15_000)
       .then(async () => {
         if (inventoryQuery) await getResourceCache()?.retry(inventoryQuery);
+        reinitInFlight.current = false;
         setReinit('done');
       })
-      .catch((error: Error) => setReinit(error.message));
-  }, [client, inventoryQuery, reinitKey, resolved]);
+      .catch((error: Error) => {
+        reinitInFlight.current = false;
+        setReinit(error.message);
+      });
+  }, [autoReinit, client, inventoryQuery, manualReinitNonce, reinitKey, resolved]);
 
   const resolvedWorker = resolved.status === 'ready' ? resolved.worker : null;
   const workerKey = resolvedWorker ? JSON.stringify(resolvedWorker) : '';
@@ -108,6 +132,9 @@ export function useResolvedTerminal(selector: TerminalSelector) {
   const resolvedTarget = resolved.status === 'ready' ? resolved.target : null;
   const targetKey = JSON.stringify(resolvedTarget);
   const target = useMemo(() => resolvedTarget, [targetKey]);
+  const passiveIdleOrFailed =
+    !autoReinit && resolved.status === 'no-pane' && reinit !== 'running' && Boolean(client);
+  const canStartSession = passiveIdleOrFailed;
   const reason =
     resolved.status === 'waiting' || resolved.status === 'unavailable'
       ? resolved.reason
@@ -116,13 +143,19 @@ export function useResolvedTerminal(selector: TerminalSelector) {
           ? `${resolved.machine} offline`
           : 'Finding pane…'
         : resolved.status === 'no-pane'
-          ? reinit === 'idle' || reinit === 'running'
+          ? reinit === 'running'
             ? 'Starting session…'
-            : reinit !== 'done'
-              ? reinit
-              : resolved.hidden
-                ? 'Hidden by the worker filter'
-                : 'No pane'
+            : canStartSession
+              ? reinit !== 'idle' && reinit !== 'done'
+                ? reinit
+                : 'No active terminal session'
+              : reinit === 'idle'
+                ? 'Starting session…'
+                : reinit !== 'done'
+                  ? reinit
+                  : resolved.hidden
+                    ? 'Hidden by the worker filter'
+                    : 'No pane'
           : undefined;
   return {
     selector: stable,
@@ -131,6 +164,8 @@ export function useResolvedTerminal(selector: TerminalSelector) {
     worker,
     target,
     reason,
+    canStartSession,
+    startSession: () => setManualReinitNonce((current) => current + 1),
     /** idle, running, done, or the reinit error. */
     reinit,
     openShell: () => setShell(true),

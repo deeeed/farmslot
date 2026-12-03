@@ -1,14 +1,75 @@
-import { Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
+import React, { useEffect, useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
-import { baseStyles, lifecycleColor, spacing } from '../../lib/theme';
-import { relativeTime } from '../workspace-shared/format';
+import { baseStyles, colors, fonts, spacing } from '../../lib/theme';
+import { NativeConversation } from '../native-conversation/NativeConversation';
+import { ResolvedTerminal } from '../terminal/ResolvedTerminal';
+import {
+  useSetSlotWorkspaceHeaderRight,
+  useSlotWorkspaceTabs,
+} from '../workspace-shared/slot-workspace-tabs';
 
-import { healthColor, SlotWorkspaceSection } from './components/slot-workspace-panels';
+import { SlotInspectorSheet } from './components/SlotInspectorSheet';
+import { SlotRunHud } from './components/SlotRunHud';
 import { slotWorkspaceStyles as styles } from './styles/slot-workspace.styles';
+import type { SlotConversationMode } from './unified-slot-hud-model';
 import { useSlotWorkspaceController } from './use-slot-workspace-controller';
+
+export function SlotConversationModeSwitch({
+  mode,
+  onSelectMode,
+}: {
+  mode: SlotConversationMode;
+  onSelectMode: (mode: SlotConversationMode) => void;
+}) {
+  return (
+    <View
+      testID="companion-slot-mode-switch"
+      accessibilityRole="tablist"
+      style={unifiedStyles.modeSwitch}
+    >
+      <Pressable
+        testID="companion-slot-mode-native"
+        accessibilityRole="tab"
+        accessibilityState={{ selected: mode === 'native' }}
+        style={[
+          unifiedStyles.modeSwitchPill,
+          mode === 'native' && unifiedStyles.modeSwitchPillActive,
+        ]}
+        onPress={() => onSelectMode('native')}
+      >
+        <Text
+          style={[
+            unifiedStyles.modeSwitchText,
+            mode === 'native' && unifiedStyles.modeSwitchTextActive,
+          ]}
+        >
+          Chat
+        </Text>
+      </Pressable>
+      <Pressable
+        testID="companion-slot-mode-terminal"
+        accessibilityRole="tab"
+        accessibilityState={{ selected: mode === 'terminal' }}
+        style={[
+          unifiedStyles.modeSwitchPill,
+          mode === 'terminal' && unifiedStyles.modeSwitchPillActive,
+        ]}
+        onPress={() => onSelectMode('terminal')}
+      >
+        <Text
+          style={[
+            unifiedStyles.modeSwitchText,
+            mode === 'terminal' && unifiedStyles.modeSwitchTextActive,
+          ]}
+        >
+          Terminal
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
 
 export default function SlotWorkspaceScreen() {
   const {
@@ -18,6 +79,7 @@ export default function SlotWorkspaceScreen() {
     slot,
     workspaceRunId,
     boundRunId,
+    workspaceRecipeRunId,
     requestedArtifactPath,
     workspaceRouteContext,
     taskProgressError,
@@ -33,21 +95,77 @@ export default function SlotWorkspaceScreen() {
     slotHistory,
     historyRecipeEvidence,
     historyRunVisualEvidence,
-    navLayout,
-    stickyNavVisible,
-    scrollRef,
-    scrollHandler,
-    stickyNavStyle,
-    rememberNavLayout,
     shouldShowTaskProgress,
     activeTaskProgress,
     fallbackTaskProgress,
-    workspaceNavProps,
     gatewayUrl,
     artifactAuthHeaders,
     setSelectedRecipeRunId,
     openLiveTerminal,
+    unifiedHudModel,
+    conversationMode,
+    setConversationMode,
+    inspectorOpen,
+    inspectorTab,
+    openInspector,
+    closeInspector,
+    setInspectorTab,
+    openBlockedAlert,
+    startRunOnSlot,
+    switchToLiveSlot,
   } = useSlotWorkspaceController();
+
+  const insideSlotWorkspaceTabs = useSlotWorkspaceTabs();
+  const setHeaderRight = useSetSlotWorkspaceHeaderRight();
+  const showModeSwitch =
+    unifiedHudModel.availableModes.native && unifiedHudModel.availableModes.terminal;
+
+  const modeSwitchElement = useMemo(
+    () =>
+      showModeSwitch ? (
+        <SlotConversationModeSwitch mode={conversationMode} onSelectMode={setConversationMode} />
+      ) : null,
+    [conversationMode, setConversationMode, showModeSwitch],
+  );
+
+  useEffect(() => {
+    if (!insideSlotWorkspaceTabs) return;
+    setHeaderRight(modeSwitchElement);
+    return () => setHeaderRight(null);
+  }, [insideSlotWorkspaceTabs, modeSwitchElement, setHeaderRight]);
+
+  const terminalSelector = useMemo(() => {
+    const slotId = slot?.slot ?? id;
+    const forceSlotShell =
+      unifiedHudModel.nativeTarget?.source === 'run-context' ||
+      unifiedHudModel.nativeTarget?.source === 'slot-context';
+    return {
+      slotId,
+      ...(unifiedHudModel.mode === 'active' && unifiedHudModel.runId
+        ? { runId: unifiedHudModel.runId }
+        : {}),
+      ...(forceSlotShell ? { shell: true } : {}),
+    };
+  }, [
+    id,
+    slot?.slot,
+    unifiedHudModel.mode,
+    unifiedHudModel.nativeTarget?.source,
+    unifiedHudModel.runId,
+  ]);
+
+  const nativeConversationParams = useMemo(() => {
+    const target = unifiedHudModel.nativeTarget;
+    if (!target) return null;
+    return {
+      sessionId: target.sessionId,
+      executionNodeId: target.executionNodeId,
+      ...(target.runId ? { runId: target.runId } : {}),
+      ...(target.contextId ? { contextId: target.contextId } : {}),
+      ...(target.leaseId ? { leaseId: target.leaseId } : {}),
+      ...(target.generation ? { generation: target.generation } : {}),
+    };
+  }, [unifiedHudModel.nativeTarget]);
 
   if (!slot && !currentRun) {
     return (
@@ -60,116 +178,213 @@ export default function SlotWorkspaceScreen() {
 
   return (
     <View testID="companion-screen-slot-workspace" style={baseStyles.container}>
-      <Animated.View
-        pointerEvents={stickyNavVisible && navLayout !== null ? 'auto' : 'none'}
-        style={[styles.stickyWorkspaceNav, stickyNavStyle]}
-      >
-        <RunWorkspaceNav {...workspaceNavProps} />
-      </Animated.View>
-      <Animated.ScrollView
-        ref={scrollRef}
-        style={baseStyles.container}
-        onScroll={scrollHandler}
-        scrollEventThrottle={16}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: styles.scrollContent.paddingBottom + insets.bottom },
-        ]}
-      >
-        <View style={styles.headerCard}>
-          <View style={styles.row}>
-            <Text style={styles.slotName}>{slot?.slot ?? id}</Text>
-            <View
-              style={[
-                styles.badge,
-                { backgroundColor: `${lifecycleColor(slot?.lifecycle ?? 'unknown')}30` },
-              ]}
-            >
-              <Text
-                style={[styles.badgeText, { color: lifecycleColor(slot?.lifecycle ?? 'unknown') }]}
+      {!insideSlotWorkspaceTabs && modeSwitchElement ? (
+        <View style={unifiedStyles.inlineModeBar}>{modeSwitchElement}</View>
+      ) : null}
+
+      <SlotRunHud
+        model={unifiedHudModel}
+        inspectorOpen={inspectorOpen}
+        onOpenInspector={openInspector}
+        onPressBlockedAlert={openBlockedAlert}
+        onStartRun={startRunOnSlot}
+        onSwitchToLiveSlot={switchToLiveSlot}
+      />
+
+      <ResourceReadStatus
+        observations={readObservations}
+        collapseWhenIdle
+        onRetry={() => void retryRead()}
+        retryLabel="Retry slot run reads"
+      />
+
+      <View testID="companion-slot-conversation-viewport" style={unifiedStyles.conversationBody}>
+        {conversationMode === 'native' && nativeConversationParams ? (
+          <NativeConversation
+            key={`${nativeConversationParams.executionNodeId}:${nativeConversationParams.sessionId}:${nativeConversationParams.leaseId ?? ''}`}
+            embedded
+            bottomSafeArea
+            hideRunProgressStrip
+            suppressSharedViewSelection
+            forceReadOnly={unifiedHudModel.pinnedHistoricalRun}
+            params={nativeConversationParams}
+          />
+        ) : unifiedHudModel.pinnedHistoricalRun ? (
+          <View
+            testID="companion-slot-historical-readonly"
+            style={[unifiedStyles.historicalPanel, { paddingBottom: insets.bottom + spacing.xl }]}
+          >
+            <Text style={unifiedStyles.historicalEyebrow}>Historical run · read-only</Text>
+            <Text style={unifiedStyles.historicalTitle}>
+              {unifiedHudModel.runTitle ?? unifiedHudModel.runId ?? 'Pinned run'}
+            </Text>
+            <Text style={unifiedStyles.historicalBody}>
+              This link is pinned to an earlier run on {slot?.slot ?? id}. Live terminal input stays
+              closed so a newer run on this slot is never substituted.
+            </Text>
+            <View style={unifiedStyles.historicalActions}>
+              <Pressable
+                testID="companion-slot-historical-inspect"
+                accessibilityRole="button"
+                style={unifiedStyles.historicalPrimaryButton}
+                onPress={() => openInspector(unifiedHudModel.defaultSheetTab)}
               >
-                {slot?.lifecycle ?? 'Slot details unavailable'}
-              </Text>
+                <Text style={unifiedStyles.historicalPrimaryText}>Inspect Run</Text>
+              </Pressable>
+              <Pressable
+                testID="companion-slot-historical-live-slot"
+                accessibilityRole="button"
+                style={unifiedStyles.historicalSecondaryButton}
+                onPress={switchToLiveSlot}
+              >
+                <Text style={unifiedStyles.historicalSecondaryText}>Switch to Live Slot →</Text>
+              </Pressable>
             </View>
           </View>
-          <Text style={baseStyles.textSecondary}>
-            {slot ? `${slot.machine} | ${slot.platform}` : 'Showing the saved run'}
-          </Text>
-          {slot?.branch && (
-            <Text style={[baseStyles.textSecondary, { marginTop: spacing.sm }]}>{slot.branch}</Text>
-          )}
-          {slot?.dispatchedAt && (
-            <Text style={baseStyles.textMuted}>Dispatched {relativeTime(slot.dispatchedAt)}</Text>
-          )}
-        </View>
-
-        <View onLayout={rememberNavLayout}>
-          <RunWorkspaceNav {...workspaceNavProps} />
-        </View>
-
-        <ResourceReadStatus
-          observations={readObservations}
-          onRetry={() => void retryRead()}
-          retryLabel="Retry slot run reads"
-        />
-        <SlotWorkspaceSection
-          slotId={slot?.slot ?? id}
-          slotCurrentRunId={boundRunId}
-          run={currentRun}
-          recipeRuns={currentRecipeRuns}
-          evidenceModel={currentEvidenceModel}
-          recipeRunsLoaded={currentRecipeRunsLoaded}
-          selectedRecipeRunId={selectedRecipeRunId}
-          familySnapshot={familySnapshot}
-          history={slotHistory}
-          focusedArtifactPath={requestedArtifactPath || null}
-          historyRecipeEvidence={historyRecipeEvidence}
-          historyRunVisualEvidence={historyRunVisualEvidence}
-          gatewayUrl={gatewayUrl}
-          artifactAuthHeaders={artifactAuthHeaders}
-          activeTaskProgress={shouldShowTaskProgress ? activeTaskProgress : undefined}
-          fallbackTaskProgress={!shouldShowTaskProgress ? fallbackTaskProgress : null}
-          taskProgressError={taskProgressError}
-          workspaceRouteContext={workspaceRouteContext}
-          routeWorkspace={workspaceRouteContext.workspace}
-          onOpenTerminal={openLiveTerminal}
-          onSelectRecipeRun={(recipeRunId) => {
-            setSelectedRecipeRunId(recipeRunId);
-            router.setParams({
-              id,
-              ...workspaceRouteContext,
-              ...(workspaceRunId ? { runId: workspaceRunId } : {}),
-              recipeRun: recipeRunId ?? undefined,
-            });
-          }}
-        />
-
-        {/* Health Grid */}
-        {slot ? (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Health</Text>
-            <View style={styles.healthGrid}>
-              {Object.entries(slot.health).map(([key, val]) => (
-                <View key={key} style={styles.healthItem}>
-                  <Text style={styles.healthLabel}>{key}</Text>
-                  <Text style={[styles.healthValue, { color: healthColor(val) }]}>{val}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        {/* Runner / Model */}
-        {(slot?.runner || slot?.model) && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Worker</Text>
-            <View style={styles.infoRow}>
-              {slot?.runner && <Text style={baseStyles.textPrimary}>Runner: {slot.runner}</Text>}
-              {slot?.model && <Text style={baseStyles.textPrimary}>Model: {slot.model}</Text>}
-            </View>
-          </View>
+        ) : (
+          <ResolvedTerminal
+            selector={terminalSelector}
+            embedded
+            suppressSharedViewSelection
+            autoReinit={unifiedHudModel.mode === 'active'}
+          />
         )}
-      </Animated.ScrollView>
+      </View>
+
+      <SlotInspectorSheet
+        visible={inspectorOpen}
+        activeTab={inspectorTab}
+        onSelectTab={setInspectorTab}
+        onClose={closeInspector}
+        model={unifiedHudModel}
+        slotId={slot?.slot ?? id}
+        slot={slot}
+        boundRunId={boundRunId}
+        currentRun={currentRun}
+        currentRecipeRuns={currentRecipeRuns}
+        currentRecipeRunsLoaded={currentRecipeRunsLoaded}
+        selectedRecipeRunId={selectedRecipeRunId}
+        workspaceRecipeRunId={workspaceRecipeRunId}
+        currentEvidenceModel={currentEvidenceModel}
+        familySnapshot={familySnapshot}
+        slotHistory={slotHistory}
+        requestedArtifactPath={requestedArtifactPath}
+        historyRecipeEvidence={historyRecipeEvidence}
+        historyRunVisualEvidence={historyRunVisualEvidence}
+        shouldShowTaskProgress={shouldShowTaskProgress}
+        activeTaskProgress={activeTaskProgress}
+        fallbackTaskProgress={fallbackTaskProgress}
+        taskProgressError={taskProgressError}
+        workspaceRouteContext={workspaceRouteContext}
+        gatewayUrl={gatewayUrl}
+        artifactAuthHeaders={artifactAuthHeaders}
+        onOpenTerminal={openLiveTerminal}
+        onSelectRecipeRun={(recipeRunId) => {
+          setSelectedRecipeRunId(recipeRunId);
+          router.setParams({
+            id,
+            ...workspaceRouteContext,
+            ...(workspaceRunId ? { runId: workspaceRunId } : {}),
+            recipeRun: recipeRunId ?? undefined,
+          });
+        }}
+      />
     </View>
   );
 }
+
+const unifiedStyles = StyleSheet.create({
+  conversationBody: {
+    flex: 1,
+    minHeight: 0,
+  },
+  inlineModeBar: {
+    alignItems: 'flex-end',
+    backgroundColor: colors.bgSurface,
+    borderBottomColor: colors.bgCardHover,
+    borderBottomWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+  },
+  modeSwitch: {
+    alignItems: 'center',
+    backgroundColor: colors.bgCard,
+    borderColor: colors.bgCardHover,
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    padding: 2,
+  },
+  modeSwitchPill: {
+    borderRadius: 999,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 3,
+  },
+  modeSwitchPillActive: {
+    backgroundColor: colors.accent,
+  },
+  modeSwitchText: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
+  },
+  modeSwitchTextActive: {
+    color: '#ffffff',
+  },
+  historicalPanel: {
+    alignItems: 'center',
+    flex: 1,
+    gap: spacing.md,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.xl,
+  },
+  historicalEyebrow: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+    textTransform: 'uppercase',
+  },
+  historicalTitle: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeLg,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  historicalBody: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  historicalActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
+    justifyContent: 'center',
+    marginTop: spacing.sm,
+  },
+  historicalPrimaryButton: {
+    backgroundColor: colors.accent,
+    borderRadius: 999,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  historicalPrimaryText: {
+    color: '#ffffff',
+    fontSize: fonts.sizeSm,
+    fontWeight: '800',
+  },
+  historicalSecondaryButton: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.bgCardHover,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  historicalSecondaryText: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+  },
+});

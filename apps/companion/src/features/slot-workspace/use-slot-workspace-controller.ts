@@ -13,18 +13,28 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  type CopilotStatusResult,
   extractRunArtifactManifest,
   type FamilyObservabilityGetResult,
+  isTerminalRunStatus,
   Methods,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
   type RecipeRunArtifactGroup,
   type RunGetResult,
   type RunRecipeRunsForRunResult,
   type SlotRunHistoryEntry,
   type SlotRunHistoryResult,
   type TaskProgressResult,
+  viewChoiceField,
 } from '@farmslot/protocol';
-import { type ResourceQuery, resourceQuery } from '@farmslot/protocol/client-cache';
+import {
+  nativeObservationQuery,
+  type ResourceQuery,
+  resourceQuery,
+} from '@farmslot/protocol/client-cache';
 
+import { useViewChoice } from '../../components/view-state';
 import { observeNativeSlotFrame } from '../../farmslot/run-collections-proof';
 import { useResourceQueries, useResourceQuery } from '../../hooks/useResourceQuery';
 import { useRunAcceptance } from '../../hooks/useRunAcceptance';
@@ -35,8 +45,13 @@ import {
   groupVisualArtifactPairs,
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
+import { companionCopilotWorkspaceKey, copilotHandoffRoute } from '../../lib/copilot-handoff';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
-import { getResourceCache, getResourceWorkspaceKey } from '../../lib/resource-cache';
+import {
+  getResourceCache,
+  getResourceNativeOwnerId,
+  getResourceWorkspaceKey,
+} from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import { summarizeSlotFamilyContext } from '../../lib/slot-family-context';
 import {
@@ -80,9 +95,26 @@ import type {
   HistoryRecipeEvidenceSummary,
   HistoryRunVisualEvidenceSummary,
 } from './slot-workspace-model';
+import {
+  buildUnifiedSlotHudModel,
+  hasDirectWorkerNativeTarget,
+  resolveSlotConversationMode,
+  resolveSlotExecutionNodeId,
+  type SlotConversationMode,
+  type SlotConversationModePreference,
+  type SlotInspectorTab,
+  type UnifiedSlotBlockedAlert,
+} from './unified-slot-hud-model';
 
 const emptyHistory: SlotRunHistoryEntry[] = [];
 const emptyRecipes: RecipeRunArtifactGroup[] = [];
+const emptyNativeSessions: NativeSessionInfo[] = [];
+const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+const SLOT_CHAT_MODE_FIELD = viewChoiceField<SlotConversationModePreference>(
+  'slotChatMode',
+  'auto',
+  ['auto', 'native', 'terminal'],
+);
 
 export function useSlotWorkspaceController() {
   const {
@@ -109,7 +141,13 @@ export function useSlotWorkspaceController() {
   const slot = useFleetStore((s) => s.fleet?.slots.find((sl) => sl.slot === id));
   const client = useConnectionStore((s) => s.client);
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
+  const principalId = useConnectionStore((s) => s.principalId);
+  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
+  const nativeOwner = useMemo(() => {
+    void principalId;
+    return getResourceNativeOwnerId();
+  }, [principalId]);
   const requestedRunId = routeParamString(routeRunId).trim();
   const requestedRecipeRunId = routeParamString(routeRecipeRunId).trim();
   const requestedArtifactPath = routeParamString(routeArtifactPath).trim();
@@ -149,6 +187,77 @@ export function useSlotWorkspaceController() {
   );
   const runObservation = useResourceQuery(runQuery);
   const currentRun = runObservation.data?.run ?? null;
+  const isPinnedHistorical = Boolean(
+    requestedRunId &&
+    (boundRunId
+      ? requestedRunId !== boundRunId
+      : !currentRun || isTerminalRunStatus(currentRun.status)),
+  );
+  const isActiveRunNow = Boolean(
+    !isPinnedHistorical &&
+    currentRun &&
+    ((boundRunId && currentRun.id === boundRunId) || !isTerminalRunStatus(currentRun.status)),
+  );
+  const hasKnownWorkerNative = hasDirectWorkerNativeTarget({
+    slot,
+    run: currentRun,
+    isActiveRun: isActiveRunNow,
+  });
+  // Bound standalone session discovery to the slot's single execution node, and skip entirely
+  // when the slot/run already carries a native worker binding, on pinned historical views, or
+  // when the slot has no checkout path.
+  const slotExecutionNodeId = resolveSlotExecutionNodeId(slot);
+  const observeStandaloneNative = Boolean(
+    focused &&
+    nativeOwner &&
+    slotExecutionNodeId &&
+    !hasKnownWorkerNative &&
+    !isPinnedHistorical &&
+    slot?.repo?.trim(),
+  );
+  const nativeSessionsQuery = useMemo(
+    () =>
+      observeStandaloneNative && nativeOwner && slotExecutionNodeId
+        ? nativeObservationQuery<NativeSessionListResult>(
+            Methods.NATIVE_SESSION_LIST,
+            { executionNodeId: slotExecutionNodeId },
+            nativeOwner,
+          )
+        : undefined,
+    [nativeOwner, observeStandaloneNative, slotExecutionNodeId],
+  );
+  const liveNativeSessions = useResourceQuery(nativeSessionsQuery);
+  const liveCopilotStatus = useResourceQuery(
+    observeStandaloneNative ? copilotStatusQuery : undefined,
+  );
+  const workspaceKey = getResourceWorkspaceKey();
+  const authorityScope = `${authorityEpoch}:${workspaceKey}`;
+  // Pause observation on blur without discarding the last verified standalone session snapshot
+  // for this authority, so pushing Full Run or Gate Review never unmounts Chat underneath.
+  const retainedNativeRef = useRef<{
+    scope: string;
+    sessions: NativeSessionInfo[];
+    copilot: { sessionId: string; executionNodeId?: string } | null;
+  }>({ scope: authorityScope, sessions: emptyNativeSessions, copilot: null });
+  if (retainedNativeRef.current.scope !== authorityScope) {
+    retainedNativeRef.current = {
+      scope: authorityScope,
+      sessions: emptyNativeSessions,
+      copilot: null,
+    };
+  }
+  if (observeStandaloneNative && liveNativeSessions.data) {
+    retainedNativeRef.current.sessions = liveNativeSessions.data.sessions;
+  }
+  if (observeStandaloneNative && liveCopilotStatus.data) {
+    retainedNativeRef.current.copilot = liveCopilotStatus.data.session?.nativeSession ?? null;
+  }
+  const standaloneNativeSessions = observeStandaloneNative
+    ? (liveNativeSessions.data?.sessions ?? retainedNativeRef.current.sessions)
+    : retainedNativeRef.current.sessions;
+  const copilotNativeSession = observeStandaloneNative
+    ? (liveCopilotStatus.data?.session?.nativeSession ?? retainedNativeRef.current.copilot)
+    : retainedNativeRef.current.copilot;
   const progressQuery = useMemo(() => {
     const target = taskProgressRequestForRun(currentRun);
     return target ? resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, target) : undefined;
@@ -183,7 +292,6 @@ export function useSlotWorkspaceController() {
   );
   const familyObservation = useResourceQuery(familyQuery);
   const familySnapshot = familyObservation.data?.snapshot ?? null;
-  const workspaceKey = getResourceWorkspaceKey();
   const selectionScope = JSON.stringify([workspaceKey, id, workspaceRunId, requestedRecipeRunId]);
   const [recipeSelection, setRecipeSelection] = useState<{ scope: string; id: string | null }>();
   const selectedRecipeRunId =
@@ -471,6 +579,126 @@ export function useSlotWorkspaceController() {
     runId: currentRun?.id ?? workspaceRunId,
   };
 
+  const unifiedHudModel = useMemo(
+    () =>
+      buildUnifiedSlotHudModel({
+        slotId: slot?.slot ?? id,
+        slot,
+        run: currentRun,
+        boundRunId,
+        requestedRunId,
+        runLoading: Boolean(runQuery && runObservation.status === 'loading' && !currentRun),
+        recipeRuns: currentRecipeRuns,
+        selectedRecipeRunId,
+        activeTaskProgress,
+        standaloneSessions: standaloneNativeSessions,
+        copilotNativeSession,
+      }),
+    [
+      activeTaskProgress,
+      boundRunId,
+      copilotNativeSession,
+      currentRecipeRuns,
+      currentRun,
+      id,
+      requestedRunId,
+      runObservation.status,
+      runQuery,
+      selectedRecipeRunId,
+      slot,
+      standaloneNativeSessions,
+    ],
+  );
+
+  // Store explicit Chat/Terminal toggle in shared view state (default `'auto'` omits itself).
+  const [storedModePreference, setStoredModePreference] = useViewChoice(SLOT_CHAT_MODE_FIELD);
+  const conversationMode = resolveSlotConversationMode(unifiedHudModel, storedModePreference);
+  const setConversationMode = useCallback(
+    (nextMode: SlotConversationMode) => {
+      setStoredModePreference(
+        nextMode === unifiedHudModel.defaultConversationMode ? 'auto' : nextMode,
+      );
+    },
+    [setStoredModePreference, unifiedHudModel.defaultConversationMode],
+  );
+
+  const [inspectorState, setInspectorState] = useState<{
+    open: boolean;
+    tab: SlotInspectorTab;
+  }>(() => ({
+    open: Boolean(requestedArtifactPath),
+    tab: requestedArtifactPath ? 'slot-controls' : unifiedHudModel.defaultSheetTab,
+  }));
+
+  // Auto-open the inspector when arriving via an explicit `?artifact=...` link (once per path).
+  const openedArtifactRef = useRef<string>(requestedArtifactPath);
+  useEffect(() => {
+    if (!requestedArtifactPath || openedArtifactRef.current === requestedArtifactPath) return;
+    openedArtifactRef.current = requestedArtifactPath;
+    setInspectorState({ open: true, tab: 'slot-controls' });
+  }, [requestedArtifactPath]);
+
+  const openInspector = useCallback(
+    (tab?: SlotInspectorTab) => {
+      const candidate = tab ?? unifiedHudModel.defaultSheetTab;
+      const resolvedTab = unifiedHudModel.availableSheetTabs.includes(candidate)
+        ? candidate
+        : unifiedHudModel.defaultSheetTab;
+      setInspectorState({ open: true, tab: resolvedTab });
+    },
+    [unifiedHudModel.availableSheetTabs, unifiedHudModel.defaultSheetTab],
+  );
+
+  const closeInspector = useCallback(() => {
+    setInspectorState((current) => (current.open ? { ...current, open: false } : current));
+  }, []);
+
+  const setInspectorTab = useCallback((tab: SlotInspectorTab) => {
+    setInspectorState((current) => ({ ...current, tab }));
+  }, []);
+
+  const openBlockedAlert = useCallback(
+    (_alert: UnifiedSlotBlockedAlert) => {
+      openInspector(
+        unifiedHudModel.availableSheetTabs.includes('gate')
+          ? 'gate'
+          : unifiedHudModel.defaultSheetTab,
+      );
+    },
+    [openInspector, unifiedHudModel.availableSheetTabs, unifiedHudModel.defaultSheetTab],
+  );
+
+  const switchToLiveSlot = useCallback(() => {
+    const targetSlotId = slot?.slot ?? id;
+    if (!targetSlotId) return;
+    router.replace({
+      pathname: '/workspace/slot/[slotId]/slot',
+      params: {
+        slotId: targetSlotId,
+        ...(boundRunId
+          ? {
+              runId: boundRunId,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            }
+          : {}),
+      },
+    });
+  }, [boundRunId, id, router, slot?.slot]);
+
+  const startRunOnSlot = useCallback(() => {
+    const targetSlotId = slot?.slot ?? id;
+    if (!targetSlotId) return;
+    const details = [slot?.project, slot?.branch ? `branch ${slot.branch}` : null]
+      .filter(Boolean)
+      .join(', ');
+    const draft = details
+      ? `Start a run on slot ${targetSlotId} (${details}).`
+      : `Start a run on slot ${targetSlotId}.`;
+    router.push(
+      copilotHandoffRoute(draft, companionCopilotWorkspaceKey(useConnectionStore.getState())),
+    );
+  }, [id, router, slot?.branch, slot?.project, slot?.slot]);
+
   return {
     insets,
     router,
@@ -511,5 +739,16 @@ export function useSlotWorkspaceController() {
     artifactAuthHeaders,
     setSelectedRecipeRunId,
     openLiveTerminal,
+    unifiedHudModel,
+    conversationMode,
+    setConversationMode,
+    inspectorOpen: inspectorState.open,
+    inspectorTab: inspectorState.tab,
+    openInspector,
+    closeInspector,
+    setInspectorTab,
+    openBlockedAlert,
+    startRunOnSlot,
+    switchToLiveSlot,
   };
 }

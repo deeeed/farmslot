@@ -107,6 +107,15 @@ test('a mounted slot is observed through its real content without the absent wra
     viewSharingScreenReady({ nodes: screen.nodes.slice(0, 1) }, 'slot', 'saved-slot'),
     false,
   );
+  const unifiedScreen = {
+    nodes: [
+      { identifier: 'companion-slot-hud-idle' },
+      { identifier: 'companion-slot-hud-expand' },
+      { label: 'saved-slot' },
+    ],
+  };
+  assert.equal(viewSharingScreenReady(unifiedScreen, 'slot', 'saved-slot'), true);
+  assert.equal(viewSharingScreenReady(unifiedScreen, 'slot', 'foreign-slot'), false);
 });
 
 test('each terminal needs its visible terminal content and exact destination', () => {

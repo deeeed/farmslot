@@ -15,13 +15,17 @@ export function ResolvedTerminal({
   selector,
   embedded,
   initialDraft,
+  autoReinit = true,
+  suppressSharedViewSelection = false,
 }: {
   selector: TerminalSelector;
   embedded?: boolean;
   initialDraft?: string;
+  autoReinit?: boolean;
+  suppressSharedViewSelection?: boolean;
 }) {
   const focused = useIsFocused();
-  const resolved = useResolvedTerminal(selector);
+  const resolved = useResolvedTerminal(selector, { autoReinit });
   const { run, worker, target, reason } = resolved;
 
   // Development proof frame: the shared terminal as a slot or run link sees it.
@@ -78,6 +82,42 @@ export function ResolvedTerminal({
       </View>
     );
 
+  if (resolved.canStartSession)
+    return (
+      <View
+        testID="companion-terminal-passive-empty"
+        style={{
+          flex: 1,
+          backgroundColor: colors.bgBase,
+          padding: spacing.xl,
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: spacing.md,
+        }}
+      >
+        <Text style={{ color: colors.textSecondary, textAlign: 'center' }}>
+          {reason && reason !== 'No active terminal session'
+            ? reason
+            : 'No active terminal session on this slot.'}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          testID="companion-terminal-start-shell"
+          style={{
+            backgroundColor: colors.accent + '22',
+            borderColor: colors.accent + '66',
+            borderWidth: 1,
+            borderRadius: 999,
+            paddingHorizontal: spacing.lg,
+            paddingVertical: spacing.sm,
+          }}
+          onPress={resolved.startSession}
+        >
+          <Text style={{ color: colors.accent, fontWeight: '800' }}>Start shell</Text>
+        </Pressable>
+      </View>
+    );
+
   // Another pane starts from a clean screen: the previous pane's buffer never shows under it.
   return (
     <TerminalPane
@@ -85,6 +125,7 @@ export function ResolvedTerminal({
       worker={worker}
       slotTarget={target}
       embedded={embedded}
+      suppressSharedViewSelection={suppressSharedViewSelection}
       initialDraft={initialDraft}
       unavailableReason={reason}
       proof={proof}
