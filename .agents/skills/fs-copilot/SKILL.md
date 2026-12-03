@@ -76,6 +76,13 @@ Key nested shapes and caveats:
 3. Use canonical task refs accepted by `run.create` (`owner/repo#1234`, PR number, PR URL, branch name, or Jira key). Omit unknown fields instead of guessing.
 4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs.
 
+### Visual explainers (`kind: "visual"`)
+
+1. Emit a `farmslot-card` with `kind: "visual"` when an interactive diagram beats plain prose: architecture diagrams, flowcharts, side-by-side comparisons, debugging timelines, or whenever the operator asks `/visual` or "explain visually".
+2. Keep `html` strictly self-contained (HTML + inline SVG + inline CSS, `<= 128 KiB` UTF-8) with zero external URLs, CDNs, remote images, or network fetches — both Command Center and Companion render `visual` cards inside an offline CSP sandbox (`default-src 'none'`).
+3. Style visuals with Farmslot theme CSS variables (`--fs-bg`, `--fs-surface`, `--fs-surface-2`, `--fs-text`, `--fs-muted`, `--fs-border`, `--fs-accent`, `--fs-success`, `--fs-warning`, `--fs-danger`) so they look sharp in dark and light themes.
+4. Add concise semantic `id` or `data-testid` attributes to major nodes/steps so the operator's click-to-annotate feedback pins back cleanly (`annotatable` defaults to `true`).
+
 ### Curating opt-in operator memory (`MEMORY.md`)
 
 1. Curated memory is strictly opt-in (`enabled: false` by default). Only append when the operator has enabled it and asks you to remember durable preferences, naming conventions, or recurring fleet facts.

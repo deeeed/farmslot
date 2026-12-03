@@ -16,7 +16,16 @@ import {
   transcribeVoiceInstructionFile,
   VOICE_MODEL_STORAGE_KEY,
 } from '../../lib/voice-copilot';
+import { useConnectionStore } from '../../store/connection';
 
+import {
+  normalizeVoiceDictationEngine,
+  resolveEffectiveVoiceDictationEngine,
+  subscribeVoiceDictationEngine,
+  transcribeAudioViaGateway,
+  VOICE_DICTATION_ENGINE_STORAGE_KEY,
+  type VoiceDictationEngine,
+} from './gateway-voice-dictation';
 import {
   buildDictationWaveformBars,
   canStopAndSendDictation,
@@ -100,8 +109,65 @@ export function useLocalVoiceDictation({
   const audioRecorderRef = useRef(audioRecorder);
   audioRecorderRef.current = audioRecorder;
 
-  const sessionScopeRef = useRef(sessionScope);
-  sessionScopeRef.current = sessionScope;
+  const connectionStatus = useConnectionStore((state) => state.status);
+  const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
+  const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
+  const activeProfileHttpAuthHeaders = useConnectionStore(
+    (state) => state.activeProfileHttpAuthHeaders,
+  );
+  const gatewayVoiceStt = useConnectionStore((state) => state.gatewayVoiceStt);
+  const gatewayRef = useRef({
+    gatewayUrl,
+    authHeaders: activeProfileHttpAuthHeaders,
+    capability: gatewayVoiceStt,
+  });
+  gatewayRef.current = {
+    gatewayUrl,
+    authHeaders: activeProfileHttpAuthHeaders,
+    capability: gatewayVoiceStt,
+  };
+  // Scope dictation sessions to the active gateway URL + authority epoch as well as conversation
+  // scope so switching profiles mid-recording discards the clip instead of uploading elsewhere.
+  const boundSessionScope = `${gatewayUrl}|${authorityEpoch}|${sessionScope}`;
+
+  // Fail closed to on-device until AsyncStorage confirms the user's saved engine preference so
+  // an explicit 'device' privacy setting can never upload audio during startup or storage errors.
+  const [enginePreference, setEnginePreference] = useState<VoiceDictationEngine | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(VOICE_DICTATION_ENGINE_STORAGE_KEY)
+      .then((stored) => {
+        if (active) setEnginePreference(normalizeVoiceDictationEngine(stored));
+      })
+      .catch((cause) => {
+        console.warn(
+          '[voice-dictation] Failed to read voice engine preference; staying on-device:',
+          cause,
+        );
+        if (active) setEnginePreference('device');
+      });
+    const unsub = subscribeVoiceDictationEngine((nextEngine) => {
+      if (active) setEnginePreference(nextEngine);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
+
+  const effectiveEngine = useMemo(
+    () =>
+      resolveEffectiveVoiceDictationEngine({
+        preference: enginePreference ?? 'device',
+        connected: connectionStatus === 'connected',
+        gatewayVoiceStt,
+      }),
+    [enginePreference, connectionStatus, gatewayVoiceStt],
+  );
+
+  const sessionScopeRef = useRef(boundSessionScope);
+  sessionScopeRef.current = boundSessionScope;
   const onApplyDraftRef = useRef(onApplyDraft);
   onApplyDraftRef.current = onApplyDraft;
   const onAutoSendDraftRef = useRef(onAutoSendDraft);
@@ -115,7 +181,7 @@ export function useLocalVoiceDictation({
 
   const buildContext = useCallback(
     (): LocalVoiceDictationContext => ({
-      sessionScope,
+      sessionScope: boundSessionScope,
       draft,
       editable,
       composerVisible,
@@ -124,6 +190,9 @@ export function useLocalVoiceDictation({
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
+      voiceEngineMode: effectiveEngine.mode,
+      gatewayUnavailableReason: effectiveEngine.unavailableReason,
+      gatewayMaxDurationSec: gatewayVoiceStt?.maxDurationSec ?? null,
       onApplyDraft: (nextDraft, originSessionScope) => {
         if (sessionScopeRef.current !== originSessionScope) return;
         onApplyDraftRef.current(nextDraft);
@@ -134,7 +203,7 @@ export function useLocalVoiceDictation({
       },
     }),
     [
-      sessionScope,
+      boundSessionScope,
       draft,
       editable,
       composerVisible,
@@ -143,6 +212,9 @@ export function useLocalVoiceDictation({
       canSendInput,
       hasUploadingAttachments,
       attachModalOpen,
+      effectiveEngine.mode,
+      effectiveEngine.unavailableReason,
+      gatewayVoiceStt?.maxDurationSec,
     ],
   );
 
@@ -178,6 +250,33 @@ export function useLocalVoiceDictation({
           };
         }
         return transcribeVoiceInstructionFile(recording.fileUri, modelId);
+      },
+      transcribeGateway: async (recording) => {
+        const { gatewayUrl: currentUrl, authHeaders, capability } = gatewayRef.current;
+        return transcribeAudioViaGateway({
+          recording,
+          gatewayWsUrl: currentUrl,
+          authHeaders,
+          capability,
+          uploadBinary: async (url, fileUri, headers) => {
+            const response = await FileSystem.uploadAsync(url, fileUri, {
+              httpMethod: 'POST',
+              uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+              headers,
+            });
+            return { status: response.status, body: response.body };
+          },
+          getFileSize: async (fileUri) => {
+            try {
+              const info = await FileSystem.getInfoAsync(fileUri);
+              return info.exists && 'size' in info && typeof info.size === 'number'
+                ? info.size
+                : null;
+            } catch {
+              return null;
+            }
+          },
+        });
       },
       getTempDirectory: () => FileSystem.documentDirectory,
       listDirectory: (dirUri) => FileSystem.readDirectoryAsync(dirUri),
@@ -257,13 +356,16 @@ export function useLocalVoiceDictation({
         phase: sessionState.phase,
         editable,
         attachModalOpen,
-        needsModelSetup: readiness.needsModelSetup,
-        runtimeUnavailable: readiness.runtimeUnavailable,
+        needsModelSetup: effectiveEngine.mode === 'device' ? readiness.needsModelSetup : false,
+        runtimeUnavailable:
+          effectiveEngine.mode === 'device' ? readiness.runtimeUnavailable : false,
+        voiceEngineMode: effectiveEngine.mode,
       }),
     [
       sessionState.phase,
       editable,
       attachModalOpen,
+      effectiveEngine.mode,
       readiness.needsModelSetup,
       readiness.runtimeUnavailable,
     ],

@@ -44,6 +44,7 @@ import {
   assertDangerousConfirmation,
   COPILOT_DANGEROUS_TYPED_PHRASE,
   dangerousLaunchBinding,
+  isMatchingDangerousConfirmation,
 } from './authorization.js';
 import { buildLiveCopilotBootstrapBrief } from './bootstrap-brief.js';
 import {
@@ -372,6 +373,10 @@ export class CopilotRuntimeController {
       }),
       updatedAt: this.timestamp(),
     });
+    if (nextAutostartSafetyTier !== 'dangerous' && this.persisted) {
+      delete this.persisted.approvedDangerousConfirmation;
+      delete this.persisted.approvedDangerousDirtyPaths;
+    }
     await this.persist();
     await this.audit('configure', {
       ...(params.preset ? { preset: params.preset } : {}),
@@ -500,10 +505,7 @@ export class CopilotRuntimeController {
     });
     const autostartTier =
       session.autostartSafetyTier ?? (dangerousAutostartEnabled() ? 'dangerous' : 'sandboxed');
-    const safetyTier = continuation
-      ? session.safetyTier
-      : (params.safetyTier ?? (localAutostart ? autostartTier : 'sandboxed'));
-    if (safetyTier === 'full-auto')
+    if (params.safetyTier === 'full-auto' || (localAutostart && autostartTier === 'full-auto'))
       throw new Error('Co-Pilot supports sandboxed or explicitly confirmed dangerous starts');
 
     // Preflight local/self-hosted providers (e.g. Sparks DeepSeek) before creating a native session.
@@ -570,11 +572,36 @@ export class CopilotRuntimeController {
       model,
       effort,
     });
+    let preservedDangerous = false;
+    if (
+      !continuation &&
+      !localAutostart &&
+      params.safetyTier === undefined &&
+      session.autostartSafetyTier === 'dangerous' &&
+      isMatchingDangerousConfirmation(
+        effectiveBinding,
+        this.persisted?.approvedDangerousConfirmation,
+      ) &&
+      sameDirtyPaths(session.checkout.dirtyPaths, this.persisted?.approvedDangerousDirtyPaths)
+    ) {
+      // Revalidate the live checkout after async provider probing so a mid-probe branch, HEAD,
+      // or dirty-path mutation can never inherit a prior dangerous-launch approval.
+      const liveCheckout = await this.inspectCheckout(this.checkout);
+      preservedDangerous = sameCheckout(session.checkout, liveCheckout);
+    }
+    const safetyTier = continuation
+      ? session.safetyTier
+      : (params.safetyTier ??
+        (localAutostart ? autostartTier : preservedDangerous ? 'dangerous' : 'sandboxed'));
+    if (safetyTier === 'full-auto')
+      throw new Error('Co-Pilot supports sandboxed or explicitly confirmed dangerous starts');
     // Bind manual dangerous confirmation strictly to the runner/model that will actually launch.
-    if (safetyTier === 'dangerous' && !localAutostart && !continuation)
+    if (safetyTier === 'dangerous' && !localAutostart && !continuation && !preservedDangerous)
       assertDangerousConfirmation(effectiveBinding, params.confirmation);
     if (this.disposed || this.stopSequence !== startStopSeq)
       throw new Error('Co-Pilot start was stopped');
+    // Recheck caller authority after async provider preflight before persisting launch state.
+    authorize();
     // An interrupted ensure keeps its precommitted UUID. A terminal process requires an explicit
     // new Start and a fresh UUID, never an uncertain resume or a replayed first message.
     const attempt = this.persisted!.pendingNativeSessionId ?? randomUUID();
@@ -595,6 +622,10 @@ export class CopilotRuntimeController {
       lastDelivery: this.idleDelivery(startedAt),
     });
     if (!activeFallback) delete session.activeFallback;
+    if (!continuation && !localAutostart && params.safetyTier === 'sandboxed') {
+      delete this.persisted!.approvedDangerousConfirmation;
+      delete this.persisted!.approvedDangerousDirtyPaths;
+    }
     this.persisted!.nativeOwnerPrincipalId = owner;
     this.persisted!.pendingNativeSessionId = attempt;
     delete this.persisted!.stoppedNativeSessionId;
@@ -676,6 +707,22 @@ export class CopilotRuntimeController {
       throw new Error(
         'Co-Pilot bootstrap acceptance is unconfirmed. Check the native command receipt before retrying.',
       );
+    // Persist reusable dangerous-launch attestation only after every authorization check and
+    // launch acceptance have succeeded, so a denied or failed start never saves approval.
+    if (
+      !continuation &&
+      !localAutostart &&
+      safetyTier === 'dangerous' &&
+      params.safetyTier === 'dangerous' &&
+      params.confirmation
+    ) {
+      this.persisted!.approvedDangerousConfirmation = {
+        fingerprint: params.confirmation.fingerprint,
+        typedPhrase: params.confirmation.typedPhrase,
+        warningAcknowledged: true,
+      };
+      this.persisted!.approvedDangerousDirtyPaths = [...session.checkout.dirtyPaths];
+    }
     session.workload = this.workload(true);
     session.updatedAt = this.timestamp();
     await this.persist();
@@ -1165,7 +1212,17 @@ function sameCheckout(a: CopilotCheckoutIdentity, b: CopilotCheckoutIdentity): b
     a.path === b.path &&
     a.branch === b.branch &&
     a.head === b.head &&
-    a.dirtyPaths.length === b.dirtyPaths.length &&
-    a.dirtyPaths.every((file, index) => file === b.dirtyPaths[index])
+    sameDirtyPaths(a.dirtyPaths, b.dirtyPaths)
+  );
+}
+
+function sameDirtyPaths(
+  current: readonly string[],
+  approved: readonly string[] | undefined,
+): boolean {
+  return (
+    Array.isArray(approved) &&
+    current.length === approved.length &&
+    current.every((file, index) => file === approved[index])
   );
 }

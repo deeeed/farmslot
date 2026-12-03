@@ -1,4 +1,8 @@
-import type { DecisionAction, RunDecision } from '../contracts/runs.js';
+import {
+  type DecisionAction,
+  RETROSPECTIVE_BATCH_EXTRACTED_ACTION,
+  type RunDecision,
+} from '../contracts/runs.js';
 
 export const INTERACTIVE_HANDOFF_SIGNAL_ACTION = 'signal-written';
 export const INTERACTIVE_HANDOFF_EXTEND_ACTION = 'continue';
@@ -94,6 +98,9 @@ export function isAllowedRunDecisionAction(
   decision: Pick<RunDecision, 'type' | 'actions' | 'description' | 'context'>,
   actionId: string,
 ): boolean {
+  if (actionId === RETROSPECTIVE_BATCH_EXTRACTED_ACTION) {
+    return decision.type === 'retrospective';
+  }
   if (decision.actions.some((action) => action.id === actionId)) return true;
   return actionId === INTERACTIVE_HANDOFF_EXTEND_ACTION && interactiveHandoffAllowsExtend(decision);
 }

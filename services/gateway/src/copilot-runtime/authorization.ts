@@ -52,3 +52,15 @@ export function assertDangerousConfirmation(
     throw new Error('Dangerous Co-Pilot start requires the same-user containment warning');
   }
 }
+
+export function isMatchingDangerousConfirmation(
+  binding: CopilotDangerousLaunchBinding,
+  confirmation: CopilotDangerousConfirmation | undefined,
+): boolean {
+  try {
+    assertDangerousConfirmation(binding, confirmation);
+    return true;
+  } catch {
+    return false;
+  }
+}

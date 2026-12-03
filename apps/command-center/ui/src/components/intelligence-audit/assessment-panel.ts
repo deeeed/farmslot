@@ -11,6 +11,8 @@ import {
   type AssessmentSummary,
   failureTriageCause,
   Methods,
+  retrospectiveResolvedActionPresentation,
+  type RunDecision,
   type RunGetResult,
   viewChoiceField,
 } from '@farmslot/protocol';
@@ -26,6 +28,16 @@ import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import { readAssessment } from './assessment-resources.js';
+
+function resolvedDecisionActionLabel(decision: RunDecision): string | undefined {
+  if (!decision.resolvedAction) return undefined;
+  const listed = decision.actions.find((action) => action.id === decision.resolvedAction)?.label;
+  if (listed) return listed;
+  if (decision.type === 'retrospective') {
+    return retrospectiveResolvedActionPresentation(decision.resolvedAction).label;
+  }
+  return decision.resolvedAction;
+}
 
 function adviceRating(record: AssessmentRecord): string {
   const feedback = record.feedback.filter((item) => item.questionId === 'action').at(-1);
@@ -384,16 +396,13 @@ export class AssessmentPanel extends LitElement {
         record.consumer === 'failure-triage' && associated.length
           ? {
               label: associated
-                .map(
-                  (item) =>
-                    `${item.title}: ${item.actions.find((action) => action.id === item.resolvedAction)?.label ?? item.resolvedAction ?? 'Pending'}`,
-                )
+                .map((item) => `${item.title}: ${resolvedDecisionActionLabel(item) ?? 'Pending'}`)
                 .join(' · '),
               final: false,
             }
           : resolved?.resolvedAction
             ? {
-                label: `${resolved.title}: ${resolved.actions.find((action) => action.id === resolved.resolvedAction)?.label ?? resolved.resolvedAction}`,
+                label: `${resolved.title}: ${resolvedDecisionActionLabel(resolved)}`,
                 final: true,
               }
             : {

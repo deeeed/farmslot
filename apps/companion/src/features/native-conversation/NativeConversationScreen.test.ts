@@ -12,11 +12,16 @@ interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   disabled?: boolean;
+  onPress?: () => void;
 }
 
+const pressHandlers = new Map<string, () => void>();
+
 function primitive(tag: string) {
-  return ({ children, testID, disabled }: PrimitiveProps) =>
-    React.createElement(tag, { 'data-testid': testID, disabled }, children);
+  return ({ children, testID, disabled, onPress }: PrimitiveProps) => {
+    if (testID && onPress) pressHandlers.set(testID, onPress);
+    return React.createElement(tag, { 'data-testid': testID, disabled }, children);
+  };
 }
 
 mock.module('@expo/vector-icons', {
@@ -147,10 +152,16 @@ async function renderConversation(
   state: 'closed' | 'idle' | 'running' | 'waiting',
   overrides?: Partial<ScreenProps['viewModel']>,
   extra?: {
+    selected?: boolean;
+    copilotNativeSession?: ScreenProps['copilotNativeSession'];
+    copilotIdentityPending?: boolean;
+    onOpenCopilot?: ScreenProps['onOpenCopilot'];
+    onSelect?: ScreenProps['onSelect'];
     onOpenVoiceSettings?: () => void;
     actions?: Partial<ScreenProps['actions']>;
   },
 ) {
+  pressHandlers.clear();
   const { NativeConversationScreen } = await import('./NativeConversationScreen');
   const closed = state === 'closed';
   const session: NativeSessionInfo = {
@@ -311,8 +322,11 @@ async function renderConversation(
     React.createElement(NativeConversationScreen, {
       viewModel,
       actions,
-      selected: true,
-      onSelect: () => {},
+      selected: extra?.selected ?? true,
+      copilotNativeSession: extra?.copilotNativeSession,
+      copilotIdentityPending: extra?.copilotIdentityPending,
+      onOpenCopilot: extra?.onOpenCopilot,
+      onSelect: extra?.onSelect ?? (() => {}),
       onOpenVoiceSettings: extra?.onOpenVoiceSettings,
     }),
   );
@@ -587,4 +601,150 @@ test('inline local voice dictation bar renders recording controls, inline downlo
     voiceDictationOverride = {};
     lastVoiceDictationOptions = undefined;
   }
+});
+
+test('header renders display mode pill, Artifacts (N) badge when cards exist, and composer slash menu on `/`', async () => {
+  const cardText = [
+    'Review this diff:',
+    '```farmslot-card',
+    JSON.stringify({
+      kind: 'diff',
+      title: 'Auth refactor',
+      summary: { filesChanged: 1, additions: 4, deletions: 1 },
+      files: [{ path: 'auth.ts', additions: 4, deletions: 1 }],
+    }),
+    '```',
+  ].join('\n');
+
+  const withoutCards = await renderConversation('idle');
+  assert.match(withoutCards, /companion-native-display-mode-toggle/);
+  assert.match(withoutCards, /Standard/);
+  assert.doesNotMatch(withoutCards, /companion-native-artifacts-toggle/);
+  assert.doesNotMatch(withoutCards, /companion-native-slash-menu/);
+
+  const withCardsAndSlash = await renderConversation('idle', {
+    draft: '/',
+    entries: [
+      {
+        key: 2,
+        kind: 'assistant',
+        text: cardText,
+        event: {
+          sessionId: 'session-1',
+          generation: '1',
+          sequence: 2,
+          at: '2026-01-01T00:00:02.000Z',
+          type: 'text.delta',
+          text: cardText,
+        },
+      },
+    ],
+  });
+  assert.match(withCardsAndSlash, /companion-native-artifacts-toggle/);
+  assert.match(withCardsAndSlash, /Artifacts \(1\)/);
+  assert.match(withCardsAndSlash, /companion-native-slash-menu/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-quiet/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-visual/);
+  assert.match(withCardsAndSlash, /companion-native-slash-item-compact/);
+});
+
+test('native session picker badges Co-Pilot session and routes its tap to Co-Pilot instead of raw native view', async () => {
+  const copilotSession: NativeSessionInfo = {
+    id: 'copilot-sess-1',
+    generation: 'g1',
+    hostPid: 100,
+    processStopped: false,
+    runner: 'pi',
+    model: 'localsparks/deepseek',
+    nativeSessionId: 'native-cp-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    accountContextId: profile.accountContextId,
+    cwd: '/Users/dev/farmslot',
+    executable: '/runner/pi',
+    version: '1.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const standaloneSession: NativeSessionInfo = {
+    ...copilotSession,
+    id: 'standalone-sess-2',
+    runner: 'claude',
+    model: 'opus',
+    executionNodeId: 'mini',
+  };
+
+  let copilotOpens = 0;
+  const selectedIds: string[] = [];
+  const markup = await renderConversation(
+    'idle',
+    {
+      session: undefined,
+      sessions: [copilotSession, standaloneSession],
+    },
+    {
+      selected: false,
+      copilotNativeSession: { sessionId: 'copilot-sess-1', executionNodeId: 'local' },
+      onOpenCopilot: () => {
+        copilotOpens += 1;
+      },
+      onSelect: (session) => {
+        selectedIds.push(session.id);
+      },
+    },
+  );
+
+  assert.match(markup, /companion-native-session-copilot-badge-copilot-sess-1[^>]*><span>Co-Pilot/);
+  assert.match(
+    markup,
+    /companion-native-session-copilot-hint-copilot-sess-1[^>]*>Managed by Co-Pilot tab · Tap to open in Co-Pilot/,
+  );
+  assert.doesNotMatch(markup, /companion-native-session-copilot-badge-standalone-sess-2/);
+  assert.doesNotMatch(markup, /companion-native-session-copilot-hint-standalone-sess-2/);
+
+  pressHandlers.get('companion-native-session-copilot-sess-1')?.();
+  assert.equal(copilotOpens, 1);
+  assert.deepEqual(selectedIds, []);
+
+  pressHandlers.get('companion-native-session-standalone-sess-2')?.();
+  assert.equal(copilotOpens, 1);
+  assert.deepEqual(selectedIds, ['standalone-sess-2']);
+
+  // While Co-Pilot status is still loading on cold start, picker rows stay disabled
+  // so a fast tap cannot open Co-Pilot as a raw standalone native session.
+  let pendingCopilotOpens = 0;
+  const pendingSelectedIds: string[] = [];
+  const pendingMarkup = await renderConversation(
+    'idle',
+    {
+      session: undefined,
+      sessions: [copilotSession, standaloneSession],
+    },
+    {
+      selected: false,
+      copilotNativeSession: undefined,
+      copilotIdentityPending: true,
+      onOpenCopilot: () => {
+        pendingCopilotOpens += 1;
+      },
+      onSelect: (session) => {
+        pendingSelectedIds.push(session.id);
+      },
+    },
+  );
+  assert.match(pendingMarkup, /companion-native-copilot-checking[^>]*>Checking Co-Pilot session…/);
+  assert.match(pendingMarkup, /data-testid="companion-native-session-copilot-sess-1"[^>]*disabled/);
+  pressHandlers.get('companion-native-session-copilot-sess-1')?.();
+  assert.equal(pendingCopilotOpens, 0);
+  assert.deepEqual(pendingSelectedIds, []);
 });

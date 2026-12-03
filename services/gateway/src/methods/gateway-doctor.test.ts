@@ -10,7 +10,12 @@ import { sourceLockDigest } from '@farmslot/slot-config/sources';
 
 import { loadProjectConfigs } from '../fleet/state.js';
 
-import { gatewayDoctor, readinessSection, runBundleSpoolCheck } from './gateway-doctor.js';
+import {
+  gatewayDoctor,
+  providerAuthCheck,
+  readinessSection,
+  runBundleSpoolCheck,
+} from './gateway-doctor.js';
 
 test('gatewayDoctor returns a gateway-owned catalog without running checks', async () => {
   const result = await gatewayDoctor({ run: false });
@@ -77,6 +82,58 @@ test('the run-bundle spool check warns while bundles wait or the cold store is o
   });
   assert.equal(corrupt.ok, false);
   assert.match(corrupt.detail ?? '', /Spool unreadable: .*different Run store/);
+});
+
+test('providerAuthCheck surfaces ok, warn, and fail states with actionable hints', () => {
+  const okCheck = providerAuthCheck({
+    ok: true,
+    defaultProvider: 'codex-lb',
+    checkedProviders: ['codex-lb'],
+    issues: [],
+  });
+  assert.equal(okCheck.id, 'provider-auth');
+  assert.equal(okCheck.ok, true);
+  assert.equal(okCheck.warn, undefined);
+  assert.match(okCheck.detail, /auth present for codex-lb/);
+
+  const errorCheck = providerAuthCheck({
+    ok: false,
+    defaultProvider: 'codex-lb',
+    checkedProviders: ['codex-lb'],
+    issues: [
+      {
+        provider: 'codex-lb',
+        requiredEnvVars: ['CODEX_LB_API_KEY'],
+        severity: 'error',
+        detail: 'CODEX_LB_API_KEY missing in gateway environment (gateway default LLM (codex-lb))',
+        hint: 'CODEX_LB_API_KEY missing in gateway environment; add to ~/dev/farmslot/.env or $FARMSLOT_HOME/.env and restart gateway',
+        contexts: ['gateway default LLM (codex-lb)'],
+      },
+    ],
+  });
+  assert.equal(errorCheck.ok, false);
+  assert.equal(errorCheck.warn, undefined);
+  assert.match(errorCheck.detail, /CODEX_LB_API_KEY missing/);
+  assert.match(errorCheck.hint ?? '', /~\/dev\/farmslot\/\.env or \$FARMSLOT_HOME\/\.env/);
+
+  const warnCheck = providerAuthCheck({
+    ok: true,
+    defaultProvider: 'anthropic',
+    checkedProviders: ['anthropic', 'litellm'],
+    issues: [
+      {
+        provider: 'litellm',
+        requiredEnvVars: ['LITELLM_API_KEY'],
+        severity: 'warn',
+        detail: 'LITELLM_API_KEY missing in gateway environment (app-farm review (pi/litellm/glm))',
+        hint: 'LITELLM_API_KEY missing in gateway environment; add to ~/dev/farmslot/.env or $FARMSLOT_HOME/.env and restart gateway',
+        contexts: ['app-farm review (pi/litellm/glm)'],
+      },
+    ],
+  });
+  assert.equal(warnCheck.ok, true);
+  assert.equal(warnCheck.warn, true);
+  assert.match(warnCheck.hint ?? '', /LITELLM_API_KEY missing/);
 });
 
 test('the readiness section maps shared requires checks to doctor checks with fixes', async () => {

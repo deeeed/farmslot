@@ -1,0 +1,1 @@
+- Add `visual` interactive card kind (`InteractiveVisualCard`) with strict title/summary/HTML-byte/height bounds plus shared offline CSP srcdoc builder (`buildVisualCardSrcDoc`), bridge message validator (`parseVisualBridgeMessage`), and annotation prompt formatter (`formatVisualAnnotationsPrompt`).

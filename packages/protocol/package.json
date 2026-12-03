@@ -44,6 +44,11 @@
       "import": "./dist/interactive-cards.js",
       "default": "./dist/interactive-cards.js"
     },
+    "./visual-card-document": {
+      "types": "./dist/visual-card-document.d.ts",
+      "import": "./dist/visual-card-document.js",
+      "default": "./dist/visual-card-document.js"
+    },
     "./client-cache": {
       "types": "./dist/client-cache/index.d.ts",
       "import": "./dist/client-cache/index.js",

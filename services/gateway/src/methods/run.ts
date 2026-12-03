@@ -51,6 +51,7 @@ import {
   type ReadyGatePayload,
   type ReadyGatePrPackage,
   resolvePRWorkflowDefaults,
+  RETROSPECTIVE_BATCH_EXTRACTED_ACTION,
   ReviewQaConfigurationError,
   type ReviewQaDispatchSelection,
   type ReviewStatus,
@@ -2388,6 +2389,18 @@ export async function resolveRunDecision(
     throw new Error(
       'This review action was removed. Convert the pending decision and use request-review with runner, model, effort and mode.',
     );
+  if (params.actionId === RETROSPECTIVE_BATCH_EXTRACTED_ACTION) {
+    if (decision.type !== 'retrospective') {
+      throw new Error(
+        `Action '${RETROSPECTIVE_BATCH_EXTRACTED_ACTION}' is only valid for retrospective decisions.`,
+      );
+    }
+    if (!isTerminalRunStatus(existing.status)) {
+      throw new Error(
+        `Action '${RETROSPECTIVE_BATCH_EXTRACTED_ACTION}' requires a terminal run (current status: ${existing.status}).`,
+      );
+    }
+  }
   if (
     !isAllowedRunDecisionAction(
       { ...decision, actions: runGateDefinitionActions(decision) },
@@ -2554,7 +2567,7 @@ export async function resolveRunDecision(
     // was not parked when the request arrived. Consuming the decision after that
     // would drive the engine against a worker the park stopped.
     assertNotGateParked(params.runId, getRun(params.runId)!);
-    if (existing.slotId && params.actionId !== 'abort') {
+    if (existing.slotId && params.actionId !== 'abort' && decision?.type !== 'retrospective') {
       const { ensureWorkerContinuationReady } = await import('../runners/continuation-ready.js');
       await ensureWorkerContinuationReady(existing.slotId, existing.id);
       assertDecisionStillUnresolved(params.runId, params.decisionId);
@@ -2829,7 +2842,33 @@ export async function resolveRunDecision(
     // holding one, and it is what credits that wait after a restart.
     if (extendMonitorWindow)
       persistMonitorWindowStart(params.runId, undefined, { closedDecisionId: params.decisionId });
-    recordDecisionResolution(params.runId, params.decisionId, params.actionId);
+    if (
+      decision.type === 'retrospective' &&
+      params.actionId === RETROSPECTIVE_BATCH_EXTRACTED_ACTION
+    ) {
+      const current = getRun(params.runId);
+      if (!current || !isTerminalRunStatus(current.status)) {
+        throw new Error(
+          `Action '${RETROSPECTIVE_BATCH_EXTRACTED_ACTION}' requires a terminal run (current status: ${current?.status ?? 'missing'}).`,
+        );
+      }
+      const now = new Date().toISOString();
+      const resolvedDecisions = current.decisions.map((entry) =>
+        entry.id === params.decisionId
+          ? { ...entry, resolvedAt: now, resolvedAction: RETROSPECTIVE_BATCH_EXTRACTED_ACTION }
+          : entry,
+      );
+      // Persist durably before updating live memory/revisions so a write failure
+      // leaves the retrospective pending and retryable rather than resolved in memory.
+      await persistRunNow(
+        { ...current, updatedAt: now, decisions: resolvedDecisions },
+        'retrospective batch-extracted resolution',
+        true,
+      );
+      updateRun(params.runId, { decisions: resolvedDecisions });
+    } else {
+      recordDecisionResolution(params.runId, params.decisionId, params.actionId);
+    }
     if (
       isPublishApprovalAction(params.actionId) &&
       decision.payload?.kind === 'ready' &&
@@ -2857,7 +2896,8 @@ export async function resolveRunDecision(
       actionId: params.actionId,
     });
 
-    // Trigger improvement analysis on retrospective accept (fire-and-forget)
+    // Trigger improvement analysis only on retrospective accept (fire-and-forget).
+    // Both 'dismiss' and 'batch-extracted' (bulk curation closeout) skip analysis.
     if (decision.type === 'retrospective' && params.actionId === 'accept') {
       void triggerImprovementAnalysis(params.runId, existing).catch((err) => {
         console.warn(
@@ -2868,7 +2908,11 @@ export async function resolveRunDecision(
 
     return { run: updated, ...(gateParkRestore ? { gateParkRestore } : {}) };
   };
-  if (guardedAdvance || (existing.slotId && !resumeNative)) {
+  if (
+    guardedAdvance ||
+    (existing.slotId && !resumeNative) ||
+    params.actionId === RETROSPECTIVE_BATCH_EXTRACTED_ACTION
+  ) {
     // Restore above owns its own machine transition. Only consumption enters
     // this coordinator, so a parked gate cannot deadlock through nested restore.
     const { withRunTransition } = await import('../run-lifecycle/transition-coordinator.js');

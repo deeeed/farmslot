@@ -313,9 +313,10 @@ The app is linked to the configured EAS project ID
 - `expo-updates` is enabled with embedded-update fallback; publish UI-only fixes with `yarn update:development`, `yarn update:preview`, or `yarn update:production` after validating the matching dev-client/TestFlight/internal build
 - the app checks for OTA updates on launch and auto-reloads after downloading a compatible update; Settings includes an OTA status card for manual checks and diagnostics
 
-The EAS scripts invoke `yarn dlx eas-cli@18.13.0` so the companion uses the
-current compatible CLI even if the globally installed `eas` is older. Keep
-`eas.json`'s `cli.version` in sync with that script pin when upgrading.
+The EAS scripts invoke `npx --yes eas-cli@18.13.0` so the companion uses the
+current compatible CLI even if the globally installed `eas` is older without
+hitting Yarn Berry's `npmMinimalAgeGate`. Keep `eas.json`'s `cli.version` in
+sync with that script pin when upgrading.
 
 ```bash
 yarn eas:project

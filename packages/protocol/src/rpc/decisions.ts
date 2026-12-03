@@ -1,8 +1,12 @@
-import type { AssessmentResult, PendingDecision } from '../contracts/index.js';
+import type {
+  AssessmentResult,
+  PendingDecision,
+  RetrospectiveActionId,
+} from '../contracts/index.js';
 
 export interface DecisionResolveParams {
   decisionId: string;
-  actionId: string;
+  actionId: RetrospectiveActionId | (string & {});
 }
 export interface DecisionListResult {
   decisions: PendingDecision[];

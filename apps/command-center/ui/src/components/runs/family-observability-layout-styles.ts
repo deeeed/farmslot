@@ -102,6 +102,53 @@ export const familyObservabilityLayoutStyles = css`
     border-color: ${unsafeCSS(colors.accent)}55;
     background: ${unsafeCSS(colors.accent)}08;
   }
+  .retrospective-resolved {
+    border-color: ${unsafeCSS(colors.textMuted)}33;
+    background: ${unsafeCSS(colors.bgSurface)};
+  }
+  .retro-resolved-head {
+    display: flex;
+    align-items: center;
+    gap: ${unsafeCSS(spacing.sm)};
+    flex-wrap: wrap;
+    margin-bottom: ${unsafeCSS(spacing.xs)};
+  }
+  .retro-resolved-meta {
+    margin-left: auto;
+    font-size: 10px;
+  }
+  .retro-resolved-badge {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid ${unsafeCSS(colors.textMuted)}55;
+    border-radius: ${unsafeCSS(radii.sm)};
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: ${unsafeCSS(colors.textMuted)};
+    background: ${unsafeCSS(colors.textMuted)}14;
+  }
+  .retro-resolved-badge.tone-positive {
+    border-color: ${unsafeCSS(colors.statusOk)}66;
+    color: ${unsafeCSS(colors.statusOk)};
+    background: ${unsafeCSS(colors.statusOk)}16;
+  }
+  .retro-resolved-badge.tone-accent {
+    border-color: ${unsafeCSS(colors.accent)}66;
+    color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.accent)}16;
+  }
+  .retro-resolved-badge.tone-warning {
+    border-color: ${unsafeCSS(colors.statusWarn)}66;
+    color: ${unsafeCSS(colors.statusWarn)};
+    background: ${unsafeCSS(colors.statusWarn)}16;
+  }
+  .retro-resolved-badge.tone-muted {
+    border-color: ${unsafeCSS(colors.textMuted)}55;
+    color: ${unsafeCSS(colors.textMuted)};
+    background: ${unsafeCSS(colors.textMuted)}14;
+  }
   .retro-what,
   .retro-copy,
   .retro-effect span {

@@ -5,6 +5,34 @@ export interface CopilotLiveStatusPill {
   text: string;
 }
 
+export interface CopilotTerminalNotice {
+  tone: 'error' | 'warn' | 'muted';
+  title: string;
+  reason: string;
+}
+
+/**
+ * Surfaces why Co-Pilot is in a non-running state (`failed`, `ambiguous`, or `stopped`)
+ * whenever `terminalReason` is present, including when the embedded native transcript is still shown.
+ */
+export function copilotTerminalNotice(
+  runtime: Pick<CopilotRuntimeSession, 'status' | 'terminalReason'> | null | undefined,
+): CopilotTerminalNotice | null {
+  if (!runtime) return null;
+  const reason = runtime.terminalReason?.trim();
+  if (!reason) return null;
+  if (runtime.status === 'failed') {
+    return { tone: 'error', title: 'Co-Pilot failed', reason };
+  }
+  if (runtime.status === 'ambiguous') {
+    return { tone: 'warn', title: 'Co-Pilot state ambiguous', reason };
+  }
+  if (runtime.status === 'stopped') {
+    return { tone: 'muted', title: 'Co-Pilot stopped', reason };
+  }
+  return null;
+}
+
 /** Co-Pilot's status line. Offline with nothing saved, it stays empty: the banner says why. */
 export function copilotStatusLine(
   runtime: Pick<CopilotRuntimeSession, 'status'> | null,

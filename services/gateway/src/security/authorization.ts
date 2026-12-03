@@ -44,7 +44,7 @@ export function authorizeGatewayHttp(
   return authorizeGatewayIngress(runtime, session, { kind: 'http', resource });
 }
 
-export type GatewayHttpResource = 'file' | 'run-artifact' | 'metrics';
+export type GatewayHttpResource = 'file' | 'run-artifact' | 'metrics' | 'voice-transcribe';
 
 type GatewayIngressRequest =
   | { kind: 'method'; method: string }
@@ -73,6 +73,14 @@ function authorizeGatewayIngress(
   if (request.kind === 'http') {
     if (isAdminPrincipal(principal)) return principal;
     if (request.resource === 'run-artifact' && hasRole(principal, 'operator')) return principal;
+    if (
+      request.resource === 'voice-transcribe' &&
+      principal.subject.type !== 'node' &&
+      (hasRole(principal, 'operator') ||
+        hasNativeWorkspaceAccess(principal, runtime.store.snapshot().principals))
+    ) {
+      return principal;
+    }
     throw denial(runtime, session, `HTTP ${request.resource} access`, principal);
   }
   const { method } = request;

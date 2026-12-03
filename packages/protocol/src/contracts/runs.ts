@@ -1708,6 +1708,20 @@ export type RunDecisionPayload =
 
 export type ResultDecisionActionId = 'send-back' | 'accept-result' | 'close-result';
 
+/** Resolution action recording that a retrospective was consolidated in a bulk curation pass. */
+export const RETROSPECTIVE_BATCH_EXTRACTED_ACTION = 'batch-extracted';
+
+export const RETROSPECTIVE_ACTION_IDS = [
+  'accept',
+  'rework',
+  'dismiss',
+  RETROSPECTIVE_BATCH_EXTRACTED_ACTION,
+] as const;
+
+export type RetrospectiveActionId = (typeof RETROSPECTIVE_ACTION_IDS)[number];
+
+export type RetrospectiveResolvedAction = RetrospectiveActionId | 'superseded';
+
 /** One action of a result decision, offered or shown unavailable with its reason. */
 export interface ResultDecisionActionState {
   id: ResultDecisionActionId;
@@ -1836,7 +1850,7 @@ export interface RunDecision {
   actions: DecisionAction[];
   createdAt: string;
   resolvedAt?: string;
-  resolvedAction?: string;
+  resolvedAction?: RetrospectiveResolvedAction | (string & {});
   /** Authoritative human policy waiver, stamped only by the gateway. */
   evidenceAttestation?: EvidencePolicyAttestation;
   /** The gate's reason when an adopted human publication resolved it. */

@@ -26,6 +26,15 @@ import { AppEnvironmentCard } from '../../components/AppEnvironmentCard';
 import { AppUpdateStatusCard } from '../../components/AppUpdateStatusCard';
 import { AppVersionBanner } from '../../components/AppVersionBanner';
 import { withViewState } from '../../components/view-state';
+import {
+  DEFAULT_VOICE_DICTATION_ENGINE,
+  formatGatewayVoiceSttStatus,
+  normalizeVoiceDictationEngine,
+  notifyVoiceDictationEngineChanged,
+  VOICE_DICTATION_ENGINE_OPTIONS,
+  VOICE_DICTATION_ENGINE_STORAGE_KEY,
+  type VoiceDictationEngine,
+} from '../../features/native-conversation/gateway-voice-dictation';
 import { CommandCenterUrlEditor } from '../../features/settings/components/CommandCenterUrlEditor';
 import { GatewayPairingScanner } from '../../features/settings/components/GatewayPairingScanner';
 import { useGatewayPairingController } from '../../features/settings/use-gateway-pairing-controller';
@@ -101,7 +110,9 @@ function SettingsScreen() {
   useShownMarker('companion-screen-settings');
   const insets = useSafeAreaInsets();
   const {
+    status: connectionStatus,
     gatewayUrl,
+    gatewayVoiceStt,
     profiles,
     activeProfileId,
     deleteProfile,
@@ -205,6 +216,10 @@ function SettingsScreen() {
   });
   const configuredVoiceModelId = getConfiguredSherpaAsrModelId();
   const voiceModelSelectionLocked = Boolean(configuredVoiceModelId);
+  const [voiceDictationEngine, setVoiceDictationEngine] = useState<VoiceDictationEngine>(
+    DEFAULT_VOICE_DICTATION_ENGINE,
+  );
+  const [voiceEngineError, setVoiceEngineError] = useState<string | null>(null);
   const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
   const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
   const [voiceRuntimeState, setVoiceRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
@@ -363,6 +378,52 @@ function SettingsScreen() {
   useEffect(() => {
     void refreshMicrophonePermission();
   }, [refreshMicrophonePermission]);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem(VOICE_DICTATION_ENGINE_STORAGE_KEY)
+      .then((stored) => {
+        if (active) {
+          setVoiceDictationEngine(normalizeVoiceDictationEngine(stored));
+          setVoiceEngineError(null);
+        }
+      })
+      .catch((cause) => {
+        if (active) {
+          setVoiceDictationEngine('device');
+          setVoiceEngineError(
+            `Could not load dictation engine preference; using On-device (${cause instanceof Error ? cause.message : String(cause)}).`,
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSelectVoiceDictationEngine = async (engine: VoiceDictationEngine) => {
+    const previous = voiceDictationEngine;
+    setVoiceDictationEngine(engine);
+    setVoiceEngineError(null);
+    try {
+      await AsyncStorage.setItem(VOICE_DICTATION_ENGINE_STORAGE_KEY, engine);
+      notifyVoiceDictationEngineChanged(engine);
+    } catch (cause) {
+      setVoiceDictationEngine(previous);
+      setVoiceEngineError(
+        `Could not save dictation engine preference: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  };
+
+  const gatewayVoiceSttStatus = useMemo(
+    () =>
+      formatGatewayVoiceSttStatus({
+        connected: connectionStatus === 'connected',
+        gatewayVoiceStt,
+      }),
+    [connectionStatus, gatewayVoiceStt],
+  );
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -969,6 +1030,72 @@ function SettingsScreen() {
               >
                 <Text style={styles.buttonText}>{microphonePermissionActionLabel}</Text>
               </Pressable>
+            ) : null}
+          </View>
+          <View style={styles.voiceModelStatusCard}>
+            <View style={styles.voicePermissionHeader}>
+              <Text style={styles.voiceModelStatusTitle}>Dictation Engine</Text>
+              <View
+                style={[
+                  styles.voiceStatusPill,
+                  {
+                    borderColor:
+                      (gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textMuted) + '88',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.voiceStatusDot,
+                    {
+                      backgroundColor: gatewayVoiceSttStatus.ready
+                        ? colors.statusOk
+                        : colors.textMuted,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.voiceStatusText,
+                    {
+                      color: gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {gatewayVoiceSttStatus.label}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.voiceModelChoices}>
+              {VOICE_DICTATION_ENGINE_OPTIONS.map((option) => {
+                const selected = option.id === voiceDictationEngine;
+                return (
+                  <Pressable
+                    key={option.id}
+                    testID={`companion-voice-engine-${option.id}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={[styles.voiceModelChoice, selected && styles.voiceModelChoiceActive]}
+                    onPress={() => void handleSelectVoiceDictationEngine(option.id)}
+                  >
+                    <Text
+                      style={[styles.voiceModelName, selected && styles.voiceModelNameActive]}
+                      numberOfLines={1}
+                    >
+                      {option.label}
+                    </Text>
+                    <Text style={styles.voiceModelMeta} numberOfLines={2}>
+                      {option.description}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.voiceRuntimeText}>{gatewayVoiceSttStatus.detail}</Text>
+            {voiceEngineError ? (
+              <Text style={[styles.voicePermissionMessage, styles.connectionTestFailed]}>
+                {voiceEngineError}
+              </Text>
             ) : null}
           </View>
           <View style={styles.voiceModelChoices}>

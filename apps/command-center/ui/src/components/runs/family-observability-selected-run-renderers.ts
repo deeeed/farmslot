@@ -23,8 +23,14 @@ import {
   familyPublishGateReopenLabel,
   familyReadyGateDecision,
 } from './family-observability-gate-model.js';
-import { pendingRetrospectiveDecision } from './family-observability-retrospective-model.js';
-import { renderPendingRetrospectiveDecision } from './family-observability-retrospective-renderers.js';
+import {
+  pendingRetrospectiveDecision,
+  resolvedRetrospectiveDecision,
+} from './family-observability-retrospective-model.js';
+import {
+  renderPendingRetrospectiveDecision,
+  renderResolvedRetrospectiveDecision,
+} from './family-observability-retrospective-renderers.js';
 import {
   renderFamilyLearnings,
   renderFamilyRunSummaryGrid,
@@ -80,14 +86,17 @@ interface FamilySelectedRunDetailRenderOptions {
 }
 
 export function renderFamilySelectedRunDetail(options: FamilySelectedRunDetailRenderOptions) {
-  const retrospective = pendingRetrospectiveDecision(options.run);
+  const pendingRetro = pendingRetrospectiveDecision(options.run);
+  const resolvedRetro = pendingRetro ? null : resolvedRetrospectiveDecision(options.run);
   return html`
-    ${renderPendingRetrospectiveDecision({
-      run: options.run,
-      decision: retrospective,
-      onResolve: options.onResolveRetrospective,
-      disabled: options.commandsReady === false,
-    })}
+    ${pendingRetro
+      ? renderPendingRetrospectiveDecision({
+          run: options.run,
+          decision: pendingRetro,
+          onResolve: options.onResolveRetrospective,
+          disabled: options.commandsReady === false,
+        })
+      : renderResolvedRetrospectiveDecision({ decision: resolvedRetro })}
     ${renderFamilyPublishGateReopen(options)} ${renderFamilyRunFiles(options)}
     ${renderFamilyRunSummaryGrid({ run: options.run, runs: options.runs, prs: options.prs })}
     ${renderFamilyAgentSessions(options)} ${renderFamilyRunPipelineDetail(options)}

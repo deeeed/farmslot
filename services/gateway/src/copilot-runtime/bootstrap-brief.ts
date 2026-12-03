@@ -260,7 +260,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     section('Interactive operator cards (farmslot-card)', {
       fenceTag: 'farmslot-card',
       whenToUse:
-        'Emit a fenced ```farmslot-card JSON block whenever the operator benefits from a structured mobile/desktop card: `choice` for option picking, `dispatch` for run launch settings, `navigate` for semantic deep links, `media` for captured screenshot/video proof strips, `diff` for compact code-change summaries with expandable hunks, `review-gate` for run gate triage with claims/thumbnails/actions, and `confirm` for explicit step-by-step confirmation before impactful actions.',
+        'Emit a fenced ```farmslot-card JSON block whenever the operator benefits from a structured mobile/desktop card: `choice` for option picking, `dispatch` for run launch settings, `navigate` for semantic deep links, `media` for captured screenshot/video proof strips, `diff` for compact code-change summaries with expandable hunks, `review-gate` for run gate triage with claims/thumbnails/actions, `confirm` for explicit step-by-step confirmation before impactful actions, and `visual` for sandboxed HTML+SVG+CSS architecture diagrams, flowcharts, comparisons, debugging timelines, or `/visual` / "explain visually" requests (with click-to-annotate feedback).',
       confirmationPolicy:
         'Cards are strictly proposals for explicit operator confirmation and never execute side effects automatically. Clicking a `review-gate` action sends a structured reply back to Co-Pilot or opens the run gate — it never silently merges, publishes, or resolves a gateway publish gate.',
       supportedKinds: {
@@ -395,6 +395,15 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
           cancelLabel: 'Cancel',
           allowEdit: true,
         },
+        visual: {
+          version: 1,
+          kind: 'visual',
+          title: 'Dispatch pipeline overview',
+          summary: 'Flow from Companion request through Gateway to slot execution.',
+          height: 280,
+          annotatable: true,
+          html: '<div class="card"><h3 id="flow-title">Dispatch Flow</h3><svg viewBox="0 0 360 64"><rect id="node-gw" x="8" y="12" width="100" height="40" rx="8" fill="var(--fs-surface-2)" stroke="var(--fs-accent)"/><text x="58" y="36" fill="var(--fs-text)" text-anchor="middle" font-size="12">Gateway</text></svg></div>',
+        },
       },
       semanticLinks:
         'Any card may include optional `links` (and `media`/`diff`/`review-gate` accept `openTarget`) with strictly typed targets (`run` with tab `overview|evidence|timeline|diff`, `slot` with tab `overview|terminal|diff`, `devices` with `slotId:resourceId` panes, `pr`, `backlog`, `settings`) — never raw URLs. Command Center resolves them to hash routes; Companion resolves them to native Expo Router screens.',
@@ -406,6 +415,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
         'Review-gate cards require `runId` and 1..4 unique actions (`approve`, `request-fix`, `hold`, etc.); clicking an action posts a structured reply or opens the gate and never auto-merges or auto-publishes.',
         'Confirm cards support optional `severity` (`info|warning|destructive`), 0..10 concise `steps`, optional `allowEdit` note input, and visibly distinct `confirmLabel` / `cancelLabel` values (never swapped or identical).',
         'Dispatch cards prefill live runner/model/effort pickers; use canonical task refs accepted by run.create (for review-pr: PR number like "1234", "owner/repo#1234", PR URL, or branch; for dev/fix-bug: Jira key or GitHub issue ref) and omit unknown fields rather than guessing.',
+        'Visual cards render offline inside a strict CSP sandbox (zero external URLs, scripts, fonts, or network fetches). Emit self-contained HTML+SVG+CSS (<= 128 KiB UTF-8) styled with `--fs-bg`, `--fs-surface`, `--fs-surface-2`, `--fs-text`, `--fs-muted`, `--fs-border`, `--fs-accent`, `--fs-success`, `--fs-warning`, and `--fs-danger`; add semantic `id` or `data-testid` attributes to key nodes for clean click-to-annotate pins.',
       ],
     }),
   ].join('\n\n');

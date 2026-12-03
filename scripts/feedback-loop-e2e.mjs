@@ -756,11 +756,17 @@ async function main() {
       real.stdout,
     );
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const resolvedRetro = readRun('e2e-retro-run').decisions[0];
+    const resolvedRun = readRun('e2e-retro-run');
+    const resolvedRetro = resolvedRun.decisions[0];
     check(
-      Boolean(resolvedRetro.resolvedAt) && resolvedRetro.resolvedAction === 'dismiss',
+      Boolean(resolvedRetro.resolvedAt) && resolvedRetro.resolvedAction === 'batch-extracted',
       'gateway persisted the closeout without touching run outcome',
       resolvedRetro,
+    );
+    check(
+      !resolvedRun.decisions.some((decision) => decision.type === 'improvement'),
+      'batch-extracted closeout skips improvement-engine analysis',
+      resolvedRun.decisions,
     );
     check(readRun('e2e-retro-run').status === 'done', 'completed run status intact');
     check(

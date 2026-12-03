@@ -9,6 +9,7 @@ import type {
   InteractiveMediaCard,
   InteractiveNavigateCard,
   InteractiveReviewGateCard,
+  InteractiveVisualCard,
   RunCreateParams,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
@@ -737,4 +738,55 @@ test('media card renders explicit unavailable indicators when thumbnail or light
   lightboxCallbacks[1]!();
   assert.match(litText(authEl.render()), /interactive-media-lightbox-error/);
   assert.equal(findDirectiveErrorCallbacks(authEl.render()).length, 2);
+});
+
+test('visual card renders visual-card-viewer, stays visible after supersede/send, and collapses on dismiss', async () => {
+  const card: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-1',
+    title: 'Pipeline Diagram',
+    summary: 'Interactive visual architecture explainer.',
+    html: '<div id="root"><p>Hello</p></div>',
+    height: 360,
+    annotatable: true,
+  };
+
+  const replies: Array<{ replyText: string; summary: string }> = [];
+  const el = new NativeInteractiveCardElement();
+  el.card = card;
+  el.cardKey = 'local:s1:99:0';
+  el.onSubmitReply = async (detail) => {
+    replies.push({ replyText: detail.replyText, summary: detail.summary });
+    return { status: 'submitted' };
+  };
+  Reflect.get(el, 'willUpdate').call(el, new Map([['card', undefined]]));
+
+  assert.match(litText(el.render()), /<visual-card-viewer/);
+
+  // Visual card stays visible even when a later turn supersedes it.
+  el.superseded = true;
+  assert.match(litText(el.render()), /<visual-card-viewer/);
+
+  // Submitting annotations routes through onSubmitReply and keeps the visual viewer mounted.
+  const ok = await Reflect.get(el, 'emitSubmit').call(el, {
+    card,
+    replyText: 'Visual feedback — Pipeline Diagram\n\n1. `#root` (div)\n   Note: Clarify step 2',
+    summary: '1 annotation',
+  });
+  assert.equal(ok, true);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0]!.replyText, /Visual feedback — Pipeline Diagram/);
+  assert.match(litText(el.render()), /<visual-card-viewer/);
+
+  // Queued visual feedback cannot be dismissed until reconciled.
+  el.receipt = { phase: 'queued', commandId: 'cmd-q-vis', summary: '1 annotation' };
+  Reflect.get(el, 'dismiss').call(el, card);
+  assert.match(litText(el.render()), /<visual-card-viewer/);
+
+  // Explicit Dismiss once reconciled collapses to compact dismissed state.
+  el.receipt = { phase: 'submitted', summary: '1 annotation' };
+  Reflect.get(el, 'dismiss').call(el, card);
+  assert.match(litText(el.render()), /Dismissed/);
+  assert.doesNotMatch(litText(el.render()), /<visual-card-viewer/);
 });

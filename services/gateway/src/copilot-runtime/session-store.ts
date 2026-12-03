@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, chmod, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { CopilotRuntimeSession } from '@farmslot/protocol';
+import type { CopilotDangerousConfirmation, CopilotRuntimeSession } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 export interface PersistedCopilotRuntime {
@@ -11,6 +11,8 @@ export interface PersistedCopilotRuntime {
   nativeOwnerPrincipalId?: string;
   pendingNativeSessionId?: string;
   stoppedNativeSessionId?: string;
+  approvedDangerousConfirmation?: CopilotDangerousConfirmation;
+  approvedDangerousDirtyPaths?: string[];
 }
 
 export interface CopilotAuditRecord {
@@ -50,6 +52,22 @@ export function redactCopilotValue(value: unknown, key = ''): unknown {
     );
   }
   return value;
+}
+
+function isValidPersistedConfirmation(value: unknown): value is CopilotDangerousConfirmation {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.fingerprint === 'string' &&
+    record.fingerprint.length > 0 &&
+    typeof record.typedPhrase === 'string' &&
+    record.typedPhrase.length > 0 &&
+    record.warningAcknowledged === true
+  );
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
 
 export class CopilotRuntimeStore {
@@ -104,6 +122,18 @@ export class CopilotRuntimeStore {
           : {}),
         ...(parsed.pendingNativeSessionId
           ? { pendingNativeSessionId: parsed.pendingNativeSessionId }
+          : {}),
+        ...(isValidPersistedConfirmation(parsed.approvedDangerousConfirmation)
+          ? {
+              approvedDangerousConfirmation: {
+                fingerprint: parsed.approvedDangerousConfirmation.fingerprint,
+                typedPhrase: parsed.approvedDangerousConfirmation.typedPhrase,
+                warningAcknowledged: true,
+              },
+            }
+          : {}),
+        ...(isStringArray(parsed.approvedDangerousDirtyPaths)
+          ? { approvedDangerousDirtyPaths: [...parsed.approvedDangerousDirtyPaths] }
           : {}),
       };
     } catch (error) {

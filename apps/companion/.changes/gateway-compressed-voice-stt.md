@@ -1,0 +1,1 @@
+- Add opt-in gateway compressed voice dictation mode (`Auto`, `Gateway`, `On-device` engine selector in Settings) using `@siteed/audio-studio` compressed AAC recording and authenticated upload to `/api/voice/transcribe` without requiring local Sherpa-ONNX model downloads, with seamless on-device fallback when offline or disabled.
