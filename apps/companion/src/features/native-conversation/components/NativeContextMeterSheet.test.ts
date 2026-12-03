@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+
+import React, { type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
+
+interface PrimitiveProps {
+  children?: ReactNode;
+  testID?: string;
+  disabled?: boolean;
+  visible?: boolean;
+}
+
+function primitive(tag: string) {
+  return ({ children, testID, disabled }: PrimitiveProps) =>
+    React.createElement(tag, { 'data-testid': testID, disabled }, children);
+}
+
+mock.module('react-native', {
+  namedExports: {
+    Modal: ({ visible, children }: PrimitiveProps) =>
+      visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
+    Pressable: primitive('button'),
+    StyleSheet: { create: (styles: unknown) => styles },
+    Text: primitive('span'),
+    View: primitive('div'),
+  },
+});
+
+test('NativeContextFillPill and NativeContextMeterSheet render breakdown, Compact, and New session here', async () => {
+  const { NativeContextFillPill, NativeContextMeterSheet } =
+    await import('./NativeContextMeterSheet');
+  const metrics = buildContextFillMetrics({
+    usedTokens: 170_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+    breakdown: {
+      inputTokens: 150_000,
+      cacheReadTokens: 15_000,
+      outputTokens: 5_000,
+      costUsd: 0.35,
+    },
+  });
+  assert.ok(metrics);
+
+  const pillMarkup = renderToStaticMarkup(
+    React.createElement(NativeContextFillPill, { metrics, onPress: () => {} }),
+  );
+  assert.match(pillMarkup, /companion-native-context-meter-toggle/);
+  assert.match(pillMarkup, /85%/);
+
+  const sheetMarkup = renderToStaticMarkup(
+    React.createElement(NativeContextMeterSheet, {
+      visible: true,
+      metrics,
+      canCompact: true,
+      onClose: () => {},
+      onCompact: () => {},
+      onNewSessionHere: () => {},
+    }),
+  );
+  assert.match(sheetMarkup, /companion-native-context-meter-sheet/);
+  assert.match(sheetMarkup, /170k \/ 200k · 85%/);
+  assert.match(sheetMarkup, /In 150k · Cached 15k · Out 5k · \$0\.35/);
+  assert.match(sheetMarkup, /Context is nearly full/);
+  assert.match(sheetMarkup, /companion-native-context-compact/);
+  assert.match(sheetMarkup, /Compact summary/);
+  assert.match(sheetMarkup, /companion-native-context-new-session/);
+  assert.match(sheetMarkup, /New session here/);
+
+  const hiddenNewSession = renderToStaticMarkup(
+    React.createElement(NativeContextMeterSheet, {
+      visible: true,
+      metrics,
+      canCompact: false,
+      onClose: () => {},
+      onCompact: () => {},
+    }),
+  );
+  assert.match(hiddenNewSession, /data-testid="companion-native-context-compact"[^>]*disabled/);
+  assert.doesNotMatch(hiddenNewSession, /companion-native-context-new-session/);
+});

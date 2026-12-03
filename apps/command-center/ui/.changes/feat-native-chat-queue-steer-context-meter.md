@@ -1,0 +1,1 @@
+- Add mid-turn Queue / Steer / Stop composer parity with a live queued follow-up strip in Native Chat, plus a live Context Fill meter pill and popover with one-tap Compact and New session here actions.

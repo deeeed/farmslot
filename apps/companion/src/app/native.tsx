@@ -25,6 +25,9 @@ export function NativeConversationRoute() {
     leaseId: routeParamString(route.leaseId),
     generation: routeParamString(route.generation),
     draft: routeParamString(route.draft),
+    prefillCwd: routeParamString(route.prefillCwd),
+    prefillRunner: routeParamString(route.prefillRunner),
+    prefillModel: routeParamString(route.prefillModel),
   };
   const selectedConversation = Boolean(
     params.sessionId || params.runId || params.contextId || params.leaseId || params.generation,

@@ -106,6 +106,9 @@ export interface NativeConversationParams {
   generation?: string;
   draft?: string;
   draftRequest?: ConversationDraftRequest;
+  prefillCwd?: string;
+  prefillRunner?: string;
+  prefillModel?: string;
 }
 export type NativeCardSendOutcome =
   | { status: 'submitted' }
@@ -141,7 +144,19 @@ export function useNativeConversationController(params: NativeConversationParams
   const principalId = useConnectionStore((state) => state.principalId);
   const access = useWorkspaceRenderAccess();
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
-  const creation = useNativeSessionSetup(!params.sessionId);
+  const setupPrefill = useMemo(
+    () =>
+      params.prefillCwd || params.prefillRunner || params.prefillModel
+        ? {
+            executionNodeId: params.executionNodeId,
+            cwd: params.prefillCwd,
+            runner: params.prefillRunner,
+            model: params.prefillModel,
+          }
+        : undefined,
+    [params.executionNodeId, params.prefillCwd, params.prefillRunner, params.prefillModel],
+  );
+  const creation = useNativeSessionSetup(!params.sessionId, setupPrefill);
   const launching = useRef(false);
   const timelineMemo = useRef<NativeTimelineMemo>({});
   /** Reported by the screen, which owns scrolling; read only by the dev proof frame. */

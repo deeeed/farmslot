@@ -2205,3 +2205,159 @@ test('compact tiles omit Implement/Resume to prevent target drift, share Co-Pilo
   Reflect.get(compactCopilot, 'loadLocal').call(compactCopilot);
   assert.equal(Reflect.get(compactCopilot, 'localCommand')?.commandId, 'cmd-shared-1');
 });
+
+test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, and live context meter actions', async () => {
+  const sentRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = new NativeSessionView();
+  view.api = {
+    async request<T>(method: string, params?: unknown): Promise<T> {
+      sentRequests.push({ method, params: (params ?? {}) as Record<string, unknown> });
+      return { commandId: 'c-1', submitted: true, accepted: true, state: 'accepted' } as T;
+    },
+  };
+  const session: NativeSessionInfo = {
+    id: 'sess-phase2',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'claude',
+    model: 'sonnet',
+    nativeSessionId: 'native-phase2',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    accountContextId: 'acct-1',
+    cwd: '/dev/farmslot',
+    executable: '/bin/claude',
+    version: '1',
+    mode: 'default',
+    approvalMode: 'bypass',
+    accountMode: 'native',
+    state: 'running',
+    capabilities: {
+      modes: ['default', 'plan'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      steer: true,
+      cancelQueued: true,
+    },
+  };
+  const catalogFixture = {
+    executionNodes: [{ executionNodeId: 'local', label: 'Local', homeDirectory: '/Users/arthur' }],
+    runners: [
+      {
+        runner: 'claude',
+        models: ['sonnet', 'opus'],
+        defaultModel: 'sonnet',
+        modes: ['default' as const, 'plan' as const],
+      },
+    ],
+    contexts: [{ cwd: '/dev/farmslot', label: 'farmslot', executionNodeId: 'local' }],
+  };
+  Reflect.set(view, 'fixture', {
+    catalog: async () => catalogFixture,
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      cursor: 2,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      events: [],
+    }),
+  });
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  Reflect.set(view, 'session', session);
+  Reflect.set(view, 'catalog', catalogFixture);
+  Reflect.set(view, 'approvalMode', 'bypass');
+
+  // 1. Active turn with empty draft: Stop only, no Send/Steer clutter.
+  Reflect.set(view, 'draft', '');
+  const runningEmpty = litText(view.render());
+  assert.match(runningEmpty, /data-testid="native-stop"/);
+  assert.match(runningEmpty, />Stop</);
+  assert.doesNotMatch(runningEmpty, /data-testid="native-send"|data-testid="native-steer"/);
+
+  // 2. Active turn with draft + steer capability: primary Steer + secondary Queue + icon-only Stop.
+  Reflect.set(view, 'draft', 'Check edge cases too');
+  const runningDraft = litText(view.render());
+  assert.match(runningDraft, /data-testid="native-steer"/);
+  assert.match(runningDraft, /Steer/);
+  assert.match(runningDraft, /data-testid="native-send"/);
+  assert.match(runningDraft, /Queue/);
+  assert.match(runningDraft, /data-testid="native-stop"/);
+  assert.doesNotMatch(runningDraft, />Stop</);
+
+  // 3. Queued follow-up strip shows local queued command cleanly.
+  Reflect.set(view, 'localCommand', {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    generation: session.generation,
+    commandId: 'cmd-q-1',
+    text: 'Then run yarn lint',
+  });
+  Reflect.set(view, 'receipts', [
+    {
+      generation: session.generation,
+      commandId: 'cmd-q-1',
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+    },
+  ]);
+  const withQueued = litText(view.render());
+  assert.match(withQueued, /data-testid="native-queued-strip"/);
+  assert.match(withQueued, /Then run yarn lint/);
+  assert.match(withQueued, /data-testid="native-queued-edit"/);
+
+  // 4. Context fill meter pill & popover appear when real usage exists and dispatch Compact + New session here.
+  Reflect.set(view, 'localCommand', undefined);
+  Reflect.set(view, 'receipts', []);
+  Reflect.set(view, 'transcript', {
+    cursor: 2,
+    events: [
+      {
+        sessionId: session.id,
+        sequence: 2,
+        generation: session.generation,
+        at: '2026-12-03T00:00:02.000Z',
+        type: 'turn.usage',
+        usage: {
+          context: { used: 84_000, size: 200_000 },
+          inputTokens: 80_000,
+          outputTokens: 4_000,
+        },
+      },
+    ],
+  });
+  Reflect.set(view, 'contextPopoverOpen', true);
+  const withContext = litText(view.render());
+  assert.match(withContext, /data-testid="native-context-meter-toggle"/);
+  assert.match(withContext, /data-testid="native-context-meter-popover"/);
+  assert.match(withContext, /84k \/ 200k · 42%/);
+  assert.match(withContext, /data-testid="native-context-compact"/);
+  assert.match(withContext, /data-testid="native-context-new-session"/);
+
+  // Clicking Compact sends the /compact prompt without clobbering existing draft.
+  await Reflect.get(view, 'dispatchCompact').call(view);
+  assert.equal(Reflect.get(view, 'contextPopoverOpen'), false);
+  assert.equal(Reflect.get(view, 'draft'), 'Check edge cases too');
+  assert.equal(sentRequests.length, 1);
+  assert.equal(sentRequests[0]?.method, Methods.NATIVE_SESSION_SEND);
+  assert.match(String(sentRequests[0]?.params.text), /Summarize our conversation/);
+
+  // New session here switches to launch form prefilled with cwd + runner + model and resets approvalMode to ask.
+  Reflect.get(view, 'startNewSessionHere').call(view, session);
+  assert.equal(Reflect.get(view, 'creating'), true);
+  assert.equal(Reflect.get(view, 'cwd'), '/dev/farmslot');
+  assert.equal(Reflect.get(view, 'executionNodeId'), 'local');
+  assert.equal(Reflect.get(view, 'runner'), 'claude');
+  assert.equal(Reflect.get(view, 'model'), 'sonnet');
+  assert.equal(Reflect.get(view, 'approvalMode'), 'ask');
+});

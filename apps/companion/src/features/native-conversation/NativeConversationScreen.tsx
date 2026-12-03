@@ -27,6 +27,7 @@ import {
 } from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
+  type NativeContextFillMetrics,
   nativeDeliveryLabel,
   type NativeFollow,
   nativeFollowGrew,
@@ -35,6 +36,7 @@ import {
   nativePlanOpen,
   nativeTimeline,
   nativeWatchTools,
+  resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
@@ -58,6 +60,7 @@ import {
   resolveThinkingOpenForMode,
 } from '../../lib/native-display-mode';
 import {
+  buildCompactSlashPrompt,
   dispatchSlashCommand,
   matchSlashCommandQuery,
   type NativeSlashCommandSpec,
@@ -78,6 +81,10 @@ import {
   NativeAttachmentPickerModal,
   NativeAttachmentPreviewStrip,
 } from './components/NativeAttachmentBar';
+import {
+  NativeContextFillPill,
+  NativeContextMeterSheet,
+} from './components/NativeContextMeterSheet';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeQuietTurnCard } from './components/NativeQuietTurnCard';
 import { NativeRequestCard } from './components/NativeRequestCard';
@@ -108,6 +115,7 @@ export function NativeConversationScreen({
   gatewayUrl,
   artifactAuthHeaders,
   onOpenVoiceSettings,
+  onNewSessionHere,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
@@ -120,6 +128,7 @@ export function NativeConversationScreen({
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
+  onNewSessionHere?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -155,8 +164,9 @@ export function NativeConversationScreen({
   const [expandedQuietTurns, setExpandedQuietTurns] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  /** Conversation artifacts sheet visibility and local slash-command feedback. */
+  /** Conversation artifacts & context meter sheet visibility plus local slash-command feedback. */
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [contextMeterOpen, setContextMeterOpen] = useState(false);
   const [slashNotice, setSlashNotice] = useState('');
   const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
   const entryCount = useRef(vm.entries.length);
@@ -166,6 +176,7 @@ export function NativeConversationScreen({
     setThinkingOverrides({});
     setExpandedQuietTurns(new Set());
     setArtifactsOpen(false);
+    setContextMeterOpen(false);
     setSlashNotice('');
     setFollow(NATIVE_FOLLOW_LATEST);
   }, [cardSessionScope]);
@@ -183,6 +194,36 @@ export function NativeConversationScreen({
         cardReceipts: vm.cardReceipts,
       }),
     [vm.entries, cardSessionScope, vm.cardReceipts],
+  );
+  const retainedContextFill = useRef<{ scope: string; metrics: NativeContextFillMetrics } | null>(
+    null,
+  );
+  const contextFill = useMemo(() => {
+    const retained =
+      retainedContextFill.current?.scope === cardSessionScope
+        ? retainedContextFill.current.metrics
+        : null;
+    const resolved = resolveNativeSessionContextFill(vm.session, vm.events, retained);
+    if (resolved) {
+      retainedContextFill.current = { scope: cardSessionScope, metrics: resolved };
+    } else if (retainedContextFill.current?.scope !== cardSessionScope) {
+      retainedContextFill.current = null;
+    }
+    return resolved;
+  }, [vm.session, vm.events, cardSessionScope]);
+  const handleCompactContext = useCallback(() => {
+    setContextMeterOpen(false);
+    void actions.sendText(buildCompactSlashPrompt(''));
+  }, [actions]);
+  const handleNewSessionFromContext = useMemo(
+    () =>
+      onNewSessionHere
+        ? () => {
+            setContextMeterOpen(false);
+            onNewSessionHere();
+          }
+        : undefined,
+    [onNewSessionHere],
   );
   const {
     items,
@@ -629,6 +670,15 @@ export function NativeConversationScreen({
         onClose={() => setArtifactsOpen(false)}
         onSelect={handleSelectArtifact}
       />
+      <NativeContextMeterSheet
+        visible={contextMeterOpen}
+        metrics={contextFill}
+        canCompact={vm.canSendInput}
+        compactPending={vm.busy}
+        onClose={() => setContextMeterOpen(false)}
+        onCompact={handleCompactContext}
+        onNewSessionHere={handleNewSessionFromContext}
+      />
       {vm.historyNotice ? (
         <View testID="companion-native-history-notice" style={styles.historyNotice}>
           <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
@@ -714,6 +764,12 @@ export function NativeConversationScreen({
                 >
                   <Text style={styles.artifactsBadgeText}>Artifacts ({artifacts.length})</Text>
                 </Pressable>
+              ) : null}
+              {contextFill ? (
+                <NativeContextFillPill
+                  metrics={contextFill}
+                  onPress={() => setContextMeterOpen(true)}
+                />
               ) : null}
             </View>
           ) : null}

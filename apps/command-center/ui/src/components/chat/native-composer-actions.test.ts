@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type {
+  NativeCommandReceipt,
+  NativeSessionEvent,
+  NativeSessionInfo,
+} from '@farmslot/protocol';
+
+import { litText } from '../../testing/lit-text.js';
+
+import {
+  isNativeTurnActive,
+  renderComposerActionButton,
+  renderComposerStopButton,
+  renderQueuedFollowUpsStrip,
+  resolveCommandCenterComposerState,
+  resolveNativeQueuedFollowUps,
+} from './native-composer-actions.js';
+
+function makeSession(
+  overrides: Partial<Pick<NativeSessionInfo, 'state' | 'generation' | 'capabilities'>> = {},
+): Pick<NativeSessionInfo, 'state' | 'generation' | 'capabilities'> {
+  return {
+    state: 'idle',
+    generation: 'gen-1',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      steer: true,
+      cancelQueued: true,
+    },
+    ...overrides,
+  };
+}
+
+test('isNativeTurnActive only treats running and waiting states as active', () => {
+  assert.equal(isNativeTurnActive('running'), true);
+  assert.equal(isNativeTurnActive('waiting'), true);
+  assert.equal(isNativeTurnActive('idle'), false);
+  assert.equal(isNativeTurnActive('closed'), false);
+  assert.equal(isNativeTurnActive('failed'), false);
+  assert.equal(isNativeTurnActive(undefined), false);
+});
+
+test('idle session renders single Send button with no Steer or Stop clutter', () => {
+  const empty = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'idle' }),
+    draft: '',
+    canSend: true,
+    canStop: false,
+    steerAvailable: false,
+    sendLabel: 'Send',
+  });
+  assert.equal(empty.turnActive, false);
+  assert.equal(empty.primaryAction?.kind, 'send');
+  assert.equal(empty.primaryAction?.testId, 'native-send');
+  assert.equal(empty.primaryAction?.disabled, true);
+  assert.equal(empty.secondaryAction, null);
+  assert.equal(empty.stopAction, null);
+  assert.equal(empty.showInterruptUnavailableNote, false);
+
+  const typed = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'idle' }),
+    draft: 'Run tests',
+    canSend: true,
+    canStop: false,
+    steerAvailable: false,
+    sendLabel: 'Send',
+  });
+  assert.equal(typed.primaryAction?.kind, 'send');
+  assert.equal(typed.primaryAction?.disabled, false);
+  assert.equal(typed.shortcutHint, 'Ctrl/⌘ + Enter to send');
+});
+
+test('running turn with empty draft renders compact Stop pill only when interruptible', () => {
+  const state = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'running' }),
+    draft: '   ',
+    canSend: true,
+    canStop: true,
+    steerAvailable: true,
+    sendLabel: 'Queue message',
+  });
+  assert.equal(state.turnActive, true);
+  assert.equal(state.placeholder, 'Steer or queue message…');
+  assert.equal(state.primaryAction, null);
+  assert.equal(state.secondaryAction, null);
+  assert.deepEqual(state.stopAction, {
+    testId: 'native-stop',
+    label: 'Stop',
+    ariaLabel: 'Stop turn',
+    title: 'Stop the running turn',
+    disabled: false,
+    compactIconOnly: false,
+  });
+  assert.equal(state.showInterruptUnavailableNote, false);
+  const stopHtml = litText(renderComposerStopButton(state.stopAction!, () => {}));
+  assert.match(stopHtml, /data-testid="native-stop"/);
+  assert.match(stopHtml, />Stop</);
+});
+
+test('running turn with draft and steer capability renders primary Steer + secondary Queue + icon-only Stop', () => {
+  const state = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'running' }),
+    draft: 'Focus on edge cases',
+    canSend: true,
+    canStop: true,
+    steerAvailable: true,
+    sendLabel: 'Queue message',
+  });
+  assert.equal(state.primaryAction?.kind, 'steer');
+  assert.equal(state.primaryAction?.testId, 'native-steer');
+  assert.equal(state.primaryAction?.delivery, 'steer');
+  assert.equal(state.primaryAction?.disabled, false);
+  assert.equal(state.secondaryAction?.kind, 'queue');
+  assert.equal(state.secondaryAction?.testId, 'native-send');
+  assert.equal(state.secondaryAction?.label, 'Queue');
+  assert.equal(state.secondaryAction?.disabled, false);
+  assert.equal(state.stopAction?.compactIconOnly, true);
+  assert.equal(state.shortcutHint, 'Ctrl/⌘ + Enter to steer');
+
+  const steerHtml = litText(
+    renderComposerActionButton(state.primaryAction!, { primary: true, onSend: () => {} }),
+  );
+  const queueHtml = litText(
+    renderComposerActionButton(state.secondaryAction!, { primary: false, onSend: () => {} }),
+  );
+  const stopHtml = litText(renderComposerStopButton(state.stopAction!, () => {}));
+  assert.match(steerHtml, /data-testid="native-steer"/);
+  assert.match(steerHtml, /Steer/);
+  assert.match(queueHtml, /data-testid="native-send"/);
+  assert.match(queueHtml, /Queue/);
+  assert.match(stopHtml, /icon-only/);
+  assert.doesNotMatch(stopHtml, />Stop</);
+});
+
+test('active turn without steer capability renders primary Queue + icon-only Stop', () => {
+  const state = resolveCommandCenterComposerState({
+    session: makeSession({
+      state: 'waiting',
+      capabilities: {
+        ...makeSession().capabilities,
+        steer: false,
+      },
+    }),
+    draft: 'After approval, run build',
+    canSend: true,
+    canStop: true,
+    steerAvailable: false,
+    sendLabel: 'Queue message',
+  });
+  assert.equal(state.placeholder, 'Queue next message…');
+  assert.equal(state.primaryAction?.kind, 'queue');
+  assert.equal(state.primaryAction?.testId, 'native-send');
+  assert.equal(state.primaryAction?.label, 'Queue');
+  assert.equal(state.secondaryAction, null);
+  assert.equal(state.stopAction?.compactIconOnly, true);
+  assert.equal(state.shortcutHint, 'Ctrl/⌘ + Enter to queue');
+});
+
+test('non-interruptible running session hides Stop and exposes interrupt unavailable note', () => {
+  const state = resolveCommandCenterComposerState({
+    session: makeSession({
+      state: 'running',
+      capabilities: {
+        ...makeSession().capabilities,
+        interrupt: false,
+        steer: false,
+      },
+    }),
+    draft: '',
+    canSend: true,
+    canStop: false,
+    steerAvailable: false,
+  });
+  assert.equal(state.stopAction, null);
+  assert.equal(state.showInterruptUnavailableNote, true);
+});
+
+test('resolveNativeQueuedFollowUps waits for host queued receipts and preserves host queue order', () => {
+  const session = makeSession({ state: 'running' });
+  const events: NativeSessionEvent[] = [];
+
+  // Unconfirmed local send (e.g. Steer or in-flight request without a queued receipt) is NOT shown as queued.
+  assert.deepEqual(
+    resolveNativeQueuedFollowUps({
+      session,
+      localCommand: {
+        commandId: 'cmd-unconfirmed',
+        generation: 'gen-1',
+        text: 'Might be steering right now',
+      },
+      receipts: [],
+      events,
+    }),
+    [],
+  );
+
+  // Remote client queued first, local browser queued second -> host receipt order is preserved!
+  const receipts: NativeCommandReceipt[] = [
+    {
+      generation: 'gen-1',
+      commandId: 'cmd-remote',
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+    },
+    {
+      generation: 'gen-1',
+      commandId: 'cmd-local',
+      state: 'pending',
+      submitted: false,
+      accepted: false,
+      queued: true,
+    },
+  ];
+  const items = resolveNativeQueuedFollowUps({
+    session,
+    localCommand: {
+      commandId: 'cmd-local',
+      generation: 'gen-1',
+      text: 'Follow up with lint check\nand verify build',
+    },
+    receipts,
+    events,
+  });
+  assert.equal(items.length, 2);
+  assert.equal(items[0]?.commandId, 'cmd-remote');
+  assert.equal(items[0]?.isLocal, false);
+  assert.equal(items[0]?.editable, false);
+  assert.equal(items[1]?.commandId, 'cmd-local');
+  assert.equal(items[1]?.isLocal, true);
+  assert.equal(items[1]?.cancelable, true);
+  assert.equal(items[1]?.editable, true);
+
+  const markup = litText(
+    renderQueuedFollowUpsStrip({ items, disabled: false, onCancel: () => {} }),
+  );
+  assert.match(markup, /data-testid="native-queued-strip"/);
+  assert.match(markup, /Queued follow-up from another client[\s\S]*Follow up with lint check/);
+  assert.match(markup, /Cancel/);
+  assert.match(markup, /Edit/);
+
+  // Card/Compact-origin local commands label Cancel (not Edit), and worker-managed non-local receipts omit Cancel.
+  const workerItems = resolveNativeQueuedFollowUps({
+    session: { ...session, workerManaged: true },
+    localCommand: {
+      commandId: 'cmd-local',
+      generation: 'gen-1',
+      text: 'Compact summary prompt',
+      origin: 'card',
+    },
+    receipts,
+    events,
+  });
+  assert.equal(workerItems[0]?.cancelable, false);
+  assert.equal(workerItems[1]?.cancelable, true);
+  assert.equal(workerItems[1]?.editable, false);
+  const workerMarkup = litText(
+    renderQueuedFollowUpsStrip({ items: workerItems, disabled: false, onCancel: () => {} }),
+  );
+  assert.doesNotMatch(workerMarkup, />\s*Edit\s*</);
+  assert.match(workerMarkup, />\s*Cancel\s*</);
+});

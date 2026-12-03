@@ -17,6 +17,10 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { useResourceQuery } from '../../hooks/useResourceQuery';
+import {
+  type NativeSessionPrefill,
+  resolveNativeSessionPrefill,
+} from '../../lib/native-session-prefill';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
 import { useConnectionStore } from '../../store/connection';
@@ -26,7 +30,7 @@ import { heldConnectionCurrent } from '../../store/held-connection';
 
 import { useNativeProfileSelection } from './use-native-profile-selection';
 
-export function useNativeSessionSetup(enabled: boolean) {
+export function useNativeSessionSetup(enabled: boolean, prefill?: NativeSessionPrefill) {
   const client = useConnectionStore((state) => state.client);
   const status = useConnectionStore((state) => state.status);
   const principalId = useConnectionStore((state) => state.principalId);
@@ -73,13 +77,30 @@ export function useNativeSessionSetup(enabled: boolean) {
   );
   const catalog = savedCatalog;
   const loading = catalogObservation.status === 'loading';
+  const prefillApplied = useRef(false);
   useEffect(() => {
     if (catalogObservation.status !== 'ready' || !catalog) return;
+    if (!prefillApplied.current && (prefill?.cwd || prefill?.runner || prefill?.model)) {
+      prefillApplied.current = true;
+      const resolved = resolveNativeSessionPrefill({ prefill, catalog, choices });
+      if (resolved.runnerId) setRunnerId(resolved.runnerId);
+      if (resolved.modelId) setModelId(resolved.modelId);
+      if (resolved.contextKey) setContextKey(resolved.contextKey);
+      if (resolved.customCwd !== undefined) setCustomCwd(resolved.customCwd);
+      if (resolved.unavailableTarget) {
+        setError(
+          `Workspace unavailable (${resolved.unavailableTarget}). Choose a workspace before launching.`,
+        );
+      }
+      return;
+    }
     setRunnerId((current) => current || catalog.runners[0]?.runner || '');
-    setContextKey(
-      (current) => current || choices.find((choice) => !choice.unavailableReason)?.key || '',
-    );
-  }, [catalogObservation.status, catalog, choices]);
+    if (!prefill?.cwd) {
+      setContextKey(
+        (current) => current || choices.find((choice) => !choice.unavailableReason)?.key || '',
+      );
+    }
+  }, [catalogObservation.status, catalog, choices, prefill]);
   const runner = runnerId
     ? catalog?.runners.find((item) => item.runner === runnerId)
     : catalog?.runners[0];

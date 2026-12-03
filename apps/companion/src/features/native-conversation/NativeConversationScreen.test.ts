@@ -648,6 +648,30 @@ test('header renders display mode pill, Artifacts (N) badge when cards exist, an
   assert.match(withCardsAndSlash, /companion-native-slash-item-compact/);
 });
 
+test('header renders live context fill pill only when real usage exists on session events', async () => {
+  const withoutUsage = await renderConversation('idle');
+  assert.doesNotMatch(withoutUsage, /companion-native-context-meter-toggle/);
+
+  const withUsage = await renderConversation('idle', {
+    events: [
+      {
+        sessionId: 'conversation',
+        generation: 'generation',
+        sequence: 3,
+        at: '2026-12-03T00:00:03.000Z',
+        type: 'turn.usage',
+        usage: {
+          context: { used: 84_000, size: 200_000 },
+          inputTokens: 80_000,
+          outputTokens: 4_000,
+        },
+      },
+    ],
+  });
+  assert.match(withUsage, /companion-native-context-meter-toggle/);
+  assert.match(withUsage, /42%/);
+});
+
 test('native session picker badges Co-Pilot session and routes its tap to Co-Pilot instead of raw native view', async () => {
   const copilotSession: NativeSessionInfo = {
     id: 'copilot-sess-1',
