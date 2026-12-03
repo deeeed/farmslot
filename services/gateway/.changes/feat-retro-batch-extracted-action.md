@@ -1,0 +1,1 @@
+- feat(retrospective): accept `'batch-extracted'` in `run.resolveDecision` on retrospective decisions without triggering `improvement-engine.analyzeAndPropose()`, while rejecting `'batch-extracted'` on non-retrospective decisions.

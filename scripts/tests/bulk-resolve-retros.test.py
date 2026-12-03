@@ -23,8 +23,8 @@ class BulkResolveRetrosTest(unittest.TestCase):
     def run_main(self, argv, runs_dir: Path, digest_dir: Path):
         calls = []
 
-        def fake_resolve(run_id, decision_id, dry_run):
-            calls.append((run_id, decision_id, dry_run))
+        def fake_resolve(run_id, decision_id, dry_run, *, action_id=MODULE.DEFAULT_ACTION_ID):
+            calls.append((run_id, decision_id, dry_run, action_id))
             return True, "ok"
 
         original = (MODULE.RUNS_DIR, MODULE.DIGEST_DIR, MODULE.resolve_one, sys.argv)
@@ -73,7 +73,7 @@ class BulkResolveRetrosTest(unittest.TestCase):
                 root / "digest",
             )
             self.assertEqual(code, 0)
-            self.assertEqual(calls, [("run-match", "dec-match", True)])
+            self.assertEqual(calls, [("run-match", "dec-match", True, "batch-extracted")])
             rows = [json.loads(line) for line in receipt.read_text().splitlines()]
             outcomes = {(row["runId"], row["decisionId"]): (row["status"], row["reason"]) for row in rows}
             self.assertEqual(outcomes[("run-match", "dec-match")], ("DRY", "test"))
@@ -82,6 +82,7 @@ class BulkResolveRetrosTest(unittest.TestCase):
             self.assertEqual(outcomes[("run-active", "dec-active")], ("SKIP", "run-active:monitoring"))
             self.assertEqual(outcomes[("run-done", "dec-done")], ("SKIP", "already-resolved-or-missing"))
             self.assertEqual(outcomes[("run-missing", "dec-missing")], ("SKIP", "run-missing"))
+            self.assertEqual(rows[0]["actionId"], "batch-extracted")
             self.assertEqual(rows[0]["destination"], "lib:review/antipatterns.md")
             self.assertTrue(all(row["dryRun"] for row in rows))
 
@@ -106,12 +107,45 @@ class BulkResolveRetrosTest(unittest.TestCase):
             }))
             code, calls = self.run_main(["--from-digest", str(digest), "--dry-run"], runs, root / "digest")
             self.assertEqual(code, 0)
-            self.assertEqual(calls, [("run-1", "dec-1", True)])
+            self.assertEqual(calls, [("run-1", "dec-1", True, "batch-extracted")])
+
+            code, calls = self.run_main(
+                ["--from-digest", str(digest), "--action", "dismiss", "--dry-run"],
+                runs,
+                root / "digest",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [("run-1", "dec-1", True, "dismiss")])
 
             (runs / "run-1.json").write_text(json.dumps({**json.loads((runs / "run-1.json").read_text()), "decisions": [{**decision, "payload": {"outcome": "changed"}}]}))
             code, calls = self.run_main(["--from-digest", str(digest), "--dry-run"], runs, root / "digest")
             self.assertEqual(code, 0)
             self.assertEqual(calls, [])
+
+    def test_all_pending_refuses_live_batch_extracted_without_plan(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = root / "runs"
+            runs.mkdir()
+            write_run(runs, "run-1", {"id": "dec-1", "type": "retrospective", "resolvedAt": None, "payload": {}})
+            fake_target = {"transport": "cli", "cli_cmd": ["/usr/local/bin/farmslot"], "args": [], "label": "test"}
+            with (
+                mock.patch.object(MODULE, "_resolve_transport_target", return_value=(fake_target, None)),
+                mock.patch.object(MODULE, "preflight_gateway", return_value=(True, "test")),
+            ):
+                code, calls = self.run_main(["--all-pending"], runs, root / "digest")
+                self.assertEqual(code, 2)
+                self.assertEqual(calls, [])
+
+                code, calls = self.run_main(["--all-pending", "--action", "dismiss"], runs, root / "digest")
+                self.assertEqual(code, 0)
+                self.assertEqual(calls, [("run-1", "dec-1", False, "dismiss")])
+
+            code, calls = self.run_main(["--all-pending", "--dry-run"], runs, root / "digest")
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [("run-1", "dec-1", True, "batch-extracted")])
 
     def test_resolve_cli_cmd_prefers_checkout_over_path_and_supports_cdp_fallback(self):
         import os
@@ -132,7 +166,12 @@ class BulkResolveRetrosTest(unittest.TestCase):
             ok, detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True)
             self.assertTrue(ok)
             self.assertIn("/usr/local/bin/farmslot --json rpc run.resolveDecision", detail)
+            self.assertIn('"actionId": "batch-extracted"', detail)
             self.assertNotIn("--url", detail)
+
+            ok, dismiss_detail = MODULE.resolve_one("run-1", "dec-1", dry_run=True, action_id="dismiss")
+            self.assertTrue(ok)
+            self.assertIn('"actionId": "dismiss"', dismiss_detail)
 
         with mock.patch.dict(
             os.environ,

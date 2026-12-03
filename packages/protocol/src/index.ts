@@ -43,6 +43,7 @@ export * from './runs/list-version.js';
 export * from './runs/publish-approval.js';
 export * from './runs/recovery-hints.js';
 export * from './runs/retained-worker-usage.js';
+export * from './runs/retrospective.js';
 export * from './runs/review-chain.js';
 export * from './runs/review-comment-navigation.js';
 export * from './runs/review-curation.js';

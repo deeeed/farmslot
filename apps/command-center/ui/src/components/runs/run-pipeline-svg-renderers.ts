@@ -1,7 +1,7 @@
 import { nothing, svg } from 'lit';
 
 import type { Run, RunDecision, RunStep, RunStepDisplayStatus } from '@farmslot/protocol';
-import { runStepDisplayDetail } from '@farmslot/protocol';
+import { retrospectiveResolvedActionPresentation, runStepDisplayDetail } from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
@@ -417,6 +417,12 @@ function renderPipelineDecisionDiamond(
         ? `#run/${run.id}`
         : null;
 
+  const resolvedLabel = decision.resolvedAction
+    ? decision.type === 'retrospective'
+      ? retrospectiveResolvedActionPresentation(decision.resolvedAction).label
+      : decision.resolvedAction
+    : null;
+
   return svg`
     <g transform="translate(${cx}, ${cy})"
        class="pipeline-decision ${isPending ? 'decision-pending' : ''}"
@@ -450,7 +456,7 @@ function renderPipelineDecisionDiamond(
         </text>
       `
       }
-      <title>${decision.title}${decision.resolvedAction ? ` · ${decision.resolvedAction}` : ''}</title>
+      <title>${decision.title}${resolvedLabel ? ` · ${resolvedLabel}` : ''}</title>
     </g>
   `;
 }
