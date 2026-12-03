@@ -9,6 +9,7 @@ import {
   Container,
   Editor,
   Input,
+  isKeyRelease,
   Key,
   Loader,
   Markdown,
@@ -307,13 +308,13 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   const footerText = new Text('', 1, 0);
   const conversationLayout = new VStack([
     { component: headerText, shrink: 0 },
-    { component: new Spacer(1), shrink: 0 },
-    { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 2 },
+    { component: new Spacer(1), shrink: 0, visible: (vp) => vp.height >= 16 },
+    { component: transcriptScrollView, grow: 1, shrink: 1, minSize: 1 },
     { component: bannersScrollView, shrink: 1, minSize: 0 },
-    { component: loaderContainer, shrink: 0 },
-    { component: composerPromptText, shrink: 0 },
+    { component: loaderContainer, shrink: 0, visible: (vp) => vp.height >= 14 },
+    { component: composerPromptText, shrink: 0, visible: (vp) => vp.height >= 14 },
     { component: editorSlot, shrink: 0, minSize: 3 },
-    { component: footerText, shrink: 0 },
+    { component: footerText, shrink: 1, minSize: 1, visible: (vp) => vp.height >= 13 },
   ]);
 
   // --- Derived view helpers ---
@@ -787,11 +788,12 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     }
 
     // --- Footer ---
+    // Render active notices/errors ahead of keybind hints so short panes never clip errors.
     const footerLines = [
+      ...(notice ? [ansi.magenta(sanitizeTerminalText(notice))] : []),
       ansi.dim(
         'Enter:send · Shift+Enter:newline · Ctrl+O:mode · Esc:interrupt/sessions · Ctrl+C/D:detach',
       ),
-      ...(notice ? [ansi.magenta(sanitizeTerminalText(notice))] : []),
     ];
     footerText.setText(footerLines.join('\n'));
 
@@ -1525,11 +1527,18 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   // --- Global input routing ---
   tui.addInputListener((data) => {
     if (stopped) return { consume: true };
+    // Ignore Kitty key-release events so a single press cannot double-trigger shortcuts (e.g. Esc).
+    if (isKeyRelease(data)) return undefined;
 
     // Ctrl+C ALWAYS detaches cleanly without stopping the gateway session.
     if (matchesKey(data, Key.ctrl('c'))) {
       detach();
       return { consume: true };
+    }
+
+    // When a TUI overlay (such as alt-screen transcript search) is active, let it own all other keys.
+    if (tui.hasOverlay()) {
+      return undefined;
     }
 
     // Picker mode routing
@@ -1596,14 +1605,18 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       return undefined;
     }
 
+    // Conversation shortcuts apply only when the composer actually owns keyboard focus
+    // (never while typing into an alternate-screen search box or other focused widget).
+    const composerFocused = tui.getFocusedComponent() === editor;
+
     // Conversation mode routing
-    if (matchesKey(data, Key.ctrl('d')) && editor.getText().length === 0) {
+    if (composerFocused && matchesKey(data, Key.ctrl('d')) && editor.getText().length === 0) {
       detach();
       return { consume: true };
     }
 
     // Ctrl+O cycles Quiet / Standard / Verbose display mode.
-    if (matchesKey(data, Key.ctrl('o'))) {
+    if (composerFocused && matchesKey(data, Key.ctrl('o'))) {
       displayMode = cycleChatDisplayMode(displayMode);
       notice = `display mode: ${displayMode}`;
       syncUi();
@@ -1611,7 +1624,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     }
 
     // Esc: close autocomplete -> clear draft -> interrupt running turn -> switch to picker.
-    if (matchesKey(data, Key.escape)) {
+    if (composerFocused && matchesKey(data, Key.escape)) {
       if (editor.isShowingAutocomplete()) {
         return undefined;
       }
@@ -1631,9 +1644,10 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       return { consume: true };
     }
 
-    // Inline approval hotkeys when composer is empty (strictly one-off approve/deny).
+    // Inline approval hotkeys when composer has focus and is empty (strictly one-off approve/deny).
     const activeRequest = getActiveRequest();
     if (
+      composerFocused &&
       activeRequest?.type === 'approval.requested' &&
       activeRequest.request &&
       editor.getText().length === 0 &&

@@ -5,12 +5,14 @@ import { createEmitter } from '../envelope.js';
 import type { GatewayConnection } from '../gateway-client.js';
 import type { ChatLaunchRequest, Surface } from '../tui/app.js';
 import type { ChatPiTuiExitReason, ChatPiTuiOptions } from '../tui/chat-pi-tui.js';
+import { createPrepareTracker, type PrepareTracker } from '../tui/prepare-tracker.js';
 
 export interface TuiShellRuntime {
   renderApp: (props: {
     connection: GatewayConnection;
     gatewayUrl: string;
     initialSurface: Surface;
+    prepareTracker: PrepareTracker;
     onLaunchChat: (request: ChatLaunchRequest) => void;
   }) => Promise<void>;
   launchChat: (options: ChatPiTuiOptions) => Promise<ChatPiTuiExitReason | void>;
@@ -46,33 +48,39 @@ export async function runTuiShell(
       return runChatTui(options);
     });
 
-  let resumeSurface: Surface = 'fleet';
-  while (true) {
-    let pendingChat: ChatLaunchRequest | null = null;
-    await renderApp({
-      connection,
-      gatewayUrl,
-      initialSurface: resumeSurface,
-      onLaunchChat: (request) => {
-        pendingChat = request;
-        resumeSurface = request.returnSurface;
-      },
-    });
-    if (!pendingChat) break;
-    const req: ChatLaunchRequest = pendingChat;
-    const outcome = await launchChat({
-      connection,
-      gatewayUrl,
-      initialSession: req.initialSession,
-      sessions: req.sessions,
-      copilot: req.copilot,
-      initialFocusCopilot: req.initialFocusCopilot,
-      initialCreateNew: req.initialCreateNew,
-      slotFilter: req.slotFilter,
-      slotBySessionKey: req.slotBySessionKey,
-    });
-    // Process termination signals (SIGTERM / SIGINT) exit the shell cleanly instead of remounting Ink.
-    if (outcome?.reason === 'signal') break;
+  const prepareTracker = createPrepareTracker(connection);
+  try {
+    let resumeSurface: Surface = 'fleet';
+    while (true) {
+      let pendingChat: ChatLaunchRequest | null = null;
+      await renderApp({
+        connection,
+        gatewayUrl,
+        initialSurface: resumeSurface,
+        prepareTracker,
+        onLaunchChat: (request) => {
+          pendingChat = request;
+          resumeSurface = request.returnSurface;
+        },
+      });
+      if (!pendingChat) break;
+      const req: ChatLaunchRequest = pendingChat;
+      const outcome = await launchChat({
+        connection,
+        gatewayUrl,
+        initialSession: req.initialSession,
+        sessions: req.sessions,
+        copilot: req.copilot,
+        initialFocusCopilot: req.initialFocusCopilot,
+        initialCreateNew: req.initialCreateNew,
+        slotFilter: req.slotFilter,
+        slotBySessionKey: req.slotBySessionKey,
+      });
+      // Process termination signals (SIGTERM / SIGINT) exit the shell cleanly instead of remounting Ink.
+      if (outcome?.reason === 'signal') break;
+    }
+  } finally {
+    prepareTracker.dispose();
   }
 }
 

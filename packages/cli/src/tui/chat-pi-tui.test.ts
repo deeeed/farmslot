@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { stripTerminalSequences, type Terminal } from '@earendil-works/pi-tui';
+import { stripTerminalSequences, type Terminal, Text } from '@earendil-works/pi-tui';
 
 import {
   type CopilotRuntimeSession,
@@ -16,7 +16,7 @@ import {
 
 import type { GatewayConnection } from '../gateway-client.js';
 
-import { type ChatPiTuiHandle, startChatPiTui } from './chat-pi-tui.js';
+import { type ChatPiTuiHandle, type ChatPiTuiOptions, startChatPiTui } from './chat-pi-tui.js';
 import {
   buildChatHeaderViewModel,
   buildChatPickerEntries,
@@ -97,6 +97,17 @@ class VirtualTerminal implements Terminal {
     this.rows = rows;
     this.onResize?.();
   }
+}
+
+function startTrackedChatPiTui(
+  t: { after: (fn: () => void) => void },
+  options: ChatPiTuiOptions,
+): ChatPiTuiHandle {
+  const handle = startChatPiTui(options);
+  t.after(() => {
+    handle.detach();
+  });
+  return handle;
 }
 
 function screenText(handle: ChatPiTuiHandle): string {
@@ -405,7 +416,7 @@ test('chat-view-model tags Co-Pilot header and pins Co-Pilot first in picker wit
   assert.equal(ambiguousEntries[0]!.canStartCopilot, false);
 });
 
-test('pi-tui streams Markdown transcript, handles inline approvals, display toggles, multiline send, slash commands, and safe detach', async () => {
+test('pi-tui streams Markdown transcript, handles inline approvals, display toggles, multiline send, slash commands, and safe detach', async (t) => {
   const session = makeSession();
   const calls: Array<{ method: string; params: unknown }> = [];
   let emitEvent: ((frame: EventFrame) => void) | undefined;
@@ -482,7 +493,7 @@ test('pi-tui streams Markdown transcript, handles inline approvals, display togg
   };
 
   const terminal = new VirtualTerminal(110, 34);
-  const handle = startChatPiTui({
+  const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: session,
@@ -630,7 +641,7 @@ test('pi-tui streams Markdown transcript, handles inline approvals, display togg
   assert.ok(!calls.some((c) => c.method === Methods.NATIVE_SESSION_SET_APPROVAL_MODE));
 });
 
-test('pi-tui collects all answers for multi-question requests before calling native.session.respond', async () => {
+test('pi-tui collects all answers for multi-question requests before calling native.session.respond', async (t) => {
   const session = makeSession({ state: 'waiting' });
   const calls: Array<{ method: string; params: unknown }> = [];
   const questionEvent = {
@@ -677,7 +688,7 @@ test('pi-tui collects all answers for multi-question requests before calling nat
   };
 
   const terminal = new VirtualTerminal(100, 32);
-  const handle = startChatPiTui({
+  const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: session,
@@ -708,7 +719,7 @@ test('pi-tui collects all answers for multi-question requests before calling nat
   assert.equal(terminal.stopped, true);
 });
 
-test('pi-tui picker pins stopped Co-Pilot first, supports fuzzy filter, creates new session on "n", and starts Co-Pilot safely on "s"', async () => {
+test('pi-tui picker pins stopped Co-Pilot first, supports fuzzy filter, creates new session on "n", and starts Co-Pilot safely on "s"', async (t) => {
   const longAlpha = makeSession({
     id: '99999991-1111-4111-8111-111111111111',
     name: 'release-validation-alpha',
@@ -794,7 +805,7 @@ test('pi-tui picker pins stopped Co-Pilot first, supports fuzzy filter, creates 
   };
 
   const terminal = new VirtualTerminal(110, 32);
-  const handle = startChatPiTui({
+  const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     sessions: [longAlpha, longBeta, closedCopilotNative],
@@ -852,7 +863,7 @@ test('pi-tui picker pins stopped Co-Pilot first, supports fuzzy filter, creates 
   assert.equal(terminal.stopped, true);
 });
 
-test('pi-tui stopped Co-Pilot view blocks plain send, shows saved history, and surfaces dangerous-confirmation guidance cleanly', async () => {
+test('pi-tui stopped Co-Pilot view blocks plain send, shows saved history, and surfaces dangerous-confirmation guidance cleanly', async (t) => {
   const closedCopilotNative = makeSession({
     id: 'cccccccc-0000-4000-8000-000000000001',
     name: undefined,
@@ -898,7 +909,7 @@ test('pi-tui stopped Co-Pilot view blocks plain send, shows saved history, and s
   };
 
   const terminal = new VirtualTerminal(110, 34);
-  const handle = startChatPiTui({
+  const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: closedCopilotNative,
@@ -936,7 +947,7 @@ test('pi-tui stopped Co-Pilot view blocks plain send, shows saved history, and s
   await handle.done;
 });
 
-test('pi-tui keeps pending Co-Pilot start from hijacking another chat and reconciles remote fresh-UUID restarts', async () => {
+test('pi-tui keeps pending Co-Pilot start from hijacking another chat and reconciles remote fresh-UUID restarts', async (t) => {
   const lead = makeSession({
     id: '11111111-1111-4111-8111-111111111111',
     name: 'lead',
@@ -1005,7 +1016,7 @@ test('pi-tui keeps pending Co-Pilot start from hijacking another chat and reconc
 
   // 1. Start Co-Pilot in background from picker, navigate into `lead`, verify `lead` & its draft stay intact.
   const navTerminal = new VirtualTerminal(110, 32);
-  const navHandle = startChatPiTui({
+  const navHandle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     sessions: [lead, oldCopilot],
@@ -1039,7 +1050,7 @@ test('pi-tui keeps pending Co-Pilot start from hijacking another chat and reconc
   // 2. When viewing stopped Co-Pilot and another client starts Co-Pilot with a fresh UUID,
   //    reconcile inventory, drop old snapshot, and attach to new UUID.
   const remoteTerminal = new VirtualTerminal(110, 32);
-  const remoteHandle = startChatPiTui({
+  const remoteHandle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: oldCopilot,
@@ -1067,7 +1078,7 @@ test('pi-tui keeps pending Co-Pilot start from hijacking another chat and reconc
   await remoteHandle.done;
 });
 
-test('pi-tui surfaces send/rename errors and gateway close cleanly without crashing', async () => {
+test('pi-tui surfaces send/rename errors and gateway close cleanly without crashing', async (t) => {
   const session = makeSession();
   let triggerClose: (() => void) | undefined;
   const connection: GatewayConnection = {
@@ -1097,7 +1108,7 @@ test('pi-tui surfaces send/rename errors and gateway close cleanly without crash
   };
 
   const terminal = new VirtualTerminal(110, 32);
-  const handle = startChatPiTui({
+  const handle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: session,
@@ -1122,7 +1133,7 @@ test('pi-tui surfaces send/rename errors and gateway close cleanly without crash
   assert.equal(terminal.stopped, true);
 });
 
-test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls selection, short pane keeps composer visible, invalid question answer stays editable, late rename ignored, Esc interrupts pending send, undo stays session-scoped, and SIGTERM reports signal exit', async () => {
+test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls selection, short pane keeps composer visible, invalid question answer stays editable, late rename ignored, Esc interrupts pending send, undo stays session-scoped, and SIGTERM reports signal exit', async (t) => {
   const sessionA = makeSession({
     id: 'aaaaaaaa-1111-4111-8111-111111111111',
     name: 'session-alpha',
@@ -1186,7 +1197,7 @@ test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls select
 
   // 1. Slot-filtered picker blocks `n` session creation without calling NATIVE_SESSION_CREATE.
   const slotTerm = new VirtualTerminal(100, 20);
-  const slotHandle = startChatPiTui({
+  const slotHandle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     sessions: [sessionA],
@@ -1213,7 +1224,7 @@ test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls select
     }),
   );
   const scrollTerm = new VirtualTerminal(100, 10);
-  const scrollHandle = startChatPiTui({
+  const scrollHandle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     sessions: manySessions,
@@ -1265,7 +1276,7 @@ test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls select
     },
   };
   const shortTerm = new VirtualTerminal(90, 14);
-  const shortHandle = startChatPiTui({
+  const shortHandle = startTrackedChatPiTui(t, {
     connection: tallConn,
     gatewayUrl: 'ws://test:1',
     initialSession: { ...sessionA, state: 'waiting' },
@@ -1284,7 +1295,7 @@ test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls select
   // 4. Late /rename reply does not hijack session B, undo history stays scoped per session,
   //    Esc interrupts while send is pending, and SIGTERM returns { reason: 'signal', signal: 'SIGTERM' }.
   const raceTerm = new VirtualTerminal(110, 28);
-  const raceHandle = startChatPiTui({
+  const raceHandle = startTrackedChatPiTui(t, {
     connection,
     gatewayUrl: 'ws://test:1',
     initialSession: sessionA,
@@ -1337,4 +1348,108 @@ test('pi-tui review guards: slot-scoped picker blocks new, picker scrolls select
   const exitReason = await raceHandle.done;
   assert.deepEqual(exitReason, { reason: 'signal', signal: 'SIGTERM' });
   assert.equal(raceTerm.stopped, true);
+});
+
+test('pi-tui ignores Kitty key releases, gates approval keys on composer focus, and keeps 5-line draft visible in 80x12 pane', async (t) => {
+  const session = makeSession({ state: 'waiting' });
+  const calls: Array<{ method: string; params: unknown }> = [];
+  const approvalEvent = {
+    sessionId: session.id,
+    sequence: 1,
+    generation: session.generation,
+    at: '2026-12-03T00:00:01Z',
+    type: 'approval.requested' as const,
+    request: { id: 'req-search', title: 'Run yarn build' },
+  };
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      calls.push({ method, params });
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return makeSubscribeResult(session, [approvalEvent], [approvalEvent]) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_LIST) return { sessions: [session] } as T;
+      if (method === Methods.COPILOT_STATUS) {
+        throw Object.assign(new Error('unknown method: copilot.status'), {
+          code: 'METHOD_NOT_FOUND',
+        });
+      }
+      if (method === Methods.NATIVE_SESSION_RESPOND) return { responded: true } as T;
+      if (method === Methods.NATIVE_SESSION_INTERRUPT) return { interrupted: true } as T;
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+    onEvent() {
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  // 1. Typing 'y' while an overlay (e.g. transcript search) owns focus must NOT approve the tool request.
+  const term = new VirtualTerminal(80, 24);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    sessions: [session],
+    terminal: term,
+  });
+  await waitForScreen(handle, /Approval required: Run yarn build/u);
+  const overlay = handle.tui.showOverlay(new Text('Search: ', 1, 0));
+  term.send('y');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    calls.some((c) => c.method === Methods.NATIVE_SESSION_RESPOND),
+    false,
+  );
+  overlay.hide();
+
+  // 2. Kitty key release for Esc (\x1b[27;1:3u) after clearing draft must NOT also interrupt the turn.
+  term.type('temporary draft');
+  term.send('\x1b'); // Esc press clears draft
+  term.send('\x1b[27;1:3u'); // Esc release in Kitty protocol must be ignored
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(
+    calls.some((c) => c.method === Methods.NATIVE_SESSION_INTERRUPT),
+    false,
+  );
+  handle.detach();
+  await handle.done;
+
+  // 3. On an 80x12 pane during a running turn, a 5-line multiline draft stays visible on screen.
+  const runningSession = makeSession({ state: 'running' });
+  const runningConn: GatewayConnection = {
+    ...connection,
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return makeSubscribeResult(runningSession) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected method: ${method}`);
+    },
+  };
+  const compactTerm = new VirtualTerminal(80, 12);
+  const compactHandle = startTrackedChatPiTui(t, {
+    connection: runningConn,
+    gatewayUrl: 'ws://test:1',
+    initialSession: runningSession,
+    terminal: compactTerm,
+  });
+  await waitForScreen(compactHandle, /lead/u);
+  compactTerm.type('line-one');
+  compactTerm.send('\x1b\r');
+  compactTerm.type('line-two');
+  compactTerm.send('\x1b\r');
+  compactTerm.type('line-three');
+  compactTerm.send('\x1b\r');
+  compactTerm.type('line-four');
+  compactTerm.send('\x1b\r');
+  compactTerm.type('line-five');
+  const compactScreen = await waitForScreen(compactHandle, /line-five/u);
+  assert.match(compactScreen, /line-one/u);
+  assert.match(compactScreen, /line-five/u);
+  compactHandle.detach();
+  await compactHandle.done;
 });

@@ -327,3 +327,70 @@ test('runTuiShell exits without remounting Ink when pi-tui exits due to SIGTERM'
 
   assert.equal(mountCount, 1);
 });
+
+test('runTuiShell preserves in-flight slot.prepare progress and running guard across chat handoffs', async () => {
+  const session = makeNativeSession();
+  const listeners = new Set<(event: EventFrame) => void>();
+  let resolvePrepare!: () => void;
+  const prepareDone = new Promise<void>((resolve) => {
+    resolvePrepare = resolve;
+  });
+  const base = fakeConnection();
+  const connection: GatewayConnection = {
+    ...base,
+    call: async <T>(method: string): Promise<T> => {
+      if (method === 'slot.prepare') {
+        await prepareDone;
+        return { ok: true } as T;
+      }
+      return base.call<T>(method);
+    },
+    onEvent(handler) {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+  };
+
+  let mountCount = 0;
+  let observedStepsAfterRemount: Array<{ name: string; detail: string }> = [];
+  let observedRunningAfterRemount = false;
+
+  await runTuiShell(connection, 'ws://test:1', {
+    async renderApp({ prepareTracker, onLaunchChat }) {
+      mountCount += 1;
+      if (mountCount === 1) {
+        prepareTracker.start('demo-ff-1');
+        onLaunchChat({
+          returnSurface: 'prepare',
+          initialSession: session,
+          sessions: [session],
+          slotBySessionKey: new Map(),
+        });
+      } else {
+        const state = prepareTracker.getState();
+        observedRunningAfterRemount = Boolean(state?.running);
+        observedStepsAfterRemount = state?.steps ?? [];
+        resolvePrepare();
+      }
+    },
+    async launchChat() {
+      // Emit a prepare step while Ink is unmounted and pi-tui owns the terminal.
+      for (const fn of listeners) {
+        fn({
+          type: 'event',
+          event: 'slot.prepare.step',
+          payload: { slotId: 'demo-ff-1', name: 'git-sync', detail: 'fetched origin/main' },
+        });
+      }
+      return { reason: 'detach' };
+    },
+  });
+
+  assert.equal(mountCount, 2);
+  assert.equal(observedRunningAfterRemount, true);
+  assert.deepEqual(observedStepsAfterRemount, [
+    { name: 'git-sync', detail: 'fetched origin/main' },
+  ]);
+});

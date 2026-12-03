@@ -29,6 +29,7 @@ import { chatSessionScopeKey, isActiveNativeSession } from '../commands/chat-mod
 import type { GatewayConnection } from '../gateway-client.js';
 
 import { buildChatPickerEntries } from './chat-view-model.js';
+import { createPrepareTracker, type PrepareState, type PrepareTracker } from './prepare-tracker.js';
 import {
   backlogViewModel,
   decisionsViewModel,
@@ -71,10 +72,14 @@ const SURFACE_TABS: Array<{ id: Surface; label: string }> = [
   { id: 'chat', label: 'chat' },
 ];
 
+export { createPrepareTracker, type PrepareState, type PrepareTracker };
+
 export interface AppProps {
   connection: GatewayConnection;
   gatewayUrl: string;
   initialSurface?: Surface;
+  /** Optional shell-owned prepare tracker that survives Ink unmount/remount across chat handoffs. */
+  prepareTracker?: PrepareTracker;
   /**
    * Called when the operator attaches to a chat session or starts a new one so the
    * host shell can unmount Ink, run the single `pi-tui` chat client, and remount Ink
@@ -87,6 +92,7 @@ export function App({
   connection,
   gatewayUrl,
   initialSurface = 'fleet',
+  prepareTracker: externalPrepareTracker,
   onLaunchChat,
 }: AppProps): JSX.Element {
   const { exit } = useApp();
@@ -101,11 +107,23 @@ export function App({
   // False until the first fleet/backlog/runs snapshot lands, so the shell can
   // show a `connecting to <url>…` line instead of an empty body on startup.
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
-  const [prepare, setPrepare] = useState<{
-    slotId: string;
-    running: boolean;
-    steps: Array<{ name: string; detail: string }>;
-  } | null>(null);
+  const ownedPrepareTracker = useMemo(
+    () => (externalPrepareTracker ? null : createPrepareTracker(connection)),
+    [externalPrepareTracker, connection],
+  );
+  const prepareTracker = externalPrepareTracker ?? ownedPrepareTracker!;
+  const [prepare, setPrepare] = useState<PrepareState | null>(() => prepareTracker.getState());
+  useEffect(() => {
+    setPrepare(prepareTracker.getState());
+    const unsub = prepareTracker.subscribe((nextState, nextNotice) => {
+      setPrepare(nextState);
+      if (nextNotice) setNotice(nextNotice);
+    });
+    return () => {
+      unsub();
+      ownedPrepareTracker?.dispose();
+    };
+  }, [prepareTracker, ownedPrepareTracker]);
   const [runDetail, setRunDetail] = useState<Run | null>(null);
   const [nativeSessions, setNativeSessions] = useState<NativeSessionInfo[]>([]);
   const [copilotRuntime, setCopilotRuntime] = useState<CopilotRuntimeSession | undefined>(
@@ -154,23 +172,6 @@ export function App({
   useEffect(() => {
     void refresh();
     const unsubscribe = connection.onEvent((event: EventFrame) => {
-      if (event.event === 'slot.prepare.step') {
-        // Gateway payload: { requestId, slotId, name, detail } — steps announce
-        // start only; completion is the slot.prepare RPC resolving.
-        const payload = event.payload as { slotId?: string; name?: string; detail?: string };
-        setPrepare((current) =>
-          current && current.running && payload?.slotId === current.slotId
-            ? {
-                ...current,
-                steps: [
-                  ...current.steps,
-                  { name: payload.name ?? 'step', detail: payload.detail ?? '' },
-                ],
-              }
-            : current,
-        );
-        return;
-      }
       if (event.event === 'fleet.updated') {
         const payload = event.payload as { fleet?: FleetStatus };
         if (payload?.fleet) {
@@ -388,17 +389,7 @@ export function App({
         return;
       }
       switchTo('prepare');
-      setPrepare({ slotId: row.slot, running: true, steps: [] });
-      void (async () => {
-        try {
-          await connection.call('slot.prepare', { slotId: row.slot }, { timeoutMs: 1_800_000 });
-          setPrepare((current) => (current ? { ...current, running: false } : current));
-          setNotice(`prepare complete for ${row.slot}`);
-        } catch (err) {
-          setPrepare((current) => (current ? { ...current, running: false } : current));
-          setNotice(`prepare failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      })();
+      prepareTracker.start(row.slot);
     }
     if (key.downArrow) setCursor((c) => Math.min(c + 1, Math.max(0, rowsForSurface - 1)));
     if (key.upArrow) setCursor((c) => Math.max(0, c - 1));
