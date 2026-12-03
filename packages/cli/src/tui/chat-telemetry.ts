@@ -273,11 +273,10 @@ export class ChatTelemetryTracker {
   /** Record new events from a snapshot/delta update without double-counting previously seen sequences. */
   observeEvents(events: readonly NativeSessionEvent[]): void {
     const arrivalMs = this.now();
-    if (events.length === 0) return;
-
-    const latestEvent = events[events.length - 1]!;
     if (!this.seededInitial) {
       this.seededInitial = true;
+      if (events.length === 0) return;
+      const latestEvent = events[events.length - 1]!;
       this.lastObservedSequence = latestEvent.sequence;
       this.lastGeneration = latestEvent.generation;
       const evTelemetry = computeEventBasedTurnTelemetry(events, false);
@@ -289,6 +288,9 @@ export class ChatTelemetryTracker {
       }
       return;
     }
+
+    if (events.length === 0) return;
+    const latestEvent = events[events.length - 1]!;
 
     // Reset rolling sequence tracking on session generation change or sequence reset (e.g. runner rollover).
     const generationChanged =

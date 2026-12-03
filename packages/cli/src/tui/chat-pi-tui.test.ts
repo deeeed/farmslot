@@ -1955,14 +1955,16 @@ test('pi-tui handles interactive choice, confirm, dispatch, review-gate, diff, a
   const sentBeforeApproval = sentTexts.length;
   // Attempt clicking the confirm card button via SGR mouse sequence while native approval is active!
   const screenLines = handle.tui.getScreenLines().map((l) => stripTerminalSequences(l));
-  const confirmBtnRow = screenLines.findIndex((l) => l.includes('[y] Deploy'));
-  if (confirmBtnRow >= 0) {
-    const col = screenLines[confirmBtnRow]!.indexOf('[y] Deploy') + 2;
-    const row1 = confirmBtnRow + 1;
-    terminal.send(`\x1b[<0;${col};${row1}M`);
-    terminal.send(`\x1b[<0;${col};${row1}m`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
+  const confirmBtnRow = screenLines.findIndex((l) => l.includes('[y] Confirm · Deploy'));
+  assert.ok(
+    confirmBtnRow >= 0,
+    'expected [y] Confirm · Deploy button on screen for mouse guard test',
+  );
+  const col = screenLines[confirmBtnRow]!.indexOf('[y] Confirm · Deploy') + 2;
+  const row1 = confirmBtnRow + 1;
+  terminal.send(`\x1b[<0;${col};${row1}M`);
+  terminal.send(`\x1b[<0;${col};${row1}m`);
+  await new Promise((r) => setTimeout(r, 20));
   assert.equal(
     sentTexts.length,
     sentBeforeApproval,
@@ -2552,4 +2554,53 @@ test('telemetry ignores orphaned running tools on interrupted/idle turns and res
 
   handle.detach();
   await handle.done;
+});
+
+test('ChatTelemetryTracker tracks first turn live after seeding on an empty initial snapshot', () => {
+  let now = 1_000;
+  const tracker = new ChatTelemetryTracker(() => now);
+  tracker.observeEvents([]);
+
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 'sess-empty-1',
+      sequence: 1,
+      generation: 'gen-1',
+      at: '',
+      type: 'command.submitted',
+      commandId: 'c-first',
+      text: 'hello',
+    },
+  ];
+  now = 1_100;
+  tracker.observeEvents(events);
+
+  now = 1_450;
+  events.push({
+    sessionId: 'sess-empty-1',
+    sequence: 2,
+    generation: 'gen-1',
+    at: '',
+    type: 'text.delta',
+    commandId: 'c-first',
+    text: 'a'.repeat(40),
+  });
+  tracker.observeEvents(events);
+
+  now = 1_950;
+  events.push({
+    sessionId: 'sess-empty-1',
+    sequence: 3,
+    generation: 'gen-1',
+    at: '',
+    type: 'text.delta',
+    commandId: 'c-first',
+    text: 'b'.repeat(80),
+  });
+  tracker.observeEvents(events);
+
+  const live = tracker.getTelemetry(events, [], true);
+  assert.equal(live.isStreaming, true);
+  assert.equal(live.ttftMs, 350);
+  assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
 });
