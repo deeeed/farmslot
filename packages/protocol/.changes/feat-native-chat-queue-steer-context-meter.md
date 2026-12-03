@@ -1,0 +1,1 @@
+- Add shared native session context fill meter helpers (`resolveNativeSessionContextFill`, `buildContextFillMetrics`, `resolveModelContextWindow`, `computeContextFillTone`, `formatContextTokens`, `formatContextBreakdownLine`) in `@farmslot/protocol/client-cache`.

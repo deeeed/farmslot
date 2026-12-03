@@ -135,6 +135,20 @@ export function NativeConversation({
     () => (access === 'farm' ? () => router.push('/(tabs)/settings') : undefined),
     [access, router],
   );
+  const handleNewSessionHere = useMemo(() => {
+    if (params.runId || !selected || selected.workerManaged) return undefined;
+    const prefillModel = selected.observedModel ?? selected.model;
+    return () =>
+      router.push({
+        pathname: '/native',
+        params: {
+          executionNodeId: selected.executionNodeId,
+          prefillCwd: selected.cwd,
+          prefillRunner: selected.runner,
+          ...(prefillModel ? { prefillModel } : {}),
+        },
+      });
+  }, [params.runId, selected, router]);
   useSharedViewSelection(
     useMemo(
       () => ({
@@ -189,6 +203,7 @@ export function NativeConversation({
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
+          onNewSessionHere={handleNewSessionHere}
         />
         <MediaViewer
           visible={Boolean(openedMediaItem && openedMediaUri)}

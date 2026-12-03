@@ -531,15 +531,15 @@ try {
   });
   await shot('after-inline-question');
   const queuedText = 'After the preceding answer, reply QUEUED-ACK only. Do not use tools.';
+  await page.setInput(native + '[data-testid=native-message]', queuedText);
   await until(
     () =>
       page.evaluate(
         `(()=>{${walk}return all.find(e=>e.matches('[data-testid=native-send]'))?.textContent.trim();})()`,
       ),
-    (value) => value === 'Queue message',
+    (value) => value === 'Queue',
     'busy native queue button',
   );
-  await page.setInput(native + '[data-testid=native-message]', queuedText);
   await page.click(native + '[data-testid=native-send]');
   const queuedPage = await until(
     read,

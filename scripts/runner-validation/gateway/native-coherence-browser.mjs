@@ -85,6 +85,7 @@ export async function prepareBusyWorkerView({ cdp, runId, onNavigate }) {
 
 export async function proveBusySteering({ cdp, rpc, target, view, outDir }) {
   const { route, selector } = view;
+  cdp('fill', route, selector, 'queued-steering-ui');
   await waitFor(
     () =>
       cdp(
@@ -93,10 +94,9 @@ export async function proveBusySteering({ cdp, rpc, target, view, outDir }) {
         walk +
           "const v=all.find(e=>e.matches('native-session-view'));return v?.shadowRoot.querySelector('[data-testid=native-send]')?.textContent.trim();",
       ),
-    (label) => label === 'Queue message',
+    (label) => label === 'Queue',
     'busy worker queue control',
   );
-  cdp('fill', route, selector, 'queued-steering-ui');
   cdp('click', route, '[data-testid=native-send]');
   const snapshot = await waitFor(
     () => rpc('native.session.read', target()),

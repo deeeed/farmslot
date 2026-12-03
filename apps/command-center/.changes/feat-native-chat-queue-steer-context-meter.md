@@ -1,0 +1,1 @@
+- Update `prove-native-slot.mjs` busy-turn proof to enter the queued message before clicking the contextual `Queue` button.

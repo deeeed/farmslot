@@ -48,6 +48,7 @@ import {
   NATIVE_FOLLOW_LATEST,
   nativeCommandLockSettled,
   nativeCommandText,
+  type NativeContextFillMetrics,
   type NativeConversationCache,
   nativeConversationOmissionNotice,
   type NativeConversationState,
@@ -85,6 +86,7 @@ import {
   type NativeWork,
   nativeWork,
   observeNativeConversation,
+  resolveNativeSessionContextFill,
   type ResourceQuery,
   resourceQuery,
   SUPERSEDED_READ_GRACE_MS,
@@ -149,6 +151,15 @@ import {
 } from './native-attachments.js';
 import { draftWithContext, takeNativeChatContext } from './native-chat-context.js';
 import {
+  type NativeQueuedFollowUp,
+  renderComposerActionButton,
+  renderComposerStopButton,
+  renderQueuedFollowUpsStrip,
+  resolveCommandCenterComposerState,
+  resolveNativeQueuedFollowUps,
+} from './native-composer-actions.js';
+import { renderContextFillPopover } from './native-context-meter-ui.js';
+import {
   buildNativeDisplayRowsForMode,
   type NativeDisplayMode,
   nextNativeDisplayMode,
@@ -195,6 +206,7 @@ import {
 } from './native-session-streaming.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import {
+  buildCompactSlashPrompt,
   dispatchSlashCommand,
   matchSlashCommandQuery,
   type NativeSlashCommandSpec,
@@ -722,6 +734,12 @@ export class NativeSessionView extends LitElement {
   @state() private slashNotice = '';
   /** Whether the conversation artifacts drawer is open. */
   @state() private artifactsDrawerOpen = false;
+  /** Whether the context window fill popover is open. */
+  @state() private contextPopoverOpen = false;
+  /** Bounded single-entry last-known context occupancy for the active session across projection rollovers. */
+  private retainedContextFill?: { scope: string; metrics: NativeContextFillMetrics };
+  /** Explicit model prefilled by "New session here" so node-change reset in updated() preserves it. */
+  private preservedLaunchModel?: { executionNodeId: string; runner: string; model: string };
   /** Temporarily highlighted entry key jumped to from the artifacts drawer. */
   @state() private highlightedArtifactEntryKey?: number;
   private artifactHighlightTimer?: ReturnType<typeof setTimeout>;
@@ -1022,8 +1040,16 @@ export class NativeSessionView extends LitElement {
         );
         // Another node may not list the previous model or saved global default.
         const row = this.executionPicker.rows[0];
+        const preserved = this.preservedLaunchModel;
+        this.preservedLaunchModel = undefined;
+        const keepPrefilledModel =
+          preserved &&
+          preserved.executionNodeId === this.executionNodeId &&
+          preserved.runner === row?.selection.runner &&
+          preserved.model === row?.selection.model;
         if (
           changed.has('executionNodeId') &&
+          !keepPrefilledModel &&
           row?.selection.model &&
           !nativeLaunchModelSelection(
             this.executionPicker.catalog.runners.find(
@@ -2378,6 +2404,8 @@ ${JSON.stringify(
       this.expandedQuietTurns = new Set();
       this.collapsedVerboseTools = new Set();
       this.artifactsDrawerOpen = false;
+      this.contextPopoverOpen = false;
+      this.retainedContextFill = undefined;
       this.slashNotice = '';
       this.slashDismissedDraft = '';
       this.follow = NATIVE_FOLLOW_LATEST;
@@ -2765,6 +2793,8 @@ ${JSON.stringify(
     this.expandedQuietTurns = new Set();
     this.collapsedVerboseTools = new Set();
     this.artifactsDrawerOpen = false;
+    this.contextPopoverOpen = false;
+    this.retainedContextFill = undefined;
     this.slashNotice = '';
     this.slashDismissedDraft = '';
     this.cardReceipts = loadPersistedCardReceipts();
@@ -3556,6 +3586,81 @@ ${JSON.stringify(
       await this.sessionAction(Methods.NATIVE_SESSION_CANCEL, { commandId });
   }
 
+  private async cancelQueuedFollowUp(item: NativeQueuedFollowUp) {
+    if (item.isLocal) {
+      await this.editQueued();
+      return;
+    }
+    const receipt = this.receipts.find((entry) => entry.commandId === item.commandId);
+    if (nativeMessageCancelable(this.session, receipt)) {
+      await this.sessionAction(Methods.NATIVE_SESSION_CANCEL, { commandId: item.commandId });
+    }
+  }
+
+  private async dispatchCompact() {
+    this.contextPopoverOpen = false;
+    if (!this.canSend || !this.session) return;
+    await this.sendInteractiveReply(buildCompactSlashPrompt(''));
+  }
+
+  private startNewSessionHere(session: NativeSessionInfo) {
+    const targetNode = session.executionNodeId || 'local';
+    const targetCwd = session.cwd;
+    const targetRunner = session.runner;
+    const targetModel = session.observedModel ?? session.model ?? '';
+    const targetMode = session.mode;
+
+    this.contextPopoverOpen = false;
+    this.selectRouted('');
+
+    const choices = this.launchChoices;
+    const exactKey = nativeLaunchContextKey({ cwd: targetCwd, executionNodeId: targetNode });
+    const exactMatch = choices.find(
+      (choice) =>
+        choice.kind === 'workspace' && choice.key === exactKey && !choice.unavailableReason,
+    );
+    if (exactMatch) {
+      this.chooseLaunch(exactMatch.key);
+    } else {
+      const customChoice = choices.find(
+        (choice) =>
+          choice.kind === 'custom' &&
+          choice.executionNodeId === targetNode &&
+          !choice.unavailableReason,
+      );
+      if (customChoice) {
+        this.chooseCustomLaunch(targetNode, targetCwd);
+      } else {
+        this.executionNodeId = targetNode;
+        this.cwd = targetCwd;
+        this.customCwd = true;
+      }
+    }
+
+    if (this.catalog) {
+      this.executionPicker.setCatalog(
+        catalogForNativeRunners(this.catalog.runners, undefined, this.executionNodeId),
+      );
+    }
+    if (targetRunner) {
+      this.runner = targetRunner;
+    }
+    if (targetModel) {
+      this.model = targetModel;
+      this.preservedLaunchModel = {
+        executionNodeId: this.executionNodeId,
+        runner: this.runner,
+        model: targetModel,
+      };
+    } else {
+      this.preservedLaunchModel = undefined;
+    }
+    this.mode = targetMode;
+    // Per ADR-057, standalone launches always default to Ask; bypass requires a fresh opt-in.
+    this.approvalMode = 'ask';
+    this.syncLaunchUrl();
+  }
+
   private async respond(event: NativeSessionEvent, response: NativeSessionResponse) {
     const request = event.request;
     if (
@@ -3707,15 +3812,52 @@ ${JSON.stringify(
     const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
     const timelineEntries = this.timeline();
     const supersededCardKeys = this.resolveSupersededCards(timelineEntries);
-    const artifacts = session
-      ? this.cachedArtifacts(timelineEntries, `${session.executionNodeId}:${session.id}`)
-      : [];
+    const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
+    const artifacts = session ? this.cachedArtifacts(timelineEntries, sessionScope) : [];
+    const retainedFill =
+      session && this.retainedContextFill?.scope === sessionScope
+        ? this.retainedContextFill.metrics
+        : null;
+    const contextFill = session
+      ? resolveNativeSessionContextFill(session, this.transcript.events, retainedFill)
+      : null;
+    if (session && contextFill) {
+      this.retainedContextFill = { scope: sessionScope, metrics: contextFill };
+    }
     const slashMatches =
       this.draft && this.draft !== this.slashDismissedDraft
         ? matchSlashCommandQuery(this.draft)
         : [];
     const localSlashReady =
       Boolean(this.draft.trim()) && dispatchSlashCommand(this.draft).kind === 'set-display-mode';
+    const uploadingAttachments = (this.draftAttachments ?? []).some(
+      (item) => item.status === 'uploading',
+    );
+    const canStop = Boolean(
+      session &&
+      this.connected &&
+      this.inputAllowed &&
+      !this.busy &&
+      session.capabilities.interrupt &&
+      ['running', 'waiting'].includes(session.state),
+    );
+    const composerState = resolveCommandCenterComposerState({
+      session,
+      draft: this.draft,
+      hasAttachments: (this.draftAttachments?.length ?? 0) > 0,
+      uploadingAttachments,
+      canSend: this.canSend,
+      canStop,
+      steerAvailable: nativeSteerAvailable(session, this.requests),
+      localSlashReady,
+      sendLabel: nativeSendLabel(session?.state),
+    });
+    const queuedFollowUps = resolveNativeQueuedFollowUps({
+      session,
+      localCommand: this.localCommand,
+      receipts: this.receipts,
+      events: this.transcript.events,
+    });
     this.implementKey =
       session && implementable
         ? nativeImplementableKey(session, rows, this.requests, Boolean(this.localCommand))
@@ -3800,6 +3942,13 @@ ${JSON.stringify(
       artifactsOpen: this.artifactsDrawerOpen,
       onToggleArtifacts: () => {
         this.artifactsDrawerOpen = !this.artifactsDrawerOpen;
+        if (this.artifactsDrawerOpen) this.contextPopoverOpen = false;
+      },
+      contextFill,
+      contextPopoverOpen: this.contextPopoverOpen,
+      onToggleContextPopover: () => {
+        this.contextPopoverOpen = !this.contextPopoverOpen;
+        if (this.contextPopoverOpen) this.artifactsDrawerOpen = false;
       },
     };
     const showCompactStatus =
@@ -3860,6 +4009,22 @@ ${JSON.stringify(
           this.artifactsDrawerOpen = false;
         },
         onSelect: (item) => this.scrollToArtifact(item),
+      })}
+      ${renderContextFillPopover({
+        open: this.contextPopoverOpen,
+        metrics: contextFill,
+        canCompact: Boolean(session && this.canSend),
+        compactPending: this.busy,
+        canNewSessionHere: Boolean(session && !this.worker && !this.fixedTarget && !this.compact),
+        onClose: () => {
+          this.contextPopoverOpen = false;
+        },
+        onCompact: () => {
+          void this.dispatchCompact();
+        },
+        onNewSessionHere: () => {
+          if (session) this.startNewSessionHere(session);
+        },
       })}
       ${this.linkedRun
         ? renderNativeRunProgressStrip({
@@ -4316,6 +4481,18 @@ ${JSON.stringify(
                       : session.recovery
                         ? html`<p class="meta">${session.recovery}</p>`
                         : nothing}
+                    ${renderQueuedFollowUpsStrip({
+                      items: queuedFollowUps,
+                      disabled: !this.connected || !this.inputAllowed || this.busy,
+                      onCancel: (item) => {
+                        void this.cancelQueuedFollowUp(item);
+                      },
+                    })}
+                    ${composerState.showInterruptUnavailableNote
+                      ? html`<p class="composer-note" data-testid="native-interrupt-unavailable">
+                          Interruption unavailable for this session.
+                        </p>`
+                      : nothing}
                     ${renderComposerAttachmentStrip(
                       this.draftAttachments ?? [],
                       (id) => this.removeDraftAttachment(id, false),
@@ -4346,6 +4523,7 @@ ${JSON.stringify(
                       >Message<textarea
                         data-testid="native-message"
                         ?disabled=${!this.inputAllowed}
+                        placeholder=${composerState.placeholder}
                         .value=${this.draft}
                         @paste=${(e: ClipboardEvent) => this.handleComposerPaste(e, false)}
                         @input=${(e: Event) => {
@@ -4360,7 +4538,7 @@ ${JSON.stringify(
                         @keydown=${(e: KeyboardEvent) => {
                           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                             e.preventDefault();
-                            void this.send();
+                            void this.send(composerState.primaryAction?.delivery);
                             return;
                           }
                           if (slashMatches.length > 0) {
@@ -4399,30 +4577,26 @@ ${JSON.stringify(
                       ></textarea>
                     </label>
                     <div class="actions">
-                      <button
-                        class="primary"
-                        data-testid="native-send"
-                        ?disabled=${(!this.canSend && !localSlashReady) ||
-                        (!this.draft.trim() && !(this.draftAttachments?.length ?? 0)) ||
-                        (this.draftAttachments ?? []).some((item) => item.status === 'uploading')}
-                        @click=${() => this.send()}
-                      >
-                        ${nativeSendLabel(session.state) ?? 'Send'}
-                      </button>
-                      ${session.capabilities.steer
-                        ? html`<button
-                            data-testid="native-steer"
-                            title="Add this message to the running turn"
-                            ?disabled=${!this.canSend ||
-                            (!this.draft.trim() && !(this.draftAttachments?.length ?? 0)) ||
-                            (this.draftAttachments ?? []).some(
-                              (item) => item.status === 'uploading',
-                            ) ||
-                            !nativeSteerAvailable(session, this.requests)}
-                            @click=${() => this.send('steer')}
-                          >
-                            Steer
-                          </button>`
+                      ${composerState.primaryAction
+                        ? renderComposerActionButton(composerState.primaryAction, {
+                            primary: true,
+                            onSend: (delivery) => {
+                              void this.send(delivery);
+                            },
+                          })
+                        : nothing}
+                      ${composerState.secondaryAction
+                        ? renderComposerActionButton(composerState.secondaryAction, {
+                            primary: false,
+                            onSend: (delivery) => {
+                              void this.send(delivery);
+                            },
+                          })
+                        : nothing}
+                      ${composerState.stopAction
+                        ? renderComposerStopButton(composerState.stopAction, () => {
+                            void this.sessionAction(Methods.NATIVE_SESSION_INTERRUPT);
+                          })
                         : nothing}
                       ${renderAttachButton({
                         capabilities: this.currentMultimodalCapabilities(),
@@ -4441,17 +4615,6 @@ ${JSON.stringify(
                         testId: 'native-voice-dictate',
                         onStart: () => this.startVoiceDictation('draft'),
                       })}
-                      <button
-                        data-testid="native-stop"
-                        ?disabled=${!this.connected ||
-                        !this.inputAllowed ||
-                        this.busy ||
-                        !session.capabilities.interrupt ||
-                        !['running', 'waiting'].includes(session.state)}
-                        @click=${() => this.sessionAction(Methods.NATIVE_SESSION_INTERRUPT)}
-                      >
-                        Stop
-                      </button>
                       ${!['closed', 'failed'].includes(session.state)
                         ? html`<button
                             data-testid="native-close"
@@ -4473,8 +4636,15 @@ ${JSON.stringify(
                       <span class="meta" data-testid="native-delivery"
                         >${lastReceipt || this.localCommand
                           ? nativeDeliveryLabel(lastReceipt)
-                          : 'Ctrl/⌘ + Enter to send'}</span
+                          : composerState.shortcutHint}</span
                       >
+                      ${(lastReceipt || this.localCommand) &&
+                      composerState.turnActive &&
+                      composerState.primaryAction
+                        ? html`<span class="meta" data-testid="native-shortcut-hint"
+                            >· ${composerState.shortcutHint}</span
+                          >`
+                        : nothing}
                     </div>
                   </div>
                 </section>

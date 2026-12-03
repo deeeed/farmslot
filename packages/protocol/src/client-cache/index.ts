@@ -9,6 +9,7 @@ export * from './entity-collection.js';
 export * from './entity-guards.js';
 export * from './held-data.js';
 export * from './keys.js';
+export * from './native-context-meter.js';
 export * from './native-conversation.js';
 export * from './native-history.js';
 export * from './native-profile-read-issue.js';
