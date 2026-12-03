@@ -5,6 +5,7 @@ import { registerAuthCommands } from './commands/auth.js';
 import { registerBacklogCommand } from './commands/backlog.js';
 import { registerBugCommand } from './commands/bug.js';
 import { registerCertsCommand } from './commands/certs.js';
+import { registerChatCommand } from './commands/chat.js';
 import { registerClipCommand } from './commands/clip.js';
 import { registerCompletionCommand } from './commands/completion.js';
 import { registerConfigCommand } from './commands/config.js';
@@ -54,6 +55,7 @@ export function registerCommands(program: Command): void {
   registerPathsCommand(program);
   registerSlotCommand(program);
   registerTuiCommand(program);
+  registerChatCommand(program);
   registerDispatchCommand(program);
   registerDomainCommand(program);
   registerExecutionTemplateCommand(program);

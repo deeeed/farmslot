@@ -1,0 +1,1 @@
+- Route `native.session.rename` under `native-owner` authorization with cross-node active-name uniqueness validation and session change notifications.

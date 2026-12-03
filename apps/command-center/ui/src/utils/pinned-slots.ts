@@ -37,10 +37,12 @@ export type WorkspacePinTarget =
   | { nativeSessionId: string; executionNodeId: string; workspaceScope?: string };
 
 export function defaultNativeSessionPinLabel(
-  session: { id: string; runner: string; cwd?: string },
+  session: { id: string; runner: string; cwd?: string; name?: string },
   isCopilot = false,
 ): string {
   if (isCopilot) return 'Co-Pilot';
+  const alias = session.name?.trim();
+  if (alias) return alias;
   const folder = session.cwd?.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8);
   return `${session.runner} · ${folder}`;
 }

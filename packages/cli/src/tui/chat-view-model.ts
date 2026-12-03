@@ -1,0 +1,283 @@
+// chat-view-model.ts — pure view-model helpers for `farmslot chat` Ink TUI.
+// No React, no Ink, no I/O: fully unit-testable in isolation.
+
+import type { NativeApprovalMode, NativeSessionEvent, NativeSessionInfo } from '@farmslot/protocol';
+import {
+  type NativeContextFillMetrics,
+  resolveNativeSessionContextFill,
+} from '@farmslot/protocol/client-cache';
+
+import {
+  type ChatTurnSummary,
+  formatInteractiveCardsPlainText,
+  projectChatTurns,
+} from '../commands/chat-model.js';
+
+export type ChatDisplayMode = 'quiet' | 'standard' | 'verbose';
+
+export function cycleChatDisplayMode(current: ChatDisplayMode): ChatDisplayMode {
+  if (current === 'quiet') return 'standard';
+  if (current === 'standard') return 'verbose';
+  return 'quiet';
+}
+
+export type ChatSlashAction =
+  | { kind: 'display-mode'; mode: ChatDisplayMode }
+  | { kind: 'approval-mode'; approvalMode: NativeApprovalMode }
+  | { kind: 'steer'; text: string }
+  | { kind: 'stop' }
+  | { kind: 'rename'; name: string | null }
+  | { kind: 'detach' }
+  | { kind: 'sessions' }
+  | { kind: 'help' }
+  | { kind: 'error'; message: string }
+  | { kind: 'send'; text: string };
+
+/** Parse composer input into a local slash command or a regular message send. */
+export function parseChatComposerInput(raw: string): ChatSlashAction {
+  const trimmed = raw.trim();
+  if (!trimmed) return { kind: 'error', message: 'Enter a message or slash command.' };
+  if (!trimmed.startsWith('/')) return { kind: 'send', text: trimmed };
+
+  const spaceIdx = trimmed.indexOf(' ');
+  const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+  const arg = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+
+  switch (cmd) {
+    case '/quiet':
+      return { kind: 'display-mode', mode: 'quiet' };
+    case '/standard':
+      return { kind: 'display-mode', mode: 'standard' };
+    case '/verbose':
+      return { kind: 'display-mode', mode: 'verbose' };
+    case '/approval-mode':
+      if (arg !== 'ask' && arg !== 'bypass') {
+        return { kind: 'error', message: 'Usage: /approval-mode ask|bypass (idle session only)' };
+      }
+      return { kind: 'approval-mode', approvalMode: arg };
+    case '/stop':
+    case '/interrupt':
+      return { kind: 'stop' };
+    case '/detach':
+    case '/quit':
+    case '/exit':
+      return { kind: 'detach' };
+    case '/sessions':
+      return { kind: 'sessions' };
+    case '/help':
+      return { kind: 'help' };
+    case '/steer':
+      if (!arg) return { kind: 'error', message: 'Usage: /steer <message>' };
+      return { kind: 'steer', text: arg };
+    case '/rename':
+      if (!arg) return { kind: 'error', message: 'Usage: /rename <name> or /rename --clear' };
+      if (arg === '--clear') return { kind: 'rename', name: null };
+      return { kind: 'rename', name: arg };
+    default:
+      // Unknown leading slash is sent verbatim so runner slash commands still pass through.
+      return { kind: 'send', text: trimmed };
+  }
+}
+
+export type ChatQuestionItem = NonNullable<
+  NonNullable<NativeSessionEvent['request']>['questions']
+>[number];
+
+/**
+ * Parse and validate an operator's answer for a single question inside a
+ * `question.requested` prompt before any `native.session.respond` RPC is sent.
+ */
+export function parseQuestionAnswerInput(
+  question: ChatQuestionItem,
+  raw: string,
+): { ok: true; values: string[] } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Enter an answer or option number.' };
+  }
+  const tokens = question.multiSelect
+    ? trimmed
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean)
+    : [trimmed];
+  if (tokens.length === 0) {
+    return { ok: false, error: 'Select at least one option or enter an answer.' };
+  }
+  const values: string[] = [];
+  for (const token of tokens) {
+    if (/^\d+$/.test(token) && question.options.length > 0) {
+      const idx = Number(token);
+      if (idx < 1 || idx > question.options.length) {
+        return {
+          ok: false,
+          error: `Option ${idx} is out of range (expected 1-${question.options.length}).`,
+        };
+      }
+      const label = question.options[idx - 1]!.label;
+      if (!values.includes(label)) values.push(label);
+    } else if (!values.includes(token)) {
+      values.push(token);
+    }
+  }
+  return { ok: true, values };
+}
+
+export interface ChatHeaderViewModel {
+  title: string;
+  shortId: string;
+  runnerModel: string;
+  executionNodeId: string;
+  status: NativeSessionInfo['state'];
+  displayMode: ChatDisplayMode;
+  slotId?: string;
+  contextFill?: NativeContextFillMetrics;
+  costLabel?: string;
+}
+
+export function buildChatHeaderViewModel(
+  session: NativeSessionInfo,
+  events: readonly NativeSessionEvent[],
+  options: {
+    displayMode: ChatDisplayMode;
+    slotId?: string;
+    retainedContextFill?: NativeContextFillMetrics | null;
+  },
+): ChatHeaderViewModel {
+  const model = session.observedModel ?? session.model;
+  const runnerModel = model ? `${session.runner}/${model}` : session.runner;
+  const contextFill = resolveNativeSessionContextFill(session, events, options.retainedContextFill);
+  let costLabel: string | undefined;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const usage = events[i]?.usage;
+    if (usage?.cost && Number.isFinite(usage.cost.amount) && usage.cost.amount > 0) {
+      costLabel = `$${usage.cost.amount < 0.01 ? usage.cost.amount.toFixed(4) : usage.cost.amount.toFixed(2)}`;
+      break;
+    }
+    if (usage?.costUsd !== undefined && Number.isFinite(usage.costUsd) && usage.costUsd > 0) {
+      costLabel = `$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`;
+      break;
+    }
+  }
+  return {
+    title: session.name ?? session.id.slice(0, 8),
+    shortId: session.id.slice(0, 8),
+    runnerModel,
+    executionNodeId: session.executionNodeId,
+    status: session.state,
+    displayMode: options.displayMode,
+    ...(options.slotId ? { slotId: options.slotId } : {}),
+    ...(contextFill ? { contextFill } : {}),
+    ...(costLabel ? { costLabel } : {}),
+  };
+}
+
+export interface ChatTranscriptRow {
+  key: string;
+  kind: 'user' | 'assistant' | 'tool' | 'thinking' | 'meta' | 'error';
+  text: string;
+}
+
+function splitLines(prefix: string, body: string, maxLines?: number): string[] {
+  const lines = body.replace(/\r\n/g, '\n').split('\n');
+  const sliced = maxLines && lines.length > maxLines ? [...lines.slice(0, maxLines), '…'] : lines;
+  return sliced.map((line, idx) => (idx === 0 ? `${prefix}${line}` : `  ${line}`));
+}
+
+export function buildChatTranscriptRows(
+  events: readonly NativeSessionEvent[],
+  displayMode: ChatDisplayMode,
+  runnerLabel = 'assistant',
+): ChatTranscriptRow[] {
+  const turns: ChatTurnSummary[] = projectChatTurns(events);
+  const rows: ChatTranscriptRow[] = [];
+  let rowSeq = 0;
+
+  for (const turn of turns) {
+    if (turn.userText) {
+      for (const line of splitLines('You: ', turn.userText)) {
+        rows.push({ key: `r-${++rowSeq}`, kind: 'user', text: line });
+      }
+    }
+
+    if (displayMode === 'verbose' && turn.thinkingText?.trim()) {
+      for (const line of splitLines('Thinking: ', turn.thinkingText.trim(), 4)) {
+        rows.push({ key: `r-${++rowSeq}`, kind: 'thinking', text: line });
+      }
+    }
+
+    if (turn.tools.length > 0) {
+      if (displayMode === 'quiet') {
+        const running = turn.tools.filter((t) => t.status === 'running').length;
+        const summary =
+          running > 0
+            ? `[${turn.tools.length} tool${turn.tools.length === 1 ? '' : 's'} · ${running} running]`
+            : `[${turn.tools.length} tool${turn.tools.length === 1 ? '' : 's'} · done]`;
+        rows.push({ key: `r-${++rowSeq}`, kind: 'tool', text: `  ${summary}` });
+      } else {
+        for (const tool of turn.tools) {
+          const detail = tool.title ?? tool.command ?? tool.paths?.[0] ?? '';
+          const pill = detail
+            ? `[${tool.name}:${tool.status}] ${detail}`
+            : `[${tool.name}:${tool.status}]`;
+          rows.push({ key: `r-${++rowSeq}`, kind: 'tool', text: `  ${pill}` });
+          if (displayMode === 'verbose' && tool.outputPreview) {
+            rows.push({
+              key: `r-${++rowSeq}`,
+              kind: 'meta',
+              text: `    ↳ ${tool.outputPreview.replace(/\s+/g, ' ').slice(0, 140)}`,
+            });
+          }
+        }
+      }
+    }
+
+    if (turn.assistantText.trim()) {
+      const formatted = formatInteractiveCardsPlainText(turn.assistantText.trim());
+      for (const line of splitLines(`${runnerLabel}: `, formatted)) {
+        rows.push({ key: `r-${++rowSeq}`, kind: 'assistant', text: line });
+      }
+    }
+
+    if (displayMode === 'verbose' && turn.changes?.files.length) {
+      rows.push({
+        key: `r-${++rowSeq}`,
+        kind: 'meta',
+        text: `  Changed files: ${turn.changes.files.map((f) => f.path).join(', ')}`,
+      });
+    }
+
+    for (const err of turn.errors) {
+      rows.push({ key: `r-${++rowSeq}`, kind: 'error', text: `  error: ${err}` });
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Wrap transcript rows to the rendered terminal width so scroll bounds match
+ * actual terminal rows instead of undercounting long wrapped lines.
+ */
+export function wrapTranscriptRows(
+  rows: readonly ChatTranscriptRow[],
+  columns: number,
+): ChatTranscriptRow[] {
+  const width = Math.max(20, columns);
+  const wrapped: ChatTranscriptRow[] = [];
+  for (const row of rows) {
+    if (row.text.length <= width) {
+      wrapped.push(row);
+      continue;
+    }
+    let part = 0;
+    for (let offset = 0; offset < row.text.length; offset += width) {
+      wrapped.push({
+        key: `${row.key}:w${part++}`,
+        kind: row.kind,
+        text: row.text.slice(offset, offset + width),
+      });
+    }
+  }
+  return wrapped;
+}

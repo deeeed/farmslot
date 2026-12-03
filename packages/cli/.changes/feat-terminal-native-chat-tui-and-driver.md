@@ -1,0 +1,1 @@
+- Add `farmslot chat` interactive Ink TUI (with Quiet/Standard/Verbose mode, inline approval/question prompts, Steer/Stop/Rename/Detach) and structured native driver commands (`list`, `new`, `rename`, `send`, `steer`, `read`, `wait`) plus `farmslot tui` session attach (ADR-074).

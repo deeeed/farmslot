@@ -1,0 +1,1 @@
+- Regenerate gateway API reference docs to include `native.session.rename`.

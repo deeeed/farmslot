@@ -13,6 +13,7 @@ import {
   type NativeSessionEnsureParams,
   type NativeSessionRequester,
   type NativeSessionResponse,
+  normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
@@ -81,6 +82,7 @@ export type HostRequest =
       compaction: NativeContextCompactionRequest;
     }
   | { method: 'setApprovalMode'; owner: string; id: string; approvalMode: NativeApprovalMode }
+  | { method: 'rename'; owner: string; id: string; name: string | null }
   | {
       method: 'subscribe';
       owner: string;
@@ -346,6 +348,13 @@ export function decodeRequest(value: unknown): HostRequest {
       if (v.mode !== 'default' && v.mode !== 'plan') throw new Error('Invalid native mode');
       params.mode = v.mode;
     }
+    if (v.name !== undefined) {
+      if (method === NATIVE_WORKER_ENSURE || method === NATIVE_WORKER_RESUME)
+        throw new Error('Worker sessions do not accept custom names');
+      const parsed = normalizeNativeSessionName(v.name);
+      if (!parsed.ok) throw new Error(parsed.error);
+      if (parsed.name !== undefined) params.name = parsed.name;
+    }
     if (method === 'ensure' || method === NATIVE_WORKER_ENSURE) {
       if (v.resumeSessionId !== undefined) throw new Error('Reserved sessionId is not for resume');
       if (method === NATIVE_WORKER_ENSURE)
@@ -404,6 +413,12 @@ export function decodeRequest(value: unknown): HostRequest {
     if (p.approvalMode !== 'ask' && p.approvalMode !== 'bypass')
       throw new Error('Unknown native approval mode');
     return { method, owner, id, approvalMode: p.approvalMode };
+  }
+  if (method === 'rename') {
+    if (!('name' in p)) throw new Error('name must be a string or null');
+    const parsed = normalizeNativeSessionName(p.name);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return { method, owner, id, name: parsed.name ?? null };
   }
   if (method === 'subscribe') {
     let after: NativeConversationCursor | undefined;
@@ -588,6 +603,7 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
           throw Object.assign(
             new Error(result.error),
             result.errorCode === 'NOT_FOUND' ||
+              result.errorCode === 'INVALID_PARAMS' ||
               result.errorCode === NATIVE_HOST_VERSION_SKEW ||
               result.errorCode === RUNNER_AUTH_REQUIRED_CODE
               ? {

@@ -679,44 +679,59 @@
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
     },
     "native.session.create": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "typed-command",
+      "command": "farmslot chat new",
+      "note": "Create a standalone native session (optionally named and attached to the Ink TUI)."
     },
     "native.session.ensure": {
       "surface": "rpc-only",
       "note": "Idempotent native session creation under a caller-reserved UUID; authenticated ownership required."
     },
     "native.session.interrupt": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "tui",
+      "tui": true,
+      "note": "Stop an active native turn via Esc or /stop inside farmslot chat."
     },
     "native.session.list": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "typed-command",
+      "command": "farmslot chat list",
+      "tui": true,
+      "note": "List active native sessions across execution nodes."
     },
     "native.session.read": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "typed-command",
+      "command": "farmslot chat read <target>",
+      "note": "Read structured recent turns, tool calls, and pending requests."
+    },
+    "native.session.rename": {
+      "surface": "typed-command",
+      "command": "farmslot chat rename <target> <name>",
+      "note": "Assign or clear a friendly single-line alias on a standalone native session."
     },
     "native.session.attachment.upload": {
       "surface": "rpc-only",
       "note": "Chunked multimodal attachment staging for an owned native session on its execution node."
     },
     "native.session.respond": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "tui",
+      "tui": true,
+      "note": "Respond inline to approval.requested and question.requested prompts in farmslot chat."
     },
     "native.session.send": {
-      "surface": "rpc-only",
-      "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
+      "surface": "typed-command",
+      "command": "farmslot chat send <target> --message <text>",
+      "tui": true,
+      "note": "Deliver a prompt or mid-turn steer (farmslot chat steer) atomically to a native session."
     },
     "native.session.setApprovalMode": {
       "surface": "rpc-only",
       "note": "Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode."
     },
     "native.session.subscribe": {
-      "surface": "rpc-only",
-      "note": "Follow the selected native conversation with farmslot rpc --follow."
+      "surface": "typed-command",
+      "command": "farmslot chat wait <target>",
+      "tui": true,
+      "note": "Stream live conversation deltas in farmslot chat TUI, farmslot chat wait, or farmslot rpc --follow."
     },
     "native.session.turn.diff": {
       "surface": "rpc-only",

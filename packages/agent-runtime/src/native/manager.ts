@@ -38,6 +38,7 @@ import {
   type NativeSessionSendResult,
   type NativeToolDiff,
   type NativeTurnChanges,
+  normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { nativeStructuredResult } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
@@ -815,6 +816,17 @@ export class NativeSessionManager {
     assertResumeCurrent?.();
     if (workerLaunch && params.approvalMode !== undefined)
       throw new Error('Workers retain their launch approval policy');
+    let requestedName: string | undefined;
+    if (params.name !== undefined) {
+      if (workerLaunch)
+        throw Object.assign(new Error('Worker sessions do not accept custom names'), {
+          code: 'INVALID_PARAMS',
+        });
+      const parsedName = normalizeNativeSessionName(params.name);
+      if (!parsedName.ok)
+        throw Object.assign(new Error(parsedName.error), { code: 'INVALID_PARAMS' });
+      requestedName = parsedName.name;
+    }
     const profile = params.profileId
       ? requireNativeProfile(params.profileId, params.runner)
       : undefined;
@@ -1032,12 +1044,24 @@ export class NativeSessionManager {
     const effort = workerLaunch
       ? workerLaunch.effort
       : (params.effort ?? previous?.info.effort ?? transport.defaultEffort);
+    if (requestedName !== undefined) {
+      this.assertUniqueActiveName(ownerPrincipalId, requestedName, previous?.info.id);
+    }
+    const inheritedName =
+      !workerLaunch &&
+      requestedName === undefined &&
+      previous?.info.name &&
+      !this.findActiveSessionByName(ownerPrincipalId, previous.info.name, previous.info.id)
+        ? previous.info.name
+        : undefined;
+    const sessionName = requestedName ?? inheritedName;
     const info: NativeSessionInfo = {
       ...(previous?.info.contextCompactions &&
       previous.info.nativeSessionId === params.resumeSessionId
         ? { contextCompactions: structuredClone(previous.info.contextCompactions) }
         : {}),
       id: previous?.info.id ?? reservedId ?? randomUUID(),
+      ...(sessionName ? { name: sessionName } : {}),
       generation: randomUUID(),
       hostPid: process.pid,
       runner: params.runner,
@@ -2044,6 +2068,57 @@ export class NativeSessionManager {
       }),
     };
   }
+  private findActiveSessionByName(
+    owner: string,
+    name: string,
+    excludeSessionId?: string,
+  ): SessionRecord | undefined {
+    for (const candidate of this.sessions.values()) {
+      if (this.archived.has(candidate)) continue;
+      if (candidate.info.ownerPrincipalId !== owner) continue;
+      if (candidate.info.workerManaged) continue;
+      if (candidate.info.id === excludeSessionId) continue;
+      if (candidate.info.state === 'closed' || candidate.info.state === 'failed') continue;
+      if (candidate.info.name === name) return candidate;
+    }
+    return undefined;
+  }
+
+  private assertUniqueActiveName(owner: string, name: string, excludeSessionId?: string): void {
+    const colliding = this.findActiveSessionByName(owner, name, excludeSessionId);
+    if (colliding) {
+      throw Object.assign(
+        new Error(
+          `Session name "${name}" is already in use by active session ${colliding.info.id}`,
+        ),
+        { code: 'INVALID_PARAMS' },
+      );
+    }
+  }
+
+  rename(owner: string, id: string, rawName: string | null): NativeSessionInfo {
+    const record = this.owned(owner, id);
+    this.assertUnmanagedSession(owner, id);
+    const parsed = normalizeNativeSessionName(rawName);
+    if (!parsed.ok) throw Object.assign(new Error(parsed.error), { code: 'INVALID_PARAMS' });
+    const previousName = record.info.name;
+    if (parsed.name !== undefined) {
+      this.assertUniqueActiveName(owner, parsed.name, id);
+      record.info.name = parsed.name;
+    } else {
+      delete record.info.name;
+    }
+    try {
+      this.persist(record);
+    } catch (error) {
+      // Restore previous in-memory name if persistence failed before committing.
+      if (previousName !== undefined) record.info.name = previousName;
+      else delete record.info.name;
+      throw error;
+    }
+    return this.snapshot(record);
+  }
+
   async setApprovalMode(
     owner: string,
     id: string,

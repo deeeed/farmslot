@@ -1,7 +1,14 @@
 import { NativeSessionMethodError } from '@farmslot/agent-runtime/native/service';
-import { Methods, type Principal } from '@farmslot/protocol';
+import {
+  Methods,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
+  normalizeNativeSessionName,
+  type Principal,
+} from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
+import { publishNativeSessionChange } from '../resources/native-session-changes.js';
 import {
   listNativeExecutions,
   resolveNativeExecutionNode,
@@ -24,6 +31,84 @@ import {
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { nativeCatalog } from './native-workspace.js';
+
+const ownerNameLocks = new Map<string, Promise<unknown>>();
+
+/**
+ * Serialize name-claiming mutations per principal scope so concurrent renames or
+ * named creates targeting different execution nodes cannot both pass uniqueness
+ * checks before either commits.
+ */
+async function withOwnerNameLock<T>(scopeKey: string, run: () => Promise<T>): Promise<T> {
+  const previous = ownerNameLocks.get(scopeKey) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = previous.then(() => gate);
+  ownerNameLocks.set(scopeKey, tail);
+  await previous;
+  try {
+    return await run();
+  } finally {
+    release();
+    if (ownerNameLocks.get(scopeKey) === tail) {
+      ownerNameLocks.delete(scopeKey);
+    }
+  }
+}
+
+async function listOwnedStandaloneSessions(
+  actingPrincipal: Principal,
+  delegated: boolean,
+  principal: string,
+): Promise<NativeSessionListResult> {
+  if (delegated) {
+    const targets = [...standaloneOwners(actingPrincipal).keys()];
+    const pages = await Promise.allSettled(
+      targets.map(async (executionNodeId) => {
+        const owner = standaloneOwner(actingPrincipal, executionNodeId);
+        const node =
+          executionNodeId === 'local'
+            ? undefined
+            : resolveNativeExecutionNode(owner, executionNodeId);
+        const result = await routeNativeExecution(owner, Methods.NATIVE_SESSION_LIST, {
+          executionNodeId,
+        });
+        return { owner, node, result };
+      }),
+    );
+    const sessions: NativeSessionInfo[] = [];
+    const unavailableExecutionNodes: Array<{ executionNodeId: string; message: string }> = [];
+    for (const [index, page] of pages.entries()) {
+      try {
+        if (page.status === 'rejected') throw page.reason;
+        const executionNodeId = targets[index];
+        const { owner, node, result } = page.value;
+        // A fast response is not authority while another target is still pending.
+        if (
+          standaloneOwner(actingPrincipal, executionNodeId) !== owner ||
+          (node && resolveNativeExecutionNode(owner, executionNodeId) !== node)
+        )
+          throw new GatewayMethodError(
+            'NATIVE_SOURCE_UNAVAILABLE',
+            'Native target authority changed while listing sessions',
+          );
+        const inventory = result as NativeSessionListResult;
+        sessions.push(...inventory.sessions.filter((session) => !session.workerManaged));
+      } catch (error) {
+        unavailableExecutionNodes.push({
+          executionNodeId: targets[index],
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    standaloneOwners(actingPrincipal);
+    return { sessions, unavailableExecutionNodes };
+  }
+  const result = await listNativeExecutions(principal);
+  return { ...result, sessions: result.sessions.filter((session) => !session.workerManaged) };
+}
 
 export async function nativeSessionRoute(
   method: string,
@@ -85,53 +170,26 @@ export async function nativeSessionRoute(
     if (method === Methods.NATIVE_SESSION_CATALOG)
       return await nativeCatalog(principal, allowWorkers, delegated ? actingPrincipal : undefined);
     if (method === Methods.NATIVE_SESSION_LIST && params.executionNodeId === undefined) {
-      if (delegated) {
-        const targets = [...standaloneOwners(actingPrincipal).keys()];
-        const pages = await Promise.allSettled(
-          targets.map(async (executionNodeId) => {
-            const owner = standaloneOwner(actingPrincipal, executionNodeId);
-            const node =
-              executionNodeId === 'local'
-                ? undefined
-                : resolveNativeExecutionNode(owner, executionNodeId);
-            const result = await routeNativeExecution(owner, method, { executionNodeId });
-            return { owner, node, result };
-          }),
-        );
-        const sessions: import('@farmslot/protocol').NativeSessionInfo[] = [];
-        const unavailableExecutionNodes: Array<{ executionNodeId: string; message: string }> = [];
-        for (const [index, page] of pages.entries()) {
-          try {
-            if (page.status === 'rejected') throw page.reason;
-            const executionNodeId = targets[index];
-            const { owner, node, result } = page.value;
-            // A fast response is not authority while another target is still pending.
-            if (
-              standaloneOwner(actingPrincipal, executionNodeId) !== owner ||
-              (node && resolveNativeExecutionNode(owner, executionNodeId) !== node)
-            )
-              throw new GatewayMethodError(
-                'NATIVE_SOURCE_UNAVAILABLE',
-                'Native target authority changed while listing sessions',
-              );
-            const inventory = result as import('@farmslot/protocol').NativeSessionListResult;
-            sessions.push(...inventory.sessions.filter((session) => !session.workerManaged));
-          } catch (error) {
-            unavailableExecutionNodes.push({
-              executionNodeId: targets[index],
-              message: error instanceof Error ? error.message : String(error),
-            });
-          }
-        }
-        standaloneOwners(actingPrincipal);
-        return { sessions, unavailableExecutionNodes };
-      }
-      const result = await listNativeExecutions(principal);
-      return { ...result, sessions: result.sessions.filter((session) => !session.workerManaged) };
+      return await listOwnedStandaloneSessions(actingPrincipal, delegated, principal);
     }
     const executionNodeId =
       typeof params.executionNodeId === 'string' ? params.executionNodeId : 'local';
     const owner = delegated ? standaloneOwner(actingPrincipal, executionNodeId) : principal;
+    let validatedName: string | undefined;
+    if (method === Methods.NATIVE_SESSION_RENAME) {
+      if (!('name' in params))
+        throw new GatewayMethodError('INVALID_PARAMS', 'name must be a string or null');
+      const parsed = normalizeNativeSessionName(params.name);
+      if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
+      validatedName = parsed.name;
+    } else if (
+      (method === Methods.NATIVE_SESSION_CREATE || method === Methods.NATIVE_SESSION_ENSURE) &&
+      params.name !== undefined
+    ) {
+      const parsed = normalizeNativeSessionName(params.name);
+      if (!parsed.ok) throw new GatewayMethodError('INVALID_PARAMS', parsed.error);
+      validatedName = parsed.name;
+    }
     if (
       typeof params.sessionId === 'string' &&
       method !== Methods.NATIVE_SESSION_ENSURE &&
@@ -174,9 +232,81 @@ export async function nativeSessionRoute(
       )
         ? { principalId: actingPrincipal.id, principalGeneration: actingPrincipal.generation ?? 0 }
         : undefined;
-    const result = await routeNativeExecution(owner, method, params, requester);
+    const isResumeWithoutExplicitName =
+      method === Methods.NATIVE_SESSION_CREATE &&
+      typeof params.resumeSessionId === 'string' &&
+      params.name === undefined;
+    const lockScopeKey = delegated ? 'standalone-shared' : principal;
+    const executeMutation = async (): Promise<unknown> => {
+      let effectiveParams = params;
+      if (validatedName !== undefined || isResumeWithoutExplicitName) {
+        const targetSessionId = typeof params.sessionId === 'string' ? params.sessionId : undefined;
+        const inventory = await listOwnedStandaloneSessions(actingPrincipal, delegated, principal);
+        if (inventory.unavailableExecutionNodes?.length) {
+          if (validatedName !== undefined) {
+            throw new GatewayMethodError(
+              'NATIVE_SOURCE_UNAVAILABLE',
+              `Cannot verify session name "${validatedName}" uniqueness while execution node(s) are unavailable: ${inventory.unavailableExecutionNodes.map((n) => n.executionNodeId).join(', ')}`,
+            );
+          }
+          // When resuming without an explicit name while another node is unreachable, drop any
+          // inherited alias so resuming cannot silently duplicate an active alias on that node.
+          effectiveParams = { ...params, name: '' };
+        } else if (validatedName !== undefined) {
+          const collision = inventory.sessions.find(
+            (candidate) =>
+              !candidate.workerManaged &&
+              candidate.state !== 'closed' &&
+              candidate.state !== 'failed' &&
+              candidate.name === validatedName &&
+              !(
+                targetSessionId !== undefined &&
+                candidate.id === targetSessionId &&
+                candidate.executionNodeId === executionNodeId
+              ),
+          );
+          if (collision) {
+            throw new GatewayMethodError(
+              'INVALID_PARAMS',
+              `Session name "${validatedName}" is already in use by active session ${collision.id} on ${collision.executionNodeId}`,
+            );
+          }
+        } else if (isResumeWithoutExplicitName) {
+          const previous = inventory.sessions.find(
+            (candidate) =>
+              candidate.executionNodeId === executionNodeId &&
+              candidate.nativeSessionId === params.resumeSessionId &&
+              candidate.runner === params.runner,
+          );
+          if (previous?.name) {
+            const crossNodeCollision = inventory.sessions.some(
+              (candidate) =>
+                !candidate.workerManaged &&
+                candidate.state !== 'closed' &&
+                candidate.state !== 'failed' &&
+                candidate.name === previous.name &&
+                !(
+                  candidate.id === previous.id &&
+                  candidate.executionNodeId === previous.executionNodeId
+                ),
+            );
+            if (crossNodeCollision) {
+              effectiveParams = { ...params, name: '' };
+            }
+          }
+        }
+      }
+      return routeNativeExecution(owner, method, effectiveParams, requester);
+    };
+    const result =
+      validatedName !== undefined || isResumeWithoutExplicitName
+        ? await withOwnerNameLock(lockScopeKey, executeMutation)
+        : await executeMutation();
     if (delegated && standaloneOwner(actingPrincipal, executionNodeId) !== owner)
       throw new GatewayMethodError('AUTH_FORBIDDEN', 'Native target owner changed');
+    if (method === Methods.NATIVE_SESSION_RENAME) {
+      publishNativeSessionChange(executionNodeId, owner);
+    }
     if (
       result &&
       typeof result === 'object' &&
