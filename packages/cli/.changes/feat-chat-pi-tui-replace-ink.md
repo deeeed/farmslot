@@ -1,0 +1,1 @@
+- Replace the custom Ink chat TUI (`chat-app.tsx`) with a single `@earendil-works/pi-tui` chat client (`chat-pi-tui.ts`) featuring Markdown rendering, multiline editing, slash-command autocomplete, fuzzy session filtering, inline new-session creation, Co-Pilot lifecycle sync, and clean Ink-to-pi-tui handoff from `farmslot tui` `8:chat`.

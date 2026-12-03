@@ -1,5 +1,5 @@
-// chat-view-model.ts — pure view-model helpers for `farmslot chat` Ink TUI.
-// No React, no Ink, no I/O: fully unit-testable in isolation.
+// chat-view-model.ts — pure view-model helpers for `farmslot chat` TUI.
+// No React, no Ink, no terminal I/O: fully unit-testable in isolation.
 
 import type {
   CopilotRuntimeSession,
@@ -32,6 +32,43 @@ export function cycleChatDisplayMode(current: ChatDisplayMode): ChatDisplayMode 
   if (current === 'standard') return 'verbose';
   return 'quiet';
 }
+
+export interface ChatSlashCommandSpec {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  arguments?: readonly { value: string; label: string; description?: string }[];
+}
+
+export const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandSpec[] = [
+  { name: 'quiet', description: 'Collapse tool calls to a single summary line' },
+  { name: 'standard', description: 'Show per-tool summaries (default)' },
+  { name: 'verbose', description: 'Show thinking preview, tool outputs, and changed files' },
+  { name: 'steer', description: 'Steer the currently running turn', argumentHint: '<message>' },
+  { name: 'interrupt', description: 'Interrupt the active turn' },
+  { name: 'stop', description: 'Alias for /interrupt' },
+  { name: 'start', description: 'Start a stopped Co-Pilot session in safe mode' },
+  {
+    name: 'rename',
+    description: 'Set or clear the session display name',
+    argumentHint: '<name|--clear>',
+    arguments: [{ value: '--clear', label: '--clear', description: 'Remove custom session name' }],
+  },
+  {
+    name: 'approval-mode',
+    description: 'Change tool approval mode (idle session only)',
+    argumentHint: 'ask|bypass',
+    arguments: [
+      { value: 'ask', label: 'ask', description: 'Require approval before sensitive tools' },
+      { value: 'bypass', label: 'bypass', description: 'Auto-approve tools in this session' },
+    ],
+  },
+  { name: 'sessions', description: 'Switch back to the session picker' },
+  { name: 'help', description: 'Show available slash commands' },
+  { name: 'detach', description: 'Detach client (session keeps running on gateway)' },
+  { name: 'quit', description: 'Alias for /detach' },
+  { name: 'exit', description: 'Alias for /detach' },
+];
 
 export type ChatSlashAction =
   | { kind: 'display-mode'; mode: ChatDisplayMode }
