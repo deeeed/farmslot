@@ -5,6 +5,7 @@ import {
   passwordTransportMessage,
 } from '../transport/password-transport.js';
 
+import type { GatewayVoiceSttCapability } from './gateway.js';
 import type { RoleBinding, SelfPrincipalSummary } from './principal.js';
 import { Methods } from './registry.js';
 import type { ResourceObserversCapability } from './resource-observers.js';
@@ -55,6 +56,8 @@ export interface GatewayAuthConnectResult {
   capabilities: {
     httpBearerAuth: boolean;
     voiceInstructionFormatting: boolean;
+    /** Opt-in gateway compressed voice dictation capability summary. */
+    voiceStt?: GatewayVoiceSttCapability;
     /** Absent on gateways predating the lightweight liveness method. */
     gatewayPing?: boolean;
     performanceDiagnostics?: 1;

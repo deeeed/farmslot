@@ -188,6 +188,7 @@ import { runWithSessionOriginator } from './security/work-originator.js';
 import { initializeSources, stopSourceReconciliation } from './sources/runtime.js';
 import { onTaskProgress, onWorkerSignal, startWatchingActiveSlots } from './tasks/watcher.js';
 import { applyRunningWorkerSignalToContext } from './tasks/worker-signal-context.js';
+import { handleVoiceTranscribeHttpRequest } from './voice/stt.js';
 import { initWorkGraphStore, loadWorkGraphs, schedulerTick } from './work-graph/store.js';
 import {
   broadcast,
@@ -801,7 +802,7 @@ async function main(): Promise<void> {
 
   const serveHttpResource = (
     res: ServerResponse,
-    resource: 'file' | 'run-artifact',
+    resource: 'file' | 'run-artifact' | 'voice-transcribe',
     serve: () => Promise<void>,
   ): void => {
     void serve().catch((err: unknown) => {
@@ -864,6 +865,24 @@ async function main(): Promise<void> {
       serveHttpResource(res, 'run-artifact', () =>
         serveRunArtifactRequest(req, res, gatewayAuthRuntime),
       );
+      return;
+    }
+    // Opt-in compressed voice dictation transcription: POST /api/voice/transcribe
+    if (req.url === '/api/voice/transcribe' || req.url?.startsWith('/api/voice/transcribe?')) {
+      recordGatewayHttpRoute('http.voice-transcribe');
+      serveHttpResource(res, 'voice-transcribe', async () => {
+        if (
+          await authorizeHttpRequest({
+            runtime: gatewayAuthRuntime,
+            req,
+            res,
+            resource: 'voice-transcribe',
+            headerOnly: true,
+          })
+        ) {
+          await handleVoiceTranscribeHttpRequest(req, res);
+        }
+      });
       return;
     }
     // Webhook endpoints

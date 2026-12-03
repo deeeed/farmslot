@@ -488,6 +488,7 @@ function gatewayStatusStoredData(data: unknown): GatewayStatusResult {
     },
     releaseNotes: status.releaseNotes,
     capabilities: status.capabilities,
+    ...(status.voiceStt ? { voiceStt: status.voiceStt } : {}),
     ...(observation
       ? {
           observation: {

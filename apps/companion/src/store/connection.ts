@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import {
   Events,
   type GatewayAuthConnectResult,
+  type GatewayVoiceSttCapability,
   type MonitorViolationPayload,
   type PersonDeviceSession,
   type PersonSessionAuth,
@@ -278,6 +279,7 @@ interface ConnectionStore {
   activeProfileId: string;
   activeProfileAuthMode: GatewayProfileAuthMode;
   activeProfileHttpAuthHeaders: GatewayHttpAuthHeaders;
+  gatewayVoiceStt: GatewayVoiceSttCapability | null;
   client: GatewayClient | null;
   lastConnectedAt: number | null;
   lastSuccessfulProbeAt: number | null;
@@ -330,6 +332,7 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
   activeProfileId: DEFAULT_GATEWAY_PROFILES[0]?.id ?? '',
   activeProfileAuthMode: DEFAULT_GATEWAY_PROFILES[0]?.authMode ?? 'none',
   activeProfileHttpAuthHeaders: {},
+  gatewayVoiceStt: null,
   client: null,
   lastConnectedAt: null,
   lastSuccessfulProbeAt: null,
@@ -403,6 +406,10 @@ export const useConnectionStore = create<ConnectionStore>((set, get) => ({
             status === 'connected' ? { principalId, workspaceAccess } : undefined,
           ),
           activeProfileHttpAuthHeaders: client.httpAuthHeaders,
+          gatewayVoiceStt:
+            status === 'connected'
+              ? (client.authenticatedConnection?.capabilities?.voiceStt ?? null)
+              : null,
           personSession: client.personDeviceSession,
           authorityEpoch: get().authorityEpoch + (authorityChanged ? 1 : 0),
           ...(authorityChanged
