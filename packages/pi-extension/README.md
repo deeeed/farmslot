@@ -11,7 +11,12 @@ Thin, versioned, optional extension for [`pi`](https://pi.dev) (`@earendil-works
 2. **Structured Farmslot Tools**
    - `farmslot_task_status`: read-only structured snapshot of the current task workspace (`TASK.md` header, checklist progress, `progress.json`, active phase/step, recent `SIGNAL.json`, and mark command path).
    - `farmslot_mark`: typed, shell-injection-safe wrapper around `<taskDir>/mark` (or `farmslot-agent mark <taskDir>` fallback) validating subcommands (`start`, `step`, `done`, `complete`, `blocked`, `no-change`, `wait`, `resume`, `note`, `phase`), accepting legacy `{ action }` compatibility arguments, requiring explicit project trust (`ctx.isProjectTrusted()`) or `$FARMSLOT_TASK_DIR` before running repo-local `./mark`, invoking via `spawn(..., { shell: false, detached: true })`, and terminating the child process group on abort or timeout.
-3. **Opt-In Bounded Read-Only Subagent (`FARMSLOT_PI_SUBAGENT=1`, OFF by default)**
+3. **Live Observability Footer & Active Task Widget (TUI interactive mode, opt-out via `FARMSLOT_PI_UI=0`)**
+   - **Live Telemetry Footer (`ctx.ui.setFooter`):** 2-line ANSI-width-safe status bar displaying model, thinking level, git branch, live streaming `tok/s` (rolling window + turn average reconciled to exact output tokens on `turn_end`), per-turn TTFT, context fill % with rollover color thresholds (`normal <65%`, `warn >=65%`, `critical >=80%`), prompt cache hit %, cumulative session cost, active tool badges with elapsed timer and unique touched file counts, and preserved extension statuses.
+   - **Active Task & Checklist Widget (`ctx.ui.setWidget('farmslot-task', ...)`):** compact 2–5 line live panel inside trusted Farmslot task workspaces showing task title, status/phase, checklist progress bar (`3/7`), active/next step, and latest signal summary. Automatically refreshes on `session_start`, `farmslot_mark`, `turn_end`, `session_compact`, and `session_tree`.
+   - **Slash commands:** `/farmslot-task [on|off]` toggles the task widget; `/farmslot-stats` displays a concise telemetry + task progress snapshot.
+   - **Headless safety:** strictly no-op when `!ctx.hasUI`, in non-TUI modes (`rpc`/`print`/`json`), or when `FARMSLOT_PI_UI=0`.
+4. **Opt-In Bounded Read-Only Subagent (`FARMSLOT_PI_SUBAGENT=1`, OFF by default)**
    - Disabled by default so baseline `pi-farmslot-v1` adds zero subagent prompt overhead.
    - When enabled via `FARMSLOT_PI_SUBAGENT=1` or `--farmslot-subagent`, registers `farmslot_explore`:
      - Hard recursion depth cap (`depth = 1`, enforced via `FARMSLOT_PI_SUBAGENT_DEPTH` and `--no-extensions`).
@@ -72,7 +77,9 @@ resolvePiExtensionProfile({ FARMSLOT_PI_SUBAGENT: '1' }).variant;
 
 ## Source layout
 
-- `src/extension.ts` — Default `pi` extension factory (`(pi) => void`), tool registrations, `/farmslot-status` command, and lifecycle hooks (`session_start`, `before_agent_start`, `session_compact`, `session_tree`).
+- `src/extension.ts` — Default `pi` extension factory (`(pi) => void`), tool registrations, `/farmslot-status` / `/farmslot-task` / `/farmslot-stats` commands, and lifecycle hooks (`session_start`, `before_agent_start`, `agent_start`/`agent_end`, `turn_start`/`turn_end`, `message_update`, `tool_execution_*`, `session_compact`, `session_tree`, `session_shutdown`).
+- `src/telemetry.ts` — Live streaming `tok/s` (rolling window + turn average + exact `turn_end` reconciliation), TTFT, context rollover tone, prompt cache hit %, cumulative session cost, and active tool / touched file tracker.
+- `src/observability-ui.ts` — ANSI-width-safe live telemetry footer, compact 2–5 line active task/checklist widget, `/farmslot-stats` formatter, and `FARMSLOT_PI_UI=0` / headless guard.
 - `src/task-workspace.ts` — Task workspace resolution, `TASK.md` / `CHECKLIST.md` / `checklist-target.json` / `progress.json` / `SIGNAL.json` inspection, and UTF-8 byte-bounded (<2 KB) task-anchor formatting.
 - `src/mark.ts` — Typed argv validation, trust checks, shell/option injection guards, and process-group-managed `spawn` runner for `./mark` and `farmslot-agent` fallback.
 - `src/explore.ts` — Opt-in bounded read-only `farmslot_explore` launcher with depth=1 cap, realpath workspace confinement, literal prompt framing, and turn/error/output enforcement.

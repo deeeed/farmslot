@@ -10,6 +10,11 @@ import {
   normalizeMarkToolArgs,
   runMarkCommand,
 } from './mark.js';
+import {
+  formatStatsSnapshot,
+  isObservabilityUiEnabled,
+  ObservabilityUiController,
+} from './observability-ui.js';
 import type {
   PiBeforeAgentStartEvent,
   PiExtensionAPI,
@@ -30,6 +35,7 @@ import {
   MAX_TASK_ANCHOR_BYTES,
   type TaskWorkspaceSnapshot,
 } from './task-workspace.js';
+import { LiveTelemetryTracker } from './telemetry.js';
 
 export const TASK_ANCHOR_SECTION_KEY = 'farmslot_task_anchor' as const;
 export const TASK_ANCHOR_CUSTOM_TYPE = 'farmslot-task-anchor' as const;
@@ -41,6 +47,8 @@ export interface CreateFarmslotPiExtensionOptions {
   piBinary?: string;
   guardExtensionPath?: string;
   spawnExploreProcess?: ExploreSpawnFn;
+  now?: () => number;
+  uiRefreshIntervalMs?: number;
 }
 
 const TASK_STATUS_PARAMETERS: PiJsonSchemaObject = {
@@ -153,8 +161,12 @@ function formatStatusBadge(snapshot: TaskWorkspaceSnapshot): string {
   return status ? `farmslot ${progress} (${status})` : `farmslot ${progress}`;
 }
 
-function updateUiStatus(ctx: PiExtensionContext, snapshot: TaskWorkspaceSnapshot | null): void {
-  if (!ctx.hasUI || !ctx.ui?.setStatus) return;
+function updateUiStatus(
+  ctx: PiExtensionContext,
+  snapshot: TaskWorkspaceSnapshot | null,
+  env: EnvRecord,
+): void {
+  if (!ctx.hasUI || !ctx.ui?.setStatus || !isObservabilityUiEnabled(env)) return;
   ctx.ui.setStatus('farmslot', snapshot ? formatStatusBadge(snapshot) : undefined);
 }
 
@@ -179,14 +191,52 @@ function inspectTrustedTaskWorkspace(
   return ctx.isProjectTrusted?.() === true ? snapshot : null;
 }
 
+function parseTaskWidgetToggleArg(rawArgs: string): boolean | 'toggle' | 'invalid' {
+  const normalized = rawArgs.trim().toLowerCase();
+  if (!normalized) return 'toggle';
+  if (
+    normalized === 'on' ||
+    normalized === 'show' ||
+    normalized === 'enable' ||
+    normalized === '1' ||
+    normalized === 'true'
+  ) {
+    return true;
+  }
+  if (
+    normalized === 'off' ||
+    normalized === 'hide' ||
+    normalized === 'disable' ||
+    normalized === '0' ||
+    normalized === 'false'
+  ) {
+    return false;
+  }
+  return 'invalid';
+}
+
 export function createFarmslotPiExtension(
   options: CreateFarmslotPiExtensionOptions = {},
 ): (pi: PiExtensionAPI) => void {
   return function farmslotPiExtension(pi: PiExtensionAPI): void {
     const getEnv = (): EnvRecord => options.env ?? process.env;
     const maxAnchorBytes = options.maxAnchorBytes ?? MAX_TASK_ANCHOR_BYTES;
+    const telemetry = new LiveTelemetryTracker({ now: options.now });
+    const uiController = new ObservabilityUiController({
+      tracker: telemetry,
+      getEnv,
+      refreshIntervalMs: options.uiRefreshIntervalMs,
+    });
     let exploreToolRegistered = false;
     let pendingPostResetReason: string | null = null;
+
+    const refreshTaskSurface = (ctx: PiExtensionContext): TaskWorkspaceSnapshot | null => {
+      const env = getEnv();
+      const snapshot = inspectTrustedTaskWorkspace(ctx, env);
+      updateUiStatus(ctx, snapshot, env);
+      uiController.updateTaskWidget(ctx, snapshot);
+      return snapshot;
+    };
 
     pi.registerFlag?.(SUBAGENT_FLAG_NAME, {
       type: 'boolean',
@@ -327,6 +377,8 @@ export function createFarmslotPiExtension(
             agentBinary: options.agentBinary,
           });
 
+          refreshTaskSurface(ctx);
+
           const output = [result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n');
           const summary =
             output ||
@@ -358,16 +410,63 @@ export function createFarmslotPiExtension(
       },
     });
 
+    pi.registerCommand?.('farmslot-task', {
+      description: 'Toggle the live Farmslot active task & checklist widget ([on|off])',
+      handler: (args, ctx) => {
+        const parsed = parseTaskWidgetToggleArg(args);
+        if (parsed === 'invalid') {
+          ctx.ui?.notify?.('Usage: /farmslot-task [on|off]', 'warning');
+          return;
+        }
+        const nextEnabled = parsed === 'toggle' ? !uiController.isTaskWidgetEnabled() : parsed;
+        const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
+        uiController.setTaskWidgetEnabled(nextEnabled, ctx, snapshot);
+
+        if (!nextEnabled) {
+          ctx.ui?.notify?.('Farmslot task widget hidden.', 'info');
+          return;
+        }
+        if (snapshot) {
+          const progress =
+            snapshot.totalSteps > 0
+              ? `${snapshot.completedSteps}/${snapshot.totalSteps} steps`
+              : 'active';
+          ctx.ui?.notify?.(`Farmslot task widget enabled (${progress}).`, 'info');
+        } else {
+          ctx.ui?.notify?.(
+            'Farmslot task widget enabled (no active trusted Farmslot task workspace in cwd).',
+            'info',
+          );
+        }
+      },
+    });
+
+    pi.registerCommand?.('farmslot-stats', {
+      description:
+        'Show live Pi observability stats (tok/s, TTFT, context, cache, cost, active tools, task progress)',
+      handler: (_args, ctx) => {
+        const stats = telemetry.getSnapshot(ctx);
+        const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
+        ctx.ui?.notify?.(formatStatsSnapshot(stats, snapshot), 'info');
+      },
+    });
+
     pi.on('session_start', (_event, ctx) => {
       registerExploreToolIfAllowed(isFlagEnabled(pi));
       pendingPostResetReason = null;
-      const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
-      updateUiStatus(ctx, snapshot);
+      telemetry.reset(ctx.sessionManager?.getEntries?.(), ctx);
+      uiController.mountFooterIfEnabled(ctx);
+      refreshTaskSurface(ctx);
+    });
+
+    pi.on('session_shutdown', () => {
+      uiController.dispose();
     });
 
     pi.on('before_agent_start', (event: PiBeforeAgentStartEvent, ctx) => {
-      const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
-      updateUiStatus(ctx, snapshot);
+      telemetry.syncContextMetadata(ctx);
+      uiController.mountFooterIfEnabled(ctx);
+      const snapshot = refreshTaskSurface(ctx);
       if (!snapshot) {
         delete event.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY];
         return;
@@ -378,9 +477,63 @@ export function createFarmslotPiExtension(
       );
     });
 
+    pi.on('agent_start', (event, ctx) => {
+      telemetry.onAgentStart(event, ctx);
+      uiController.mountFooterIfEnabled(ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('agent_end', (event, ctx) => {
+      telemetry.onAgentEnd(event, ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('turn_start', (event, ctx) => {
+      telemetry.onTurnStart(event, ctx);
+      uiController.mountFooterIfEnabled(ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('message_update', (event, ctx) => {
+      telemetry.onMessageUpdate(event, ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('turn_end', (event, ctx) => {
+      telemetry.onTurnEnd(event, ctx);
+      refreshTaskSurface(ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('tool_execution_start', (event, ctx) => {
+      telemetry.onToolExecutionStart(event, ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('tool_execution_update', (event, ctx) => {
+      telemetry.onToolExecutionUpdate(event, ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('tool_execution_end', (event, ctx) => {
+      telemetry.onToolExecutionEnd(event, ctx);
+      uiController.syncActivityTimer(ctx);
+    });
+
+    pi.on('model_select', (_event, ctx) => {
+      telemetry.syncContextMetadata(ctx);
+      uiController.requestRender();
+    });
+
+    pi.on('thinking_level_select', (_event, ctx) => {
+      telemetry.syncContextMetadata(ctx);
+      uiController.requestRender();
+    });
+
     pi.on('session_compact', (event, ctx) => {
-      const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
-      updateUiStatus(ctx, snapshot);
+      telemetry.syncContextMetadata(ctx);
+      const snapshot = refreshTaskSurface(ctx);
+      uiController.requestRender();
       if (!snapshot) {
         pendingPostResetReason = null;
         return;
@@ -389,8 +542,9 @@ export function createFarmslotPiExtension(
     });
 
     pi.on('session_tree', (_event, ctx) => {
-      const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
-      updateUiStatus(ctx, snapshot);
+      telemetry.syncContextMetadata(ctx);
+      const snapshot = refreshTaskSurface(ctx);
+      uiController.requestRender();
       if (!snapshot) {
         pendingPostResetReason = null;
         return;
@@ -405,8 +559,7 @@ export function createFarmslotPiExtension(
       const reason = pendingPostResetReason;
       pendingPostResetReason = null;
 
-      const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
-      updateUiStatus(ctx, snapshot);
+      const snapshot = refreshTaskSurface(ctx);
       if (!snapshot) return undefined;
 
       const anchor = buildTaskAnchor(snapshot, maxAnchorBytes);
