@@ -227,6 +227,51 @@ try {
   await connected();
   assert.equal(value('location.hash'), '#runs');
   record('macOS relaunch starts a fresh connected client with its saved login and route');
+
+  // Verify real OS signals and programmatic quit exit cleanly without a modal quit sheet.
+  const sigtermPid = pid;
+  process.kill(sigtermPid, 'SIGTERM');
+  await wait(
+    async () => !(await available(port)) && !(await available(inspector)),
+    'SIGTERM clean exit',
+  );
+  assert.throws(
+    () => process.kill(sigtermPid, 0),
+    (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
+  );
+  record('SIGTERM exits cleanly without blocking on a quit confirmation sheet');
+
+  await launch();
+  assert.notEqual(pid, sigtermPid);
+  await connected();
+  assert.equal(value('location.hash'), '#runs');
+  const sigintPid = pid;
+  process.kill(sigintPid, 'SIGINT');
+  await wait(
+    async () => !(await available(port)) && !(await available(inspector)),
+    'SIGINT clean exit',
+  );
+  assert.throws(
+    () => process.kill(sigintPid, 0),
+    (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
+  );
+  record('SIGINT exits cleanly without blocking on a quit confirmation sheet');
+
+  await launch();
+  assert.notEqual(pid, sigintPid);
+  await connected();
+  const programmaticPid = pid;
+  await native('setTimeout(()=>e.app.quit(),50);return true;');
+  await wait(
+    async () => !(await available(port)) && !(await available(inspector)),
+    'programmatic app.quit() clean exit',
+  );
+  assert.throws(
+    () => process.kill(programmaticPid, 0),
+    (error: NodeJS.ErrnoException) => error.code === 'ESRCH',
+  );
+  record('Programmatic app.quit() exits cleanly without blocking on a quit confirmation sheet');
+
   await writeFile(path.join(evidence, 'result.json'), JSON.stringify({ checks }, null, 2));
 } catch (error) {
   console.error(String(error).replaceAll(token, '[redacted]'));

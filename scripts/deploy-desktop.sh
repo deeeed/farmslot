@@ -75,8 +75,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${INSTALL_DIR}" != /* ]]; then
+  INSTALL_DIR="${PWD}/${INSTALL_DIR}"
+fi
 if [[ "${INSTALL_DIR}" != "/" ]]; then
   INSTALL_DIR="${INSTALL_DIR%/}"
+fi
+if [[ -d "${INSTALL_DIR}" ]]; then
+  INSTALL_DIR="$(cd "${INSTALL_DIR}" && pwd)"
 fi
 
 case "${PROFILE}" in
@@ -217,12 +223,30 @@ should_skip_profile() {
 
 find_running_app_pids() {
   local app_path="${1%/}"
-  local binary_prefix="${app_path}/Contents/MacOS/"
-  ps -axo pid=,command= 2>/dev/null | awk -v prefix="${binary_prefix}" -v self="$$" '
+  if [[ "${app_path}" != /* ]]; then
+    app_path="${PWD}/${app_path}"
+  fi
+  local logical_path="${app_path}"
+  local physical_path="${app_path}"
+  if [[ -d "${app_path}" ]]; then
+    logical_path="$(cd "${app_path}" && pwd -L)"
+    physical_path="$(cd "${app_path}" && pwd -P)"
+  fi
+  local logical_prefix="${logical_path}/Contents/MacOS/"
+  local physical_prefix="${physical_path}/Contents/MacOS/"
+  local mac_alias_prefix=""
+  if [[ "${physical_prefix}" == /private/* ]]; then
+    mac_alias_prefix="${physical_prefix#/private}"
+  fi
+  ps -axo pid=,command= 2>/dev/null | awk \
+    -v p1="${logical_prefix}" \
+    -v p2="${physical_prefix}" \
+    -v p3="${mac_alias_prefix}" \
+    -v self="$$" '
     {
       pid = $1
       sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
-      if (pid != self && substr($0, 1, length(prefix)) == prefix) {
+      if (pid != self && (substr($0, 1, length(p1)) == p1 || substr($0, 1, length(p2)) == p2 || (p3 != "" && substr($0, 1, length(p3)) == p3))) {
         print pid
       }
     }

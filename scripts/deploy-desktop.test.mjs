@@ -272,18 +272,21 @@ test('deploy-desktop.sh stop_running_app terminates only the target profile via 
       }
     }
   });
-  const prodExited = once(prodChild, 'exit');
+  const prodExited = once(prodChild, 'exit', { signal: AbortSignal.timeout(5000) });
 
   // Wait until both processes have registered their SIGTERM handlers.
+  let ready = false;
   for (let i = 0; i < 40; i++) {
     try {
       await readFile(prodReady, 'utf8');
       await readFile(devReady, 'utf8');
+      ready = true;
       break;
     } catch {
       await new Promise((resolveWait) => setTimeout(resolveWait, 50));
     }
   }
+  assert.equal(ready, true, 'Fixture processes did not become ready in time');
 
   const scriptSource = await readFile(scriptPath, 'utf8');
   const fnStart = scriptSource.indexOf('find_running_app_pids()');
@@ -291,14 +294,12 @@ test('deploy-desktop.sh stop_running_app terminates only the target profile via 
   assert.ok(fnStart > 0 && fnEnd > fnStart);
   const helpers = scriptSource.slice(fnStart, fnEnd);
 
-  execFileSync('bash', [
-    '-euo',
-    'pipefail',
-    '-c',
-    `${helpers}\nstop_running_app "$1"`,
-    '_',
-    `${prodApp}/`,
-  ]);
+  // Pass a relative path with a trailing slash to verify path resolution before prefix matching.
+  execFileSync(
+    'bash',
+    ['-euo', 'pipefail', '-c', `${helpers}\nstop_running_app "$1"`, '_', './Farmslot.app/'],
+    { cwd: dir, timeout: 10_000 },
+  );
   const [prodCode] = await prodExited;
   assert.equal(prodCode, 0);
   assert.equal(await readFile(prodMarker, 'utf8'), 'sigterm\n');
