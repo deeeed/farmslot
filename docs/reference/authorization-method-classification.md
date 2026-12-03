@@ -338,6 +338,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `slot.action.list`                      | admin                |                                                                                    |
 | `slot.action.run`                       | admin                |                                                                                    |
 | `slot.autoRefresh`                      | admin                |                                                                                    |
+| `slot.captureScreenshot`                | admin                |                                                                                    |
 | `slot.check`                            | admin                |                                                                                    |
 | `slot.cleanup`                          | admin                |                                                                                    |
 | `slot.fixtureRefresh`                   | admin                |                                                                                    |

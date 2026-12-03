@@ -324,6 +324,7 @@ for (const [name, actual, expected] of [
       softRefresh: Methods.SLOT_SOFT_REFRESH,
       reopen: Methods.SLOT_REOPEN,
       autoRefresh: Methods.SLOT_AUTO_REFRESH,
+      captureScreenshot: Methods.SLOT_CAPTURE_SCREENSHOT,
     },
   ],
 ] as const) {

@@ -105,6 +105,7 @@ import {
   type SlotInspectorTab,
   type UnifiedSlotBlockedAlert,
 } from './unified-slot-hud-model';
+import { useSlotLiveScreenshot } from './use-slot-live-screenshot';
 
 const emptyHistory: SlotRunHistoryEntry[] = [];
 const emptyRecipes: RecipeRunArtifactGroup[] = [];
@@ -699,6 +700,12 @@ export function useSlotWorkspaceController() {
     );
   }, [id, router, slot?.branch, slot?.project, slot?.slot]);
 
+  const liveSlotCapture = useSlotLiveScreenshot({
+    slotId: slot?.slot ?? id,
+    runId: unifiedHudModel.runId,
+    enabled: !unifiedHudModel.pinnedHistoricalRun,
+  });
+
   return {
     insets,
     router,
@@ -750,5 +757,6 @@ export function useSlotWorkspaceController() {
     openBlockedAlert,
     startRunOnSlot,
     switchToLiveSlot,
+    liveSlotCapture,
   };
 }

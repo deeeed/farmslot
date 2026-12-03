@@ -311,3 +311,51 @@ test('SlotWorkspaceScreen keeps pinned historical runs read-only without mountin
   pressHandlers.get('companion-slot-historical-live-slot')?.();
   assert.equal(switched, 1);
 });
+
+test('SlotWorkspaceScreen wires liveSlotCapture to NativeConversation in chat mode and inline error + inspector in terminal mode', async () => {
+  pressHandlers.clear();
+  resetCaptured();
+  let dismissed = 0;
+  let openedEvidence = 0;
+  const liveSlotCapture = {
+    capturing: false,
+    capture: null,
+    unavailableReason: 'Browser · CDP :9222 is not reachable.',
+    captureNow: async () => undefined,
+    dismissError: () => {
+      dismissed += 1;
+    },
+    consumeCapture: () => undefined,
+    cancelCapture: () => undefined,
+  };
+
+  controllerState = makeController({
+    conversationMode: 'native',
+    liveSlotCapture,
+  });
+  const { default: SlotWorkspaceScreen } = await import('./SlotWorkspaceScreen');
+  const nativeMarkup = renderToStaticMarkup(React.createElement(SlotWorkspaceScreen));
+
+  assert.equal(captured.nativeProps?.liveSlotCapture, liveSlotCapture);
+  assert.equal(captured.sheetProps?.terminalLiveSlotCapture, undefined);
+  assert.doesNotMatch(nativeMarkup, /data-testid="companion-slot-capture-error"/);
+
+  // In terminal mode, SlotWorkspaceScreen owns the inline error banner and hands capture to SlotInspectorSheet.
+  pressHandlers.clear();
+  resetCaptured();
+  controllerState = makeController({
+    conversationMode: 'terminal',
+    liveSlotCapture,
+    openInspector: (tab?: string) => {
+      if (tab === 'evidence') openedEvidence += 1;
+    },
+  });
+  const terminalMarkup = renderToStaticMarkup(React.createElement(SlotWorkspaceScreen));
+  assert.match(terminalMarkup, /data-testid="companion-slot-capture-error"/);
+  assert.match(terminalMarkup, /Browser · CDP :9222 is not reachable/);
+  assert.equal(captured.sheetProps?.terminalLiveSlotCapture, liveSlotCapture);
+
+  pressHandlers.get('companion-slot-capture-error-evidence')?.();
+  assert.equal(dismissed, 1);
+  assert.equal(openedEvidence, 1);
+});

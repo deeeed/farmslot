@@ -1,0 +1,1 @@
+- feat(node): enhance slot screenshot capture with loopback-validated native fetch/WS CDP capture, PNG/JPEG dimension parsing, Android serial/port aliases, and automatic frame-budget compression.

@@ -1,0 +1,1 @@
+- feat(gateway): add `slot.captureScreenshot` RPC handler resolving Android ADB, iOS Simulator, and browser CDP targets per slot and returning structured image payloads or actionable `unavailableReason`.

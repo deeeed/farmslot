@@ -46,6 +46,7 @@ import {
 } from '../../../lib/artifact-url';
 import { gateReviewHref, HUMAN_GATE_DECISION_TYPE } from '../../../lib/gate-review';
 import { runWorkspacePathnameForStatus } from '../../../lib/legacy-run-route';
+import { toUniversalTargetFromLiveCapture } from '../../../lib/slot-live-screenshot';
 import { summarizeSlotWorkspaceGates } from '../../../lib/slot-workspace';
 import { type fallbackTaskProgressSummary } from '../../../lib/task-progress';
 import { baseStyles, colors, fonts, radii, spacing } from '../../../lib/theme';
@@ -70,6 +71,7 @@ import {
   type SlotInspectorTab,
   type UnifiedSlotHudModel,
 } from '../unified-slot-hud-model';
+import type { SlotLiveScreenshotBridge } from '../use-slot-live-screenshot';
 
 import { healthColor, SlotWorkspaceSection } from './slot-workspace-panels';
 
@@ -111,6 +113,10 @@ export interface SlotInspectorSheetProps {
   artifactAuthHeaders: ArtifactHttpHeaders;
   onSelectRecipeRun: (recipeRunId: string | null) => void;
   onOpenTerminal: () => void;
+  onCaptureScreen?: () => void;
+  capturingScreen?: boolean;
+  /** Passed only when SlotWorkspaceScreen is not in Native Chat mode so this sheet's annotator owns live captures. */
+  terminalLiveSlotCapture?: SlotLiveScreenshotBridge;
 }
 
 /**
@@ -148,6 +154,9 @@ export function SlotInspectorSheet({
   artifactAuthHeaders,
   onSelectRecipeRun,
   onOpenTerminal,
+  onCaptureScreen,
+  capturingScreen = false,
+  terminalLiveSlotCapture,
 }: SlotInspectorSheetProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -200,6 +209,45 @@ export function SlotInspectorSheet({
     commandsReady: connectionStatus === 'connected',
     closeMediaViewer: closeViewer,
   });
+
+  // In terminal mode, open this sheet's single ImageAnnotatorModal for live slot captures.
+  const openedLiveCaptureKeyRef = useRef<string | null>(null);
+  const liveCapture = terminalLiveSlotCapture?.capture ?? null;
+  useEffect(() => {
+    if (!liveCapture) {
+      openedLiveCaptureKeyRef.current = null;
+      return;
+    }
+    const key = `${liveCapture.capturedAt}|${liveCapture.uri}`;
+    if (openedLiveCaptureKeyRef.current === key) return;
+    openedLiveCaptureKeyRef.current = key;
+    annotator.openAnnotator(toUniversalTargetFromLiveCapture(liveCapture));
+  }, [annotator, liveCapture]);
+
+  const effectiveAnnotatorModalProps = useMemo(() => {
+    if (!liveCapture || !terminalLiveSlotCapture) return annotator.modalProps;
+    const base = annotator.modalProps;
+    const clearAfter = () => terminalLiveSlotCapture.cancelCapture();
+    return {
+      ...base,
+      onClose: () => {
+        base.onClose();
+        clearAfter();
+      },
+      onSubmit: base.onSubmit
+        ? async (result: Parameters<NonNullable<typeof base.onSubmit>>[0]) => {
+            await base.onSubmit!(result);
+            clearAfter();
+          }
+        : undefined,
+      onSecondaryAction: base.onSecondaryAction
+        ? async (result: Parameters<NonNullable<typeof base.onSecondaryAction>>[0]) => {
+            await base.onSecondaryAction!(result);
+            clearAfter();
+          }
+        : undefined,
+    };
+  }, [annotator.modalProps, liveCapture, terminalLiveSlotCapture]);
 
   const openVisualUri = useCallback(
     (uri: string) => {
@@ -328,7 +376,7 @@ export function SlotInspectorSheet({
   if (!visible) {
     return (
       <>
-        <ImageAnnotatorModal {...annotator.modalProps} />
+        <ImageAnnotatorModal {...effectiveAnnotatorModalProps} />
         <MediaViewer
           visible={Boolean(viewerItem)}
           uri={viewerItem?.uri ?? null}
@@ -745,6 +793,28 @@ export function SlotInspectorSheet({
 
           {activeTab === 'slot-controls' ? (
             <ScrollView contentContainerStyle={styles.panelScroll}>
+              {!model.pinnedHistoricalRun && onCaptureScreen ? (
+                <Pressable
+                  testID="companion-slot-inspector-capture-screen"
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    capturingScreen
+                      ? `Capturing live screen for ${slotId}`
+                      : `Capture live screen for ${slotId}`
+                  }
+                  disabled={capturingScreen}
+                  style={[styles.captureActionRow, capturingScreen && { opacity: 0.6 }]}
+                  onPress={() => {
+                    onClose();
+                    onCaptureScreen();
+                  }}
+                >
+                  <Ionicons name="camera-outline" size={16} color={colors.accent} />
+                  <Text style={styles.captureActionText}>
+                    {capturingScreen ? 'Capturing live screen…' : 'Capture live screen to annotate'}
+                  </Text>
+                </Pressable>
+              ) : null}
               <SlotWorkspaceSection
                 slotId={slot?.slot ?? slotId}
                 slotCurrentRunId={boundRunId}
@@ -802,7 +872,7 @@ export function SlotInspectorSheet({
         </View>
       </View>
 
-      <ImageAnnotatorModal {...annotator.modalProps} />
+      <ImageAnnotatorModal {...effectiveAnnotatorModalProps} />
       <MediaViewer
         visible={Boolean(viewerItem)}
         uri={viewerItem?.uri ?? null}
@@ -1101,6 +1171,23 @@ const styles = StyleSheet.create({
   annotatePillText: {
     color: colors.accent,
     fontSize: fonts.sizeXs,
+    fontWeight: '800',
+  },
+  captureActionRow: {
+    alignItems: 'center',
+    backgroundColor: colors.accent + '16',
+    borderColor: colors.accent + '55',
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+  },
+  captureActionText: {
+    color: colors.accent,
+    fontSize: fonts.sizeSm,
     fontWeight: '800',
   },
   healthGrid: {

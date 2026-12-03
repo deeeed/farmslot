@@ -369,6 +369,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'slot.action.list': { classification: 'admin' },
   'slot.action.run': { classification: 'admin' },
   'slot.autoRefresh': { classification: 'admin' },
+  'slot.captureScreenshot': { classification: 'admin' },
   'slot.check': { classification: 'admin' },
   'slot.cleanup': { classification: 'admin' },
   'slot.fixtureRefresh': { classification: 'admin' },

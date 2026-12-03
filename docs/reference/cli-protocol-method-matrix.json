@@ -1393,6 +1393,10 @@
       "surface": "typed-command",
       "command": "farmslot slot"
     },
+    "slot.captureScreenshot": {
+      "surface": "rpc-only",
+      "note": "On-demand live slot device/simulator/CDP screenshot capture for Companion annotator and operators."
+    },
     "slot.check": {
       "surface": "typed-command",
       "command": "farmslot slot",

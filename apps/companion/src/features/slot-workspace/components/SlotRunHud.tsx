@@ -16,6 +16,8 @@ export interface SlotRunHudProps {
   onPressBlockedAlert?: (alert: UnifiedSlotBlockedAlert) => void;
   onStartRun?: () => void;
   onSwitchToLiveSlot?: () => void;
+  onCaptureScreen?: () => void;
+  capturingScreen?: boolean;
 }
 
 /**
@@ -34,7 +36,33 @@ export const SlotRunHud = memo(function SlotRunHud({
   onPressBlockedAlert,
   onStartRun,
   onSwitchToLiveSlot,
+  onCaptureScreen,
+  capturingScreen = false,
 }: SlotRunHudProps) {
+  const capturePill =
+    !model.pinnedHistoricalRun && onCaptureScreen ? (
+      <Pressable
+        testID="companion-slot-hud-capture"
+        accessibilityRole="button"
+        accessibilityLabel={
+          capturingScreen
+            ? `Capturing live screen for ${model.slotId}`
+            : `Capture live screen for ${model.slotId}`
+        }
+        accessibilityState={{ disabled: capturingScreen, busy: capturingScreen }}
+        disabled={capturingScreen}
+        style={[styles.captureChip, capturingScreen && styles.captureChipBusy]}
+        onPress={onCaptureScreen}
+      >
+        <Ionicons
+          name={capturingScreen ? 'ellipsis-horizontal' : 'camera-outline'}
+          size={13}
+          color={colors.accent}
+        />
+        <Text style={styles.captureChipText}>{capturingScreen ? 'Capturing…' : 'Screen'}</Text>
+      </Pressable>
+    ) : null;
+
   if (model.mode === 'idle') {
     const inspectTab: SlotInspectorTab = model.pinnedHistoricalRun
       ? model.defaultSheetTab
@@ -63,6 +91,7 @@ export const SlotRunHud = memo(function SlotRunHud({
             ) : null}
           </Pressable>
           <View style={styles.actionsCluster}>
+            {capturePill}
             {model.pinnedHistoricalRun && onSwitchToLiveSlot ? (
               <Pressable
                 testID="companion-slot-hud-live-slot"
@@ -138,6 +167,7 @@ export const SlotRunHud = memo(function SlotRunHud({
         </Pressable>
 
         <View style={styles.actionsCluster}>
+          {capturePill}
           <Pressable
             testID="companion-slot-hud-evidence"
             accessibilityRole="button"
@@ -322,6 +352,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexShrink: 0,
     gap: spacing.xs + 2,
+  },
+  captureChip: {
+    alignItems: 'center',
+    backgroundColor: colors.bgCard,
+    borderColor: colors.accent + '55',
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 4,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 3,
+  },
+  captureChipBusy: {
+    opacity: 0.65,
+  },
+  captureChipText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
   },
   evidenceChip: {
     backgroundColor: colors.bgCard,

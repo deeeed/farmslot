@@ -179,6 +179,7 @@ import {
   type SlotActionListParams,
   type SlotActionRunParams,
   type SlotAutoRefreshParams,
+  type SlotCaptureScreenshotParams,
   type SlotCheckParams,
   type SlotCleanupParams,
   type SlotFixtureRefreshParams,
@@ -525,6 +526,7 @@ import {
 import { searchQuery } from '../methods/search.js';
 import {
   slotAutoRefresh,
+  slotCaptureScreenshot,
   slotCheck,
   slotFixtureRefresh,
   slotMonitor,
@@ -1044,6 +1046,8 @@ async function routeAuthorizedMethod(
       return slotReopen(p as SlotReopenParams, emit);
     case Methods.SLOT_AUTO_REFRESH:
       return slotAutoRefresh(p as SlotAutoRefreshParams);
+    case Methods.SLOT_CAPTURE_SCREENSHOT:
+      return slotCaptureScreenshot(p as SlotCaptureScreenshotParams);
     case Methods.SLOT_CLEANUP:
       return slotCleanup(p as SlotCleanupParams);
     case Methods.SLOT_PREPARE_STATUS:

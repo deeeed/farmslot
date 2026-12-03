@@ -1,3 +1,4 @@
+export { resolveSlotScreenshotTarget, slotCaptureScreenshot } from './capture-screenshot.js';
 export { slotCheck } from './check.js';
 export { slotOpenEditor } from './editor.js';
 export { slotFixtureRefresh } from './fixtures.js';

@@ -19,6 +19,7 @@ import { resolveNativePickerSessionRoute } from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
+import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
 
 import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
 import { NativeConversationScreen } from './NativeConversationScreen';
@@ -93,6 +94,8 @@ export function NativeConversation({
   hideRunProgressStrip = false,
   suppressSharedViewSelection = false,
   forceReadOnly = false,
+  liveSlotCapture,
+  onOpenSlotEvidence,
 }: {
   params: NativeConversationParams;
   embedded?: boolean;
@@ -100,6 +103,8 @@ export function NativeConversation({
   hideRunProgressStrip?: boolean;
   suppressSharedViewSelection?: boolean;
   forceReadOnly?: boolean;
+  liveSlotCapture?: SlotLiveScreenshotBridge;
+  onOpenSlotEvidence?: () => void;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -281,6 +286,8 @@ export function NativeConversation({
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
           onNewSessionHere={handleNewSessionHere}
+          liveSlotCapture={liveSlotCapture}
+          onOpenSlotEvidence={onOpenSlotEvidence}
         />
         <MediaViewer
           visible={Boolean(openedMediaItem && openedMediaUri)}
