@@ -282,13 +282,14 @@ export function buildCompanionMachineCopilotDraft(machine: MachineHealth): strin
 export function queueCompanionCopilotDraft(
   workspaceKey: string | null | undefined,
   draft: string,
+  maxLength = MAX_COMPANION_COPILOT_DRAFT_LENGTH,
 ): string {
   const id = `ch-${nextHandoffSeq++}-${Math.random().toString(36).slice(2, 8)}`;
   const normalizedWorkspaceKey = workspaceKey ?? '';
   pendingHandoffs.set(id, {
     workspaceKey: normalizedWorkspaceKey,
     authorityEpoch: authorityEpochFromWorkspaceKey(normalizedWorkspaceKey),
-    draft: capCompanionDraft(draft),
+    draft: capCompanionDraft(draft, maxLength),
   });
   while (pendingHandoffs.size > MAX_QUEUED_HANDOFFS) {
     const oldest = pendingHandoffs.keys().next().value;
@@ -339,8 +340,9 @@ export function pruneCompanionCopilotDraftsForAuthority(
 export function copilotHandoffRoute(
   draft: string,
   workspaceKey?: string | null,
+  maxLength = MAX_COMPANION_COPILOT_DRAFT_LENGTH,
 ): CopilotHandoffRoute {
-  const handoffId = queueCompanionCopilotDraft(workspaceKey, draft);
+  const handoffId = queueCompanionCopilotDraft(workspaceKey, draft, maxLength);
   return {
     pathname: '/(tabs)/copilot' as const,
     params: { handoffId },

@@ -69,10 +69,53 @@ mock.module('./components/NativeSessionSetup', {
 mock.module('./components/NativeTimelineCard', {
   namedExports: { NativePendingMessageCard: () => null, NativeTimelineCard: () => null },
 });
+const capturedAnnotatorState: {
+  attachmentStripProps: {
+    attachments?: readonly import('../../lib/native-attachments').CompanionDraftAttachment[];
+    onAnnotate?: (
+      attachment: import('../../lib/native-attachments').CompanionDraftAttachment,
+    ) => void;
+  } | null;
+  imageAnnotatorProps: {
+    visible?: boolean;
+    target?: import('../../lib/universal-visual-feedback').UniversalImageTarget | null;
+    primaryActionLabel?: string;
+    onSubmit?: (
+      result: import('../visual-review/components/ImageAnnotatorModal').ImageAnnotatorModalResult,
+    ) => void;
+    onClose?: () => void;
+  } | null;
+} = {
+  attachmentStripProps: null,
+  imageAnnotatorProps: null,
+};
+
+function resetCapturedAnnotatorState(): void {
+  capturedAnnotatorState.attachmentStripProps = null;
+  capturedAnnotatorState.imageAnnotatorProps = null;
+}
+
 mock.module('./components/NativeAttachmentBar', {
   namedExports: {
     NativeAttachmentPickerModal: () => null,
-    NativeAttachmentPreviewStrip: () => null,
+    NativeAttachmentPreviewStrip: (
+      props: NonNullable<typeof capturedAnnotatorState.attachmentStripProps>,
+    ) => {
+      capturedAnnotatorState.attachmentStripProps = props;
+      return React.createElement('div', { 'data-testid': 'mock-attachment-strip' });
+    },
+  },
+});
+mock.module('../visual-review/components/ImageAnnotatorModal', {
+  namedExports: {
+    ImageAnnotatorModal: (
+      props: NonNullable<typeof capturedAnnotatorState.imageAnnotatorProps>,
+    ) => {
+      capturedAnnotatorState.imageAnnotatorProps = props;
+      return props.visible
+        ? React.createElement('div', { 'data-testid': 'mock-image-annotator-modal' })
+        : null;
+    },
   },
 });
 
@@ -771,4 +814,49 @@ test('native session picker badges Co-Pilot session and routes its tap to Co-Pil
   pressHandlers.get('companion-native-session-copilot-sess-1')?.();
   assert.equal(pendingCopilotOpens, 0);
   assert.deepEqual(pendingSelectedIds, []);
+});
+
+test('composer wires attachment onAnnotate and ImageAnnotatorModal appends formatted feedback to draft', async () => {
+  resetCapturedAnnotatorState();
+  const drafts: string[] = [];
+  const imageAttachment: import('../../lib/native-attachments').CompanionDraftAttachment = {
+    attachmentId: 'att-img-1',
+    filename: 'checkout.png',
+    mimeType: 'image/png',
+    kind: 'image',
+    byteLength: 1024,
+    base64: 'iVBORw0KGgo=',
+    previewUri: 'file:///tmp/checkout.png',
+    status: 'uploaded',
+    progress: 1,
+  };
+
+  await renderConversation(
+    'idle',
+    {
+      draft: 'Check layout on iPhone SE.',
+      attachments: [imageAttachment],
+    },
+    {
+      actions: {
+        setDraft: (value: string) => drafts.push(value),
+      },
+    },
+  );
+
+  assert.ok(capturedAnnotatorState.attachmentStripProps?.onAnnotate);
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.visible, false);
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionLabel, 'Add to draft');
+
+  // Submitting formatted visual feedback appends cleanly to the existing composer draft
+  capturedAnnotatorState.imageAnnotatorProps?.onSubmit?.({
+    markdown:
+      '### Visual feedback: `checkout.png`\n\n**Annotations:**\n1. **Point** `(x=0.50, y=0.20)` — Move CTA up',
+    workerMessage: 'Operator visual feedback',
+    annotations: [],
+    overallNote: '',
+  });
+  assert.deepEqual(drafts, [
+    'Check layout on iPhone SE.\n\n### Visual feedback: `checkout.png`\n\n**Annotations:**\n1. **Point** `(x=0.50, y=0.20)` — Move CTA up',
+  ]);
 });

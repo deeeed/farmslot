@@ -146,6 +146,7 @@ export function AnnotationCanvas({
   onAdd,
   onSelect,
   onMove,
+  onImageDimensions,
 }: {
   capture: VisualReviewCaptureView;
   annotations: VisualReviewAnnotation[];
@@ -156,6 +157,7 @@ export function AnnotationCanvas({
   onAdd: (input: VisualReviewAnnotationInput) => void;
   onSelect: (annotationId: string) => void;
   onMove: (annotationId: string, delta: { x: number; y: number }) => void;
+  onImageDimensions?: (size: { width: number; height: number }) => void;
 }) {
   const windowSize = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState(0);
@@ -163,26 +165,37 @@ export function AnnotationCanvas({
   const [imageError, setImageError] = useState<string | null>(null);
   const [draftRect, setDraftRect] = useState<Rect | null>(null);
   const areaStart = useRef<{ x: number; y: number } | null>(null);
+  const onImageDimensionsRef = useRef(onImageDimensions);
+  onImageDimensionsRef.current = onImageDimensions;
   const { uri, headers } = capture.image;
 
   useEffect(() => {
     setImageError(null);
     if (capture.width && capture.height) {
-      setMeasured({ width: capture.width, height: capture.height });
+      const size = { width: capture.width, height: capture.height };
+      setMeasured(size);
+      onImageDimensionsRef.current?.(size);
       return;
     }
     setMeasured(null);
     let active = true;
-    Image.getSizeWithHeaders(
-      uri,
-      headers ?? {},
-      (width, height) => {
-        if (active) setMeasured({ width, height });
-      },
-      (error) => {
-        if (active) setImageError(`Could not load ${capture.artifactPath}: ${String(error)}`);
-      },
+    const onSuccess = (width: number, height: number) => {
+      if (!active) return;
+      const size = { width, height };
+      setMeasured(size);
+      onImageDimensionsRef.current?.(size);
+    };
+    const onFailure = (error: unknown) => {
+      if (active) setImageError(`Could not load ${capture.artifactPath}: ${String(error)}`);
+    };
+    const useHeaders = Boolean(
+      headers && Object.keys(headers).length > 0 && /^https?:\/\//i.test(uri),
     );
+    if (useHeaders) {
+      Image.getSizeWithHeaders(uri, headers!, onSuccess, onFailure);
+    } else {
+      Image.getSize(uri, onSuccess, onFailure);
+    }
     return () => {
       active = false;
     };

@@ -75,6 +75,15 @@ import {
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
 import { isCopilotNativeSession } from '../../lib/sessions-screen';
 import { colors } from '../../lib/theme';
+import {
+  appendVisualFeedbackToDraft,
+  resolveAttachmentImageUri,
+  type UniversalImageTarget,
+} from '../../lib/universal-visual-feedback';
+import {
+  ImageAnnotatorModal,
+  type ImageAnnotatorModalResult,
+} from '../visual-review/components/ImageAnnotatorModal';
 
 import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
 import {
@@ -471,6 +480,31 @@ export function NativeConversationScreen({
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [annotatingAttachmentId, setAnnotatingAttachmentId] = useState<string | null>(null);
+  const annotatingAttachment = useMemo(
+    () =>
+      annotatingAttachmentId
+        ? (vm.attachments?.find((item) => item.attachmentId === annotatingAttachmentId) ?? null)
+        : null,
+    [annotatingAttachmentId, vm.attachments],
+  );
+  const annotatorTarget = useMemo<UniversalImageTarget | null>(() => {
+    if (!annotatingAttachment) return null;
+    const uri = resolveAttachmentImageUri(annotatingAttachment);
+    if (!uri) return null;
+    return { uri, label: annotatingAttachment.filename };
+  }, [annotatingAttachment]);
+  const handleApplyVisualFeedback = useCallback(
+    (result: ImageAnnotatorModalResult) => {
+      if (slashNotice) setSlashNotice('');
+      actions.setDraft(appendVisualFeedbackToDraft(vm.draft, result.markdown));
+      setAnnotatingAttachmentId(null);
+    },
+    [actions, slashNotice, vm.draft],
+  );
+  useEffect(() => {
+    setAnnotatingAttachmentId(null);
+  }, [cardSessionScope]);
   const composerVisible = selected && !vm.resume.available;
   const composerEditable = vm.writable && !vm.busy && !vm.pending;
   const slashMatches = useMemo(
@@ -557,7 +591,7 @@ export function NativeConversationScreen({
     composerVisible,
     canSendInput: vm.canSendInput,
     hasUploadingAttachments,
-    attachModalOpen: attachOpen,
+    attachModalOpen: attachOpen || Boolean(annotatorTarget),
     focused: vm.focused,
     onApplyDraft: actions.setDraft,
     onAutoSendDraft: (nextDraft) => actions.send(undefined, nextDraft),
@@ -1055,6 +1089,11 @@ export function NativeConversationScreen({
               attachments={vm.attachments}
               onRemove={actions.removeAttachment}
               onRetry={actions.retryAttachment}
+              onAnnotate={
+                composerEditable
+                  ? (attachment) => setAnnotatingAttachmentId(attachment.attachmentId)
+                  : undefined
+              }
             />
           ) : null}
           {vm.multimodal && !vm.multimodal.supported && vm.session ? (
@@ -1068,6 +1107,13 @@ export function NativeConversationScreen({
             existingCount={vm.attachments?.length ?? 0}
             onClose={() => setAttachOpen(false)}
             onAttach={actions.addAttachment}
+          />
+          <ImageAnnotatorModal
+            visible={Boolean(annotatorTarget)}
+            target={annotatorTarget}
+            primaryActionLabel="Add to draft"
+            onSubmit={handleApplyVisualFeedback}
+            onClose={() => setAnnotatingAttachmentId(null)}
           />
           {slashMatches.length > 0 ? (
             <NativeSlashCommandBar

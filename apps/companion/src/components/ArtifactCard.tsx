@@ -25,6 +25,7 @@ interface ArtifactCardProps {
   /** The manifest digest: a held copy plays from the device, offline too. */
   sha256?: string;
   onPressImage?: () => void;
+  onAnnotateImage?: () => void;
   onPressVideo?: () => void;
   onPressDocument?: () => void;
   documentLabel?: string;
@@ -51,6 +52,7 @@ export function ArtifactCard({
   sizeBytes,
   sha256,
   onPressImage,
+  onAnnotateImage,
   onPressVideo,
   onPressDocument,
   documentLabel,
@@ -68,13 +70,26 @@ export function ArtifactCard({
   return (
     <View style={[styles.card, { width: thumbSize }]}>
       {mediaType === 'image' && (
-        <Pressable onPress={onPressImage}>
-          <Image
-            source={imageSource}
-            style={[styles.thumbnail, { height: thumbSize * 0.75 }]}
-            resizeMode="cover"
-          />
-        </Pressable>
+        <View>
+          <Pressable onPress={onPressImage}>
+            <Image
+              source={imageSource}
+              style={[styles.thumbnail, { height: thumbSize * 0.75 }]}
+              resizeMode="cover"
+            />
+          </Pressable>
+          {onAnnotateImage ? (
+            <Pressable
+              testID={`companion-artifact-annotate-${path}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Annotate ${filename}`}
+              style={styles.videoOpenButton}
+              onPress={onAnnotateImage}
+            >
+              <Text style={styles.videoOpenText}>Annotate</Text>
+            </Pressable>
+          ) : null}
+        </View>
       )}
       {mediaType === 'video' && (
         <VideoPlayer

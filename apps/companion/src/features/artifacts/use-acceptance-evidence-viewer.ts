@@ -124,6 +124,7 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
         mediaType: item.mediaType,
         authHeaders,
         path: item.path,
+        bundleDigest: input.bundleDigest,
         evidenceModel: acceptance.evidenceModel ?? undefined,
         evidenceKey: acceptance.evidenceKey,
         resolveArtifactUrl,
@@ -141,6 +142,7 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
       acceptance.evidenceModel,
       acceptance.recipeRunId,
       authHeaders,
+      input.bundleDigest,
       criterionId,
       decisionId,
       resolveArtifactUrl,
@@ -159,6 +161,10 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
           ? `${evidencePath} is not evidence for ${criterionId}`
           : null));
 
+  const dismiss = useCallback(() => {
+    setOpen(false);
+  }, []);
+
   const close = useCallback(() => {
     setOpen(false);
     if (router.canGoBack()) router.back();
@@ -170,6 +176,7 @@ export function useAcceptanceEvidenceViewer(input: AcceptanceEvidenceViewerInput
     review,
     initialIndex: viewer?.initialIndex ?? 0,
     error,
+    dismiss,
     close,
   };
 }
