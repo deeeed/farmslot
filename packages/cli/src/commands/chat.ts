@@ -931,6 +931,7 @@ async function launchChatTui(
     let copilot: CopilotRuntimeSession | undefined;
     let unavailableExecutionNodes: NativeSessionListResult['unavailableExecutionNodes'];
     const slotBySessionKey = new Map<string, string>();
+    const taskBySessionKey = new Map<string, string>();
     const targetingCopilotAlias = Boolean(initialTarget && isCopilotTargetAlias(initialTarget));
     const loadInitialCopilot = (): Promise<CopilotRuntimeSession | undefined> => {
       if (targetingCopilotAlias) return resolveCopilotForAlias(connection);
@@ -952,14 +953,26 @@ async function launchChatTui(
       copilot = copilotRuntime;
       unavailableExecutionNodes = inventory.unavailableExecutionNodes;
       const scopeToSlot = new Map<string, string>();
+      const scopeToTask = new Map<string, string>();
       for (const item of catalog?.contexts ?? []) {
+        const scopeKey = chatSessionScopeKey(item.executionNodeId, item.cwd);
         if (item.slotId) {
-          scopeToSlot.set(chatSessionScopeKey(item.executionNodeId, item.cwd), item.slotId);
+          scopeToSlot.set(scopeKey, item.slotId);
+        }
+        const ctxTask =
+          item.project?.trim() ||
+          (item.label && item.label !== item.slotId ? item.label.trim() : '');
+        if (ctxTask) {
+          scopeToTask.set(scopeKey, ctxTask);
         }
       }
       for (const item of sessions) {
-        const slot = scopeToSlot.get(chatSessionScopeKey(item.executionNodeId, item.cwd));
-        if (slot) slotBySessionKey.set(`${item.executionNodeId}:${item.id}`, slot);
+        const scopeKey = chatSessionScopeKey(item.executionNodeId, item.cwd);
+        const sessionKey = `${item.executionNodeId}:${item.id}`;
+        const slot = scopeToSlot.get(scopeKey);
+        if (slot) slotBySessionKey.set(sessionKey, slot);
+        const task = scopeToTask.get(scopeKey);
+        if (task) taskBySessionKey.set(sessionKey, task);
       }
     } catch (err) {
       if ((err as { code?: string })?.code === 'CHAT_COPILOT_STATUS_UNAVAILABLE') {
@@ -1039,6 +1052,7 @@ async function launchChatTui(
       initialFocusCopilot,
       executionNodeId: options.node,
       slotBySessionKey,
+      taskBySessionKey,
     });
   } finally {
     // Closing the terminal client NEVER stops the gateway-owned runner session.

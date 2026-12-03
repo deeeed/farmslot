@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
-import { stripTerminalSequences, type Terminal, Text } from '@earendil-works/pi-tui';
+import { stripTerminalSequences, type Terminal, Text, visibleWidth } from '@earendil-works/pi-tui';
 
 import {
   type CopilotRuntimeSession,
   type EventFrame,
   Events,
+  formatChoiceCardReply,
+  formatConfirmCardReply,
+  formatDispatchCardReply,
+  formatReviewGateCardReply,
+  type InteractiveChoiceCard,
+  type InteractiveConfirmCard,
+  type InteractiveDiffCard,
+  type InteractiveDispatchCard,
+  type InteractiveMediaCard,
+  type InteractiveNavigateCard,
+  type InteractiveReviewGateCard,
+  type InteractiveVisualCard,
   Methods,
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
@@ -16,7 +31,23 @@ import {
 
 import type { GatewayConnection } from '../gateway-client.js';
 
+import {
+  type ChatCardUiAction,
+  ChatInteractiveCardComponent,
+  createVisualCardExportStore,
+  exportVisualCardHtml,
+  resolveBrowserOpenCommand,
+} from './chat-interactive-cards.js';
 import { type ChatPiTuiHandle, type ChatPiTuiOptions, startChatPiTui } from './chat-pi-tui.js';
+import { createChatSlashAutocompleteProvider } from './chat-pi-tui-components.js';
+import {
+  ChatTelemetryTracker,
+  computeEventBasedTurnTelemetry,
+  findActiveRunningTool,
+  formatElapsedDuration,
+  formatTokensPerSecond,
+  formatTtft,
+} from './chat-telemetry.js';
 import {
   buildChatHeaderViewModel,
   buildChatPickerEntries,
@@ -1452,4 +1483,1124 @@ test('pi-tui ignores Kitty key releases, gates approval keys on composer focus, 
   assert.match(compactScreen, /line-five/u);
   compactHandle.detach();
   await compactHandle.done;
+});
+
+function cardFence(card: unknown): string {
+  return ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
+}
+
+test('ChatInteractiveCardComponent renders all 8 farmslot-card kinds safely at narrow and wide widths with mouse hit zones', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-visual-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const choiceCard: InteractiveChoiceCard = {
+    version: 1,
+    kind: 'choice',
+    id: 'ch-1',
+    title: 'Select deployment target',
+    detail: 'Pick where to roll out first.',
+    questions: [
+      {
+        id: 'env',
+        prompt: 'Target environment?',
+        options: [
+          { label: 'Staging', description: 'Verify smoke tests first', recommended: true },
+          { label: 'Production', badge: 'live' },
+        ],
+      },
+    ],
+  };
+  const confirmCard: InteractiveConfirmCard = {
+    version: 1,
+    kind: 'confirm',
+    id: 'cf-1',
+    title: 'Publish CLI package',
+    severity: 'warning',
+    steps: ['Run workspace tests', 'Publish @farmslot/cli to npm'],
+    confirmLabel: 'Publish now',
+    cancelLabel: 'Hold off',
+  };
+  const dispatchCard: InteractiveDispatchCard = {
+    version: 1,
+    kind: 'dispatch',
+    id: 'dp-1',
+    title: 'Launch PR review worker',
+    project: 'farmslot',
+    task: 'PR #2710',
+    flow: 'review-pr',
+    machine: 'macpro',
+    runner: 'codex',
+    model: 'gpt-5.4',
+  };
+  const reviewGateCard: InteractiveReviewGateCard = {
+    version: 1,
+    kind: 'review-gate',
+    id: 'rg-1',
+    title: 'Ready to publish PR #2710',
+    runId: 'run-abc123',
+    decisionId: 'dec-99',
+    ticket: 'F420',
+    costLabel: '$0.18',
+    statusBadge: 'awaiting-review',
+    claims: [
+      { id: 'c1', label: 'Unit tests green', verdict: 'proven' },
+      { id: 'c2', label: 'Visual check', verdict: 'awaiting-review' },
+    ],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-changes', label: 'Request changes', tone: 'danger' },
+    ],
+  };
+  const diffCard: InteractiveDiffCard = {
+    version: 1,
+    kind: 'diff',
+    id: 'df-1',
+    title: 'TUI card changes',
+    summary: { filesChanged: 2, additions: 42, deletions: 7 },
+    files: [
+      {
+        path: 'packages/cli/src/tui/chat-pi-tui.ts',
+        status: 'modified',
+        additions: 30,
+        deletions: 7,
+        snippet: '@@ -10,3 +10,4 @@\n-old line\n+new line\n context',
+      },
+      {
+        path: 'packages/cli/src/tui/chat-interactive-cards.ts',
+        status: 'added',
+        additions: 12,
+        deletions: 0,
+      },
+    ],
+  };
+  const visualCard: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-arch',
+    title: 'Streaming Pipeline Architecture',
+    summary: 'Data flow from gateway delta frames to pi-tui components.',
+    height: 420,
+    annotatable: true,
+    html: '<svg viewBox="0 0 200 80"><rect width="200" height="80" fill="#12121a"/><text x="10" y="40">Flow</text></svg><script>alert(1)</script>',
+  };
+  const mediaCard: InteractiveMediaCard = {
+    version: 1,
+    kind: 'media',
+    id: 'med-1',
+    title: 'Recorded Evidence',
+    items: [
+      {
+        kind: 'image',
+        label: 'Before screenshot',
+        caption: 'Initial state',
+        runId: 'run-abc123',
+        artifactPath: 'evidence/before.png',
+      },
+      {
+        kind: 'video',
+        label: 'Walkthrough clip',
+        runId: 'run-abc123',
+        artifactPath: 'evidence/demo.mp4',
+      },
+    ],
+  };
+  const navigateCard: InteractiveNavigateCard = {
+    version: 1,
+    kind: 'navigate',
+    id: 'nav-1',
+    title: 'Jump to Run Details',
+    links: [
+      {
+        label: 'Open Evidence Tab',
+        description: 'Inspect screenshots & logs',
+        target: { view: 'run', runId: 'run-abc123', tab: 'evidence' },
+      },
+      {
+        label: 'Fleet Slot fs-1',
+        target: { view: 'slot', slotId: 'fs-1', tab: 'diff' },
+      },
+    ],
+  };
+
+  const exported = exportVisualCardHtml(visualCard, { cardKey: 'k-vis', dir });
+  assert.ok(exported.filePath.startsWith(dir));
+  assert.ok(exported.fileUrl.startsWith('file://'));
+  const writtenHtml = readFileSync(exported.filePath, 'utf8');
+  assert.match(writtenHtml, /Content-Security-Policy/u);
+  assert.match(writtenHtml, /<svg viewBox="0 0 200 80">/u);
+  assert.doesNotMatch(writtenHtml, /alert\(1\)/u);
+  if (process.platform !== 'win32') {
+    const mode = statSync(exported.filePath).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
+
+  const allCards = [
+    choiceCard,
+    confirmCard,
+    dispatchCard,
+    reviewGateCard,
+    diffCard,
+    visualCard,
+    mediaCard,
+    navigateCard,
+  ] as const;
+
+  // Verify ultra-narrow (10, 16), narrow (44), and wide (120) terminal widths NEVER overflow.
+  for (const width of [10, 16, 44, 120]) {
+    for (const card of allCards) {
+      const actions: ChatCardUiAction[] = [];
+      const comp = new ChatInteractiveCardComponent({
+        card,
+        cardKey: `test:${card.kind}`,
+        phase: 'open',
+        isActive: true,
+        gatewayUrl: 'ws://macpro.local:7801/ws',
+        diffExpanded: card.kind === 'diff',
+        visualExport: card.kind === 'visual' ? exported : undefined,
+        onAction: (a) => actions.push(a),
+      });
+      const lines = comp.render(width);
+      assert.ok(lines.length >= 2, `card ${card.kind} should render at width ${width}`);
+      for (const line of lines) {
+        assert.ok(
+          visibleWidth(line) <= width,
+          `card ${card.kind} exceeded width ${width}: ${visibleWidth(line)}`,
+        );
+      }
+      if (width < 44) continue;
+      const plain = stripTerminalSequences(lines.join('\n'));
+      assert.match(plain, new RegExp(card.title.slice(0, 12), 'u'));
+      if (card.kind === 'visual') {
+        assert.match(plain, /\[VISUAL\]/u);
+        assert.match(plain, /height: 420px/u);
+        assert.match(plain, /\[o\] Open in browser/u);
+        assert.ok(
+          lines.join('\n').includes('\x1b]8;;file://'),
+          'visual card must emit OSC-8 file:// link',
+        );
+      }
+      if (card.kind === 'diff') {
+        assert.match(plain, /\+42/u);
+        assert.match(plain, /-7/u);
+        assert.match(plain, /\+new line/u);
+      }
+      if (card.kind === 'media' || card.kind === 'navigate') {
+        assert.ok(
+          lines.join('\n').includes('\x1b]8;;http://macpro.local:7801/'),
+          `${card.kind} card must emit OSC-8 gateway link`,
+        );
+      }
+      // Verify mouse click on action row triggers callback.
+      const clickRow = lines.findIndex((l) => {
+        const s = stripTerminalSequences(l);
+        return (
+          s.includes('[1]') ||
+          s.includes('[1/y]') ||
+          s.includes('[y]') ||
+          s.includes('[o]') ||
+          s.includes('[d]')
+        );
+      });
+      assert.ok(clickRow >= 0, `card ${card.kind} should have clickable row`);
+      const rowText = stripTerminalSequences(lines[clickRow]!);
+      const clickX = Math.max(4, rowText.indexOf('[') + 1);
+      const pressRes = comp.handleMouse({
+        type: 'press',
+        button: 'left',
+        x: clickX,
+        y: clickRow,
+        screenX: clickX,
+        screenY: clickRow,
+        width,
+        height: lines.length,
+        shift: false,
+        ctrl: false,
+        alt: false,
+      });
+      assert.equal(pressRes?.handled, true);
+      comp.handleMouse({
+        type: 'click',
+        button: 'left',
+        x: clickX,
+        y: clickRow,
+        screenX: clickX,
+        screenY: clickRow,
+        width,
+        height: lines.length,
+        shift: false,
+        ctrl: false,
+        alt: false,
+      });
+      assert.equal(actions.length, 1, `card ${card.kind} click should emit 1 action`);
+    }
+  }
+});
+
+test('pi-tui handles interactive choice, confirm, dispatch, review-gate, diff, and visual cards with Command Center reply parity and strict shortcut priority', async (t) => {
+  const visualDir = mkdtempSync(join(tmpdir(), 'farmslot-chat-vis-'));
+  t.after(() => rmSync(visualDir, { recursive: true, force: true }));
+
+  const session = makeSession({ name: 'cards-demo', state: 'idle' });
+  const sentTexts: string[] = [];
+  const approvalCalls: Array<{ requestId: string; decision: string }> = [];
+  const openedTargets: string[] = [];
+  let failOpen = false;
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  let seq = 0;
+
+  const choiceCard: InteractiveChoiceCard = {
+    version: 1,
+    kind: 'choice',
+    id: 'ch-live',
+    title: 'Choose runtime',
+    questions: [
+      {
+        id: 'runtime',
+        prompt: 'Which runtime?',
+        options: [{ label: 'Node 22' }, { label: 'Node 24' }],
+      },
+    ],
+  };
+  const confirmCard: InteractiveConfirmCard = {
+    version: 1,
+    kind: 'confirm',
+    id: 'cf-live',
+    title: 'Deploy gateway',
+    steps: ['Build workspace', 'Restart service'],
+    confirmLabel: 'Deploy',
+    cancelLabel: 'Abort',
+  };
+  const dispatchCard: InteractiveDispatchCard = {
+    version: 1,
+    kind: 'dispatch',
+    id: 'dp-live',
+    title: 'Dispatch QA run',
+    project: 'farmslot',
+    task: 'PR #2710',
+    flow: 'qa',
+    slot: 'fs-1',
+  };
+  const reviewGateCard: InteractiveReviewGateCard = {
+    version: 1,
+    kind: 'review-gate',
+    id: 'rg-live',
+    title: 'Ship PR #2710',
+    runId: 'run-777',
+    decisionId: 'dec-77',
+    claims: [{ id: 'c1', label: 'All tests pass', verdict: 'proven' }],
+    actions: [
+      { id: 'approve', label: 'Approve', tone: 'primary' },
+      { id: 'request-changes', label: 'Request changes', tone: 'danger' },
+    ],
+  };
+  const diffCard: InteractiveDiffCard = {
+    version: 1,
+    kind: 'diff',
+    id: 'df-live',
+    title: 'Patch summary',
+    summary: { filesChanged: 1, additions: 5, deletions: 2 },
+    files: [
+      {
+        path: 'src/index.ts',
+        status: 'modified',
+        additions: 5,
+        deletions: 2,
+        snippet: '@@ -1,2 +1,2 @@\n-const a = 1;\n+const a = 2;',
+      },
+    ],
+  };
+  const visualCard: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-live',
+    title: 'Architecture Diagram',
+    summary: 'Live card flow',
+    height: 320,
+    annotatable: true,
+    html: '<svg><circle cx="20" cy="20" r="10"/></svg>',
+  };
+
+  const pushAssistantTurn = (
+    commandId: string,
+    text: string,
+    pendingRequests: NativeSessionEvent[] = [],
+  ): void => {
+    seq += 1;
+    const ev: NativeSessionEvent = {
+      sessionId: session.id,
+      sequence: seq,
+      generation: session.generation,
+      at: '2026-12-03T00:00:05Z',
+      type: 'text.delta',
+      commandId,
+      text,
+    };
+    const delta: NativeSessionDeltaPayload = {
+      subscriptionId: `sub-${session.id}`,
+      kind: 'delta',
+      cursor: {
+        executionNodeId: 'local',
+        hostGeneration: 'h1',
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: seq,
+      },
+      page: {
+        cursor: seq,
+        session,
+        events: [ev],
+        pendingRequests,
+      },
+    };
+    emitEvent?.({ type: 'event', event: Events.NATIVE_SESSION_DELTA, payload: delta });
+  };
+
+  const connection: GatewayConnection = {
+    call: async <T>(method: string, params?: unknown): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        seq = 1;
+        return makeSubscribeResult(session, [
+          {
+            sessionId: session.id,
+            sequence: 1,
+            generation: session.generation,
+            at: '2026-12-03T00:00:01Z',
+            type: 'text.delta',
+            commandId: 't-choice',
+            text: `Pick one:\n${cardFence(choiceCard)}`,
+          },
+        ]) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_SEND) {
+        const p = params as { commandId: string; text: string };
+        sentTexts.push(p.text);
+        return { commandId: p.commandId, submitted: true, accepted: true, state: 'accepted' } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_RESPOND) {
+        const p = params as { requestId: string; decision: string };
+        approvalCalls.push(p);
+        return { responded: true } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_CATALOG) {
+        return {
+          runners: [
+            {
+              runner: 'claude',
+              models: ['claude-sonnet-4-6', 'claude-opus-4-6'],
+              defaultModel: 'claude-sonnet-4-6',
+              modes: ['default'],
+            },
+          ],
+          contexts: [],
+        } as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    onEvent(handler) {
+      emitEvent = handler;
+      return () => {
+        emitEvent = undefined;
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const terminal = new VirtualTerminal(110, 36);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://macpro.local:7801/ws',
+    initialSession: session,
+    terminal,
+    visualCardDir: visualDir,
+    openExternal: async (target) => {
+      openedTargets.push(target);
+      if (failOpen) return { ok: false, error: 'xdg-open not found' };
+      return { ok: true };
+    },
+  });
+
+  // 1. Choice card renders bordered box; typing '1 item' on an empty composer MUST NOT be stolen!
+  await waitForScreen(handle, /\[CHOICE\]/u);
+  terminal.type('1 item');
+  terminal.send('\r');
+  await waitForScreen(handle, /accepted/u);
+  assert.equal(sentTexts.at(-1), '1 item');
+
+  // Enter explicit Card Focus via Tab -> shows indicator, Esc exits back to composer; Tab + '2' submits!
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: choice · Esc to type\]/u);
+  terminal.send('\x1b');
+  await waitForScreen(handle, /returned to composer/u);
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: choice · Esc to type\]/u);
+  terminal.send('2');
+  await waitForScreen(handle, /Node 24/u);
+  assert.equal(sentTexts.at(-1), formatChoiceCardReply(choiceCard, { runtime: ['Node 24'] }));
+
+  // 2. Native approval.requested STRICTLY outranks active confirm card (both keyboard & mouse & /card)!
+  const pendingApproval: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 99,
+    generation: session.generation,
+    at: '2026-12-03T00:00:06Z',
+    type: 'approval.requested',
+    request: { id: 'req-native-1', title: 'Run rm -rf build' },
+  };
+  pushAssistantTurn('t-confirm', cardFence(confirmCard), [pendingApproval]);
+  await waitForScreen(handle, /Approval required: Run rm -rf build/u);
+  const sentBeforeApproval = sentTexts.length;
+  // Attempt clicking the confirm card button via SGR mouse sequence while native approval is active!
+  const screenLines = handle.tui.getScreenLines().map((l) => stripTerminalSequences(l));
+  const confirmBtnRow = screenLines.findIndex((l) => l.includes('[y] Confirm · Deploy'));
+  assert.ok(
+    confirmBtnRow >= 0,
+    'expected [y] Confirm · Deploy button on screen for mouse guard test',
+  );
+  const col = screenLines[confirmBtnRow]!.indexOf('[y] Confirm · Deploy') + 2;
+  const row1 = confirmBtnRow + 1;
+  terminal.send(`\x1b[<0;${col};${row1}M`);
+  terminal.send(`\x1b[<0;${col};${row1}m`);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    sentTexts.length,
+    sentBeforeApproval,
+    'mouse click on card must not bypass active native approval',
+  );
+  terminal.send('y');
+  await waitForScreen(handle, /approved request/u);
+  assert.equal(approvalCalls.length, 1);
+  assert.equal(approvalCalls[0]!.requestId, 'req-native-1');
+  assert.equal(
+    sentTexts.length,
+    sentBeforeApproval,
+    'native approval must block confirm card hotkey',
+  );
+
+  // Clear pending approval, verify typing "no instead" is NOT swallowed, then Ctrl+K + 'y' confirms!
+  pushAssistantTurn('t-confirm', '', []);
+  await new Promise((r) => setTimeout(r, 20));
+  terminal.type('no instead');
+  terminal.send('\r');
+  await waitForScreen(handle, /accepted/u);
+  assert.equal(sentTexts.at(-1), 'no instead');
+
+  terminal.send('\x0b'); // Ctrl+K enters Card Focus
+  await waitForScreen(handle, /\[Card Focus: confirm · Esc to type\]/u);
+  terminal.send('y');
+  await waitForScreen(handle, /Deploy \(accepted\)/u);
+  assert.equal(sentTexts.at(-1), formatConfirmCardReply(confirmCard, { decision: 'confirm' }));
+
+  // 3. Dispatch card: stray Enter on empty composer MUST NOT dispatch; Card Focus + 'y' dispatches!
+  pushAssistantTurn('t-dispatch', cardFence(dispatchCard));
+  await waitForScreen(handle, /\[DISPATCH\]/u);
+  const sentBeforeStrayEnter = sentTexts.length;
+  terminal.send('\r');
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(sentTexts.length, sentBeforeStrayEnter, 'stray Enter must not dispatch');
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: dispatch · Esc to type\]/u);
+  terminal.send('y');
+  await waitForScreen(handle, /PR #2710/u);
+  assert.equal(
+    sentTexts.at(-1),
+    formatDispatchCardReply(dispatchCard, {
+      project: 'farmslot',
+      task: 'PR #2710',
+      flow: 'qa',
+      slot: 'fs-1',
+    }),
+  );
+
+  // 4. Review-gate card: typing "yeah wait" on empty composer is NOT swallowed; Card Focus + '2' submits!
+  pushAssistantTurn('t-gate', cardFence(reviewGateCard));
+  await waitForScreen(handle, /\[REVIEW-GATE\]/u);
+  terminal.type('yeah wait');
+  terminal.send('\r');
+  await waitForScreen(handle, /accepted/u);
+  assert.equal(sentTexts.at(-1), 'yeah wait');
+
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: review-gate · Esc to type\]/u);
+  terminal.send('2');
+  await waitForScreen(handle, /Request changes \(accepted\)/u);
+  assert.equal(
+    sentTexts.at(-1),
+    formatReviewGateCardReply(reviewGateCard, {
+      actionId: 'request-changes',
+      actionLabel: 'Request changes',
+    }),
+  );
+
+  // 5. Diff card: typing "does this work" is NOT swallowed; Card Focus + 'd' toggles hunks, /diff collapses!
+  pushAssistantTurn('t-diff', cardFence(diffCard));
+  await waitForScreen(handle, /\[DIFF\]/u);
+  assert.doesNotMatch(screenText(handle), /const a = 2;/u);
+  terminal.type('does this work');
+  terminal.send('\r');
+  await waitForScreen(handle, /accepted/u);
+  assert.equal(sentTexts.at(-1), 'does this work');
+  assert.doesNotMatch(screenText(handle), /const a = 2;/u);
+
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: diff · Esc to type\]/u);
+  terminal.send('d');
+  await waitForScreen(handle, /const a = 2;/u);
+  terminal.send('\x1b');
+  await waitForScreen(handle, /returned to composer/u);
+  terminal.type('/diff');
+  terminal.send('\r');
+  await waitForScreen(handle, /collapsed diff hunks/u);
+
+  // 6. Visual card: typing "ok thanks" is NOT swallowed; Card Focus + 'o' opens browser; detach cleans temp dir!
+  pushAssistantTurn('t-visual', cardFence(visualCard));
+  await waitForScreen(handle, /\[VISUAL\]/u);
+  terminal.type('ok thanks');
+  terminal.send('\r');
+  await waitForScreen(handle, /accepted/u);
+  assert.equal(sentTexts.at(-1), 'ok thanks');
+  assert.equal(openedTargets.length, 0, 'typing "ok thanks" must not open visual card');
+
+  terminal.send('\t');
+  await waitForScreen(handle, /\[Card Focus: visual · Esc to type\]/u);
+  terminal.send('o');
+  await waitForScreen(handle, /opened visual card in browser/u);
+  assert.equal(openedTargets.length, 1);
+  const exportedVisualPath = openedTargets[0]!;
+  assert.ok(exportedVisualPath.startsWith(visualDir));
+  assert.match(readFileSync(exportedVisualPath, 'utf8'), /<circle cx="20" cy="20" r="10"/u);
+  terminal.send('\x1b');
+  await waitForScreen(handle, /returned to composer/u);
+
+  failOpen = true;
+  terminal.type('/open');
+  terminal.send('\r');
+  await waitForScreen(handle, /visual HTML saved \(xdg-open not found\)/u);
+
+  // 7. /model slash command reports current runner/model and catalog models.
+  terminal.type('/model');
+  terminal.send('\r');
+  await waitForScreen(handle, /Model: claude\/claude-sonnet-4-6/u);
+  assert.match(screenText(handle), /claude-opus-4-6/u);
+
+  handle.detach();
+  await handle.done;
+  assert.equal(
+    existsSync(exportedVisualPath),
+    false,
+    'private visual card temp directory must be cleaned up on TUI detach',
+  );
+});
+
+test('live telemetry tracks streaming tok/s, TTFT, active tool elapsed timer, task context badge, and new slash autocomplete commands', async (t) => {
+  // Unit assertions on slash command parsing & autocomplete
+  assert.deepEqual(parseChatComposerInput('/open'), { kind: 'open' });
+  assert.deepEqual(parseChatComposerInput('/open 2'), { kind: 'open', index: 2 });
+  assert.deepEqual(parseChatComposerInput('/card 1'), { kind: 'card', arg: '1' });
+  assert.deepEqual(parseChatComposerInput('/diff'), { kind: 'diff' });
+  assert.deepEqual(parseChatComposerInput('/model list'), { kind: 'model', arg: 'list' });
+
+  const provider = createChatSlashAutocompleteProvider();
+  const signal = new AbortController().signal;
+  const openSuggestions = await provider.getSuggestions(['/op'], 0, 3, { signal });
+  assert.ok(openSuggestions?.items.some((i) => i.value === 'open'));
+  const cardSuggestions = await provider.getSuggestions(['/ca'], 0, 3, { signal });
+  assert.ok(cardSuggestions?.items.some((i) => i.value === 'card'));
+  const modelSuggestions = await provider.getSuggestions(['/mo'], 0, 3, { signal });
+  assert.ok(modelSuggestions?.items.some((i) => i.value === 'model'));
+
+  // Unit assertions on telemetry formatting & tracker
+  assert.equal(formatTokensPerSecond(74.4), '⚡ 74 tok/s');
+  assert.equal(formatTokensPerSecond(6.25), '⚡ 6.3 tok/s');
+  assert.equal(formatTtft(320), 'TTFT 320ms');
+  assert.equal(formatTtft(1450), 'TTFT 1.5s');
+  assert.equal(formatElapsedDuration(6400), '6.4s');
+  assert.equal(formatElapsedDuration(72_000), '1m12s');
+
+  const session = makeSession({
+    name: 'telemetry-live',
+    state: 'running',
+    workerLeaseId: 'lease-12345678',
+  });
+  let clockMs = Date.parse('2026-12-03T00:00:00.000Z');
+  const tracker = new ChatTelemetryTracker(() => clockMs);
+  const baseEvents: NativeSessionEvent[] = [
+    {
+      sessionId: session.id,
+      sequence: 1,
+      generation: session.generation,
+      at: '2026-12-03T00:00:00.000Z',
+      type: 'command.submitted',
+      commandId: 'cmd-t1',
+      text: 'Run build',
+    },
+  ];
+  tracker.observeEvents(baseEvents);
+  clockMs += 500;
+  const delta1: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 2,
+    generation: session.generation,
+    at: '2026-12-03T00:00:00.500Z',
+    type: 'text.delta',
+    commandId: 'cmd-t1',
+    text: 'a'.repeat(160), // 40 est tokens
+  };
+  tracker.observeEvents([...baseEvents, delta1]);
+  clockMs += 500;
+  const delta2: NativeSessionEvent = {
+    sessionId: session.id,
+    sequence: 3,
+    generation: session.generation,
+    at: '2026-12-03T00:00:01.000Z',
+    type: 'text.delta',
+    commandId: 'cmd-t1',
+    text: 'b'.repeat(160), // +40 est tokens -> 80 tokens over 0.5s = 160 tok/s
+  };
+  tracker.observeEvents([...baseEvents, delta1, delta2]);
+  const metrics = computeEventBasedTurnTelemetry([...baseEvents, delta1, delta2], true);
+  assert.equal(metrics.ttftMs, 500);
+  assert.ok((metrics.tokensPerSecond ?? 0) > 50);
+
+  // End-to-end pi-tui render of tok/s, TTFT, running tool elapsed timer, and task context badge.
+  let emitEvent: ((frame: EventFrame) => void) | undefined;
+  const toolStartIso = '2026-12-03T00:00:00.000Z';
+  let uiClockMs = Date.parse('2026-12-03T00:00:06.400Z');
+  const connection: GatewayConnection = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return makeSubscribeResult(session, [
+          {
+            sessionId: session.id,
+            sequence: 1,
+            generation: session.generation,
+            at: toolStartIso,
+            type: 'command.submitted',
+            commandId: 'c-live',
+            text: 'Run tests',
+          },
+          {
+            sessionId: session.id,
+            sequence: 2,
+            generation: session.generation,
+            at: '2026-12-03T00:00:00.800Z',
+            type: 'text.delta',
+            commandId: 'c-live',
+            text: 'Running test suite now...',
+          },
+          {
+            sessionId: session.id,
+            sequence: 3,
+            generation: session.generation,
+            at: toolStartIso,
+            type: 'tool.started',
+            commandId: 'c-live',
+            nativeId: 'tool-1',
+            tool: { name: 'Bash', command: 'yarn test', status: 'running' },
+          },
+          {
+            sessionId: session.id,
+            sequence: 4,
+            generation: session.generation,
+            at: '2026-12-03T00:00:01.800Z',
+            type: 'turn.usage',
+            commandId: 'c-live',
+            usage: { tokensPerSecond: 74, outputTokens: 120 },
+          },
+        ]) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    onEvent(handler) {
+      emitEvent = handler;
+      return () => {
+        emitEvent = undefined;
+      };
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const terminal = new VirtualTerminal(130, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://test:1',
+    initialSession: session,
+    slotBySessionKey: new Map([[`${session.executionNodeId}:${session.id}`, 'fs-2']]),
+    taskBySessionKey: new Map([[`${session.executionNodeId}:${session.id}`, 'farmslot']]),
+    terminal,
+    now: () => uiClockMs,
+  });
+
+  const liveScreen = await waitForScreen(handle, /⏳ Bash 6\.4s/u);
+  assert.match(liveScreen, /⚡ 74 tok\/s/u);
+  assert.match(liveScreen, /TTFT 800ms/u);
+  assert.match(liveScreen, /\[fs-2\]/u);
+  assert.match(liveScreen, /\[farmslot\]/u);
+
+  // Transition tool + turn to completed -> running tool timer clears cleanly while last-turn tok/s remains.
+  emitEvent?.({
+    type: 'event',
+    event: Events.NATIVE_SESSION_DELTA,
+    payload: {
+      subscriptionId: `sub-${session.id}`,
+      kind: 'delta',
+      cursor: {
+        executionNodeId: 'local',
+        hostGeneration: 'h1',
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: 6,
+      },
+      page: {
+        cursor: 6,
+        session: { ...session, state: 'idle' },
+        events: [
+          {
+            sessionId: session.id,
+            sequence: 5,
+            generation: session.generation,
+            at: '2026-12-03T00:00:07.000Z',
+            type: 'tool.completed',
+            commandId: 'c-live',
+            nativeId: 'tool-1',
+            tool: { name: 'Bash', status: 'completed' },
+          },
+          {
+            sessionId: session.id,
+            sequence: 6,
+            generation: session.generation,
+            at: '2026-12-03T00:00:07.500Z',
+            type: 'turn.completed',
+            commandId: 'c-live',
+            status: 'completed',
+          },
+        ],
+        pendingRequests: [],
+      },
+    } satisfies NativeSessionDeltaPayload,
+  });
+
+  const idleScreen = await waitForScreen(handle, /● idle/u);
+  assert.doesNotMatch(idleScreen, /⏳ Bash/u);
+  assert.match(idleScreen, /⚡ 74 tok\/s/u);
+
+  handle.detach();
+  await handle.done;
+});
+
+test('visual export store creates 0700 private dir, exclusive 0600 unique files, cleans up on dispose, and win32 opener avoids cmd.exe', (t) => {
+  const parent = mkdtempSync(join(tmpdir(), 'farmslot-vis-parent-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+
+  const store = createVisualCardExportStore(parent);
+  const visual: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-sec',
+    title: 'Security Check',
+    annotatable: true,
+    html: '<div>Safe visual</div>',
+  };
+
+  const first = store.exportCard(visual, { cardKey: 'c1' });
+  const second = store.exportCard(visual, { cardKey: 'c1' });
+  assert.notEqual(first.filePath, second.filePath, 'repeated exports must use unique wx filenames');
+  assert.equal(first.dir, second.dir);
+  assert.ok(first.dir.startsWith(parent));
+  assert.notEqual(first.dir, parent, 'must create isolated mkdtempSync subdir inside parent');
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(first.dir).mode & 0o777, 0o700);
+    assert.equal(statSync(first.filePath).mode & 0o777, 0o600);
+    assert.equal(statSync(second.filePath).mode & 0o777, 0o600);
+  }
+
+  const privateDir = store.getDir()!;
+  assert.equal(existsSync(privateDir), true);
+  store.dispose();
+  assert.equal(existsSync(privateDir), false, 'dispose must clean up private temp directory');
+  assert.equal(store.getDir(), undefined);
+
+  // Windows opener must NEVER invoke cmd.exe on URLs containing `&`.
+  const ampUrl = 'http://macpro.local:7801/api/run-artifact?runId=r1&path=a.png&v=abc';
+  assert.deepEqual(resolveBrowserOpenCommand(ampUrl, 'win32'), {
+    command: 'rundll32.exe',
+    args: ['url.dll,FileProtocolHandler', ampUrl],
+  });
+  assert.deepEqual(resolveBrowserOpenCommand(ampUrl, 'darwin'), {
+    command: 'open',
+    args: [ampUrl],
+  });
+  assert.deepEqual(resolveBrowserOpenCommand(ampUrl, 'linux'), {
+    command: 'xdg-open',
+    args: [ampUrl],
+  });
+});
+
+test('telemetry ignores orphaned running tools on interrupted/idle turns and resets cleanly on generation change or sequence reset', async (t) => {
+  // 1. Interrupted turn with an uncompleted tool must NOT report an active running tool or tick timer.
+  const interruptedTurn = [
+    {
+      commandId: 'c1',
+      assistantText: '',
+      tools: [
+        {
+          nativeId: 't-orphan',
+          name: 'Bash',
+          status: 'running',
+          startedAt: '2026-12-03T00:00:00.000Z',
+        },
+      ],
+      errors: [],
+      status: 'interrupted' as const,
+    },
+  ];
+  assert.equal(
+    findActiveRunningTool(interruptedTurn, Date.parse('2026-12-03T00:00:10.000Z'), true),
+    undefined,
+  );
+  // Even a turn marked running must not report activeTool when session is idle (`isRunning === false`).
+  const runningTurn = [{ ...interruptedTurn[0]!, status: 'running' as const }];
+  assert.equal(
+    findActiveRunningTool(runningTurn, Date.parse('2026-12-03T00:00:10.000Z'), false),
+    undefined,
+  );
+
+  // 2. Generation change & sequence reset (seq 50 -> seq 1, 2, 3 on gen-2) must reset tracker so live tok/s works.
+  let clockMs = Date.parse('2026-12-03T00:01:00.000Z');
+  const tracker = new ChatTelemetryTracker(() => clockMs);
+  const gen1Events: NativeSessionEvent[] = [
+    {
+      sessionId: 's1',
+      sequence: 50,
+      generation: 'gen-1',
+      at: '2026-12-03T00:00:50.000Z',
+      type: 'turn.completed',
+      commandId: 'old-cmd',
+      status: 'completed',
+    },
+  ];
+  tracker.observeEvents(gen1Events);
+
+  // Generation rolls to gen-2 and sequence resets to 1..3.
+  const gen2Start: NativeSessionEvent = {
+    sessionId: 's1',
+    sequence: 1,
+    generation: 'gen-2',
+    at: '2026-12-03T00:01:00.000Z',
+    type: 'command.submitted',
+    commandId: 'new-cmd',
+    text: 'hello',
+  };
+  tracker.observeEvents([gen2Start]);
+  clockMs += 400;
+  const gen2Delta1: NativeSessionEvent = {
+    sessionId: 's1',
+    sequence: 2,
+    generation: 'gen-2',
+    at: '2026-12-03T00:01:00.400Z',
+    type: 'text.delta',
+    commandId: 'new-cmd',
+    text: 'x'.repeat(160),
+  };
+  tracker.observeEvents([gen2Start, gen2Delta1]);
+  clockMs += 500;
+  const gen2Delta2: NativeSessionEvent = {
+    sessionId: 's1',
+    sequence: 3,
+    generation: 'gen-2',
+    at: '2026-12-03T00:01:00.900Z',
+    type: 'text.delta',
+    commandId: 'new-cmd',
+    text: 'y'.repeat(160),
+  };
+  tracker.observeEvents([gen2Start, gen2Delta1, gen2Delta2]);
+
+  const liveMetrics = tracker.getTelemetry(
+    [gen2Start, gen2Delta1, gen2Delta2],
+    [
+      {
+        commandId: 'new-cmd',
+        assistantText: 'x'.repeat(160) + 'y'.repeat(160),
+        tools: [],
+        errors: [],
+        status: 'running',
+      },
+    ],
+    true,
+  );
+  assert.equal(liveMetrics.isStreaming, true);
+  assert.equal(liveMetrics.ttftMs, 400);
+  assert.ok((liveMetrics.tokensPerSecond ?? 0) > 100);
+
+  // 3. Verify /card on media card forwards bundleDigest/decisionId scope consistently and orphaned tool in interrupted turn renders no ⏳ timer.
+  const session = makeSession({ name: 'scope-and-orphan', state: 'idle' });
+  const opened: string[] = [];
+  const mediaCard: InteractiveMediaCard = {
+    version: 1,
+    kind: 'media',
+    id: 'med-scope',
+    title: 'Scoped Evidence',
+    items: [
+      {
+        kind: 'image',
+        label: 'Shot 1',
+        runId: 'run-9',
+        artifactPath: 'evidence/s1.png',
+      },
+    ],
+    openTarget: {
+      view: 'run',
+      runId: 'run-9',
+      tab: 'evidence',
+      decisionId: 'dec-scoped',
+      bundleDigest: 'a'.repeat(64),
+    },
+  };
+  const mediaCardNoOpenTarget: InteractiveMediaCard = {
+    version: 1,
+    kind: 'media',
+    id: 'med-direct',
+    title: 'Direct Media',
+    items: [
+      {
+        kind: 'image',
+        label: 'Shot 2',
+        runId: 'run-9',
+        artifactPath: 'evidence/s2.png',
+        decisionId: 'dec-item',
+        bundleDigest: 'b'.repeat(64),
+      },
+    ],
+  };
+  const connection: GatewayConnection = {
+    call: async <T>(method: string): Promise<T> => {
+      if (method === Methods.NATIVE_SESSION_SUBSCRIBE) {
+        return makeSubscribeResult(session, [
+          {
+            sessionId: session.id,
+            sequence: 1,
+            generation: session.generation,
+            at: '2026-12-03T00:00:01.000Z',
+            type: 'tool.started',
+            commandId: 'c-interrupted',
+            nativeId: 't-orphan',
+            tool: { name: 'Bash', command: 'sleep 99', status: 'running' },
+          },
+          {
+            sessionId: session.id,
+            sequence: 2,
+            generation: session.generation,
+            at: '2026-12-03T00:00:02.000Z',
+            type: 'turn.completed',
+            commandId: 'c-interrupted',
+            status: 'interrupted',
+          },
+          {
+            sessionId: session.id,
+            sequence: 3,
+            generation: session.generation,
+            at: '2026-12-03T00:00:03.000Z',
+            type: 'text.delta',
+            commandId: 'c-media',
+            text: `${cardFence(mediaCard)}\n${cardFence(mediaCardNoOpenTarget)}`,
+          },
+        ]) as T;
+      }
+      if (method === Methods.NATIVE_SESSION_UNSUBSCRIBE) return { ok: true } as T;
+      throw new Error(`Unexpected RPC: ${method}`);
+    },
+    onEvent() {
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    close() {},
+  };
+
+  const term = new VirtualTerminal(110, 32);
+  const handle = startTrackedChatPiTui(t, {
+    connection,
+    gatewayUrl: 'ws://macpro.local:7801/ws',
+    initialSession: session,
+    terminal: term,
+    openExternal: async (url) => {
+      opened.push(url);
+      return { ok: true };
+    },
+  });
+
+  const screen = await waitForScreen(handle, /Direct Media/u);
+  assert.doesNotMatch(
+    screen,
+    /⏳ Bash/u,
+    'interrupted orphaned tool must not show live elapsed timer',
+  );
+
+  term.type('/card open');
+  term.send('\r');
+  await waitForScreen(handle, /opened Direct Media/u);
+  assert.equal(opened.length, 1);
+  assert.match(opened[0]!, /decisionId=dec-item/u);
+  assert.match(opened[0]!, new RegExp(`bundleDigest=${'b'.repeat(64)}`, 'u'));
+
+  handle.detach();
+  await handle.done;
+});
+
+test('ChatTelemetryTracker tracks first turn live after seeding on an empty initial snapshot', () => {
+  let now = 1_000;
+  const tracker = new ChatTelemetryTracker(() => now);
+  tracker.observeEvents([]);
+
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 'sess-empty-1',
+      sequence: 1,
+      generation: 'gen-1',
+      at: '',
+      type: 'command.submitted',
+      commandId: 'c-first',
+      text: 'hello',
+    },
+  ];
+  now = 1_100;
+  tracker.observeEvents(events);
+
+  now = 1_450;
+  events.push({
+    sessionId: 'sess-empty-1',
+    sequence: 2,
+    generation: 'gen-1',
+    at: '',
+    type: 'text.delta',
+    commandId: 'c-first',
+    text: 'a'.repeat(40),
+  });
+  tracker.observeEvents(events);
+
+  now = 1_950;
+  events.push({
+    sessionId: 'sess-empty-1',
+    sequence: 3,
+    generation: 'gen-1',
+    at: '',
+    type: 'text.delta',
+    commandId: 'c-first',
+    text: 'b'.repeat(80),
+  });
+  tracker.observeEvents(events);
+
+  const live = tracker.getTelemetry(events, [], true);
+  assert.equal(live.isStreaming, true);
+  assert.equal(live.ttftMs, 350);
+  assert.ok((live.tokensPerSecond ?? 0) > 10, `expected live tok/s, got ${live.tokensPerSecond}`);
 });

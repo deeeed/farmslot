@@ -1270,3 +1270,99 @@ test('fail closed on copilot.status error, require confirmed bootstrap on starti
   assert.equal(startCalled, true);
   assert.equal(confirmed.session.copilotStatus, 'running');
 });
+
+test('formatInteractiveCardsPlainText summarizes all 8 card kinds and projectChatTurns tracks tool timestamps', () => {
+  const fence = (card: unknown) => ['```farmslot-card', JSON.stringify(card), '```'].join('\n');
+  const allKindsText = [
+    fence({
+      version: 1,
+      kind: 'visual',
+      id: 'v1',
+      title: 'Pipeline Map',
+      summary: 'Gateway to TUI flow',
+      height: 400,
+      annotatable: true,
+      html: '<svg><rect width="10" height="10"/></svg>',
+    }),
+    fence({
+      version: 1,
+      kind: 'media',
+      id: 'm1',
+      title: 'Evidence Pack',
+      items: [
+        {
+          kind: 'image',
+          label: 'Home screen',
+          caption: 'After fix',
+          runId: 'run-1',
+          artifactPath: 'shots/home.png',
+        },
+      ],
+    }),
+    fence({
+      version: 1,
+      kind: 'review-gate',
+      id: 'rg1',
+      title: 'Release Gate',
+      runId: 'run-1',
+      ticket: 'F420',
+      statusBadge: 'ready',
+      costLabel: '$0.12',
+      claims: [{ id: 'c1', label: 'Tests pass', verdict: 'proven' }],
+      actions: [
+        { id: 'approve', label: 'Approve', tone: 'primary' },
+        { id: 'reject', label: 'Request changes', tone: 'danger' },
+      ],
+    }),
+    fence({
+      version: 1,
+      kind: 'navigate',
+      id: 'n1',
+      title: 'Inspect Run',
+      links: [
+        {
+          label: 'Evidence',
+          description: 'See captures',
+          target: { view: 'run', runId: 'run-1', tab: 'evidence' },
+        },
+      ],
+    }),
+  ].join('\n\n');
+
+  const plain = formatInteractiveCardsPlainText(allKindsText);
+  assert.match(plain, /\[Card: visual\] Pipeline Map/);
+  assert.match(plain, /Gateway to TUI flow/);
+  assert.match(plain, /400px/);
+  assert.match(plain, /\[Card: media\] Evidence Pack/);
+  assert.match(plain, /\[image\] Home screen — After fix \(run-1\/shots\/home\.png\)/);
+  assert.match(plain, /\[Card: review-gate\] Release Gate/);
+  assert.match(plain, /\[proven\] Tests pass/);
+  assert.match(plain, /\[1\] Approve/);
+  assert.match(plain, /\[Card: navigate\] Inspect Run/);
+  assert.match(plain, /-> Evidence \(#run\/run-1\?/);
+
+  const turns = projectChatTurns([
+    {
+      sessionId: 's1',
+      sequence: 1,
+      generation: 'g1',
+      at: '2026-12-03T00:00:01.000Z',
+      type: 'tool.started',
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Bash', command: 'yarn test', status: 'running' },
+    },
+    {
+      sessionId: 's1',
+      sequence: 2,
+      generation: 'g1',
+      at: '2026-12-03T00:00:07.400Z',
+      type: 'tool.completed',
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Bash', status: 'completed' },
+    },
+  ]);
+  assert.equal(turns[0]?.tools[0]?.startedAt, '2026-12-03T00:00:01.000Z');
+  assert.equal(turns[0]?.tools[0]?.completedAt, '2026-12-03T00:00:07.400Z');
+});
