@@ -890,7 +890,7 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
     {
       capturing: false,
       capture: {
-        slotId: 'macwork-mm-1',
+        slotId: 'worker-a-ios-1',
         runId: 'run-77',
         uri: 'file:///tmp/cache/slot-capture-mm-1.png',
         cacheFileUri: 'file:///tmp/cache/slot-capture-mm-1.png',

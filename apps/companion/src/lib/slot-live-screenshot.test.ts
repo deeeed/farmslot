@@ -14,7 +14,7 @@ test('captureLiveSlotScreenshot refuses offline or blank slot with actionable re
   const offline = await captureLiveSlotScreenshot({
     client: null,
     connected: false,
-    slotId: 'macwork-mm-1',
+    slotId: 'worker-a-ios-1',
   });
   assert.equal(offline.ok, false);
   if (!offline.ok) assert.match(offline.unavailableReason, /offline/i);
@@ -42,7 +42,7 @@ test('captureLiveSlotScreenshot invokes slot.captureScreenshot, writes cache fil
           dataBase64: 'iVBORw0KGgo=\n',
           width: 1179,
           height: 2556,
-          targetLabel: 'iOS · mm-1',
+          targetLabel: 'iOS · sim-1',
           source: 'ios',
           capturedAt: '2026-12-03T10:15:30.000Z',
         };
@@ -50,7 +50,7 @@ test('captureLiveSlotScreenshot invokes slot.captureScreenshot, writes cache fil
       },
     },
     connected: true,
-    slotId: 'macwork-mm-1',
+    slotId: 'worker-a-ios-1',
     runId: 'run-42',
     writeCacheFile: async (filename, base64) => {
       written.push({ filename, base64 });
@@ -60,30 +60,30 @@ test('captureLiveSlotScreenshot invokes slot.captureScreenshot, writes cache fil
 
   assert.equal(requests.length, 1);
   assert.equal(requests[0]?.method, Methods.SLOT_CAPTURE_SCREENSHOT);
-  assert.deepEqual(requests[0]?.params, { slotId: 'macwork-mm-1', maxWidth: 1280 });
+  assert.deepEqual(requests[0]?.params, { slotId: 'worker-a-ios-1', maxWidth: 1280 });
   assert.equal(outcome.ok, true);
   if (!outcome.ok) return;
 
   assert.equal(
     outcome.capture.uri,
-    'file:///tmp/cache/slot-capture-macwork-mm-1-ios-20261203101530.png',
+    'file:///tmp/cache/slot-capture-worker-a-ios-1-ios-20261203101530.png',
   );
   assert.equal(outcome.capture.base64, 'iVBORw0KGgo=');
   assert.equal(written.length, 1);
 
   assert.deepEqual(toUniversalTargetFromLiveCapture(outcome.capture), {
-    uri: 'file:///tmp/cache/slot-capture-macwork-mm-1-ios-20261203101530.png',
-    label: 'iOS · mm-1',
+    uri: 'file:///tmp/cache/slot-capture-worker-a-ios-1-ios-20261203101530.png',
+    label: 'iOS · sim-1',
     width: 1179,
     height: 2556,
     runId: 'run-42',
   });
 
   assert.deepEqual(toAttachmentPayloadFromLiveCapture(outcome.capture), {
-    filename: 'slot-capture-macwork-mm-1-ios-20261203101530.png',
+    filename: 'slot-capture-worker-a-ios-1-ios-20261203101530.png',
     mimeType: 'image/png',
     base64: 'iVBORw0KGgo=',
-    previewUri: 'file:///tmp/cache/slot-capture-macwork-mm-1-ios-20261203101530.png',
+    previewUri: 'file:///tmp/cache/slot-capture-worker-a-ios-1-ios-20261203101530.png',
   });
 });
 
@@ -143,7 +143,7 @@ test('captureLiveSlotScreenshot surfaces gateway unavailableReason and maps lega
       },
     },
     connected: true,
-    slotId: 'macwork-mm-1',
+    slotId: 'worker-a-ios-1',
   });
   assert.equal(legacyGateway.ok, false);
   if (!legacyGateway.ok) {
@@ -170,7 +170,7 @@ test('captureLiveSlotScreenshot deletes cache file and marks stale when cancelle
         }) as T,
     },
     connected: true,
-    slotId: 'macpro-emu-1',
+    slotId: 'worker-b-emu-1',
     writeCacheFile: async (filename) => {
       stale = true;
       return `file:///tmp/${filename}`;

@@ -227,7 +227,7 @@ test('CDP screenshot rejects non-loopback target URLs returned by /json', async 
       {
         platform: 'linux',
         fetchJson: async () => [
-          { type: 'page', webSocketDebuggerUrl: 'ws://192.168.1.99:9226/devtools/page/evil' },
+          { type: 'page', webSocketDebuggerUrl: 'ws://198.51.100.10:9226/devtools/page/evil' },
         ],
       },
     ),
