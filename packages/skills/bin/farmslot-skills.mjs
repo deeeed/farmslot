@@ -79,10 +79,25 @@ export function parseArgs(argv) {
     target: '.',
     layouts: [],
     include: [],
+    mode: undefined,
     link: false,
     copy: false,
     force: false,
     json: false,
+  };
+  let modeSource = null;
+
+  const setMode = (mode, source) => {
+    if (mode !== 'copy' && mode !== 'link') {
+      throw new Error(`Invalid value for --mode: ${mode}. Expected: copy or link`);
+    }
+    if (parsed.mode && parsed.mode !== mode) {
+      throw new Error(`Cannot combine ${modeSource} and ${source}`);
+    }
+    parsed.mode = mode;
+    modeSource = source;
+    parsed.link = mode === 'link';
+    parsed.copy = mode === 'copy';
   };
 
   for (let index = 1; index < argv.length; index += 1) {
@@ -104,10 +119,20 @@ export function parseArgs(argv) {
       index += 1;
     } else if (arg.startsWith('--include=')) {
       parsed.include.push(...splitCsv(arg.slice('--include='.length)));
+    } else if (arg === '--mode') {
+      const value = requireOptionValue(argv, index, '--mode');
+      setMode(value, `--mode ${value}`);
+      index += 1;
+    } else if (arg.startsWith('--mode=')) {
+      const value = arg.slice('--mode='.length);
+      if (!value) {
+        throw new Error('Missing value for --mode');
+      }
+      setMode(value, arg);
     } else if (arg === '--link') {
-      parsed.link = true;
+      setMode('link', '--link');
     } else if (arg === '--copy') {
-      parsed.copy = true;
+      setMode('copy', '--copy');
     } else if (arg === '--force') {
       parsed.force = true;
     } else if (arg === '--json') {
@@ -122,10 +147,6 @@ export function parseArgs(argv) {
   parsed.layouts = uniqueStrings(parsed.layouts);
   parsed.include = uniqueStrings(parsed.include);
 
-  if (parsed.link && parsed.copy) {
-    throw new Error('Cannot combine --link and --copy');
-  }
-
   return parsed;
 }
 
@@ -135,7 +156,7 @@ export function usage() {
     '',
     'Commands:',
     '  list                         List bundled skills',
-    '  install                      Install skills into target layout(s) (copy by default; --link for symlinks)',
+    '  install                      Install skills into target layout(s) (copy by default; --link or --mode link for symlinks)',
     '  init                         Alias for install',
     '  sync                         Link skills via relative symlinks, honoring package.json farmslot.skills config, and prune dangling @farmslot/skills symlinks',
     '  check                        Verify installed/linked skills match the current @farmslot/skills package (CI drift check)',
@@ -146,6 +167,7 @@ export function usage() {
     '  --layout <name[,name...]>    Target layout: agents, claude, codex, cursor',
     '  --layouts <a,b>              Comma-separated target layouts (e.g. agents,claude)',
     '  --include <a,b>              Comma-separated skill names (default: all bundled skills)',
+    '  --mode <copy|link>           Installation mode: copy or link (alias for --copy / --link)',
     '  --link                       Install as relative symlinks to @farmslot/skills (default for sync)',
     '  --copy                       Install as file copies (default for install/init)',
     '  --force                      Replace existing non-symlink directories or foreign symlinks',

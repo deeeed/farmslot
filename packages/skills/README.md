@@ -37,16 +37,16 @@ Add scripts and optional layout config in `package.json`:
 }
 ```
 
-- `farmslot-skills sync` creates clean relative symlinks (for example `.agents/skills/project-adopt -> ../../node_modules/@farmslot/skills/skills/project-adopt`) so upgrading `@farmslot/skills` updates every linked skill automatically with zero copy drift, and prunes dangling symlinks previously pointing into `@farmslot/skills/skills/`. Requires a `node_modules` linker (npm, pnpm, or Yarn with `nodeLinker: node-modules`); Yarn Plug'n'Play (PnP) repos should use copy mode instead.
+- `farmslot-skills sync` (or `farmslot-skills install --mode link` / `--link`) creates clean relative symlinks (for example `.agents/skills/project-adopt -> ../../node_modules/@farmslot/skills/skills/project-adopt`) so upgrading `@farmslot/skills` updates every linked skill automatically with zero copy drift, and prunes dangling symlinks previously pointing into `@farmslot/skills/skills/`. Requires a `node_modules` linker (npm, pnpm, or Yarn with `nodeLinker: node-modules`); Yarn Plug'n'Play (PnP) repos should use copy mode instead.
 - `farmslot-skills check` verifies in CI that every installed or linked skill matches the current `@farmslot/skills` package and exits non-zero with a remediation list when skills are missing, broken, or drifted. Declare `farmslot.skills.layouts` in `package.json` (or pass `--layouts`) so CI also detects a removed layout directory.
 - Non-symlink directories and foreign symlinks are never overwritten unless `--force` is passed.
 
 ### Zero-`node_modules` / Copy Install (`npx`)
 
-Install file copies directly into a repo-local agent folder (default mode for `install` / `init`):
+Install file copies directly into a repo-local agent folder (default mode for `install` / `init`; pass `--mode copy` or `--copy` explicitly):
 
 ```bash
-npx --package=@farmslot/skills farmslot-skills install --target . --layout agents
+npx --package=@farmslot/skills farmslot-skills install --mode copy --target . --layout agents
 ```
 
 Install into multiple layouts or install a subset:
@@ -111,12 +111,12 @@ skill owns what to check.
 
 ## Adoption Ladder (L0 → L5)
 
-0. **L0 — Skills only:** install `@farmslot/skills` and sync via `farmslot-skills sync` / `check`.
-1. **L1 — Pack & hooks:** add `projects/<name>-farm/project.json`, slot pool entry, lifecycle hooks, and `ci.local_check`.
-2. **L2 — Agent docs & compaction contract:** canonical `AGENTS.md` + `CLAUDE.md -> AGENTS.md` symlink, task-dir contract, `worker_terminal.requireSignal: true`, and `farmslot-agent` completion flow.
-3. **L3 — Executable recipes:** wire `recipe_action_manifest`, `recipe_doctor`, `recipe_run`, and a starter smoke recipe emitting Recipe Protocol v1 evidence with isolated ports/devices.
-4. **L4 — Execution templates & acceptance:** configure `execution_templates`, per-flow `acceptance.require: true`, and automated review loops.
-5. **L5 — Self-improvement loop:** enable `debrief`, `postRunDebrief: true` on non-read-only templates, `# Learnings v1` checklists, and `vars.knowledge_destination` for domain antipattern curation.
+0. **L0 — Docs/Skills (standalone):** install `@farmslot/skills` (`farmslot-skills sync` / `check` or `--mode copy`), canonical `AGENTS.md` + `CLAUDE.md -> AGENTS.md` symlink, and gitignored task dirs.
+1. **L1 — Basic (`L1 Basic`):** add `projects/<name>-farm/project.json`, bound pool slot (`pool/*.json` with `ssh_user`), lifecycle hooks (`setup`, `preflight`, `health_check`), and `ci.local_check`.
+2. **L2 — Recipes (`L2 Recipes`):** wire `recipe_action_manifest`, `recipe_doctor`, `recipe_run` (or hosted `recipe` provider), `paths.recipe_dir`, and a starter smoke recipe emitting Recipe Protocol v1 evidence with isolated ports/devices.
+3. **L3 — Templates (`L3 Templates`):** configure `execution_templates` + verified `defaults`, `worker_terminal.requireSignal: true`, `acceptance.require: true`, `./mark` flow, and automated review loops.
+4. **L4 — Retros (`L4 Retros`):** configure `debrief.prompt_file` and `postRunDebrief: true` frontmatter on non-read-only execution templates (`dev`, `fix-bug`, `pr-complete`, `qa`).
+5. **L5 — Full Loop (`L5 Full Loop`):** add `# Learnings v1` checklist instructions to primary flow templates (`dev`, `fix-bug`, `pr-complete`) and `vars.knowledge_destination` for domain antipattern curation via `retro-bulk`.
 
 ## Source layout
 

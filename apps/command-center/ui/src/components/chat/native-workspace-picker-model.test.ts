@@ -684,3 +684,190 @@ test('all-unavailable catalogs and list-level unavailableNodes messages surface 
     'must not pick a stale workspace row from an unavailable node',
   );
 });
+
+test('dedupes redundant local node when a connected host node covers identical slot workspaces', async () => {
+  const duplicateMultiNodeCatalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      { executionNodeId: 'local', label: 'local', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'host-a', label: 'host-a', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'host-b', label: 'host-b', homeDirectory: '/Users/operator' },
+    ],
+    contexts: [
+      { executionNodeId: 'local', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'local',
+        cwd: '/Users/operator/dev/farmslot',
+        label: 'host-a-1',
+        project: 'farmslot',
+        slotId: 'host-a-1',
+      },
+      { executionNodeId: 'host-a', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'host-a',
+        cwd: '/Users/operator/dev/farmslot',
+        label: 'host-a-1',
+        project: 'farmslot',
+        slotId: 'host-a-1',
+      },
+      { executionNodeId: 'host-b', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'host-b',
+        cwd: '/Users/operator/dev/companion',
+        label: 'host-b-1',
+        project: 'companion',
+        slotId: 'host-b-1',
+      },
+    ],
+  };
+
+  const choices = nativeLaunchChoices(duplicateMultiNodeCatalog, { projects: [], machines: [] });
+  const nodes = extractNativePickerNodes(choices, duplicateMultiNodeCatalog.executionNodes);
+  assert.deepEqual(
+    nodes.map((node) => node.id),
+    ['host-a', 'host-b'],
+  );
+
+  const allState = resolveNativeNodeSelectionState(nodes, { requestedNodeFilter: 'all' });
+  assert.equal(allState.showNodePills, true);
+  assert.deepEqual(
+    allState.filterPills.map((pill) => ({ id: pill.id, count: pill.count })),
+    [
+      { id: 'all', count: 4 },
+      { id: 'host-a', count: 2 },
+      { id: 'host-b', count: 2 },
+    ],
+  );
+  // All view must not include duplicate `local` rows.
+  assert.equal(filterWorkspaceChoices(choices, allState).length, 4);
+  assert.equal(
+    filterWorkspaceChoices(choices, allState).some((choice) => choice.executionNodeId === 'local'),
+    false,
+  );
+
+  // Rendered picker Workspaces tab count matches deduplicated All pill count and hides local pill.
+  const { picker } = createPickerHarness(duplicateMultiNodeCatalog);
+  await picker.openModal();
+  const html = litText(picker.render());
+  assert.doesNotMatch(html, /data-node-pill=local/);
+  assert.match(html, /data-node-pill=host-a/);
+  assert.match(html, /data-node-pill=host-b/);
+  assert.match(html, /Workspaces[\s\S]*4/);
+
+  // Single-host catalog with redundant local + host-a collapses into single-node auto-select.
+  const singleHostDuplicateCatalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      { executionNodeId: 'local', label: 'local', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'host-a', label: 'host-a', homeDirectory: '/Users/operator' },
+    ],
+    contexts: [
+      { executionNodeId: 'local', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'local',
+        cwd: '/Users/operator/dev/farmslot',
+        label: 'host-a-1',
+        project: 'farmslot',
+        slotId: 'host-a-1',
+      },
+      { executionNodeId: 'host-a', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'host-a',
+        cwd: '/Users/operator/dev/farmslot',
+        label: 'host-a-1',
+        project: 'farmslot',
+        slotId: 'host-a-1',
+      },
+    ],
+  };
+  const singleChoices = nativeLaunchChoices(singleHostDuplicateCatalog, {
+    projects: [],
+    machines: [],
+  });
+  const singleNodes = extractNativePickerNodes(
+    singleChoices,
+    singleHostDuplicateCatalog.executionNodes,
+  );
+  const singleState = resolveNativeNodeSelectionState(singleNodes);
+  assert.equal(singleState.showNodePills, false);
+  assert.equal(singleState.autoSelectedNodeId, 'host-a');
+
+  // Distinct remote node sharing the same homeDirectory username (0 slots) must NOT collapse local.
+  const sameHomeRemoteCatalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      { executionNodeId: 'local', label: 'local', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'remote-box', label: 'remote-box', homeDirectory: '/Users/operator' },
+    ],
+    contexts: [
+      { executionNodeId: 'local', cwd: '/Users/operator', label: 'Home directory' },
+      { executionNodeId: 'remote-box', cwd: '/Users/operator', label: 'Home directory' },
+    ],
+  };
+  const remoteChoices = nativeLaunchChoices(sameHomeRemoteCatalog, {
+    projects: [],
+    machines: [],
+  });
+  const remoteNodes = extractNativePickerNodes(remoteChoices, sameHomeRemoteCatalog.executionNodes);
+  assert.deepEqual(
+    remoteNodes.map((node) => node.id),
+    ['local', 'remote-box'],
+  );
+
+  // Explicit `local` custom folder selection preserves its `local` execution node identity when
+  // opened and confirmed, without silently switching to the named daemon.
+  const orderedDuplicateCatalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      { executionNodeId: 'alpha-remote', label: 'alpha-remote', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'local', label: 'local', homeDirectory: '/Users/operator' },
+      { executionNodeId: 'z-local-host', label: 'z-local-host', homeDirectory: '/Users/operator' },
+    ],
+    contexts: [
+      { executionNodeId: 'alpha-remote', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'alpha-remote',
+        cwd: '/Users/operator/dev/remote-app',
+        label: 'alpha-1',
+        project: 'remote-app',
+        slotId: 'alpha-1',
+      },
+      { executionNodeId: 'local', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'local',
+        cwd: '/Users/operator/dev/local-app',
+        label: 'z-host-1',
+        project: 'local-app',
+        slotId: 'z-host-1',
+      },
+      { executionNodeId: 'z-local-host', cwd: '/Users/operator', label: 'Home directory' },
+      {
+        executionNodeId: 'z-local-host',
+        cwd: '/Users/operator/dev/local-app',
+        label: 'z-host-1',
+        project: 'local-app',
+        slotId: 'z-host-1',
+      },
+    ],
+  };
+  const { picker: customLocalPicker, emitted: customLocalEmitted } =
+    createPickerHarness(orderedDuplicateCatalog);
+  Object.assign(customLocalPicker, {
+    executionNodeId: 'local',
+    cwd: '/Users/operator/scratch/custom-dir',
+    customCwd: true,
+    value: 'custom:local',
+  });
+  await customLocalPicker.openModal('custom');
+  assert.equal(customLocalPicker.customNodeId, 'local');
+  assert.equal(customLocalPicker.customPath, '/Users/operator/scratch/custom-dir');
+  (Reflect.get(customLocalPicker, 'confirmCustomFolder') as () => void).call(customLocalPicker);
+  assert.deepEqual(customLocalEmitted, [
+    {
+      key: 'custom:local',
+      kind: 'custom',
+      executionNodeId: 'local',
+      cwd: '/Users/operator/scratch/custom-dir',
+    },
+  ]);
+});

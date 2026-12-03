@@ -139,7 +139,47 @@ export function expandCustomFolderPath(
   return { path: normalizePath(trimmed) };
 }
 
-export function extractNativePickerNodes(
+function slotWorkspaceSignatureSet(
+  choices: readonly NativeLaunchChoice[],
+  nodeId: string,
+): Set<string> {
+  const signatures = new Set<string>();
+  for (const choice of choices) {
+    if (choice.kind !== 'workspace' || choice.executionNodeId !== nodeId || !choice.slotId) {
+      continue;
+    }
+    signatures.add(`${choice.slotId}\0${normalizePath(choice.cwd)}`);
+  }
+  return signatures;
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
+
+export function findRedundantLocalReplacement(
+  nodes: readonly NativePickerNode[],
+  choices: readonly NativeLaunchChoice[],
+): string | null {
+  const localNode = nodes.find((node) => node.id === 'local');
+  if (!localNode || !localNode.available) return null;
+  const localSlots = slotWorkspaceSignatureSet(choices, 'local');
+  if (localSlots.size === 0) return null;
+  const localHome = localNode.homeDirectory ? normalizePath(localNode.homeDirectory) : '';
+  const match = nodes.find((candidate) => {
+    if (candidate.id === 'local' || !candidate.available) return false;
+    const candidateHome = candidate.homeDirectory ? normalizePath(candidate.homeDirectory) : '';
+    if (localHome && candidateHome && localHome !== candidateHome) return false;
+    return sameStringSet(localSlots, slotWorkspaceSignatureSet(choices, candidate.id));
+  });
+  return match?.id ?? null;
+}
+
+function buildRawNativePickerNodes(
   choices: readonly NativeLaunchChoice[],
   catalogNodes: readonly NativeCatalogNode[] = [],
   unavailableNodes: readonly NativeUnavailableNode[] = [],
@@ -184,12 +224,27 @@ export function extractNativePickerNodes(
       customUnavailableReason,
     });
   }
+  return nodes;
+}
 
-  nodes.sort((a, b) => {
+export function extractNativePickerNodes(
+  choices: readonly NativeLaunchChoice[],
+  catalogNodes: readonly NativeCatalogNode[] = [],
+  unavailableNodes: readonly NativeUnavailableNode[] = [],
+  options: { preserveNodeId?: string } = {},
+): NativePickerNode[] {
+  const nodes = buildRawNativePickerNodes(choices, catalogNodes, unavailableNodes);
+  const preserveLocal = options.preserveNodeId === 'local';
+  const dedupedNodes =
+    !preserveLocal && findRedundantLocalReplacement(nodes, choices) !== null
+      ? nodes.filter((node) => node.id !== 'local')
+      : nodes;
+
+  dedupedNodes.sort((a, b) => {
     if (a.available !== b.available) return a.available ? -1 : 1;
     return a.label.localeCompare(b.label);
   });
-  return nodes;
+  return dedupedNodes;
 }
 
 export function resolveNativeNodeSelectionState(
@@ -366,8 +421,12 @@ export function filterWorkspaceChoices(
   query = '',
 ): NativeLaunchChoice[] {
   const needle = query.trim().toLowerCase();
+  const visibleNodeIds = new Set(nodeState.nodes.map((node) => node.id));
   const workspaces = choices.filter((choice) => choice.kind === 'workspace');
   return workspaces.filter((choice) => {
+    if (visibleNodeIds.size > 0 && !visibleNodeIds.has(choice.executionNodeId)) {
+      return false;
+    }
     if (nodeState.showNodePills) {
       if (
         nodeState.effectiveNodeFilter !== 'all' &&
