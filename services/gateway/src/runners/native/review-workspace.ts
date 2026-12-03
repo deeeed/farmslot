@@ -20,6 +20,7 @@ import {
 } from '@farmslot/agent-runtime/native/worker-launch';
 import {
   type AgentContext,
+  isPiFarmslotHarnessProfileId,
   isRecord,
   isTerminalRunStatus,
   nativeProfileSessionParams,
@@ -47,6 +48,7 @@ import {
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import {
+  explicitPiHarnessProfileForRun,
   machineRunnerPath,
   modelQuestionsForRun,
   resolveRunnerEffort,
@@ -365,6 +367,11 @@ export async function launchReviewWorkspaceWorker(input: {
   const executable =
     input.executable ?? machineRunnerPath(runner, await loadMachinePool(workspace.machine));
   const modelQuestions = modelQuestionsForRun(run);
+  const explicitPiHarnessProfileId = explicitPiHarnessProfileForRun(run, runner);
+  if (isPiFarmslotHarnessProfileId(explicitPiHarnessProfileId)) {
+    environment.set.FARMSLOT_TASK_DIR = workspace.taskPath;
+    environment.unset = environment.unset.filter((name) => name !== 'FARMSLOT_TASK_DIR');
+  }
   const launch: NativeWorkerLaunch = {
     leaseId: binding.leaseId,
     ...(executable ? { executable } : {}),
@@ -372,6 +379,7 @@ export async function launchReviewWorkspaceWorker(input: {
     reviewerEnvironmentKeys: reviewerLaunchEnvironmentKeys(runner, model, environment.set),
     safetyTier: 'sandboxed',
     ...(modelQuestions ? { modelQuestions } : {}),
+    ...(explicitPiHarnessProfileId ? { harnessProfileId: explicitPiHarnessProfileId } : {}),
     effort,
     filesystemPolicy: {
       readOnlyRoots: reviewWorkspaceReadOnlyRoots(workspace),

@@ -7,12 +7,15 @@ import test from 'node:test';
 import {
   evalComparisonEligibility,
   type EvalExperimentManifest,
+  formatHarnessModelLabel,
   isResultPackageManifest,
+  resolveEvalHarnessIdentity,
   type ResultPackageManifest,
   type Run,
 } from '@farmslot/protocol';
 
 import { resolveEvalSource } from '../methods/eval/source-resolution.js';
+import { resolveHarnessProfile } from '../runners/registry.js';
 import { TEMPLATE_PROVENANCE_INPUT } from '../tasks/writer.js';
 
 import { firstOutputFixture } from './first-output.test-support.js';
@@ -899,4 +902,71 @@ test('finalizeEvalResultPackageForRun prefers the launched run harnessProfile an
   assert.equal(finalized?.axes.runner?.name, 'claude');
   assert.equal(finalized?.axes.model?.name, 'opus');
   assert.equal(finalized?.axes.actualModel?.name, 'claude-opus-5-20260601');
+});
+
+test('finalizeEvalResultPackageForRun distinguishes pi-stock vs pi-farmslot-v1 receipts for the same model', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'eval-harness-pi-ab-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const model = 'localsparks/DeepSeek-V4.1-Flash';
+
+  const makeArm = async (armDir: string, profileId: 'pi-stock' | 'pi-farmslot-v1') => {
+    await mkdir(armDir, { recursive: true });
+    const baseRun = makeRun(armDir);
+    baseRun.id = `run-${profileId}`;
+    baseRun.metrics.runner = 'pi';
+    baseRun.metrics.model = model;
+    baseRun.harnessProfile = resolveHarnessProfile('pi', { harnessProfileId: profileId });
+    const run = await firstOutputFixture(armDir, baseRun);
+    await freezeEvalFirstOutputPackage(run, {});
+    run.steps = [
+      {
+        name: 'review',
+        status: 'done',
+        outputs: { skipped: true, reason: 'disabled-for-project', retryCount: 0 },
+      },
+    ];
+    return finalizeEvalResultPackageForRun(run);
+  };
+
+  const stockPkg = await makeArm(path.join(root, 'stock'), 'pi-stock');
+  const v1Pkg = await makeArm(path.join(root, 'v1'), 'pi-farmslot-v1');
+
+  assert.equal(stockPkg?.harnessProfile?.id, 'pi-stock');
+  assert.equal(v1Pkg?.harnessProfile?.id, 'pi-farmslot-v1');
+  assert.ok(v1Pkg?.harnessProfile?.extensionVersion);
+  assert.equal(stockPkg?.axes.model?.name, model);
+  assert.equal(v1Pkg?.axes.model?.name, model);
+
+  const stockIdentity = resolveEvalHarnessIdentity({
+    harnessProfile: stockPkg?.harnessProfile,
+    runner: stockPkg?.axes.runner?.name,
+  });
+  const v1Identity = resolveEvalHarnessIdentity({
+    harnessProfile: v1Pkg?.harnessProfile,
+    runner: v1Pkg?.axes.runner?.name,
+  });
+  assert.equal(
+    formatHarnessModelLabel(stockIdentity.id, stockPkg!.axes.model!.name),
+    `pi-stock × ${model}`,
+  );
+  assert.equal(
+    formatHarnessModelLabel(v1Identity.id, v1Pkg!.axes.model!.name),
+    `pi-farmslot-v1 × ${model}`,
+  );
+
+  // Strategy fingerprints stay unchanged when omitted and distinguish pi-stock vs pi-farmslot-v1.
+  const axes = { runner: { name: 'pi' }, model: { name: model } };
+  const fpDefault = computeCandidateStrategyFingerprint({ axes, taskProfile: 'fix-bug' });
+  const fpStock = computeCandidateStrategyFingerprint({
+    axes,
+    taskProfile: 'fix-bug',
+    harnessProfile: 'pi-stock',
+  });
+  const fpV1 = computeCandidateStrategyFingerprint({
+    axes,
+    taskProfile: 'fix-bug',
+    harnessProfile: 'pi-farmslot-v1',
+  });
+  assert.notEqual(fpStock, fpV1);
+  assert.notEqual(fpDefault, fpV1);
 });

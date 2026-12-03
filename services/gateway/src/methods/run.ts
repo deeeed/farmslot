@@ -209,6 +209,7 @@ import { WORKER_QUESTION_CLOSED_ACTION } from '../run-engine/worker-question.js'
 import {
   assertSupportedRunnerSpelling,
   normalizeRunner,
+  resolveRequestedHarnessProfile,
   runnerSupportsModel,
 } from '../runners/registry.js';
 import { assertScriptedRunnerConfig } from '../runners/scripted-config.js';
@@ -573,6 +574,13 @@ export async function planRunCreation(
   // shape fits the requested flow so we fail fast before slot allocation instead
   // of crashing deep in the write-task step with a cryptic "Invalid PR ref".
   if (!params.project) throw new Error('Missing required field: project');
+  if (params.harnessProfile !== undefined) {
+    assertSupportedRunnerSpelling(params.runner);
+    const requestedHarness = resolveRequestedHarnessProfile(params.runner, params.harnessProfile);
+    if (requestedHarness && !params.runner?.trim()) {
+      params = { ...params, runner: requestedHarness.runner };
+    }
+  }
   params.ticketOrPr = normalizeTicketRef(params.ticketOrPr);
 
   // Load project config once — used for PR-ref resolution and safety-tier default.

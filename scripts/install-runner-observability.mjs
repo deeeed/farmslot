@@ -1393,6 +1393,7 @@ async function installPi({ repo, runtimeDir, slotId, bundleFiles, bundleHash }) 
       (entry) => entry.relativePath === file.relativePath,
     );
     const destination = path.join(obsDir, entry.sourcePath);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
     fs.writeFileSync(destination, Buffer.from(file.contentBase64, 'base64'));
     fs.chmodSync(destination, file.mode);
   }

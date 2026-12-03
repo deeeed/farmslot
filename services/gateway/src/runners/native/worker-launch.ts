@@ -1,11 +1,13 @@
 import path from 'node:path';
 
 import type { NativeWorkerLaunch } from '@farmslot/agent-runtime/native';
-import type {
-  AgentRole,
-  NativeProfileReference,
-  ReviewValidationDepth,
-  SafetyTier,
+import {
+  type AgentRole,
+  isPiFarmslotHarnessProfileId,
+  type NativeProfileReference,
+  normalizeHarnessProfileId,
+  type ReviewValidationDepth,
+  type SafetyTier,
 } from '@farmslot/protocol';
 import {
   currentProjectSources,
@@ -47,6 +49,8 @@ export async function prepareNativeWorkerLaunch(input: {
   reviewValidationDepth?: ReviewValidationDepth;
   /** From modelQuestionsForRun. */
   modelQuestions?: 'off';
+  /** Optional built-in harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string;
   domain?: string;
   taskDir: string;
   leaseId: string;
@@ -173,6 +177,21 @@ export async function prepareNativeWorkerLaunch(input: {
   // The host starts the runner's native adapter, as a chat session does.
   // Only the slot's configured executable overrides the adapter's default.
   const executable = resolveRunnerPath(vars, runner).trim();
+  // Only forward an explicit Pi harness profile (`pi-stock` or `pi-farmslot-v1`) so unprofiled
+  // default launches omit `harnessProfileId` and remain wire-compatible with older deployed nodes.
+  const explicitPiProfileId =
+    runner === 'pi' ? normalizeHarnessProfileId(input.harnessProfileId) : undefined;
+  // Bind FARMSLOT_TASK_DIR when @farmslot/pi-extension is active. Keeping it in `environment.set`
+  // hashes it into the launch digest, ensuring a live pi-farmslot-v1 process fails closed instead
+  // of silently reusing a stale task directory across a handoff to a different task.
+  if (isPiFarmslotHarnessProfileId(explicitPiProfileId) && input.taskDir.trim()) {
+    const resolvedTaskDir = path.posix.isAbsolute(input.taskDir)
+      ? input.taskDir
+      : path.posix.join(vars.remoteRepo, input.taskDir);
+    environment.set.FARMSLOT_TASK_DIR = resolvedTaskDir;
+    environment.unset = environment.unset.filter((name) => name !== 'FARMSLOT_TASK_DIR');
+  }
+
   return {
     accountLabel,
     launch: {
@@ -191,6 +210,7 @@ export async function prepareNativeWorkerLaunch(input: {
       safetyTier: input.safetyTier,
       ...(input.role === 'review' ? { approvalPolicy: 'never' } : {}),
       ...(input.modelQuestions ? { modelQuestions: input.modelQuestions } : {}),
+      ...(explicitPiProfileId ? { harnessProfileId: explicitPiProfileId } : {}),
       ...(accountLabel ? { accountLabel } : {}),
       ...(effort ? { effort } : {}),
     },

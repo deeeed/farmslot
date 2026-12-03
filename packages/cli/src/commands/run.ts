@@ -480,6 +480,7 @@ export interface RunCreateCliOptions {
   prepareProfile?: string;
   mode?: string;
   runner?: string;
+  harnessProfile?: string;
   transport?: string;
   model?: string;
   app?: string;
@@ -717,6 +718,7 @@ export function buildRunCreateParams(opts: RunCreateCliOptions): Record<string, 
     prepareProfile: opts.prepareProfile || undefined,
     mode: opts.mode || undefined,
     runner: opts.runner || undefined,
+    ...(opts.harnessProfile?.trim() ? { harnessProfile: opts.harnessProfile.trim() } : {}),
     ...(opts.transport ? { transport: opts.transport } : {}),
     model: opts.model || undefined,
     ...(scripted ? { scripted } : {}),
@@ -1541,6 +1543,7 @@ export function registerRunCommand(program: Command): void {
       '--runner <name>',
       'Runner override (claude, codex, cursor, grok, pi, opencode, antigravity, or a runner-aware custom config)',
     )
+    .option('--harness-profile <id>', 'Built-in harness profile id (e.g. pi-stock, pi-farmslot-v1)')
     .option('--model <name>', 'Model override')
     .option('--transport <name>', 'Worker transport: tmux (default) or native')
     .option(

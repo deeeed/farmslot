@@ -833,6 +833,16 @@ rsync -a --delete \
   "$PACKAGES_DIR/agent-runtime/" \
   "${RSYNC_PREFIX}$REMOTE_DIR/packages/agent-runtime/"
 
+# Native pi-farmslot-v1 sessions resolve @farmslot/pi-extension on the execution host.
+echo "[deploy] syncing pi-extension package..."
+run "mkdir -p $(printf '%q' "$REMOTE_DIR/packages/pi-extension")"
+rsync -a --delete \
+  --exclude node_modules \
+  --exclude test \
+  --exclude '.changes' \
+  "$PACKAGES_DIR/pi-extension/" \
+  "${RSYNC_PREFIX}$REMOTE_DIR/packages/pi-extension/"
+
 # --- Refuse a deployed node token that an env file would shadow ---
 # The node reads FARMSLOT_NODE_TOKEN from a .env in or above
 # its install dir ahead of the token the service definition below carries, so a

@@ -103,7 +103,7 @@ import {
   withMachineRunTransition,
   withRunTransitionWhileMachineHeld,
 } from '../run-lifecycle/transition-coordinator.js';
-import { modelQuestionsForRun } from '../runners/launch-command.js';
+import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from '../runners/launch-command.js';
 import {
   inspectNativeParkHandle,
   inspectNativeParkTarget,
@@ -518,6 +518,7 @@ export async function defaultReloadRunner(
     beforeRespawn: assertSessionCurrent,
     blindTrialBoundary: blindTrialWorkerBoundary(run, retainedRole),
     modelQuestions: modelQuestionsForRun(run),
+    harnessProfileId: explicitPiHarnessProfileForRun(run, handle.runnerId),
   });
   if (!result.ok) throw new Error(result.error);
   if (!result.live || result.acknowledgement.kind !== 'structured') {

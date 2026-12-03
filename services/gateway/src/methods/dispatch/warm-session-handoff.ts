@@ -27,6 +27,7 @@ import { resolveTmuxPaneId, resolveTmuxSession } from '../../core/tmux.js';
 import { isWorkerAlive } from '../../review/worker-lifecycle.js';
 import {
   effectiveModelQuestionsForRun,
+  explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
 } from '../../runners/launch-command.js';
 import { readLaunchAckSignalSnapshot } from '../../runners/prompt-delivery-evidence.js';
@@ -474,6 +475,9 @@ export async function warmSessionHandoffDispatch(
     effort: requestingRun.effort ?? parentRun?.effort,
     safetyTier,
     modelQuestions: modelQuestionsForRun(requestingRun),
+    harnessProfileId:
+      explicitPiHarnessProfileForRun(requestingRun, runner) ??
+      explicitPiHarnessProfileForRun(parentRun, runner),
     taskDir: workerTaskAbs,
     taskFile: absoluteTaskMd,
     replacementReadySignalPath: binding.context?.signalFile,

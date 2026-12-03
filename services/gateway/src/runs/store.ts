@@ -103,6 +103,7 @@ import {
   getRunnerDefinition,
   normalizeRunner,
   resolveHarnessProfile,
+  resolveRequestedHarnessProfile,
   runnerDefaultModel,
   runnerDefaultSafetyTier,
 } from '../runners/registry.js';
@@ -1044,7 +1045,9 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
     explicitTransport !== 'native'
   )
     throw new Error('Unknown worker transport');
-  const requestedRunner = params.runner ? normalizeRunner(params.runner) : undefined;
+  assertSupportedRunnerSpelling(params.runner);
+  const requestedHarness = resolveRequestedHarnessProfile(params.runner, params.harnessProfile);
+  const requestedRunner = params.runner ? normalizeRunner(params.runner) : requestedHarness?.runner;
   const transport =
     explicitTransport ??
     (requestedRunner && getRunnerDefinition(requestedRunner).nativeOnly ? 'native' : undefined);
@@ -1182,7 +1185,8 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
   // different runner (e.g. Codex) whose default tier wouldn't be honored. In
   // that case, FIND_SLOT resolves the tier once the runner is chosen.
   assertSupportedRunnerSpelling(params.runner);
-  const runnerExplicit = typeof params.runner === 'string' && params.runner.trim() !== '';
+  const runnerExplicit =
+    (typeof params.runner === 'string' && params.runner.trim() !== '') || Boolean(requestedHarness);
   // Reject invalid safetyTier values at the boundary — params come from
   // WebSocket JSON where the type system can't enforce SafetyTier. An
   // unrecognized string would silently flow through to flag resolution and
@@ -1206,13 +1210,19 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
   }
   const pressureOverride = normalizePressureOverrideRequest(params);
   const pressureAdmissionRef = normalizePressureAdmissionRefRequest(params);
+  const normalizedRunner =
+    typeof params.runner === 'string' && params.runner.trim() !== ''
+      ? normalizeRunner(params.runner)
+      : (requestedHarness?.runner ?? null);
+  const resolvedHarnessProfile =
+    requestedHarness?.profile ??
+    (normalizedRunner ? resolveHarnessProfile(normalizedRunner) : undefined);
   const tierExplicit = params.safetyTier !== undefined;
   const resolvedTier = tierExplicit
     ? params.safetyTier
-    : runnerExplicit
-      ? runnerDefaultSafetyTier(normalizeRunner(params.runner))
+    : runnerExplicit && normalizedRunner
+      ? runnerDefaultSafetyTier(normalizedRunner)
       : undefined;
-  const normalizedRunner = runnerExplicit ? normalizeRunner(params.runner) : null;
   const resolvedModel =
     params.model && params.model !== 'unknown'
       ? params.model
@@ -1310,7 +1320,8 @@ export function buildRunRecord(params: RunCreateParams, options?: RunRecordBuild
     ...(params.waitPolicy ? { waitPolicy: params.waitPolicy } : {}),
     ...(params.branchUpdateStrategy ? { branchUpdateStrategy: params.branchUpdateStrategy } : {}),
     effort: params.effort,
-    ...(normalizedRunner ? { harnessProfile: resolveHarnessProfile(normalizedRunner) } : {}),
+    ...(requestedHarness ? { requestedHarnessProfile: requestedHarness.profile.id } : {}),
+    ...(resolvedHarnessProfile ? { harnessProfile: resolvedHarnessProfile } : {}),
     scripted: params.scripted,
     slotId: params.slotId ?? null,
     // Only a caller's request pins. A chained run's slot is the engine's own placement.

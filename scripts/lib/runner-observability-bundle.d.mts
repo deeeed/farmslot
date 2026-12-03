@@ -11,6 +11,7 @@ export interface SupportBundle {
   files: SupportHashFile[];
   hash: string;
 }
+export const PI_EXTENSION_COPY_PATHS: readonly string[];
 export const RUNNER_OBSERVABILITY_COPY_PATHS: readonly string[];
 export const RUNNER_OBSERVABILITY_SUPPORT_PATHS: readonly string[];
 export const RUNNER_OBSERVABILITY_SOURCE_FILES: readonly SupportFilePath[];

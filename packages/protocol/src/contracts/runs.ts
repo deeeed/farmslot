@@ -3281,6 +3281,8 @@ export interface Run {
    */
   branchUpdateStrategy?: BranchUpdateStrategy;
   effort?: string;
+  /** Explicit built-in harness profile id requested at creation (absent for default receipts). */
+  requestedHarnessProfile?: string;
   /** Deterministic harness capability snapshot stamped when the run's runner is resolved. */
   harnessProfile?: HarnessProfile;
   /** Worker scripted-runner config when metrics.runner='scripted'. */

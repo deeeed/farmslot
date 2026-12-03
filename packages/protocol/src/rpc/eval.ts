@@ -75,6 +75,8 @@ export interface EvalTrialStartParams {
   /** Optional replay checkout base for artifact-only candidate trials. */
   startRef?: string;
   runner?: string;
+  /** Optional built-in harness profile id (e.g. `pi-stock` or `pi-farmslot-v1`). */
+  harnessProfile?: string;
   model?: string;
   /** Opt in to structured execution without changing runner/model identity. Defaults to tmux. */
   transport?: import('../contracts/index.js').WorkerTransport;

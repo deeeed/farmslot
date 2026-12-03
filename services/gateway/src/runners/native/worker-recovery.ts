@@ -40,7 +40,11 @@ import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
 import { normalizeWorkerSignal } from '../../tasks/worker-signals.js';
 import { ensureWorkerContinuationReady } from '../continuation-ready.js';
-import { modelQuestionsForRun, RUNNER_LAUNCH_READY_TIMEOUT_MS } from '../launch-command.js';
+import {
+  explicitPiHarnessProfileForRun,
+  modelQuestionsForRun,
+  RUNNER_LAUNCH_READY_TIMEOUT_MS,
+} from '../launch-command.js';
 
 import { routeNativeExecution } from './node.js';
 import { assertNativeWorkerSnapshot, nativeWorkerLiveStatus } from './worker-control.js';
@@ -435,6 +439,7 @@ async function resumeNativeWorkerExclusive(
           role: context.role,
           reviewValidationDepth: context.reviewValidationDepth,
           modelQuestions: modelQuestionsForRun(run),
+          harnessProfileId: explicitPiHarnessProfileForRun(run, context.runner),
           vars,
           taskLibraries: runTaskLibraries(run),
           project: projectVars.projectJson,

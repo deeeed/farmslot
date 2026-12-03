@@ -17,7 +17,9 @@ import {
   DEFAULT_GROK_MODEL,
   DEFAULT_PI_MODEL,
   DEFAULT_PI_THINKING,
+  isPiFarmslotHarnessProfileId,
   isPiThinkingLevel,
+  normalizeHarnessProfileId,
   resolveCodexReasoningEffort,
   type Run,
   type SafetyTier,
@@ -288,12 +290,42 @@ export function resolvePiModel(model?: string | null): string {
   return model;
 }
 
+/**
+ * Return the explicit Pi harness profile id to enforce on launch (`pi-stock` or `pi-farmslot-v1`),
+ * or `undefined` for an unprofiled default run so ordinary launches keep ambient Pi extension
+ * discovery and remain wire-compatible with older native worker nodes.
+ */
+export function explicitPiHarnessProfileForRun(
+  run: Pick<Run, 'requestedHarnessProfile' | 'harnessProfile'> | null | undefined,
+  runner: string,
+): string | undefined {
+  if (!run || normalizeRunner(runner) !== 'pi') return undefined;
+  const requested = normalizeHarnessProfileId(run.requestedHarnessProfile);
+  if (requested && (!run.harnessProfile || run.harnessProfile.runner === 'pi')) {
+    return requested;
+  }
+  if (run.harnessProfile?.runner === 'pi' && isPiFarmslotHarnessProfileId(run.harnessProfile.id)) {
+    return normalizeHarnessProfileId(run.harnessProfile.id);
+  }
+  return undefined;
+}
+
 export function piObservabilityExtensionPath(repo: string, runtimeDir = '.agent'): string {
   return path.posix.join(
     runnerRuntimeDir(repo, runtimeDir),
     '.observability',
     'bin',
     'pi-farmslot-observability.ts',
+  );
+}
+
+export function piExtensionEntryPath(repo: string, runtimeDir = '.agent'): string {
+  return path.posix.join(
+    runnerRuntimeDir(repo, runtimeDir),
+    '.observability',
+    'pi-extension',
+    'src',
+    'extension.ts',
   );
 }
 
@@ -307,11 +339,20 @@ export function buildPiLaunch(options: {
   safetyTier?: SafetyTier;
   effort?: string | null;
   taskFile?: string | null;
+  /** Optional harness profile id (`pi-stock` or `pi-farmslot-v1`). */
+  harnessProfileId?: string | null;
+  /** Explicit override for the `@farmslot/pi-extension` entry path (defaults to the verified bundle copy). */
+  piExtensionPath?: string | null;
 }): string {
   const cliModel = resolvePiModel(options.model);
   const runtimeDir = options.runtimeDir ?? '.agent';
   const obsDir = path.posix.join(runnerRuntimeDir(options.repo, runtimeDir), '.observability');
   const extension = piObservabilityExtensionPath(options.repo, runtimeDir);
+  const harnessProfileId = normalizeHarnessProfileId(options.harnessProfileId);
+  const piExtensionActive = isPiFarmslotHarnessProfileId(harnessProfileId);
+  const piExtension = piExtensionActive
+    ? options.piExtensionPath?.trim() || piExtensionEntryPath(options.repo, runtimeDir)
+    : null;
   const flagList = runnerFlagsForTier('pi', options.safetyTier);
   const flagFragment = flagList.length ? ` ${flagList.join(' ')}` : '';
   const thinkingFlag = piThinkingFlag(options.effort, cliModel, options.machine);
@@ -326,12 +367,19 @@ export function buildPiLaunch(options: {
     `FARMSLOT_OBS_DIR=${shellExpressionForRemotePath(obsDir)}`,
     `FARMSLOT_SLOT_ID=${shellQuote(options.slotId ?? '')}`,
     'FARMSLOT_RUNNER=pi',
+    ...(harnessProfileId
+      ? [`FARMSLOT_HARNESS_PROFILE=${shellQuote(harnessProfileId)}`, "FARMSLOT_PI_SUBAGENT='0'"]
+      : []),
     `FARMSLOT_THINKING=${shellQuote(thinking)}`,
     ...(explicitThinking ? [] : ["FARMSLOT_THINKING_EXPLICIT='0'"]),
     `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
     ...(taskFile ? [`FARMSLOT_TASK_FILE=${shellQuote(taskFile)}`] : []),
   ].join(' ');
-  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve -e ${shellExpressionForRemotePath(extension)} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
+  // Explicit profiles isolate against ambient ~/.pi/agent/settings.json extensions via --no-extensions
+  // while keeping explicit -e extensions active so pi-stock vs pi-farmslot-v1 stay strictly A/B-clean.
+  const noExtensionsFlag = harnessProfileId ? ' --no-extensions' : '';
+  const piExtensionFlag = piExtension ? ` -e ${shellExpressionForRemotePath(piExtension)}` : '';
+  return `${piObservabilityVerificationCommand(obsDir)} && cd ${shellQuote(options.repo)} && ${envPrefix} ${options.binary}${flagFragment}${thinkingFlag} --approve${noExtensionsFlag} -e ${shellExpressionForRemotePath(extension)}${piExtensionFlag} --model ${quoteRunnerArgValue(assertedModel(cliModel))}`;
 }
 
 /**
@@ -511,6 +559,8 @@ export function buildInteractiveRefinementRunnerCommand(options: {
   resumeSessionPath?: string | null;
   /** Argument switches only; the caller sets modelQuestionsEnvironment in the launch environment. */
   modelQuestions?: 'off';
+  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string | null;
 }): string | null {
   const runnerId = options.runner.trim();
   if (!runnerId) return null;
@@ -579,24 +629,35 @@ export function buildInteractiveRefinementRunnerCommand(options: {
   }
   if (runnerId === 'pi') {
     const executionMachine = options.machineName ?? options.machine?.machine;
+    const harnessProfileId = normalizeHarnessProfileId(options.harnessProfileId);
+    const piExtensionActive = isPiFarmslotHarnessProfileId(harnessProfileId);
     if (options.workspaceTrust === 'untrusted') {
       const taskDir = path.posix.dirname(options.promptPath);
       const support = path.posix.join(taskDir, 'inputs/runner-observability');
       const cliModel = resolvePiModel(options.model);
       const explicitThinking = isExplicitPiEffort(options.effort);
+      const isolateAmbientExtensions =
+        Boolean(harnessProfileId) && !reviewFlags.includes('--no-extensions');
       return [
         `${piObservabilityVerificationCommand(support)} &&`,
         `FARMSLOT_OBS_DIR=${shellQuote(getRunnerDefinition(runnerId).reviewObservabilityDir!(taskDir))}`,
         `FARMSLOT_TASK_FILE=${shellQuote(path.posix.join(taskDir, 'TASK.md'))}`,
         `FARMSLOT_RUNNER=${shellQuote('pi')}`,
+        ...(harnessProfileId
+          ? [`FARMSLOT_HARNESS_PROFILE=${shellQuote(harnessProfileId)}`, "FARMSLOT_PI_SUBAGENT='0'"]
+          : []),
         `FARMSLOT_THINKING=${shellQuote(resolvePiThinkingLevel(options.effort, cliModel, executionMachine))}`,
         ...(explicitThinking ? [] : ["FARMSLOT_THINKING_EXPLICIT='0'"]),
         `FARMSLOT_MODEL=${shellQuote(cliModel)}`,
         "FARMSLOT_PI_WORKSPACE_TRUST='untrusted'",
         shellQuote(binary),
         reviewFlags,
+        ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
         piThinkingFlag(options.effort, cliModel, executionMachine).trim(),
         `-e ${shellQuote(path.posix.join(support, 'bin/pi-farmslot-observability.ts'))}`,
+        ...(piExtensionActive
+          ? [`-e ${shellQuote(path.posix.join(support, 'pi-extension/src/extension.ts'))}`]
+          : []),
         `--model ${shellQuote(cliModel)}`,
         resume,
         promptArg,
@@ -611,6 +672,7 @@ export function buildInteractiveRefinementRunnerCommand(options: {
       machine: executionMachine,
       safetyTier: options.safetyTier,
       effort: options.effort,
+      harnessProfileId: options.harnessProfileId,
     })}${resume ? ` ${resume}` : ''} ${promptArg}`;
     return withRequiredRunnerInstall(
       launch,
@@ -669,6 +731,8 @@ interface RunnerSessionReloadOptions {
   initialPrompt?: string;
   /** Capsule of a blind eval trial; the resumed worker keeps the trial boundary. */
   blindTrialBoundary?: BlindTrialWorkerBoundary;
+  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string | null;
 }
 
 function blindModelEnvironment(
@@ -861,6 +925,7 @@ export function buildRunnerSessionReloadCommand(
             safetyTier: tier,
             effort: opts.effort,
             taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
+            harnessProfileId: opts.harnessProfileId,
           })} ${resume}${initialPrompt}`
         : `cd ${shellQuote(repo)} && ${shellQuote(resolveCursorAgentBinary(vars.cursorPath))} --trust --workspace ${shellQuote(repo)} ${runnerFlagsForTier(runner, tier).map(shellQuote).join(' ')}${runnerModelFlag(model)} ${resume}${initialPrompt}`;
     return withMachineEnv(
@@ -1174,6 +1239,10 @@ export interface BuildLaunchOptions {
   blindTrialBoundary?: BlindTrialWorkerBoundary;
   /** 'off' for an autonomous run: the model has no question tool (modelQuestionsOffByRunner). */
   modelQuestions?: 'off';
+  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string | null;
+  /** Explicit override for the `@farmslot/pi-extension` entry path. */
+  piExtensionPath?: string | null;
 }
 
 /**
@@ -1491,6 +1560,8 @@ export function buildLaunchCommand(
           safetyTier: tier,
           effort: opts.effort,
           taskFile: opts.taskFile,
+          harnessProfileId: opts.harnessProfileId,
+          piExtensionPath: opts.piExtensionPath,
         }),
         installCommand,
       ),

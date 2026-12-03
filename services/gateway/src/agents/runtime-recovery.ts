@@ -42,6 +42,7 @@ import {
   blindLaunchEnvironment,
   buildRunnerSessionReloadCommand,
   effectiveModelQuestionsForRun,
+  explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
 } from '../runners/launch-command.js';
 import { reconcileNativeRunAgentRuntime } from '../runners/native/worker-runtime.js';
@@ -910,6 +911,7 @@ export async function restoreTmuxWorker(
         runtimeDir,
         safetyTier,
         modelQuestions: modelQuestionsForRun(run),
+        harnessProfileId: explicitPiHarnessProfileForRun(run, runner),
         taskDir: run.taskFile ? path.posix.dirname(run.taskFile) : undefined,
         blindTrialBoundary,
       },

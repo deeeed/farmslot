@@ -65,6 +65,7 @@ import {
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import {
   buildLaunchCommand,
+  explicitPiHarnessProfileForRun,
   modelQuestionsForRun,
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
   wrapWorkerShellCommand,
@@ -343,6 +344,7 @@ export async function sendCiFixNudge(input: {
     effort: input.run?.effort,
     safetyTier: input.run?.safetyTier,
     modelQuestions: modelQuestionsForRun(input.run),
+    harnessProfileId: explicitPiHarnessProfileForRun(input.run, input.runner),
     prompt: input.prompt,
     promptMarker: CI_FIX_CHECKLIST_TARGET.checklist,
     runtimeDir,
@@ -491,6 +493,7 @@ async function relaunchWorkerSession(slotId: string, runId: string): Promise<boo
     ...(await scriptedRelaunchOptions(runner, run)),
     supportDir: nodeSupport?.supportDir,
     modelQuestions: modelQuestionsForRun(run),
+    harnessProfileId: explicitPiHarnessProfileForRun(run, runner),
   });
   launchCmd = workerShell(launchCmd);
 

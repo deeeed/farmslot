@@ -133,6 +133,7 @@ function parseBenchHarnessProfile(
       id: raw.id.trim(),
       runner: raw.runner.trim(),
       label: raw.label.trim(),
+      ...(raw.description !== undefined ? { description: raw.description.trim() } : {}),
       ...(raw.extensionVersion !== undefined
         ? { extensionVersion: raw.extensionVersion.trim() }
         : {}),

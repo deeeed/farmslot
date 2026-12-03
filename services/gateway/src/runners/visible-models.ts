@@ -26,6 +26,7 @@ import {
   getRunnerDefinition,
   isKnownRunner,
   KNOWN_RUNNERS,
+  listHarnessProfiles,
   resolveHarnessProfile,
   runnerArgumentValueIsSafe,
   runnerModelNodeBlocker,
@@ -176,6 +177,7 @@ export function describeVisibleModels(
     ],
     ...(retained ? { retainedModel: retained } : {}),
     harnessProfile: resolveHarnessProfile(runner),
+    harnessProfiles: listHarnessProfiles(runner),
   };
 }
 

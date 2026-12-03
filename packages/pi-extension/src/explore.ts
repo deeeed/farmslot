@@ -105,6 +105,7 @@ export function resolveExploreGuardExtensionPath(overridePath?: string): string 
   const candidates = [
     path.join(currentDir, 'explore-guard.js'),
     path.resolve(currentDir, '..', 'dist', 'explore-guard.js'),
+    path.join(currentDir, 'explore-guard.ts'),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {

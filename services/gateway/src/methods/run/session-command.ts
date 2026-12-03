@@ -30,6 +30,7 @@ import { blindTrialWorkerBoundary } from '../../evals/blind-git.js';
 import {
   buildOperatorPasteableCommand,
   buildRunnerSessionReloadCommand,
+  explicitPiHarnessProfileForRun,
   guardedSessionReloadCommand,
   runnerSupportsSessionReload,
 } from '../../runners/launch-command.js';
@@ -296,6 +297,9 @@ export async function runSessionCommand(
       runtimeDir,
       safetyTier,
       ...(run.taskFile ? { taskDir: path.posix.dirname(run.taskFile) } : {}),
+      ...(explicitPiHarnessProfileForRun(run, runner)
+        ? { harnessProfileId: explicitPiHarnessProfileForRun(run, runner) }
+        : {}),
       ...(run.metrics.providerAccountLabel
         ? { codexAccountLabel: run.metrics.providerAccountLabel }
         : {}),

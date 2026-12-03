@@ -2,6 +2,16 @@ import { createHash } from 'node:crypto';
 
 import { expandTilde } from './provider-accounts.mjs';
 
+export const PI_EXTENSION_COPY_PATHS = [
+  'packages/pi-extension/package.json',
+  'packages/pi-extension/src/extension.ts',
+  'packages/pi-extension/src/explore.ts',
+  'packages/pi-extension/src/explore-guard.ts',
+  'packages/pi-extension/src/mark.ts',
+  'packages/pi-extension/src/pi-types.ts',
+  'packages/pi-extension/src/profile.ts',
+  'packages/pi-extension/src/task-workspace.ts',
+];
 export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'scripts/runners/hook-progress.mjs',
   'scripts/runners/pi-farmslot-observability.ts',
@@ -12,6 +22,7 @@ export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'packages/agent-runtime/scripts/litellm-endpoint.cjs',
   'scripts/runners/pi-farmslot-task.mjs',
   'scripts/runners/pi-image-cap.mjs',
+  ...PI_EXTENSION_COPY_PATHS,
 ];
 export const RUNNER_OBSERVABILITY_SUPPORT_PATHS = [
   'scripts/install-runner-observability.mjs',
@@ -29,7 +40,9 @@ export const RUNNER_OBSERVABILITY_SOURCE_FILES = RUNNER_OBSERVABILITY_SUPPORT_PA
 export const RUNNER_OBSERVABILITY_COPY_FILES = RUNNER_OBSERVABILITY_COPY_PATHS.map(
   (relativePath) => ({
     relativePath,
-    sourcePath: 'bin/' + relativePath.split('/').at(-1),
+    sourcePath: relativePath.startsWith('packages/pi-extension/')
+      ? 'pi-extension/' + relativePath.slice('packages/pi-extension/'.length)
+      : 'bin/' + relativePath.split('/').at(-1),
   }),
 );
 

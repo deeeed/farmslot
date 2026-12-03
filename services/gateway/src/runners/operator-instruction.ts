@@ -20,7 +20,7 @@ import {
   sendNativeWorkerInstruction,
 } from './native/worker-control.js';
 import { resumeNativeWorker } from './native/worker-recovery.js';
-import { modelQuestionsForRun } from './launch-command.js';
+import { explicitPiHarnessProfileForRun, modelQuestionsForRun } from './launch-command.js';
 import { sendRunnerInstructionWithOutcome, withRunnerPromptMutationBoundary } from './registry.js';
 import { inspectRunnerRecovery, reloadRunnerForPark } from './session-lifecycle.js';
 import { resolveRunRetainedSessionBinding, retainedSessionSendOption } from './session-process.js';
@@ -164,6 +164,7 @@ export async function deliverOperatorInstruction(
           : assertCurrent,
         blindTrialBoundary: blindTrialWorkerBoundary(run, context.role),
         modelQuestions: modelQuestionsForRun(run),
+        harnessProfileId: explicitPiHarnessProfileForRun(run, handle.runnerId),
       });
       if (!resumed.ok) {
         if (refusedBeforeInput) throw new OperatorInstructionNotAttemptedError(resumed.error);

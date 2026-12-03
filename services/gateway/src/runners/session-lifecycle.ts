@@ -756,6 +756,8 @@ export interface ReloadRunnerForParkOptions {
   blindTrialBoundary?: BlindTrialWorkerBoundary;
   /** The owning run's modelQuestionsForRun. */
   modelQuestions?: 'off';
+  /** Optional harness profile id (`pi-stock`, `pi-farmslot-v1`, `pi-farmslot-v1+subagent`). */
+  harnessProfileId?: string | null;
 }
 
 /** Reload exactly the persisted runner session; never falls back to a fresh launch. */
@@ -838,6 +840,7 @@ export async function reloadRunnerForPark(
         initialPrompt,
         blindTrialBoundary: options.blindTrialBoundary,
         modelQuestions: options.modelQuestions,
+        harnessProfileId: options.harnessProfileId,
       },
     )}`;
     await deps.respawnPane(options.vars, target, command, {

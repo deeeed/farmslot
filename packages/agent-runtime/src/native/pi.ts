@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type {
-  NativeAttachmentKind,
-  NativeSessionCapabilities,
-  NativeSessionTool,
-  NativeToolDiff,
-  NativeToolKind,
-  NativeTurnUsage,
+import {
+  isPiFarmslotHarnessProfileId,
+  type NativeAttachmentKind,
+  type NativeSessionCapabilities,
+  type NativeSessionTool,
+  type NativeToolDiff,
+  type NativeToolKind,
+  type NativeTurnUsage,
+  normalizeHarnessProfileId,
 } from '@farmslot/protocol';
 import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
@@ -18,7 +20,7 @@ import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
 import { type PiRecord, PiRpc } from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
-import type { NativeAdapter, NativeEventInput } from './types.js';
+import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
 
 const { piReadOnlyReviewArgs } = createRequire(import.meta.url)(
   '../../scripts/workspace-trust.cjs',
@@ -29,6 +31,86 @@ const { piReadOnlyReviewArgs } = createRequire(import.meta.url)(
 const PI_BASH_TIMEOUT_EXTENSION = fileURLToPath(
   new URL('../../scripts/pi-bash-timeout.mjs', import.meta.url),
 );
+
+/**
+ * Resolve the workspace/deployed `@farmslot/pi-extension` entry path for native `pi --mode rpc`.
+ * Prefers the compiled `dist/extension.js` artifact, falls back to `src/extension.ts`,
+ * and fails closed if no extension entry exists on the execution host.
+ */
+export function resolveWorkspacePiExtensionPath(overridePath?: string): string {
+  if (overridePath?.trim()) {
+    const explicit = overridePath.trim();
+    if (!existsSync(explicit)) {
+      throw new Error(`pi-farmslot-v1 extension entry not found at configured path: ${explicit}`);
+    }
+    return explicit;
+  }
+  const candidates = [
+    // Monorepo workspace or sibling node_modules/@farmslot/pi-extension layout.
+    fileURLToPath(new URL('../../../pi-extension/dist/extension.js', import.meta.url)),
+    fileURLToPath(new URL('../../../pi-extension/src/extension.ts', import.meta.url)),
+    // Deployed node layout: <nodeDir>/node_modules/@farmslot/agent-runtime/{dist,src}/native/pi.*
+    fileURLToPath(
+      new URL('../../../../../packages/pi-extension/dist/extension.js', import.meta.url),
+    ),
+    fileURLToPath(
+      new URL('../../../../../packages/pi-extension/src/extension.ts', import.meta.url),
+    ),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error(
+    `pi-farmslot-v1 requires @farmslot/pi-extension, but no extension entry was found on this host (checked ${candidates.join(', ')})`,
+  );
+}
+
+export function buildPiNativeArgs(
+  options: Pick<
+    NativeAdapterOptions,
+    | 'filesystemPolicy'
+    | 'model'
+    | 'effort'
+    | 'resumeSessionId'
+    | 'harnessProfileId'
+    | 'piExtensionPath'
+  >,
+): string[] {
+  const profileId = normalizeHarnessProfileId(options.harnessProfileId);
+  const piExtensionActive = isPiFarmslotHarnessProfileId(profileId);
+  const reviewArgs = options.filesystemPolicy ? [...piReadOnlyReviewArgs] : [];
+  const isolateAmbientExtensions = Boolean(profileId) && !reviewArgs.includes('--no-extensions');
+  return [
+    ...reviewArgs,
+    ...(isolateAmbientExtensions ? ['--no-extensions'] : []),
+    '--extension',
+    PI_BASH_TIMEOUT_EXTENSION,
+    ...(piExtensionActive
+      ? ['--extension', resolveWorkspacePiExtensionPath(options.piExtensionPath)]
+      : []),
+    '--mode',
+    'rpc',
+    ...(options.model ? ['--model', options.model] : []),
+    // A `:<thinking>` model suffix is the more specific choice; Pi lets `--thinking` win.
+    ...(options.effort && !PI_THINKING.test(options.model ?? '')
+      ? ['--thinking', options.effort]
+      : []),
+    ...(options.resumeSessionId ? ['--session', options.resumeSessionId] : []),
+  ];
+}
+
+export function buildPiNativeEnv(
+  options: Pick<NativeAdapterOptions, 'env' | 'harnessProfileId'>,
+): NodeJS.ProcessEnv | undefined {
+  const profileId = normalizeHarnessProfileId(options.harnessProfileId);
+  if (!profileId) return options.env;
+  return {
+    ...(options.env ?? process.env),
+    FARMSLOT_HARNESS_PROFILE: profileId,
+    // Keep opt-in explore subagent strictly OFF under managed profiles so host env cannot leak.
+    FARMSLOT_PI_SUBAGENT: '0',
+  };
+}
 
 const piString = (value: unknown) => (typeof value === 'string' ? value : undefined);
 const piNumber = (value: unknown) =>
@@ -285,20 +367,11 @@ export const piNativeAdapter: NativeAdapter = {
       publish({ type: 'command.accepted', text: command.text });
     };
     const rpc = new PiRpc(
-      options,
-      [
-        ...(options.filesystemPolicy ? piReadOnlyReviewArgs : []),
-        '--extension',
-        PI_BASH_TIMEOUT_EXTENSION,
-        '--mode',
-        'rpc',
-        ...(options.model ? ['--model', options.model] : []),
-        // A `:<thinking>` model suffix is the more specific choice; Pi lets `--thinking` win.
-        ...(options.effort && !PI_THINKING.test(options.model ?? '')
-          ? ['--thinking', options.effort]
-          : []),
-        ...(options.resumeSessionId ? ['--session', options.resumeSessionId] : []),
-      ],
+      {
+        ...options,
+        env: buildPiNativeEnv(options),
+      },
+      buildPiNativeArgs(options),
       (message) => {
         const type = message.type;
         if (type === 'extension_ui_request') {

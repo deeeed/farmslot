@@ -1,0 +1,1 @@
+- Add `--harness-profile <id>` to `farmslot run create` for selecting built-in harness profiles such as `pi-stock` and `pi-farmslot-v1`.

@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { KNOWN_RUNNERS, resolveHarnessProfile } from './registry.js';
+import {
+  buildLaunchCommand,
+  buildPiLaunch,
+  buildRunnerSessionReloadCommand,
+  explicitPiHarnessProfileForRun,
+  piExtensionEntryPath,
+  piObservabilityExtensionPath,
+} from './launch-command.js';
+import {
+  KNOWN_RUNNERS,
+  listHarnessProfiles,
+  PI_FARMSLOT_EXTENSION_VERSION,
+  resolveHarnessProfile,
+  resolveRequestedHarnessProfile,
+} from './registry.js';
+import { makeVars } from './test-fixtures.js';
 
 test('resolveHarnessProfile returns truthful capabilities for every built-in runner', () => {
   const claude = resolveHarnessProfile('claude');
@@ -69,10 +84,18 @@ test('resolveHarnessProfile resolves explicit @farmslot/pi-extension / pi-farmsl
   });
   assert.equal(fromProfileId.id, 'pi-farmslot-v1');
   assert.equal(fromProfileId.extensionVersion, '1.3.0');
-  assert.equal(fromProfileId.capabilities.subagents, true);
+  // Subagent explore is strictly opt-in (off by default in baseline pi-farmslot-v1).
+  assert.equal(fromProfileId.capabilities.subagents, false);
   assert.equal(fromProfileId.capabilities.compactionGuard, true);
+  assert.equal(fromProfileId.capabilities.structuredTools, true);
+  assert.ok(fromProfileId.description?.includes('compaction task-anchor'));
   // Plan mode stays truthful to the Pi adapter's declared modes unless an extension explicitly declares it.
   assert.equal(fromProfileId.capabilities.planMode, false);
+
+  const defaultVersion = resolveHarnessProfile('pi', {
+    harnessProfileId: 'pi-farmslot-v1',
+  });
+  assert.equal(defaultVersion.extensionVersion, PI_FARMSLOT_EXTENSION_VERSION);
 
   const explicitStockOverride = resolveHarnessProfile('pi', {
     piExtensionActive: true,
@@ -80,6 +103,7 @@ test('resolveHarnessProfile resolves explicit @farmslot/pi-extension / pi-farmsl
   });
   assert.equal(explicitStockOverride.id, 'pi-stock');
   assert.equal(explicitStockOverride.capabilities.subagents, false);
+  assert.equal(explicitStockOverride.capabilities.compactionGuard, false);
 
   const fromOption = resolveHarnessProfile('pi', {
     piExtensionActive: true,
@@ -89,6 +113,129 @@ test('resolveHarnessProfile resolves explicit @farmslot/pi-extension / pi-farmsl
   assert.equal(fromOption.id, 'pi-farmslot-v1');
   assert.equal(fromOption.extensionVersion, '1.4.2');
   assert.equal(fromOption.capabilities.planMode, true);
+});
+
+test('listHarnessProfiles and resolveRequestedHarnessProfile expose and validate pi-farmslot-v1 catalog', () => {
+  const piProfiles = listHarnessProfiles('pi');
+  assert.deepEqual(
+    piProfiles.map((profile) => profile.id),
+    ['pi-stock', 'pi-farmslot-v1'],
+  );
+  assert.equal(piProfiles[1]?.extensionVersion, PI_FARMSLOT_EXTENSION_VERSION);
+
+  const resolved = resolveRequestedHarnessProfile('pi', 'pi-farmslot-v1');
+  assert.equal(resolved?.runner, 'pi');
+  assert.equal(resolved?.profile.id, 'pi-farmslot-v1');
+
+  const inferredRunner = resolveRequestedHarnessProfile(undefined, 'pi-farmslot-v1');
+  assert.equal(inferredRunner?.runner, 'pi');
+  assert.equal(inferredRunner?.profile.id, 'pi-farmslot-v1');
+
+  assert.throws(
+    () => resolveRequestedHarnessProfile('claude', 'pi-farmslot-v1'),
+    /requires runner 'pi', got 'claude'/,
+  );
+  assert.throws(
+    () => resolveRequestedHarnessProfile('pi', 'not-a-real-profile'),
+    /Unknown harnessProfile/,
+  );
+  assert.throws(
+    () => resolveRequestedHarnessProfile('pi', '   '),
+    /must be a non-empty built-in harness profile id/,
+  );
+});
+
+test('Pi runner launch injects @farmslot/pi-extension for pi-farmslot-v1, omits it for pi-stock, and isolates ambient settings', () => {
+  const repo = '/tmp/farmslot-pi-harness-repo';
+  const obsExt = piObservabilityExtensionPath(repo);
+  const piExt = piExtensionEntryPath(repo);
+
+  const defaultCmd = buildPiLaunch({
+    binary: 'pi',
+    repo,
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+  });
+  const stockCmd = buildPiLaunch({
+    binary: 'pi',
+    repo,
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfileId: 'pi-stock',
+  });
+  const v1Cmd = buildPiLaunch({
+    binary: 'pi',
+    repo,
+    model: 'localsparks/DeepSeek-V4.1-Flash',
+    harnessProfileId: 'pi-farmslot-v1',
+  });
+
+  // Unprofiled default loads observability only, never @farmslot/pi-extension.
+  assert.ok(defaultCmd.includes(`-e '${obsExt}'`));
+  assert.equal(defaultCmd.includes(piExt), false);
+  assert.equal(defaultCmd.includes('FARMSLOT_HARNESS_PROFILE='), false);
+
+  // Explicit pi-stock isolates against ambient Pi settings (--no-extensions) and keeps subagent OFF.
+  assert.ok(stockCmd.includes(`--approve --no-extensions -e '${obsExt}'`));
+  assert.equal(stockCmd.includes(piExt), false);
+  assert.ok(stockCmd.includes("FARMSLOT_HARNESS_PROFILE='pi-stock'"));
+  assert.ok(stockCmd.includes("FARMSLOT_PI_SUBAGENT='0'"));
+
+  // pi-farmslot-v1 isolates ambient settings, loads BOTH observability and @farmslot/pi-extension, with subagent OFF.
+  assert.ok(v1Cmd.includes(`--approve --no-extensions -e '${obsExt}' -e '${piExt}'`));
+  assert.ok(v1Cmd.includes("FARMSLOT_HARNESS_PROFILE='pi-farmslot-v1'"));
+  assert.ok(v1Cmd.includes("FARMSLOT_PI_SUBAGENT='0'"));
+
+  // buildLaunchCommand and buildRunnerSessionReloadCommand propagate harnessProfileId identically.
+  const vars = makeVars({ remoteRepo: repo, repo });
+  const dispatchStock = buildLaunchCommand(vars, 'pi', 'localsparks/DeepSeek-V4.1-Flash', 'Solve', {
+    harnessProfileId: 'pi-stock',
+  });
+  const dispatchV1 = buildLaunchCommand(vars, 'pi', 'localsparks/DeepSeek-V4.1-Flash', 'Solve', {
+    harnessProfileId: 'pi-farmslot-v1',
+  });
+  const reloadV1 = buildRunnerSessionReloadCommand(
+    vars,
+    'pi',
+    'localsparks/DeepSeek-V4.1-Flash',
+    'session-1',
+    { sessionPath: '/tmp/session-1.jsonl', harnessProfileId: 'pi-farmslot-v1' },
+  );
+  assert.equal(dispatchStock.includes(piExt), false);
+  assert.ok(dispatchStock.includes('--no-extensions'));
+  assert.ok(dispatchV1.includes(`-e '${piExt}'`));
+  assert.ok(reloadV1.includes(`-e '${piExt}'`));
+
+  // explicitPiHarnessProfileForRun distinguishes default receipts from explicit A/B requests.
+  assert.equal(
+    explicitPiHarnessProfileForRun({ harnessProfile: resolveHarnessProfile('pi') }, 'pi'),
+    undefined,
+  );
+  assert.equal(
+    explicitPiHarnessProfileForRun(
+      { requestedHarnessProfile: 'pi-stock', harnessProfile: resolveHarnessProfile('pi') },
+      'pi',
+    ),
+    'pi-stock',
+  );
+  assert.equal(
+    explicitPiHarnessProfileForRun(
+      {
+        requestedHarnessProfile: 'pi-farmslot-v1',
+        harnessProfile: resolveHarnessProfile('pi', { harnessProfileId: 'pi-farmslot-v1' }),
+      },
+      'pi',
+    ),
+    'pi-farmslot-v1',
+  );
+  assert.equal(
+    explicitPiHarnessProfileForRun(
+      {
+        requestedHarnessProfile: 'pi-farmslot-v1',
+        harnessProfile: resolveHarnessProfile('pi', { harnessProfileId: 'pi-farmslot-v1' }),
+      },
+      'claude',
+    ),
+    undefined,
+  );
 });
 
 test('resolveHarnessProfile fails closed for unknown runners and returns fresh clones', () => {

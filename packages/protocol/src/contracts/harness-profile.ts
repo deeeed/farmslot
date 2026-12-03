@@ -15,8 +15,214 @@ export interface HarnessProfile {
   id: string;
   runner: string;
   label: string;
+  description?: string;
   extensionVersion?: string;
   capabilities: HarnessCapabilities;
+}
+
+export const PI_STOCK_HARNESS_PROFILE_ID = 'pi-stock' as const;
+export const PI_FARMSLOT_V1_HARNESS_PROFILE_ID = 'pi-farmslot-v1' as const;
+
+export const BUILT_IN_HARNESS_PROFILES: readonly HarnessProfile[] = [
+  {
+    id: 'claude-official',
+    runner: 'claude',
+    label: 'Claude Code',
+    description: 'Official Claude Code CLI with subagents, plan mode, compaction guard, and MCP.',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'claude-acp',
+    runner: 'claude-acp',
+    label: 'Claude ACP',
+    description: 'Claude Code over Agent Client Protocol (native structured transport).',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'codex-official',
+    runner: 'codex',
+    label: 'Codex CLI',
+    description: 'Official Codex CLI with subagents, plan mode, compaction guard, and MCP.',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'cursor-official',
+    runner: 'cursor',
+    label: 'Cursor Agent',
+    description: 'Cursor Agent CLI with subagents, plan mode, structured tools, and MCP.',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: false,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'grok-official',
+    runner: 'grok',
+    label: 'Grok',
+    description: 'Grok Build CLI with structured tools and MCP.',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: PI_STOCK_HARNESS_PROFILE_ID,
+    runner: 'pi',
+    label: 'Pi (Stock)',
+    description: 'Stock Pi CLI without @farmslot/pi-extension hooks or tools.',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: true,
+      mcp: false,
+      nativeChat: true,
+    },
+  },
+  {
+    id: PI_FARMSLOT_V1_HARNESS_PROFILE_ID,
+    runner: 'pi',
+    label: 'Pi (Farmslot v1)',
+    description:
+      'Pi with @farmslot/pi-extension: compaction task-anchor hook, structured farmslot_mark and farmslot_task_status tools, and opt-in confined explore-guard (subagent off by default).',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: false,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'opencode-official',
+    runner: 'opencode',
+    label: 'OpenCode',
+    description: 'OpenCode CLI with subagents, compaction guard, structured tools, and MCP.',
+    capabilities: {
+      subagents: true,
+      planMode: false,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'antigravity-official',
+    runner: 'antigravity',
+    label: 'Antigravity',
+    description: 'Antigravity ACP runner with subagents, plan mode, compaction guard, and MCP.',
+    capabilities: {
+      subagents: true,
+      planMode: true,
+      compactionGuard: true,
+      structuredTools: true,
+      mcp: true,
+      nativeChat: true,
+    },
+  },
+  {
+    id: 'scripted',
+    runner: 'scripted',
+    label: 'Scripted',
+    description: 'Deterministic scripted runner for tests and project-owned commands.',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: false,
+      mcp: false,
+      nativeChat: false,
+    },
+  },
+  {
+    id: 'none',
+    runner: 'none',
+    label: 'None',
+    description: 'No runner process launched.',
+    capabilities: {
+      subagents: false,
+      planMode: false,
+      compactionGuard: false,
+      structuredTools: false,
+      mcp: false,
+      nativeChat: false,
+    },
+  },
+];
+
+const HARNESS_PROFILE_ALIASES: Readonly<Record<string, string>> = {
+  '@farmslot/pi-extension': PI_FARMSLOT_V1_HARNESS_PROFILE_ID,
+};
+
+function cloneBuiltInHarnessProfile(profile: HarnessProfile): HarnessProfile {
+  return {
+    id: profile.id,
+    runner: profile.runner,
+    label: profile.label,
+    ...(profile.description !== undefined ? { description: profile.description } : {}),
+    ...(profile.extensionVersion !== undefined
+      ? { extensionVersion: profile.extensionVersion }
+      : {}),
+    capabilities: { ...profile.capabilities },
+  };
+}
+
+export function normalizeHarnessProfileId(id: string | null | undefined): string | undefined {
+  const trimmed = id?.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  return HARNESS_PROFILE_ALIASES[lower] ?? lower;
+}
+
+export function isPiFarmslotHarnessProfileId(id: string | null | undefined): boolean {
+  return normalizeHarnessProfileId(id) === PI_FARMSLOT_V1_HARNESS_PROFILE_ID;
+}
+
+export function findBuiltInHarnessProfile(
+  id: string | null | undefined,
+): HarnessProfile | undefined {
+  const normalized = normalizeHarnessProfileId(id);
+  if (!normalized) return undefined;
+  const found = BUILT_IN_HARNESS_PROFILES.find((profile) => profile.id === normalized);
+  return found ? cloneBuiltInHarnessProfile(found) : undefined;
+}
+
+export function builtInHarnessProfilesForRunner(runner: string): HarnessProfile[] {
+  const normalized = normalizeRunner(runner);
+  return BUILT_IN_HARNESS_PROFILES.filter((profile) => profile.runner === normalized).map(
+    cloneBuiltInHarnessProfile,
+  );
 }
 
 export interface HarnessCapabilityChip {
@@ -73,6 +279,8 @@ export function isHarnessProfile(value: unknown): value is HarnessProfile {
     value.runner.trim().length > 0 &&
     typeof value.label === 'string' &&
     value.label.trim().length > 0 &&
+    (value.description === undefined ||
+      (typeof value.description === 'string' && value.description.trim().length > 0)) &&
     (value.extensionVersion === undefined ||
       (typeof value.extensionVersion === 'string' && value.extensionVersion.trim().length > 0)) &&
     isHarnessCapabilities(value.capabilities)

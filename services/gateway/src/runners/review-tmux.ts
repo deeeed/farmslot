@@ -36,6 +36,7 @@ import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 import { execNativeNodeArgv } from './native/node.js';
 import {
   buildInteractiveRefinementRunnerCommand,
+  explicitPiHarnessProfileForRun,
   guardedSessionReloadCommand,
   interactiveRunnerExecutable,
   modelQuestionsEnvironment,
@@ -355,6 +356,7 @@ export async function reviewTmuxOperation(
       resumeSessionPath: reviewContext?.runnerSessionPath ?? undefined,
       safetyTier: 'dangerous',
       modelQuestions,
+      harnessProfileId: explicitPiHarnessProfileForRun(run, runner),
     });
     if (!command) throw new Error('Runner does not support terminal review');
     Object.assign(input, {
