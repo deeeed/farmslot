@@ -1,3 +1,7 @@
+---
+postRunDebrief: true
+---
+
 # Fix-bug checklist
 
 **CRITICAL: Never pause or wait for user input. Complete ALL steps in a single uninterrupted run.**
