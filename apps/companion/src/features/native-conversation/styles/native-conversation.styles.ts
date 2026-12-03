@@ -123,6 +123,33 @@ export const nativeStyles = StyleSheet.create({
     backgroundColor: colors.bgCard,
     borderRadius: radii.md,
   },
+  copilotSessionCard: {
+    borderWidth: 1,
+    borderColor: colors.accent + '66',
+  },
+  sessionCardTitle: {
+    flex: 1,
+    minWidth: 0,
+  },
+  copilotPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.accent + '88',
+    backgroundColor: colors.accent + '22',
+  },
+  copilotPillText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  copilotHint: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',

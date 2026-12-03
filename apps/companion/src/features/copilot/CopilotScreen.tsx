@@ -15,8 +15,64 @@ import {
 } from './components/CopilotAlwaysOnControls';
 import { CopilotOpsDock } from './components/CopilotOpsDock';
 import { copilotStyles as styles } from './styles/copilot.styles';
-import { copilotStatusLine } from './copilot-status';
+import {
+  copilotStatusLine,
+  type CopilotTerminalNotice,
+  copilotTerminalNotice,
+} from './copilot-status';
 import type { useCopilotController } from './use-copilot-controller';
+
+function CopilotTerminalBanner({ notice }: { notice: CopilotTerminalNotice }) {
+  const isError = notice.tone === 'error';
+  const isWarn = notice.tone === 'warn';
+  return (
+    <View
+      testID="companion-copilot-terminal-banner"
+      accessibilityRole="alert"
+      style={[
+        styles.terminalBanner,
+        isError
+          ? styles.terminalBannerError
+          : isWarn
+            ? styles.terminalBannerWarn
+            : styles.terminalBannerMuted,
+      ]}
+    >
+      <Ionicons
+        name={
+          isError
+            ? 'alert-circle-outline'
+            : isWarn
+              ? 'warning-outline'
+              : 'information-circle-outline'
+        }
+        size={16}
+        color={isError ? colors.statusFail : isWarn ? colors.statusWarn : colors.textSecondary}
+        style={styles.terminalBannerIcon}
+      />
+      <View style={styles.terminalBannerBody}>
+        <Text
+          testID="companion-copilot-terminal-title"
+          style={[
+            styles.terminalBannerTitle,
+            isError
+              ? styles.terminalBannerTitleError
+              : isWarn
+                ? styles.terminalBannerTitleWarn
+                : styles.terminalBannerTitleMuted,
+          ]}
+        >
+          {notice.title}
+        </Text>
+        <ScrollView style={styles.terminalBannerScroll} nestedScrollEnabled>
+          <Text testID="companion-copilot-terminal-reason" style={styles.terminalBannerReason}>
+            {notice.reason}
+          </Text>
+        </ScrollView>
+      </View>
+    </View>
+  );
+}
 
 export function CopilotScreen({
   viewModel: vm,
@@ -33,6 +89,7 @@ export function CopilotScreen({
 }) {
   const insets = useSafeAreaInsets();
   const native = vm.runtime?.nativeSession;
+  const terminalNotice = copilotTerminalNotice(vm.runtime);
   const effectiveDraft = vm.draftRequest?.text || draft;
   if (native)
     return (
@@ -60,6 +117,7 @@ export function CopilotScreen({
             </Text>
           </Pressable>
         </View>
+        {terminalNotice ? <CopilotTerminalBanner notice={terminalNotice} /> : null}
         {vm.opsDock && !vm.opsDock.isEmpty ? (
           <CopilotOpsDock
             embedded

@@ -21,6 +21,7 @@ import {
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
+  type NativeSessionTargetParams,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -69,6 +70,7 @@ import {
   resolveWorkFoldLabels,
 } from '../../lib/native-streaming-ui';
 import type { LabelledReadObservation } from '../../lib/resource-read-status';
+import { isCopilotNativeSession } from '../../lib/sessions-screen';
 import { colors } from '../../lib/theme';
 
 import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
@@ -97,6 +99,9 @@ export function NativeConversationScreen({
   actions,
   selected,
   embedded = false,
+  copilotNativeSession,
+  copilotIdentityPending = false,
+  onOpenCopilot,
   onSelect,
   onNavigateCard,
   onOpenMediaItem,
@@ -106,6 +111,9 @@ export function NativeConversationScreen({
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
+  copilotNativeSession?: NativeSessionTargetParams;
+  copilotIdentityPending?: boolean;
+  onOpenCopilot?: () => void;
   onSelect: (session: NativeSessionInfo) => void;
   onNavigateCard?: (target: InteractiveCardTarget) => void;
   onOpenMediaItem?: (item: InteractiveMediaItem) => void;
@@ -802,26 +810,67 @@ export function NativeConversationScreen({
                   : null}
               </View>
             ) : null}
-            {vm.sessions.map((session) => (
-              <Pressable
-                accessibilityRole="button"
-                key={`${session.executionNodeId}:${session.id}`}
-                testID={`companion-native-session-${session.id}`}
-                style={styles.card}
-                onPress={() => onSelect(session)}
-              >
-                <Text style={styles.heading}>
-                  {session.runner} · {session.model ?? 'Default model'}
-                </Text>
-                <Text style={styles.text}>
-                  {session.state} · {session.executionNodeId}
-                </Text>
-                <Text selectable style={styles.muted}>
-                  {session.cwd}
-                </Text>
-                <Text style={styles.muted}>{session.id}</Text>
-              </Pressable>
-            ))}
+            {copilotIdentityPending && vm.sessions.length > 0 ? (
+              <Text testID="companion-native-copilot-checking" style={styles.muted}>
+                Checking Co-Pilot session…
+              </Text>
+            ) : null}
+            {vm.sessions.map((session) => {
+              const isCopilot = isCopilotNativeSession(
+                session,
+                copilotNativeSession ? { nativeSession: copilotNativeSession } : null,
+              );
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  key={`${session.executionNodeId}:${session.id}`}
+                  testID={`companion-native-session-${session.id}`}
+                  disabled={copilotIdentityPending}
+                  style={[
+                    styles.card,
+                    isCopilot && styles.copilotSessionCard,
+                    copilotIdentityPending && styles.disabled,
+                  ]}
+                  onPress={() => {
+                    if (copilotIdentityPending) return;
+                    if (isCopilot && onOpenCopilot) {
+                      onOpenCopilot();
+                      return;
+                    }
+                    onSelect(session);
+                  }}
+                >
+                  <View style={styles.cardHeaderRow}>
+                    <Text style={[styles.heading, styles.sessionCardTitle]}>
+                      {session.runner} · {session.observedModel ?? session.model ?? 'Default model'}
+                    </Text>
+                    {isCopilot ? (
+                      <View
+                        testID={`companion-native-session-copilot-badge-${session.id}`}
+                        style={styles.copilotPill}
+                      >
+                        <Text style={styles.copilotPillText}>Co-Pilot</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {isCopilot ? (
+                    <Text
+                      testID={`companion-native-session-copilot-hint-${session.id}`}
+                      style={styles.copilotHint}
+                    >
+                      Managed by Co-Pilot tab · Tap to open in Co-Pilot
+                    </Text>
+                  ) : null}
+                  <Text style={styles.text}>
+                    {session.state} · {session.executionNodeId}
+                  </Text>
+                  <Text selectable style={styles.muted}>
+                    {session.cwd}
+                  </Text>
+                  <Text style={styles.muted}>{session.id}</Text>
+                </Pressable>
+              );
+            })}
             {vm.ready && !vm.sessions.length ? (
               <Text style={styles.muted}>
                 No conversations found. Choose a workspace and runner to start one.
