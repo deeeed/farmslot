@@ -632,3 +632,53 @@ test('createSkillSymlink emits clear fallback-to-copy message on EPERM (Windows)
     /Cannot create symlink.*EPERM.*install file copies instead: farmslot-skills install --target \. --layout agents/,
   );
 });
+
+test('parseArgs and CLI support --mode copy|link aliases and reject conflicting or invalid mode flags', () => {
+  assert.equal(parseArgs(['install', '--mode', 'link']).link, true);
+  assert.equal(parseArgs(['install', '--mode', 'link']).copy, false);
+  assert.equal(parseArgs(['install', '--mode=link']).link, true);
+  assert.equal(parseArgs(['sync', '--mode', 'copy']).copy, true);
+  assert.equal(parseArgs(['sync', '--mode=copy']).copy, true);
+  assert.equal(parseArgs(['install', '--mode', 'copy', '--copy']).copy, true);
+  assert.equal(parseArgs(['install', '--mode=link', '--link']).link, true);
+
+  assert.throws(() => parseArgs(['install', '--copy', '--link']), /Cannot combine/);
+  assert.throws(() => parseArgs(['install', '--mode', 'copy', '--link']), /Cannot combine/);
+  assert.throws(() => parseArgs(['install', '--mode=link', '--copy']), /Cannot combine/);
+  assert.throws(() => parseArgs(['install', '--mode', 'copy', '--mode', 'link']), /Cannot combine/);
+  assert.throws(
+    () => parseArgs(['install', '--mode', 'symlink']),
+    /Invalid value for --mode: symlink\. Expected: copy or link/,
+  );
+  assert.throws(() => parseArgs(['install', '--mode']), /Missing value for --mode/);
+  assert.throws(() => parseArgs(['install', '--mode=']), /Missing value for --mode/);
+
+  withTempDir((tmp) => {
+    const nmScope = path.join(tmp, 'node_modules', '@farmslot');
+    mkdirSync(nmScope, { recursive: true });
+    symlinkSync(packageRoot, path.join(nmScope, 'skills'), 'dir');
+    const localBin = path.join(nmScope, 'skills', 'bin', 'farmslot-skills.mjs');
+
+    const linked = runCli(
+      ['install', '--mode', 'link', '--target', tmp, '--layout', 'agents', '--include', 'packet'],
+      { cwd: tmp, bin: localBin },
+    );
+    assert.equal(linked.status, 0, linked.stderr || linked.stdout);
+    assert.equal(lstatSync(path.join(tmp, '.agents', 'skills', 'packet')).isSymbolicLink(), true);
+
+    const copied = runCli(
+      ['sync', '--mode=copy', '--target', tmp, '--layout', 'claude', '--include', 'packet'],
+      { cwd: tmp, bin: localBin },
+    );
+    assert.equal(copied.status, 0, copied.stderr || copied.stdout);
+    assert.equal(lstatSync(path.join(tmp, '.claude', 'skills', 'packet')).isSymbolicLink(), false);
+    assert.ok(existsSync(path.join(tmp, '.claude', 'skills', 'packet', 'SKILL.md')));
+
+    const conflict = runCli(
+      ['install', '--mode', 'copy', '--link', '--target', tmp, '--layout', 'agents'],
+      { cwd: tmp, bin: localBin },
+    );
+    assert.notEqual(conflict.status, 0);
+    assert.match(conflict.stderr, /Cannot combine --mode copy and --link/);
+  });
+});

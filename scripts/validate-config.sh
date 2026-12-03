@@ -6,14 +6,24 @@
 #   bash scripts/validate-config.sh pool/example.json  # validate one file
 #   bash scripts/validate-config.sh --quiet            # suppress success messages
 #
-# Requires: pip3 install jsonschema
+# Requires: node and workspace dependencies (yarn install, provides ajv)
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if ! python3 -c "import jsonschema" 2>/dev/null; then
-  echo "ERROR: python3 jsonschema package required. Install with: pip3 install jsonschema" >&2
+if ! command -v node >/dev/null 2>&1; then
+  echo "ERROR: node is required to validate configs." >&2
+  exit 1
+fi
+
+if ! node --input-type=module -e '
+import { createRequire } from "node:module";
+import path from "node:path";
+const req = createRequire(path.join(process.argv[1], "package.json"));
+req.resolve("ajv/dist/2020");
+' "$ROOT_DIR" >/dev/null 2>&1; then
+  echo "ERROR: ajv package not found in node_modules. Run: yarn install" >&2
   exit 1
 fi
 
@@ -38,49 +48,81 @@ VALIDATED=0
 
 validate_one() {
   local config_file="$1" schema_file="$2"
-  python3 - "$config_file" "$schema_file" <<'PYEOF'
-import json, sys
-from jsonschema import validate, ValidationError, SchemaError
+  node --input-type=module -e '
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 
-config_path, schema_path = sys.argv[1], sys.argv[2]
-with open(config_path) as f:
-    config = json.load(f)
-with open(schema_path) as f:
-    schema = json.load(f)
+const [rootDir, configPath, schemaPath] = process.argv.slice(1);
+const req = createRequire(path.join(rootDir, "package.json"));
+const ajvMod = req("ajv/dist/2020");
+const Ajv2020 = ajvMod.default ?? ajvMod;
 
-try:
-    validate(instance=config, schema=schema)
-except ValidationError as e:
-    path = ".".join(str(p) for p in e.absolute_path) if e.absolute_path else "(root)"
-    print(f"  {path}: {e.message}", file=sys.stderr)
-    sys.exit(1)
-except SchemaError as e:
-    print(f"  Schema error: {e.message}", file=sys.stderr)
-    sys.exit(2)
-PYEOF
+let config;
+try {
+  config = JSON.parse(readFileSync(configPath, "utf8"));
+} catch (error) {
+  console.error(`  (json): ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+
+let schema;
+try {
+  schema = JSON.parse(readFileSync(schemaPath, "utf8"));
+} catch (error) {
+  console.error(`  Schema error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(2);
+}
+
+let validate;
+try {
+  const ajv = new Ajv2020({ allErrors: true, strict: false });
+  validate = ajv.compile(schema);
+} catch (error) {
+  console.error(`  Schema error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(2);
+}
+
+if (!validate(config)) {
+  for (const err of validate.errors ?? []) {
+    const loc = err.instancePath ? err.instancePath.replace(/^\//, "").replaceAll("/", ".") : "(root)";
+    const detail =
+      err.keyword === "additionalProperties" && err.params?.additionalProperty
+        ? `${err.message} (${err.params.additionalProperty})`
+        : err.keyword === "enum" && Array.isArray(err.params?.allowedValues)
+          ? `${err.message} (${err.params.allowedValues.join(", ")})`
+          : err.message ?? "validation failed";
+    console.error(`  ${loc}: ${detail}`);
+  }
+  process.exit(1);
+}
+' "$ROOT_DIR" "$config_file" "$schema_file"
 }
 
 validate_file() {
   local config_file="$1"
-  local rel_path="${config_file#$ROOT_DIR/}"
+  local rel_path="${config_file#"$ROOT_DIR"/}"
 
   # Determine schema
   local schema_file=""
   case "$rel_path" in
-    pool/*.json)              schema_file="$ROOT_DIR/schemas/pool.schema.json" ;;
-    projects/*/project.json)  schema_file="$ROOT_DIR/schemas/project.schema.json" ;;
+    pool/*.json|*/pool/*.json)
+      schema_file="$ROOT_DIR/schemas/pool.schema.json"
+      ;;
+    projects/*/project.json|*/projects/*/project.json)
+      schema_file="$ROOT_DIR/schemas/project.schema.json"
+      ;;
     *)
       echo -e "${YELLOW}SKIP${NC} $rel_path (no matching schema)"
       return 0
       ;;
   esac
 
-  if validate_one "$config_file" "$schema_file" 2>&1; then
+  local output
+  if output=$(validate_one "$config_file" "$schema_file" 2>&1); then
     $QUIET || echo -e "${GREEN}PASS${NC} $rel_path"
     VALIDATED=$((VALIDATED + 1))
   else
-    local output
-    output=$(validate_one "$config_file" "$schema_file" 2>&1) || true
     echo -e "${RED}FAIL${NC} $rel_path"
     echo "$output"
     ERRORS=$((ERRORS + 1))

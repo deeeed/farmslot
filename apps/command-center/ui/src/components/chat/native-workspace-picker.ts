@@ -677,7 +677,17 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private get nodeState() {
-    const nodes = extractNativePickerNodes(this.choices, this.catalogNodes, this.unavailableNodes);
+    // Preserve an explicitly bound `local` custom-folder route so editing/confirming never
+    // silently switches execution identity or clears the active profile.
+    const preserveNodeId =
+      this.customCwd && this.executionNodeId === 'local'
+        ? 'local'
+        : this.customNodeId === 'local'
+          ? 'local'
+          : undefined;
+    const nodes = extractNativePickerNodes(this.choices, this.catalogNodes, this.unavailableNodes, {
+      preserveNodeId,
+    });
     return resolveNativeNodeSelectionState(nodes, {
       requestedNodeFilter: this.nodeFilter,
       requestedCustomNodeId: this.customNodeId,
@@ -882,7 +892,7 @@ export class NativeWorkspacePicker extends LitElement {
       cwd: this.cwd,
       customCwd: this.customCwd,
     });
-    const totalWorkspaceCount = this.choices.filter((choice) => choice.kind === 'workspace').length;
+    const totalWorkspaceCount = state.nodes.reduce((sum, node) => sum + node.workspaceCount, 0);
     const visibleWorkspaces = this.opened ? this.visibleWorkspaces : [];
     const groupedWorkspaces = this.opened ? groupWorkspaceChoices(visibleWorkspaces) : [];
     const indexByKey = new Map(visibleWorkspaces.map((choice, index) => [choice.key, index]));

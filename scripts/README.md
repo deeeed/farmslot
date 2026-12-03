@@ -26,7 +26,7 @@ Most of the decision logic that used to live here has moved to the CLI/gateway (
 | `run-project-hook.sh`              | The hook execution edge itself — expands and runs `project.json` hooks.                                                                                                  |
 | `audit-remote-path.sh`             | ssh path auditor for remote machines (no farmslot install assumed remotely).                                                                                             |
 | `backup-runs.sh`                   | Cron-safe run-state backup; must not depend on a live gateway.                                                                                                           |
-| `validate-config.sh`               | Pool/project JSON-schema validation usable pre-install and in CI.                                                                                                        |
+| `validate-config.sh`               | Pool/project JSON-schema validation using Node + Ajv (in local checkouts and CI).                                                                                        |
 | `sync-fixtures.sh`                 | Thin edge driver since PR #325: one `farmslot internal fixture-plan` call + the remote copy (ssh/scp), skip-worktree marking, and directory rsync.                       |
 | `check-slot.sh`                    | Shim → `farmslot slot check`. Kept 2026-07-15: some external pack READMEs still print it; delete after those packs repoint.                                              |
 | `prepare-slot.sh`                  | Shim → `farmslot slot prepare`. Kept 2026-07-15: pack setup scripts/templates and core-farm docs still print it; same repoint condition as `check-slot.sh`.              |

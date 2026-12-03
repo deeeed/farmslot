@@ -4,7 +4,13 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 ## Unreleased
 
-- Active-development baseline; add user-facing changes here before release or package publication.
+## 0.14.0 - 2026-12-03
+
+- Add `--link` relative symlink mode, multi-layout `--layouts` support, `farmslot-skills sync` (with `package.json` `farmslot.skills` config and dangling `@farmslot/skills` symlink pruning), and CI-friendly `farmslot-skills check` drift verification to the `farmslot-skills` CLI.
+- Upgrade `project-adopt` into a full executable L0→L5 Farmslot integration skill covering instance discovery, maturity audit, scaffolding, and live proof.
+- Promote generic public `task-resume`, `retro-bulk`, and `worker-template-quality` skills into `@farmslot/skills`.
+- Support `--mode copy|link` aliases alongside `--copy` and `--link` in `farmslot-skills` (rejecting conflicting mode flags cleanly).
+- Align `project-adopt` L1–L5 maturity numbering 1-to-1 with the live Maturity Matrix (`L1 Basic`, `L2 Recipes`, `L3 Templates`, `L4 Retros`, `L5 Full Loop` with `vars.knowledge_destination`, plus `L0` standalone `Docs/Skills`), document the minimal standalone Recipe Protocol v1 package contract, and add changed-file `ci-local.mjs` wrapper guidance for legacy repos.
 
 ## 0.13.26 - 2026-12-02
 

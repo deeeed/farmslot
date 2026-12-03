@@ -1,3 +1,0 @@
-- Add `--link` relative symlink mode, multi-layout `--layouts` support, `farmslot-skills sync` (with `package.json` `farmslot.skills` config and dangling `@farmslot/skills` symlink pruning), and CI-friendly `farmslot-skills check` drift verification to the `farmslot-skills` CLI.
-- Upgrade `project-adopt` into a full executable L0→L5 Farmslot integration skill covering instance discovery, maturity audit, scaffolding, and live proof.
-- Promote generic public `task-resume`, `retro-bulk`, and `worker-template-quality` skills into `@farmslot/skills`.
