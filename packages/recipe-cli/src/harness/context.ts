@@ -562,7 +562,10 @@ function missing(error: unknown): boolean {
 
 /** Registered pack metadata. `root` is the directory containing project.json. */
 export interface ConfiguredRecipeProject {
-  config: Pick<ProjectConfig, 'name' | 'repoUrl' | 'paths' | 'apps' | 'recipe'>;
+  config: Pick<ProjectConfig, 'name' | 'repoUrl' | 'paths' | 'apps' | 'recipe'> & {
+    defaultDomain?: string;
+    default_domain?: string;
+  };
   root: string;
 }
 
@@ -570,6 +573,8 @@ export interface ResolveProjectContextOptions extends ResolveHarnessContextOptio
   authorizedProviders?: LoadProjectProviderOptions['authorizedProviders'];
   command?: LoadProjectProviderOptions['command'];
   options?: LoadProjectProviderOptions['options'];
+  /** Active run/command domain used to scope domain-restricted `recipe.libraries[]`. */
+  domain?: string;
   /** Supplied by the farm's shared, attested binding resolver. Harnesses never resolve refs. */
   resolveSourceBinding?: (selection: SourceEntryRef) => {
     root: string;
@@ -631,9 +636,11 @@ const importedProviderSources = new Map<string, string>();
 type ProjectContextPoolSlot = Pick<SlotPoolEntry, 'id' | 'platform'> & {
   project?: string;
   app?: string;
+  domain?: string;
 };
 interface ProjectContextPool {
   project?: string;
+  domain?: string;
   env?: Record<string, string>;
   slots?: ProjectContextPoolSlot[];
 }
@@ -1006,7 +1013,19 @@ export async function resolveProjectContext(
       identity,
     };
   });
+  const activeDomain =
+    normalizeDomain(options.domain) ??
+    normalizeDomain(optionValues(options.tokens, '--domain').at(-1)) ??
+    normalizeDomain(optionString(options.options ?? {}, 'domain')) ??
+    normalizeDomain(environment.FARMSLOT_DOMAIN) ??
+    normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
+    normalizeDomain(stringField(runtime, 'domain')) ??
+    normalizeDomain(slot?.domain) ??
+    normalizeDomain(pool?.domain) ??
+    normalizeDomain(recipe.domain) ??
+    normalizeDomain(config.defaultDomain ?? config.default_domain);
   for (const entry of recipe.libraries ?? []) {
+    if (!libraryAppliesToDomain(entry.domains, activeDomain)) continue;
     const override = libraries.find((library) => library.name === entry.name);
     if (override) {
       const original =
@@ -1256,21 +1275,39 @@ export function readProject(file: string): ProjectConfig {
   const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as ProjectConfig & {
     repo_url?: string;
     default_branch?: string;
+    default_domain?: string;
     ci: ProjectConfig['ci'] & { local_check?: string };
     paths: ProjectConfig['paths'] & { runtime_dir?: string; artifact_dir?: string };
   };
+  const defaultDomain = raw.defaultDomain ?? raw.default_domain;
   // project.json uses the existing pack spelling; registered protocol values
   // already use camelCase. Only the binding's fields need normalization here.
   return {
     ...raw,
     repoUrl: raw.repoUrl ?? raw.repo_url ?? '',
     defaultBranch: raw.defaultBranch ?? raw.default_branch ?? '',
+    ...(defaultDomain !== undefined ? { defaultDomain } : {}),
     ci: { ...raw.ci, localCheck: raw.ci?.localCheck ?? raw.ci?.local_check },
     paths: {
       runtimeDir: raw.paths?.runtimeDir || raw.paths?.runtime_dir || '.agent',
       artifactDir: raw.paths?.artifactDir || raw.paths?.artifact_dir || DEFAULT_TASK_DIR,
     },
   };
+}
+
+function normalizeDomain(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : undefined;
+}
+
+function libraryAppliesToDomain(
+  domains: readonly string[] | undefined,
+  activeDomain: string | undefined,
+): boolean {
+  if (!domains || domains.length === 0) return true;
+  const normalizedActive = normalizeDomain(activeDomain);
+  if (!normalizedActive) return false;
+  return domains.some((domain) => normalizeDomain(domain) === normalizedActive);
 }
 
 function stringField(value: RuntimeContext | undefined, key: string): string | undefined {

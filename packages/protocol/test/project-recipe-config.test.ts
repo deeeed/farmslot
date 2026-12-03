@@ -60,3 +60,24 @@ test('the run evidence viewer config accepts its link switch and a template modu
   ] as const)
     assert.throws(() => validateProjectRecipeConfig({ provider, viewer }), new RegExp(field));
 });
+
+test('recipe libraries accept optional non-blank domains arrays and reject invalid values', () => {
+  const provider = { module: './provider.mjs' };
+  const baseLibrary = { name: 'perps', source: './libraries/perps', owner: 'perps' };
+  validateProjectRecipeConfig({ provider, libraries: [baseLibrary] });
+  validateProjectRecipeConfig({ provider, libraries: [{ ...baseLibrary, domains: [] }] });
+  validateProjectRecipeConfig({
+    provider,
+    libraries: [{ ...baseLibrary, domains: ['perps', ' confirmations '] }],
+  });
+  for (const domains of [null, 'perps', {}, [123], [''], ['   '], ['perps', '']]) {
+    assert.throws(
+      () =>
+        validateProjectRecipeConfig({
+          provider,
+          libraries: [{ ...baseLibrary, domains: domains as unknown as string[] }],
+        }),
+      /recipe\.libraries\[0\]\.domains/,
+    );
+  }
+});

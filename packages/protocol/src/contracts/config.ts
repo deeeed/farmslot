@@ -233,6 +233,7 @@ export interface ProjectRecipeLibrary {
   source: string | ExecutionTemplateSourceRoot;
   owner: string;
   revision?: string;
+  domains?: string[];
 }
 
 export interface ProjectRecipeCheck {
@@ -361,6 +362,12 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
       if (!string(library.source) && !root(library.source)) fail(`libraries[${index}].source`);
       if (library.revision !== undefined && !string(library.revision))
         fail(`libraries[${index}].revision`);
+      if (
+        library.domains !== undefined &&
+        (!Array.isArray(library.domains) || !library.domains.every((entry) => string(entry)))
+      ) {
+        fail(`libraries[${index}].domains`);
+      }
       const name = library.name as string;
       if (names.has(name)) fail(`libraries[${index}].name, duplicate ${name}`);
       names.add(name);
@@ -427,6 +434,7 @@ export interface ProjectConfig {
   name: string;
   repoUrl: string;
   defaultBranch: string;
+  defaultDomain?: string;
   /** Linked-worktree idle branch template (e.g. wt/{{session}}). See ADR-042. */
   slotTrackingBranch?: string;
   /** Automatic slot selection policy; absent selects any slot (`physicalDevices: 'any'`). */
