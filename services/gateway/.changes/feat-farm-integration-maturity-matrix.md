@@ -1,0 +1,1 @@
+- Add deterministic, read-only `project.integrationStatus` inspector and RPC handler computing L1-L5 integration maturity, per-capability readiness, and next steps for every registered farm pack without shelling out.

@@ -18,9 +18,19 @@ test('parseConfigPanelRoute preserves pool/project/llm and bare pool routes', ()
   assert.deepEqual(parseConfigPanelRoute('project/mobile'), {
     selection: { kind: 'project', name: 'mobile' },
   });
+  assert.deepEqual(parseConfigPanelRoute('project/mobile/maturity'), {
+    selection: { kind: 'project', name: 'mobile', tab: 'maturity' },
+  });
+  assert.deepEqual(parseConfigPanelRoute('project/mobile/templates'), {
+    selection: { kind: 'project', name: 'mobile', tab: 'templates' },
+  });
+  assert.deepEqual(parseConfigPanelRoute('project/mobile/config'), {
+    selection: { kind: 'project', name: 'mobile' },
+  });
   assert.deepEqual(parseConfigPanelRoute('pool/runner-a'), {
     selection: { kind: 'pool', machine: 'runner-a' },
   });
+  assert.deepEqual(parseConfigPanelRoute('maturity'), { selection: { kind: 'maturity' } });
   assert.deepEqual(parseConfigPanelRoute('llm'), { selection: { kind: 'llm' } });
   assert.deepEqual(parseConfigPanelRoute('settings'), { selection: { kind: 'settings' } });
   assert.deepEqual(parseConfigPanelRoute('runner-a'), {
@@ -62,6 +72,15 @@ test('formatConfigPanelRoute mirrors component hash subpaths', () => {
     formatConfigPanelRoute({ kind: 'project', name: 'mobile' }, flowsState),
     'project/mobile',
   );
+  assert.equal(
+    formatConfigPanelRoute({ kind: 'project', name: 'mobile', tab: 'maturity' }, flowsState),
+    'project/mobile/maturity',
+  );
+  assert.equal(
+    formatConfigPanelRoute({ kind: 'project', name: 'mobile', tab: 'config' }, flowsState),
+    'project/mobile',
+  );
+  assert.equal(formatConfigPanelRoute({ kind: 'maturity' }, flowsState), 'maturity');
   assert.equal(formatConfigPanelRoute({ kind: 'llm' }, flowsState), 'llm');
   assert.equal(formatConfigPanelRoute({ kind: 'settings' }, flowsState), 'settings');
 });

@@ -18,6 +18,7 @@ import type {
 import { Methods } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import './farm-integration-maturity.js';
 import './llm-config.js';
 import './template-viewer.js';
 import './slot-toggle.js';
@@ -53,12 +54,13 @@ import { configPanelLoadingStyle, renderConfigPanelStyles } from './config-panel
 import {
   type ConfigPanelFlowsState,
   type ConfigPanelSelection,
+  type ConfigProjectTab,
   formatConfigPanelRoute,
   parseConfigPanelRoute,
 } from './config-panel-url-state.js';
 
 type PoolViewMode = 'structured' | 'editor';
-type ProjectTab = 'config' | 'templates' | 'learnings';
+type ProjectTab = ConfigProjectTab;
 
 function pathForProjectLearnings(project: string): string {
   return `projects/${project}/learnings/LEARNINGS.md`;
@@ -232,6 +234,11 @@ export class ConfigPanel extends LitElement {
     const route = parseConfigPanelRoute(path);
     if (!route) return null;
     if (route.flowsState) this._flowsState = route.flowsState;
+    if (route.selection.kind === 'project') {
+      const tab = route.selection.tab ?? 'config';
+      this._projectTab = tab;
+      if (tab === 'learnings') void this.loadProjectLearnings(route.selection.name);
+    }
     return route.selection;
   }
 
@@ -308,6 +315,12 @@ export class ConfigPanel extends LitElement {
 
   private selectProjectTab(project: ProjectConfig, tab: ProjectTab) {
     this._projectTab = tab;
+    this._selection = {
+      kind: 'project',
+      name: project.name,
+      ...(tab !== 'config' ? { tab } : {}),
+    };
+    this._updateHash();
     if (tab === 'learnings') void this.loadProjectLearnings(project.name);
   }
 
@@ -499,6 +512,19 @@ export class ConfigPanel extends LitElement {
         </div>
         <div class="cp-sidebar-section">
           <div class="cp-sidebar-title">Projects</div>
+          <button
+            class="cp-sidebar-item ${this._selection?.kind === 'maturity' ? 'active' : ''}"
+            data-testid="config-sidebar-maturity"
+            @click=${() => {
+              this.leavePoolEditor();
+              this._selection = { kind: 'maturity' };
+              this._updateHash();
+            }}
+          >
+            <span class="cp-item-icon">*</span>
+            <span class="cp-item-label">Maturity</span>
+            <span class="cp-item-badge">${projects.length}</span>
+          </button>
           ${projects.map(
             (p) => html`
               <button
@@ -764,6 +790,12 @@ export class ConfigPanel extends LitElement {
             Config
           </button>
           <button
+            class="tab-btn ${this._projectTab === 'maturity' ? 'active' : ''}"
+            @click=${() => this.selectProjectTab(project, 'maturity')}
+          >
+            Maturity
+          </button>
+          <button
             class="tab-btn ${this._projectTab === 'templates' ? 'active' : ''}"
             @click=${() => this.selectProjectTab(project, 'templates')}
           >
@@ -783,6 +815,9 @@ export class ConfigPanel extends LitElement {
 
   private renderProjectTabContent(project: ProjectConfig) {
     if (this._projectTab === 'config') return this.renderProjectConfig(project);
+    if (this._projectTab === 'maturity') {
+      return html`<farm-integration-maturity project=${project.name}></farm-integration-maturity>`;
+    }
     if (this._projectTab === 'templates') {
       return html`<div class="cp-template-container">
         <template-viewer project=${project.name}></template-viewer>
@@ -1217,6 +1252,16 @@ export class ConfigPanel extends LitElement {
 
   private renderContent() {
     if (!this._selection) return html`<div class="cp-empty">Select a pool or project</div>`;
+
+    if (this._selection.kind === 'maturity') {
+      return html`<farm-integration-maturity
+        .filterProjects=${this._filters.projects}
+        @farm-maturity-select-project=${(e: CustomEvent<{ project: string }>) => {
+          e.preventDefault();
+          this.selectProject(e.detail.project);
+        }}
+      ></farm-integration-maturity>`;
+    }
 
     if (this._selection.kind === 'llm') return html`<llm-config></llm-config>`;
 

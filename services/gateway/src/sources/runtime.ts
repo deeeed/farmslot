@@ -72,6 +72,19 @@ const loadSlotState = lazyImport(() => import('../core/state.js'));
 let authority: SourceAuthority | undefined;
 let gateway: SourceMaterializer | undefined;
 let stopReconciliation: (() => void) | undefined;
+const observedProjectContexts = new Map<
+  string,
+  { selectionKey: string; context: ProjectSourceContext }
+>();
+
+/** Return the last verified source context for `project` without starting materialization. */
+export function observedProjectSourceContext(project: string): ProjectSourceContext | undefined {
+  const cached = observedProjectContexts.get(project);
+  if (!cached || !authority) return undefined;
+  const currentKey = authority.projectSelectionKey(project);
+  if (!currentKey || cached.selectionKey !== currentKey) return undefined;
+  return cached.context;
+}
 const runSourceMutations = new RunTransitionCoordinator();
 
 export const withRunSourceMutation = <T>(runId: string, operation: () => Promise<T>): Promise<T> =>
@@ -171,15 +184,28 @@ export async function projectContext(
   prepared?: PreparedSourcePins,
 ): Promise<ProjectSourceContext> {
   if (!authority || !gateway) throw new Error('Source authority is unavailable');
+  const shouldObserve = !prepared && !context.runId && !context.nodeId;
+  const selectionKeyBefore = shouldObserve ? authority.projectSelectionKey(project) : undefined;
   const lock = await authority.lock({ project, ...context }, prepared);
   const materialization = await gateway.materialize(lock);
   assertSourceAttestation(lock, 'gateway', materialization);
-  return {
+  const contextValue: ProjectSourceContext = {
     project,
     pack: authority.configuration.packs[project],
     materialization,
     packs: lock.packBindings,
   };
+  if (
+    shouldObserve &&
+    selectionKeyBefore &&
+    authority.projectSelectionKey(project) === selectionKeyBefore
+  ) {
+    observedProjectContexts.set(project, {
+      selectionKey: selectionKeyBefore,
+      context: contextValue,
+    });
+  }
+  return contextValue;
 }
 
 export async function withSourcePlanning<T>(

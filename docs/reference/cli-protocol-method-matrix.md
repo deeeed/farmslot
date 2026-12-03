@@ -375,6 +375,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `principal.revokeRole`      | typed-command | `farmslot principal revokeRole`                     |     |                                                                                |
 | `principal.retire`          | typed-command | `farmslot principal retire`                         |     |                                                                                |
 
+## project.\*
+
+| Method                      | Surface       | CLI command                 | TUI | Note |
+| --------------------------- | ------------- | --------------------------- | --- | ---- |
+| `project.integrationStatus` | typed-command | `farmslot project maturity` |     |      |
+
 ## providerAccounts.\*
 
 | Method                      | Surface | CLI command | TUI | Note                                                                                                                       |

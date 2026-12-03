@@ -1,8 +1,9 @@
 // state.ts — Read/watch .farm-status.json, pool/*.json, projects/*/project.json
 // Transforms raw JSON into protocol types
 import { once } from 'node:events';
-import { type BigIntStats, statSync } from 'node:fs';
+import { type BigIntStats, type FSWatcher, statSync, watch as fsWatch } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import { watch } from 'chokidar';
@@ -1202,6 +1203,8 @@ export function startFileWatcher() {
         if (projectParts.length === 1) return stats?.isFile() ?? false;
         if (projectParts.length === 2 && projectParts[1] === 'project.json') return false;
         if (projectParts[1] === 'templates') return stats?.isFile() ? !file.endsWith('.md') : false;
+        if (projectParts[1] === 'recipes')
+          return projectParts.length > 3 || (stats?.isFile() ? !file.endsWith('.json') : false);
         if (projectParts[1] === 'learnings')
           return (
             projectParts.length > 3 ||
@@ -1240,6 +1243,9 @@ export function startFileWatcher() {
     if (projectRelative[0] === '..' || path.isAbsolute(projectRelative[0])) return;
     if (
       (projectRelative.length >= 3 && projectRelative[1] === 'templates' && file.endsWith('.md')) ||
+      (projectRelative.length === 3 &&
+        projectRelative[1] === 'recipes' &&
+        file.endsWith('.json')) ||
       (projectRelative.length === 3 &&
         projectRelative[1] === 'learnings' &&
         projectRelative[2] === 'LEARNINGS.md')
@@ -1300,7 +1306,67 @@ export function startFileWatcher() {
     }
     if (changed) for (const handler of changeHandlers) handler(fleet);
   });
-  const refreshStorageBindings = () => volumesWatcher.refresh(storageTargets());
+  const repoDocWatchers = new Map<string, FSWatcher>();
+  const repoDocFileNames = new Set(['AGENTS.md', 'CLAUDE.md', 'package.json', '.agents']);
+  const resolveLocalWatchedRepo = (repo: string): string => {
+    const trimmed = repo.trim();
+    if (trimmed === '~' || trimmed.startsWith('~/')) {
+      return path.join(os.homedir(), trimmed.slice(2));
+    }
+    if (trimmed === '.' || trimmed.startsWith('./') || trimmed.startsWith('../')) {
+      return path.resolve(farmslotRoot(), trimmed);
+    }
+    return path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(farmslotRoot(), trimmed);
+  };
+  const syncRepoDocWatchers = () => {
+    const desired = new Set<string>();
+    for (const rawRepo of localSlotRepos.values()) {
+      if (!rawRepo) continue;
+      const repo = resolveLocalWatchedRepo(rawRepo);
+      desired.add(repo);
+      desired.add(path.join(repo, '.agents'));
+      desired.add(path.join(repo, '.agents', 'skills'));
+    }
+    for (const [dir, handle] of repoDocWatchers) {
+      if (!desired.has(dir)) {
+        handle.close();
+        repoDocWatchers.delete(dir);
+      }
+    }
+    for (const dir of desired) {
+      if (repoDocWatchers.has(dir)) continue;
+      const isSkillsDir = dir.endsWith(`${path.sep}.agents${path.sep}skills`);
+      const isAgentsDir = dir.endsWith(`${path.sep}.agents`);
+      try {
+        const handle = fsWatch(dir, (_event, filename) => {
+          const name = typeof filename === 'string' ? filename : '';
+          if (isSkillsDir) {
+            publishConfigurationResources();
+          } else if (isAgentsDir) {
+            if (!name || name === 'skills') {
+              syncRepoDocWatchers();
+              publishConfigurationResources();
+            }
+          } else if (!name || repoDocFileNames.has(name)) {
+            if (!name || name === '.agents') syncRepoDocWatchers();
+            publishConfigurationResources();
+          }
+        });
+        handle.on('error', () => {
+          handle.close();
+          repoDocWatchers.delete(dir);
+        });
+        repoDocWatchers.set(dir, handle);
+      } catch {
+        // Directory not yet present or unmounted; parent watch or next storage refresh retries.
+      }
+    }
+  };
+  syncRepoDocWatchers();
+  const refreshStorageBindings = () => {
+    volumesWatcher.refresh(storageTargets());
+    syncRepoDocWatchers();
+  };
   storageBindingHandlers.add(refreshStorageBindings);
   return {
     ready: Promise.all([
@@ -1328,6 +1394,8 @@ export function startFileWatcher() {
       fileEdits.dispose();
       stopPoolSnapshot?.();
       storageBindingHandlers.delete(refreshStorageBindings);
+      for (const handle of repoDocWatchers.values()) handle.close();
+      repoDocWatchers.clear();
       volumesWatcher.close();
       await Promise.all([
         watcher.close(),
@@ -1462,6 +1530,15 @@ export function observedProjectPackRoot(project: string): string | undefined {
   const legacyRoot = path.join(projectsDirectory(), project);
   if (cached.selectionKey !== projectSourceSelectionKey(project, legacyRoot)) return undefined;
   return path.dirname(cached.configPath);
+}
+
+/** Observed runtime settings for `project`'s current loaded config without triggering source materialization. */
+export function observedProjectRuntimeSettings(project: string): SourceRuntimeSettings | undefined {
+  const cached = projectConfigCache.get(project);
+  if (!cached) return undefined;
+  const legacyRoot = path.join(projectsDirectory(), project);
+  if (cached.selectionKey !== projectSourceSelectionKey(project, legacyRoot)) return undefined;
+  return cached.settings;
 }
 
 /**

@@ -231,6 +231,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'principal.retire': { classification: 'admin' },
   'principal.reuseRetiredId': { classification: 'admin' },
   'principal.revokeRole': { classification: 'admin' },
+  'project.integrationStatus': { classification: 'admin' },
   'providerAccounts.snapshot': { classification: 'admin' },
   'prPush.acknowledge': { classification: 'admin' },
   'prPush.list': { classification: 'admin' },

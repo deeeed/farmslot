@@ -1,0 +1,1 @@
+- Add typed `project.integrationStatus` RPC method, L1-L5 maturity contracts (`ProjectIntegrationCapabilityId`, `ProjectIntegrationCapabilityStatus`, `ProjectIntegrationCheck`, `ProjectIntegrationMaturity`, `ProjectIntegrationMaturityResult`), and client-cache query registration.

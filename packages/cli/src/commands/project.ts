@@ -6,6 +6,8 @@ import { runDoctor } from '../onboarding/doctor.js';
 import { onboardingWorkspace } from '../onboarding/workspace.js';
 import { OutputContext } from '../output.js';
 
+import { registerProjectMaturitySubcommand } from './project-maturity.js';
+
 interface ProjectAddCliOptions {
   // Commander stores `--no-setup` as `setup: false` (negated-boolean convention),
   // defaulting to `true`. There is no `noSetup` property — read `setup` instead.
@@ -127,4 +129,6 @@ export function registerProjectCommand(program: Command): void {
         process.exit(1);
       }
     });
+
+  registerProjectMaturitySubcommand(project);
 }
