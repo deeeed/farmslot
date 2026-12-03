@@ -459,6 +459,7 @@ export function selectHostedTaskTemplate(
  */
 export function hostedTaskRecipeHostOptions(
   slot: Pick<SlotVars, 'remoteRepo' | 'projectName' | 'slotId' | 'platform' | 'resourceVars'>,
+  domain?: string,
 ): ReturnType<typeof projectRecipeHostOptions> {
   return projectRecipeHostOptions('task', slot.remoteRepo, {
     project: slot.projectName,
@@ -467,6 +468,7 @@ export function hostedTaskRecipeHostOptions(
       ? { platform: slot.platform }
       : {}),
     app: slot.resourceVars.app,
+    ...(domain ? { domain } : {}),
   });
 }
 
@@ -651,7 +653,7 @@ export async function runHostedTaskInit(inputFile: string): Promise<TaskInitResu
         selectedConfiguration: '{"identity":null}',
       });
     }
-    const host = await hostedTaskRecipeHostOptions(slot);
+    const host = await hostedTaskRecipeHostOptions(slot, request.task.domain);
     return await shared.withProjectRecipeHost(host, async (selectedHost) => {
       if (
         !selectedHost.provider.commandOptions?.task ||

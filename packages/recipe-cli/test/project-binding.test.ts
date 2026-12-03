@@ -804,3 +804,226 @@ test('locked provider and library revisions use attested commits without Git met
     { code: 'SOURCE_REVISION_MISMATCH' },
   );
 });
+
+test('domain-scoped recipe libraries are skipped cleanly for non-matching domains', async () => {
+  const directory = root();
+  const perpsLibrary = root();
+  write(perpsLibrary, 'README.md', 'perps library');
+  execFileSync('git', ['-C', perpsLibrary, 'init', '-q']);
+  execFileSync('git', ['-C', perpsLibrary, 'add', '.']);
+  execFileSync('git', [
+    '-C',
+    perpsLibrary,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-qm',
+    'Initial',
+  ]);
+  const head = execFileSync('git', ['-C', perpsLibrary, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+  }).trim();
+  // Dirty the checkout and also pin a mismatched revision to prove non-matching domains skip
+  // revision/existence checks completely.
+  fs.appendFileSync(path.join(perpsLibrary, 'README.md'), '\ndirty\n');
+  const mismatchedSha = head === 'a'.repeat(40) ? 'b'.repeat(40) : 'a'.repeat(40);
+
+  const config = project(directory, {
+    recipe: {
+      adapter: 'headless',
+      domain: 'perps',
+      provider: { module: 'provider.mjs' },
+      libraries: [
+        {
+          name: 'perps',
+          source: { env: 'PERPS_LIB_ROOT' },
+          owner: 'perps',
+          revision: mismatchedSha,
+          domains: ['perps'],
+        },
+      ],
+    },
+  });
+
+  const baseOptions = {
+    cwd: directory,
+    projects: [{ config, root: directory }],
+  };
+
+  // Skipped when active domain is "generic" or "confirmations" (via env, flag, or option),
+  // even when the checkout is dirty/mismatched or its env var is missing altogether.
+  const genericEnv = await resolveProjectContext({
+    ...baseOptions,
+    tokens: [],
+    load: { env: { FARMSLOT_DOMAIN: 'generic', PERPS_LIB_ROOT: perpsLibrary } },
+  });
+  assert.deepEqual(genericEnv.project?.libraries, []);
+
+  const confirmationsFlag = await resolveProjectContext({
+    ...baseOptions,
+    tokens: ['--domain', 'confirmations'],
+    load: { env: {} },
+  });
+  assert.deepEqual(confirmationsFlag.project?.libraries, []);
+
+  const explicitOption = await resolveProjectContext({
+    ...baseOptions,
+    tokens: [],
+    domain: 'Confirmations',
+    load: { env: { PERPS_LIB_ROOT: path.join(directory, 'does-not-exist') } },
+  });
+  assert.deepEqual(explicitOption.project?.libraries, []);
+
+  // Still enforces revision check when active domain matches "perps" (case-insensitive, trimmed),
+  // as well as when falling back to project recipe.domain ("perps").
+  await assert.rejects(
+    resolveProjectContext({
+      ...baseOptions,
+      tokens: [],
+      load: { env: { FARMSLOT_DOMAIN: ' PERPS ', PERPS_LIB_ROOT: perpsLibrary } },
+    }),
+    { code: 'SOURCE_REVISION_MISMATCH' },
+  );
+  await assert.rejects(
+    resolveProjectContext({
+      ...baseOptions,
+      tokens: [],
+      load: { env: { PERPS_LIB_ROOT: perpsLibrary } },
+    }),
+    { code: 'SOURCE_REVISION_MISMATCH' },
+  );
+
+  // Mounts cleanly when revision matches and active domain is "perps".
+  const matchingConfig = {
+    ...config,
+    recipe: {
+      ...config.recipe!,
+      libraries: [{ ...config.recipe!.libraries![0]!, revision: head }],
+    },
+  };
+  const perpsMatched = await resolveProjectContext({
+    cwd: directory,
+    projects: [{ config: matchingConfig, root: directory }],
+    tokens: [],
+    load: { env: { FARMSLOT_DOMAIN: 'Perps', PERPS_LIB_ROOT: perpsLibrary } },
+  });
+  assert.equal(perpsMatched.project?.libraries.length, 1);
+  assert.equal(perpsMatched.project?.libraries[0]?.name, 'perps');
+});
+
+test('recipe libraries with omitted or empty domains preserve backward-compatible loading across all domains', async () => {
+  const directory = root();
+  fs.mkdirSync(path.join(directory, 'shared'));
+  fs.mkdirSync(path.join(directory, 'empty-domains'));
+  const config = project(directory, {
+    recipe: {
+      adapter: 'headless',
+      provider: { module: 'provider.mjs' },
+      libraries: [
+        { name: 'shared', source: 'shared', owner: 'core' },
+        { name: 'empty-domains', source: 'empty-domains', owner: 'core', domains: [] },
+        { name: 'perps-only', source: 'missing-perps', owner: 'perps', domains: ['perps'] },
+      ],
+    },
+  });
+
+  for (const env of [{}, { FARMSLOT_DOMAIN: 'generic' }, { FARMSLOT_DOMAIN: 'confirmations' }]) {
+    const context = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      tokens: [],
+      load: { env },
+    });
+    assert.deepEqual(
+      context.project?.libraries.map((library) => library.name),
+      ['shared', 'empty-domains'],
+    );
+  }
+});
+
+test('runtime and slot domains take precedence over ambient FARMSLOT_DOMAIN and emit skip diagnostics', async () => {
+  const directory = root();
+  const poolDirectory = root();
+  const customOverride = root();
+  const config = project(directory, {
+    recipe: {
+      adapter: 'headless',
+      domain: 'perps',
+      provider: { module: 'provider.mjs' },
+      libraries: [
+        {
+          name: 'perps',
+          source: { env: 'MISSING_PERPS_ROOT' },
+          owner: 'perps',
+          revision: 'a'.repeat(40),
+          domains: ['perps'],
+        },
+      ],
+    },
+  });
+  write(
+    poolDirectory,
+    'local.json',
+    JSON.stringify({
+      host: 'localhost',
+      project: 'headless',
+      slots: [{ id: 'slot-1', repo: directory, domain: 'confirmations' }],
+    }),
+  );
+
+  let stderr = '';
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    // Slot domain ("confirmations") overrides stale ambient FARMSLOT_DOMAIN="perps".
+    const fromSlot = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      slotPoolDir: poolDirectory,
+      tokens: [],
+      load: { env: { FARMSLOT_DOMAIN: 'perps' } },
+    });
+    assert.deepEqual(fromSlot.project?.libraries, []);
+    assert.match(stderr, /skipping library "perps".*active domain: confirmations/);
+
+    // Runtime binding domain ("generic") also overrides stale ambient FARMSLOT_DOMAIN="perps".
+    stderr = '';
+    write(
+      directory,
+      'temp/recipe/runtime/agentic-runtime.json',
+      JSON.stringify({ repoRoot: directory, domain: 'generic' }),
+    );
+    const fromRuntime = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      tokens: [],
+      load: { env: { FARMSLOT_DOMAIN: 'perps' } },
+    });
+    assert.deepEqual(fromRuntime.project?.libraries, []);
+    assert.match(stderr, /skipping library "perps".*active domain: generic/);
+
+    // Explicit --library override for a skipped domain-scoped library emits a warning while keeping the override.
+    stderr = '';
+    const withOverride = await resolveProjectContext({
+      cwd: directory,
+      projects: [{ config, root: directory }],
+      tokens: ['--library', `perps=${customOverride}`],
+      domain: 'confirmations',
+      load: { env: {} },
+    });
+    assert.deepEqual(
+      withOverride.project?.libraries.map((library) => library.name),
+      ['perps'],
+    );
+    assert.match(stderr, /warning: library "perps" is scoped to domain\(s\) \[perps\].*override/);
+  } finally {
+    process.stderr.write = originalWrite;
+  }
+});

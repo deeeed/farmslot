@@ -17,6 +17,7 @@ import { portableRepoIdentity } from '@farmslot/agent-runtime';
 import {
   DEFAULT_TASK_DIR,
   type ExecutionTemplateSourceRoot,
+  libraryAppliesToDomain,
   type ProjectConfig,
   type ProjectRecipeViewerConfig,
   type SourceEntryRef,
@@ -570,6 +571,8 @@ export interface ResolveProjectContextOptions extends ResolveHarnessContextOptio
   authorizedProviders?: LoadProjectProviderOptions['authorizedProviders'];
   command?: LoadProjectProviderOptions['command'];
   options?: LoadProjectProviderOptions['options'];
+  /** Active run/command domain used to scope domain-restricted `recipe.libraries[]`. */
+  domain?: string;
   /** Supplied by the farm's shared, attested binding resolver. Harnesses never resolve refs. */
   resolveSourceBinding?: (selection: SourceEntryRef) => {
     root: string;
@@ -631,9 +634,11 @@ const importedProviderSources = new Map<string, string>();
 type ProjectContextPoolSlot = Pick<SlotPoolEntry, 'id' | 'platform'> & {
   project?: string;
   app?: string;
+  domain?: string;
 };
 interface ProjectContextPool {
   project?: string;
+  domain?: string;
   env?: Record<string, string>;
   slots?: ProjectContextPoolSlot[];
 }
@@ -1006,7 +1011,31 @@ export async function resolveProjectContext(
       identity,
     };
   });
+  const activeDomain =
+    normalizeDomain(options.domain) ??
+    normalizeDomain(optionValues(options.tokens, '--domain').at(-1)) ??
+    normalizeDomain(optionString(options.options ?? {}, 'domain')) ??
+    normalizeDomain(stringField(runtime, 'domain')) ??
+    normalizeDomain(slot?.domain) ??
+    normalizeDomain(environment.FARMSLOT_DOMAIN) ??
+    normalizeDomain(environment.MM_HARNESS_DOMAIN) ??
+    normalizeDomain(pool?.domain) ??
+    normalizeDomain(recipe.domain);
   for (const entry of recipe.libraries ?? []) {
+    if (!libraryAppliesToDomain(entry, activeDomain)) {
+      const explicitOverride = libraries.find((library) => library.name === entry.name);
+      const declaredDomains = entry.domains?.join(', ') ?? '';
+      if (explicitOverride) {
+        process.stderr.write(
+          `[recipe] warning: library "${entry.name}" is scoped to domain(s) [${declaredDomains}] (active domain: ${activeDomain ?? 'none'}); skipping project entry while keeping explicit --library override.\n`,
+        );
+      } else {
+        process.stderr.write(
+          `[recipe] skipping library "${entry.name}" (scoped to domain(s) [${declaredDomains}], active domain: ${activeDomain ?? 'none'}).\n`,
+        );
+      }
+      continue;
+    }
     const override = libraries.find((library) => library.name === entry.name);
     if (override) {
       const original =
@@ -1271,6 +1300,11 @@ export function readProject(file: string): ProjectConfig {
       artifactDir: raw.paths?.artifactDir || raw.paths?.artifact_dir || DEFAULT_TASK_DIR,
     },
   };
+}
+
+function normalizeDomain(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : undefined;
 }
 
 function stringField(value: RuntimeContext | undefined, key: string): string | undefined {

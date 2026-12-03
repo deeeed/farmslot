@@ -358,7 +358,23 @@ test('a native slot keeps selecting its provider family by device platform', asy
       '--slot',
       `fixture-${platform}-1`,
     ]);
+    assert.equal(host.domain, undefined);
   }
+});
+
+test('hostedTaskRecipeHostOptions forwards the task domain to scope recipe libraries', async () => {
+  const host = await hostedTaskRecipeHostOptions(
+    {
+      remoteRepo: '/fixture/checkout',
+      projectName: 'example',
+      slotId: 'fixture-ext-1',
+      platform: 'chrome-extension',
+      resourceVars: {},
+    },
+    'confirmations',
+  );
+  assert.equal(host.domain, 'confirmations');
+  assert.equal(host.options?.domain, 'confirmations');
 });
 
 test('normal hosted tasks cannot weaken configured terminal gates', async () => {

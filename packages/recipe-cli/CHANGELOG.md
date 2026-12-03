@@ -4,6 +4,7 @@ All notable changes to `@farmslot/recipe-cli` are tracked here.
 
 ## Unreleased
 
+- Support optional `domains?: string[]` scoping on `recipe.libraries[]` in `resolveProjectContext` using `@farmslot/protocol`'s `libraryAppliesToDomain`: libraries with non-empty `domains` are only resolved, revision-checked, and mounted when the active domain matches (precedence: explicit option/flag > runtime binding > slot > `FARMSLOT_DOMAIN`/`MM_HARNESS_DOMAIN` > pool > `recipe.domain`), emit a concise skip diagnostic on stderr when skipped, and preserve backward-compatible behavior across all domains when `domains` is omitted or empty.
 - Active-development baseline; add user-facing changes here before release or package publication.
 
 ## 0.35.39 - 2026-12-02

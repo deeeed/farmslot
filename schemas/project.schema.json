@@ -139,6 +139,14 @@
                 "type": "string",
                 "minLength": 1,
                 "pattern": "\\S"
+              },
+              "domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                }
               }
             },
             "additionalProperties": false

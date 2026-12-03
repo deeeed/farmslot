@@ -233,6 +233,28 @@ export interface ProjectRecipeLibrary {
   source: string | ExecutionTemplateSourceRoot;
   owner: string;
   revision?: string;
+  domains?: string[];
+}
+
+function normalizeRecipeDomain(value: string | undefined): string | undefined {
+  const trimmed = value?.trim().toLowerCase();
+  return trimmed ? trimmed : undefined;
+}
+
+/**
+ * Whether a declared `recipe.libraries[]` entry applies to the active domain.
+ * Omitted or empty `domains` applies to every domain; otherwise requires a
+ * case-insensitive trimmed match against `activeDomain`.
+ */
+export function libraryAppliesToDomain(
+  library: Pick<ProjectRecipeLibrary, 'domains'>,
+  activeDomain: string | undefined,
+): boolean {
+  const domains = library.domains;
+  if (!domains || domains.length === 0) return true;
+  const normalizedActive = normalizeRecipeDomain(activeDomain);
+  if (!normalizedActive) return false;
+  return domains.some((domain) => normalizeRecipeDomain(domain) === normalizedActive);
 }
 
 export interface ProjectRecipeCheck {
@@ -361,6 +383,12 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
       if (!string(library.source) && !root(library.source)) fail(`libraries[${index}].source`);
       if (library.revision !== undefined && !string(library.revision))
         fail(`libraries[${index}].revision`);
+      if (
+        library.domains !== undefined &&
+        (!Array.isArray(library.domains) || !library.domains.every((entry) => string(entry)))
+      ) {
+        fail(`libraries[${index}].domains`);
+      }
       const name = library.name as string;
       if (names.has(name)) fail(`libraries[${index}].name, duplicate ${name}`);
       names.add(name);
