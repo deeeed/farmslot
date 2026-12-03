@@ -43,7 +43,7 @@ test('writeCopilotMemory persists opt-in flag and bounded 0600 MEMORY.md, allows
         enabled: true,
         content: 'A'.repeat(MAX_COPILOT_MEMORY_BYTES + 1),
       }),
-    /exceeds maximum size of 4096 bytes/,
+    /exceeds maximum size of 16384 bytes/,
   );
 
   // Validation failure must not flip enabled on disk.
@@ -124,7 +124,7 @@ test('secret guard rejects credentials in set and append without echoing secret 
   }
 });
 
-test('appendCopilotMemory enforces opt-in, inserts under sections, deduplicates exact entries, and enforces 4096-byte cap', async (t) => {
+test('appendCopilotMemory enforces opt-in, inserts under sections, deduplicates exact entries, and enforces 16384-byte cap', async (t) => {
   const home = await mkdtemp(path.join(tmpdir(), 'copilot-memory-append-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const store = new CopilotRuntimeStore(home);
@@ -185,8 +185,8 @@ test('appendCopilotMemory enforces opt-in, inserts under sections, deduplicates 
     content: `## Notes\n- ${'x'.repeat(MAX_COPILOT_MEMORY_BYTES - 20)}\n`,
   });
   await assert.rejects(
-    () => appendCopilotMemory(store, { entry: 'This entry pushes past the 4096-byte budget.' }),
-    /exceed the 4096-byte MEMORY\.md cap.*copilot\.memory\.set/,
+    () => appendCopilotMemory(store, { entry: 'This entry pushes past the 16384-byte budget.' }),
+    /exceed the 16384-byte MEMORY\.md cap.*copilot\.memory\.set/,
   );
 });
 
@@ -210,7 +210,7 @@ test('symlinked MEMORY.md or memory-config.json is rejected on read and write', 
   assert.equal(optedOut.enabled, false);
 });
 
-test('formatCopilotMemoryForBootstrap redacts secrets (including full PEM blocks) and strictly bounds output to 4096 bytes', () => {
+test('formatCopilotMemoryForBootstrap redacts secrets (including full PEM blocks) and strictly bounds output to 16384 bytes', () => {
   const redacted = formatCopilotMemoryForBootstrap(
     [
       '## Notes',
@@ -230,7 +230,7 @@ test('formatCopilotMemoryForBootstrap redacts secrets (including full PEM blocks
 
   const huge = formatCopilotMemoryForBootstrap('é'.repeat(MAX_COPILOT_MEMORY_BYTES));
   assert.ok(Buffer.byteLength(huge, 'utf8') <= MAX_COPILOT_MEMORY_BYTES);
-  assert.match(huge, /truncated to 4096 bytes/);
+  assert.match(huge, /truncated to 16384 bytes/);
 });
 
 test('controller getMemory, setMemory, and appendMemory serialize writes, enforce authorization, refresh bootstrap.md, and audit', async (t) => {

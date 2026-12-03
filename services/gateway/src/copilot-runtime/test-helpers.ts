@@ -3,7 +3,9 @@ import type {
   CopilotWorkloadSnapshot,
   NativeCommandObservation,
   NativeSessionEnsureParams,
+  NativeSessionEvent,
   NativeSessionInfo,
+  NativeSessionReadResult,
   NativeSessionRequester,
   NativeSessionSendResult,
 } from '@farmslot/protocol';
@@ -64,9 +66,12 @@ export class FakeCopilotTmux implements CopilotTmuxAdapter {
 }
 export class FakeCopilotNative {
   sessions = new Map<string, NativeSessionInfo>();
+  eventsBySession = new Map<string, NativeSessionEvent[]>();
+  pendingRequestsBySession = new Map<string, NativeSessionEvent[]>();
   launches = 0;
   inspections = 0;
   sends = new Map<string, NativeSessionSendResult>();
+  sentCommands: Array<{ owner: string; sessionId: string; commandId: string; text: string }> = [];
   requests: Array<{
     owner: string;
     params: NativeSessionEnsureParams;
@@ -75,6 +80,7 @@ export class FakeCopilotNative {
     environment?: Readonly<Record<string, string>>;
   }> = [];
   accept = true;
+  supportsContextCompaction = false;
   beforeSend?: () => Promise<void>;
   private changes = new Set<() => void>();
   observe(change: () => void): () => void {
@@ -83,6 +89,41 @@ export class FakeCopilotNative {
   }
   publish(): void {
     for (const change of this.changes) change();
+  }
+  appendEvent(
+    sessionId: string,
+    event: Omit<NativeSessionEvent, 'sessionId' | 'sequence' | 'generation'>,
+  ): NativeSessionEvent {
+    const list = this.eventsBySession.get(sessionId) ?? [];
+    const info = this.sessions.get(sessionId);
+    const full: NativeSessionEvent = {
+      sessionId,
+      sequence: list.length + 1,
+      generation: info?.generation ?? 'process',
+      ...event,
+    };
+    list.push(full);
+    this.eventsBySession.set(sessionId, list);
+    return full;
+  }
+  async read(owner: string, id: string, after = 0, limit = 200): Promise<NativeSessionReadResult> {
+    const session = await this.inspect(owner, id);
+    const all = this.eventsBySession.get(id) ?? [];
+    const filtered = all.filter((event) => event.sequence > after);
+    const page = filtered.slice(0, limit);
+    const cursor = page.at(-1)?.sequence ?? after;
+    const commands = [...this.sends.values()].map((entry) => ({
+      ...entry,
+      generation: session.generation,
+    }));
+    return {
+      session,
+      events: page,
+      cursor,
+      hasMore: filtered.length > page.length,
+      commands,
+      pendingRequests: [...(this.pendingRequestsBySession.get(id) ?? [])],
+    };
   }
   async commandStatus(
     owner: string,
@@ -157,6 +198,7 @@ export class FakeCopilotNative {
         questions: true,
         interrupt: true,
         resume: true,
+        contextCompaction: this.supportsContextCompaction,
       },
     };
     this.sessions.set(info.id, info);
@@ -173,10 +215,11 @@ export class FakeCopilotNative {
     owner: string,
     id: string,
     commandId: string,
-    _text: string,
+    text: string,
   ): Promise<NativeSessionSendResult> {
     await this.inspect(owner, id);
     await this.beforeSend?.();
+    this.sentCommands.push({ owner, sessionId: id, commandId, text });
     const result = this.sends.get(commandId) ?? {
       commandId,
       state: this.accept ? 'accepted' : 'unknown',
@@ -208,6 +251,8 @@ export function testController(input: {
   observeCheckout?: CopilotRuntimeControllerOptions['observeCheckout'];
   inspectCheckout?: CopilotRuntimeControllerOptions['inspectCheckout'];
   probeProvider?: CopilotRuntimeControllerOptions['probeProvider'];
+  autoRecoveryBackoffMs?: CopilotRuntimeControllerOptions['autoRecoveryBackoffMs'];
+  hygieneCheckIntervalMs?: CopilotRuntimeControllerOptions['hygieneCheckIntervalMs'];
 }) {
   const tmux = input.tmux ?? new FakeCopilotTmux();
   const native = input.native ?? new FakeCopilotNative();
@@ -225,6 +270,8 @@ export function testController(input: {
     observeCheckout: input.observeCheckout ?? (async () => async () => undefined),
     buildBootstrap: input.buildBootstrap ?? (async () => '# deterministic test bootstrap'),
     probeProvider: input.probeProvider,
+    autoRecoveryBackoffMs: input.autoRecoveryBackoffMs,
+    hygieneCheckIntervalMs: input.hygieneCheckIntervalMs ?? 0,
     workload: testWorkload,
   });
   return { controller, tmux, native, checkoutIdentity };

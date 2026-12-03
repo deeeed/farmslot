@@ -93,7 +93,7 @@ export function assertNoSecretsInCopilotMemory(content: string, field = 'MEMORY.
   }
 }
 
-function truncateUtf8ToBytes(text: string, maxBytes: number): string {
+export function truncateUtf8ToBytes(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
   const suffix = `\n… [truncated to ${maxBytes} bytes]`;
   const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, 'utf8'));
@@ -107,8 +107,8 @@ function truncateUtf8ToBytes(text: string, maxBytes: number): string {
   return `${text.slice(0, end)}${suffix}`;
 }
 
-/** Redact secrets and enforce the 4 KB UTF-8 byte bound before injecting MEMORY.md into bootstrap.md. */
-export function formatCopilotMemoryForBootstrap(content: string): string {
+/** Redact credentials, PEM blocks, and known API tokens from Co-Pilot prose files. */
+export function redactCopilotSecretText(content: string): string {
   let safe = normalizeMemoryText(String(redactCopilotValue(content)));
   // Strip entire PEM private key blocks (including truncated ones without an END marker) so key bodies never leak.
   safe = safe.replace(
@@ -120,7 +120,12 @@ export function formatCopilotMemoryForBootstrap(content: string): string {
     const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`;
     safe = safe.replace(new RegExp(rule.pattern.source, flags), '[REDACTED]');
   }
-  const trimmed = safe.trim();
+  return safe;
+}
+
+/** Redact secrets and enforce the 16 KB UTF-8 byte bound before injecting MEMORY.md into bootstrap.md. */
+export function formatCopilotMemoryForBootstrap(content: string): string {
+  const trimmed = redactCopilotSecretText(content).trim();
   if (!trimmed) return '';
   return truncateUtf8ToBytes(trimmed, MAX_COPILOT_MEMORY_BYTES);
 }

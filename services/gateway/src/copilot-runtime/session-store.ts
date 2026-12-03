@@ -11,6 +11,8 @@ export interface PersistedCopilotRuntime {
   nativeOwnerPrincipalId?: string;
   pendingNativeSessionId?: string;
   stoppedNativeSessionId?: string;
+  /** Set true on explicit operator `copilot.stop()`, cleared on launch so disconnects never override an intentional stop. */
+  operatorStopped?: boolean;
   approvedDangerousConfirmation?: CopilotDangerousConfirmation;
   approvedDangerousDirtyPaths?: string[];
 }
@@ -27,7 +29,10 @@ export interface CopilotAuditRecord {
     | 'stop'
     | 'checkout-transition'
     | 'soul-update'
-    | 'memory-update';
+    | 'memory-update'
+    | 'auto-recovery'
+    | 'rollover'
+    | 'compact';
   runtimeId: string;
   safetyTier: string;
   checkout: string;
@@ -79,6 +84,7 @@ export class CopilotRuntimeStore {
   readonly soulPath: string;
   readonly memoryPath: string;
   readonly memoryConfigPath: string;
+  readonly handoverPath: string;
   private writing: Promise<void> = Promise.resolve();
 
   constructor(home?: string) {
@@ -93,6 +99,7 @@ export class CopilotRuntimeStore {
     this.soulPath = path.join(this.dir, 'SOUL.md');
     this.memoryPath = path.join(this.dir, 'MEMORY.md');
     this.memoryConfigPath = path.join(this.dir, 'memory-config.json');
+    this.handoverPath = path.join(this.dir, 'HANDOVER.md');
   }
 
   async ensure(): Promise<void> {
@@ -123,6 +130,7 @@ export class CopilotRuntimeStore {
         ...(parsed.pendingNativeSessionId
           ? { pendingNativeSessionId: parsed.pendingNativeSessionId }
           : {}),
+        ...(parsed.operatorStopped === true ? { operatorStopped: true } : {}),
         ...(isValidPersistedConfirmation(parsed.approvedDangerousConfirmation)
           ? {
               approvedDangerousConfirmation: {

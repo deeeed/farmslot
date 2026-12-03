@@ -6,6 +6,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import { loadMemory } from '../chat/chat-memory.js';
 import { loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 
+import { formatCopilotHandoverForBootstrap, readCopilotHandover } from './handover.js';
 import { copilotLocalGatewayUrl } from './launcher.js';
 import { formatCopilotMemoryForBootstrap, readCopilotMemory } from './memory.js';
 import { CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
@@ -42,6 +43,7 @@ export interface CopilotMonitoringPaths {
   copilotRuntimeDir: string;
   soulPath?: string;
   memoryPath?: string;
+  handoverPath?: string;
   projectsDir: string;
   poolDir: string;
 }
@@ -55,6 +57,8 @@ export interface CopilotBootstrapInput {
     enabled: boolean;
     content: string;
   };
+  /** Ephemeral active continuity captured during the most recent session rollover (HANDOVER.md). */
+  handover?: string;
   runtime: {
     runner: string;
     model: string;
@@ -108,6 +112,7 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
   const formattedOperatorMemory = operatorMemoryEnabled
     ? formatCopilotMemoryForBootstrap(input.operatorMemory?.content ?? '')
     : '';
+  const formattedHandover = input.handover ? formatCopilotHandoverForBootstrap(input.handover) : '';
   const monitoringPaths = input.monitoringPaths
     ? {
         ...input.monitoringPaths,
@@ -121,6 +126,13 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
                 path.join(input.monitoringPaths.copilotRuntimeDir, 'MEMORY.md'),
             }
           : { memoryPath: undefined }),
+        ...(formattedHandover
+          ? {
+              handoverPath:
+                input.monitoringPaths.handoverPath ??
+                path.join(input.monitoringPaths.copilotRuntimeDir, 'HANDOVER.md'),
+            }
+          : { handoverPath: undefined }),
         skillPath: copilotSkillPath,
         localGatewayUrl,
         ...(projectsIndex.length ? { projectsIndex } : {}),
@@ -140,10 +152,23 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
       ? [
           [
             '## Operator Memory (Curated)',
-            `Curate durable operator preferences and conventions via \`farmslot --url ${localGatewayUrl} --json rpc copilot.memory.append '{"entry":"...","section":"..."}'\` or prune/rewrite with \`copilot.memory.set\` (4 KB max).`,
-            'Never save secrets, tokens, credentials, or transient run/PR statuses in MEMORY.md.',
+            `Curate durable operator preferences and conventions via \`farmslot --url ${localGatewayUrl} --json rpc copilot.memory.append '{"entry":"...","section":"..."}'\` or prune/rewrite with \`copilot.memory.set\` (16 KB max).`,
+            'Strict admission gate:',
+            '- ONLY memorize: durable operator preferences, recurring cross-session conventions, hard operational constraints, or explicit "remember this" requests.',
+            '- NEVER memorize: transient run IDs, open PR numbers, one-off debugging details, secrets/tokens/credentials, or state queryable from live RPCs (that belongs in ephemeral HANDOVER.md or live queries).',
+            '- Prefer updating/pruning existing bullets via `copilot.memory.set` over blind appending so MEMORY.md stays crisp and contradiction-free.',
             '',
             formattedOperatorMemory,
+          ].join('\n'),
+        ]
+      : []),
+    ...(formattedHandover
+      ? [
+          [
+            '## Previous session handover (active continuity — verify against live RPCs)',
+            'Ephemeral rollover snapshot (4 KB max, overwritten on each rollover — never treat as durable memory). Verify active runs, PRs, slots, and pending decisions against live gateway RPCs before acting.',
+            '',
+            formattedHandover,
           ].join('\n'),
         ]
       : []),
@@ -429,7 +454,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   loadProjects?: () => Promise<readonly { name: string; repoUrl?: string }[]>;
 }): Promise<string> {
   const store = input.store ?? new CopilotRuntimeStore();
-  const [soul, operatorMemory, savedMemory, projects] = await Promise.all([
+  const [soul, operatorMemory, handover, savedMemory, projects] = await Promise.all([
     readCopilotSoul(store),
     readCopilotMemory(store).catch((error) => {
       console.warn(
@@ -437,6 +462,13 @@ export async function buildLiveCopilotBootstrapBrief(input: {
         error instanceof Error ? error.message : String(error),
       );
       return { enabled: false, content: '' };
+    }),
+    readCopilotHandover(store).catch((error) => {
+      console.warn(
+        '[copilot] Ignoring unreadable optional HANDOVER.md during bootstrap:',
+        error instanceof Error ? error.message : String(error),
+      );
+      return '';
     }),
     (input.loadSavedMemory ?? loadMemory)().catch(() => ''),
     (input.loadProjects ?? loadProjectConfigs)().catch(() => []),
@@ -463,6 +495,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     copilotRuntimeDir: store.dir,
     soulPath: store.soulPath,
     ...(operatorMemory.enabled ? { memoryPath: store.memoryPath } : {}),
+    ...(handover.trim() ? { handoverPath: store.handoverPath } : {}),
     projectsDir: farmPaths.projects,
     poolDir: farmPaths.pool,
   };
@@ -474,6 +507,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       enabled: operatorMemory.enabled,
       content: operatorMemory.content,
     },
+    handover,
     runtime: input.runtime,
     checkout: input.checkout,
     savedMemory,

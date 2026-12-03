@@ -19,7 +19,32 @@ export const CopilotRuntimeMethods = {
 export const MAX_COPILOT_SOUL_BYTES = 16 * 1024;
 
 /** Maximum UTF-8 byte length accepted for opt-in curated Co-Pilot MEMORY.md. */
-export const MAX_COPILOT_MEMORY_BYTES = 4096;
+export const MAX_COPILOT_MEMORY_BYTES = 16 * 1024;
+
+/** Maximum UTF-8 byte length for the ephemeral Co-Pilot HANDOVER.md file. */
+export const MAX_COPILOT_HANDOVER_BYTES = 4096;
+
+/** Default Co-Pilot session hygiene and automatic rollover thresholds. */
+export const DEFAULT_COPILOT_HYGIENE_POLICY = {
+  autoRollover: true,
+  rolloverContextPercent: 65,
+  hardContextPercent: 80,
+  maxSessionAgeHours: 24,
+  idleMinutesBeforeRollover: 15,
+} as const;
+
+export interface CopilotSessionHygienePolicy {
+  /** Automatically roll over long/full idle sessions while preserving ephemeral handover context. */
+  autoRollover: boolean;
+  /** Soft context-window fill percentage (10..95) that triggers rollover once idle. */
+  rolloverContextPercent: number;
+  /** Hard context-window fill percentage (15..99) that triggers compaction or post-turn rollover. */
+  hardContextPercent: number;
+  /** Maximum session age in hours before idle rollover. */
+  maxSessionAgeHours: number;
+  /** Minimum idle minutes before soft-threshold or age-based rollover. */
+  idleMinutesBeforeRollover: number;
+}
 
 export const COPILOT_TMUX_SESSION = 'farmslot-copilot';
 export const COPILOT_TMUX_WINDOW_NAME = 'agent';
@@ -140,6 +165,22 @@ export interface CopilotRuntimeSession {
   activeFallback?: CopilotFallbackTarget;
   /** Latest provider reachability check result. */
   providerStatus?: CopilotProviderStatus;
+  /** Whether automatic idle/context session rollover is enabled (defaults to true when omitted). */
+  autoRollover?: boolean;
+  /** Soft context-window fill percentage for idle rollover (default 65). */
+  rolloverContextPercent?: number;
+  /** Hard context-window fill percentage for compaction or post-turn rollover (default 80). */
+  hardContextPercent?: number;
+  /** Maximum session age in hours before idle rollover (default 24). */
+  maxSessionAgeHours?: number;
+  /** Minimum idle minutes required before soft/age rollover (default 15). */
+  idleMinutesBeforeRollover?: number;
+  /** Native session ID superseded by the most recent rollover (kept readable in archive). */
+  previousSessionId?: string;
+  /** ISO timestamp of the most recent session rollover. */
+  lastRolledOverAt?: string;
+  /** Reason recorded for the most recent session rollover. */
+  rolloverReason?: string;
   checkout: CopilotCheckoutIdentity;
   workload: CopilotWorkloadSnapshot;
   lastDelivery: CopilotDelivery;
@@ -167,6 +208,11 @@ export interface CopilotConfigureParams {
   safetyTier?: SafetyTier;
   unavailablePolicy?: CopilotUnavailablePolicy;
   fallbacks?: CopilotFallbackTarget[];
+  autoRollover?: boolean;
+  rolloverContextPercent?: number;
+  hardContextPercent?: number;
+  maxSessionAgeHours?: number;
+  idleMinutesBeforeRollover?: number;
 }
 
 export interface CopilotConfigureResult {
@@ -174,7 +220,9 @@ export interface CopilotConfigureResult {
 }
 
 export interface CopilotStartParams {
-  mode?: 'start' | 'reconnect';
+  mode?: 'start' | 'reconnect' | 'rotate';
+  /** Optional reason recorded when rotating (`mode: 'rotate'`). */
+  reason?: string;
   runner?: string;
   model?: string;
   effort?: string;
@@ -187,6 +235,7 @@ export interface CopilotStartResult {
   session: CopilotRuntimeSession;
   reused: boolean;
   reconnected: boolean;
+  rotated?: boolean;
 }
 
 export interface CopilotStopParams {

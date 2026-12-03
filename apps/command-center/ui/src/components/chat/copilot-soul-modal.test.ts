@@ -32,7 +32,7 @@ test('validateCopilotSoulDraft rejects empty drafts and multi-byte payloads abov
   assert.match(validateCopilotSoulDraft(multibyte) ?? '', /exceeds the 16 KB limit/);
 });
 
-test('validateCopilotMemoryDraft allows clearing to empty and rejects multi-byte payloads above 4 KB', () => {
+test('validateCopilotMemoryDraft allows clearing to empty and rejects multi-byte payloads above 16 KB', () => {
   assert.equal(validateCopilotMemoryDraft(''), null);
   assert.equal(validateCopilotMemoryDraft('## Preferences\n- Keep answers concise.\n'), null);
 
@@ -41,7 +41,7 @@ test('validateCopilotMemoryDraft allows clearing to empty and rejects multi-byte
 
   const multibyte = 'é'.repeat(MAX_COPILOT_MEMORY_BYTES / 2 + 1);
   assert.ok(utf8ByteLength(multibyte) > MAX_COPILOT_MEMORY_BYTES);
-  assert.match(validateCopilotMemoryDraft(multibyte) ?? '', /exceeds the 4 KB limit/);
+  assert.match(validateCopilotMemoryDraft(multibyte) ?? '', /exceeds the 16 KB limit/);
 });
 
 test('copilotMemoryBudgetPercent and copilotMemoryBudgetTone track normal, warning, and over-cap states', () => {
