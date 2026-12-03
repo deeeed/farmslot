@@ -287,6 +287,7 @@ mock.module('../tasks/worker-terminal-contract.js', {
 });
 mock.module('../runners/launch-command.js', {
   namedExports: {
+    ...originalLaunch,
     buildLaunchCommand: () => relaunchCommand,
     wrapWorkerShellCommand: originalLaunch.wrapWorkerShellCommand,
     modelQuestionsForRun: () => [],
