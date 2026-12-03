@@ -1,7 +1,9 @@
-import type {
-  FamilyObservabilityRunSummary,
-  RetrospectivePayload,
-  RunDecision,
+import {
+  type FamilyObservabilityRunSummary,
+  type RetrospectivePayload,
+  type RetrospectiveResolvedActionPresentation,
+  retrospectiveResolvedActionPresentation,
+  type RunDecision,
 } from '@farmslot/protocol';
 
 export function pendingRetrospectiveDecision(
@@ -11,6 +13,30 @@ export function pendingRetrospectiveDecision(
     run.decisions?.find((decision) => decision.type === 'retrospective' && !decision.resolvedAt) ??
     null
   );
+}
+
+/**
+ * Latest resolved retrospective decision on a run. Prefers a non-superseded
+ * resolution (e.g. `accept`, `batch-extracted`, `dismiss`, `rework`) over a
+ * `superseded` entry when both exist on the same run.
+ */
+export function resolvedRetrospectiveDecision(
+  run: Pick<FamilyObservabilityRunSummary, 'decisions'>,
+): RunDecision | null {
+  const resolved = (run.decisions ?? []).filter(
+    (decision) => decision.type === 'retrospective' && Boolean(decision.resolvedAt),
+  );
+  if (!resolved.length) return null;
+  const nonSuperseded = resolved.filter((decision) => decision.resolvedAction !== 'superseded');
+  const pool = nonSuperseded.length ? nonSuperseded : resolved;
+  return pool[pool.length - 1] ?? null;
+}
+
+export function retrospectiveResolutionPresentation(
+  decision: Pick<RunDecision, 'resolvedAt' | 'resolvedAction'> | null | undefined,
+): RetrospectiveResolvedActionPresentation | null {
+  if (!decision?.resolvedAt) return null;
+  return retrospectiveResolvedActionPresentation(decision.resolvedAction);
 }
 
 export function retrospectivePayload(

@@ -301,7 +301,13 @@ export async function triggerImprovementAnalysis(runId: string, run: Run): Promi
       }
       return;
     }
-    await routeThenAnalyze(runId, run, content, placeholderId, engine.analyzeAndPropose);
+    await routeThenAnalyze(
+      runId,
+      run,
+      content,
+      placeholderId,
+      improvementAnalyzer ?? engine.analyzeAndPropose,
+    );
   } catch (err) {
     const message = (err as Error).message;
     console.warn(`[improvement] analysis failed: ${message}`);

@@ -4,7 +4,10 @@ import type {
   FamilyObservabilityRunSummary,
   FamilyObservabilitySnapshot,
 } from '@farmslot/protocol';
-import { buildFamilyIterationLedgerPresentation } from '@farmslot/protocol';
+import {
+  buildFamilyIterationLedgerPresentation,
+  type RetrospectiveResolvedActionTone,
+} from '@farmslot/protocol';
 
 import { colors } from '../../styles/theme-tokens.js';
 import { renderRunTitle } from '../shared/run-title.js';
@@ -18,6 +21,11 @@ import {
   usageCaptureReason,
 } from './family-observability-display-model.js';
 import { familyRunBadgeLabel } from './family-observability-evidence.js';
+import {
+  pendingRetrospectiveDecision,
+  resolvedRetrospectiveDecision,
+  retrospectiveResolutionPresentation,
+} from './family-observability-retrospective-model.js';
 import {
   dispositionColor,
   dispositionLabel,
@@ -69,6 +77,12 @@ function renderFamilyRunSelectorItem(
   const usageMissing = !hasUsageMetrics(run);
   const modelDrift = hasModelDrift(run);
   const disposition = dispositionLabel(run.metrics?.disposition);
+  const pendingRetro = pendingRetrospectiveDecision(run);
+  const resolvedRetro = pendingRetro ? null : resolvedRetrospectiveDecision(run);
+  const retroBadge =
+    resolvedRetro && resolvedRetro.resolvedAction !== 'superseded'
+      ? retrospectiveResolutionPresentation(resolvedRetro)
+      : null;
   return html`
     <button
       class="run-item ${selected ? 'selected' : ''} ${terminalRunEmphasisClass(run.status)}"
@@ -118,6 +132,17 @@ function renderFamilyRunSelectorItem(
             >`
           : nothing}
         ${modelDrift ? html`<span class="badge warn">Model drift</span>` : nothing}
+        ${retroBadge
+          ? html`<span
+              class="badge status"
+              data-testid="family-run-retro-badge"
+              data-resolved-action=${retroBadge.actionId}
+              data-tone=${retroBadge.tone}
+              style=${`border-color:${retroToneColor(retroBadge.tone)}; color:${retroToneColor(retroBadge.tone)}`}
+              title=${retroBadge.description}
+              >Retro: ${retroBadge.badgeLabel}</span
+            >`
+          : nothing}
       </div>
       ${renderRunTitle(run, 'run-item-title')}
       ${reason ? html`<div class="run-item-reason">${reason}</div>` : nothing}
@@ -134,6 +159,19 @@ function renderFamilyRunSelectorItem(
       </div>
     </button>
   `;
+}
+
+function retroToneColor(tone: RetrospectiveResolvedActionTone): string {
+  switch (tone) {
+    case 'positive':
+      return colors.statusOk;
+    case 'accent':
+      return colors.accent;
+    case 'warning':
+      return colors.statusWarn;
+    case 'muted':
+      return colors.textMuted;
+  }
 }
 
 function renderSlotBadge(slotId: string, onOpenSlot: (slotId: string, event: Event) => void) {

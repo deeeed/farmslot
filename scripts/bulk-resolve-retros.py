@@ -4,7 +4,8 @@
 Prefers the authenticated `farmslot` CLI (`farmslot --json rpc run.resolveDecision`),
 honoring the active gateway profile (or `--url $FARMSLOT_GATEWAY` when explicitly set),
 with `apps/command-center/scripts/cdp.mjs` kept as fallback (`FARMSLOT_BULK_RESOLVE_TRANSPORT=cdp`
-or when no CLI binary is available). Uses actionId='dismiss' (closest existing action;
+or when no CLI binary is available). Uses actionId='batch-extracted' by default
+(`--action dismiss` remains available as a compatibility fallback for older gateways;
 improvement-engine only fires on 'accept').
 
 Inputs (any one):
@@ -44,6 +45,8 @@ DIGEST_DIR = Path(os.environ.get("FARMSLOT_RETRO_DIGEST_DIR", REPO / ".omc" / "r
 CDP_BIN = REPO / "apps" / "command-center" / "scripts" / "cdp.mjs"
 LOCAL_CLI_BIN = REPO / "packages" / "cli" / "bin" / "farmslot.mjs"
 CLI_TIMEOUT_SECONDS = max(1, int(os.environ.get("FARMSLOT_BULK_RESOLVE_TIMEOUT", "90")))
+DEFAULT_ACTION_ID = "batch-extracted"
+ALLOWED_ACTION_IDS = ("batch-extracted", "dismiss")
 
 _PINNED_TARGET: dict | None = None
 
@@ -475,9 +478,10 @@ def resolve_one(
     decision_id: str,
     dry_run: bool,
     *,
+    action_id: str = DEFAULT_ACTION_ID,
     target: dict | None = None,
 ) -> tuple[bool, str]:
-    payload = json.dumps({"runId": run_id, "decisionId": decision_id, "actionId": "dismiss"})
+    payload = json.dumps({"runId": run_id, "decisionId": decision_id, "actionId": action_id})
     effective_target = target if target is not None else _PINNED_TARGET
     if effective_target is None:
         effective_target, err = _resolve_transport_target(pin=not dry_run)
@@ -516,6 +520,12 @@ def main():
     g.add_argument("--from-plan", type=Path)
     g.add_argument("--all-pending", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="Print actions without calling the gateway")
+    ap.add_argument(
+        "--action",
+        choices=ALLOWED_ACTION_IDS,
+        default=DEFAULT_ACTION_ID,
+        help="Resolution actionId sent to run.resolveDecision (default: batch-extracted; use dismiss for older gateways)",
+    )
     ap.add_argument("--reason", default="Batch-extracted into LEARNINGS.md", help="Recorded in audit log only")
     ap.add_argument("--receipt", type=Path, help="Append one JSON line per decision outcome to this file")
     args = ap.parse_args()
@@ -555,6 +565,13 @@ def main():
         plan_mode = True
         ids = list(selection)
     else:
+        if not args.dry_run and args.action == DEFAULT_ACTION_ID:
+            print(
+                "ERROR: --all-pending cannot record 'batch-extracted' live without a curated plan; "
+                "use --dry-run, --from-plan <plan.json>, or --action dismiss.",
+                file=sys.stderr,
+            )
+            return 2
         print("WARNING: --all-pending resolves every pending retro without a curated destination", file=sys.stderr)
         ids = all_pending_run_ids()
 
@@ -589,7 +606,7 @@ def main():
     _PINNED_TARGET = pinned_target
     try:
         with open(log_path, "a") as log:
-            log.write(f"\n# bulk-resolve pass {ts_run} — reason: {args.reason}\n")
+            log.write(f"\n# bulk-resolve pass {ts_run} — action: {args.action} — reason: {args.reason}\n")
             ok = 0
             skipped = 0
             failed = 0
@@ -636,8 +653,12 @@ def main():
                         record("SKIP", run_id, dec["id"], skip_reason, run, {"decisionHash": current_hash})
                         skipped += 1
                         continue
-                    ok_call, detail = resolve_one(run_id, dec["id"], args.dry_run)
-                    extra = {"decisionHash": current_hash, **({"destination": destination} if destination else {})}
+                    ok_call, detail = resolve_one(run_id, dec["id"], args.dry_run, action_id=args.action)
+                    extra = {
+                        "actionId": args.action,
+                        "decisionHash": current_hash,
+                        **({"destination": destination} if destination else {}),
+                    }
                     if ok_call:
                         print(f"  OK   {short}")
                         log.write(f"OK   {run_id} {dec['id']} flow={run.get('flowType')} project={run.get('project')} {detail}\n")

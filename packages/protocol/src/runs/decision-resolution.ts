@@ -2,6 +2,7 @@ import type { ResourcePostureGateChoice } from '../contracts/resource-posture.js
 import type {
   PublicationTarget,
   ReadyGatePayload,
+  RetrospectiveActionId,
   RunDecision,
   SlotPickerPayload,
 } from '../contracts/runs.js';
@@ -38,7 +39,7 @@ export function slotPickerViewModel(payload: SlotPickerPayload, selectedSlotId?:
 export interface RunDecisionActionInput {
   runId: string;
   decision: Pick<RunDecision, 'id' | 'payload'> & Partial<Pick<RunDecision, 'type'>>;
-  actionId: string;
+  actionId: RetrospectiveActionId | (string & {});
   claimId?: string;
   recipeRunId?: string;
   claimOverrideReason?: string;
@@ -155,7 +156,7 @@ export function readyResolveSelectionData(input: {
 export function buildRunResolveDecisionParams(input: {
   runId: string;
   decision: Pick<RunDecision, 'id' | 'payload'>;
-  actionId: string;
+  actionId: RetrospectiveActionId | (string & {});
   evidenceAttestationReason?: string;
   /**
    * Written reason for a result decision (`accept-result`, ADR-065 Amendment 7) or for

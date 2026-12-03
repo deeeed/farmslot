@@ -25,7 +25,7 @@ Skip when:
 - **Inputs:** `.runs/<id>.json` (read-only).
 - **Pass 1 output:** `.omc/retro-digest/<YYYY-MM-DD>-<project>.md` per project — flow-grouped retros with PR links, ciWatch, REAL-triaged review items, run IDs.
 - **Pass 2 output:** appended/created `projects/<name>/learnings/LEARNINGS.md` entries — curated by the human, never auto-appended (per `farmslot/CLAUDE.md` learnings-file rule).
-- **Pass 3 output:** `.omc/retro-digest/<YYYY-MM-DD>-resolved.log` audit trail; each pending retro decision has `resolvedAt` + `resolvedAction:'dismiss'` set via the gateway WS API.
+- **Pass 3 output:** `.omc/retro-digest/<YYYY-MM-DD>-resolved.log` audit trail; each pending retro decision has `resolvedAt` + `resolvedAction:'batch-extracted'` set via the gateway WS API.
 
 ## Pass 1 — Extract
 
@@ -76,7 +76,7 @@ python3 scripts/bulk-resolve-retros.py --run-ids <id1> <id2> ...
 python3 scripts/bulk-resolve-retros.py --dry-run --all-pending
 ```
 
-Each call sends `run.resolveDecision` over WS via `apps/command-center/scripts/cdp.mjs gateway` with `actionId:'dismiss'` (the closest existing action — see _Known limitation_ below). The gateway atomically sets `resolvedAt`/`resolvedAction` on the decision and emits `RUN_DECISION_RESOLVED` so the UI quiets immediately. Refuses to run if the gateway `/health` (from `FARMSLOT_GATEWAY`, default `ws://localhost:7777`) is unreachable. `FARMSLOT_ROOT`, `FARMSLOT_RUNS_DIR` and `FARMSLOT_RETRO_DIGEST_DIR` isolate the inputs and outputs.
+Each call sends `run.resolveDecision` over WS (preferring `farmslot --json rpc run.resolveDecision`, with `apps/command-center/scripts/cdp.mjs gateway` as fallback) with `actionId:'batch-extracted'` by default (`--action dismiss` remains available as a compatibility fallback for older gateways). The gateway atomically sets `resolvedAt`/`resolvedAction` on the decision, skips `improvement-engine.analyzeAndPropose()`, and emits `RUN_DECISION_RESOLVED` so the UI quiets immediately. Refuses to run if the gateway (from the active CLI profile or `FARMSLOT_GATEWAY`, default `ws://localhost:7777`) is unreachable. `FARMSLOT_ROOT`, `FARMSLOT_RUNS_DIR` and `FARMSLOT_RETRO_DIGEST_DIR` isolate the inputs and outputs.
 
 The audit log records every resolved run id + decision id + flow + project, plus the `--reason` string — stamped UTC so future archaeology can trace bulk passes back to the LEARNINGS entries that consumed them. `--receipt` appends one JSON line per audited decision (status, reason, decision hash, destination, dry-run flag) so the closeout is reconstructible.
 
@@ -88,17 +88,15 @@ Retrospectives carry `feedbackCandidates`: one entry per provider comment/review
 - Rules curated by hand (this skill's Pass 2) are recorded with `python3 scripts/seed-feedback-ledger.py --coverage <rule-coverage.json> --repo <library repo url> --commit <merged sha> [--github-dir <saved evidence>]`, so the next scan of the same PR does not re-propose them.
 - `node scripts/feedback-loop-e2e.mjs` proves the whole loop against an isolated production gateway (candidate derivation, the landed gate, consumption display, plan-mode closeout refusals).
 
-## Known limitation — `dismiss` is the wrong label
+## Resolution semantics — `batch-extracted`
 
-Today the script uses `actionId:'dismiss'` because it's the only no-op resolution the gateway accepts (`accept` would fire `improvement-engine.analyzeAndPropose()` per retro — exactly what bulk processing replaces). Semantically, "dismiss" reads like "this retro was noise"; what we mean is "consolidated into LEARNINGS, do not reanalyze".
+`scripts/bulk-resolve-retros.py` resolves retrospective decisions with `actionId:'batch-extracted'` by default (resolved from the earlier `dismiss` workaround):
 
-A small follow-up to the gateway would add a distinct `'batch-extracted'` resolved action:
+1. `@farmslot/protocol` defines `'batch-extracted'` (`RETROSPECTIVE_BATCH_EXTRACTED_ACTION`) on `RunResolveDecisionParams.actionId` / `RetrospectiveActionId` and allows it in `isAllowedRunDecisionAction` exclusively for `type: 'retrospective'` decisions.
+2. `runResolveDecision` (`services/gateway/src/methods/run.ts`) records `resolvedAction: 'batch-extracted'` while skipping `improvement-engine.analyzeAndPropose()` (which only fires on `'accept'`), and rejects `'batch-extracted'` on non-retrospective decisions.
+3. Command Center UI renders `'batch-extracted'` with a distinct accent badge/label (`Batch-extracted`) separate from `Accepted` and `Dismissed`.
 
-1. Allow the value in `RunResolveDecisionParams.actionId` (`packages/protocol`).
-2. Branch in `runResolveDecision` (`services/gateway/src/methods/run.ts`) to skip `improvement-engine` even on non-`dismiss` actions.
-3. Surface in analytics/UI as a 3rd state distinct from `accept` and `dismiss`.
-
-Until that lands, treat the dismiss + audit log as the source of truth for "batch-extracted" runs.
+If you ever need to run Pass 3 against an older gateway that does not yet accept `'batch-extracted'`, pass `--action dismiss`.
 
 ## Invariants
 

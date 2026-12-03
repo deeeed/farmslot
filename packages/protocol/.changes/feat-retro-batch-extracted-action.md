@@ -1,0 +1,1 @@
+- feat(retrospective): add `'batch-extracted'` (`RETROSPECTIVE_BATCH_EXTRACTED_ACTION`) to `RetrospectiveActionId`, `RunResolveDecisionParams.actionId`, `DecisionResolveParams.actionId`, and `RunDecision.resolvedAction`; allow it in `isAllowedRunDecisionAction` exclusively on retrospective decisions and export `retrospectiveResolvedActionPresentation` for distinct UI badges.

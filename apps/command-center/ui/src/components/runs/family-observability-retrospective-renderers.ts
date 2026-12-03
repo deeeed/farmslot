@@ -13,6 +13,7 @@ import {
   retrospectiveCiWatchLabel,
   retrospectiveCommentsSummary,
   retrospectivePayload,
+  retrospectiveResolutionPresentation,
 } from './family-observability-retrospective-model.js';
 
 interface PendingRetrospectiveRenderOptions {
@@ -20,6 +21,10 @@ interface PendingRetrospectiveRenderOptions {
   decision: RunDecision | null;
   disabled?: boolean;
   onResolve: (run: FamilyObservabilityRunSummary, decision: RunDecision, actionId: string) => void;
+}
+
+interface ResolvedRetrospectiveRenderOptions {
+  decision: RunDecision | null;
 }
 
 export function feedbackSummaryLabel(summary: FeedbackCandidateSummary): string {
@@ -212,6 +217,75 @@ export function renderPendingRetrospectiveDecision(options: PendingRetrospective
           `,
         )}
       </div>
+    </div>
+  `;
+}
+
+export function renderResolvedRetrospectiveDecision(options: ResolvedRetrospectiveRenderOptions) {
+  const { decision } = options;
+  if (!decision?.resolvedAt) return nothing;
+  const presentation = retrospectiveResolutionPresentation(decision);
+  if (!presentation) return nothing;
+  const payload = retrospectivePayload(decision);
+  const ciWatchLabel = payload ? retrospectiveCiWatchLabel(payload) : null;
+  const commentsSummary = payload ? retrospectiveCommentsSummary(payload) : null;
+
+  return html`
+    <div
+      class="detail-section retrospective-rail retrospective-resolved"
+      data-testid="resolved-retrospective-decision"
+      data-resolved-action=${presentation.actionId}
+      data-tone=${presentation.tone}
+    >
+      <div class="retro-resolved-head">
+        <div class="detail-title">Retrospective decision</div>
+        <span
+          class="retro-resolved-badge tone-${presentation.tone}"
+          data-testid="retro-resolved-badge"
+          data-resolved-action=${presentation.actionId}
+          data-tone=${presentation.tone}
+          title=${presentation.description}
+          >${presentation.badgeLabel}</span
+        >
+        <span class="retro-resolved-meta muted">${decision.resolvedAt}</span>
+      </div>
+      <div class="retro-what">${presentation.description}</div>
+      ${payload
+        ? html`
+            <div class="retro-grid">
+              <div>
+                <span class="muted">Outcome</span><strong>${payload.outcome ?? 'unknown'}</strong>
+              </div>
+              ${ciWatchLabel
+                ? html`<div>
+                    <span class="muted">CI Watch</span><strong>${ciWatchLabel}</strong>
+                  </div>`
+                : nothing}
+              ${payload.reviewVerdict
+                ? html`<div>
+                    <span class="muted">Review</span><strong>${payload.reviewVerdict}</strong>
+                  </div>`
+                : nothing}
+            </div>
+            ${commentsSummary
+              ? html`
+                  <div class="retro-copy">
+                    <span class="muted">Reviewer comments</span>
+                    <strong>${commentsSummary}</strong>
+                  </div>
+                `
+              : nothing}
+            ${payload.workerLearnings
+              ? html`
+                  <details class="retro-details">
+                    <summary>Worker Learnings</summary>
+                    <div class="retro-copy">${payload.workerLearnings}</div>
+                  </details>
+                `
+              : nothing}
+            ${renderFeedbackCandidates(payload.feedbackCandidates, payload.feedbackSummary)}
+          `
+        : nothing}
     </div>
   `;
 }

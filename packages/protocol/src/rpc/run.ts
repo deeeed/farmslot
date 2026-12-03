@@ -3,6 +3,7 @@ import type {
   IntelligenceActionsSummary,
   OkResult,
   RecipeRunArtifactGroup,
+  RetrospectiveActionId,
   Run,
   RunFamilyReadinessSummary,
   RunListSummaryMeta,
@@ -721,7 +722,12 @@ export interface RunRecipeRunsForRunResult {
 export interface RunResolveDecisionParams {
   runId: string;
   decisionId: string;
-  actionId: string;
+  /**
+   * Action to apply to the decision. Retrospective decisions accept `'accept'`,
+   * `'rework'`, `'dismiss'`, and `'batch-extracted'` (bulk curation closeout that
+   * skips `improvement-engine.analyzeAndPropose()`).
+   */
+  actionId: RetrospectiveActionId | (string & {});
   /** Explicit written evidence consent for evidence-attested or combined findings approval. */
   evidenceAttestationReason?: string;
   /**
