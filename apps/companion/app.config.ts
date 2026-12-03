@@ -159,7 +159,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         NSMicrophoneUsageDescription:
           'Farmslot uses the microphone only when you tap Record to draft a worker instruction with on-device voice transcription.',
         NSCameraUsageDescription:
-          'Farmslot uses the camera only when you scan a Command Center QR code to pair a gateway profile.',
+          'Farmslot uses the camera only when you scan a Command Center QR code or take a photo to attach to a conversation.',
+        NSPhotoLibraryUsageDescription:
+          'Farmslot uses your photo library only when you choose a photo or screenshot to attach to a conversation.',
         NSAppTransportSecurity: {
           NSAllowsLocalNetworking: true,
           NSExceptionDomains: {
@@ -201,7 +203,18 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-camera',
         {
           cameraPermission:
-            'Farmslot uses the camera only when you scan a Command Center QR code to pair a gateway profile.',
+            'Farmslot uses the camera only when you scan a Command Center QR code or take a photo to attach to a conversation.',
+        },
+      ],
+      [
+        'expo-image-picker',
+        {
+          photosPermission:
+            'Farmslot uses your photo library only when you choose a photo or screenshot to attach to a conversation.',
+          cameraPermission:
+            'Farmslot uses the camera only when you scan a Command Center QR code or take a photo to attach to a conversation.',
+          microphonePermission:
+            'Farmslot uses the microphone only when you tap Record to draft a worker instruction with on-device voice transcription.',
         },
       ],
       [
@@ -225,6 +238,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       '@siteed/sherpa-onnx.rn',
       './plugins/withSherpaPrebuilts.cjs',
       './plugins/withNoWebSocketRedirects.cjs',
+      './plugins/withAndroidShareIntent.cjs',
       // Android writes this into generated native files at prebuild time; rerun prebuild if
       // changing METRO_PORT for Android. iOS gets the port dynamically via RCT_METRO_PORT.
       ['./plugins/withMetroPort.cjs', { port: metroPort, usesCleartextTraffic: true }],

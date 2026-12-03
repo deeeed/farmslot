@@ -765,6 +765,7 @@ test('mounting a second composer never sweeps a WAV owned by another actively re
 test('formatStartRecordingError maps audio-studio v4 StartRecordingErrorCode values to clear user messages', () => {
   assert.match(formatStartRecordingError('ONGOING_CALL'), /active phone call/i);
   assert.match(formatStartRecordingError('ALREADY_RECORDING'), /already in progress/i);
+  assert.match(formatStartRecordingError('RECORDING_STOPPING'), /still finishing/i);
   assert.match(formatStartRecordingError('FILE_CREATION_FAILED'), /temporary dictation audio/i);
   assert.match(formatStartRecordingError('PERMISSION_DENIED'), /Microphone permission/i);
   assert.match(formatStartRecordingError('AUDIO_FOCUS_ERROR'), /holding the microphone/i);

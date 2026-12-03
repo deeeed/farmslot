@@ -16,6 +16,7 @@ import {
 
 import {
   formatNativeAttachmentBytes,
+  NATIVE_ATTACHMENT_MAX_COUNT,
   type NativeMultimodalCapabilities,
   nativeMultimodalSummary,
 } from '@farmslot/protocol';
@@ -25,10 +26,19 @@ import {
   companionAttachmentKindBadge,
   type CompanionDraftAttachment,
   readAndDeleteRecordedAudio,
+  readPickedAttachmentAsset,
+  remainingAttachmentSlots,
   stopAndDeleteRecording,
   stripDataUriPrefix,
+  supportedMimeTypesForCapabilities,
   utf8ToBase64,
 } from '../../../lib/native-attachments';
+import {
+  isDocumentPickerNativeAvailable,
+  isImagePickerNativeAvailable,
+  launchImageLibrarySafe,
+  pickDocumentsSafe,
+} from '../../../lib/native-pickers';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 
 export interface NativeAttachmentPayloadInput {
@@ -116,11 +126,13 @@ export function NativeAttachmentPreviewStrip({
 export function NativeAttachmentPickerModal({
   visible,
   capabilities,
+  existingCount = 0,
   onClose,
   onAttach,
 }: {
   visible: boolean;
   capabilities: NativeMultimodalCapabilities;
+  existingCount?: number;
   onClose: () => void;
   onAttach: (payload: NativeAttachmentPayloadInput) => void;
 }) {
@@ -129,17 +141,24 @@ export function NativeAttachmentPickerModal({
   const [noteFilename, setNoteFilename] = useState('note.md');
   const [noteBody, setNoteBody] = useState('');
   const [recording, setRecording] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
   const audioRecorder = useAudioRecorder();
   const recordingRef = useRef(false);
+  const pickingRef = useRef(false);
+  const pickerSessionRef = useRef(0);
   const audioRecorderRef = useRef(audioRecorder);
   audioRecorderRef.current = audioRecorder;
 
+  const remainingSlots = remainingAttachmentSlots(existingCount);
   const canImage = capabilities.supported && capabilities.kinds.includes('image');
   const canAudio = capabilities.supported && capabilities.kinds.includes('audio');
   const canDocument = capabilities.supported && capabilities.kinds.includes('document');
+  const canPickFile = canDocument || canImage || canAudio;
+  const imagePickerAvailable = isImagePickerNativeAvailable();
+  const documentPickerAvailable = isDocumentPickerNativeAvailable();
 
   const deleteTempFile = useCallback(async (fileUri: string) => {
     try {
@@ -148,6 +167,23 @@ export function NativeAttachmentPickerModal({
       // Best-effort temp file cleanup on device cache.
     }
   }, []);
+
+  const getFileSize = useCallback(async (fileUri: string): Promise<number | null> => {
+    try {
+      const info = await FileSystem.getInfoAsync(fileUri);
+      return info.exists && 'size' in info && typeof info.size === 'number' ? info.size : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const readBase64 = useCallback(
+    (fileUri: string) =>
+      FileSystem.readAsStringAsync(fileUri, {
+        encoding: FileSystem.EncodingType.Base64,
+      }),
+    [],
+  );
 
   const discardActiveRecording = useCallback(async () => {
     if (!recordingRef.current) return;
@@ -161,24 +197,205 @@ export function NativeAttachmentPickerModal({
   }, [deleteTempFile]);
 
   useEffect(() => {
-    if (!visible && recordingRef.current) {
-      void discardActiveRecording();
+    if (!visible) {
+      pickerSessionRef.current += 1;
+      if (recordingRef.current) {
+        void discardActiveRecording();
+      }
     }
   }, [visible, discardActiveRecording]);
 
   useEffect(
     () => () => {
+      pickerSessionRef.current += 1;
       void discardActiveRecording();
     },
     [discardActiveRecording],
   );
 
   const closeAll = () => {
+    pickerSessionRef.current += 1;
     void discardActiveRecording();
     setCameraOpen(false);
     setNoteOpen(false);
     setStatusError('');
     onClose();
+  };
+
+  const handleChoosePhotoLibrary = async () => {
+    if (pickingRef.current) return;
+    setStatusError('');
+    if (remainingSlots <= 0) {
+      setStatusError(`At most ${NATIVE_ATTACHMENT_MAX_COUNT} attachments are allowed per message.`);
+      return;
+    }
+    const myPickerSession = pickerSessionRef.current;
+    pickingRef.current = true;
+    setPicking(true);
+    try {
+      const result = await launchImageLibrarySafe({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: remainingSlots,
+        quality: 0.9,
+        base64: false,
+      });
+      if (pickerSessionRef.current !== myPickerSession) return;
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+      const errors: string[] = [];
+      let attached = 0;
+      const toProcess = result.assets.slice(0, remainingSlots);
+      if (result.assets.length > remainingSlots) {
+        errors.push(
+          `Only ${remainingSlots} attachment slot(s) remaining; extra photos were skipped.`,
+        );
+      }
+      for (const asset of toProcess) {
+        if (pickerSessionRef.current !== myPickerSession) return;
+        try {
+          const outcome = await readPickedAttachmentAsset({
+            uri: asset.uri,
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
+            // Always stat the exported URI rather than trusting source fileSize (Android can
+            // report the original photo size even when quality: 0.9 wrote a smaller copy).
+            byteLength: undefined,
+            fallbackPrefix: 'photo',
+            capabilities,
+            deleteNonImageTempFile: false,
+            getFileSize,
+            readAsBase64: readBase64,
+            deleteFile: deleteTempFile,
+          });
+          if (pickerSessionRef.current !== myPickerSession) return;
+          if (outcome.payload) {
+            onAttach(outcome.payload);
+            attached += 1;
+          } else if (outcome.error) {
+            errors.push(outcome.error);
+          }
+        } catch (cause) {
+          errors.push(cause instanceof Error ? cause.message : String(cause));
+        }
+      }
+      if (pickerSessionRef.current !== myPickerSession) return;
+      if (errors.length > 0) {
+        setStatusError(errors[0]!);
+        return;
+      }
+      if (attached > 0) {
+        closeAll();
+      }
+    } catch (cause) {
+      if (pickerSessionRef.current === myPickerSession) {
+        setStatusError(cause instanceof Error ? cause.message : String(cause));
+      }
+    } finally {
+      pickingRef.current = false;
+      setPicking(false);
+    }
+  };
+
+  const handleChooseDeviceFile = async () => {
+    if (pickingRef.current) return;
+    setStatusError('');
+    if (remainingSlots <= 0) {
+      setStatusError(`At most ${NATIVE_ATTACHMENT_MAX_COUNT} attachments are allowed per message.`);
+      return;
+    }
+    const allowedMimeTypes = supportedMimeTypesForCapabilities(capabilities);
+    if (!allowedMimeTypes.length) {
+      setStatusError(capabilities.reason ?? 'Attachments unavailable for this model.');
+      return;
+    }
+    const myPickerSession = pickerSessionRef.current;
+    pickingRef.current = true;
+    setPicking(true);
+    try {
+      const result = await pickDocumentsSafe({
+        type: allowedMimeTypes,
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+      if (pickerSessionRef.current !== myPickerSession) {
+        for (const asset of result.assets) {
+          await deleteTempFile(asset.uri);
+        }
+        return;
+      }
+      const errors: string[] = [];
+      let attached = 0;
+      const toProcess = result.assets.slice(0, remainingSlots);
+      const overflow = result.assets.slice(remainingSlots);
+      if (overflow.length > 0) {
+        errors.push(
+          `Only ${remainingSlots} attachment slot(s) remaining; extra files were skipped.`,
+        );
+        for (const extra of overflow) {
+          await deleteTempFile(extra.uri);
+        }
+      }
+      for (let i = 0; i < toProcess.length; i += 1) {
+        const asset = toProcess[i]!;
+        if (pickerSessionRef.current !== myPickerSession) {
+          for (let j = i; j < toProcess.length; j += 1) {
+            await deleteTempFile(toProcess[j]!.uri);
+          }
+          return;
+        }
+        try {
+          const outcome = await readPickedAttachmentAsset({
+            uri: asset.uri,
+            fileName: asset.name,
+            mimeType: asset.mimeType,
+            byteLength: asset.size,
+            fallbackPrefix: 'file',
+            capabilities,
+            deleteNonImageTempFile: true,
+            getFileSize,
+            readAsBase64: readBase64,
+            deleteFile: deleteTempFile,
+          });
+          if (pickerSessionRef.current !== myPickerSession) {
+            if (outcome.payload?.previewUri) {
+              await deleteTempFile(outcome.payload.previewUri);
+            }
+            for (let j = i + 1; j < toProcess.length; j += 1) {
+              await deleteTempFile(toProcess[j]!.uri);
+            }
+            return;
+          }
+          if (outcome.payload) {
+            onAttach(outcome.payload);
+            attached += 1;
+          } else if (outcome.error) {
+            errors.push(outcome.error);
+          }
+        } catch (cause) {
+          errors.push(cause instanceof Error ? cause.message : String(cause));
+        }
+      }
+      if (pickerSessionRef.current !== myPickerSession) return;
+      if (errors.length > 0) {
+        setStatusError(errors[0]!);
+        return;
+      }
+      if (attached > 0) {
+        closeAll();
+      }
+    } catch (cause) {
+      if (pickerSessionRef.current === myPickerSession) {
+        setStatusError(cause instanceof Error ? cause.message : String(cause));
+      }
+    } finally {
+      pickingRef.current = false;
+      setPicking(false);
+    }
   };
 
   const handlePasteImage = async () => {
@@ -403,12 +620,59 @@ export function NativeAttachmentPickerModal({
               </View>
             </View>
           ) : (
-            <View style={styles.options}>
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.options}
+            >
+              <Pressable
+                testID="companion-native-attach-photo-library"
+                accessibilityRole="button"
+                disabled={!canImage || !imagePickerAvailable || picking || remainingSlots <= 0}
+                style={[
+                  styles.optionBtn,
+                  styles.featuredOptionBtn,
+                  (!canImage || !imagePickerAvailable || picking || remainingSlots <= 0) &&
+                    styles.disabled,
+                ]}
+                onPress={() => void handleChoosePhotoLibrary()}
+              >
+                <Text style={styles.optionTitle}>Choose photo or screenshot</Text>
+                <Text style={styles.optionHint}>
+                  {!canImage
+                    ? 'Images unavailable for this model'
+                    : !imagePickerAvailable
+                      ? 'Requires an updated Farmslot Companion app build'
+                      : 'Pick one or more photos or screenshots from your library'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="companion-native-attach-document"
+                accessibilityRole="button"
+                disabled={
+                  !canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0
+                }
+                style={[
+                  styles.optionBtn,
+                  (!canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0) &&
+                    styles.disabled,
+                ]}
+                onPress={() => void handleChooseDeviceFile()}
+              >
+                <Text style={styles.optionTitle}>Choose file from device</Text>
+                <Text style={styles.optionHint}>
+                  {!canPickFile
+                    ? 'Attachments unavailable for this model'
+                    : !documentPickerAvailable
+                      ? 'Requires an updated Farmslot Companion app build'
+                      : 'Attach PDFs, logs, JSON, markdown, images, or audio files'}
+                </Text>
+              </Pressable>
               <Pressable
                 testID="companion-native-attach-paste-image"
                 accessibilityRole="button"
-                disabled={!canImage}
-                style={[styles.optionBtn, !canImage && styles.disabled]}
+                disabled={!canImage || picking}
+                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
                 onPress={() => void handlePasteImage()}
               >
                 <Text style={styles.optionTitle}>Paste image from clipboard</Text>
@@ -421,8 +685,8 @@ export function NativeAttachmentPickerModal({
               <Pressable
                 testID="companion-native-attach-camera"
                 accessibilityRole="button"
-                disabled={!canImage}
-                style={[styles.optionBtn, !canImage && styles.disabled]}
+                disabled={!canImage || picking}
+                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
                 onPress={() => void handleOpenCamera()}
               >
                 <Text style={styles.optionTitle}>Take photo</Text>
@@ -435,8 +699,8 @@ export function NativeAttachmentPickerModal({
               <Pressable
                 testID="companion-native-attach-audio"
                 accessibilityRole="button"
-                disabled={!canAudio}
-                style={[styles.optionBtn, !canAudio && styles.disabled]}
+                disabled={!canAudio || picking}
+                style={[styles.optionBtn, (!canAudio || picking) && styles.disabled]}
                 onPress={() => void handleToggleAudioRecord()}
               >
                 <Text style={styles.optionTitle}>
@@ -453,8 +717,8 @@ export function NativeAttachmentPickerModal({
               <Pressable
                 testID="companion-native-attach-paste-doc"
                 accessibilityRole="button"
-                disabled={!canDocument}
-                style={[styles.optionBtn, !canDocument && styles.disabled]}
+                disabled={!canDocument || picking}
+                style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
                 onPress={() => void handlePasteClipboardDoc()}
               >
                 <Text style={styles.optionTitle}>Paste clipboard as text document</Text>
@@ -467,8 +731,8 @@ export function NativeAttachmentPickerModal({
               <Pressable
                 testID="companion-native-attach-note"
                 accessibilityRole="button"
-                disabled={!canDocument}
-                style={[styles.optionBtn, !canDocument && styles.disabled]}
+                disabled={!canDocument || picking}
+                style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
                 onPress={() => setNoteOpen(true)}
               >
                 <Text style={styles.optionTitle}>Attach markdown / JSON note</Text>
@@ -478,7 +742,7 @@ export function NativeAttachmentPickerModal({
                     : 'Documents unavailable for this model'}
                 </Text>
               </Pressable>
-            </View>
+            </ScrollView>
           )}
         </View>
       </View>
@@ -564,6 +828,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.lg,
     padding: spacing.lg,
     gap: spacing.sm,
+    maxHeight: '85%',
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -603,6 +868,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm + 2,
     gap: 2,
+  },
+  featuredOptionBtn: {
+    borderColor: colors.accent,
   },
   optionTitle: {
     color: colors.textPrimary,

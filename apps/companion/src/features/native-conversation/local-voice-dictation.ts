@@ -352,6 +352,8 @@ export function formatStartRecordingError(
       return 'Microphone is unavailable during an active phone call. Try again after the call ends.';
     case 'ALREADY_RECORDING':
       return 'A recording is already in progress. Finish or cancel it before starting dictation.';
+    case 'RECORDING_STOPPING':
+      return 'The previous recording is still finishing. Wait a moment and try again.';
     case 'FILE_CREATION_FAILED':
       return 'Could not save temporary dictation audio. Check available device storage and try again.';
     case 'PERMISSION_DENIED':

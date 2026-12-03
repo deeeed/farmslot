@@ -10,6 +10,11 @@ const require = createRequire(import.meta.url);
 const noWebSocketRedirects = require('../../plugins/withNoWebSocketRedirects.cjs') as {
   applyNoWebSocketRedirects: (contents: string, language?: string) => string;
 };
+const androidShareIntent = require('../../plugins/withAndroidShareIntent.cjs') as {
+  applyAndroidShareIntent: (manifest: Record<string, unknown>) => Record<string, unknown>;
+  SHARE_ACTIONS: string[];
+  SHARE_MIME_TYPES: string[];
+};
 
 test('Expo config enables the Sherpa ONNX native plugin for on-device ASR builds', () => {
   const config = createExpoConfig({
@@ -296,6 +301,104 @@ test('Expo config disables Android OkHttp WebSocket redirects so wss:// cannot d
   assert.match(patched, /class FarmslotWebSocketSecurityModule/);
   // Applying twice must be idempotent.
   assert.equal(noWebSocketRedirects.applyNoWebSocketRedirects(patched, 'kt'), patched);
+});
+
+test('Expo config configures expo-image-picker without broad Android storage permissions', () => {
+  const config = createExpoConfig({
+    config: { name: 'FarmDev', slug: 'farmslot' },
+  } as ConfigContext);
+  const pluginEntries = config.plugins ?? [];
+  const imagePickerPlugin = pluginEntries.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-image-picker',
+  );
+
+  assert.ok(
+    config.ios?.infoPlist?.NSPhotoLibraryUsageDescription,
+    'iOS builds must explain photo library access before opening the photo picker',
+  );
+  assert.ok(
+    Array.isArray(imagePickerPlugin) &&
+      typeof imagePickerPlugin[1] === 'object' &&
+      imagePickerPlugin[1] != null &&
+      'photosPermission' in imagePickerPlugin[1],
+    'expo-image-picker must be configured with photosPermission',
+  );
+  for (const forbidden of [
+    'android.permission.READ_MEDIA_IMAGES',
+    'android.permission.READ_MEDIA_VIDEO',
+    'android.permission.READ_EXTERNAL_STORAGE',
+    'android.permission.WRITE_EXTERNAL_STORAGE',
+  ]) {
+    assert.ok(
+      !config.android?.permissions?.includes(forbidden),
+      `Companion must avoid broad Android storage permission ${forbidden}`,
+    );
+  }
+});
+
+test('Expo config registers Android Share Sheet intent filters idempotently', () => {
+  const config = createExpoConfig({
+    config: { name: 'FarmDev', slug: 'farmslot' },
+  } as ConfigContext);
+  const pluginNames = (config.plugins ?? []).map(getPluginName).filter(Boolean);
+  assert.ok(
+    pluginNames.includes('./plugins/withAndroidShareIntent.cjs'),
+    'withAndroidShareIntent plugin must be registered in app.config.ts',
+  );
+
+  const manifest: Record<string, unknown> = {
+    manifest: {
+      application: [
+        {
+          $: { 'android:name': '.MainApplication' },
+          activity: [
+            {
+              $: { 'android:name': '.MainActivity', 'android:launchMode': 'standard' },
+              'intent-filter': [
+                {
+                  action: [{ $: { 'android:name': 'android.intent.action.MAIN' } }],
+                  category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  androidShareIntent.applyAndroidShareIntent(manifest);
+  const firstSnapshot = JSON.stringify(manifest);
+
+  const app = (
+    manifest.manifest as { application: Array<{ activity: Array<Record<string, unknown>> }> }
+  ).application[0]!;
+  const mainActivity = app.activity[0]!;
+  assert.equal((mainActivity.$ as Record<string, string>)['android:launchMode'], 'singleTask');
+
+  const filters = mainActivity['intent-filter'] as Array<{
+    action?: Array<{ $: Record<string, string> }>;
+    category?: Array<{ $: Record<string, string> }>;
+    data?: Array<{ $: Record<string, string> }>;
+  }>;
+
+  for (const action of androidShareIntent.SHARE_ACTIONS) {
+    const filter = filters.find((item) =>
+      item.action?.some((entry) => entry.$['android:name'] === action),
+    );
+    assert.ok(filter, `Expected intent-filter for ${action}`);
+    assert.ok(
+      filter.category?.some(
+        (entry) => entry.$['android:name'] === 'android.intent.category.DEFAULT',
+      ),
+    );
+    const mimes = (filter.data ?? []).map((entry) => entry.$['android:mimeType']);
+    assert.deepEqual(mimes, androidShareIntent.SHARE_MIME_TYPES);
+  }
+
+  // Applying a second time must be strictly idempotent.
+  androidShareIntent.applyAndroidShareIntent(manifest);
+  assert.equal(JSON.stringify(manifest), firstSnapshot);
 });
 
 function restoreEnv(name: string, value: string | undefined): void {

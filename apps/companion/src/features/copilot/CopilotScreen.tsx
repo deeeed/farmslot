@@ -90,6 +90,7 @@ export function CopilotScreen({
           params={{
             sessionId: native.sessionId,
             executionNodeId: native.executionNodeId,
+            consumeSharedIntake: true,
             ...(draft ? { draft } : {}),
             ...(vm.draftRequest ? { draftRequest: vm.draftRequest } : {}),
           }}
@@ -143,6 +144,19 @@ export function CopilotScreen({
         <View style={styles.pendingDraft}>
           <Text style={styles.pendingDraftLabel}>Pending instruction</Text>
           <Text style={styles.pendingDraftText}>{effectiveDraft}</Text>
+        </View>
+      ) : null}
+      {vm.pendingShareSummary ? (
+        <View testID="companion-copilot-pending-share" style={styles.pendingDraft}>
+          <Text style={styles.pendingDraftLabel}>Pending share</Text>
+          <Text style={styles.pendingDraftText}>{vm.pendingShareSummary}</Text>
+          <Pressable
+            testID="companion-copilot-dismiss-share"
+            accessibilityRole="button"
+            onPress={actions.dismissPendingShares}
+          >
+            <Text style={styles.pendingDraftLabel}>Dismiss</Text>
+          </Pressable>
         </View>
       ) : null}
       {vm.saved ? (

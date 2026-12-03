@@ -5105,6 +5105,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@farmslot/mobile-share-intake@link:./modules/farmslot-share-intake::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion":
+  version: 0.0.0-use.local
+  resolution: "@farmslot/mobile-share-intake@link:./modules/farmslot-share-intake::locator=%40farmslot%2Fmobile%40workspace%3Aapps%2Fcompanion"
+  languageName: node
+  linkType: soft
+
 "@farmslot/mobile@workspace:apps/companion":
   version: 0.0.0-use.local
   resolution: "@farmslot/mobile@workspace:apps/companion"
@@ -5116,6 +5122,7 @@ __metadata:
     "@farmslot/adapter-rn": "workspace:*"
     "@farmslot/adapter-sdk": "workspace:*"
     "@farmslot/local-store": "workspace:*"
+    "@farmslot/mobile-share-intake": "link:./modules/farmslot-share-intake"
     "@farmslot/protocol": "workspace:*"
     "@farmslot/recipe-runner": "workspace:*"
     "@farmslot/review-dispatch": "workspace:*"
@@ -5125,7 +5132,7 @@ __metadata:
     "@react-native/metro-config": "npm:0.88.1"
     "@shopify/flash-list": "npm:2.3.2"
     "@shopify/react-native-skia": "npm:2.14.0"
-    "@siteed/audio-studio": "npm:4.0.0-beta.1"
+    "@siteed/audio-studio": "npm:4.0.0"
     "@siteed/audio-ui": "npm:1.1.2"
     "@siteed/sherpa-onnx.rn": "npm:2.0.2"
     "@t3tools/mobile-highlights-native": "link:./modules/t3-highlights"
@@ -5144,9 +5151,11 @@ __metadata:
     expo-clipboard: "npm:~58.0.4"
     expo-constants: "npm:~58.0.14"
     expo-dev-client: "npm:~58.0.18"
+    expo-document-picker: "npm:~58.0.5"
     expo-file-system: "npm:~58.0.13"
     expo-font: "npm:~58.0.11"
     expo-haptics: "npm:~58.0.7"
+    expo-image-picker: "npm:~58.0.10"
     expo-linking: "npm:~58.0.15"
     expo-network: "npm:~58.0.4"
     expo-notifications: "npm:~58.1.7"
@@ -7278,15 +7287,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@siteed/audio-studio@npm:4.0.0-beta.1":
-  version: 4.0.0-beta.1
-  resolution: "@siteed/audio-studio@npm:4.0.0-beta.1"
+"@siteed/audio-studio@npm:4.0.0":
+  version: 4.0.0
+  resolution: "@siteed/audio-studio@npm:4.0.0"
   peerDependencies:
-    "@expo/config-plugins": ">=7.0.0"
-    expo: ">=52.0.0"
-    react: "*"
-    react-native: "*"
-  checksum: 10c0/d1371b75ce8757cc36f79c39b9cb94478dfffd1df8c99b5be94ae5856266fe7fb467fe5cfd6ac7da0549622a18e3f871d83a34aeed9d0cb06401f7de801e7586
+    "@expo/config-plugins": ">=58.0.0"
+    expo: ">=58.0.0"
+    react: ">=19.3.0"
+    react-native: ">=0.88.0"
+  checksum: 10c0/6376c40929e9e03a924c965fb6f24160375678ee9b1fae084957326f3a83e8d1c74862359fcaf27cd4dbed39ca3a5bb363735e402d2b519f14aa0699c14e2399
   languageName: node
   linkType: hard
 
@@ -13102,6 +13111,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"expo-document-picker@npm:~58.0.5":
+  version: 58.0.5
+  resolution: "expo-document-picker@npm:58.0.5"
+  peerDependencies:
+    expo: "*"
+  checksum: 10c0/d95a6966b2213e6dcdeedfe09d21e8e8e934d503e6bc96081a04c7d6a9cf6a233ed5cee0638e4e64eb12e3533252feaef10ebf0f90f7dd195c5c710ed6d67d21
+  languageName: node
+  linkType: hard
+
 "expo-eas-client@npm:~58.0.2":
   version: 58.0.2
   resolution: "expo-eas-client@npm:58.0.2"
@@ -13147,6 +13165,26 @@ __metadata:
   peerDependencies:
     expo: "*"
   checksum: 10c0/79d65fc738d4374b057237ec8e3d79ecffcf764b750c4ab8d8c8e68b347d1455c167340543b2afdec8b6a4d837410794ff2eb91a9118b3be266bb38fcd99b7b4
+  languageName: node
+  linkType: hard
+
+"expo-image-loader@npm:~58.0.3":
+  version: 58.0.3
+  resolution: "expo-image-loader@npm:58.0.3"
+  peerDependencies:
+    expo: "*"
+  checksum: 10c0/3a1eb188f53dc60006fa35b92214967bd1415af406df865d39e9dcf5f7017ed033bbec6703f6082004b815b242559baf8db36e7d319246283052f4786ef4b1a3
+  languageName: node
+  linkType: hard
+
+"expo-image-picker@npm:~58.0.10":
+  version: 58.0.10
+  resolution: "expo-image-picker@npm:58.0.10"
+  dependencies:
+    expo-image-loader: "npm:~58.0.3"
+  peerDependencies:
+    expo: "*"
+  checksum: 10c0/ecd4d29bc87bf03d278185e5746ab943cd36600b425a8d57e40bac5dd56039f35c9c240ff6dc880500b7140218d98d58aac2a82f0b920acd5bf970c826f33386
   languageName: node
   linkType: hard
 
