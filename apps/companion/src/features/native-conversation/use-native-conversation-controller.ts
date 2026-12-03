@@ -87,6 +87,18 @@ import {
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
+import {
+  isManagedSharedCacheUri,
+  peekCopilotShares,
+  removeCopilotShareById,
+  stageSharedEntriesForComposer,
+  subscribeCopilotShareQueue,
+} from '../../lib/share-intake';
+import {
+  deleteLocalTempFile,
+  getLocalFileSize,
+  readLocalFileBase64,
+} from '../../lib/share-intake-fs';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { canOpenNativeConversation, workspaceAllowsMethod } from '../../lib/workspace-access';
 import { useConnectionStore } from '../../store/connection';
@@ -106,6 +118,7 @@ export interface NativeConversationParams {
   generation?: string;
   draft?: string;
   draftRequest?: ConversationDraftRequest;
+  consumeSharedIntake?: boolean;
   prefillCwd?: string;
   prefillRunner?: string;
   prefillModel?: string;
@@ -164,7 +177,10 @@ export function useNativeConversationController(params: NativeConversationParams
   const [draft, setDraft] = useState(params.draft ?? '');
   const [attachments, setAttachments] = useState<CompanionDraftAttachment[]>([]);
   const attachmentsRef = useRef<CompanionDraftAttachment[]>([]);
+  const [shareQueueVersion, setShareQueueVersion] = useState(0);
+  const stagingShareIdsRef = useRef<Set<string>>(new Set());
   const [sentAttachmentPreviews, setSentAttachmentPreviews] = useState<Record<string, string>>({});
+  const sentAttachmentPreviewsRef = useRef<Record<string, string>>({});
   const [pending, setPending] = useState<PendingCommand>();
   const [responses, setResponses] = useState<string[]>([]);
   const [cardReceipts, setCardReceipts] = useState<Record<string, InteractiveCardReceipt>>({});
@@ -313,8 +329,19 @@ export function useNativeConversationController(params: NativeConversationParams
     responsesRef.current = [];
     setDraft(params.draft ?? '');
     draftRef.current = params.draft ?? '';
+    for (const item of attachmentsRef.current) {
+      if (isManagedSharedCacheUri(item.previewUri)) {
+        void deleteLocalTempFile(item.previewUri!);
+      }
+    }
+    for (const uri of Object.values(sentAttachmentPreviewsRef.current)) {
+      if (isManagedSharedCacheUri(uri)) {
+        void deleteLocalTempFile(uri);
+      }
+    }
     setAttachments([]);
     attachmentsRef.current = [];
+    sentAttachmentPreviewsRef.current = {};
     setSentAttachmentPreviews({});
     void (async () => {
       try {
@@ -750,7 +777,7 @@ export function useNativeConversationController(params: NativeConversationParams
   );
 
   const addAttachment = useCallback(
-    (payload: NativeAttachmentPayloadInput) => {
+    (payload: NativeAttachmentPayloadInput, options?: { deferUpload?: boolean }) => {
       const created = createCompanionDraftAttachment({
         ...payload,
         existingCount: attachmentsRef.current.length,
@@ -764,16 +791,101 @@ export function useNativeConversationController(params: NativeConversationParams
       const next = [...attachmentsRef.current, created.attachment];
       attachmentsRef.current = next;
       setAttachments(next);
-      void uploadOneAttachment(created.attachment.attachmentId);
+      if (!options?.deferUpload) {
+        void uploadOneAttachment(created.attachment.attachmentId);
+      }
     },
     [multimodal, uploadOneAttachment],
   );
 
   const removeAttachment = useCallback((attachmentId: string) => {
+    const removed = attachmentsRef.current.find((item) => item.attachmentId === attachmentId);
     const next = attachmentsRef.current.filter((item) => item.attachmentId !== attachmentId);
     attachmentsRef.current = next;
     setAttachments(next);
+    if (isManagedSharedCacheUri(removed?.previewUri)) {
+      void deleteLocalTempFile(removed!.previewUri!);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!params.consumeSharedIntake) return;
+    return subscribeCopilotShareQueue(() => setShareQueueVersion((v) => v + 1));
+  }, [params.consumeSharedIntake]);
+
+  useEffect(() => {
+    if (
+      !params.consumeSharedIntake ||
+      !params.sessionId ||
+      !ready ||
+      !session ||
+      !writable ||
+      !nativeSendLabel(session.state) ||
+      Boolean(pending) ||
+      busy
+    ) {
+      return;
+    }
+    const queued = peekCopilotShares(authorityEpoch).filter(
+      (entry) => !stagingShareIdsRef.current.has(entry.id),
+    );
+    if (queued.length === 0) return;
+    for (const entry of queued) {
+      stagingShareIdsRef.current.add(entry.id);
+    }
+    const keyAtStart = currentStorageKey.current;
+    const stillTargeted = () =>
+      alive.current &&
+      currentStorageKey.current === keyAtStart &&
+      !mutation.current &&
+      !pendingRef.current;
+    void stageSharedEntriesForComposer({
+      entries: queued,
+      capabilities: multimodal,
+      existingAttachmentCount: attachmentsRef.current.length,
+      getFileSize: getLocalFileSize,
+      readAsBase64: readLocalFileBase64,
+      deleteFile: deleteLocalTempFile,
+      shouldContinue: stillTargeted,
+      onAttach: (payload) => {
+        // Keep externally shared attachments local until the user explicitly taps Send.
+        addAttachment(payload, { deferUpload: true });
+      },
+      onApplyDraft: (text) => {
+        const merged = mergeIncomingConversationDraft(draftRef.current, text, true);
+        draftRef.current = merged;
+        setDraft(merged);
+        void persist(merged, pendingRef.current, responsesRef.current).catch((cause) => {
+          if (stillTargeted()) {
+            setError(`Cannot save draft: ${message(cause)}`);
+          }
+        });
+      },
+      onEntryAccepted: (entryId) => {
+        removeCopilotShareById(entryId);
+      },
+      onNotice: (notice) => {
+        setError(notice);
+      },
+    }).finally(() => {
+      for (const entry of queued) {
+        stagingShareIdsRef.current.delete(entry.id);
+      }
+    });
+  }, [
+    addAttachment,
+    authorityEpoch,
+    busy,
+    multimodal,
+    params.consumeSharedIntake,
+    params.sessionId,
+    pending,
+    persist,
+    ready,
+    session,
+    shareQueueVersion,
+    writable,
+  ]);
 
   const retryAttachment = useCallback(
     (attachmentId: string) => {
@@ -881,7 +993,17 @@ export function useNativeConversationController(params: NativeConversationParams
         }
       }
       if (Object.keys(previewPatch).length) {
-        setSentAttachmentPreviews((prev) => pruneSentAttachmentPreviews(prev, previewPatch));
+        setSentAttachmentPreviews((prev) => {
+          const next = pruneSentAttachmentPreviews(prev, previewPatch);
+          sentAttachmentPreviewsRef.current = next;
+          const retainedUris = new Set(Object.values(next));
+          for (const prevUri of Object.values(prev)) {
+            if (!retainedUris.has(prevUri) && isManagedSharedCacheUri(prevUri)) {
+              void deleteLocalTempFile(prevUri);
+            }
+          }
+          return next;
+        });
       }
       attachmentsRef.current = [];
       setAttachments([]);

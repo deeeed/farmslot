@@ -1065,6 +1065,7 @@ export function NativeConversationScreen({
           <NativeAttachmentPickerModal
             visible={attachOpen}
             capabilities={vm.multimodal}
+            existingCount={vm.attachments?.length ?? 0}
             onClose={() => setAttachOpen(false)}
             onAttach={actions.addAttachment}
           />

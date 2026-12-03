@@ -1,10 +1,14 @@
 import {
   formatNativeAttachmentBytes,
   Methods,
+  NATIVE_ATTACHMENT_AUDIO_MIME_TYPES,
   NATIVE_ATTACHMENT_CHUNK_BYTES,
+  NATIVE_ATTACHMENT_DOCUMENT_MIME_TYPES,
+  NATIVE_ATTACHMENT_IMAGE_MIME_TYPES,
   NATIVE_ATTACHMENT_MAX_BYTES,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeAttachmentChunkCount,
+  nativeAttachmentExtension,
   type NativeAttachmentKind,
   nativeAttachmentKindForMime,
   type NativeAttachmentMime,
@@ -284,4 +288,198 @@ export function companionAttachmentKindBadge(
   if (attachment.mimeType === 'application/pdf') return 'PDF';
   if (attachment.kind === 'image') return 'IMG';
   return 'DOC';
+}
+
+export function remainingAttachmentSlots(existingCount: number): number {
+  const normalized = Number.isFinite(existingCount) ? Math.max(0, Math.floor(existingCount)) : 0;
+  return Math.max(0, NATIVE_ATTACHMENT_MAX_COUNT - normalized);
+}
+
+/**
+ * MIME filter list for `expo-document-picker` restricted to the session's supported attachment
+ * kinds. Includes `text/*` for documents so Android/iOS providers expose `.md`, `.log`, and `.txt`.
+ */
+export function supportedMimeTypesForCapabilities(
+  capabilities: NativeMultimodalCapabilities,
+): string[] {
+  if (!capabilities.supported || capabilities.kinds.length === 0) return [];
+  const mimes = new Set<string>();
+  if (capabilities.kinds.includes('image')) {
+    for (const mime of NATIVE_ATTACHMENT_IMAGE_MIME_TYPES) mimes.add(mime);
+  }
+  if (capabilities.kinds.includes('audio')) {
+    for (const mime of NATIVE_ATTACHMENT_AUDIO_MIME_TYPES) mimes.add(mime);
+  }
+  if (capabilities.kinds.includes('document')) {
+    for (const mime of NATIVE_ATTACHMENT_DOCUMENT_MIME_TYPES) mimes.add(mime);
+    mimes.add('text/*');
+  }
+  return Array.from(mimes);
+}
+
+export function inferPickedFilename(params: {
+  fileName?: string | null;
+  uri: string;
+  mimeType?: string | null;
+  fallbackPrefix: string;
+  nowMs?: number;
+}): string {
+  const normalizedMime = normalizeNativeAttachmentMime(
+    params.mimeType ?? undefined,
+    params.fileName ?? undefined,
+  );
+  const candidate = params.fileName?.trim();
+  if (candidate) {
+    return normalizedMime ? sanitizeNativeAttachmentFilename(candidate, normalizedMime) : candidate;
+  }
+  const uriPath = params.uri.split('?')[0]?.split('#')[0] ?? '';
+  const tail = uriPath.slice(uriPath.lastIndexOf('/') + 1);
+  let decodedTail = tail;
+  try {
+    decodedTail = decodeURIComponent(tail);
+  } catch {
+    decodedTail = tail;
+  }
+  const cleanedTail = decodedTail.trim();
+  if (cleanedTail && /\.[a-z0-9]{1,10}$/i.test(cleanedTail)) {
+    const inferredMime =
+      normalizedMime ?? normalizeNativeAttachmentMime(params.mimeType ?? undefined, cleanedTail);
+    return inferredMime ? sanitizeNativeAttachmentFilename(cleanedTail, inferredMime) : cleanedTail;
+  }
+  const ext = normalizedMime ? nativeAttachmentExtension(normalizedMime) : 'bin';
+  const stamp = params.nowMs ?? Date.now();
+  const fallback = `${params.fallbackPrefix}-${stamp}.${ext}`;
+  return normalizedMime ? sanitizeNativeAttachmentFilename(fallback, normalizedMime) : fallback;
+}
+
+export function validatePickedAssetBeforeRead(params: {
+  filename: string;
+  mimeType?: string | null;
+  byteLength?: number | null;
+  capabilities: NativeMultimodalCapabilities;
+}): { mimeType?: NativeAttachmentMime; kind?: NativeAttachmentKind; error?: string } {
+  if (!params.capabilities.supported) {
+    return {
+      error:
+        params.capabilities.reason ??
+        'Attachments are not supported for the selected runner/model.',
+    };
+  }
+  const mimeType = normalizeNativeAttachmentMime(params.mimeType ?? undefined, params.filename);
+  if (!mimeType) {
+    return { error: `Unsupported attachment type for "${params.filename || 'file'}".` };
+  }
+  const kind = nativeAttachmentKindForMime(mimeType);
+  if (!params.capabilities.kinds.includes(kind)) {
+    return {
+      error: `${kind[0]!.toUpperCase()}${kind.slice(1)} attachments are not supported by this runner/model.`,
+    };
+  }
+  if (params.byteLength != null) {
+    if (!Number.isFinite(params.byteLength) || params.byteLength <= 0) {
+      return { error: `"${params.filename || 'file'}" is empty.` };
+    }
+    if (params.byteLength > NATIVE_ATTACHMENT_MAX_BYTES) {
+      return {
+        error: `"${params.filename || 'file'}" is ${formatNativeAttachmentBytes(params.byteLength)} (limit ${formatNativeAttachmentBytes(NATIVE_ATTACHMENT_MAX_BYTES)}).`,
+      };
+    }
+  }
+  return { mimeType, kind };
+}
+
+export interface PickedAttachmentPayload {
+  filename: string;
+  mimeType: NativeAttachmentMime;
+  base64: string;
+  previewUri?: string;
+}
+
+export async function readPickedAttachmentAsset(params: {
+  uri: string;
+  fileName?: string | null;
+  mimeType?: string | null;
+  byteLength?: number | null;
+  fallbackPrefix: string;
+  capabilities: NativeMultimodalCapabilities;
+  deleteNonImageTempFile?: boolean;
+  getFileSize: (uri: string) => Promise<number | null>;
+  readAsBase64: (uri: string) => Promise<string>;
+  deleteFile: (uri: string) => Promise<void>;
+  nowMs?: number;
+}): Promise<{ payload?: PickedAttachmentPayload; error?: string }> {
+  const filename = inferPickedFilename({
+    fileName: params.fileName,
+    uri: params.uri,
+    mimeType: params.mimeType,
+    fallbackPrefix: params.fallbackPrefix,
+    nowMs: params.nowMs,
+  });
+
+  let resolvedSize = params.byteLength ?? null;
+  const initialCheck = validatePickedAssetBeforeRead({
+    filename,
+    mimeType: params.mimeType,
+    byteLength: resolvedSize,
+    capabilities: params.capabilities,
+  });
+  if (initialCheck.error || !initialCheck.mimeType || !initialCheck.kind) {
+    if (params.deleteNonImageTempFile) {
+      await params.deleteFile(params.uri);
+    }
+    return { error: initialCheck.error ?? `Unsupported attachment "${filename}".` };
+  }
+
+  const { mimeType, kind } = initialCheck;
+  let deleted = false;
+  const cleanupOnce = async () => {
+    if (!params.deleteNonImageTempFile || deleted) return;
+    deleted = true;
+    await params.deleteFile(params.uri);
+  };
+
+  try {
+    if (resolvedSize == null) {
+      resolvedSize = await params.getFileSize(params.uri);
+      const sizeCheck = validatePickedAssetBeforeRead({
+        filename,
+        mimeType,
+        byteLength: resolvedSize,
+        capabilities: params.capabilities,
+      });
+      if (sizeCheck.error) {
+        await cleanupOnce();
+        return { error: sizeCheck.error };
+      }
+    }
+
+    const base64 = await params.readAsBase64(params.uri);
+    const decodedSize = base64ToBytes(base64).byteLength;
+    if (decodedSize <= 0) {
+      await cleanupOnce();
+      return { error: `"${filename}" is empty.` };
+    }
+    if (decodedSize > NATIVE_ATTACHMENT_MAX_BYTES) {
+      await cleanupOnce();
+      return {
+        error: `"${filename}" is ${formatNativeAttachmentBytes(decodedSize)} (limit ${formatNativeAttachmentBytes(NATIVE_ATTACHMENT_MAX_BYTES)}).`,
+      };
+    }
+
+    if (kind !== 'image') {
+      await cleanupOnce();
+    }
+
+    return {
+      payload: {
+        filename: sanitizeNativeAttachmentFilename(filename, mimeType),
+        mimeType,
+        base64,
+        ...(kind === 'image' ? { previewUri: params.uri } : {}),
+      },
+    };
+  } catch (cause) {
+    await cleanupOnce();
+    throw cause;
+  }
 }

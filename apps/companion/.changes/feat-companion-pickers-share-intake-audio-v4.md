@@ -1,0 +1,1 @@
+- Add photo/screenshot library picker (`expo-image-picker`) and device file picker (`expo-document-picker`) to the native conversation attachment picker, add Android Share Sheet intake (`Share → Farmslot`) via a local Expo module routing shared screenshots, files, and text into Co-Pilot, and upgrade `@siteed/audio-studio` to `4.0.0`.

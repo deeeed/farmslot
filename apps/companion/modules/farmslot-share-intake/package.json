@@ -1,0 +1,14 @@
+{
+  "name": "@farmslot/mobile-share-intake",
+  "version": "0.0.0",
+  "private": true,
+  "main": "index.ts",
+  "types": "index.ts",
+  "expo-module": {
+    "android": {
+      "modules": [
+        "expo.modules.farmslotshareintake.FarmslotShareIntakeModule"
+      ]
+    }
+  }
+}

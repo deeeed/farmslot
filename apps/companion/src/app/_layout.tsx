@@ -13,6 +13,7 @@ import { GlobalFilterCoordinator } from '../components/GlobalFilterCoordinator';
 import { OfflineShown } from '../components/offline-shown';
 import { PRPushRegistration } from '../components/PRPushRegistration';
 import { ResourceStoreNotice } from '../components/ResourceStoreNotice';
+import { ShareIntakeCoordinator } from '../components/ShareIntakeCoordinator';
 import { WhatsNewMonitor } from '../components/WhatsNewMonitor';
 import { RecipeBridgeProvider } from '../farmslot';
 import { observeLocalStoreProof } from '../farmslot/local-store-proof';
@@ -99,6 +100,7 @@ function CompanionRootLayout() {
               <WhatsNewMonitor />
               <AppUpdatesMonitor />
               <ClipBanner />
+              <ShareIntakeCoordinator />
             </>
           ) : null}
           <Stack

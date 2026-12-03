@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import {
   Methods,
   NATIVE_ATTACHMENT_CHUNK_BYTES,
+  NATIVE_ATTACHMENT_MAX_BYTES,
+  NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalCapabilities,
   type NativeSessionAttachmentUploadParams,
   type NativeSessionAttachmentUploadResult,
@@ -13,10 +15,14 @@ import {
   base64ToBytes,
   bytesToBase64,
   createCompanionDraftAttachment,
+  inferPickedFilename,
   pruneSentAttachmentPreviews,
   readAndDeleteRecordedAudio,
+  readPickedAttachmentAsset,
+  remainingAttachmentSlots,
   stopAndDeleteRecording,
   stripDataUriPrefix,
+  supportedMimeTypesForCapabilities,
   uploadCompanionAttachment,
   utf8ToBase64,
 } from './native-attachments';
@@ -181,5 +187,151 @@ describe('Companion native-attachments', () => {
     assert.equal(progress.at(-1), 1);
     assert.equal(ref.kind, 'audio');
     assert.equal(ref.sha256, 'deadbeef');
+  });
+
+  it('computes document picker MIME types, remaining slots, and picked filenames cleanly', () => {
+    const imgDocCaps = nativeMultimodalCapabilities('claude', 'claude-opus-4-6', {
+      attachments: ['image', 'document'],
+    });
+    const mimes = supportedMimeTypesForCapabilities(imgDocCaps);
+    assert.ok(mimes.includes('image/png'));
+    assert.ok(mimes.includes('application/pdf'));
+    assert.ok(mimes.includes('application/json'));
+    assert.ok(mimes.includes('text/*'));
+    assert.ok(!mimes.includes('audio/wav'));
+
+    const unsupported = nativeMultimodalCapabilities('pi', 'model', { attachments: [] });
+    assert.deepEqual(supportedMimeTypesForCapabilities(unsupported), []);
+
+    assert.equal(remainingAttachmentSlots(0), NATIVE_ATTACHMENT_MAX_COUNT);
+    assert.equal(remainingAttachmentSlots(3), NATIVE_ATTACHMENT_MAX_COUNT - 3);
+    assert.equal(remainingAttachmentSlots(NATIVE_ATTACHMENT_MAX_COUNT + 2), 0);
+
+    assert.equal(
+      inferPickedFilename({
+        fileName: 'Screenshot 2026.png',
+        uri: 'file:///cache/random-id',
+        mimeType: 'image/png',
+        fallbackPrefix: 'photo',
+      }),
+      'Screenshot 2026.png',
+    );
+    assert.equal(
+      inferPickedFilename({
+        fileName: null,
+        uri: 'file:///cache/build%20log.txt?v=1',
+        mimeType: 'text/plain',
+        fallbackPrefix: 'file',
+      }),
+      'build log.txt',
+    );
+    assert.equal(
+      inferPickedFilename({
+        fileName: '',
+        uri: 'content://media/picker/1234',
+        mimeType: 'image/jpeg',
+        fallbackPrefix: 'photo',
+        nowMs: 12345,
+      }),
+      'photo-12345.jpg',
+    );
+  });
+
+  it('validates picked file size before base64-reading and cleans up non-image cache temp files', async () => {
+    const caps = nativeMultimodalCapabilities('claude', 'claude-opus-4-6', {
+      attachments: ['image', 'document'],
+    });
+    const readCalls: string[] = [];
+    const deleted: string[] = [];
+
+    // Reject oversized file before readAsBase64 runs.
+    const tooBig = await readPickedAttachmentAsset({
+      uri: 'file:///cache/huge.pdf',
+      fileName: 'huge.pdf',
+      mimeType: 'application/pdf',
+      byteLength: NATIVE_ATTACHMENT_MAX_BYTES + 1024,
+      fallbackPrefix: 'file',
+      capabilities: caps,
+      deleteNonImageTempFile: true,
+      getFileSize: async () => NATIVE_ATTACHMENT_MAX_BYTES + 1024,
+      readAsBase64: async (uri) => {
+        readCalls.push(uri);
+        return 'AAAA';
+      },
+      deleteFile: async (uri) => {
+        deleted.push(uri);
+      },
+    });
+    assert.match(tooBig.error ?? '', /limit/i);
+    assert.equal(readCalls.length, 0);
+    assert.deepEqual(deleted, ['file:///cache/huge.pdf']);
+
+    // Check fallback getFileSize when asset.size is omitted.
+    const tooBigFromStat = await readPickedAttachmentAsset({
+      uri: 'file:///cache/huge2.pdf',
+      fileName: 'huge2.pdf',
+      mimeType: 'application/pdf',
+      byteLength: undefined,
+      fallbackPrefix: 'file',
+      capabilities: caps,
+      deleteNonImageTempFile: true,
+      getFileSize: async () => NATIVE_ATTACHMENT_MAX_BYTES + 1,
+      readAsBase64: async (uri) => {
+        readCalls.push(uri);
+        return 'AAAA';
+      },
+      deleteFile: async (uri) => {
+        deleted.push(uri);
+      },
+    });
+    assert.match(tooBigFromStat.error ?? '', /limit/i);
+    assert.equal(readCalls.length, 0);
+    assert.deepEqual(deleted, ['file:///cache/huge.pdf', 'file:///cache/huge2.pdf']);
+
+    // Valid non-image document reads base64 and cleans up copied cache temp file.
+    const docOutcome = await readPickedAttachmentAsset({
+      uri: 'file:///cache/report.md',
+      fileName: 'report.md',
+      mimeType: 'text/markdown',
+      byteLength: 10,
+      fallbackPrefix: 'file',
+      capabilities: caps,
+      deleteNonImageTempFile: true,
+      getFileSize: async () => 10,
+      readAsBase64: async (uri) => {
+        readCalls.push(uri);
+        return utf8ToBase64('# hello md');
+      },
+      deleteFile: async (uri) => {
+        deleted.push(uri);
+      },
+    });
+    assert.equal(docOutcome.error, undefined);
+    assert.equal(docOutcome.payload?.filename, 'report.md');
+    assert.equal(docOutcome.payload?.mimeType, 'text/markdown');
+    assert.equal(docOutcome.payload?.previewUri, undefined);
+    assert.ok(deleted.includes('file:///cache/report.md'));
+
+    // Valid image keeps lightweight previewUri and does not delete preview cache file.
+    const imgOutcome = await readPickedAttachmentAsset({
+      uri: 'file:///cache/screen.png',
+      fileName: 'screen.png',
+      mimeType: 'image/png',
+      byteLength: 4,
+      fallbackPrefix: 'photo',
+      capabilities: caps,
+      deleteNonImageTempFile: true,
+      getFileSize: async () => 4,
+      readAsBase64: async (uri) => {
+        readCalls.push(uri);
+        return bytesToBase64(new Uint8Array([137, 80, 78, 71]));
+      },
+      deleteFile: async (uri) => {
+        deleted.push(uri);
+      },
+    });
+    assert.equal(imgOutcome.error, undefined);
+    assert.equal(imgOutcome.payload?.previewUri, 'file:///cache/screen.png');
+    assert.ok(!deleted.includes('file:///cache/screen.png'));
   });
 });

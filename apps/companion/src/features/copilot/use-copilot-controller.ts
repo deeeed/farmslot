@@ -31,6 +31,13 @@ import {
 import { nativeActiveRunsQuery } from '../../lib/gateway-run-sync';
 import { getResourceCache } from '../../lib/resource-cache';
 import { heldDataUsable, savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
+import {
+  clearCopilotShares,
+  peekCopilotShares,
+  pruneCopilotSharesForAuthority,
+  subscribeCopilotShareQueue,
+} from '../../lib/share-intake';
+import { deleteLocalTempFile } from '../../lib/share-intake-fs';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useDecisionStore } from '../../store/decisions';
@@ -57,12 +64,16 @@ export function useCopilotController(enabled = true) {
   const [draftRequest, setDraftRequest] = useState<
     { text: string; seq: number; preserveExisting?: boolean } | undefined
   >(undefined);
+  const [shareQueueVersion, setShareQueueVersion] = useState(0);
   const draftSeqRef = useRef(0);
   const pendingRef = useRef<symbol | null>(null);
   const prevAuthorityEpochRef = useRef(authorityEpoch);
 
+  useEffect(() => subscribeCopilotShareQueue(() => setShareQueueVersion((v) => v + 1)), []);
+
   useEffect(() => {
     pruneCompanionCopilotDraftsForAuthority(authorityEpoch);
+    pruneCopilotSharesForAuthority(authorityEpoch, deleteLocalTempFile);
     if (prevAuthorityEpochRef.current === authorityEpoch) return;
     prevAuthorityEpochRef.current = authorityEpoch;
     pendingRef.current = null;
@@ -176,6 +187,28 @@ export function useCopilotController(enabled = true) {
     [authorityEpoch, draftRequest?.preserveExisting, draftRequest?.text],
   );
 
+  const dismissPendingShares = useCallback(() => {
+    clearCopilotShares(deleteLocalTempFile);
+  }, []);
+
+  const pendingShareSummary = useMemo(() => {
+    void shareQueueVersion;
+    const queued = peekCopilotShares(authorityEpoch);
+    if (queued.length === 0) return '';
+    const fileCount = queued.reduce((sum, entry) => sum + entry.files.length, 0);
+    const hasText = queued.some((entry) => Boolean(entry.text?.trim()));
+    const parts: string[] = [];
+    if (fileCount > 0) parts.push(`${fileCount} ${fileCount === 1 ? 'file' : 'files'}`);
+    if (hasText) parts.push('text');
+    if (parts.length > 0) {
+      return `Shared ${parts.join(' and ')} ready once Co-Pilot is running.`;
+    }
+    const rejectedReason = queued.find((entry) => entry.skippedReason)?.skippedReason;
+    if (rejectedReason) return rejectedReason;
+    const skippedTotal = queued.reduce((sum, entry) => sum + (entry.skippedCount ?? 0), 0);
+    return skippedTotal > 0 ? `${skippedTotal} shared file(s) could not be attached.` : '';
+  }, [authorityEpoch, shareQueueVersion]);
+
   const saved = savedForDisplay(state, connected);
   const ready = heldDataUsable(state, connected);
   const alwaysOn = useMemo(() => copilotAlwaysOnState(runtime), [runtime]);
@@ -194,6 +227,7 @@ export function useCopilotController(enabled = true) {
       opsDock,
       opsDockOpen,
       draftRequest,
+      pendingShareSummary,
       controlsOpen,
       saving,
       configError,
@@ -213,6 +247,7 @@ export function useCopilotController(enabled = true) {
       toggleControls,
       toggleOpsDock,
       applyDraftRequest,
+      dismissPendingShares,
       askAboutDecision,
       askAboutRun,
       prepareNativeHandoff,
