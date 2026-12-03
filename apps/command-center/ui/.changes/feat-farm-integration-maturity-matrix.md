@@ -1,0 +1,1 @@
+- Add `<farm-integration-maturity>` panel under `#config/maturity` and project Maturity tabs showing live L1-L5 badges, capability readiness pills, expandable gap details, next steps, and an unsent Co-Pilot `project-adopt` handoff button.

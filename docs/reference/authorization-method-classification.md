@@ -212,6 +212,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `principal.retire`                      | admin                |                                                                                    |
 | `principal.reuseRetiredId`              | admin                |                                                                                    |
 | `principal.revokeRole`                  | admin                |                                                                                    |
+| `project.integrationStatus`             | admin                |                                                                                    |
 | `providerAccounts.snapshot`             | admin                |                                                                                    |
 | `prPush.acknowledge`                    | admin                |                                                                                    |
 | `prPush.list`                           | admin                |                                                                                    |

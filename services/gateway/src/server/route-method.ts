@@ -138,6 +138,7 @@ import {
   type PrincipalReuseRetiredIdParams,
   type PrincipalRevokeRoleParams,
   type PRListParams,
+  type ProjectIntegrationMaturityParams,
   PROTOCOL_VERSION,
   type ProviderAccountsSnapshotParams,
   type PRResolveThreadParams,
@@ -468,6 +469,7 @@ import {
   principalReuseRetiredId,
   principalRevokeRole,
 } from '../methods/principal.js';
+import { projectIntegrationStatus } from '../methods/project-integration.js';
 import {
   forgetProviderAccountsClientInterest,
   providerAccountsSnapshot,
@@ -1915,6 +1917,8 @@ async function routeAuthorizedMethod(
       return configProjectAutoRecoveryUpdate(p as ConfigProjectAutoRecoveryUpdateParams);
     case Methods.CONFIG_PROJECT_BACKLOG_UPDATE:
       return configProjectBacklogUpdate(p as ConfigProjectBacklogUpdateParams);
+    case Methods.PROJECT_INTEGRATION_STATUS:
+      return projectIntegrationStatus(p as ProjectIntegrationMaturityParams);
 
     // Filesystem
     case Methods.FS_LIST:

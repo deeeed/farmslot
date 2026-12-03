@@ -1,0 +1,1 @@
+- Regenerate gateway API reference to include read-only `project.integrationStatus` params and result contracts.

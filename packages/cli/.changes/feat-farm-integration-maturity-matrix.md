@@ -1,0 +1,1 @@
+- Add `farmslot project maturity [--project <name>] [--json]` command displaying live L1-L5 integration levels, per-capability readiness, and concrete next steps per farm.

@@ -971,6 +971,10 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     ...configurationDefinition,
     normalizeParams: (params: unknown) => configurationParams(params, ['project'], ['project']),
   },
+  [Methods.PROJECT_INTEGRATION_STATUS]: {
+    ...configurationDefinition,
+    normalizeParams: (params: unknown) => configurationParams(params, ['project']),
+  },
   [Methods.CONFIG_TEMPLATES]: {
     ...configurationDefinition,
     normalizeParams: (params: unknown) => configurationParams(params, ['project'], ['project']),

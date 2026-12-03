@@ -107,7 +107,12 @@ function gatewayCapabilitiesSnapshot(): GatewayCapabilitiesSnapshot {
           ? { paramsType: 'SlotCheckParams', resultType: 'SlotCheckResult' }
           : method === Methods.RUN_SEARCH_ARTIFACTS
             ? { paramsType: 'RunArtifactSearchParams', resultType: 'RunArtifactSearchResult' }
-            : {}),
+            : method === Methods.PROJECT_INTEGRATION_STATUS
+              ? {
+                  paramsType: 'ProjectIntegrationMaturityParams',
+                  resultType: 'ProjectIntegrationMaturityResult',
+                }
+              : {}),
       })),
     events: Object.values(Events)
       .filter((event): event is string => typeof event === 'string')
@@ -152,7 +157,9 @@ function inferSafetyTier(method: string): string {
     // "list" nor "get".
     method === 'resource.device.inventory' ||
     // Literal retained-artifact search is a bounded read, with no store mutation.
-    method === Methods.RUN_SEARCH_ARTIFACTS
+    method === Methods.RUN_SEARCH_ARTIFACTS ||
+    // Deterministic disk-and-config inspection of farm integration maturity (L1-L5).
+    method === Methods.PROJECT_INTEGRATION_STATUS
   ) {
     return 'read-only';
   }

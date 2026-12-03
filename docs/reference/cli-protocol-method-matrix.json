@@ -974,6 +974,10 @@
       "surface": "typed-command",
       "command": "farmslot principal revokeRole"
     },
+    "project.integrationStatus": {
+      "surface": "typed-command",
+      "command": "farmslot project maturity"
+    },
     "providerAccounts.snapshot": {
       "surface": "na",
       "note": "Command Center fleet Setup / provider seats surface (web UI). Labels and identity only \u2014 never tokens or credential paths."
