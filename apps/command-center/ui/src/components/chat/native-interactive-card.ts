@@ -25,6 +25,7 @@ import {
   type InteractiveReviewClaimVerdict,
   type InteractiveReviewGateAction,
   type InteractiveReviewGateCard,
+  type InteractiveVisualCard,
   type NativeInteractiveCard,
   resolveCommandCenterCardTarget,
   resolveConfirmCardLabels,
@@ -38,6 +39,7 @@ import {
 
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
+import './visual-card-viewer.js';
 
 import { buildCommandCenterMediaArtifactUrl, type MediaPinScope } from '../../artifact-url.js';
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
@@ -1194,6 +1196,7 @@ export class NativeInteractiveCardElement extends LitElement {
   }
 
   private get effectiveReceipt(): InteractiveCardReceipt | undefined {
+    if (this.localReceipt?.phase === 'dismissed') return this.localReceipt;
     return this.receipt ?? this.localReceipt;
   }
 
@@ -1286,7 +1289,11 @@ export class NativeInteractiveCardElement extends LitElement {
   }
 
   private dismiss(card: NativeInteractiveCard): void {
-    if (this.phase !== 'open' || this.submitting || this.dispatching) return;
+    const canDismiss =
+      card.kind === 'visual'
+        ? this.phase !== 'dismissed' && this.phase !== 'queued'
+        : this.phase === 'open';
+    if (!canDismiss || this.submitting || this.dispatching) return;
     this.localReceipt = { phase: 'dismissed' };
     this.error = '';
     this.dispatchEvent(
@@ -1298,8 +1305,16 @@ export class NativeInteractiveCardElement extends LitElement {
     );
   }
 
-  private async emitSubmit(detail: NativeInteractiveCardSubmitDetail): Promise<void> {
-    if (this.locked) return;
+  private async emitSubmit(detail: NativeInteractiveCardSubmitDetail): Promise<boolean> {
+    const isVisual = detail.card.kind === 'visual';
+    const submitLocked = isVisual
+      ? this.disabled ||
+        this.submitting ||
+        this.dispatching ||
+        this.phase === 'dismissed' ||
+        this.phase === 'queued'
+      : this.locked;
+    if (submitLocked) return false;
     const originIdentity = this.currentCardIdentity();
     this.submitting = true;
     this.error = '';
@@ -1307,10 +1322,10 @@ export class NativeInteractiveCardElement extends LitElement {
       let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary: detail.summary };
       if (this.onSubmitReply) {
         const outcome = await this.onSubmitReply(detail);
-        if (this.currentCardIdentity() !== originIdentity) return;
+        if (this.currentCardIdentity() !== originIdentity) return false;
         if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           this.error = 'Could not send selection. Check session status and retry.';
-          return;
+          return false;
         }
         if (typeof outcome === 'object' && outcome.status === 'queued') {
           nextReceipt = {
@@ -1320,7 +1335,7 @@ export class NativeInteractiveCardElement extends LitElement {
           };
         }
       }
-      if (this.currentCardIdentity() !== originIdentity) return;
+      if (this.currentCardIdentity() !== originIdentity) return false;
       this.localReceipt = nextReceipt;
       this.dispatchEvent(
         new CustomEvent<NativeInteractiveCardSubmitDetail>('card-submit', {
@@ -1329,10 +1344,12 @@ export class NativeInteractiveCardElement extends LitElement {
           composed: true,
         }),
       );
+      return true;
     } catch (cause) {
       if (this.currentCardIdentity() === originIdentity) {
         this.error = cause instanceof Error ? cause.message : String(cause);
       }
+      return false;
     } finally {
       if (this.currentCardIdentity() === originIdentity) {
         this.submitting = false;
@@ -2482,12 +2499,33 @@ ${lines.map((line) => {
     </section>`;
   }
 
+  private renderVisualCard(card: InteractiveVisualCard) {
+    return html`<visual-card-viewer
+      .card=${card}
+      .cardKey=${this.cardKey}
+      .receipt=${this.effectiveReceipt}
+      ?disabled=${this.disabled}
+      .disabledReason=${this.disabledReason}
+      ?submitting=${this.submitting}
+      .error=${this.error}
+      .onSendAnnotations=${(replyText: string, summary: string) =>
+        this.emitSubmit({ card, replyText, summary })}
+      .onDismiss=${() => this.dismiss(card)}
+      .onNavigateLink=${(event: MouseEvent, link: InteractiveCardLink) =>
+        this.handleNavigateLink(event, card, link)}
+    ></visual-card-viewer>`;
+  }
+
   override render() {
     const card = this.card;
     if (!card) return nothing;
 
     const receipt = this.effectiveReceipt;
     const phase = this.phase;
+
+    if (card.kind === 'visual' && phase !== 'dismissed') {
+      return this.renderVisualCard(card);
+    }
 
     if (phase === 'dispatching' && receipt?.phase === 'dispatching') {
       return html`<section
@@ -2637,6 +2675,7 @@ ${lines.map((line) => {
     if (card.kind === 'diff') return this.renderDiffCard(card);
     if (card.kind === 'review-gate') return this.renderReviewGateCard(card);
     if (card.kind === 'confirm') return this.renderConfirmCard(card);
+    if (card.kind === 'visual') return this.renderVisualCard(card);
     return this.renderDispatchCard(card);
   }
 }

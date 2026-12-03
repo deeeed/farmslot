@@ -4,8 +4,14 @@ export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
 export const INTERACTIVE_CARD_VERSION = 1 as const;
 
 const MAX_CARD_JSON_CHARS = 32_768;
+const MAX_VISUAL_CARD_JSON_CHARS = 262_144;
 const MAX_ID_CHARS = 120;
 const MAX_TITLE_CHARS = 200;
+export const MAX_VISUAL_TITLE_CHARS = 160;
+export const MAX_VISUAL_SUMMARY_CHARS = 400;
+export const MAX_VISUAL_HTML_BYTES = 131_072;
+export const MIN_VISUAL_HEIGHT = 180;
+export const MAX_VISUAL_HEIGHT = 900;
 const MAX_DETAIL_CHARS = 1_000;
 const MAX_SUBMIT_LABEL_CHARS = 60;
 const MAX_QUESTIONS = 6;
@@ -137,6 +143,13 @@ const CONFIRM_CARD_KEYS: ReadonlySet<string> = new Set([
   'confirmLabel',
   'cancelLabel',
   'allowEdit',
+]);
+const VISUAL_CARD_KEYS: ReadonlySet<string> = new Set([
+  ...ENVELOPE_KEYS,
+  'summary',
+  'html',
+  'height',
+  'annotatable',
 ]);
 const LINK_KEYS: ReadonlySet<string> = new Set(['label', 'description', 'target']);
 const TARGET_KEYS_BY_VIEW: Readonly<Record<string, ReadonlySet<string>>> = {
@@ -311,6 +324,14 @@ export interface InteractiveConfirmCard extends InteractiveCardEnvelope {
   allowEdit?: boolean;
 }
 
+export interface InteractiveVisualCard extends InteractiveCardEnvelope {
+  kind: 'visual';
+  summary?: string;
+  html: string;
+  height?: number;
+  annotatable: boolean;
+}
+
 export type NativeInteractiveCard =
   | InteractiveChoiceCard
   | InteractiveDispatchCard
@@ -318,7 +339,8 @@ export type NativeInteractiveCard =
   | InteractiveMediaCard
   | InteractiveDiffCard
   | InteractiveReviewGateCard
-  | InteractiveConfirmCard;
+  | InteractiveConfirmCard
+  | InteractiveVisualCard;
 
 /** Lifecycle phase for a rendered interactive card proposal. */
 export type InteractiveCardPhase =
@@ -1224,6 +1246,47 @@ const CONFIRM_CARD_KIND: InteractiveCardKindSpec<InteractiveConfirmCard> = {
   },
 };
 
+const TEXT_ENCODER = new TextEncoder();
+
+function utf8ByteLength(value: string): number {
+  return TEXT_ENCODER.encode(value).byteLength;
+}
+
+const VISUAL_CARD_KIND: InteractiveCardKindSpec<InteractiveVisualCard> = {
+  kind: 'visual',
+  parse(raw, envelope) {
+    if (!hasOnlyKeys(raw, VISUAL_CARD_KEYS)) return null;
+    if (envelope.title.length > MAX_VISUAL_TITLE_CHARS) return null;
+
+    if (!Object.hasOwn(raw, 'html') || typeof raw.html !== 'string') return null;
+    const rawHtml = raw.html;
+    const trimmedHtml = rawHtml.trim();
+    if (!trimmedHtml) return null;
+    if (utf8ByteLength(rawHtml) > MAX_VISUAL_HTML_BYTES) return null;
+
+    const summary = readOptionalString(raw, 'summary', MAX_VISUAL_SUMMARY_CHARS);
+    if (!summary.ok) return null;
+
+    let height: number | undefined;
+    if (Object.hasOwn(raw, 'height') && raw.height !== undefined) {
+      if (typeof raw.height !== 'number' || !Number.isFinite(raw.height)) return null;
+      height = Math.round(Math.min(MAX_VISUAL_HEIGHT, Math.max(MIN_VISUAL_HEIGHT, raw.height)));
+    }
+
+    const annotatable = readOptionalBoolean(raw, 'annotatable');
+    if (!annotatable.ok) return null;
+
+    return {
+      ...envelope,
+      kind: 'visual',
+      ...(summary.value !== undefined ? { summary: summary.value } : {}),
+      html: trimmedHtml,
+      ...(height !== undefined ? { height } : {}),
+      annotatable: annotatable.value ?? true,
+    };
+  },
+};
+
 const NAVIGATE_CARD_KIND: InteractiveCardKindSpec<InteractiveNavigateCard> = {
   kind: 'navigate',
   parse(raw, envelope) {
@@ -1247,6 +1310,7 @@ export const BUILTIN_INTERACTIVE_CARD_KINDS: readonly InteractiveCardKindSpec<Na
     DIFF_CARD_KIND,
     REVIEW_GATE_CARD_KIND,
     CONFIRM_CARD_KIND,
+    VISUAL_CARD_KIND,
   ];
 
 function parseEnvelope(raw: Readonly<Record<string, unknown>>): InteractiveCardEnvelope | null {
@@ -1320,9 +1384,15 @@ export function parseInteractiveCardBlock<TExtra extends InteractiveCardEnvelope
   jsonBody: string,
   extraKinds?: readonly InteractiveCardKindSpec<TExtra>[],
 ): NativeInteractiveCard | TExtra | null {
-  if (!jsonBody || jsonBody.length > MAX_CARD_JSON_CHARS) return null;
+  if (!jsonBody || jsonBody.length > MAX_VISUAL_CARD_JSON_CHARS) return null;
   try {
     const parsed: unknown = JSON.parse(jsonBody);
+    if (
+      jsonBody.length > MAX_CARD_JSON_CHARS &&
+      !(isPlainRecord(parsed) && parsed.kind === 'visual')
+    ) {
+      return null;
+    }
     return extraKinds
       ? validateInteractiveCard(parsed, extraKinds)
       : validateInteractiveCard(parsed);

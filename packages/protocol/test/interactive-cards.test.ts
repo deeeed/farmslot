@@ -1623,3 +1623,124 @@ test('validates confirm cards and formats responses across all interactive card 
     '- Decision: Cancelled (Cancel · Keep - Decision: Confirmed)',
   ]);
 });
+
+test('validates visual cards, clamps height, defaults annotatable, and enforces byte/length bounds', () => {
+  const valid = validateInteractiveCard({
+    version: 1,
+    kind: 'visual',
+    id: 'vis-1',
+    title: 'Gateway Dispatch Architecture',
+    summary: 'How commands move from Companion through Gateway to execution slots.',
+    html: '<div id="arch"><svg viewBox="0 0 200 80"><rect width="200" height="80"/></svg></div>',
+    height: 420,
+  });
+  assert.ok(valid && valid.kind === 'visual');
+  assert.equal(valid.title, 'Gateway Dispatch Architecture');
+  assert.equal(
+    valid.summary,
+    'How commands move from Companion through Gateway to execution slots.',
+  );
+  assert.equal(valid.height, 420);
+  assert.equal(valid.annotatable, true);
+
+  // Height clamping (180..900) and explicit annotatable: false.
+  const lowHeight = validateInteractiveCard({
+    kind: 'visual',
+    title: 'Compact diagram',
+    html: '<p>Hi</p>',
+    height: 40,
+    annotatable: false,
+  });
+  assert.ok(lowHeight && lowHeight.kind === 'visual');
+  assert.equal(lowHeight.height, 180);
+  assert.equal(lowHeight.annotatable, false);
+
+  const highHeight = validateInteractiveCard({
+    kind: 'visual',
+    title: 'Tall diagram',
+    html: '<p>Hi</p>',
+    height: 2400,
+  });
+  assert.ok(highHeight && highHeight.kind === 'visual');
+  assert.equal(highHeight.height, 900);
+
+  // Large visual HTML (>32 KiB, <=128 KiB) parses cleanly from farmslot-card fence.
+  const largeHtml = `<div>${'x'.repeat(60_000)}</div>`;
+  const fencedLargeVisual = [
+    'Before visual.',
+    '```farmslot-card',
+    JSON.stringify({
+      version: 1,
+      kind: 'visual',
+      title: 'Large explainer',
+      html: largeHtml,
+    }),
+    '```',
+  ].join('\n');
+  const parsedSegments = parseInteractiveCards(fencedLargeVisual);
+  assert.equal(parsedSegments.length, 2);
+  assert.equal(parsedSegments[1]?.type, 'card');
+  if (parsedSegments[1]?.type === 'card') {
+    assert.equal(parsedSegments[1].card.kind, 'visual');
+  }
+
+  // Reject empty html, >128 KiB UTF-8 html, title >160 chars, summary >400 chars, bad height, unknown keys.
+  assert.equal(validateInteractiveCard({ kind: 'visual', title: 'Empty', html: '   ' }), null);
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'Too huge',
+      html: 'a'.repeat(131_073),
+    }),
+    null,
+  );
+  // Multi-byte UTF-8 characters count by byte length, not code units.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'Emoji overflow',
+      html: '😀'.repeat(32_769), // 4 bytes each = 131,076 bytes > 131,072
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({ kind: 'visual', title: 't'.repeat(161), html: '<p>ok</p>' }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'Ok',
+      summary: 's'.repeat(401),
+      html: '<p>ok</p>',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'Bad height',
+      html: '<p>ok</p>',
+      height: Number.NaN,
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'String height',
+      html: '<p>ok</p>',
+      height: '300',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'visual',
+      title: 'Extra key',
+      html: '<p>ok</p>',
+      externalUrl: 'https://evil.example',
+    }),
+    null,
+  );
+});

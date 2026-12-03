@@ -1,0 +1,1 @@
+- Add `<visual-card-viewer>` and wire `visual` interactive cards in Command Center with strictly sandboxed (`allow-scripts`-only) CSP iframes, auto-sizing, fullscreen modal, and click-to-annotate feedback dispatch.

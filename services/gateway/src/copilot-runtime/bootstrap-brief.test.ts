@@ -138,7 +138,10 @@ test('slim CLI-first bootstrap brief includes soul, CLI directory, cards, and ex
     supportedKinds: Record<string, unknown>;
   };
   const exampleEntries = Object.entries(parsedCardsDoc.supportedKinds);
-  assert.equal(exampleEntries.length, 7);
+  assert.equal(exampleEntries.length, 8);
+  assert.ok('visual' in parsedCardsDoc.supportedKinds);
+  assert.match(brief, /--fs-accent/);
+  assert.match(brief, /\/visual/);
   for (const [kind, example] of exampleEntries) {
     const validated = validateInteractiveCard(example);
     assert.ok(validated, `bootstrap brief example "${kind}" must be parser-valid`);

@@ -26,6 +26,8 @@ test('readCopilotSoul returns default template when no custom SOUL.md exists', a
   assert.equal(soul.isCustom, false);
   assert.equal(soul.content, DEFAULT_COPILOT_SOUL);
   assert.equal(soul.defaultContent, DEFAULT_COPILOT_SOUL);
+  assert.match(soul.defaultContent, /`visual`/);
+  assert.match(soul.defaultContent, /--fs-\*/);
   assert.equal(soul.updatedAt, undefined);
 });
 

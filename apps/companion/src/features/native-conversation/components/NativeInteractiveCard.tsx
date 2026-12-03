@@ -37,6 +37,8 @@ import {
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
 import { ReviewDispatchPicker } from '../../review-dispatch/ReviewDispatchPicker';
 
+import { NativeVisualCard } from './NativeVisualCard';
+
 const FLOW_TYPES: readonly FlowType[] = [
   'fix-bug',
   'review-pr',
@@ -257,7 +259,8 @@ export function NativeInteractiveCard({
       : undefined;
   }, [cardIdentity, modelCatalog]);
 
-  const effectiveReceipt = receipt ?? localReceipt;
+  const effectiveReceipt =
+    localReceipt?.phase === 'dismissed' ? localReceipt : (receipt ?? localReceipt);
   const phase = deriveInteractiveCardPhase({
     receipt: effectiveReceipt,
     superseded,
@@ -265,14 +268,20 @@ export function NativeInteractiveCard({
   const locked = phase !== 'open' || disabled || submitting;
 
   const handleDismiss = () => {
-    if (phase !== 'open' || submitting) return;
+    const canDismiss =
+      card.kind === 'visual' ? phase !== 'dismissed' && phase !== 'queued' : phase === 'open';
+    if (!canDismiss || submitting) return;
     setLocalReceipt({ phase: 'dismissed' });
     setError('');
     onDismiss?.();
   };
 
-  const emitReply = async (replyText: string, summary: string) => {
-    if (locked) return;
+  const emitReply = async (replyText: string, summary: string): Promise<boolean> => {
+    const submitLocked =
+      card.kind === 'visual'
+        ? disabled || submitting || phase === 'dismissed' || phase === 'queued'
+        : locked;
+    if (submitLocked) return false;
     const originIdentity = cardIdentity;
     setSubmitting(true);
     setError('');
@@ -280,27 +289,45 @@ export function NativeInteractiveCard({
       let nextReceipt: InteractiveCardReceipt = { phase: 'submitted', summary };
       if (onSubmitReply) {
         const outcome = await onSubmitReply(replyText, summary);
-        if (mountedIdentityRef.current !== originIdentity) return;
+        if (mountedIdentityRef.current !== originIdentity) return false;
         if (outcome === false || (typeof outcome === 'object' && outcome.status === 'failed')) {
           setError('Could not send selection. Check session status and try again.');
-          return;
+          return false;
         }
         if (typeof outcome === 'object' && outcome.status === 'queued') {
           nextReceipt = { phase: 'queued', commandId: outcome.commandId, summary };
         }
       }
-      if (mountedIdentityRef.current !== originIdentity) return;
+      if (mountedIdentityRef.current !== originIdentity) return false;
       setLocalReceipt(nextReceipt);
+      return true;
     } catch (cause) {
       if (mountedIdentityRef.current === originIdentity) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
+      return false;
     } finally {
       if (mountedIdentityRef.current === originIdentity) {
         setSubmitting(false);
       }
     }
   };
+
+  if (card.kind === 'visual' && phase !== 'dismissed') {
+    return (
+      <NativeVisualCard
+        card={card}
+        cardKey={cardKey}
+        disabled={disabled}
+        submitting={submitting}
+        error={error}
+        receipt={effectiveReceipt}
+        onSendAnnotations={(replyText, summary) => emitReply(replyText, summary)}
+        onDismiss={handleDismiss}
+        onNavigate={onNavigate}
+      />
+    );
+  }
 
   if (phase === 'queued' && effectiveReceipt?.phase === 'queued') {
     return (
@@ -1329,6 +1356,10 @@ export function NativeInteractiveCard({
         </View>
       </View>
     );
+  }
+
+  if (card.kind === 'visual') {
+    return null;
   }
 
   // Dispatch card
