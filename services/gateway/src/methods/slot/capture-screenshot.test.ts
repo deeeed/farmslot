@@ -40,7 +40,17 @@ function makeSlotSource(
 function makePoolSnapshot(slots: IndexedSlotScreenshotSource[]) {
   const poolBySlot = new Map<string, Array<{ file: string; pool: RawPoolJson }>>();
   for (const slot of slots) {
-    const pool = {
+    const typedResources: Record<string, Record<string, string | number | boolean>> = {};
+    for (const [resourceId, cfg] of Object.entries(slot.resources)) {
+      const entry: Record<string, string | number | boolean> = {};
+      for (const [key, value] of Object.entries(cfg)) {
+        if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+          entry[key] = value;
+        }
+      }
+      typedResources[resourceId] = entry;
+    }
+    const pool: RawPoolJson = {
       machine: slot.machine,
       project: slot.projectName,
       platform: slot.platform,
@@ -51,12 +61,13 @@ function makePoolSnapshot(slots: IndexedSlotScreenshotSource[]) {
         {
           id: slot.slotId,
           repo: slot.repo,
+          session: slot.slotId,
           platform: slot.platform,
           project: slot.projectName,
-          resources: slot.resources,
+          resources: typedResources,
         },
       ],
-    } as unknown as RawPoolJson;
+    };
     poolBySlot.set(slot.slotId, [{ file: `${slot.machine}.json`, pool }]);
   }
   return { poolBySlot };
@@ -182,12 +193,28 @@ test('resolveSlotScreenshotTarget isolates explicit resourceId strictly to its c
     resourceId: 'browser-cdp',
   });
   assert.equal(missingBrowserCdp.ok, false);
+
+  // Explicit dev-server carrying its own cdp_port resolves strictly from dev-server.
+  const devServerCdp = resolveSlotScreenshotTarget({
+    slot: makeSlotSource({
+      slotId: 'worker-a-web-2',
+      platform: 'web',
+      resources: { 'dev-server': { cdp_port: 9333 } },
+    }),
+    resourceId: 'dev-server',
+  });
+  assert.equal(devServerCdp.ok, true);
+  if (devServerCdp.ok) {
+    assert.equal(devServerCdp.source, 'cdp');
+    assert.equal(devServerCdp.cdpPort, 9333);
+  }
 });
 
 test('slotCaptureScreenshot prefers intrinsic PNG dimensions over legacy placeholder width/height=0', async () => {
   const portraitPng = makePngBase64(590, 1280);
   let sentMethod = '';
   let sentParams: Record<string, unknown> = {};
+  let sentOptions: { timeout?: number; requireSameConnection?: boolean } | undefined;
   let snapshotReads = 0;
 
   const result = await slotCaptureScreenshot(
@@ -211,9 +238,10 @@ test('slotCaptureScreenshot prefers intrinsic PNG dimensions over legacy placeho
             }),
           ]);
         },
-        sendNodeRequest: async (_node, method, params) => {
+        sendNodeRequest: async (_node, method, params, options) => {
           sentMethod = method;
           sentParams = params;
+          sentOptions = options;
           // Legacy node reports maxWidth as width and height: 0 even for portrait images.
           return { data: portraitPng, width: 1280, height: 0, timestamp: 123 };
         },
@@ -223,6 +251,7 @@ test('slotCaptureScreenshot prefers intrinsic PNG dimensions over legacy placeho
 
   assert.equal(snapshotReads, 1, 'must resolve machine and resources from a single snapshot');
   assert.equal(sentMethod, 'screen.thumbnail');
+  assert.equal(sentOptions?.requireSameConnection, true);
   assert.equal(sentParams.platform, 'ios');
   assert.equal(sentParams.iosSimulator, 'SIM-UDID-42');
   assert.equal(sentParams.maxWidth, 1280);
@@ -281,5 +310,24 @@ test('slotCaptureScreenshot skips node RPC entirely when slot has no capturable 
   assert.equal(result.ok, false);
   if (!result.ok) {
     assert.match(result.unavailableReason, /no active device, simulator, or browser CDP target/i);
+  }
+});
+
+test('slotCaptureScreenshot rejects oversized payloads returned by older node agents', async () => {
+  const oversizedBase64 = 'A'.repeat(1_050_000);
+  const result = await slotCaptureScreenshot(
+    { slotId: 'worker-a-ios-1' },
+    makeDeps([makeSlotSource()], {
+      sendNodeRequest: async () => ({
+        data: oversizedBase64,
+        width: 1440,
+        height: 3120,
+        timestamp: 123,
+      }),
+    }),
+  );
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.match(result.unavailableReason, /exceeds the inline transfer limit/i);
   }
 });

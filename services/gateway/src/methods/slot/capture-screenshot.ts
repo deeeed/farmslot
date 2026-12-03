@@ -1,7 +1,8 @@
-import type {
-  SlotCaptureScreenshotParams,
-  SlotCaptureScreenshotResult,
-  SlotScreenshotSource,
+import {
+  NODE_LINK_LIMITS,
+  type SlotCaptureScreenshotParams,
+  type SlotCaptureScreenshotResult,
+  type SlotScreenshotSource,
 } from '@farmslot/protocol';
 
 import { GatewayMethodError, loadProjectVars, type ProjectVars } from '../../core/index.js';
@@ -15,6 +16,7 @@ import { sendNodeRequest } from '../../fleet/node-rpc.js';
 const DEFAULT_MAX_WIDTH = 1280;
 const MAX_ALLOWED_WIDTH = 2400;
 const MAX_INLINE_IMAGE_BYTES = 650 * 1024;
+const MAX_GATEWAY_BASE64_BYTES = NODE_LINK_LIMITS.frameBytes - 64 * 1024;
 const NODE_CAPTURE_BUDGET_MS = 14_000;
 const GATEWAY_RPC_TIMEOUT_MS = 18_000;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -56,7 +58,7 @@ export interface SlotCaptureScreenshotDeps {
     node: ConnectedNode,
     method: string,
     params: Record<string, unknown>,
-    options?: { timeout?: number },
+    options?: { timeout?: number; requireSameConnection?: boolean },
   ) => Promise<unknown>;
   now: () => Date;
 }
@@ -285,6 +287,20 @@ export function resolveSlotScreenshotTarget(input: {
     if (resourceId === 'browser' || resourceId === 'browser-cdp') {
       return buildCdp(extractCdpConfig(resourceCfg), resourceId);
     }
+    if (resourceCfg) {
+      const explicitCdp = extractCdpConfig(resourceCfg);
+      if (explicitCdp.cdpPort !== undefined || explicitCdp.browserDebugUrl) {
+        return buildCdp(explicitCdp, resourceId);
+      }
+      const explicitAndroid = extractAndroidSerial(resourceCfg);
+      if (explicitAndroid) {
+        return buildAndroid(explicitAndroid, resourceId);
+      }
+      const explicitIos = extractIosSimulator(resourceCfg);
+      if (explicitIos) {
+        return buildIos(explicitIos, resourceId);
+      }
+    }
     return {
       ok: false,
       unavailableReason: `Resource "${resourceId}" on slot ${slot.slotId} does not support live screenshot capture.`,
@@ -478,7 +494,7 @@ export async function slotCaptureScreenshot(
         ...(target.repo ? { repo: target.repo } : {}),
         ...(target.runtimeDir ? { runtimeDir: target.runtimeDir } : {}),
       },
-      { timeout: GATEWAY_RPC_TIMEOUT_MS },
+      { timeout: GATEWAY_RPC_TIMEOUT_MS, requireSameConnection: true },
     );
 
     if (!raw || typeof raw !== 'object' || typeof (raw as { data?: unknown }).data !== 'string') {
@@ -503,6 +519,15 @@ export async function slotCaptureScreenshot(
         source: target.source,
         targetLabel: target.targetLabel,
         unavailableReason: `Capture from ${target.targetLabel} returned empty image data.`,
+      };
+    }
+    if (Buffer.byteLength(dataBase64) > MAX_GATEWAY_BASE64_BYTES) {
+      const approxKiB = Math.round((Buffer.byteLength(dataBase64) * 3) / 4 / 1024);
+      return {
+        ok: false,
+        source: target.source,
+        targetLabel: target.targetLabel,
+        unavailableReason: `Captured screenshot from ${target.targetLabel} (${approxKiB} KiB) exceeds the inline transfer limit. Update the node agent or request a smaller maxWidth.`,
       };
     }
 

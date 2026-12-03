@@ -300,3 +300,21 @@ test('single end-to-end deadline stops fallback retries once budget is exhausted
   );
   assert.equal(captureAttempts, 1);
 });
+
+test('Linux Android capture fails explicitly when image exceeds maxWidth and no resize tool is available', async () => {
+  const oversizedPng = makeFakePng(1440, 3120);
+  await assert.rejects(
+    screenshotForSlot(
+      { platform: 'android', androidSerial: 'PIXEL-LINUX', maxWidth: 1280 },
+      {
+        platform: 'linux',
+        resolveAdb: async () => '/usr/bin/adb',
+        runCommand: async (file) => {
+          if (file === '/usr/bin/adb') return oversizedPng;
+          throw new Error(`${file}: ENOENT`);
+        },
+      },
+    ),
+    /Could not resize screenshot to fit maxWidth=1280/,
+  );
+});

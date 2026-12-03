@@ -1,8 +1,7 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { join } from 'node:path';
 
 import WebSocket from 'ws';
 
@@ -342,13 +341,13 @@ async function resizeOrCompressDarwin(
 ): Promise<{ buf: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
   let current = buf;
   let mimeType: 'image/png' | 'image/jpeg' = parseImageDimensions(buf)?.mimeType ?? 'image/png';
-  const id = `${deps.now()}-${randomUUID()}`;
-  const pngTmp = resolve(tmpdir(), `farmslot-shot-${id}.png`);
-  const jpgTmp = resolve(tmpdir(), `farmslot-shot-${id}.jpg`);
+  const scratchDir = await mkdtemp(join(tmpdir(), 'farmslot-shot-'));
+  const pngTmp = join(scratchDir, 'shot.png');
+  const jpgTmp = join(scratchDir, 'shot.jpg');
 
   try {
     if (maxWidth > 0) {
-      await writeFile(pngTmp, current);
+      await writeFile(pngTmp, current, { mode: 0o600 });
       await deps.runCommand('sips', ['-Z', String(maxWidth), pngTmp, '--out', pngTmp], {
         timeout: stepBudget(deadlineMs, 5_000, deps),
       });
@@ -356,7 +355,7 @@ async function resizeOrCompressDarwin(
     }
 
     if (maxBytes > 0 && current.length > maxBytes) {
-      await writeFile(pngTmp, current);
+      await writeFile(pngTmp, current, { mode: 0o600 });
       await deps.runCommand(
         'sips',
         ['-s', 'format', 'jpeg', '-s', 'formatOptions', '82', pngTmp, '--out', jpgTmp],
@@ -389,8 +388,7 @@ async function resizeOrCompressDarwin(
       }
     }
   } finally {
-    await rm(pngTmp, { force: true });
-    await rm(jpgTmp, { force: true });
+    await rm(scratchDir, { recursive: true, force: true });
   }
 
   return { buf: current, mimeType };
@@ -456,23 +454,40 @@ async function resizeOrCompressLinux(
   deps: ScreenshotDeps,
 ): Promise<{ buf: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
   let current = buf;
-  let mimeType: 'image/png' | 'image/jpeg' = parseImageDimensions(buf)?.mimeType ?? 'image/png';
-  const id = `${deps.now()}-${randomUUID()}`;
-  const inTmp = resolve(tmpdir(), `farmslot-shot-in-${id}.png`);
-  const pngTmp = resolve(tmpdir(), `farmslot-shot-out-${id}.png`);
-  const jpgTmp = resolve(tmpdir(), `farmslot-shot-out-${id}.jpg`);
+  const initialDims = parseImageDimensions(buf);
+  let mimeType: 'image/png' | 'image/jpeg' = initialDims?.mimeType ?? 'image/png';
+  const scratchDir = await mkdtemp(join(tmpdir(), 'farmslot-shot-'));
+  const inTmp = join(scratchDir, 'in.png');
+  const pngTmp = join(scratchDir, 'out.png');
+  const jpgTmp = join(scratchDir, 'out.jpg');
 
   try {
-    await writeFile(inTmp, current);
-    if (maxWidth > 0) {
-      if (await runLinuxImageTool(inTmp, pngTmp, { maxDim: maxWidth }, deadlineMs, deps)) {
-        const resized = await readFile(pngTmp);
-        if (resized.length > 0) current = resized;
+    await writeFile(inTmp, current, { mode: 0o600 });
+    const exceedsMaxWidth =
+      maxWidth > 0 &&
+      (!initialDims || initialDims.width > maxWidth || initialDims.height > maxWidth);
+    if (exceedsMaxWidth) {
+      const resizedOk = await runLinuxImageTool(
+        inTmp,
+        pngTmp,
+        { maxDim: maxWidth },
+        deadlineMs,
+        deps,
+      );
+      if (!resizedOk) {
+        throw new Error(
+          `Could not resize screenshot to fit maxWidth=${maxWidth} (ffmpeg or convert required)`,
+        );
       }
+      const resized = await readFile(pngTmp);
+      if (resized.length === 0) {
+        throw new Error('Linux screenshot resize produced empty output');
+      }
+      current = resized;
     }
 
     if (maxBytes > 0 && current.length > maxBytes) {
-      await writeFile(inTmp, current);
+      await writeFile(inTmp, current, { mode: 0o600 });
       if (
         await runLinuxImageTool(
           inTmp,
@@ -509,9 +524,7 @@ async function resizeOrCompressLinux(
       }
     }
   } finally {
-    await rm(inTmp, { force: true });
-    await rm(pngTmp, { force: true });
-    await rm(jpgTmp, { force: true });
+    await rm(scratchDir, { recursive: true, force: true });
   }
 
   return { buf: current, mimeType };
@@ -616,14 +629,15 @@ export async function screenshotForSlot(
     if (!(await simulatorBooted(simName, deadlineMs, deps))) {
       throw new Error(`iOS simulator ${simName} is not booted`);
     }
-    const tmp = resolve(tmpdir(), `farmslot-thumb-sim-${deps.now()}-${randomUUID()}.png`);
+    const scratchDir = await mkdtemp(join(tmpdir(), 'farmslot-sim-shot-'));
+    const tmp = join(scratchDir, 'sim.png');
     try {
       await deps.runCommand('xcrun', ['simctl', 'io', simName, 'screenshot', '--type=png', tmp], {
         timeout: stepBudget(deadlineMs, 10_000, deps),
       });
       imageBuf = await readFile(tmp);
     } finally {
-      await rm(tmp, { force: true });
+      await rm(scratchDir, { recursive: true, force: true });
     }
     if (imageBuf.length === 0) {
       throw new Error(`iOS simulator ${simName} returned empty screenshot data`);

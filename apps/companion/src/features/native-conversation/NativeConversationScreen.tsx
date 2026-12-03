@@ -684,10 +684,15 @@ export function NativeConversationScreen({
   const attachDisabled =
     !composerEditable ||
     voiceDictation.active ||
+    Boolean(liveSlotCapture?.capturing) ||
     !vm.multimodal?.supported ||
     (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
   const liveCaptureDisabled = Boolean(
-    !liveSlotCapture || liveSlotCapture.capturing || !vm.connected || voiceDictation.active,
+    !liveSlotCapture ||
+    liveSlotCapture.capturing ||
+    attachOpen ||
+    !vm.connected ||
+    voiceDictation.active,
   );
   const liveCaptureSendDisabledReason = useMemo(() => {
     if (!activeLiveCapture) return null;
@@ -1224,7 +1229,7 @@ export function NativeConversationScreen({
             onAttach={actions.addAttachment}
           />
           <ImageAnnotatorModal
-            visible={Boolean(effectiveAnnotatorTarget)}
+            visible={Boolean(effectiveAnnotatorTarget) && !attachOpen}
             target={effectiveAnnotatorTarget}
             primaryActionLabel={
               activeLiveCapture

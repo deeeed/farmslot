@@ -210,17 +210,25 @@ export function SlotInspectorSheet({
     closeMediaViewer: closeViewer,
   });
 
-  // In terminal mode, open this sheet's single ImageAnnotatorModal for live slot captures.
+  // In terminal mode, open this sheet's single ImageAnnotatorModal for live slot captures,
+  // and close that annotator immediately if its capture is invalidated (e.g., slot turns historical).
   const openedLiveCaptureKeyRef = useRef<string | null>(null);
+  const openedLiveCaptureUriRef = useRef<string | null>(null);
   const liveCapture = terminalLiveSlotCapture?.capture ?? null;
   useEffect(() => {
     if (!liveCapture) {
+      const previousUri = openedLiveCaptureUriRef.current;
       openedLiveCaptureKeyRef.current = null;
+      openedLiveCaptureUriRef.current = null;
+      if (previousUri && annotator.target?.uri === previousUri) {
+        annotator.closeAnnotator();
+      }
       return;
     }
     const key = `${liveCapture.capturedAt}|${liveCapture.uri}`;
     if (openedLiveCaptureKeyRef.current === key) return;
     openedLiveCaptureKeyRef.current = key;
+    openedLiveCaptureUriRef.current = liveCapture.uri;
     annotator.openAnnotator(toUniversalTargetFromLiveCapture(liveCapture));
   }, [annotator, liveCapture]);
 
