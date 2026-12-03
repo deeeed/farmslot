@@ -75,6 +75,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${INSTALL_DIR}" != /* ]]; then
+  INSTALL_DIR="${PWD}/${INSTALL_DIR}"
+fi
+if [[ "${INSTALL_DIR}" != "/" ]]; then
+  INSTALL_DIR="${INSTALL_DIR%/}"
+fi
+if [[ -d "${INSTALL_DIR}" ]]; then
+  INSTALL_DIR="$(cd "${INSTALL_DIR}" && pwd)"
+fi
+
 case "${PROFILE}" in
   dev)
     PROFILES=(dev)
@@ -211,25 +221,64 @@ should_skip_profile() {
   return 1
 }
 
+find_running_app_pids() {
+  local app_path="${1%/}"
+  if [[ "${app_path}" != /* ]]; then
+    app_path="${PWD}/${app_path}"
+  fi
+  local logical_path="${app_path}"
+  local physical_path="${app_path}"
+  if [[ -d "${app_path}" ]]; then
+    logical_path="$(cd "${app_path}" && pwd -L)"
+    physical_path="$(cd "${app_path}" && pwd -P)"
+  fi
+  local logical_prefix="${logical_path}/Contents/MacOS/"
+  local physical_prefix="${physical_path}/Contents/MacOS/"
+  local mac_alias_prefix=""
+  if [[ "${physical_prefix}" == /private/* ]]; then
+    mac_alias_prefix="${physical_prefix#/private}"
+  fi
+  local ps_locale="C.UTF-8"
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    ps_locale="UTF-8"
+  fi
+  env -u LC_ALL LC_CTYPE="${ps_locale}" ps -eww -o pid=,args= 2>/dev/null | LC_ALL=C awk \
+    -v p1="${logical_prefix}" \
+    -v p2="${physical_prefix}" \
+    -v p3="${mac_alias_prefix}" \
+    -v self="$$" '
+    {
+      pid = $1
+      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+      if (pid != self && (substr($0, 1, length(p1)) == p1 || substr($0, 1, length(p2)) == p2 || (p3 != "" && substr($0, 1, length(p3)) == p3))) {
+        print pid
+      }
+    }
+  ' || true
+}
+
 stop_running_app() {
-  local app_path="$1"
-  local binary_prefix="${app_path}/Contents/MacOS/"
+  local app_path="${1%/}"
   local pids
-  pids="$(pgrep -f "${binary_prefix}" 2>/dev/null || true)"
+  pids="$(find_running_app_pids "${app_path}")"
   if [[ -z "${pids}" ]]; then
     return 0
   fi
   echo "Stopping running app (${app_path})..."
-  kill -TERM ${pids} 2>/dev/null || true
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] && kill -TERM "${pid}" 2>/dev/null || true
+  done <<< "${pids}"
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if ! pgrep -f "${binary_prefix}" >/dev/null 2>&1; then
+    if [[ -z "$(find_running_app_pids "${app_path}")" ]]; then
       return 0
     fi
     sleep 0.5
   done
-  pids="$(pgrep -f "${binary_prefix}" 2>/dev/null || true)"
+  pids="$(find_running_app_pids "${app_path}")"
   if [[ -n "${pids}" ]]; then
-    kill -KILL ${pids} 2>/dev/null || true
+    while IFS= read -r pid; do
+      [[ -n "${pid}" ]] && kill -KILL "${pid}" 2>/dev/null || true
+    done <<< "${pids}"
     sleep 0.2
   fi
 }
