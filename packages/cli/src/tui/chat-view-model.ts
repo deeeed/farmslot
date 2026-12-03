@@ -25,6 +25,8 @@ import {
   projectChatTurns,
 } from '../commands/chat-model.js';
 
+import type { ChatTurnTelemetry } from './chat-telemetry.js';
+
 export type ChatDisplayMode = 'quiet' | 'standard' | 'verbose';
 
 export function cycleChatDisplayMode(current: ChatDisplayMode): ChatDisplayMode {
@@ -63,6 +65,28 @@ export const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandSpec[] = [
       { value: 'bypass', label: 'bypass', description: 'Auto-approve tools in this session' },
     ],
   },
+  {
+    name: 'open',
+    description: 'Open latest visual HTML card, media item, or navigate target in browser',
+    argumentHint: '[index]',
+  },
+  {
+    name: 'card',
+    description: 'Interact with the latest open interactive card',
+    argumentHint: '[option|y|n|submit]',
+    arguments: [
+      { value: 'confirm', label: 'confirm', description: 'Confirm or dispatch active card' },
+      { value: 'cancel', label: 'cancel', description: 'Cancel or dismiss active card' },
+      { value: 'submit', label: 'submit', description: 'Submit multi-select choice card' },
+    ],
+  },
+  { name: 'diff', description: 'Toggle unified diff hunks on the latest diff card' },
+  {
+    name: 'model',
+    description: 'Show current runner/model and available models for this session',
+    argumentHint: '[list]',
+    arguments: [{ value: 'list', label: 'list', description: 'List available runner models' }],
+  },
   { name: 'sessions', description: 'Switch back to the session picker' },
   { name: 'help', description: 'Show available slash commands' },
   { name: 'detach', description: 'Detach client (session keeps running on gateway)' },
@@ -77,6 +101,10 @@ export type ChatSlashAction =
   | { kind: 'stop' }
   | { kind: 'start-copilot' }
   | { kind: 'rename'; name: string | null }
+  | { kind: 'open'; index?: number }
+  | { kind: 'card'; arg: string }
+  | { kind: 'diff' }
+  | { kind: 'model'; arg: string }
   | { kind: 'detach' }
   | { kind: 'sessions' }
   | { kind: 'help' }
@@ -125,6 +153,18 @@ export function parseChatComposerInput(raw: string): ChatSlashAction {
       if (!arg) return { kind: 'error', message: 'Usage: /rename <name> or /rename --clear' };
       if (arg === '--clear') return { kind: 'rename', name: null };
       return { kind: 'rename', name: arg };
+    case '/open':
+      if (!arg) return { kind: 'open' };
+      if (/^\d+$/.test(arg) && Number(arg) >= 1) {
+        return { kind: 'open', index: Number(arg) };
+      }
+      return { kind: 'error', message: 'Usage: /open [index]' };
+    case '/card':
+      return { kind: 'card', arg };
+    case '/diff':
+      return { kind: 'diff' };
+    case '/model':
+      return { kind: 'model', arg };
     default:
       // Unknown leading slash is sent verbatim so runner slash commands still pass through.
       return { kind: 'send', text: trimmed };
@@ -183,8 +223,10 @@ export interface ChatHeaderViewModel {
   status: NativeSessionInfo['state'];
   displayMode: ChatDisplayMode;
   slotId?: string;
+  taskBadge?: string;
   contextFill?: NativeContextFillMetrics;
   costLabel?: string;
+  telemetry?: ChatTurnTelemetry;
   isCopilot?: true;
   copilotStatus?: CopilotRuntimeStatus;
 }
@@ -195,7 +237,9 @@ export function buildChatHeaderViewModel(
   options: {
     displayMode: ChatDisplayMode;
     slotId?: string;
+    taskLabel?: string;
     retainedContextFill?: NativeContextFillMetrics | null;
+    telemetry?: ChatTurnTelemetry;
     isCopilot?: boolean;
     copilotStatus?: CopilotRuntimeStatus;
   },
@@ -220,6 +264,10 @@ export function buildChatHeaderViewModel(
       ? session.name
       : 'copilot'
     : (session.name ?? session.id.slice(0, 8));
+  const rawTaskBadge =
+    options.taskLabel?.trim() ||
+    (session.workerLeaseId ? `lease:${session.workerLeaseId.slice(0, 8)}` : undefined) ||
+    (session.workerManaged ? 'worker' : undefined);
   return {
     title,
     shortId: session.id.slice(0, 8),
@@ -228,8 +276,10 @@ export function buildChatHeaderViewModel(
     status: session.state,
     displayMode: options.displayMode,
     ...(options.slotId ? { slotId: options.slotId } : {}),
+    ...(rawTaskBadge ? { taskBadge: rawTaskBadge } : {}),
     ...(contextFill ? { contextFill } : {}),
     ...(costLabel ? { costLabel } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     ...(options.isCopilot ? { isCopilot: true as const } : {}),
     ...(options.isCopilot && options.copilotStatus ? { copilotStatus: options.copilotStatus } : {}),
   };

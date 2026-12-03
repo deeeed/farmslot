@@ -27,9 +27,16 @@ import {
   type CopilotRuntimeSession,
   type CopilotRuntimeUpdatedPayload,
   type CopilotStartResult,
+  deriveInteractiveCardPhase,
   type EventFrame,
   Events,
+  type InteractiveCardPhase,
+  type InteractiveCardReceipt,
+  type InteractiveVisualCard,
   Methods,
+  type NativeInteractiveCard,
+  nativeRunnerModels,
+  type NativeSessionCatalogResult,
   type NativeSessionDeltaPayload,
   type NativeSessionEvent,
   type NativeSessionInfo,
@@ -37,6 +44,8 @@ import {
   type NativeSessionRenameResult,
   type NativeSessionSendResult,
   type NativeSessionSubscribeResult,
+  parseInteractiveCards,
+  reconcileQueuedCardReceipt,
 } from '@farmslot/protocol';
 import {
   createNativeConversationCache,
@@ -51,7 +60,6 @@ import {
   copilotEffectiveRunnerModel,
   describeSendReceipt,
   formatCopilotStartError,
-  formatInteractiveCardsPlainText,
   isActiveNativeSession,
   isCopilotRuntimeReady,
   matchesCopilotNativeSession,
@@ -61,6 +69,25 @@ import {
 import type { GatewayConnection } from '../gateway-client.js';
 
 import {
+  canSubmitChoiceCard,
+  type ChatCardUiAction,
+  ChatInteractiveCardComponent,
+  exportVisualCardHtml,
+  flattenChoiceOptions,
+  formatChoiceCardSubmission,
+  formatConfirmCardSubmission,
+  formatDispatchCardSubmission,
+  formatReviewGateCardSubmission,
+  hashVisualHtml,
+  isActionableReplyCard,
+  isInstantChoiceCard,
+  launchUrlOrPathInBrowser,
+  type OpenExternalFn,
+  resolveCardTargetUrl,
+  resolveMediaItemUrl,
+  resolveReviewGateShortcutActions,
+} from './chat-interactive-cards.js';
+import {
   ansi,
   CHAT_EDITOR_THEME,
   CHAT_MARKDOWN_THEME,
@@ -68,6 +95,12 @@ import {
   ChatPickerListComponent,
   createChatSlashAutocompleteProvider,
 } from './chat-pi-tui-components.js';
+import {
+  ChatTelemetryTracker,
+  formatElapsedDuration,
+  formatTokensPerSecond,
+  formatTtft,
+} from './chat-telemetry.js';
 import {
   buildChatHeaderViewModel,
   buildChatPickerEntries,
@@ -94,8 +127,16 @@ export interface ChatPiTuiOptions {
   /** Optional slot filter preserved across picker refreshes when opened from a fleet slot. */
   slotFilter?: string;
   slotBySessionKey?: ReadonlyMap<string, string>;
+  /** Optional active task/run/project label per session key (`node:sessionId`). */
+  taskBySessionKey?: ReadonlyMap<string, string>;
   /** Optional terminal implementation (defaults to `new ProcessTerminal()`). */
   terminal?: Terminal;
+  /** Optional external browser/file opener (defaults to `open` / `xdg-open`). */
+  openExternal?: OpenExternalFn;
+  /** Optional directory override for exported visual HTML files. */
+  visualCardDir?: string;
+  /** Optional wall-clock override for deterministic telemetry/timer tests. */
+  now?: () => number;
   /** Optional callback invoked once teardown completes. */
   onDetach?: () => void;
 }
@@ -111,7 +152,13 @@ export interface ChatPiTuiHandle {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+  'Commands: /quiet /standard /verbose · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+
+interface TrackedCardRef {
+  cardKey: string;
+  card: NativeInteractiveCard;
+  phase: InteractiveCardPhase;
+}
 
 type DraftTarget =
   | { kind: 'chat' }
@@ -141,7 +188,7 @@ function formatThinkingPreview(rawThinking: string): string {
   return sliced.map((line, idx) => (idx === 0 ? `Thinking: ${line}` : `  ${line}`)).join('\n');
 }
 
-function styleToolLine(name: string, status: string, detail: string): string {
+function styleToolLine(name: string, status: string, detail: string, elapsedMs?: number): string {
   const safeName = sanitizeTerminalText(name);
   const safeStatus = sanitizeTerminalText(status);
   const safeDetail = detail ? ` ${sanitizeTerminalText(detail)}` : '';
@@ -154,7 +201,11 @@ function styleToolLine(name: string, status: string, detail: string): string {
         : status === 'completed' || status === 'done'
           ? ansi.green(tag)
           : ansi.dim(tag);
-  return `  ${coloredTag}${safeDetail ? ansi.dim(safeDetail) : ''}`;
+  const timerPart =
+    status === 'running' && elapsedMs !== undefined
+      ? ` ${ansi.yellow(`⏳ ${formatElapsedDuration(elapsedMs)}`)}`
+      : '';
+  return `  ${coloredTag}${timerPart}${safeDetail ? ansi.dim(safeDetail) : ''}`;
 }
 
 /**
@@ -162,8 +213,18 @@ function styleToolLine(name: string, status: string, detail: string): string {
  * Callers that only want to wait for detach should use {@link runChatTui}.
  */
 export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
-  const { connection, gatewayUrl, executionNodeId, slotFilter, slotBySessionKey, onDetach } =
-    options;
+  const {
+    connection,
+    gatewayUrl,
+    executionNodeId,
+    slotFilter,
+    slotBySessionKey,
+    taskBySessionKey,
+    visualCardDir,
+    onDetach,
+  } = options;
+  const now = options.now ?? (() => Date.now());
+  const openExternal: OpenExternalFn = options.openExternal ?? launchUrlOrPathInBrowser;
 
   const terminal = options.terminal ?? new ProcessTerminal();
   const tui = new TuiAltScreen(terminal, true, undefined, {
@@ -207,7 +268,255 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   let activeSubKey = '';
   let stopConversationSub: (() => void) | undefined;
 
-  // Cache Markdown instances per (turn index, formatted text) so streaming deltas reuse prior turns.
+  // Live observability telemetry tracker & active-only refresh timer.
+  const telemetryTracker = new ChatTelemetryTracker(now);
+  let telemetryTimer: ReturnType<typeof setInterval> | undefined;
+
+  function syncTelemetryTimer(active: boolean): void {
+    if (active && !stopped) {
+      if (!telemetryTimer) {
+        telemetryTimer = setInterval(() => {
+          if (stopped || inPickerMode()) {
+            syncTelemetryTimer(false);
+            return;
+          }
+          renderConversationUi();
+          tui.requestRender();
+        }, 250);
+        telemetryTimer.unref?.();
+      }
+    } else if (telemetryTimer) {
+      clearInterval(telemetryTimer);
+      telemetryTimer = undefined;
+    }
+  }
+
+  // Interactive card session state (cleared on session switch).
+  const cardReceipts = new Map<string, InteractiveCardReceipt>();
+  const choiceSelections = new Map<string, Map<string, string[]>>();
+  const diffExpandedKeys = new Set<string>();
+  const exportedVisuals = new Map<
+    string,
+    { htmlHash: string; filePath: string; fileUrl: string }
+  >();
+  let activeInteractiveCard: TrackedCardRef | undefined;
+  let latestOpenableCard: TrackedCardRef | undefined;
+  let latestDiffCard: TrackedCardRef | undefined;
+
+  function clearSessionCardState(): void {
+    cardReceipts.clear();
+    choiceSelections.clear();
+    diffExpandedKeys.clear();
+    exportedVisuals.clear();
+    activeInteractiveCard = undefined;
+    latestOpenableCard = undefined;
+    latestDiffCard = undefined;
+  }
+
+  function ensureVisualExport(
+    cardKey: string,
+    card: InteractiveVisualCard,
+  ): { filePath: string; fileUrl: string } | undefined {
+    const htmlHash = hashVisualHtml(`${card.id ?? cardKey}:${card.html}`);
+    const existing = exportedVisuals.get(cardKey);
+    if (existing && existing.htmlHash === htmlHash) {
+      return { filePath: existing.filePath, fileUrl: existing.fileUrl };
+    }
+    try {
+      const exported = exportVisualCardHtml(card, { cardKey, dir: visualCardDir });
+      exportedVisuals.set(cardKey, {
+        htmlHash: exported.htmlHash,
+        filePath: exported.filePath,
+        fileUrl: exported.fileUrl,
+      });
+      return { filePath: exported.filePath, fileUrl: exported.fileUrl };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function openVisualCard(cardKey: string, card: InteractiveVisualCard): Promise<void> {
+    let exported = ensureVisualExport(cardKey, card);
+    if (!exported) {
+      try {
+        const fresh = exportVisualCardHtml(card, { cardKey, dir: visualCardDir });
+        exportedVisuals.set(cardKey, {
+          htmlHash: fresh.htmlHash,
+          filePath: fresh.filePath,
+          fileUrl: fresh.fileUrl,
+        });
+        exported = { filePath: fresh.filePath, fileUrl: fresh.fileUrl };
+      } catch (err) {
+        notice = `failed to export visual card HTML: ${err instanceof Error ? err.message : String(err)}`;
+        syncUi();
+        return;
+      }
+    }
+    const result = await openExternal(exported.filePath);
+    if (stopped) return;
+    notice = result.ok
+      ? `opened visual card in browser: ${exported.filePath}`
+      : `visual HTML saved (${result.error}): ${exported.filePath}`;
+    syncUi();
+  }
+
+  async function openExternalTarget(url: string, label: string): Promise<void> {
+    const result = await openExternal(url);
+    if (stopped) return;
+    notice = result.ok
+      ? `opened ${label}: ${url}`
+      : `could not open ${label} (${result.error}): ${url}`;
+    syncUi();
+  }
+
+  async function sendCardReply(cardKey: string, replyText: string, summary: string): Promise<void> {
+    const live = getLiveSession();
+    if (isStoppedCopilotView() || !live || busy) {
+      if (isStoppedCopilotView() || !live) {
+        notice = `Co-Pilot is ${getEffectiveCopilotDisplayStatus()}. Run /start to start Co-Pilot before replying.`;
+        syncUi();
+      }
+      return;
+    }
+    const reqEpoch = navEpoch;
+    const targetId = live.id;
+    const targetNode = live.executionNodeId;
+    sendingInFlight = true;
+    setBusyState(true, 'sending card reply…');
+    syncUi();
+    try {
+      const commandId = randomUUID();
+      const receipt = await connection.call<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
+        sessionId: targetId,
+        executionNodeId: targetNode,
+        commandId,
+        text: replyText,
+      });
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+        cardReceipts.set(
+          cardKey,
+          receipt.queued
+            ? { phase: 'queued', commandId, summary }
+            : { phase: 'submitted', summary },
+        );
+        choiceSelections.delete(cardKey);
+        transcriptScrollView.scrollToEnd();
+        notice = `${summary} (${describeSendReceipt(receipt)})`;
+      }
+    } catch (err) {
+      if (isSameSessionTarget(reqEpoch, targetId, targetNode)) {
+        notice = `card reply failed: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    } finally {
+      sendingInFlight = false;
+      if (!stopped) {
+        setBusyState(false);
+        syncUi();
+      }
+    }
+  }
+
+  function handleCardAction(
+    cardKey: string,
+    card: NativeInteractiveCard,
+    action: ChatCardUiAction,
+  ): void {
+    if (stopped) return;
+    switch (action.type) {
+      case 'choice-option': {
+        if (card.kind !== 'choice' || busy) return;
+        const flattened = flattenChoiceOptions(card);
+        const picked = flattened.find((item) => item.index === action.optionIndex);
+        if (!picked) return;
+        if (isInstantChoiceCard(card)) {
+          const { replyText, summary } = formatChoiceCardSubmission(card, {
+            [picked.questionId]: [picked.label],
+          });
+          void sendCardReply(cardKey, replyText, summary);
+          return;
+        }
+        const current = new Map(choiceSelections.get(cardKey) ?? []);
+        const prev = [...(current.get(picked.questionId) ?? [])];
+        if (picked.multiSelect) {
+          const next = prev.includes(picked.label)
+            ? prev.filter((item) => item !== picked.label)
+            : [...prev, picked.label];
+          current.set(picked.questionId, next);
+        } else {
+          current.set(picked.questionId, [picked.label]);
+        }
+        choiceSelections.set(cardKey, current);
+        notice = canSubmitChoiceCard(card, current)
+          ? `selected "${picked.label}" — press y or /card submit to send`
+          : `selected "${picked.label}"`;
+        syncUi();
+        return;
+      }
+      case 'choice-submit': {
+        if (card.kind !== 'choice' || busy) return;
+        const current = choiceSelections.get(cardKey) ?? new Map<string, string[]>();
+        if (!canSubmitChoiceCard(card, current)) {
+          notice = 'select at least one option for each question before submitting';
+          syncUi();
+          return;
+        }
+        const { replyText, summary } = formatChoiceCardSubmission(card, current);
+        void sendCardReply(cardKey, replyText, summary);
+        return;
+      }
+      case 'confirm': {
+        if (card.kind !== 'confirm' || busy) return;
+        const { replyText, summary } = formatConfirmCardSubmission(card, action.decision);
+        void sendCardReply(cardKey, replyText, summary);
+        return;
+      }
+      case 'dispatch': {
+        if (card.kind !== 'dispatch' || busy) return;
+        if (action.decision === 'dismiss') {
+          cardReceipts.set(cardKey, { phase: 'dismissed' });
+          notice = `dismissed dispatch card: ${card.title}`;
+          syncUi();
+          return;
+        }
+        const { replyText, summary } = formatDispatchCardSubmission(card);
+        void sendCardReply(cardKey, replyText, summary);
+        return;
+      }
+      case 'review-gate': {
+        if (card.kind !== 'review-gate' || busy) return;
+        const { replyText, summary } = formatReviewGateCardSubmission(
+          card,
+          action.actionId,
+          action.actionLabel,
+        );
+        void sendCardReply(cardKey, replyText, summary);
+        return;
+      }
+      case 'diff-toggle': {
+        if (diffExpandedKeys.has(cardKey)) {
+          diffExpandedKeys.delete(cardKey);
+          notice = 'collapsed diff hunks';
+        } else {
+          diffExpandedKeys.add(cardKey);
+          notice = 'expanded diff hunks';
+        }
+        syncUi();
+        return;
+      }
+      case 'visual-open': {
+        if (card.kind !== 'visual') return;
+        void openVisualCard(cardKey, card);
+        return;
+      }
+      case 'media-open':
+      case 'navigate-open': {
+        void openExternalTarget(action.url, action.label);
+        return;
+      }
+    }
+  }
+
+  // Cache Markdown instances per (turn index, segment index, formatted text) so streaming deltas reuse prior turns.
   const markdownCache = new Map<string, { text: string; component: Markdown }>();
 
   // --- Components: Picker view ---
@@ -505,6 +814,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     const matching = getMatchingSnapshot();
     const live = getLiveSession();
     const events: readonly NativeSessionEvent[] = matching?.events ?? [];
+    const commands = matching?.commands ?? [];
     const activeRequest = matching?.pendingRequests[0];
     const viewingCopilot = isViewingCopilot();
     const stoppedCopilot = isStoppedCopilotView();
@@ -512,12 +822,30 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
     const sessionKey = live ? `${live.executionNodeId}:${live.id}` : '';
     const slotId = sessionKey ? slotBySessionKey?.get(sessionKey) : undefined;
+    const taskLabel = sessionKey ? taskBySessionKey?.get(sessionKey) : undefined;
     const retained = retainedContextFill?.key === sessionKey ? retainedContextFill.metrics : null;
+
+    // Reconcile queued card receipts against gateway commands/events.
+    for (const [key, receipt] of [...cardReceipts.entries()]) {
+      if (receipt.phase === 'queued') {
+        const next = reconcileQueuedCardReceipt(receipt, commands, events);
+        if (!next) cardReceipts.delete(key);
+        else if (next !== receipt) cardReceipts.set(key, next);
+      }
+    }
+
+    const turns = projectChatTurns(events, commands);
+    const isRunning = Boolean(live && (live.state === 'running' || live.state === 'starting'));
+    const isWaiting = Boolean(live && live.state === 'waiting');
+    const telemetry = telemetryTracker.getTelemetry(events, turns, isRunning && !stoppedCopilot);
+
     const headerVm = live
       ? buildChatHeaderViewModel(live, events, {
           displayMode,
           slotId,
+          taskLabel,
           retainedContextFill: retained,
+          telemetry,
           isCopilot: viewingCopilot,
           copilotStatus: viewingCopilot ? copilotState?.status : undefined,
         })
@@ -564,6 +892,9 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     } else if (headerVm?.executionNodeId) {
       headerParts.push(ansi.dim(`node:${sanitizeTerminalText(headerVm.executionNodeId)}`));
     }
+    if (headerVm?.taskBadge) {
+      headerParts.push(ansi.magenta(`[${sanitizeTerminalText(headerVm.taskBadge)}]`));
+    }
     if (headerVm?.contextFill) {
       const ctxStyle =
         headerVm.contextFill.tone === 'critical'
@@ -574,15 +905,77 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       headerParts.push(ctxStyle(`ctx:${headerVm.contextFill.compactLabel}`));
     }
     if (headerVm?.costLabel) headerParts.push(ansi.dim(headerVm.costLabel));
+    if (headerVm?.telemetry?.tokensPerSecond !== undefined) {
+      const rateLabel = formatTokensPerSecond(headerVm.telemetry.tokensPerSecond);
+      if (rateLabel) {
+        headerParts.push(
+          headerVm.telemetry.isStreaming ? ansi.boldCyan(rateLabel) : ansi.dim(rateLabel),
+        );
+      }
+    }
+    if (headerVm?.telemetry?.ttftMs !== undefined) {
+      headerParts.push(ansi.dim(formatTtft(headerVm.telemetry.ttftMs)));
+    }
+    if (headerVm?.telemetry?.activeTool) {
+      const { name, elapsedMs } = headerVm.telemetry.activeTool;
+      headerParts.push(
+        ansi.yellow(`⏳ ${sanitizeTerminalText(name)} ${formatElapsedDuration(elapsedMs)}`),
+      );
+    }
     headerParts.push(statusStyle(statusText));
     headerParts.push(ansi.dim(`[${displayMode}]`));
     headerText.setText(headerParts.join(' '));
 
     // --- Transcript turns ---
     transcriptContainer.clear();
-    const turns = projectChatTurns(events);
     const runnerLabel = sanitizeTerminalText(live?.runner ?? 'assistant');
     const usedCacheKeys = new Set<string>();
+    activeInteractiveCard = undefined;
+    latestOpenableCard = undefined;
+    latestDiffCard = undefined;
+
+    // Pre-parse assistant segments so we know which actionable card is active vs superseded.
+    const parsedSegmentsByTurn = turns.map((turn) =>
+      turn.assistantText.trim() ? parseInteractiveCards(turn.assistantText.trim()) : [],
+    );
+
+    const supersededCardKeys = new Set<string>();
+    let seenLaterTurnOrActionCard = false;
+    let lastOpenActionCardKey: string | undefined;
+    let lastOpenAnyCardKey: string | undefined;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i]!;
+      const segs = parsedSegmentsByTurn[i]!;
+      for (let s = segs.length - 1; s >= 0; s -= 1) {
+        const seg = segs[s]!;
+        if (seg.type !== 'card') continue;
+        const cardKey = `${sessionKey}:${turn.commandId ?? i}:${i}:card:${seg.index}:${seg.card.id ?? seg.card.kind}`;
+        if (isActionableReplyCard(seg.card)) {
+          if (seenLaterTurnOrActionCard) {
+            supersededCardKeys.add(cardKey);
+          }
+          seenLaterTurnOrActionCard = true;
+        }
+        const phase = deriveInteractiveCardPhase({
+          receipt: cardReceipts.get(cardKey),
+          superseded: supersededCardKeys.has(cardKey),
+        });
+        if (phase === 'open') {
+          if (isActionableReplyCard(seg.card) && !lastOpenActionCardKey) {
+            lastOpenActionCardKey = cardKey;
+          }
+          if (i === turns.length - 1 && !lastOpenAnyCardKey) {
+            lastOpenAnyCardKey = cardKey;
+          }
+        }
+      }
+      if (turn.userText) {
+        seenLaterTurnOrActionCard = true;
+      }
+    }
+    const lastOpenCardKey = lastOpenActionCardKey ?? lastOpenAnyCardKey;
+
+    const nowMs = now();
 
     if (turns.length === 0) {
       const emptyMsg =
@@ -624,17 +1017,26 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
 
         if (turn.tools.length > 0) {
           if (displayMode === 'quiet') {
-            const running = turn.tools.filter((t) => t.status === 'running').length;
+            const runningTools = turn.tools.filter((t) => t.status === 'running');
+            const runningTimer =
+              runningTools.length > 0 && telemetry.activeTool
+                ? ` · ⏳ ${sanitizeTerminalText(telemetry.activeTool.name)} ${formatElapsedDuration(telemetry.activeTool.elapsedMs)}`
+                : '';
             const summary =
-              running > 0
-                ? `[${turn.tools.length} tool${turn.tools.length === 1 ? '' : 's'} · ${running} running]`
+              runningTools.length > 0
+                ? `[${turn.tools.length} tool${turn.tools.length === 1 ? '' : 's'} · ${runningTools.length} running${runningTimer}]`
                 : `[${turn.tools.length} tool${turn.tools.length === 1 ? '' : 's'} · done]`;
             transcriptContainer.addChild(new Text(`  ${ansi.yellow(summary)}`, 1, 0));
           } else {
             for (const tool of turn.tools) {
               const detail = tool.title ?? tool.command ?? tool.paths?.[0] ?? '';
+              const startedMs = tool.startedAt ? Date.parse(tool.startedAt) : Number.NaN;
+              const elapsedMs =
+                tool.status === 'running' && Number.isFinite(startedMs)
+                  ? Math.max(0, nowMs - startedMs)
+                  : undefined;
               transcriptContainer.addChild(
-                new Text(styleToolLine(tool.name, tool.status, detail), 1, 0),
+                new Text(styleToolLine(tool.name, tool.status, detail, elapsedMs), 1, 0),
               );
               if (displayMode === 'verbose' && tool.outputPreview) {
                 const preview = sanitizeTerminalText(
@@ -646,26 +1048,63 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           }
         }
 
-        if (turn.assistantText.trim()) {
-          const formattedMd = sanitizeTerminalText(
-            formatInteractiveCardsPlainText(turn.assistantText.trim()),
-          );
+        const segments = parsedSegmentsByTurn[i]!;
+        if (segments.length > 0) {
           transcriptContainer.addChild(new Text(ansi.boldGreen(`${runnerLabel}:`), 1, 0));
-          const cacheKey = `${sessionKey}:${turn.commandId ?? i}:${i}`;
-          usedCacheKeys.add(cacheKey);
-          const cached = markdownCache.get(cacheKey);
-          let mdComponent: Markdown;
-          if (cached && cached.text === formattedMd) {
-            mdComponent = cached.component;
-          } else if (cached) {
-            cached.component.setText(formattedMd);
-            cached.text = formattedMd;
-            mdComponent = cached.component;
-          } else {
-            mdComponent = new Markdown(formattedMd, 2, 0, CHAT_MARKDOWN_THEME);
-            markdownCache.set(cacheKey, { text: formattedMd, component: mdComponent });
+          for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+            const segment = segments[segIdx]!;
+            if (segment.type === 'markdown') {
+              const formattedMd = sanitizeTerminalText(segment.text);
+              if (!formattedMd.trim()) continue;
+              const cacheKey = `${sessionKey}:${turn.commandId ?? i}:${i}:md:${segIdx}`;
+              usedCacheKeys.add(cacheKey);
+              const cached = markdownCache.get(cacheKey);
+              let mdComponent: Markdown;
+              if (cached && cached.text === formattedMd) {
+                mdComponent = cached.component;
+              } else if (cached) {
+                cached.component.setText(formattedMd);
+                cached.text = formattedMd;
+                mdComponent = cached.component;
+              } else {
+                mdComponent = new Markdown(formattedMd, 2, 0, CHAT_MARKDOWN_THEME);
+                markdownCache.set(cacheKey, { text: formattedMd, component: mdComponent });
+              }
+              transcriptContainer.addChild(mdComponent);
+            } else {
+              const card = segment.card;
+              const cardKey = `${sessionKey}:${turn.commandId ?? i}:${i}:card:${segment.index}:${card.id ?? card.kind}`;
+              const receipt = cardReceipts.get(cardKey);
+              const phase = deriveInteractiveCardPhase({
+                receipt,
+                superseded: supersededCardKeys.has(cardKey),
+              });
+              const isActive = cardKey === lastOpenCardKey && phase === 'open';
+              const ref: TrackedCardRef = { cardKey, card, phase };
+              if (isActive) activeInteractiveCard = ref;
+              if (card.kind === 'visual' || card.kind === 'media' || card.kind === 'navigate') {
+                latestOpenableCard = ref;
+              }
+              if (card.kind === 'diff' && card.files.some((f) => Boolean(f.snippet))) {
+                latestDiffCard = ref;
+              }
+              const visualExport =
+                card.kind === 'visual' ? ensureVisualExport(cardKey, card) : undefined;
+              const cardComponent = new ChatInteractiveCardComponent({
+                card,
+                cardKey,
+                phase,
+                receipt,
+                isActive,
+                gatewayUrl,
+                selectedOptions: choiceSelections.get(cardKey),
+                diffExpanded: diffExpandedKeys.has(cardKey),
+                visualExport,
+                onAction: (action) => handleCardAction(cardKey, card, action),
+              });
+              transcriptContainer.addChild(cardComponent);
+            }
           }
-          transcriptContainer.addChild(mdComponent);
         }
 
         if (displayMode === 'verbose' && turn.changes?.files.length) {
@@ -766,13 +1205,24 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       bannersContainer.addChild(new ChatBannerBox(qLines, ansi.cyan));
     }
 
-    // --- Loader ---
-    const isRunning = Boolean(live && (live.state === 'running' || live.state === 'starting'));
-    const isWaiting = Boolean(live && live.state === 'waiting');
+    // --- Loader & Active-Only Telemetry Timer ---
+    const shouldTickTelemetry = Boolean((isRunning && !stoppedCopilot) || telemetry.activeTool);
+    syncTelemetryTimer(shouldTickTelemetry);
+
     if (busy && busyLabel) {
       syncLoader(true, sanitizeTerminalText(busyLabel));
     } else if (isRunning && !stoppedCopilot) {
-      syncLoader(true, `${runnerLabel} is running… (Esc to interrupt)`);
+      const loaderSuffixParts: string[] = [];
+      if (telemetry.activeTool) {
+        loaderSuffixParts.push(
+          `⏳ ${sanitizeTerminalText(telemetry.activeTool.name)} ${formatElapsedDuration(telemetry.activeTool.elapsedMs)}`,
+        );
+      } else if (telemetry.isStreaming && telemetry.tokensPerSecond !== undefined) {
+        const rate = formatTokensPerSecond(telemetry.tokensPerSecond);
+        if (rate) loaderSuffixParts.push(rate);
+      }
+      const suffix = loaderSuffixParts.length > 0 ? ` · ${loaderSuffixParts.join(' · ')}` : '';
+      syncLoader(true, `${runnerLabel} is running…${suffix} (Esc to interrupt)`);
     } else {
       syncLoader(false, '');
     }
@@ -810,6 +1260,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   function syncUi(force = false): void {
     if (stopped) return;
     if (inPickerMode()) {
+      syncTelemetryTimer(false);
       syncLoader(false, '');
       renderPickerUi();
     } else {
@@ -837,6 +1288,9 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     teardownConversationSub();
     snapshot = undefined;
     markdownCache.clear();
+    clearSessionCardState();
+    telemetryTracker.reset();
+    syncTelemetryTimer(false);
 
     if (!selectedSession) return;
     activeSubKey = nextKey;
@@ -901,6 +1355,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       if (stopped) return;
       if (observation.data) {
         snapshot = observation.data;
+        telemetryTracker.observeEvents(observation.data.events);
         if (selectedSession && selectedSession.id === observation.data.session.id) {
           selectedSession = observation.data.session;
         }
@@ -1442,6 +1897,255 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         }
         return;
       }
+      case 'open': {
+        if (!latestOpenableCard) {
+          notice = 'no visual, media, or navigate card to open';
+          syncUi();
+          return;
+        }
+        const { cardKey, card } = latestOpenableCard;
+        if (card.kind === 'visual') {
+          await openVisualCard(cardKey, card);
+          return;
+        }
+        if (card.kind === 'media') {
+          const scope =
+            card.openTarget?.view === 'run'
+              ? {
+                  bundleDigest: card.openTarget.bundleDigest,
+                  decisionId: card.openTarget.decisionId,
+                }
+              : undefined;
+          if (action.index !== undefined) {
+            const item = card.items[action.index - 1];
+            if (!item) {
+              notice = `media item ${action.index} out of range (1-${card.items.length})`;
+              syncUi();
+              return;
+            }
+            await openExternalTarget(resolveMediaItemUrl(gatewayUrl, item, scope), item.label);
+            return;
+          }
+          const url = card.openTarget
+            ? resolveCardTargetUrl(gatewayUrl, card.openTarget)
+            : card.items[0]
+              ? resolveMediaItemUrl(gatewayUrl, card.items[0], scope)
+              : undefined;
+          if (url) {
+            await openExternalTarget(url, card.title);
+          }
+          return;
+        }
+        if (card.kind === 'navigate') {
+          const idx = action.index !== undefined ? action.index - 1 : 0;
+          const link = card.links[idx];
+          if (!link) {
+            notice = `link ${action.index} out of range (1-${card.links.length})`;
+            syncUi();
+            return;
+          }
+          await openExternalTarget(resolveCardTargetUrl(gatewayUrl, link.target), link.label);
+        }
+        return;
+      }
+      case 'diff': {
+        if (!latestDiffCard) {
+          notice = 'no diff card with hunk previews in this session';
+          syncUi();
+          return;
+        }
+        handleCardAction(latestDiffCard.cardKey, latestDiffCard.card, { type: 'diff-toggle' });
+        return;
+      }
+      case 'card': {
+        if (!activeInteractiveCard || activeInteractiveCard.phase !== 'open') {
+          notice = 'no active interactive card in this session';
+          syncUi();
+          return;
+        }
+        const { cardKey, card } = activeInteractiveCard;
+        const arg = action.arg.trim();
+        const lower = arg.toLowerCase();
+        if (!arg) {
+          const hint =
+            card.kind === 'choice'
+              ? 'use /card <n> or /card 1,2 or /card submit'
+              : card.kind === 'confirm'
+                ? 'use /card confirm or /card cancel'
+                : card.kind === 'dispatch'
+                  ? 'use /card confirm or /card cancel'
+                  : card.kind === 'review-gate'
+                    ? `use /card 1-${card.actions.length} or /card approve`
+                    : card.kind === 'diff'
+                      ? 'use /diff to toggle hunks'
+                      : 'use /open to open in browser';
+          notice = `active [${card.kind}] card "${card.title}" — ${hint}`;
+          syncUi();
+          return;
+        }
+        if (card.kind === 'choice') {
+          if (lower === 'submit' || lower === 'y' || lower === 'confirm') {
+            handleCardAction(cardKey, card, { type: 'choice-submit' });
+            return;
+          }
+          const tokens = arg
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean);
+          const flattened = flattenChoiceOptions(card);
+          const indices = tokens.map((tok) => (/^\d+$/.test(tok) ? Number(tok) : Number.NaN));
+          if (
+            indices.length === 0 ||
+            indices.some((n) => !Number.isInteger(n) || n < 1 || n > flattened.length)
+          ) {
+            notice = `Usage: /card <1-${flattened.length}> (or comma-separated indices / submit)`;
+            syncUi();
+            return;
+          }
+          if (indices.length === 1) {
+            handleCardAction(cardKey, card, { type: 'choice-option', optionIndex: indices[0]! });
+            return;
+          }
+          const next = new Map(choiceSelections.get(cardKey) ?? []);
+          for (const idx of indices) {
+            const opt = flattened[idx - 1]!;
+            const existing = [...(next.get(opt.questionId) ?? [])];
+            if (opt.multiSelect) {
+              if (!existing.includes(opt.label)) existing.push(opt.label);
+              next.set(opt.questionId, existing);
+            } else {
+              next.set(opt.questionId, [opt.label]);
+            }
+          }
+          choiceSelections.set(cardKey, next);
+          if (canSubmitChoiceCard(card, next)) {
+            const { replyText, summary } = formatChoiceCardSubmission(card, next);
+            await sendCardReply(cardKey, replyText, summary);
+          } else {
+            notice = 'updated choice selection — select remaining questions then run /card submit';
+            syncUi();
+          }
+          return;
+        }
+        if (card.kind === 'confirm') {
+          if (lower === 'y' || lower === 'yes' || lower === 'confirm') {
+            handleCardAction(cardKey, card, { type: 'confirm', decision: 'confirm' });
+          } else if (lower === 'n' || lower === 'no' || lower === 'cancel') {
+            handleCardAction(cardKey, card, { type: 'confirm', decision: 'cancel' });
+          } else {
+            notice = 'Usage: /card confirm | /card cancel';
+            syncUi();
+          }
+          return;
+        }
+        if (card.kind === 'dispatch') {
+          if (lower === 'y' || lower === 'yes' || lower === 'confirm' || lower === 'dispatch') {
+            handleCardAction(cardKey, card, { type: 'dispatch', decision: 'dispatch' });
+          } else if (lower === 'n' || lower === 'no' || lower === 'cancel' || lower === 'dismiss') {
+            handleCardAction(cardKey, card, { type: 'dispatch', decision: 'dismiss' });
+          } else {
+            notice = 'Usage: /card dispatch | /card dismiss';
+            syncUi();
+          }
+          return;
+        }
+        if (card.kind === 'review-gate') {
+          const { approveAction, rejectAction } = resolveReviewGateShortcutActions(card);
+          let chosen =
+            /^\d+$/.test(arg) && Number(arg) >= 1 && Number(arg) <= card.actions.length
+              ? card.actions[Number(arg) - 1]
+              : card.actions.find(
+                  (a) => a.id.toLowerCase() === lower || a.label.toLowerCase() === lower,
+                );
+          if (!chosen && (lower === 'y' || lower === 'approve' || lower === 'accept')) {
+            chosen = approveAction;
+          } else if (
+            !chosen &&
+            (lower === 'n' ||
+              lower === 'reject' ||
+              lower === 'changes' ||
+              lower === 'request-changes')
+          ) {
+            chosen = rejectAction;
+          }
+          if (!chosen) {
+            notice = `Usage: /card 1-${card.actions.length} (${card.actions.map((a) => a.id).join(' | ')})`;
+            syncUi();
+            return;
+          }
+          handleCardAction(cardKey, card, {
+            type: 'review-gate',
+            actionId: chosen.id,
+            actionLabel: chosen.label,
+          });
+          return;
+        }
+        if (card.kind === 'diff') {
+          handleCardAction(cardKey, card, { type: 'diff-toggle' });
+          return;
+        }
+        if (card.kind === 'visual') {
+          await openVisualCard(cardKey, card);
+          return;
+        }
+        if (card.kind === 'media' || card.kind === 'navigate') {
+          const targetUrl =
+            card.kind === 'navigate'
+              ? card.links[0]
+                ? resolveCardTargetUrl(gatewayUrl, card.links[0].target)
+                : undefined
+              : card.openTarget
+                ? resolveCardTargetUrl(gatewayUrl, card.openTarget)
+                : card.items[0]
+                  ? resolveMediaItemUrl(gatewayUrl, card.items[0])
+                  : undefined;
+          if (targetUrl) {
+            await openExternalTarget(targetUrl, card.title);
+          }
+        }
+        return;
+      }
+      case 'model': {
+        if (!live) {
+          notice = copilotState
+            ? `Co-Pilot model: ${copilotEffectiveRunnerModel(copilotState).runner}/${copilotEffectiveRunnerModel(copilotState).model ?? 'default'} (stopped — /start to launch)`
+            : 'no active session attached';
+          syncUi();
+          return;
+        }
+        const effectiveModel = live.observedModel ?? live.model ?? 'default';
+        const requestedNote =
+          live.observedModel && live.model && live.observedModel !== live.model
+            ? ` (requested: ${live.model})`
+            : '';
+        const meta = [
+          `${live.runner}/${effectiveModel}${requestedNote}`,
+          ...(live.effort ? [`effort:${live.effort}`] : []),
+          `mode:${live.mode}`,
+          ...(live.approvalMode ? [`approval:${live.approvalMode}`] : []),
+        ];
+        let availableNote = '';
+        try {
+          const catalog = await connection.call<NativeSessionCatalogResult>(
+            Methods.NATIVE_SESSION_CATALOG,
+            {},
+          );
+          if (stopped) return;
+          const runnerOpt = catalog.runners.find((r) => r.runner === live.runner);
+          if (runnerOpt) {
+            const models = nativeRunnerModels(runnerOpt, live.executionNodeId);
+            if (models.length > 0) {
+              const preview = models.slice(0, 6).join(', ');
+              availableNote = ` · available: ${preview}${models.length > 6 ? `, +${models.length - 6} more` : ''}`;
+            }
+          }
+        } catch {
+          // Best-effort catalog lookup; current session model info still displays cleanly.
+        }
+        notice = `Model: ${meta.join(' · ')}${availableNote} · switch via \`farmslot chat new --runner ${live.runner} --model <id>\``;
+        syncUi();
+        return;
+      }
       case 'steer':
       case 'send': {
         if (isStoppedCopilotView() || !live) {
@@ -1647,22 +2351,169 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       return { consume: true };
     }
 
-    // Inline approval hotkeys when composer has focus and is empty (strictly one-off approve/deny).
+    // Priority 1: Native pending requests (approval.requested / question.requested) strictly
+    // outrank interactive card single-key shortcuts.
     const activeRequest = getActiveRequest();
+    if (activeRequest) {
+      if (
+        composerFocused &&
+        activeRequest.type === 'approval.requested' &&
+        activeRequest.request &&
+        editor.getText().length === 0 &&
+        !busy
+      ) {
+        if (data === 'y' || data === 'Y') {
+          void sendApprovalDecision(activeRequest.request.id, 'approve');
+          return { consume: true };
+        }
+        if (data === 'n' || data === 'N') {
+          void sendApprovalDecision(activeRequest.request.id, 'deny');
+          return { consume: true };
+        }
+      }
+      return undefined;
+    }
+
+    // Priority 2: Active interactive card single-key shortcuts ONLY when composer is focused,
+    // editor is completely empty, no native request is pending, and client is not busy.
     if (
       composerFocused &&
-      activeRequest?.type === 'approval.requested' &&
-      activeRequest.request &&
       editor.getText().length === 0 &&
-      !busy
+      !busy &&
+      !isStoppedCopilotView() &&
+      activeInteractiveCard &&
+      activeInteractiveCard.phase === 'open'
     ) {
-      if (data === 'y' || data === 'Y') {
-        void sendApprovalDecision(activeRequest.request.id, 'approve');
-        return { consume: true };
-      }
-      if (data === 'n' || data === 'N') {
-        void sendApprovalDecision(activeRequest.request.id, 'deny');
-        return { consume: true };
+      const { cardKey, card } = activeInteractiveCard;
+      if (card.kind === 'choice') {
+        if (/^[1-9]$/.test(data)) {
+          const idx = Number(data);
+          const flattened = flattenChoiceOptions(card);
+          if (idx <= flattened.length) {
+            handleCardAction(cardKey, card, { type: 'choice-option', optionIndex: idx });
+            return { consume: true };
+          }
+        }
+        if (!isInstantChoiceCard(card) && (data === 'y' || data === 'Y')) {
+          const current = choiceSelections.get(cardKey);
+          if (current && canSubmitChoiceCard(card, current)) {
+            handleCardAction(cardKey, card, { type: 'choice-submit' });
+            return { consume: true };
+          }
+        }
+      } else if (card.kind === 'confirm') {
+        if (data === 'y' || data === 'Y') {
+          handleCardAction(cardKey, card, { type: 'confirm', decision: 'confirm' });
+          return { consume: true };
+        }
+        if (data === 'n' || data === 'N') {
+          handleCardAction(cardKey, card, { type: 'confirm', decision: 'cancel' });
+          return { consume: true };
+        }
+      } else if (card.kind === 'dispatch') {
+        if (data === 'y' || data === 'Y' || matchesKey(data, Key.enter)) {
+          handleCardAction(cardKey, card, { type: 'dispatch', decision: 'dispatch' });
+          return { consume: true };
+        }
+        if (data === 'n' || data === 'N') {
+          handleCardAction(cardKey, card, { type: 'dispatch', decision: 'dismiss' });
+          return { consume: true };
+        }
+      } else if (card.kind === 'review-gate') {
+        const { approveAction, rejectAction } = resolveReviewGateShortcutActions(card);
+        if (/^[1-9]$/.test(data)) {
+          const action = card.actions[Number(data) - 1];
+          if (action) {
+            handleCardAction(cardKey, card, {
+              type: 'review-gate',
+              actionId: action.id,
+              actionLabel: action.label,
+            });
+            return { consume: true };
+          }
+        }
+        if ((data === 'y' || data === 'Y') && approveAction) {
+          handleCardAction(cardKey, card, {
+            type: 'review-gate',
+            actionId: approveAction.id,
+            actionLabel: approveAction.label,
+          });
+          return { consume: true };
+        }
+        if ((data === 'n' || data === 'N') && rejectAction) {
+          handleCardAction(cardKey, card, {
+            type: 'review-gate',
+            actionId: rejectAction.id,
+            actionLabel: rejectAction.label,
+          });
+          return { consume: true };
+        }
+      } else if (card.kind === 'diff') {
+        if ((data === 'd' || data === 'D') && card.files.some((f) => Boolean(f.snippet))) {
+          handleCardAction(cardKey, card, { type: 'diff-toggle' });
+          return { consume: true };
+        }
+      } else if (card.kind === 'visual') {
+        if (data === 'o' || data === 'O') {
+          handleCardAction(cardKey, card, { type: 'visual-open' });
+          return { consume: true };
+        }
+      } else if (card.kind === 'media') {
+        const scope =
+          card.openTarget?.view === 'run'
+            ? {
+                bundleDigest: card.openTarget.bundleDigest,
+                decisionId: card.openTarget.decisionId,
+              }
+            : undefined;
+        if (data === 'o' || data === 'O') {
+          const url = card.openTarget
+            ? resolveCardTargetUrl(gatewayUrl, card.openTarget)
+            : card.items[0]
+              ? resolveMediaItemUrl(gatewayUrl, card.items[0], scope)
+              : undefined;
+          if (url) {
+            handleCardAction(cardKey, card, { type: 'media-open', url, label: card.title });
+            return { consume: true };
+          }
+        }
+        if (/^[1-9]$/.test(data)) {
+          const item = card.items[Number(data) - 1];
+          if (item) {
+            handleCardAction(cardKey, card, {
+              type: 'media-open',
+              url: resolveMediaItemUrl(gatewayUrl, item, scope),
+              label: item.label,
+              itemIndex: Number(data) - 1,
+            });
+            return { consume: true };
+          }
+        }
+      } else if (card.kind === 'navigate') {
+        if (data === 'o' || data === 'O') {
+          const first = card.links[0];
+          if (first) {
+            handleCardAction(cardKey, card, {
+              type: 'navigate-open',
+              url: resolveCardTargetUrl(gatewayUrl, first.target),
+              label: first.label,
+              linkIndex: 0,
+            });
+            return { consume: true };
+          }
+        }
+        if (/^[1-9]$/.test(data)) {
+          const link = card.links[Number(data) - 1];
+          if (link) {
+            handleCardAction(cardKey, card, {
+              type: 'navigate-open',
+              url: resolveCardTargetUrl(gatewayUrl, link.target),
+              label: link.label,
+              linkIndex: Number(data) - 1,
+            });
+            return { consume: true };
+          }
+        }
       }
     }
 
@@ -1743,6 +2594,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     navEpoch += 1;
     process.off('SIGINT', onSigInt);
     process.off('SIGTERM', onSigTerm);
+    syncTelemetryTimer(false);
     if (loaderRunning) {
       loader.stop();
       loaderRunning = false;

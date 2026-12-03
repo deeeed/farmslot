@@ -11,6 +11,8 @@ import {
   type NativeTurnChanges,
   type NativeTurnUsage,
   parseInteractiveCards,
+  resolveCommandCenterCardTarget,
+  VISUAL_CARD_DEFAULT_HEIGHT,
 } from '@farmslot/protocol';
 import type { NativeConversationSnapshot } from '@farmslot/protocol/client-cache';
 
@@ -48,6 +50,8 @@ export interface ChatToolCallSummary {
   paths?: string[];
   status: string;
   outputPreview?: string;
+  startedAt?: string;
+  completedAt?: string;
 }
 
 export interface ChatTurnSummary {
@@ -688,6 +692,7 @@ export function projectChatTurns(
         ...(event.tool?.output !== undefined
           ? { outputPreview: previewOutput(event.tool.output) }
           : {}),
+        startedAt: event.at,
       };
       turn.tools.push(tool);
       if (event.nativeId) getToolMap(turn).set(event.nativeId, tool);
@@ -707,6 +712,7 @@ export function projectChatTurns(
       const existing = event.nativeId ? getToolMap(turn).get(event.nativeId) : undefined;
       if (existing) {
         existing.status = event.tool?.status ?? 'completed';
+        existing.completedAt = event.at;
         if (event.tool?.title && !existing.title) existing.title = event.tool.title;
         const output = previewOutput(event.tool?.output);
         if (output !== undefined) existing.outputPreview = output;
@@ -722,6 +728,7 @@ export function projectChatTurns(
           ...(event.tool?.output !== undefined
             ? { outputPreview: previewOutput(event.tool.output) }
             : {}),
+          completedAt: event.at,
         });
       }
       continue;
@@ -922,23 +929,82 @@ export function formatInteractiveCardsPlainText(text: string): string {
       const header = `[Card: ${card.kind}] ${card.title}`;
       const lines = [header];
       if (card.detail) lines.push(`  ${card.detail}`);
-      if (card.kind === 'choice' && 'questions' in card && Array.isArray(card.questions)) {
-        for (const q of card.questions) {
-          lines.push(`  ? ${q.prompt}`);
-          for (const opt of q.options) {
-            lines.push(`    - ${opt.label}${opt.description ? `: ${opt.description}` : ''}`);
+      switch (card.kind) {
+        case 'choice':
+          for (const q of card.questions) {
+            lines.push(`  ? ${q.prompt}`);
+            for (const opt of q.options) {
+              lines.push(`    - ${opt.label}${opt.description ? `: ${opt.description}` : ''}`);
+            }
           }
+          break;
+        case 'confirm':
+          if (card.severity) lines.push(`  Severity: ${card.severity}`);
+          for (const step of card.steps ?? []) {
+            lines.push(`  - ${step}`);
+          }
+          break;
+        case 'dispatch': {
+          const meta = [
+            card.project ? `Project: ${card.project}` : '',
+            card.flow ? `Flow: ${card.flow}` : '',
+            card.slot ? `Slot: ${card.slot}` : card.machine ? `Machine: ${card.machine}` : '',
+            card.runner
+              ? `Runner: ${card.model ? `${card.runner}/${card.model}` : card.runner}`
+              : '',
+          ].filter(Boolean);
+          if (card.task) lines.push(`  Task: ${card.task}`);
+          if (meta.length > 0) lines.push(`  ${meta.join(' · ')}`);
+          break;
         }
-      } else if (card.kind === 'confirm' && 'steps' in card && Array.isArray(card.steps)) {
-        for (const step of card.steps) {
-          lines.push(`  - ${step}`);
+        case 'review-gate': {
+          const meta = [
+            `Run: ${card.runId}`,
+            ...(card.ticket ? [`Ticket: ${card.ticket}`] : []),
+            ...(card.statusBadge ? [`Status: ${card.statusBadge}`] : []),
+            ...(card.costLabel ? [`Cost: ${card.costLabel}`] : []),
+          ];
+          lines.push(`  ${meta.join(' · ')}`);
+          for (const claim of card.claims ?? []) {
+            lines.push(`  [${claim.verdict}] ${claim.label}`);
+          }
+          if (card.actions.length > 0) {
+            lines.push(
+              `  Actions: ${card.actions.map((a, idx) => `[${idx + 1}] ${a.label}`).join(' · ')}`,
+            );
+          }
+          break;
         }
-      } else if (card.kind === 'dispatch' && 'task' in card) {
-        lines.push(`  Task: ${card.task}`);
-      } else if (card.kind === 'diff' && 'files' in card && Array.isArray(card.files)) {
-        for (const f of card.files) {
-          lines.push(`  ${f.path} (+${f.additions ?? 0}/-${f.deletions ?? 0})`);
+        case 'diff':
+          lines.push(
+            `  Summary: ${card.summary.filesChanged} file${card.summary.filesChanged === 1 ? '' : 's'} (+${card.summary.additions}/-${card.summary.deletions})`,
+          );
+          for (const f of card.files) {
+            lines.push(`  ${f.path} (+${f.additions ?? 0}/-${f.deletions ?? 0})`);
+          }
+          break;
+        case 'visual': {
+          if (card.summary) lines.push(`  ${card.summary}`);
+          const height = card.height ?? VISUAL_CARD_DEFAULT_HEIGHT;
+          const kb = (Buffer.byteLength(card.html, 'utf8') / 1024).toFixed(1);
+          lines.push(`  Visual HTML (${height}px, ${kb} KB) — open in browser via /open`);
+          break;
         }
+        case 'media':
+          for (const item of card.items) {
+            const caption = item.caption ? ` — ${item.caption}` : '';
+            lines.push(
+              `  [${item.kind}] ${item.label}${caption} (${item.runId}/${item.artifactPath})`,
+            );
+          }
+          break;
+        case 'navigate':
+          for (const link of card.links) {
+            const route = resolveCommandCenterCardTarget(link.target);
+            const desc = link.description ? ` — ${link.description}` : '';
+            lines.push(`  -> ${link.label} (${route})${desc}`);
+          }
+          break;
       }
       return lines.join('\n');
     })
