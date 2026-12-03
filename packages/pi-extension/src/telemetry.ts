@@ -201,8 +201,8 @@ export class LiveTelemetryTracker {
   private currentTurnTtftMs: number | null = null;
   private turnEstimatedTokens = 0;
   private turnReportedOutputTokens: number | null = null;
-  private rollingSamples: TokenSample[] = [];
-  private turnUsageRecorded = false;
+  private estimatedRollingSamples: TokenSample[] = [];
+  private reportedRollingSamples: TokenSample[] = [];
 
   private lastTurnTokensPerSec: number | null = null;
   private lastTurnIsExact = false;
@@ -240,8 +240,8 @@ export class LiveTelemetryTracker {
     this.currentTurnTtftMs = null;
     this.turnEstimatedTokens = 0;
     this.turnReportedOutputTokens = null;
-    this.rollingSamples = [];
-    this.turnUsageRecorded = false;
+    this.estimatedRollingSamples = [];
+    this.reportedRollingSamples = [];
     this.lastTurnTokensPerSec = null;
     this.lastTurnIsExact = false;
     this.lastTurnTtftMs = null;
@@ -365,33 +365,27 @@ export class LiveTelemetryTracker {
         this.currentTurnTtftMs = Math.max(0, now - (this.turnStartedAt ?? now));
       }
 
+      if (delta.length > 0) {
+        const estimatedDelta = delta.length / CHARS_PER_TOKEN_ESTIMATE;
+        this.turnEstimatedTokens += estimatedDelta;
+        this.estimatedRollingSamples.push({ at: now, tokens: estimatedDelta });
+      }
+
       const partialUsage = sub.partial?.usage ?? event.message?.usage;
       const reportedOutput =
         partialUsage && isFiniteNonNegative(partialUsage.output) && partialUsage.output > 0
           ? partialUsage.output
           : null;
 
-      let sampleTokens = 0;
       if (reportedOutput !== null) {
         const previousReported = this.turnReportedOutputTokens ?? 0;
         if (reportedOutput > previousReported) {
-          sampleTokens = reportedOutput - previousReported;
+          this.reportedRollingSamples.push({ at: now, tokens: reportedOutput - previousReported });
         }
         this.turnReportedOutputTokens = reportedOutput;
       }
 
-      if (delta.length > 0) {
-        const estimatedDelta = delta.length / CHARS_PER_TOKEN_ESTIMATE;
-        this.turnEstimatedTokens += estimatedDelta;
-        if (sampleTokens === 0 && reportedOutput === null) {
-          sampleTokens = estimatedDelta;
-        }
-      }
-
-      if (sampleTokens > 0) {
-        this.rollingSamples.push({ at: now, tokens: sampleTokens });
-        this.pruneRollingSamples(now);
-      }
+      this.pruneRollingSamples(now);
 
       if (partialUsage) {
         const cacheHit = computeCacheHitPercent(partialUsage);
@@ -432,9 +426,8 @@ export class LiveTelemetryTracker {
     const message = event.message;
     const usage = message?.role === 'assistant' ? message.usage : undefined;
 
-    if (usage && !this.turnUsageRecorded) {
+    if (usage) {
       addUsage(this.sessionUsage, usage);
-      this.turnUsageRecorded = true;
       const cacheHit = computeCacheHitPercent(usage);
       if (cacheHit !== null) this.latestCacheHitPercent = cacheHit;
     }
@@ -478,8 +471,8 @@ export class LiveTelemetryTracker {
     this.currentTurnTtftMs = null;
     this.turnEstimatedTokens = 0;
     this.turnReportedOutputTokens = null;
-    this.rollingSamples = [];
-    this.turnUsageRecorded = false;
+    this.estimatedRollingSamples = [];
+    this.reportedRollingSamples = [];
 
     if (ctx) this.syncContextMetadata(ctx);
   }
@@ -585,10 +578,9 @@ export class LiveTelemetryTracker {
       }),
     );
 
-    const activeTurnOutput =
-      this.turnReportedOutputTokens !== null
-        ? this.turnReportedOutputTokens
-        : Math.round(this.turnEstimatedTokens);
+    const activeTurnOutput = this.shouldUseReportedStreamingTokens()
+      ? (this.turnReportedOutputTokens ?? 0)
+      : Math.round(this.turnEstimatedTokens);
 
     const turnElapsedMs =
       this.turnStartedAt !== null ? Math.max(0, now - this.turnStartedAt) : this.lastTurnElapsedMs;
@@ -600,7 +592,7 @@ export class LiveTelemetryTracker {
       liveTokensPerSec: liveRate.liveTokensPerSec,
       turnAvgTokensPerSec: liveRate.turnAvgTokensPerSec,
       lastTurnTokensPerSec: this.lastTurnTokensPerSec,
-      rateIsExact: this.isStreaming ? this.turnReportedOutputTokens !== null : this.lastTurnIsExact,
+      rateIsExact: this.isStreaming ? liveRate.isExact : this.lastTurnIsExact,
       ttftMs: this.isStreaming
         ? (this.currentTurnTtftMs ?? this.lastTurnTtftMs)
         : this.lastTurnTtftMs,
@@ -625,6 +617,20 @@ export class LiveTelemetryTracker {
     };
   }
 
+  /**
+   * During active streaming, providers like Anthropic report a placeholder `usage.output = 1`
+   * on `message_start` and only update output tokens on the final `message_delta`. Only trust
+   * streamed reported output once it exceeds our char-based estimate; otherwise stream using
+   * the char estimate and reconcile to exact provider usage on `done`/`turn_end`.
+   */
+  private shouldUseReportedStreamingTokens(): boolean {
+    return (
+      this.turnReportedOutputTokens !== null &&
+      this.turnReportedOutputTokens > 0 &&
+      this.turnReportedOutputTokens > this.turnEstimatedTokens
+    );
+  }
+
   private beginTurn(now: number): void {
     this.isStreaming = true;
     this.turnStartedAt = now;
@@ -633,43 +639,48 @@ export class LiveTelemetryTracker {
     this.currentTurnTtftMs = null;
     this.turnEstimatedTokens = 0;
     this.turnReportedOutputTokens = null;
-    this.rollingSamples = [];
-    this.turnUsageRecorded = false;
+    this.estimatedRollingSamples = [];
+    this.reportedRollingSamples = [];
   }
 
   private pruneRollingSamples(now: number): void {
     const cutoff = now - this.rollingWindowMs;
-    while (this.rollingSamples.length > 0 && this.rollingSamples[0].at < cutoff) {
-      this.rollingSamples.shift();
+    while (this.estimatedRollingSamples.length > 0 && this.estimatedRollingSamples[0].at < cutoff) {
+      this.estimatedRollingSamples.shift();
+    }
+    while (this.reportedRollingSamples.length > 0 && this.reportedRollingSamples[0].at < cutoff) {
+      this.reportedRollingSamples.shift();
     }
   }
 
   private computeLiveRates(now: number): {
     liveTokensPerSec: number | null;
     turnAvgTokensPerSec: number | null;
+    isExact: boolean;
   } {
     if (!this.isStreaming || this.firstTokenAt === null) {
-      return { liveTokensPerSec: null, turnAvgTokensPerSec: null };
+      return { liveTokensPerSec: null, turnAvgTokensPerSec: null, isExact: false };
     }
 
-    const totalTurnTokens =
-      this.turnReportedOutputTokens !== null && this.turnReportedOutputTokens > 0
-        ? this.turnReportedOutputTokens
-        : this.turnEstimatedTokens;
+    const useReported = this.shouldUseReportedStreamingTokens();
+    const totalTurnTokens = useReported
+      ? (this.turnReportedOutputTokens ?? 0)
+      : this.turnEstimatedTokens;
+    const samples = useReported ? this.reportedRollingSamples : this.estimatedRollingSamples;
 
     if (totalTurnTokens <= 0) {
-      return { liveTokensPerSec: null, turnAvgTokensPerSec: null };
+      return { liveTokensPerSec: null, turnAvgTokensPerSec: null, isExact: false };
     }
 
     const turnGenSec = Math.max(MIN_RATE_ELAPSED_SEC, (now - this.firstTokenAt) / 1000);
     const turnAvgTokensPerSec = totalTurnTokens / turnGenSec;
 
-    if (this.rollingSamples.length >= 2) {
-      const oldest = this.rollingSamples[0];
+    if (samples.length >= 2) {
+      const oldest = samples[0];
       const windowSpanMs = now - oldest.at;
       if (windowSpanMs >= MIN_ROLLING_SPAN_MS) {
         let windowTokens = 0;
-        for (const sample of this.rollingSamples) {
+        for (const sample of samples) {
           windowTokens += sample.tokens;
         }
         const rollingTokensPerSec =
@@ -677,6 +688,7 @@ export class LiveTelemetryTracker {
         return {
           liveTokensPerSec: rollingTokensPerSec,
           turnAvgTokensPerSec,
+          isExact: useReported,
         };
       }
     }
@@ -684,6 +696,7 @@ export class LiveTelemetryTracker {
     return {
       liveTokensPerSec: turnAvgTokensPerSec,
       turnAvgTokensPerSec,
+      isExact: useReported,
     };
   }
 }

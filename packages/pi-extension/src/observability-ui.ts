@@ -1,8 +1,14 @@
 import path from 'node:path';
 
+import {
+  truncateToWidth as piTruncateToWidth,
+  visibleWidth as piVisibleWidth,
+} from '@earendil-works/pi-tui';
+
 import type {
   PiComponent,
   PiExtensionContext,
+  PiExtensionUIContext,
   PiFooterFactory,
   PiReadonlyFooterDataProvider,
   PiTheme,
@@ -17,12 +23,9 @@ export const TASK_WIDGET_KEY = 'farmslot-task' as const;
 export const DEFAULT_REFRESH_INTERVAL_MS = 250;
 
 const ANSI_ESCAPE_GLOBAL_RE =
-  /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|_[^\x07\x1b]*(?:\x07|\x1b\\))/g;
+  /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|_[^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
-const ANSI_ESCAPE_AT_START_RE =
-  /^\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|_[^\x07\x1b]*(?:\x07|\x1b\\))/;
-
-const COMBINING_MARK_RE = /^\p{Mark}$/u;
+const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]+/g;
 
 export function isObservabilityUiEnabled(env: EnvRecord = process.env): boolean {
   const raw = env[PI_UI_ENV_VAR];
@@ -46,120 +49,29 @@ export function stripAnsi(text: string): string {
   return text.replace(ANSI_ESCAPE_GLOBAL_RE, '');
 }
 
-function isWideCodePoint(codePoint: number): boolean {
-  return (
-    (codePoint >= 0x1100 && codePoint <= 0x115f) ||
-    codePoint === 0x231a ||
-    codePoint === 0x231b ||
-    (codePoint >= 0x23e9 && codePoint <= 0x23f3) ||
-    (codePoint >= 0x23f8 && codePoint <= 0x23fa) ||
-    codePoint === 0x26a1 ||
-    (codePoint >= 0x2e80 && codePoint <= 0x9fff) ||
-    (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
-    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
-    (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
-    (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
-    (codePoint >= 0xff00 && codePoint <= 0xff60) ||
-    (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
-    (codePoint >= 0x1f000 && codePoint <= 0x1faff) ||
-    (codePoint >= 0x20000 && codePoint <= 0x3fffd)
-  );
-}
-
-function codePointDisplayWidth(codePoint: number): number {
-  if (
-    codePoint <= 0x1f ||
-    (codePoint >= 0x7f && codePoint <= 0x9f) ||
-    codePoint === 0x200d ||
-    (codePoint >= 0xfe00 && codePoint <= 0xfe0f) ||
-    (codePoint >= 0xe0100 && codePoint <= 0xe01ef)
-  ) {
-    return 0;
-  }
-  const ch = String.fromCodePoint(codePoint);
-  if (COMBINING_MARK_RE.test(ch)) return 0;
-  return isWideCodePoint(codePoint) ? 2 : 1;
-}
-
 export function visibleWidth(text: string): number {
-  const plain = stripAnsi(text);
-  let width = 0;
-  for (const ch of plain) {
-    const cp = ch.codePointAt(0);
-    if (cp !== undefined) {
-      width += codePointDisplayWidth(cp);
-    }
-  }
-  return width;
+  return piVisibleWidth(text);
 }
 
 export function truncateToWidth(text: string, maxWidth: number, ellipsis = '…'): string {
   if (maxWidth <= 0) return '';
-  if (visibleWidth(text) <= maxWidth) return text;
-
-  const ellipsisWidth = visibleWidth(ellipsis);
-  if (ellipsisWidth >= maxWidth) {
-    // Fit as much of the ellipsis itself as possible without overflowing.
-    let out = '';
-    let used = 0;
-    for (const ch of ellipsis) {
-      const cp = ch.codePointAt(0);
-      const w = cp !== undefined ? codePointDisplayWidth(cp) : 0;
-      if (used + w > maxWidth) break;
-      out += ch;
-      used += w;
-    }
-    return out;
-  }
-
-  const budget = maxWidth - ellipsisWidth;
-  let result = '';
-  let used = 0;
-  let hasAnsi = false;
-  let index = 0;
-
-  while (index < text.length) {
-    if (text.charCodeAt(index) === 0x1b) {
-      const match = ANSI_ESCAPE_AT_START_RE.exec(text.slice(index));
-      if (match) {
-        result += match[0];
-        hasAnsi = true;
-        index += match[0].length;
-        continue;
-      }
-    }
-
-    const cp = text.codePointAt(index);
-    if (cp === undefined) break;
-    const step = cp > 0xffff ? 2 : 1;
-    const ch = text.slice(index, index + step);
-    const w = codePointDisplayWidth(cp);
-
-    if (used + w > budget) {
-      break;
-    }
-
-    result += ch;
-    used += w;
-    index += step;
-  }
-
-  return hasAnsi ? `${result}\x1b[0m${ellipsis}` : `${result}${ellipsis}`;
+  return piTruncateToWidth(text, maxWidth, ellipsis);
 }
 
-function sanitizeInline(text: string): string {
-  return text
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/ {2,}/g, ' ')
-    .trim();
+/**
+ * Strips ANSI escape sequences (CSI/OSC/APC) and all C0/C1 control characters
+ * from untrusted/repo text before rendering to the terminal.
+ */
+export function sanitizeInline(text: string): string {
+  return stripAnsi(text).replace(CONTROL_CHARS_RE, ' ').replace(/ {2,}/g, ' ').trim();
 }
 
 export function formatCompactTokens(count: number): string {
   if (!Number.isFinite(count) || count < 0) return '0';
   if (count < 1000) return String(Math.round(count));
-  if (count < 10_000) return `${(count / 1000).toFixed(1)}k`;
-  if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
-  if (count < 10_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count < 9_950) return `${(count / 1000).toFixed(1)}k`;
+  if (count < 999_500) return `${Math.round(count / 1000)}k`;
+  if (count < 9_950_000) return `${(count / 1_000_000).toFixed(1)}M`;
   return `${Math.round(count / 1_000_000)}M`;
 }
 
@@ -233,8 +145,9 @@ function formatTouchedFilesCount(count: number): string {
 function formatActiveToolBadge(telemetry: LiveTelemetrySnapshot, theme?: PiTheme): string | null {
   if (telemetry.activeTools.length === 0) return null;
   const primary = telemetry.activeTools[0];
+  const toolName = sanitizeInline(primary.toolName) || 'tool';
   const extra = telemetry.activeTools.length > 1 ? ` (+${telemetry.activeTools.length - 1})` : '';
-  const parts = [`⏳ ${primary.toolName} ${formatDurationSeconds(primary.elapsedMs)}${extra}`];
+  const parts = [`⏳ ${toolName} ${formatDurationSeconds(primary.elapsedMs)}${extra}`];
   if (telemetry.touchedFiles.length > 0) {
     parts.push(formatTouchedFilesCount(telemetry.touchedFiles.length));
   }
@@ -296,14 +209,14 @@ export function renderFooterLines(options: RenderFooterOptions): string[] {
 
   // Line 1: Model + branch on left; active tool badge and/or live streaming rate on right.
   const identityParts: string[] = [];
-  const modelLabel = telemetry.modelId ?? 'no-model';
+  const modelLabel = sanitizeInline(telemetry.modelId ?? '') || 'no-model';
+  const thinking = telemetry.thinkingLevel ? sanitizeInline(telemetry.thinkingLevel) : '';
   const modelWithThinking =
-    telemetry.thinkingLevel && telemetry.thinkingLevel !== 'off'
-      ? `${modelLabel} (${telemetry.thinkingLevel})`
-      : modelLabel;
+    thinking && thinking !== 'off' ? `${modelLabel} (${thinking})` : modelLabel;
   identityParts.push(applyBold(theme, modelWithThinking));
-  if (gitBranch) {
-    identityParts.push(applyFg(theme, 'dim', `(${sanitizeInline(gitBranch)})`));
+  const safeBranch = gitBranch ? sanitizeInline(gitBranch) : '';
+  if (safeBranch) {
+    identityParts.push(applyFg(theme, 'dim', `(${safeBranch})`));
   }
   const line1Left = identityParts.join(' ');
 
@@ -349,10 +262,11 @@ export function renderTaskWidgetLines(
 ): string[] {
   if (width <= 0) return [];
 
-  const title = sanitizeInline(snapshot.title ?? path.basename(snapshot.taskDir));
+  const title = sanitizeInline(snapshot.title ?? path.basename(snapshot.taskDir)) || 'task';
   const status = snapshot.signal?.status ?? snapshot.progress?.status;
-  const phase = snapshot.activePhase ? sanitizeInline(snapshot.activePhase) : null;
-  const metaTags = [status, phase].filter((v): v is string => Boolean(v));
+  const safeStatus = status ? sanitizeInline(status) : '';
+  const phase = snapshot.activePhase ? sanitizeInline(snapshot.activePhase) : '';
+  const metaTags = [safeStatus, phase].filter(Boolean);
   const metaSuffix = metaTags.length > 0 ? ` [${metaTags.join(' · ')}]` : '';
 
   const progressText =
@@ -396,7 +310,8 @@ export function renderTaskWidgetLines(
   }
 
   if (snapshot.signal?.reason) {
-    const sigTag = snapshot.signal.status ? `${snapshot.signal.status}: ` : '';
+    const sigStatus = snapshot.signal.status ? sanitizeInline(snapshot.signal.status) : '';
+    const sigTag = sigStatus ? `${sigStatus}: ` : '';
     lines.push(
       truncateToWidth(
         applyFg(theme, 'dim', `Signal: ${sigTag}${sanitizeInline(snapshot.signal.reason)}`),
@@ -430,11 +345,11 @@ export function formatStatsSnapshot(
 ): string {
   const lines: string[] = ['Farmslot Pi Live Stats:'];
 
-  const model = telemetry.modelId ?? 'no-model';
+  const model = sanitizeInline(telemetry.modelId ?? '') || 'no-model';
   const state = telemetry.isStreaming
     ? 'streaming'
     : telemetry.activeTools.length > 0
-      ? `running ${telemetry.activeTools.map((t) => t.toolName).join(', ')}`
+      ? `running ${telemetry.activeTools.map((t) => sanitizeInline(t.toolName) || 'tool').join(', ')}`
       : 'idle';
   lines.push(`- Model: ${model} | state=${state} | turns=${telemetry.turnCount}`);
 
@@ -470,7 +385,9 @@ export function formatStatsSnapshot(
   const activeToolsText =
     telemetry.activeTools.length > 0
       ? telemetry.activeTools
-          .map((t) => `${t.toolName}(${formatDurationSeconds(t.elapsedMs)})`)
+          .map(
+            (t) => `${sanitizeInline(t.toolName) || 'tool'}(${formatDurationSeconds(t.elapsedMs)})`,
+          )
           .join(', ')
       : 'none';
   lines.push(
@@ -478,7 +395,7 @@ export function formatStatsSnapshot(
   );
 
   if (task) {
-    const title = sanitizeInline(task.title ?? path.basename(task.taskDir));
+    const title = sanitizeInline(task.title ?? path.basename(task.taskDir)) || 'task';
     const progress = task.totalSteps > 0 ? `${task.completedSteps}/${task.totalSteps}` : 'active';
     const next = task.activeStep
       ? ` | next=#${task.activeStep.number ?? '?'} ${sanitizeInline(task.activeStep.label)}`
@@ -504,11 +421,14 @@ export class ObservabilityUiController {
 
   private taskWidgetEnabled = true;
   private footerMounted = false;
-  private footerCtx: PiExtensionContext | null = null;
+  private footerMountToken = 0;
+  private activeFooterToken: number | null = null;
+  private footerUi: PiExtensionUIContext | null = null;
   private activeTui: PiTui | null = null;
   private activeCtx: PiExtensionContext | null = null;
   private latestTaskSnapshot: TaskWorkspaceSnapshot | null = null;
   private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private disposed = false;
 
   constructor(options: ObservabilityUiControllerOptions) {
     this.tracker = options.tracker;
@@ -532,27 +452,42 @@ export class ObservabilityUiController {
   mountFooterIfEnabled(ctx: PiExtensionContext): void {
     if (!canRenderObservabilityUi(ctx, this.getEnv())) return;
     if (!ctx.ui?.setFooter) return;
+
+    this.disposed = false;
     this.activeCtx = ctx;
-    if (this.footerMounted && this.footerCtx === ctx) {
+
+    // Avoid redundant setFooter remounts when Pi creates fresh ExtensionContext wrappers
+    // around the same UI instance; only remount after disposal/reset or a new UI host.
+    if (this.footerMounted && this.footerUi === ctx.ui) {
       this.requestRender();
       return;
     }
 
+    const token = ++this.footerMountToken;
     this.footerMounted = true;
-    this.footerCtx = ctx;
+    this.activeFooterToken = token;
+    this.footerUi = ctx.ui;
+
     const factory: PiFooterFactory = (
       tui: PiTui,
       theme: PiTheme,
       footerData: PiReadonlyFooterDataProvider,
     ): PiComponent => {
-      this.activeTui = tui;
+      if (token === this.activeFooterToken && !this.disposed) {
+        this.activeTui = tui;
+      }
       const unsubscribeBranch = footerData.onBranchChange?.(() => {
-        tui.requestRender?.();
+        if (token === this.activeFooterToken && !this.disposed) {
+          tui.requestRender?.();
+        }
       });
 
       return {
         render: (width: number) => {
-          const telemetry = this.tracker.getSnapshot(this.activeCtx ?? ctx);
+          if (this.disposed || token !== this.activeFooterToken) {
+            return [];
+          }
+          const telemetry = this.tracker.getSnapshot(this.activeCtx ?? undefined);
           return renderFooterLines({
             width,
             telemetry,
@@ -566,12 +501,16 @@ export class ObservabilityUiController {
         },
         dispose: () => {
           unsubscribeBranch?.();
+          if (token !== this.activeFooterToken) {
+            return;
+          }
           if (this.activeTui === tui) {
             this.activeTui = null;
           }
           this.stopRefreshTimer();
           this.footerMounted = false;
-          this.footerCtx = null;
+          this.footerUi = null;
+          this.activeFooterToken = null;
         },
       };
     };
@@ -604,7 +543,7 @@ export class ObservabilityUiController {
   }
 
   syncActivityTimer(ctx: PiExtensionContext): void {
-    if (!canRenderObservabilityUi(ctx, this.getEnv())) {
+    if (this.disposed || !canRenderObservabilityUi(ctx, this.getEnv())) {
       this.stopRefreshTimer();
       return;
     }
@@ -618,6 +557,7 @@ export class ObservabilityUiController {
   }
 
   requestRender(): void {
+    if (this.disposed) return;
     this.activeTui?.requestRender?.();
   }
 
@@ -626,17 +566,19 @@ export class ObservabilityUiController {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.stopRefreshTimer();
     this.activeTui = null;
     this.activeCtx = null;
     this.footerMounted = false;
-    this.footerCtx = null;
+    this.footerUi = null;
+    this.activeFooterToken = null;
   }
 
   private startRefreshTimer(): void {
     if (this.refreshTimer) return;
     this.refreshTimer = setInterval(() => {
-      if (!this.tracker.hasLiveActivity()) {
+      if (this.disposed || !this.tracker.hasLiveActivity()) {
         this.stopRefreshTimer();
         return;
       }

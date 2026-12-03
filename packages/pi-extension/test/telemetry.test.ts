@@ -184,6 +184,75 @@ describe('LiveTelemetryTracker', () => {
     assert.equal(snap.cacheHitPercent, null);
   });
 
+  it('keeps realistic estimated live tok/s when Anthropic reports placeholder usage.output=1 during streaming and reconciles on done/turn_end', () => {
+    const clock = createClock(15_000);
+    const tracker = new LiveTelemetryTracker({ now: clock.now, rollingWindowMs: 3_000 });
+
+    tracker.onTurnStart({ type: 'turn_start', turnIndex: 0, timestamp: clock.now() });
+    clock.advance(400);
+
+    // Emit 5 deltas (each 80 chars = 20 estimated tokens) spaced 250ms apart,
+    // while Anthropic keeps reporting placeholder usage.output = 1 on every partial.
+    for (let i = 0; i < 5; i += 1) {
+      if (i > 0) clock.advance(250);
+      tracker.onMessageUpdate({
+        type: 'message_update',
+        message: { role: 'assistant' },
+        assistantMessageEvent: {
+          type: 'text_delta',
+          delta: 'w'.repeat(80),
+          partial: {
+            role: 'assistant',
+            usage: { input: 5_000, output: 1, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      });
+    }
+
+    // 100 estimated tokens over 1.0s since firstTokenAt -> ~100 tok/s (never ~1 tok/s!).
+    const liveSnap = tracker.getSnapshot();
+    assert.equal(liveSnap.isStreaming, true);
+    assert.equal(liveSnap.rateIsExact, false);
+    assert.equal(liveSnap.turnOutputTokens, 100);
+    assert.ok(
+      liveSnap.liveTokensPerSec !== null && Math.abs(liveSnap.liveTokensPerSec - 100) < 0.5,
+      `Expected ~100 tok/s while streaming with placeholder output=1, got ${liveSnap.liveTokensPerSec}`,
+    );
+    assert.equal(liveSnap.ttftMs, 400);
+
+    // Final done + turn_end delivers exact output tokens (125).
+    tracker.onMessageUpdate({
+      type: 'message_update',
+      message: { role: 'assistant' },
+      assistantMessageEvent: {
+        type: 'done',
+        reason: 'stop',
+        message: {
+          role: 'assistant',
+          usage: { input: 5_000, output: 125, cacheRead: 0, cacheWrite: 0 },
+        },
+      },
+    });
+    tracker.onTurnEnd({
+      type: 'turn_end',
+      turnIndex: 0,
+      message: {
+        role: 'assistant',
+        usage: { input: 5_000, output: 125, cacheRead: 0, cacheWrite: 0, cost: { total: 0.04 } },
+      },
+    });
+
+    const finalSnap = tracker.getSnapshot();
+    assert.equal(finalSnap.isStreaming, false);
+    assert.equal(finalSnap.rateIsExact, true);
+    assert.equal(finalSnap.turnOutputTokens, 125);
+    assert.ok(
+      finalSnap.lastTurnTokensPerSec !== null &&
+        Math.abs(finalSnap.lastTurnTokensPerSec - 125) < 0.5,
+      `Expected reconciled ~125 tok/s, got ${finalSnap.lastTurnTokensPerSec}`,
+    );
+  });
+
   it('accumulates cost across turns and hydrates resumed session entries without double-counting', () => {
     const clock = createClock(1_000);
     const tracker = new LiveTelemetryTracker({ now: clock.now });

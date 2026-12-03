@@ -75,6 +75,7 @@ export {
   type RenderFooterOptions,
   renderTaskWidgetLines,
   rolloverThemeColor,
+  sanitizeInline,
   stripAnsi,
   TASK_WIDGET_KEY,
   truncateToWidth,

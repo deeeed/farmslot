@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { visibleWidth as piTuiVisibleWidth } from '@earendil-works/pi-tui';
+
 import {
   canRenderObservabilityUi,
+  formatCompactTokens,
   formatStatsSnapshot,
   isObservabilityUiEnabled,
   type LiveTelemetrySnapshot,
@@ -10,12 +13,14 @@ import {
   ObservabilityUiController,
   type PiComponent,
   type PiExtensionContext,
+  type PiExtensionUIContext,
   type PiFooterFactory,
   type PiTheme,
   type PiWidgetFactory,
   renderFooterLines,
   renderTaskWidgetLines,
   rolloverThemeColor,
+  sanitizeInline,
   stripAnsi,
   TASK_WIDGET_KEY,
   type TaskWorkspaceSnapshot,
@@ -147,7 +152,123 @@ describe('ANSI-aware width and truncation helpers', () => {
         visibleWidth(truncated) <= width,
         `width=${width} overflowed with visibleWidth=${visibleWidth(truncated)}: ${JSON.stringify(stripAnsi(truncated))}`,
       );
+      assert.equal(visibleWidth(truncated), piTuiVisibleWidth(truncated));
     }
+  });
+
+  it('matches pi-tui visibleWidth exactly on VS16 emojis, symbols, and CJK across widths 40, 80, and 120', () => {
+    const emojiTask = sampleTask({
+      title: '✅ Ship ⭐ Pi ☕ Live ❤️ Observability 日本語タスク進捗',
+      activePhase: '❌ Verify ⚡ ⏳ 漢字',
+      activeStep: {
+        number: 1,
+        label: '✅ Check ❌ ⭐ ☕ ❤️ ⚡ ⏳ 日本語テスト項目を検証する',
+        phase: '❌ Verify',
+      },
+      signal: {
+        file: 'SIGNAL.json',
+        status: 'in_progress',
+        phase: 'Verify',
+        step: 1,
+        reason: '⭐ Passed ✅ ☕ ❤️ テスト完了',
+        role: null,
+        timestamp: null,
+      },
+    });
+    const emojiTelemetry = sampleTelemetry({
+      modelId: 'claude-sonnet-4',
+      activeTools: [
+        {
+          toolCallId: 't1',
+          toolName: 'bash',
+          startedAt: 0,
+          elapsedMs: 1_200,
+          targetPath: null,
+        },
+      ],
+    });
+    const emojiStatuses = new Map([['emoji', '✅ ⭐ ☕ ❤️ 日本語']]);
+
+    for (const width of [40, 80, 120]) {
+      const footerLines = renderFooterLines({
+        width,
+        telemetry: emojiTelemetry,
+        gitBranch: 'feat/⭐-❤️-日本語',
+        extensionStatuses: emojiStatuses,
+        theme: ANSI_THEME,
+      });
+      for (const line of footerLines) {
+        assert.ok(
+          piTuiVisibleWidth(line) <= width,
+          `Footer overflowed pi-tui width=${width}: got ${piTuiVisibleWidth(line)} for ${JSON.stringify(stripAnsi(line))}`,
+        );
+      }
+
+      const widgetLines = renderTaskWidgetLines(emojiTask, width, ANSI_THEME);
+      for (const line of widgetLines) {
+        assert.ok(
+          piTuiVisibleWidth(line) <= width,
+          `Widget overflowed pi-tui width=${width}: got ${piTuiVisibleWidth(line)} for ${JSON.stringify(stripAnsi(line))}`,
+        );
+      }
+    }
+  });
+
+  it('strips ANSI CSI/OSC escapes and C0/C1 control characters from untrusted repo text', () => {
+    assert.equal(
+      sanitizeInline('Title \x1b]0;pwned\x07 \x1b[2J\x1b[31mred\x1b[0m\x07\x08\x00\x9b31m ok'),
+      'Title red 31m ok',
+    );
+
+    const maliciousTask = sampleTask({
+      title: 'Task \x1b]0;hijack-title\x07\x1b[2J\x08clean',
+      activePhase: 'Build\x07',
+      activeStep: {
+        number: 2,
+        label: 'Run \x1b[31mchecks\x08\x07',
+        phase: 'Build',
+      },
+      signal: {
+        file: 'SIGNAL.json',
+        status: 'in_progress\x07',
+        phase: 'Build',
+        step: 1,
+        reason: 'Note \x1b]52;c;ZGF0YQ==\x07\x1b[1Aok',
+        role: null,
+        timestamp: null,
+      },
+    });
+
+    const unstyledFooter = renderFooterLines({
+      width: 100,
+      telemetry: sampleTelemetry(),
+      gitBranch: 'feat/\x1b]0;bad\x07branch\x08',
+      extensionStatuses: new Map([['ext', '\x1b[2Jstatus\x07']]),
+      theme: {},
+    });
+    const unstyledWidget = renderTaskWidgetLines(maliciousTask, 100, {});
+
+    for (const line of [...unstyledFooter, ...unstyledWidget]) {
+      assert.doesNotMatch(
+        line,
+        /[\x00-\x1f\x7f-\x9f]/,
+        `Control or escape sequence leaked into rendered line: ${JSON.stringify(line)}`,
+      );
+    }
+  });
+
+  it('rounds compact token thresholds cleanly without 10.0k or 1000k glitches', () => {
+    assert.equal(formatCompactTokens(0), '0');
+    assert.equal(formatCompactTokens(999), '999');
+    assert.equal(formatCompactTokens(1_000), '1.0k');
+    assert.equal(formatCompactTokens(9_949), '9.9k');
+    assert.equal(formatCompactTokens(9_950), '10k');
+    assert.equal(formatCompactTokens(9_999), '10k');
+    assert.equal(formatCompactTokens(999_499), '999k');
+    assert.equal(formatCompactTokens(999_500), '1.0M');
+    assert.equal(formatCompactTokens(999_999), '1.0M');
+    assert.equal(formatCompactTokens(9_949_999), '9.9M');
+    assert.equal(formatCompactTokens(9_950_000), '10M');
   });
 });
 
@@ -366,6 +487,108 @@ describe('Active task widget and headless/opt-out safety', () => {
 
     (mountedFooter as PiComponent).dispose?.();
     controller.dispose();
+  });
+
+  it('does not remount footer on repeated ctx wrappers, resists out-of-order old dispose clobber, and ignores stale ctx after shutdown', () => {
+    let setFooterCalls = 0;
+    const mounted: PiComponent[] = [];
+    let rendersTui1 = 0;
+    let rendersTui2 = 0;
+    let contextUsageCalls = 0;
+
+    const tracker = new LiveTelemetryTracker();
+    const controller = new ObservabilityUiController({
+      tracker,
+      getEnv: () => ({}),
+      refreshIntervalMs: 60_000,
+    });
+
+    const sharedUi1: PiExtensionUIContext = {
+      setFooter(factory: PiFooterFactory | undefined) {
+        setFooterCalls += 1;
+        if (factory) {
+          mounted.push(
+            factory(
+              {
+                requestRender: () => {
+                  rendersTui1 += 1;
+                },
+              },
+              ANSI_THEME,
+              {
+                getGitBranch: () => 'main',
+                getExtensionStatuses: () => new Map(),
+              },
+            ),
+          );
+        }
+      },
+    };
+
+    const makeCtx = (ui: PiExtensionUIContext): PiExtensionContext => ({
+      cwd: '/tmp/repo',
+      hasUI: true,
+      mode: 'tui',
+      getContextUsage: () => {
+        contextUsageCalls += 1;
+        return { tokens: 10_000, contextWindow: 100_000, percent: 10 };
+      },
+      ui,
+    });
+
+    // Repeated lifecycle events with fresh ctx wrappers around the same ui must NOT call setFooter again.
+    controller.mountFooterIfEnabled(makeCtx(sharedUi1));
+    controller.mountFooterIfEnabled(makeCtx(sharedUi1));
+    controller.mountFooterIfEnabled(makeCtx(sharedUi1));
+    assert.equal(setFooterCalls, 1);
+    assert.equal(mounted.length, 1);
+
+    // Simulate remount on a new UI host where new factory runs BEFORE old component is disposed.
+    const sharedUi2: PiExtensionUIContext = {
+      setFooter(factory: PiFooterFactory | undefined) {
+        setFooterCalls += 1;
+        if (factory) {
+          mounted.push(
+            factory(
+              {
+                requestRender: () => {
+                  rendersTui2 += 1;
+                },
+              },
+              ANSI_THEME,
+              {
+                getGitBranch: () => 'main',
+                getExtensionStatuses: () => new Map(),
+              },
+            ),
+          );
+        }
+      },
+    };
+
+    const ctx2 = makeCtx(sharedUi2);
+    controller.mountFooterIfEnabled(ctx2);
+    assert.equal(setFooterCalls, 2);
+    assert.equal(mounted.length, 2);
+
+    // Disposing the stale component MUST NOT clobber activeTui or stop renders on the new component.
+    mounted[0].dispose?.();
+    const beforeRenderCount = rendersTui2;
+    tracker.onTurnStart({ type: 'turn_start', turnIndex: 0, timestamp: Date.now() }, ctx2);
+    controller.syncActivityTimer(ctx2);
+    assert.ok(rendersTui2 > beforeRenderCount, 'Expected new TUI to still receive requestRender');
+    assert.ok(rendersTui1 >= 0);
+
+    // Rendering the superseded component returns [] and does not read context usage.
+    const callsBeforeStaleRender = contextUsageCalls;
+    assert.deepEqual(mounted[0].render(80), []);
+    assert.equal(contextUsageCalls, callsBeforeStaleRender);
+
+    // On controller.dispose() (session_shutdown), even the latest component must not touch stale ctx.
+    controller.dispose();
+    const callsAfterDispose = contextUsageCalls;
+    assert.deepEqual(mounted[1].render(80), []);
+    assert.equal(contextUsageCalls, callsAfterDispose);
   });
 
   it('formats /farmslot-stats output concisely', () => {

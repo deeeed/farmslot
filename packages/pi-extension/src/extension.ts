@@ -418,8 +418,16 @@ export function createFarmslotPiExtension(
           ctx.ui?.notify?.('Usage: /farmslot-task [on|off]', 'warning');
           return;
         }
+        const env = getEnv();
+        if (!isObservabilityUiEnabled(env)) {
+          ctx.ui?.notify?.(
+            'Farmslot Pi observability UI is disabled via FARMSLOT_PI_UI=0.',
+            'info',
+          );
+          return;
+        }
         const nextEnabled = parsed === 'toggle' ? !uiController.isTaskWidgetEnabled() : parsed;
-        const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
+        const snapshot = inspectTrustedTaskWorkspace(ctx, env);
         uiController.setTaskWidgetEnabled(nextEnabled, ctx, snapshot);
 
         if (!nextEnabled) {

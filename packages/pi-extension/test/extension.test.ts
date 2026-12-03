@@ -517,15 +517,25 @@ echo "Marked step 2"
     assert.match(statsNotice, /Dogfood Pi Observability \(2\/2\)/);
 
     await harness.emitSessionShutdown({ type: 'session_shutdown', reason: 'quit' }, ctx);
+
+    // After session_shutdown, rendering the disposed footer must not invoke stale ctx.getContextUsage().
+    let staleUsageCalls = 0;
+    ctx.getContextUsage = () => {
+      staleUsageCalls += 1;
+      return { tokens: 1, contextWindow: 100, percent: 1 };
+    };
+    assert.deepEqual((footerComponent as PiComponent).render(100), []);
+    assert.equal(staleUsageCalls, 0);
   });
 
-  it('is a strict UI no-op when FARMSLOT_PI_UI=0 or ctx.hasUI is false', async () => {
+  it('is a strict UI no-op when FARMSLOT_PI_UI=0 or ctx.hasUI is false and reports disabled UI on /farmslot-task', async () => {
     const repo = makeTempDir('pi-ext-headless-');
     const taskDir = path.join(repo, '.task');
     fs.mkdirSync(taskDir);
     fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Headless Task\n', 'utf8');
 
     let uiCalls = 0;
+    const notices: string[] = [];
     const harness = createMockPiHarness();
     createFarmslotPiExtension({ env: { FARMSLOT_PI_UI: '0' } })(harness.api);
 
@@ -535,6 +545,7 @@ echo "Marked step 2"
       mode: 'tui',
       isProjectTrusted: () => true,
       ui: {
+        notify: (msg) => notices.push(msg),
         setStatus: () => {
           uiCalls += 1;
         },
@@ -551,6 +562,12 @@ echo "Marked step 2"
     await harness.emitTurnStart({ type: 'turn_start', turnIndex: 0, timestamp: Date.now() }, ctx);
     await harness.emitTurnEnd({ type: 'turn_end', turnIndex: 0 }, ctx);
     assert.equal(uiCalls, 0);
+
+    const taskCmd = harness.commands.get('farmslot-task');
+    assert.ok(taskCmd);
+    await taskCmd.handler('on', ctx);
+    assert.equal(uiCalls, 0);
+    assert.match(notices[notices.length - 1] ?? '', /disabled via FARMSLOT_PI_UI=0/);
   });
 
   it('loads cleanly in the live installed pi CLI over credential-free offline RPC when pi is available', (t) => {
