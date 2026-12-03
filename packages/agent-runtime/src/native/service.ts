@@ -5,6 +5,7 @@ import {
   type NativeSessionInfo,
   type NativeSessionRequester,
   type NativeSessionResponse,
+  normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 import { Methods } from '@farmslot/protocol/rpc';
@@ -264,6 +265,12 @@ export async function routeNativeSession(
             throw new NativeSessionMethodError('INVALID_PARAMS', 'Unknown native interaction mode');
           params.mode = p.mode;
         }
+        if (p.name !== undefined) {
+          const parsedName = normalizeNativeSessionName(p.name);
+          if (!parsedName.ok)
+            throw new NativeSessionMethodError('INVALID_PARAMS', parsedName.error);
+          if (parsedName.name !== undefined) params.name = parsedName.name;
+        }
         const resolvedExecutable =
           options?.executable ?? (await options?.resolveExecutable?.(params.runner))?.trim();
         if (method === Methods.NATIVE_SESSION_ENSURE) {
@@ -300,6 +307,15 @@ export async function routeNativeSession(
         return {
           session: await client.setApprovalMode(principal, string(p, 'sessionId'), p.approvalMode),
         };
+      case Methods.NATIVE_SESSION_RENAME: {
+        if (!('name' in p))
+          throw new NativeSessionMethodError('INVALID_PARAMS', 'name must be a string or null');
+        const parsedName = normalizeNativeSessionName(p.name);
+        if (!parsedName.ok) throw new NativeSessionMethodError('INVALID_PARAMS', parsedName.error);
+        return {
+          session: await client.rename(principal, string(p, 'sessionId'), parsedName.name ?? null),
+        };
+      }
       case Methods.NATIVE_SESSION_LIST:
         return { sessions: await client.list(principal) };
       case Methods.NATIVE_SESSION_READ:
@@ -393,6 +409,8 @@ export async function routeNativeSession(
     if (error instanceof NativeSessionMethodError) throw error;
     if ((error as { code?: string }).code === 'NOT_FOUND')
       throw new NativeSessionMethodError('NOT_FOUND', (error as Error).message);
+    if ((error as { code?: string }).code === 'INVALID_PARAMS')
+      throw new NativeSessionMethodError('INVALID_PARAMS', (error as Error).message);
     // A host that never answered is the caller's to wait out: flattening its code
     // here leaves "nothing was sent" indistinguishable from a request that may have
     // been served, and the caller refuses instead of waiting.

@@ -183,10 +183,14 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                           : item.state === 'closed'
                             ? 'default'
                             : 'accent';
+                    const alias = item.name?.trim();
+                    const keywords = [isCopilot ? 'co-pilot copilot' : '', alias ?? '']
+                      .filter(Boolean)
+                      .join(' ');
                     return html`<option
                       value=${ctx.sessionChoice(item)}
                       data-filter=${filterKey}
-                      data-keywords=${isCopilot ? 'co-pilot copilot' : ''}
+                      data-keywords=${keywords}
                       data-subtitle=${isCopilot
                         ? `${item.state} · ${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`
                         : `${item.cwd} · ${item.executionNodeId} · ${item.profileId ?? 'node default'}`}
@@ -196,7 +200,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
                     >
                       ${isCopilot
                         ? `Co-Pilot · ${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${item.id.slice(0, 8)} · ${item.state}`
-                        : `${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${item.profileId ?? 'node default'} · ${item.id.slice(0, 8)} · ${item.state}`}
+                        : `${alias ? `${alias} · ` : ''}${item.runner} · ${item.model ?? 'default'} · ${folder} · ${item.executionNodeId} · ${item.profileId ?? 'node default'} · ${item.id.slice(0, 8)} · ${item.state}`}
                     </option>`;
                   })}
                 </sleek-select></label

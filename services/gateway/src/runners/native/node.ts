@@ -369,6 +369,14 @@ export async function routeNativeExecution(
       'Execution node upgrade required for per-session approval modes',
     );
   if (
+    (method === Methods.NATIVE_SESSION_RENAME || params.name !== undefined) &&
+    !node.nativeSessions.supportsRename
+  )
+    throw new GatewayMethodError(
+      'NATIVE_SESSION_ERROR',
+      'Execution node upgrade required for renameable native sessions',
+    );
+  if (
     method === NATIVE_WORKER_CONFIRM_STOPPED &&
     !node.nativeSessions.supportsWorkerStopAttestation
   )
@@ -545,6 +553,7 @@ export async function routeNativeExecution(
       Methods.NATIVE_SESSION_CREATE,
       Methods.NATIVE_SESSION_ENSURE,
       Methods.NATIVE_SESSION_READ,
+      Methods.NATIVE_SESSION_RENAME,
       NATIVE_WORKER_READ,
       Methods.NATIVE_SESSION_CLOSE,
       NATIVE_WORKER_ENSURE,

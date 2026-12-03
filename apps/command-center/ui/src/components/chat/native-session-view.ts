@@ -4280,8 +4280,8 @@ ${JSON.stringify(
                 ? nothing
                 : html`<div class="identity">
                     <strong
-                      >${session.runner} · ${session.model ?? 'Runner default'} ·
-                      ${session.mode}</strong
+                      >${session.name ? `${session.name} · ` : ''}${session.runner} ·
+                      ${session.model ?? 'Runner default'} · ${session.mode}</strong
                     ><span class="meta"
                       >${session.cwd}${session.profileId
                         ? ` · Profile ${session.profileId}`

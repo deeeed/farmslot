@@ -1,0 +1,1 @@
+- Support durable friendly session names on native session creation and `native.session.rename` in `NativeSessionManager`, IPC host/client, and `routeNativeSession` with active-session uniqueness checks.

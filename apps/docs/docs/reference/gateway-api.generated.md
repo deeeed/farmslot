@@ -222,6 +222,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
 | `native.session.read`                   | native           | read-only     | —                                  | —                                  | Native Session Read gateway method.                   |
+| `native.session.rename`                 | native           | bounded-write | —                                  | —                                  | Native Session Rename gateway method.                 |
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |

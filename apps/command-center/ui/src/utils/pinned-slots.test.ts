@@ -159,6 +159,15 @@ test('defaultNativeSessionPinLabel formats Co-Pilot and standalone native sessio
     defaultNativeSessionPinLabel({ id: 'abcdef123456', runner: 'claude', cwd: '' }),
     'claude · abcdef12',
   );
+  assert.equal(
+    defaultNativeSessionPinLabel({
+      id: 'abcdef123456',
+      name: 'lead',
+      runner: 'claude',
+      cwd: '/Users/me/farmslot',
+    }),
+    'lead',
+  );
 });
 
 test('native session pins stay isolated per signed-in workspace scope', () => {

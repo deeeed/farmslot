@@ -38,7 +38,10 @@ export function registerTuiCommand(program: Command): void {
             import('../tui/app.js'),
             import('react'),
           ]);
-          const instance = render(react.createElement(App, { connection, gatewayUrl: target.url }));
+          const instance = render(
+            react.createElement(App, { connection, gatewayUrl: target.url }),
+            { exitOnCtrlC: false },
+          );
           await instance.waitUntilExit();
         } finally {
           // The command owns the connection: close on every exit path

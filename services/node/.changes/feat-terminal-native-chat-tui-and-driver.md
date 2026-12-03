@@ -1,0 +1,1 @@
+- Declare `supportsRename: true` on execution nodes so gateways can route `native.session.rename` and named session creation remotely.

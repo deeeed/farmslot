@@ -23,6 +23,7 @@ const BOOLEAN_CAPABILITIES: Record<BooleanCapability, true> = {
   supportsHostRefresh: true,
   supportsSessionArchive: true,
   supportsAttachments: true,
+  supportsRename: true,
 };
 
 export function nativeNodeDeclaration(

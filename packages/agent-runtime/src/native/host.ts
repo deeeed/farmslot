@@ -135,6 +135,10 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
           case 'setApprovalMode':
             value = await manager.setApprovalMode(p.owner, p.id, p.approvalMode);
             break;
+          case 'rename':
+            manager.assertUnmanagedSession(p.owner, p.id);
+            value = manager.rename(p.owner, p.id, p.name);
+            break;
           case 'create':
             value = await manager.create(p.owner, p.params, undefined, p.requester, p.executable);
             break;
@@ -244,6 +248,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               ...(error instanceof Error &&
               'code' in error &&
               (error.code === 'NOT_FOUND' ||
+                error.code === 'INVALID_PARAMS' ||
                 error.code === NATIVE_HOST_VERSION_SKEW ||
                 error.code === RUNNER_AUTH_REQUIRED_CODE)
                 ? {

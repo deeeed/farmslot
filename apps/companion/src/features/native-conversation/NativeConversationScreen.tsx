@@ -698,7 +698,8 @@ export function NativeConversationScreen({
         <View testID="companion-native-header" style={styles.compactHeader}>
           <View style={styles.compactHeaderTop}>
             <Text numberOfLines={1} style={styles.compactTitle}>
-              {vm.workerLabel ?? sessionSummary}
+              {vm.workerLabel ??
+                (vm.session?.name ? `${vm.session.name} · ${sessionSummary}` : sessionSummary)}
             </Text>
             <View style={styles.compactHeaderMeta}>
               {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
@@ -898,6 +899,7 @@ export function NativeConversationScreen({
                 >
                   <View style={styles.cardHeaderRow}>
                     <Text style={[styles.heading, styles.sessionCardTitle]}>
+                      {session.name ? `${session.name} · ` : ''}
                       {session.runner} · {session.observedModel ?? session.model ?? 'Default model'}
                     </Text>
                     {isCopilot ? (

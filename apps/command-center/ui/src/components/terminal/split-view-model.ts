@@ -573,20 +573,23 @@ export function nativeSessionHref(
 }
 
 export function nativeSessionTitle(
-  session: Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel'>,
+  session: Pick<NativeSessionInfo, 'name' | 'runner' | 'model' | 'observedModel'>,
 ): string {
   const model = session.observedModel || session.model;
-  return model ? `${session.runner} · ${model}` : session.runner;
+  const base = model ? `${session.runner} · ${model}` : session.runner;
+  const alias = session.name?.trim();
+  return alias ? `${alias} (${base})` : base;
 }
 
 export function nativeSessionSearchText(
   session: Pick<
     NativeSessionInfo,
-    'id' | 'runner' | 'model' | 'observedModel' | 'executionNodeId' | 'cwd' | 'state'
+    'id' | 'name' | 'runner' | 'model' | 'observedModel' | 'executionNodeId' | 'cwd' | 'state'
   >,
 ): string {
   return [
     'native',
+    session.name,
     session.runner,
     session.observedModel,
     session.model,

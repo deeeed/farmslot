@@ -1061,6 +1061,9 @@ export class NativeSessionClient {
   setApprovalMode(owner: string, id: string, approvalMode: NativeApprovalMode) {
     return this.call<NativeSessionInfo>({ method: 'setApprovalMode', owner, id, approvalMode });
   }
+  rename(owner: string, id: string, name: string | null) {
+    return this.call<NativeSessionInfo>({ method: 'rename', owner, id, name });
+  }
   interrupt(owner: string, id: string) {
     return this.call<void>({ method: 'interrupt', owner, id });
   }
