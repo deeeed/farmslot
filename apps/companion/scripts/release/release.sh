@@ -4,6 +4,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 EAS_CLI_VERSION="${EAS_CLI_VERSION:-18.13.0}"
+EAS_CLI_BIN="${EAS_CLI_BIN:-}"
+if [[ -n "${EAS_CLI_BIN}" ]]; then
+  if [[ "${EAS_CLI_BIN}" == */* && "${EAS_CLI_BIN}" != /* ]]; then
+    EAS_CLI_BIN="${PWD}/${EAS_CLI_BIN#./}"
+  fi
+  EAS_CLI_CMD=("${EAS_CLI_BIN}")
+else
+  EAS_CLI_CMD=(npx --yes "eas-cli@${EAS_CLI_VERSION}")
+fi
 VARIANT="production"
 PLATFORM="android"
 MESSAGE=""
@@ -32,6 +41,10 @@ Options:
   --local                Use local build for development profiles only
   --execute              Actually run the mutating commands
   -h, --help             Show this help
+
+Environment:
+  EAS_CLI_VERSION        eas-cli version for default npx invocation (default: 18.13.0)
+  EAS_CLI_BIN            Optional EAS CLI binary override instead of npx --yes eas-cli@<version>
 USAGE
 }
 
@@ -154,7 +167,7 @@ fi
 CAPTURED_BUILD_ID=""
 for target_platform in "${platforms[@]}"; do
   if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-    build_args=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" yarn dlx --quiet eas-cli@"${EAS_CLI_VERSION}" build --platform "${target_platform}" --profile "${VARIANT}" --non-interactive)
+    build_args=(env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" build --platform "${target_platform}" --profile "${VARIANT}" --non-interactive)
     if [[ "${VARIANT}" == "development" && "${LOCAL_BUILD}" -eq 1 ]]; then
       build_args+=(--local)
     fi
@@ -170,12 +183,12 @@ for target_platform in "${platforms[@]}"; do
 done
 
 if [[ "${PLAY_RELEASE}" -eq 1 && "${SKIP_BUILD}" -eq 1 ]]; then
-  capture_cmd "$BUILD_JSON" env APP_VARIANT=production NODE_ENV=production yarn dlx --quiet eas-cli@"${EAS_CLI_VERSION}" build:list --platform android --build-profile production --distribution store --status finished --limit 1 --json --non-interactive
+  capture_cmd "$BUILD_JSON" env APP_VARIANT=production NODE_ENV=production "${EAS_CLI_CMD[@]}" build:list --platform android --build-profile production --distribution store --status finished --limit 1 --json --non-interactive
 fi
 
 if [[ "${SKIP_UPDATE}" -eq 0 ]]; then
   update_message="${MESSAGE:-${VARIANT} release $(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-  run_cmd env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" yarn dlx eas-cli@"${EAS_CLI_VERSION}" update --platform "${PLATFORM}" --channel "${VARIANT}" --environment "${VARIANT}" --message "${update_message}"
+  run_cmd env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}" "${EAS_CLI_CMD[@]}" update --platform "${PLATFORM}" --channel "${VARIANT}" --environment "${VARIANT}" --message "${update_message}"
 fi
 
 if [[ "${SUBMIT}" -eq 1 ]]; then
@@ -199,7 +212,7 @@ if [[ "${SUBMIT}" -eq 1 ]]; then
     fi
     submit_args=(
       env APP_VARIANT="${VARIANT}" NODE_ENV="${VARIANT}"
-      yarn dlx eas-cli@"${EAS_CLI_VERSION}" submit
+      "${EAS_CLI_CMD[@]}" submit
       --platform "${target_platform}"
       --profile "${VARIANT}"
       "${submit_source[@]}"

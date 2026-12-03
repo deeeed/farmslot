@@ -1,0 +1,1 @@
+- Load `$FARMSLOT_HOME/.env` as a per-instance overlay after checkout `.env` on gateway startup, deduping identical paths, silently ignoring a missing home `.env` (while failing on unreadable files), preserving `FARMSLOT_HOME` / `GATEWAY_HOST` / `GATEWAY_PORT` pinning and credential-store-only gateway auth boundaries, and re-validating pressure admission env settings afterward.

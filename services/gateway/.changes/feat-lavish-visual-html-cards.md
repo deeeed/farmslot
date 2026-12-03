@@ -1,0 +1,1 @@
+- Document the `visual` interactive card kind (offline CSP sandbox, `--fs-*` theme variables, and click-to-annotate triggers) in `DEFAULT_COPILOT_SOUL` and Co-Pilot's bootstrap brief.

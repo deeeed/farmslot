@@ -33,6 +33,11 @@ import { getAllNodes } from '../fleet/machine-registry.js';
 import { loadPoolConfigs, loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 import { backgroundHost, type BackgroundHostStatus } from '../host-services/background/client.js';
 import { readLocalCommand } from '../host-services/read-command.js';
+import {
+  checkGatewayProviderAuth,
+  type ProviderAuthPreflightResult,
+} from '../llm/auth-preflight.js';
+import { getReviewConfig } from '../review/templates.js';
 import type { RunBundleSpoolStatus } from '../run-completion/retained-artifacts.js';
 import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
@@ -232,7 +237,43 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
         ? 'Remove orphaned items from Upcoming Work on #runs or restore .backlog.json before re-enqueueing.'
         : undefined,
   });
+  const projects = await loadProjectConfigs().catch(() => []);
+  const reviewConfigs = (
+    await Promise.all(
+      projects.map(async (project) => {
+        const cfg = await getReviewConfig(project.name).catch(() => null);
+        if (!cfg?.enabled) return null;
+        return {
+          project: project.name,
+          enabled: true,
+          runner: cfg.runner,
+          model: cfg.model,
+        };
+      }),
+    )
+  ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  checks.push(providerAuthCheck(await checkGatewayProviderAuth({ reviewConfigs })));
   return { id: 'gateway', label: 'Gateway', checks };
+}
+
+export function providerAuthCheck(result: ProviderAuthPreflightResult): GatewayDoctorCheck {
+  const base = { id: 'provider-auth', label: 'LLM provider auth' };
+  if (result.issues.length === 0) {
+    return {
+      ...base,
+      ok: true,
+      detail: `auth present for ${result.checkedProviders.join(', ')}`,
+    };
+  }
+  const hasError = result.issues.some((issue) => issue.severity === 'error');
+  const hints = [...new Set(result.issues.map((issue) => issue.hint))];
+  return {
+    ...base,
+    ok: !hasError,
+    ...(!hasError ? { warn: true } : {}),
+    detail: result.issues.map((issue) => issue.detail).join('; '),
+    hint: hints.join('  '),
+  };
 }
 
 /** Whether background probes (local fleet checks, the decision walk) can run, and why not. */

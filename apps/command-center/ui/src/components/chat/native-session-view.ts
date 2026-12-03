@@ -8,6 +8,8 @@ import {
   type ChatMessage,
   type CopilotRuntimeSession,
   type CopilotStatusResult,
+  type GatewayStatusResult,
+  type GatewayVoiceSttCapability,
   type InteractiveCardReceipt,
   type InteractiveCardSegment,
   Methods,
@@ -209,6 +211,13 @@ import {
 } from './native-worker-target.js';
 import { type NativeSessionApi } from './native-workspace.js';
 import type { NativeWorkspacePickDetail } from './native-workspace-picker.js';
+import {
+  isBrowserVoiceDictationSupported,
+  mergeDictatedText,
+  renderVoiceDictationBar,
+  renderVoiceDictationButton,
+  VoiceDictationController,
+} from './voice-dictation-controller.js';
 
 const INTERACTIVE_CARD_RECEIPTS_STORAGE_KEY = 'farmslot:interactive-card-receipts:v1';
 const MAX_PERSISTED_CARD_RECEIPTS = 200;
@@ -450,7 +459,11 @@ export class NativeSessionView extends LitElement {
   @property() initialSessionId = '';
   @property() navigationRoute: 'native' | 'terminal' | 'copilot' = 'native';
   @property() initialExecutionNodeId = '';
+  @property({ attribute: false }) gatewayStatus?: GatewayStatusResult | null;
   @state() private copilotSession: CopilotRuntimeSession | null = null;
+  private readonly gatewayStatusQuery = new ResourceQueryController<GatewayStatusResult>(this);
+  private readonly voiceDictation = new VoiceDictationController(this);
+  private lastVoiceComposerScope = '';
   private readonly copilotQuery = new ResourceQueryController<CopilotStatusResult>(
     this,
     (state) => {
@@ -900,6 +913,15 @@ export class NativeSessionView extends LitElement {
   static styles = nativeSessionStyles;
 
   protected willUpdate() {
+    const nextVoiceScope = this.currentVoiceComposerScope();
+    if (
+      this.lastVoiceComposerScope &&
+      this.lastVoiceComposerScope !== nextVoiceScope &&
+      this.voiceDictation.active
+    ) {
+      this.voiceDictation.cancel();
+    }
+    this.lastVoiceComposerScope = nextVoiceScope;
     if (!this.connected || this.pollError || this.inventoryError || this.catalogError)
       this.readUnavailableSince ??= Date.now();
     else if (
@@ -2032,7 +2054,39 @@ ${JSON.stringify(
     this.copilotQuery.setQuery(
       shouldObserve ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
     );
+    this.gatewayStatusQuery.setQuery(
+      !this.fixture && this.hasFarmWorkspaceAccess
+        ? resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS)
+        : undefined,
+    );
     if (!shouldObserve) this.copilotSession = null;
+  }
+
+  private get voiceSttCapability(): GatewayVoiceSttCapability | undefined {
+    const statusVoiceStt =
+      this.gatewayStatus?.voiceStt ??
+      (this.gatewayStatusQuery.belongsToWorkspace
+        ? this.gatewayStatusQuery.state.data?.voiceStt
+        : undefined);
+    return statusVoiceStt ?? gateway.authenticatedConnection?.capabilities?.voiceStt;
+  }
+
+  private currentVoiceComposerScope(): string {
+    return this.creating ? 'new-prompt' : `${this.selectedNodeId}:${this.selectedId}`;
+  }
+
+  private startVoiceDictation(target: 'draft' | 'new-prompt'): void {
+    const originScope = this.currentVoiceComposerScope();
+    void this.voiceDictation.start(this.voiceSttCapability, target, (text) => {
+      if (this.currentVoiceComposerScope() !== originScope) return;
+      if (target === 'new-prompt') {
+        this.prompt = mergeDictatedText(this.prompt, text);
+        safeLsSet(this.key('new-prompt'), this.prompt);
+        return;
+      }
+      this.draft = mergeDictatedText(this.draft, text);
+      safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+    });
   }
 
   private resolvedCopilotTarget(): NativeSessionCopilotTarget | undefined {
@@ -2085,6 +2139,7 @@ ${JSON.stringify(
           this.caughtUp = false;
           clearTimeout(this.timer);
           this.inventoryRevision++;
+          if (this.voiceDictation.active) this.voiceDictation.cancel();
         }
       });
       if (this.connected) void this.connect();
@@ -3855,6 +3910,10 @@ ${JSON.stringify(
               ${renderComposerAttachmentStrip(this.newSessionAttachments ?? [], (id) =>
                 this.removeDraftAttachment(id, true),
               )}
+              ${renderVoiceDictationBar({
+                controller: this.voiceDictation,
+                target: 'new-prompt',
+              })}
               <textarea
                 data-testid="native-prompt"
                 rows="7"
@@ -4039,6 +4098,14 @@ ${JSON.stringify(
                 onTrigger: () =>
                   this.triggerFilePicker('[data-testid="native-new-attachment-input"]'),
                 onFiles: (files) => this.addDraftFiles(files, true),
+              })}
+              ${renderVoiceDictationButton({
+                supported: isBrowserVoiceDictationSupported(this.voiceSttCapability),
+                controller: this.voiceDictation,
+                target: 'new-prompt',
+                disabled: this.busy || !this.connected,
+                testId: 'native-new-voice-dictate',
+                onStart: () => this.startVoiceDictation('new-prompt'),
               })}
             </div>
           </section>`
@@ -4271,6 +4338,10 @@ ${JSON.stringify(
                           ${this.slashNotice}
                         </p>`
                       : nothing}
+                    ${renderVoiceDictationBar({
+                      controller: this.voiceDictation,
+                      target: 'draft',
+                    })}
                     <label
                       >Message<textarea
                         data-testid="native-message"
@@ -4361,6 +4432,14 @@ ${JSON.stringify(
                         onTrigger: () =>
                           this.triggerFilePicker('[data-testid="native-attachment-input"]'),
                         onFiles: (files) => this.addDraftFiles(files, false),
+                      })}
+                      ${renderVoiceDictationButton({
+                        supported: isBrowserVoiceDictationSupported(this.voiceSttCapability),
+                        controller: this.voiceDictation,
+                        target: 'draft',
+                        disabled: !this.inputAllowed || !this.connected || this.busy,
+                        testId: 'native-voice-dictate',
+                        onStart: () => this.startVoiceDictation('draft'),
                       })}
                       <button
                         data-testid="native-stop"

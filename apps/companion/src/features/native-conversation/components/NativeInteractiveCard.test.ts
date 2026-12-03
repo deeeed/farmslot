@@ -14,6 +14,7 @@ import type {
   InteractiveMediaItem,
   InteractiveNavigateCard,
   InteractiveReviewGateCard,
+  InteractiveVisualCard,
 } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
@@ -57,6 +58,12 @@ mock.module('react-native', {
     Text: primitive('span'),
     TextInput: primitive('input'),
     View: primitive('div'),
+  },
+});
+mock.module('react-native-webview', {
+  namedExports: {
+    WebView: ({ testID }: { testID?: string }) =>
+      React.createElement('div', { 'data-testid': testID ?? 'mock-webview' }),
   },
 });
 mock.module('../../../components/ArtifactImage', {
@@ -531,4 +538,51 @@ test('renders confirm card with visibly distinct Confirm/Cancel verbs and saniti
     swappedMarkup,
     /companion-interactive-confirm-cancel-10b:0[^>]*><span>Cancel<\/span>/,
   );
+});
+
+test('renders visual card via NativeVisualCard, keeps visible when superseded/submitted, and collapses on dismiss', async () => {
+  const { NativeInteractiveCard } = await loadNativeInteractiveCard();
+  const card: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-1',
+    title: 'Architecture Explainer',
+    summary: 'Sandboxed SVG diagram.',
+    html: '<div id="arch"><p>Node A -> Node B</p></div>',
+    height: 320,
+    annotatable: true,
+  };
+
+  const openMarkup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '11:0',
+    }),
+  );
+  assert.match(openMarkup, /VISUAL/);
+  assert.match(openMarkup, /Architecture Explainer/);
+  assert.match(openMarkup, /companion-visual-webview-11:0/);
+
+  // Stays viewable even when superseded by a later turn or after sending annotations.
+  const supersededMarkup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '11:0',
+      superseded: true,
+      receipt: { phase: 'submitted', summary: '1 annotation' },
+    }),
+  );
+  assert.match(supersededMarkup, /companion-visual-webview-11:0/);
+  assert.match(supersededMarkup, /SENT · 1 annotation/);
+
+  // Explicit dismissed receipt collapses to compact dismissed card.
+  const dismissedMarkup = renderToStaticMarkup(
+    React.createElement(NativeInteractiveCard, {
+      card,
+      cardKey: '11:0',
+      receipt: { phase: 'dismissed' },
+    }),
+  );
+  assert.match(dismissedMarkup, /DISMISSED/);
+  assert.doesNotMatch(dismissedMarkup, /companion-visual-webview-11:0/);
 });

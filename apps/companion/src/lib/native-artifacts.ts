@@ -1,40 +1,12 @@
 import {
   type InteractiveCardEnvelope,
-  type InteractiveCardKindSpec,
   type InteractiveCardReceipt,
   type NativeInteractiveCard,
   parseInteractiveCards,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 
-/**
- * Forward-compatible spec for future `visual` interactive cards so the Companion artifacts
- * sheet automatically indexes them alongside all built-in card kinds.
- */
-export interface InteractiveVisualArtifactCard extends InteractiveCardEnvelope {
-  kind: 'visual';
-  subtitle?: string;
-  summary?: string;
-  format?: string;
-}
-
-export type ConversationArtifactCard = NativeInteractiveCard | InteractiveVisualArtifactCard;
-
-export const VISUAL_ARTIFACT_KIND_SPEC: InteractiveCardKindSpec<InteractiveVisualArtifactCard> = {
-  kind: 'visual',
-  parse(raw, envelope) {
-    const subtitle = typeof raw.subtitle === 'string' ? raw.subtitle.trim() : undefined;
-    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : undefined;
-    const format = typeof raw.format === 'string' ? raw.format.trim() : undefined;
-    return {
-      ...envelope,
-      kind: 'visual',
-      ...(subtitle ? { subtitle } : {}),
-      ...(summary ? { summary } : {}),
-      ...(format ? { format } : {}),
-    };
-  },
-};
+export type ConversationArtifactCard = NativeInteractiveCard;
 
 export interface ConversationArtifactItem {
   id: string;
@@ -130,7 +102,7 @@ export function summarizeArtifactCard(card: ConversationArtifactCard): string {
       return `${filesChanged} ${filesChanged === 1 ? 'file' : 'files'} · +${additions} −${deletions}`;
     }
     case 'visual': {
-      return card.summary ?? card.subtitle ?? card.detail ?? 'Visual artifact';
+      return card.summary ?? card.detail ?? 'Visual artifact';
     }
     default: {
       const fallback = card as InteractiveCardEnvelope;
@@ -145,8 +117,6 @@ const parsedEntryArtifactsCache = new WeakMap<
     text: string;
     cards: Array<{
       index: number;
-      receiptIndex: number;
-      isVisual: boolean;
       card: ConversationArtifactCard;
     }>;
   }
@@ -155,19 +125,11 @@ const parsedEntryArtifactsCache = new WeakMap<
 function parseEntryCards(entry: NativeTimelineEntry) {
   const cached = parsedEntryArtifactsCache.get(entry);
   if (cached && cached.text === entry.text) return cached.cards;
-  const segments = parseInteractiveCards(entry.text, [VISUAL_ARTIFACT_KIND_SPEC]);
-  let builtinCardIndex = 0;
-  const cards: Array<{
-    index: number;
-    receiptIndex: number;
-    isVisual: boolean;
-    card: ConversationArtifactCard;
-  }> = [];
+  const segments = parseInteractiveCards(entry.text);
+  const cards: Array<{ index: number; card: ConversationArtifactCard }> = [];
   for (const segment of segments) {
     if (segment.type !== 'card') continue;
-    const isVisual = segment.card.kind === 'visual';
-    const receiptIndex = isVisual ? segment.index : builtinCardIndex++;
-    cards.push({ index: segment.index, receiptIndex, isVisual, card: segment.card });
+    cards.push({ index: segment.index, card: segment.card });
   }
   parsedEntryArtifactsCache.set(entry, { text: entry.text, cards });
   return cards;
@@ -189,17 +151,11 @@ export function extractConversationArtifacts(
 
   for (const entry of entries) {
     if (entry.kind !== 'assistant' || !entry.text) continue;
-    // Built-in card renderers parse without VISUAL_ARTIFACT_KIND_SPEC, so index receipts by
-    // built-in card order to stay aligned when a visual fence appears before a built-in card.
     for (const parsed of parseEntryCards(entry)) {
-      const cardKey = parsed.isVisual
-        ? sessionScope
-          ? `${sessionScope}:${entry.key}:visual:${parsed.index}`
-          : `${entry.key}:visual:${parsed.index}`
-        : sessionScope
-          ? `${sessionScope}:${entry.key}:${parsed.receiptIndex}`
-          : `${entry.key}:${parsed.receiptIndex}`;
-      const receipt = parsed.isVisual ? undefined : cardReceipts?.[cardKey];
+      const cardKey = sessionScope
+        ? `${sessionScope}:${entry.key}:${parsed.index}`
+        : `${entry.key}:${parsed.index}`;
+      const receipt = cardReceipts?.[cardKey];
       items.push({
         id: `${entry.key}:${parsed.index}`,
         entryKey: entry.key,

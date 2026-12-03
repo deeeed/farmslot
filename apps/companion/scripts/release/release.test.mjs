@@ -54,19 +54,29 @@ globalThis.fetch=async(url,options)=>{
  fs.writeFileSync(process.env.RELEASE_TEST_STORE,JSON.stringify(s));return new Response(JSON.stringify(body));
 };\n`,
   );
+  const easStubBody = `const fs=require('node:fs');const args=process.argv.slice(2);
+const binName=require('node:path').basename(process.argv[1]);
+fs.appendFileSync(process.env.RELEASE_TEST_LOG,JSON.stringify({bin:binName,args})+'\\n');
+if(binName==='npx'){
+  if(args[0]!=='--yes'||!(args[1]||'').startsWith('eas-cli@')){console.error('unexpected npx args: '+args.join(' '));process.exit(2);}
+  console.error('★ eas-cli@28.0.0 is now available.');
+}
+if(args.includes('build')||args.includes('build:list')){const pIdx=args.indexOf('--platform');const platform=(pIdx>=0?args[pIdx+1]:'android').toUpperCase();const status=process.env.RELEASE_TEST_BUILD_STATUS||'FINISHED';console.log(JSON.stringify([{id:'returned-'+platform.toLowerCase()+'-build-id',status,platform,buildProfile:'production',distribution:'STORE',appBuildVersion:'15'}]));}
+if(args.includes('submit')){if(process.env.RELEASE_TEST_SUBMIT_FAIL)process.exit(9);const pIdx=args.indexOf('--platform');if(pIdx>=0&&args[pIdx+1]==='android'){const s=JSON.parse(fs.readFileSync(process.env.RELEASE_TEST_STORE));s.internal={releases:[{status:'completed',versionCodes:['15']}]};fs.writeFileSync(process.env.RELEASE_TEST_STORE,JSON.stringify(s));}}
+`;
+  writeFileSync(path.join(bin, 'npx'), `#!/usr/bin/env node\n${easStubBody}`, { mode: 0o755 });
+  writeFileSync(path.join(bin, 'custom-eas'), `#!/usr/bin/env node\n${easStubBody}`, {
+    mode: 0o755,
+  });
   writeFileSync(
     path.join(bin, 'yarn'),
     `#!/usr/bin/env node
-const fs=require('node:fs');const args=process.argv.slice(2);
-fs.appendFileSync(process.env.RELEASE_TEST_LOG,JSON.stringify({args})+'\\n');
-const yarnArgs=args.slice(0,args.findIndex(arg=>arg.startsWith('eas-cli@')));
-if(args[0]==='dlx'&&!yarnArgs.includes('-q')&&!yarnArgs.includes('--quiet'))console.log('➤ YN0000: · Yarn 4.5.3 install report');
-if(args.includes('build')||args.includes('build:list')){const pIdx=args.indexOf('--platform');const platform=(pIdx>=0?args[pIdx+1]:'android').toUpperCase();const status=process.env.RELEASE_TEST_BUILD_STATUS||'FINISHED';console.log(JSON.stringify([{id:'returned-'+platform.toLowerCase()+'-build-id',status,platform,buildProfile:'production',distribution:'STORE',appBuildVersion:'15'}]));}
-if(args.includes('submit')){if(process.env.RELEASE_TEST_SUBMIT_FAIL)process.exit(9);const pIdx=args.indexOf('--platform');if(pIdx>=0&&args[pIdx+1]==='android'){const s=JSON.parse(fs.readFileSync(process.env.RELEASE_TEST_STORE));s.internal={releases:[{status:'completed',versionCodes:['15']}]};fs.writeFileSync(process.env.RELEASE_TEST_STORE,JSON.stringify(s));}}
+console.error('unexpected yarn invocation: ' + process.argv.slice(2).join(' '));
+process.exit(1);
 `,
     { mode: 0o755 },
   );
-  const run = (args = [], extra = {}) => {
+  const run = (args = [], extra = {}, options = {}) => {
     const env = {
       ...process.env,
       PATH: bin + path.delimiter + process.env.PATH,
@@ -74,17 +84,21 @@ if(args.includes('submit')){if(process.env.RELEASE_TEST_SUBMIT_FAIL)process.exit
       FARMSLOT_PLAY_SERVICE_ACCOUNT_KEY: key,
       RELEASE_TEST_LOG: log,
       RELEASE_TEST_STORE: store,
-      ...extra,
     };
     delete env.NODE_TEST_CONTEXT;
+    delete env.EAS_CLI_BIN;
+    delete env.EAS_CLI_VERSION;
+    Object.assign(env, extra);
     return spawnSync('/bin/bash', [path.join(app, 'scripts/release/release.sh'), ...args], {
       env,
       encoding: 'utf8',
-      timeout: 4000,
+      timeout: 15000,
+      ...options,
     });
   };
   return {
     root,
+    bin,
     run,
     calls: () =>
       readFileSync(log, 'utf8')
@@ -101,11 +115,73 @@ test('default dry run shows production Android and both test tracks without call
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Variant: production/);
   assert.match(result.stdout, /Platform: android/);
-  assert.match(result.stdout, /build --platform android --profile production --non-interactive/);
-  assert.match(result.stdout, /submit --platform android --profile production --id/);
+  assert.match(
+    result.stdout,
+    /npx --yes eas-cli@18\.13\.0 build --platform android --profile production --non-interactive/,
+  );
+  assert.match(
+    result.stdout,
+    /npx --yes eas-cli@18\.13\.0 update --platform android --channel production --environment production/,
+  );
+  assert.match(
+    result.stdout,
+    /npx --yes eas-cli@18\.13\.0 submit --platform android --profile production --id/,
+  );
+  assert.doesNotMatch(result.stdout, /yarn dlx/);
   assert.match(result.stdout, /promote/);
   assert.doesNotMatch(result.stdout, /--platform ios/);
   assert.equal(f.store().sequence, 0);
+});
+
+test('EAS_CLI_VERSION and EAS_CLI_BIN override the default npx eas-cli invocation', (t) => {
+  const f = fixture(t);
+  const versionDry = f.run(['--platform', 'ios', '--skip-update'], {
+    EAS_CLI_VERSION: '19.0.1',
+  });
+  assert.equal(versionDry.status, 0, versionDry.stderr);
+  assert.match(
+    versionDry.stdout,
+    /npx --yes eas-cli@19\.0\.1 build --platform ios --profile production --non-interactive/,
+  );
+  assert.doesNotMatch(versionDry.stdout, /eas-cli@18\.13\.0|yarn dlx/);
+
+  const versionExec = f.run(['--platform', 'ios', '--skip-update', '--execute'], {
+    EAS_CLI_VERSION: '19.0.1',
+  });
+  assert.equal(versionExec.status, 0, versionExec.stderr);
+  const versionCalls = f.calls().filter((entry) => entry.bin);
+  assert.equal(versionCalls.length, 1);
+  assert.equal(versionCalls[0].bin, 'npx');
+  assert.deepEqual(versionCalls[0].args.slice(0, 3), ['--yes', 'eas-cli@19.0.1', 'build']);
+
+  const customBin = path.join(f.bin, 'custom-eas');
+  const binDry = f.run(['--platform', 'ios', '--skip-update'], {
+    EAS_CLI_VERSION: '19.0.1',
+    EAS_CLI_BIN: customBin,
+  });
+  assert.equal(binDry.status, 0, binDry.stderr);
+  assert.match(binDry.stdout, /custom-eas build --platform ios --profile production/);
+  assert.doesNotMatch(binDry.stdout, /npx --yes|eas-cli@|yarn dlx/);
+
+  const binExec = f.run(['--platform', 'ios', '--submit', '--skip-update', '--execute'], {
+    EAS_CLI_BIN: customBin,
+  });
+  assert.equal(binExec.status, 0, binExec.stderr);
+  const calls = f.calls().filter((entry) => entry.bin === 'custom-eas');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].args[0], 'build');
+  assert.equal(calls[1].args[0], 'submit');
+  assert.ok(calls[1].args.includes('returned-ios-build-id'));
+
+  const relativeBinExec = f.run(
+    ['--platform', 'ios', '--skip-update', '--execute'],
+    { EAS_CLI_BIN: './bin/custom-eas' },
+    { cwd: f.root },
+  );
+  assert.equal(relativeBinExec.status, 0, relativeBinExec.stderr);
+  const relativeCalls = f.calls().filter((entry) => entry.bin === 'custom-eas');
+  assert.equal(relativeCalls.length, 3);
+  assert.equal(relativeCalls[2].args[0], 'build');
 });
 
 test('real script with stubbed EAS and Play uploads once, promotes the returned version and verifies both tracks', (t) => {

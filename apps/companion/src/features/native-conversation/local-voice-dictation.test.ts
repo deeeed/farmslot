@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { GatewayCompressedRecordingConfig } from './gateway-voice-dictation';
 import {
   buildDictationTempFilename,
   buildDictationWaveformBars,
@@ -51,7 +52,7 @@ function createHarness(overrides?: {
     message: 'Whisper Tiny English is ready for on-device transcription.',
   };
 
-  const startedConfigs: DictationRecordingConfig[] = [];
+  const startedConfigs: Array<DictationRecordingConfig | GatewayCompressedRecordingConfig> = [];
   let stopCount = 0;
   let permissionCalls = 0;
   const deletedFiles: string[] = [];
@@ -82,7 +83,7 @@ function createHarness(overrides?: {
   };
 
   const recorder = {
-    startRecording: async (config: DictationRecordingConfig) => {
+    startRecording: async (config: DictationRecordingConfig | GatewayCompressedRecordingConfig) => {
       startedConfigs.push(config);
     },
     stopRecording: async (): Promise<DictationRecordingResult> => {
@@ -855,4 +856,95 @@ test('dictation configures Android voiceRecognition audioSource, maps v4 start e
   await permDenied.session.start();
   assert.equal(permDenied.session.getState().phase, 'permission_denied');
   assert.match(permDenied.session.getState().statusMessage ?? '', /Microphone permission/i);
+});
+
+test('gateway compressed mode records AAC without Sherpa model, transcribes via gateway, and cleans up temp file', async () => {
+  let gatewayTranscribedUri = '';
+  let localTranscribeCalled = false;
+  const gatewayHarness = createHarness({
+    context: {
+      voiceEngineMode: 'gateway',
+      gatewayMaxDurationSec: 60,
+    },
+    deps: {
+      getRuntimeState: async () => ({
+        available: false,
+        message: 'Sherpa native runtime missing on this device.',
+      }),
+      getModelState: async () => ({
+        model: { id: 'whisper-tiny-en', name: 'Whisper Tiny English' },
+        status: 'not_downloaded',
+        source: 'managed',
+        progress: null,
+        message: 'Not downloaded',
+      }),
+      getRecorder: () => ({
+        startRecording: async (config) => {
+          gatewayHarness.startedConfigs.push(config);
+        },
+        stopRecording: async () => {
+          const filename = gatewayHarness.startedConfigs.at(-1)?.filename ?? 'clip';
+          return {
+            compression: {
+              compressedFileUri: `file:///docs/${filename}.m4a`,
+              mimeType: 'audio/mp4',
+              size: 16_384,
+            },
+          };
+        },
+      }),
+      transcribe: async () => {
+        localTranscribeCalled = true;
+        return { status: 'error', transcript: '', message: 'should not call local transcribe' };
+      },
+      transcribeGateway: async (rec) => {
+        gatewayTranscribedUri = rec?.compression?.compressedFileUri ?? '';
+        return {
+          status: 'transcript_ready',
+          transcript: 'run the integration suite',
+          message: 'Transcribed via gateway.',
+        };
+      },
+    },
+  });
+
+  await gatewayHarness.session.initialize();
+  await gatewayHarness.session.start();
+  assert.equal(gatewayHarness.session.getState().phase, 'recording');
+  assert.equal(gatewayHarness.startedConfigs.length, 1);
+  const cfg = gatewayHarness.startedConfigs[0] as GatewayCompressedRecordingConfig;
+  assert.equal(cfg.output.primary.enabled, false);
+  assert.equal(cfg.output.compressed.enabled, true);
+  assert.equal(cfg.output.compressed.format, 'aac');
+  assert.equal(cfg.maxDurationMs, 60_000);
+
+  await gatewayHarness.session.stop(false);
+  assert.equal(gatewayHarness.session.getState().phase, 'idle');
+  assert.equal(localTranscribeCalled, false);
+  assert.match(gatewayTranscribedUri, /\.m4a$/);
+  assert.deepEqual(gatewayHarness.appliedDrafts, ['run the integration suite']);
+  assert.deepEqual(gatewayHarness.deletedFiles, [gatewayTranscribedUri]);
+
+  // Unavailable gateway reason fails cleanly before opening microphone
+  const unavailableHarness = createHarness({
+    context: {
+      voiceEngineMode: 'gateway',
+      gatewayUnavailableReason: 'Gateway voice dictation is disabled on this server.',
+    },
+  });
+  await unavailableHarness.session.start();
+  assert.equal(unavailableHarness.session.getState().phase, 'error');
+  assert.equal(unavailableHarness.startedConfigs.length, 0);
+  assert.match(unavailableHarness.session.getState().statusMessage ?? '', /disabled/i);
+
+  // Compressed temp files are recognized for abandoned-file sweep
+  assert.equal(isAbandonedDictationAudioFile(`${DICTATION_TEMP_FILE_PREFIX}100-1.m4a`, null), true);
+  assert.equal(isAbandonedDictationAudioFile(`${DICTATION_TEMP_FILE_PREFIX}100-1.aac`, null), true);
+  assert.equal(
+    isAbandonedDictationAudioFile(
+      `${DICTATION_TEMP_FILE_PREFIX}100-1.m4a`,
+      `${DICTATION_TEMP_FILE_PREFIX}100-1`,
+    ),
+    false,
+  );
 });

@@ -134,6 +134,7 @@ test('extractConversationArtifacts derives every supported interactive card kind
           kind: 'visual',
           title: 'Fleet Architecture Map',
           summary: 'Gateway -> Nodes -> Simulators topology',
+          html: '<section><h1>Fleet</h1></section>',
         }),
       ].join('\n\n'),
       'c3',
@@ -176,13 +177,18 @@ test('extractConversationArtifacts derives every supported interactive card kind
   assert.match(drawerMarkup, /Dispatched/);
 });
 
-test('visual card before a built-in card keeps built-in receipt key aligned with transcript renderer', () => {
+test('visual card before another card shares canonical built-in segment indexes with transcript receipts', () => {
   const entries = nativeTimeline(
     [
       assistantEvent(
         10,
         [
-          cardFence({ kind: 'visual', title: 'Overview Diagram', summary: 'Visual first' }),
+          cardFence({
+            kind: 'visual',
+            title: 'Overview Diagram',
+            summary: 'Visual first',
+            html: '<div>Diagram</div>',
+          }),
           cardFence({
             kind: 'confirm',
             title: 'Apply migration',
@@ -195,7 +201,7 @@ test('visual card before a built-in card keeps built-in receipt key aligned with
     { includeThinking: true },
   );
   const receipts = new Map<string, InteractiveCardReceipt>([
-    ['local:sess-art:10:0', { phase: 'submitted', summary: 'Confirmed' }],
+    ['local:sess-art:10:1', { phase: 'submitted', summary: 'Confirmed' }],
   ]);
   const artifacts = extractConversationArtifacts(entries, {
     sessionScope: 'local:sess-art',
@@ -203,10 +209,11 @@ test('visual card before a built-in card keeps built-in receipt key aligned with
   });
   assert.equal(artifacts.length, 2);
   assert.equal(artifacts[0]!.kind, 'visual');
+  assert.equal(artifacts[0]!.cardKey, 'local:sess-art:10:0');
   assert.equal(artifacts[0]!.receiptLabel, undefined);
   assert.equal(artifacts[1]!.kind, 'confirm');
+  assert.equal(artifacts[1]!.cardKey, 'local:sess-art:10:1');
   assert.equal(artifacts[1]!.receiptLabel, 'Sent');
-  assert.equal(artifacts[1]!.cardKey, 'local:sess-art:10:0');
 });
 
 test('header renders display mode toggle and shows Artifacts (N) badge only when N > 0', () => {

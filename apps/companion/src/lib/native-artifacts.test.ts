@@ -79,6 +79,7 @@ test('Companion extractConversationArtifacts derives all interactive card types 
           kind: 'visual',
           title: 'Pipeline Diagram',
           summary: 'Build -> Test -> Deploy stages',
+          html: '<section><h1>Pipeline</h1></section>',
         }),
       ].join('\n\n'),
     },

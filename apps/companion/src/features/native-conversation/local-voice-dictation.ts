@@ -41,6 +41,7 @@ export interface LocalVoiceMicButtonInput {
   attachModalOpen: boolean;
   needsModelSetup: boolean;
   runtimeUnavailable: boolean;
+  voiceEngineMode?: 'gateway' | 'device';
 }
 
 export interface LocalVoiceMicButtonState {
@@ -96,17 +97,31 @@ export function buildDictationTempFilename(nowMs: number, operationId: number): 
   return `${DICTATION_TEMP_FILE_PREFIX}${Math.max(0, Math.floor(nowMs))}-${Math.max(0, Math.floor(operationId))}`;
 }
 
+export const DICTATION_TEMP_FILE_EXTENSIONS = [
+  '.wav',
+  '.m4a',
+  '.aac',
+  '.opus',
+  '.ogg',
+  '.webm',
+] as const;
+
 /**
- * Identify abandoned temp WAV files created by Companion local voice dictation.
+ * Identify abandoned temp dictation audio files created by Companion voice dictation
+ * (both on-device PCM WAV and gateway-compressed AAC/M4A/Opus clips).
  */
 export function isAbandonedDictationAudioFile(
   filename: string,
   activeBaseFilename?: string | null,
 ): boolean {
-  if (!filename.startsWith(DICTATION_TEMP_FILE_PREFIX) || !filename.endsWith('.wav')) {
+  if (!filename.startsWith(DICTATION_TEMP_FILE_PREFIX)) {
     return false;
   }
-  if (activeBaseFilename && filename === `${activeBaseFilename}.wav`) {
+  const matchedExt = DICTATION_TEMP_FILE_EXTENSIONS.find((ext) => filename.endsWith(ext));
+  if (!matchedExt) {
+    return false;
+  }
+  if (activeBaseFilename && filename === `${activeBaseFilename}${matchedExt}`) {
     return false;
   }
   return true;
@@ -280,6 +295,17 @@ export function resolveLocalVoiceMicButtonState(
       needsSetup: true,
       accessibilityLabel: 'Dictate message (voice model setup required)',
       accessibilityHint: 'Shows inline download action for the on-device voice model',
+    };
+  }
+
+  if (input.voiceEngineMode === 'gateway') {
+    return {
+      disabled: false,
+      active: false,
+      busy: false,
+      needsSetup: false,
+      accessibilityLabel: 'Dictate message via gateway',
+      accessibilityHint: 'Records compressed speech and transcribes via the paired gateway',
     };
   }
 
