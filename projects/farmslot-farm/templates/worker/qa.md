@@ -3,6 +3,7 @@ id: qa/default
 title: Farmslot runtime validation
 flow: qa
 platforms: [cli, web, ios, android]
+postRunDebrief: true
 ---
 
 # Farmslot QA checklist
