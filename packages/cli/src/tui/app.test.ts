@@ -4,11 +4,17 @@ import test from 'node:test';
 import { render } from 'ink-testing-library';
 import { createElement } from 'react';
 
-import { type EventFrame, Methods, type NativeSessionInfo } from '@farmslot/protocol';
+import {
+  type CopilotRuntimeSession,
+  type EventFrame,
+  Methods,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 
+import { runTuiShell } from '../commands/tui.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
-import { App } from './app.js';
+import { App, type ChatLaunchRequest, type Surface } from './app.js';
 
 function fakeConnection(
   extraResponses: Record<string, unknown> = {},
@@ -69,6 +75,94 @@ function fakeConnection(
   return connection;
 }
 
+function makeNativeSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'lead',
+    generation: 'g1',
+    hostPid: 1,
+    runner: 'claude',
+    nativeSessionId: 'ns-1',
+    ownerPrincipalId: 'arthur',
+    executionNodeId: 'local',
+    accountContextId: 'native-local:arthur',
+    cwd: '/dev/farmslot',
+    executable: 'claude',
+    version: '1.0.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+    ...overrides,
+  };
+}
+
+function makeStoppedCopilot(): CopilotRuntimeSession {
+  return {
+    runtimeId: 'gateway-copilot',
+    status: 'stopped',
+    runner: 'claude',
+    model: 'claude-sonnet-4-6',
+    autostart: false,
+    safetyTier: 'sandboxed',
+    checkout: {
+      path: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      dirtyPaths: [],
+    },
+    workload: {
+      severity: 'normal',
+      totals: {
+        implementation: 0,
+        review: 0,
+        reviewRework: 0,
+        ciFix: 0,
+        fullQa: 0,
+        recipe: 0,
+        prepare: 0,
+        devServer: 0,
+        copilot: 0,
+        total: 0,
+      },
+      hosts: [],
+      policy: {
+        singleton: true,
+        automaticCancellation: false,
+        automaticDispatch: false,
+        automaticFanOut: false,
+      },
+    },
+    lastDelivery: {
+      id: 'del-1',
+      state: 'idle',
+      requestedAt: '2026-12-03T00:00:00Z',
+    },
+    updatedAt: '2026-12-03T00:00:00Z',
+    dangerousLaunch: {
+      fingerprint: 'fp-1',
+      typedPhrase: 'RUN DANGEROUS COPILOT',
+      warning: 'Dangerous mode grants unrestricted tool execution.',
+      checkout: '/dev/farmslot',
+      branch: 'main',
+      head: 'abc1234',
+      dirtyFileCount: 0,
+      runner: 'claude',
+      model: 'claude-sonnet-4-6',
+      safetyTier: 'dangerous',
+    },
+  };
+}
+
 async function waitForFrame(
   lastFrame: () => string | undefined,
   pattern: RegExp,
@@ -109,71 +203,194 @@ test('App switches to the backlog surface on "2"', async () => {
   unmount();
 });
 
-test('App attaches embedded ChatApp from 8:chat and returns to tui on Ctrl+C without closing connection', async () => {
-  const session: NativeSessionInfo = {
-    id: '11111111-1111-4111-8111-111111111111',
-    name: 'lead',
-    generation: 'g1',
-    hostPid: 1,
-    runner: 'claude',
-    nativeSessionId: 'ns-1',
-    ownerPrincipalId: 'arthur',
-    executionNodeId: 'local',
-    accountContextId: 'native-local:arthur',
-    cwd: '/dev/farmslot',
-    executable: 'claude',
-    version: '1.0.0',
-    mode: 'default',
-    accountMode: 'native',
-    state: 'idle',
-    capabilities: {
-      modes: ['default'],
-      streaming: true,
-      tools: true,
-      approvals: true,
-      questions: true,
-      interrupt: true,
-      resume: true,
-    },
-  };
+test('App 8:chat pins Co-Pilot at top and hands off selected session or "n" new session cleanly via onLaunchChat', async () => {
+  const session = makeNativeSession({ name: 'release-validation-lead' });
+  const copilot = makeStoppedCopilot();
   const connection = fakeConnection({
     [Methods.NATIVE_SESSION_LIST]: { sessions: [session] },
     [Methods.NATIVE_SESSION_CATALOG]: { runners: [], contexts: [] },
-    [Methods.NATIVE_SESSION_SUBSCRIBE]: {
-      subscriptionId: 'sub-1',
-      kind: 'reset',
-      cursor: {
-        executionNodeId: 'local',
-        hostGeneration: 'h1',
-        sessionId: session.id,
-        generation: session.generation,
-        sequence: 0,
-      },
-      snapshot: {
-        session,
-        events: [],
-        cursor: 0,
-        hasMore: false,
-        commands: [],
-        pendingRequests: [],
-        historyBefore: 0,
-        truncated: false,
-      },
-    },
-    [Methods.NATIVE_SESSION_UNSUBSCRIBE]: { ok: true },
+    [Methods.COPILOT_STATUS]: { session: copilot },
   });
-  const { lastFrame, stdin, unmount } = render(
-    createElement(App, { connection, gatewayUrl: 'ws://test:1' }),
+
+  // 1. Selecting a session via Enter hands off to pi-tui with Co-Pilot pinned first.
+  const launched: ChatLaunchRequest[] = [];
+  const first = render(
+    createElement(App, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      onLaunchChat: (req) => launched.push(req),
+    }),
   );
-  await waitForFrame(lastFrame, /demo-ff-1/u);
-  stdin.write('8');
-  await waitForFrame(lastFrame, /lead/u);
-  stdin.write('\r');
-  await waitForFrame(lastFrame, /Ctrl\+O:mode/u);
-  // Ctrl+C detaches from embedded chat back to farmslot tui without closing connection.
-  stdin.write('\x03');
-  const backFrame = await waitForFrame(lastFrame, /8:chat/u);
-  assert.match(backFrame, /8:chat/u);
+  await waitForFrame(first.lastFrame, /demo-ff-1/u);
+  first.stdin.write('8');
+  const chatFrame = await waitForFrame(first.lastFrame, /release-validation-lead/u);
+  assert.match(chatFrame, /\[copilot\]/u);
+  assert.match(chatFrame, /copilot · stopped/u);
+  assert.match(chatFrame, /n:new session/u);
+
+  // Move down from pinned Co-Pilot to `release-validation-lead` and press Enter.
+  first.stdin.write('\x1b[B');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  first.stdin.write('\r');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(launched.length, 1);
+  assert.equal(launched[0]!.returnSurface, 'chat');
+  assert.equal(launched[0]!.initialSession?.id, session.id);
+  assert.equal(launched[0]!.copilot?.runtimeId, copilot.runtimeId);
   assert.equal(connection.closed, false);
-  unmount();
+  first.unmount();
+
+  // 2. Pressing 'n' on 8:chat requests a new-session handoff.
+  const launchedNew: ChatLaunchRequest[] = [];
+  const second = render(
+    createElement(App, {
+      connection,
+      gatewayUrl: 'ws://test:1',
+      initialSurface: 'chat',
+      onLaunchChat: (req) => launchedNew.push(req),
+    }),
+  );
+  await waitForFrame(second.lastFrame, /release-validation-lead/u);
+  second.stdin.write('n');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(launchedNew.length, 1);
+  assert.equal(launchedNew[0]!.returnSurface, 'chat');
+  assert.equal(launchedNew[0]!.initialCreateNew, true);
+  assert.equal(connection.closed, false);
+  second.unmount();
+});
+
+test('runTuiShell unmounts Ink, launches pi-tui chat, and remounts Ink on return surface after detach without closing connection', async () => {
+  const session = makeNativeSession();
+  const connection = fakeConnection();
+  const lifecycle: string[] = [];
+  const surfacesMounted: Surface[] = [];
+  let mountCount = 0;
+
+  await runTuiShell(connection, 'ws://test:1', {
+    async renderApp({ initialSurface, onLaunchChat }) {
+      mountCount += 1;
+      surfacesMounted.push(initialSurface);
+      lifecycle.push(`ink:mount:${initialSurface}`);
+      if (mountCount === 1) {
+        onLaunchChat({
+          returnSurface: 'chat',
+          initialSession: session,
+          sessions: [session],
+          slotBySessionKey: new Map(),
+        });
+      }
+      lifecycle.push(`ink:unmount:${initialSurface}`);
+    },
+    async launchChat(opts) {
+      lifecycle.push(`pi-tui:start:${opts.initialSession?.id ?? 'picker'}`);
+      assert.equal(opts.gatewayUrl, 'ws://test:1');
+      assert.equal(opts.connection, connection);
+      lifecycle.push('pi-tui:detach');
+      return { reason: 'detach' };
+    },
+  });
+
+  assert.deepEqual(surfacesMounted, ['fleet', 'chat']);
+  assert.deepEqual(lifecycle, [
+    'ink:mount:fleet',
+    'ink:unmount:fleet',
+    `pi-tui:start:${session.id}`,
+    'pi-tui:detach',
+    'ink:mount:chat',
+    'ink:unmount:chat',
+  ]);
+  assert.equal(connection.closed, false);
+});
+
+test('runTuiShell exits without remounting Ink when pi-tui exits due to SIGTERM', async () => {
+  const session = makeNativeSession();
+  const connection = fakeConnection();
+  let mountCount = 0;
+
+  await runTuiShell(connection, 'ws://test:1', {
+    async renderApp({ onLaunchChat }) {
+      mountCount += 1;
+      onLaunchChat({
+        returnSurface: 'chat',
+        initialSession: session,
+        sessions: [session],
+        slotBySessionKey: new Map(),
+      });
+    },
+    async launchChat() {
+      return { reason: 'signal', signal: 'SIGTERM' };
+    },
+  });
+
+  assert.equal(mountCount, 1);
+});
+
+test('runTuiShell preserves in-flight slot.prepare progress and running guard across chat handoffs', async () => {
+  const session = makeNativeSession();
+  const listeners = new Set<(event: EventFrame) => void>();
+  let resolvePrepare!: () => void;
+  const prepareDone = new Promise<void>((resolve) => {
+    resolvePrepare = resolve;
+  });
+  const base = fakeConnection();
+  const connection: GatewayConnection = {
+    ...base,
+    call: async <T>(method: string): Promise<T> => {
+      if (method === 'slot.prepare') {
+        await prepareDone;
+        return { ok: true } as T;
+      }
+      return base.call<T>(method);
+    },
+    onEvent(handler) {
+      listeners.add(handler);
+      return () => {
+        listeners.delete(handler);
+      };
+    },
+  };
+
+  let mountCount = 0;
+  let observedStepsAfterRemount: Array<{ name: string; detail: string }> = [];
+  let observedRunningAfterRemount = false;
+
+  await runTuiShell(connection, 'ws://test:1', {
+    async renderApp({ prepareTracker, onLaunchChat }) {
+      mountCount += 1;
+      if (mountCount === 1) {
+        prepareTracker.start('demo-ff-1');
+        onLaunchChat({
+          returnSurface: 'prepare',
+          initialSession: session,
+          sessions: [session],
+          slotBySessionKey: new Map(),
+        });
+      } else {
+        const state = prepareTracker.getState();
+        observedRunningAfterRemount = Boolean(state?.running);
+        observedStepsAfterRemount = state?.steps ?? [];
+        resolvePrepare();
+      }
+    },
+    async launchChat() {
+      // Emit a prepare step while Ink is unmounted and pi-tui owns the terminal.
+      for (const fn of listeners) {
+        fn({
+          type: 'event',
+          event: 'slot.prepare.step',
+          payload: { slotId: 'demo-ff-1', name: 'git-sync', detail: 'fetched origin/main' },
+        });
+      }
+      return { reason: 'detach' };
+    },
+  });
+
+  assert.equal(mountCount, 2);
+  assert.equal(observedRunningAfterRemount, true);
+  assert.deepEqual(observedStepsAfterRemount, [
+    { name: 'git-sync', detail: 'fetched origin/main' },
+  ]);
 });

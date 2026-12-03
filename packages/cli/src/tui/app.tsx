@@ -28,8 +28,8 @@ import { fetchCopilotRuntime } from '../commands/chat.js';
 import { chatSessionScopeKey, isActiveNativeSession } from '../commands/chat-model.js';
 import type { GatewayConnection } from '../gateway-client.js';
 
-import { ChatApp } from './chat-app.js';
 import { buildChatPickerEntries } from './chat-view-model.js';
+import { createPrepareTracker, type PrepareState, type PrepareTracker } from './prepare-tracker.js';
 import {
   backlogViewModel,
   decisionsViewModel,
@@ -39,7 +39,7 @@ import {
   runsViewModel,
 } from './view-models.js';
 
-type Surface =
+export type Surface =
   | 'fleet'
   | 'backlog'
   | 'runs'
@@ -48,6 +48,17 @@ type Surface =
   | 'recovery'
   | 'prepare'
   | 'chat';
+
+export interface ChatLaunchRequest {
+  returnSurface: Surface;
+  initialSession?: NativeSessionInfo;
+  sessions: NativeSessionInfo[];
+  copilot?: CopilotRuntimeSession;
+  initialFocusCopilot?: boolean;
+  initialCreateNew?: boolean;
+  slotFilter?: string;
+  slotBySessionKey: ReadonlyMap<string, string>;
+}
 
 /** Short tab labels so the header stays one row on 80-col terminals. */
 const SURFACE_TABS: Array<{ id: Surface; label: string }> = [
@@ -61,14 +72,31 @@ const SURFACE_TABS: Array<{ id: Surface; label: string }> = [
   { id: 'chat', label: 'chat' },
 ];
 
-interface AppProps {
+export { createPrepareTracker, type PrepareState, type PrepareTracker };
+
+export interface AppProps {
   connection: GatewayConnection;
   gatewayUrl: string;
+  initialSurface?: Surface;
+  /** Optional shell-owned prepare tracker that survives Ink unmount/remount across chat handoffs. */
+  prepareTracker?: PrepareTracker;
+  /**
+   * Called when the operator attaches to a chat session or starts a new one so the
+   * host shell can unmount Ink, run the single `pi-tui` chat client, and remount Ink
+   * once the operator detaches.
+   */
+  onLaunchChat?: (request: ChatLaunchRequest) => void;
 }
 
-export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
+export function App({
+  connection,
+  gatewayUrl,
+  initialSurface = 'fleet',
+  prepareTracker: externalPrepareTracker,
+  onLaunchChat,
+}: AppProps): JSX.Element {
   const { exit } = useApp();
-  const [surface, setSurface] = useState<Surface>('fleet');
+  const [surface, setSurface] = useState<Surface>(initialSurface);
   const [fleet, setFleet] = useState<FleetStatus | null>(null);
   const [items, setItems] = useState<BacklogItem[]>([]);
   const [runs, setRuns] = useState<RunListRow[]>([]);
@@ -79,11 +107,23 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
   // False until the first fleet/backlog/runs snapshot lands, so the shell can
   // show a `connecting to <url>…` line instead of an empty body on startup.
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
-  const [prepare, setPrepare] = useState<{
-    slotId: string;
-    running: boolean;
-    steps: Array<{ name: string; detail: string }>;
-  } | null>(null);
+  const ownedPrepareTracker = useMemo(
+    () => (externalPrepareTracker ? null : createPrepareTracker(connection)),
+    [externalPrepareTracker, connection],
+  );
+  const prepareTracker = externalPrepareTracker ?? ownedPrepareTracker!;
+  const [prepare, setPrepare] = useState<PrepareState | null>(() => prepareTracker.getState());
+  useEffect(() => {
+    setPrepare(prepareTracker.getState());
+    const unsub = prepareTracker.subscribe((nextState, nextNotice) => {
+      setPrepare(nextState);
+      if (nextNotice) setNotice(nextNotice);
+    });
+    return () => {
+      unsub();
+      ownedPrepareTracker?.dispose();
+    };
+  }, [prepareTracker, ownedPrepareTracker]);
   const [runDetail, setRunDetail] = useState<Run | null>(null);
   const [nativeSessions, setNativeSessions] = useState<NativeSessionInfo[]>([]);
   const [copilotRuntime, setCopilotRuntime] = useState<CopilotRuntimeSession | undefined>(
@@ -92,14 +132,6 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
   const [nativeSlotByKey, setNativeSlotByKey] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
-  const [attachedChat, setAttachedChat] = useState<{
-    session?: NativeSessionInfo;
-    sessions: NativeSessionInfo[];
-    copilot?: CopilotRuntimeSession;
-    initialFocusCopilot?: boolean;
-    slotFilter?: string;
-    slotBySessionKey: ReadonlyMap<string, string>;
-  } | null>(null);
   // Invalidates in-flight run.get fetches when the pane closes or the
   // surface changes, so a late response cannot reopen a stale detail.
   const runDetailRequest = useRef(0);
@@ -140,23 +172,6 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
   useEffect(() => {
     void refresh();
     const unsubscribe = connection.onEvent((event: EventFrame) => {
-      if (event.event === 'slot.prepare.step') {
-        // Gateway payload: { requestId, slotId, name, detail } — steps announce
-        // start only; completion is the slot.prepare RPC resolving.
-        const payload = event.payload as { slotId?: string; name?: string; detail?: string };
-        setPrepare((current) =>
-          current && current.running && payload?.slotId === current.slotId
-            ? {
-                ...current,
-                steps: [
-                  ...current.steps,
-                  { name: payload.name ?? 'step', detail: payload.detail ?? '' },
-                ],
-              }
-            : current,
-        );
-        return;
-      }
       if (event.event === 'fleet.updated') {
         const payload = event.payload as { fleet?: FleetStatus };
         if (payload?.fleet) {
@@ -227,6 +242,24 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
     }
   }, [connection]);
 
+  useEffect(() => {
+    if (initialSurface === 'chat') {
+      void refreshNativeSessions();
+    }
+  }, [initialSurface, refreshNativeSessions]);
+
+  const launchChat = useCallback(
+    (request: ChatLaunchRequest) => {
+      if (!onLaunchChat) {
+        setNotice('chat handoff is unavailable in this TUI host');
+        return;
+      }
+      onLaunchChat(request);
+      exit();
+    },
+    [exit, onLaunchChat],
+  );
+
   const chatPickerEntries = useMemo(
     () =>
       buildChatPickerEntries(nativeSessions, {
@@ -259,7 +292,6 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
   }, []);
 
   useInput((input, key) => {
-    if (attachedChat) return;
     if (input === 'q' || (key.ctrl && input === 'c')) {
       // The tui command owns the connection and closes it after unmount.
       exit();
@@ -309,8 +341,9 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
           return;
         }
         setNotice('');
-        setAttachedChat({
-          session: matching.length === 1 ? matching[0] : undefined,
+        launchChat({
+          returnSurface: 'fleet',
+          initialSession: matching.length === 1 ? matching[0] : undefined,
           sessions: matching,
           slotFilter: row.slot,
           slotBySessionKey: loaded.slotBySessionKey,
@@ -319,11 +352,23 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
       return;
     }
 
+    if (surface === 'chat' && input === 'n') {
+      launchChat({
+        returnSurface: 'chat',
+        initialCreateNew: true,
+        sessions: nativeSessions,
+        copilot: copilotRuntime,
+        slotBySessionKey: nativeSlotByKey,
+      });
+      return;
+    }
+
     if (surface === 'chat' && key.return) {
       const entry = chatPickerEntries[cursor];
       if (entry) {
-        setAttachedChat({
-          session: entry.session,
+        launchChat({
+          returnSurface: 'chat',
+          initialSession: entry.session,
           sessions: nativeSessions,
           copilot: copilotRuntime,
           initialFocusCopilot: entry.isCopilot && !entry.isActive,
@@ -344,17 +389,7 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
         return;
       }
       switchTo('prepare');
-      setPrepare({ slotId: row.slot, running: true, steps: [] });
-      void (async () => {
-        try {
-          await connection.call('slot.prepare', { slotId: row.slot }, { timeoutMs: 1_800_000 });
-          setPrepare((current) => (current ? { ...current, running: false } : current));
-          setNotice(`prepare complete for ${row.slot}`);
-        } catch (err) {
-          setPrepare((current) => (current ? { ...current, running: false } : current));
-          setNotice(`prepare failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      })();
+      prepareTracker.start(row.slot);
     }
     if (key.downArrow) setCursor((c) => Math.min(c + 1, Math.max(0, rowsForSurface - 1)));
     if (key.upArrow) setCursor((c) => Math.max(0, c - 1));
@@ -517,25 +552,6 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
 
   // Set during the runs-list IIFE render below; read by the scroll hint.
   let runsWindowClipped = false;
-
-  if (attachedChat) {
-    return (
-      <ChatApp
-        connection={connection}
-        gatewayUrl={gatewayUrl}
-        initialSession={attachedChat.session}
-        sessions={attachedChat.sessions}
-        copilot={attachedChat.copilot}
-        initialFocusCopilot={attachedChat.initialFocusCopilot}
-        slotFilter={attachedChat.slotFilter}
-        slotBySessionKey={attachedChat.slotBySessionKey}
-        onDetach={() => {
-          setAttachedChat(null);
-          if (surface === 'chat') void refreshNativeSessions();
-        }}
-      />
-    );
-  }
 
   return (
     <Box flexDirection="column">
@@ -775,10 +791,12 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
 
       {surface === 'chat' && (
         <Box flexDirection="column" marginTop={1}>
-          <Text dimColor>enter:attach chat · r:refresh (Ctrl+C or /detach returns here)</Text>
+          <Text dimColor>
+            enter:attach chat · n:new session · r:refresh (Ctrl+C/D or /quit returns here)
+          </Text>
           {chatPickerEntries.length === 0 ? (
             <Text dimColor>
-              no native sessions found (create one with `farmslot chat new --name lead`)
+              no native sessions found (press `n` to create one or `farmslot chat new --name lead`)
             </Text>
           ) : (
             (() => {
@@ -792,7 +810,7 @@ export function App({ connection, gatewayUrl }: AppProps): JSX.Element {
                     color={index === cursor ? undefined : entry.isCopilot ? 'magenta' : undefined}
                   >
                     {entry.label.padEnd(18)} {entry.statusLabel.padEnd(18)}{' '}
-                    {entry.runnerModel.slice(0, 24).padEnd(24)}{' '}
+                    {entry.runnerModel.padEnd(24)}{' '}
                     {(entry.slotId ?? entry.executionNodeId).padEnd(14)} {entry.cwd}
                   </Text>
                 );

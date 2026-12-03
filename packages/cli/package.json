@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.7.0",
+    "@earendil-works/pi-tui": "^1.7.0",
     "@farmslot/adapter-sdk": "workspace:*",
     "@farmslot/agent-runtime": "workspace:*",
     "@farmslot/credential-store": "workspace:*",

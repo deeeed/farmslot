@@ -1029,25 +1029,17 @@ async function launchChatTui(
       }
     }
 
-    const [{ render }, { ChatApp }, react] = await Promise.all([
-      import('ink'),
-      import('../tui/chat-app.js'),
-      import('react'),
-    ]);
-    const instance = render(
-      react.createElement(ChatApp, {
-        connection,
-        gatewayUrl: ctx.target.url,
-        initialSession,
-        sessions,
-        copilot,
-        initialFocusCopilot,
-        executionNodeId: options.node,
-        slotBySessionKey,
-      }),
-      { exitOnCtrlC: false },
-    );
-    await instance.waitUntilExit();
+    const { runChatTui } = await import('../tui/chat-pi-tui.js');
+    await runChatTui({
+      connection,
+      gatewayUrl: ctx.target.url,
+      initialSession,
+      sessions,
+      copilot,
+      initialFocusCopilot,
+      executionNodeId: options.node,
+      slotBySessionKey,
+    });
   } finally {
     // Closing the terminal client NEVER stops the gateway-owned runner session.
     connection.close();

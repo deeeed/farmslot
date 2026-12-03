@@ -3402,6 +3402,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@earendil-works/pi-tui@npm:^1.7.0":
+  version: 1.7.0
+  resolution: "@earendil-works/pi-tui@npm:1.7.0"
+  dependencies:
+    get-east-asian-width: "npm:1.6.0"
+    marked: "npm:18.0.11"
+    marked-cjk-friendly: "npm:0.1.2"
+  checksum: 10c0/25563fca45d7fe3658d23c6a6f6db57012e32f8c7eaead9bf1683e3978d27226ccaff6ca7041076ce0ce96359e69cec243a4ef88a81a7071aec1466bab894648
+  languageName: node
+  linkType: hard
+
 "@electron-internal/extract-zip@npm:^1.0.1":
   version: 1.0.5
   resolution: "@electron-internal/extract-zip@npm:1.0.5"
@@ -4917,6 +4928,7 @@ __metadata:
   resolution: "@farmslot/cli@workspace:packages/cli"
   dependencies:
     "@clack/prompts": "npm:^1.7.0"
+    "@earendil-works/pi-tui": "npm:^1.7.0"
     "@farmslot/adapter-sdk": "workspace:*"
     "@farmslot/agent-runtime": "workspace:*"
     "@farmslot/credential-store": "workspace:*"
@@ -14291,7 +14303,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"get-east-asian-width@npm:^1.3.1, get-east-asian-width@npm:^1.5.0":
+"get-east-asian-width@npm:1.6.0, get-east-asian-width@npm:^1.3.1, get-east-asian-width@npm:^1.5.0":
   version: 1.6.0
   resolution: "get-east-asian-width@npm:1.6.0"
   checksum: 10c0/7e72e9550fd49ca5b246f9af6bb2afc129c96412845ff6556b3274fd44817a381702ca17028efe9866b261a3d44254cbf21e6c90cf05b4b61675630af776d431
@@ -16497,12 +16509,30 @@ __metadata:
   languageName: node
   linkType: hard
 
+"marked-cjk-friendly@npm:0.1.2":
+  version: 0.1.2
+  resolution: "marked-cjk-friendly@npm:0.1.2"
+  peerDependencies:
+    marked: ">=15.0.0"
+  checksum: 10c0/c8fd628710938d032f465e8ff70c6248b89ed36d0852fc125de68d7726dda708aa2ac796b14405c93aa2c1e72da46222f97e628be1f86c6594dbe007aa0ee25b
+  languageName: node
+  linkType: hard
+
 "marked@npm:14.0.0":
   version: 14.0.0
   resolution: "marked@npm:14.0.0"
   bin:
     marked: bin/marked.js
   checksum: 10c0/57a47cb110f7b1a10f398b0a7236f9183aad2dcd5345ee73f2732b6387e585d04cef472bc655d2f84c542296be9728e179aebe3ed7f2f8666b8a0a9dae592876
+  languageName: node
+  linkType: hard
+
+"marked@npm:18.0.11":
+  version: 18.0.11
+  resolution: "marked@npm:18.0.11"
+  bin:
+    marked: bin/marked.js
+  checksum: 10c0/6c2a2bea05974f08f869d591a8eb6aa7fe68e56edbfe74c2d15eea3b85d45aabfea9dada6914d6f4a7917d612059b64eb8b9e5fd190c74ad8ab79c1f48a249b3
   languageName: node
   linkType: hard
 
