@@ -1,1 +1,0 @@
-- Add `NativeVisualCard` and wire `visual` interactive cards in Companion using the existing sandboxed `react-native-webview` with `about:blank`-only navigation locking, fullscreen modal, and tap-to-annotate feedback dispatch.
