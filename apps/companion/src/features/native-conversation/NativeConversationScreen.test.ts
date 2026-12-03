@@ -4,7 +4,11 @@ import test, { mock } from 'node:test';
 import React, { type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import type { NativeProfileInfo, NativeSessionInfo } from '@farmslot/protocol';
+import {
+  NATIVE_ATTACHMENT_MAX_COUNT,
+  type NativeProfileInfo,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
 
 import type { NativeConversationScreen } from './NativeConversationScreen';
 
@@ -914,7 +918,7 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
 
   const markup = await renderConversation(
     'idle',
-    { draft: 'Fix header spacing.' },
+    { draft: 'Fix header spacing.', canSendInput: true },
     {
       liveSlotCapture: liveCapture,
       onOpenSlotEvidence: () => {
@@ -935,6 +939,7 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
   assert.match(markup, /data-testid="mock-image-annotator-modal"/);
   assert.equal(capturedAnnotatorState.imageAnnotatorProps?.visible, true);
   assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionLabel, 'Send');
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionDisabledReason, null);
   assert.equal(capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel, 'Add to draft');
   assert.deepEqual(capturedAnnotatorState.imageAnnotatorProps?.target, {
     uri: 'file:///tmp/cache/slot-capture-mm-1.png',
@@ -995,4 +1000,43 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
   pressHandlers.get('companion-native-capture-error-evidence')?.();
   assert.equal(dismissedCalls, 1);
   assert.equal(openedEvidence, 1);
+
+  // Attachment limit reached disables Send and omits silent downgrade to text-only draft.
+  resetCapturedAnnotatorState();
+  const fullAttachments = Array.from({ length: NATIVE_ATTACHMENT_MAX_COUNT }, (_, idx) => ({
+    attachmentId: `att-${idx}`,
+    filename: `img-${idx}.png`,
+    mimeType: 'image/png' as const,
+    kind: 'image' as const,
+    byteLength: 128,
+    base64: 'iVBORw0KGgo=',
+    status: 'uploaded' as const,
+    progress: 1,
+  }));
+  await renderConversation(
+    'idle',
+    { canSendInput: true, attachments: fullAttachments },
+    { liveSlotCapture: liveCapture },
+  );
+  assert.match(
+    capturedAnnotatorState.imageAnnotatorProps?.primaryActionDisabledReason ?? '',
+    /Attachment limit/,
+  );
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel, undefined);
+
+  // Text-only model explicitly labels actions as notes-only rather than silently dropping the image.
+  resetCapturedAnnotatorState();
+  await renderConversation(
+    'idle',
+    {
+      canSendInput: true,
+      multimodal: { supported: false, kinds: [], reason: 'Text-only model' },
+    },
+    { liveSlotCapture: liveCapture },
+  );
+  assert.equal(capturedAnnotatorState.imageAnnotatorProps?.primaryActionLabel, 'Send notes only');
+  assert.equal(
+    capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel,
+    'Add notes to draft',
+  );
 });

@@ -230,6 +230,7 @@ export function SlotInspectorSheet({
     const clearAfter = () => terminalLiveSlotCapture.cancelCapture();
     return {
       ...base,
+      primaryActionLabel: 'Send notes to worker',
       onClose: () => {
         base.onClose();
         clearAfter();

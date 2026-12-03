@@ -17,14 +17,23 @@ export interface SlotLiveScreenshotBridge {
   cancelCapture: () => void;
 }
 
+const MANAGED_PREVIEW_SUBDIR = 'farmslot-shared';
+
+/**
+ * Write captured screenshots under `<cache>/farmslot-shared/` so when ownership transfers to the
+ * native conversation composer (`consumeCapture`), `use-native-conversation-controller`'s existing
+ * `isManagedSharedCacheUri` lifecycle cleans up the file on removal, preview pruning, or session switch.
+ */
 async function writeScreenshotToCache(
   filename: string,
   base64: string,
 ): Promise<string | undefined> {
   const cacheDir = FileSystem.cacheDirectory;
   if (!cacheDir) return undefined;
+  const dir = `${cacheDir}${MANAGED_PREVIEW_SUBDIR}/`;
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
   const suffix = Math.random().toString(36).slice(2, 8);
-  const path = `${cacheDir}${suffix}-${filename}`;
+  const path = `${dir}${suffix}-${filename}`;
   await FileSystem.writeAsStringAsync(path, base64, {
     encoding: FileSystem.EncodingType.Base64,
   });
@@ -42,10 +51,12 @@ async function deleteScreenshotCacheFile(uri: string): Promise<void> {
 export function useSlotLiveScreenshot({
   slotId,
   runId,
+  sessionScope,
   enabled = true,
 }: {
   slotId: string;
   runId?: string | null;
+  sessionScope?: string | null;
   enabled?: boolean;
 }): SlotLiveScreenshotBridge {
   const client = useConnectionStore((s) => s.client);
@@ -79,7 +90,8 @@ export function useSlotLiveScreenshot({
     };
   }, [cleanupCurrentCapture]);
 
-  // Reset state when switching slots, authority, or leaving live mode.
+  // Reset and invalidate in-flight/open captures whenever slot, run, native session, authority, or
+  // live mode changes so an earlier run's screenshot can never leak into a replacement conversation.
   useEffect(() => {
     requestSeqRef.current += 1;
     capturingRef.current = false;
@@ -87,14 +99,15 @@ export function useSlotLiveScreenshot({
     setCapturing(false);
     setCapture(null);
     setUnavailableReason(null);
-  }, [authorityEpoch, cleanupCurrentCapture, enabled, slotId]);
+  }, [authorityEpoch, cleanupCurrentCapture, enabled, runId, sessionScope, slotId]);
 
   const dismissError = useCallback(() => {
     setUnavailableReason(null);
   }, []);
 
   const consumeCapture = useCallback(() => {
-    // Ownership of cacheFileUri moved to the composer attachment; clear without deleting.
+    // Ownership of cacheFileUri (under /farmslot-shared/) moved to the composer attachment;
+    // clear state without deleting so the composer owns cleanup.
     captureRef.current = null;
     setCapture(null);
   }, []);
@@ -117,6 +130,7 @@ export function useSlotLiveScreenshot({
         connected,
         slotId,
         runId,
+        sessionScope,
         writeCacheFile: writeScreenshotToCache,
         deleteCacheFile: deleteScreenshotCacheFile,
         isStale: () => !mountedRef.current || requestSeqRef.current !== mySeq,
@@ -139,7 +153,7 @@ export function useSlotLiveScreenshot({
         }
       }
     }
-  }, [cleanupCurrentCapture, client, connected, enabled, runId, slotId]);
+  }, [cleanupCurrentCapture, client, connected, enabled, runId, sessionScope, slotId]);
 
   return useMemo(
     () => ({

@@ -8,12 +8,13 @@ import {
 import type { GatewayClient } from './gateway-client';
 import type { UniversalImageTarget } from './universal-visual-feedback';
 
-export const SLOT_LIVE_SCREENSHOT_TIMEOUT_MS = 20_000;
+export const SLOT_LIVE_SCREENSHOT_TIMEOUT_MS = 22_000;
 export const SLOT_LIVE_SCREENSHOT_DEFAULT_MAX_WIDTH = 1280;
 
 export interface CapturedSlotScreenshot {
   slotId: string;
   runId?: string;
+  sessionScope?: string;
   uri: string;
   cacheFileUri?: string;
   filename: string;
@@ -99,6 +100,7 @@ export async function captureLiveSlotScreenshot(params: {
   connected: boolean;
   slotId: string;
   runId?: string | null;
+  sessionScope?: string | null;
   resourceId?: string;
   maxWidth?: number;
   writeCacheFile?: (filename: string, base64: string) => Promise<string | undefined>;
@@ -194,6 +196,7 @@ export async function captureLiveSlotScreenshot(params: {
     capture: {
       slotId,
       ...(params.runId?.trim() ? { runId: params.runId.trim() } : {}),
+      ...(params.sessionScope?.trim() ? { sessionScope: params.sessionScope.trim() } : {}),
       uri,
       ...(cacheFileUri ? { cacheFileUri } : {}),
       filename,

@@ -522,28 +522,48 @@ export function NativeConversationScreen({
     },
     [actions, slashNotice, vm.draft],
   );
-  const canAttachLiveCaptureImage = Boolean(
-    vm.multimodal?.supported &&
-    vm.multimodal.kinds.includes('image') &&
-    (vm.attachments?.length ?? 0) < NATIVE_ATTACHMENT_MAX_COUNT,
+  const supportsImageAttachments = Boolean(
+    vm.multimodal?.supported && vm.multimodal.kinds.includes('image'),
   );
+  const attachmentSlotsFull =
+    supportsImageAttachments && (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
+  const canAttachLiveCaptureImage = supportsImageAttachments && !attachmentSlotsFull;
   const handleAddLiveCaptureToDraft = useCallback(
     (result: ImageAnnotatorModalResult) => {
       if (!activeLiveCapture || !liveSlotCapture) return;
+      if (attachmentSlotsFull) {
+        throw new Error(
+          `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
+        );
+      }
       if (slashNotice) setSlashNotice('');
       if (canAttachLiveCaptureImage) {
         actions.addAttachment(toAttachmentPayloadFromLiveCapture(activeLiveCapture));
         liveSlotCapture.consumeCapture();
       } else {
+        // Explicit text-only model flow ("Add notes to draft").
         liveSlotCapture.cancelCapture();
       }
       actions.setDraft(appendVisualFeedbackToDraft(vm.draft, result.markdown));
     },
-    [actions, activeLiveCapture, canAttachLiveCaptureImage, liveSlotCapture, slashNotice, vm.draft],
+    [
+      actions,
+      activeLiveCapture,
+      attachmentSlotsFull,
+      canAttachLiveCaptureImage,
+      liveSlotCapture,
+      slashNotice,
+      vm.draft,
+    ],
   );
   const handleSendLiveCapture = useCallback(
     async (result: ImageAnnotatorModalResult) => {
       if (!activeLiveCapture || !liveSlotCapture) return;
+      if (attachmentSlotsFull) {
+        throw new Error(
+          `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`,
+        );
+      }
       if (slashNotice) setSlashNotice('');
       if (canAttachLiveCaptureImage) {
         actions.addAttachment(toAttachmentPayloadFromLiveCapture(activeLiveCapture), {
@@ -551,12 +571,21 @@ export function NativeConversationScreen({
         });
         liveSlotCapture.consumeCapture();
       } else {
+        // Explicit text-only model flow ("Send notes only").
         liveSlotCapture.cancelCapture();
       }
       const nextDraft = appendVisualFeedbackToDraft(vm.draft, result.markdown);
       await actions.send(undefined, nextDraft);
     },
-    [actions, activeLiveCapture, canAttachLiveCaptureImage, liveSlotCapture, slashNotice, vm.draft],
+    [
+      actions,
+      activeLiveCapture,
+      attachmentSlotsFull,
+      canAttachLiveCaptureImage,
+      liveSlotCapture,
+      slashNotice,
+      vm.draft,
+    ],
   );
   useEffect(() => {
     setAnnotatingAttachmentId(null);
@@ -662,6 +691,9 @@ export function NativeConversationScreen({
   );
   const liveCaptureSendDisabledReason = useMemo(() => {
     if (!activeLiveCapture) return null;
+    if (attachmentSlotsFull) {
+      return `Attachment limit (${NATIVE_ATTACHMENT_MAX_COUNT}) reached. Remove a draft attachment or use Copy.`;
+    }
     if (!vm.writable || !vm.canSendInput) {
       return 'Session cannot accept messages right now. Use Add to draft or Copy instead.';
     }
@@ -674,6 +706,7 @@ export function NativeConversationScreen({
     return null;
   }, [
     activeLiveCapture,
+    attachmentSlotsFull,
     hasUploadingAttachments,
     vm.busy,
     vm.canSendInput,
@@ -1193,16 +1226,28 @@ export function NativeConversationScreen({
           <ImageAnnotatorModal
             visible={Boolean(effectiveAnnotatorTarget)}
             target={effectiveAnnotatorTarget}
-            primaryActionLabel={activeLiveCapture ? 'Send' : 'Add to draft'}
+            primaryActionLabel={
+              activeLiveCapture
+                ? supportsImageAttachments
+                  ? 'Send'
+                  : 'Send notes only'
+                : 'Add to draft'
+            }
             primaryActionDisabledReason={
               activeLiveCapture ? liveCaptureSendDisabledReason : undefined
             }
             onSubmit={activeLiveCapture ? handleSendLiveCapture : handleApplyVisualFeedback}
             secondaryActionLabel={
-              activeLiveCapture && composerEditable ? 'Add to draft' : undefined
+              activeLiveCapture && composerEditable && !attachmentSlotsFull
+                ? supportsImageAttachments
+                  ? 'Add to draft'
+                  : 'Add notes to draft'
+                : undefined
             }
             onSecondaryAction={
-              activeLiveCapture && composerEditable ? handleAddLiveCaptureToDraft : undefined
+              activeLiveCapture && composerEditable && !attachmentSlotsFull
+                ? handleAddLiveCaptureToDraft
+                : undefined
             }
             showCopyAction={Boolean(activeLiveCapture)}
             onClose={() => {

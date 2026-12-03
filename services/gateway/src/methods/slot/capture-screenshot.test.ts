@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { ProjectVars, SlotVars } from '../../core/index.js';
+import type { ProjectVars, RawPoolJson } from '../../core/index.js';
 import type { ConnectedNode } from '../../fleet/machine-registry.js';
 
 import {
+  type IndexedSlotScreenshotSource,
   resolveSlotScreenshotTarget,
   slotCaptureScreenshot,
   type SlotCaptureScreenshotDeps,
@@ -20,44 +21,55 @@ function makePngBase64(width: number, height: number): string {
   return buf.toString('base64');
 }
 
-function makeSlotVars(overrides: Partial<SlotVars> = {}): SlotVars {
+function makeSlotSource(
+  overrides: Partial<IndexedSlotScreenshotSource> = {},
+): IndexedSlotScreenshotSource {
   return {
-    slotId: 'host-slot-1',
+    slotId: 'worker-a-ios-1',
     machine: 'worker-a',
     platform: 'ios',
-    host: 'worker-a',
-    sshUser: 'operator',
-    osType: 'darwin',
-    claudePath: 'claude',
-    codexPath: 'codex',
-    opencodePath: 'opencode',
-    cursorPath: 'cursor',
-    grokPath: 'grok',
-    dispatchCmd: '',
-    recycleCmd: '',
-    repo: '/srv/repo',
-    session: 'slot-1',
-    slotMode: 'dispatch',
-    slotEnabled: true,
-    sshTarget: 'worker-a',
-    remoteRepo: '/srv/repo',
     projectName: 'demo-project',
-    resourceVars: {},
+    repo: '/srv/repo',
+    resources: {
+      'ios-sim': { simulator: 'sim-1' },
+    },
     ...overrides,
   };
 }
 
-function makeDeps(overrides: Partial<SlotCaptureScreenshotDeps> = {}): SlotCaptureScreenshotDeps {
+function makePoolSnapshot(slots: IndexedSlotScreenshotSource[]) {
+  const poolBySlot = new Map<string, Array<{ file: string; pool: RawPoolJson }>>();
+  for (const slot of slots) {
+    const pool = {
+      machine: slot.machine,
+      project: slot.projectName,
+      platform: slot.platform,
+      os: 'darwin',
+      host: slot.machine,
+      ssh_user: 'operator',
+      slots: [
+        {
+          id: slot.slotId,
+          repo: slot.repo,
+          platform: slot.platform,
+          project: slot.projectName,
+          resources: slot.resources,
+        },
+      ],
+    } as unknown as RawPoolJson;
+    poolBySlot.set(slot.slotId, [{ file: `${slot.machine}.json`, pool }]);
+  }
+  return { poolBySlot };
+}
+
+function makeDeps(
+  slots: IndexedSlotScreenshotSource[] = [makeSlotSource()],
+  overrides: Partial<SlotCaptureScreenshotDeps> = {},
+): SlotCaptureScreenshotDeps {
   return {
-    loadSlotVars: async () => makeSlotVars(),
+    readMachinePoolSnapshot: () => makePoolSnapshot(slots),
     loadProjectVars: async () => ({ runtimeDir: '.runtime' }) as ProjectVars,
-    resolveSlotStreamAsync: async () => ({
-      iosWindowName: 'sim-1',
-      androidSerial: '',
-      browserPid: null,
-    }),
-    getSlotLocality: async () => ({ machine: 'worker-a', isLocal: false }),
-    getNode: () => ({ machine: 'worker-a' }) as ConnectedNode,
+    getNode: (machine) => ({ machine }) as ConnectedNode,
     sendNodeRequest: async () => ({
       data: makePngBase64(1179, 2556),
       mimeType: 'image/png',
@@ -70,30 +82,36 @@ function makeDeps(overrides: Partial<SlotCaptureScreenshotDeps> = {}): SlotCaptu
   };
 }
 
-test('slotCaptureScreenshot validates params before loading slot state', async () => {
+test('slotCaptureScreenshot validates params before reading pool state', async () => {
   await assert.rejects(slotCaptureScreenshot({ slotId: '   ' }, makeDeps()), /slotId is required/);
   await assert.rejects(
-    slotCaptureScreenshot({ slotId: 'slot-1', maxWidth: -1 }, makeDeps()),
+    slotCaptureScreenshot({ slotId: 'worker-a-ios-1', maxWidth: -1 }, makeDeps()),
     /maxWidth must be an integer/,
   );
   await assert.rejects(
-    slotCaptureScreenshot({ slotId: 'slot-1', maxWidth: 9999 }, makeDeps()),
+    slotCaptureScreenshot({ slotId: 'worker-a-ios-1', maxWidth: 9999 }, makeDeps()),
     /maxWidth must be an integer/,
   );
   await assert.rejects(
-    slotCaptureScreenshot({ slotId: 'slot-1', resourceId: 42 as unknown as string }, makeDeps()),
+    slotCaptureScreenshot(
+      {
+        slotId: 'worker-a-ios-1',
+        // @ts-expect-error verifying runtime validation rejects non-string resourceId
+        resourceId: 42,
+      },
+      makeDeps(),
+    ),
     /resourceId must be a string/,
   );
 });
 
 test('resolveSlotScreenshotTarget resolves Android, iOS, CDP, and terminal-only slots accurately', () => {
   const android = resolveSlotScreenshotTarget({
-    slotVars: makeSlotVars({
+    slot: makeSlotSource({
       slotId: 'worker-a-android-1',
       platform: 'android',
-      resourceVars: { adb_port: '5554' },
+      resources: { 'android-emu': { adb_port: '5554' } },
     }),
-    streamInfo: { iosWindowName: '', androidSerial: '', browserPid: null },
   });
   assert.equal(android.ok, true);
   if (android.ok) {
@@ -103,12 +121,11 @@ test('resolveSlotScreenshotTarget resolves Android, iOS, CDP, and terminal-only 
   }
 
   const cdp = resolveSlotScreenshotTarget({
-    slotVars: makeSlotVars({
+    slot: makeSlotSource({
       slotId: 'worker-a-ext-1',
       platform: 'chrome-extension',
-      resourceVars: { cdp_port: '9222' },
+      resources: { browser: { cdp_port: '9222' } },
     }),
-    streamInfo: { iosWindowName: '', androidSerial: '', browserPid: null },
     runtimeDir: '.runtime',
   });
   assert.equal(cdp.ok, true);
@@ -120,64 +137,104 @@ test('resolveSlotScreenshotTarget resolves Android, iOS, CDP, and terminal-only 
   }
 
   const terminal = resolveSlotScreenshotTarget({
-    slotVars: makeSlotVars({
+    slot: makeSlotSource({
       slotId: 'worker-a-term-1',
       platform: 'terminal',
-      resourceVars: {},
+      resources: {},
     }),
-    streamInfo: { iosWindowName: 'term-1', androidSerial: '', browserPid: null },
   });
   assert.equal(terminal.ok, false);
   if (!terminal.ok) {
     assert.match(terminal.unavailableReason, /no active device, simulator, or browser CDP target/i);
   }
-
-  // Strict explicit resourceId does not silently fall back to unrelated resourceVars.
-  const strictMissing = resolveSlotScreenshotTarget({
-    slotVars: makeSlotVars({
-      slotId: 'worker-a-dual-1',
-      platform: 'android',
-      resourceVars: { adb_serial: 'emulator-5554' },
-    }),
-    streamInfo: { iosWindowName: '', androidSerial: '', browserPid: null },
-    resourceId: 'android-device',
-  });
-  assert.equal(strictMissing.ok, false);
 });
 
-test('slotCaptureScreenshot routes iOS capture to node and falls back to PNG header dimensions for older nodes', async () => {
-  const pngB64 = makePngBase64(1206, 2622);
+test('resolveSlotScreenshotTarget isolates explicit resourceId strictly to its configured pool resource', () => {
+  // Missing android-device resource must not borrow android-emu serial.
+  const missingAndroidDevice = resolveSlotScreenshotTarget({
+    slot: makeSlotSource({
+      slotId: 'worker-a-dual-1',
+      platform: 'android',
+      resources: { 'android-emu': { adb_serial: 'emulator-5554' } },
+    }),
+    resourceId: 'android-device',
+  });
+  assert.equal(missingAndroidDevice.ok, false);
+
+  // Explicit ios-sim must not guess simulator name when ios-sim resource is absent.
+  const missingIosSim = resolveSlotScreenshotTarget({
+    slot: makeSlotSource({
+      slotId: 'worker-a-ios-1',
+      platform: 'ios',
+      resources: {},
+    }),
+    resourceId: 'ios-sim',
+  });
+  assert.equal(missingIosSim.ok, false);
+
+  // Explicit browser-cdp must not borrow browser resource's cdp_port.
+  const missingBrowserCdp = resolveSlotScreenshotTarget({
+    slot: makeSlotSource({
+      slotId: 'worker-a-web-1',
+      platform: 'web',
+      resources: { browser: { cdp_port: 9222 } },
+    }),
+    resourceId: 'browser-cdp',
+  });
+  assert.equal(missingBrowserCdp.ok, false);
+});
+
+test('slotCaptureScreenshot prefers intrinsic PNG dimensions over legacy placeholder width/height=0', async () => {
+  const portraitPng = makePngBase64(590, 1280);
   let sentMethod = '';
   let sentParams: Record<string, unknown> = {};
+  let snapshotReads = 0;
+
   const result = await slotCaptureScreenshot(
-    { slotId: 'worker-a-ios-1', maxWidth: 1080 },
-    makeDeps({
-      loadSlotVars: async () =>
-        makeSlotVars({
+    { slotId: 'worker-a-ios-1', maxWidth: 1280 },
+    makeDeps(
+      [
+        makeSlotSource({
           slotId: 'worker-a-ios-1',
           platform: 'ios',
-          resourceVars: { simulator_udid: 'SIM-UDID-42' },
+          resources: { 'ios-sim': { simulator_udid: 'SIM-UDID-42' } },
         }),
-      sendNodeRequest: async (_node, method, params) => {
-        sentMethod = method;
-        sentParams = params;
-        // Simulate an older node that omits mimeType and sets height: 0.
-        return { data: pngB64, width: 0, height: 0, timestamp: 123 };
+      ],
+      {
+        readMachinePoolSnapshot: () => {
+          snapshotReads += 1;
+          return makePoolSnapshot([
+            makeSlotSource({
+              slotId: 'worker-a-ios-1',
+              platform: 'ios',
+              resources: { 'ios-sim': { simulator_udid: 'SIM-UDID-42' } },
+            }),
+          ]);
+        },
+        sendNodeRequest: async (_node, method, params) => {
+          sentMethod = method;
+          sentParams = params;
+          // Legacy node reports maxWidth as width and height: 0 even for portrait images.
+          return { data: portraitPng, width: 1280, height: 0, timestamp: 123 };
+        },
       },
-    }),
+    ),
   );
 
+  assert.equal(snapshotReads, 1, 'must resolve machine and resources from a single snapshot');
   assert.equal(sentMethod, 'screen.thumbnail');
   assert.equal(sentParams.platform, 'ios');
   assert.equal(sentParams.iosSimulator, 'SIM-UDID-42');
-  assert.equal(sentParams.maxWidth, 1080);
+  assert.equal(sentParams.maxWidth, 1280);
+  assert.equal(sentParams.timeoutMs, 14_000);
 
   assert.equal(result.ok, true);
   if (result.ok) {
     assert.equal(result.mimeType, 'image/png');
-    assert.equal(result.dataBase64, pngB64);
-    assert.equal(result.width, 1206);
-    assert.equal(result.height, 2622);
+    assert.equal(result.dataBase64, portraitPng);
+    // Uses true portrait dimensions (590x1280), NOT placeholder 1280x1280.
+    assert.equal(result.width, 590);
+    assert.equal(result.height, 1280);
     assert.equal(result.source, 'ios');
     assert.equal(result.targetLabel, 'iOS · SIM-UDID-42');
     assert.equal(result.capturedAt, '2026-12-03T10:00:00.000Z');
@@ -187,7 +244,7 @@ test('slotCaptureScreenshot routes iOS capture to node and falls back to PNG hea
 test('slotCaptureScreenshot returns actionable unavailableReason when node is offline or simulator is not booted', async () => {
   const offline = await slotCaptureScreenshot(
     { slotId: 'worker-a-ios-1' },
-    makeDeps({ getNode: () => undefined }),
+    makeDeps([makeSlotSource()], { getNode: () => undefined }),
   );
   assert.equal(offline.ok, false);
   if (!offline.ok) {
@@ -196,7 +253,7 @@ test('slotCaptureScreenshot returns actionable unavailableReason when node is of
 
   const unbooted = await slotCaptureScreenshot(
     { slotId: 'worker-a-ios-1' },
-    makeDeps({
+    makeDeps([makeSlotSource()], {
       sendNodeRequest: async () => {
         throw new Error('iOS simulator sim-1 is not booted');
       },
@@ -213,9 +270,7 @@ test('slotCaptureScreenshot skips node RPC entirely when slot has no capturable 
   let nodeCalled = false;
   const result = await slotCaptureScreenshot(
     { slotId: 'worker-a-core-1' },
-    makeDeps({
-      loadSlotVars: async () =>
-        makeSlotVars({ slotId: 'worker-a-core-1', platform: 'core', resourceVars: {} }),
+    makeDeps([makeSlotSource({ slotId: 'worker-a-core-1', platform: 'core', resources: {} })], {
       sendNodeRequest: async () => {
         nodeCalled = true;
         return {};

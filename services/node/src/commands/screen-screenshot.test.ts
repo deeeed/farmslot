@@ -241,3 +241,62 @@ test('unsupported screenshot platform fails with actionable error', async () => 
     /Unsupported screenshot platform: terminal/,
   );
 });
+
+test('Linux Android capture resizes and compresses oversized PNGs within maxBytes budget', async () => {
+  const oversizedPng = makeFakePng(1440, 3120, 2048);
+  const resizedPng = makeFakePng(590, 1280, 1024);
+  const compactJpeg = makeFakeJpeg(590, 1280);
+  const invokedTools: string[] = [];
+
+  const shot = await screenshotForSlot(
+    { platform: 'android', androidSerial: 'PIXEL-LINUX', maxWidth: 1280, maxBytes: 512 },
+    {
+      platform: 'linux',
+      resolveAdb: async () => '/usr/bin/adb',
+      runCommand: async (file, args) => {
+        invokedTools.push(file);
+        if (file === '/usr/bin/adb') return oversizedPng;
+        const outPath = args[args.length - 1]!;
+        if (outPath.endsWith('.png')) {
+          writeFileSync(outPath, resizedPng);
+          return Buffer.alloc(0);
+        }
+        writeFileSync(outPath, compactJpeg);
+        return Buffer.alloc(0);
+      },
+    },
+  );
+
+  assert.equal(invokedTools[0], '/usr/bin/adb');
+  assert.ok(invokedTools.includes('ffmpeg'));
+  assert.equal(shot.mimeType, 'image/jpeg');
+  assert.equal(shot.width, 590);
+  assert.equal(shot.height, 1280);
+  assert.equal(shot.data, compactJpeg.toString('base64'));
+});
+
+test('single end-to-end deadline stops fallback retries once budget is exhausted', async () => {
+  let clock = 1_000;
+  const largePng = makeFakePng(1440, 900, 1024);
+  let captureAttempts = 0;
+
+  await assert.rejects(
+    screenshotForSlot(
+      { platform: 'web', cdpPort: 9225, maxWidth: 0, maxBytes: 256, timeoutMs: 2_000 },
+      {
+        platform: 'linux',
+        now: () => clock,
+        fetchJson: async () => [
+          { type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9225/devtools/page/main' },
+        ],
+        captureCdpScreenshot: async () => {
+          captureAttempts += 1;
+          clock += 1_900;
+          return largePng;
+        },
+      },
+    ),
+    /Screenshot capture timed out/,
+  );
+  assert.equal(captureAttempts, 1);
+});

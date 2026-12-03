@@ -21,6 +21,8 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
  */
 export const DEFAULT_MAX_INLINE_IMAGE_BYTES = 650 * 1024;
 const MAX_SAFE_BASE64_BYTES = NODE_LINK_LIMITS.frameBytes - 64 * 1024;
+const DEFAULT_CAPTURE_BUDGET_MS = 14_000;
+const MIN_STEP_TIMEOUT_MS = 250;
 
 export interface ScreenshotResult {
   data: string;
@@ -47,6 +49,7 @@ export interface ScreenshotDeps {
   ) => Promise<Buffer>;
   resolveAdb: () => Promise<string>;
   platform: NodeJS.Platform;
+  now: () => number;
 }
 
 /**
@@ -82,8 +85,12 @@ function defaultRunCommand(
   });
 }
 
-async function defaultFetchJson(url: string, timeoutMs: number): Promise<unknown> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+export async function defaultFetchJson(url: string, timeoutMs: number): Promise<unknown> {
+  // Reject redirects so a loopback CDP URL cannot bounce off-host.
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect: 'error',
+  });
   if (!response.ok) {
     throw new Error(`CDP HTTP ${response.status} from ${url}`);
   }
@@ -170,6 +177,7 @@ const DEFAULT_DEPS: ScreenshotDeps = {
   captureCdpScreenshot: defaultCaptureCdpScreenshot,
   resolveAdb: defaultResolveAdb,
   platform: process.platform,
+  now: () => Date.now(),
 };
 
 export function isPngBuffer(buf: Buffer): boolean {
@@ -296,12 +304,24 @@ export function resolveIosSimulatorParam(params: Record<string, unknown>): strin
   );
 }
 
+function stepBudget(deadlineMs: number, capMs: number, deps: ScreenshotDeps): number {
+  const remaining = deadlineMs - deps.now();
+  if (remaining < MIN_STEP_TIMEOUT_MS) {
+    throw new Error('Screenshot capture timed out');
+  }
+  return Math.min(remaining, capMs);
+}
+
 /** Whether `xcrun simctl` lists this simulator, by name or UDID, as booted. */
-async function simulatorBooted(simulator: string, deps: ScreenshotDeps): Promise<boolean> {
+async function simulatorBooted(
+  simulator: string,
+  deadlineMs: number,
+  deps: ScreenshotDeps,
+): Promise<boolean> {
   const listed = JSON.parse(
     (
       await deps.runCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], {
-        timeout: 10_000,
+        timeout: stepBudget(deadlineMs, 10_000, deps),
       })
     ).toString(),
   ) as { devices?: Record<string, Array<{ name?: string; udid?: string; state?: string }>> };
@@ -317,11 +337,12 @@ async function resizeOrCompressDarwin(
   buf: Buffer,
   maxWidth: number,
   maxBytes: number,
+  deadlineMs: number,
   deps: ScreenshotDeps,
 ): Promise<{ buf: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
   let current = buf;
   let mimeType: 'image/png' | 'image/jpeg' = parseImageDimensions(buf)?.mimeType ?? 'image/png';
-  const id = `${Date.now()}-${randomUUID()}`;
+  const id = `${deps.now()}-${randomUUID()}`;
   const pngTmp = resolve(tmpdir(), `farmslot-shot-${id}.png`);
   const jpgTmp = resolve(tmpdir(), `farmslot-shot-${id}.jpg`);
 
@@ -329,7 +350,7 @@ async function resizeOrCompressDarwin(
     if (maxWidth > 0) {
       await writeFile(pngTmp, current);
       await deps.runCommand('sips', ['-Z', String(maxWidth), pngTmp, '--out', pngTmp], {
-        timeout: 5_000,
+        timeout: stepBudget(deadlineMs, 5_000, deps),
       });
       current = await readFile(pngTmp);
     }
@@ -339,7 +360,7 @@ async function resizeOrCompressDarwin(
       await deps.runCommand(
         'sips',
         ['-s', 'format', 'jpeg', '-s', 'formatOptions', '82', pngTmp, '--out', jpgTmp],
-        { timeout: 5_000 },
+        { timeout: stepBudget(deadlineMs, 5_000, deps) },
       );
       current = await readFile(jpgTmp);
       mimeType = 'image/jpeg';
@@ -361,13 +382,134 @@ async function resizeOrCompressDarwin(
             '--out',
             jpgTmp,
           ],
-          { timeout: 5_000 },
+          { timeout: stepBudget(deadlineMs, 5_000, deps) },
         );
         current = await readFile(jpgTmp);
         mimeType = 'image/jpeg';
       }
     }
   } finally {
+    await rm(pngTmp, { force: true });
+    await rm(jpgTmp, { force: true });
+  }
+
+  return { buf: current, mimeType };
+}
+
+async function runLinuxImageTool(
+  inPath: string,
+  outPath: string,
+  options: { maxDim: number; jpegQuality?: number },
+  deadlineMs: number,
+  deps: ScreenshotDeps,
+): Promise<boolean> {
+  // Fit longest edge <= maxDim without upscaling.
+  const ffmpegScale =
+    options.maxDim > 0
+      ? `scale=w='if(gt(iw,ih),min(iw,${options.maxDim}),-2)':h='if(gt(iw,ih),-2,min(ih,${options.maxDim}))'`
+      : null;
+  const ffmpegArgs = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-y',
+    '-i',
+    inPath,
+    ...(ffmpegScale ? ['-vf', ffmpegScale] : []),
+    ...(options.jpegQuality !== undefined
+      ? ['-q:v', String(options.jpegQuality <= 72 ? 6 : 3)]
+      : []),
+    '-frames:v',
+    '1',
+    outPath,
+  ];
+  try {
+    await deps.runCommand('ffmpeg', ffmpegArgs, {
+      timeout: stepBudget(deadlineMs, 5_000, deps),
+    });
+    return true;
+  } catch {
+    // Fall back to ImageMagick (`convert`) when ffmpeg is not installed.
+  }
+
+  const convertArgs = [
+    inPath,
+    ...(options.maxDim > 0 ? ['-resize', `${options.maxDim}x${options.maxDim}>`] : []),
+    ...(options.jpegQuality !== undefined ? ['-quality', String(options.jpegQuality)] : []),
+    outPath,
+  ];
+  try {
+    await deps.runCommand('convert', convertArgs, {
+      timeout: stepBudget(deadlineMs, 5_000, deps),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resizeOrCompressLinux(
+  buf: Buffer,
+  maxWidth: number,
+  maxBytes: number,
+  deadlineMs: number,
+  deps: ScreenshotDeps,
+): Promise<{ buf: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
+  let current = buf;
+  let mimeType: 'image/png' | 'image/jpeg' = parseImageDimensions(buf)?.mimeType ?? 'image/png';
+  const id = `${deps.now()}-${randomUUID()}`;
+  const inTmp = resolve(tmpdir(), `farmslot-shot-in-${id}.png`);
+  const pngTmp = resolve(tmpdir(), `farmslot-shot-out-${id}.png`);
+  const jpgTmp = resolve(tmpdir(), `farmslot-shot-out-${id}.jpg`);
+
+  try {
+    await writeFile(inTmp, current);
+    if (maxWidth > 0) {
+      if (await runLinuxImageTool(inTmp, pngTmp, { maxDim: maxWidth }, deadlineMs, deps)) {
+        const resized = await readFile(pngTmp);
+        if (resized.length > 0) current = resized;
+      }
+    }
+
+    if (maxBytes > 0 && current.length > maxBytes) {
+      await writeFile(inTmp, current);
+      if (
+        await runLinuxImageTool(
+          inTmp,
+          jpgTmp,
+          { maxDim: maxWidth, jpegQuality: 82 },
+          deadlineMs,
+          deps,
+        )
+      ) {
+        const compressed = await readFile(jpgTmp);
+        if (compressed.length > 0) {
+          current = compressed;
+          mimeType = 'image/jpeg';
+        }
+      }
+
+      if (current.length > maxBytes) {
+        const tighterWidth = maxWidth > 0 ? Math.min(maxWidth, 960) : 960;
+        if (
+          await runLinuxImageTool(
+            inTmp,
+            jpgTmp,
+            { maxDim: tighterWidth, jpegQuality: 70 },
+            deadlineMs,
+            deps,
+          )
+        ) {
+          const tighter = await readFile(jpgTmp);
+          if (tighter.length > 0) {
+            current = tighter;
+            mimeType = 'image/jpeg';
+          }
+        }
+      }
+    }
+  } finally {
+    await rm(inTmp, { force: true });
     await rm(pngTmp, { force: true });
     await rm(jpgTmp, { force: true });
   }
@@ -389,6 +531,13 @@ export async function screenshotForSlot(
     typeof params.maxBytes === 'number' && Number.isFinite(params.maxBytes) && params.maxBytes >= 0
       ? Math.round(params.maxBytes)
       : 0;
+  const budgetMs =
+    typeof params.timeoutMs === 'number' &&
+    Number.isFinite(params.timeoutMs) &&
+    params.timeoutMs >= 1_000
+      ? Math.min(Math.round(params.timeoutMs), 30_000)
+      : DEFAULT_CAPTURE_BUDGET_MS;
+  const deadlineMs = deps.now() + budgetMs;
 
   let imageBuf: Buffer;
   let mimeType: 'image/png' | 'image/jpeg' = 'image/png';
@@ -398,7 +547,7 @@ export async function screenshotForSlot(
     if (!serial) throw new Error('No Android device serial configured for screenshot');
     const adbBin = await deps.resolveAdb();
     imageBuf = await deps.runCommand(adbBin, ['-s', serial, 'exec-out', 'screencap', '-p'], {
-      timeout: 10_000,
+      timeout: stepBudget(deadlineMs, 10_000, deps),
     });
     if (!isPngBuffer(imageBuf)) {
       const snippet = imageBuf.toString('utf8', 0, 160).trim();
@@ -414,7 +563,7 @@ export async function screenshotForSlot(
 
     let wsUrl = endpoint.wsUrl;
     if (!wsUrl && endpoint.listUrl) {
-      const rawTabs = await deps.fetchJson(endpoint.listUrl, 3_000);
+      const rawTabs = await deps.fetchJson(endpoint.listUrl, stepBudget(deadlineMs, 3_000, deps));
       const tabs = Array.isArray(rawTabs)
         ? (rawTabs as Array<{ type?: string; webSocketDebuggerUrl?: string }>)
         : [];
@@ -436,26 +585,41 @@ export async function screenshotForSlot(
       throw new Error('No active loopback CDP browser page target found');
     }
 
-    imageBuf = await deps.captureCdpScreenshot(wsUrl, 'png', undefined, 8_000);
+    imageBuf = await deps.captureCdpScreenshot(
+      wsUrl,
+      'png',
+      undefined,
+      stepBudget(deadlineMs, 6_000, deps),
+    );
     if (imageBuf.length === 0) throw new Error('CDP screenshot returned empty data');
     if (maxBytes > 0 && imageBuf.length > maxBytes) {
-      imageBuf = await deps.captureCdpScreenshot(wsUrl, 'jpeg', 82, 8_000);
+      imageBuf = await deps.captureCdpScreenshot(
+        wsUrl,
+        'jpeg',
+        82,
+        stepBudget(deadlineMs, 5_000, deps),
+      );
       mimeType = 'image/jpeg';
       if (imageBuf.length > maxBytes) {
-        imageBuf = await deps.captureCdpScreenshot(wsUrl, 'jpeg', 65, 8_000);
+        imageBuf = await deps.captureCdpScreenshot(
+          wsUrl,
+          'jpeg',
+          65,
+          stepBudget(deadlineMs, 4_000, deps),
+        );
       }
     }
   } else if (platform === 'ios') {
     const simName = resolveIosSimulatorParam(params);
     if (!simName) throw new Error('No iOS simulator configured for screenshot');
     // `simctl io` on a simulator that is not booted hangs instead of failing.
-    if (!(await simulatorBooted(simName, deps))) {
+    if (!(await simulatorBooted(simName, deadlineMs, deps))) {
       throw new Error(`iOS simulator ${simName} is not booted`);
     }
-    const tmp = resolve(tmpdir(), `farmslot-thumb-sim-${Date.now()}-${randomUUID()}.png`);
+    const tmp = resolve(tmpdir(), `farmslot-thumb-sim-${deps.now()}-${randomUUID()}.png`);
     try {
       await deps.runCommand('xcrun', ['simctl', 'io', simName, 'screenshot', '--type=png', tmp], {
-        timeout: 10_000,
+        timeout: stepBudget(deadlineMs, 10_000, deps),
       });
       imageBuf = await readFile(tmp);
     } finally {
@@ -468,12 +632,13 @@ export async function screenshotForSlot(
     throw new Error(`Unsupported screenshot platform: ${platform}`);
   }
 
-  // Resize or compress on macOS when requested or when exceeding the inline frame budget.
-  if (
-    deps.platform === 'darwin' &&
-    (maxWidth > 0 || (maxBytes > 0 && imageBuf.length > maxBytes))
-  ) {
-    const processed = await resizeOrCompressDarwin(imageBuf, maxWidth, maxBytes, deps);
+  // Resize or compress when requested or when exceeding the inline frame budget.
+  const needsTransform = maxWidth > 0 || (maxBytes > 0 && imageBuf.length > maxBytes);
+  if (needsTransform) {
+    const processed =
+      deps.platform === 'darwin'
+        ? await resizeOrCompressDarwin(imageBuf, maxWidth, maxBytes, deadlineMs, deps)
+        : await resizeOrCompressLinux(imageBuf, maxWidth, maxBytes, deadlineMs, deps);
     imageBuf = processed.buf;
     mimeType = processed.mimeType;
   }
@@ -492,6 +657,6 @@ export async function screenshotForSlot(
     mimeType: dimensions?.mimeType ?? mimeType,
     width: dimensions?.width ?? maxWidth,
     height: dimensions?.height ?? 0,
-    timestamp: Date.now(),
+    timestamp: deps.now(),
   };
 }

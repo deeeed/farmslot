@@ -700,9 +700,19 @@ export function useSlotWorkspaceController() {
     );
   }, [id, router, slot?.branch, slot?.project, slot?.slot]);
 
+  const liveCaptureSessionScope = unifiedHudModel.nativeTarget
+    ? [
+        unifiedHudModel.nativeTarget.executionNodeId,
+        unifiedHudModel.nativeTarget.sessionId,
+        unifiedHudModel.nativeTarget.leaseId ?? '',
+        unifiedHudModel.nativeTarget.generation ?? '',
+      ].join(':')
+    : '';
+
   const liveSlotCapture = useSlotLiveScreenshot({
     slotId: slot?.slot ?? id,
     runId: unifiedHudModel.runId,
+    sessionScope: liveCaptureSessionScope,
     enabled: !unifiedHudModel.pinnedHistoricalRun,
   });
 

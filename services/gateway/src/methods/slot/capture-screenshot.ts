@@ -4,22 +4,29 @@ import type {
   SlotScreenshotSource,
 } from '@farmslot/protocol';
 
+import { GatewayMethodError, loadProjectVars, type ProjectVars } from '../../core/index.js';
 import {
-  GatewayMethodError,
-  loadProjectVars,
-  loadSlotVars,
-  type ProjectVars,
-  type SlotVars,
-} from '../../core/index.js';
+  type MachinePoolSnapshot,
+  readMachinePoolSnapshot,
+} from '../../fleet/machine-pool-snapshot.js';
 import { type ConnectedNode, getNode } from '../../fleet/machine-registry.js';
-import { getSlotLocality, sendNodeRequest } from '../../fleet/node-rpc.js';
-import { resolveSlotStreamAsync, type SlotStreamInfo } from '../stream-resolve.js';
+import { sendNodeRequest } from '../../fleet/node-rpc.js';
 
 const DEFAULT_MAX_WIDTH = 1280;
 const MAX_ALLOWED_WIDTH = 2400;
 const MAX_INLINE_IMAGE_BYTES = 650 * 1024;
-const CAPTURE_TIMEOUT_MS = 15_000;
+const NODE_CAPTURE_BUDGET_MS = 14_000;
+const GATEWAY_RPC_TIMEOUT_MS = 18_000;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+export interface IndexedSlotScreenshotSource {
+  slotId: string;
+  machine: string;
+  platform: string;
+  projectName: string;
+  repo: string;
+  resources: Record<string, Record<string, unknown>>;
+}
 
 export type ResolvedSlotScreenshotTarget =
   | {
@@ -42,10 +49,8 @@ export type ResolvedSlotScreenshotTarget =
     };
 
 export interface SlotCaptureScreenshotDeps {
-  loadSlotVars: (slotId: string) => Promise<SlotVars>;
+  readMachinePoolSnapshot: () => Pick<MachinePoolSnapshot, 'poolBySlot'>;
   loadProjectVars: (projectName: string) => Promise<ProjectVars>;
-  resolveSlotStreamAsync: (slotId: string, resourceId?: string) => Promise<SlotStreamInfo>;
-  getSlotLocality: (slotId: string) => Promise<{ machine: string; isLocal: boolean; ssh?: string }>;
   getNode: (machine: string) => ConnectedNode | undefined;
   sendNodeRequest: (
     node: ConnectedNode,
@@ -57,10 +62,8 @@ export interface SlotCaptureScreenshotDeps {
 }
 
 const DEFAULT_DEPS: SlotCaptureScreenshotDeps = {
-  loadSlotVars,
+  readMachinePoolSnapshot,
   loadProjectVars,
-  resolveSlotStreamAsync,
-  getSlotLocality,
   getNode,
   sendNodeRequest,
   now: () => new Date(),
@@ -80,67 +83,141 @@ function parsePositivePort(value: unknown): number | undefined {
   return parsed >= 1 && parsed <= 65535 ? parsed : undefined;
 }
 
-function resolveAndroidSerial(
-  rv: Record<string, string>,
-  streamInfo: SlotStreamInfo,
-  strictResource: boolean,
-): string {
-  const fromStream = trimNonEmpty(streamInfo.androidSerial);
-  if (fromStream) return fromStream;
-  if (strictResource) return '';
+function extractAndroidSerial(cfg: Record<string, unknown> | undefined): string {
+  if (!cfg) return '';
   const direct =
-    trimNonEmpty(rv.adb_serial) || trimNonEmpty(rv.adb_device) || trimNonEmpty(rv.device_serial);
+    trimNonEmpty(cfg.adb_serial) || trimNonEmpty(cfg.adb_device) || trimNonEmpty(cfg.device_serial);
   if (direct) return direct;
-  const adbPort = parsePositivePort(rv.adb_port);
+  const adbPort = parsePositivePort(cfg.adb_port);
   return adbPort !== undefined ? `emulator-${adbPort}` : '';
 }
 
-function resolveIosSimulator(rv: Record<string, string>, streamInfo: SlotStreamInfo): string {
+function extractIosSimulator(cfg: Record<string, unknown> | undefined): string {
+  if (!cfg) return '';
   return (
-    trimNonEmpty(rv.simulator_udid) ||
-    trimNonEmpty(rv.simulator) ||
-    trimNonEmpty(rv.ios_simulator) ||
-    trimNonEmpty(streamInfo.iosWindowName)
+    trimNonEmpty(cfg.simulator_udid) ||
+    trimNonEmpty(cfg.simulator) ||
+    trimNonEmpty(cfg.ios_simulator)
   );
 }
 
-function resolveCdpConfig(rv: Record<string, string>): {
+function extractCdpConfig(cfg: Record<string, unknown> | undefined): {
   cdpPort?: number;
   browserDebugUrl?: string;
 } {
-  const cdpPort = parsePositivePort(rv.cdp_port) ?? parsePositivePort(rv.debug_port);
-  const browserDebugUrl = trimNonEmpty(rv.browser_debug_url) || undefined;
+  if (!cfg) return {};
+  const cdpPort = parsePositivePort(cfg.cdp_port) ?? parsePositivePort(cfg.debug_port);
+  const browserDebugUrl = trimNonEmpty(cfg.browser_debug_url) || undefined;
   return {
     ...(cdpPort !== undefined ? { cdpPort } : {}),
     ...(browserDebugUrl ? { browserDebugUrl } : {}),
   };
 }
 
+function lookupIndexedSlot(
+  snapshot: Pick<MachinePoolSnapshot, 'poolBySlot'>,
+  slotId: string,
+): IndexedSlotScreenshotSource | null {
+  const entries = snapshot.poolBySlot.get(slotId);
+  const pool = entries?.[0]?.pool;
+  if (!pool) return null;
+  const poolSlot = pool.slots?.find((slot) => slot.id === slotId);
+  if (!poolSlot) return null;
+  const resources =
+    poolSlot.resources && typeof poolSlot.resources === 'object'
+      ? (poolSlot.resources as Record<string, Record<string, unknown>>)
+      : {};
+  return {
+    slotId,
+    machine: trimNonEmpty(pool.machine),
+    platform: trimNonEmpty(poolSlot.platform ?? pool.platform),
+    projectName: trimNonEmpty(poolSlot.project ?? pool.project),
+    repo: trimNonEmpty(poolSlot.repo),
+    resources,
+  };
+}
+
+function findFirstAndroidSerial(resources: Record<string, Record<string, unknown>>): string {
+  const ordered = [
+    resources['android-emu'],
+    resources['android-device'],
+    ...Object.entries(resources)
+      .filter(([id]) => id !== 'android-emu' && id !== 'android-device')
+      .map(([, cfg]) => cfg),
+  ];
+  for (const cfg of ordered) {
+    const serial = extractAndroidSerial(cfg);
+    if (serial) return serial;
+  }
+  return '';
+}
+
+function findFirstIosSimulator(resources: Record<string, Record<string, unknown>>): string {
+  const ordered = [
+    resources['ios-sim'],
+    ...Object.entries(resources)
+      .filter(([id]) => id !== 'ios-sim')
+      .map(([, cfg]) => cfg),
+  ];
+  for (const cfg of ordered) {
+    const sim = extractIosSimulator(cfg);
+    if (sim) return sim;
+  }
+  return '';
+}
+
+function findFirstCdpConfig(resources: Record<string, Record<string, unknown>>): {
+  cdpPort?: number;
+  browserDebugUrl?: string;
+} {
+  const ordered = [
+    resources.browser,
+    resources['browser-cdp'],
+    ...Object.entries(resources)
+      .filter(([id]) => id !== 'browser' && id !== 'browser-cdp')
+      .map(([, cfg]) => cfg),
+  ];
+  for (const cfg of ordered) {
+    const cdp = extractCdpConfig(cfg);
+    if (cdp.cdpPort !== undefined || cdp.browserDebugUrl) return cdp;
+  }
+  return {};
+}
+
+function deriveDefaultIosSimulatorName(slotId: string): string {
+  const parts = slotId.split('-');
+  return parts.length >= 3 ? parts.slice(1).join('-') : slotId;
+}
+
 /**
- * Pure target resolver mapping slot metadata + live pool stream info into a concrete
+ * Pure target resolver mapping a single indexed pool slot snapshot into a concrete
  * node screenshot target (Android ADB, iOS Simulator, or Browser CDP) or an actionable
  * `unavailableReason`.
+ *
+ * When `resourceId` is explicitly supplied, fields are read strictly from that configured
+ * resource entry — never borrowed from another resource or guessed from the slot id.
  */
 export function resolveSlotScreenshotTarget(input: {
-  slotVars: Pick<SlotVars, 'slotId' | 'platform' | 'remoteRepo' | 'resourceVars'>;
-  streamInfo: SlotStreamInfo;
+  slot: IndexedSlotScreenshotSource;
   runtimeDir?: string;
   resourceId?: string;
 }): ResolvedSlotScreenshotTarget {
-  const { slotVars, streamInfo, runtimeDir } = input;
-  const rv = slotVars.resourceVars ?? {};
-  const platform = trimNonEmpty(slotVars.platform).toLowerCase();
+  const { slot, runtimeDir } = input;
+  const resources = slot.resources ?? {};
+  const platform = trimNonEmpty(slot.platform).toLowerCase();
   const resourceId = trimNonEmpty(input.resourceId);
 
-  const buildAndroid = (strictResource: boolean): ResolvedSlotScreenshotTarget => {
-    const serial = resolveAndroidSerial(rv, streamInfo, strictResource);
+  const buildAndroid = (
+    serial: string,
+    explicitResource?: string,
+  ): ResolvedSlotScreenshotTarget => {
     if (!serial) {
       return {
         ok: false,
         source: 'android',
-        unavailableReason: resourceId
-          ? `Slot ${slotVars.slotId} has no Android serial configured for resource ${resourceId}.`
-          : `Slot ${slotVars.slotId} has no configured Android device or emulator serial.`,
+        unavailableReason: explicitResource
+          ? `Slot ${slot.slotId} has no Android serial configured for resource "${explicitResource}".`
+          : `Slot ${slot.slotId} has no configured Android device or emulator serial.`,
       };
     }
     return {
@@ -152,13 +229,14 @@ export function resolveSlotScreenshotTarget(input: {
     };
   };
 
-  const buildIos = (): ResolvedSlotScreenshotTarget => {
-    const sim = resolveIosSimulator(rv, streamInfo);
+  const buildIos = (sim: string, explicitResource?: string): ResolvedSlotScreenshotTarget => {
     if (!sim) {
       return {
         ok: false,
         source: 'ios',
-        unavailableReason: `Slot ${slotVars.slotId} has no configured iOS simulator.`,
+        unavailableReason: explicitResource
+          ? `Slot ${slot.slotId} has no iOS simulator configured for resource "${explicitResource}".`
+          : `Slot ${slot.slotId} has no configured iOS simulator.`,
       };
     }
     return {
@@ -170,73 +248,74 @@ export function resolveSlotScreenshotTarget(input: {
     };
   };
 
-  const buildCdp = (): ResolvedSlotScreenshotTarget => {
-    const { cdpPort, browserDebugUrl } = resolveCdpConfig(rv);
-    if (!cdpPort && !browserDebugUrl) {
+  const buildCdp = (
+    cdp: { cdpPort?: number; browserDebugUrl?: string },
+    explicitResource?: string,
+  ): ResolvedSlotScreenshotTarget => {
+    if (!cdp.cdpPort && !cdp.browserDebugUrl) {
       return {
         ok: false,
         source: 'cdp',
-        unavailableReason: `Slot ${slotVars.slotId} has no configured browser CDP port or debug URL.`,
+        unavailableReason: explicitResource
+          ? `Slot ${slot.slotId} has no browser CDP port or debug URL configured for resource "${explicitResource}".`
+          : `Slot ${slot.slotId} has no configured browser CDP port or debug URL.`,
       };
     }
     return {
       ok: true,
       source: 'cdp',
       nodePlatform: platform === 'chrome-extension' ? 'chrome-extension' : 'web',
-      ...(cdpPort !== undefined ? { cdpPort } : {}),
-      ...(browserDebugUrl ? { browserDebugUrl } : {}),
-      ...(slotVars.remoteRepo ? { repo: slotVars.remoteRepo } : {}),
+      ...(cdp.cdpPort !== undefined ? { cdpPort: cdp.cdpPort } : {}),
+      ...(cdp.browserDebugUrl ? { browserDebugUrl: cdp.browserDebugUrl } : {}),
+      ...(slot.repo ? { repo: slot.repo } : {}),
       ...(runtimeDir ? { runtimeDir } : {}),
-      targetLabel: cdpPort ? `Browser · CDP :${cdpPort}` : 'Browser · CDP',
+      targetLabel: cdp.cdpPort ? `Browser · CDP :${cdp.cdpPort}` : 'Browser · CDP',
     };
   };
 
-  // 1. Honor explicit resourceId strictly when supplied.
+  // 1. Honor explicit resourceId strictly from that resource's own pool config.
   if (resourceId) {
+    const resourceCfg = resources[resourceId];
     if (resourceId === 'android-device' || resourceId === 'android-emu') {
-      return buildAndroid(true);
+      return buildAndroid(extractAndroidSerial(resourceCfg), resourceId);
     }
     if (resourceId === 'ios-sim') {
-      return buildIos();
+      return buildIos(extractIosSimulator(resourceCfg), resourceId);
     }
     if (resourceId === 'browser' || resourceId === 'browser-cdp') {
-      return buildCdp();
+      return buildCdp(extractCdpConfig(resourceCfg), resourceId);
     }
     return {
       ok: false,
-      unavailableReason: `Resource "${resourceId}" on slot ${slotVars.slotId} does not support live screenshot capture.`,
+      unavailableReason: `Resource "${resourceId}" on slot ${slot.slotId} does not support live screenshot capture.`,
     };
   }
 
   // 2. Platform-primary resolution.
-  if (platform === 'android') return buildAndroid(false);
-  if (platform === 'ios') return buildIos();
-  if (platform === 'chrome-extension' || platform === 'web') return buildCdp();
+  if (platform === 'android') {
+    return buildAndroid(findFirstAndroidSerial(resources));
+  }
+  if (platform === 'ios') {
+    const configuredSim = findFirstIosSimulator(resources);
+    return buildIos(configuredSim || deriveDefaultIosSimulatorName(slot.slotId));
+  }
+  if (platform === 'chrome-extension' || platform === 'web') {
+    return buildCdp(findFirstCdpConfig(resources));
+  }
 
-  // 3. Multi-target or custom-platform slots that still declare explicit device/CDP resources.
-  if (
-    trimNonEmpty(rv.simulator_udid) ||
-    trimNonEmpty(rv.simulator) ||
-    trimNonEmpty(rv.ios_simulator)
-  ) {
-    return buildIos();
-  }
-  if (
-    trimNonEmpty(rv.adb_serial) ||
-    trimNonEmpty(rv.adb_device) ||
-    trimNonEmpty(rv.device_serial) ||
-    parsePositivePort(rv.adb_port) !== undefined
-  ) {
-    return buildAndroid(false);
-  }
-  const cdp = resolveCdpConfig(rv);
-  if (cdp.cdpPort !== undefined || cdp.browserDebugUrl) {
-    return buildCdp();
-  }
+  // 3. Multi-target or custom-platform slots that declare explicit device/CDP resources.
+  const iosSim = findFirstIosSimulator(resources);
+  if (iosSim) return buildIos(iosSim);
+
+  const androidSerial = findFirstAndroidSerial(resources);
+  if (androidSerial) return buildAndroid(androidSerial);
+
+  const cdp = findFirstCdpConfig(resources);
+  if (cdp.cdpPort !== undefined || cdp.browserDebugUrl) return buildCdp(cdp);
 
   return {
     ok: false,
-    unavailableReason: `Slot ${slotVars.slotId}${platform ? ` (${platform})` : ''} has no active device, simulator, or browser CDP target to capture.`,
+    unavailableReason: `Slot ${slot.slotId}${platform ? ` (${platform})` : ''} has no active device, simulator, or browser CDP target to capture.`,
   };
 }
 
@@ -345,28 +424,25 @@ export async function slotCaptureScreenshot(
   const resourceId = trimNonEmpty(params.resourceId) || undefined;
   const maxWidth = params.maxWidth ?? DEFAULT_MAX_WIDTH;
 
-  let slotVars: SlotVars;
-  try {
-    slotVars = await deps.loadSlotVars(slotId);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new GatewayMethodError('SLOT_NOT_FOUND', `Slot ${slotId} not found: ${msg}`);
+  // Read slot metadata and owning machine atomically from one indexed pool snapshot.
+  const snapshot = deps.readMachinePoolSnapshot();
+  const slot = lookupIndexedSlot(snapshot, slotId);
+  if (!slot) {
+    throw new GatewayMethodError('SLOT_NOT_FOUND', `Slot ${slotId} not found in machine pools`);
   }
 
   let runtimeDir: string | undefined;
-  if (slotVars.projectName) {
+  if (slot.projectName) {
     try {
-      const pv = await deps.loadProjectVars(slotVars.projectName);
+      const pv = await deps.loadProjectVars(slot.projectName);
       runtimeDir = pv.runtimeDir;
     } catch {
       // Optional for browser pid fallback; not fatal.
     }
   }
 
-  const streamInfo = await deps.resolveSlotStreamAsync(slotId, resourceId);
   const target = resolveSlotScreenshotTarget({
-    slotVars,
-    streamInfo,
+    slot,
     runtimeDir,
     resourceId,
   });
@@ -375,21 +451,13 @@ export async function slotCaptureScreenshot(
     return target;
   }
 
-  let machine = slotVars.machine;
-  try {
-    const locality = await deps.getSlotLocality(slotId);
-    if (locality.machine) machine = locality.machine;
-  } catch {
-    // Fall back to slotVars.machine when locality lookup fails.
-  }
-
-  const node = machine ? deps.getNode(machine) : undefined;
+  const node = slot.machine ? deps.getNode(slot.machine) : undefined;
   if (!node) {
     return {
       ok: false,
       source: target.source,
       targetLabel: target.targetLabel,
-      unavailableReason: `Node agent for ${machine || slotId} is offline. Start the node agent or pick a photo instead.`,
+      unavailableReason: `Node agent for ${slot.machine || slotId} is offline. Start the node agent or pick a photo instead.`,
     };
   }
 
@@ -402,6 +470,7 @@ export async function slotCaptureScreenshot(
         platform: target.nodePlatform,
         maxWidth,
         maxBytes: MAX_INLINE_IMAGE_BYTES,
+        timeoutMs: NODE_CAPTURE_BUDGET_MS,
         ...(target.iosSimulator ? { iosSimulator: target.iosSimulator } : {}),
         ...(target.androidSerial ? { androidSerial: target.androidSerial } : {}),
         ...(target.cdpPort !== undefined ? { cdpPort: target.cdpPort } : {}),
@@ -409,7 +478,7 @@ export async function slotCaptureScreenshot(
         ...(target.repo ? { repo: target.repo } : {}),
         ...(target.runtimeDir ? { runtimeDir: target.runtimeDir } : {}),
       },
-      { timeout: CAPTURE_TIMEOUT_MS },
+      { timeout: GATEWAY_RPC_TIMEOUT_MS },
     );
 
     if (!raw || typeof raw !== 'object' || typeof (raw as { data?: unknown }).data !== 'string') {
@@ -437,26 +506,29 @@ export async function slotCaptureScreenshot(
       };
     }
 
+    // Prefer intrinsic dimensions from the actual returned image bytes as a matched pair so
+    // legacy nodes reporting `{ width: maxWidth, height: 0 }` never distort the aspect ratio.
     const parsed = parseDimensionsFromBase64(dataBase64);
     const mimeType: 'image/png' | 'image/jpeg' =
-      payload.mimeType === 'image/jpeg' || payload.mimeType === 'image/png'
+      parsed?.mimeType ??
+      (payload.mimeType === 'image/jpeg' || payload.mimeType === 'image/png'
         ? payload.mimeType
-        : (parsed?.mimeType ?? 'image/png');
+        : 'image/png');
+    const payloadHasPair =
+      typeof payload.width === 'number' &&
+      payload.width > 0 &&
+      typeof payload.height === 'number' &&
+      payload.height > 0;
     const width =
-      typeof payload.width === 'number' && payload.width > 0
-        ? Math.round(payload.width)
-        : parsed?.width;
+      parsed?.width ?? (payloadHasPair ? Math.round(payload.width as number) : undefined);
     const height =
-      typeof payload.height === 'number' && payload.height > 0
-        ? Math.round(payload.height)
-        : parsed?.height;
+      parsed?.height ?? (payloadHasPair ? Math.round(payload.height as number) : undefined);
 
     return {
       ok: true,
       mimeType,
       dataBase64,
-      ...(width ? { width } : {}),
-      ...(height ? { height } : {}),
+      ...(width && height ? { width, height } : {}),
       targetLabel: target.targetLabel,
       source: target.source,
       capturedAt: deps.now().toISOString(),
