@@ -18,7 +18,7 @@ The build writes production UI assets to this workspace's `ui-dist/`; it does no
 
 Open **Farmslot > Connection Settings** with `Cmd+,` to change the connection or replace a rejected credential. Settings are encrypted with Electron `safeStorage`, backed by macOS Keychain, in `~/Library/Application Support/Farmslot/connection.encrypted`. App replacement preserves this directory. Credentials are never added to the app's page URL.
 
-Standard macOS edit shortcuts and View menu zoom/reload commands are available. Closing the window leaves Farmslot in the Dock; clicking its icon reopens the window. `Cmd+Q` and the Quit menu ask for confirmation, with Cancel selected by default. Confirming Quit stops the client completely so the Dock can launch it again. Web links open in the default browser. Gateway artifact links and exported files use a native save dialog.
+Standard macOS edit shortcuts and View menu zoom/reload commands are available. Closing the window leaves Farmslot in the Dock; clicking its icon reopens the window. `Cmd+Q`, the application menu Quit item, and the menu-bar Quit item ask for confirmation, with Cancel selected by default. Confirming Quit stops the client completely so the Dock can launch it again. Programmatic, update, OS, and signal (`SIGTERM`/`SIGINT`) shutdowns bypass the confirmation modal and run the same clean teardown before exiting. Web links open in the default browser. Gateway artifact links and exported files use a native save dialog.
 
 ## Installable build
 

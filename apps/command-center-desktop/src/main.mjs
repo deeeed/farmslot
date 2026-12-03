@@ -35,6 +35,7 @@ import {
   validateShortcut,
 } from './preferences.mjs';
 import { desktopProfile } from './profile.mjs';
+import { createQuitController } from './quit-controller.mjs';
 import {
   allowsPermission,
   assertTrustedSender,
@@ -72,8 +73,6 @@ let clientSession;
 let server;
 let store;
 let connection = null;
-let quitting = false;
-let quitConfirmation = null;
 let preferencesStore;
 let preferences = {
   shortcut: DEFAULT_SHORTCUT,
@@ -142,8 +141,16 @@ function developmentUrl() {
     : null;
 }
 
+const quitController = createQuitController({
+  isReady: () => Boolean(server),
+  confirmQuit: confirmQuitDialog,
+  cleanup: cleanupForExit,
+  exit: (code) => app.exit(code),
+  reportError: reportQuitError,
+});
+
 function showDevelopmentUnavailable() {
-  if (quitting) return Promise.resolve();
+  if (quitController.isQuitting()) return Promise.resolve();
   if (!developmentRecovery) {
     developmentRecovery = loadPage('/settings?developmentUnavailable=1').finally(() => {
       developmentRecovery = null;
@@ -173,7 +180,7 @@ function profileRoute(value) {
 }
 
 function receiveDeepLink(value) {
-  if (quitting) return;
+  if (quitController.isQuitting()) return;
   const route = profileRoute(value);
   if (!route) {
     console.warn('Ignored unsupported Farmslot link.');
@@ -184,10 +191,10 @@ function receiveDeepLink(value) {
 }
 
 async function flushDeepLink() {
-  if (!desktopReady || openingDeepLink || quitting) return;
+  if (!desktopReady || openingDeepLink || quitController.isQuitting()) return;
   openingDeepLink = true;
   try {
-    while (pendingRoute && !quitting) {
+    while (pendingRoute && !quitController.isQuitting()) {
       const route = pendingRoute;
       const opened = await showWindow(connection ? route : undefined);
       // Connection Settings consumes the pending route after login. Do not
@@ -226,7 +233,9 @@ function savePreferences(change) {
 
 function saveWindowBounds() {
   clearTimeout(boundsTimer);
-  if (window && !window.isDestroyed()) savePreferences({ bounds: window.getNormalBounds() });
+  if (preferencesStore && window && !window.isDestroyed()) {
+    savePreferences({ bounds: window.getNormalBounds() });
+  }
 }
 
 async function showWindow(route) {
@@ -589,7 +598,12 @@ function updateTray() {
           loadPage('/settings').catch((error) => reportError('Could not open settings', error)),
       },
       { type: 'separator' },
-      { role: 'quit' },
+      {
+        label: `Quit ${profile.name}`,
+        click: () => {
+          void quitController.requestConfirmedQuit();
+        },
+      },
     ]),
   );
 }
@@ -653,7 +667,14 @@ function updateApplicationMenu() {
           { role: 'hideOthers' },
           { role: 'unhide' },
           { type: 'separator' },
-          { role: 'quit' },
+          {
+            id: 'quit-desktop',
+            label: `Quit ${profile.name}`,
+            accelerator: 'CommandOrControl+Q',
+            click: () => {
+              void quitController.requestConfirmedQuit();
+            },
+          },
         ],
       },
       { role: 'editMenu' },
@@ -694,8 +715,39 @@ function reportError(title, error) {
   dialog.showErrorBox(title, error instanceof Error ? error.message : String(error));
 }
 
+function reportQuitError(title, error, { interactive = false } = {}) {
+  if (interactive) {
+    reportError(title, error);
+    return;
+  }
+  console.error(`${title}:`, error);
+}
+
+async function confirmQuitDialog() {
+  const parent = window && !window.isDestroyed() ? window : null;
+  if (parent) {
+    if (parent.isMinimized()) parent.restore();
+    parent.show();
+    parent.focus();
+  }
+  const options = {
+    type: 'question',
+    title: `Quit ${profile.name}?`,
+    message: `Quit ${profile.name}?`,
+    detail: 'Gateway work will keep running. You can reopen this app from the Dock.',
+    buttons: ['Cancel', 'Quit'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const { response } = parent
+    ? await dialog.showMessageBox(parent, options)
+    : await dialog.showMessageBox(options);
+  return response === 1;
+}
+
 async function loadPage(path) {
-  if (quitting) return;
+  if (quitController.isQuitting()) return;
   if (!window || window.isDestroyed()) await createWindow();
   await window.loadURL(`${server.origin}${path}`);
   window.show();
@@ -720,24 +772,26 @@ async function openLink(url) {
   }
 }
 
-async function cleanupAndExit(code = 0) {
-  quitting = true;
+async function cleanupForExit({ interactive = false } = {}) {
   clearInterval(uiSyncTimer);
   uiSyncTimer = null;
+  uiSyncAbortController?.abort();
+  uiSyncAbortController = null;
   appUpdater?.stop();
   try {
     saveWindowBounds();
   } catch (error) {
-    reportError('Could not save window position', error);
+    reportQuitError('Could not save window position', error, { interactive });
   }
   app.dock?.setBadge('');
-  globalShortcut.unregisterAll();
+  if (app.isReady()) {
+    globalShortcut.unregisterAll();
+  }
   tray?.destroy();
   tray = null;
   if (server) {
     await server.close();
   }
-  app.exit(code);
 }
 
 async function createWindow() {
@@ -804,7 +858,7 @@ async function createWindow() {
     } catch (error) {
       reportError('Could not save window position', error);
     }
-    if (!quitting) {
+    if (!quitController.isQuitting()) {
       event.preventDefault();
       window.hide();
     }
@@ -858,7 +912,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   for (const value of process.argv.filter((arg) => profileRoute(arg))) receiveDeepLink(value);
   app.on('second-instance', (_event, argv) => {
-    if (quitting) return;
+    if (quitController.isQuitting()) return;
     const link = argv.find((arg) => profileRoute(arg));
     if (link) {
       receiveDeepLink(link);
@@ -874,6 +928,7 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      if (quitController.isQuitting()) return;
       app.setAboutPanelOptions({
         applicationName: profile.name,
         applicationVersion: buildInfo.version,
@@ -1082,6 +1137,7 @@ if (!app.requestSingleInstanceLock()) {
           void checkUiUpdate({ notify: true });
         }
       });
+      if (quitController.isQuitting()) return;
       await createWindow();
       desktopReady = true;
       await flushDeepLink();
@@ -1089,7 +1145,12 @@ if (!app.requestSingleInstanceLock()) {
         void checkUiUpdate({ notify: true });
       }
       uiSyncTimer = setInterval(() => {
-        if (connection && !connection.pending && !developmentUrl() && !quitting) {
+        if (
+          connection &&
+          !connection.pending &&
+          !developmentUrl() &&
+          !quitController.isQuitting()
+        ) {
           void checkUiUpdate({ notify: true });
         }
       }, DEFAULT_SYNC_INTERVAL_MS);
@@ -1097,7 +1158,7 @@ if (!app.requestSingleInstanceLock()) {
       appUpdater.start();
       void appUpdater.checkNow();
       app.on('activate', () => {
-        if (quitting) return;
+        if (quitController.isQuitting()) return;
         if (!window) createWindow().catch((error) => reportError('Could not open Farmslot', error));
         else window.show();
       });
@@ -1108,51 +1169,17 @@ if (!app.requestSingleInstanceLock()) {
     });
 }
 
-// Allow deployment tooling (`deploy-desktop.sh --relaunch`) to stop the app cleanly without a modal dialog.
-process.on('SIGTERM', () => {
-  if (quitting) return;
-  cleanupAndExit(0).catch(() => app.exit(1));
-});
+// Allow deployment tooling, OS restarts, and signals to stop the app cleanly without a modal dialog.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    void quitController.handleSignal(signal);
+  });
+}
 
-// Closing a window keeps the client available in the Dock. An intentional quit
-// must be confirmed before tearing down its window, tray or saved connection.
+// Closing a window keeps the client available in the Dock. Interactive Cmd+Q,
+// Application Menu Quit, and Tray Quit ask for confirmation via quitController;
+// programmatic/OS/update before-quit events clean up and exit directly.
 app.on('window-all-closed', () => {});
 app.on('before-quit', (event) => {
-  // Startup failure and the redundant second process must still be able to exit.
-  if (!server) return;
-  event.preventDefault();
-  if (quitting || quitConfirmation) return;
-  const parent = window && !window.isDestroyed() ? window : null;
-  if (parent) {
-    if (parent.isMinimized()) parent.restore();
-    parent.show();
-    parent.focus();
-  }
-  const options = {
-    type: 'question',
-    title: `Quit ${profile.name}?`,
-    message: `Quit ${profile.name}?`,
-    detail: 'Gateway work will keep running. You can reopen this app from the Dock.',
-    buttons: ['Cancel', 'Quit'],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
-  };
-  quitConfirmation = (
-    parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
-  )
-    .then(async ({ response }) => {
-      if (response !== 1) return;
-      // Re-entering app.quit() from a cancelled native quit can close every
-      // window without exiting Electron. Confirmation and cleanup are complete;
-      // exit once so no background instance can block a subsequent Dock launch.
-      await cleanupAndExit(0);
-    })
-    .catch((error) => {
-      reportError(quitting ? 'Could not stop Farmslot' : 'Could not confirm quit', error);
-      if (quitting) app.exit(1);
-    })
-    .finally(() => {
-      quitConfirmation = null;
-    });
+  void quitController.handleBeforeQuit(event);
 });

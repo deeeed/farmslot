@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -236,4 +237,72 @@ test('deploy-desktop.sh atomic_install_app swaps existing bundles atomically and
   ]);
 
   assert.equal(await readFile(join(targetApp, 'Contents', 'version.txt'), 'utf8'), 'v2');
+});
+
+test('deploy-desktop.sh stop_running_app terminates only the target profile via SIGTERM', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-deploy-stop-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const prodApp = join(dir, 'Farmslot.app');
+  const devApp = join(dir, 'Farmslot Dev.app');
+  const prodBin = join(prodApp, 'Contents', 'MacOS', 'Farmslot');
+  const devBin = join(devApp, 'Contents', 'MacOS', 'Farmslot Dev');
+  const prodReady = join(dir, 'prod-ready.txt');
+  const devReady = join(dir, 'dev-ready.txt');
+  const prodMarker = join(dir, 'prod-sigterm.txt');
+  await mkdir(dirname(prodBin), { recursive: true });
+  await mkdir(dirname(devBin), { recursive: true });
+  await symlink(process.execPath, prodBin);
+  await symlink(process.execPath, devBin);
+
+  const script =
+    'const fs=require("node:fs");' +
+    'process.on("SIGTERM",()=>{fs.writeFileSync(process.argv[2],"sigterm\\n");process.exit(0);});' +
+    'fs.writeFileSync(process.argv[1],"ready\\n");' +
+    'setInterval(()=>{},1000);';
+
+  const prodChild = spawn(prodBin, ['-e', script, prodReady, prodMarker], { stdio: 'ignore' });
+  const devChild = spawn(devBin, ['-e', script, devReady, join(dir, 'dev-sigterm.txt')], {
+    stdio: 'ignore',
+  });
+  t.after(() => {
+    for (const child of [prodChild, devChild]) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+      }
+    }
+  });
+  const prodExited = once(prodChild, 'exit');
+
+  // Wait until both processes have registered their SIGTERM handlers.
+  for (let i = 0; i < 40; i++) {
+    try {
+      await readFile(prodReady, 'utf8');
+      await readFile(devReady, 'utf8');
+      break;
+    } catch {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+    }
+  }
+
+  const scriptSource = await readFile(scriptPath, 'utf8');
+  const fnStart = scriptSource.indexOf('find_running_app_pids()');
+  const fnEnd = scriptSource.indexOf('macos_atomic_swap()');
+  assert.ok(fnStart > 0 && fnEnd > fnStart);
+  const helpers = scriptSource.slice(fnStart, fnEnd);
+
+  execFileSync('bash', [
+    '-euo',
+    'pipefail',
+    '-c',
+    `${helpers}\nstop_running_app "$1"`,
+    '_',
+    `${prodApp}/`,
+  ]);
+  const [prodCode] = await prodExited;
+  assert.equal(prodCode, 0);
+  assert.equal(await readFile(prodMarker, 'utf8'), 'sigterm\n');
+  // Sibling Dev profile process must remain running untouched.
+  assert.equal(devChild.exitCode, null);
+  assert.equal(devChild.signalCode, null);
 });

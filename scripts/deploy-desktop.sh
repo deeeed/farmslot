@@ -75,6 +75,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${INSTALL_DIR}" != "/" ]]; then
+  INSTALL_DIR="${INSTALL_DIR%/}"
+fi
+
 case "${PROFILE}" in
   dev)
     PROFILES=(dev)
@@ -211,25 +215,42 @@ should_skip_profile() {
   return 1
 }
 
-stop_running_app() {
-  local app_path="$1"
+find_running_app_pids() {
+  local app_path="${1%/}"
   local binary_prefix="${app_path}/Contents/MacOS/"
+  ps -axo pid=,command= 2>/dev/null | awk -v prefix="${binary_prefix}" -v self="$$" '
+    {
+      pid = $1
+      sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+      if (pid != self && substr($0, 1, length(prefix)) == prefix) {
+        print pid
+      }
+    }
+  ' || true
+}
+
+stop_running_app() {
+  local app_path="${1%/}"
   local pids
-  pids="$(pgrep -f "${binary_prefix}" 2>/dev/null || true)"
+  pids="$(find_running_app_pids "${app_path}")"
   if [[ -z "${pids}" ]]; then
     return 0
   fi
   echo "Stopping running app (${app_path})..."
-  kill -TERM ${pids} 2>/dev/null || true
+  while IFS= read -r pid; do
+    [[ -n "${pid}" ]] && kill -TERM "${pid}" 2>/dev/null || true
+  done <<< "${pids}"
   for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if ! pgrep -f "${binary_prefix}" >/dev/null 2>&1; then
+    if [[ -z "$(find_running_app_pids "${app_path}")" ]]; then
       return 0
     fi
     sleep 0.5
   done
-  pids="$(pgrep -f "${binary_prefix}" 2>/dev/null || true)"
+  pids="$(find_running_app_pids "${app_path}")"
   if [[ -n "${pids}" ]]; then
-    kill -KILL ${pids} 2>/dev/null || true
+    while IFS= read -r pid; do
+      [[ -n "${pid}" ]] && kill -KILL "${pid}" 2>/dev/null || true
+    done <<< "${pids}"
     sleep 0.2
   fi
 }

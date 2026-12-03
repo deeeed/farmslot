@@ -1,0 +1,1 @@
+- Keep `Cmd+Q`, Application Menu Quit, and Tray Menu Quit protected by the confirmation dialog, while allowing programmatic, OS/update `before-quit`, and `SIGTERM`/`SIGINT` shutdowns to run clean non-blocking teardown and exit immediately.
