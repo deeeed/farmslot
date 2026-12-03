@@ -22,8 +22,8 @@ export const DISPATCH_HELP = {
     text: 'Runner is the installed coding agent and its tools and login. Model is the AI model that agent uses. Effort controls supported reasoning depth; higher settings can take longer and use more tokens. Default uses the configured setting.',
   },
   interface: {
-    label: 'Worker interface',
-    text: 'Terminal uses the runner’s terminal interface. Conversation shows messages, tools and approvals directly in Farmslot. Native worker support depends on the runner; a disabled choice is unavailable, even if that runner supports standalone conversations.',
+    label: 'Interface',
+    text: 'Both options run the selected runner’s official harness with its own login and model. CLI Terminal opens the runner’s CLI in tmux. Farmslot Chat renders its structured messages, tools, and approvals inside Farmslot. Availability depends on the runner; a disabled option is unavailable even if that runner supports standalone conversations.',
   },
   account: {
     label: 'Account profile',

@@ -19,7 +19,9 @@ import {
   groupWorkspaceChoices,
   looksLikeDirectoryPath,
   type NativeCatalogNode,
+  type NativeUnavailableNode,
   resolveNativeNodeSelectionState,
+  resolveWorkspaceEmptyState,
   suggestCustomFolderRoots,
   validateCustomFolderSelection,
 } from './native-workspace-picker-model.js';
@@ -35,7 +37,7 @@ export interface NativeWorkspacePickDetail {
 export class NativeWorkspacePicker extends LitElement {
   @property({ attribute: false }) choices: NativeLaunchChoice[] = [];
   @property({ attribute: false }) catalogNodes: NativeCatalogNode[] = [];
-  @property({ attribute: false }) unavailableNodes: { executionNodeId: string }[] = [];
+  @property({ attribute: false }) unavailableNodes: NativeUnavailableNode[] = [];
   @property({ attribute: false }) sessions: Pick<NativeSessionInfo, 'cwd' | 'executionNodeId'>[] =
     [];
   @property() value = '';
@@ -383,6 +385,36 @@ export class NativeWorkspacePicker extends LitElement {
     .pill[aria-pressed='true'] .pill-count {
       color: ${unsafeCSS(colors.accentHover)};
     }
+    .pill--unavailable {
+      border-color: rgba(245, 158, 11, 0.38);
+      background: rgba(245, 158, 11, 0.08);
+      color: ${unsafeCSS(colors.textSecondary)};
+      opacity: 0.82;
+    }
+    .pill--unavailable:hover:not(:disabled) {
+      opacity: 1;
+      border-color: rgba(245, 158, 11, 0.72);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill--unavailable[aria-pressed='true'] {
+      opacity: 1;
+      border-color: rgba(245, 158, 11, 0.85);
+      background: rgba(245, 158, 11, 0.18);
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .pill--unavailable[aria-pressed='true'] .pill-count {
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
+    .pill-warn-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: ${unsafeCSS(colors.lifecycleBusy)};
+      flex: none;
+    }
+    .pill-count--warn {
+      color: ${unsafeCSS(colors.lifecycleBusy)};
+    }
     .listbox {
       flex: 1;
       min-height: 0;
@@ -485,6 +517,30 @@ export class NativeWorkspacePicker extends LitElement {
       display: grid;
       gap: 10px;
       justify-items: center;
+    }
+    .empty--unavailable {
+      margin: 8px 4px;
+      padding: ${unsafeCSS(spacing.lg)};
+      border-radius: ${unsafeCSS(radii.md)};
+      border: 1px solid rgba(245, 158, 11, 0.36);
+      background: rgba(245, 158, 11, 0.08);
+      color: ${unsafeCSS(colors.textPrimary)};
+      text-align: left;
+      justify-items: start;
+      gap: 6px;
+    }
+    .empty-unavailable-message {
+      font-size: 12px;
+      line-height: 1.45;
+      color: ${unsafeCSS(colors.textPrimary)};
+    }
+    .empty-unavailable-list {
+      margin: 4px 0 0;
+      padding-left: 16px;
+      display: grid;
+      gap: 4px;
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
     }
     .custom-body {
       padding: 16px;
@@ -693,12 +749,22 @@ export class NativeWorkspacePicker extends LitElement {
     }
   }
 
+  private isChoiceUnavailable(
+    choice: NativeLaunchChoice,
+    nodeById = new Map(this.nodeState.nodes.map((node) => [node.id, node])),
+  ): boolean {
+    if (choice.unavailableReason) return true;
+    const node = nodeById.get(choice.executionNodeId);
+    return Boolean(node && !node.available);
+  }
+
   private toPickerOptions(workspaces: readonly NativeLaunchChoice[]): SleekPickerOption[] {
+    const nodeById = new Map(this.nodeState.nodes.map((node) => [node.id, node]));
     return workspaces.map((choice) => ({
       value: choice.key,
       label: choice.label,
       subtitle: choice.cwd,
-      disabled: Boolean(choice.unavailableReason),
+      disabled: this.isChoiceUnavailable(choice, nodeById),
     }));
   }
 
@@ -715,7 +781,7 @@ export class NativeWorkspacePicker extends LitElement {
   }
 
   private pickWorkspace(choice: NativeLaunchChoice): void {
-    if (choice.unavailableReason || this.disabled) return;
+    if (this.isChoiceUnavailable(choice) || this.disabled) return;
     this.emitSelection({
       key: choice.key,
       kind: 'workspace',
@@ -820,7 +886,8 @@ export class NativeWorkspacePicker extends LitElement {
     const visibleWorkspaces = this.opened ? this.visibleWorkspaces : [];
     const groupedWorkspaces = this.opened ? groupWorkspaceChoices(visibleWorkspaces) : [];
     const indexByKey = new Map(visibleWorkspaces.map((choice, index) => [choice.key, index]));
-    const customTargetNode = state.nodes.find((node) => node.id === state.customTargetNodeId);
+    const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
+    const customTargetNode = nodeById.get(state.customTargetNodeId);
     const customRoots =
       this.opened && this.tab === 'custom'
         ? suggestCustomFolderRoots(
@@ -835,9 +902,16 @@ export class NativeWorkspacePicker extends LitElement {
       (!customTargetNode && state.customTargetNodeId
         ? `${state.customTargetNodeId} is no longer available. Choose another node.`
         : '');
+    const selectedFilterNode =
+      state.effectiveNodeFilter !== 'all'
+        ? state.nodes.find((node) => node.id === state.effectiveNodeFilter)
+        : undefined;
+    const emptyState =
+      this.opened && this.tab === 'workspaces' ? resolveWorkspaceEmptyState(state) : null;
     const showDirectPathAction =
       this.tab === 'workspaces' &&
       looksLikeDirectoryPath(this.query) &&
+      (!selectedFilterNode || selectedFilterNode.available) &&
       Boolean(customTargetNode?.available && customTargetNode?.customAllowed);
 
     return html`
@@ -973,13 +1047,17 @@ export class NativeWorkspacePicker extends LitElement {
                             aria-label="Filter workspaces by node"
                             data-testid="native-node-filter-pills"
                           >
-                            ${state.filterPills.map(
-                              (pill) => html`
+                            ${state.filterPills.map((pill) => {
+                              const isUnavailableNode = pill.id !== 'all' && !pill.available;
+                              const tooltip = pill.unavailableReason ?? '';
+                              return html`
                                 <button
                                   type="button"
-                                  class="pill"
+                                  class="pill ${isUnavailableNode ? 'pill--unavailable' : ''}"
                                   data-node-pill=${pill.id}
+                                  data-node-available=${String(pill.available)}
                                   aria-pressed=${String(state.effectiveNodeFilter === pill.id)}
+                                  title=${tooltip || nothing}
                                   @click=${() => {
                                     this.nodeFilter = pill.id;
                                     this.activeIndex = resolveInitialActiveIndex(
@@ -988,11 +1066,19 @@ export class NativeWorkspacePicker extends LitElement {
                                     );
                                   }}
                                 >
+                                  ${isUnavailableNode
+                                    ? html`<span class="pill-warn-dot" aria-hidden="true"></span>`
+                                    : nothing}
                                   <span>${pill.label}</span>
-                                  <span class="pill-count">${pill.count}</span>
+                                  <span
+                                    class="pill-count ${isUnavailableNode
+                                      ? 'pill-count--warn'
+                                      : ''}"
+                                    >${isUnavailableNode ? 'unavailable' : pill.count}</span
+                                  >
                                 </button>
-                              `,
-                            )}
+                              `;
+                            })}
                           </div>`
                         : nothing}
                     </div>
@@ -1022,29 +1108,71 @@ export class NativeWorkspacePicker extends LitElement {
                           </button>`
                         : nothing}
                       ${visibleWorkspaces.length === 0
-                        ? html`<div class="empty">
-                            <span>No matching workspaces found.</span>
-                            <button
-                              type="button"
-                              class="btn btn--link"
-                              data-no-listbox-enter
-                              @click=${() =>
-                                this.switchTab(
-                                  'custom',
-                                  looksLikeDirectoryPath(this.query) ? this.query : undefined,
-                                )}
+                        ? emptyState?.kind === 'node-unavailable' ||
+                          emptyState?.kind === 'all-nodes-unavailable'
+                          ? html`<div
+                              class="empty empty--unavailable"
+                              role="status"
+                              data-testid="native-node-unavailable-empty"
                             >
-                              Use any custom folder instead →
-                            </button>
-                          </div>`
-                        : groupedWorkspaces.map(
+                              <span class="badge badge--warn">Unavailable</span>
+                              <span class="empty-unavailable-message">${emptyState.message}</span>
+                              ${emptyState.nodeReasons?.length
+                                ? html`<ul class="empty-unavailable-list">
+                                    ${emptyState.nodeReasons.map(
+                                      (entry) =>
+                                        html`<li>
+                                          <strong>${entry.label}:</strong> ${entry.reason}
+                                        </li>`,
+                                    )}
+                                  </ul>`
+                                : nothing}
+                            </div>`
+                          : html`<div class="empty">
+                              <span>${emptyState?.message ?? 'No matching workspaces found.'}</span>
+                              ${emptyState?.showCustomFolderAction
+                                ? html`<button
+                                    type="button"
+                                    class="btn btn--link"
+                                    data-no-listbox-enter
+                                    @click=${() =>
+                                      this.switchTab(
+                                        'custom',
+                                        looksLikeDirectoryPath(this.query) ? this.query : undefined,
+                                      )}
+                                  >
+                                    Use any custom folder instead →
+                                  </button>`
+                                : nothing}
+                            </div>`
+                        : html`${emptyState?.kind === 'node-unavailable' ||
+                          emptyState?.kind === 'all-nodes-unavailable'
+                            ? html`<div
+                                class="empty empty--unavailable"
+                                role="status"
+                                data-testid="native-node-unavailable-empty"
+                              >
+                                <span class="badge badge--warn">Unavailable</span>
+                                <span class="empty-unavailable-message">${emptyState.message}</span>
+                                ${emptyState.nodeReasons?.length
+                                  ? html`<ul class="empty-unavailable-list">
+                                      ${emptyState.nodeReasons.map(
+                                        (entry) =>
+                                          html`<li>
+                                            <strong>${entry.label}:</strong> ${entry.reason}
+                                          </li>`,
+                                      )}
+                                    </ul>`
+                                  : nothing}
+                              </div>`
+                            : nothing}${groupedWorkspaces.map(
                             (group) => html`
                               <div class="group-label">${group.name}</div>
                               ${group.choices.map((choice) => {
                                 const index = indexByKey.get(choice.key) ?? -1;
                                 const isSelected = !this.customCwd && choice.key === this.value;
                                 const isActive = index === this.activeIndex;
-                                const unavailable = Boolean(choice.unavailableReason);
+                                const unavailable = this.isChoiceUnavailable(choice, nodeById);
                                 return html`
                                   <button
                                     type="button"
@@ -1081,7 +1209,7 @@ export class NativeWorkspacePicker extends LitElement {
                                 `;
                               })}
                             `,
-                          )}
+                          )}`}
                     </div>
 
                     <div class="footer">
@@ -1107,23 +1235,33 @@ export class NativeWorkspacePicker extends LitElement {
                               aria-label="Choose node for custom folder"
                               data-testid="native-custom-node-pills"
                             >
-                              ${state.nodes.map(
-                                (node) => html`
+                              ${state.nodes.map((node) => {
+                                const unavailable = !node.available;
+                                const tooltip =
+                                  node.customUnavailableReason ?? node.unavailableReason ?? '';
+                                return html`
                                   <button
                                     type="button"
-                                    class="pill"
+                                    class="pill ${unavailable ? 'pill--unavailable' : ''}"
                                     data-custom-node-pill=${node.id}
+                                    data-node-available=${String(node.available)}
                                     aria-pressed=${String(state.customTargetNodeId === node.id)}
+                                    title=${tooltip || nothing}
                                     ?disabled=${!node.available || !node.customAllowed}
                                     @click=${() => this.selectCustomNode(node.id)}
                                   >
+                                    ${unavailable
+                                      ? html`<span class="pill-warn-dot" aria-hidden="true"></span>`
+                                      : nothing}
                                     <span>${node.label}</span>
-                                    ${!node.available
-                                      ? html`<span class="pill-count">offline</span>`
+                                    ${unavailable
+                                      ? html`<span class="pill-count pill-count--warn"
+                                          >unavailable</span
+                                        >`
                                       : nothing}
                                   </button>
-                                `,
-                              )}
+                                `;
+                              })}
                             </div>
                           </div>`
                         : nothing}

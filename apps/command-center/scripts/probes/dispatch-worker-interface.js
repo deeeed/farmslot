@@ -14,7 +14,7 @@ for (const label of [
   'Flow',
   'Project / App',
   'Runner / Model / Effort',
-  'Worker interface',
+  'Interface',
   'Account profile',
   'Prepare',
   'Review Tier / Validation',
@@ -79,13 +79,13 @@ try {
   if (
     !root.querySelector('[data-testid=dispatch-interface-help]')?.classList.contains('section-help')
   )
-    throw new Error('Conversation hint does not match field typography');
+    throw new Error('Farmslot Chat hint does not match field typography');
   const unsupported = runners.find((runner) => !runner.supportsWorkers);
   if (unsupported) {
     await chooseRunner(unsupported.runner);
     const button = root.querySelector('[data-transport=native]');
     if (view._transport !== 'tmux' || button.getAttribute('aria-pressed') !== 'false')
-      throw new Error('Unsupported runner kept Conversation selected');
+      throw new Error('Unsupported runner kept Farmslot Chat selected');
     if (!button.disabled) throw new Error('Unsupported runner enables native workers');
     button.click();
     await view.updateComplete;

@@ -18,6 +18,7 @@ import {
   groupWorkspaceChoices,
   looksLikeDirectoryPath,
   resolveNativeNodeSelectionState,
+  resolveWorkspaceEmptyState,
   suggestCustomFolderRoots,
   validateCustomFolderSelection,
 } from './native-workspace-picker-model.js';
@@ -522,4 +523,164 @@ test('workspace node filter drives inferred custom target for direct-path launch
   (Reflect.get(picker, 'confirmCustomFolder') as () => void).call(picker);
   assert.equal(emitted.length, 1, 'must not confirm onto another node while bound node is offline');
   assert.match(picker.customError, /Disconnected/);
+});
+
+test('unavailable node pills expose reason tooltip and empty state shows real unavailableReason without custom-folder CTA', async () => {
+  const reason = 'Native execution node is unavailable for this owner';
+  const catalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      { executionNodeId: 'macpro', label: 'macpro', homeDirectory: '/Users/arthur' },
+      { executionNodeId: 'mini', label: 'mini', homeDirectory: '/Users/mini' },
+      {
+        executionNodeId: 'macwork',
+        label: 'macwork',
+        homeDirectory: '/Users/work',
+        unavailableReason: reason,
+      },
+    ],
+    contexts: [
+      {
+        executionNodeId: 'macpro',
+        cwd: '/Users/arthur/dev/farmslot',
+        label: 'farmslot-macpro',
+        project: 'farmslot',
+        slotId: 'farmslot-macpro',
+      },
+      {
+        executionNodeId: 'mini',
+        cwd: '/Users/mini/dev/farmslot',
+        label: 'farmslot-mini',
+        project: 'farmslot',
+        slotId: 'farmslot-mini',
+      },
+    ],
+  };
+
+  const { picker } = createPickerHarness(catalog);
+  await picker.openModal();
+
+  const allHtml = litText(picker.render());
+  assert.match(
+    allHtml,
+    /pill--unavailable[\s\S]*data-node-pill=macwork[\s\S]*data-node-available=false[\s\S]*title=Native execution node is unavailable for this owner/,
+  );
+  assert.match(allHtml, /pill-warn-dot/);
+
+  // Selecting the unavailable macwork pill surfaces its real reason instead of "No matching workspaces found."
+  picker.nodeFilter = 'macwork';
+  const unavailableHtml = litText(picker.render());
+  assert.match(unavailableHtml, /native-node-unavailable-empty/);
+  assert.match(
+    unavailableHtml,
+    /macwork is unavailable: Native execution node is unavailable for this owner/,
+  );
+  assert.doesNotMatch(unavailableHtml, /No matching workspaces found\./);
+  assert.doesNotMatch(unavailableHtml, /Use any custom folder instead/);
+
+  // Typing a directory path while viewing an unavailable node does not offer a direct custom-folder CTA
+  picker.query = '/Users/work/adhoc';
+  assert.doesNotMatch(litText(picker.render()), /native-direct-custom-path/);
+
+  // Filtering to an available node with an unmatched search still offers normal empty state + custom folder CTA
+  picker.nodeFilter = 'macpro';
+  picker.query = 'nonexistent-workspace-xyz';
+  const noMatchesHtml = litText(picker.render());
+  assert.match(noMatchesHtml, /No matching workspaces found\./);
+  assert.match(noMatchesHtml, /Use any custom folder instead/);
+  assert.doesNotMatch(noMatchesHtml, /native-node-unavailable-empty/);
+});
+
+test('all-unavailable catalogs and list-level unavailableNodes messages surface real reasons', async () => {
+  const allOfflineCatalog: NativeSessionCatalogResult = {
+    runners: [],
+    executionNodes: [
+      {
+        executionNodeId: 'macpro',
+        label: 'macpro',
+        homeDirectory: '/Users/arthur',
+        unavailableReason: 'Disconnected',
+      },
+      {
+        executionNodeId: 'macwork',
+        label: 'macwork',
+        homeDirectory: '/Users/work',
+        unavailableReason: 'Native execution node is unavailable for this owner',
+      },
+    ],
+    contexts: [],
+  };
+
+  const choices = nativeLaunchChoices(allOfflineCatalog, { projects: [], machines: [] });
+  const nodes = extractNativePickerNodes(choices, allOfflineCatalog.executionNodes);
+  const allState = resolveNativeNodeSelectionState(nodes, { requestedNodeFilter: 'all' });
+  const allEmpty = resolveWorkspaceEmptyState(allState);
+  assert.equal(allEmpty.kind, 'all-nodes-unavailable');
+  assert.equal(allEmpty.showCustomFolderAction, false);
+  assert.deepEqual(allEmpty.nodeReasons, [
+    { id: 'macpro', label: 'macpro', reason: 'Disconnected' },
+    {
+      id: 'macwork',
+      label: 'macwork',
+      reason: 'Native execution node is unavailable for this owner',
+    },
+  ]);
+
+  const { picker } = createPickerHarness(allOfflineCatalog);
+  await picker.openModal();
+  const renderedAll = litText(picker.render());
+  assert.match(renderedAll, /All execution nodes are unavailable\./);
+  assert.match(renderedAll, /Disconnected/);
+  assert.match(renderedAll, /Native execution node is unavailable for this owner/);
+  assert.doesNotMatch(renderedAll, /Use any custom folder instead/);
+
+  // List-level unavailableNodes message is preserved when catalogNodes omits unavailableReason.
+  const listOnlyNodes = extractNativePickerNodes(
+    [],
+    [{ executionNodeId: 'macwork', label: 'macwork', homeDirectory: '/Users/work' }],
+    [
+      {
+        executionNodeId: 'macwork',
+        message: 'Native execution node is unavailable for this owner',
+      },
+    ],
+  );
+  assert.equal(listOnlyNodes[0]?.available, false);
+  assert.equal(
+    listOnlyNodes[0]?.unavailableReason,
+    'Native execution node is unavailable for this owner',
+  );
+
+  // If unavailableNodes marks every node unavailable while stale catalog choices remain,
+  // the All view still surfaces the diagnostic banner and disables/blocks picking those stale rows.
+  const staleCatalog = multiNodeCatalog();
+  const { picker: stalePicker, emitted: staleEmitted } = createPickerHarness(staleCatalog);
+  Object.assign(stalePicker, {
+    unavailableNodes: [
+      { executionNodeId: 'macpro', message: 'Gateway lost connection' },
+      {
+        executionNodeId: 'macwork',
+        message: 'Native execution node is unavailable for this owner',
+      },
+      { executionNodeId: 'mini', message: 'Offline' },
+    ],
+  });
+  await stalePicker.openModal();
+  const staleHtml = litText(stalePicker.render());
+  assert.match(staleHtml, /native-node-unavailable-empty/);
+  assert.match(staleHtml, /All execution nodes are unavailable\./);
+  assert.match(staleHtml, /Gateway lost connection/);
+  assert.match(staleHtml, /Native execution node is unavailable for this owner/);
+  const staleChoices = nativeLaunchChoices(staleCatalog, { projects: [], machines: [] });
+  const staleWorkspace = staleChoices.find((choice) => choice.kind === 'workspace');
+  assert.ok(staleWorkspace, 'expected at least one stale workspace choice');
+  (Reflect.get(stalePicker, 'pickWorkspace') as (choice: typeof staleWorkspace) => void).call(
+    stalePicker,
+    staleWorkspace,
+  );
+  assert.equal(
+    staleEmitted.length,
+    0,
+    'must not pick a stale workspace row from an unavailable node',
+  );
 });

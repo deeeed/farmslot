@@ -1522,10 +1522,10 @@ export class DispatchWizard extends DispatchWizardState {
       profileReason ??
       nodeReason ??
       (this._transport === 'tmux' && this._runnerIsNativeOnly()
-        ? 'The selected runner requires Conversation (native) transport.'
+        ? 'The selected runner requires Farmslot Chat (native) transport.'
         : null) ??
       (this._transport === 'native' && !this._nativeWorkerRunners.includes(this._runner)
-        ? 'The selected runner does not support native worker dispatch.'
+        ? 'The selected runner does not support Farmslot Chat worker dispatch.'
         : null);
     const queueTemplateReason =
       transportReason ??

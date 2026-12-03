@@ -189,6 +189,26 @@ case $command in
     [ -n "$RENDER_NATIVE_OWNER" ] || exit 1
     [[ $command == *' -o /dev/null '* ]] || printf '%s\n' "$RENDER_NATIVE_OWNER"
     ;;
+  *'FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID='*.service*)
+    printf '%s\n' "$command" >> "$RENDER_ROOT/native-owner-probes"
+    if [ "$RENDER_CAPTURE_MODE" = unreadable ]; then
+      echo "PermissionError: permission denied" >&2
+      exit 1
+    fi
+    if [ "$RENDER_CAPTURE_MODE" = bundled ]; then
+      exit 0
+    fi
+    unit_file="$RENDER_ROOT/existing.service"
+    if [ -n "$RENDER_NATIVE_OWNER_UNIT" ]; then
+      printf '%s\n' "$RENDER_NATIVE_OWNER_UNIT" > "$unit_file"
+    elif [ "$RENDER_CAPTURE_MODE" = retained ] && [ -n "$RENDER_NATIVE_OWNER" ]; then
+      printf '[Service]\nEnvironment="FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=%s"\n' "$RENDER_NATIVE_OWNER" > "$unit_file"
+    else
+      printf '[Service]\nEnvironment=GATEWAY_URL=ws://127.0.0.1:7777\n' > "$unit_file"
+    fi
+    # Execute the exact remote python3 snippet deploy-node.sh sends against our fixture unit file.
+    eval "$(printf '%s' "$command" | sed "s|/home/node-validation/.config/systemd/user/[^ ]*\.service|$unit_file|g")"
+    ;;
   '/usr/bin/plutil -lint '*) [ "$RENDER_CAPTURE_MODE" != corrupt ] ;;
   '/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH '*) [ "$RENDER_CAPTURE_MODE" = retained ] && echo /opt/homebrew/bin/capture-helper ;;
   '/usr/bin/plutil -extract '*) exit 1 ;;
@@ -2037,6 +2057,101 @@ for (const [name, explicit, expected, instance, authDefault, captureMode = 'reta
     if (explicit === undefined && captureMode !== 'bundled') {
       const query = fs.readFileSync(probes, 'utf8');
       assert.ok(query.includes(`com.farmslot.node${instance === 'dev' ? '.dev' : ''}.plist`));
+    } else assert.equal(fs.existsSync(probes), false);
+  });
+}
+
+for (const [
+  name,
+  explicit,
+  expected,
+  instance,
+  captureMode = 'retained',
+  existingRaw,
+  existingUnit,
+] of [
+  ['retained prod', undefined, 'retained-owner', 'prod'],
+  ['retained dev', undefined, 'retained-owner', 'dev'],
+  ['retained escaped value', undefined, 'owner%1"a\\b', 'dev', 'retained', 'owner%%1\\"a\\\\b'],
+  [
+    'retained unquoted assignment before neighbor',
+    undefined,
+    'retained-owner',
+    'dev',
+    'retained',
+    undefined,
+    '[Service]\nEnvironment=FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=retained-owner OTHER=1',
+  ],
+  [
+    'retained assignment after neighbor and last-wins override',
+    undefined,
+    'latest-owner',
+    'dev',
+    'retained',
+    undefined,
+    '[Service]\nEnvironment=OTHER=1 FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=old-owner\nEnvironment="FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=latest-owner" "EXTRA=2"',
+  ],
+  ['explicit replacement', 'new-owner', 'new-owner', 'dev'],
+  ['explicit disable', '', undefined, 'dev'],
+  ['first install without unit', undefined, undefined, 'dev', 'bundled'],
+  ['existing unit without prior owner', undefined, undefined, 'dev', 'missing-key'],
+  ['abort on unreadable unit', undefined, undefined, 'dev', 'unreadable'],
+]) {
+  test(`deploy-node preserves existing Linux systemd native enrollment: ${name}`, (t) => {
+    const root = sharedRenderCheckout();
+    const output = fs.mkdtempSync(path.join(os.tmpdir(), 'node-deploy-linux-native-owner-'));
+    t.after(() => fs.rmSync(output, { recursive: true, force: true }));
+    const env = {
+      ...process.env,
+      PATH: `${root}/bin:${process.env.PATH}`,
+      RENDER_ROOT: output,
+      RENDER_OS: 'Linux',
+      RENDER_CAPTURE_MODE: captureMode,
+      RENDER_NATIVE_OWNER: captureMode === 'retained' ? (existingRaw ?? 'retained-owner') : '',
+      RENDER_NATIVE_OWNER_UNIT: existingUnit ?? '',
+      FARMSLOT_NODE_PATH: '/usr/bin/node',
+      FARMSLOT_NODE_INSTANCE: instance,
+      CAPTURE_HELPER_PATH: '',
+    };
+    if (explicit === undefined) delete env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = explicit;
+    const runDeploy = () =>
+      execFileSync(
+        'bash',
+        [
+          path.join(root, 'scripts/deploy-node.sh'),
+          'fixture-machine',
+          '127.0.0.1',
+          '--node-token-file',
+          path.join(root, 'node-token'),
+        ],
+        { cwd: root, env, stdio: 'pipe' },
+      );
+    if (captureMode === 'unreadable') {
+      assert.throws(runDeploy);
+      assert.equal(fs.existsSync(path.join(output, 'service.unit')), false);
+      return;
+    }
+    runDeploy();
+    const unit = fs.readFileSync(path.join(output, 'service.unit'), 'utf8');
+    const escapedExpected =
+      expected === undefined
+        ? null
+        : expected.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
+    if (escapedExpected !== null) {
+      assert.ok(
+        unit.includes(`Environment="FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID=${escapedExpected}"`),
+        `expected unit to retain native owner, got:\n${unit}`,
+      );
+      assert.ok(unit.includes('"/bin/bash" "-lc"'));
+    } else {
+      assert.equal(unit.includes('FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID='), false);
+      assert.equal(unit.includes('"-lc"'), false);
+    }
+    const probes = path.join(output, 'native-owner-probes');
+    if (explicit === undefined) {
+      const query = fs.readFileSync(probes, 'utf8');
+      assert.ok(query.includes(`farmslot-node${instance === 'dev' ? '-dev' : ''}.service`));
     } else assert.equal(fs.existsSync(probes), false);
   });
 }
