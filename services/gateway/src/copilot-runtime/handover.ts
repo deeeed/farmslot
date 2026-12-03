@@ -112,6 +112,8 @@ export interface BuildCopilotHandoverInput {
   rolloverReason: string;
   contextFill?: NativeContextFillMetrics | null;
   events?: readonly NativeSessionEvent[];
+  /** True when earlier events were evicted from the retained buffer so partial reply tails can be skipped. */
+  eventsTruncated?: boolean;
   pendingRequests?: readonly NativeSessionEvent[];
 }
 
@@ -150,6 +152,15 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
   }
 
   // Assemble the latest non-bootstrap assistant reply from text.delta chunks (redact full reply BEFORE truncating).
+  // When earlier events were evicted from the retained ring buffer, skip replies whose start (turn.started or
+  // command.submitted) is outside the window so a partial secret tail (missing header/assignment prefix) is never copied.
+  const observedReplyStarts = new Set<string>();
+  for (const event of events) {
+    if (event.type === 'turn.started' || event.type === 'command.submitted') {
+      if (event.turnId) observedReplyStarts.add(event.turnId);
+      if (event.commandId) observedReplyStarts.add(event.commandId);
+    }
+  }
   const repliesByKey = new Map<string, string[]>();
   const replyOrder: string[] = [];
   for (const event of events) {
@@ -157,6 +168,15 @@ export function buildCopilotHandoverMarkdown(input: BuildCopilotHandoverInput): 
     if (event.commandId?.startsWith('copilot-bootstrap:')) continue;
     if (event.commandId?.startsWith('copilot-compact:')) continue;
     const key = event.turnId ?? event.commandId ?? 'latest';
+    if (
+      input.eventsTruncated &&
+      !(
+        (event.turnId && observedReplyStarts.has(event.turnId)) ||
+        (event.commandId && observedReplyStarts.has(event.commandId))
+      )
+    ) {
+      continue;
+    }
     let chunks = repliesByKey.get(key);
     if (!chunks) {
       chunks = [];

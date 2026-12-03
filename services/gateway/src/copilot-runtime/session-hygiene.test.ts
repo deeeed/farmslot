@@ -26,14 +26,17 @@ function withLiveBootstrap(home: string) {
   return async ({
     runtime,
     checkout,
+    includeHandover,
   }: {
     runtime: { runner: string; model: string; safetyTier: string };
     checkout: ReturnType<typeof testCheckout>;
+    includeHandover?: boolean;
   }) =>
     buildLiveCopilotBootstrapBrief({
       runtime,
       checkout,
       store,
+      includeHandover,
       loadSavedMemory: async () => '',
       loadProjects: async () => [],
     });
@@ -711,4 +714,50 @@ test('buildCopilotHandoverMarkdown redacts secrets before truncating long excerp
   });
   assert.doesNotMatch(built, /supersecretvalue/);
   assert.match(built, /\[REDACTED\]/);
+
+  // Partial reply tails whose start was evicted from the ring buffer are excluded cleanly.
+  const truncatedReply = buildCopilotHandoverMarkdown({
+    previousSessionId: 'sess-trunc',
+    rolledOverAt: '2026-12-03T18:35:00.000Z',
+    rolloverReason: 'operator-requested',
+    eventsTruncated: true,
+    events: [
+      {
+        sessionId: 'sess-trunc',
+        sequence: 201,
+        generation: 'p1',
+        at: '2026-12-03T18:31:00.000Z',
+        type: 'text.delta',
+        turnId: 'evicted-turn',
+        text: 'MIIEowIBAAKCAQEATruncatedKeyTailWithoutHeader',
+      },
+    ],
+  });
+  assert.doesNotMatch(truncatedReply, /TruncatedKeyTailWithoutHeader/);
+});
+
+test('HANDOVER.md is bound to the admitted rotation successor and never leaks into ordinary starts after stop', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-handover-binding-'));
+  const native = new FakeCopilotNative();
+  const store = new CopilotRuntimeStore(home);
+  const { controller } = testController({
+    home,
+    checkout: home,
+    native,
+    buildBootstrap: withLiveBootstrap(home),
+  });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  // Pre-seed a stale HANDOVER.md on disk (e.g. from an earlier aborted rotation or prior owner).
+  await writeCopilotHandover(store, '# Previous Session Handover\n- Stale secret-free topic Z\n');
+
+  // Ordinary start (not a committed rotation) MUST NOT inject the unbound HANDOVER.md.
+  await controller.start({ runner: 'cursor', model: 'test-model' });
+  const ordinaryBootstrap = await readFile(store.bootstrapPath, 'utf8');
+  assert.doesNotMatch(ordinaryBootstrap, /Stale secret-free topic Z/);
+  assert.doesNotMatch(ordinaryBootstrap, /## Previous session handover/);
+  await controller.stop({ reason: 'binding-test-done' });
 });

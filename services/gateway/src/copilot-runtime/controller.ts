@@ -192,7 +192,7 @@ export class CopilotRuntimeController {
   private operatorStopped = false;
   private autoRecoveryTimestamps: number[] = [];
   private autoRecoveryTimer?: ReturnType<typeof setTimeout>;
-  private hygieneTimer?: ReturnType<typeof setInterval>;
+  private hygieneTimer?: ReturnType<typeof setTimeout>;
   private hygieneChecking?: Promise<CopilotHygieneCheckResult>;
   private rollingOver = false;
   private lastAutoRolloverFailureMs = -Infinity;
@@ -201,6 +201,7 @@ export class CopilotRuntimeController {
   private observedLastActivityMs?: number;
   private observedContextFill: NativeContextFillMetrics | null = null;
   private observedRecentEvents: NativeSessionEvent[] = [];
+  private observedEventsTruncated = false;
   private pendingHardRollover = false;
   private hardCompactionAttemptedForSessionId?: string;
 
@@ -266,12 +267,16 @@ export class CopilotRuntimeController {
     );
     await this.reconcile();
     this.initialized = true;
-    this.startHygieneTimer();
+    this.scheduleNextHygieneDeadline();
     const pendingRollover = this.persisted?.pendingRollover;
     if (pendingRollover && this.persisted) {
+      const currentId = this.persisted.session.nativeSession?.sessionId;
+      const isReservedSuccessor =
+        currentId === pendingRollover.successorSessionId &&
+        this.persisted.session.status === 'reconnecting';
       if (
         this.persisted.session.status === 'running' &&
-        this.persisted.session.nativeSession?.sessionId === pendingRollover.fromSessionId
+        currentId === pendingRollover.fromSessionId
       ) {
         // Crash occurred before the retiring session was actually closed; clear stale intent.
         delete this.persisted.pendingRollover;
@@ -279,11 +284,17 @@ export class CopilotRuntimeController {
       } else if (
         !this.operatorStopped &&
         !this.legacyCandidates.length &&
-        ['stopped', 'failed'].includes(this.persisted.session.status)
+        (['stopped', 'failed'].includes(this.persisted.session.status) || isReservedSuccessor)
       ) {
         // Complete the specific admitted rollover that was interrupted mid-flight, even with autostart off.
         void this.startWithPolicy(
-          { mode: 'rotate', reason: pendingRollover.reason },
+          {
+            mode: 'rotate',
+            reason: pendingRollover.reason,
+            ...(pendingRollover.runner ? { runner: pendingRollover.runner } : {}),
+            ...(pendingRollover.model ? { model: pendingRollover.model } : {}),
+            ...(pendingRollover.effort ? { effort: pendingRollover.effort } : {}),
+          },
           true,
           () => {},
           pendingRollover,
@@ -478,6 +489,7 @@ export class CopilotRuntimeController {
       ...nextHygiene,
       ...(session.fallbacks ? { fallbacks: session.fallbacks } : {}),
     });
+    this.scheduleNextHygieneDeadline();
     this.emitRuntime();
     return { session };
   }
@@ -551,12 +563,61 @@ export class CopilotRuntimeController {
         throw new Error(session.terminalReason);
       }
       if (isRotate) {
-        if (resumePendingRollover && stopped && id === resumePendingRollover.fromSessionId) {
-          // Resuming an already-closed rollover mid-flight; successor UUID is pre-reserved.
+        if (
+          resumePendingRollover &&
+          ((stopped && id === resumePendingRollover.fromSessionId) ||
+            (!stopped && id === resumePendingRollover.successorSessionId))
+        ) {
+          // Resuming an interrupted rollover (either after closing the old session or after
+          // reserving the successor UUID before ensure/bootstrap acceptance).
           this.persisted!.pendingNativeSessionId = resumePendingRollover.successorSessionId;
           session.previousSessionId = resumePendingRollover.fromSessionId;
           session.lastRolledOverAt = resumePendingRollover.rolledOverAt;
           session.rolloverReason = resumePendingRollover.reason;
+          if (!stopped && id === resumePendingRollover.successorSessionId) {
+            let observed: NativeCommandObservation | undefined;
+            try {
+              observed = await this.native.commandStatus(owner, id, `copilot-bootstrap:${id}`);
+            } catch (error) {
+              if (!isNotFoundError(error)) throw error;
+            }
+            if (observed) {
+              this.assertNative(observed.session, owner, id);
+              if (['closed', 'failed'].includes(observed.session.state)) {
+                if (observed.session.processPid && !observed.session.processStopped)
+                  throw new Error(
+                    'Stop the original native process before starting another Co-Pilot',
+                  );
+                this.persisted!.stoppedNativeSessionId = id;
+                delete this.persisted!.pendingNativeSessionId;
+              } else if (observed.receipt) {
+                observed = observed.receipt.accepted
+                  ? observed
+                  : await this.native.commandStatus(owner, id, `copilot-bootstrap:${id}`, true);
+                this.applyCommandObservation(observed);
+                if (session.status === 'running') {
+                  delete this.persisted!.pendingRollover;
+                  session.reconnectedAt = this.timestamp();
+                }
+                await this.persist();
+                this.emitRuntime();
+                if (session.status !== 'running')
+                  throw new Error(
+                    'Co-Pilot bootstrap acceptance is unconfirmed; inspect its native receipt',
+                  );
+                this.scheduleNextHygieneDeadline();
+                return {
+                  session,
+                  nativeSession: observed.session,
+                  reused: true,
+                  reconnected: true,
+                  rotated: true,
+                };
+              } else {
+                continuation = observed.session;
+              }
+            }
+          }
         } else if (stopped) {
           rotateFrom = { id, active: false, pendingRequests: [], commands: [] };
         } else {
@@ -777,9 +838,26 @@ export class CopilotRuntimeController {
         wasActive: rotateFrom.active,
         rolloverReason,
         safetyTier,
+        runner: primary.runner,
+        model: primary.model,
+        effort: primary.effort,
         localAutostart,
         startStopSeq,
       });
+      // Revalidate live checkout immediately after async journal reads, handover write, and close
+      // so a checkout mutation during retirement can never launch in dangerous bypass mode.
+      if (safetyTier === 'dangerous') {
+        const postRetireCheckout = await this.inspectCheckout(this.checkout);
+        if (!sameCheckout(session.checkout, postRetireCheckout)) {
+          if (localAutostart) {
+            safetyTier = 'sandboxed';
+          } else {
+            throw new Error(
+              'Dangerous Co-Pilot confirmation no longer matches the displayed launch metadata',
+            );
+          }
+        }
+      }
     }
     if (this.disposed || this.stopSequence !== startStopSeq)
       throw new Error('Co-Pilot start was stopped');
@@ -794,6 +872,14 @@ export class CopilotRuntimeController {
       this.autoRecoveryTimestamps = [];
     }
     this.clearAutoRecoveryTimer();
+    const includeHandover = Boolean(
+      this.persisted?.handoverBinding &&
+      this.persisted.handoverBinding.ownerPrincipalId === owner &&
+      this.persisted.handoverBinding.successorSessionId === attempt,
+    );
+    if (!includeHandover && this.persisted) {
+      delete this.persisted.handoverBinding;
+    }
     Object.assign(session, {
       runner: primary.runner,
       model: primary.model,
@@ -824,6 +910,7 @@ export class CopilotRuntimeController {
         runtime: { runner, model, safetyTier, nativeSession: session.nativeSession },
         checkout: session.checkout,
         store: this.store,
+        includeHandover,
       });
       await this.store.writeBootstrap(brief);
     });
@@ -930,6 +1017,7 @@ export class CopilotRuntimeController {
           }
         : {}),
     });
+    this.scheduleNextHygieneDeadline();
     this.emitRuntime();
     return {
       session,
@@ -1002,8 +1090,10 @@ export class CopilotRuntimeController {
     this.operatorStopped = true;
     this.persisted!.operatorStopped = true;
     delete this.persisted!.pendingRollover;
+    delete this.persisted!.handoverBinding;
     this.pendingHardRollover = false;
     this.clearAutoRecoveryTimer();
+    this.clearHygieneTimer();
     delete this.persisted!.pendingNativeSessionId;
     // Keep the shared metadata listener so an open closed history hears host recovery.
     // It owns no transcript tap, collector or timer.
@@ -1117,6 +1207,12 @@ export class CopilotRuntimeController {
         },
         checkout,
         store: this.store,
+        includeHandover: Boolean(
+          this.persisted?.handoverBinding &&
+          this.persisted.nativeOwnerPrincipalId ===
+            this.persisted.handoverBinding.ownerPrincipalId &&
+          session?.nativeSession?.sessionId === this.persisted.handoverBinding.successorSessionId,
+        ),
       });
       await this.store.writeBootstrap(brief);
     } catch (error) {
@@ -1174,9 +1270,9 @@ export class CopilotRuntimeController {
             !this.startPromise &&
             this.persisted?.session.status === 'running'
           ) {
-            void this.checkSessionHygiene().catch((error) =>
-              this.reportBackgroundHygieneFailure(error),
-            );
+            void this.checkSessionHygiene()
+              .catch((error) => this.reportBackgroundHygieneFailure(error))
+              .finally(() => this.scheduleNextHygieneDeadline());
           }
         })
         .catch((error) => this.backgroundFailed(error));
@@ -1516,6 +1612,51 @@ export class CopilotRuntimeController {
 
     return { action: 'none' };
   }
+  private scheduleNextHygieneDeadline(): void {
+    this.clearHygieneTimer();
+    if (this.disposed || this.hygieneCheckIntervalMs <= 0) return;
+    const session = this.persisted?.session;
+    if (!session || session.status !== 'running' || !session.nativeSession) return;
+    const policy = resolveCopilotHygienePolicy(session);
+    if (!policy.autoRollover) return;
+
+    const nowMs = this.now().getTime();
+    const startedMs = session.startedAt ? Date.parse(session.startedAt) : Number.NaN;
+    const lastActivityMs =
+      this.observedLastActivityMs ?? (Number.isFinite(startedMs) ? startedMs : nowMs);
+    const idleDeadlineMs = lastActivityMs + policy.idleMinutesBeforeRollover * 60_000;
+    const fillPercent = this.observedContextFill?.fillPercent;
+
+    let nextDeadlineMs: number | undefined;
+    if (fillPercent !== undefined && fillPercent >= policy.rolloverContextPercent) {
+      nextDeadlineMs = idleDeadlineMs;
+    }
+    if (Number.isFinite(startedMs)) {
+      const ageDeadlineMs = Math.max(
+        startedMs + policy.maxSessionAgeHours * 3_600_000,
+        idleDeadlineMs,
+      );
+      nextDeadlineMs =
+        nextDeadlineMs === undefined ? ageDeadlineMs : Math.min(nextDeadlineMs, ageDeadlineMs);
+    }
+    if (nextDeadlineMs === undefined) return;
+
+    // Schedule one-shot deadline (bounded to Node's safe setTimeout max); watchNative re-arms on any new activity.
+    const delayMs = Math.min(Math.max(1_000, nextDeadlineMs - nowMs), 2_147_483_647);
+    this.hygieneTimer = setTimeout(() => {
+      this.hygieneTimer = undefined;
+      void this.checkSessionHygiene()
+        .catch((error) => this.reportBackgroundHygieneFailure(error))
+        .finally(() => this.scheduleNextHygieneDeadline());
+    }, delayMs);
+    this.hygieneTimer.unref?.();
+  }
+  private clearHygieneTimer(): void {
+    if (this.hygieneTimer) {
+      clearTimeout(this.hygieneTimer);
+      this.hygieneTimer = undefined;
+    }
+  }
   private async runAutomaticRollover(reason: string): Promise<CopilotHygieneCheckResult> {
     const nowMs = this.now().getTime();
     if (nowMs - this.lastAutoRolloverFailureMs < AUTO_ROLLOVER_FAILURE_COOLDOWN_MS) {
@@ -1580,6 +1721,7 @@ export class CopilotRuntimeController {
           this.observedRecentEvents.push(event);
         }
         if (this.observedRecentEvents.length > MAX_OBSERVED_RECENT_EVENTS) {
+          this.observedEventsTruncated = true;
           this.observedRecentEvents.splice(
             0,
             this.observedRecentEvents.length - MAX_OBSERVED_RECENT_EVENTS,
@@ -1619,6 +1761,9 @@ export class CopilotRuntimeController {
     wasActive: boolean;
     rolloverReason: string;
     safetyTier: 'sandboxed' | 'dangerous';
+    runner: string;
+    model: string;
+    effort?: string;
     localAutostart: boolean;
     startStopSeq: number;
   }): Promise<void> {
@@ -1630,6 +1775,9 @@ export class CopilotRuntimeController {
       wasActive,
       rolloverReason,
       safetyTier,
+      runner,
+      model,
+      effort,
       localAutostart,
       startStopSeq,
     } = input;
@@ -1648,6 +1796,9 @@ export class CopilotRuntimeController {
     }
     if (this.disposed || this.stopSequence !== startStopSeq)
       throw new Error('Co-Pilot start was stopped');
+    if (localAutostart && !resolveCopilotHygienePolicy(session).autoRollover) {
+      throw new Error('Automatic Co-Pilot rollover was disabled');
+    }
     if (wasActive && fresh && !['closed', 'failed'].includes(fresh.session.state)) {
       if (isActiveNativeTurn(fresh.session, fresh.pendingRequests, fresh.commands)) {
         throw Object.assign(
@@ -1667,13 +1818,28 @@ export class CopilotRuntimeController {
       rolloverReason,
       contextFill,
       events: this.observedRecentEvents,
+      eventsTruncated: this.observedEventsTruncated,
       pendingRequests,
     });
+    const pendingRollover: PersistedPendingRollover = {
+      fromSessionId: previousSessionId,
+      successorSessionId,
+      reason: rolloverReason,
+      rolledOverAt,
+      safetyTier,
+      automatic: localAutostart,
+      runner,
+      model,
+      ...(effort !== undefined ? { effort } : {}),
+    };
     this.rollingOver = true;
     try {
       await this.enqueueBootstrapWrite(() => writeCopilotHandover(this.store, handoverMarkdown));
       if (this.disposed || this.stopSequence !== startStopSeq)
         throw new Error('Co-Pilot start was stopped');
+      if (localAutostart && !resolveCopilotHygienePolicy(session).autoRollover) {
+        throw new Error('Automatic Co-Pilot rollover was disabled');
+      }
       if (wasActive) {
         // Re-check idle state after HANDOVER.md write, persist crash-recoverable rollover intent,
         // and enforce atomic ifIdle guard inside native close.
@@ -1690,21 +1856,17 @@ export class CopilotRuntimeController {
             { code: 'NATIVE_SESSION_BUSY' },
           );
         }
-        this.persisted!.pendingRollover = {
-          fromSessionId: previousSessionId,
-          successorSessionId,
-          reason: rolloverReason,
-          rolledOverAt,
-          safetyTier,
-          automatic: localAutostart,
-        };
+        this.persisted!.pendingRollover = pendingRollover;
+        this.persisted!.handoverBinding = { ownerPrincipalId: owner, successorSessionId };
         await this.persist();
         try {
           await this.native.close(owner, previousSessionId, { ifIdle: true });
         } catch (error) {
-          delete this.persisted!.pendingRollover;
-          await this.persist();
           if (isBusyNativeError(error)) {
+            // Confirmed refusal: clear intent and preserve the active session untouched.
+            delete this.persisted!.pendingRollover;
+            delete this.persisted!.handoverBinding;
+            await this.persist();
             throw Object.assign(
               new Error(
                 'Cannot rotate Co-Pilot while a turn is active; wait for it to finish or stop first',
@@ -1712,17 +1874,15 @@ export class CopilotRuntimeController {
               { code: 'NATIVE_SESSION_BUSY' },
             );
           }
-          if (!isNotFoundError(error)) throw error;
+          if (!isNotFoundError(error)) {
+            // Unknown close outcome (e.g. socket drop): keep pendingRollover so startup reconciliation
+            // can inspect the old session and either clear intent (if still alive) or finish rollover.
+            throw error;
+          }
         }
       } else {
-        this.persisted!.pendingRollover = {
-          fromSessionId: previousSessionId,
-          successorSessionId,
-          reason: rolloverReason,
-          rolledOverAt,
-          safetyTier,
-          automatic: localAutostart,
-        };
+        this.persisted!.pendingRollover = pendingRollover;
+        this.persisted!.handoverBinding = { ownerPrincipalId: owner, successorSessionId };
       }
       this.persisted!.stoppedNativeSessionId = previousSessionId;
       this.persisted!.pendingNativeSessionId = successorSessionId;
@@ -1806,13 +1966,6 @@ export class CopilotRuntimeController {
     }, delayMs);
     this.autoRecoveryTimer.unref?.();
   }
-  private startHygieneTimer(): void {
-    if (this.hygieneTimer || this.disposed || this.hygieneCheckIntervalMs <= 0) return;
-    this.hygieneTimer = setInterval(() => {
-      void this.checkSessionHygiene().catch((error) => this.reportBackgroundHygieneFailure(error));
-    }, this.hygieneCheckIntervalMs);
-    this.hygieneTimer.unref?.();
-  }
   private reportBackgroundHygieneFailure(error: unknown): void {
     if (this.disposed || isSourceUnavailableError(error) || isNotFoundError(error)) return;
     const message = error instanceof Error ? error.message : String(error);
@@ -1836,6 +1989,7 @@ export class CopilotRuntimeController {
     this.observedLastActivityMs = undefined;
     this.observedContextFill = null;
     this.observedRecentEvents = [];
+    this.observedEventsTruncated = false;
     this.pendingHardRollover = false;
     this.hardCompactionAttemptedForSessionId = undefined;
   }
@@ -1843,10 +1997,7 @@ export class CopilotRuntimeController {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.clearAutoRecoveryTimer();
-    if (this.hygieneTimer) {
-      clearInterval(this.hygieneTimer);
-      this.hygieneTimer = undefined;
-    }
+    this.clearHygieneTimer();
     this.stopNative?.();
     this.stopNative = undefined;
     this.watchedOwner = undefined;

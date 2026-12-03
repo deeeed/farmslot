@@ -775,6 +775,8 @@ export class NativeSessionClient {
       !host.supportsAttachments
     )
       return 'Native host upgrade required for multimodal chat attachments';
+    if (request.method === 'close' && request.ifIdle && !host.supportsGuardedClose)
+      return 'Native host upgrade required for idle-guarded session close';
     if (
       ['create', 'ensure', NATIVE_WORKER_ENSURE, NATIVE_WORKER_RESUME].includes(request.method) &&
       host.conversationStreaming !== 1

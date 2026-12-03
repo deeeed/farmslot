@@ -12,6 +12,14 @@ export interface PersistedPendingRollover {
   rolledOverAt: string;
   safetyTier: 'sandboxed' | 'dangerous';
   automatic: boolean;
+  runner?: string;
+  model?: string;
+  effort?: string;
+}
+
+export interface PersistedHandoverBinding {
+  ownerPrincipalId: string;
+  successorSessionId: string;
 }
 
 export interface PersistedCopilotRuntime {
@@ -24,6 +32,8 @@ export interface PersistedCopilotRuntime {
   operatorStopped?: boolean;
   /** Durably persisted before closing the retiring session so a crash mid-rollover finishes cleanly on startup. */
   pendingRollover?: PersistedPendingRollover;
+  /** Binds HANDOVER.md strictly to the committed rotation's authorized owner and successor session. */
+  handoverBinding?: PersistedHandoverBinding;
   approvedDangerousConfirmation?: CopilotDangerousConfirmation;
   approvedDangerousDirtyPaths?: string[];
 }
@@ -93,7 +103,21 @@ function isValidPendingRollover(value: unknown): value is PersistedPendingRollov
     typeof record.reason === 'string' &&
     typeof record.rolledOverAt === 'string' &&
     (record.safetyTier === 'sandboxed' || record.safetyTier === 'dangerous') &&
-    typeof record.automatic === 'boolean'
+    typeof record.automatic === 'boolean' &&
+    (record.runner === undefined || typeof record.runner === 'string') &&
+    (record.model === undefined || typeof record.model === 'string') &&
+    (record.effort === undefined || typeof record.effort === 'string')
+  );
+}
+
+function isValidHandoverBinding(value: unknown): value is PersistedHandoverBinding {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.ownerPrincipalId === 'string' &&
+    record.ownerPrincipalId.length > 0 &&
+    typeof record.successorSessionId === 'string' &&
+    record.successorSessionId.length > 0
   );
 }
 
@@ -159,6 +183,9 @@ export class CopilotRuntimeStore {
         ...(parsed.operatorStopped === true ? { operatorStopped: true } : {}),
         ...(isValidPendingRollover(parsed.pendingRollover)
           ? { pendingRollover: { ...parsed.pendingRollover } }
+          : {}),
+        ...(isValidHandoverBinding(parsed.handoverBinding)
+          ? { handoverBinding: { ...parsed.handoverBinding } }
           : {}),
         ...(isValidPersistedConfirmation(parsed.approvedDangerousConfirmation)
           ? {

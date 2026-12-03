@@ -67,6 +67,8 @@ export interface HostIdentity {
   supportsSessionArchive?: boolean;
   /** Host supports multimodal chat attachment staging and turn delivery. */
   supportsAttachments?: boolean;
+  /** Host supports atomic idle-guarded `close` (`ifIdle: true`) returning `NATIVE_SESSION_BUSY`. */
+  supportsGuardedClose?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -610,6 +612,7 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
             new Error(result.error),
             result.errorCode === 'NOT_FOUND' ||
               result.errorCode === 'INVALID_PARAMS' ||
+              result.errorCode === 'NATIVE_SESSION_BUSY' ||
               result.errorCode === NATIVE_HOST_VERSION_SKEW ||
               result.errorCode === RUNNER_AUTH_REQUIRED_CODE
               ? {

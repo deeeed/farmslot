@@ -450,6 +450,8 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   runtime: CopilotBootstrapInput['runtime'];
   checkout: CopilotCheckoutIdentity;
   store?: CopilotRuntimeStore;
+  /** Whether to read and inject HANDOVER.md; controllers bind this to the committed rotation's successor and owner. */
+  includeHandover?: boolean;
   loadSavedMemory?: () => Promise<string>;
   loadProjects?: () => Promise<readonly { name: string; repoUrl?: string }[]>;
 }): Promise<string> {
@@ -463,13 +465,15 @@ export async function buildLiveCopilotBootstrapBrief(input: {
       );
       return { enabled: false, content: '' };
     }),
-    readCopilotHandover(store).catch((error) => {
-      console.warn(
-        '[copilot] Ignoring unreadable optional HANDOVER.md during bootstrap:',
-        error instanceof Error ? error.message : String(error),
-      );
-      return '';
-    }),
+    input.includeHandover === false
+      ? Promise.resolve('')
+      : readCopilotHandover(store).catch((error) => {
+          console.warn(
+            '[copilot] Ignoring unreadable optional HANDOVER.md during bootstrap:',
+            error instanceof Error ? error.message : String(error),
+          );
+          return '';
+        }),
     (input.loadSavedMemory ?? loadMemory)().catch(() => ''),
     (input.loadProjects ?? loadProjectConfigs)().catch(() => []),
   ]);
