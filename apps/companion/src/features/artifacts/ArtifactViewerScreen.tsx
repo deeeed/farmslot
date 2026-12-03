@@ -14,6 +14,8 @@ import {
 } from '../../lib/artifact-url';
 import { diffArtifactCandidate } from '../../lib/diff';
 import { baseStyles, spacing } from '../../lib/theme';
+import { ImageAnnotatorModal } from '../visual-review/components/ImageAnnotatorModal';
+import { useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
 
 import { ArtifactHeader, ArtifactStickyFilter } from './components/artifact-viewer-panels';
 import { artifactViewerStyles as styles } from './styles/artifact-viewer.styles';
@@ -68,6 +70,12 @@ export default function ArtifactViewerScreen() {
     openDocument,
     artifactUrlFor,
   } = actions;
+  const annotator = useEvidenceAnnotator({
+    runId,
+    run,
+    commandsReady,
+    assertCurrent: actions.assertCurrentInputs,
+  });
   const renderItem = ({ item, index }: { item: ArtifactManifestEntry; index: number }) => {
     if (!runId) return null;
     const url = artifactUrlFor(item);
@@ -86,6 +94,21 @@ export default function ArtifactViewerScreen() {
           sha256={item.sha256}
           authHeaders={artifactAuthHeaders}
           onPressImage={mediaType === 'image' ? () => openVisualArtifact(url) : undefined}
+          onAnnotateImage={
+            mediaType === 'image'
+              ? () =>
+                  annotator.openAnnotator({
+                    uri: url,
+                    label: item.label?.trim() || item.path.split('/').pop() || item.path,
+                    artifactPath: item.path,
+                    runId,
+                    recipeRunId: item.recipeRunId,
+                    bundleDigest: item.bundleDigest,
+                    headers: artifactAuthHeaders,
+                    sha256: item.sha256,
+                  })
+              : undefined
+          }
           onPressVideo={mediaType === 'video' ? () => openVisualArtifact(url) : undefined}
           onPressDocument={
             mediaType === 'document'
@@ -226,6 +249,8 @@ export default function ArtifactViewerScreen() {
         authHeaders={artifactAuthHeaders}
         initialIndex={viewerIndex}
         onClose={actions.closeMedia}
+        onDismiss={annotator.onMediaViewerDismiss}
+        onAnnotate={(item) => annotator.openAnnotatorFromMediaItem(item, actions.closeMedia)}
       />
       <MediaViewer
         testID="companion-ac-evidence-viewer"
@@ -235,8 +260,11 @@ export default function ArtifactViewerScreen() {
         authHeaders={artifactAuthHeaders}
         initialIndex={acceptanceViewer.initialIndex}
         onClose={acceptanceViewer.close}
+        onDismiss={annotator.onMediaViewerDismiss}
+        onAnnotate={(item) => annotator.openAnnotatorFromMediaItem(item, acceptanceViewer.dismiss)}
         acceptance={acceptanceViewer.review}
       />
+      <ImageAnnotatorModal {...annotator.modalProps} />
       <DocumentViewer
         visible={isFocused && !!documentViewer}
         sharedArtifact={documentViewer?.sharedArtifact}

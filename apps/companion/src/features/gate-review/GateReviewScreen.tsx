@@ -27,6 +27,8 @@ import {
 } from '../../components/TaskAcceptancePanel';
 import { useViewChoice } from '../../components/view-state';
 import { baseStyles } from '../../lib/theme';
+import { ImageAnnotatorModal } from '../visual-review/components/ImageAnnotatorModal';
+import { useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
 
 import { GateActions, GateReviewVerdicts, GateSummaryCard } from './components/gate-review-panels';
 import { GateBlockers } from './components/GateBlockers';
@@ -62,6 +64,12 @@ export function GateReviewScreen({
   const insets = useSafeAreaInsets();
   const scroll = useRef<ScrollViewInstance>(null);
   const evidenceOffset = useRef(0);
+  const annotator = useEvidenceAnnotator({
+    runId: state.status === 'ready' ? state.viewModel.run.id : undefined,
+    run: state.status === 'ready' ? state.viewModel.run : null,
+    commandsReady: state.status === 'ready' ? state.viewModel.commandsReady : false,
+    closeMediaViewer: actions.closeMedia,
+  });
   if (state.status !== 'ready') {
     return (
       <View style={[baseStyles.container, { padding: 16 }]} testID="companion-screen-gate-review">
@@ -221,6 +229,7 @@ export function GateReviewScreen({
               focusClaim={focusClaim}
               onOpenRecordedEvidence={actions.openRecordedEvidence}
               onOpenVisual={actions.openVisual}
+              onAnnotateVisual={annotator.openAnnotator}
               onOpenDocument={(artifact) => actions.openLog(artifact.path)}
               onOpenDiff={actions.openLog}
               authHeaders={viewModel.authHeaders}
@@ -232,7 +241,10 @@ export function GateReviewScreen({
               uri={viewModel.media?.uri ?? null}
               authHeaders={viewModel.authHeaders}
               onClose={actions.closeMedia}
+              onDismiss={annotator.onMediaViewerDismiss}
+              onAnnotate={annotator.openAnnotatorFromMediaItem}
             />
+            <ImageAnnotatorModal {...annotator.modalProps} />
           </View>
         ) : null}
         <View

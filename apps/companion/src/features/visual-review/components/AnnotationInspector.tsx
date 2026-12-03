@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 
 import type { VisualReviewAnnotation } from '@farmslot/protocol';
@@ -22,6 +23,8 @@ export function AnnotationInspector({
   onUpdate,
   onMove,
   onRemove,
+  editable = true,
+  noteAccessory,
 }: {
   annotations: VisualReviewAnnotation[];
   selectedAnnotationId: string | null;
@@ -29,6 +32,10 @@ export function AnnotationInspector({
   onUpdate: (annotationId: string, patch: { body?: string; color?: string }) => void;
   onMove: (annotationId: string, delta: { x: number; y: number }) => void;
   onRemove: (annotationId: string) => void;
+  /** Disables edits while an async delivery is in flight. */
+  editable?: boolean;
+  /** Optional accessory (e.g. voice dictation control) rendered beneath the comment input. */
+  noteAccessory?: ReactNode;
 }) {
   const selectedIndex = annotations.findIndex(({ id }) => id === selectedAnnotationId);
   const selected = annotations[selectedIndex];
@@ -63,14 +70,18 @@ export function AnnotationInspector({
           <TextInput
             testID="visual-review-annotation-body"
             style={styles.input}
+            editable={editable}
             multiline
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             placeholder="What should change here?"
             placeholderTextColor={colors.textMuted}
             value={selected.body}
-            onChangeText={(body) => onUpdate(selected.id, { body })}
+            onChangeText={(body) => {
+              if (editable) onUpdate(selected.id, { body });
+            }}
           />
+          {noteAccessory}
           <View style={styles.row}>
             {VISUAL_REVIEW_PALETTE.map((color) => (
               <Pressable
@@ -78,11 +89,13 @@ export function AnnotationInspector({
                 testID={`visual-review-color-${color.slice(1)}`}
                 accessibilityRole="button"
                 accessibilityLabel={`Color ${color}`}
-                accessibilityState={{ selected: selected.color === color }}
+                accessibilityState={{ selected: selected.color === color, disabled: !editable }}
+                disabled={!editable}
                 style={[
                   styles.swatch,
                   { backgroundColor: color },
                   selected.color === color && styles.swatchActive,
+                  !editable && styles.buttonDisabled,
                 ]}
                 onPress={() => onUpdate(selected.id, { color })}
               />
@@ -94,7 +107,8 @@ export function AnnotationInspector({
                 key={nudge.id}
                 testID={`visual-review-nudge-${nudge.id}`}
                 accessibilityLabel={`Move ${nudge.id}`}
-                style={[styles.button, styles.buttonSecondary]}
+                disabled={!editable}
+                style={[styles.button, styles.buttonSecondary, !editable && styles.buttonDisabled]}
                 onPress={() => onMove(selected.id, nudge.delta)}
               >
                 <Text style={styles.buttonText}>{nudge.label}</Text>
@@ -104,14 +118,16 @@ export function AnnotationInspector({
           <View style={styles.row}>
             <Pressable
               testID="visual-review-annotation-remove"
-              style={[styles.button, styles.buttonDanger]}
+              disabled={!editable}
+              style={[styles.button, styles.buttonDanger, !editable && styles.buttonDisabled]}
               onPress={() => onRemove(selected.id)}
             >
               <Text style={styles.buttonText}>Remove</Text>
             </Pressable>
             <Pressable
               testID="visual-review-annotation-done"
-              style={[styles.button, styles.buttonSecondary]}
+              disabled={!editable}
+              style={[styles.button, styles.buttonSecondary, !editable && styles.buttonDisabled]}
               onPress={() => onSelect(null)}
             >
               <Text style={styles.buttonText}>Done</Text>

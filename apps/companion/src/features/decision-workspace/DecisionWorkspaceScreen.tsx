@@ -158,6 +158,7 @@ import { PlanningChoices } from '../planning/PlanningControls';
 import { ReviewDispatchPicker } from '../review-dispatch/ReviewDispatchPicker';
 import { ReviewHistoryPanel } from '../run-detail/components/ReviewHistoryPanel';
 import { VisualReviewEntryCard } from '../visual-review/components/VisualReviewEntryCard';
+import { ImageAnnotatorModal, useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
 import { AskReviewer, ReviewPublicationPanel } from '../workspace-shared/ReviewPublication';
 import { useReviewPublication } from '../workspace-shared/use-review-publication';
 
@@ -965,6 +966,11 @@ export default function DecisionDetailScreen({
   const [comparisonViewerItems, setComparisonViewerItems] = useState<MediaViewerItem[] | null>(
     null,
   );
+  const closeViewer = () => {
+    setViewerUri(null);
+    setComparisonViewerItems(null);
+  };
+  const annotator = useEvidenceAnnotator({ run: sourceRun, commandsReady: actionsCurrent });
   const openVisualArtifact = (uri: string) => {
     checkedEvidenceModel?.clearSelection();
     setComparisonViewerItems(null);
@@ -1612,6 +1618,7 @@ export default function DecisionDetailScreen({
               }}
               authHeaders={artifactAuthHeaders}
               onOpenVisual={openVisualArtifact}
+              onAnnotateVisual={annotator.openAnnotator}
               onOpenDocument={openDocumentArtifact}
               onOpenDiff={openDiffArtifact}
               onOpenArtifactWorkspace={openArtifactWorkspaceForDecision}
@@ -2041,11 +2048,10 @@ export default function DecisionDetailScreen({
           items={viewerItems}
           authHeaders={artifactAuthHeaders}
           initialIndex={Math.max(0, viewerIndex)}
-          onClose={() => {
-            setViewerUri(null);
-            setComparisonViewerItems(null);
-          }}
+          onClose={closeViewer}
+          {...annotator.mediaViewerActions(closeViewer)}
         />
+        <ImageAnnotatorModal {...annotator.modalProps} />
         <DocumentViewer
           visible={isFocused && !!documentViewer}
           sharedArtifact={documentViewer?.sharedArtifact}

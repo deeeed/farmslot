@@ -82,6 +82,7 @@ export interface MediaViewerItem {
   authHeaders?: ArtifactHttpHeaders;
   path?: string;
   sha256?: string;
+  bundleDigest?: string;
   timelinePath?: string;
   resolveArtifactUrl?: (path: string) => string;
   evidenceModel?: EvidenceReviewModel;
@@ -99,6 +100,8 @@ interface MediaViewerProps {
   items?: MediaViewerItem[];
   initialIndex?: number;
   onClose: () => void;
+  onDismiss?: () => void;
+  onAnnotate?: (item: MediaViewerItem) => void;
   authHeaders?: ArtifactHttpHeaders;
   testID?: string;
   /**
@@ -114,6 +117,8 @@ export function MediaViewer({
   items,
   initialIndex = 0,
   onClose,
+  onDismiss,
+  onAnnotate,
   authHeaders,
   testID,
   acceptance,
@@ -204,7 +209,19 @@ export function MediaViewer({
     });
   }, [clampedInitialIndex, visible, viewerItems.length, width]);
 
-  if (!visible || viewerItems.length === 0) return null;
+  const isOpen = visible && viewerItems.length > 0;
+  const [awaitingDismiss, setAwaitingDismiss] = useState(false);
+  useEffect(() => {
+    if (isOpen && Platform.OS === 'ios' && onDismiss) {
+      setAwaitingDismiss(true);
+    }
+  }, [isOpen, onDismiss]);
+  const handleDismiss = useCallback(() => {
+    setAwaitingDismiss(false);
+    onDismiss?.();
+  }, [onDismiss]);
+
+  if (!isOpen && !(Platform.OS === 'ios' && awaitingDismiss && onDismiss)) return null;
 
   const goToIndex = (nextIndex: number) => {
     const next = Math.max(0, Math.min(nextIndex, viewerItems.length - 1));
@@ -214,107 +231,133 @@ export function MediaViewer({
   };
 
   const current = viewerItems[currentIndex];
+  const currentMediaType = current
+    ? (current.mediaType ?? classifyArtifact(current.title ?? current.uri))
+    : null;
+  const canAnnotateCurrent = Boolean(onAnnotate && current && currentMediaType === 'image');
   const mediaHeight = Math.max(180, height - topInset - bottomInset - 140);
   const timelineArtifact =
     sharedTimeline?.uri === current?.uri ? sharedTimeline?.artifact : undefined;
 
   return (
     <Modal
-      visible={visible}
+      visible={isOpen}
       transparent
       animationType="fade"
       onRequestClose={closeViewer}
-      sharedView={mediaShareView(
-        timelineArtifact ?? current?.sharedArtifact,
-        !timelineArtifact && Boolean(current && changedVideoItems.has(current.uri)),
-      )}
+      onDismiss={handleDismiss}
+      sharedView={
+        isOpen
+          ? mediaShareView(
+              timelineArtifact ?? current?.sharedArtifact,
+              !timelineArtifact && Boolean(current && changedVideoItems.has(current.uri)),
+            )
+          : undefined
+      }
     >
-      <GestureHandlerRootView style={styles.modalRoot}>
-        <SafeAreaView style={styles.backdrop} testID={testID}>
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            pagingEnabled
-            scrollEnabled={!zoomedUri}
-            showsHorizontalScrollIndicator={false}
-            onMomentumScrollEnd={(event) => {
-              setCurrentIndex(Math.round(event.nativeEvent.contentOffset.x / width));
-              setZoomedUri(null);
-            }}
-          >
-            {viewerItems.map((item, index) => (
-              <View key={item.uri} style={[styles.slide, { width }]}>
-                <MediaSlide
-                  isActive={currentIndex === index}
-                  item={{ ...item, authHeaders: item.authHeaders ?? authHeaders }}
-                  width={width}
-                  height={mediaHeight}
-                  panEnabled={zoomedUri === item.uri}
-                  onZoomChange={(zoomed) => setZoomedUri(zoomed ? item.uri : null)}
-                  onViewSelectionChange={markVideoSelectionChanged}
-                  onTimelineViewChange={updateSharedTimeline}
-                  acceptance={acceptance}
-                />
-              </View>
-            ))}
-          </ScrollView>
-          <View style={[styles.captionBar, { top: topInset + 12 }]} pointerEvents="box-none">
-            <Text
-              style={styles.captionText}
-              numberOfLines={current?.evidenceModel?.selection?.claimId ? undefined : 1}
-              testID={testID ? `${testID}-title` : undefined}
+      {isOpen ? (
+        <GestureHandlerRootView style={styles.modalRoot}>
+          <SafeAreaView style={styles.backdrop} testID={testID}>
+            <ScrollView
+              ref={scrollRef}
+              horizontal
+              pagingEnabled
+              scrollEnabled={!zoomedUri}
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(event) => {
+                setCurrentIndex(Math.round(event.nativeEvent.contentOffset.x / width));
+                setZoomedUri(null);
+              }}
             >
-              {current?.title ?? 'Evidence'}
-            </Text>
-            {/* A recording showing the criteria overlay names its current criterion in the pill. */}
-            {current?.detail &&
-            !(
-              acceptance &&
-              current.evidenceModel &&
-              evidenceRecordingForPath(current.evidenceModel, current.path)
-            ) ? (
+              {viewerItems.map((item, index) => (
+                <View key={item.uri} style={[styles.slide, { width }]}>
+                  <MediaSlide
+                    isActive={currentIndex === index}
+                    item={{ ...item, authHeaders: item.authHeaders ?? authHeaders }}
+                    width={width}
+                    height={mediaHeight}
+                    panEnabled={zoomedUri === item.uri}
+                    onZoomChange={(zoomed) => setZoomedUri(zoomed ? item.uri : null)}
+                    onViewSelectionChange={markVideoSelectionChanged}
+                    onTimelineViewChange={updateSharedTimeline}
+                    acceptance={acceptance}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+            <View style={[styles.captionBar, { top: topInset + 12 }]} pointerEvents="box-none">
               <Text
-                style={styles.detailText}
-                numberOfLines={2}
-                testID={testID ? `${testID}-detail` : undefined}
+                style={styles.captionText}
+                numberOfLines={current?.evidenceModel?.selection?.claimId ? undefined : 1}
+                testID={testID ? `${testID}-title` : undefined}
               >
-                {current.detail}
+                {current?.title ?? 'Evidence'}
               </Text>
-            ) : null}
-            <Text style={styles.indexText} testID={testID ? `${testID}-index` : undefined}>
-              {currentIndex + 1}/{viewerItems.length}
-            </Text>
-          </View>
-          {viewerItems.length > 1 && (
-            <View style={[styles.navBar, { bottom: bottomInset + 28 }]} pointerEvents="box-none">
+              {/* A recording showing the criteria overlay names its current criterion in the pill. */}
+              {current?.detail &&
+              !(
+                acceptance &&
+                current.evidenceModel &&
+                evidenceRecordingForPath(current.evidenceModel, current.path)
+              ) ? (
+                <Text
+                  style={styles.detailText}
+                  numberOfLines={2}
+                  testID={testID ? `${testID}-detail` : undefined}
+                >
+                  {current.detail}
+                </Text>
+              ) : null}
+              <Text style={styles.indexText} testID={testID ? `${testID}-index` : undefined}>
+                {currentIndex + 1}/{viewerItems.length}
+              </Text>
+            </View>
+            {viewerItems.length > 1 && (
+              <View style={[styles.navBar, { bottom: bottomInset + 28 }]} pointerEvents="box-none">
+                <Pressable
+                  style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
+                  disabled={currentIndex === 0}
+                  onPress={() => goToIndex(currentIndex - 1)}
+                >
+                  <Text style={styles.navText}>Prev</Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.navButton,
+                    currentIndex === viewerItems.length - 1 && styles.navButtonDisabled,
+                  ]}
+                  disabled={currentIndex === viewerItems.length - 1}
+                  onPress={() => goToIndex(currentIndex + 1)}
+                >
+                  <Text style={styles.navText}>Next</Text>
+                </Pressable>
+              </View>
+            )}
+            <View style={[styles.topActions, { top: topInset + 12 }]} pointerEvents="box-none">
+              {canAnnotateCurrent && current ? (
+                <Pressable
+                  style={styles.annotateButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Annotate ${current.title ?? 'image'}`}
+                  onPress={() =>
+                    onAnnotate?.({ ...current, authHeaders: current.authHeaders ?? authHeaders })
+                  }
+                  testID={testID ? `${testID}-annotate` : 'companion-media-viewer-annotate'}
+                >
+                  <Text style={styles.closeText}>Annotate</Text>
+                </Pressable>
+              ) : null}
               <Pressable
-                style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
-                disabled={currentIndex === 0}
-                onPress={() => goToIndex(currentIndex - 1)}
+                style={styles.closeButton}
+                onPress={closeViewer}
+                testID={testID ? `${testID}-close` : undefined}
               >
-                <Text style={styles.navText}>Prev</Text>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.navButton,
-                  currentIndex === viewerItems.length - 1 && styles.navButtonDisabled,
-                ]}
-                disabled={currentIndex === viewerItems.length - 1}
-                onPress={() => goToIndex(currentIndex + 1)}
-              >
-                <Text style={styles.navText}>Next</Text>
+                <Text style={styles.closeText}>Close</Text>
               </Pressable>
             </View>
-          )}
-          <Pressable
-            style={[styles.closeButton, { top: topInset + 12 }]}
-            onPress={closeViewer}
-            testID={testID ? `${testID}-close` : undefined}
-          >
-            <Text style={styles.closeText}>Close</Text>
-          </Pressable>
-        </SafeAreaView>
-      </GestureHandlerRootView>
+          </SafeAreaView>
+        </GestureHandlerRootView>
+      ) : null}
     </Modal>
   );
 }
@@ -1148,7 +1191,7 @@ const styles = StyleSheet.create({
   captionBar: {
     position: 'absolute',
     left: 20,
-    right: 96,
+    right: 196,
     top: 20,
     gap: 4,
   },
@@ -1205,10 +1248,21 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  closeButton: {
+  topActions: {
     position: 'absolute',
     top: 20,
     right: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  annotateButton: {
+    backgroundColor: colors.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 6,
+  },
+  closeButton: {
     backgroundColor: 'rgba(255,255,255,0.15)',
     paddingHorizontal: 16,
     paddingVertical: 8,

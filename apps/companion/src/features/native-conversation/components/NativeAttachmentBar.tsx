@@ -40,6 +40,7 @@ import {
   pickDocumentsSafe,
 } from '../../../lib/native-pickers';
 import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { resolveAttachmentImageUri } from '../../../lib/universal-visual-feedback';
 
 export interface NativeAttachmentPayloadInput {
   filename: string;
@@ -52,10 +53,12 @@ export function NativeAttachmentPreviewStrip({
   attachments,
   onRemove,
   onRetry,
+  onAnnotate,
 }: {
   attachments: readonly CompanionDraftAttachment[];
   onRemove: (attachmentId: string) => void;
   onRetry: (attachmentId: string) => void;
+  onAnnotate?: (attachment: CompanionDraftAttachment) => void;
 }) {
   if (!attachments.length) return null;
   return (
@@ -65,60 +68,80 @@ export function NativeAttachmentPreviewStrip({
       testID="companion-native-attachment-strip"
       contentContainerStyle={styles.strip}
     >
-      {attachments.map((att) => (
-        <View
-          key={att.attachmentId}
-          testID={`companion-native-attachment-chip-${att.attachmentId}`}
-          style={[styles.chip, att.status === 'error' && styles.chipError]}
-        >
-          {att.kind === 'image' && (att.previewUri || att.base64) ? (
-            <Image
-              source={{
-                uri: att.previewUri ?? `data:${att.mimeType};base64,${att.base64}`,
-              }}
-              style={styles.thumb}
-            />
-          ) : (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{companionAttachmentKindBadge(att)}</Text>
-            </View>
-          )}
-          <View style={styles.chipMeta}>
-            <Text numberOfLines={1} style={styles.chipName}>
-              {att.filename}
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.chipSub, att.status === 'error' && styles.errorText]}
-            >
-              {att.status === 'uploading'
-                ? `Uploading ${Math.round(att.progress * 100)}%`
-                : att.status === 'error'
-                  ? (att.error ?? 'Upload failed')
-                  : formatNativeAttachmentBytes(att.byteLength)}
-            </Text>
-          </View>
-          {att.status === 'error' ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Retry ${att.filename}`}
-              style={styles.chipAction}
-              onPress={() => onRetry(att.attachmentId)}
-            >
-              <Text style={styles.retryText}>Retry</Text>
-            </Pressable>
-          ) : null}
-          <Pressable
-            testID={`companion-native-attachment-remove-${att.attachmentId}`}
-            accessibilityRole="button"
-            accessibilityLabel={`Remove ${att.filename}`}
-            style={styles.chipAction}
-            onPress={() => onRemove(att.attachmentId)}
+      {attachments.map((att) => {
+        const imageUri = resolveAttachmentImageUri(att);
+        const canAnnotate = Boolean(onAnnotate && imageUri);
+        return (
+          <View
+            key={att.attachmentId}
+            testID={`companion-native-attachment-chip-${att.attachmentId}`}
+            style={[styles.chip, att.status === 'error' && styles.chipError]}
           >
-            <Text style={styles.removeText}>×</Text>
-          </Pressable>
-        </View>
-      ))}
+            {imageUri ? (
+              canAnnotate ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Annotate ${att.filename}`}
+                  onPress={() => onAnnotate?.(att)}
+                >
+                  <Image source={{ uri: imageUri }} style={styles.thumb} />
+                </Pressable>
+              ) : (
+                <Image source={{ uri: imageUri }} style={styles.thumb} />
+              )
+            ) : (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{companionAttachmentKindBadge(att)}</Text>
+              </View>
+            )}
+            <View style={styles.chipMeta}>
+              <Text numberOfLines={1} style={styles.chipName}>
+                {att.filename}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.chipSub, att.status === 'error' && styles.errorText]}
+              >
+                {att.status === 'uploading'
+                  ? `Uploading ${Math.round(att.progress * 100)}%`
+                  : att.status === 'error'
+                    ? (att.error ?? 'Upload failed')
+                    : formatNativeAttachmentBytes(att.byteLength)}
+              </Text>
+            </View>
+            {canAnnotate ? (
+              <Pressable
+                testID={`companion-native-attachment-annotate-${att.attachmentId}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Annotate ${att.filename}`}
+                style={styles.annotatePill}
+                onPress={() => onAnnotate?.(att)}
+              >
+                <Text style={styles.annotateText}>Annotate</Text>
+              </Pressable>
+            ) : null}
+            {att.status === 'error' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Retry ${att.filename}`}
+                style={styles.chipAction}
+                onPress={() => onRetry(att.attachmentId)}
+              >
+                <Text style={styles.retryText}>Retry</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              testID={`companion-native-attachment-remove-${att.attachmentId}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${att.filename}`}
+              style={styles.chipAction}
+              onPress={() => onRemove(att.attachmentId)}
+            >
+              <Text style={styles.removeText}>×</Text>
+            </Pressable>
+          </View>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -766,7 +789,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.bgCardHover,
     backgroundColor: colors.bgCard,
-    maxWidth: 220,
+    maxWidth: 268,
   },
   chipError: {
     borderColor: colors.statusFail,
@@ -806,6 +829,19 @@ const styles = StyleSheet.create({
   chipAction: {
     paddingHorizontal: 4,
     paddingVertical: 2,
+  },
+  annotatePill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.accent + '66',
+    backgroundColor: colors.accent + '18',
+  },
+  annotateText: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: '700',
   },
   retryText: {
     color: colors.accent,

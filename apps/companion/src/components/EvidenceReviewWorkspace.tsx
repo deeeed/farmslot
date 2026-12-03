@@ -34,6 +34,7 @@ import {
 import { diffArtifactCandidate } from '../lib/diff';
 import { recordedEvidenceArtifactUrl } from '../lib/evidence-media-items';
 import { colors, fonts, radii, spacing } from '../lib/theme';
+import type { UniversalImageTarget } from '../lib/universal-visual-feedback';
 
 import { ArtifactImage } from './ArtifactImage';
 import { BeforeAfterPreview, CompareMedia } from './BeforeAfterPreview';
@@ -61,6 +62,7 @@ interface EvidenceReviewWorkspaceProps {
   focusClaim?: { claimId: string };
   onOpenRecordedEvidence?(model: EvidenceReviewModel, path: string): void;
   onOpenVisual: (uri: string) => void;
+  onAnnotateVisual?: (target: UniversalImageTarget) => void;
   onOpenDocument: (artifact: ArtifactManifestEntry) => void;
   onOpenDiff?: (path: string) => void;
   onOpenArtifactWorkspace?: (artifact: ArtifactManifestEntry) => void;
@@ -100,6 +102,7 @@ export function EvidenceReviewWorkspace({
   focusClaim,
   onOpenRecordedEvidence,
   onOpenVisual,
+  onAnnotateVisual,
   onOpenDocument,
   onOpenDiff,
   onOpenArtifactWorkspace,
@@ -133,6 +136,13 @@ export function EvidenceReviewWorkspace({
     ),
   );
   const [showRawArtifacts, setShowRawArtifacts] = useViewToggle('evidence-raw');
+  const artifactMetaByPath = useMemo(() => {
+    const map = new Map<string, ArtifactManifestEntry>();
+    for (const artifact of artifacts) {
+      map.set(artifact.path, artifact);
+    }
+    return map;
+  }, [artifacts]);
   const artifactCounts = useMemo(() => buildArtifactWorkspaceCounts(artifacts), [artifacts]);
   const filteredArtifacts = useMemo(
     () => filterArtifactWorkspace(artifacts, evidenceFilter, '', evidenceModel),
@@ -363,48 +373,130 @@ export function EvidenceReviewWorkspace({
                   ) : null,
                 )}
                 {before && after ? (
-                  <BeforeAfterPreview
-                    evidenceModel={evidenceModel}
-                    testIdPrefix={`companion-evidence-comparison-${row.claim.id}`}
-                    pair={{ before, after, stem: row.claim.id }}
-                    authHeaders={authHeaders}
-                    title={row.claim.text}
-                    allowFullscreen={false}
-                    onOpenArtifact={(path) => {
-                      const media = [row.selectedBefore, row.selectedAfter].find(
-                        (entry) => entry?.artifactPath === path,
-                      );
-                      if (media) evidenceModel.selectComparisonMedia(media.identity);
-                      open(path);
-                    }}
-                  />
+                  <>
+                    <BeforeAfterPreview
+                      evidenceModel={evidenceModel}
+                      testIdPrefix={`companion-evidence-comparison-${row.claim.id}`}
+                      pair={{ before, after, stem: row.claim.id }}
+                      authHeaders={authHeaders}
+                      title={row.claim.text}
+                      allowFullscreen={false}
+                      onOpenArtifact={(path) => {
+                        const media = [row.selectedBefore, row.selectedAfter].find(
+                          (entry) => entry?.artifactPath === path,
+                        );
+                        if (media) evidenceModel.selectComparisonMedia(media.identity);
+                        open(path);
+                      }}
+                    />
+                    {onAnnotateVisual &&
+                    (before.mediaType === 'image' || after.mediaType === 'image') ? (
+                      <View style={styles.deltaActionRow}>
+                        {before.mediaType === 'image' ? (
+                          <Pressable
+                            testID={`companion-evidence-annotate-${row.claim.id}-before`}
+                            accessibilityRole="button"
+                            style={styles.deltaAction}
+                            onPress={() =>
+                              onAnnotateVisual({
+                                uri: before.url,
+                                label: `${row.claim.id} · Before`,
+                                artifactPath: before.artifactPath,
+                                runId,
+                                recipeRunId:
+                                  before.recipeRunId ??
+                                  artifactMetaByPath.get(before.artifactPath)?.recipeRunId,
+                                bundleDigest: artifactMetaByPath.get(before.artifactPath)
+                                  ?.bundleDigest,
+                                headers: authHeaders,
+                                sha256: artifactMetaByPath.get(before.artifactPath)?.sha256,
+                              })
+                            }
+                          >
+                            <Text style={styles.deltaActionText}>Annotate before</Text>
+                          </Pressable>
+                        ) : null}
+                        {after.mediaType === 'image' ? (
+                          <Pressable
+                            testID={`companion-evidence-annotate-${row.claim.id}-after`}
+                            accessibilityRole="button"
+                            style={styles.deltaAction}
+                            onPress={() =>
+                              onAnnotateVisual({
+                                uri: after.url,
+                                label: `${row.claim.id} · After`,
+                                artifactPath: after.artifactPath,
+                                runId,
+                                recipeRunId:
+                                  after.recipeRunId ??
+                                  artifactMetaByPath.get(after.artifactPath)?.recipeRunId,
+                                bundleDigest: artifactMetaByPath.get(after.artifactPath)
+                                  ?.bundleDigest,
+                                headers: authHeaders,
+                                sha256: artifactMetaByPath.get(after.artifactPath)?.sha256,
+                              })
+                            }
+                          >
+                            <Text style={styles.deltaActionText}>Annotate after</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </>
                 ) : (
                   <View style={styles.deltaActionRow}>
                     {(['before', 'after'] as const).map((role) => {
                       const media = role === 'before' ? row.selectedBefore : row.selectedAfter;
+                      const converted = media ? convert(media) : null;
                       return (
-                        <View key={role} style={{ flex: 1 }}>
+                        <View key={role} style={{ flex: 1, gap: spacing.xs }}>
                           <Text style={styles.railTitle}>
                             {role === 'before' ? 'Before' : 'After'}
                           </Text>
-                          {media ? (
-                            <Pressable
-                              onPress={() => {
-                                evidenceModel.selectComparisonMedia(media.identity);
-                                open(media.artifactPath);
-                              }}
-                              testID={`companion-evidence-comparison-${row.claim.id}-${role}`}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Open ${role} artifact ${media.artifactPath}`}
-                            >
-                              <CompareMedia
-                                artifact={convert(media)}
-                                testIdPrefix={`companion-evidence-comparison-${row.claim.id}-${role}`}
-                                authHeaders={authHeaders}
-                                height={180}
-                                active={false}
-                              />
-                            </Pressable>
+                          {media && converted ? (
+                            <>
+                              <Pressable
+                                onPress={() => {
+                                  evidenceModel.selectComparisonMedia(media.identity);
+                                  open(media.artifactPath);
+                                }}
+                                testID={`companion-evidence-comparison-${row.claim.id}-${role}`}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Open ${role} artifact ${media.artifactPath}`}
+                              >
+                                <CompareMedia
+                                  artifact={converted}
+                                  testIdPrefix={`companion-evidence-comparison-${row.claim.id}-${role}`}
+                                  authHeaders={authHeaders}
+                                  height={180}
+                                  active={false}
+                                />
+                              </Pressable>
+                              {onAnnotateVisual && media.mediaType === 'image' ? (
+                                <Pressable
+                                  testID={`companion-evidence-annotate-${row.claim.id}-${role}`}
+                                  accessibilityRole="button"
+                                  style={styles.deltaAction}
+                                  onPress={() =>
+                                    onAnnotateVisual({
+                                      uri: converted.url,
+                                      label: `${row.claim.id} · ${role === 'before' ? 'Before' : 'After'}`,
+                                      artifactPath: media.artifactPath,
+                                      runId,
+                                      recipeRunId:
+                                        media.recipeRunId ??
+                                        artifactMetaByPath.get(media.artifactPath)?.recipeRunId,
+                                      bundleDigest: artifactMetaByPath.get(media.artifactPath)
+                                        ?.bundleDigest,
+                                      headers: authHeaders,
+                                      sha256: artifactMetaByPath.get(media.artifactPath)?.sha256,
+                                    })
+                                  }
+                                >
+                                  <Text style={styles.deltaActionText}>Annotate</Text>
+                                </Pressable>
+                              ) : null}
+                            </>
                           ) : (
                             <Text style={styles.railSubtitle}>No qualified {role} capture</Text>
                           )}
@@ -524,8 +616,10 @@ export function EvidenceReviewWorkspace({
             />
           ) : null}
           <LargeComparisonCard
+            runId={runId}
             pair={pairs[compareIndex] ?? pairs[0]}
             onOpenVisual={onOpenVisual}
+            onAnnotateVisual={onAnnotateVisual}
             onOpenArtifactWorkspace={onOpenCompareArtifactWorkspace ?? onOpenArtifactWorkspace}
             onOpenDiff={
               packageDiffArtifactPath && onOpenDiff
@@ -590,8 +684,10 @@ export function EvidenceReviewWorkspace({
               {reviewArtifacts.map((artifact) => (
                 <CompactArtifactRow
                   key={artifact.path}
+                  runId={runId}
                   artifact={artifact}
                   onOpenVisual={onOpenVisual}
+                  onAnnotateVisual={onAnnotateVisual}
                   onOpenDocument={onOpenDocument}
                   onOpenDiff={onOpenDiff}
                   onOpenArtifactWorkspace={onOpenArtifactWorkspace}
@@ -804,20 +900,26 @@ function RailHeader({
 }
 
 function LargeComparisonCard({
+  runId,
   pair,
   onOpenVisual,
+  onAnnotateVisual,
   onOpenArtifactWorkspace,
   onOpenDiff,
   authHeaders,
 }: {
+  runId: string;
   pair: VisualArtifactPair;
   onOpenVisual: (uri: string) => void;
+  onAnnotateVisual?: (target: UniversalImageTarget) => void;
   onOpenArtifactWorkspace?: (artifact: ArtifactManifestEntry) => void;
   onOpenDiff?: () => void;
   authHeaders?: ArtifactHttpHeaders;
 }) {
   const beforeName = artifactDisplayName(pair.before);
   const afterName = artifactDisplayName(pair.after);
+  const beforeIsImage = classifyArtifact(pair.before) === 'image';
+  const afterIsImage = classifyArtifact(pair.after) === 'image';
   return (
     <View style={styles.largeCard}>
       <BeforeAfterPreview
@@ -846,6 +948,48 @@ function LargeComparisonCard({
           <Pressable style={styles.deltaAction} onPress={() => onOpenVisual(pair.after.url)}>
             <Text style={styles.deltaActionText}>Open after fullscreen</Text>
           </Pressable>
+          {onAnnotateVisual && beforeIsImage ? (
+            <Pressable
+              testID={`companion-evidence-annotate-pair-before-${pair.before.path}`}
+              accessibilityRole="button"
+              style={styles.deltaAction}
+              onPress={() =>
+                onAnnotateVisual({
+                  uri: pair.before.url,
+                  label: `Before · ${beforeName}`,
+                  artifactPath: pair.before.path,
+                  runId,
+                  recipeRunId: pair.before.recipeRunId,
+                  bundleDigest: pair.before.bundleDigest,
+                  headers: authHeaders,
+                  sha256: pair.before.sha256,
+                })
+              }
+            >
+              <Text style={styles.deltaActionText}>Annotate before</Text>
+            </Pressable>
+          ) : null}
+          {onAnnotateVisual && afterIsImage ? (
+            <Pressable
+              testID={`companion-evidence-annotate-pair-after-${pair.after.path}`}
+              accessibilityRole="button"
+              style={styles.deltaAction}
+              onPress={() =>
+                onAnnotateVisual({
+                  uri: pair.after.url,
+                  label: `After · ${afterName}`,
+                  artifactPath: pair.after.path,
+                  runId,
+                  recipeRunId: pair.after.recipeRunId,
+                  bundleDigest: pair.after.bundleDigest,
+                  headers: authHeaders,
+                  sha256: pair.after.sha256,
+                })
+              }
+            >
+              <Text style={styles.deltaActionText}>Annotate after</Text>
+            </Pressable>
+          ) : null}
           {onOpenArtifactWorkspace ? (
             <>
               <Pressable
@@ -874,15 +1018,19 @@ function LargeComparisonCard({
 }
 
 function CompactArtifactRow({
+  runId,
   artifact,
   onOpenVisual,
+  onAnnotateVisual,
   onOpenDocument,
   onOpenDiff,
   onOpenArtifactWorkspace,
   authHeaders,
 }: {
+  runId: string;
   artifact: ReviewArtifact;
   onOpenVisual: (uri: string) => void;
+  onAnnotateVisual?: (target: UniversalImageTarget) => void;
   onOpenDocument: (artifact: ArtifactManifestEntry) => void;
   onOpenDiff?: (path: string) => void;
   onOpenArtifactWorkspace?: (artifact: ArtifactManifestEntry) => void;
@@ -942,7 +1090,31 @@ function CompactArtifactRow({
           ) : null}
         </View>
       </View>
-      <Text style={styles.compactArtifactOpen}>Open</Text>
+      <View style={styles.compactArtifactActions}>
+        {mediaType === 'image' && onAnnotateVisual ? (
+          <Pressable
+            testID={`companion-evidence-annotate-${artifact.path}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Annotate ${artifactDisplayName(artifact)}`}
+            style={styles.deltaAction}
+            onPress={() =>
+              onAnnotateVisual({
+                uri: artifact.url,
+                label: artifactDisplayName(artifact),
+                artifactPath: artifact.path,
+                runId,
+                recipeRunId: artifact.recipeRunId,
+                bundleDigest: artifact.bundleDigest,
+                headers: authHeaders,
+                sha256: artifact.sha256,
+              })
+            }
+          >
+            <Text style={styles.deltaActionText}>Annotate</Text>
+          </Pressable>
+        ) : null}
+        <Text style={styles.compactArtifactOpen}>Open</Text>
+      </View>
     </Pressable>
   );
 }
@@ -1304,6 +1476,11 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     textTransform: 'uppercase',
+  },
+  compactArtifactActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.sm,
   },
   compactArtifactOpen: {
     color: colors.accent,
