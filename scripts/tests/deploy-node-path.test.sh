@@ -144,7 +144,7 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   FAKE_LOCAL_NODE="$LOCAL_DEPLOY_HOME/.local/bin/node"
   mkdir -p \
     "$LOCAL_DEPLOY_HOME/.local/bin" \
-    "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native" \
+    "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native" \
     "$LOCAL_DEPLOY_HOME/farmslot-node/src" \
     "$WORK/pool" \
     "$WORK/projects/demo"
@@ -154,11 +154,11 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
 exec "$NODE_BIN" "\$@"
 EOF
   chmod +x "$FAKE_LOCAL_NODE"
-  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper" <<'EOF'
+  cat > "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper" <<'EOF'
 #!/usr/bin/env bash
 echo '{"ok":true}'
 EOF
-  chmod +x "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper"
+  chmod +x "$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper"
   cat > "$LOCAL_DEPLOY_HOME/farmslot-node/src/check-node-token.ts" <<'EOF'
 process.exit(0);
 EOF
@@ -181,6 +181,31 @@ EOF
   [ -f "$LOCAL_PLIST" ] || fail "local deploy did not write $LOCAL_PLIST"
   local_plist_path="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["PATH"])' "$LOCAL_PLIST")"
   assert_path_entries "local plist (dedup with NODE_DIR==~/.local/bin)" "$local_plist_path" "$LOCAL_DEPLOY_HOME" "$LOCAL_DEPLOY_HOME/.local/bin" "$LOCAL_DEPLOY_HOME/farmslot-node"
+
+  # 2a-ii. Redeploy migrates a retained symlink pointing into legacy @siteed/capture-helper.
+  LEGACY_LINK_DIR="$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@siteed/capture-helper/native"
+  mkdir -p "$LEGACY_LINK_DIR"
+  cat > "$LEGACY_LINK_DIR/capture-helper" <<'EOF'
+#!/usr/bin/env bash
+echo '{"ok":true}'
+EOF
+  chmod +x "$LEGACY_LINK_DIR/capture-helper"
+  ln -sf "$LEGACY_LINK_DIR/capture-helper" "$LOCAL_DEPLOY_HOME/.local/bin/legacy-capture-link"
+  /usr/bin/plutil -replace EnvironmentVariables.CAPTURE_HELPER_PATH -string "$LOCAL_DEPLOY_HOME/.local/bin/legacy-capture-link" "$LOCAL_PLIST"
+  HOME="$LOCAL_DEPLOY_HOME" \
+  PATH="$STUB_REPO/bin:$NODE_DIR:$PATH" \
+  LAUNCHCTL_STATE_FILE="$WORK/launchctl-loaded" \
+  FARMSLOT_DEPLOY_STOP_CHECKS=1 \
+  FARMSLOT_DEPLOY_REGISTRATION_CHECKS=1 \
+  FARMSLOT_HOME="$WORK/src-home" \
+  FARMSLOT_POOL_DIR="$WORK/pool" \
+  FARMSLOT_PROJECTS_DIR="$WORK/projects" \
+  FARMSLOT_NODE_PATH="$FAKE_LOCAL_NODE" \
+  FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID="" \
+  bash "$STUB_REPO/scripts/deploy-node.sh" "$(hostname -s)" 127.0.0.1 --no-node-token </dev/null >/dev/null 2>&1
+  migrated_helper="$(python3 -c 'import plistlib,sys; print(plistlib.load(open(sys.argv[1],"rb"))["EnvironmentVariables"]["CAPTURE_HELPER_PATH"])' "$LOCAL_PLIST")"
+  expected_helper="$LOCAL_DEPLOY_HOME/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper"
+  [ "$migrated_helper" = "$expected_helper" ] || fail "legacy symlink did not migrate: got '$migrated_helper', expected '$expected_helper'"
 fi
 
 # 2b. Remote Darwin deploy plist rendering (exercises IS_LOCAL=false via stubbed ssh,

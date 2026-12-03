@@ -1,0 +1,1 @@
+- fix(doctor): point capture-helper install hint at `@farmslot/capture-helper` instead of deprecated `@siteed/capture-helper`.

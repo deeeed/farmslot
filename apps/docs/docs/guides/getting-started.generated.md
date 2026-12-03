@@ -46,7 +46,7 @@ What it does:
 - activates existing `asdf`/`nvm` installs in non-interactive shells and uses
   them to install/switch to the repo's recommended Node version when needed.
 - on macOS, checks for the standalone `capture-helper` package and can install it
-  with Homebrew or `npm install -g @siteed/capture-helper` unless
+  with Homebrew or `npm install -g @farmslot/capture-helper` unless
   `FARMSLOT_SKIP_CAPTURE_HELPER=1` is set. The installer doctors the package's
   native binary when available (`CAPTURE_HELPER_PATH` / `SITEED_CAPTURE_HELPER_BIN`
   can override it), avoiding wrapper shims for capture paths. Grant Screen

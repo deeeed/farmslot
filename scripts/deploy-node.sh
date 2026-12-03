@@ -742,11 +742,46 @@ rsync -a --exclude='deploy-node.sh' "$REPO_ROOT/scripts/" "${RSYNC_PREFIX}$REMOT
 
 sync_pack_files
 
+# Inspect an existing Darwin service plist before dependency install so a
+# corrupt plist fails before mutating node_modules, and any retained symlink
+# pointing into the legacy bundled @siteed/capture-helper package can be
+# resolved before yarn/npm prunes it.
+CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_PATH:-}"
+if [[ "$REMOTE_OS" == "Darwin" && -z "$CAPTURE_HELPER_REMOTE" && -z "$LOCAL_CAPTURE_HELPER" ]]; then
+  existing_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
+  if run "test -f $(printf '%q' "$existing_plist")"; then
+    if ! run "/usr/bin/plutil -lint $(printf '%q' "$existing_plist")" >/dev/null; then
+      echo "[deploy] cannot read a valid service plist: $existing_plist" >&2
+      exit 1
+    fi
+    # A valid existing plist may omit the optional helper override.
+    # Migrate hosts previously using the legacy bundled @siteed/capture-helper
+    # default (directly or via symlink) to the new bundled @farmslot/capture-helper
+    # path while retaining any independent CAPTURE_HELPER_PATH override.
+    if existing_helper=$(run "/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH raw -o - $(printf '%q' "$existing_plist")" 2>/dev/null); then
+      legacy_bundled_dir="$REMOTE_DIR/node_modules/@siteed/capture-helper"
+      is_legacy_bundled=false
+      if [[ "$existing_helper" == "$legacy_bundled_dir" || "$existing_helper" == "$legacy_bundled_dir/"* ]]; then
+        is_legacy_bundled=true
+      else
+        resolved_legacy=$(run "python3 -c 'import os,sys; t,l=os.path.realpath(sys.argv[1]),os.path.realpath(sys.argv[2]); print(\"legacy\" if t==l or t.startswith(l+os.sep) else \"\")' $(printf '%q' "$existing_helper") $(printf '%q' "$legacy_bundled_dir")" 2>/dev/null || true)
+        if [[ "$resolved_legacy" == "legacy" ]]; then
+          is_legacy_bundled=true
+        fi
+      fi
+      if [[ "$is_legacy_bundled" != true ]]; then
+        CAPTURE_HELPER_REMOTE="$existing_helper"
+      fi
+    fi
+  fi
+fi
+
 # --- Install deps (before protocol rsync — yarn wipes unmanaged packages) ---
-# Bundled capture-helper floor: 0.4.1 adds the single-owner parallel broker
-# (`parallel_sessions_v1`), WindowServer session guard, 10s SCK discovery
-# timeout, and leak-proof disconnect cleanup. Raising the range makes repeated
-# installs upgrade an older deployed lockfile.
+# Bundled capture-helper floor: @farmslot/capture-helper@^0.4.2 replaces the
+# deprecated @siteed/capture-helper package while keeping the 0.4.1+
+# single-owner parallel broker (`parallel_sessions_v1`), WindowServer session
+# guard, 10s SCK discovery timeout, and leak-proof disconnect cleanup. Raising
+# the range makes repeated installs upgrade an older deployed lockfile.
 echo "[deploy] writing standalone package.json..."
 standalone_package_json="$(node - "$REPO_ROOT" "$REMOTE_OS" "$FARMSLOT_DEPS" <<'PKGJSON'
 const fs = require('node:fs');
@@ -762,7 +797,7 @@ for (const pkg of [read('services/node/package.json'),
     dependencies[name] ??= version;
   }
 }
-if (platform === 'Darwin') dependencies['@siteed/capture-helper'] = '^0.4.1';
+if (platform === 'Darwin') dependencies['@farmslot/capture-helper'] = '^0.4.2';
 console.log(JSON.stringify({name: '@farmslot/node-standalone', version: '0.1.0',
   private: true, type: 'module', dependencies}, null, 2));
 PKGJSON
@@ -777,7 +812,6 @@ if [[ "$HAS_YARN" == *"yes" ]]; then
 else
   run "cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH npm install 2>&1 | tail -5"
 fi
-CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_PATH:-}"
 if [[ "$REMOTE_OS" == "Darwin" && -n "$LOCAL_CAPTURE_HELPER" ]]; then
   echo "[deploy] syncing local monorepo capture-helper binary..."
   run "mkdir -p $(printf '%q' "$REMOTE_DIR/packages/capture-helper/native")"
@@ -787,20 +821,7 @@ if [[ "$REMOTE_OS" == "Darwin" && -n "$LOCAL_CAPTURE_HELPER" ]]; then
   fi
   CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_REMOTE:-$REMOTE_DIR/packages/capture-helper/native/capture-helper}"
 fi
-if [[ "$REMOTE_OS" == "Darwin" && -z "$CAPTURE_HELPER_REMOTE" ]]; then
-  existing_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
-  if run "test -f $(printf '%q' "$existing_plist")"; then
-    if ! run "/usr/bin/plutil -lint $(printf '%q' "$existing_plist")" >/dev/null; then
-      echo "[deploy] cannot read a valid service plist: $existing_plist" >&2
-      exit 1
-    fi
-    # A valid existing plist may omit the optional helper override.
-    if existing_helper=$(run "/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH raw -o - $(printf '%q' "$existing_plist")" 2>/dev/null); then
-      CAPTURE_HELPER_REMOTE="$existing_helper"
-    fi
-  fi
-fi
-CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_REMOTE:-$REMOTE_DIR/node_modules/@siteed/capture-helper/native/capture-helper}"
+CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_REMOTE:-$REMOTE_DIR/node_modules/@farmslot/capture-helper/native/capture-helper}"
 CAPTURE_HELPER_REMOTE_QUOTED=$(printf '%q' "$CAPTURE_HELPER_REMOTE")
 if [[ "$REMOTE_OS" == "Darwin" ]]; then
   [[ "$CAPTURE_HELPER_REMOTE" == /* ]] || { echo '[deploy] capture-helper path must be absolute' >&2; exit 1; }

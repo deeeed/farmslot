@@ -31,7 +31,7 @@
 #   FARMSLOT_AUTO_INSTALL  set to 1 to install missing common tools with Homebrew
 #   FARMSLOT_SKIP_CAPTURE_HELPER  set to 1 to skip external capture-helper install/check
 #   CAPTURE_HELPER_PATH / SITEED_CAPTURE_HELPER_BIN  explicit native helper binary override
-#   FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE  npm package name (default: @siteed/capture-helper)
+#   FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE  npm package name (default: @farmslot/capture-helper)
 #   FARMSLOT_CAPTURE_HELPER_BREW_FORMULA brew formula name (default: deeeed/tap/capture-helper)
 set -euo pipefail
 
@@ -533,7 +533,7 @@ step_capture_helper() {
   echo "  needs the screen-recording capability (screenshots + video), not your mic."
   echo "  Grant it to your terminal/IDE app: System Settings > Privacy & Security >"
   echo "  Screen & System Audio Recording. Deny is fine here; it only disables capture."
-  local npm_pkg="${FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-@siteed/capture-helper}"
+  local npm_pkg="${FARMSLOT_CAPTURE_HELPER_NPM_PACKAGE:-@farmslot/capture-helper}"
   # Fully-qualified tap/formula: the formula lives in deeeed/homebrew-tap, and
   # brew auto-taps on a qualified name — a bare `capture-helper` resolves to no
   # formula on a fresh machine. Env override still honored.

@@ -183,7 +183,7 @@ case $command in
   *'SHELL:-/bin/sh'*) if [ "$RENDER_OS" = Darwin ]; then echo /bin/zsh; else echo /bin/bash; fi ;;
   *'which yarn'*) echo no ;;
   'test -d '*) exit 1 ;;
-  'test -f '*.plist*) [[ $RENDER_CAPTURE_MODE =~ ^(retained|missing-key|corrupt)$ ]] ;;
+  'test -f '*.plist*) [[ $RENDER_CAPTURE_MODE =~ ^(retained|legacy-bundled|missing-key|corrupt)$ ]] ;;
   '/usr/bin/plutil -extract EnvironmentVariables.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID '*)
     printf '%s\n' "$command" >> "$RENDER_ROOT/native-owner-probes"
     [ -n "$RENDER_NATIVE_OWNER" ] || exit 1
@@ -210,7 +210,15 @@ case $command in
     eval "$(printf '%s' "$command" | sed "s|/home/node-validation/.config/systemd/user/[^ ]*\.service|$unit_file|g")"
     ;;
   '/usr/bin/plutil -lint '*) [ "$RENDER_CAPTURE_MODE" != corrupt ] ;;
-  '/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH '*) [ "$RENDER_CAPTURE_MODE" = retained ] && echo /opt/homebrew/bin/capture-helper ;;
+  '/usr/bin/plutil -extract EnvironmentVariables.CAPTURE_HELPER_PATH '*)
+    if [ "$RENDER_CAPTURE_MODE" = retained ]; then
+      echo /opt/homebrew/bin/capture-helper
+    elif [ "$RENDER_CAPTURE_MODE" = legacy-bundled ]; then
+      echo /home/node-validation/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper
+    else
+      exit 1
+    fi
+    ;;
   '/usr/bin/plutil -extract '*) exit 1 ;;
 esac
 `;
@@ -237,7 +245,7 @@ const sharedRenderCheckout = (nativeOwnerDefault) => {
 for (const platform of ['Darwin', 'Linux']) {
   for (const native of [false, true]) {
     for (const captureMode of platform === 'Darwin'
-      ? ['bundled', 'retained', 'override', 'missing-key', 'corrupt']
+      ? ['bundled', 'retained', 'legacy-bundled', 'override', 'missing-key', 'corrupt']
       : ['bundled']) {
       test(`deploy-node renders ${platform} service with native=${native}, capture=${captureMode}`, (t) => {
         const root = sharedRenderCheckout();
@@ -291,7 +299,7 @@ for (const platform of ['Darwin', 'Linux']) {
               ? '/opt/qa & helpers/capture-helper'
               : captureMode === 'retained'
                 ? '/opt/homebrew/bin/capture-helper'
-                : '/home/node-validation/farmslot-node/node_modules/@siteed/capture-helper/native/capture-helper',
+                : '/home/node-validation/farmslot-node/node_modules/@farmslot/capture-helper/native/capture-helper',
           );
           args = document.ProgramArguments;
           servicePath = document.EnvironmentVariables.PATH;
@@ -325,7 +333,8 @@ for (const platform of ['Darwin', 'Linux']) {
         assert.ok(pathEntries.includes('/home/node-validation/.local/bin'));
         assert.ok(pathEntries.includes('/home/node-validation/.npm-global/bin'));
         // The bundled capture-helper floor. A deployed lockfile keeps whatever
-        // satisfied the previous range; 0.4.1 is required for the parallel
+        // satisfied the previous range; @farmslot/capture-helper@^0.4.2 replaces
+        // deprecated @siteed/capture-helper while keeping the 0.4.1+ parallel
         // capture broker (`parallel_sessions_v1`), WindowServer session guard,
         // and bounded SCK discovery. Only a raised range makes repeated
         // installs upgrade an older lockfile.
@@ -333,9 +342,14 @@ for (const platform of ['Darwin', 'Linux']) {
           fs.readFileSync(path.join(output, 'standalone-package.json'), 'utf8'),
         );
         assert.equal(
-          standalone.dependencies['@siteed/capture-helper'],
-          platform === 'Darwin' ? '^0.4.1' : undefined,
+          standalone.dependencies['@farmslot/capture-helper'],
+          platform === 'Darwin' ? '^0.4.2' : undefined,
           'macOS nodes bundle capture-helper at the supported floor; Linux nodes bundle none',
+        );
+        assert.equal(
+          standalone.dependencies['@siteed/capture-helper'],
+          undefined,
+          'standalone package.json must no longer depend on deprecated @siteed/capture-helper',
         );
         for (const name of ['adapter-sdk', 'recipe-runner']) {
           const pkg = JSON.parse(
