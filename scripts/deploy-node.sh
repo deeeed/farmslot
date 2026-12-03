@@ -691,6 +691,26 @@ if [[ "$DRY_RUN" == true ]]; then
   exit 0
 fi
 
+LOCAL_CAPTURE_HELPER=""
+if [[ "$REMOTE_OS" == "Darwin" && "${FARMSLOT_DEPLOY_LOCAL_CAPTURE_HELPER:-}" == "1" ]]; then
+  LOCAL_CAPTURE_HELPER="$PACKAGES_DIR/capture-helper/native/capture-helper"
+  if [[ ! -x "$LOCAL_CAPTURE_HELPER" ]]; then
+    echo "[deploy] ERROR: FARMSLOT_DEPLOY_LOCAL_CAPTURE_HELPER=1 requires a built binary at $LOCAL_CAPTURE_HELPER (run: yarn workspace @farmslot/capture-helper build:native)" >&2
+    exit 1
+  fi
+  if command -v lipo >/dev/null 2>&1; then
+    remote_arch="$(run 'uname -m')"
+    local_archs="$(lipo -archs "$LOCAL_CAPTURE_HELPER" 2>/dev/null || true)"
+    case " $local_archs " in
+      *" $remote_arch "*) ;;
+      *)
+        echo "[deploy] ERROR: local capture-helper ($local_archs) does not support remote arch $remote_arch" >&2
+        exit 1
+        ;;
+    esac
+  fi
+fi
+
 # --- Migrate: remove old farmslot-agent service and dir ---
 OLD_DIR="$REMOTE_HOME/farmslot-agent"
 if run "test -d $OLD_DIR 2>/dev/null"; then
@@ -758,6 +778,15 @@ else
   run "cd $(printf '%q' "$REMOTE_DIR") && PATH=$NODE_DIR:\$PATH npm install 2>&1 | tail -5"
 fi
 CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_PATH:-}"
+if [[ "$REMOTE_OS" == "Darwin" && -n "$LOCAL_CAPTURE_HELPER" ]]; then
+  echo "[deploy] syncing local monorepo capture-helper binary..."
+  run "mkdir -p $(printf '%q' "$REMOTE_DIR/packages/capture-helper/native")"
+  rsync -a "$LOCAL_CAPTURE_HELPER" "${RSYNC_PREFIX}$REMOTE_DIR/packages/capture-helper/native/capture-helper"
+  if [[ -f "${LOCAL_CAPTURE_HELPER}.sha256" ]]; then
+    rsync -a "${LOCAL_CAPTURE_HELPER}.sha256" "${RSYNC_PREFIX}$REMOTE_DIR/packages/capture-helper/native/capture-helper.sha256"
+  fi
+  CAPTURE_HELPER_REMOTE="${CAPTURE_HELPER_REMOTE:-$REMOTE_DIR/packages/capture-helper/native/capture-helper}"
+fi
 if [[ "$REMOTE_OS" == "Darwin" && -z "$CAPTURE_HELPER_REMOTE" ]]; then
   existing_plist="$REMOTE_HOME/Library/LaunchAgents/${PLIST_NAME}.plist"
   if run "test -f $(printf '%q' "$existing_plist")"; then

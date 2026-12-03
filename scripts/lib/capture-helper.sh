@@ -59,8 +59,12 @@ resolve_capture_helper_bin() {
   for candidate in \
     "${CAPTURE_HELPER_PATH:-}" \
     "${SITEED_CAPTURE_HELPER_BIN:-}" \
+    "${repo_root:+${repo_root}/packages/capture-helper/native/capture-helper}" \
+    "${repo_root:+${repo_root}/node_modules/@farmslot/capture-helper/native/capture-helper}" \
     "${repo_root:+${repo_root}/node_modules/${npm_pkg}/native/capture-helper}" \
+    "${HOME:+${HOME}/.npm-global/lib/node_modules/@farmslot/capture-helper/native/capture-helper}" \
     "${HOME:+${HOME}/.npm-global/lib/node_modules/${npm_pkg}/native/capture-helper}" \
+    "${npm_root:+${npm_root}/@farmslot/capture-helper/native/capture-helper}" \
     "${npm_root:+${npm_root}/${npm_pkg}/native/capture-helper}" \
     "${command_path}"; do
     [ -n "$candidate" ] || continue

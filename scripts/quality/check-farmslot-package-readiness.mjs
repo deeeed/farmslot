@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -295,6 +296,78 @@ const packages = [
     importCheck:
       "const m = await import('./packages/handoff/dist/index.js'); if (typeof m.assembleLearningPackage !== 'function' || m.SCHEMA_VERSION !== 1) throw new Error('missing handoff root exports');",
   },
+  {
+    name: '@farmslot/capture-helper',
+    dir: 'packages/capture-helper',
+    publicDoc: 'https://farmslot.io/docs/architecture/resource-management-and-streaming',
+    requiredFiles: [
+      'README.md',
+      'LICENSE',
+      'CHANGELOG.md',
+      'Package.swift',
+      'bin/capture-helper.js',
+      'bin/backend.js',
+      'bin/platforms/linux.js',
+      'scripts/postinstall.js',
+      'scripts/lib/native-binary.js',
+      'src/linux/x11-grabber.c',
+    ],
+    packRequiredFiles: [
+      'README.md',
+      'LICENSE',
+      'CHANGELOG.md',
+      'Package.swift',
+      'bin/capture-helper.js',
+      'bin/backend.js',
+      'bin/platforms/linux.js',
+      'scripts/postinstall.js',
+      'scripts/lib/native-binary.js',
+      'src/linux/x11-grabber.c',
+    ],
+    strictPublishRequiredFiles: ['native/capture-helper', 'native/capture-helper.sha256'],
+    strictPublishCheck: (pkg) => {
+      if (process.platform !== 'darwin') {
+        return `${pkg.name} strict publish must run on macOS so the signed universal native binary is bundled.`;
+      }
+      const binaryPath = path.join('packages/capture-helper', 'native/capture-helper');
+      const checksumPath = path.join('packages/capture-helper', 'native/capture-helper.sha256');
+      if (!existsSync(binaryPath) || !existsSync(checksumPath)) {
+        return `${pkg.name} strict publish requires built native/capture-helper and native/capture-helper.sha256.`;
+      }
+      const expectedHash = readFileSync(checksumPath, 'utf8').trim().split(/\s+/)[0];
+      if (!/^[0-9a-f]{64}$/i.test(expectedHash)) {
+        return `${pkg.name} native/capture-helper.sha256 must contain a valid 64-char SHA256 digest.`;
+      }
+      const actualHash = createHash('sha256').update(readFileSync(binaryPath)).digest('hex');
+      if (actualHash !== expectedHash.toLowerCase()) {
+        return `${pkg.name} native/capture-helper.sha256 (${expectedHash}) does not match native/capture-helper (${actualHash}).`;
+      }
+      const archs = spawnSync('lipo', ['-archs', binaryPath], { encoding: 'utf8' });
+      const archText = archs.status === 0 ? archs.stdout.trim() : '';
+      if (!archText.includes('arm64') || !archText.includes('x86_64')) {
+        return `${pkg.name} native/capture-helper must be a universal binary (arm64 + x86_64), got: ${archText || 'unknown'}.`;
+      }
+      const ver = spawnSync(binaryPath, ['version', '--json'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+      if (ver.status !== 0) {
+        return `${pkg.name} native/capture-helper version --json failed: ${ver.stderr || ver.stdout}`;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(ver.stdout);
+      } catch {
+        return `${pkg.name} native/capture-helper version --json returned invalid JSON.`;
+      }
+      if (parsed.version !== pkg.version) {
+        return `${pkg.name} native/capture-helper reports version ${parsed.version}, expected ${pkg.version} (sync BuildInfo.swift before publishing).`;
+      }
+      return null;
+    },
+    importCheck:
+      "const m = await import('./packages/capture-helper/scripts/lib/native-binary.js'); if (typeof m.decidePostinstallOutcome !== 'function' || typeof m.isMonorepoWorkspace !== 'function') throw new Error('missing capture-helper native-binary exports');",
+  },
 ];
 
 const failures = [];
@@ -395,6 +468,15 @@ function checkPackage(pkgSpec) {
       fail(`${pkg.name} is still private; keep this until final publish approval.`);
     if (!pkg.publishConfig || pkg.publishConfig.access !== 'public') {
       fail(`${pkg.name} strict publish requires publishConfig.access=public.`);
+    }
+    for (const file of pkgSpec.strictPublishRequiredFiles ?? []) {
+      if (!existsSync(path.join(pkgSpec.dir, file))) {
+        fail(`${pkg.name} strict publish required file missing from checkout: ${file}.`);
+      }
+    }
+    if (typeof pkgSpec.strictPublishCheck === 'function') {
+      const problem = pkgSpec.strictPublishCheck(pkg);
+      if (problem) fail(problem);
     }
   }
   if (requireChangelog) checkPublishChangelog(pkg, changelogPath);
@@ -547,7 +629,11 @@ function checkPack(pkgSpec) {
     .map((line) => JSON.parse(line))
     .filter((entry) => typeof entry.location === 'string')
     .map((entry) => entry.location);
-  for (const required of pkgSpec.packRequiredFiles ?? pkgSpec.requiredFiles) {
+  const requiredPackFiles = [
+    ...(pkgSpec.packRequiredFiles ?? pkgSpec.requiredFiles),
+    ...(strictPublish ? (pkgSpec.strictPublishRequiredFiles ?? []) : []),
+  ];
+  for (const required of requiredPackFiles) {
     if (!files.includes(required)) fail(`${pkgSpec.name} pack output missing ${required}.`);
   }
   const forbidden = files.filter(

@@ -41,3 +41,8 @@ apps/companion/modules/
 apps/companion/deps/
 # Symlink to CLAUDE.md. Prettier rejects a symlink passed as a path.
 AGENTS.md
+
+# Native capture-helper SwiftPM build outputs
+packages/capture-helper/.build/
+packages/capture-helper/.swiftpm/
+packages/capture-helper/native/

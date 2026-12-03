@@ -58,7 +58,13 @@ test('resolves native helper when env points at an npm wrapper shim', () => {
   symlinkSync(jsShim, shim);
 
   withEnv(
-    { CAPTURE_HELPER_PATH: shim, SITEED_CAPTURE_HELPER_BIN: undefined, PATH: '', HOME: dir },
+    {
+      CAPTURE_HELPER_PATH: shim,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: '',
+      HOME: dir,
+    },
     () => {
       const expected = realpathSync(native);
       assert.equal(resolveNativeCaptureHelperPath(), expected);
@@ -76,7 +82,13 @@ test('reports env:SITEED_CAPTURE_HELPER_BIN as the source', () => {
   const native = join(dir, 'capture-helper');
   makeExecutable(native);
   withEnv(
-    { CAPTURE_HELPER_PATH: undefined, SITEED_CAPTURE_HELPER_BIN: native, PATH: '', HOME: '' },
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: native,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: '',
+      HOME: '',
+    },
     () => {
       assert.deepEqual(captureHelperPathInfo(), {
         path: native,
@@ -86,16 +98,116 @@ test('reports env:SITEED_CAPTURE_HELPER_BIN as the source', () => {
   );
 });
 
-test('reports npm-global (HOME/.npm-global) as the source', () => {
+test('prefers monorepo packages/capture-helper ahead of node_modules, npm-global, and PATH', () => {
   const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
-  const nativeDir = join(dir, '.npm-global/lib/node_modules/@siteed/capture-helper/native');
-  mkdirSync(nativeDir, { recursive: true });
-  const native = join(nativeDir, 'capture-helper');
-  makeExecutable(native);
+  const workspaceNative = join(dir, 'packages/capture-helper/native/capture-helper');
+  const workspaceScoped = join(dir, 'node_modules/@farmslot/capture-helper/native/capture-helper');
+  const legacyGlobal = join(
+    dir,
+    '.npm-global/lib/node_modules/@siteed/capture-helper/native/capture-helper',
+  );
+  const pathDir = join(dir, 'bin');
+  const pathBin = join(pathDir, 'capture-helper');
+  for (const file of [workspaceNative, workspaceScoped, legacyGlobal, pathBin]) {
+    mkdirSync(join(file, '..'), { recursive: true });
+    makeExecutable(file);
+  }
   withEnv(
-    { CAPTURE_HELPER_PATH: undefined, SITEED_CAPTURE_HELPER_BIN: undefined, PATH: '', HOME: dir },
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: dir,
+      PATH: pathDir,
+      HOME: dir,
+    },
     () => {
-      assert.deepEqual(captureHelperPathInfo(), { path: native, source: 'npm-global' });
+      assert.deepEqual(captureHelperPathInfo(), { path: workspaceNative, source: 'workspace' });
+    },
+  );
+});
+
+test('prefers env override ahead of monorepo packages/capture-helper', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
+  const workspaceNative = join(dir, 'packages/capture-helper/native/capture-helper');
+  const overrideBin = join(dir, 'override-capture-helper');
+  mkdirSync(join(workspaceNative, '..'), { recursive: true });
+  makeExecutable(workspaceNative);
+  makeExecutable(overrideBin);
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: overrideBin,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: dir,
+      PATH: '',
+      HOME: '',
+    },
+    () => {
+      assert.deepEqual(captureHelperPathInfo(), {
+        path: overrideBin,
+        source: 'env:CAPTURE_HELPER_PATH',
+      });
+    },
+  );
+});
+
+test('resolves workspace node_modules/@farmslot/capture-helper ahead of legacy @siteed fallback', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
+  const workspaceScoped = join(dir, 'node_modules/@farmslot/capture-helper/native/capture-helper');
+  const legacyGlobal = join(
+    dir,
+    '.npm-global/lib/node_modules/@siteed/capture-helper/native/capture-helper',
+  );
+  mkdirSync(join(workspaceScoped, '..'), { recursive: true });
+  mkdirSync(join(legacyGlobal, '..'), { recursive: true });
+  makeExecutable(workspaceScoped);
+  makeExecutable(legacyGlobal);
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: dir,
+      PATH: '',
+      HOME: dir,
+    },
+    () => {
+      assert.deepEqual(captureHelperPathInfo(), { path: workspaceScoped, source: 'workspace' });
+    },
+  );
+});
+
+test('reports npm-global (HOME/.npm-global) as the source and prefers @farmslot over @siteed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'farmslot-capture-helper-'));
+  const legacyDir = join(dir, '.npm-global/lib/node_modules/@siteed/capture-helper/native');
+  mkdirSync(legacyDir, { recursive: true });
+  const legacyNative = join(legacyDir, 'capture-helper');
+  makeExecutable(legacyNative);
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: '',
+      HOME: dir,
+    },
+    () => {
+      assert.deepEqual(captureHelperPathInfo(), { path: legacyNative, source: 'npm-global' });
+    },
+  );
+
+  const scopedDir = join(dir, '.npm-global/lib/node_modules/@farmslot/capture-helper/native');
+  mkdirSync(scopedDir, { recursive: true });
+  const scopedNative = join(scopedDir, 'capture-helper');
+  makeExecutable(scopedNative);
+  withEnv(
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: '',
+      HOME: dir,
+    },
+    () => {
+      assert.deepEqual(captureHelperPathInfo(), { path: scopedNative, source: 'npm-global' });
     },
   );
 });
@@ -116,6 +228,7 @@ test('reports npm-root (npm root -g) as the source', () => {
     {
       CAPTURE_HELPER_PATH: undefined,
       SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
       PATH: npmBin,
       HOME: '',
     },
@@ -130,7 +243,13 @@ test('reports PATH as the source for a bare capture-helper on PATH', () => {
   const native = join(dir, 'capture-helper');
   makeExecutable(native);
   withEnv(
-    { CAPTURE_HELPER_PATH: undefined, SITEED_CAPTURE_HELPER_BIN: undefined, PATH: dir, HOME: '' },
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: dir,
+      HOME: '',
+    },
     () => {
       assert.deepEqual(captureHelperPathInfo(), { path: native, source: 'PATH' });
     },
@@ -139,7 +258,13 @@ test('reports PATH as the source for a bare capture-helper on PATH', () => {
 
 test('falls back to capture-helper command when no native package binary exists', () => {
   withEnv(
-    { CAPTURE_HELPER_PATH: undefined, SITEED_CAPTURE_HELPER_BIN: undefined, PATH: '', HOME: '' },
+    {
+      CAPTURE_HELPER_PATH: undefined,
+      SITEED_CAPTURE_HELPER_BIN: undefined,
+      FARMSLOT_CAPTURE_HELPER_REPO_ROOT: '',
+      PATH: '',
+      HOME: '',
+    },
     () => {
       assert.equal(resolveNativeCaptureHelperPath(), null);
       assert.equal(captureHelperPath(), 'capture-helper');

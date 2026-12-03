@@ -192,3 +192,8 @@ pool/*.bak.*
 
 # Development desktop bundle
 apps/command-center-desktop/release-dev/
+
+# Native capture-helper build outputs (compiled locally, never committed)
+packages/capture-helper/.build/
+packages/capture-helper/.swiftpm/
+packages/capture-helper/native/
