@@ -149,6 +149,7 @@ import { eventFrameText } from './server/event-frame.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
+import { getGatewayVoiceSttCapability } from './voice/stt.js';
 
 let eventSeq = 0;
 let backlogAutoDispatchTimer: NodeJS.Timeout | null = null;
@@ -864,6 +865,7 @@ async function dispatchMessage(
         httpBearerAuth: !authRuntime.resolver.isSoloMode(),
         personSessions: true,
         voiceInstructionFormatting: true,
+        voiceStt: getGatewayVoiceSttCapability(),
         gatewayPing,
         performanceDiagnostics: 1,
         conversationStreaming: 1,

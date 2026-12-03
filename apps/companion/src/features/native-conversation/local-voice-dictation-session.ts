@@ -3,7 +3,14 @@ import type { StartRecordingErrorCode } from '@siteed/audio-studio';
 import type { VoiceAsrModelSource, VoiceAsrSetupModelStatus } from '../../lib/voice-asr-models';
 
 import {
+  buildGatewayDictationRecordingConfig,
+  type GatewayCompressedRecordingConfig,
+  type GatewayRecordingResultLike,
+  type ResolvedVoiceDictationMode,
+} from './gateway-voice-dictation';
+import {
   buildDictationTempFilename,
+  DICTATION_TEMP_FILE_EXTENSIONS,
   formatStartRecordingError,
   isAbandonedDictationAudioFile,
   isMissingFileError,
@@ -20,12 +27,14 @@ import {
  */
 const liveDictationFilenames = new Set<string>();
 
-export interface DictationRecordingResult {
+export interface DictationRecordingResult extends GatewayRecordingResultLike {
   fileUri?: string;
 }
 
 export interface DictationRecorderAdapter {
-  startRecording: (config: DictationRecordingConfig) => Promise<unknown>;
+  startRecording: (
+    config: DictationRecordingConfig | GatewayCompressedRecordingConfig,
+  ) => Promise<unknown>;
   stopRecording: () => Promise<DictationRecordingResult | null | undefined>;
 }
 
@@ -90,6 +99,9 @@ export interface LocalVoiceDictationContext {
   canSendInput: boolean;
   hasUploadingAttachments: boolean;
   attachModalOpen: boolean;
+  voiceEngineMode?: ResolvedVoiceDictationMode;
+  gatewayUnavailableReason?: string | null;
+  gatewayMaxDurationSec?: number | null;
   onApplyDraft: (nextDraft: string, originSessionScope: string) => void;
   onAutoSendDraft: (nextDraft: string, originSessionScope: string) => Promise<void> | void;
 }
@@ -109,6 +121,9 @@ export interface LocalVoiceDictationSessionDeps {
   transcribe: (
     recording: DictationRecordingResult | null | undefined,
     modelId: string,
+  ) => Promise<DictationTranscriptResult>;
+  transcribeGateway?: (
+    recording: DictationRecordingResult | null | undefined,
   ) => Promise<DictationTranscriptResult>;
   getTempDirectory: () => string | null;
   listDirectory: (dirUri: string) => Promise<string[]>;
@@ -168,6 +183,7 @@ export function createLocalVoiceDictationSession(
   let downloading = false;
   let operationId = 0;
   let currentModelId = deps.initialModelId;
+  let activeRecordingMode: ResolvedVoiceDictationMode = 'device';
   let activeRecordingModelId: string | null = null;
   let activeRecordingSessionScope: string | null = null;
   let activeRecordingFilename: string | null = null;
@@ -178,9 +194,18 @@ export function createLocalVoiceDictationSession(
     return deps.getCurrentSessionScope ? deps.getCurrentSessionScope() : context.sessionScope;
   }
 
+  function reserveLiveFilename(baseFilename: string): void {
+    activeRecordingFilename = baseFilename;
+    for (const ext of DICTATION_TEMP_FILE_EXTENSIONS) {
+      liveDictationFilenames.add(`${baseFilename}${ext}`);
+    }
+  }
+
   function releaseLiveFilename(baseFilename: string | null): void {
     if (!baseFilename) return;
-    liveDictationFilenames.delete(`${baseFilename}.wav`);
+    for (const ext of DICTATION_TEMP_FILE_EXTENSIONS) {
+      liveDictationFilenames.delete(`${baseFilename}${ext}`);
+    }
     if (activeRecordingFilename === baseFilename) {
       activeRecordingFilename = null;
     }
@@ -215,12 +240,21 @@ export function createLocalVoiceDictationSession(
     }
   }
 
+  async function safeDeleteRecordingFiles(
+    result: DictationRecordingResult | null | undefined,
+  ): Promise<void> {
+    const uris = new Set<string>();
+    if (result?.fileUri) uris.add(result.fileUri);
+    if (result?.compression?.compressedFileUri) uris.add(result.compression.compressedFileUri);
+    for (const uri of uris) {
+      await safeDeleteTempFile(uri);
+    }
+  }
+
   async function safeStopAndDeleteRecorder(baseFilename: string | null): Promise<void> {
     try {
       const result = await deps.getRecorder().stopRecording();
-      if (result?.fileUri) {
-        await safeDeleteTempFile(result.fileUri);
-      }
+      await safeDeleteRecordingFiles(result);
     } catch (cause) {
       // Recorder may already have stopped on OS interruption or concurrent shutdown.
       if (isExpectedAlreadyStoppedError(cause)) return;
@@ -342,6 +376,8 @@ export function createLocalVoiceDictationSession(
 
     const opId = ++operationId;
     const originSessionScope = readLiveSessionScope();
+    const selectedMode: ResolvedVoiceDictationMode =
+      context.voiceEngineMode === 'gateway' ? 'gateway' : 'device';
     busy = true;
     setState({
       phase: 'preparing',
@@ -351,42 +387,54 @@ export function createLocalVoiceDictationSession(
 
     let startedFilename: string | null = null;
     try {
-      let currentRuntime = state.runtimeState;
-      if (!currentRuntime) {
-        currentRuntime = await deps.getRuntimeState();
+      let resolvedDeviceModelId: string | null = null;
+      if (selectedMode === 'gateway') {
+        if (context.gatewayUnavailableReason) {
+          setState({
+            phase: 'error',
+            statusMessage: context.gatewayUnavailableReason,
+          });
+          return;
+        }
+      } else {
+        let currentRuntime = state.runtimeState;
+        if (!currentRuntime) {
+          currentRuntime = await deps.getRuntimeState();
+          if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
+            return;
+          }
+          setState({ runtimeState: currentRuntime });
+        }
+
+        // Always verify live model availability on disk before opening the microphone so a model
+        // deleted or switched in Settings is never treated as stale-ready.
+        const freshModelState = await refreshModelState();
         if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
           return;
         }
-        setState({ runtimeState: currentRuntime });
-      }
 
-      // Always verify live model availability on disk before opening the microphone so a model
-      // deleted or switched in Settings is never treated as stale-ready.
-      const freshModelState = await refreshModelState();
-      if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
-        return;
-      }
-
-      const readiness = resolveLocalVoiceReadiness({
-        runtimeReady: currentRuntime.available,
-        runtimeMessage: currentRuntime.message,
-        modelStatus: freshModelState.status,
-        modelName: freshModelState.model.name,
-        modelMessage: freshModelState.message,
-      });
-      if (readiness.needsModelSetup) {
-        setState({
-          phase: 'model_unavailable',
-          statusMessage: readiness.message,
+        const readiness = resolveLocalVoiceReadiness({
+          runtimeReady: currentRuntime.available,
+          runtimeMessage: currentRuntime.message,
+          modelStatus: freshModelState.status,
+          modelName: freshModelState.model.name,
+          modelMessage: freshModelState.message,
         });
-        return;
-      }
-      if (!readiness.ready) {
-        setState({
-          phase: 'error',
-          statusMessage: readiness.message ?? 'On-device voice dictation is unavailable.',
-        });
-        return;
+        if (readiness.needsModelSetup) {
+          setState({
+            phase: 'model_unavailable',
+            statusMessage: readiness.message,
+          });
+          return;
+        }
+        if (!readiness.ready) {
+          setState({
+            phase: 'error',
+            statusMessage: readiness.message ?? 'On-device voice dictation is unavailable.',
+          });
+          return;
+        }
+        resolvedDeviceModelId = freshModelState.model.id;
       }
 
       const permission = await deps.ensurePermission();
@@ -414,23 +462,33 @@ export function createLocalVoiceDictationSession(
 
       const filename = buildDictationTempFilename(deps.now(), opId);
       startedFilename = filename;
-      activeRecordingFilename = filename;
-      liveDictationFilenames.add(`${filename}.wav`);
+      reserveLiveFilename(filename);
 
-      const config: DictationRecordingConfig = {
-        sampleRate: 16000,
-        channels: 1,
-        encoding: 'pcm_16bit',
-        intervalAnalysis: 100,
-        segmentDurationMs: 100,
-        keepAwake: false,
-        showNotification: false,
-        enableProcessing: true,
-        keepFullAnalysis: false,
-        filename,
-        android: { audioSource: 'voiceRecognition' },
-        output: { primary: { enabled: true } },
-      };
+      const config: DictationRecordingConfig | GatewayCompressedRecordingConfig =
+        selectedMode === 'gateway'
+          ? buildGatewayDictationRecordingConfig({
+              filename,
+              maxDurationSec: context.gatewayMaxDurationSec,
+              onRecordingStopped: (stoppedRecording, reason) => {
+                if (reason === 'maxDuration') {
+                  void finishRecording(false, stoppedRecording);
+                }
+              },
+            })
+          : {
+              sampleRate: 16000,
+              channels: 1,
+              encoding: 'pcm_16bit',
+              intervalAnalysis: 100,
+              segmentDurationMs: 100,
+              keepAwake: false,
+              showNotification: false,
+              enableProcessing: true,
+              keepFullAnalysis: false,
+              filename,
+              android: { audioSource: 'voiceRecognition' },
+              output: { primary: { enabled: true } },
+            };
 
       // Start directly without a separate prepareRecording() call so cancellation never leaves
       // native audio hardware prepared with stale config. Track the start+late-stop promise so a
@@ -481,7 +539,8 @@ export function createLocalVoiceDictationSession(
       }
 
       recording = true;
-      activeRecordingModelId = freshModelState.model.id;
+      activeRecordingMode = selectedMode;
+      activeRecordingModelId = resolvedDeviceModelId;
       activeRecordingSessionScope = originSessionScope;
       safeTriggerHaptic();
       setState({
@@ -505,11 +564,15 @@ export function createLocalVoiceDictationSession(
     }
   }
 
-  async function stop(autoSend: boolean): Promise<void> {
+  async function finishRecording(
+    autoSend: boolean,
+    preStoppedRecording?: DictationRecordingResult | null,
+  ): Promise<void> {
     if (!recording || busy || disposed) return;
     const opId = ++operationId;
     busy = true;
     recording = false;
+    const pinnedMode = activeRecordingMode;
     const pinnedModelId = activeRecordingModelId ?? currentModelId;
     const originSessionScope = activeRecordingSessionScope ?? readLiveSessionScope();
     const filenameToRelease = activeRecordingFilename;
@@ -518,14 +581,19 @@ export function createLocalVoiceDictationSession(
 
     setState({
       phase: 'transcribing',
-      statusMessage: autoSend ? 'Transcribing & sending…' : 'Transcribing locally…',
+      statusMessage: autoSend
+        ? 'Transcribing & sending…'
+        : pinnedMode === 'gateway'
+          ? 'Transcribing via gateway…'
+          : 'Transcribing locally…',
     });
     safeTriggerHaptic();
 
-    let recordedFileUri: string | null = null;
+    let resultRecording: DictationRecordingResult | null | undefined = preStoppedRecording;
     try {
-      const resultRecording = await deps.getRecorder().stopRecording();
-      recordedFileUri = resultRecording?.fileUri ?? null;
+      if (preStoppedRecording === undefined) {
+        resultRecording = await deps.getRecorder().stopRecording();
+      }
       if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
         if (opId === operationId && !disposed) {
           setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });
@@ -533,7 +601,16 @@ export function createLocalVoiceDictationSession(
         return;
       }
 
-      const result = await deps.transcribe(resultRecording, pinnedModelId);
+      const result =
+        pinnedMode === 'gateway'
+          ? deps.transcribeGateway
+            ? await deps.transcribeGateway(resultRecording)
+            : {
+                status: 'error' as const,
+                transcript: '',
+                message: 'Gateway voice transcription is unavailable.',
+              }
+          : await deps.transcribe(resultRecording, pinnedModelId);
       if (opId !== operationId || disposed || readLiveSessionScope() !== originSessionScope) {
         if (opId === operationId && !disposed) {
           setState({ phase: 'idle', statusMessage: null, permissionBlocked: false });
@@ -576,14 +653,16 @@ export function createLocalVoiceDictationSession(
         });
       }
     } finally {
-      if (recordedFileUri) {
-        await safeDeleteTempFile(recordedFileUri);
-      }
+      await safeDeleteRecordingFiles(resultRecording);
       releaseLiveFilename(filenameToRelease);
       if (opId === operationId) {
         busy = false;
       }
     }
+  }
+
+  async function stop(autoSend: boolean): Promise<void> {
+    await finishRecording(autoSend);
   }
 
   async function downloadModel(): Promise<void> {

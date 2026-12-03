@@ -26,6 +26,7 @@ import {
   GatewayUpdateObservation,
 } from '../resources/gateway-update-observation.js';
 import { resourceRevisions } from '../resources/revisions.js';
+import { getGatewayVoiceSttCapability } from '../voice/stt.js';
 
 import {
   type CheckoutObservationChange,
@@ -395,6 +396,7 @@ export async function gatewayStatus(
     capabilities: {
       experimentalWorkerHistory: workerSessionHistoryEnabled(),
     },
+    voiceStt: getGatewayVoiceSttCapability(),
     githubQuerySpend: githubQueryBudget.spendSnapshot(),
   };
 }

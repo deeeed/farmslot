@@ -88,6 +88,24 @@ export interface GitHubQuerySpendSnapshot {
   callers: GitHubQuerySpendCaller[];
 }
 
+/** Public capability summary for opt-in gateway compressed voice dictation (never includes secrets/URLs). */
+export interface GatewayVoiceSttCapability {
+  enabled: boolean;
+  maxDurationSec: number;
+  maxBytes: number;
+  acceptedMimeTypes: string[];
+  provider?: string;
+}
+
+/** Response payload returned by `POST /api/voice/transcribe`. */
+export interface VoiceTranscribeResult {
+  text: string;
+  language?: string;
+  durationMs?: number;
+  latencyMs: number;
+  provider: string;
+}
+
 export interface GatewayStatusResult {
   /** Last successful remote source observation, retained separately from this RPC's read time. */
   observation?: UpstreamObservation;
@@ -101,6 +119,8 @@ export interface GatewayStatusResult {
   capabilities?: {
     experimentalWorkerHistory?: boolean;
   };
+  /** Opt-in gateway compressed voice dictation capability summary (disabled by default). */
+  voiceStt?: GatewayVoiceSttCapability;
   /** Rolling-hour GraphQL point spend by caller. */
   githubQuerySpend?: GitHubQuerySpendSnapshot;
 }

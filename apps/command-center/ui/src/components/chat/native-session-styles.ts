@@ -384,6 +384,50 @@ export const nativeSessionStyles = css`
     gap: 8px;
     align-items: center;
   }
+  .voice-btn--recording {
+    border-color: rgba(239, 68, 68, 0.7);
+    color: #fca5a5;
+  }
+  .voice-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgSurface)};
+    font-size: 12px;
+  }
+  .voice-bar--recording {
+    border-color: rgba(239, 68, 68, 0.55);
+  }
+  .voice-bar--error {
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+  }
+  .voice-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ef4444;
+    flex-shrink: 0;
+  }
+  .voice-timer,
+  .voice-status,
+  .voice-error {
+    flex: 1;
+    min-width: 0;
+  }
+  .voice-timer {
+    font-family: ${unsafeCSS(fonts.mono)};
+  }
+  .voice-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
   .requests {
     max-height: 40vh;
     overflow: auto;
