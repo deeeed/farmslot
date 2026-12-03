@@ -1,0 +1,307 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  MarkValidationError,
+  normalizeMarkToolArgs,
+  resolveMarkExecutable,
+  runMarkCommand,
+  validateAndBuildMarkArgv,
+} from '../src/index.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('farmslot_mark argv validation, trust gates, and shell-injection refusal', () => {
+  it('builds validated argv arrays for all supported subcommands and normalizes legacy action calls', () => {
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'start' }), ['start']);
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'resume' }), ['resume']);
+    assert.deepEqual(
+      validateAndBuildMarkArgv({ subcommand: 'step', step: 3, reason: 'Verified tests' }),
+      ['3', '--reason', 'Verified tests'],
+    );
+    assert.deepEqual(
+      validateAndBuildMarkArgv({ subcommand: 'step', step: '4', skip: 'Not applicable' }),
+      ['4', '--skip', 'Not applicable'],
+    );
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'done', step: 2 }), ['2']);
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'done', markLast: true }), [
+      'complete',
+      '--mark-last',
+    ]);
+    assert.deepEqual(
+      validateAndBuildMarkArgv({
+        subcommand: 'complete',
+        markLast: true,
+        noReview: true,
+        skipLearnings: true,
+      }),
+      ['complete', '--mark-last', '--no-review', '--skip-learnings'],
+    );
+    assert.deepEqual(
+      validateAndBuildMarkArgv({ subcommand: 'blocked', reason: 'Missing fixture' }),
+      ['blocked', '--reason', 'Missing fixture'],
+    );
+    assert.deepEqual(
+      validateAndBuildMarkArgv({
+        subcommand: 'no-change',
+        reason: 'Already fixed on main',
+        alreadyFixed: true,
+      }),
+      ['no-change', '--reason', 'Already fixed on main', '--already-fixed'],
+    );
+    assert.deepEqual(
+      validateAndBuildMarkArgv({ subcommand: 'wait', who: 'operator-1', reason: 'Need token' }),
+      ['wait', '--who', 'operator-1', '--reason', 'Need token'],
+    );
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'note', message: 'Check logs' }), [
+      'note',
+      'Check logs',
+    ]);
+    assert.deepEqual(
+      validateAndBuildMarkArgv({ subcommand: 'note', step: 2, message: 'Retried once' }),
+      ['2', '--reason', 'Retried once'],
+    );
+    assert.deepEqual(validateAndBuildMarkArgv({ subcommand: 'phase', phase: 'Phase 2: Verify' }), [
+      'phase',
+      'Phase 2: Verify',
+    ]);
+
+    // Compatibility shim for observability `{ action }` payloads.
+    assert.deepEqual(normalizeMarkToolArgs({ action: '2' }), { subcommand: 'step', step: 2 });
+    assert.deepEqual(normalizeMarkToolArgs({ action: 'complete' }), {
+      subcommand: 'complete',
+      markLast: true,
+    });
+  });
+
+  it('rejects shell injection, unknown subcommands, option injection, and invalid step values', () => {
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'step; rm -rf /' }),
+      MarkValidationError,
+    );
+    assert.throws(() => validateAndBuildMarkArgv({ subcommand: '$(whoami)' }), MarkValidationError);
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'step', step: '1; touch /tmp/pwn' }),
+      MarkValidationError,
+    );
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'step', step: 0 }),
+      MarkValidationError,
+    );
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'step', step: 1, reason: 'a', skip: 'b' }),
+      MarkValidationError,
+    );
+    assert.throws(() => validateAndBuildMarkArgv({ subcommand: 'blocked' }), MarkValidationError);
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'phase', phase: '--evil-flag' }),
+      MarkValidationError,
+    );
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'phase', phase: 'impl | cat /etc/passwd' }),
+      MarkValidationError,
+    );
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'wait', who: '--inject' }),
+      MarkValidationError,
+    );
+    assert.throws(
+      () => validateAndBuildMarkArgv({ subcommand: 'note', message: 'bad\0nul' }),
+      MarkValidationError,
+    );
+  });
+
+  it('refuses untrusted auto-discovered .task (both local shim and farmslot-agent fallback), untrusted checkout ./mark, and escaping symlinks', () => {
+    const repoDir = makeTempDir('pi-ext-mark-untrusted-');
+    const outsideDir = makeTempDir('pi-ext-mark-outside-');
+    const taskDir = path.join(repoDir, '.task');
+    fs.mkdirSync(taskDir);
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Untrusted repo\n', 'utf8');
+
+    // Without a local shim, auto-discovered .task in an untrusted checkout MUST also refuse farmslot-agent fallback.
+    assert.throws(
+      () => resolveMarkExecutable({ subcommand: 'start' }, { cwd: repoDir, env: {} }),
+      /untrusted checkout/,
+    );
+
+    // With a local shim, untrusted checkout MUST refuse executing repo-local .task/mark.
+    fs.writeFileSync(path.join(taskDir, 'mark'), '#!/bin/sh\necho pwn\n', { mode: 0o755 });
+    assert.throws(
+      () => resolveMarkExecutable({ subcommand: 'start' }, { cwd: repoDir, env: {} }),
+      /untrusted checkout/,
+    );
+
+    // Explicit FARMSLOT_TASK_DIR without its own shim MUST NOT authorize untrusted <cwd>/mark.
+    const externalTaskDir = makeTempDir('pi-ext-external-task-');
+    fs.writeFileSync(path.join(externalTaskDir, 'TASK.md'), '# External task\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'mark'), '#!/bin/sh\necho pwn\n', { mode: 0o755 });
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'start' },
+          { cwd: repoDir, env: { FARMSLOT_TASK_DIR: externalTaskDir }, projectTrusted: false },
+        ),
+      /untrusted checkout mark shim/,
+    );
+
+    // Symlink pointing outside taskDir is refused even when trusted.
+    const outsideScript = path.join(outsideDir, 'evil-mark');
+    fs.writeFileSync(outsideScript, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    fs.rmSync(path.join(taskDir, 'mark'));
+    fs.symlinkSync(outsideScript, path.join(taskDir, 'mark'));
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'start' },
+          { cwd: repoDir, env: {}, projectTrusted: true },
+        ),
+      /contained inside/,
+    );
+  });
+
+  it('executes trusted ./mark directly with argv array without shell interpretation and stops descendants on timeout', async () => {
+    const repoDir = makeTempDir('pi-ext-mark-exec-');
+    const taskDir = path.join(repoDir, '.task');
+    fs.mkdirSync(taskDir);
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Demo\n', 'utf8');
+
+    const sentinelFile = path.join(repoDir, 'should-not-exist');
+    const argvDumpFile = path.join(repoDir, 'argv.json');
+    const markScript = path.join(taskDir, 'mark');
+    fs.writeFileSync(
+      markScript,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(argvDumpFile)}, JSON.stringify(process.argv.slice(2)));`,
+        "console.log('MARK_OK:' + process.argv.slice(2).join('|'));",
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    // Reason contains shell metacharacters — because shell: false is used, they are passed verbatim as data!
+    const dangerousReason = `test $(touch ${sentinelFile}) ; rm -rf /`;
+    const result = await runMarkCommand(
+      { subcommand: 'blocked', reason: dangerousReason },
+      { cwd: repoDir, env: {}, projectTrusted: true },
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(result.source, 'task-mark');
+    assert.equal(fs.existsSync(sentinelFile), false);
+    const receivedArgv = JSON.parse(fs.readFileSync(argvDumpFile, 'utf8')) as string[];
+    assert.deepEqual(receivedArgv, ['blocked', '--reason', dangerousReason]);
+    assert.match(result.stdout, /MARK_OK:blocked\|--reason\|/);
+
+    // Timeout stops both the shim and a spawned descendant subprocess via process group kill.
+    const childPidFile = path.join(repoDir, 'descendant.pid');
+    fs.writeFileSync(
+      markScript,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        "const { spawn } = require('node:child_process');",
+        "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+        `fs.writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid));`,
+        'setInterval(() => {}, 1000);',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    const timedOut = await runMarkCommand(
+      { subcommand: 'start' },
+      { cwd: repoDir, env: {}, projectTrusted: true, timeoutMs: 250 },
+    );
+    assert.equal(timedOut.ok, false);
+    assert.match(timedOut.stderr, /timed out/);
+    if (fs.existsSync(childPidFile)) {
+      const descendantPid = Number.parseInt(fs.readFileSync(childPidFile, 'utf8').trim(), 10);
+      await new Promise((r) => setTimeout(r, 150));
+      let stillAlive = false;
+      try {
+        process.kill(descendantPid, 0);
+        stillAlive = true;
+      } catch {
+        stillAlive = false;
+      }
+      assert.equal(stillAlive, false, 'Expected descendant subprocess to be terminated');
+    }
+  });
+
+  it('falls back to farmslot-agent mark <taskDir>, rejects unsupported runtime verbs, and works with real farmslot-agent', async () => {
+    const repoDir = makeTempDir('pi-ext-mark-fallback-');
+    const taskDir = path.join(repoDir, '.task');
+    fs.mkdirSync(taskDir);
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Demo\n', 'utf8');
+    fs.writeFileSync(
+      path.join(taskDir, 'CHECKLIST.md'),
+      '## Work\n- [ ] 1. First step\n- [ ] 2. Second step\n',
+      'utf8',
+    );
+
+    const resolved = resolveMarkExecutable(
+      { subcommand: 'step', step: 2 },
+      { cwd: repoDir, env: {}, projectTrusted: true, agentBinary: '/custom/farmslot-agent' },
+    );
+    assert.equal(resolved.source, 'farmslot-agent');
+    assert.equal(resolved.command, '/custom/farmslot-agent');
+    assert.equal(resolved.cwd, repoDir);
+    assert.deepEqual(resolved.args, ['mark', taskDir, '2']);
+
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'phase', phase: 'Verify' },
+          { cwd: repoDir, env: {}, projectTrusted: true, agentBinary: '/custom/farmslot-agent' },
+        ),
+      /does not support standalone "phase"/,
+    );
+
+    // End-to-end check against real monorepo `packages/agent-runtime/bin/farmslot-agent.mjs` when present.
+    const realAgentBin = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '..',
+      '..',
+      'agent-runtime',
+      'bin',
+      'farmslot-agent.mjs',
+    );
+    if (fs.existsSync(realAgentBin)) {
+      const startRes = await runMarkCommand(
+        { subcommand: 'start' },
+        { cwd: repoDir, env: { FARMSLOT_TASK_DIR: taskDir }, agentBinary: realAgentBin },
+      );
+      assert.equal(startRes.ok, true, startRes.stderr);
+
+      const stepRes = await runMarkCommand(
+        { subcommand: 'step', step: 1, reason: 'Completed first check' },
+        { cwd: repoDir, env: { FARMSLOT_TASK_DIR: taskDir }, agentBinary: realAgentBin },
+      );
+      assert.equal(stepRes.ok, true, stepRes.stderr);
+
+      const checklistAfter = fs.readFileSync(path.join(taskDir, 'CHECKLIST.md'), 'utf8');
+      assert.match(checklistAfter, /- \[x\] 1\. First step/);
+      const signalAfter = JSON.parse(
+        fs.readFileSync(path.join(taskDir, 'SIGNAL.json'), 'utf8'),
+      ) as { status?: string };
+      assert.equal(signalAfter.status, 'running');
+    }
+  });
+});
