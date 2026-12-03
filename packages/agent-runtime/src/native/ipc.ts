@@ -67,6 +67,8 @@ export interface HostIdentity {
   supportsSessionArchive?: boolean;
   /** Host supports multimodal chat attachment staging and turn delivery. */
   supportsAttachments?: boolean;
+  /** Host supports atomic idle-guarded `close` (`ifIdle: true`) returning `NATIVE_SESSION_BUSY`. */
+  supportsGuardedClose?: boolean;
   pid: number;
   token: string;
   socket: string;
@@ -223,7 +225,8 @@ export type HostRequest =
       requestId: string;
       response: NativeSessionResponse;
     }
-  | { method: 'interrupt' | 'close'; owner: string; id: string };
+  | { method: 'interrupt'; owner: string; id: string }
+  | { method: 'close'; owner: string; id: string; ifIdle?: boolean };
 export function socketDirectory(root: string): string {
   return join(
     '/tmp',
@@ -547,7 +550,12 @@ export function decodeRequest(value: unknown): HostRequest {
   if (method === 'uploadAttachment')
     return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
   if (method === 'cancelCommand') return { method, owner, id, commandId: string(p, 'commandId') };
-  if (method === 'close' || method === 'interrupt') return { method, owner, id };
+  if (method === 'interrupt') return { method, owner, id };
+  if (method === 'close') {
+    if (p.ifIdle !== undefined && typeof p.ifIdle !== 'boolean')
+      throw new Error('Invalid native close ifIdle flag');
+    return { method, owner, id, ...(p.ifIdle ? { ifIdle: true } : {}) };
+  }
   if (method === 'respond' || method === NATIVE_WORKER_RESPOND) {
     const v = object(p.response);
     const response: NativeSessionResponse = {};
@@ -604,6 +612,7 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
             new Error(result.error),
             result.errorCode === 'NOT_FOUND' ||
               result.errorCode === 'INVALID_PARAMS' ||
+              result.errorCode === 'NATIVE_SESSION_BUSY' ||
               result.errorCode === NATIVE_HOST_VERSION_SKEW ||
               result.errorCode === RUNNER_AUTH_REQUIRED_CODE
               ? {

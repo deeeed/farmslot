@@ -8,7 +8,9 @@ import {
   COPILOT_TMUX_SESSION,
   type CopilotFallbackTarget,
   type CopilotPresetId,
+  type CopilotSessionHygienePolicy,
   type CopilotUnavailablePolicy,
+  DEFAULT_COPILOT_HYGIENE_POLICY,
   type SafetyTier,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -96,6 +98,66 @@ export function resolveCopilotFallbacks(
   fallbacks: readonly CopilotFallbackTarget[],
 ): CopilotFallbackTarget[] {
   return fallbacks.map((candidate) => resolveCopilotRunner(candidate));
+}
+
+export function resolveCopilotHygienePolicy(
+  input?: Partial<CopilotSessionHygienePolicy>,
+): CopilotSessionHygienePolicy {
+  return {
+    autoRollover: input?.autoRollover ?? DEFAULT_COPILOT_HYGIENE_POLICY.autoRollover,
+    rolloverContextPercent:
+      input?.rolloverContextPercent ?? DEFAULT_COPILOT_HYGIENE_POLICY.rolloverContextPercent,
+    hardContextPercent:
+      input?.hardContextPercent ?? DEFAULT_COPILOT_HYGIENE_POLICY.hardContextPercent,
+    maxSessionAgeHours:
+      input?.maxSessionAgeHours ?? DEFAULT_COPILOT_HYGIENE_POLICY.maxSessionAgeHours,
+    idleMinutesBeforeRollover:
+      input?.idleMinutesBeforeRollover ?? DEFAULT_COPILOT_HYGIENE_POLICY.idleMinutesBeforeRollover,
+  };
+}
+
+function assertBoundedNumber(name: string, value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`Co-Pilot ${name} must be a finite number between ${min} and ${max}`);
+  }
+  return value;
+}
+
+export function validateCopilotHygienePolicyUpdate(
+  current: CopilotSessionHygienePolicy,
+  update: Partial<CopilotSessionHygienePolicy>,
+): CopilotSessionHygienePolicy {
+  if (update.autoRollover !== undefined && typeof update.autoRollover !== 'boolean') {
+    throw new Error('Co-Pilot autoRollover must be a boolean');
+  }
+  const rolloverContextPercent =
+    update.rolloverContextPercent !== undefined
+      ? assertBoundedNumber('rolloverContextPercent', update.rolloverContextPercent, 10, 95)
+      : current.rolloverContextPercent;
+  const hardContextPercent =
+    update.hardContextPercent !== undefined
+      ? assertBoundedNumber('hardContextPercent', update.hardContextPercent, 15, 99)
+      : current.hardContextPercent;
+  if (rolloverContextPercent >= hardContextPercent) {
+    throw new Error(
+      `Co-Pilot rolloverContextPercent (${rolloverContextPercent}) must be less than hardContextPercent (${hardContextPercent})`,
+    );
+  }
+  const maxSessionAgeHours =
+    update.maxSessionAgeHours !== undefined
+      ? assertBoundedNumber('maxSessionAgeHours', update.maxSessionAgeHours, 1, 720)
+      : current.maxSessionAgeHours;
+  const idleMinutesBeforeRollover =
+    update.idleMinutesBeforeRollover !== undefined
+      ? assertBoundedNumber('idleMinutesBeforeRollover', update.idleMinutesBeforeRollover, 1, 1440)
+      : current.idleMinutesBeforeRollover;
+  return {
+    autoRollover: update.autoRollover ?? current.autoRollover,
+    rolloverContextPercent,
+    hardContextPercent,
+    maxSessionAgeHours,
+    idleMinutesBeforeRollover,
+  };
 }
 
 interface PiModelsFile {

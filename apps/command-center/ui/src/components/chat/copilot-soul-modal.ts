@@ -450,7 +450,7 @@ export class CopilotSoulModal extends LitElement {
         <div class="csm-memory-toggle-copy">
           <strong>Opt-in Memory</strong>
           <span>
-            Off by default. When On, curated notes (max 4 KB, secrets rejected) are injected into
+            Off by default. When On, curated notes (max 16 KB, secrets rejected) are injected into
             <code>bootstrap.md</code>.
           </span>
         </div>

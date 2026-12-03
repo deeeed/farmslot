@@ -236,7 +236,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
             break;
           case 'close':
             manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.close(p.owner, p.id);
+            value = await manager.close(p.owner, p.id, p.ifIdle ? { ifIdle: true } : undefined);
             break;
         }
         if (!socket.destroyed) socket.end(JSON.stringify({ value: value ?? null }));
@@ -249,6 +249,7 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               'code' in error &&
               (error.code === 'NOT_FOUND' ||
                 error.code === 'INVALID_PARAMS' ||
+                error.code === 'NATIVE_SESSION_BUSY' ||
                 error.code === NATIVE_HOST_VERSION_SKEW ||
                 error.code === RUNNER_AUTH_REQUIRED_CODE)
                 ? {

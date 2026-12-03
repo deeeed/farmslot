@@ -5,6 +5,7 @@ import {
   type ChatAbortResult,
   ChatMethods,
   type ChatSendResult,
+  type CopilotConfigureParams,
   type CopilotMemoryAppendParams,
   type CopilotMemoryAppendResult,
   type CopilotMemoryGetResult,
@@ -17,7 +18,9 @@ import {
   type CopilotSoulSetResult,
   type CopilotStartParams,
   type CopilotStatusResult,
+  DEFAULT_COPILOT_HYGIENE_POLICY,
   Events,
+  MAX_COPILOT_HANDOVER_BYTES,
   MAX_COPILOT_MEMORY_BYTES,
   MAX_COPILOT_SOUL_BYTES,
   Methods,
@@ -45,7 +48,25 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
   assert.equal(CopilotRuntimeMethods.memorySet, Methods.COPILOT_MEMORY_SET);
   assert.equal(CopilotRuntimeMethods.memoryAppend, Methods.COPILOT_MEMORY_APPEND);
   assert.equal(MAX_COPILOT_SOUL_BYTES, 16 * 1024);
-  assert.equal(MAX_COPILOT_MEMORY_BYTES, 4096);
+  assert.equal(MAX_COPILOT_MEMORY_BYTES, 16 * 1024);
+  assert.equal(MAX_COPILOT_HANDOVER_BYTES, 4096);
+  assert.deepEqual(DEFAULT_COPILOT_HYGIENE_POLICY, {
+    autoRollover: true,
+    rolloverContextPercent: 65,
+    hardContextPercent: 80,
+    maxSessionAgeHours: 24,
+    idleMinutesBeforeRollover: 15,
+  });
+  const hygieneConfig: CopilotConfigureParams = {
+    autoRollover: true,
+    rolloverContextPercent: 60,
+    hardContextPercent: 85,
+    maxSessionAgeHours: 12,
+    idleMinutesBeforeRollover: 10,
+  };
+  assert.equal(hygieneConfig.rolloverContextPercent, 60);
+  const rotateStart: CopilotStartParams = { mode: 'rotate', reason: 'operator-requested' };
+  assert.equal(rotateStart.mode, 'rotate');
   const soulGet: CopilotSoulGetResult = {
     path: '/home/operator/.farmslot/state/copilot-runtime/SOUL.md',
     content: '# Soul',

@@ -1,0 +1,1 @@
+- Preserve unsent editor drafts in `farmslot chat` when Co-Pilot rotates to a replacement session.

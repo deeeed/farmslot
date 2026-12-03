@@ -294,11 +294,14 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   editorSlot.addChild(editor);
 
   /** Recreate the editor on session switch so undo history and kill-ring state stay session-scoped. */
-  function resetEditor(): void {
+  function resetEditor(preserveChatDraft?: string): void {
     editor = createSessionEditor();
+    if (preserveChatDraft) {
+      editor.setText(preserveChatDraft);
+    }
     editorSlot.clear();
     editorSlot.addChild(editor);
-    draftTarget = null;
+    draftTarget = preserveChatDraft ? { kind: 'chat' } : null;
     previousDraftTarget = null;
     if (lastLayoutMode === 'conversation') {
       tui.setFocus(editor);
@@ -1705,12 +1708,19 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           isActiveNativeSession(matched) &&
           navEpoch === eventEpoch
         ) {
-          resetEditor();
+          const unsentDraft =
+            draftTarget?.kind !== 'question' && previousDraftTarget?.kind !== 'question'
+              ? editor.getText()
+              : '';
+          resetEditor(unsentDraft.length > 0 ? unsentDraft : undefined);
           focusedStoppedCopilot = false;
           selectedSession = matched;
           syncConversationSubscription();
           transcriptScrollView.scrollToEnd();
-          notice = 'Co-Pilot restarted on a new session';
+          notice =
+            unsentDraft.length > 0
+              ? 'Co-Pilot rotated to a fresh session (unsent draft preserved)'
+              : 'Co-Pilot restarted on a new session';
         }
         syncUi();
       } catch {

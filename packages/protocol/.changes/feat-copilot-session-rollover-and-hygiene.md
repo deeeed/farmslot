@@ -1,0 +1,1 @@
+- Raise `MAX_COPILOT_MEMORY_BYTES` from 4096 to 16384 bytes, add `MAX_COPILOT_HANDOVER_BYTES` (4096) and `DEFAULT_COPILOT_HYGIENE_POLICY`, and extend `CopilotRuntimeSession`, `CopilotConfigureParams`, and `CopilotStartParams`/`CopilotStartResult` with rollover policy, rollover history metadata, and explicit `mode: 'rotate'`.

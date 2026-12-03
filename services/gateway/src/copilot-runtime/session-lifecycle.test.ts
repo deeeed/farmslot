@@ -633,3 +633,174 @@ test('autostart with unavailablePolicy=fallback starts the first reachable fallb
   assert.equal(launchedSession?.model, 'gpt-6-astra');
   await restarted.stop({ reason: 'fallback-test-done' });
 });
+
+test('reconnecting -> stopped host-restart disconnect triggers bounded autostart recovery once and never restarts after explicit stop', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-reconnect-autostart-'));
+  let nowMs = Date.parse('2026-12-03T10:00:00.000Z');
+  const native = new FakeCopilotNative();
+  let hostRestarting = false;
+  const baseInspect = native.inspect.bind(native);
+  native.inspect = async (owner, id) => {
+    if (hostRestarting) {
+      throw Object.assign(new Error('Native host unavailable; restarting'), {
+        code: 'NATIVE_SOURCE_UNAVAILABLE',
+      });
+    }
+    return baseInspect(owner, id);
+  };
+
+  const first = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    now: () => new Date(nowMs),
+    autoRecoveryBackoffMs: [0, 0],
+  }).controller;
+  await first.configure({ autostart: true });
+  const initial = await first.start({ runner: 'cursor', model: 'test-model' });
+  const firstSessionId = initial.session.nativeSession!.sessionId;
+  await first.dispose();
+
+  // Simulate gateway boot while native host is momentarily restarting -> reconcile sees 'reconnecting'.
+  hostRestarting = true;
+  const restarted = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    now: () => new Date(nowMs),
+    autoRecoveryBackoffMs: [0, 0],
+  }).controller;
+  t.after(async () => {
+    await restarted.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  await restarted.initialize();
+  assert.equal(restarted.currentSession()?.status, 'reconnecting');
+  assert.equal(native.launches, 1, 'boot does not launch while host is reconnecting');
+
+  // Seconds later, native host finishes restart and reports old session closed ('Native host stopped').
+  nowMs += 3_000;
+  hostRestarting = false;
+  const oldInfo = native.sessions.get(firstSessionId)!;
+  native.sessions.set(firstSessionId, {
+    ...oldInfo,
+    state: 'closed',
+    processStopped: true,
+    recovery: 'Native host stopped',
+  });
+  native.publish();
+
+  const deadline = Date.now() + 2_000;
+  while (
+    restarted.currentSession()?.status !== 'running' ||
+    restarted.currentSession()?.nativeSession?.sessionId === firstSessionId
+  ) {
+    assert(Date.now() < deadline, 'reconnecting -> stopped did not trigger autostart recovery');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const recoveredId = restarted.currentSession()!.nativeSession!.sessionId;
+  assert.notEqual(recoveredId, firstSessionId);
+  assert.equal(native.launches, 2, 'exactly one replacement session launched');
+
+  // Explicit operator copilot.stop() MUST NEVER auto-restart even when watchNative fires later.
+  await restarted.stop({ reason: 'operator-requested' });
+  assert.equal(restarted.currentSession()?.status, 'stopped');
+  native.publish();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(restarted.currentSession()?.status, 'stopped');
+  assert.equal(native.launches, 2, 'explicit stop never triggers auto-recovery');
+});
+
+test('reconnecting -> stopped auto-recovery is loop-safe and stops retrying after max recoveries in window', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-reconnect-loop-guard-'));
+  let nowMs = Date.parse('2026-12-03T11:00:00.000Z');
+  const native = new FakeCopilotNative();
+  let hostDown = false;
+  const baseInspect = native.inspect.bind(native);
+  native.inspect = async (owner, id) => {
+    if (hostDown) {
+      throw Object.assign(new Error('Native host restarting'), {
+        code: 'NATIVE_SOURCE_UNAVAILABLE',
+      });
+    }
+    return baseInspect(owner, id);
+  };
+
+  const { controller } = testController({
+    home,
+    checkout: process.cwd(),
+    native,
+    now: () => new Date(nowMs),
+    autoRecoveryBackoffMs: [0, 0],
+  });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  await controller.configure({ autostart: true });
+  await controller.start({ runner: 'cursor', model: 'test-model' });
+  assert.equal(native.launches, 1);
+
+  const simulateDisconnect = async () => {
+    const activeId = controller.currentSession()!.nativeSession!.sessionId;
+    // Step 1: host temporarily unreachable -> reconnecting
+    hostDown = true;
+    native.publish();
+    const waitReconnecting = Date.now() + 2_000;
+    while (controller.currentSession()?.status !== 'reconnecting') {
+      assert(Date.now() < waitReconnecting, 'expected reconnecting status');
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // Step 2: host returns with session closed -> reconnecting -> stopped
+    hostDown = false;
+    const info = native.sessions.get(activeId)!;
+    native.sessions.set(activeId, {
+      ...info,
+      state: 'closed',
+      processStopped: true,
+      recovery: 'Native host stopped',
+    });
+    native.publish();
+  };
+
+  // Recovery #1 succeeds.
+  nowMs += 10_000;
+  await simulateDisconnect();
+  const wait1 = Date.now() + 2_000;
+  while (
+    native.launches < 2 ||
+    controller.currentSession()?.status !== 'running' ||
+    controller.currentSession()?.workload.totals.copilot !== 1
+  ) {
+    assert(Date.now() < wait1, 'first auto-recovery should succeed');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  // Recovery #2 succeeds within the 5-minute window.
+  nowMs += 10_000;
+  await simulateDisconnect();
+  const wait2 = Date.now() + 2_000;
+  while (
+    native.launches < 3 ||
+    controller.currentSession()?.status !== 'running' ||
+    controller.currentSession()?.workload.totals.copilot !== 1
+  ) {
+    assert(Date.now() < wait2, 'second auto-recovery should succeed');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+
+  // Recovery #3 within the same 5-minute window is refused to prevent infinite restart loops.
+  nowMs += 10_000;
+  await simulateDisconnect();
+  const wait3 = Date.now() + 2_000;
+  while (controller.currentSession()?.status !== 'stopped') {
+    assert(Date.now() < wait3, 'third disconnect should settle at stopped');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(native.launches, 3, 'loop guard caps recoveries at 2 within 5 minutes');
+  assert.equal(controller.currentSession()?.status, 'stopped');
+
+  const audit = await readFile(path.join(home, 'copilot-runtime', 'audit.jsonl'), 'utf8');
+  assert.match(audit, /"action":"auto-recovery".*"skipped":true/);
+});

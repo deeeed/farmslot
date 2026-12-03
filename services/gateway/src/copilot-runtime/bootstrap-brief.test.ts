@@ -230,11 +230,75 @@ test('bootstrap brief injects Operator Memory right after SOUL.md only when enab
   assert.ok(soulIdx > 0 && memIdx > soulIdx && memIdx < runtimeIdx);
   assert.match(enabledBrief, /copilot\.memory\.append/);
   assert.match(enabledBrief, /copilot\.memory\.set/);
-  assert.match(enabledBrief, /Never save secrets/);
+  assert.match(enabledBrief, /16 KB max/);
+  assert.match(enabledBrief, /ONLY memorize:/);
+  assert.match(enabledBrief, /NEVER memorize:/);
+  assert.match(enabledBrief, /secrets\/tokens\/credentials/);
+  assert.match(
+    enabledBrief,
+    /Prefer updating\/pruning existing bullets via `copilot\.memory\.set`/,
+  );
   assert.match(enabledBrief, /Prefer macpro\./);
   assert.doesNotMatch(enabledBrief, /sk-1234567890abcdef/);
   assert.match(
     enabledBrief,
     /"memoryPath": "\/home\/operator\/\.farmslot\/state\/copilot-runtime\/MEMORY\.md"/,
+  );
+});
+
+test('bootstrap brief injects ephemeral HANDOVER.md alongside SOUL.md and MEMORY.md with secret redaction', () => {
+  const baseInput = {
+    generatedAt: '2026-12-03T00:00:00.000Z',
+    gatewayPort: '8844',
+    runtime: {
+      runner: 'pi',
+      model: 'localsparks/DeepSeek-V4.1-Flash-1017-s1234',
+      safetyTier: 'sandboxed',
+    },
+    checkout: testCheckout('/operator/farmslot'),
+    savedMemory: '',
+    monitoringPaths: {
+      home: '/home/operator/.farmslot',
+      logsDir: '/home/operator/.farmslot/state/logs',
+      extraLogDirs: [],
+      runArchiveDir: '/home/operator/.farmslot/data/run-archive',
+      copilotRuntimeDir: '/home/operator/.farmslot/state/copilot-runtime',
+      projectsDir: '/home/operator/.farmslot/projects',
+      poolDir: '/home/operator/.farmslot/pool',
+    },
+  };
+
+  // Omitted when handover is absent or blank.
+  const withoutHandover = buildCopilotBootstrapBrief({ ...baseInput, handover: '   \n ' });
+  assert.doesNotMatch(
+    withoutHandover,
+    /## Previous session handover \(active continuity — verify against live RPCs\)/,
+  );
+  assert.doesNotMatch(withoutHandover, /handoverPath/);
+
+  // Present: injected after Operator Memory and before Runtime identity, redacted and clearly labeled ephemeral.
+  const withHandover = buildCopilotBootstrapBrief({
+    ...baseInput,
+    operatorMemory: { enabled: true, content: '## Preferences\n- Concise replies.\n' },
+    handover: [
+      '# Previous Session Handover',
+      '- Previous session: `sess-old-1`',
+      '- Follow up on worker-host slot-2 token ghp_1234567890abcdef1234',
+    ].join('\n'),
+  });
+  const soulIdx = withHandover.indexOf('## Co-Pilot Soul (SOUL.md)');
+  const memIdx = withHandover.indexOf('## Operator Memory (Curated)');
+  const handoverIdx = withHandover.indexOf(
+    '## Previous session handover (active continuity — verify against live RPCs)',
+  );
+  const runtimeIdx = withHandover.indexOf('## Runtime identity');
+  assert.ok(soulIdx > 0 && memIdx > soulIdx && handoverIdx > memIdx && handoverIdx < runtimeIdx);
+  assert.match(withHandover, /Ephemeral rollover snapshot/);
+  assert.match(withHandover, /Previous session: `sess-old-1`/);
+  assert.doesNotMatch(withHandover, /ghp_1234567890abcdef1234/);
+  assert.match(withHandover, /\[REDACTED\]/);
+  assert.match(
+    withHandover,
+    /"handoverPath": "\/home\/operator\/\.farmslot\/state\/copilot-runtime\/HANDOVER\.md"/,
   );
 });

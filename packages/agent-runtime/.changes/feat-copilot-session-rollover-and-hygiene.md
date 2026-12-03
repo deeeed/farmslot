@@ -1,0 +1,1 @@
+- Export `observeExistingNativeHost` from `@farmslot/agent-runtime/native` and add optional atomic `{ ifIdle: true }` guard to native session `close` so idle rollovers refuse to interrupt newly admitted turns or queued input (`NATIVE_SESSION_BUSY`).

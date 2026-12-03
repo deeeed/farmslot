@@ -5,12 +5,35 @@ import path from 'node:path';
 import type { CopilotDangerousConfirmation, CopilotRuntimeSession } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+export interface PersistedPendingRollover {
+  fromSessionId: string;
+  successorSessionId: string;
+  reason: string;
+  rolledOverAt: string;
+  safetyTier: 'sandboxed' | 'dangerous';
+  automatic: boolean;
+  runner?: string;
+  model?: string;
+  effort?: string;
+}
+
+export interface PersistedHandoverBinding {
+  ownerPrincipalId: string;
+  successorSessionId: string;
+}
+
 export interface PersistedCopilotRuntime {
   schemaVersion: 1;
   session: CopilotRuntimeSession;
   nativeOwnerPrincipalId?: string;
   pendingNativeSessionId?: string;
   stoppedNativeSessionId?: string;
+  /** Set true on explicit operator `copilot.stop()`, cleared on launch so disconnects never override an intentional stop. */
+  operatorStopped?: boolean;
+  /** Durably persisted before closing the retiring session so a crash mid-rollover finishes cleanly on startup. */
+  pendingRollover?: PersistedPendingRollover;
+  /** Binds HANDOVER.md strictly to the committed rotation's authorized owner and successor session. */
+  handoverBinding?: PersistedHandoverBinding;
   approvedDangerousConfirmation?: CopilotDangerousConfirmation;
   approvedDangerousDirtyPaths?: string[];
 }
@@ -27,7 +50,10 @@ export interface CopilotAuditRecord {
     | 'stop'
     | 'checkout-transition'
     | 'soul-update'
-    | 'memory-update';
+    | 'memory-update'
+    | 'auto-recovery'
+    | 'rollover'
+    | 'compact';
   runtimeId: string;
   safetyTier: string;
   checkout: string;
@@ -66,6 +92,35 @@ function isValidPersistedConfirmation(value: unknown): value is CopilotDangerous
   );
 }
 
+function isValidPendingRollover(value: unknown): value is PersistedPendingRollover {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.fromSessionId === 'string' &&
+    record.fromSessionId.length > 0 &&
+    typeof record.successorSessionId === 'string' &&
+    record.successorSessionId.length > 0 &&
+    typeof record.reason === 'string' &&
+    typeof record.rolledOverAt === 'string' &&
+    (record.safetyTier === 'sandboxed' || record.safetyTier === 'dangerous') &&
+    typeof record.automatic === 'boolean' &&
+    (record.runner === undefined || typeof record.runner === 'string') &&
+    (record.model === undefined || typeof record.model === 'string') &&
+    (record.effort === undefined || typeof record.effort === 'string')
+  );
+}
+
+function isValidHandoverBinding(value: unknown): value is PersistedHandoverBinding {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.ownerPrincipalId === 'string' &&
+    record.ownerPrincipalId.length > 0 &&
+    typeof record.successorSessionId === 'string' &&
+    record.successorSessionId.length > 0
+  );
+}
+
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
 }
@@ -79,6 +134,7 @@ export class CopilotRuntimeStore {
   readonly soulPath: string;
   readonly memoryPath: string;
   readonly memoryConfigPath: string;
+  readonly handoverPath: string;
   private writing: Promise<void> = Promise.resolve();
 
   constructor(home?: string) {
@@ -93,6 +149,7 @@ export class CopilotRuntimeStore {
     this.soulPath = path.join(this.dir, 'SOUL.md');
     this.memoryPath = path.join(this.dir, 'MEMORY.md');
     this.memoryConfigPath = path.join(this.dir, 'memory-config.json');
+    this.handoverPath = path.join(this.dir, 'HANDOVER.md');
   }
 
   async ensure(): Promise<void> {
@@ -122,6 +179,13 @@ export class CopilotRuntimeStore {
           : {}),
         ...(parsed.pendingNativeSessionId
           ? { pendingNativeSessionId: parsed.pendingNativeSessionId }
+          : {}),
+        ...(parsed.operatorStopped === true ? { operatorStopped: true } : {}),
+        ...(isValidPendingRollover(parsed.pendingRollover)
+          ? { pendingRollover: { ...parsed.pendingRollover } }
+          : {}),
+        ...(isValidHandoverBinding(parsed.handoverBinding)
+          ? { handoverBinding: { ...parsed.handoverBinding } }
           : {}),
         ...(isValidPersistedConfirmation(parsed.approvedDangerousConfirmation)
           ? {
