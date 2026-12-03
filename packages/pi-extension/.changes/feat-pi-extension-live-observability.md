@@ -1,0 +1,1 @@
+- Add live Pi observability footer (`tok/s`, TTFT, context fill with rollover thresholds, prompt cache hit %, session cost, active tool badges), auto-refreshing active task/checklist widget, `/farmslot-task` and `/farmslot-stats` commands, and `FARMSLOT_PI_UI=0` headless opt-out.

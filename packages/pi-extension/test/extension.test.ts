@@ -8,22 +8,35 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createFarmslotPiExtension,
+  type PiAgentEndEvent,
+  type PiAgentStartEvent,
   type PiBeforeAgentStartEvent,
   type PiCommandOptions,
+  type PiComponent,
   type PiContextEvent,
   type PiContextEventResult,
   type PiCustomMessageInput,
   type PiExtensionAPI,
   type PiExtensionContext,
   type PiFlagDefinition,
+  type PiFooterFactory,
+  type PiMessageUpdateEvent,
   type PiSendMessageOptions,
   type PiSessionCompactEvent,
+  type PiSessionShutdownEvent,
   type PiSessionStartEvent,
   type PiSessionTreeEvent,
   type PiToolDefinition,
+  type PiToolExecutionEndEvent,
+  type PiToolExecutionStartEvent,
+  type PiTurnEndEvent,
+  type PiTurnStartEvent,
+  type PiWidgetFactory,
+  stripAnsi,
   SUBAGENT_FLAG_NAME,
   TASK_ANCHOR_CUSTOM_TYPE,
   TASK_ANCHOR_SECTION_KEY,
+  TASK_WIDGET_KEY,
 } from '../src/index.js';
 
 const tempDirs: string[] = [];
@@ -49,7 +62,15 @@ interface MockPiHarness {
   flagValues: Map<string, boolean | string>;
   sentMessages: Array<{ message: PiCustomMessageInput; options?: PiSendMessageOptions }>;
   emitSessionStart(event: PiSessionStartEvent, ctx: PiExtensionContext): Promise<void>;
+  emitSessionShutdown(event: PiSessionShutdownEvent, ctx: PiExtensionContext): Promise<void>;
   emitBeforeAgentStart(event: PiBeforeAgentStartEvent, ctx: PiExtensionContext): Promise<void>;
+  emitAgentStart(event: PiAgentStartEvent, ctx: PiExtensionContext): Promise<void>;
+  emitAgentEnd(event: PiAgentEndEvent, ctx: PiExtensionContext): Promise<void>;
+  emitTurnStart(event: PiTurnStartEvent, ctx: PiExtensionContext): Promise<void>;
+  emitTurnEnd(event: PiTurnEndEvent, ctx: PiExtensionContext): Promise<void>;
+  emitMessageUpdate(event: PiMessageUpdateEvent, ctx: PiExtensionContext): Promise<void>;
+  emitToolExecutionStart(event: PiToolExecutionStartEvent, ctx: PiExtensionContext): Promise<void>;
+  emitToolExecutionEnd(event: PiToolExecutionEndEvent, ctx: PiExtensionContext): Promise<void>;
   emitContext(event: PiContextEvent, ctx: PiExtensionContext): Promise<PiContextEventResult | void>;
   emitSessionCompact(event: PiSessionCompactEvent, ctx: PiExtensionContext): Promise<void>;
   emitSessionTree(event: PiSessionTreeEvent, ctx: PiExtensionContext): Promise<void>;
@@ -62,54 +83,22 @@ function createMockPiHarness(): MockPiHarness {
   const flagValues = new Map<string, boolean | string>();
   const sentMessages: Array<{ message: PiCustomMessageInput; options?: PiSendMessageOptions }> = [];
 
-  const sessionStartHandlers: Array<
-    (event: PiSessionStartEvent, ctx: PiExtensionContext) => Promise<void> | void
-  > = [];
-  const beforeAgentStartHandlers: Array<
-    (event: PiBeforeAgentStartEvent, ctx: PiExtensionContext) => Promise<unknown> | unknown
-  > = [];
-  const contextHandlers: Array<
-    (
-      event: PiContextEvent,
-      ctx: PiExtensionContext,
-    ) => Promise<PiContextEventResult | void> | PiContextEventResult | void
-  > = [];
-  const sessionCompactHandlers: Array<
-    (event: PiSessionCompactEvent, ctx: PiExtensionContext) => Promise<void> | void
-  > = [];
-  const sessionTreeHandlers: Array<
-    (event: PiSessionTreeEvent, ctx: PiExtensionContext) => Promise<void> | void
-  > = [];
+  const handlersByEvent = new Map<
+    string,
+    Array<(event: unknown, ctx: PiExtensionContext) => unknown>
+  >();
+
+  const emit = async (eventName: string, event: unknown, ctx: PiExtensionContext) => {
+    for (const h of handlersByEvent.get(eventName) ?? []) {
+      await h(event, ctx);
+    }
+  };
 
   const api: PiExtensionAPI = {
     on(event: string, handler: (...args: never[]) => unknown) {
-      if (event === 'session_start') {
-        sessionStartHandlers.push(
-          handler as (e: PiSessionStartEvent, ctx: PiExtensionContext) => Promise<void> | void,
-        );
-      } else if (event === 'before_agent_start') {
-        beforeAgentStartHandlers.push(
-          handler as (
-            e: PiBeforeAgentStartEvent,
-            ctx: PiExtensionContext,
-          ) => Promise<unknown> | unknown,
-        );
-      } else if (event === 'context') {
-        contextHandlers.push(
-          handler as (
-            e: PiContextEvent,
-            ctx: PiExtensionContext,
-          ) => Promise<PiContextEventResult | void> | PiContextEventResult | void,
-        );
-      } else if (event === 'session_compact') {
-        sessionCompactHandlers.push(
-          handler as (e: PiSessionCompactEvent, ctx: PiExtensionContext) => Promise<void> | void,
-        );
-      } else if (event === 'session_tree') {
-        sessionTreeHandlers.push(
-          handler as (e: PiSessionTreeEvent, ctx: PiExtensionContext) => Promise<void> | void,
-        );
-      }
+      const list = handlersByEvent.get(event) ?? [];
+      list.push(handler as (event: unknown, ctx: PiExtensionContext) => unknown);
+      handlersByEvent.set(event, list);
     },
     registerTool(tool) {
       tools.set(tool.name, tool as PiToolDefinition);
@@ -138,17 +127,23 @@ function createMockPiHarness(): MockPiHarness {
     flags,
     flagValues,
     sentMessages,
-    async emitSessionStart(event, ctx) {
-      for (const h of sessionStartHandlers) await h(event, ctx);
-    },
-    async emitBeforeAgentStart(event, ctx) {
-      for (const h of beforeAgentStartHandlers) await h(event, ctx);
-    },
+    emitSessionStart: (event, ctx) => emit('session_start', event, ctx),
+    emitSessionShutdown: (event, ctx) => emit('session_shutdown', event, ctx),
+    emitBeforeAgentStart: (event, ctx) => emit('before_agent_start', event, ctx),
+    emitAgentStart: (event, ctx) => emit('agent_start', event, ctx),
+    emitAgentEnd: (event, ctx) => emit('agent_end', event, ctx),
+    emitTurnStart: (event, ctx) => emit('turn_start', event, ctx),
+    emitTurnEnd: (event, ctx) => emit('turn_end', event, ctx),
+    emitMessageUpdate: (event, ctx) => emit('message_update', event, ctx),
+    emitToolExecutionStart: (event, ctx) => emit('tool_execution_start', event, ctx),
+    emitToolExecutionEnd: (event, ctx) => emit('tool_execution_end', event, ctx),
     async emitContext(event, ctx) {
       let current = event.messages;
       let modified = false;
-      for (const h of contextHandlers) {
-        const res = await h({ type: 'context', messages: current }, ctx);
+      for (const h of handlersByEvent.get('context') ?? []) {
+        const res = (await h({ type: 'context', messages: current }, ctx)) as
+          | PiContextEventResult
+          | undefined;
         if (res?.messages) {
           current = res.messages;
           modified = true;
@@ -156,12 +151,8 @@ function createMockPiHarness(): MockPiHarness {
       }
       return modified ? { messages: current } : undefined;
     },
-    async emitSessionCompact(event, ctx) {
-      for (const h of sessionCompactHandlers) await h(event, ctx);
-    },
-    async emitSessionTree(event, ctx) {
-      for (const h of sessionTreeHandlers) await h(event, ctx);
-    },
+    emitSessionCompact: (event, ctx) => emit('session_compact', event, ctx),
+    emitSessionTree: (event, ctx) => emit('session_tree', event, ctx),
   };
 }
 
@@ -175,6 +166,8 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.equal(harness.tools.has('farmslot_explore'), false);
     assert.equal(harness.flags.has(SUBAGENT_FLAG_NAME), true);
     assert.equal(harness.commands.has('farmslot-status'), true);
+    assert.equal(harness.commands.has('farmslot-task'), true);
+    assert.equal(harness.commands.has('farmslot-stats'), true);
 
     // Passing --farmslot-subagent activates farmslot_explore on session_start.
     harness.flagValues.set(SUBAGENT_FLAG_NAME, true);
@@ -331,6 +324,252 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.match(badMark.content[0].text, /Unsupported mark subcommand/);
   });
 
+  it('mounts live footer, tracks streaming/tool telemetry, refreshes active task widget on farmslot_mark, and handles /farmslot-task & /farmslot-stats', async () => {
+    const repo = makeTempDir('pi-ext-obs-ui-');
+    const taskDir = path.join(repo, '.task');
+    fs.mkdirSync(taskDir);
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Dogfood Pi Observability\n', 'utf8');
+    fs.writeFileSync(
+      path.join(taskDir, 'CHECKLIST.md'),
+      '## Build\n- [x] 1. Add telemetry\n- [ ] 2. Wire footer and widget\n',
+      'utf8',
+    );
+    const markShim = path.join(taskDir, 'mark');
+    fs.writeFileSync(
+      markShim,
+      `#!/bin/sh
+cat <<'EOF' > "${path.join(taskDir, 'CHECKLIST.md')}"
+## Build
+- [x] 1. Add telemetry
+- [x] 2. Wire footer and widget
+EOF
+echo "Marked step 2"
+`,
+      { mode: 0o755 },
+    );
+
+    let nowMs = 5_000;
+    const harness = createMockPiHarness();
+    createFarmslotPiExtension({ env: {}, now: () => nowMs, uiRefreshIntervalMs: 60_000 })(
+      harness.api,
+    );
+
+    let footerComponent: PiComponent | null = null;
+    const widgets = new Map<string, PiWidgetFactory | string[] | undefined>();
+    const notifications: Array<{ message: string; type?: string }> = [];
+    const statuses = new Map<string, string>();
+    let renderRequests = 0;
+
+    const ctx: PiExtensionContext = {
+      cwd: repo,
+      hasUI: true,
+      mode: 'tui',
+      isProjectTrusted: () => true,
+      model: { provider: 'anthropic', id: 'claude-sonnet-4', contextWindow: 200_000 },
+      thinkingLevel: 'high',
+      getContextUsage: () => ({ tokens: 84_000, contextWindow: 200_000, percent: 42 }),
+      ui: {
+        notify: (message, type) => notifications.push({ message, type }),
+        setStatus: (key, text) => {
+          if (text === undefined) statuses.delete(key);
+          else statuses.set(key, text);
+        },
+        setWidget: (key, content) => {
+          widgets.set(key, content);
+        },
+        setFooter: (factory: PiFooterFactory | undefined) => {
+          footerComponent?.dispose?.();
+          footerComponent = factory
+            ? factory(
+                {
+                  requestRender: () => {
+                    renderRequests += 1;
+                  },
+                },
+                {},
+                {
+                  getGitBranch: () => 'feat/pi-extension-live-observability',
+                  getExtensionStatuses: () => statuses,
+                },
+              )
+            : null;
+        },
+      },
+    };
+
+    await harness.emitSessionStart({ type: 'session_start', reason: 'startup' }, ctx);
+    assert.ok(footerComponent, 'Expected custom footer to be mounted on session_start');
+    const initialWidget = widgets.get(TASK_WIDGET_KEY);
+    assert.equal(typeof initialWidget, 'function', 'Expected active task widget on session_start');
+    const initialWidgetLines = (initialWidget as PiWidgetFactory)({}, {}).render(90).map(stripAnsi);
+    assert.match(initialWidgetLines[0], /Dogfood Pi Observability/);
+    assert.match(initialWidgetLines[0], /1\/2/);
+    assert.match(initialWidgetLines[1], /Next: #2 Wire footer and widget/);
+
+    // Stream tokens + run an active tool.
+    await harness.emitAgentStart({ type: 'agent_start' }, ctx);
+    await harness.emitTurnStart({ type: 'turn_start', turnIndex: 0, timestamp: nowMs }, ctx);
+    nowMs += 600;
+    await harness.emitMessageUpdate(
+      {
+        type: 'message_update',
+        message: { role: 'assistant' },
+        assistantMessageEvent: { type: 'text_delta', delta: 'x'.repeat(80) },
+      },
+      ctx,
+    );
+    nowMs += 500;
+    await harness.emitMessageUpdate(
+      {
+        type: 'message_update',
+        message: { role: 'assistant' },
+        assistantMessageEvent: { type: 'text_delta', delta: 'y'.repeat(160) },
+      },
+      ctx,
+    );
+    await harness.emitToolExecutionStart(
+      {
+        type: 'tool_execution_start',
+        toolCallId: 'edit-1',
+        toolName: 'edit',
+        args: { path: 'src/extension.ts' },
+      },
+      ctx,
+    );
+    nowMs += 2_100;
+
+    const liveFooter = (footerComponent as PiComponent).render(130).map(stripAnsi);
+    assert.equal(liveFooter.length, 2);
+    assert.match(liveFooter[0], /claude-sonnet-4 \(high\)/);
+    assert.match(liveFooter[0], /feat\/pi-extension-live-observability/);
+    assert.match(liveFooter[0], /⏳ edit 2\.1s · \+1 file/);
+    assert.match(liveFooter[0], /⚡ .* tok\/s · TTFT 0\.6s/);
+    assert.match(liveFooter[1], /ctx 42% \(84k\/200k\)/);
+    assert.ok(renderRequests > 0);
+
+    // Complete tool and turn with exact usage & cost.
+    await harness.emitToolExecutionEnd(
+      {
+        type: 'tool_execution_end',
+        toolCallId: 'edit-1',
+        toolName: 'edit',
+        isError: false,
+        durationMs: 2_100,
+      },
+      ctx,
+    );
+    await harness.emitTurnEnd(
+      {
+        type: 'turn_end',
+        turnIndex: 0,
+        message: {
+          role: 'assistant',
+          usage: {
+            input: 12_000,
+            output: 120,
+            cacheRead: 88_000,
+            cacheWrite: 0,
+            cost: { total: 0.14 },
+          },
+        },
+      },
+      ctx,
+    );
+    await harness.emitAgentEnd({ type: 'agent_end' }, ctx);
+
+    const idleFooter = (footerComponent as PiComponent).render(130).map(stripAnsi);
+    assert.match(idleFooter[1], /cache 88% · \$0\.14/);
+
+    // Execute farmslot_mark and confirm widget auto-refreshes to 2/2.
+    const markTool = harness.tools.get('farmslot_mark');
+    assert.ok(markTool);
+    const markRes = await markTool.execute(
+      'mark-1',
+      { subcommand: 'step', step: 2 },
+      undefined,
+      undefined,
+      ctx,
+    );
+    assert.equal(markRes.isError, undefined);
+    const refreshedWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    const refreshedLines = refreshedWidget({}, {}).render(90).map(stripAnsi);
+    assert.match(refreshedLines[0], /2\/2/);
+    assert.match(refreshedLines[1], /All checklist steps completed/);
+
+    // /farmslot-task off hides widget; /farmslot-task on restores it.
+    const taskCmd = harness.commands.get('farmslot-task');
+    assert.ok(taskCmd);
+    await taskCmd.handler('off', ctx);
+    assert.equal(widgets.get(TASK_WIDGET_KEY), undefined);
+    await taskCmd.handler('on', ctx);
+    assert.equal(typeof widgets.get(TASK_WIDGET_KEY), 'function');
+    await taskCmd.handler('bogus', ctx);
+    assert.equal(notifications[notifications.length - 1]?.type, 'warning');
+
+    // /farmslot-stats outputs crisp snapshot.
+    const statsCmd = harness.commands.get('farmslot-stats');
+    assert.ok(statsCmd);
+    await statsCmd.handler('', ctx);
+    const statsNotice = notifications[notifications.length - 1]?.message ?? '';
+    assert.match(statsNotice, /Farmslot Pi Live Stats:/);
+    assert.match(statsNotice, /cache=88%/);
+    assert.match(statsNotice, /cost=\$0\.14/);
+    assert.match(statsNotice, /Dogfood Pi Observability \(2\/2\)/);
+
+    await harness.emitSessionShutdown({ type: 'session_shutdown', reason: 'quit' }, ctx);
+
+    // After session_shutdown, rendering the disposed footer must not invoke stale ctx.getContextUsage().
+    let staleUsageCalls = 0;
+    ctx.getContextUsage = () => {
+      staleUsageCalls += 1;
+      return { tokens: 1, contextWindow: 100, percent: 1 };
+    };
+    assert.deepEqual((footerComponent as PiComponent).render(100), []);
+    assert.equal(staleUsageCalls, 0);
+  });
+
+  it('is a strict UI no-op when FARMSLOT_PI_UI=0 or ctx.hasUI is false and reports disabled UI on /farmslot-task', async () => {
+    const repo = makeTempDir('pi-ext-headless-');
+    const taskDir = path.join(repo, '.task');
+    fs.mkdirSync(taskDir);
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Headless Task\n', 'utf8');
+
+    let uiCalls = 0;
+    const notices: string[] = [];
+    const harness = createMockPiHarness();
+    createFarmslotPiExtension({ env: { FARMSLOT_PI_UI: '0' } })(harness.api);
+
+    const ctx: PiExtensionContext = {
+      cwd: repo,
+      hasUI: true,
+      mode: 'tui',
+      isProjectTrusted: () => true,
+      ui: {
+        notify: (msg) => notices.push(msg),
+        setStatus: () => {
+          uiCalls += 1;
+        },
+        setWidget: () => {
+          uiCalls += 1;
+        },
+        setFooter: () => {
+          uiCalls += 1;
+        },
+      },
+    };
+
+    await harness.emitSessionStart({ type: 'session_start', reason: 'startup' }, ctx);
+    await harness.emitTurnStart({ type: 'turn_start', turnIndex: 0, timestamp: Date.now() }, ctx);
+    await harness.emitTurnEnd({ type: 'turn_end', turnIndex: 0 }, ctx);
+    assert.equal(uiCalls, 0);
+
+    const taskCmd = harness.commands.get('farmslot-task');
+    assert.ok(taskCmd);
+    await taskCmd.handler('on', ctx);
+    assert.equal(uiCalls, 0);
+    assert.match(notices[notices.length - 1] ?? '', /disabled via FARMSLOT_PI_UI=0/);
+  });
+
   it('loads cleanly in the live installed pi CLI over credential-free offline RPC when pi is available', (t) => {
     const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const distEntry = path.join(packageRoot, 'dist', 'extension.js');
@@ -417,13 +656,51 @@ describe('farmslotPiExtension wiring and hooks', () => {
     );
     const commandList =
       (commandsResp.data as { commands?: Array<{ name?: string }> } | undefined)?.commands ?? [];
-    assert.ok(
-      commandList.some((cmd) => cmd.name === 'farmslot-status'),
-      `Expected farmslot-status command to be registered by live pi runtime, got: ${JSON.stringify(commandList)}`,
-    );
+    for (const expectedCommand of ['farmslot-status', 'farmslot-task', 'farmslot-stats']) {
+      assert.ok(
+        commandList.some((cmd) => cmd.name === expectedCommand),
+        `Expected ${expectedCommand} command to be registered by live pi runtime, got: ${JSON.stringify(commandList)}`,
+      );
+    }
 
     const stateResp = responses.find((r) => r.command === 'get_state');
     assert.ok(stateResp?.success, 'Expected successful get_state response');
+
+    // Also smoke-test loading dist/index.js directly with `-e` so both entrypoints load cleanly.
+    const indexEntry = path.join(packageRoot, 'dist', 'index.js');
+    if (fs.existsSync(indexEntry)) {
+      const indexRpc = spawnSync(
+        'pi',
+        [
+          '--mode',
+          'rpc',
+          '--no-extensions',
+          '--no-skills',
+          '--no-prompt-templates',
+          '--no-themes',
+          '--no-mcp',
+          '--no-context-files',
+          '--no-session',
+          '--offline',
+          '--agent-dir',
+          piAgentDir,
+          '--provider',
+          'offline-fixture',
+          '--model',
+          'fixture-model',
+          '-e',
+          indexEntry,
+        ],
+        {
+          input: '{"type":"get_commands"}\n',
+          encoding: 'utf8',
+          shell: false,
+          timeout: 15_000,
+          env: minimalEnv,
+        },
+      );
+      assert.equal(indexRpc.status, 0, `dist/index.js pi rpc failed: ${indexRpc.stderr}`);
+    }
 
     // Also smoke-test that the in-process explore-guard extension loads cleanly under `--no-extensions -e`.
     const guardRpc = spawnSync(
