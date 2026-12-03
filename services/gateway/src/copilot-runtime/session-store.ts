@@ -24,7 +24,8 @@ export interface CopilotAuditRecord {
     | 'abort'
     | 'stop'
     | 'checkout-transition'
-    | 'soul-update';
+    | 'soul-update'
+    | 'memory-update';
   runtimeId: string;
   safetyTier: string;
   checkout: string;
@@ -58,6 +59,8 @@ export class CopilotRuntimeStore {
   readonly rawTranscriptPath: string;
   readonly bootstrapPath: string;
   readonly soulPath: string;
+  readonly memoryPath: string;
+  readonly memoryConfigPath: string;
   private writing: Promise<void> = Promise.resolve();
 
   constructor(home?: string) {
@@ -70,6 +73,8 @@ export class CopilotRuntimeStore {
     this.rawTranscriptPath = path.join(this.dir, 'tmux-transcript.log');
     this.bootstrapPath = path.join(this.dir, 'bootstrap.md');
     this.soulPath = path.join(this.dir, 'SOUL.md');
+    this.memoryPath = path.join(this.dir, 'MEMORY.md');
+    this.memoryConfigPath = path.join(this.dir, 'memory-config.json');
   }
 
   async ensure(): Promise<void> {

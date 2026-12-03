@@ -2,12 +2,14 @@ import {
   type CopilotConfigureParams,
   type CopilotDangerousLaunchBinding,
   type CopilotFallbackTarget,
+  type CopilotMemoryGetResult,
   type CopilotPresetId,
   type CopilotRuntimeSession,
   type CopilotSoulGetResult,
   type CopilotStartParams,
   type CopilotStatusResult,
   type CopilotUnavailablePolicy,
+  MAX_COPILOT_MEMORY_BYTES,
   MAX_COPILOT_SOUL_BYTES,
   Methods,
 } from '@farmslot/protocol';
@@ -83,6 +85,12 @@ export function copilotSoulQuery(open: boolean): ResourceQuery<CopilotSoulGetRes
   return open ? resourceQuery<CopilotSoulGetResult>(Methods.COPILOT_SOUL_GET, {}) : undefined;
 }
 
+export function copilotMemoryQuery(
+  open: boolean,
+): ResourceQuery<CopilotMemoryGetResult> | undefined {
+  return open ? resourceQuery<CopilotMemoryGetResult>(Methods.COPILOT_MEMORY_GET, {}) : undefined;
+}
+
 export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
@@ -94,6 +102,25 @@ export function validateCopilotSoulDraft(draft: string): string | null {
     return `SOUL.md exceeds the ${Math.round(MAX_COPILOT_SOUL_BYTES / 1024)} KB limit (${bytes.toLocaleString()} / ${MAX_COPILOT_SOUL_BYTES.toLocaleString()} bytes).`;
   }
   return null;
+}
+
+export function validateCopilotMemoryDraft(draft: string): string | null {
+  const bytes = utf8ByteLength(draft);
+  if (bytes > MAX_COPILOT_MEMORY_BYTES) {
+    return `MEMORY.md exceeds the ${Math.round(MAX_COPILOT_MEMORY_BYTES / 1024)} KB limit (${bytes.toLocaleString()} / ${MAX_COPILOT_MEMORY_BYTES.toLocaleString()} bytes). Prune stale entries and save again.`;
+  }
+  return null;
+}
+
+export function copilotMemoryBudgetPercent(bytes: number): number {
+  if (bytes <= 0) return 0;
+  return Math.min(100, Math.round((bytes / MAX_COPILOT_MEMORY_BYTES) * 100));
+}
+
+export function copilotMemoryBudgetTone(bytes: number): 'normal' | 'warning' | 'over' {
+  if (bytes > MAX_COPILOT_MEMORY_BYTES) return 'over';
+  if (bytes >= Math.floor(MAX_COPILOT_MEMORY_BYTES * 0.85)) return 'warning';
+  return 'normal';
 }
 
 export function copilotRuntimeStatusLabel(status: string): string {

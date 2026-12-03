@@ -842,7 +842,7 @@ export class ChatPanel extends LitElement {
                   this.soulOpen = true;
                 }}
               >
-                Soul
+                Soul &amp; Memory
               </button>
               <button
                 type="button"

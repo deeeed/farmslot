@@ -10,10 +10,16 @@ export const CopilotRuntimeMethods = {
   stop: Methods.COPILOT_STOP,
   soulGet: Methods.COPILOT_SOUL_GET,
   soulSet: Methods.COPILOT_SOUL_SET,
+  memoryGet: Methods.COPILOT_MEMORY_GET,
+  memorySet: Methods.COPILOT_MEMORY_SET,
+  memoryAppend: Methods.COPILOT_MEMORY_APPEND,
 } as const;
 
 /** Maximum UTF-8 byte length accepted for a custom Co-Pilot SOUL.md file. */
 export const MAX_COPILOT_SOUL_BYTES = 16 * 1024;
+
+/** Maximum UTF-8 byte length accepted for opt-in curated Co-Pilot MEMORY.md. */
+export const MAX_COPILOT_MEMORY_BYTES = 4096;
 
 export const COPILOT_TMUX_SESSION = 'farmslot-copilot';
 export const COPILOT_TMUX_WINDOW_NAME = 'agent';
@@ -217,6 +223,39 @@ export interface CopilotSoulSetResult {
   defaultContent: string;
   isCustom: boolean;
   updatedAt?: string;
+  bootstrapRefreshed: boolean;
+  restartRecommended: boolean;
+}
+
+export interface CopilotMemoryGetParams {}
+
+export interface CopilotMemoryGetResult {
+  path: string;
+  enabled: boolean;
+  content: string;
+  byteLength: number;
+  maxBytes: number;
+  updatedAt?: string;
+}
+
+export interface CopilotMemorySetParams {
+  enabled?: boolean;
+  content?: string;
+}
+
+export interface CopilotMemorySetResult extends CopilotMemoryGetResult {
+  bootstrapRefreshed: boolean;
+  restartRecommended: boolean;
+}
+
+export interface CopilotMemoryAppendParams {
+  entry: string;
+  section?: string;
+}
+
+export interface CopilotMemoryAppendResult extends CopilotMemoryGetResult {
+  appended: boolean;
+  duplicate: boolean;
   bootstrapRefreshed: boolean;
   restartRecommended: boolean;
 }

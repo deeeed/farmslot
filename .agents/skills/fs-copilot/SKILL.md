@@ -19,19 +19,20 @@ farmslot --url <localGatewayUrl> --json rpc <method> '<json>'
 
 Pick the narrowest compact RPC before falling back to larger payloads or disk reads (passing `--url <localGatewayUrl> --json` from `bootstrap.md`).
 
-| Operator question                            | RPC call                                                                 | Top-level response fields                                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Fleet, active runs, queue, or open decisions | `operator.snapshot '{}'`                                                 | `generatedAt`, `counts`, `fleet.checkedAt`, `fleet.summary`, `machines`, `activeRuns`, `queue`, `pendingDecisions`, `recentEvents` |
-| Healthy or in-progress single-run detail     | `run.contextBundle '{"runId":"<id>"}'`                                   | `run`, `currentSteps`, `pendingDecisions`, `taskFiles`, `artifacts`                                                                |
-| Why a run is blocked or failed               | `run.recoveryProposal '{"runId":"<id>"}'`                                | `proposal` (`status`, `target`, `finding`, `evidence`, `confidence`, `nextSteps`)                                                  |
-| Full pending gate details                    | `decision.list '{}'`                                                     | Pending decision IDs, types, titles, run/slot refs, action IDs                                                                     |
-| PR rules and tracked pull requests           | `prRules.list '{}'`, `pr.list '{}'`                                      | Configured PR automation rules and tracked PR state                                                                                |
-| Recipe executions and captured evidence      | `run.recipeRunsForRun '{"runId":"<id>"}'`                                | Recipe execution runs and validated evidence metadata                                                                              |
-| Read-only slot branch diff (no fetch)        | `git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'` | Committed branch diff stats without fetching or taking index locks (`refs/...` skips `git fetch`)                                  |
-| Native agent sessions                        | `native.session.list '{}'`                                               | Active and recent native sessions across execution nodes                                                                           |
-| Host, slot, or provider health               | `gateway.doctor '{}'`, `node.health.all '{}'`, `copilot.status '{}'`     | Gateway checks, per-host provider CLI health, last Co-Pilot startup probe                                                          |
-| Filtered per-slot status (lock-free)         | `fleet.status '{}' \| jq '...'`                                          | Filtered `.fleet.slots[]` entries                                                                                                  |
-| Backlog records vs dispatch queue            | `backlog.list '{"status":"queued"}'`, `dispatch.queue.list '{}'`         | Backlog items by status; active dispatch queue entries                                                                             |
+| Operator question                            | RPC call                                                                                                                       | Top-level response fields                                                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Fleet, active runs, queue, or open decisions | `operator.snapshot '{}'`                                                                                                       | `generatedAt`, `counts`, `fleet.checkedAt`, `fleet.summary`, `machines`, `activeRuns`, `queue`, `pendingDecisions`, `recentEvents` |
+| Healthy or in-progress single-run detail     | `run.contextBundle '{"runId":"<id>"}'`                                                                                         | `run`, `currentSteps`, `pendingDecisions`, `taskFiles`, `artifacts`                                                                |
+| Why a run is blocked or failed               | `run.recoveryProposal '{"runId":"<id>"}'`                                                                                      | `proposal` (`status`, `target`, `finding`, `evidence`, `confidence`, `nextSteps`)                                                  |
+| Full pending gate details                    | `decision.list '{}'`                                                                                                           | Pending decision IDs, types, titles, run/slot refs, action IDs                                                                     |
+| PR rules and tracked pull requests           | `prRules.list '{}'`, `pr.list '{}'`                                                                                            | Configured PR automation rules and tracked PR state                                                                                |
+| Recipe executions and captured evidence      | `run.recipeRunsForRun '{"runId":"<id>"}'`                                                                                      | Recipe execution runs and validated evidence metadata                                                                              |
+| Read-only slot branch diff (no fetch)        | `git.branchDiff '{"slotId":"<slot>","base":"refs/remotes/origin/main"}'`                                                       | Committed branch diff stats without fetching or taking index locks (`refs/...` skips `git fetch`)                                  |
+| Native agent sessions                        | `native.session.list '{}'`                                                                                                     | Active and recent native sessions across execution nodes                                                                           |
+| Host, slot, or provider health               | `gateway.doctor '{}'`, `node.health.all '{}'`, `copilot.status '{}'`                                                           | Gateway checks, per-host provider CLI health, last Co-Pilot startup probe                                                          |
+| Filtered per-slot status (lock-free)         | `fleet.status '{}' \| jq '...'`                                                                                                | Filtered `.fleet.slots[]` entries                                                                                                  |
+| Backlog records vs dispatch queue            | `backlog.list '{"status":"queued"}'`, `dispatch.queue.list '{}'`                                                               | Backlog items by status; active dispatch queue entries                                                                             |
+| Opt-in curated operator memory (`MEMORY.md`) | `copilot.memory.get '{}'`, `copilot.memory.append '{"entry":"...","section":"..."}'`, `copilot.memory.set '{"content":"..."}'` | `enabled`, `content`, `byteLength`, `maxBytes` (4096); opt-in (off by default), rejects secrets                                    |
 
 Key nested shapes and caveats:
 
@@ -74,6 +75,13 @@ Key nested shapes and caveats:
 2. Emit a fenced `farmslot-card` JSON block when proposing a run (`kind: "dispatch"`), asking the operator to pick an option (`kind: "choice"`), asking for explicit confirmation (`kind: "confirm"`), or triaging a review gate (`kind: "review-gate"`).
 3. Use canonical task refs accepted by `run.create` (`owner/repo#1234`, PR number, PR URL, branch name, or Jira key). Omit unknown fields instead of guessing.
 4. Use typed `links` targets (`run`, `slot`, `devices`, `pr`, `backlog`, `settings`) instead of raw URLs.
+
+### Curating opt-in operator memory (`MEMORY.md`)
+
+1. Curated memory is strictly opt-in (`enabled: false` by default). Only append when the operator has enabled it and asks you to remember durable preferences, naming conventions, or recurring fleet facts.
+2. Append concise single-line bullets with `farmslot --url <localGatewayUrl> --json rpc copilot.memory.append '{"entry":"...","section":"Preferences"}'`. Exact duplicates are skipped automatically.
+3. Respect the 4 KB UTF-8 budget (`4096` bytes). If `copilot.memory.append` rejects at the cap, read current content via `copilot.memory.get`, prune stale entries, and rewrite cleanly with `copilot.memory.set`.
+4. Never write secrets, API keys, tokens, private keys, or transient run/PR statuses into `MEMORY.md` (writes matching credential patterns are rejected by the gateway).
 
 ## Latency and safety rules
 

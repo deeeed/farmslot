@@ -52,6 +52,8 @@ import {
   type ConfigTemplatesParams,
   type CopilotConfigureParams,
   type CopilotFormatInstructionParams,
+  type CopilotMemoryAppendParams,
+  type CopilotMemorySetParams,
   type CopilotSoulSetParams,
   type CopilotStartParams,
   type CopilotStopParams,
@@ -354,6 +356,9 @@ import {
 import { copilotFormatInstruction } from '../methods/copilot.js';
 import {
   copilotConfigure,
+  copilotMemoryAppend,
+  copilotMemoryGet,
+  copilotMemorySet,
   copilotSoulGet,
   copilotSoulSet,
   copilotStart,
@@ -2187,6 +2192,12 @@ async function routeAuthorizedMethod(
       return copilotSoulGet();
     case Methods.COPILOT_SOUL_SET:
       return copilotSoulSet(p as CopilotSoulSetParams, authorizeInteractiveCommand);
+    case Methods.COPILOT_MEMORY_GET:
+      return copilotMemoryGet();
+    case Methods.COPILOT_MEMORY_SET:
+      return copilotMemorySet(p as CopilotMemorySetParams, authorizeInteractiveCommand);
+    case Methods.COPILOT_MEMORY_APPEND:
+      return copilotMemoryAppend(p as CopilotMemoryAppendParams, authorizeInteractiveCommand);
     // Improvement
     case Methods.IMPROVEMENT_CHAT:
       return improvementChat(p as ImprovementChatParams, emit);

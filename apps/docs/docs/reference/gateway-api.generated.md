@@ -117,6 +117,9 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `config.templates`                      | config           | bounded-write | —                         | —                         | Config Templates gateway method.                      |
 | `copilot.configure`                     | copilot          | bounded-write | —                         | —                         | Copilot Configure gateway method.                     |
 | `copilot.formatInstruction`             | copilot          | bounded-write | —                         | —                         | Copilot FormatInstruction gateway method.             |
+| `copilot.memory.append`                 | copilot          | bounded-write | —                         | —                         | Copilot Memory Append gateway method.                 |
+| `copilot.memory.get`                    | copilot          | read-only     | —                         | —                         | Copilot Memory Get gateway method.                    |
+| `copilot.memory.set`                    | copilot          | bounded-write | —                         | —                         | Copilot Memory Set gateway method.                    |
 | `copilot.soul.get`                      | copilot          | read-only     | —                         | —                         | Copilot Soul Get gateway method.                      |
 | `copilot.soul.set`                      | copilot          | bounded-write | —                         | —                         | Copilot Soul Set gateway method.                      |
 | `copilot.start`                         | copilot          | bounded-write | —                         | —                         | Copilot Start gateway method.                         |

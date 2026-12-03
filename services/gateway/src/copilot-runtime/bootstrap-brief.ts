@@ -7,6 +7,7 @@ import { loadMemory } from '../chat/chat-memory.js';
 import { loadProjectConfigs, observedProjectPackRoot } from '../fleet/state.js';
 
 import { copilotLocalGatewayUrl } from './launcher.js';
+import { formatCopilotMemoryForBootstrap, readCopilotMemory } from './memory.js';
 import { CopilotRuntimeStore, redactCopilotValue } from './session-store.js';
 import { DEFAULT_COPILOT_SOUL, formatCopilotSoulForBootstrap, readCopilotSoul } from './soul.js';
 
@@ -40,6 +41,7 @@ export interface CopilotMonitoringPaths {
   runArchiveDir: string;
   copilotRuntimeDir: string;
   soulPath?: string;
+  memoryPath?: string;
   projectsDir: string;
   poolDir: string;
 }
@@ -49,6 +51,10 @@ export interface CopilotBootstrapInput {
   gatewayPort?: string | number;
   gatewayUrl?: string;
   soul?: string;
+  operatorMemory?: {
+    enabled: boolean;
+    content: string;
+  };
   runtime: {
     runner: string;
     model: string;
@@ -98,12 +104,23 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     ? path.join(checkoutPath, '.agents/skills/fs-copilot/SKILL.md')
     : '.agents/skills/fs-copilot/SKILL.md';
   const projectsIndex = input.projectsIndex?.length ? formatProjectsIndex(input.projectsIndex) : [];
+  const operatorMemoryEnabled = input.operatorMemory?.enabled === true;
+  const formattedOperatorMemory = operatorMemoryEnabled
+    ? formatCopilotMemoryForBootstrap(input.operatorMemory?.content ?? '')
+    : '';
   const monitoringPaths = input.monitoringPaths
     ? {
         ...input.monitoringPaths,
         soulPath:
           input.monitoringPaths.soulPath ??
           path.join(input.monitoringPaths.copilotRuntimeDir, 'SOUL.md'),
+        ...(operatorMemoryEnabled
+          ? {
+              memoryPath:
+                input.monitoringPaths.memoryPath ??
+                path.join(input.monitoringPaths.copilotRuntimeDir, 'MEMORY.md'),
+            }
+          : { memoryPath: undefined }),
         skillPath: copilotSkillPath,
         localGatewayUrl,
         ...(projectsIndex.length ? { projectsIndex } : {}),
@@ -119,6 +136,17 @@ export function buildCopilotBootstrapBrief(input: CopilotBootstrapInput): string
     '# Gateway Co-Pilot Agent Runtime Bootstrap',
     `Generated deterministically at ${input.generatedAt}. This is context, not authorization.`,
     `## Co-Pilot Soul (SOUL.md)\n${soulSection}`,
+    ...(formattedOperatorMemory
+      ? [
+          [
+            '## Operator Memory (Curated)',
+            `Curate durable operator preferences and conventions via \`farmslot --url ${localGatewayUrl} --json rpc copilot.memory.append '{"entry":"...","section":"..."}'\` or prune/rewrite with \`copilot.memory.set\` (4 KB max).`,
+            'Never save secrets, tokens, credentials, or transient run/PR statuses in MEMORY.md.',
+            '',
+            formattedOperatorMemory,
+          ].join('\n'),
+        ]
+      : []),
     section('Runtime identity', input.runtime),
     section('Authority rules', {
       defaultTier: 'sandboxed',
@@ -387,12 +415,21 @@ export async function buildLiveCopilotBootstrapBrief(input: {
   runtime: CopilotBootstrapInput['runtime'];
   checkout: CopilotCheckoutIdentity;
   store?: CopilotRuntimeStore;
+  loadSavedMemory?: () => Promise<string>;
+  loadProjects?: () => Promise<readonly { name: string; repoUrl?: string }[]>;
 }): Promise<string> {
   const store = input.store ?? new CopilotRuntimeStore();
-  const [soul, savedMemory, projects] = await Promise.all([
+  const [soul, operatorMemory, savedMemory, projects] = await Promise.all([
     readCopilotSoul(store),
-    loadMemory().catch(() => ''),
-    loadProjectConfigs().catch(() => []),
+    readCopilotMemory(store).catch((error) => {
+      console.warn(
+        '[copilot] Ignoring unreadable optional MEMORY.md during bootstrap:',
+        error instanceof Error ? error.message : String(error),
+      );
+      return { enabled: false, content: '' };
+    }),
+    (input.loadSavedMemory ?? loadMemory)().catch(() => ''),
+    (input.loadProjects ?? loadProjectConfigs)().catch(() => []),
   ]);
   const farmPaths = currentFarmPaths('gateway');
   const seenProjects = new Set<string>();
@@ -415,6 +452,7 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     runArchiveDir: farmPaths.data.runArchive,
     copilotRuntimeDir: store.dir,
     soulPath: store.soulPath,
+    ...(operatorMemory.enabled ? { memoryPath: store.memoryPath } : {}),
     projectsDir: farmPaths.projects,
     poolDir: farmPaths.pool,
   };
@@ -422,6 +460,10 @@ export async function buildLiveCopilotBootstrapBrief(input: {
     generatedAt: new Date().toISOString(),
     gatewayUrl: copilotLocalGatewayUrl(),
     soul: soul.content,
+    operatorMemory: {
+      enabled: operatorMemory.enabled,
+      content: operatorMemory.content,
+    },
     runtime: input.runtime,
     checkout: input.checkout,
     savedMemory,
