@@ -339,17 +339,17 @@ shipped because the human review loop and promotion-to-backlog UX still need clo
 
 ## ADR-075: Single-Laptop Slot Multiplexing and Unified Execution Plan
 
-**Implementation: Partial (Phase 1 shipped in #2722; Phase 2 shipped; Phase 3 UI pending)**
+**Implementation: Shipped (Phases 1–3 complete; AFK benchmark follow-up)**
 
-| ADR requirement                                                                     | Status      | Evidence / gap                                                                                      |
-| ----------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------- |
-| Extend `free-slot` auto-parking to `needs-decision` / `blocked` + safe WIP snapshot | Shipped     | Phase 1 (#2722): `machine-parking/service.ts` + `wip-snapshot.ts` (`refs/farmslot/parked-wip/<id>`) |
-| Deferred `restore-pending` priority lane in `dispatch-queue.ts`                     | Shipped     | Phase 1 (#2722): `enqueueRestore` queues busy-slot restores ahead of fresh dispatches               |
-| Auto-default `waitPolicy: 'free-slot'` on `<= 2` active slots                       | Shipped     | Phase 1 (#2722): `resolveEffectiveWaitPolicy` + `countProjectActiveSlotsOnMachine`                  |
-| Implement `WorkNode.onFailure` (`isolate` / `skip-dependents`) + periodic tick      | Shipped     | Phase 1 (#2722): `work-graph/store.ts` + `startWorkGraphBackgroundTick`                             |
-| Detached CI / PR review watch while parked (0 slots held)                           | Shipped     | Phase 2: `machine-parking/detached-ci-watch.ts` + `ci-watch-step.ts` + `service.ts`                 |
-| Two-tier portable run reload (Tier-1 warm + Tier-2 `HANDOFF.md` cold continuation)  | Shipped     | Phase 2: `machine-parking/cold-continuation.ts` + `service.ts` + warm-infra affinity                |
-| Unified `Plan` UI (`Queue` \| `Graph` \| `Ideas`) + Slot Multiplexer Strip + Digest | Not started | Phase 3: graduate out of Alpha across Command Center and Companion (0 native deps)                  |
+| ADR requirement                                                                     | Status  | Evidence / gap                                                                                                                                      |
+| ----------------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Extend `free-slot` auto-parking to `needs-decision` / `blocked` + safe WIP snapshot | Shipped | Phase 1 (#2722): `machine-parking/service.ts` + `wip-snapshot.ts` (`refs/farmslot/parked-wip/<id>`)                                                 |
+| Deferred `restore-pending` priority lane in `dispatch-queue.ts`                     | Shipped | Phase 1 (#2722): `enqueueRestore` queues busy-slot restores ahead of fresh dispatches                                                               |
+| Auto-default `waitPolicy: 'free-slot'` on `<= 2` active slots                       | Shipped | Phase 1 (#2722): `resolveEffectiveWaitPolicy` + `countProjectActiveSlotsOnMachine`                                                                  |
+| Implement `WorkNode.onFailure` (`isolate` / `skip-dependents`) + periodic tick      | Shipped | Phase 1 (#2722): `work-graph/store.ts` + `startWorkGraphBackgroundTick`                                                                             |
+| Detached CI / PR review watch while parked (0 slots held)                           | Shipped | Phase 2 (#2724): `machine-parking/detached-ci-watch.ts` + `ci-watch-step.ts` + `service.ts`                                                         |
+| Two-tier portable run reload (Tier-1 warm + Tier-2 `HANDOFF.md` cold continuation)  | Shipped | Phase 2 (#2724): `machine-parking/cold-continuation.ts` + `service.ts` + warm-infra affinity                                                        |
+| Unified `Plan` UI (`Queue` \| `Graph` \| `Ideas`) + Strip + AFK Mode + AFK Digest   | Shipped | Phase 3 (#2725): `@farmslot/protocol` execution-plan projections, Command Center `<execution-plan-panel>`, and Companion `Plan` tab (0 native deps) |
 
 ---
 

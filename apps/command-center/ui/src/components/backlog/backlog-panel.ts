@@ -355,6 +355,7 @@ export class BacklogPanel extends LitElement {
   @property({ attribute: false }) items: BacklogItem[] | null = null;
   @property({ attribute: false }) slots: SlotStatus[] | null = null;
   @property({ attribute: false }) demoRuns: Run[] | null = null;
+  @property({ type: String }) defaultWaitPolicy: ResourcePostureWaitPolicy | '' = '';
   @state() private _items: BacklogItem[] = [];
   @state() private _slots: SlotStatus[] = [];
   @state() private _runs: RunListRow[] = [];
@@ -2721,7 +2722,7 @@ export class BacklogPanel extends LitElement {
         reviewSequenceContext: this._draftDispatch.reviewSequenceContext,
         reviewMode: this._draftDispatch.reviewMode,
         reviewContext: this._draftDispatch.reviewContext,
-        waitPolicy: this._draftDispatch.waitPolicy || undefined,
+        waitPolicy: this._draftDispatch.waitPolicy || this.defaultWaitPolicy || undefined,
         reviewSequence:
           this._draftDispatch.reviewSequence.length > 0
             ? this._draftDispatch.reviewSequence
@@ -3086,7 +3087,7 @@ export class BacklogPanel extends LitElement {
           .reviewSequenceContext=${this._draftDispatch.reviewSequenceContext}
           .reviewMode=${this._draftDispatch.reviewMode ?? 'cold'}
           .reviewContext=${this._draftDispatch.reviewContext}
-          .waitPolicy=${this._draftDispatch.waitPolicy}
+          .waitPolicy=${this._draftDispatch.waitPolicy || this.defaultWaitPolicy}
           .controls=${BACKLOG_DISPATCH_CONFIG_CONTROLS}
           .disabled=${!this._draftProject}
           @dispatch-config-change=${(event: CustomEvent<DispatchConfigChangeDetail>) =>

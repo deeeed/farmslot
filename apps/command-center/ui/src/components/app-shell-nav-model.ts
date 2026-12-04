@@ -35,6 +35,7 @@ export type ShellRoute =
   | 'terminal'
   | 'devices'
   | 'dispatch'
+  | 'plan'
   | 'roadmap'
   | 'backlog'
   | 'work-graphs'
@@ -69,6 +70,7 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'terminal', icon: '>', label: 'Sessions' },
   { route: 'devices', icon: '=', label: 'Devices' },
   { route: 'dispatch', icon: '!', label: 'Dispatch' },
+  { route: 'plan', icon: '≡', label: 'Plan' },
   { route: 'roadmap', icon: 'r', label: 'Roadmap', maturity: 'alpha' },
   { route: 'backlog', icon: '+', label: 'Backlog', maturity: 'alpha' },
   { route: 'work-graphs', icon: 'g', label: 'Graphs', maturity: 'alpha' },

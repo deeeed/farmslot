@@ -254,3 +254,75 @@ test('slot pending work groups queued and running graph work by slot', () => {
   assert.equal(pending.get('macwork-ff-1')?.running.length, 1);
   assert.equal(pending.get('macwork-ff-2')?.queued.length, 1);
 });
+
+test('overlay surfaces ADR-075 multiplex badges for detached CI watch and restore-queued runs', () => {
+  const ciParkedOverlay = buildWorkGraphExecutionOverlay({
+    graph: graph(),
+    backlogItems: [backlog({ runId: 'run-1' })],
+    queueItems: [],
+    runs: [
+      run({
+        status: 'ci-watching',
+        detachedCiWatch: true,
+        park: {
+          version: 1,
+          operationId: 'op-1',
+          previewId: 'prev-1',
+          runId: 'run-1',
+          generation: 1,
+          machine: 'macwork',
+          slotId: 'macwork-ff-1',
+          mode: 'release',
+          phase: 'parked',
+          prePauseStatus: 'ci-watching',
+          prePauseCurrentStep: null,
+          resourceManifest: { capturedAt: now, resources: [], capabilityLeases: [] },
+          recoveryHandle: null,
+          slotDisposition: 'freed',
+          detachedCiWatch: true,
+          errors: [],
+          residuals: { runner: 'stopped', resources: [] },
+          createdAt: now,
+          updatedAt: now,
+        },
+      }),
+    ],
+    slots: [slot()],
+  });
+  assert.equal(ciParkedOverlay.byNodeId.get('node-1')?.multiplexBadge, 'Parked · CI watch');
+
+  const restoreOverlay = buildWorkGraphExecutionOverlay({
+    graph: graph(),
+    backlogItems: [backlog({ runId: 'run-1' })],
+    queueItems: [],
+    runs: [
+      run({
+        status: 'needs-decision',
+        park: {
+          version: 1,
+          operationId: 'op-2',
+          previewId: 'prev-2',
+          runId: 'run-1',
+          generation: 2,
+          machine: 'macwork',
+          slotId: 'macwork-ff-1',
+          mode: 'release',
+          phase: 'parked',
+          prePauseStatus: 'needs-decision',
+          prePauseCurrentStep: null,
+          resourceManifest: { capturedAt: now, resources: [], capabilityLeases: [] },
+          recoveryHandle: null,
+          slotDisposition: 'freed',
+          restorePending: true,
+          restoreQueueItemId: 'q-restore-1',
+          errors: [],
+          residuals: { runner: 'stopped', resources: [] },
+          createdAt: now,
+          updatedAt: now,
+        },
+      }),
+    ],
+    slots: [slot()],
+  });
+  assert.equal(restoreOverlay.byNodeId.get('node-1')?.multiplexBadge, 'Restore queued');
+});

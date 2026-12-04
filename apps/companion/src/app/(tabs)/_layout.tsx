@@ -96,6 +96,18 @@ export default function TabLayout() {
             }}
           />
           <Tabs.Screen
+            name="plan"
+            options={{
+              title: 'Plan',
+              href: farmTabs ? undefined : null,
+              tabBarButtonTestID: 'companion-tab-plan',
+              tabBarIcon: ({ color, size }) => (
+                <Ionicons name="layers-outline" size={size} color={tabIconColor(color)} />
+              ),
+              header: () => filteredHeader,
+            }}
+          />
+          <Tabs.Screen
             name="prs"
             options={{
               title: 'PRs',

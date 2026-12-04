@@ -71,12 +71,20 @@ function AdvancedScreen() {
         <Text style={styles.subtitle}>Fleet, backlog, PRs, decisions, and diagnostics.</Text>
         <View style={styles.heroActions}>
           <Pressable
-            testID="companion-advanced-backlog"
+            testID="companion-advanced-plan"
             style={styles.primaryAction}
+            onPress={() => router.push('/(tabs)/plan')}
+          >
+            <Ionicons name="layers-outline" size={20} color={colors.bgBase} />
+            <Text style={styles.primaryActionText}>Plan</Text>
+          </Pressable>
+          <Pressable
+            testID="companion-advanced-backlog"
+            style={styles.secondaryAction}
             onPress={() => router.push('/(tabs)/backlog')}
           >
-            <Ionicons name="list-outline" size={20} color={colors.bgBase} />
-            <Text style={styles.primaryActionText}>Backlog</Text>
+            <Ionicons name="list-outline" size={20} color={colors.accent} />
+            <Text style={styles.secondaryActionText}>Backlog</Text>
           </Pressable>
           <Pressable
             testID="companion-create-backlog"
