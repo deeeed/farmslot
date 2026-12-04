@@ -193,8 +193,8 @@ test('interrupt-backed steer rolls back persisted queued command on non-race int
     await manager.send('owner', session.id, 'c-run', 'slow-turn');
     await until(() => manager.read('owner', session.id).session.state === 'running');
 
-    const record = sessionRecordOf(manager, session.id);
-    const adapter = record.adapter as NativeAdapterSession;
+    const record = sessionRecordOf(manager, session.id) as { adapter: NativeAdapterSession };
+    const adapter = record.adapter;
     adapter.interrupt = async () => {
       throw new Error('simulated interrupt transport failure');
     };
