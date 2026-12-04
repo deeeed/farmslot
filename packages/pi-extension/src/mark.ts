@@ -47,7 +47,7 @@ export interface ResolvedMarkInvocation {
   args: string[];
   cwd: string;
   taskDir: string;
-  source: 'task-mark' | 'cwd-mark' | 'farmslot-agent';
+  source: 'task-mark' | 'cwd-mark' | 'farmslot-agent' | 'mm-harness';
 }
 
 export interface MarkExecutionResult {
@@ -58,7 +58,7 @@ export interface MarkExecutionResult {
   args: string[];
   stdout: string;
   stderr: string;
-  source: ResolvedMarkInvocation['source'];
+  source: ResolvedMarkInvocation['source'] | 'none';
 }
 
 export interface RunMarkOptions {
@@ -72,6 +72,7 @@ export interface RunMarkOptions {
   timeoutMs?: number;
   maxOutputBytes?: number;
   agentBinary?: string;
+  harnessBinary?: string;
 }
 
 const ALLOWED_SUBCOMMAND_SET = new Set<string>(ALLOWED_MARK_SUBCOMMANDS);
@@ -306,11 +307,76 @@ function isContainedRegularFile(rootDir: string, candidate: string): boolean {
   }
 }
 
+const WIN32_SHELL_FREE_EXTS = new Set(['.exe', '.com']);
+
+function isExecutableFile(candidate: string): boolean {
+  try {
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile()) return false;
+    if (process.platform !== 'win32') {
+      fs.accessSync(candidate, fs.constants.X_OK);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExistingDirectory(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isBinaryAvailable(binary: string, env: EnvRecord, cwd: string): boolean {
+  if (!binary) return false;
+  if (binary.includes('/') || binary.includes('\\') || path.isAbsolute(binary)) {
+    return isExecutableFile(path.resolve(cwd, binary));
+  }
+  const rawPath = env.PATH ?? env.Path ?? '';
+  if (!rawPath) return false;
+  const dirs = rawPath.split(path.delimiter).filter((dir) => dir.length > 0);
+  // On Windows, `spawn(..., { shell: false })` rejects `.cmd`/`.bat` shims (CVE-2024-27980),
+  // so only probe directly executable `.exe`/`.com` binaries.
+  const winExts = (env.PATHEXT ?? '.COM;.EXE')
+    .split(';')
+    .map((ext) => ext.trim())
+    .filter((ext) => WIN32_SHELL_FREE_EXTS.has(ext.toLowerCase()));
+  const exts =
+    process.platform === 'win32' ? (winExts.length > 0 ? winExts : ['.EXE', '.COM']) : [''];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate =
+        ext && !binary.toLowerCase().endsWith(ext.toLowerCase())
+          ? path.join(dir, `${binary}${ext}`)
+          : path.join(dir, binary);
+      if (isExecutableFile(candidate)) return true;
+    }
+  }
+  return false;
+}
+
+function isMissingBinaryEnoent(
+  invocation: ResolvedMarkInvocation,
+  childEnv: NodeJS.ProcessEnv,
+): boolean {
+  if (!isExistingDirectory(invocation.cwd)) {
+    return false;
+  }
+  return !isBinaryAvailable(invocation.command, childEnv, invocation.cwd);
+}
+
+function formatMissingRunnerMessage(taskDir: string): string {
+  return `No task mark runner found (${path.join(taskDir, 'mark')}, farmslot-agent, or mm-harness). Initialize a task via MetaMask skills (recipe-cook) or install @farmslot/agent-runtime.`;
+}
+
 export function resolveMarkExecutable(
   input: MarkCommandInput,
   options: Pick<
     RunMarkOptions,
-    'cwd' | 'env' | 'agentBinary' | 'projectTrusted' | 'taskDirOptions'
+    'cwd' | 'env' | 'agentBinary' | 'harnessBinary' | 'projectTrusted' | 'taskDirOptions'
   >,
 ): ResolvedMarkInvocation {
   const argv = validateAndBuildMarkArgv(input);
@@ -372,7 +438,8 @@ export function resolveMarkExecutable(
     };
   }
 
-  // Standard `farmslot-agent mark` (mark-checklist-step.cjs) does not support standalone `phase` or step-less `note`.
+  // Standard `farmslot-agent mark` and `mm-harness checklist mark` (both backed by
+  // mark-checklist-step.cjs) do not support standalone `phase` or step-less `note`.
   if (argv[0] === 'phase' || argv[0] === 'note') {
     throw new MarkValidationError(
       `farmslot-agent mark does not support standalone "${argv[0]}". Supply a step number for note (e.g. subcommand="note", step=1, message="...") or use a task-local ./mark shim.`,
@@ -380,6 +447,28 @@ export function resolveMarkExecutable(
   }
 
   const agentBinary = options.agentBinary?.trim() || 'farmslot-agent';
+  const harnessBinary = options.harnessBinary?.trim() || 'mm-harness';
+
+  if (isBinaryAvailable(agentBinary, env, options.cwd)) {
+    return {
+      command: agentBinary,
+      args: ['mark', taskDir, ...argv],
+      cwd: options.cwd,
+      taskDir,
+      source: 'farmslot-agent',
+    };
+  }
+
+  if (isBinaryAvailable(harnessBinary, env, options.cwd)) {
+    return {
+      command: harnessBinary,
+      args: ['checklist', 'mark', taskDir, ...argv],
+      cwd: options.cwd,
+      taskDir,
+      source: 'mm-harness',
+    };
+  }
+
   return {
     command: agentBinary,
     args: ['mark', taskDir, ...argv],
@@ -415,33 +504,30 @@ function stopProcessGroup(
   }
 }
 
-export async function runMarkCommand(
-  input: MarkCommandInput,
-  options: RunMarkOptions,
-): Promise<MarkExecutionResult> {
-  const invocation = resolveMarkExecutable(input, options);
-  const timeoutMs = options.timeoutMs ?? DEFAULT_MARK_TIMEOUT_MS;
-  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MARK_MAX_OUTPUT_BYTES;
+type SpawnMarkOutcome =
+  | { kind: 'result'; result: MarkExecutionResult }
+  | { kind: 'enoent'; error: NodeJS.ErrnoException };
 
+async function spawnMarkInvocation(
+  invocation: ResolvedMarkInvocation,
+  childEnv: NodeJS.ProcessEnv,
+  options: {
+    signal?: AbortSignal;
+    timeoutMs: number;
+    maxOutputBytes: number;
+  },
+): Promise<SpawnMarkOutcome> {
   if (options.signal?.aborted) {
     throw new Error('Mark invocation aborted before start.');
   }
 
-  return await new Promise<MarkExecutionResult>((resolve, reject) => {
+  return await new Promise<SpawnMarkOutcome>((resolve, reject) => {
     let stdout = '';
     let stderr = '';
     let settled = false;
     let outputExceeded = false;
     let timedOut = false;
     let cancellationStarted = false;
-
-    const childEnv: NodeJS.ProcessEnv = { ...process.env };
-    if (options.env) {
-      for (const [key, value] of Object.entries(options.env)) {
-        if (value === undefined) delete childEnv[key];
-        else childEnv[key] = value;
-      }
-    }
 
     const ownsGroup = process.platform !== 'win32';
     const child = spawn(invocation.command, invocation.args, {
@@ -467,7 +553,7 @@ export async function runMarkCommand(
     const timeout = setTimeout(() => {
       timedOut = true;
       killTree();
-    }, timeoutMs);
+    }, options.timeoutMs);
     timeout.unref();
 
     const onAbort = () => {
@@ -484,7 +570,7 @@ export async function runMarkCommand(
     const appendChunk = (target: 'stdout' | 'stderr', chunk: string) => {
       if (outputExceeded) return;
       const next = (target === 'stdout' ? stdout : stderr) + chunk;
-      if (Buffer.byteLength(next, 'utf8') > maxOutputBytes) {
+      if (Buffer.byteLength(next, 'utf8') > options.maxOutputBytes) {
         outputExceeded = true;
         killTree();
         return;
@@ -496,10 +582,14 @@ export async function runMarkCommand(
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => appendChunk('stdout', chunk));
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => appendChunk('stderr', chunk));
 
-    child.on('error', (error) => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
       if (settled) return;
       settled = true;
       cleanup();
+      if (error.code === 'ENOENT') {
+        resolve({ kind: 'enoent', error });
+        return;
+      }
       reject(error);
     });
 
@@ -514,42 +604,117 @@ export async function runMarkCommand(
 
       if (outputExceeded) {
         resolve({
-          ok: false,
-          exitCode: code,
-          signal,
-          command: invocation.command,
-          args: invocation.args,
-          stdout,
-          stderr: `${stderr}\nMark output exceeded ${maxOutputBytes} byte limit.`.trim(),
-          source: invocation.source,
+          kind: 'result',
+          result: {
+            ok: false,
+            exitCode: code,
+            signal,
+            command: invocation.command,
+            args: invocation.args,
+            stdout,
+            stderr: `${stderr}\nMark output exceeded ${options.maxOutputBytes} byte limit.`.trim(),
+            source: invocation.source,
+          },
         });
         return;
       }
 
       if (timedOut) {
         resolve({
-          ok: false,
-          exitCode: code,
-          signal,
-          command: invocation.command,
-          args: invocation.args,
-          stdout,
-          stderr: `${stderr}\nMark command timed out after ${timeoutMs}ms.`.trim(),
-          source: invocation.source,
+          kind: 'result',
+          result: {
+            ok: false,
+            exitCode: code,
+            signal,
+            command: invocation.command,
+            args: invocation.args,
+            stdout,
+            stderr: `${stderr}\nMark command timed out after ${options.timeoutMs}ms.`.trim(),
+            source: invocation.source,
+          },
         });
         return;
       }
 
       resolve({
-        ok: code === 0,
-        exitCode: code,
-        signal,
-        command: invocation.command,
-        args: invocation.args,
-        stdout,
-        stderr,
-        source: invocation.source,
+        kind: 'result',
+        result: {
+          ok: code === 0,
+          exitCode: code,
+          signal,
+          command: invocation.command,
+          args: invocation.args,
+          stdout,
+          stderr,
+          source: invocation.source,
+        },
       });
     });
   });
+}
+
+export async function runMarkCommand(
+  input: MarkCommandInput,
+  options: RunMarkOptions,
+): Promise<MarkExecutionResult> {
+  const invocation = resolveMarkExecutable(input, options);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MARK_TIMEOUT_MS;
+  const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MARK_MAX_OUTPUT_BYTES;
+
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  if (options.env) {
+    for (const [key, value] of Object.entries(options.env)) {
+      if (value === undefined) delete childEnv[key];
+      else childEnv[key] = value;
+    }
+  }
+
+  const spawnOptions = { signal: options.signal, timeoutMs, maxOutputBytes };
+  const primaryOutcome = await spawnMarkInvocation(invocation, childEnv, spawnOptions);
+  if (primaryOutcome.kind === 'result') {
+    return primaryOutcome.result;
+  }
+
+  if (invocation.source === 'farmslot-agent' && isMissingBinaryEnoent(invocation, childEnv)) {
+    const harnessBinary = options.harnessBinary?.trim() || 'mm-harness';
+    const fallbackInvocation: ResolvedMarkInvocation = {
+      command: harnessBinary,
+      args: ['checklist', 'mark', invocation.taskDir, ...invocation.args.slice(2)],
+      cwd: invocation.cwd,
+      taskDir: invocation.taskDir,
+      source: 'mm-harness',
+    };
+    const fallbackOutcome = await spawnMarkInvocation(fallbackInvocation, childEnv, spawnOptions);
+    if (fallbackOutcome.kind === 'result') {
+      return fallbackOutcome.result;
+    }
+    if (!isMissingBinaryEnoent(fallbackInvocation, childEnv)) {
+      throw fallbackOutcome.error;
+    }
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      command: invocation.command,
+      args: invocation.args,
+      stdout: '',
+      stderr: formatMissingRunnerMessage(invocation.taskDir),
+      source: 'none',
+    };
+  }
+
+  if (invocation.source === 'mm-harness' && isMissingBinaryEnoent(invocation, childEnv)) {
+    return {
+      ok: false,
+      exitCode: null,
+      signal: null,
+      command: invocation.command,
+      args: invocation.args,
+      stdout: '',
+      stderr: formatMissingRunnerMessage(invocation.taskDir),
+      source: 'none',
+    };
+  }
+
+  throw primaryOutcome.error;
 }

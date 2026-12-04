@@ -46,11 +46,14 @@ import { LiveTelemetryTracker } from './telemetry.js';
 
 export const TASK_ANCHOR_SECTION_KEY = 'farmslot_task_anchor' as const;
 export const TASK_ANCHOR_CUSTOM_TYPE = 'farmslot-task-anchor' as const;
+export const MARK_PROMPT_GUIDELINE =
+  'Prefer farmslot_mark over raw shell ./mark commands and never hand-edit SIGNAL.json.' as const;
 
 export interface CreateFarmslotPiExtensionOptions {
   env?: EnvRecord;
   maxAnchorBytes?: number;
   agentBinary?: string;
+  harnessBinary?: string;
   piBinary?: string;
   guardExtensionPath?: string;
   spawnExploreProcess?: ExploreSpawnFn;
@@ -416,13 +419,10 @@ export function createFarmslotPiExtension(
       name: 'farmslot_mark',
       label: 'Farmslot mark',
       description:
-        'Validated, shell-injection-safe wrapper for Farmslot ./mark (or farmslot-agent mark fallback). ' +
+        'Validated, shell-injection-safe wrapper for Farmslot ./mark (or farmslot-agent / mm-harness checklist mark fallback). ' +
         'Use subcommand="step" with step=N for checklist progress, "blocked"/"no-change" with reason, or "complete"/"done" at task closeout.',
       promptSnippet:
         'Update Farmslot task checklist/signal safely via ./mark without shell interpolation.',
-      promptGuidelines: [
-        'Prefer farmslot_mark over raw shell ./mark commands and never hand-edit SIGNAL.json.',
-      ],
       parameters: MARK_PARAMETERS,
       prepareArguments: normalizeMarkToolArgs,
       annotations: {
@@ -461,6 +461,7 @@ export function createFarmslotPiExtension(
             projectTrusted: ctx.isProjectTrusted?.() === true,
             signal: signal ?? ctx.signal,
             agentBinary: options.agentBinary,
+            harnessBinary: options.harnessBinary,
           });
 
           refreshTaskSurface(ctx);
@@ -599,14 +600,27 @@ export function createFarmslotPiExtension(
       telemetry.syncContextMetadata(ctx);
       uiController.mountFooterIfEnabled(ctx);
       const snapshot = refreshTaskSurface(ctx);
+      const guidelines = event.systemPromptOptions.promptGuidelines;
       if (!snapshot) {
         delete event.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY];
+        if (Array.isArray(guidelines)) {
+          for (let i = guidelines.length - 1; i >= 0; i -= 1) {
+            if (guidelines[i] === MARK_PROMPT_GUIDELINE) {
+              guidelines.splice(i, 1);
+            }
+          }
+        }
         return;
       }
+      // `buildTaskAnchor` embeds the mark/SIGNAL.json rule inside the bounded anchor section,
+      // and we also mirror it onto `promptGuidelines` when the host supplies a mutable array.
       event.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY] = buildTaskAnchor(
         snapshot,
         maxAnchorBytes,
       );
+      if (Array.isArray(guidelines) && !guidelines.includes(MARK_PROMPT_GUIDELINE)) {
+        guidelines.push(MARK_PROMPT_GUIDELINE);
+      }
     });
 
     pi.on('agent_start', (event, ctx) => {

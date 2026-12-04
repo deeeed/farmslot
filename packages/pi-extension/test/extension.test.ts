@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   createFarmslotPiExtension,
+  MARK_PROMPT_GUIDELINE,
   type PiAgentEndEvent,
   type PiAgentStartEvent,
   type PiBeforeAgentStartEvent,
@@ -165,6 +166,7 @@ describe('farmslotPiExtension wiring and hooks', () => {
 
     assert.equal(harness.tools.has('farmslot_task_status'), true);
     assert.equal(harness.tools.has('farmslot_mark'), true);
+    assert.equal(harness.tools.get('farmslot_mark')?.promptGuidelines, undefined);
     assert.equal(harness.tools.has('farmslot_explore'), false);
     assert.equal(harness.flags.has(SUBAGENT_FLAG_NAME), true);
     assert.equal(harness.flags.has(TASK_DIR_FLAG_NAME), true);
@@ -222,12 +224,13 @@ describe('farmslotPiExtension wiring and hooks', () => {
       type: 'before_agent_start',
       messageType: 'user',
       systemPrompt: 'Base prompt',
-      systemPromptOptions: { sections: {} },
+      systemPromptOptions: { sections: {}, promptGuidelines: [] },
     };
     await harness.emitBeforeAgentStart(promptEvent, untrustedCtx);
     assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+    assert.deepEqual(promptEvent.systemPromptOptions.promptGuidelines, []);
 
-    // Trusted checkout injects the bounded task anchor on before_agent_start.
+    // Trusted checkout injects the bounded task anchor and mark guideline on before_agent_start.
     const ctxWithTask: PiExtensionContext = {
       cwd: repoWithTask,
       hasUI: true,
@@ -241,6 +244,8 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.ok(Buffer.byteLength(anchor, 'utf8') < 2048);
     assert.match(anchor, /Add pi extension/);
     assert.match(anchor, /#2 Implement tools/);
+    assert.match(anchor, /prefer the farmslot_mark tool; never hand-edit SIGNAL\.json/);
+    assert.deepEqual(promptEvent.systemPromptOptions.promptGuidelines, [MARK_PROMPT_GUIDELINE]);
     assert.equal(statuses[statuses.length - 1]?.text, 'farmslot 1/2');
 
     // Compaction followed by immediate `context` hook injects the refreshed anchor BEFORE the next LLM request.
@@ -283,7 +288,7 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.ok(treeContext?.messages);
     assert.equal(treeContext.messages[1]?.customType, TASK_ANCHOR_CUSTOM_TYPE);
 
-    // Outside a task dir: clears section and injects nothing.
+    // Outside a task dir: clears section and mark guideline, injecting nothing.
     const ctxWithoutTask: PiExtensionContext = {
       cwd: repoWithoutTask,
       hasUI: true,
@@ -292,6 +297,7 @@ describe('farmslotPiExtension wiring and hooks', () => {
     };
     await harness.emitBeforeAgentStart(promptEvent, ctxWithoutTask);
     assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+    assert.deepEqual(promptEvent.systemPromptOptions.promptGuidelines, []);
     assert.equal(statuses[statuses.length - 1]?.text, undefined);
 
     await harness.emitSessionCompact(
@@ -332,6 +338,23 @@ describe('farmslotPiExtension wiring and hooks', () => {
     );
     assert.equal(badMark.isError, true);
     assert.match(badMark.content[0].text, /Unsupported mark subcommand/);
+
+    // Tool execution: missing mark runners return a clean actionable error instead of ENOENT.
+    const noRunnerHarness = createMockPiHarness();
+    createFarmslotPiExtension({
+      env: { PATH: '' },
+      agentBinary: '/nonexistent/farmslot-agent',
+      harnessBinary: '/nonexistent/mm-harness',
+    })(noRunnerHarness.api);
+    const missingRunnerRes = await noRunnerHarness.tools
+      .get('farmslot_mark')!
+      .execute('call-4', { subcommand: 'start' }, undefined, undefined, ctxWithTask);
+    assert.equal(missingRunnerRes.isError, true);
+    assert.match(
+      missingRunnerRes.content[0].text,
+      /No task mark runner found \(.*mark, farmslot-agent, or mm-harness\)/,
+    );
+    assert.doesNotMatch(missingRunnerRes.content[0].text, /ENOENT/);
   });
 
   it('mounts live footer, tracks streaming/tool telemetry, refreshes active task widget on farmslot_mark, and handles /farmslot-task & /farmslot-stats', async () => {
