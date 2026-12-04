@@ -36,7 +36,9 @@ import {
   SUBAGENT_FLAG_NAME,
   TASK_ANCHOR_CUSTOM_TYPE,
   TASK_ANCHOR_SECTION_KEY,
+  TASK_DIR_FLAG_NAME,
   TASK_WIDGET_KEY,
+  TASKS_ROOT_FLAG_NAME,
 } from '../src/index.js';
 
 const tempDirs: string[] = [];
@@ -165,6 +167,8 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.equal(harness.tools.has('farmslot_mark'), true);
     assert.equal(harness.tools.has('farmslot_explore'), false);
     assert.equal(harness.flags.has(SUBAGENT_FLAG_NAME), true);
+    assert.equal(harness.flags.has(TASK_DIR_FLAG_NAME), true);
+    assert.equal(harness.flags.has(TASKS_ROOT_FLAG_NAME), true);
     assert.equal(harness.commands.has('farmslot-status'), true);
     assert.equal(harness.commands.has('farmslot-task'), true);
     assert.equal(harness.commands.has('farmslot-stats'), true);
@@ -309,6 +313,12 @@ describe('farmslotPiExtension wiring and hooks', () => {
     const outResult = await statusTool.execute('call-2', {}, undefined, undefined, ctxWithoutTask);
     assert.equal(outResult.isError, undefined);
     assert.match(outResult.content[0].text, /No Farmslot task workspace/);
+    assert.match(outResult.content[0].text, /FARMSLOT_TASK_DIR/);
+    assert.match(outResult.content[0].text, /TASK_DIR/);
+    assert.match(outResult.content[0].text, /FARMSLOT_TASKS_ROOT/);
+    assert.match(outResult.content[0].text, /--farmslot-task-dir/);
+    assert.match(outResult.content[0].text, /project\.json task_dir/);
+    assert.match(outResult.content[0].text, /temp\/tasks/);
 
     // Tool execution: farmslot_mark refuses shell injection cleanly with isError=true.
     const markTool = harness.tools.get('farmslot_mark');
@@ -568,6 +578,192 @@ echo "Marked step 2"
     await taskCmd.handler('on', ctx);
     assert.equal(uiCalls, 0);
     assert.match(notices[notices.length - 1] ?? '', /disabled via FARMSLOT_PI_UI=0/);
+  });
+
+  it('supports /farmslot-task path <dir|clear>, --farmslot-task-dir, untrusted gating for temp/tasks & project.json, and farmslot_mark in nested temp/tasks', async () => {
+    const repo = makeTempDir('pi-ext-configurable-');
+    const nestedTaskA = path.join(repo, 'temp', 'tasks', 'fix', 'tat-4865');
+    const customTaskB = path.join(repo, 'custom', 'work', 'feat', 'run-2');
+    fs.mkdirSync(nestedTaskA, { recursive: true });
+    fs.mkdirSync(customTaskB, { recursive: true });
+
+    fs.writeFileSync(path.join(nestedTaskA, 'TASK.md'), '# TAT-4865 Nested Fix\n', 'utf8');
+    fs.writeFileSync(
+      path.join(nestedTaskA, 'CHECKLIST.md'),
+      '## Fix\n- [ ] 1. Reproduce\n- [ ] 2. Patch\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(nestedTaskA, 'mark'),
+      `#!/bin/sh
+cat <<'EOF' > "${path.join(nestedTaskA, 'CHECKLIST.md')}"
+## Fix
+- [x] 1. Reproduce
+- [ ] 2. Patch
+EOF
+echo "Marked nested step 1"
+`,
+      { mode: 0o755 },
+    );
+
+    fs.writeFileSync(path.join(customTaskB, 'TASK.md'), '# Custom Project Config Task\n', 'utf8');
+    fs.writeFileSync(
+      path.join(customTaskB, 'CHECKLIST.md'),
+      '## Build\n- [x] 1. Done\n- [ ] 2. Verify\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'project.json'),
+      JSON.stringify({ task_dir: 'custom/work' }),
+      'utf8',
+    );
+
+    const widgets = new Map<string, PiWidgetFactory | string[] | undefined>();
+    const statuses = new Map<string, string>();
+    const notifications: Array<{ message: string; type?: string }> = [];
+
+    const makeCtx = (trusted: boolean): PiExtensionContext => ({
+      cwd: repo,
+      hasUI: true,
+      mode: 'tui',
+      isProjectTrusted: () => trusted,
+      ui: {
+        notify: (message, type) => notifications.push({ message, type }),
+        setStatus: (key, text) => {
+          if (text === undefined) statuses.delete(key);
+          else statuses.set(key, text);
+        },
+        setWidget: (key, content) => {
+          widgets.set(key, content);
+        },
+      },
+    });
+
+    // 1. Untrusted workspace MUST refuse project.json, temp/tasks, FARMSLOT_TASKS_ROOT, generic TASK_DIR,
+    // and walking a tasks root via --farmslot-task-dir (both prompt injection AND farmslot_mark!).
+    const untrustedHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: {} })(untrustedHarness.api);
+    const untrustedCtx = makeCtx(false);
+    const promptEvent: PiBeforeAgentStartEvent = {
+      type: 'before_agent_start',
+      messageType: 'user',
+      systemPrompt: 'Base prompt',
+      systemPromptOptions: { sections: {} },
+    };
+    await untrustedHarness.emitBeforeAgentStart(promptEvent, untrustedCtx);
+    assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+    assert.equal(widgets.get(TASK_WIDGET_KEY), undefined);
+
+    const untrustedStatusTool = untrustedHarness.tools.get('farmslot_task_status');
+    assert.ok(untrustedStatusTool);
+    const untrustedStatusRes = await untrustedStatusTool.execute(
+      'u-1',
+      {},
+      undefined,
+      undefined,
+      untrustedCtx,
+    );
+    assert.match(untrustedStatusRes.content[0].text, /No Farmslot task workspace/);
+
+    // Global FARMSLOT_TASKS_ROOT=temp/tasks in an UNTRUSTED repo MUST NOT inject TASK.md or run ./mark!
+    const untrustedRootsHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: { FARMSLOT_TASKS_ROOT: 'temp/tasks' } })(
+      untrustedRootsHarness.api,
+    );
+    await untrustedRootsHarness.emitBeforeAgentStart(promptEvent, untrustedCtx);
+    assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+    const untrustedRootsMark = await untrustedRootsHarness.tools
+      .get('farmslot_mark')!
+      .execute('ur-mark', { subcommand: 'step', step: 1 }, undefined, undefined, untrustedCtx);
+    assert.equal(untrustedRootsMark.isError, true);
+    assert.match(untrustedRootsMark.content[0].text, /untrusted checkout/);
+
+    // Generic TASK_DIR in an UNTRUSTED repo MUST NOT inject TASK.md or run ./mark!
+    const untrustedTaskDirHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: { TASK_DIR: 'temp/tasks/fix/tat-4865' } })(
+      untrustedTaskDirHarness.api,
+    );
+    await untrustedTaskDirHarness.emitBeforeAgentStart(promptEvent, untrustedCtx);
+    assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+    const untrustedTaskDirMark = await untrustedTaskDirHarness.tools
+      .get('farmslot_mark')!
+      .execute('utd-mark', { subcommand: 'step', step: 1 }, undefined, undefined, untrustedCtx);
+    assert.equal(untrustedTaskDirMark.isError, true);
+    assert.match(untrustedTaskDirMark.content[0].text, /untrusted checkout/);
+
+    // Walking a tasks root via --farmslot-task-dir temp/tasks in an untrusted checkout MUST NOT bypass trust.
+    untrustedHarness.flagValues.set(TASK_DIR_FLAG_NAME, 'temp/tasks');
+    await untrustedHarness.emitBeforeAgentStart(promptEvent, untrustedCtx);
+    assert.equal(promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY], undefined);
+
+    // Explicit EXACT --farmslot-task-dir works even in an untrusted checkout.
+    untrustedHarness.flagValues.set(TASK_DIR_FLAG_NAME, 'temp/tasks/fix/tat-4865');
+    await untrustedHarness.emitBeforeAgentStart(promptEvent, untrustedCtx);
+    assert.match(
+      promptEvent.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY] ?? '',
+      /TAT-4865 Nested Fix/,
+    );
+    assert.equal(statuses.get('farmslot'), 'farmslot 0/2');
+
+    // Explicit EXACT FARMSLOT_TASK_DIR also works in an untrusted checkout.
+    const envHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: { FARMSLOT_TASK_DIR: 'temp/tasks/fix/tat-4865' } })(
+      envHarness.api,
+    );
+    const envStatusRes = await envHarness.tools
+      .get('farmslot_task_status')!
+      .execute('e-1', {}, undefined, undefined, untrustedCtx);
+    assert.match(envStatusRes.content[0].text, /TAT-4865 Nested Fix/);
+
+    // 2. Trusted workspace discovers project.json task_dir first, then /farmslot-task path switches live to temp/tasks/fix/tat-4865.
+    const trustedHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: {} })(trustedHarness.api);
+    const trustedCtx = makeCtx(true);
+
+    await trustedHarness.emitSessionStart({ type: 'session_start', reason: 'startup' }, trustedCtx);
+    const initialWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    assert.equal(typeof initialWidget, 'function');
+    assert.match(initialWidget({}, {}).render(90).map(stripAnsi)[0], /Custom Project Config Task/);
+    assert.equal(statuses.get('farmslot'), 'farmslot 1/2');
+
+    // Switch live with /farmslot-task path temp/tasks/fix/tat-4865
+    const taskCmd = trustedHarness.commands.get('farmslot-task');
+    assert.ok(taskCmd);
+    await taskCmd.handler('path temp/tasks/fix/tat-4865', trustedCtx);
+    const switchedWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    assert.match(switchedWidget({}, {}).render(90).map(stripAnsi)[0], /TAT-4865 Nested Fix/);
+    assert.equal(statuses.get('farmslot'), 'farmslot 0/2');
+    assert.match(notifications[notifications.length - 1]?.message ?? '', /Farmslot task bound to/);
+
+    // farmslot_mark operates on the bound nested temp/tasks/fix/tat-4865 task and refreshes widget to 1/2.
+    const markRes = await trustedHarness.tools
+      .get('farmslot_mark')!
+      .execute('m-1', { subcommand: 'step', step: 1 }, undefined, undefined, trustedCtx);
+    assert.equal(markRes.isError, undefined, markRes.content[0].text);
+    assert.match(markRes.content[0].text, /Marked nested step 1/);
+    const afterMarkWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    assert.match(afterMarkWidget({}, {}).render(90).map(stripAnsi)[0], /1\/2/);
+    assert.equal(statuses.get('farmslot'), 'farmslot 1/2');
+
+    // /farmslot-task path clear returns to auto-discovery (project.json -> Custom Project Config Task).
+    await taskCmd.handler('path clear', trustedCtx);
+    const clearedWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    assert.match(clearedWidget({}, {}).render(90).map(stripAnsi)[0], /Custom Project Config Task/);
+    assert.match(
+      notifications[notifications.length - 1]?.message ?? '',
+      /Cleared manual Farmslot task path/,
+    );
+
+    // /farmslot-task path ~/... expands tilde using HOME and binds cleanly even before project trust.
+    const fakeHome = makeTempDir('pi-ext-cmd-home-');
+    const homeTask = path.join(fakeHome, 'my-home-task');
+    fs.mkdirSync(homeTask, { recursive: true });
+    fs.writeFileSync(path.join(homeTask, 'TASK.md'), '# Tilde Bound Task\n', 'utf8');
+    const tildeHarness = createMockPiHarness();
+    createFarmslotPiExtension({ env: { HOME: fakeHome } })(tildeHarness.api);
+    await tildeHarness.commands.get('farmslot-task')!.handler('path ~/my-home-task', untrustedCtx);
+    const tildeWidget = widgets.get(TASK_WIDGET_KEY) as PiWidgetFactory;
+    assert.match(tildeWidget({}, {}).render(90).map(stripAnsi)[0], /Tilde Bound Task/);
   });
 
   it('loads cleanly in the live installed pi CLI over credential-free offline RPC when pi is available', (t) => {

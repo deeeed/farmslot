@@ -97,6 +97,7 @@ function sampleTask(overrides: Partial<TaskWorkspaceSnapshot> = {}): TaskWorkspa
   return {
     taskDir: '/tmp/repo/.task',
     taskDirSource: 'cwd-dot-task',
+    taskDirResolutionMode: 'discovered',
     title: 'Implement Pi Live Observability',
     taskHeaderLines: ['Add live footer and task widget'],
     checklistFile: 'CHECKLIST.md',
