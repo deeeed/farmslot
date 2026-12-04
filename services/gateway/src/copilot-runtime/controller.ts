@@ -205,6 +205,7 @@ export class CopilotRuntimeController {
   private hygieneChecking?: Promise<CopilotHygieneCheckResult>;
   private backgroundArtifactPolling?: Promise<void>;
   private backgroundArtifactPollAgain = false;
+  private sessionPollQueue: Promise<void> = Promise.resolve();
   private rollingOver = false;
   private lastAutoRolloverFailureMs = -Infinity;
   private observedSessionId?: string;
@@ -1363,6 +1364,7 @@ export class CopilotRuntimeController {
       this.backgroundArtifactPollAgain = true;
       return;
     }
+    let finished = false;
     const run = (async () => {
       try {
         do {
@@ -1390,10 +1392,13 @@ export class CopilotRuntimeController {
           }
         } while (this.backgroundArtifactPollAgain && !this.disposed);
       } finally {
+        finished = true;
         this.backgroundArtifactPolling = undefined;
       }
     })();
-    this.backgroundArtifactPolling = run;
+    if (!finished) {
+      this.backgroundArtifactPolling = run;
+    }
   }
   private resumedReason(): string {
     return 'This Co-Pilot was resumed from another native view. Stop it before starting another.';
@@ -1812,7 +1817,28 @@ export class CopilotRuntimeController {
       return { action: 'none' };
     }
   }
-  private async inspectOrPollSession(
+  /** Serialize all session journal polls across watchNative, hygiene, startup, and rollover. */
+  private inspectOrPollSession(
+    owner: string,
+    sessionId: string,
+    maxPages = MAX_HYGIENE_READ_PAGES,
+  ): Promise<{
+    session: NativeSessionInfo;
+    pendingRequests: NativeSessionEvent[];
+    commands: NativeCommandReceipt[];
+    caughtUp: boolean;
+  } | null> {
+    const next = this.sessionPollQueue.then(
+      () => this.inspectOrPollSessionUnlocked(owner, sessionId, maxPages),
+      () => this.inspectOrPollSessionUnlocked(owner, sessionId, maxPages),
+    );
+    this.sessionPollQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+  private async inspectOrPollSessionUnlocked(
     owner: string,
     sessionId: string,
     maxPages = MAX_HYGIENE_READ_PAGES,
@@ -2215,6 +2241,7 @@ export class CopilotRuntimeController {
     await this.reconciling;
     await this.hygieneChecking;
     await this.backgroundArtifactPolling;
+    await this.sessionPollQueue;
   }
   private legacyReason(): string {
     return 'A legacy Co-Pilot terminal is still active. Open Terminals; explicitly stop it before starting the native Co-Pilot. Its conversation and archive remain unchanged.';

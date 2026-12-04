@@ -47,7 +47,8 @@ import type { CopilotRuntimeStore } from './session-store.js';
 
 const SAFE_ARTIFACT_ID_RE = /^[a-f0-9-]{36}$/i;
 const SAFE_BLOB_NAME_RE = /^[a-f0-9-]{36,64}\.(?:json|html)$/i;
-const SAFE_TMP_FILE_RE = /\.tmp\.\d+\.[a-f0-9-]{36}$/i;
+const SAFE_INDEX_TMP_FILE_RE = /^recent-artifacts\.json\.tmp\.\d+\.[a-f0-9-]{36}$/i;
+const SAFE_BLOB_TMP_FILE_RE = /^[a-f0-9-]{36,64}\.(?:json|html)\.tmp\.\d+\.[a-f0-9-]{36}$/i;
 const HTML_EXT_RE = /\.html$/i;
 const HTML_TITLE_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
 const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
@@ -340,14 +341,19 @@ async function atomicWriteFile0600(
 ): Promise<void> {
   await assertRegularFileOrMissing(targetPath);
   const temporaryPath = `${targetPath}.tmp.${process.pid}.${randomUUID()}`;
-  const file = await open(temporaryPath, 'wx', 0o600);
+  let file;
+  try {
+    file = await open(temporaryPath, 'wx', 0o600);
+  } catch (error) {
+    throw sanitizeStoreError(error, 'Artifact store could not write file');
+  }
   try {
     await file.writeFile(content, 'utf8');
     await file.sync();
   } catch (error) {
     await file.close();
     await unlink(temporaryPath).catch(() => undefined);
-    throw error;
+    throw sanitizeStoreError(error, 'Artifact store could not write file');
   }
   await file.close();
   try {
@@ -362,13 +368,25 @@ async function atomicWriteFile0600(
     }
   } catch (error) {
     await unlink(temporaryPath).catch(() => undefined);
-    throw error;
+    throw sanitizeStoreError(error, 'Artifact store could not commit file');
   }
 }
 
 function isRetainedNotFoundError(error: unknown): boolean {
   const code = errorCode(error);
-  return code === 'NOT_FOUND' || code === 'RUN_ARTIFACTS_NOT_RETAINED' || code === 'ENOENT';
+  if (code === 'NOT_FOUND' || code === 'RUN_ARTIFACTS_NOT_RETAINED' || code === 'ENOENT') {
+    return true;
+  }
+  // `packages/run-bundle/src/retained.ts` throws plain Error instances (without `.code`) when a
+  // requested entry is absent from the manifest or pruned/missing from disk.
+  if (error instanceof Error) {
+    return (
+      error.message.startsWith('Artifact was not retained:') ||
+      error.message.startsWith('Artifact not retained (') ||
+      error.message.startsWith('Retained artifact is missing, pruned or changed:')
+    );
+  }
+  return false;
 }
 
 /**
@@ -386,6 +404,12 @@ async function defaultReadRetainedRunHtml(
   try {
     ref = retainedRunBundleRef(run, undefined, lookup.bundleDigest);
   } catch (error) {
+    if (errorCode(error) === 'RUN_ARTIFACTS_OFFLINE') {
+      throw new GatewayMethodError(
+        'RUN_ARTIFACTS_OFFLINE',
+        'Retained run artifact bundle is currently offline',
+      );
+    }
     if (isRetainedNotFoundError(error)) {
       throw new GatewayMethodError('NOT_FOUND', 'Run has no retained artifact bundle');
     }
@@ -400,6 +424,12 @@ async function defaultReadRetainedRunHtml(
       ref,
     );
   } catch (error) {
+    if (errorCode(error) === 'RUN_ARTIFACTS_OFFLINE') {
+      throw new GatewayMethodError(
+        'RUN_ARTIFACTS_OFFLINE',
+        'Retained run artifact bundle is currently offline',
+      );
+    }
     if (error instanceof GatewayMethodError) throw error;
     if (isRetainedNotFoundError(error)) {
       throw new GatewayMethodError('NOT_FOUND', 'Retained HTML artifact not found');
@@ -459,8 +489,13 @@ function isStrictlyInsideRoot(candidate: string, root: string): boolean {
  * Walk every path segment under an allowlisted root using `lstat` (recording ancestor `(dev, ino)`
  * identities and rejecting both leaf and ancestor symlinks), open the verified path with
  * `O_NOFOLLOW`, assert `fstat` `(dev, ino)` matches the walked leaf, re-verify every ancestor's
- * `(dev, ino)` + `realpath` after `open` to close ancestor-swap TOCTOU windows, and read bounded
- * UTF-8 without exposing raw host paths in errors.
+ * `(dev, ino)` + `realpath` after `open`, and read bounded UTF-8 without exposing raw host paths
+ * in errors.
+ *
+ * Confinement boundary: Node.js `node:fs` does not expose POSIX `openat(dirfd, name, O_NOFOLLOW)`,
+ * so we combine pre-open ancestor `(dev, ino)` verification, `O_NOFOLLOW` leaf open, `fstat`
+ * `(dev, ino)` matching, post-open ancestor `(dev, ino)` + `realpath` verification, and (on Linux)
+ * `/proc/self/fd/<fd>` canonical path verification.
  */
 async function readConfinedHtmlFile(
   candidatePath: string,
@@ -609,6 +644,21 @@ async function readConfinedHtmlFile(
         'Artifact path is outside allowlisted directories',
       );
     }
+    if (process.platform === 'linux') {
+      try {
+        const fdCanonical = await realpath(`/proc/self/fd/${handle.fd}`);
+        if (fdCanonical !== verifiedCanonical) {
+          throw new GatewayMethodError(
+            'INVALID_PARAMS',
+            'Artifact path changed while validating confinement',
+          );
+        }
+      } catch (error) {
+        if (error instanceof GatewayMethodError) throw error;
+        // Skip `/proc/self/fd` verification only when procfs is absent in restricted containers.
+        if (errorCode(error) !== 'ENOENT' && errorCode(error) !== 'ENOTDIR') throw error;
+      }
+    }
     const html = await readHandleBoundedUtf8(handle, maxBytes, 'HTML artifact');
     return { html, canonicalPath: verifiedCanonical };
   } catch (error) {
@@ -672,6 +722,7 @@ export class CopilotArtifactsStore {
   private readonly readRetainedRunHtml: RetainedRunHtmlReader;
   private entries: StoredArtifactIndexEntry[] | null = null;
   private sweptOrphans = false;
+  private skipSweepAfterCorruptRecovery = false;
   private serialQueue: Promise<void> = Promise.resolve();
 
   constructor(options: CopilotArtifactsStoreOptions) {
@@ -703,10 +754,14 @@ export class CopilotArtifactsStore {
   }
 
   private async ensureDirs(): Promise<void> {
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    await chmod(this.dir, 0o700);
-    await mkdir(this.blobsDir, { recursive: true, mode: 0o700 });
-    await chmod(this.blobsDir, 0o700);
+    try {
+      await mkdir(this.dir, { recursive: true, mode: 0o700 });
+      await chmod(this.dir, 0o700);
+      await mkdir(this.blobsDir, { recursive: true, mode: 0o700 });
+      await chmod(this.blobsDir, 0o700);
+    } catch (error) {
+      throw sanitizeStoreError(error, 'Artifact store directory could not be prepared');
+    }
   }
 
   private blobNameForEntry(entry: StoredArtifactIndexEntry): string {
@@ -723,18 +778,20 @@ export class CopilotArtifactsStore {
     return path.join(this.blobsDir, blobName);
   }
 
-  private async sweepAbandonedTempFilesInDir(directory: string): Promise<void> {
+  private async sweepAbandonedIndexTempFiles(): Promise<void> {
     let names: string[];
     try {
-      names = await readdir(directory);
+      names = await readdir(this.dir);
     } catch (error) {
       if (errorCode(error) === 'ENOENT') return;
       throw error;
     }
     for (const name of names) {
-      if (!SAFE_TMP_FILE_RE.test(name)) continue;
+      // Strictly scope root-dir temp sweep to `recent-artifacts.json.tmp.*` so sibling runtime
+      // temp files (`session.json.tmp.*`, `HANDOVER.md.tmp.*`, etc.) are never touched.
+      if (!SAFE_INDEX_TMP_FILE_RE.test(name)) continue;
       try {
-        await unlink(path.join(directory, name));
+        await unlink(path.join(this.dir, name));
       } catch (error) {
         if (errorCode(error) === 'ENOENT') continue;
         throw error;
@@ -746,7 +803,7 @@ export class CopilotArtifactsStore {
     entries: readonly StoredArtifactIndexEntry[],
   ): Promise<void> {
     if (this.sweptOrphans) return;
-    await this.sweepAbandonedTempFilesInDir(this.dir);
+    await this.sweepAbandonedIndexTempFiles();
     const referenced = new Set<string>();
     for (const entry of entries) {
       if (entry.summary.sourceKind !== 'run-report') {
@@ -764,7 +821,10 @@ export class CopilotArtifactsStore {
       throw error;
     }
     for (const name of names) {
-      if (SAFE_TMP_FILE_RE.test(name) || (SAFE_BLOB_NAME_RE.test(name) && !referenced.has(name))) {
+      if (
+        SAFE_BLOB_TMP_FILE_RE.test(name) ||
+        (SAFE_BLOB_NAME_RE.test(name) && !referenced.has(name))
+      ) {
         try {
           await unlink(path.join(this.blobsDir, name));
         } catch (error) {
@@ -778,7 +838,12 @@ export class CopilotArtifactsStore {
   }
 
   private async loadEntriesUnlocked(): Promise<StoredArtifactIndexEntry[]> {
-    if (this.entries !== null) return this.entries;
+    if (this.entries !== null) {
+      if (!this.sweptOrphans && !this.skipSweepAfterCorruptRecovery) {
+        await this.sweepOrphanBlobsUnlocked(this.entries);
+      }
+      return this.entries;
+    }
     let raw: string | null;
     try {
       raw = await readRegularFileUtf8NoFollow(
@@ -795,6 +860,7 @@ export class CopilotArtifactsStore {
           error.message,
         );
         await this.quarantineCorruptIndex();
+        this.skipSweepAfterCorruptRecovery = true;
         this.entries = [];
         return this.entries;
       }
@@ -816,12 +882,14 @@ export class CopilotArtifactsStore {
         error instanceof Error ? error.message : String(error),
       );
       await this.quarantineCorruptIndex();
+      this.skipSweepAfterCorruptRecovery = true;
       this.entries = [];
       return this.entries;
     }
     if (!isRecord(parsed) || parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
       console.warn('[copilot-artifacts] Recovering from unsupported recent-artifacts.json schema');
       await this.quarantineCorruptIndex();
+      this.skipSweepAfterCorruptRecovery = true;
       this.entries = [];
       return this.entries;
     }

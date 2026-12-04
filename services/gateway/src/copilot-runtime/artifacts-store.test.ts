@@ -464,20 +464,34 @@ test('CopilotArtifactsStore recovers from corrupt index, preserves replay orderi
   assert.deepEqual(recovered.artifacts, []);
   await stat(orphanPath);
 
-  // On normal startup (non-corrupt index), orphan blobs and abandoned `.tmp.*` files are swept.
+  // On normal startup (non-corrupt index), artifact-owned orphan blobs and abandoned temp files
+  // are swept, while unrelated sibling runtime temp files (e.g. session.json.tmp.*) are preserved.
   const cleanDir = path.join(root, 'clean-sweep');
   await mkdir(path.join(cleanDir, 'artifacts'), { recursive: true });
   const sweepOrphanBlob = path.join(cleanDir, 'artifacts', `${'e'.repeat(64)}.html`);
-  const sweepAbandonedTmp = path.join(
+  const sweepAbandonedIndexTmp = path.join(
     cleanDir,
     'recent-artifacts.json.tmp.99999.11111111-1111-4111-8111-111111111111',
   );
+  const sweepAbandonedBlobTmp = path.join(
+    cleanDir,
+    'artifacts',
+    `${'d'.repeat(64)}.html.tmp.99999.11111111-1111-4111-8111-111111111111`,
+  );
+  const unrelatedSessionTmp = path.join(
+    cleanDir,
+    'session.json.tmp.123.00000000-0000-0000-0000-000000000000',
+  );
   await writeFile(sweepOrphanBlob, '<html>orphan</html>', 'utf8');
-  await writeFile(sweepAbandonedTmp, '{"partial":true', 'utf8');
+  await writeFile(sweepAbandonedIndexTmp, '{"partial":true', 'utf8');
+  await writeFile(sweepAbandonedBlobTmp, '<html>partial', 'utf8');
+  await writeFile(unrelatedSessionTmp, '{"session":true}', 'utf8');
   const cleanStore = new CopilotArtifactsStore({ dir: cleanDir });
   assert.deepEqual((await cleanStore.list()).artifacts, []);
   await assert.rejects(() => stat(sweepOrphanBlob), { code: 'ENOENT' });
-  await assert.rejects(() => stat(sweepAbandonedTmp), { code: 'ENOENT' });
+  await assert.rejects(() => stat(sweepAbandonedIndexTmp), { code: 'ENOENT' });
+  await assert.rejects(() => stat(sweepAbandonedBlobTmp), { code: 'ENOENT' });
+  await stat(unrelatedSessionTmp);
 
   // Full 30-item restart replay: replaying an older historical visual must NOT evict newer HTML reports.
   const fullCapDir = path.join(root, 'full-cap');

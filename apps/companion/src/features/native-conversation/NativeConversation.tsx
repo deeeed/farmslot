@@ -139,6 +139,10 @@ export function NativeConversation({
       const initial = cache.read(query);
       const hasInitialCached =
         (initial.status === 'ready' || initial.status === 'stale') && Boolean(initial.data);
+      if (initial.status === 'stale' && initial.data) {
+        // Return cached stale payload immediately while revalidating in the background when online.
+        void cache.retry(query);
+      }
       const state = hasInitialCached ? initial : await cache.retry(query);
       if (cache !== getResourceCache()) {
         throw new Error('Gateway connection changed while loading artifact');

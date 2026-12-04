@@ -954,6 +954,9 @@ export class NativeSessionView extends LitElement {
         html: '',
         loading: true,
       };
+    } else if (initial.status === 'stale') {
+      // Display cached stale payload immediately while revalidating in the background when online.
+      void cache.retry(query);
     }
     try {
       const state = hasInitialCached ? initial : await cache.retry(query);
