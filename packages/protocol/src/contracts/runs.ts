@@ -2725,6 +2725,11 @@ export interface MachineParkCapabilityLease {
   ownerFamilyId?: string;
   /** Optional provider-resource association; leases remain first-class manifest entries. */
   resourceId?: string;
+  /**
+   * ADR-075 Phase 2: true when this lease was released with `keepWarm: true`
+   * because eligible same-project work is queued on the same machine under normal pressure.
+   */
+  warmAffinityRetained?: boolean;
   error?: string;
 }
 
@@ -2745,6 +2750,11 @@ export interface MachineParkResource {
    * Absent on records journalled before the metadata existed; read it as `stop`.
    */
   releaseEffect?: MachineParkResourceReleaseEffect;
+  /**
+   * ADR-075 Phase 2: true when `releaseEffect: 'retain'` was promoted due to
+   * same-project queued work on the same machine under normal pressure.
+   */
+  warmAffinityRetained?: boolean;
   capabilityLeaseIds: string[];
   stoppedAt?: string;
   restoredAt?: string;
@@ -3083,6 +3093,19 @@ export interface MachineParkRestoreRefusal {
   at: string;
 }
 
+/** Actionable CI or PR review wakeup delta detected while a run is parked with 0 slots (ADR-075 Phase 2). */
+export type DetachedWatchDeltaKind = 'ci-failed' | 'review-feedback';
+
+export interface DetachedWatchDelta {
+  kind: DetachedWatchDeltaKind;
+  summary: string;
+  detectedAt: string;
+  details?: string;
+}
+
+/** Reload strategy used to restore a parked worker (ADR-075 Phase 2). */
+export type MachineParkReloadTier = 'warm-session' | 'cold-continuation';
+
 /** Write-ahead per-run record; persisted on Run before any release side effect. */
 export interface MachineParkRecord {
   version: 1;
@@ -3152,6 +3175,22 @@ export interface MachineParkRecord {
   restoreQueueItemId?: string;
   /** Trigger that requested the deferred restore. */
   restoreTrigger?: import('./dispatch.js').QueueRestoreTrigger;
+  /**
+   * ADR-075 Phase 2: true when a `ci-watching` run parked in `free-slot` mode
+   * and handed CI/PR observation to the gateway's lightweight detached watcher
+   * (0 physical slots held while waiting).
+   */
+  detachedCiWatch?: boolean;
+  /** Repository (`owner/repo`) tracked by detached CI watch, when resolved. */
+  detachedCiRepo?: string;
+  /** PR number tracked by detached CI watch, when resolved. */
+  detachedCiPrNumber?: number;
+  /** PR URL tracked by detached CI watch, when available. */
+  detachedCiPrUrl?: string;
+  /** Latest actionable CI failure or review feedback detected while parked. */
+  detachedWatchDelta?: DetachedWatchDelta;
+  /** Tier used by the restore reload (`'warm-session'` vs `'cold-continuation'`). */
+  reloadTier?: MachineParkReloadTier;
   /** Restore intent classification persisted before any selected batch member mutates. */
   restoreDisposition?: 'zero-effect' | 'effectful';
   /**
@@ -3514,6 +3553,10 @@ export interface Run {
   importProvenance?: RunImportProvenance;
   /** Durable machine-scoped pause/release/restore state. */
   park?: MachineParkRecord | null;
+  /** ADR-075 Phase 2: true while a parked `ci-watching` run is observed off-slot. */
+  detachedCiWatch?: boolean;
+  /** ADR-075 Phase 2: actionable CI failure or review feedback detected while parked. */
+  detachedWatchDelta?: DetachedWatchDelta;
   /** Gateway-owned effective resource posture and last transition (ADR-054). */
   resourcePosture?: RunResourcePostureState;
   /** Imported reference-only runs must not be re-dispatched or activated on slot. */

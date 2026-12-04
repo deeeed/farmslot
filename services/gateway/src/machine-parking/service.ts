@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import {
+  adoptedPublicationTarget,
   Events,
   isPressureAdmissionRejected,
   isTerminalRunStatus,
@@ -12,6 +13,7 @@ import {
   type MachineParkPhase,
   type MachineParkRecord,
   type MachineParkRehome,
+  type MachineParkReloadTier,
   type MachineParkResource,
   type MachineParkResourceManifest,
   type MachineParkResourceReleaseEffect,
@@ -137,7 +139,15 @@ import {
   RunnerProcessProbeError,
 } from '../runners/session-process.js';
 import { getAllRuns, getRun, persistRunNow, runsDirectory, updateRun } from '../runs/store.js';
+import { shouldRetainWarmInfraForSameProject } from '../runtime-capabilities/posture.js';
 
+import {
+  buildColdContinuationPrompt,
+  type ColdContinuationArtifacts,
+  collectColdContinuationArtifacts,
+  launchColdContinuationWorker,
+  resolveColdContinuationHost,
+} from './cold-continuation.js';
 import {
   type MachineParkingIntentJournal,
   MachineParkingIntentJournalStore,
@@ -184,6 +194,7 @@ interface RehomeRollback {
   runSlotId: string | null;
   rehome?: MachineParkRehome;
   recoveryHandle: MachinePauseRecoveryHandle | null;
+  reloadTier?: MachineParkReloadTier;
 }
 
 type RestoreSlotTarget =
@@ -197,6 +208,8 @@ type RestoreSlotTarget =
       handle: MachinePauseRecoveryHandle;
       /** The host plan the resolver proved on this target, so the preview reuses it. */
       host: RunnerParkHostPlan;
+      /** Reload tier resolved for this re-home (`'warm-session'` vs `'cold-continuation'`). */
+      reloadTier: MachineParkReloadTier;
     };
 
 export interface MachineParkingDependencies {
@@ -257,6 +270,7 @@ export interface MachineParkingDependencies {
     runId: string;
     leaseId: string;
     capabilityId: string;
+    keepWarm?: boolean;
   }): Promise<RuntimeCapabilityReleaseResult>;
   acquireCapability(
     params: RuntimeCapabilityAcquireParams,
@@ -280,6 +294,42 @@ export interface MachineParkingDependencies {
   }): Promise<{ id: string }> | { id: string };
   /** Wake queue dispatch when a slot release lands. */
   onSlotFreed?(slotId: string): void;
+  /**
+   * ADR-075 Phase 2: true when eligible queued work (`restore` or `dispatch`)
+   * for the same project waits on `machine`, allowing reusable warm infra to be
+   * retained across back-to-back runs under normal pressure.
+   */
+  hasQueuedSameProjectWork?(
+    project: string,
+    machine: string,
+    excludeRunId?: string,
+  ): boolean | Promise<boolean>;
+  /** Mirror detached CI watch flag onto the Run record when parking/restoring `ci-watching` runs. */
+  setRunDetachedCiWatch?(runId: string, detachedCiWatch: boolean): Run;
+  /** Resolve the GitHub `owner/repo` tracked by detached CI watch when a `ci-watching` run parks. */
+  resolveDetachedCiRepo?(run: Run): Promise<string | undefined>;
+  /** Read-only host verification for Tier-2 cold continuation re-home. */
+  inspectColdContinuationHost?(
+    run: Run,
+    handle: MachinePauseRecoveryHandle,
+  ): Promise<RunnerParkHostPlan>;
+  /** Re-host a tmux pane for Tier-2 cold continuation launch. */
+  rehostColdContinuationTarget?(
+    run: Run,
+    handle: MachinePauseRecoveryHandle,
+  ): Promise<RunnerParkHostPlan>;
+  /** Collect retained task artifacts (`HANDOFF.md`, `SIGNAL.json`, checklist, diff stat) for Tier-2 prompt. */
+  readColdContinuationArtifacts?(
+    run: Run,
+    record: MachineParkRecord,
+  ): Promise<ColdContinuationArtifacts>;
+  /** Launch a fresh Tier-2 cold continuation worker turn in the existing run lineage. */
+  reloadColdContinuation?(
+    run: Run,
+    handle: MachinePauseRecoveryHandle,
+    continuationPrompt: string,
+    record: MachineParkRecord,
+  ): Promise<MachineParkingRecoveryProof>;
   /** Release slot ownership while the parked run keeps its slotId. */
   freeSlotOwnership(slotId: string, runId: string): Promise<boolean>;
   /**
@@ -754,8 +804,14 @@ const defaultDependencies: MachineParkingDependencies = {
   observeResources: defaultObserveResources,
   capabilityStatus: (slotId, runId) =>
     runtimeCapabilityStatus({ slotId, ...(runId ? { ownerRunId: runId } : {}) }),
-  releaseCapability: ({ slotId, runId, leaseId, capabilityId }) =>
-    runtimeCapabilityRelease({ slotId, ownerRunId: runId, leaseId, capabilityId, keepWarm: false }),
+  releaseCapability: ({ slotId, runId, leaseId, capabilityId, keepWarm }) =>
+    runtimeCapabilityRelease({
+      slotId,
+      ownerRunId: runId,
+      leaseId,
+      capabilityId,
+      keepWarm: keepWarm ?? false,
+    }),
   acquireCapability: runtimeCapabilityAcquire,
   inspectRunnerReload: defaultInspectRunnerReload,
   inspectParkWorkspace: defaultInspectParkWorkspace,
@@ -770,6 +826,66 @@ const defaultDependencies: MachineParkingDependencies = {
       .catch((error: unknown) => {
         console.warn(`[machine-pause] dispatch wake after slot free failed: ${messageOf(error)}`);
       });
+  },
+  hasQueuedSameProjectWork: async (project, machine, excludeRunId) => {
+    const { hasQueuedSameProjectWork } = await import('../backlog/dispatch-queue.js');
+    return hasQueuedSameProjectWork(project, machine, excludeRunId);
+  },
+  setRunDetachedCiWatch: (runId, detachedCiWatch) =>
+    updateRun(runId, {
+      detachedCiWatch,
+      ...(!detachedCiWatch ? { detachedWatchDelta: undefined } : {}),
+    }),
+  resolveDetachedCiRepo: async (run) => {
+    const adopted = adoptedPublicationTarget(run)?.repository;
+    if (adopted) return adopted;
+    try {
+      const pv = await loadProjectVars(run.project);
+      const repo = pv.projectJson.ci?.repo;
+      return typeof repo === 'string' && repo.trim() ? repo.trim() : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  inspectColdContinuationHost: async (run, handle) => {
+    if (handle.version === 2) {
+      return { ok: true, disposition: 'rehost', recoveryHandle: handle };
+    }
+    if (!run.slotId) return { ok: false, reason: 'run has no slot for cold continuation' };
+    return resolveColdContinuationHost(await loadSlotVars(run.slotId), handle, false);
+  },
+  rehostColdContinuationTarget: async (run, handle) => {
+    if (handle.version === 2) {
+      return { ok: true, disposition: 'rehost', recoveryHandle: handle };
+    }
+    if (!run.slotId) return { ok: false, reason: 'run has no slot for cold continuation' };
+    return resolveColdContinuationHost(await loadSlotVars(run.slotId), handle, true);
+  },
+  readColdContinuationArtifacts: async (run, record) => {
+    if (!run.slotId) return {};
+    const vars = await loadSlotVars(run.slotId);
+    const taskDir =
+      record.recoveryHandle?.version === 1
+        ? record.recoveryHandle.taskDir
+        : run.taskFile
+          ? path.posix.dirname(run.taskFile)
+          : undefined;
+    return collectColdContinuationArtifacts(
+      (command, options) => execOnSlot(vars, command, options),
+      vars.remoteRepo,
+      taskDir,
+      run,
+    );
+  },
+  reloadColdContinuation: async (run, handle, continuationPrompt, record) => {
+    if (!run.slotId) throw new Error('run has no slot for cold continuation');
+    return launchColdContinuationWorker({
+      run,
+      record,
+      handle,
+      continuationPrompt,
+      vars: await loadSlotVars(run.slotId),
+    });
   },
   slotRow: readSlotRow,
   reattachParkedWorkspace: defaultReattachParkedWorkspace,
@@ -1492,6 +1608,9 @@ export class MachineParkingService {
     const run = this.deps.getRun(runId);
     if (!run?.park) return;
     const failures = effects.filter((effect) => effect.status === 'failed');
+    if (run.detachedCiWatch) {
+      this.deps.setRunDetachedCiWatch?.(runId, false);
+    }
     if (failures.length === 0) {
       const cleared = this.deps.updatePark(runId, null);
       await this.deps.persistRun(cleared, 'machine-pause-cancel-cleared');
@@ -1503,6 +1622,7 @@ export class MachineParkingService {
     await this.patchRecord(runId, (record) => ({
       ...record,
       phase: 'cancelled',
+      detachedCiWatch: false,
       cancelledAt: record.cancelledAt ?? occurredAt,
       residuals,
       errors: [
@@ -1900,6 +2020,30 @@ export class MachineParkingService {
         );
       }
     }
+    // ADR-075 Phase 2 warm-infra affinity: when freeing a slot and eligible
+    // same-project work is already queued on this machine under normal host
+    // pressure, retain reusable warm runtime infrastructure rather than cold-
+    // tearing it down right before the next same-project run boots it again.
+    let warmInfraAffinity = false;
+    if (slotDisposition === 'freed' && this.deps.hasQueuedSameProjectWork) {
+      const queuedSameProject = await this.deps.hasQueuedSameProjectWork(
+        run.project,
+        machine,
+        run.id,
+      );
+      if (queuedSameProject) {
+        const [machinePressure, rejectedMachines] = await Promise.all([
+          this.deps.pressure(machine),
+          this.deps.pressureRejectedMachines([machine]),
+        ]);
+        warmInfraAffinity = shouldRetainWarmInfraForSameProject({
+          queuedSameProject,
+          pressure: machinePressure,
+          pressureRejected: rejectedMachines.has(machine),
+        });
+      }
+    }
+    const catalogById = new Map(capabilityStatus.catalog.map((entry) => [entry.id, entry]));
     const capabilityLeases: MachineParkCapabilityLease[] = [];
     for (const lease of activeLeases) {
       const proofRequirement = proofPlan?.requirements.find(
@@ -1916,6 +2060,8 @@ export class MachineParkingService {
       const resourceId = affected
         .map((resource) => resource.id)
         .find((id) => capabilityProvidersForResource(capabilityStatus, id).has(lease.capabilityId));
+      const catalogEntry = catalogById.get(lease.capabilityId);
+      const keepWarmForSameProject = warmInfraAffinity && Boolean(catalogEntry?.keepWarmMs);
       capabilityLeases.push({
         leaseId: lease.id,
         capabilityId: lease.capabilityId,
@@ -1924,23 +2070,36 @@ export class MachineParkingService {
         proofRequirement: structuredClone(proofRequirement),
         ...(lease.owner.familyId ? { ownerFamilyId: lease.owner.familyId } : {}),
         ...(resourceId ? { resourceId } : {}),
+        ...(keepWarmForSameProject ? { warmAffinityRetained: true } : {}),
       });
     }
     const manifest: MachineParkResourceManifest = {
       capturedAt: this.deps.now(),
-      resources: affected.map((resource) => ({
-        resourceId: resource.id,
-        label: resource.definition.label,
-        type: resource.definition.type,
-        observedStatus: 'running',
-        phase: 'observed-running',
-        releaseEffect: resourceReleaseEffect(
-          capabilityClaimsForResource(capabilityStatus, resource.id),
-        ),
-        capabilityLeaseIds: capabilityLeases
-          .filter((lease) => lease.resourceId === resource.id)
-          .map((lease) => lease.leaseId),
-      })),
+      resources: affected.map((resource) => {
+        const claims = capabilityClaimsForResource(capabilityStatus, resource.id);
+        const catalogReleaseEffect = resourceReleaseEffect(claims);
+        const matchingLeases = capabilityLeases.filter((lease) => lease.resourceId === resource.id);
+        const providerSupportsWarm = [...claims.keys()].some((providerId) =>
+          Boolean(catalogById.get(providerId)?.keepWarmMs),
+        );
+        const promoteWarmRetain =
+          warmInfraAffinity &&
+          catalogReleaseEffect === 'stop' &&
+          Boolean(resource.definition.hooks?.health) &&
+          (providerSupportsWarm ||
+            matchingLeases.some((lease) => lease.warmAffinityRetained) ||
+            (claims.size === 0 && matchingLeases.length === 0));
+        return {
+          resourceId: resource.id,
+          label: resource.definition.label,
+          type: resource.definition.type,
+          observedStatus: 'running',
+          phase: 'observed-running',
+          releaseEffect: promoteWarmRetain ? 'retain' : catalogReleaseEffect,
+          ...(promoteWarmRetain ? { warmAffinityRetained: true } : {}),
+          capabilityLeaseIds: matchingLeases.map((lease) => lease.leaseId),
+        };
+      }),
       capabilityLeases,
     };
     const eligibilityCode =
@@ -2120,11 +2279,11 @@ export class MachineParkingService {
       const currentLease = beforeCapabilityStatus?.leases.find(
         (candidate) => candidate.id === lease.leaseId,
       );
-      if (
+      const alreadyReleased =
         currentLease?.state === 'released' &&
-        !currentLease.keepWarmUntil &&
-        !currentLease.providerCleanupDeferred
-      ) {
+        (lease.warmAffinityRetained ||
+          (!currentLease.keepWarmUntil && !currentLease.providerCleanupDeferred));
+      if (alreadyReleased) {
         await this.patchCapability(runId, lease.leaseId, {
           state: 'released',
           error: undefined,
@@ -2138,6 +2297,7 @@ export class MachineParkingService {
           runId,
           leaseId: lease.leaseId,
           capabilityId: lease.capabilityId,
+          ...(lease.warmAffinityRetained ? { keepWarm: true } : {}),
         });
         const failure = result.failures.find((item) => item.leaseId === lease.leaseId);
         if (!result.ok || failure) throw new Error(failure?.reason ?? 'capability release failed');
@@ -2202,11 +2362,11 @@ export class MachineParkingService {
           (candidate) => candidate.id === lease.leaseId,
         );
         const state = finalLease?.state;
-        if (
+        const releaseSettled =
           state === 'released' &&
-          !finalLease?.keepWarmUntil &&
-          !finalLease?.providerCleanupDeferred
-        ) {
+          (lease.warmAffinityRetained ||
+            (!finalLease?.keepWarmUntil && !finalLease?.providerCleanupDeferred));
+        if (releaseSettled) {
           await this.patchCapability(runId, lease.leaseId, {
             state: 'released',
             error: undefined,
@@ -2365,10 +2525,38 @@ export class MachineParkingService {
       }));
     }
     if (await this.deps.freeSlotOwnership(record.slotId, runId)) {
+      const enableDetachedCiWatch =
+        record.prePauseStatus === 'ci-watching' && record.slotDisposition === 'freed';
+      const detachedCiRepo = enableDetachedCiWatch
+        ? await this.deps.resolveDetachedCiRepo?.(run).catch(() => undefined)
+        : undefined;
+      const detachedCiPrNumber =
+        enableDetachedCiWatch && run.prNumber && run.prNumber > 0 ? run.prNumber : undefined;
+      const detachedCiPrUrl = enableDetachedCiWatch
+        ? run.links?.find(
+            (link) =>
+              typeof link.url === 'string' &&
+              (link.label.toLowerCase().startsWith('pr') || /\/pull\/\d+/.test(link.url)),
+          )?.url
+        : undefined;
       await this.patchRecord(runId, (current) => ({
         ...current,
         slotFreedAt: current.slotFreedAt ?? this.deps.now(),
+        ...(enableDetachedCiWatch
+          ? {
+              detachedCiWatch: true,
+              ...(detachedCiRepo ? { detachedCiRepo } : {}),
+              ...(detachedCiPrNumber ? { detachedCiPrNumber } : {}),
+              ...(detachedCiPrUrl ? { detachedCiPrUrl } : {}),
+            }
+          : {}),
       }));
+      if (enableDetachedCiWatch) {
+        const updatedRun = this.deps.setRunDetachedCiWatch?.(runId, true);
+        if (updatedRun) {
+          await this.deps.persistRun(updatedRun, 'machine-park-detached-ci-watch');
+        }
+      }
       this.deps.onSlotFreed?.(record.slotId);
       return true;
     }
@@ -2592,6 +2780,7 @@ export class MachineParkingService {
         reason: availability.reason,
         handle: rehome.handle,
         host: rehome.host,
+        reloadTier: rehome.reloadTier,
       },
     };
   }
@@ -2629,7 +2818,13 @@ export class MachineParkingService {
     fleet: Fleet,
     takenReason: string,
   ): Promise<
-    | { ok: true; slotId: string; handle: MachinePauseRecoveryHandle; host: RunnerParkHostPlan }
+    | {
+        ok: true;
+        slotId: string;
+        handle: MachinePauseRecoveryHandle;
+        host: RunnerParkHostPlan;
+        reloadTier: MachineParkReloadTier;
+      }
     | { ok: false; code: string; reason: string }
   > {
     const taken = (code: string, reason: string) => ({ ok: false as const, code, reason });
@@ -2666,7 +2861,10 @@ export class MachineParkingService {
     if (remaining.size === 0) {
       return taken(MachineParkEligibilityCodes.restoreSlotTaken, takenReason);
     }
-    if (handle.version === 1 && this.deps.sessionPortability(handle.runnerId) !== 'machine') {
+    const warmSessionPortable =
+      handle.version === 2 || this.deps.sessionPortability(handle.runnerId) === 'machine';
+    const coldContinuationAvailable = Boolean(this.deps.reloadColdContinuation);
+    if (handle.version === 1 && !warmSessionPortable && !coldContinuationAvailable) {
       return taken(
         MachineParkEligibilityCodes.restoreRehomeSessionNotPortable,
         `${takenReason}; runner '${handle.runnerId}' scopes its persisted session to the workspace it was recorded in, so it cannot be reloaded from another slot`,
@@ -2738,16 +2936,44 @@ export class MachineParkingService {
             slotId: candidate.slot,
             handle: native,
             host: { ok: true, disposition: 'rehost', recoveryHandle: native },
+            reloadTier: 'warm-session',
           };
         } catch (error) {
-          refuse(messageOf(error));
+          const reason = messageOf(error);
+          if (
+            coldContinuationAvailable &&
+            /workspace-bound|sibling worktree|resumeAcrossWorkspaces|does not support recovery/i.test(
+              reason,
+            )
+          ) {
+            const coldHandle: MachinePauseNativeRecoveryHandle = {
+              ...handle,
+              slotId: candidate.slot,
+              relocation: { fromSlotId: handle.slotId, fromCwd: handle.cwd },
+            };
+            const host = this.deps.inspectColdContinuationHost
+              ? await this.deps.inspectColdContinuationHost(runAtCandidate, coldHandle)
+              : ({ ok: true, disposition: 'rehost', recoveryHandle: coldHandle } as const);
+            if (!host.ok) {
+              refuse(host.reason);
+              continue;
+            }
+            return {
+              ok: true,
+              slotId: candidate.slot,
+              handle: coldHandle,
+              host,
+              reloadTier: 'cold-continuation',
+            };
+          }
+          refuse(reason);
           continue;
         }
       }
       // The handle names the ORIGINAL slot's tmux session, which the candidate
       // does not own. Re-binding it is what makes the host question answerable
-      // at all; the runner session id and its on-disk path are carried through
-      // untouched, because the conversation is not what moves.
+      // at all; for Tier-1 the runner session id and path carry through, while
+      // for Tier-2 cold continuation a fresh turn launches into this pane.
       let session: string;
       try {
         session = await this.deps.resolveSlotSession(candidate.slot);
@@ -2760,15 +2986,21 @@ export class MachineParkingService {
         refuse('the recovery handle names no exact tmux window to re-host into');
         continue;
       }
+      const reloadTier: MachineParkReloadTier = warmSessionPortable
+        ? 'warm-session'
+        : 'cold-continuation';
       // No ownership evidence, deliberately: the candidate's rows have never
       // named this run, so nothing there is this restore's to adopt. Any live
       // occupant is someone else's and the plan refuses it.
-      const host = await this.deps.inspectParkHost(runAtCandidate, rehomedHandle);
+      const host =
+        reloadTier === 'cold-continuation' && this.deps.inspectColdContinuationHost
+          ? await this.deps.inspectColdContinuationHost(runAtCandidate, rehomedHandle)
+          : await this.deps.inspectParkHost(runAtCandidate, rehomedHandle);
       if (!host.ok) {
         refuse(host.reason);
         continue;
       }
-      return { ok: true, slotId: candidate.slot, handle: rehomedHandle, host };
+      return { ok: true, slotId: candidate.slot, handle: rehomedHandle, host, reloadTier };
     }
     return taken(
       MachineParkEligibilityCodes.restoreNoRehomeTarget,
@@ -2853,36 +3085,29 @@ export class MachineParkingService {
       runSlotId: this.requireRun(runId).slotId,
       rehome: record.rehome ? structuredClone(record.rehome) : undefined,
       recoveryHandle: record.recoveryHandle ? structuredClone(record.recoveryHandle) : null,
+      reloadTier: record.reloadTier,
     };
     if (target.slotId !== record.slotId) {
-      // WRITE-AHEAD, before the claim, and it is the whole re-home mechanism.
-      // Every later step resolves its target through the record's `slotId` or
-      // the run's — the workspace checkout, the resource observation, the host
-      // re-bind, the reload — so moving both here is what makes the rest of the
-      // restore act on the new slot without a second code path.
-      //
-      // Before the claim rather than after, for the same reason `slotFreedAt`
-      // is: a crash between the two writes must leave the repair path a marker
-      // saying which slot this record is now homed to, or it would re-drive the
-      // rebind against the slot a successor holds.
       await this.patchRecord(runId, (current) => ({
         ...current,
         slotId: target.slotId,
         rehome: {
-          // The slot the PARK freed, kept across chained re-homes. A claim that
-          // fails after this write leaves the record homed to a slot it never
-          // took, and reading the origin off the record then names that failed
-          // target — which would move dispatch's detached-HEAD exemption off the
-          // slot whose working tree actually holds the detached commit.
           fromSlotId: current.rehome?.fromSlotId ?? record.slotId,
           toSlotId: target.slotId,
           at: this.deps.now(),
           reason: target.kind === 'rehome' ? target.reason : 'the original slot was taken',
         } satisfies MachineParkRehome,
-        // The handle names the target slot's tmux session now. Persisted here
-        // because `restoreOne` reads the record's handle for the reload, and a
-        // handle still naming the old session would refuse every host check.
-        ...(target.kind === 'rehome' ? { recoveryHandle: structuredClone(target.handle) } : {}),
+        ...(target.kind === 'rehome'
+          ? {
+              recoveryHandle: structuredClone(target.handle),
+              reloadTier: target.reloadTier,
+            }
+          : {}),
+      }));
+    } else if (!record.reloadTier) {
+      await this.patchRecord(runId, (current) => ({
+        ...current,
+        reloadTier: 'warm-session',
       }));
     }
     // Keyed on the RUN, and deliberately outside the branch above.
@@ -2948,6 +3173,7 @@ export class MachineParkingService {
       slotId: before.slotId,
       rehome: before.rehome ? structuredClone(before.rehome) : undefined,
       recoveryHandle: before.recoveryHandle ? structuredClone(before.recoveryHandle) : null,
+      reloadTier: before.reloadTier,
     }));
     if (this.requireRun(runId).slotId !== before.runSlotId) {
       this.deps.setRunSlot(runId, before.runSlotId);
@@ -3389,11 +3615,18 @@ export class MachineParkingService {
           // nothing about the slot the reload will actually run in.
           const target = restoreTargets.get(item.runId);
           const rehoming = target?.kind === 'rehome';
-          const host = await this.deps.inspectParkHost(
-            rehoming ? { ...run, slotId: target.slotId } : run,
-            rehoming ? target.handle : item.record.recoveryHandle,
-            rehoming ? undefined : await this.parkHostOwnership(run, item.record),
-          );
+          const coldContinuation = rehoming && target.reloadTier === 'cold-continuation';
+          const host =
+            coldContinuation && this.deps.inspectColdContinuationHost
+              ? await this.deps.inspectColdContinuationHost(
+                  { ...run, slotId: target.slotId },
+                  target.handle,
+                )
+              : await this.deps.inspectParkHost(
+                  rehoming ? { ...run, slotId: target.slotId } : run,
+                  rehoming ? target.handle : item.record.recoveryHandle,
+                  rehoming ? undefined : await this.parkHostOwnership(run, item.record),
+                );
           if (!host.ok) throw new Error(host.reason);
           return;
         }
@@ -3575,7 +3808,9 @@ export class MachineParkingService {
       // happened, whatever state it was in beforehand.
       const retainedIds = new Set(
         record.resourceManifest.resources
-          .filter((resource) => resource.releaseEffect === 'retain')
+          .filter(
+            (resource) => resource.releaseEffect === 'retain' && !resource.warmAffinityRetained,
+          )
           .map((resource) => resource.resourceId),
       );
       const performed: MachineParkRestoreEffect[] = [];
@@ -3700,7 +3935,7 @@ export class MachineParkingService {
             });
             try {
               const status = observedById.get(resource.resourceId);
-              if (resource.releaseEffect === 'retain') {
+              if (resource.releaseEffect === 'retain' && !resource.warmAffinityRetained) {
                 // Park never stopped this one, so booting it here would start a
                 // second copy of something already running. Restore's job is to
                 // prove the claim held: it is still up.
@@ -3780,6 +4015,9 @@ export class MachineParkingService {
           if (!failed) {
             try {
               if (freedSlot) await this.beginRestoreStage(runId, restoreOperationId, 'reload');
+              const isColdContinuation =
+                record.reloadTier === 'cold-continuation' &&
+                Boolean(this.deps.reloadColdContinuation);
               if (freedSlot) {
                 // The park handed this slot's tmux session to the next
                 // occupant, whose dispatch replaced its windows. The session id
@@ -3787,78 +4025,95 @@ export class MachineParkingService {
                 // re-creates. Refuses rather than respawning over a live runner
                 // it cannot prove this run owns.
                 const ownership = await this.parkHostOwnership(this.requireRun(runId), record);
-                const host = await this.deps.rehostParkTarget(
-                  this.requireRun(runId),
-                  handle,
-                  ownership,
-                );
+                const host =
+                  isColdContinuation && this.deps.rehostColdContinuationTarget
+                    ? await this.deps.rehostColdContinuationTarget(this.requireRun(runId), handle)
+                    : await this.deps.rehostParkTarget(this.requireRun(runId), handle, ownership);
                 if (!host.ok) throw new Error(host.reason);
                 handle = host.recoveryHandle;
-                // BOTH targets, every time, whatever the disposition. The record
-                // is what a later restore reads and the agent context is what an
-                // operator's attach reads, and a failure between the two writes
-                // left attach pointing at a pane the successor had destroyed —
-                // which a retry then had no reason to repair, because the record
-                // already looked right. Writing both unconditionally makes the
-                // stage idempotent, so the retry repairs it by re-running.
                 await this.patchRecord(runId, (current) => ({
                   ...current,
                   recoveryHandle: structuredClone(handle),
                 }));
                 await this.deps.rebindAgentContextTarget(this.requireRun(runId), handle);
               }
-              const runner = await this.deps.runnerRunning(this.requireRun(runId), handle);
-              if (runner === 'stopped' || (handle.version === 2 && runner === 'running')) {
+              if (isColdContinuation) {
                 await this.patchRecord(runId, (current) => ({
                   ...current,
                   phase: 'runner-reloading',
+                  reloadTier: 'cold-continuation',
                 }));
                 const current = this.requireRun(runId);
-                const proof = await this.deps.reloadRunner(
+                const artifacts =
+                  (await this.deps.readColdContinuationArtifacts?.(current, current.park!)) ?? {};
+                const coldPrompt = buildColdContinuationPrompt({
+                  run: current,
+                  record: current.park!,
+                  artifacts,
+                });
+                const proof = await this.deps.reloadColdContinuation!(
                   current,
                   handle,
-                  buildMachineParkingContinuationPrompt(current, current.park!),
+                  coldPrompt,
+                  current.park!,
                 );
-                if (
-                  proof.sessionId !== handle.sessionId ||
-                  !proof.live ||
-                  proof.acknowledgement.kind !== 'structured'
-                ) {
+                if (!proof.live || proof.acknowledgement.kind !== 'structured') {
                   throw new Error(
-                    'runner reload proof does not match the persisted recovery handle',
+                    'Tier-2 cold continuation returned without structured acceptance and live-target proof',
                   );
                 }
                 await this.patchRecord(runId, (park) => ({
                   ...park,
+                  reloadTier: 'cold-continuation',
                   recoveryProof: structuredClone(proof),
                 }));
-              } else if (runner === 'running' && handle.version === 1) {
-                const paneId = handle.target.paneId;
-                // The worker was already back — a retry after a restore whose
-                // reload landed and whose next step did not. It still owes a
-                // proof: consumption requires one, and "the process is running"
-                // is not it. The host plan above proved this pane runs THIS
-                // run's persisted session, so that is what is recorded.
-                await this.patchRecord(runId, (park) => ({
-                  ...park,
-                  recoveryProof: {
-                    sessionId: handle.sessionId,
-                    live: true,
-                    acknowledgement: {
-                      // `adopted`, not `structured`: nothing was relaunched and
-                      // no turn was delivered here. The evidence is the host
-                      // plan's structured live-binding check, which is a real
-                      // signal — but a consumer must be able to tell it from a
-                      // prompt the runner acknowledged.
-                      kind: 'adopted',
-                      source: 'runner-session-binding',
-                      reason: `the live worker on pane ${paneId} owns this run's persisted session`,
-                    },
-                    acceptedAt: this.deps.now(),
-                  },
-                }));
               } else {
-                throw new Error('runner residual state is unknown; refusing an ambiguous reload');
+                const runner = await this.deps.runnerRunning(this.requireRun(runId), handle);
+                if (runner === 'stopped' || (handle.version === 2 && runner === 'running')) {
+                  await this.patchRecord(runId, (current) => ({
+                    ...current,
+                    phase: 'runner-reloading',
+                    reloadTier: current.reloadTier ?? 'warm-session',
+                  }));
+                  const current = this.requireRun(runId);
+                  const proof = await this.deps.reloadRunner(
+                    current,
+                    handle,
+                    buildMachineParkingContinuationPrompt(current, current.park!),
+                  );
+                  if (
+                    proof.sessionId !== handle.sessionId ||
+                    !proof.live ||
+                    proof.acknowledgement.kind !== 'structured'
+                  ) {
+                    throw new Error(
+                      'runner reload proof does not match the persisted recovery handle',
+                    );
+                  }
+                  await this.patchRecord(runId, (park) => ({
+                    ...park,
+                    reloadTier: park.reloadTier ?? 'warm-session',
+                    recoveryProof: structuredClone(proof),
+                  }));
+                } else if (runner === 'running' && handle.version === 1) {
+                  const paneId = handle.target.paneId;
+                  await this.patchRecord(runId, (park) => ({
+                    ...park,
+                    reloadTier: park.reloadTier ?? 'warm-session',
+                    recoveryProof: {
+                      sessionId: handle.sessionId,
+                      live: true,
+                      acknowledgement: {
+                        kind: 'adopted',
+                        source: 'runner-session-binding',
+                        reason: `the live worker on pane ${paneId} owns this run's persisted session`,
+                      },
+                      acceptedAt: this.deps.now(),
+                    },
+                  }));
+                } else {
+                  throw new Error('runner residual state is unknown; refusing an ambiguous reload');
+                }
               }
               if (freedSlot) {
                 await this.completeRestoreStage(runId, restoreOperationId, 'reload');
@@ -3958,8 +4213,12 @@ export class MachineParkingService {
             restorePending: undefined,
             restoreQueueItemId: undefined,
             restoreTrigger: undefined,
+            detachedCiWatch: false,
           }),
     }));
+    if (!failed) {
+      this.deps.setRunDetachedCiWatch?.(runId, false);
+    }
     // The obligation ends here and nowhere earlier: `slotFreedAt` and the
     // write-ahead marker both say "this record owes freed-slot stages", and a
     // restore that settles `partial` still owes them.
@@ -4094,7 +4353,7 @@ export class MachineParkingService {
     statusById: Map<string, SlotResource['status']> | null,
   ): Promise<boolean> {
     const retained = record.resourceManifest.resources.filter(
-      (resource) => resource.releaseEffect === 'retain',
+      (resource) => resource.releaseEffect === 'retain' && !resource.warmAffinityRetained,
     );
     if (retained.length === 0) return true;
     if (!statusById) return false;
@@ -4804,6 +5063,7 @@ export function buildMachineParkingContinuationPrompt(
   record: MachineParkRecord,
 ): string {
   const step = record.prePauseCurrentStep;
+  const delta = record.detachedWatchDelta;
   return [
     `Continue Farmslot run ${run.id} after machine restore.`,
     `Project: ${run.project}`,
@@ -4814,6 +5074,12 @@ export function buildMachineParkingContinuationPrompt(
     `Prior step: ${step ? `${step.name} (index ${step.index})` : 'monitoring state'}`,
     ...(run.taskFile ? [`Task file: ${run.taskFile}`] : []),
     `Restore operation: ${record.operationId}`,
+    ...(delta
+      ? [
+          `Wakeup delta (${delta.kind} at ${delta.detectedAt}): ${delta.summary}`,
+          ...(delta.details ? [`Delta details:\n${delta.details}`] : []),
+        ]
+      : []),
     'Resume the persisted session from that monitoring step. Do not start a fresh run or repeat completed work.',
   ].join('\n');
 }

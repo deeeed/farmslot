@@ -1,6 +1,7 @@
 import {
   adoptedPublicationTarget,
   Events,
+  isSlotFreedByPark,
   type Run,
   type RunCreateParams,
   type RunStatus,
@@ -124,9 +125,6 @@ export async function executeCIWatchStep(
       outputs,
     };
   }
-  // ADR-054: waiting on CI is a durable operator wait; the gate choice the
-  // operator made for this wait still governs it.
-  await reconcileRunPosture({ runId, boundary: 'operator-wait' });
   const artifactOnly = isArtifactOnlyRun(current);
   if (isNoCodeTerminalDisposition(current.metrics.disposition)) {
     console.log(
@@ -311,12 +309,40 @@ export async function executeCIWatchStep(
     };
   }
 
+  // ADR-054 + ADR-075: waiting on CI is a durable operator wait. Run posture
+  // reconciliation after PR linkage is verified so `free-slot` parking captures
+  // the linked PR number and hands off to detached CI watching with 0 slots held.
+  await reconcileRunPosture({ runId, boundary: 'operator-wait' });
+  const afterPosture = getRun(runId);
+  if (!afterPosture || afterPosture.status === 'paused' || isSlotFreedByPark(afterPosture)) {
+    return {
+      inputs,
+      outputs: {
+        detachedCiWatch: Boolean(afterPosture?.park?.detachedCiWatch),
+        phase: 'watching',
+      },
+    };
+  }
+
   const controller = new AbortController();
   activeMonitors.set(runId, controller);
   let outcome: CIOutcome;
   try {
     // Retained decisions remain history; this session's monitor observation governs chaining.
     outcome = await monitorCI(runId, current.prNumber, ciRepo, controller.signal);
+
+    // If a release park aborted the in-slot CI monitor to hand off to detached
+    // CI watching, exit cleanly without marking the run terminal or tearing down.
+    const afterMonitor = getRun(runId);
+    if (!afterMonitor || afterMonitor.status === 'paused' || isSlotFreedByPark(afterMonitor)) {
+      return {
+        inputs,
+        outputs: {
+          detachedCiWatch: Boolean(afterMonitor?.park?.detachedCiWatch),
+          phase: 'watching',
+        },
+      };
+    }
 
     console.log(`[run-engine] run ${runId.slice(0, 8)} — CI outcome: ${outcome.result}`);
 

@@ -22,9 +22,13 @@ import {
   type RuntimePostureStatusResult,
 } from '@farmslot/protocol';
 
-import { countProjectActiveSlotsOnMachine } from '../backlog/dispatch-queue.js';
+import {
+  countProjectActiveSlotsOnMachine,
+  hasQueuedSameProjectWork,
+} from '../backlog/dispatch-queue.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { assertTargetInInventory } from '../fleet/device-inventory.js';
+import { readMachinePressure } from '../fleet/pressure-read.js';
 import { loadFleetStatus } from '../fleet/state.js';
 import { machineParkingService } from '../machine-parking/service.js';
 import { getRun, updateRun } from '../runs/store.js';
@@ -68,6 +72,15 @@ const reconciler = new RunResourcePostureReconciler({
     if (!slot) return undefined;
     const count = countProjectActiveSlotsOnMachine(fleet.slots, project, slot.machine);
     return count > 0 ? count : undefined;
+  },
+  hasQueuedSameProjectWork: (project, machine, excludeRunId) =>
+    hasQueuedSameProjectWork(project, machine, excludeRunId),
+  pressureForMachine: async (machine) => {
+    try {
+      return await readMachinePressure(machine);
+    } catch {
+      return undefined;
+    }
   },
   parkPreview: (params) => machineParkingService.preview(params),
   parkExecute: (params) => machineParkingService.execute(params),

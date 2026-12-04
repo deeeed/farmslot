@@ -24,6 +24,20 @@ export type QueueRestoreTrigger =
   | 'manual'
   | 'upstream-unblocked';
 
+export interface QueueVerifiedAttestationReceipt {
+  approver: import('./run-gate-readiness.js').EvidenceAttestationApprover;
+  actionId: string;
+  decisionId: string;
+  packageHash: string;
+  authorizedAt: string;
+  /** Authenticated human principal captured when publishing with accepted findings or attestation. */
+  publicationPrincipal?: {
+    id: string;
+    displayName: string;
+    subjectKind: import('../rpc/principal.js').Principal['subject']['type'];
+  };
+}
+
 export interface QueuePendingDecisionResolution {
   decisionId: string;
   actionId: string;
@@ -33,6 +47,12 @@ export interface QueuePendingDecisionResolution {
   selectionData?: Record<string, unknown>;
   triageAssessmentId?: string;
   resourcePosture?: import('./resource-posture.js').ResourcePostureGateChoice;
+  /**
+   * Gateway-owned attestation authorization receipt verified live during the
+   * authenticated `run.resolveDecision` RPC before queuing a deferred restore
+   * (ADR-075 Phase 2). Never accepted from external RPC callers.
+   */
+  verifiedAttestationReceipt?: QueueVerifiedAttestationReceipt;
 }
 
 export interface EvalQueueCell {

@@ -22,9 +22,11 @@
  * definitions the Gateway acts on rather than approximations of them.
  */
 import {
+  type DetachedWatchDelta,
   MACHINE_PARK_RESTORE_STAGES,
   type MachineParkPhase,
   type MachineParkRecord,
+  type MachineParkReloadTier,
   type MachineParkRestoreRefusal,
   type MachineParkRestoreStage,
   type MachineParkSlotDisposition,
@@ -301,6 +303,12 @@ export interface GateParkView {
   restorePending?: boolean;
   /** Queue item id tracking the deferred restore, when queued. */
   restoreQueueItemId?: string;
+  /** True when the parked run is being watched for CI/PR updates off-slot (0 slots held). */
+  detachedCiWatch?: boolean;
+  /** Latest actionable CI failure or review feedback observed while parked off-slot. */
+  detachedWatchDelta?: DetachedWatchDelta;
+  /** Tier used to reload the worker during restore (`'warm-session'` vs `'cold-continuation'`). */
+  reloadTier?: MachineParkReloadTier;
   /** How the last restore proved the worker back, once one did. */
   workerProof?: GateParkWorkerProofView;
 }
@@ -421,6 +429,9 @@ export function gateParkView(
     ...(park.restoreRefusal ? { refusal: park.restoreRefusal } : {}),
     ...(park.restorePending ? { restorePending: true } : {}),
     ...(park.restoreQueueItemId ? { restoreQueueItemId: park.restoreQueueItemId } : {}),
+    ...(park.detachedCiWatch ? { detachedCiWatch: true } : {}),
+    ...(park.detachedWatchDelta ? { detachedWatchDelta: park.detachedWatchDelta } : {}),
+    ...(park.reloadTier ? { reloadTier: park.reloadTier } : {}),
     ...(proof
       ? {
           workerProof: {

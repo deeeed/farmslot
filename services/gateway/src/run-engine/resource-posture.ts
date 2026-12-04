@@ -22,16 +22,22 @@ import {
   CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,
   type EffectiveWaitPolicyInput,
   type EffectiveWaitPolicyResolution,
+  isHostPressureElevated,
   resolveEffectiveWaitPolicy,
   type ResourcePostureRequest,
   type RunResourcePostureReconciler,
+  shouldRetainWarmInfraForSameProject,
+  type WarmInfraAffinityInput,
 } from '../runtime-capabilities/posture.js';
 
 export {
   CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,
   type EffectiveWaitPolicyInput,
   type EffectiveWaitPolicyResolution,
+  isHostPressureElevated,
   resolveEffectiveWaitPolicy,
+  shouldRetainWarmInfraForSameProject,
+  type WarmInfraAffinityInput,
 };
 
 export const RUN_POSTURE_BOUNDARIES = [
