@@ -541,5 +541,45 @@ describe('farmslot_mark argv validation, trust gates, and shell-injection refusa
       `No task mark runner found (${path.join(taskDir, 'mark')}, farmslot-agent, or mm-harness). Initialize a task via MetaMask skills (recipe-cook) or install @farmslot/agent-runtime.`,
     );
     assert.doesNotMatch(result.stderr, /ENOENT/);
+
+    // Relative binary paths resolve against options.cwd rather than process.cwd().
+    const relBinDir = path.join(repoDir, 'bin');
+    fs.mkdirSync(relBinDir);
+    const relHarness = path.join(relBinDir, 'mm-harness');
+    fs.writeFileSync(
+      relHarness,
+      `#!${process.execPath}\nconsole.log('REL_HARNESS_OK:' + process.argv.slice(2).join('|'));\n`,
+      { mode: 0o755 },
+    );
+    const relResolved = resolveMarkExecutable(
+      { subcommand: 'start' },
+      {
+        cwd: repoDir,
+        env: { FARMSLOT_TASK_DIR: taskDir, PATH: '' },
+        agentBinary: './bin/missing-agent',
+        harnessBinary: './bin/mm-harness',
+      },
+    );
+    assert.equal(relResolved.source, 'mm-harness');
+    assert.equal(relResolved.command, './bin/mm-harness');
+
+    // An existing executable with a broken shebang surfaces the real ENOENT instead of "No task mark runner found".
+    const brokenShebang = path.join(relBinDir, 'broken-harness');
+    fs.writeFileSync(brokenShebang, '#!/nonexistent-farmslot-interpreter\necho hi\n', {
+      mode: 0o755,
+    });
+    await assert.rejects(
+      () =>
+        runMarkCommand(
+          { subcommand: 'start' },
+          {
+            cwd: repoDir,
+            env: { FARMSLOT_TASK_DIR: taskDir, PATH: '' },
+            agentBinary: '/nonexistent/farmslot-agent',
+            harnessBinary: brokenShebang,
+          },
+        ),
+      (error: NodeJS.ErrnoException) => error.code === 'ENOENT',
+    );
   });
 });

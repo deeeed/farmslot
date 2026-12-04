@@ -244,6 +244,7 @@ describe('farmslotPiExtension wiring and hooks', () => {
     assert.ok(Buffer.byteLength(anchor, 'utf8') < 2048);
     assert.match(anchor, /Add pi extension/);
     assert.match(anchor, /#2 Implement tools/);
+    assert.match(anchor, /prefer the farmslot_mark tool; never hand-edit SIGNAL\.json/);
     assert.deepEqual(promptEvent.systemPromptOptions.promptGuidelines, [MARK_PROMPT_GUIDELINE]);
     assert.equal(statuses[statuses.length - 1]?.text, 'farmslot 1/2');
 

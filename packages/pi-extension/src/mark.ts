@@ -307,6 +307,8 @@ function isContainedRegularFile(rootDir: string, candidate: string): boolean {
   }
 }
 
+const WIN32_SHELL_FREE_EXTS = new Set(['.exe', '.com']);
+
 function isExecutableFile(candidate: string): boolean {
   try {
     const stat = fs.statSync(candidate);
@@ -320,21 +322,30 @@ function isExecutableFile(candidate: string): boolean {
   }
 }
 
-function isBinaryAvailable(binary: string, env: EnvRecord): boolean {
+function isExistingDirectory(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isBinaryAvailable(binary: string, env: EnvRecord, cwd: string): boolean {
   if (!binary) return false;
   if (binary.includes('/') || binary.includes('\\') || path.isAbsolute(binary)) {
-    return isExecutableFile(binary);
+    return isExecutableFile(path.resolve(cwd, binary));
   }
   const rawPath = env.PATH ?? env.Path ?? '';
   if (!rawPath) return false;
   const dirs = rawPath.split(path.delimiter).filter((dir) => dir.length > 0);
+  // On Windows, `spawn(..., { shell: false })` rejects `.cmd`/`.bat` shims (CVE-2024-27980),
+  // so only probe directly executable `.exe`/`.com` binaries.
+  const winExts = (env.PATHEXT ?? '.COM;.EXE')
+    .split(';')
+    .map((ext) => ext.trim())
+    .filter((ext) => WIN32_SHELL_FREE_EXTS.has(ext.toLowerCase()));
   const exts =
-    process.platform === 'win32'
-      ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
-          .split(';')
-          .map((ext) => ext.trim())
-          .filter(Boolean)
-      : [''];
+    process.platform === 'win32' ? (winExts.length > 0 ? winExts : ['.EXE', '.COM']) : [''];
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate =
@@ -345,6 +356,16 @@ function isBinaryAvailable(binary: string, env: EnvRecord): boolean {
     }
   }
   return false;
+}
+
+function isMissingBinaryEnoent(
+  invocation: ResolvedMarkInvocation,
+  childEnv: NodeJS.ProcessEnv,
+): boolean {
+  if (!isExistingDirectory(invocation.cwd)) {
+    return false;
+  }
+  return !isBinaryAvailable(invocation.command, childEnv, invocation.cwd);
 }
 
 function formatMissingRunnerMessage(taskDir: string): string {
@@ -428,7 +449,7 @@ export function resolveMarkExecutable(
   const agentBinary = options.agentBinary?.trim() || 'farmslot-agent';
   const harnessBinary = options.harnessBinary?.trim() || 'mm-harness';
 
-  if (isBinaryAvailable(agentBinary, env)) {
+  if (isBinaryAvailable(agentBinary, env, options.cwd)) {
     return {
       command: agentBinary,
       args: ['mark', taskDir, ...argv],
@@ -438,7 +459,7 @@ export function resolveMarkExecutable(
     };
   }
 
-  if (isBinaryAvailable(harnessBinary, env)) {
+  if (isBinaryAvailable(harnessBinary, env, options.cwd)) {
     return {
       command: harnessBinary,
       args: ['checklist', 'mark', taskDir, ...argv],
@@ -654,7 +675,7 @@ export async function runMarkCommand(
     return primaryOutcome.result;
   }
 
-  if (invocation.source === 'farmslot-agent') {
+  if (invocation.source === 'farmslot-agent' && isMissingBinaryEnoent(invocation, childEnv)) {
     const harnessBinary = options.harnessBinary?.trim() || 'mm-harness';
     const fallbackInvocation: ResolvedMarkInvocation = {
       command: harnessBinary,
@@ -666,6 +687,9 @@ export async function runMarkCommand(
     const fallbackOutcome = await spawnMarkInvocation(fallbackInvocation, childEnv, spawnOptions);
     if (fallbackOutcome.kind === 'result') {
       return fallbackOutcome.result;
+    }
+    if (!isMissingBinaryEnoent(fallbackInvocation, childEnv)) {
+      throw fallbackOutcome.error;
     }
     return {
       ok: false,
@@ -679,7 +703,7 @@ export async function runMarkCommand(
     };
   }
 
-  if (invocation.source === 'mm-harness') {
+  if (invocation.source === 'mm-harness' && isMissingBinaryEnoent(invocation, childEnv)) {
     return {
       ok: false,
       exitCode: null,

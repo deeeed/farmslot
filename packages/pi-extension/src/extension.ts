@@ -612,6 +612,8 @@ export function createFarmslotPiExtension(
         }
         return;
       }
+      // `buildTaskAnchor` embeds the mark/SIGNAL.json rule inside the bounded anchor section,
+      // and we also mirror it onto `promptGuidelines` when the host supplies a mutable array.
       event.systemPromptOptions.sections[TASK_ANCHOR_SECTION_KEY] = buildTaskAnchor(
         snapshot,
         maxAnchorBytes,

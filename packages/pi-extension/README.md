@@ -18,7 +18,7 @@ What works out of the box standalone:
 
 - **Live Telemetry Footer:** real-time streaming `tok/s`, per-turn TTFT, context fill % with color rollover thresholds, prompt cache hit %, cumulative session cost, and active tool/file badges (disable anytime with `FARMSLOT_PI_UI=0`).
 - **Active `temp/tasks/` & `recipe-cook` Checklist Widget:** automatically discovers trusted `temp/tasks/<flow>/<slug>/` (including `recipe-cook` / `perps-review-pr`) and `.task/` workspaces and displays a live 2–5 line checklist progress panel.
-- **Compaction Task-Anchor Hook:** preserves your active checklist and signal across compaction and tree navigation — with **zero** task-anchor or mark prompt overhead during ordinary ad-hoc coding outside a task workspace.
+- **Compaction Task-Anchor Hook:** preserves your active checklist and signal across compaction and tree navigation — with no task-anchor or mark-guideline prompt overhead outside a task workspace.
 - **Slash Commands:** `/farmslot-task [on|off|path <dir>|path clear]` to toggle the widget or bind/clear a task path, and `/farmslot-stats` for a live telemetry + task snapshot.
 - **Graceful `farmslot_mark` Fallback:** runs `<taskDir>/mark` when present, falls back to `farmslot-agent mark`, then `mm-harness checklist mark`, and returns a clean actionable message if no mark runner is installed.
 
