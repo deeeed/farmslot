@@ -1,0 +1,1 @@
+- Add the `farmslot-clip` skill documenting how agents share snippets, links, and self-contained sandboxed HTML/SVG/Markdown/image artifacts via `farmslot clip`.

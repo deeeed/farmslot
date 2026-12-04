@@ -438,3 +438,82 @@ test('quiet mode keeps errors, failed/interrupted turns, session.closed, answere
     .map((row) => row.key);
   assert.deepEqual(entryKeys, [1, 3, 4, 5, 6, 7]);
 });
+
+test('quiet mode renders a fresh live pulsing pill beneath an assistant reply when post-reply tools continue running', () => {
+  const liveEvents: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Ship the fix with a subagent' }),
+    event(2, 'tool.started', {
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Read', title: 'Inspect files', kind: 'file-read', status: 'in_progress' },
+    }),
+    event(3, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Read', title: 'Inspect files', kind: 'file-read', status: 'completed' },
+    }),
+    event(4, 'text.delta', {
+      commandId: 'c1',
+      text: 'Launched background subagent to implement and verify.',
+    }),
+    event(5, 'tool.started', {
+      commandId: 'c1',
+      nativeId: 't2',
+      tool: {
+        name: 'Subagent',
+        title: 'Running verification suite',
+        kind: 'command',
+        status: 'in_progress',
+      },
+    }),
+  ];
+
+  const liveRows = nativeTimelineRows(nativeTimeline(liveEvents, { includeThinking: true }));
+  const quietLive = buildNativeDisplayRowsForMode(liveRows, {
+    mode: 'quiet',
+    sessionState: 'running',
+  });
+
+  assert.deepEqual(
+    quietLive.map((row) => (row.kind === 'entry' ? row.row.entry.kind : row.kind)),
+    ['user', 'quiet-turn', 'assistant', 'quiet-turn'],
+  );
+  const beforeReply = quietLive[1];
+  const afterReply = quietLive[3];
+  assert.ok(beforeReply && beforeReply.kind === 'quiet-turn');
+  assert.ok(afterReply && afterReply.kind === 'quiet-turn');
+  assert.equal(beforeReply.streaming, false);
+  assert.equal(beforeReply.toolCount, 1);
+  assert.equal(afterReply.streaming, true);
+  assert.equal(afterReply.toolCount, 1);
+  assert.notEqual(beforeReply.turnKey, afterReply.turnKey);
+  assert.equal(afterReply.label, 'Working · Running verification suite…');
+
+  // Once the post-reply tool and turn finish, both pills settle cleanly without losing order.
+  const settledEvents: NativeSessionEvent[] = [
+    ...liveEvents,
+    event(6, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: 't2',
+      tool: {
+        name: 'Subagent',
+        title: 'Running verification suite',
+        kind: 'command',
+        status: 'completed',
+      },
+    }),
+    event(7, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+  ];
+  const settledRows = nativeTimelineRows(nativeTimeline(settledEvents, { includeThinking: true }));
+  const quietSettled = buildNativeDisplayRowsForMode(settledRows, {
+    mode: 'quiet',
+    sessionState: 'idle',
+  });
+  assert.deepEqual(
+    quietSettled.map((row) => (row.kind === 'entry' ? row.row.entry.kind : row.kind)),
+    ['user', 'quiet-turn', 'assistant', 'quiet-turn'],
+  );
+  const settledAfter = quietSettled[3];
+  assert.ok(settledAfter && settledAfter.kind === 'quiet-turn');
+  assert.equal(settledAfter.streaming, false);
+});

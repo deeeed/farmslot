@@ -49,7 +49,8 @@ export type GatewayHttpResource =
   | 'run-artifact'
   | 'copilot-artifact'
   | 'metrics'
-  | 'voice-transcribe';
+  | 'voice-transcribe'
+  | 'clip';
 
 type GatewayIngressRequest =
   | { kind: 'method'; method: string }

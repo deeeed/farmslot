@@ -83,6 +83,7 @@ import './finetune/finetune-page.js';
 import './device-grid/device-grid.js';
 import './chat/chat-panel.js';
 import './config/config-panel.js';
+import './clipboard/clipboard-panel.js';
 import './doctor/gateway-doctor.js';
 
 import {
@@ -1005,6 +1006,7 @@ export class FarmApp extends LitElement {
       'prs',
       'decisions',
       'runs',
+      'clipboard',
       'evals',
       'finetune',
       'intelligence',
@@ -2302,6 +2304,8 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         ></decision-inbox>`;
       case 'runs':
         return html`<run-list></run-list>`;
+      case 'clipboard':
+        return html`<clipboard-panel></clipboard-panel>`;
       case 'run':
         return html`<run-detail .runId=${this.runParam}></run-detail>`;
       case 'family':

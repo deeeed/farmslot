@@ -19,6 +19,7 @@ export const GATEWAY_HTTP_METHODS = [
   'http.file',
   'http.run-artifact',
   'http.copilot-artifact',
+  'http.clip',
   'http.voice-transcribe',
   'http.webhook-github',
   'http.webhook-jira',

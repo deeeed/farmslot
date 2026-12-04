@@ -1,0 +1,1 @@
+- Add repeatable `--slots <N|project=N>` and `--active-slots <N|project=N>` options to `farmslot project add` so operators can override per-project slot counts (`1..32`) and register extra slots parked with `enabled: false`.

@@ -82,6 +82,9 @@ export default defineConfig({
       '/api': {
         target: gatewayTarget,
       },
+      '/clips': {
+        target: gatewayTarget,
+      },
     },
   },
   build: {

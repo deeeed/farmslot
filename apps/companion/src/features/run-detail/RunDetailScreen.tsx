@@ -50,6 +50,11 @@ import { gateReviewHref } from '../../lib/gate-review';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
 import { getResourceCache } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
+import {
+  archiveCompanionRun,
+  canArchiveCompanionRun,
+  runArchiveConfirmationCopy,
+} from '../../lib/run-archive';
 import { assertNativeRunReady, retryNativeRuns } from '../../lib/run-collections';
 import { runWorkspaceDiffValue, selectSlotCompareTarget } from '../../lib/slot-workspace';
 import {
@@ -228,6 +233,7 @@ export default function RunDetailScreen() {
     null;
   const [expandedStep, setExpandedStep] = useViewChoice(viewTextField('step'));
   const [replayingStepName, setReplayingStepName] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState(false);
   const requestedArtifactPath = Array.isArray(artifact) ? (artifact[0] ?? '') : (artifact ?? '');
   const workspaceRouteContext = useMemo(
     () =>
@@ -343,6 +349,7 @@ export default function RunDetailScreen() {
   useEffect(() => {
     setError(null);
     setReplayingStepName(null);
+    setArchiving(false);
   }, [resolvedRunId, profileId, authorityEpoch]);
 
   const goBackOrRuns = useCallback(() => {
@@ -397,6 +404,38 @@ export default function RunDetailScreen() {
     },
     [replayStep, run],
   );
+
+  const archiveRun = useCallback(async () => {
+    if (!client || !run || archiving) return;
+    const isCurrent = currentFarmConnection(client);
+    if (!isCurrent()) return;
+    setArchiving(true);
+    setError(null);
+    try {
+      assertNativeRunReady(run.id, run);
+      await archiveCompanionRun(client, run.id);
+      if (!isCurrent()) return;
+      void retryNativeRuns().catch(() => undefined);
+      goBackOrRuns();
+    } catch (err) {
+      if (isCurrent()) setError(`Failed to archive run: ${(err as Error).message}`);
+    } finally {
+      if (isCurrent()) setArchiving(false);
+    }
+  }, [archiving, client, goBackOrRuns, run]);
+
+  const confirmArchiveRun = useCallback(() => {
+    if (!run || archiving) return;
+    const copy = runArchiveConfirmationCopy(run);
+    Alert.alert(copy.title, copy.message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Archive',
+        style: 'destructive',
+        onPress: () => void archiveRun(),
+      },
+    ]);
+  }, [archiveRun, archiving, run]);
 
   const openFailedStepDiagnosis = useCallback(
     (step: RunStep) => {
@@ -673,6 +712,7 @@ export default function RunDetailScreen() {
 
   const reviewStatus = humanGateBlockingReason(run);
   const terminal = runTerminalView(run);
+  const canArchive = canArchiveCompanionRun(run, runActionable && Boolean(client));
 
   return (
     <View style={baseStyles.container}>
@@ -707,6 +747,8 @@ export default function RunDetailScreen() {
               ),
             )
           }
+          onArchive={canArchive ? confirmArchiveRun : undefined}
+          archiving={archiving}
         >
           {cancelledSlot ? (
             <CancelledRunSlotRelease
@@ -719,6 +761,11 @@ export default function RunDetailScreen() {
             />
           ) : null}
         </RunDetailHeaderCard>
+        {actionError ? (
+          <Text testID="companion-run-action-error" style={styles.errorText}>
+            {actionError}
+          </Text>
+        ) : null}
         <RunCostCard run={run} />
 
         {reviewStatus ? (
@@ -1245,7 +1292,7 @@ export default function RunDetailScreen() {
           </View>
         ) : null}
 
-        {error && <Text style={styles.errorText}>{error}</Text>}
+        {error && error !== actionError && <Text style={styles.errorText}>{error}</Text>}
 
         {/* Metrics */}
         {reviewPackageActiveTab === 'timeline' ? (

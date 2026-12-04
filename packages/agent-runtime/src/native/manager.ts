@@ -2510,10 +2510,12 @@ export class NativeSessionManager {
   }
 
   /**
-   * Adds the message to the running turn when the runner can take it there: the adapter steers,
-   * a turn runs, no request is pending and no submission is in flight. Otherwise it is an
+   * Steers a running turn. Runners with native mid-turn steer (`capabilities.steer`) receive the
+   * message directly into the running turn; runners that support interruption only
+   * (`capabilities.interrupt`) durably queue the message with `steered: true` (drained ahead of
+   * ordinary queued input) and interrupt the active turn so it runs next. Otherwise it is an
    * ordinary send. The intent is journaled before the runner write, like any submission; a
-   * refusal fails the command and nothing is resent. It completes with the turn it joined.
+   * refusal fails the command and nothing is resent.
    */
   async steer(
     owner: string,
@@ -2525,10 +2527,12 @@ export class NativeSessionManager {
     const record = this.owned(owner, id);
     const adapter = record.adapter;
     const normalizedAttachments = attachments?.length ? attachments : undefined;
+    const nativeSteer = Boolean(adapter?.steer && record.info.capabilities.steer);
+    const interruptSteer =
+      !nativeSteer && Boolean(adapter?.interrupt && record.info.capabilities.interrupt);
     if (
       record.commands.has(commandId) ||
-      !adapter?.steer ||
-      !record.info.capabilities.steer ||
+      (!nativeSteer && !interruptSteer) ||
       record.info.state !== 'running' ||
       record.pendingRequests.size ||
       record.sending
@@ -2538,7 +2542,55 @@ export class NativeSessionManager {
     // no session running, and steering needs a running one.
     this.assertAdmissionOpen();
     this.assertAccountCurrent(record);
+    if (
+      record.compacting ||
+      record.info.contextCompactions?.some((row) => ['pending', 'unconfirmed'].includes(row.status))
+    )
+      throw new Error('Context compaction is unconfirmed; task input remains fenced');
     const resolvedAttachments = this.resolveTurnAttachments(record, normalizedAttachments);
+    if (interruptSteer) {
+      const queued: StoredCommand = {
+        text,
+        ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
+        commandId,
+        generation: record.info.generation,
+        state: 'pending',
+        queued: true,
+        submitted: false,
+        accepted: false,
+        steered: true,
+        leaseId: record.info.workerLeaseId,
+      };
+      // Durable before interrupting so a crash or disconnect never loses the steered message.
+      record.commands.set(commandId, queued);
+      this.persist(record);
+      try {
+        await adapter!.interrupt();
+      } catch (error) {
+        // If the active turn ended cleanly in the race window, drain the queued steered input now.
+        if (this.sessions.get(record.info.id)?.info.state === 'idle') {
+          this.scheduleQueuedInput(record);
+        } else {
+          // Mark an unsubmitted queued command failed in the append-only journal so
+          // scheduleQueuedInput never drains it and a client retry never creates duplicates.
+          if (queued.queued && !queued.submitted && record.commands.get(commandId) === queued) {
+            queued.queued = false;
+            queued.state = 'failed';
+            queued.outcome = 'failed';
+            this.persist(record);
+          }
+          throw error;
+        }
+      }
+      return {
+        commandId,
+        queued: true,
+        state: queued.state,
+        submitted: queued.submitted,
+        accepted: queued.accepted,
+        steered: true,
+      };
+    }
     const command: StoredCommand = {
       text,
       ...(normalizedAttachments ? { attachments: normalizedAttachments } : {}),
@@ -2561,7 +2613,7 @@ export class NativeSessionManager {
       ...(publicAttachments ? { attachments: publicAttachments } : {}),
     });
     try {
-      await adapter.steer(text, commandId, resolvedAttachments);
+      await adapter!.steer!(text, commandId, resolvedAttachments);
     } catch (error) {
       // Only a refusal proves the runner did not take it; a lost reply (exit, timeout) may have.
       const refused = error instanceof NativeRequestRefused;
@@ -2685,9 +2737,11 @@ export class NativeSessionManager {
         )
       )
         return;
-      const next = [...record.commands.values()].find(
+      const queuedCommands = [...record.commands.values()].filter(
         (command) => command.queued && command.generation === record.info.generation,
       );
+      // Interrupt-backed steered commands jump ahead of ordinary queued follow-ups (FIFO within each).
+      const next = queuedCommands.find((command) => command.steered) ?? queuedCommands[0];
       if (!next) return;
       let resolvedAttachments: NativeAdapterAttachment[] | undefined;
       try {

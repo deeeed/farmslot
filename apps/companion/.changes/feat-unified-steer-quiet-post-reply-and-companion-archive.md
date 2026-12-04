@@ -1,0 +1,1 @@
+- Unify Steer + Queue across all interruptible runners with 1-tap Steer on queued messages, show a live quiet-mode activity pill below assistant replies when post-reply tools continue running, and add confirmed Run Archive actions on Run Detail and Active Runs cards.

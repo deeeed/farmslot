@@ -1538,6 +1538,14 @@ export const nativeSessionStyles = css`
     font-size: 11px;
     flex-shrink: 0;
   }
+  .queued-steer {
+    padding: 2px 7px;
+    font-size: 11px;
+    flex-shrink: 0;
+    border-color: rgba(99, 102, 241, 0.55);
+    background: rgba(99, 102, 241, 0.22);
+    color: ${unsafeCSS(colors.accentHover)};
+  }
   .queued-cancel {
     padding: 2px 7px;
     font-size: 11px;

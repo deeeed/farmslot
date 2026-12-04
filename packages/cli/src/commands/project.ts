@@ -13,6 +13,8 @@ interface ProjectAddCliOptions {
   // defaulting to `true`. There is no `noSetup` property — read `setup` instead.
   setup?: boolean;
   project?: string[];
+  slots?: string[];
+  activeSlots?: string[];
   adopt?: string[];
   reference?: string;
 }
@@ -28,6 +30,16 @@ export function registerProjectCommand(program: Command): void {
     .argument('<source>', 'pack directory or git URL containing pack.json')
     .option('--no-setup', 'Register/clone/sync fixtures only; defer setup/build/preflight')
     .option('--project <name>', 'Only add/repair one project from the pack (repeatable)', collect)
+    .option(
+      '--slots <spec>',
+      'Override slot count per project: <N> (single project) or <project=N> (1..32, repeatable)',
+      collect,
+    )
+    .option(
+      '--active-slots <spec>',
+      'Limit initially enabled slots per project: <N> or <project=N> (0..slots, repeatable); extra slots get enabled: false',
+      collect,
+    )
     .option(
       '--adopt <dir>',
       'Register an existing checkout as slot 1 of the project whose repo_url its origin tracks (repeatable)',
@@ -69,6 +81,8 @@ export function registerProjectCommand(program: Command): void {
             // undefined, so --no-setup was silently ignored and setup always ran.)
             noSetup: opts.setup === false,
             projects: opts.project,
+            slots: opts.slots,
+            activeSlots: opts.activeSlots,
             adopt: opts.adopt,
             reference: opts.reference,
           },

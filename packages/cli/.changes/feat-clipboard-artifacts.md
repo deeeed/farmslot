@@ -1,0 +1,1 @@
+- Extend `farmslot clip` with `--file`, `--slug`, repeatable `--tag`, `--source`, and `--source-kind`, automatic lane/session attribution, and gateway viewer URL output (`url` in `--json`) for clipped artifacts.

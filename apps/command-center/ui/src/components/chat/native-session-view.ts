@@ -4703,6 +4703,11 @@ ${JSON.stringify(
                       onCancel: (item) => {
                         void this.cancelQueuedFollowUp(item);
                       },
+                      onSteer: canStop
+                        ? () => {
+                            void this.sessionAction(Methods.NATIVE_SESSION_INTERRUPT);
+                          }
+                        : undefined,
                     })}
                     ${composerState.showInterruptUnavailableNote
                       ? html`<p class="composer-note" data-testid="native-interrupt-unavailable">

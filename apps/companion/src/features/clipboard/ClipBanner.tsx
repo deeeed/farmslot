@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Clip } from '@farmslot/protocol';
+import { type Clip, clipArtifactShortBadge } from '@farmslot/protocol';
 
 import { openResolvedClipLink, resolveActionableClipLink } from '../../lib/clip-link';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
@@ -32,15 +32,27 @@ export function ClipBannerCard({
   onOpenClipboard: () => void;
   onOpenLink: (text: string) => void;
 }) {
-  const actionable = resolveActionableClipLink(clip.text);
-  const title =
-    actionable?.kind === 'in-app'
+  const isArtifact = clip.kind === 'artifact' && Boolean(clip.artifact);
+  const actionable = isArtifact ? undefined : resolveActionableClipLink(clip.text);
+  const title = isArtifact
+    ? 'New artifact'
+    : actionable?.kind === 'in-app'
       ? 'New Farmslot link'
       : clip.kind === 'link' || actionable
         ? 'New link'
         : 'New clip';
-  const primaryText = clip.label ?? actionable?.subtitle ?? clip.text;
-  const secondaryText = clip.label && actionable ? actionable.subtitle : undefined;
+  const primaryText =
+    clip.label ??
+    (isArtifact ? clip.artifact?.fileName : undefined) ??
+    actionable?.subtitle ??
+    clip.text;
+  const secondaryText = isArtifact
+    ? [clipArtifactShortBadge(clip.artifact!.contentType), clip.source ?? clip.principalId]
+        .filter(Boolean)
+        .join(' · ')
+    : clip.label && actionable
+      ? actionable.subtitle
+      : undefined;
 
   return (
     <View testID="clip-banner" style={[styles.banner, { top: topOffset }]}>

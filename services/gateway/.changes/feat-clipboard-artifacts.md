@@ -1,0 +1,1 @@
+- Persist farm clipboard entries and artifact blobs on disk under `FarmPaths` (`clips/` with `0700`/`0600` permissions, atomic writes, slug in-place updates, and eviction blob cleanup) and add authenticated, strictly sandboxed HTTP routes (`/api/clips/:idOrSlug/content`, `/api/clips/:idOrSlug/grant`, and `/clips/:idOrSlug`).
