@@ -22,17 +22,17 @@ export const EXECUTION_PLAN_TABS: readonly ExecutionPlanTabItem[] = [
   { id: 'ideas', label: 'Ideas' },
 ];
 
-export const OVERNIGHT_MODE_STORAGE_KEY = 'farmslot:plan-overnight-mode';
+export const AFK_MODE_STORAGE_KEY = 'farmslot:plan-afk-mode';
 
 export function isExecutionPlanTab(value: string | null | undefined): value is ExecutionPlanTab {
   return value === 'queue' || value === 'graph' || value === 'ideas';
 }
 
-export function parseOvernightModePreference(raw: string | null | undefined): boolean {
+export function parseAfkModePreference(raw: string | null | undefined): boolean {
   return raw === '1' || raw === 'true';
 }
 
-export function serializeOvernightModePreference(enabled: boolean): string {
+export function serializeAfkModePreference(enabled: boolean): string {
   return enabled ? '1' : '0';
 }
 

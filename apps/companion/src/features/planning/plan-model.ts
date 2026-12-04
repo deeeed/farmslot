@@ -19,13 +19,13 @@ export const PLAN_SEGMENTS: readonly PlanSegmentOption[] = [
   { id: 'ideas', label: 'Ideas' },
 ];
 
-export const COMPANION_OVERNIGHT_MODE_KEY = '@farmslot:planOvernightMode';
+export const COMPANION_AFK_MODE_KEY = '@farmslot:planAfkMode';
 
-export function parseCompanionOvernightMode(raw: string | null | undefined): boolean {
+export function parseCompanionAfkMode(raw: string | null | undefined): boolean {
   return raw === '1' || raw === 'true';
 }
 
-export function serializeCompanionOvernightMode(enabled: boolean): string {
+export function serializeCompanionAfkMode(enabled: boolean): string {
   return enabled ? '1' : '0';
 }
 

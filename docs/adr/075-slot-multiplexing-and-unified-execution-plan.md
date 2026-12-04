@@ -62,7 +62,7 @@ Extend [ADR-054](054-run-resource-posture.md) `free-slot` parking beyond `HUMAN_
   2. Pin that commit under `refs/farmslot/parked-wip/<runId>` (covered by existing parked-ref retention) and record `{ wipRef, wipSha, baseSha }` inside `run.park.preservedWorkspace`.
   3. Clean the working tree and detach HEAD cleanly so the slot is immediately dispatchable.
   4. On restore, check out the branch tip, verify `baseSha === HEAD`, and re-apply the WIP tree cleanly (`git read-tree` / `git checkout <wipSha> -- .` without creating a stray commit on the user branch). If the branch tip diverged externally, fail closed with an explicit conflict status instead of silently discarding work.
-- **Constrained-machine default posture:** When a project has `<= 2` active slots configured on the target machine (or when **Overnight Mode** is enabled on a batch/graph), the effective default `waitPolicy` resolves to `'free-slot'` unless explicitly overridden by the operator or project policy to `'keep-for-validation'`.
+- **Constrained-machine default posture:** When a project has `<= 2` active slots configured on the target machine (or when **AFK Mode** is enabled on a batch/graph), the effective default `waitPolicy` resolves to `'free-slot'` unless explicitly overridden by the operator or project policy to `'keep-for-validation'`.
 - **Warm-infra affinity across consecutive same-project runs:** When freeing a slot to immediately dispatch another queued run for the **same project** on that slot, retain warm shared runtime infrastructure (such as an already-booted simulator or pre-warmed dev server) where safe, while still shedding heavy runtimes when switching projects, hitting memory pressure, or going idle.
 
 ### 2. First-Class `restore-pending` Priority Lane in the Dispatch Queue
@@ -118,13 +118,13 @@ Replace the fragmented 4-screen Alpha experience (`Roadmap` + `Backlog` + `Graph
      - **Active Slots** (`1/1 Mobile`, `1/1 Extension`, plus off-slot static reviews)
      - **Next Up** (`Restore Pending` shown first, then `Queued`)
      - **Parked (0 slots used)** (`Waiting on CI`, `Needs Decision`, `Paused`)
-   - Includes an explicit **Overnight Mode** preset toggle (`waitPolicy: free-slot`, `onFailure: isolate`, off-slot static reviews).
+   - Includes an explicit **AFK Mode** preset toggle (`waitPolicy: free-slot`, `onFailure: isolate`, off-slot static reviews).
 2. **Three Views Over One Data Model (`Queue` | `Graph` | `Ideas`):**
    - **`Queue` (default):** Prioritized execution list combining `Restore Pending`, `Queued`, `Parked (0 slots)`, and `Ready` items. Supports drag-to-reorder, inline dependency chips (`Waiting on #11700`), and direct enqueueing even for graph-linked items (automatically routing through graph admission rather than bouncing operators to a separate screen).
    - **`Graph` (DAG):** Interactive DAG view over the exact same items with live node state pills (`Running on slot-1`, `Parked · CI watch`, `Restore queued`, `Blocked by upstream`) and inline gate/retry actions.
    - **`Ideas` (Roadmap):** Preserves the [ADR-041](041-roadmap-idea-refinement-layer.md) markdown-backed idea refinement flow (`rough → refined → promoted`) with 1-click **Add to Queue** or **Add to Graph**.
-3. **Morning Digest & Companion Parity:**
-   - Surface a concise **Overnight Digest** summary (PRs opened, reviews posted, runs parked awaiting decision with 1-tap _Approve & Queue Restore_, total spend, zero-OOM pressure summary).
+3. **AFK Digest & Companion Parity:**
+   - Surface a concise **AFK Digest** summary (PRs opened, reviews posted, runs parked awaiting decision with 1-tap _Approve & Queue Restore_, total spend, zero-OOM pressure summary).
    - Promote `Plan` (with `Queue & Parked` default) to a direct first-class destination in Companion rather than burying it under `Advanced → Backlog`.
 
 ## Phased Rollout & Verification Criteria
@@ -144,10 +144,10 @@ Replace the fragmented 4-screen Alpha experience (`Roadmap` + `Backlog` + `Graph
 - Add warm-infra affinity across back-to-back same-project runs on a single slot.
 - **Exit gate:** Live E2E proof of a run parking on CI watch, freeing its slot for a second PR, detecting a simulated CI failure/review comment, and automatically reloading onto the freed slot to finish.
 
-### Phase 3 — Unified `Plan` UI & Single-Laptop Overnight Benchmark
+### Phase 3 — Unified `Plan` UI & Single-Laptop AFK Benchmark
 
-- Graduate `Plan` (`Queue` | `Graph` | `Ideas`) + pinned **Slot Multiplexer Strip** + **Morning Digest** out of Alpha in Command Center and Companion (with zero native Companion deps so it ships via OTA).
-- Record a reproducible **Single-Laptop Overnight Benchmark** (1–2 active slots executing 8–10 mixed PRs, reviews, and stacked follow-ups autonomously with automatic parking/switching/reloading and memory telemetry).
+- Graduate `Plan` (`Queue` | `Graph` | `Ideas`) + pinned **Slot Multiplexer Strip** + **AFK Mode** + **AFK Digest** out of Alpha in Command Center and Companion (with zero native Companion deps so it ships via OTA).
+- Record a reproducible **Single-Laptop AFK Benchmark** (1–2 active slots executing 8–10 mixed PRs, reviews, and stacked follow-ups autonomously with automatic parking/switching/reloading and memory telemetry).
 
 ## Consequences
 

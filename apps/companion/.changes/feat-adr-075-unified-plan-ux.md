@@ -1,1 +1,1 @@
-- Promote unified `Plan` (`Queue` | `Graph` | `Ideas`) to a first-class Companion tab with the Slot Multiplexer Strip, Overnight Mode switch, Overnight Digest card, and 1-tap restore/open actions for 0-slot parked runs (zero native dependencies; ships via OTA).
+- Promote unified `Plan` (`Queue` | `Graph` | `Ideas`) to a first-class Companion tab with the Slot Multiplexer Strip, AFK Mode switch, AFK Digest card, and 1-tap restore/open actions for 0-slot parked runs (zero native dependencies; ships via OTA).

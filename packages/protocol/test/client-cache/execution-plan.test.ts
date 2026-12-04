@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  buildOvernightDigest,
+  AFK_MODE_DEFAULTS,
+  buildAfkDigest,
   buildSlotMultiplexerSummary,
-  OVERNIGHT_MODE_DEFAULTS,
 } from '../../src/client-cache/execution-plan.js';
 import type { QueueItem } from '../../src/contracts/dispatch.js';
 import type { MachineParkRecord, RunStatus } from '../../src/contracts/runs.js';
@@ -97,8 +97,8 @@ function makeQueueItem(overrides: Partial<QueueItem> & { id: string }): QueueIte
   };
 }
 
-test('OVERNIGHT_MODE_DEFAULTS exposes canonical ADR-075 defaults', () => {
-  assert.deepEqual(OVERNIGHT_MODE_DEFAULTS, {
+test('AFK_MODE_DEFAULTS exposes canonical ADR-075 defaults', () => {
+  assert.deepEqual(AFK_MODE_DEFAULTS, {
     waitPolicy: 'free-slot',
     onFailure: 'isolate',
     autoDispatch: true,
@@ -294,7 +294,7 @@ test('buildSlotMultiplexerSummary marks constrainedMachine false when active pro
   assert.equal(summary.constrainedMachine, false);
 });
 
-test('buildOvernightDigest summarizes PRs, reviews, decisions, spend, and pressure health within window', () => {
+test('buildAfkDigest summarizes PRs, reviews, decisions, spend, and pressure health within window', () => {
   const nowMs = Date.parse('2026-12-05T08:00:00.000Z');
   const runs: RunListRow[] = [
     makeRun({
@@ -353,7 +353,7 @@ test('buildOvernightDigest summarizes PRs, reviews, decisions, spend, and pressu
     }),
   ];
 
-  const digest = buildOvernightDigest({ runs, nowMs, windowHours: 14 });
+  const digest = buildAfkDigest({ runs, nowMs, windowHours: 14 });
 
   assert.equal(digest.hasActivity, true);
   assert.equal(digest.windowHours, 14);
@@ -370,14 +370,14 @@ test('buildOvernightDigest summarizes PRs, reviews, decisions, spend, and pressu
   assert.equal(digest.parkedAwaitingDecision[0]?.title, 'Ready to publish PR #702');
 });
 
-test('buildOvernightDigest reports empty state and pressure events accurately', () => {
+test('buildAfkDigest reports empty state and pressure events accurately', () => {
   const nowMs = Date.parse('2026-12-05T08:00:00.000Z');
-  const empty = buildOvernightDigest({ runs: [], nowMs });
+  const empty = buildAfkDigest({ runs: [], nowMs });
   assert.equal(empty.hasActivity, false);
   assert.equal(empty.totalRunsCount, 0);
   assert.equal(empty.cleanRunHealth, '0 pressure stalls');
 
-  const withPressure = buildOvernightDigest({
+  const withPressure = buildAfkDigest({
     runs: [
       makeRun({
         id: 'run-oom',

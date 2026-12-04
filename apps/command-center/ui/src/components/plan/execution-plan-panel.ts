@@ -2,10 +2,10 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type {
+  AfkDigest,
   DispatchQueueListResult,
   FleetStatusResult,
   MachinePauseRestoreResult,
-  OvernightDigest,
   ParkedRunSummary,
   QueueItem,
   RunListResult,
@@ -14,10 +14,10 @@ import type {
   SlotStatus,
 } from '@farmslot/protocol';
 import {
-  buildOvernightDigest,
+  AFK_MODE_DEFAULTS,
+  buildAfkDigest,
   buildSlotMultiplexerSummary,
   Methods,
-  OVERNIGHT_MODE_DEFAULTS,
 } from '@farmslot/protocol';
 
 import '../backlog/backlog-panel.js';
@@ -39,30 +39,30 @@ import { navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
+  AFK_MODE_STORAGE_KEY,
   EXECUTION_PLAN_TABS,
   type ExecutionPlanTab,
   filterMultiplexerInputs,
   formatElapsedCompact,
   formatSpendUsd,
   isExecutionPlanTab,
-  OVERNIGHT_MODE_STORAGE_KEY,
   parkedCategoryLabel,
-  parseOvernightModePreference,
+  parseAfkModePreference,
   restoreTriggerLabel,
-  serializeOvernightModePreference,
+  serializeAfkModePreference,
 } from './execution-plan-model.js';
 
-function readStoredOvernightMode(): boolean {
+function readStoredAfkMode(): boolean {
   try {
-    return parseOvernightModePreference(localStorage.getItem(OVERNIGHT_MODE_STORAGE_KEY));
+    return parseAfkModePreference(localStorage.getItem(AFK_MODE_STORAGE_KEY));
   } catch {
     return false;
   }
 }
 
-function writeStoredOvernightMode(enabled: boolean): void {
+function writeStoredAfkMode(enabled: boolean): void {
   try {
-    localStorage.setItem(OVERNIGHT_MODE_STORAGE_KEY, serializeOvernightModePreference(enabled));
+    localStorage.setItem(AFK_MODE_STORAGE_KEY, serializeAfkModePreference(enabled));
   } catch {
     // Ignore storage unavailability in private browsing or test sandboxes.
   }
@@ -73,7 +73,7 @@ export class ExecutionPlanPanel extends LitElement {
   @property({ type: String }) initialTab: ExecutionPlanTab = 'queue';
 
   @state() private _activeTab: ExecutionPlanTab = 'queue';
-  @state() private _overnightMode = readStoredOvernightMode();
+  @state() private _afkMode = readStoredAfkMode();
   @state() private _digestCollapsed = false;
   @state() private _digestDismissed = false;
   @state() private _slots: SlotStatus[] = [];
@@ -172,7 +172,7 @@ export class ExecutionPlanPanel extends LitElement {
       font-size: 10px;
       font-weight: 700;
     }
-    .overnight-toggle {
+    .afk-toggle {
       display: inline-flex;
       align-items: center;
       gap: 8px;
@@ -186,12 +186,12 @@ export class ExecutionPlanPanel extends LitElement {
       font-weight: 700;
       cursor: pointer;
     }
-    .overnight-toggle[aria-pressed='true'] {
+    .afk-toggle[aria-pressed='true'] {
       border-color: ${unsafeCSS(colors.accent)};
       background: ${unsafeCSS(colors.accent)}22;
       color: ${unsafeCSS(colors.accent)};
     }
-    .overnight-hint {
+    .afk-hint {
       color: ${unsafeCSS(colors.accent)};
       font-size: 11px;
     }
@@ -500,9 +500,9 @@ export class ExecutionPlanPanel extends LitElement {
     }
   }
 
-  private _toggleOvernightMode(): void {
-    this._overnightMode = !this._overnightMode;
-    writeStoredOvernightMode(this._overnightMode);
+  private _toggleAfkMode(): void {
+    this._afkMode = !this._afkMode;
+    writeStoredAfkMode(this._afkMode);
   }
 
   private async _cancelQueueItem(item: QueueItem): Promise<void> {
@@ -611,19 +611,19 @@ export class ExecutionPlanPanel extends LitElement {
 
           <button
             type="button"
-            class="overnight-toggle"
-            data-testid="plan-overnight-mode-toggle"
-            aria-pressed=${this._overnightMode ? 'true' : 'false'}
-            @click=${this._toggleOvernightMode}
+            class="afk-toggle"
+            data-testid="plan-afk-mode-toggle"
+            aria-pressed=${this._afkMode ? 'true' : 'false'}
+            @click=${this._toggleAfkMode}
           >
-            <span>Overnight Mode: ${this._overnightMode ? 'ON' : 'OFF'}</span>
+            <span>AFK Mode: ${this._afkMode ? 'ON' : 'OFF'}</span>
           </button>
         </div>
 
-        ${this._overnightMode
-          ? html`<div class="overnight-hint" data-testid="plan-overnight-mode-hint">
-              Auto-park ${OVERNIGHT_MODE_DEFAULTS.waitPolicy} · onFailure:
-              ${OVERNIGHT_MODE_DEFAULTS.onFailure} · off-slot reviews
+        ${this._afkMode
+          ? html`<div class="afk-hint" data-testid="plan-afk-mode-hint">
+              Auto-park ${AFK_MODE_DEFAULTS.waitPolicy} · onFailure: ${AFK_MODE_DEFAULTS.onFailure}
+              · off-slot reviews
             </div>`
           : nothing}
         ${summary.activeSlots.items.length > 0
@@ -654,19 +654,19 @@ export class ExecutionPlanPanel extends LitElement {
     `;
   }
 
-  private _renderMorningDigest(digest: OvernightDigest) {
+  private _renderAfkDigest(digest: AfkDigest) {
     if (!digest.hasActivity || this._digestDismissed) return nothing;
     return html`
-      <section class="digest-card" data-testid="plan-morning-digest">
+      <section class="digest-card" data-testid="plan-afk-digest">
         <div class="digest-head">
           <span class="digest-title"
-            >Overnight Digest (last ${digest.windowHours}h · ${digest.totalRunsCount} runs)</span
+            >AFK Digest (last ${digest.windowHours}h · ${digest.totalRunsCount} runs)</span
           >
           <div class="lane-actions">
             <button
               type="button"
               class="action-btn"
-              data-testid="plan-morning-digest-toggle"
+              data-testid="plan-afk-digest-toggle"
               @click=${() => {
                 this._digestCollapsed = !this._digestCollapsed;
               }}
@@ -676,7 +676,7 @@ export class ExecutionPlanPanel extends LitElement {
             <button
               type="button"
               class="action-btn"
-              data-testid="plan-morning-digest-dismiss"
+              data-testid="plan-afk-digest-dismiss"
               @click=${() => {
                 this._digestDismissed = true;
               }}
@@ -926,11 +926,11 @@ export class ExecutionPlanPanel extends LitElement {
       globalFilters: this._globalFilters,
     });
     const summary = buildSlotMultiplexerSummary(filtered);
-    const digest = buildOvernightDigest({ runs: filtered.runs });
+    const digest = buildAfkDigest({ runs: filtered.runs });
 
     return html`
       <div class="plan-shell" data-testid="execution-plan-panel">
-        ${this._renderMultiplexerStrip(summary)} ${this._renderMorningDigest(digest)}
+        ${this._renderMultiplexerStrip(summary)} ${this._renderAfkDigest(digest)}
 
         <div class="tabs-bar">
           <div class="tabs" role="tablist" aria-label="Execution Plan Views">
@@ -958,7 +958,7 @@ export class ExecutionPlanPanel extends LitElement {
                   this._digestCollapsed = false;
                 }}
               >
-                Show Overnight Digest
+                Show AFK Digest
               </button>`
             : nothing}
         </div>
@@ -968,9 +968,7 @@ export class ExecutionPlanPanel extends LitElement {
               <div class="queue-section">
                 ${this._renderQueueMultiplexer(summary)}
                 <backlog-panel
-                  .defaultWaitPolicy=${this._overnightMode
-                    ? OVERNIGHT_MODE_DEFAULTS.waitPolicy
-                    : ''}
+                  .defaultWaitPolicy=${this._afkMode ? AFK_MODE_DEFAULTS.waitPolicy : ''}
                 ></backlog-panel>
               </div>
             `

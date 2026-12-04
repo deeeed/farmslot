@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  buildOvernightDigest,
+  buildAfkDigest,
   buildSlotMultiplexerSummary,
   type QueueItem,
   type RunListRow,
@@ -10,14 +10,14 @@ import {
 } from '@farmslot/protocol';
 
 import {
-  COMPANION_OVERNIGHT_MODE_KEY,
+  COMPANION_AFK_MODE_KEY,
   companionParkedCategoryLabel,
   companionRestoreTriggerLabel,
   filterCompanionPlanInputs,
   formatCompanionSpend,
-  parseCompanionOvernightMode,
+  parseCompanionAfkMode,
   PLAN_SEGMENTS,
-  serializeCompanionOvernightMode,
+  serializeCompanionAfkMode,
 } from './plan-model';
 
 function makeSlot(overrides: Partial<SlotStatus> & { slot: string }): SlotStatus {
@@ -78,18 +78,18 @@ function makeQueue(overrides: Partial<QueueItem> & { id: string }): QueueItem {
   };
 }
 
-test('Companion PlanScreen exposes Queue | Graph | Ideas segments and overnight storage contract', () => {
+test('Companion PlanScreen exposes Queue | Graph | Ideas segments and AFK storage contract', () => {
   assert.deepEqual(
     PLAN_SEGMENTS.map((segment) => segment.id),
     ['queue', 'graph', 'ideas'],
   );
-  assert.equal(COMPANION_OVERNIGHT_MODE_KEY, '@farmslot:planOvernightMode');
-  assert.equal(parseCompanionOvernightMode(null), false);
-  assert.equal(parseCompanionOvernightMode('0'), false);
-  assert.equal(parseCompanionOvernightMode('1'), true);
-  assert.equal(parseCompanionOvernightMode('true'), true);
-  assert.equal(serializeCompanionOvernightMode(true), '1');
-  assert.equal(serializeCompanionOvernightMode(false), '0');
+  assert.equal(COMPANION_AFK_MODE_KEY, '@farmslot:planAfkMode');
+  assert.equal(parseCompanionAfkMode(null), false);
+  assert.equal(parseCompanionAfkMode('0'), false);
+  assert.equal(parseCompanionAfkMode('1'), true);
+  assert.equal(parseCompanionAfkMode('true'), true);
+  assert.equal(serializeCompanionAfkMode(true), '1');
+  assert.equal(serializeCompanionAfkMode(false), '0');
 });
 
 test('Companion PlanScreen filters project/machine scope and projects protocol summary and digest', () => {
@@ -162,7 +162,7 @@ test('Companion PlanScreen filters project/machine scope and projects protocol s
   });
 
   const summary = buildSlotMultiplexerSummary({ ...filtered, nowMs });
-  const digest = buildOvernightDigest({ runs: filtered.runs, nowMs });
+  const digest = buildAfkDigest({ runs: filtered.runs, nowMs });
 
   assert.equal(summary.activeSlots.count, 1);
   assert.equal(summary.totalEnabledSlots, 1);

@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 
-import { OVERNIGHT_MODE_DEFAULTS, type ParkedRunSummary } from '@farmslot/protocol';
+import { AFK_MODE_DEFAULTS, type ParkedRunSummary } from '@farmslot/protocol';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { useShownMarker } from '../../hooks/useShownMarker';
@@ -39,12 +39,12 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       <View style={styles.stripCard} testID="companion-plan-multiplexer-strip">
         <View style={styles.stripHeader}>
           <Text style={styles.screenTitle}>Plan</Text>
-          <View style={styles.overnightRow}>
-            <Text style={styles.overnightLabel}>Overnight</Text>
+          <View style={styles.afkRow}>
+            <Text style={styles.afkLabel}>AFK Mode</Text>
             <Switch
-              testID="companion-plan-overnight-switch"
-              value={state.overnightMode}
-              onValueChange={actions.toggleOvernightMode}
+              testID="companion-plan-afk-switch"
+              value={state.afkMode}
+              onValueChange={actions.toggleAfkMode}
               trackColor={{ false: colors.bgCardHover, true: colors.accent }}
               thumbColor={colors.textPrimary}
             />
@@ -70,10 +70,10 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
           <MetricChip label="Parked 0-slot" value={String(summary.parkedRuns.total)} tone="muted" />
         </View>
 
-        {state.overnightMode ? (
-          <Text style={styles.overnightHint} testID="companion-plan-overnight-hint">
-            Auto-park {OVERNIGHT_MODE_DEFAULTS.waitPolicy} · onFailure:{' '}
-            {OVERNIGHT_MODE_DEFAULTS.onFailure} · off-slot reviews
+        {state.afkMode ? (
+          <Text style={styles.afkHint} testID="companion-plan-afk-hint">
+            Auto-park {AFK_MODE_DEFAULTS.waitPolicy} · onFailure: {AFK_MODE_DEFAULTS.onFailure} ·
+            off-slot reviews
           </Text>
         ) : null}
 
@@ -101,11 +101,11 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         ) : null}
       </View>
 
-      {/* Overnight Digest */}
+      {/* AFK Digest */}
       {digest.hasActivity && !state.digestDismissed ? (
-        <View style={styles.digestCard} testID="companion-plan-overnight-digest">
+        <View style={styles.digestCard} testID="companion-plan-afk-digest">
           <View style={styles.digestHeader}>
-            <Text style={styles.sectionTitle}>Overnight Digest ({digest.windowHours}h)</Text>
+            <Text style={styles.sectionTitle}>AFK Digest ({digest.windowHours}h)</Text>
             <Pressable onPress={actions.dismissDigest}>
               <Text style={styles.linkText}>Dismiss</Text>
             </Pressable>
@@ -498,9 +498,9 @@ const styles = StyleSheet.create({
     paddingRight: floatingCopilotGutter,
   },
   screenTitle: { color: colors.textPrimary, fontSize: fonts.sizeXl, fontWeight: '900' },
-  overnightRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
-  overnightLabel: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
-  overnightHint: { color: colors.accent, fontSize: fonts.sizeXs, fontFamily: fonts.mono },
+  afkRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
+  afkLabel: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '700' },
+  afkHint: { color: colors.accent, fontSize: fonts.sizeXs, fontFamily: fonts.mono },
   constrainedHint: { color: colors.textMuted, fontSize: fonts.sizeXs },
   metricRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   metricChip: {

@@ -4,14 +4,14 @@ import type { SlotStatus } from '../contracts/slots.js';
 import type { RunListRow } from '../runs/list-row.js';
 import { taskTitleText } from '../runs/run-title.js';
 
-/** Default execution posture applied when Overnight Mode is enabled (ADR-075). */
-export const OVERNIGHT_MODE_DEFAULTS = {
+/** Default execution posture applied when AFK Mode is enabled (ADR-075). */
+export const AFK_MODE_DEFAULTS = {
   waitPolicy: 'free-slot',
   onFailure: 'isolate',
   autoDispatch: true,
 } as const;
 
-export type OvernightModeDefaults = typeof OVERNIGHT_MODE_DEFAULTS;
+export type AfkModeDefaults = typeof AFK_MODE_DEFAULTS;
 
 export interface ActiveSlotItem {
   slotId: string;
@@ -84,7 +84,7 @@ export interface DigestParkedDecisionItem {
   generation: number | null;
 }
 
-export interface OvernightDigest {
+export interface AfkDigest {
   windowHours: number;
   windowStartIso: string;
   totalRunsCount: number;
@@ -99,7 +99,7 @@ export interface OvernightDigest {
   cleanRunHealth: string;
 }
 
-export interface OvernightDigestInput {
+export interface AfkDigestInput {
   runs: readonly RunListRow[];
   nowMs?: number;
   windowHours?: number;
@@ -423,10 +423,10 @@ export function buildSlotMultiplexerSummary(
 }
 
 /**
- * Pure deterministic Morning / Overnight Digest over runs active or settled
+ * Pure deterministic AFK Digest over runs active or settled
  * within the trailing `windowHours` window (default 14h).
  */
-export function buildOvernightDigest(input: OvernightDigestInput): OvernightDigest {
+export function buildAfkDigest(input: AfkDigestInput): AfkDigest {
   const nowMs = input.nowMs ?? Date.now();
   const windowHours =
     typeof input.windowHours === 'number' &&

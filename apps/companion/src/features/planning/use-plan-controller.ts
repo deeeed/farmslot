@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   type BacklogItem,
   type BacklogStatus,
-  buildOvernightDigest,
+  buildAfkDigest,
   buildSlotMultiplexerSummary,
   isUnscopedGlobalRoadmapItem,
   type MachinePauseRestoreResult,
@@ -27,11 +27,11 @@ import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
 import {
-  COMPANION_OVERNIGHT_MODE_KEY,
+  COMPANION_AFK_MODE_KEY,
   filterCompanionPlanInputs,
-  parseCompanionOvernightMode,
+  parseCompanionAfkMode,
   type PlanSegment,
-  serializeCompanionOvernightMode,
+  serializeCompanionAfkMode,
 } from './plan-model';
 import {
   backlogPlanningQuery,
@@ -68,7 +68,7 @@ export function usePlanController() {
   const [segment, setSegment] = useViewChoice(
     viewChoiceField<PlanSegment>('tab', 'queue', ['queue', 'graph', 'ideas']),
   );
-  const [overnightMode, setOvernightMode] = useState(false);
+  const [afkMode, setAfkMode] = useState(false);
   const [digestDismissed, setDigestDismissed] = useState(false);
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -82,9 +82,9 @@ export function usePlanController() {
 
   useEffect(() => {
     let active = true;
-    void AsyncStorage.getItem(COMPANION_OVERNIGHT_MODE_KEY)
+    void AsyncStorage.getItem(COMPANION_AFK_MODE_KEY)
       .then((raw) => {
-        if (active) setOvernightMode(parseCompanionOvernightMode(raw));
+        if (active) setAfkMode(parseCompanionAfkMode(raw));
       })
       .catch(() => {
         // Storage unavailable; keep default false.
@@ -94,12 +94,9 @@ export function usePlanController() {
     };
   }, []);
 
-  const toggleOvernightMode = useCallback((next: boolean) => {
-    setOvernightMode(next);
-    void AsyncStorage.setItem(
-      COMPANION_OVERNIGHT_MODE_KEY,
-      serializeCompanionOvernightMode(next),
-    ).catch(() => {
+  const toggleAfkMode = useCallback((next: boolean) => {
+    setAfkMode(next);
+    void AsyncStorage.setItem(COMPANION_AFK_MODE_KEY, serializeCompanionAfkMode(next)).catch(() => {
       // Ignore persistence failures.
     });
   }, []);
@@ -117,7 +114,7 @@ export function usePlanController() {
   );
 
   const summary = useMemo(() => buildSlotMultiplexerSummary(filtered), [filtered]);
-  const digest = useMemo(() => buildOvernightDigest({ runs: filtered.runs }), [filtered.runs]);
+  const digest = useMemo(() => buildAfkDigest({ runs: filtered.runs }), [filtered.runs]);
 
   const backlogItems = useMemo(
     () =>
@@ -258,7 +255,7 @@ export function usePlanController() {
   return {
     state: {
       segment,
-      overnightMode,
+      afkMode,
       digestDismissed,
       selectedGraphId,
       summary,
@@ -279,7 +276,7 @@ export function usePlanController() {
     },
     actions: {
       setSegment,
-      toggleOvernightMode,
+      toggleAfkMode,
       dismissDigest: () => setDigestDismissed(true),
       showDigest: () => setDigestDismissed(false),
       selectGraph: (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),

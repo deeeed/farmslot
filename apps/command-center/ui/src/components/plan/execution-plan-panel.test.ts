@@ -4,16 +4,16 @@ import test from 'node:test';
 import type { QueueItem, RunListRow, SlotStatus } from '@farmslot/protocol';
 
 import {
+  AFK_MODE_STORAGE_KEY,
   EXECUTION_PLAN_TABS,
   filterMultiplexerInputs,
   formatElapsedCompact,
   formatSpendUsd,
-  OVERNIGHT_MODE_STORAGE_KEY,
   parkedCategoryLabel,
-  parseOvernightModePreference,
+  parseAfkModePreference,
   resolveExecutionPlanTabFromRoute,
   restoreTriggerLabel,
-  serializeOvernightModePreference,
+  serializeAfkModePreference,
 } from './execution-plan-model.js';
 
 function makeSlot(overrides: Partial<SlotStatus> & { slot: string }): SlotStatus {
@@ -88,14 +88,14 @@ test('execution plan exposes Queue | Graph | Ideas tabs and resolves legacy and 
   assert.equal(resolveExecutionPlanTabFromRoute('roadmap', ''), 'ideas');
 });
 
-test('overnight mode preference round-trips cleanly via canonical localStorage key', () => {
-  assert.equal(OVERNIGHT_MODE_STORAGE_KEY, 'farmslot:plan-overnight-mode');
-  assert.equal(parseOvernightModePreference(null), false);
-  assert.equal(parseOvernightModePreference('0'), false);
-  assert.equal(parseOvernightModePreference('1'), true);
-  assert.equal(parseOvernightModePreference('true'), true);
-  assert.equal(serializeOvernightModePreference(true), '1');
-  assert.equal(serializeOvernightModePreference(false), '0');
+test('AFK mode preference round-trips cleanly via canonical localStorage key', () => {
+  assert.equal(AFK_MODE_STORAGE_KEY, 'farmslot:plan-afk-mode');
+  assert.equal(parseAfkModePreference(null), false);
+  assert.equal(parseAfkModePreference('0'), false);
+  assert.equal(parseAfkModePreference('1'), true);
+  assert.equal(parseAfkModePreference('true'), true);
+  assert.equal(serializeAfkModePreference(true), '1');
+  assert.equal(serializeAfkModePreference(false), '0');
 });
 
 test('filterMultiplexerInputs applies global project and machine filters consistently', () => {
