@@ -1,0 +1,1 @@
+- Extend `Clip` and `ClipPushParams` with sandboxed `artifact` clips (`text/html`, `image/svg+xml`, `text/markdown`, `image/png`, `image/jpeg`, `image/webp` up to 5 MiB), `sourceKind`, `tags`, canonical `slug`, future-ready `visibility`, and clip artifact validation/path helpers; raise `CLIP_HISTORY_LIMIT` to 50.

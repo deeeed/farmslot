@@ -7,6 +7,7 @@ export const FARMSLOT_SKILL_NAMES = [
   'recipe-harness',
   'project-adopt',
   'packet',
+  'farmslot-clip',
   'task-resume',
   'retro-bulk',
   'worker-template-quality',

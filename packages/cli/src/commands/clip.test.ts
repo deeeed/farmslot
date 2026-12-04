@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 
-import { CLIP_TEXT_MAX_BYTES } from '@farmslot/protocol';
+import { CLIP_ARTIFACT_MAX_BYTES, CLIP_TEXT_MAX_BYTES } from '@farmslot/protocol';
 
-import { clipPushParams, readClipStdin, tmuxSessionArgs } from './clip.js';
+import {
+  clipPushParams,
+  gatewayHttpBaseFromWsUrl,
+  readClipStdin,
+  resolveClipAttribution,
+  tmuxSessionArgs,
+} from './clip.js';
 
 test('stdin text becomes the clip, with label and source', async () => {
   const stdin = await readClipStdin(Readable.from([Buffer.from('Slack draft\n'), 'line two\n']));
@@ -51,7 +60,7 @@ test('text over the byte cap fails before anything is sent', async () => {
   assert.equal(stdin.length, CLIP_TEXT_MAX_BYTES + 1);
   assert.throws(() => clipPushParams({}, stdin), /over the 65536-byte limit/);
   assert.equal(
-    clipPushParams({}, 'a'.repeat(CLIP_TEXT_MAX_BYTES)).text.length,
+    clipPushParams({}, 'a'.repeat(CLIP_TEXT_MAX_BYTES)).text?.length,
     CLIP_TEXT_MAX_BYTES,
   );
 });
@@ -70,4 +79,124 @@ test('the lane label comes from TMUX_PANE when a Claude worker starts without TM
   ]);
   assert.equal(tmuxSessionArgs({}), undefined);
   assert.equal(tmuxSessionArgs({ TMUX_PANE: 'not-a-pane' }), undefined);
+});
+
+test('--file builds artifact push params with MIME detection, slug, tags, and size validation', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'farmslot-cli-clip-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const htmlFile = path.join(dir, 'board.html');
+  const htmlBody = '<!doctype html><h1>Farm Board</h1>';
+  writeFileSync(htmlFile, htmlBody, 'utf8');
+
+  const params = clipPushParams(
+    {
+      file: htmlFile,
+      label: 'Farm Board',
+      slug: 'farm-board',
+      tag: ['Ops', 'daily', 'ops'],
+      source: 'lead',
+      sourceKind: 'copilot',
+    },
+    undefined,
+  );
+
+  assert.deepEqual(params, {
+    kind: 'artifact',
+    text: 'Farm Board',
+    label: 'Farm Board',
+    slug: 'farm-board',
+    tags: ['ops', 'daily'],
+    source: 'lead',
+    sourceKind: 'copilot',
+    artifact: {
+      contentBase64: Buffer.from(htmlBody, 'utf8').toString('base64'),
+      contentType: 'text/html',
+      fileName: 'board.html',
+    },
+  });
+
+  // Unsupported extension fails before reading.
+  const badExt = path.join(dir, 'script.js');
+  writeFileSync(badExt, 'alert(1)', 'utf8');
+  assert.throws(() => clipPushParams({ file: badExt }, undefined), /Unsupported artifact file/);
+
+  // Empty file fails cleanly.
+  const emptyFile = path.join(dir, 'empty.md');
+  writeFileSync(emptyFile, '', 'utf8');
+  assert.throws(() => clipPushParams({ file: emptyFile }, undefined), /Artifact file is empty/);
+
+  // Oversized file fails cleanly.
+  const hugeFile = path.join(dir, 'huge.svg');
+  writeFileSync(hugeFile, Buffer.alloc(CLIP_ARTIFACT_MAX_BYTES + 1, 0x20));
+  assert.throws(() => clipPushParams({ file: hugeFile }, undefined), /limit is 5242880/);
+
+  // Cannot combine --file with --link.
+  assert.throws(
+    () => clipPushParams({ file: htmlFile, link: 'https://example.com' }, undefined),
+    /--file cannot be combined with --link/,
+  );
+
+  // Invalid slug / tag / source-kind fail before sending.
+  assert.throws(
+    () => clipPushParams({ file: htmlFile, slug: 'Bad Slug' }, undefined),
+    /Invalid slug/,
+  );
+  assert.throws(
+    () => clipPushParams({ file: htmlFile, tag: ['bad tag'] }, undefined),
+    /Invalid tag/,
+  );
+  assert.throws(
+    () => clipPushParams({ file: htmlFile, sourceKind: 'invalid' }, undefined),
+    /Invalid --source-kind/,
+  );
+});
+
+test('resolveClipAttribution prioritizes explicit flags, then env session/run, then tmux, then cli', () => {
+  assert.deepEqual(
+    resolveClipAttribution({ source: 'custom', sourceKind: 'worker' }, {}, () => 'tmux-1'),
+    { source: 'custom', sourceKind: 'worker' },
+  );
+  assert.deepEqual(
+    resolveClipAttribution({}, { FARMSLOT_SESSION_LABEL: 'copilot-main' }, () => 'tmux-1'),
+    { source: 'copilot-main', sourceKind: 'copilot' },
+  );
+  assert.deepEqual(
+    resolveClipAttribution(
+      {},
+      { FARMSLOT_SESSION_LABEL: 'lane-2', FARMSLOT_RUN_ID: 'run-42' },
+      () => 'tmux-1',
+    ),
+    { source: 'lane-2', sourceKind: 'worker' },
+  );
+  assert.deepEqual(
+    resolveClipAttribution(
+      {},
+      { FARMSLOT_RUN_ID: 'run-42', FARMSLOT_SLOT_ID: 'macpro-mm-1' },
+      () => 'tmux-1',
+    ),
+    { source: 'macpro-mm-1', sourceKind: 'worker' },
+  );
+  assert.deepEqual(
+    resolveClipAttribution({}, {}, () => 'sparks'),
+    {
+      source: 'sparks',
+      sourceKind: 'tmux',
+    },
+  );
+  assert.deepEqual(
+    resolveClipAttribution({}, {}, () => undefined),
+    {
+      sourceKind: 'cli',
+    },
+  );
+});
+
+test('gatewayHttpBaseFromWsUrl converts ws/wss gateway targets to clean HTTP(S) bases', () => {
+  assert.equal(gatewayHttpBaseFromWsUrl('ws://127.0.0.1:7777'), 'http://127.0.0.1:7777');
+  assert.equal(gatewayHttpBaseFromWsUrl('ws://127.0.0.1:7777/ws'), 'http://127.0.0.1:7777');
+  assert.equal(
+    gatewayHttpBaseFromWsUrl('wss://farm.example.test/ws/'),
+    'https://farm.example.test',
+  );
 });
