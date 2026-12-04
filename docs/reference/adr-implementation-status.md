@@ -337,6 +337,22 @@ shipped because the human review loop and promotion-to-backlog UX still need clo
 
 ---
 
+## ADR-075: Single-Laptop Slot Multiplexing and Unified Execution Plan
+
+**Implementation: Phase 1 queued (ADR Accepted 2026-12-04)**
+
+| ADR requirement                                                                     | Status      | Evidence / gap                                                                     |
+| ----------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------- |
+| Extend `free-slot` auto-parking to `needs-decision` / `blocked` + safe WIP snapshot | Not started | Phase 1: `machine-parking/service.ts` + `refs/farmslot/parked-wip/<runId>`         |
+| Deferred `restore-pending` priority lane in `dispatch-queue.ts`                     | Not started | Phase 1: enqueue restore on busy slots instead of synchronous `RESTORE_SLOT_TAKEN` |
+| Auto-default `waitPolicy: 'free-slot'` on `<= 2` active slots                       | Not started | Phase 1: `resource-posture.ts` / dispatch defaults                                 |
+| Implement `WorkNode.onFailure` (`isolate` / `skip-dependents`) + periodic tick      | Not started | Phase 1: `work-graph/store.ts` + gateway background scheduler                      |
+| Detached CI / PR review watch while parked (0 slots held)                           | Not started | Phase 2: bridge ADR-054 parking + ADR-055 gateway GitHub polling                   |
+| Two-tier portable run reload (Tier-1 warm + Tier-2 `HANDOFF.md` cold continuation)  | Not started | Phase 2: unblock cross-slot switching for tmux / `pi` / `cursor` / `opencode`      |
+| Unified `Plan` UI (`Queue` \| `Graph` \| `Ideas`) + Slot Multiplexer Strip + Digest | Not started | Phase 3: graduate out of Alpha across Command Center and Companion (0 native deps) |
+
+---
+
 ## Index hygiene notes
 
 These ADR index mismatches are doc-only (fix in `adr/README.md`, not by rewriting ADRs):
