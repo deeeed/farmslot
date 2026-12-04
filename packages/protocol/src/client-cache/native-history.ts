@@ -197,7 +197,9 @@ export function isSettledNonDeniedApprovalResolution(entry: NativeTimelineEntry)
   if (entry.event.request?.questions?.length || entry.event.response?.answers) return false;
   const responseDecision = entry.event.response?.decision;
   const dataDecision = entry.event.data?.decision;
-  return responseDecision !== 'deny' && dataDecision !== 'deny' && dataDecision !== 'reject';
+  if (responseDecision !== undefined && responseDecision !== 'approve') return false;
+  if (dataDecision !== undefined && dataDecision !== 'approve') return false;
+  return true;
 }
 
 /**

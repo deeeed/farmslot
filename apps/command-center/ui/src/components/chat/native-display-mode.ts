@@ -162,7 +162,7 @@ function isHiddenQuietEntry(entry: NativeTimelineEntry): boolean {
     return true;
   }
   if (entry.kind === 'plan') {
-    return entry.event.plan?.kind !== 'proposal';
+    return entry.event.plan?.kind === 'checklist';
   }
   return isSettledNonDeniedApprovalResolution(entry);
 }
@@ -452,10 +452,8 @@ export function buildNativeDisplayRowsForMode(
     const entry = row.entry;
     if (entry.kind === 'user') {
       // Keep steered user messages visible without splitting an active live turn;
-      // new turns settle via `turn.completed` / `session.closed` or a commandId/generation switch.
-      if (lastFinalizedTurn && lastFinalizedTurn.commandId === undefined) {
-        lastFinalizedTurn = null;
-      }
+      // clear lastFinalizedTurn so a late turn.changes never mutates an older pill across a prompt.
+      lastFinalizedTurn = null;
       output.push({ kind: 'entry', key: row.key, row, rowIndex: index });
       continue;
     }

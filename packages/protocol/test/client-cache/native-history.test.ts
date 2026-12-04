@@ -1066,6 +1066,12 @@ test('approval and status predicates distinguish automatic approvals, denials, q
     ...event(10, 'Runner crashed'),
     type: 'error',
   };
+  const escalatedResolution: NativeSessionEvent = {
+    ...event(11, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-esc', kind: 'approval', title: 'Escalated command' },
+    data: { decision: 'escalate' },
+  };
 
   const entries = nativeTimeline([
     autoApproved,
@@ -1078,6 +1084,7 @@ test('approval and status predicates distinguish automatic approvals, denials, q
     interruptedDone,
     closedSession,
     runnerError,
+    escalatedResolution,
   ]);
 
   assert.equal(isAutomaticApprovalResolution(entries[0]!), true);
@@ -1085,12 +1092,14 @@ test('approval and status predicates distinguish automatic approvals, denials, q
   assert.equal(isAutomaticApprovalResolution(entries[2]!), false);
   assert.equal(isAutomaticApprovalResolution(entries[3]!), false);
   assert.equal(isAutomaticApprovalResolution(entries[4]!), false);
+  assert.equal(isAutomaticApprovalResolution(entries[10]!), false);
 
   assert.equal(isSettledNonDeniedApprovalResolution(entries[0]!), true);
   assert.equal(isSettledNonDeniedApprovalResolution(entries[1]!), true);
   assert.equal(isSettledNonDeniedApprovalResolution(entries[2]!), false);
   assert.equal(isSettledNonDeniedApprovalResolution(entries[3]!), false);
   assert.equal(isSettledNonDeniedApprovalResolution(entries[4]!), false);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[10]!), false);
 
   assert.equal(isRoutineTurnCompletedStatus(entries[5]!), true);
   assert.equal(isRoutineTurnCompletedStatus(entries[6]!), false);
