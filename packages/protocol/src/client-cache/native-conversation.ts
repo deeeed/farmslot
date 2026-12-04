@@ -24,9 +24,10 @@ import type { ResourceChangedPayload } from '../transport/events.js';
 import { canonicalResourceJson } from './keys.js';
 import {
   applyToolOutputDelta,
+  findActivePrefixAfter,
   findCoalesceSegmentIndex,
-  inferProjectionLastSequences,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
+  resolveProjectionLastSequences,
   storedNativeHistoryMatches,
 } from './native-history.js';
 import { resourceQuery } from './registry.js';
@@ -40,8 +41,6 @@ export interface NativeConversationSnapshot extends NativeConversationReset {
   historyRead: { pageReadCount: number; pageAfters: number[] };
   /** Incremental projection accounting; never sent to a runner or gateway. */
   retainedBytes: number;
-  /** Highest sequence folded into each non-contiguous anchor row; never sent to a runner or gateway. */
-  coalescedThrough?: Record<number, number>;
 }
 export interface NativeConversationState extends ResourceQueryState<NativeConversationSnapshot> {
   /** The attached subscription. It changes on a fresh subscribe even at the same cursor. */
@@ -160,10 +159,11 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
-    const lastSequences = inferProjectionLastSequences(
+    const lastSequences = resolveProjectionLastSequences(
       snapshot.events,
       snapshot.cursor,
       'omissions' in snapshot ? snapshot.omissions : undefined,
+      'coalescedThrough' in snapshot ? snapshot.coalescedThrough : undefined,
     );
     const coalescedThrough: Record<number, number> = {};
     for (let index = 0; index < snapshot.events.length; index += 1) {
@@ -188,12 +188,19 @@ export function reduceNativeConversation(
   const coalescedThrough: Record<number, number> = { ...previous.coalescedThrough };
   let retainedBytes = previous.retainedBytes;
   let historyBefore = previous.historyBefore;
+  const parentNativeSessionId =
+    update.page.session?.nativeSessionId || previous.session.nativeSessionId || undefined;
   for (const event of update.page.events) {
     if (event.sequence <= cursor) continue;
     if (event.sequence !== cursor + 1 || event.sessionId !== update.cursor.sessionId)
       throw new Error('Conversation event gap');
     cursor = event.sequence;
-    const targetIndex = findCoalesceSegmentIndex(events, event, (item) => item);
+    const targetIndex = findCoalesceSegmentIndex(
+      events,
+      event,
+      (item) => item,
+      parentNativeSessionId,
+    );
     const target = targetIndex >= 0 ? events[targetIndex] : undefined;
     if (target) {
       const nextDuration = event.durationMs ?? target.durationMs;
@@ -217,10 +224,13 @@ export function reduceNativeConversation(
             minProtectedSeq = entry.sequence;
           }
         }
-        let protectedBytes = 0;
-        for (let i = earliestProtected; i < events.length; i += 1) {
-          protectedBytes += bytes(events[i]);
+        // Only encode evictable prefix rows (0 when earliestProtected === 0) instead of re-encoding
+        // the growing active reply on every delta at the projection cap.
+        let evictableBytes = 0;
+        for (let i = 0; i < earliestProtected; i += 1) {
+          evictableBytes += bytes(events[i]);
         }
+        const protectedBytes = retainedBytes - evictableBytes;
         canFit = protectedBytes + added <= MAX_PROJECTION_BYTES;
       }
       if (omitted) omitted.through = event.sequence;
@@ -280,6 +290,8 @@ export function reduceNativeConversation(
         events.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
       events.length > 1
     ) {
+      // Cascade eviction through the evicted anchor's highest absorbed sequence so no
+      // absorbed non-contiguous delta is silently dropped above `historyBefore`.
       let evictThrough = 0;
       do {
         const removed = events.shift()!;
@@ -297,8 +309,15 @@ export function reduceNativeConversation(
   if (cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
+  const { activePrefixAfter: _prevActivePrefixAfter, ...restPrevious } = previous;
+  const activePrefixAfter = findActivePrefixAfter(
+    events,
+    (item) => item,
+    (item) => omissions.find((omission) => omission.anchorSequence === item.sequence),
+    parentNativeSessionId,
+  );
   return {
-    ...previous,
+    ...restPrevious,
     ...changes,
     events,
     hasMore: false,
@@ -309,6 +328,7 @@ export function reduceNativeConversation(
     cursor,
     streamCursor: update.cursor,
     omissions,
+    ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
     historyBefore,
     metadataOmitted:
       page.metadataOmitted === null

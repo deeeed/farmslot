@@ -205,24 +205,35 @@ export function nativeSubagentIdFromToolCallId(
  * - non-empty string: adapter-confirmed foreign subagent UUID
  * - `null`: adapter-confirmed parent-owned event (never re-parsed against Farmslot `event.sessionId`)
  * - `undefined`: legacy journal predating adapter provenance; falls back to `<uuid>:<id>` parsing
+ *   excluding both `event.sessionId` and optional `parentNativeSessionId`
  */
-export function nativeEventSubagentId(event: NativeSessionEvent): string | undefined {
+export function nativeEventSubagentId(
+  event: NativeSessionEvent,
+  parentNativeSessionId?: string,
+): string | undefined {
   if (event.data?.subagentId === null) {
     return undefined;
   }
   if (typeof event.data?.subagentId === 'string' && event.data.subagentId.trim()) {
     return event.data.subagentId.trim();
   }
+  const extractFallback = (toolCallId: string | undefined): string | undefined => {
+    const candidate = nativeSubagentIdFromToolCallId(toolCallId, event.sessionId);
+    if (!candidate) return undefined;
+    if (parentNativeSessionId && candidate.toLowerCase() === parentNativeSessionId.toLowerCase()) {
+      return undefined;
+    }
+    return candidate;
+  };
   if (
     event.type === 'tool.started' ||
     event.type === 'tool.completed' ||
     event.type === 'tool.output.delta'
   ) {
     return (
-      nativeSubagentIdFromToolCallId(event.nativeId, event.sessionId) ??
-      nativeSubagentIdFromToolCallId(
+      extractFallback(event.nativeId) ??
+      extractFallback(
         typeof event.data?.toolCallId === 'string' ? event.data.toolCallId : undefined,
-        event.sessionId,
       )
     );
   }
@@ -237,7 +248,7 @@ export function nativeEventSubagentId(event: NativeSessionEvent): string | undef
         : typeof dataToolCall?.toolCallId === 'string'
           ? dataToolCall.toolCallId
           : undefined;
-    return nativeSubagentIdFromToolCallId(dataToolCallId, event.sessionId);
+    return extractFallback(dataToolCallId);
   }
   return undefined;
 }
@@ -251,8 +262,11 @@ export function nativeEventSubagentId(event: NativeSessionEvent): string | undef
  *   `toolCallId` tagging on bypass approvals, while parent tool calls always emit a non-subagent
  *   `tool.started` / `tool.completed` event which still separates distinct parent assistant messages).
  */
-export function isInterleavedBackgroundNativeEvent(event: NativeSessionEvent): boolean {
-  if (nativeEventSubagentId(event) !== undefined) {
+export function isInterleavedBackgroundNativeEvent(
+  event: NativeSessionEvent,
+  parentNativeSessionId?: string,
+): boolean {
+  if (nativeEventSubagentId(event, parentNativeSessionId) !== undefined) {
     return (
       event.type === 'tool.started' ||
       event.type === 'tool.completed' ||
@@ -279,14 +293,15 @@ export function isInterleavedBackgroundNativeEvent(event: NativeSessionEvent): b
 }
 
 /**
- * Infer the highest sequence absorbed into each projection event from a wire `NativeConversationReset`
- * snapshot (`events`, `cursor`, `omissions`) so host mirrors and live clients enforce identical
- * non-tail eviction boundaries when a coalesced head entry is shifted out.
+ * Resolve the highest sequence covered by each projection event from a wire `NativeConversationReset`
+ * snapshot (`events`, `cursor`, `omissions`, and sparse non-contiguous `coalescedThrough`), so host
+ * mirrors and live clients enforce identical cascading eviction boundaries.
  */
-export function inferProjectionLastSequences(
+export function resolveProjectionLastSequences(
   events: readonly NativeSessionEvent[],
   cursor: number,
   omissions?: readonly NativeConversationOmission[],
+  coalescedThrough?: Readonly<Record<number, number>>,
 ): number[] {
   const omissionThroughByAnchor = new Map<number, number>();
   for (const omission of omissions ?? []) {
@@ -296,28 +311,13 @@ export function inferProjectionLastSequences(
     );
   }
   return events.map((event, index) => {
-    let lastSequence = Math.max(event.sequence, omissionThroughByAnchor.get(event.sequence) ?? 0);
     const nextSequence = events[index + 1]?.sequence ?? cursor + 1;
-    if (nextSequence - 1 > lastSequence) {
-      lastSequence = nextSequence - 1;
-    }
-    if (event.type === 'text.delta' || event.type === 'thinking.delta') {
-      for (let probe = index + 1; probe < events.length; probe += 1) {
-        const candidate = events[probe]!;
-        if (
-          candidate.commandId !== event.commandId ||
-          candidate.generation !== event.generation ||
-          !isInterleavedBackgroundNativeEvent(candidate)
-        ) {
-          break;
-        }
-        const afterProbe = events[probe + 1]?.sequence ?? cursor + 1;
-        if (afterProbe > candidate.sequence + 1) {
-          lastSequence = Math.max(lastSequence, afterProbe - 1);
-        }
-      }
-    }
-    return lastSequence;
+    return Math.max(
+      event.sequence,
+      nextSequence - 1,
+      omissionThroughByAnchor.get(event.sequence) ?? 0,
+      coalescedThrough?.[event.sequence] ?? 0,
+    );
   });
 }
 
@@ -330,6 +330,7 @@ export function findCoalesceSegmentIndex<T>(
   items: readonly T[],
   incoming: NativeSessionEvent,
   eventOf: (item: T) => NativeSessionEvent,
+  parentNativeSessionId?: string,
 ): number {
   if (incoming.type !== 'text.delta' && incoming.type !== 'thinking.delta') return -1;
   for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -343,12 +344,42 @@ export function findCoalesceSegmentIndex<T>(
     if (candidate.type === incoming.type) {
       return index;
     }
-    if (isInterleavedBackgroundNativeEvent(candidate)) {
+    if (isInterleavedBackgroundNativeEvent(candidate, parentNativeSessionId)) {
       continue;
     }
     return -1;
   }
   return -1;
+}
+
+/**
+ * Resolve the active omitted segment's `after` continuation cursor by scanning back from the
+ * tail entry across same-`(generation, commandId)` interleaved background events.
+ * Returns `undefined` when no active `text.delta`/`thinking.delta` segment has an omission.
+ */
+export function findActivePrefixAfter<T>(
+  items: readonly T[],
+  eventOf: (item: T) => NativeSessionEvent,
+  omissionOf: (item: T) => NativeConversationOmission | undefined,
+  parentNativeSessionId?: string,
+): number | undefined {
+  const tailItem = items.at(-1);
+  if (!tailItem) return undefined;
+  const tail = eventOf(tailItem);
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    const candidate = eventOf(item);
+    if (candidate.commandId !== tail.commandId || candidate.generation !== tail.generation) {
+      return undefined;
+    }
+    if (candidate.type === 'text.delta' || candidate.type === 'thinking.delta') {
+      return omissionOf(item)?.after;
+    }
+    if (!isInterleavedBackgroundNativeEvent(candidate, parentNativeSessionId)) {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -441,12 +472,13 @@ export function nativeTimeline(
     activeSegment = undefined;
     return entry;
   };
+  let parentNativeSessionId: string | undefined;
   const addPreservingBackground = (entry: NativeTimelineEntry, event: NativeSessionEvent) => {
     const preserve = Boolean(
       activeSegment &&
       activeSegment.commandId === event.commandId &&
       activeSegment.generation === event.generation &&
-      isInterleavedBackgroundNativeEvent(event),
+      isInterleavedBackgroundNativeEvent(event, parentNativeSessionId),
     );
     entries.push(entry);
     sources.set(entry, [event]);
@@ -463,6 +495,9 @@ export function nativeTimeline(
   const turnKeyOf = (event: NativeSessionEvent) =>
     JSON.stringify([event.generation, event.commandId]);
   for (const event of events) {
+    if (event.type === 'session.started' && event.nativeId) {
+      parentNativeSessionId = event.nativeId;
+    }
     if (nativePrompt(event)) {
       const existing = prompts.get(event.commandId);
       if (!existing) {
@@ -573,6 +608,9 @@ export function nativeTimeline(
         // A runner can name the command or files only after the call started (Cursor does).
         previous.text = nativeToolLabel(previous.event.tool);
         sources.get(previous)!.push(event);
+        if (!isInterleavedBackgroundNativeEvent(event, parentNativeSessionId)) {
+          activeSegment = undefined;
+        }
       } else {
         const entry: NativeTimelineEntry = {
           key: event.sequence,

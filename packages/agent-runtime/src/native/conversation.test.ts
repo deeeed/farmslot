@@ -820,4 +820,69 @@ test('journal and reduceNativeConversation match on 400-row and byte-cap evictio
     assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
     assert.equal(card.card.title, 'Survives Old History');
   }
+
+  // 5. Exact host === mirror === reset client parity when a subagent tool.output.delta follows
+  // text -> subagent tool.started (the gap at seq 3 belongs to tool.started at seq 2, NOT seq 1).
+  const outputDeltaHost = new NativeConversationJournal('host');
+  outputDeltaHost.commit(page([event(1, 'hello')]));
+  outputDeltaHost.commit(
+    page([
+      {
+        ...event(2),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_stream`,
+        tool: { name: 'tail', kind: 'command', status: 'in_progress' },
+      },
+    ]),
+  );
+  outputDeltaHost.commit(
+    page([
+      {
+        ...event(3),
+        type: 'tool.output.delta',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_stream`,
+        chunk: 'line 1\n',
+      },
+    ]),
+  );
+  const initialReset = outputDeltaHost.resume();
+  assert.equal(initialReset.kind, 'reset');
+  if (initialReset.kind === 'reset') {
+    assert.equal(initialReset.snapshot.coalescedThrough, undefined);
+    const outputMirror = new NativeConversationJournal('host');
+    outputMirror.reset(initialReset.snapshot);
+    let outputClient = reduceNativeConversation(undefined, initialReset);
+
+    // Push 399 parent tool rows (seq 4..402) so seq 1 is evicted; seq 2 (subagent tool) MUST survive identically on host, mirror, and client.
+    for (let seq = 4; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
+      const ev: NativeSessionEvent = {
+        ...event(seq),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `call_parent_${seq}`,
+        tool: { name: `tool-${seq}`, kind: 'command', status: 'completed' },
+      };
+      outputDeltaHost.commit(page([ev]));
+      outputMirror.commit(page([ev]));
+      outputClient = reduceNativeConversation(outputClient, {
+        kind: 'delta',
+        cursor: { ...cursorBase, sequence: seq },
+        page: { cursor: seq, events: [ev] },
+      });
+    }
+    const hostAfter = outputDeltaHost.resume();
+    const mirrorAfter = outputMirror.resume();
+    assert.equal(hostAfter.kind, 'reset');
+    assert.equal(mirrorAfter.kind, 'reset');
+    if (hostAfter.kind === 'reset' && mirrorAfter.kind === 'reset') {
+      assert.equal(hostAfter.snapshot.events[0]!.sequence, 2);
+      assert.equal(hostAfter.snapshot.historyBefore, 1);
+      assert.deepEqual(mirrorAfter.snapshot.events, hostAfter.snapshot.events);
+      assert.equal(mirrorAfter.snapshot.historyBefore, hostAfter.snapshot.historyBefore);
+      assert.deepEqual(outputClient.events, hostAfter.snapshot.events);
+      assert.equal(outputClient.historyBefore, hostAfter.snapshot.historyBefore);
+    }
+  }
 });

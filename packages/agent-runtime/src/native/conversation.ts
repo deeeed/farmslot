@@ -10,10 +10,10 @@ import type {
 } from '@farmslot/protocol';
 import {
   applyToolOutputDelta,
+  findActivePrefixAfter,
   findCoalesceSegmentIndex,
-  inferProjectionLastSequences,
-  isInterleavedBackgroundNativeEvent,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
+  resolveProjectionLastSequences,
 } from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
@@ -55,6 +55,7 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
     historyBefore: _historyBefore,
     truncated: _truncated,
     activePrefixAfter: _activePrefixAfter,
+    coalescedThrough: _coalescedThrough,
     ...pageMetadata
   } = page as NativeConversationReset;
   const base = { ...pageMetadata, events: [], commands: [], pendingRequests: [] };
@@ -125,13 +126,20 @@ export class NativeConversationJournal {
   commit(page: NativeSessionReadResult): void {
     if (!this.page && page.events[0] && page.events[0].sequence > (page.scope?.startAfter ?? 0) + 1)
       this.historyBefore = page.events[0].sequence - 1;
+    const parentNativeSessionId =
+      page.session.nativeSessionId || this.page?.session.nativeSessionId || undefined;
     for (const event of page.events) {
       if (event.sequence <= this.sequence) continue;
       this.recent.push(event);
       this.recentBytes += encodedBytes(event);
       while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
         this.recentBytes -= encodedBytes(this.recent.shift()!);
-      const targetIndex = findCoalesceSegmentIndex(this.projection, event, (entry) => entry.event);
+      const targetIndex = findCoalesceSegmentIndex(
+        this.projection,
+        event,
+        (entry) => entry.event,
+        parentNativeSessionId,
+      );
       const target = targetIndex >= 0 ? this.projection[targetIndex] : undefined;
       if (target) {
         // Account for only this delta. Stringifying the cumulative prefix on every token
@@ -155,10 +163,11 @@ export class NativeConversationJournal {
               minProtectedSeq = entry.event.sequence;
             }
           }
-          let protectedBytes = 0;
-          for (let i = earliestProtected; i < this.projection.length; i += 1) {
-            protectedBytes += this.projection[i]!.bytes;
+          let evictableBytes = 0;
+          for (let i = 0; i < earliestProtected; i += 1) {
+            evictableBytes += this.projection[i]!.bytes;
           }
+          const protectedBytes = this.projectionBytes - evictableBytes;
           canFit = protectedBytes + added <= MAX_PROJECTION;
         }
         if (!canFit) {
@@ -216,6 +225,8 @@ export class NativeConversationJournal {
           this.projection.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
         this.projection.length > 1
       ) {
+        // Cascade eviction through the evicted anchor's highest absorbed sequence so no
+        // absorbed non-contiguous delta is silently dropped above `historyBefore`.
         let evictThrough = 0;
         do {
           const removed = this.projection.shift()!;
@@ -249,10 +260,11 @@ export class NativeConversationJournal {
     this.historyBefore = snapshot.historyBefore;
     this.recent = [];
     this.recentBytes = 0;
-    const lastSequences = inferProjectionLastSequences(
+    const lastSequences = resolveProjectionLastSequences(
       snapshot.events,
       snapshot.cursor,
       snapshot.omissions,
+      snapshot.coalescedThrough,
     );
     this.projection = snapshot.events.map((event, index) => {
       const omission = snapshot.omissions?.find((item) => item.anchorSequence === event.sequence);
@@ -297,34 +309,28 @@ export class NativeConversationJournal {
     const omissions = this.projection.flatMap((entry) =>
       entry.omission ? [{ ...entry.omission }] : [],
     );
-    let active: ProjectionEntry | undefined;
-    const tail = this.projection.at(-1)?.event;
-    if (tail) {
-      for (let index = this.projection.length - 1; index >= 0; index -= 1) {
-        const entry = this.projection[index]!;
-        if (
-          entry.event.commandId !== tail.commandId ||
-          entry.event.generation !== tail.generation
-        ) {
-          break;
-        }
-        if (entry.event.type === 'text.delta' || entry.event.type === 'thinking.delta') {
-          active = entry;
-          break;
-        }
-        if (!isInterleavedBackgroundNativeEvent(entry.event)) break;
+    const coalescedThrough: Record<number, number> = {};
+    for (let index = 0; index < this.projection.length; index += 1) {
+      const entry = this.projection[index]!;
+      const nextSequence = this.projection[index + 1]?.event.sequence;
+      if (nextSequence !== undefined && entry.lastSequence >= nextSequence) {
+        coalescedThrough[entry.event.sequence] = entry.lastSequence;
       }
     }
+    const activePrefixAfter = findActivePrefixAfter(
+      this.projection,
+      (entry) => entry.event,
+      (entry) => entry.omission,
+      page.session.nativeSessionId || undefined,
+    );
     const snapshot: NativeConversationReset = {
       ...page,
       events: this.projection.map((entry) => entry.event),
       historyBefore: this.historyBefore,
       truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),
-      ...((active?.event.type === 'text.delta' || active?.event.type === 'thinking.delta') &&
-      active.omission
-        ? { activePrefixAfter: active.omission.after }
-        : {}),
+      ...(Object.keys(coalescedThrough).length ? { coalescedThrough } : {}),
+      ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
     };
     // Omitted metadata is explicit; the original authorized read keeps the full detail.
     const update: NativeConversationUpdate = { kind: 'reset', cursor, snapshot };

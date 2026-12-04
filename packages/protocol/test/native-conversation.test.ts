@@ -1420,7 +1420,14 @@ test('reduceNativeConversation cascades eviction past absorbed non-tail sequence
   let snapshot = reduceNativeConversation(undefined, {
     kind: 'reset',
     cursor: { ...cursor, sequence: 6 },
-    snapshot: { ...page, events: resetEvents, cursor: 6, historyBefore: 0, truncated: false },
+    snapshot: {
+      ...page,
+      events: resetEvents,
+      cursor: 6,
+      historyBefore: 0,
+      truncated: false,
+      coalescedThrough: { 1: 5 },
+    },
   });
   for (let seq = 7; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
     snapshot = reduceNativeConversation(snapshot, {
@@ -1447,4 +1454,103 @@ test('reduceNativeConversation cascades eviction past absorbed non-tail sequence
   assert.equal(snapshot.events[0]!.sequence, 6);
   assert.equal(snapshot.historyBefore, 5);
   assert.equal(snapshot.truncated, true);
+});
+
+test('reduceNativeConversation updates and clears activePrefixAfter across command switches and anchor eviction', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-12-04T08:15:00Z',
+          commandId: 'command-1',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  // Overflow an active segment at index 0 so activePrefixAfter is set.
+  for (let seq = 1; seq <= 16; seq += 1) {
+    snapshot = reduceNativeConversation(snapshot, customDelta(seq, { text: 'a'.repeat(60_000) }));
+  }
+  assert.ok(snapshot.activePrefixAfter !== undefined);
+  const expectedAfter = snapshot.activePrefixAfter;
+
+  // Same-command subagent tool keeps activePrefixAfter intact.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(17, {
+      type: 'tool.started',
+      text: undefined,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command', status: 'pending' },
+    }),
+  );
+  assert.equal(snapshot.activePrefixAfter, expectedAfter);
+
+  // Switching to command-2 (even with a subagent tool) clears activePrefixAfter immediately.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(18, {
+      commandId: 'command-2',
+      type: 'tool.started',
+      text: undefined,
+      nativeId: `${subagentUuid}:call_2`,
+      tool: { name: 'ls', kind: 'command', status: 'pending' },
+    }),
+  );
+  assert.equal(snapshot.activePrefixAfter, undefined);
+
+  // Also test anchor eviction clearing activePrefixAfter cleanly when a reset seeded it.
+  let seeded = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: 17 },
+    snapshot: {
+      ...page,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 1,
+          at: '2026-12-04T08:15:00Z',
+          commandId: 'command-1',
+          type: 'text.delta',
+          text: 'a'.repeat(500_000),
+        },
+      ],
+      omissions: [{ anchorSequence: 1, after: 14, through: 17 }],
+      activePrefixAfter: 14,
+      cursor: 17,
+      historyBefore: 0,
+      truncated: true,
+    },
+  });
+  assert.equal(seeded.activePrefixAfter, 14);
+  for (let seq = 18; seq <= 28; seq += 1) {
+    seeded = reduceNativeConversation(
+      seeded,
+      customDelta(seq, {
+        commandId: 'command-1',
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: `call_parent_${seq}`,
+        tool: { name: 'fill', kind: 'command', status: 'completed', output: 'y'.repeat(55_000) },
+      }),
+    );
+  }
+  assert.equal(seeded.activePrefixAfter, undefined);
+  assert.deepEqual(seeded.omissions, []);
 });

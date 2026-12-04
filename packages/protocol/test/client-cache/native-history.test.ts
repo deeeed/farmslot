@@ -9,7 +9,6 @@ import {
 } from '../../src/client-cache/index.js';
 import {
   findCoalesceSegmentIndex,
-  inferProjectionLastSequences,
   isAutomaticApprovalResolution,
   isInterleavedBackgroundNativeEvent,
   isRoutineTurnCompletedStatus,
@@ -23,6 +22,7 @@ import {
   nativeTimelineRows,
   nativeWork,
   readNativeHistory,
+  resolveProjectionLastSequences,
   retainNativeMessages,
   sameNativeHistoryIdentity,
 } from '../../src/client-cache/native-history.js';
@@ -1248,7 +1248,7 @@ test('subagent helpers distinguish foreign subagent UUID toolCallIds from parent
   assert.equal(isInterleavedBackgroundNativeEvent(adapterProvenParentTool), false);
 
   assert.deepEqual(
-    inferProjectionLastSequences(
+    resolveProjectionLastSequences(
       [
         event(1, 'hello world'),
         { ...subTool, sequence: 2 },
@@ -1256,6 +1256,8 @@ test('subagent helpers distinguish foreign subagent UUID toolCallIds from parent
         { ...parentTool, sequence: 5 },
       ],
       5,
+      undefined,
+      { 1: 4 },
     ),
     [4, 2, 4, 5],
   );
@@ -1378,4 +1380,57 @@ test('nativeTimeline coalesces assistant text and visual farmslot-card across in
     (segment) => segment.type === 'card',
   );
   assert.ok(retainedCard && retainedCard.type === 'card' && retainedCard.card.kind === 'visual');
+});
+
+test('nativeTimeline splits assistant text on in-place parent tool.completed and excludes legacy session.started nativeId prefix', () => {
+  const farmslotSessionId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const parentNativeSessionId = '11111111-2222-4333-8444-555555555555';
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const at = (sequence: number, extra: Partial<NativeSessionEvent>): NativeSessionEvent => ({
+    ...event(sequence, ''),
+    sessionId: farmslotSessionId,
+    at: new Date(Date.UTC(2026, 11, 4, 8, 10, sequence)).toISOString(),
+    ...extra,
+  });
+
+  // (b) parent tool.started -> text -> subagent tool -> parent tool.completed -> text splits into 2 assistant entries.
+  // (d) legacy session.started nativeId excludes <parentNativeSessionId>:call_1 even when event.sessionId differs.
+  const events: NativeSessionEvent[] = [
+    at(1, { type: 'session.started', nativeId: parentNativeSessionId }),
+    at(2, {
+      type: 'tool.started',
+      nativeId: `${parentNativeSessionId}:call_1`,
+      tool: { name: 'read_file', kind: 'file-read', status: 'in_progress' },
+    }),
+    at(3, { type: 'text.delta', text: 'first ' }),
+    at(4, {
+      type: 'tool.started',
+      nativeId: `${subagentUuid}:call_sub`,
+      tool: { name: 'ls', kind: 'command', status: 'pending' },
+    }),
+    at(5, {
+      type: 'tool.completed',
+      nativeId: `${subagentUuid}:call_sub`,
+      tool: { name: 'ls', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+    at(6, { type: 'text.delta', text: 'still-first' }),
+    at(7, {
+      type: 'tool.completed',
+      nativeId: `${parentNativeSessionId}:call_1`,
+      tool: { name: 'read_file', kind: 'file-read', status: 'completed', output: 'done' },
+    }),
+    at(8, { type: 'text.delta', text: 'second' }),
+  ];
+
+  assert.equal(nativeEventSubagentId(events[1]!, parentNativeSessionId), undefined);
+  assert.equal(isInterleavedBackgroundNativeEvent(events[1]!, parentNativeSessionId), false);
+  assert.equal(nativeEventSubagentId(events[3]!, parentNativeSessionId), subagentUuid);
+
+  const assistants = nativeTimeline(events, { includeThinking: true }).filter(
+    (entry) => entry.kind === 'assistant',
+  );
+  assert.deepEqual(
+    assistants.map((entry) => entry.text),
+    ['first still-first', 'second'],
+  );
 });
