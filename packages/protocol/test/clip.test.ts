@@ -3,7 +3,21 @@ import test from 'node:test';
 
 import { resourceQuery } from '../src/client-cache/registry.js';
 import { clipTextLinkParts, textLinkParts } from '../src/client-cache/text-links.js';
-import { clipLinkTarget, clipLinkUrl, isFarmslotDeepLinkUrl } from '../src/rpc/clip.js';
+import {
+  CLIP_ARTIFACT_MAX_BYTES,
+  CLIP_HISTORY_LIMIT,
+  clipArtifactContentTypeForFileName,
+  clipArtifactShortBadge,
+  clipContentPath,
+  clipLinkTarget,
+  clipLinkUrl,
+  clipViewerPath,
+  isClipArtifactContentType,
+  isClipSourceKind,
+  isFarmslotDeepLinkUrl,
+  isValidClipSlug,
+  isValidClipTag,
+} from '../src/rpc/clip.js';
 import { Methods } from '../src/rpc/registry.js';
 
 test('a link clip is exactly one http(s) or Farmslot deep-link address, balanced brackets included', () => {
@@ -108,4 +122,70 @@ test('clip.list is a live read of the farm clipboard key', () => {
   assert.equal(query.live, true);
   assert.deepEqual(query.dependencies, [{ family: 'clipboard', scope: 'farm' }]);
   assert.throws(() => resourceQuery(Methods.CLIP_LIST, { ownerId: 'bob' }));
+});
+
+test('clip artifact helpers validate slugs, tags, source kinds, MIME types, badges, and paths', () => {
+  assert.equal(CLIP_HISTORY_LIMIT, 50);
+  assert.equal(CLIP_ARTIFACT_MAX_BYTES, 5 * 1024 * 1024);
+
+  assert.equal(isValidClipSlug('farm-board'), true);
+  assert.equal(isValidClipSlug('a'), true);
+  assert.equal(isValidClipSlug('a'.repeat(64)), true);
+  assert.equal(isValidClipSlug('a'.repeat(65)), false);
+  assert.equal(isValidClipSlug('Farm-Board'), false);
+  assert.equal(isValidClipSlug('../etc/passwd'), false);
+  assert.equal(isValidClipSlug('-leading'), false);
+
+  assert.equal(isValidClipTag('qa'), true);
+  assert.equal(isValidClipTag('v1.2_beta-1'), true);
+  assert.equal(isValidClipTag('UPPER'), false);
+  assert.equal(isValidClipTag('has space'), false);
+  assert.equal(isValidClipTag('a'.repeat(33)), false);
+
+  assert.equal(isClipSourceKind('tmux'), true);
+  assert.equal(isClipSourceKind('copilot'), true);
+  assert.equal(isClipSourceKind('worker'), true);
+  assert.equal(isClipSourceKind('cli'), true);
+  assert.equal(isClipSourceKind('unknown'), false);
+
+  assert.equal(isClipArtifactContentType('text/html'), true);
+  assert.equal(isClipArtifactContentType('image/svg+xml'), true);
+  assert.equal(isClipArtifactContentType('text/markdown'), true);
+  assert.equal(isClipArtifactContentType('image/png'), true);
+  assert.equal(isClipArtifactContentType('image/jpeg'), true);
+  assert.equal(isClipArtifactContentType('image/webp'), true);
+  assert.equal(isClipArtifactContentType('application/javascript'), false);
+  assert.equal(isClipArtifactContentType('application/pdf'), false);
+
+  assert.equal(clipArtifactContentTypeForFileName('board.HTML'), 'text/html');
+  assert.equal(clipArtifactContentTypeForFileName('page.htm'), 'text/html');
+  assert.equal(clipArtifactContentTypeForFileName('diagram.svg'), 'image/svg+xml');
+  assert.equal(clipArtifactContentTypeForFileName('notes.md'), 'text/markdown');
+  assert.equal(clipArtifactContentTypeForFileName('shot.png'), 'image/png');
+  assert.equal(clipArtifactContentTypeForFileName('photo.jpg'), 'image/jpeg');
+  assert.equal(clipArtifactContentTypeForFileName('photo.jpeg'), 'image/jpeg');
+  assert.equal(clipArtifactContentTypeForFileName('banner.webp'), 'image/webp');
+  assert.equal(clipArtifactContentTypeForFileName('script.js'), undefined);
+  assert.equal(clipArtifactContentTypeForFileName('README'), undefined);
+
+  assert.equal(clipArtifactShortBadge('text/html'), 'HTML');
+  assert.equal(clipArtifactShortBadge('image/svg+xml'), 'SVG');
+  assert.equal(clipArtifactShortBadge('text/markdown'), 'MD');
+  assert.equal(clipArtifactShortBadge('image/png'), 'IMG');
+
+  assert.equal(clipViewerPath({ id: 'abc', slug: 'farm-board' }), '/clips/farm-board');
+  assert.equal(clipViewerPath({ id: 'abc' }), '/clips/abc');
+  assert.equal(
+    clipContentPath({
+      id: 'abc',
+      artifact: {
+        contentType: 'text/html',
+        byteLength: 10,
+        sha256: '0'.repeat(64),
+        path: '/api/clips/abc/content',
+      },
+    }),
+    '/api/clips/abc/content',
+  );
+  assert.equal(clipContentPath({ id: 'abc' }), '/api/clips/abc/content');
 });

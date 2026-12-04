@@ -7,27 +7,43 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { Clip } from '@farmslot/protocol';
 
+import {
+  clipArtifactContentUrl,
+  clipArtifactViewerUrl,
+  deriveClipboardSources,
+  filterClips,
+  isAllowedClipArtifactWebViewUrl,
+} from './clipboard-model';
+
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   accessibilityRole?: string;
   onPress?: () => void;
+  value?: string;
+  placeholder?: string;
+  visible?: boolean;
 }
 
 const pressByTestId = new Map<string, () => void>();
 const inlineLinkPressHandlers: Array<{ text: string; onPress: () => void }> = [];
 const pushedRoutes: Href[] = [];
 const openedExternalUrls: string[] = [];
+const copiedStrings: string[] = [];
 let mockClips: Clip[] = [];
 
 mock.module('react-native', {
   namedExports: {
+    Modal: ({ children, visible }: PrimitiveProps) =>
+      visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
+    Platform: { OS: 'ios' },
     Pressable: ({ children, testID, onPress }: PrimitiveProps) => {
       if (testID && onPress) pressByTestId.set(testID, onPress);
       return React.createElement('button', { 'data-testid': testID }, children);
     },
     ScrollView: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
+    StatusBar: { currentHeight: 0 },
     StyleSheet: { create: (styles: unknown) => styles },
     Text: ({ children, testID, accessibilityRole, onPress }: PrimitiveProps) => {
       if (accessibilityRole === 'link' && onPress) {
@@ -39,8 +55,17 @@ mock.module('react-native', {
         children,
       );
     },
+    TextInput: ({ testID, value, placeholder }: PrimitiveProps) =>
+      React.createElement('input', { 'data-testid': testID, value, placeholder }),
     View: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
+  },
+});
+
+mock.module('react-native-webview', {
+  namedExports: {
+    WebView: ({ testID, source }: { testID?: string; source?: { uri?: string } }) =>
+      React.createElement('iframe', { 'data-testid': testID, src: source?.uri }),
   },
 });
 
@@ -52,7 +77,10 @@ mock.module('@expo/vector-icons', {
 
 mock.module('expo-clipboard', {
   namedExports: {
-    setStringAsync: async () => true,
+    setStringAsync: async (value: string) => {
+      copiedStrings.push(value);
+      return true;
+    },
   },
 });
 
@@ -88,14 +116,39 @@ mock.module('../../hooks/useShownMarker', {
 mock.module('./use-clips', {
   namedExports: {
     useClips: () => ({ status: 'ready', data: { clips: mockClips } }),
-    useClipOpenContext: () => ({ workspaceKey: 'ws-key-test', authorityEpoch: 7 }),
+    useClipOpenContext: () => ({
+      workspaceKey: 'ws-key-test',
+      authorityEpoch: 7,
+      gatewayUrl: 'wss://farm.example.test/ws',
+      authHeaders: { Authorization: 'Bearer secret-token' },
+    }),
   },
 });
 
-test('ClipboardScreen renders Open/Open in app + Copy on link cards and routes inline Farmslot links', async () => {
+test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and routes inline Farmslot links', async () => {
   const { default: ClipboardScreen } = await import('./ClipboardScreen');
 
   mockClips = [
+    {
+      id: 'art-1',
+      kind: 'artifact',
+      label: 'Farm Board',
+      text: 'Farm Board',
+      principalId: 'farm-automation',
+      source: 'lead',
+      sourceKind: 'copilot',
+      tags: ['board', 'daily'],
+      slug: 'farm-board',
+      visibility: 'farm',
+      artifact: {
+        contentType: 'text/html',
+        fileName: 'board.html',
+        byteLength: 2048,
+        sha256: 'a'.repeat(64),
+        path: '/api/clips/art-1/content',
+      },
+      createdAt: '2026-12-03T00:05:00.000Z',
+    },
     {
       id: 'web-1',
       kind: 'link',
@@ -144,8 +197,35 @@ test('ClipboardScreen renders Open/Open in app + Copy on link cards and routes i
   inlineLinkPressHandlers.length = 0;
   pushedRoutes.length = 0;
   openedExternalUrls.length = 0;
+  copiedStrings.length = 0;
 
   const markup = renderToStaticMarkup(React.createElement(ClipboardScreen));
+
+  // Kind filter pills, source/lane pills, and search bar are rendered.
+  assert.match(markup, /data-testid="clip-search-input"/);
+  assert.match(markup, /data-testid="clip-filter-kind-all"/);
+  assert.match(markup, /data-testid="clip-filter-kind-artifact"/);
+  assert.match(markup, /data-testid="clip-filter-kind-link"/);
+  assert.match(markup, /data-testid="clip-filter-kind-text"/);
+  assert.match(markup, /data-testid="clip-filter-source-lead"/);
+  assert.match(markup, /data-testid="clip-filter-source-lane-1"/);
+  assert.match(markup, /data-testid="clip-filter-source-lane-2"/);
+
+  // Artifact card shows HTML badge, label, source/sourceKind, slug, tags, Open, and Copy link.
+  assert.match(markup, /data-testid="clip-artifact-art-1"/);
+  assert.match(markup, />HTML</);
+  assert.match(markup, /Farm Board/);
+  assert.match(markup, /lead · copilot/);
+  assert.match(markup, /\/farm-board/);
+  assert.match(markup, /#board/);
+  assert.match(markup, /#daily/);
+  assert.match(markup, /data-testid="clip-open-art-1"[^>]*>.*Open/);
+  assert.match(markup, /data-testid="clip-copy-art-1"[^>]*>.*Copy link/);
+
+  // Copying artifact link copies clean viewer URL with no auth token leaked.
+  pressByTestId.get('clip-copy-art-1')?.();
+  await Promise.resolve();
+  assert.deepEqual(copiedStrings, ['https://farm.example.test/clips/farm-board']);
 
   // Web link card shows both Open and Copy buttons plus host subtitle.
   assert.match(
@@ -226,4 +306,86 @@ test('ClipboardScreen renders Open/Open in app + Copy on link cards and routes i
       'pathname' in standaloneRoute,
   );
   assert.equal(standaloneRoute.pathname, '/(tabs)/copilot');
+});
+
+test('clipboard-model filters by kind, source/lane, search and locks down artifact WebView navigation', () => {
+  const sample: Clip[] = [
+    {
+      id: 'a1',
+      kind: 'artifact',
+      label: 'Cluster Dashboard',
+      text: 'Cluster Dashboard',
+      principalId: 'bot',
+      source: 'sparks',
+      sourceKind: 'tmux',
+      tags: ['gpu', 'board'],
+      slug: 'sparks-board',
+      artifact: {
+        contentType: 'image/svg+xml',
+        fileName: 'cluster.svg',
+        byteLength: 512,
+        sha256: 'b'.repeat(64),
+        path: '/api/clips/a1/content',
+      },
+      createdAt: '2026-12-03T01:00:00.000Z',
+    },
+    {
+      id: 'l1',
+      kind: 'link',
+      label: 'PR 42',
+      text: 'https://github.com/deeeed/farmslot/pull/42',
+      principalId: 'bot',
+      source: 'lead',
+      createdAt: '2026-12-03T02:00:00.000Z',
+    },
+    {
+      id: 't1',
+      kind: 'text',
+      label: 'Note',
+      text: 'Check GPU temps',
+      principalId: 'arthur',
+      source: 'sparks',
+      createdAt: '2026-12-03T03:00:00.000Z',
+    },
+  ];
+
+  assert.deepEqual(deriveClipboardSources(sample), ['sparks', 'lead']);
+  assert.deepEqual(
+    filterClips(sample, { kind: 'artifact', source: '', search: '' }).map((c) => c.id),
+    ['a1'],
+  );
+  assert.deepEqual(
+    filterClips(sample, { kind: 'all', source: 'sparks', search: '' }).map((c) => c.id),
+    ['a1', 't1'],
+  );
+  assert.deepEqual(
+    filterClips(sample, { kind: 'all', source: '', search: 'gpu' }).map((c) => c.id),
+    ['a1', 't1'],
+  );
+  assert.deepEqual(
+    filterClips(sample, { kind: 'all', source: '', search: 'sparks-board' }).map((c) => c.id),
+    ['a1'],
+  );
+
+  const viewerUrl = clipArtifactViewerUrl('wss://gw.test/ws', sample[0]!);
+  const contentUrl = clipArtifactContentUrl('wss://gw.test/ws', sample[0]!);
+  assert.equal(viewerUrl, 'https://gw.test/clips/sparks-board');
+  assert.equal(contentUrl, 'https://gw.test/api/clips/a1/content');
+
+  assert.equal(isAllowedClipArtifactWebViewUrl('about:blank', contentUrl!), true);
+  assert.equal(
+    isAllowedClipArtifactWebViewUrl('https://gw.test/api/clips/a1/content', contentUrl!),
+    true,
+  );
+  assert.equal(
+    isAllowedClipArtifactWebViewUrl('https://gw.test/api/clips/a1/content#top', contentUrl!),
+    true,
+  );
+  assert.equal(
+    isAllowedClipArtifactWebViewUrl('https://gw.test/api/file?slotId=1', contentUrl!),
+    false,
+  );
+  assert.equal(isAllowedClipArtifactWebViewUrl('https://evil.example', contentUrl!), false);
+  assert.equal(isAllowedClipArtifactWebViewUrl('javascript:alert(1)', contentUrl!), false);
+  assert.equal(isAllowedClipArtifactWebViewUrl('file:///etc/passwd', contentUrl!), false);
 });

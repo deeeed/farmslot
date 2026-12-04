@@ -4,6 +4,11 @@ import { directive, type Part, PartType } from 'lit/directive.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import {
+  type Clip,
+  CLIP_GRANT_PARAM,
+  type ClipArtifactGrant,
+  clipContentPath,
+  clipViewerPath,
   isRunArtifactImagePath,
   isRunEvidenceVideoArtifact,
   RUN_ARTIFACT_MEDIA_GRANT_PARAM,
@@ -142,6 +147,55 @@ async function loadContentMedia(url: string, sha256: string, signal: AbortSignal
   }
   signal.throwIfAborted();
   return objectMedia(new Blob([new Uint8Array(verified)], { type }));
+}
+
+/**
+ * Issue short-lived signed gateway URLs for sandboxed clip artifact iframe preview
+ * and "Open in new tab" without putting long-lived gateway tokens in the URL.
+ */
+export async function loadClipArtifactGrant(
+  clip: Pick<Clip, 'id' | 'slug' | 'artifact'>,
+  signal: AbortSignal,
+): Promise<ClipArtifactGrant> {
+  const origin = gatewayHttpOrigin();
+  const rawContentPath = clipContentPath(clip);
+  const rawViewerPath = clipViewerPath(clip);
+  const grantEndpoint = new URL(
+    `/api/clips/${encodeURIComponent(clip.id)}/grant`,
+    origin,
+  ).toString();
+  await waitForGatewayMediaAuth(grantEndpoint, signal);
+  if (!hasGatewayMediaAuth()) {
+    return {
+      contentUrl: sameOriginGatewayHttpUrl(new URL(rawContentPath, origin).toString()),
+      viewerUrl: sameOriginGatewayHttpUrl(new URL(rawViewerPath, origin).toString()),
+    };
+  }
+  const response = await gatewayHttpFetch(grantEndpoint, { method: 'POST', signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Could not open clip artifact (${response.status}).`);
+  }
+  const grant = (await response.json()) as ClipArtifactGrant;
+  signal.throwIfAborted();
+  const content = new URL(grant.contentUrl, origin);
+  const viewer = new URL(grant.viewerUrl, origin);
+  if (
+    content.origin !== origin ||
+    viewer.origin !== origin ||
+    !content.pathname.startsWith('/api/clips/') ||
+    !viewer.pathname.startsWith('/clips/') ||
+    !content.searchParams.has(CLIP_GRANT_PARAM) ||
+    !viewer.searchParams.has(CLIP_GRANT_PARAM) ||
+    content.searchParams.has('token') ||
+    viewer.searchParams.has('token')
+  ) {
+    throw new Error('Gateway returned an invalid clip artifact URL.');
+  }
+  return {
+    contentUrl: sameOriginGatewayHttpUrl(content.toString()),
+    viewerUrl: sameOriginGatewayHttpUrl(viewer.toString()),
+  };
 }
 
 /** The owner releases the object URL when its view closes or changes source. */
