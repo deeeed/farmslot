@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import type { EnvRecord } from './profile.js';
@@ -17,6 +18,8 @@ const TASK_DIR_MARKER_FILES = [
   'checklist-target.json',
 ] as const;
 
+const RESERVED_TASK_INTERNAL_SUBDIRS = new Set(['artifacts', 'inputs', 'assets', 'subtasks']);
+
 const PROJECT_CONFIG_CANDIDATES = [path.join('.farmslot', 'project.json'), 'project.json'] as const;
 
 const CHECKLIST_SKIP_SECTIONS =
@@ -26,6 +29,7 @@ export type TaskDirSource =
   | 'command-task-dir'
   | 'flag-task-dir'
   | 'env-task-dir'
+  | 'env-generic-task-dir'
   | 'env-task-file'
   | 'flag-tasks-root'
   | 'env-tasks-root'
@@ -33,6 +37,14 @@ export type TaskDirSource =
   | 'cwd-dot-task'
   | 'cwd-temp-tasks'
   | 'cwd-discovered';
+
+export type TaskDirResolutionMode = 'direct' | 'discovered';
+
+export interface ResolvedTaskDir {
+  taskDir: string;
+  source: TaskDirSource;
+  resolutionMode: TaskDirResolutionMode;
+}
 
 export interface ResolveTaskDirOptions {
   /** Runtime session override set via `/farmslot-task path <dir>`. */
@@ -42,9 +54,11 @@ export interface ResolveTaskDirOptions {
   /** CLI flag override set via `--farmslot-tasks-root <dirs>`. */
   flagTasksRoot?: string | null;
   /**
-   * When explicitly `false`, workspace-discovered sources (`project.json` and default
-   * candidate roots like `.task`, `temp/tasks`, `.farmslot/tasks`) are skipped while
-   * operator-explicit overrides (command/flag/env) remain allowed.
+   * When explicitly `false`, only exact, direct operator-explicit task dirs
+   * (`command-task-dir`, `flag-task-dir`, `FARMSLOT_TASK_DIR`, `FARMSLOT_TASK_FILE`
+   * with direct marker files) are returned. Walking any tasks root, generic `TASK_DIR`,
+   * `FARMSLOT_TASKS_ROOT` / `--farmslot-tasks-root`, `project.json`, and default
+   * candidate roots require a trusted checkout.
    * Defaults to `true` for direct programmatic inspection.
    */
   projectTrusted?: boolean;
@@ -89,6 +103,7 @@ export interface TaskProgressSummary {
 export interface TaskWorkspaceSnapshot {
   taskDir: string;
   taskDirSource: TaskDirSource;
+  taskDirResolutionMode: TaskDirResolutionMode;
   title: string | null;
   taskHeaderLines: string[];
   checklistFile: string | null;
@@ -108,15 +123,51 @@ export interface TaskWorkspaceSnapshot {
   markInvocationHint: string;
 }
 
+/**
+ * Returns true for Farmslot-specific operator override sources that can bypass
+ * project trust when resolving an exact direct task directory (`resolutionMode === 'direct'`).
+ * Always prefer `isTrustedTaskDirResolution` when gating untrusted checkouts.
+ */
 export function isOperatorExplicitTaskSource(source: TaskDirSource): boolean {
   return (
     source === 'command-task-dir' ||
     source === 'flag-task-dir' ||
     source === 'env-task-dir' ||
-    source === 'env-task-file' ||
-    source === 'flag-tasks-root' ||
-    source === 'env-tasks-root'
+    source === 'env-task-file'
   );
+}
+
+/**
+ * Enforces the project-trust boundary for a resolved task workspace.
+ * Only an exact direct task directory explicitly named by the operator
+ * (`command-task-dir`, `flag-task-dir`, `FARMSLOT_TASK_DIR`, or `FARMSLOT_TASK_FILE`
+ * with `resolutionMode === 'direct'`) may bypass `ctx.isProjectTrusted()`.
+ * Walking any tasks root (`resolutionMode === 'discovered'`), generic `TASK_DIR`,
+ * `FARMSLOT_TASKS_ROOT` / `--farmslot-tasks-root`, `project.json`, or default
+ * workspace candidates always require `projectTrusted === true`.
+ */
+export function isTrustedTaskDirResolution(
+  resolved: Pick<ResolvedTaskDir, 'source' | 'resolutionMode'>,
+  projectTrusted: boolean,
+): boolean {
+  if (projectTrusted) return true;
+  return resolved.resolutionMode === 'direct' && isOperatorExplicitTaskSource(resolved.source);
+}
+
+function resolveHomeDir(env?: EnvRecord): string {
+  const envHome = env?.HOME?.trim() || env?.USERPROFILE?.trim();
+  return envHome || os.homedir();
+}
+
+export function expandTildePath(rawPath: string, env?: EnvRecord): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === '~') {
+    return resolveHomeDir(env);
+  }
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.join(resolveHomeDir(env), trimmed.slice(2));
+  }
+  return trimmed;
 }
 
 function isExistingDirectory(candidate: string): boolean {
@@ -135,10 +186,10 @@ function isExistingFile(candidate: string): boolean {
   }
 }
 
-function nonSymlinkFileMtimeMs(filePath: string): number | null {
+function fileMtimeMs(filePath: string): number | null {
   try {
-    const stat = fs.lstatSync(filePath);
-    return !stat.isSymbolicLink() && stat.isFile() ? stat.mtimeMs : null;
+    const stat = fs.statSync(filePath);
+    return stat.isFile() ? stat.mtimeMs : null;
   } catch {
     return null;
   }
@@ -150,12 +201,12 @@ function newestMtime(...values: Array<number | null>): number | null {
 }
 
 function inspectCandidateMtimes(dir: string): DiscoveredTaskDir | null {
-  const signalMtimeMs = nonSymlinkFileMtimeMs(path.join(dir, 'SIGNAL.json'));
+  const signalMtimeMs = fileMtimeMs(path.join(dir, 'SIGNAL.json'));
   const markerMtimeMs = newestMtime(
-    nonSymlinkFileMtimeMs(path.join(dir, 'CHECKLIST.md')),
-    nonSymlinkFileMtimeMs(path.join(dir, 'TASK.md')),
-    nonSymlinkFileMtimeMs(path.join(dir, 'progress.json')),
-    nonSymlinkFileMtimeMs(path.join(dir, 'checklist-target.json')),
+    fileMtimeMs(path.join(dir, 'CHECKLIST.md')),
+    fileMtimeMs(path.join(dir, 'TASK.md')),
+    fileMtimeMs(path.join(dir, 'progress.json')),
+    fileMtimeMs(path.join(dir, 'checklist-target.json')),
   );
   const latestMtimeMs = newestMtime(signalMtimeMs, markerMtimeMs);
   if (latestMtimeMs === null) return null;
@@ -168,7 +219,7 @@ function inspectCandidateMtimes(dir: string): DiscoveredTaskDir | null {
 }
 
 function hasTaskWorkspaceMarkers(dir: string): boolean {
-  return TASK_DIR_MARKER_FILES.some((name) => nonSymlinkFileMtimeMs(path.join(dir, name)) !== null);
+  return TASK_DIR_MARKER_FILES.some((name) => isExistingFile(path.join(dir, name)));
 }
 
 function compareDiscoveredTaskDirs(left: DiscoveredTaskDir, right: DiscoveredTaskDir): number {
@@ -184,17 +235,25 @@ function compareDiscoveredTaskDirs(left: DiscoveredTaskDir, right: DiscoveredTas
   return left.dir < right.dir ? -1 : 1;
 }
 
+interface DiscoverTaskDirsInternalOptions {
+  skipTopLevelNames?: ReadonlySet<string>;
+}
+
 /**
  * Walks up to `TASK_DIR_SEARCH_DEPTH` (3) levels under `tasksRoot` looking for task
  * directories containing recognized task marker files. Matches `@farmslot/agent-runtime`'s
- * `discoverTaskDirs`: symlinked entries are never followed, and descent stops as soon as a
- * directory qualifies as a task dir (so `<task>/artifacts/` mirrors are never mistaken for
- * separate tasks).
+ * `discoverTaskDirs`: symlinked directory entries are never followed, and descent stops
+ * as soon as a directory qualifies as a task dir (so `<task>/artifacts/` mirrors are
+ * never mistaken for separate tasks).
  */
-export function discoverTaskDirs(tasksRoot: string): DiscoveredTaskDir[] {
+export function discoverTaskDirs(
+  tasksRoot: string,
+  internalOptions?: DiscoverTaskDirsInternalOptions,
+): DiscoveredTaskDir[] {
   const found: DiscoveredTaskDir[] = [];
   if (!isExistingDirectory(tasksRoot)) return found;
 
+  const skipTopLevel = internalOptions?.skipTopLevelNames;
   const visit = (dir: string, depth: number): void => {
     let entries: fs.Dirent[];
     try {
@@ -204,6 +263,7 @@ export function discoverTaskDirs(tasksRoot: string): DiscoveredTaskDir[] {
     }
     for (const entry of entries) {
       if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+      if (depth === 1 && skipTopLevel?.has(entry.name)) continue;
       const child = path.join(dir, entry.name);
       const candidate = inspectCandidateMtimes(child);
       if (candidate) {
@@ -228,39 +288,94 @@ export function latestTaskDir(tasksRoot: string): string | undefined {
   return ranked[0]?.dir;
 }
 
+/**
+ * Collects both direct markers on `rootDir` (if present) AND nested depth-<=3 task dirs
+ * under `rootDir` so a stray marker file in a tasks root (such as `temp/tasks/progress.json`)
+ * never hides fresher nested tasks. When `rootDir` itself has direct markers, reserved
+ * task-internal subdirectories (`artifacts`, `inputs`, `assets`, `subtasks`) are skipped at
+ * depth 1 so a flat task's own mirrors are never mistaken for nested tasks.
+ */
 function collectCandidatesFromRoot(rootDir: string): DiscoveredTaskDir[] {
   if (!isExistingDirectory(rootDir)) return [];
+  const candidates: DiscoveredTaskDir[] = [];
   const direct = inspectCandidateMtimes(rootDir);
   if (direct) {
-    return [direct];
+    candidates.push(direct);
   }
-  return discoverTaskDirs(rootDir);
+  const nested = discoverTaskDirs(
+    rootDir,
+    direct ? { skipTopLevelNames: RESERVED_TASK_INTERNAL_SUBDIRS } : undefined,
+  );
+  candidates.push(...nested);
+  return candidates;
 }
 
-function resolveDirectOrRootTaskDir(candidateDir: string): string | null {
-  const candidates = collectCandidatesFromRoot(candidateDir);
+function resolveBestFromSingleRoot(rootDir: string): string | null {
+  const candidates = collectCandidatesFromRoot(rootDir);
   if (candidates.length === 0) return null;
   candidates.sort(compareDiscoveredTaskDirs);
   return candidates[0].dir;
 }
 
-function parseTaskRootsList(raw: string): string[] {
-  const parts = raw
-    .split(path.delimiter)
-    .flatMap((chunk) => chunk.split(','))
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  return Array.from(new Set(parts));
+function resolveExplicitDirOrWalkRoot(
+  resolvedDir: string,
+  source: 'command-task-dir' | 'flag-task-dir' | 'env-task-dir',
+  allowRootWalk: boolean,
+): ResolvedTaskDir | null {
+  if (!isExistingDirectory(resolvedDir)) return null;
+  if (inspectCandidateMtimes(resolvedDir)) {
+    return { taskDir: resolvedDir, source, resolutionMode: 'direct' };
+  }
+  if (!allowRootWalk) {
+    return null;
+  }
+  const walked = latestTaskDir(resolvedDir);
+  return walked ? { taskDir: walked, source, resolutionMode: 'discovered' } : null;
 }
 
-function resolveBestFromRoots(cwd: string, rawRoots: string): string | null {
-  const roots = parseTaskRootsList(rawRoots);
+function parseTaskRootsList(cwd: string, raw: string, env?: EnvRecord): string[] {
+  const delimiterSegments = raw
+    .split(path.delimiter)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+
+  const resolvedRoots: string[] = [];
+  const seen = new Set<string>();
+  const pushRoot = (rawEntry: string): void => {
+    const expanded = expandTildePath(rawEntry, env);
+    if (!expanded) return;
+    const resolved = path.resolve(cwd, expanded);
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    resolvedRoots.push(resolved);
+  };
+
+  for (const segment of delimiterSegments) {
+    if (segment.includes(',')) {
+      const literalResolved = path.resolve(cwd, expandTildePath(segment, env));
+      if (isExistingDirectory(literalResolved)) {
+        pushRoot(segment);
+        continue;
+      }
+      for (const piece of segment.split(',')) {
+        const trimmedPiece = piece.trim();
+        if (trimmedPiece) pushRoot(trimmedPiece);
+      }
+      continue;
+    }
+    pushRoot(segment);
+  }
+
+  return resolvedRoots;
+}
+
+function resolveBestFromRoots(cwd: string, rawRoots: string, env?: EnvRecord): string | null {
+  const roots = parseTaskRootsList(cwd, rawRoots, env);
   if (roots.length === 0) return null;
 
   const seenDirs = new Set<string>();
   const candidates: DiscoveredTaskDir[] = [];
-  for (const rawRoot of roots) {
-    const resolvedRoot = path.resolve(cwd, rawRoot);
+  for (const resolvedRoot of roots) {
     for (const candidate of collectCandidatesFromRoot(resolvedRoot)) {
       if (seenDirs.has(candidate.dir)) continue;
       seenDirs.add(candidate.dir);
@@ -372,76 +487,101 @@ export function resolveTaskDir(
   cwd: string,
   env: EnvRecord = process.env,
   options: ResolveTaskDirOptions = {},
-): { taskDir: string; source: TaskDirSource } | null {
-  // Tier 1: Explicit operator overrides (work even before project-trust prompt).
+): ResolvedTaskDir | null {
+  const allowDiscovery = options.projectTrusted !== false;
+
+  // Tier 1: Explicit Farmslot operator overrides. Direct exact task dirs bypass project trust;
+  // walking a tasks root with no direct markers requires a trusted checkout.
   const commandTaskDir = options.commandTaskDir?.trim();
   if (commandTaskDir) {
-    const taskDir = resolveDirectOrRootTaskDir(path.resolve(cwd, commandTaskDir));
-    return taskDir ? { taskDir, source: 'command-task-dir' } : null;
+    return resolveExplicitDirOrWalkRoot(
+      path.resolve(cwd, expandTildePath(commandTaskDir, env)),
+      'command-task-dir',
+      allowDiscovery,
+    );
   }
 
   const flagTaskDir = options.flagTaskDir?.trim();
   if (flagTaskDir) {
-    const taskDir = resolveDirectOrRootTaskDir(path.resolve(cwd, flagTaskDir));
-    return taskDir ? { taskDir, source: 'flag-task-dir' } : null;
+    return resolveExplicitDirOrWalkRoot(
+      path.resolve(cwd, expandTildePath(flagTaskDir, env)),
+      'flag-task-dir',
+      allowDiscovery,
+    );
   }
 
   const envFarmslotTaskDir = env.FARMSLOT_TASK_DIR?.trim();
   if (envFarmslotTaskDir) {
-    const taskDir = resolveDirectOrRootTaskDir(path.resolve(cwd, envFarmslotTaskDir));
-    return taskDir ? { taskDir, source: 'env-task-dir' } : null;
+    return resolveExplicitDirOrWalkRoot(
+      path.resolve(cwd, expandTildePath(envFarmslotTaskDir, env)),
+      'env-task-dir',
+      allowDiscovery,
+    );
   }
 
+  // Generic TASK_DIR (often set by Make/CI/other tools): direct markers only (never walk),
+  // never bypasses project trust, and falls through cleanly when not a valid task dir.
   const envTaskDir = env.TASK_DIR?.trim();
-  if (envTaskDir) {
-    const taskDir = resolveDirectOrRootTaskDir(path.resolve(cwd, envTaskDir));
-    return taskDir ? { taskDir, source: 'env-task-dir' } : null;
+  if (envTaskDir && allowDiscovery) {
+    const resolved = path.resolve(cwd, expandTildePath(envTaskDir, env));
+    if (isExistingDirectory(resolved) && hasTaskWorkspaceMarkers(resolved)) {
+      return { taskDir: resolved, source: 'env-generic-task-dir', resolutionMode: 'direct' };
+    }
   }
 
   const envTaskFile = env.FARMSLOT_TASK_FILE?.trim();
   if (envTaskFile) {
-    const resolved = path.dirname(path.resolve(cwd, envTaskFile));
+    const resolved = path.dirname(path.resolve(cwd, expandTildePath(envTaskFile, env)));
     if (isExistingDirectory(resolved) && hasTaskWorkspaceMarkers(resolved)) {
-      return { taskDir: resolved, source: 'env-task-file' };
+      return { taskDir: resolved, source: 'env-task-file', resolutionMode: 'direct' };
     }
     return null;
   }
 
-  // Tier 2a: Operator-configured tasks root(s) via flag or env.
+  // All root-walking and workspace-discovered tiers require a trusted checkout.
+  if (!allowDiscovery) {
+    return null;
+  }
+
+  // Tier 2a: Configured tasks root(s) via flag or env.
   const flagTasksRoot = options.flagTasksRoot?.trim();
   if (flagTasksRoot) {
-    const taskDir = resolveBestFromRoots(cwd, flagTasksRoot);
-    return taskDir ? { taskDir, source: 'flag-tasks-root' } : null;
+    const taskDir = resolveBestFromRoots(cwd, flagTasksRoot, env);
+    return taskDir ? { taskDir, source: 'flag-tasks-root', resolutionMode: 'discovered' } : null;
   }
 
   const envTasksRoot = env.FARMSLOT_TASKS_ROOT?.trim();
   if (envTasksRoot) {
-    const taskDir = resolveBestFromRoots(cwd, envTasksRoot);
-    return taskDir ? { taskDir, source: 'env-tasks-root' } : null;
-  }
-
-  // Workspace-discovered tiers require a trusted checkout.
-  if (options.projectTrusted === false) {
-    return null;
+    const taskDir = resolveBestFromRoots(cwd, envTasksRoot, env);
+    return taskDir ? { taskDir, source: 'env-tasks-root', resolutionMode: 'discovered' } : null;
   }
 
   // Tier 2b: Trusted project config discovery (.farmslot/project.json, project.json).
   const projectConfigRoot = resolveProjectConfigTaskRoot(cwd);
   if (projectConfigRoot) {
-    const taskDir = resolveDirectOrRootTaskDir(projectConfigRoot);
+    const taskDir = resolveBestFromSingleRoot(projectConfigRoot);
     if (taskDir) {
-      return { taskDir, source: 'project-config-task-dir' };
+      return { taskDir, source: 'project-config-task-dir', resolutionMode: 'discovered' };
     }
   }
 
   // Tier 3: Trusted default candidate roots ranked identically to agent-runtime discover.ts.
+  // Top-level `.task` preserves symlink support for managed checkouts; nested walking stays
+  // strictly non-symlink via `discoverTaskDirs`, and `temp/tasks` / `.farmslot/tasks` remain
+  // non-symlink contained roots.
   const seenDirs = new Set<string>();
   const defaultCandidates: Array<DiscoveredTaskDir & { source: TaskDirSource }> = [];
   for (const relativeRoot of DEFAULT_TASK_ROOT_CANDIDATES) {
-    const containedRoot = isContainedNonSymlinkDirectory(cwd, relativeRoot);
-    if (!containedRoot) continue;
+    let candidateRoot: string | null;
+    if (relativeRoot === '.task') {
+      const dotTask = path.resolve(cwd, '.task');
+      candidateRoot = isExistingDirectory(dotTask) ? dotTask : null;
+    } else {
+      candidateRoot = isContainedNonSymlinkDirectory(cwd, relativeRoot);
+    }
+    if (!candidateRoot) continue;
     const source = defaultRootSource(relativeRoot);
-    for (const candidate of collectCandidatesFromRoot(containedRoot)) {
+    for (const candidate of collectCandidatesFromRoot(candidateRoot)) {
       if (seenDirs.has(candidate.dir)) continue;
       seenDirs.add(candidate.dir);
       defaultCandidates.push({ ...candidate, source });
@@ -451,7 +591,7 @@ export function resolveTaskDir(
   if (defaultCandidates.length > 0) {
     defaultCandidates.sort(compareDiscoveredTaskDirs);
     const winner = defaultCandidates[0];
-    return { taskDir: winner.dir, source: winner.source };
+    return { taskDir: winner.dir, source: winner.source, resolutionMode: 'discovered' };
   }
 
   return null;
@@ -813,7 +953,7 @@ export function inspectTaskWorkspace(
   const resolved = resolveTaskDir(cwd, env, options);
   if (!resolved) return null;
 
-  const { taskDir, source } = resolved;
+  const { taskDir, source, resolutionMode } = resolved;
   const taskMdPath = path.join(taskDir, 'TASK.md');
   const taskMd = safeReadUtf8(taskMdPath);
   const { title: taskTitle, headerLines } = taskMd
@@ -872,6 +1012,7 @@ export function inspectTaskWorkspace(
   return {
     taskDir,
     taskDirSource: source,
+    taskDirResolutionMode: resolutionMode,
     title: taskTitle ?? titleFallback,
     taskHeaderLines: headerLines,
     checklistFile,

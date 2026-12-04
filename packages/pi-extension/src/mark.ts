@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 
 import type { EnvRecord } from './profile.js';
 import {
-  isOperatorExplicitTaskSource,
+  isTrustedTaskDirResolution,
   resolveTaskDir,
   type ResolveTaskDirOptions,
 } from './task-workspace.js';
@@ -322,14 +322,14 @@ export function resolveMarkExecutable(
     );
   }
 
-  const { taskDir, source: taskSource } = resolvedTask;
-  const taskTrusted = isOperatorExplicitTaskSource(taskSource) || options.projectTrusted === true;
+  const { taskDir } = resolvedTask;
+  const taskTrusted = isTrustedTaskDirResolution(resolvedTask, options.projectTrusted === true);
 
   // Require trusted task provenance before running EITHER a local shim OR `farmslot-agent mark`,
   // because `farmslot-agent mark` can run deterministic checks declared in task inputs.
   if (!taskTrusted) {
     throw new MarkValidationError(
-      `Refusing to run mark for auto-discovered task directory ${taskDir} in an untrusted checkout. Trust the project in pi (e.g. --approve) or set FARMSLOT_TASK_DIR explicitly.`,
+      `Refusing to run mark for discovered task directory ${taskDir} in an untrusted checkout. Trust the project in pi (e.g. --approve) or set FARMSLOT_TASK_DIR to the exact task directory.`,
     );
   }
 

@@ -316,18 +316,48 @@ describe('farmslot_mark argv validation, trust gates, and shell-injection refusa
       'utf8',
     );
 
-    // Untrusted checkout refuses auto-discovered temp/tasks/...
+    // Untrusted checkout refuses auto-discovered temp/tasks/..., FARMSLOT_TASKS_ROOT=temp/tasks,
+    // root walks via commandTaskDir/FARMSLOT_TASK_DIR, and generic TASK_DIR inside cwd.
     assert.throws(
       () => resolveMarkExecutable({ subcommand: 'start' }, { cwd: repoDir, env: {} }),
       /untrusted checkout/,
     );
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'start' },
+          { cwd: repoDir, env: { FARMSLOT_TASKS_ROOT: 'temp/tasks' }, projectTrusted: false },
+        ),
+      /untrusted checkout/,
+    );
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'start' },
+          { cwd: repoDir, env: { TASK_DIR: 'temp/tasks/fix/tat-4865' }, projectTrusted: false },
+        ),
+      /untrusted checkout/,
+    );
+    assert.throws(
+      () =>
+        resolveMarkExecutable(
+          { subcommand: 'start' },
+          {
+            cwd: repoDir,
+            env: {},
+            taskDirOptions: { commandTaskDir: 'temp/tasks' },
+            projectTrusted: false,
+          },
+        ),
+      /untrusted checkout/,
+    );
 
-    // Explicit TASK_DIR or flagTaskDir works even before checkout trust.
+    // Explicit exact FARMSLOT_TASK_DIR and exact commandTaskDir work even before checkout trust.
     const fromEnv = resolveMarkExecutable(
       { subcommand: 'step', step: 1 },
       {
         cwd: repoDir,
-        env: { TASK_DIR: 'temp/tasks/fix/tat-4865' },
+        env: { FARMSLOT_TASK_DIR: 'temp/tasks/fix/tat-4865' },
         projectTrusted: false,
         agentBinary: '/custom/farmslot-agent',
       },
@@ -341,13 +371,26 @@ describe('farmslot_mark argv validation, trust gates, and shell-injection refusa
       {
         cwd: repoDir,
         env: {},
-        taskDirOptions: { commandTaskDir: 'temp/tasks' },
+        taskDirOptions: { commandTaskDir: 'temp/tasks/fix/tat-4865' },
         projectTrusted: false,
         agentBinary: '/custom/farmslot-agent',
       },
     );
     assert.equal(fromCommandOverride.taskDir, nestedTaskDir);
     assert.deepEqual(fromCommandOverride.args, ['mark', nestedTaskDir, '2']);
+
+    // Root walk via commandTaskDir or FARMSLOT_TASKS_ROOT works once checkout is trusted.
+    const fromTrustedRootWalk = resolveMarkExecutable(
+      { subcommand: 'step', step: 2 },
+      {
+        cwd: repoDir,
+        env: { FARMSLOT_TASKS_ROOT: 'temp/tasks' },
+        projectTrusted: true,
+        agentBinary: '/custom/farmslot-agent',
+      },
+    );
+    assert.equal(fromTrustedRootWalk.taskDir, nestedTaskDir);
+    assert.deepEqual(fromTrustedRootWalk.args, ['mark', nestedTaskDir, '2']);
 
     // Trusted checkout with a task-local ./mark inside temp/tasks/fix/tat-4865 executes it cleanly.
     const markShim = path.join(nestedTaskDir, 'mark');

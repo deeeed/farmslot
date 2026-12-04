@@ -33,8 +33,9 @@ import {
 } from './profile.js';
 import {
   buildTaskAnchor,
+  expandTildePath,
   inspectTaskWorkspace,
-  isOperatorExplicitTaskSource,
+  isTrustedTaskDirResolution,
   MAX_TASK_ANCHOR_BYTES,
   type ResolveTaskDirOptions,
   TASK_DIR_FLAG_NAME,
@@ -193,10 +194,12 @@ type ExplicitTaskDirOverrides = Pick<
 >;
 
 /**
- * Only inject or inspect workspace-discovered task files (`project.json`, `.task`,
+ * Only inject or inspect discovered task workspaces (root walks, generic `TASK_DIR`,
+ * `FARMSLOT_TASKS_ROOT` / `--farmslot-tasks-root`, `project.json`, `.task`,
  * `temp/tasks`, `.farmslot/tasks`) when Pi explicitly trusts the checkout
- * (`ctx.isProjectTrusted() === true`). Operator-explicit overrides (command/flag/env)
- * are always permitted.
+ * (`ctx.isProjectTrusted() === true`). Direct, exact operator-explicit task dirs
+ * (`/farmslot-task path`, `--farmslot-task-dir`, `FARMSLOT_TASK_DIR`,
+ * `FARMSLOT_TASK_FILE` with direct marker files) are permitted before project trust.
  */
 function inspectTrustedTaskWorkspace(
   ctx: PiExtensionContext,
@@ -209,10 +212,15 @@ function inspectTrustedTaskWorkspace(
     projectTrusted,
   });
   if (!snapshot) return null;
-  if (isOperatorExplicitTaskSource(snapshot.taskDirSource)) {
-    return snapshot;
-  }
-  return projectTrusted ? snapshot : null;
+  return isTrustedTaskDirResolution(
+    {
+      source: snapshot.taskDirSource,
+      resolutionMode: snapshot.taskDirResolutionMode,
+    },
+    projectTrusted,
+  )
+    ? snapshot
+    : null;
 }
 
 type ParsedTaskCommand =
@@ -506,9 +514,9 @@ export function createFarmslotPiExtension(
               'info',
             );
           } else {
-            const resolvedTarget = path.resolve(ctx.cwd, parsed.dir);
+            const resolvedTarget = path.resolve(ctx.cwd, expandTildePath(parsed.dir, getEnv()));
             ctx.ui?.notify?.(
-              `Farmslot task path set to ${resolvedTarget}, but no task workspace markers were found there yet (use /farmslot-task path clear to reset).`,
+              `Farmslot task path set to ${resolvedTarget}, but no trusted task workspace markers were found there yet (use /farmslot-task path clear to reset).`,
               'warning',
             );
           }
