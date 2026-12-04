@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 
+import type { OtaReleaseNoteItem } from './release-notes';
 import { colors } from './theme';
 
 export interface CompanionExpoExtra {
@@ -12,6 +13,7 @@ export interface CompanionExpoExtra {
   gatewayUrl?: string;
   remoteGatewayUrl?: string;
   metroPort?: number | string;
+  otaReleaseNotes?: OtaReleaseNoteItem[];
 }
 
 export interface CompanionEnvironment {
