@@ -5,6 +5,7 @@ import {
   isNativeTurnActive,
   NATIVE_COMPOSER_MAX_HEIGHT,
   NATIVE_COMPOSER_MIN_HEIGHT,
+  nativeQueuedSteerAvailable,
   resolveNativeComposerState,
 } from './native-composer';
 
@@ -115,6 +116,31 @@ test('running turn with typed draft and steer capability shows Steer + secondary
   });
 });
 
+test('running turn with interrupt-backed steer shows truthful interrupt accessibilityHint alongside Queue', () => {
+  const steering = resolveNativeComposerState({
+    sessionState: 'running',
+    draft: 'Focus on tests first',
+    canSend: true,
+    canSteer: true,
+    canStop: true,
+    steerable: true,
+    nativeSteer: false,
+    interruptible: true,
+    sendLabel: 'Queue message',
+  });
+  assert.deepEqual(steering.primaryAction, {
+    kind: 'steer',
+    label: 'Steer',
+    accessibilityLabel: 'Steer',
+    accessibilityHint: 'Interrupts the current turn and sends this message',
+    testID: 'companion-native-steer',
+    disabled: false,
+    delivery: 'steer',
+  });
+  assert.equal(steering.secondaryAction?.kind, 'queue');
+  assert.equal(steering.stopAction?.compactIconOnly, true);
+});
+
 test('active turn without steer capability falls back to contextual Queue + Stop when draft is typed', () => {
   const queueing = resolveNativeComposerState({
     sessionState: 'waiting',
@@ -169,4 +195,50 @@ test('composer height bounds support auto-growing multiline input with scroll ca
   assert.ok(NATIVE_COMPOSER_MIN_HEIGHT >= 36 && NATIVE_COMPOSER_MIN_HEIGHT <= 44);
   assert.ok(NATIVE_COMPOSER_MAX_HEIGHT >= 100 && NATIVE_COMPOSER_MAX_HEIGHT <= 160);
   assert.ok(NATIVE_COMPOSER_MAX_HEIGHT > NATIVE_COMPOSER_MIN_HEIGHT);
+});
+
+test('nativeQueuedSteerAvailable offers 1-tap Steer only for unsubmitted queued messages while running', () => {
+  const runningInterruptible = {
+    state: 'running' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: false,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const queued = {
+    commandId: 'c1',
+    generation: 'g1',
+    state: 'pending' as const,
+    queued: true,
+    submitted: false,
+    accepted: false,
+  };
+  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, true, false), true);
+  assert.equal(
+    nativeQueuedSteerAvailable(runningInterruptible, { ...queued, steered: true }, true, false),
+    false,
+  );
+  assert.equal(
+    nativeQueuedSteerAvailable({ ...runningInterruptible, state: 'idle' }, queued, true, false),
+    false,
+  );
+  assert.equal(
+    nativeQueuedSteerAvailable(
+      {
+        ...runningInterruptible,
+        capabilities: { ...runningInterruptible.capabilities, interrupt: false },
+      },
+      queued,
+      true,
+      false,
+    ),
+    false,
+  );
+  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, false, false), false);
+  assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, true, true), false);
 });

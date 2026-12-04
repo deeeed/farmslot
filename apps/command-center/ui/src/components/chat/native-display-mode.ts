@@ -445,6 +445,9 @@ export function buildNativeDisplayRowsForMode(
     if (row.kind === 'work') {
       if (activeTurn) {
         activeTurn.workLabel = row.label;
+      } else if (lastFinalizedTurn && !lastFinalizedTurn.workLabel) {
+        lastFinalizedTurn.workLabel = row.label;
+        emitTurn(lastFinalizedTurn);
       }
       continue;
     }
@@ -463,6 +466,10 @@ export function buildNativeDisplayRowsForMode(
         activeTurn.terminalEvent = entry.event;
         activeTurn.settled = true;
         lastFinalizedTurn = finalizeTurn() ?? lastFinalizedTurn;
+      } else if (lastFinalizedTurn && !lastFinalizedTurn.terminalEvent) {
+        lastFinalizedTurn.terminalEvent = entry.event;
+        lastFinalizedTurn.settled = true;
+        emitTurn(lastFinalizedTurn);
       }
       if (!isRoutineTurnCompletedStatus(entry)) {
         output.push({ kind: 'entry', key: row.key, row, rowIndex: index });
@@ -516,6 +523,13 @@ export function buildNativeDisplayRowsForMode(
       }
       turn.entries.push({ row, rowIndex: index });
       continue;
+    }
+
+    if (entry.kind === 'assistant' && activeTurn && activeTurn.entries.length > 0) {
+      // Close the pre-reply activity phase before the assistant reply so any post-reply tools
+      // or background subagent activity render in a fresh live pill beneath the reply.
+      activeTurn.settled = true;
+      lastFinalizedTurn = finalizeTurn() ?? lastFinalizedTurn;
     }
 
     output.push({ kind: 'entry', key: row.key, row, rowIndex: index });

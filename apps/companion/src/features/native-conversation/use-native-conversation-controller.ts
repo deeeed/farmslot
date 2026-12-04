@@ -33,6 +33,7 @@ import {
   nativeMessageShown,
   nativeObservationQuery,
   nativeSendLabel,
+  nativeSessionSupportsSteer,
   nativeSteerAvailable,
   type NativeTimelineEntry,
   type NativeTimelineRow,
@@ -56,6 +57,7 @@ import {
   pruneSentAttachmentPreviews,
   uploadCompanionAttachment,
 } from '../../lib/native-attachments';
+import { nativeQueuedSteerAvailable } from '../../lib/native-composer';
 import {
   type ConversationDraftRequest,
   mergeIncomingConversationDraft,
@@ -1328,6 +1330,7 @@ export function useNativeConversationController(params: NativeConversationParams
       receipt,
       canRetry: nativeRetryAvailable(receipt),
       canEdit: nativeMessageCancelable(session, receipt),
+      canSteerQueued: nativeQueuedSteerAvailable(session, receipt, writable, busy),
       error: nativeConversationError(
         {
           action: error,
@@ -1353,7 +1356,7 @@ export function useNativeConversationController(params: NativeConversationParams
           ? nativeImplementableKey(session, rows, snapshot?.pendingRequests, Boolean(pending))
           : undefined,
       implementing,
-      steerable: !!session?.capabilities.steer,
+      steerable: nativeSessionSupportsSteer(session),
       sendLabel: sendLabel ?? 'Send',
       canStop:
         writable &&

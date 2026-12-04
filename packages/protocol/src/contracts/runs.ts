@@ -205,6 +205,17 @@ export function isSettledBlockedRun(
   });
 }
 
+/**
+ * Runs the gateway lets `run.archive` evict: terminal (`done`, `failed`, `cancelled`), or a
+ * settled blocked run with nothing left to advance. Shared by the gateway, Command Center, and
+ * Companion so every surface agrees on eligibility.
+ */
+export function isArchivableRun(
+  run: Pick<Run, 'status' | 'steps'> & { decisions?: ReadonlyArray<{ resolvedAt?: string }> },
+): boolean {
+  return isTerminalRunStatus(run.status) || isSettledBlockedRun(run);
+}
+
 /** The failed COMPLETE or FINALIZE step that recorded a refused completion prerequisite. */
 export function refusedCompletionStep(
   run: Pick<Run, 'status'> & Partial<Pick<Run, 'steps'>>,

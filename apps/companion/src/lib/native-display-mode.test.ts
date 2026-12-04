@@ -335,3 +335,74 @@ test('quiet and standard modes preserve denied resolutions, answered questions, 
   );
   assert.equal(standardResolutions.length, 3);
 });
+
+test('quiet mode shows a fresh pulsing live pill below an assistant reply when post-reply tools keep running', () => {
+  const liveEvents: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Run background subagent' }),
+    event(2, 'tool.started', {
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Read', title: 'Read plan', kind: 'file-read', status: 'in_progress' },
+    }),
+    event(3, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: 't1',
+      tool: { name: 'Read', title: 'Read plan', kind: 'file-read', status: 'completed' },
+    }),
+    event(4, 'text.delta', {
+      commandId: 'c1',
+      text: 'Spawned subagent — waiting for verification results.',
+    }),
+    event(5, 'tool.started', {
+      commandId: 'c1',
+      nativeId: 't2',
+      tool: {
+        name: 'Subagent',
+        title: 'Verifying PR checks',
+        kind: 'command',
+        status: 'in_progress',
+      },
+    }),
+  ];
+
+  const liveRows = nativeTimelineRows(nativeTimeline(liveEvents, { includeThinking: true }));
+  const quietLive = buildQuietTimelineRows(liveRows, new Set(), 'running');
+  assert.deepEqual(
+    quietLive.map((item) => (item.kind === 'entry' ? item.entry.kind : item.kind)),
+    ['user', 'quiet-turn', 'assistant', 'quiet-turn'],
+  );
+  const preReply = quietLive[1];
+  const postReply = quietLive[3];
+  assert.ok(preReply && preReply.kind === 'quiet-turn');
+  assert.ok(postReply && postReply.kind === 'quiet-turn');
+  assert.equal(preReply.streaming, false);
+  assert.equal(preReply.toolCount, 1);
+  assert.equal(postReply.streaming, true);
+  assert.equal(postReply.toolCount, 1);
+  assert.notEqual(preReply.turnKey, postReply.turnKey);
+  assert.equal(postReply.label, 'Working · Verifying PR checks…');
+
+  const settledEvents: NativeSessionEvent[] = [
+    ...liveEvents,
+    event(6, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: 't2',
+      tool: {
+        name: 'Subagent',
+        title: 'Verifying PR checks',
+        kind: 'command',
+        status: 'completed',
+      },
+    }),
+    event(7, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+  ];
+  const settledRows = nativeTimelineRows(nativeTimeline(settledEvents, { includeThinking: true }));
+  const quietSettled = buildQuietTimelineRows(settledRows, new Set(), 'idle');
+  assert.deepEqual(
+    quietSettled.map((item) => (item.kind === 'entry' ? item.entry.kind : item.kind)),
+    ['user', 'quiet-turn', 'assistant', 'quiet-turn'],
+  );
+  const settledPost = quietSettled[3];
+  assert.ok(settledPost && settledPost.kind === 'quiet-turn');
+  assert.equal(settledPost.streaming, false);
+});
