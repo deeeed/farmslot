@@ -42,6 +42,7 @@ import {
   needsGateParkRestore,
   parkOriginalSlotId,
   PipelineSteps,
+  type QueueRestoreTrigger,
   type ResourcePressureMachine,
   type Run,
   type RuntimeCapabilityAcquireParams,
@@ -143,6 +144,11 @@ import {
   type MachineParkingIntentKind,
 } from './journal.js';
 import { MachinePausePreviewStaleError } from './preview-errors.js';
+import {
+  captureParkedWipSnapshot,
+  inspectDirtyWorkspaceBudget,
+  restoreParkedWipSnapshot,
+} from './wip-snapshot.js';
 
 type Fleet = Awaited<ReturnType<typeof loadFleetStatus>>;
 type RunnerParkHostPlan =
@@ -260,7 +266,20 @@ export interface MachineParkingDependencies {
   /** Read-only: which branch the slot's working tree holds and whether it is clean. */
   inspectParkWorkspace(run: Run): Promise<ParkWorkspaceInspection>;
   /** Take the parked branch out of the working tree so the next prepare cannot move it. */
-  detachParkedWorkspace(run: Run, expected: MachineParkWorkspace): Promise<void>;
+  detachParkedWorkspace(
+    run: Run,
+    expected: MachineParkWorkspace,
+  ): Promise<Partial<Pick<MachineParkWorkspace, 'wipRef' | 'wipSha' | 'baseSha'>> | void>;
+  /** Enqueue a deferred restore on the dispatch queue when slots are busy or pressure-held. */
+  enqueueRestore?(params: {
+    runId: string;
+    project: string;
+    machineId?: string;
+    slotId?: string;
+    trigger: QueueRestoreTrigger;
+  }): Promise<{ id: string }> | { id: string };
+  /** Wake queue dispatch when a slot release lands. */
+  onSlotFreed?(slotId: string): void;
   /** Release slot ownership while the parked run keeps its slotId. */
   freeSlotOwnership(slotId: string, runId: string): Promise<boolean>;
   /**
@@ -332,6 +351,10 @@ export interface ParkWorkspaceInspection {
   branch: string | null;
   headSha: string | null;
   dirtyPaths: string[];
+  /** Aggregate byte size of dirty/untracked non-ignored files when measured. */
+  dirtyBytes?: number;
+  /** Set when dirty working-tree changes exceed safe WIP snapshot limits. */
+  wipRefusalReason?: string;
 }
 
 /** What the runner registry declares about stopping and reloading a session. */
@@ -461,7 +484,9 @@ async function defaultResolveRecoveryHandle(run: Run): Promise<MachinePauseRecov
   await defaultInspectRecoveryHandle(
     run,
     handle,
-    isGateHeldPublicationRun(run) ? 'stopped-or-live' : 'live',
+    isGateHeldPublicationRun(run) || run.status === 'needs-decision' || run.status === 'blocked'
+      ? 'stopped-or-live'
+      : 'live',
   );
   return handle;
 }
@@ -574,15 +599,17 @@ async function defaultInspectParkWorkspace(run: Run): Promise<ParkWorkspaceInspe
   if (!run.slotId) throw new Error('run has no slot');
   const vars = await loadSlotVars(run.slotId);
   const repo = shellQuote(vars.remoteRepo);
-  const [headRef, headSha, porcelain] = await Promise.all([
+  const exec = (command: string, options?: { timeout?: number }) =>
+    execOnSlot(vars, command, options);
+  const [headRef, headSha, budget] = await Promise.all([
     execOnSlot(vars, `cd ${repo} && git rev-parse --abbrev-ref HEAD`, { timeout: 15_000 }),
     execOnSlot(vars, `cd ${repo} && git rev-parse HEAD`, { timeout: 15_000 }),
-    execOnSlot(vars, `cd ${repo} && git status --porcelain`, { timeout: 30_000 }),
+    inspectDirtyWorkspaceBudget(exec, vars.remoteRepo),
   ]);
-  if (headRef.exitCode !== 0 || headSha.exitCode !== 0 || porcelain.exitCode !== 0) {
+  if (headRef.exitCode !== 0 || headSha.exitCode !== 0) {
     throw new Error(
       `git identity unreadable in ${vars.remoteRepo}: ${
-        (headRef.stderr || headSha.stderr || porcelain.stderr).slice(-200) || 'no detail'
+        (headRef.stderr || headSha.stderr).slice(-200) || 'no detail'
       }`,
     );
   }
@@ -590,27 +617,32 @@ async function defaultInspectParkWorkspace(run: Run): Promise<ParkWorkspaceInspe
   return {
     branch: ref && ref !== 'HEAD' ? ref : null,
     headSha: headSha.stdout.trim() || null,
-    dirtyPaths: porcelain.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean),
+    dirtyPaths: budget.dirtyPaths,
+    dirtyBytes: budget.dirtyBytes,
+    ...(budget.refusalReason ? { wipRefusalReason: budget.refusalReason } : {}),
   };
 }
 
 /**
  * Detach the working tree from the parked branch after re-proving nothing moved
- * since the preview. The branch ref survives at `expected.headSha`, so the next
- * occupant's `git reset --hard <base>` moves only the detached HEAD.
+ * since the preview. When the tree has uncommitted changes, captures a
+ * non-destructive WIP snapshot under `refs/farmslot/parked-wip/<runId>` before
+ * cleaning and detaching so the slot is immediately dispatchable by another run.
  */
 async function defaultDetachParkedWorkspace(
   run: Run,
   expected: MachineParkWorkspace,
-): Promise<void> {
+): Promise<Partial<Pick<MachineParkWorkspace, 'wipRef' | 'wipSha' | 'baseSha'>> | void> {
   const current = await defaultInspectParkWorkspace(run);
   if (current.branch === null) {
     if (current.headSha !== expected.headSha) {
       throw new Error(
         `working tree is already detached at ${current.headSha ?? 'unknown'}, not the reviewed ${expected.headSha}`,
+      );
+    }
+    if (current.dirtyPaths.length > 0) {
+      throw new Error(
+        `working tree is detached and dirty; refusing to discard changes: ${current.dirtyPaths.slice(0, 10).join(', ')}`,
       );
     }
     return;
@@ -620,12 +652,21 @@ async function defaultDetachParkedWorkspace(
       `working tree moved to ${current.branch}@${current.headSha ?? 'unknown'} since the preview reviewed ${expected.branch}@${expected.headSha}`,
     );
   }
+  const vars = await loadSlotVars(run.slotId!);
   if (current.dirtyPaths.length > 0) {
-    throw new Error(
-      `working tree became dirty before detach: ${current.dirtyPaths.slice(0, 10).join(', ')}`,
+    if (current.wipRefusalReason) {
+      throw new Error(current.wipRefusalReason);
+    }
+    return captureParkedWipSnapshot(
+      (command, options) => execOnSlot(vars, command, options),
+      vars.remoteRepo,
+      {
+        runId: run.id,
+        branch: expected.branch,
+        baseSha: expected.headSha,
+      },
     );
   }
-  const vars = await loadSlotVars(run.slotId!);
   const detached = await execOnSlot(
     vars,
     withFarmGitConfig(
@@ -642,9 +683,8 @@ async function defaultDetachParkedWorkspace(
 
 /**
  * Put the parked branch back in the working tree at the exact tip the park
- * detached from. Refuses rather than moving the branch: the ref must still be
- * where the record says it is, or something else has touched this workspace and
- * a checkout would be guessing.
+ * detached from, restoring any captured WIP snapshot cleanly without creating a
+ * stray commit on the user's branch. Fails closed if the branch tip diverged.
  */
 async function defaultReattachParkedWorkspace(
   run: Run,
@@ -652,27 +692,11 @@ async function defaultReattachParkedWorkspace(
 ): Promise<void> {
   if (!run.slotId) throw new Error('run has no slot');
   const vars = await loadSlotVars(run.slotId);
-  const repo = shellQuote(vars.remoteRepo);
-  // One reader for "where does the preserved branch point", shared with the
-  // read-only inspection restore does first. Two copies of a comparison this
-  // load-bearing is one copy too many: the refusal and the checkout must agree
-  // about what counts as the recorded tip.
-  const tip = await defaultPreservedBranchTip(run, workspace);
-  if (tip !== workspace.headSha) {
-    throw new Error(
-      `branch '${workspace.branch}' is at ${tip ?? 'unknown'}, not the detached tip ${workspace.headSha}`,
-    );
-  }
-  const checkout = await execOnSlot(
-    vars,
-    withFarmGitConfig(`cd ${repo} && git checkout ${shellQuote(workspace.branch)}`),
-    { timeout: 60_000 },
+  await restoreParkedWipSnapshot(
+    (command, options) => execOnSlot(vars, command, options),
+    vars.remoteRepo,
+    workspace,
   );
-  if (checkout.exitCode !== 0) {
-    throw new Error(
-      `git checkout ${workspace.branch} failed in ${vars.remoteRepo}: ${checkout.stderr.slice(-200) || checkout.stdout.slice(-200)}`,
-    );
-  }
 }
 
 /**
@@ -736,6 +760,17 @@ const defaultDependencies: MachineParkingDependencies = {
   inspectRunnerReload: defaultInspectRunnerReload,
   inspectParkWorkspace: defaultInspectParkWorkspace,
   detachParkedWorkspace: defaultDetachParkedWorkspace,
+  enqueueRestore: async (params) => {
+    const { enqueueRestore } = await import('../backlog/dispatch-queue.js');
+    return enqueueRestore(params);
+  },
+  onSlotFreed: () => {
+    import('../backlog/dispatch-queue.js')
+      .then(({ tryDispatchNext }) => tryDispatchNext())
+      .catch((error: unknown) => {
+        console.warn(`[machine-pause] dispatch wake after slot free failed: ${messageOf(error)}`);
+      });
+  },
   slotRow: readSlotRow,
   reattachParkedWorkspace: defaultReattachParkedWorkspace,
   // CAS on the exact owner: a slot re-claimed between the park's last resource
@@ -1022,38 +1057,82 @@ export class MachineParkingService {
           'machine restore preview is stale; preview the batch again',
         );
       }
-      assertExecutableRestore(fresh.runs, params.reviewedTargets);
       const selected = fresh.runs.filter((item) => item.selected);
-      const intent = await this.persistRestoreIntents(selected, operationId, params.previewId);
-      if (intent.durable) {
-        for (const item of selected) {
-          try {
-            if (item.eligibility.code === 'ELIGIBLE_ZERO_EFFECT_REPAIR') {
-              await this.settleZeroEffectRestore(item, operationId, params.previewId);
-            } else {
-              await this.restoreOne(item.runId, expectedRestoreRunnerState(item.record));
+      if (selected.length === 0) throw new Error('machine restore selection resolved to no runs');
+      assertExactTargets(
+        selected.map((run) => ({ runId: run.runId, generation: run.generation })),
+        params.reviewedTargets,
+      );
+      const deferrable = selected.filter(
+        (item) =>
+          !item.eligibility.eligible &&
+          owesFreedSlotStages(item.record) &&
+          isSlotBusyRestoreRefusal(item.eligibility.code, item.eligibility.reason),
+      );
+      const hardRejected = selected.filter(
+        (item) => !item.eligibility.eligible && !deferrable.includes(item),
+      );
+      if (hardRejected.length > 0) {
+        throw new Error(
+          `restore batch rejected before mutation: ${hardRejected.map((run) => `${run.runId}: ${run.eligibility.reason}`).join('; ')}`,
+        );
+      }
+      const immediate = selected.filter((item) => item.eligibility.eligible);
+      const queuedRestoreItems: Array<{ runId: string; queueItemId: string }> = [];
+      for (const item of deferrable) {
+        const run = this.requireRun(item.runId);
+        if (!this.deps.enqueueRestore) {
+          throw new Error(
+            `restore batch rejected before mutation: ${item.runId}: ${item.eligibility.reason}`,
+          );
+        }
+        const queued = await this.deps.enqueueRestore({
+          runId: run.id,
+          project: run.project,
+          machineId: machine,
+          slotId: item.record.slotId,
+          trigger: 'manual',
+        });
+        await this.markRestorePending(run.id, queued.id, 'manual');
+        queuedRestoreItems.push({ runId: run.id, queueItemId: queued.id });
+      }
+      let records: MachineParkRecord[] = [];
+      let outcome: 'complete' | 'partial' | 'failed' = 'complete';
+      if (immediate.length > 0) {
+        const intent = await this.persistRestoreIntents(immediate, operationId, params.previewId);
+        if (intent.durable) {
+          for (const item of immediate) {
+            try {
+              if (item.eligibility.code === 'ELIGIBLE_ZERO_EFFECT_REPAIR') {
+                await this.settleZeroEffectRestore(item, operationId, params.previewId);
+              } else {
+                await this.restoreOne(item.runId, expectedRestoreRunnerState(item.record));
+              }
+            } catch (error) {
+              await this.settleUnexpectedFailure(
+                item.runId,
+                'partial',
+                'machine-restore.unexpected',
+                error,
+                // Only restore can legitimately advance the run generation, via a
+                // gate replay, so only restore may adopt it.
+                { syncGeneration: true },
+              );
             }
-          } catch (error) {
-            await this.settleUnexpectedFailure(
-              item.runId,
-              'partial',
-              'machine-restore.unexpected',
-              error,
-              // Only restore can legitimately advance the run generation, via a
-              // gate replay, so only restore may adopt it.
-              { syncGeneration: true },
-            );
           }
         }
+        records = intent.durable ? this.recordsForOperation(operationId, machine) : intent.records;
+        outcome = operationOutcome(records, 'restored');
+      }
+      for (const queued of queuedRestoreItems) {
+        const current = this.deps.getRun(queued.runId)?.park;
+        if (current) records.push(structuredClone(current));
       }
       this.pressureCache.delete(machine);
-      const records = intent.durable
-        ? this.recordsForOperation(operationId, machine)
-        : intent.records;
-      const outcome = operationOutcome(records, 'restored');
+      const allQueued = immediate.length === 0 && queuedRestoreItems.length > 0;
       return {
-        ok: outcome === 'complete',
-        outcome,
+        ok: allQueued ? true : outcome === 'complete',
+        outcome: allQueued ? 'complete' : outcome,
         execute: true,
         previewId: params.previewId,
         operationId,
@@ -1061,9 +1140,51 @@ export class MachineParkingService {
         selector: params.selector,
         runs: await this.restoreOutcomeRuns(records),
         records,
+        ...(queuedRestoreItems.length > 0
+          ? {
+              restored: false,
+              restoreQueued: true,
+              queueItemId: queuedRestoreItems[0]!.queueItemId,
+              queuedRestoreItems,
+            }
+          : {}),
         ...(await this.optionalPressure(machine)),
       };
     });
+  }
+
+  /**
+   * Restore any freed-slot parked run (gate-held, needs-decision, blocked, or paused).
+   * Used by the dispatch queue's deferred `restore` priority lane (ADR-075).
+   */
+  async restoreRun(runId: string): Promise<MachineParkGateRestoreResult> {
+    return this.restoreForGateResolution(runId);
+  }
+
+  /** Persist deferred-restore queue metadata on a parked run's park record. */
+  async markRestorePending(
+    runId: string,
+    queueItemId: string,
+    trigger: QueueRestoreTrigger,
+  ): Promise<MachineParkRecord> {
+    return this.patchRecord(runId, (record) => ({
+      ...record,
+      restorePending: true,
+      restoreQueueItemId: queueItemId,
+      restoreTrigger: trigger,
+    }));
+  }
+
+  /** Clear deferred-restore queue metadata once restored or aborted. */
+  async clearRestorePending(runId: string): Promise<void> {
+    const current = this.deps.getRun(runId)?.park;
+    if (!current || (!current.restorePending && !current.restoreQueueItemId)) return;
+    await this.patchRecord(runId, (record) => ({
+      ...record,
+      restorePending: undefined,
+      restoreQueueItemId: undefined,
+      restoreTrigger: undefined,
+    }));
   }
 
   /**
@@ -1226,11 +1347,18 @@ export class MachineParkingService {
                 code: 'RESTORE_COMPLETE',
                 reason: 'The reviewed parked run was restored.',
               }
-            : {
-                eligible: false as const,
-                code: 'RESTORE_PARTIAL',
-                reason: lastError(record),
-              },
+            : record.restorePending
+              ? {
+                  eligible: true as const,
+                  code: 'RESTORE_QUEUED',
+                  reason:
+                    'Restore was queued and will run automatically as soon as a compatible slot frees up.',
+                }
+              : {
+                  eligible: false as const,
+                  code: 'RESTORE_PARTIAL',
+                  reason: lastError(record),
+                },
         restoreTarget: {
           slotId: record.slotId,
           originalSlotId: parkOriginalSlotId(record),
@@ -1474,12 +1602,22 @@ export class MachineParkingService {
     if (run.park && !settledPhase(run.park.phase)) {
       return reject('ALREADY_PARKED', `run already has park phase '${run.park.phase}'`);
     }
+    if (isTerminalRunStatus(run.status) || run.archivedAt) {
+      return reject(
+        'STATUS_NOT_ELIGIBLE',
+        run.archivedAt
+          ? 'archived run is not eligible for parking'
+          : `terminal status '${run.status}' is not eligible for parking`,
+      );
+    }
     if (!run.slotId) return reject('SLOT_REQUIRED', 'run has no assigned slot');
     const slot = fleet.slots.find((candidate) => candidate.slot === run.slotId);
     if (!slot || slot.machine !== machine) {
       return reject('MACHINE_MISMATCH', `run slot is not owned by machine '${machine}'`);
     }
-    if (!gateHeld) {
+    const operatorWaitHold =
+      mode === 'release' && (run.status === 'needs-decision' || run.status === 'blocked');
+    if (!gateHeld && !operatorWaitHold) {
       if (run.status !== 'monitoring' && run.status !== 'ci-watching') {
         return reject(
           'STATUS_NOT_ELIGIBLE',
@@ -1543,10 +1681,16 @@ export class MachineParkingService {
           `slot workspace could not be inspected: ${messageOf(error)}`,
         );
       }
-      if (workspace.dirtyPaths.length > 0) {
+      if (workspace.wipRefusalReason) {
         return reject(
           MachineParkEligibilityCodes.workspaceNotPreservable,
-          `slot workspace has uncommitted changes that freeing the slot would discard: ${workspace.dirtyPaths
+          workspace.wipRefusalReason,
+        );
+      }
+      if (workspace.dirtyPaths.length > 0 && !workspace.branch) {
+        return reject(
+          MachineParkEligibilityCodes.workspaceNotPreservable,
+          `slot workspace is detached with uncommitted changes that freeing the slot would discard: ${workspace.dirtyPaths
             .slice(0, 10)
             .join(', ')}`,
         );
@@ -1799,14 +1943,20 @@ export class MachineParkingService {
       })),
       capabilityLeases,
     };
+    const eligibilityCode =
+      gateHeld || operatorWaitHold
+        ? MachineParkEligibilityCodes.eligibleGateRelease
+        : 'ELIGIBLE_RELEASE_PAUSE';
     return {
       ...base,
       eligibility: {
         eligible: true,
-        code: gateHeld ? MachineParkEligibilityCodes.eligibleGateRelease : 'ELIGIBLE_RELEASE_PAUSE',
+        code: eligibilityCode,
         reason: gateHeld
           ? 'The gate-held run has an exact reload handle; parking frees its slot and keeps the gate answerable.'
-          : 'The run has an exact reload handle and a restorable observed-running manifest.',
+          : operatorWaitHold
+            ? `The '${run.status}' run has an exact reload handle; parking preserves its workspace and frees its slot while waiting on the operator.`
+            : 'The run has an exact reload handle and a restorable observed-running manifest.',
       },
       recoveryPolicy: {
         kind: 'runner-session-reload',
@@ -2188,8 +2338,9 @@ export class MachineParkingService {
       return false;
     }
     if (record.preservedWorkspace && !record.preservedWorkspace.detachedAt) {
+      let wipSnapshot: Partial<Pick<MachineParkWorkspace, 'wipRef' | 'wipSha' | 'baseSha'>> | void;
       try {
-        await this.deps.detachParkedWorkspace(run, record.preservedWorkspace);
+        wipSnapshot = await this.deps.detachParkedWorkspace(run, record.preservedWorkspace);
       } catch (error) {
         // Fail closed BEFORE the release: leaving the branch checked out in a
         // slot dispatch can claim is how the next prepare discards its commits.
@@ -2203,7 +2354,13 @@ export class MachineParkingService {
       await this.patchRecord(runId, (current) => ({
         ...current,
         preservedWorkspace: current.preservedWorkspace
-          ? { ...current.preservedWorkspace, detachedAt: this.deps.now() }
+          ? {
+              ...current.preservedWorkspace,
+              detachedAt: this.deps.now(),
+              ...(wipSnapshot?.wipRef ? { wipRef: wipSnapshot.wipRef } : {}),
+              ...(wipSnapshot?.wipSha ? { wipSha: wipSnapshot.wipSha } : {}),
+              ...(wipSnapshot?.baseSha ? { baseSha: wipSnapshot.baseSha } : {}),
+            }
           : current.preservedWorkspace,
       }));
     }
@@ -2212,6 +2369,7 @@ export class MachineParkingService {
         ...current,
         slotFreedAt: current.slotFreedAt ?? this.deps.now(),
       }));
+      this.deps.onSlotFreed?.(record.slotId);
       return true;
     }
     // On the live path a refused CAS means a rival claimed or fenced the slot
@@ -2376,10 +2534,11 @@ export class MachineParkingService {
     } catch (error) {
       return { ok: false, reason: messageOf(error) };
     }
-    if (tip !== workspace.headSha) {
+    const expectedBaseSha = workspace.baseSha ?? workspace.headSha;
+    if (tip !== expectedBaseSha) {
       return {
         ok: false,
-        reason: `branch '${workspace.branch}' is at ${tip ?? 'no ref'}, not the tip ${workspace.headSha} the park detached from`,
+        reason: `branch '${workspace.branch}' is at ${tip ?? 'no ref'}, not the tip ${expectedBaseSha} the park detached from`,
       };
     }
     return { ok: true };
@@ -3764,10 +3923,11 @@ export class MachineParkingService {
         const generationAdvanced = resumeAcknowledgement.gateParkHold
           ? resumeAcknowledgement.generation === resumeAcknowledgement.previousGeneration
           : resumeAcknowledgement.generation > resumeAcknowledgement.previousGeneration;
+        const expectedStepName = record.prePauseCurrentStep?.name ?? '';
         if (
           resumeAcknowledgement.run.id !== runId ||
           !generationAdvanced ||
-          resumeAcknowledgement.stepName !== record.prePauseCurrentStep?.name
+          resumeAcknowledgement.stepName !== expectedStepName
         ) {
           throw new Error('run resume acknowledgement did not match the parked generation/step');
         }
@@ -3795,6 +3955,9 @@ export class MachineParkingService {
         : {
             restoredAt: this.deps.now(),
             restoredGeneration: resumeAcknowledgement?.generation ?? current.generation,
+            restorePending: undefined,
+            restoreQueueItemId: undefined,
+            restoreTrigger: undefined,
           }),
     }));
     // The obligation ends here and nowhere earlier: `slotFreedAt` and the
@@ -4426,6 +4589,13 @@ export class MachineParkingService {
   }
 }
 
+export function isSlotBusyRestoreRefusal(code: string, reason: string): boolean {
+  if (code === MachineParkEligibilityCodes.restoreSlotTaken) return true;
+  return (
+    code === MachineParkEligibilityCodes.restoreNoRehomeTarget && /sustained pressure/i.test(reason)
+  );
+}
+
 export const machineParkingService = new MachineParkingService();
 
 export const machinePausePreview = (params: MachinePausePreviewParams) =>
@@ -4435,6 +4605,14 @@ export const machinePauseExecute = (params: MachinePauseExecuteParams) =>
 export const machinePauseStatus = (machine: string) => machineParkingService.status(machine);
 export const machineParkRestoreForGateResolution = (runId: string) =>
   machineParkingService.restoreForGateResolution(runId);
+export const machineParkRestoreRun = (runId: string) => machineParkingService.restoreRun(runId);
+export const machineParkMarkRestorePending = (
+  runId: string,
+  queueItemId: string,
+  trigger: QueueRestoreTrigger,
+) => machineParkingService.markRestorePending(runId, queueItemId, trigger);
+export const machineParkClearRestorePending = (runId: string) =>
+  machineParkingService.clearRestorePending(runId);
 export const machinePauseRestore = (params: MachinePauseRestoreParams) =>
   machineParkingService.restore(params);
 function selectPauseRuns(
@@ -4487,24 +4665,6 @@ function assertExecutablePreview(
   if (rejected.length > 0) {
     throw new Error(
       `batch rejected before mutation: ${rejected.map((run) => `${run.runId}: ${run.eligibility.reason}`).join('; ')}`,
-    );
-  }
-  assertExactTargets(
-    selected.map((run) => ({ runId: run.runId, generation: run.generation })),
-    reviewed,
-  );
-}
-
-function assertExecutableRestore(
-  runs: MachinePauseRestorePreviewRun[],
-  reviewed: MachinePauseReviewedTarget[],
-): void {
-  const selected = runs.filter((run) => run.selected);
-  if (selected.length === 0) throw new Error('machine restore selection resolved to no runs');
-  const rejected = selected.filter((run) => !run.eligibility.eligible);
-  if (rejected.length > 0) {
-    throw new Error(
-      `restore batch rejected before mutation: ${rejected.map((run) => `${run.runId}: ${run.eligibility.reason}`).join('; ')}`,
     );
   }
   assertExactTargets(

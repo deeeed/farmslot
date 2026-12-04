@@ -185,13 +185,18 @@ import { authorizeQueuedOriginator } from './security/authorization.js';
 import { registerGatewayPresence } from './security/gateway-presence.js';
 import { requireNativeProfileOwner } from './security/native-worker-owner.js';
 import { applyGatewayCors } from './security/origin.js';
-import { runWithSessionOriginator } from './security/work-originator.js';
+import { runWithSessionOriginator, runWithWorkOriginator } from './security/work-originator.js';
 import { isClipHttpRoute, serveClipHttpRequest } from './server/clip-http.js';
 import { initializeSources, stopSourceReconciliation } from './sources/runtime.js';
 import { onTaskProgress, onWorkerSignal, startWatchingActiveSlots } from './tasks/watcher.js';
 import { applyRunningWorkerSignalToContext } from './tasks/worker-signal-context.js';
 import { handleVoiceTranscribeHttpRequest } from './voice/stt.js';
-import { initWorkGraphStore, loadWorkGraphs, schedulerTick } from './work-graph/store.js';
+import {
+  initWorkGraphStore,
+  loadWorkGraphs,
+  schedulerTick,
+  startWorkGraphBackgroundTick,
+} from './work-graph/store.js';
 import {
   broadcast,
   broadcastEvent,
@@ -296,12 +301,14 @@ async function main(): Promise<void> {
   let stopCredentialFreshnessPolling = (): void => {};
   let stopPRListCollection = (): void => {};
   let stopUpstreamInterest = (): void => {};
+  let stopWorkGraphBackgroundTick = (): void => {};
   let stopGatewayUpdateCollection = async (): Promise<void> => {};
   let stopGitHubAccountsCollection = async (): Promise<void> => {};
   let stopPRDetailCollection = async (): Promise<void> => {};
   let stopRunnerModelCatalogCollection = async (): Promise<void> => {};
   let stopProviderAccountsCollection = async (): Promise<void> => {};
   const releaseIdentityResources = (): void => {
+    stopWorkGraphBackgroundTick();
     stopUpstreamInterest();
     stopPRListCollection();
     stopCredentialFreshnessPolling();
@@ -314,6 +321,7 @@ async function main(): Promise<void> {
   const shutdown = async (code: number): Promise<void> => {
     if (isGatewayShuttingDown()) return;
     beginGatewayShutdown();
+    stopWorkGraphBackgroundTick();
     stopIdleDevServerSweep();
     stopRunBundleStoreWatch();
     stopUpstreamInterest();
@@ -622,149 +630,203 @@ async function main(): Promise<void> {
     console.error(`[work-graph] startup reconciliation failed: ${(err as Error).message}`);
   });
 
-  initDispatchQueue(observedBroadcast, async (item, claim, callerRequest) => {
-    const prDispatchSelection = item.prWork ? structuredClone(item) : item;
-    const { withSourceRequestPlanning, queuedSourceCreationRequest } =
-      await import('./sources/runtime.js');
-    const projectConfig = await withSourceRequestPlanning(
-      queuedSourceCreationRequest(item),
-      'queue',
-      () => loadProjectConfig(item.project),
-    );
-    const requestedSafetyTier =
-      item.queueKind === 'eval-cell' &&
-      isValidSafetyTier(item.evalCell?.trialStartParams.safetyTier)
-        ? item.evalCell.trialStartParams.safetyTier
-        : undefined;
-    const effectiveSafetyTier = resolveCreateSafetyTier(
-      requestedSafetyTier,
-      projectConfig?.defaultSafetyTier,
-    );
-    const itemLabel = item.label || `${item.project}/${item.ticketOrPr} (${item.id.slice(0, 8)})`;
-    const authorizeOriginator = () =>
-      authorizeQueuedOriginator(
-        gatewayAuthRuntime,
-        item.originator,
-        itemLabel,
-        effectiveSafetyTier,
+  initDispatchQueue(
+    observedBroadcast,
+    async (item, claim, callerRequest) => {
+      const prDispatchSelection = item.prWork ? structuredClone(item) : item;
+      const { withSourceRequestPlanning, queuedSourceCreationRequest } =
+        await import('./sources/runtime.js');
+      const projectConfig = await withSourceRequestPlanning(
+        queuedSourceCreationRequest(item),
+        'queue',
+        () => loadProjectConfig(item.project),
       );
-    const creatingPrincipal = authorizeOriginator();
-    const requiresNativeTransport =
-      item.transport === 'native' || runnerRequiresNativeTransport(item.runner);
-    if (requiresNativeTransport) {
-      // A delegated static review runs as its stored native owner, not its requester.
-      requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? creatingPrincipal.id);
-      if (item.queueKind && item.queueKind !== 'dispatch')
-        throw new Error('Native worker transport is only supported for dispatch queue items');
-    }
-    // runCreate/evalTrialStart await substantially before the durable store write.
-    // Pass beforeCreate so assertQueueClaimHeld runs synchronously immediately
-    // before createRun in the store — after those awaits, not before them.
-    const beforeCreate = () => {
-      assertQueueClaimHeld(claim, 'pre-durable-createRun');
-      const currentPrincipal = authorizeOriginator();
-      if (currentPrincipal.id !== creatingPrincipal.id)
-        throw new Error('Queued worker originator changed before creation');
+      const requestedSafetyTier =
+        item.queueKind === 'eval-cell' &&
+        isValidSafetyTier(item.evalCell?.trialStartParams.safetyTier)
+          ? item.evalCell.trialStartParams.safetyTier
+          : undefined;
+      const effectiveSafetyTier = resolveCreateSafetyTier(
+        requestedSafetyTier,
+        projectConfig?.defaultSafetyTier,
+      );
+      const itemLabel = item.label || `${item.project}/${item.ticketOrPr} (${item.id.slice(0, 8)})`;
+      const authorizeOriginator = () =>
+        authorizeQueuedOriginator(
+          gatewayAuthRuntime,
+          item.originator,
+          itemLabel,
+          effectiveSafetyTier,
+        );
+      const creatingPrincipal = authorizeOriginator();
+      const requiresNativeTransport =
+        item.transport === 'native' || runnerRequiresNativeTransport(item.runner);
       if (requiresNativeTransport) {
-        requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? currentPrincipal.id);
+        // A delegated static review runs as its stored native owner, not its requester.
+        requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? creatingPrincipal.id);
+        if (item.queueKind && item.queueKind !== 'dispatch')
+          throw new Error('Native worker transport is only supported for dispatch queue items');
       }
-      assertPRQueueAdmission(prDispatchSelection);
-    };
-    /** After createRun is persisted, drop the queue row and await queue disk write. */
-    const dropQueueRowAfterCreate = async (runId: string) => {
-      item.runId = runId;
-      // Handoff complete at durable create: remove before any further awaits so
-      // replay/reclaim cannot revive a cancelled sibling while this run is live.
-      if (getQueueSnapshot().some((q) => q.id === item.id)) {
-        await removeQueueItemInternalNow(item.id, 'dispatch-created');
+      // runCreate/evalTrialStart await substantially before the durable store write.
+      // Pass beforeCreate so assertQueueClaimHeld runs synchronously immediately
+      // before createRun in the store — after those awaits, not before them.
+      const beforeCreate = () => {
+        assertQueueClaimHeld(claim, 'pre-durable-createRun');
+        const currentPrincipal = authorizeOriginator();
+        if (currentPrincipal.id !== creatingPrincipal.id)
+          throw new Error('Queued worker originator changed before creation');
+        if (requiresNativeTransport) {
+          requireNativeProfileOwner(item.delegatedOwnerPrincipalId ?? currentPrincipal.id);
+        }
+        assertPRQueueAdmission(prDispatchSelection);
+      };
+      /** After createRun is persisted, drop the queue row and await queue disk write. */
+      const dropQueueRowAfterCreate = async (runId: string) => {
+        item.runId = runId;
+        // Handoff complete at durable create: remove before any further awaits so
+        // replay/reclaim cannot revive a cancelled sibling while this run is live.
+        if (getQueueSnapshot().some((q) => q.id === item.id)) {
+          await removeQueueItemInternalNow(item.id, 'dispatch-created');
+        }
+      };
+      if (item.queueKind === 'eval-cell' && item.evalCell) {
+        const cell = item.evalCell;
+        const { evalTrialStart } = await import('./methods/eval.js');
+        const params = cell.trialStartParams as unknown as EvalTrialStartParams;
+        const result = await runWithSessionOriginator(creatingPrincipal, () =>
+          evalTrialStart(
+            {
+              ...params,
+              project: item.project,
+              experimentManifestPath: cell.experimentManifestPath,
+              trialId: cell.trialId,
+              capGroupId: cell.capGroupId,
+              suiteId: cell.suiteId,
+              safetyTier: effectiveSafetyTier,
+              slotId: item.slotId,
+              allowedSlots:
+                item.allowedSlots && item.allowedSlots.length > 0 ? item.allowedSlots : undefined,
+            },
+            observedBroadcast,
+            {
+              beforeCreate,
+              afterCreateSync: (created) => {
+                created.queuedAt = item.createdAt;
+                stampQueueItemRunId(item.id, created.id);
+              },
+              durableStamp: async (created) => {
+                await stampQueueItemRunIdNow(item.id, created.id);
+              },
+              awaitPersist: true,
+              // Called inside evalTrialStart immediately after createRun is durable,
+              // before package-manifest writes that can still fail.
+              afterCreate: async (run) => {
+                await dropQueueRowAfterCreate(run.id);
+              },
+            },
+          ),
+        );
+        // Defensive: if afterCreate was not invoked (deduped path), still drop when a run id exists.
+        if (result.run?.id && getQueueSnapshot().some((q) => q.id === item.id)) {
+          await dropQueueRowAfterCreate(result.run.id);
+        }
+        return;
       }
-    };
-    if (item.queueKind === 'eval-cell' && item.evalCell) {
-      const cell = item.evalCell;
-      const { evalTrialStart } = await import('./methods/eval.js');
-      const params = cell.trialStartParams as unknown as EvalTrialStartParams;
-      const result = await runWithSessionOriginator(creatingPrincipal, () =>
-        evalTrialStart(
-          {
-            ...params,
-            project: item.project,
-            experimentManifestPath: cell.experimentManifestPath,
-            trialId: cell.trialId,
-            capGroupId: cell.capGroupId,
-            suiteId: cell.suiteId,
-            safetyTier: effectiveSafetyTier,
-            slotId: item.slotId,
-            allowedSlots:
-              item.allowedSlots && item.allowedSlots.length > 0 ? item.allowedSlots : undefined,
+      const { runCreate, queuedQaExpectation } = await import('./methods/run.js');
+      const expectedQa = queuedQaExpectation(item);
+      const runParams = queuedRunCreateParams(item, effectiveSafetyTier);
+      const createQueuedRun = () =>
+        runCreate(runParams, broadcastEvent, {
+          ...(item.delegatedOwnerPrincipalId
+            ? { reviewDelegation: { ownerId: item.delegatedOwnerPrincipalId } }
+            : {}),
+          prWork: item.prWork,
+          workflowExecution: item.workflowExecution,
+          reviewQaContract: item.reviewQaContract,
+          expectedQa,
+          expectedExecutionTemplate: item.executionTemplate,
+          sourceCallerRequest: callerRequest,
+          beforeCreateAsync: () => refreshPRQueueAdmission(prDispatchSelection),
+          beforeCreate,
+          afterCreateSync: (created) => {
+            if (item.prWork) created.prWork = structuredClone(item.prWork);
+            // A failed night stays traceable from the next one (ADR-044 Amendment 2).
+            if (item.archivedPriorRunIds?.length)
+              created.archivedPriorRunIds = [...item.archivedPriorRunIds];
+            // The dispatch-queue wait becomes the first step's queue time.
+            created.queuedAt = item.createdAt;
+            stampQueueItemRunId(item.id, created.id);
           },
-          observedBroadcast,
-          {
-            beforeCreate,
-            afterCreateSync: (created) => {
-              created.queuedAt = item.createdAt;
-              stampQueueItemRunId(item.id, created.id);
-            },
-            durableStamp: async (created) => {
-              await stampQueueItemRunIdNow(item.id, created.id);
-            },
-            awaitPersist: true,
-            // Called inside evalTrialStart immediately after createRun is durable,
-            // before package-manifest writes that can still fail.
-            afterCreate: async (run) => {
-              await dropQueueRowAfterCreate(run.id);
-            },
+          durableStamp: async (created) => {
+            await stampQueueItemRunIdNow(item.id, created.id);
           },
-        ),
-      );
-      // Defensive: if afterCreate was not invoked (deduped path), still drop when a run id exists.
-      if (result.run?.id && getQueueSnapshot().some((q) => q.id === item.id)) {
-        await dropQueueRowAfterCreate(result.run.id);
+          awaitPersist: true,
+        });
+      const { run } = await runWithSessionOriginator(creatingPrincipal, createQueuedRun);
+      await runWithSessionOriginator(creatingPrincipal, () => recordPRQueueRun(item, run));
+      // Link backlog before dropping the queue row so a crash/link-persist failure
+      // still leaves item.runId for startup heal (needs-attention can observe the Run).
+      try {
+        await markBacklogRunStarted(item, run);
+      } catch (err) {
+        // The run is already durable. Do not rethrow — that would requeue and
+        // double-create — but still drop the queue row after logging.
+        console.error(`[backlog] failed to link started run: ${(err as Error).message}`);
       }
-      return;
-    }
-    const { runCreate, queuedQaExpectation } = await import('./methods/run.js');
-    const expectedQa = queuedQaExpectation(item);
-    const runParams = queuedRunCreateParams(item, effectiveSafetyTier);
-    const createQueuedRun = () =>
-      runCreate(runParams, broadcastEvent, {
-        ...(item.delegatedOwnerPrincipalId
-          ? { reviewDelegation: { ownerId: item.delegatedOwnerPrincipalId } }
-          : {}),
-        prWork: item.prWork,
-        workflowExecution: item.workflowExecution,
-        reviewQaContract: item.reviewQaContract,
-        expectedQa,
-        expectedExecutionTemplate: item.executionTemplate,
-        sourceCallerRequest: callerRequest,
-        beforeCreateAsync: () => refreshPRQueueAdmission(prDispatchSelection),
-        beforeCreate,
-        afterCreateSync: (created) => {
-          if (item.prWork) created.prWork = structuredClone(item.prWork);
-          // A failed night stays traceable from the next one (ADR-044 Amendment 2).
-          if (item.archivedPriorRunIds?.length)
-            created.archivedPriorRunIds = [...item.archivedPriorRunIds];
-          // The dispatch-queue wait becomes the first step's queue time.
-          created.queuedAt = item.createdAt;
-          stampQueueItemRunId(item.id, created.id);
-        },
-        durableStamp: async (created) => {
-          await stampQueueItemRunIdNow(item.id, created.id);
-        },
-        awaitPersist: true,
-      });
-    const { run } = await runWithSessionOriginator(creatingPrincipal, createQueuedRun);
-    await runWithSessionOriginator(creatingPrincipal, () => recordPRQueueRun(item, run));
-    // Link backlog before dropping the queue row so a crash/link-persist failure
-    // still leaves item.runId for startup heal (needs-attention can observe the Run).
-    try {
-      await markBacklogRunStarted(item, run);
-    } catch (err) {
-      // The run is already durable. Do not rethrow — that would requeue and
-      // double-create — but still drop the queue row after logging.
-      console.error(`[backlog] failed to link started run: ${(err as Error).message}`);
-    }
-    await dropQueueRowAfterCreate(run.id);
-  });
+      await dropQueueRowAfterCreate(run.id);
+    },
+    async (item) => {
+      const runId = item.restoreRunId;
+      if (!runId) {
+        return {
+          ok: false,
+          retryable: false,
+          code: 'INVALID_RESTORE_ITEM',
+          reason: 'restore queue item is missing restoreRunId',
+        };
+      }
+      const { isSlotBusyRestoreRefusal, machineParkClearRestorePending, machineParkRestoreRun } =
+        await import('./machine-parking/service.js');
+      const restore = await machineParkRestoreRun(runId);
+      if (!restore.ok) {
+        const retryable = isSlotBusyRestoreRefusal(restore.code, restore.reason);
+        if (!retryable) {
+          await machineParkClearRestorePending(runId).catch(() => undefined);
+        }
+        return { ok: false, retryable, code: restore.code, reason: restore.reason };
+      }
+      if (item.pendingDecisionResolution && !restore.gateReplayed) {
+        const pending = item.pendingDecisionResolution;
+        const { runResolveDecision } = await import('./methods/run.js');
+        const originator = item.originator ?? { kind: 'system' as const };
+        await runWithWorkOriginator(originator, () =>
+          runResolveDecision(
+            {
+              runId,
+              decisionId: pending.decisionId,
+              actionId: pending.actionId,
+              ...(pending.reason !== undefined ? { reason: pending.reason } : {}),
+              ...(pending.evidenceAttestationReason !== undefined
+                ? { evidenceAttestationReason: pending.evidenceAttestationReason }
+                : {}),
+              ...(pending.findingsDigest !== undefined
+                ? { findingsDigest: pending.findingsDigest }
+                : {}),
+              ...(pending.selectionData ? { selectionData: pending.selectionData } : {}),
+              ...(pending.triageAssessmentId !== undefined
+                ? { triageAssessmentId: pending.triageAssessmentId }
+                : {}),
+              ...(pending.resourcePosture !== undefined
+                ? { resourcePosture: pending.resourcePosture }
+                : {}),
+            },
+            observedBroadcast,
+          ),
+        );
+      }
+      return { ok: true };
+    },
+  );
 
   initPRRuleDispatch(gatewayAuthRuntime, broadcastPrincipalEvent, ENABLE_ORCHESTRATION);
   initPRMonitorDispatch(gatewayAuthRuntime, broadcastPrincipalEvent, ENABLE_ORCHESTRATION);
@@ -1133,6 +1195,8 @@ async function main(): Promise<void> {
     });
     startOrphanReconciler();
     startIdleDevServerSweep();
+    const workGraphTick = startWorkGraphBackgroundTick();
+    stopWorkGraphBackgroundTick = () => workGraphTick.stop();
   }
 
   // Bootstrap fleet from pool configs if file is missing or cache is empty.

@@ -10,6 +10,7 @@ import {
   type DispatchQueueUpdateParams,
   isPRWorkspaceExecutionChoice,
   isTerminalRunStatus,
+  needsGateParkRestore,
   normalizeRunTags,
   parseNativeProfileReference,
   type PressureAdmissionDecision,
@@ -18,6 +19,8 @@ import {
   type PRSlotExecutionChoice,
   type QueueClaim,
   type QueueItem,
+  type QueuePendingDecisionResolution,
+  type QueueRestoreTrigger,
   ReviewQaConfigurationError,
   type Run,
   type RunCreateParams,
@@ -179,9 +182,46 @@ export type CreateAndStartRunFn = (
   claim: QueueClaim,
   callerRequest?: RunCreateParams,
 ) => Promise<void>;
+
+export interface RestoreParkedRunResult {
+  ok: boolean;
+  retryable?: boolean;
+  code?: string;
+  reason?: string;
+}
+
+export type RestoreParkedRunFn = (
+  item: QueueRecord,
+  claim: QueueClaim,
+) => Promise<RestoreParkedRunResult>;
+
 let _broadcast: BroadcastFn | null = null;
 let _createAndStartRun: CreateAndStartRunFn | null = null;
+let _restoreParkedRun: RestoreParkedRunFn | null = null;
 let dispatchInFlight: Promise<void> | null = null;
+
+/** True when a queue entry represents a deferred `free-slot` restore (ADR-075). */
+export function isRestoreQueueItem(item: Pick<QueueItem, 'kind' | 'queueKind'>): boolean {
+  return item.kind === 'restore' || item.queueKind === 'restore';
+}
+
+/**
+ * Count enabled, live slots configured for `project` on `machine`.
+ * Used by ADR-075 constrained-machine (`<= 2` active slots) waitPolicy defaults.
+ */
+export function countProjectActiveSlotsOnMachine(
+  slots: readonly SlotStatus[],
+  project: string,
+  machine: string,
+): number {
+  return slots.filter(
+    (slot) =>
+      slot.project === project &&
+      slot.machine === machine &&
+      slot.enabled !== false &&
+      !slot.missingFromPool,
+  ).length;
+}
 
 /** Thrown when a holder loses exclusive ownership before durable run creation. */
 export class QueueClaimLostError extends Error {
@@ -219,9 +259,16 @@ function claimStillHeld(item: QueueItem, claim: QueueClaim, nowMs = Date.now()):
 export function initDispatchQueue(
   broadcast: BroadcastFn,
   createAndStartRun: CreateAndStartRunFn,
+  restoreParkedRun?: RestoreParkedRunFn,
 ): void {
   _broadcast = broadcast;
   _createAndStartRun = createAndStartRun;
+  if (restoreParkedRun) _restoreParkedRun = restoreParkedRun;
+}
+
+/** Override the deferred-restore executor (primarily for tests). */
+export function setRestoreParkedRunExecutor(fn: RestoreParkedRunFn | null): void {
+  _restoreParkedRun = fn;
 }
 
 /** Finish one isolated fixture before another can install callbacks or reload its queue. */
@@ -230,6 +277,7 @@ export async function resetDispatchQueueForTests(): Promise<void> {
     throw new Error('resetDispatchQueueForTests is available only in an isolated test runtime');
   _broadcast = null;
   _createAndStartRun = null;
+  _restoreParkedRun = null;
   // Removing the rows revokes any callback still waiting before createRun.
   queue.length = 0;
   unadmittedRestoredReviews.clear();
@@ -465,8 +513,32 @@ export async function loadQueue(): Promise<void> {
       const { originator: storedOriginator, ...publicItem } = item;
       const normalized: QueueRecord = {
         ...publicItem,
-        queueKind: item.queueKind ?? 'dispatch',
+        kind: item.kind ?? (item.queueKind === 'restore' ? 'restore' : 'dispatch'),
+        queueKind: item.queueKind ?? (item.kind === 'restore' ? 'restore' : 'dispatch'),
       };
+      // Reconcile deferred restore rows on startup: drop if the run is gone,
+      // terminal, or no longer owes a freed-slot restore; otherwise reset any
+      // in-flight claim back to queued so the priority lane retries cleanly.
+      if (isRestoreQueueItem(normalized)) {
+        const targetRun = normalized.restoreRunId ? getRun(normalized.restoreRunId) : undefined;
+        if (
+          normalized.status === 'cancelled' ||
+          !targetRun ||
+          isTerminalRunStatus(targetRun.status) ||
+          !needsGateParkRestore(targetRun)
+        ) {
+          continue;
+        }
+        if (storedOriginator && isWorkOriginator(storedOriginator)) {
+          setQueueOriginator(normalized, storedOriginator);
+        }
+        if (normalized.status === 'dispatching') {
+          normalized.status = 'queued';
+          clearClaimFields(normalized);
+        }
+        restoreQueueRecord(normalized);
+        continue;
+      }
       // An invalid row refuses only itself: it stays queued, cannot fire, and
       // says why. A missing originator already fails closed at fire time.
       if (storedOriginator && !isWorkOriginator(storedOriginator))
@@ -701,6 +773,7 @@ export function addItem(
       ? structuredClone(params.sourceSelections)
       : undefined,
     id: randomUUID(),
+    kind: 'dispatch',
     prWork: params.prWork ? structuredClone(params.prWork) : undefined,
     queueKind: params.queueKind ?? 'dispatch',
     backlogItemId: params.backlogItemId,
@@ -785,6 +858,92 @@ export function addItem(
   if (params.autoDispatch !== false) {
     tryDispatchNext().catch((err) => {
       console.error(`[dispatch-queue] auto-dispatch after add failed: ${(err as Error).message}`);
+    });
+  }
+  return publicQueueItem(item);
+}
+
+export interface EnqueueRestoreParams {
+  runId: string;
+  project: string;
+  machineId?: string;
+  slotId?: string;
+  trigger: QueueRestoreTrigger;
+  priority?: number;
+  label?: string;
+  pendingDecisionResolution?: QueuePendingDecisionResolution;
+  autoDispatch?: boolean;
+}
+
+/**
+ * Idempotently enqueue a deferred `restore` item into the dispatch queue's
+ * high-priority `restore` lane (ADR-075). Deduplicates any active (`queued` or
+ * `dispatching`) restore already queued for `params.runId`.
+ */
+export function enqueueRestore(
+  params: EnqueueRestoreParams,
+  originator: WorkOriginator = { kind: 'system' },
+): QueueItem {
+  const runId = params.runId.trim();
+  if (!runId) throw new Error('enqueueRestore requires a non-empty runId');
+  const existing = queue.find(
+    (item) =>
+      item.status !== 'cancelled' && isRestoreQueueItem(item) && item.restoreRunId === runId,
+  );
+  if (existing) {
+    let changed = false;
+    if (params.pendingDecisionResolution && !existing.pendingDecisionResolution) {
+      existing.pendingDecisionResolution = structuredClone(params.pendingDecisionResolution);
+      existing.restoreTrigger = params.trigger;
+      setQueueOriginator(existing, originator);
+      changed = true;
+    }
+    if (params.priority !== undefined && params.priority < existing.priority) {
+      existing.priority = params.priority;
+      changed = true;
+    }
+    if (changed) {
+      schedulePersist('enqueue-restore-update');
+      broadcastQueue();
+    }
+    return publicQueueItem(existing);
+  }
+  const run = getRun(runId);
+  const slotId = params.slotId ?? run?.park?.slotId ?? run?.slotId ?? undefined;
+  const machineId = params.machineId ?? run?.park?.machine;
+  const item: QueueRecord = {
+    id: randomUUID(),
+    kind: 'restore',
+    queueKind: 'restore',
+    restoreRunId: runId,
+    restoreTrigger: params.trigger,
+    ...(machineId ? { restoreMachineId: machineId } : {}),
+    ...(params.pendingDecisionResolution
+      ? { pendingDecisionResolution: structuredClone(params.pendingDecisionResolution) }
+      : {}),
+    label: params.label ?? `Restore ${run?.ticketOrPr ?? runId.slice(0, 8)} (${params.trigger})`,
+    flowType: run?.flowType ?? 'dev',
+    project: params.project,
+    ticketOrPr: run?.ticketOrPr ?? runId,
+    slotId,
+    requestedSlotId: slotId ?? null,
+    branch: run?.park?.preservedWorkspace?.branch ?? run?.branch ?? null,
+    priority: params.priority ?? 0,
+    createdAt: new Date().toISOString(),
+    status: 'queued',
+  };
+  setQueueOriginator(item, originator);
+  queue.push(item);
+  schedulePersist('enqueue-restore');
+  console.log(
+    `[dispatch-queue] enqueued deferred restore ${item.id.slice(0, 8)} for run ${runId.slice(0, 8)} (${params.trigger})`,
+  );
+  broadcastQueue();
+  if (params.autoDispatch !== false) {
+    tryDispatchNext().catch((err) => {
+      console.error(
+        `[dispatch-queue] auto-dispatch after enqueueRestore failed: ${(err as Error).message}`,
+      );
     });
   }
   return publicQueueItem(item);
@@ -1192,7 +1351,13 @@ function broadcastQueue(): void {
 export function listItems(): QueueItem[] {
   return [...queue]
     .filter((q) => q.status === 'queued')
-    .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt))
+    .sort(
+      (a, b) =>
+        (a.kind === 'restore' || a.queueKind === 'restore' ? 0 : 1) -
+          (b.kind === 'restore' || b.queueKind === 'restore' ? 0 : 1) ||
+        a.priority - b.priority ||
+        a.createdAt.localeCompare(b.createdAt),
+    )
     .map(publicQueueItem);
 }
 
@@ -1832,8 +1997,114 @@ async function holdForReviewQaMigration(
   broadcastQueue();
 }
 
+/**
+ * Attempt to execute a single queued `kind: 'restore'` item.
+ * Returns `'handled'` when the item executed (ending this dispatch cycle) or
+ * `'continue'` when the loop should inspect the next item.
+ */
+async function tryProcessRestoreQueueItem(
+  item: QueueRecord,
+  slots: readonly SlotStatus[],
+): Promise<'handled' | 'continue'> {
+  if (!_restoreParkedRun) return 'continue';
+  const runId = item.restoreRunId;
+  const run = runId ? getRun(runId) : undefined;
+  if (!run || isTerminalRunStatus(run.status) || !needsGateParkRestore(run)) {
+    const idx = queue.findIndex((q) => q.id === item.id);
+    if (idx >= 0) removeItemAtIndex(idx, 'restore-no-longer-needed');
+    return 'continue';
+  }
+  const targetMachine = item.restoreMachineId ?? run.park?.machine;
+  const preferredSlotId = run.park?.slotId ?? item.slotId;
+  const compatibleFreeSlot =
+    (preferredSlotId
+      ? slots.find(
+          (slot) =>
+            slot.slot === preferredSlotId &&
+            slot.project === item.project &&
+            (!targetMachine || slot.machine === targetMachine) &&
+            canDispatchQueuedItemToSlot(slot) &&
+            isFreeSlot(slot),
+        )
+      : undefined) ??
+    slots.find(
+      (slot) =>
+        slot.project === item.project &&
+        (!targetMachine || slot.machine === targetMachine) &&
+        canDispatchQueuedItemToSlot(slot) &&
+        isFreeSlot(slot),
+    );
+  if (!compatibleFreeSlot) {
+    const reason = `Waiting for a compatible free slot${targetMachine ? ` on ${targetMachine}` : ''} to restore run ${run.id.slice(0, 8)}`;
+    if (item.waitingReason !== reason) {
+      item.waitingReason = reason;
+      schedulePersist('restore-slot-wait');
+      broadcastQueue();
+    }
+    return 'continue';
+  }
+  const machineToCheck = targetMachine ?? compatibleFreeSlot.machine;
+  const pressureDecisions = await queuePressureCaptureImpl([machineToCheck]);
+  if (pressureDecisions.get(machineToCheck)?.outcome === 'rejected') {
+    const reason = `Holding restore for ${run.id.slice(0, 8)}: machine '${machineToCheck}' is under sustained pressure`;
+    if (item.waitingReason !== reason) {
+      item.waitingReason = reason;
+      schedulePersist('restore-pressure-wait');
+      broadcastQueue();
+    }
+    return 'continue';
+  }
+  const holderId = `restore-${randomUUID()}`;
+  const claim = claimQueueItem(item.id, holderId);
+  if (!claim) return 'continue';
+  delete item.waitingReason;
+  try {
+    const outcome = await _restoreParkedRun(item, claim);
+    if (outcome.ok) {
+      resetDispatchRetryBackoff();
+      const idx = queue.findIndex((q) => q.id === item.id);
+      if (idx >= 0) {
+        queue.splice(idx, 1);
+        schedulePersist('restore-complete');
+        broadcastQueue();
+      }
+      return 'handled';
+    }
+    if (outcome.retryable) {
+      if (releaseQueueClaim(claim, { quiet: true })) {
+        item.waitingReason = outcome.reason ?? 'Waiting for a compatible slot to free up';
+        schedulePersist('restore-retryable-wait');
+        broadcastQueue();
+      }
+      return 'continue';
+    }
+    // Non-retryable refusal (e.g. workspace diverged): drop queue item while the
+    // executor has cleared `restorePending` and preserved `restoreRefusal`.
+    const idx = queue.findIndex((q) => q.id === item.id);
+    if (idx >= 0) {
+      queue.splice(idx, 1);
+      schedulePersist('restore-refused-drop');
+      broadcastQueue();
+    }
+    console.warn(
+      `[dispatch-queue] dropped non-retryable restore ${item.id.slice(0, 8)} for ${run.id.slice(0, 8)}: ${outcome.reason ?? outcome.code ?? 'refused'}`,
+    );
+    return 'continue';
+  } catch (error) {
+    if (releaseQueueClaim(claim, { quiet: true })) {
+      item.waitingReason = error instanceof Error ? error.message : String(error);
+      schedulePersist('restore-error');
+      broadcastQueue();
+    }
+    console.error(
+      `[dispatch-queue] deferred restore failed for ${item.id.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 'continue';
+  }
+}
+
 async function tryDispatchNextOnce(): Promise<void> {
-  if (!_broadcast || !_createAndStartRun) return;
+  if (!_broadcast || (!_createAndStartRun && !_restoreParkedRun)) return;
 
   // Expired claims leave status=dispatching but are no longer held — reset so
   // listItems can see them again without waiting for a gateway restart.
@@ -1847,6 +2118,12 @@ async function tryDispatchNextOnce(): Promise<void> {
   for (const pendingItem of pending) {
     const item = liveQueuedItem(pendingItem.id);
     if (!item) continue;
+    if (isRestoreQueueItem(item)) {
+      const outcome = await tryProcessRestoreQueueItem(item, fleet.slots);
+      if (outcome === 'handled') return;
+      continue;
+    }
+    if (!_createAndStartRun) continue;
     try {
       if (item.reviewSequence) assertReviewSequence(item.reviewSequence, { maxRows: 5 });
     } catch (error) {

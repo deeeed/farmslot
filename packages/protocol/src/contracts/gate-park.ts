@@ -297,6 +297,10 @@ export interface GateParkView {
   restoreTarget: GateParkRestoreTargetView;
   /** Why the last restore attempt refused, when it refused without changing anything. */
   refusal?: MachineParkRestoreRefusal;
+  /** True when a deferred restore is queued on the dispatch queue for this parked run. */
+  restorePending?: boolean;
+  /** Queue item id tracking the deferred restore, when queued. */
+  restoreQueueItemId?: string;
   /** How the last restore proved the worker back, once one did. */
   workerProof?: GateParkWorkerProofView;
 }
@@ -415,6 +419,8 @@ export function gateParkView(
       ...(verdict?.eligibility ? { reason: verdict.eligibility.reason } : {}),
     },
     ...(park.restoreRefusal ? { refusal: park.restoreRefusal } : {}),
+    ...(park.restorePending ? { restorePending: true } : {}),
+    ...(park.restoreQueueItemId ? { restoreQueueItemId: park.restoreQueueItemId } : {}),
     ...(proof
       ? {
           workerProof: {

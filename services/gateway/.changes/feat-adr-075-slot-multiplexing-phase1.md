@@ -1,0 +1,4 @@
+- Extend `free-slot` auto-parking to `needs-decision` and non-terminal `blocked` runs with non-destructive temporary-index WIP snapshots (`refs/farmslot/parked-wip/<runId>`) and fail-closed base-SHA restore verification (ADR-075 Phase 1).
+- Default effective `waitPolicy` to `'free-slot'` on constrained machines (`<= 2` active project slots) while preserving explicit gate-choice, run, and project posture precedence.
+- Add deferred `restore` priority lane (`enqueueRestore`) in `dispatch-queue` so `run.resolveDecision` and `machine.pause.restore` queue restores instead of failing on `RESTORE_SLOT_TAKEN` and restore ahead of fresh dispatches once a slot frees.
+- Implement `WorkNode.onFailure` (`'isolate'` and `'skip-dependents'`) with transitive dependent skipping and a cleanable periodic background Work Graph scheduler tick for external `merged` edge observation.

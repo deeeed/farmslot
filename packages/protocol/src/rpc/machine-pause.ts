@@ -168,4 +168,12 @@ export interface MachinePauseRestoreResult {
   runs: MachinePauseRestorePreviewRun[];
   records: MachineParkRecord[];
   pressure?: ResourcePressureMachine;
+  /**
+   * ADR-075: set when one or more freed-slot runs encountered busy/pressure-held
+   * slots and were queued for deferred restore on the dispatch queue.
+   */
+  restored?: boolean;
+  restoreQueued?: boolean;
+  queueItemId?: string;
+  queuedRestoreItems?: Array<{ runId: string; queueItemId: string }>;
 }

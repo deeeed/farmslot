@@ -1038,6 +1038,16 @@ export function gateParkRestorePlan(run: Run): GateParkRestorePlan | null {
   if (!isGateParkPause(run)) return null;
   const running = run.steps.find((step) => step.status === 'running');
   if (running) return { kind: 'hold', stepName: running.name };
+  // Non-human-gate operator waits (`needs-decision` / `blocked`) can sit with no
+  // running step (e.g. a failed review held for decision). Nothing needs
+  // re-driving: restoring the slot + workspace + worker makes the pending
+  // decision answerable again without advancing generation.
+  if (
+    run.park?.prePauseCurrentStep?.name !== 'human-gate' &&
+    (run.park?.prePauseStatus === 'needs-decision' || run.park?.prePauseStatus === 'blocked')
+  ) {
+    return { kind: 'hold', stepName: run.park.prePauseCurrentStep?.name ?? '' };
+  }
   // No running step: the park's record still names the step the run was held
   // on, and that is what has to come back.
   const parkedStep = run.park?.prePauseCurrentStep?.name;
@@ -1080,24 +1090,38 @@ export function gateParkResumeAcknowledgement(
  * boundary at all.
  */
 function suppressInheritedGateChoice(runId: string, run: Run, generation: number): void {
-  if (run.resourcePosture?.gateChoice !== 'free-slot') return;
+  const autoFreeSlot =
+    run.resourcePosture?.gateChoice === 'free-slot' ||
+    run.waitPolicy === 'free-slot' ||
+    run.resourcePosture?.posture === 'parked';
+  if (!autoFreeSlot) return;
+  const basePosture = run.resourcePosture ?? {
+    posture: 'operator-wait' as const,
+    policySource: 'framework-default' as const,
+    capabilities: [],
+    workerRetained: true,
+    updatedAt: new Date().toISOString(),
+  };
   updateRun(runId, {
     resourcePosture: {
-      ...run.resourcePosture,
+      ...basePosture,
       gateChoiceSuppressedForGeneration: generation,
     },
   });
 }
 
 /**
- * A park whose record declares it frees the slot, taken at a publication gate.
- * The record is written before this runs, so the intent is already durable.
+ * A park whose record declares it frees the slot, taken at an operator wait
+ * boundary (publication gate, `needs-decision`, or `blocked` hold). The record
+ * is written before this runs, so the intent is already durable.
  */
 function isGateParkPause(run: Run): boolean {
   return (
     run.park?.mode === 'release' &&
     run.park.slotDisposition === 'freed' &&
-    run.park.prePauseCurrentStep?.name === 'human-gate'
+    (run.park.prePauseCurrentStep?.name === 'human-gate' ||
+      run.park.prePauseStatus === 'needs-decision' ||
+      run.park.prePauseStatus === 'blocked')
   );
 }
 

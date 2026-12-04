@@ -85,12 +85,137 @@ export interface EffectivePosturePolicy {
   perCapability: Map<string, PostureCapabilityDecision>;
 }
 
+/**
+ * Projects with `<= 2` active/enabled slots on a machine default their
+ * operator-wait policy to `'free-slot'` unless an operator gate choice,
+ * explicit `run.waitPolicy`, or explicit project posture overrides it (ADR-075).
+ */
+export const CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS = 2;
+
+export interface EffectiveWaitPolicyInput {
+  /** Explicit operator gate choice (highest precedence when not `'project-default'`). */
+  gateChoice?: ResourcePostureGateChoice;
+  /** Explicit run-level wait policy set at dispatch/queue time. */
+  runWaitPolicy?: ResourcePostureWaitPolicy;
+  /** Project-level posture configuration. */
+  projectPosture?: ProjectResourcePostureConfig;
+  /**
+   * Number of enabled/active slots configured for this project on the target
+   * machine. `undefined` when unknown; `1..2` enables the constrained-machine
+   * `'free-slot'` default, while `>= 3` keeps the standard framework default.
+   */
+  projectActiveSlotCountOnMachine?: number;
+  /**
+   * Set once by a restore replay/hold so automatic `'free-slot'` parking does
+   * not immediately re-park a run before the operator sees it. Explicit gate
+   * choices still win.
+   */
+  suppressAutoFreeSlot?: boolean;
+}
+
+export interface EffectiveWaitPolicyResolution {
+  waitPolicy?: ResourcePostureWaitPolicy;
+  source: ResourcePosturePolicySource;
+  constrainedDefaultApplied: boolean;
+  reason: string;
+}
+
+/**
+ * Resolve the effective wait policy for an `operator-wait` boundary (ADR-054 + ADR-075).
+ *
+ * Precedence:
+ *   1. Explicit gate choice (`gateChoice`, when defined and `!== 'project-default'`)
+ *   2. Explicit `run.waitPolicy`
+ *   3. Explicit project posture default (`projectPosture.waitPolicy` or explicit `defaults['operator-wait']`)
+ *   4. Constrained-machine default (`<= 2` enabled/active slots for the project on target machine -> `'free-slot'`)
+ *   5. Framework default (`undefined`)
+ */
+export function resolveEffectiveWaitPolicy(
+  input: EffectiveWaitPolicyInput,
+): EffectiveWaitPolicyResolution {
+  const explicitChoice =
+    input.gateChoice && input.gateChoice !== 'project-default' ? input.gateChoice : undefined;
+  if (explicitChoice) {
+    return {
+      waitPolicy: explicitChoice,
+      source: 'gate-choice',
+      constrainedDefaultApplied: false,
+      reason: `operator gate choice '${explicitChoice}'`,
+    };
+  }
+  if (input.runWaitPolicy) {
+    if (input.suppressAutoFreeSlot && input.runWaitPolicy === 'free-slot') {
+      return {
+        waitPolicy: undefined,
+        source: 'framework-default',
+        constrainedDefaultApplied: false,
+        reason: "automatic 'free-slot' suppressed once after restore",
+      };
+    }
+    return {
+      waitPolicy: input.runWaitPolicy,
+      source: 'run-dispatch',
+      constrainedDefaultApplied: false,
+      reason: `run dispatch waitPolicy '${input.runWaitPolicy}'`,
+    };
+  }
+  if (input.projectPosture?.waitPolicy) {
+    if (input.suppressAutoFreeSlot && input.projectPosture.waitPolicy === 'free-slot') {
+      return {
+        waitPolicy: undefined,
+        source: 'framework-default',
+        constrainedDefaultApplied: false,
+        reason: "project default 'free-slot' suppressed once after restore",
+      };
+    }
+    return {
+      waitPolicy: input.projectPosture.waitPolicy,
+      source: 'project-default',
+      constrainedDefaultApplied: false,
+      reason: `project posture waitPolicy '${input.projectPosture.waitPolicy}'`,
+    };
+  }
+  if (input.projectPosture?.defaults?.['operator-wait']) {
+    return {
+      waitPolicy: undefined,
+      source: 'project-default',
+      constrainedDefaultApplied: false,
+      reason: `project posture retention '${input.projectPosture.defaults['operator-wait']}' at operator-wait`,
+    };
+  }
+  const slotCount = input.projectActiveSlotCountOnMachine;
+  if (
+    slotCount !== undefined &&
+    Number.isFinite(slotCount) &&
+    slotCount > 0 &&
+    slotCount <= CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS &&
+    !input.suppressAutoFreeSlot
+  ) {
+    return {
+      waitPolicy: 'free-slot',
+      source: 'framework-default',
+      constrainedDefaultApplied: true,
+      reason: `constrained machine (${slotCount} active project slot${slotCount === 1 ? '' : 's'} <= ${CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS}) defaults waitPolicy to 'free-slot'`,
+    };
+  }
+  return {
+    waitPolicy: undefined,
+    source: 'framework-default',
+    constrainedDefaultApplied: false,
+    reason: 'framework default operator-wait posture',
+  };
+}
+
 export interface EffectivePosturePolicyInput {
   /** Posture of the lifecycle boundary the run engine reached. */
   posture: ResourcePosture;
   gateChoice?: ResourcePostureGateChoice;
   waitPolicy?: ResourcePostureWaitPolicy;
   projectPosture?: ProjectResourcePostureConfig;
+  /** Number of enabled/active project slots on the run's target machine (ADR-075). */
+  projectActiveSlotCountOnMachine?: number;
+  /** Suppress automatic `free-slot` parking once right after a restore. */
+  suppressAutoFreeSlot?: boolean;
   catalog: RuntimeCapabilityCatalogEntry[];
   proofRequirements: RuntimeCapabilityProofRequirement[];
   /** Capabilities the run holds, planned, or that the boundary needs. */
@@ -146,13 +271,21 @@ export function resolveEffectivePosturePolicy(
 ): EffectivePosturePolicy {
   const explicitChoice =
     input.gateChoice && input.gateChoice !== 'project-default' ? input.gateChoice : undefined;
-  const preset = explicitChoice ?? input.waitPolicy;
+  const resolvedWait =
+    input.posture === 'operator-wait'
+      ? resolveEffectiveWaitPolicy({
+          gateChoice: input.gateChoice,
+          runWaitPolicy: input.waitPolicy,
+          projectPosture: input.projectPosture,
+          projectActiveSlotCountOnMachine: input.projectActiveSlotCountOnMachine,
+          suppressAutoFreeSlot: input.suppressAutoFreeSlot,
+        })
+      : undefined;
+  const preset = resolvedWait?.waitPolicy;
   const honorsChoice = input.posture === 'operator-wait' && preset !== undefined;
   const posture = honorsChoice ? postureForGateChoice(preset) : input.posture;
   const postureSource: ResourcePosturePolicySource = honorsChoice
-    ? explicitChoice
-      ? 'gate-choice'
-      : 'run-dispatch'
+    ? resolvedWait!.source
     : 'framework-default';
 
   const byId = new Map(input.catalog.map((entry) => [entry.id, entry]));
@@ -276,7 +409,7 @@ export function resolveEffectivePosturePolicy(
     posture,
     policySource,
     reason: honorsChoice
-      ? `posture '${posture}' from ${postureSource === 'gate-choice' ? 'operator gate choice' : 'run dispatch waitPolicy'} '${preset}'`
+      ? `posture '${posture}' from ${resolvedWait!.reason}`
       : `posture '${posture}' from the lifecycle boundary`,
     ...(explicitChoice ? { gateChoice: explicitChoice } : {}),
     perCapability,
@@ -387,6 +520,8 @@ export interface ResourcePostureRequest {
    * that serializes those writes.
    */
   resolveInheritedGateChoice?: (runId: string) => ResourcePostureGateChoice | undefined;
+  /** Suppress automatic `free-slot` parking once right after a restore (internal). */
+  suppressAutoFreeSlot?: boolean;
   /**
    * Admission check re-run INSIDE the per-run serialization, immediately before
    * the request executes. A caller that validated at the RPC boundary only
@@ -490,6 +625,8 @@ export interface RunResourcePostureDeps {
     ownerRunId?: string,
   ) => Promise<PostureWarmSweepResult>;
   machineForSlot: (slotId: string) => Promise<string | null>;
+  /** Enabled/active slot count for `(project, slot's machine)` to drive ADR-075 constrained-machine defaults. */
+  projectActiveSlotCountForSlot?: (slotId: string, project: string) => Promise<number | undefined>;
   parkPreview: (params: MachinePausePreviewParams) => Promise<MachinePausePreviewResult>;
   parkExecute: (params: MachinePauseExecuteParams) => Promise<MachinePauseExecuteResult>;
   onRunUpdated?: (run: Run) => void;
@@ -654,13 +791,23 @@ export class RunResourcePostureReconciler {
       await request.assertAdmissible?.();
       // Always called so the one-shot suppression is consumed even when an
       // explicit choice is present; that explicit choice then wins over what it
-      // returns.
+      // returns. Capture suppression state BEFORE consuming it so automatic
+      // `free-slot` (via run.waitPolicy or constrained-machine default) is also
+      // suppressed once right after a restore.
+      const beforeRun = this.deps.getRun(request.runId);
+      const suppressedFor = beforeRun?.resourcePosture?.gateChoiceSuppressedForGeneration;
+      const generation = beforeRun?.engineState?.generation ?? 0;
+      const suppressAutoFreeSlot =
+        request.suppressAutoFreeSlot === true ||
+        (request.gateChoice === undefined &&
+          suppressedFor !== undefined &&
+          suppressedFor === generation);
       const inherited = request.resolveInheritedGateChoice?.(request.runId);
-      return this.applyInternal(
-        request.gateChoice === undefined && inherited
-          ? { ...request, gateChoice: inherited }
-          : request,
-      );
+      return this.applyInternal({
+        ...request,
+        ...(request.gateChoice === undefined && inherited ? { gateChoice: inherited } : {}),
+        ...(suppressAutoFreeSlot ? { suppressAutoFreeSlot: true } : {}),
+      });
     });
   }
 
@@ -1608,11 +1755,17 @@ export class RunResourcePostureReconciler {
     const leases = this.leasesForRun(run, status, posture, request.ownerOnly);
     const proofRequirements =
       request.proofRequirements ?? status.proofPlans[run.id]?.requirements ?? [];
+    const projectActiveSlotCountOnMachine =
+      posture === 'operator-wait' && this.deps.projectActiveSlotCountForSlot
+        ? await this.deps.projectActiveSlotCountForSlot(run.slotId, run.project)
+        : undefined;
     const policy = resolveEffectivePosturePolicy({
       posture,
       ...(request.gateChoice ? { gateChoice: request.gateChoice } : {}),
       ...(run.waitPolicy ? { waitPolicy: run.waitPolicy } : {}),
       ...(status.posture ? { projectPosture: status.posture } : {}),
+      ...(projectActiveSlotCountOnMachine !== undefined ? { projectActiveSlotCountOnMachine } : {}),
+      ...(request.suppressAutoFreeSlot ? { suppressAutoFreeSlot: true } : {}),
       catalog: status.catalog,
       proofRequirements,
       capabilityIds: [...leases.keys()],

@@ -18,10 +18,21 @@ import {
 
 import { getRunResourcePostureReconciler } from '../methods/runtime-posture.js';
 import { getRun, updateRun } from '../runs/store.js';
-import type {
-  ResourcePostureRequest,
-  RunResourcePostureReconciler,
+import {
+  CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,
+  type EffectiveWaitPolicyInput,
+  type EffectiveWaitPolicyResolution,
+  resolveEffectiveWaitPolicy,
+  type ResourcePostureRequest,
+  type RunResourcePostureReconciler,
 } from '../runtime-capabilities/posture.js';
+
+export {
+  CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,
+  type EffectiveWaitPolicyInput,
+  type EffectiveWaitPolicyResolution,
+  resolveEffectiveWaitPolicy,
+};
 
 export const RUN_POSTURE_BOUNDARIES = [
   /** The run parked itself on an operator or on CI and will not progress alone. */

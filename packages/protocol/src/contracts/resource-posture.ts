@@ -96,6 +96,8 @@ export type ResourcePostureRetentionBoundary =
 /** Project-level posture defaults; per-provider `retention` overrides these. */
 export interface ProjectResourcePostureConfig {
   defaults?: Partial<Record<ResourcePostureRetentionBoundary, ResourcePostureRetention>>;
+  /** Optional explicit project-level waitPolicy override (ADR-075). */
+  waitPolicy?: ResourcePostureWaitPolicy;
 }
 
 export interface ResourcePostureCapabilityState {

@@ -22,6 +22,7 @@ import {
   type RuntimePostureStatusResult,
 } from '@farmslot/protocol';
 
+import { countProjectActiveSlotsOnMachine } from '../backlog/dispatch-queue.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { assertTargetInInventory } from '../fleet/device-inventory.js';
 import { loadFleetStatus } from '../fleet/state.js';
@@ -60,6 +61,13 @@ const reconciler = new RunResourcePostureReconciler({
   machineForSlot: async (slotId) => {
     const fleet = await loadFleetStatus();
     return fleet.slots.find((candidate) => candidate.slot === slotId)?.machine ?? null;
+  },
+  projectActiveSlotCountForSlot: async (slotId, project) => {
+    const fleet = await loadFleetStatus();
+    const slot = fleet.slots.find((candidate) => candidate.slot === slotId);
+    if (!slot) return undefined;
+    const count = countProjectActiveSlotsOnMachine(fleet.slots, project, slot.machine);
+    return count > 0 ? count : undefined;
   },
   parkPreview: (params) => machineParkingService.preview(params),
   parkExecute: (params) => machineParkingService.execute(params),
