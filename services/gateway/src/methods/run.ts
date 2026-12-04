@@ -1797,6 +1797,12 @@ export interface RunResolveDecisionDependencies {
   probePublicationBase?: typeof import('../run-engine/branch-freshness.js').probeRunBaseFreshness;
   /** Supplied only by the authenticated ingress, never RPC parameters or background callers. */
   authorizeEvidenceAttestation?: (action?: string) => EvidenceAttestationApprover;
+  /**
+   * Gateway-owned attestation authorization receipt verified live during the
+   * authenticated RPC call before enqueueing a deferred restore (ADR-075 Phase 2).
+   * Supplied only by internal deferred-restore replay, never external RPC params.
+   */
+  deferredAttestationReceipt?: import('@farmslot/protocol').QueueVerifiedAttestationReceipt;
   triageSnapshot?: (
     runId: string,
     step: string,
@@ -1897,6 +1903,7 @@ async function restoreGateParkForResolution(
   run: Run,
   emit: Emit,
   dependencies: RunResolveDecisionDependencies,
+  verifiedAttestationReceipt?: import('@farmslot/protocol').QueueVerifiedAttestationReceipt,
 ): Promise<GateParkRestoreAttemptResult> {
   const runId = params.runId;
   // Keyed on what the RESTORE still owes, not on whether the run currently
@@ -1938,6 +1945,9 @@ async function restoreGateParkForResolution(
             : {}),
           ...(params.resourcePosture !== undefined
             ? { resourcePosture: params.resourcePosture }
+            : {}),
+          ...(verifiedAttestationReceipt
+            ? { verifiedAttestationReceipt: structuredClone(verifiedAttestationReceipt) }
             : {}),
         },
         autoDispatch: false,
@@ -2379,6 +2389,14 @@ export async function resolveRunDecision(
   const publicationPrincipal = isPublishApprovalAction(params.actionId)
     ? currentSessionPrincipal()
     : undefined;
+  const deferredReceipt = dependencies.deferredAttestationReceipt;
+  const effectivePublicationPrincipal = publicationPrincipal
+    ? {
+        id: publicationPrincipal.id,
+        displayName: publicationPrincipal.subject.displayName,
+        subjectKind: publicationPrincipal.subject.type,
+      }
+    : deferredReceipt?.publicationPrincipal;
   const acceptanceReason = acceptingFindings ? params.reason?.trim() : undefined;
   if (acceptingFindings && (!acceptanceReason || !params.findingsDigest?.trim()))
     throw new Error(
@@ -2389,22 +2407,46 @@ export async function resolveRunDecision(
     if (
       decision.type !== 'engine_human_gate' ||
       decision.payload?.kind !== 'ready' ||
-      !decision.payload.prPackage ||
-      !dependencies.authorizeEvidenceAttestation
+      !decision.payload.prPackage
     ) {
       throw new GatewayMethodError(
         'AUTH_FORBIDDEN',
         `${attestedApproval ? 'Evidence attestation' : ACCEPTING_FINDINGS} requires an authenticated human publish gate.`,
       );
     }
-    attestationApprover = dependencies.authorizeEvidenceAttestation(
-      acceptingFindings ? ACCEPTING_FINDINGS : undefined,
-    );
-    if (acceptingFindings && !publicationPrincipal)
+    if (dependencies.authorizeEvidenceAttestation) {
+      attestationApprover = dependencies.authorizeEvidenceAttestation(
+        acceptingFindings ? ACCEPTING_FINDINGS : undefined,
+      );
+      if (acceptingFindings && !publicationPrincipal)
+        throw new GatewayMethodError(
+          'AUTH_FORBIDDEN',
+          `${ACCEPTING_FINDINGS} requires an authenticated human publish gate.`,
+        );
+    } else if (deferredReceipt) {
+      if (
+        deferredReceipt.decisionId !== params.decisionId ||
+        deferredReceipt.actionId !== params.actionId ||
+        deferredReceipt.packageHash !== decision.payload.prPackage.packageHash
+      ) {
+        throw new GatewayMethodError(
+          'AUTH_FORBIDDEN',
+          'Deferred attestation receipt no longer matches the current publish gate package.',
+        );
+      }
+      if (acceptingFindings && !effectivePublicationPrincipal) {
+        throw new GatewayMethodError(
+          'AUTH_FORBIDDEN',
+          `${ACCEPTING_FINDINGS} requires an authenticated human publish gate.`,
+        );
+      }
+      attestationApprover = deferredReceipt.approver;
+    } else {
       throw new GatewayMethodError(
         'AUTH_FORBIDDEN',
-        `${ACCEPTING_FINDINGS} requires an authenticated human publish gate.`,
+        `${attestedApproval ? 'Evidence attestation' : ACCEPTING_FINDINGS} requires an authenticated human publish gate.`,
       );
+    }
   }
   if (decision.payload?.kind === 'result-decision') {
     const { resolveResultDecision } = await import('../run-completion/result-decision.js');
@@ -2576,7 +2618,29 @@ export async function resolveRunDecision(
       decision.payload,
     );
   }
-  const restoreAttempt = await restoreGateParkForResolution(params, existing, emit, dependencies);
+  const verifiedAttestationReceipt =
+    (attestedApproval || acceptingFindings) &&
+    attestationApprover &&
+    decision.payload?.kind === 'ready' &&
+    decision.payload.prPackage
+      ? {
+          approver: structuredClone(attestationApprover),
+          actionId: params.actionId,
+          decisionId: params.decisionId,
+          packageHash: decision.payload.prPackage.packageHash,
+          authorizedAt: new Date().toISOString(),
+          ...(effectivePublicationPrincipal
+            ? { publicationPrincipal: structuredClone(effectivePublicationPrincipal) }
+            : {}),
+        }
+      : undefined;
+  const restoreAttempt = await restoreGateParkForResolution(
+    params,
+    existing,
+    emit,
+    dependencies,
+    verifiedAttestationReceipt,
+  );
   if (restoreAttempt.kind === 'queued') {
     return {
       run: restoreAttempt.run,
@@ -2801,8 +2865,30 @@ export async function resolveRunDecision(
     }
     // No review-request await separates this fresh check from decision consumption.
     assertReviewBudgetAtConsumption?.();
+    const verifyConsumedApprover = (action?: string): EvidenceAttestationApprover => {
+      if (dependencies.authorizeEvidenceAttestation) {
+        return dependencies.authorizeEvidenceAttestation(action);
+      }
+      if (deferredReceipt) {
+        const currentReady = decision?.payload?.kind === 'ready' ? decision.payload : undefined;
+        if (
+          !currentReady?.prPackage ||
+          deferredReceipt.packageHash !== currentReady.prPackage.packageHash
+        ) {
+          throw new GatewayMethodError(
+            'AUTH_FORBIDDEN',
+            'Deferred attestation receipt no longer matches the current publish gate package.',
+          );
+        }
+        return deferredReceipt.approver;
+      }
+      throw new GatewayMethodError(
+        'AUTH_FORBIDDEN',
+        'Evidence attestation requires an authenticated human publish gate.',
+      );
+    };
     if (attestation) {
-      const currentApprover = dependencies.authorizeEvidenceAttestation!();
+      const currentApprover = verifyConsumedApprover();
       if (!sameEvidenceAttestationApprover(currentApprover, attestation.approver))
         throw new GatewayMethodError(
           'AUTH_FORBIDDEN',
@@ -2812,7 +2898,7 @@ export async function resolveRunDecision(
     if (
       acceptedFindings &&
       !sameEvidenceAttestationApprover(
-        dependencies.authorizeEvidenceAttestation!(ACCEPTING_FINDINGS),
+        verifyConsumedApprover(ACCEPTING_FINDINGS),
         attestationApprover!,
       )
     )
@@ -2892,11 +2978,11 @@ export async function resolveRunDecision(
     const readyPayload = decision.payload as ReadyGatePayload | undefined;
     if (isPublishApprovalAction(params.actionId) && readyPayload?.kind === 'ready') {
       decision.payload = { ...readyPayload, currentDescription };
-      if (publicationPrincipal && readyPayload.prPackage) {
+      if (effectivePublicationPrincipal && readyPayload.prPackage) {
         decision.publicationApproval = {
-          principalId: publicationPrincipal.id,
-          displayName: publicationPrincipal.subject.displayName,
-          subjectKind: publicationPrincipal.subject.type,
+          principalId: effectivePublicationPrincipal.id,
+          displayName: effectivePublicationPrincipal.displayName,
+          subjectKind: effectivePublicationPrincipal.subjectKind,
           packageHash: readyPayload.prPackage.packageHash,
           visualJudgmentReceiptIds: [...(readyPayload.prPackage.visualJudgmentReceiptIds ?? [])],
           claimOverrideReceiptIds: [...(readyPayload.prPackage.claimOverrideReceiptIds ?? [])],

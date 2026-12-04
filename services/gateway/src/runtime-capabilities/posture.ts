@@ -35,6 +35,7 @@ import {
   type ResourcePostureTransition,
   type ResourcePostureTransitionFailure,
   type ResourcePostureWaitPolicy,
+  type ResourcePressureMachine,
   type Run,
   type RunResourcePostureState,
   type RunResourceWait,
@@ -91,6 +92,40 @@ export interface EffectivePosturePolicy {
  * explicit `run.waitPolicy`, or explicit project posture overrides it (ADR-075).
  */
 export const CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS = 2;
+
+/**
+ * True when host memory/resource pressure is elevated and reusable warm
+ * infrastructure must shed normally rather than being held warm across
+ * back-to-back same-project runs (ADR-075 Phase 2).
+ */
+export function isHostPressureElevated(
+  pressure: Pick<ResourcePressureMachine, 'severity' | 'headroom'> | undefined,
+): boolean {
+  if (!pressure) return false;
+  if (pressure.severity === 'warn' || pressure.severity === 'critical') return true;
+  return pressure.headroom === 'yellow' || pressure.headroom === 'red';
+}
+
+export interface WarmInfraAffinityInput {
+  /** True when eligible queued work (`restore` or `dispatch`) for the same project waits on this machine. */
+  queuedSameProject: boolean;
+  /** Optional machine pressure snapshot. */
+  pressure?: Pick<ResourcePressureMachine, 'severity' | 'headroom'>;
+  /** True when the machine is currently rejected by sustained-pressure admission. */
+  pressureRejected?: boolean;
+}
+
+/**
+ * ADR-075 Phase 2 warm-infra affinity decision: retain warm reusable runtime
+ * infrastructure across back-to-back same-project runs ONLY when same-project
+ * work is immediately queued on the machine AND host pressure is NOT elevated.
+ */
+export function shouldRetainWarmInfraForSameProject(input: WarmInfraAffinityInput): boolean {
+  if (!input.queuedSameProject) return false;
+  if (input.pressureRejected) return false;
+  if (isHostPressureElevated(input.pressure)) return false;
+  return true;
+}
 
 export interface EffectiveWaitPolicyInput {
   /** Explicit operator gate choice (highest precedence when not `'project-default'`). */
@@ -216,6 +251,12 @@ export interface EffectivePosturePolicyInput {
   projectActiveSlotCountOnMachine?: number;
   /** Suppress automatic `free-slot` parking once right after a restore. */
   suppressAutoFreeSlot?: boolean;
+  /**
+   * ADR-075 Phase 2: true when same-project queued work waits on this machine
+   * under normal pressure, so reusable capabilities with keep-warm windows
+   * stay warm rather than cold-stopping immediately.
+   */
+  retainWarmInfraForSameProject?: boolean;
   catalog: RuntimeCapabilityCatalogEntry[];
   proofRequirements: RuntimeCapabilityProofRequirement[];
   /** Capabilities the run holds, planned, or that the boundary needs. */
@@ -313,11 +354,23 @@ export function resolveEffectivePosturePolicy(
       continue;
     }
     if (posture === 'parked') {
-      perCapability.set(capabilityId, {
-        desired: 'stopped',
-        source: postureSource,
-        reason: 'machine parking stops the worker and its manifest resources',
-      });
+      const keepWarmForSameProject =
+        input.retainWarmInfraForSameProject === true && Boolean(entry?.keepWarmMs);
+      perCapability.set(
+        capabilityId,
+        keepWarmForSameProject
+          ? {
+              desired: 'warm',
+              source: postureSource,
+              reason:
+                'same-project queued work is waiting under normal pressure; keeping reusable provider warm',
+            }
+          : {
+              desired: 'stopped',
+              source: postureSource,
+              reason: 'machine parking stops the worker and its manifest resources',
+            },
+      );
       continue;
     }
     if (posture === 'terminal') {
@@ -627,6 +680,16 @@ export interface RunResourcePostureDeps {
   machineForSlot: (slotId: string) => Promise<string | null>;
   /** Enabled/active slot count for `(project, slot's machine)` to drive ADR-075 constrained-machine defaults. */
   projectActiveSlotCountForSlot?: (slotId: string, project: string) => Promise<number | undefined>;
+  /** True when eligible queued work for `(project, machine)` waits under normal pressure (ADR-075 Phase 2). */
+  hasQueuedSameProjectWork?: (
+    project: string,
+    machine: string,
+    excludeRunId?: string,
+  ) => boolean | Promise<boolean>;
+  /** Optional host pressure check for warm-infra affinity (ADR-075 Phase 2). */
+  pressureForMachine?: (
+    machine: string,
+  ) => Promise<Pick<ResourcePressureMachine, 'severity' | 'headroom'> | undefined>;
   parkPreview: (params: MachinePausePreviewParams) => Promise<MachinePausePreviewResult>;
   parkExecute: (params: MachinePauseExecuteParams) => Promise<MachinePauseExecuteResult>;
   onRunUpdated?: (run: Run) => void;
@@ -1759,6 +1822,27 @@ export class RunResourcePostureReconciler {
       posture === 'operator-wait' && this.deps.projectActiveSlotCountForSlot
         ? await this.deps.projectActiveSlotCountForSlot(run.slotId, run.project)
         : undefined;
+    let retainWarmInfraForSameProject = false;
+    if (
+      (posture === 'operator-wait' || posture === 'parked') &&
+      this.deps.hasQueuedSameProjectWork
+    ) {
+      const machine = await this.deps.machineForSlot(run.slotId);
+      if (machine) {
+        const queuedSameProject = await this.deps.hasQueuedSameProjectWork(
+          run.project,
+          machine,
+          run.id,
+        );
+        if (queuedSameProject) {
+          const pressure = await this.deps.pressureForMachine?.(machine);
+          retainWarmInfraForSameProject = shouldRetainWarmInfraForSameProject({
+            queuedSameProject,
+            pressure,
+          });
+        }
+      }
+    }
     const policy = resolveEffectivePosturePolicy({
       posture,
       ...(request.gateChoice ? { gateChoice: request.gateChoice } : {}),
@@ -1766,6 +1850,7 @@ export class RunResourcePostureReconciler {
       ...(status.posture ? { projectPosture: status.posture } : {}),
       ...(projectActiveSlotCountOnMachine !== undefined ? { projectActiveSlotCountOnMachine } : {}),
       ...(request.suppressAutoFreeSlot ? { suppressAutoFreeSlot: true } : {}),
+      ...(retainWarmInfraForSameProject ? { retainWarmInfraForSameProject: true } : {}),
       catalog: status.catalog,
       proofRequirements,
       capabilityIds: [...leases.keys()],

@@ -100,6 +100,7 @@ import { initPrLinkage } from './integrations/pr-linkage.js';
 import { setFeedbackMonitorSource } from './intelligence/feedback-candidates.js';
 import { initImprovementEngine } from './intelligence/improvement-engine.js';
 import { warmPiModels } from './llm/index.js';
+import { startDetachedCiWatchPoller } from './machine-parking/detached-ci-watch.js';
 import { reconcileMachineParking } from './machine-parking/recovery.js';
 import { refreshBranches } from './methods/dispatch.js';
 import { assertPressureAdmissionConfigValid } from './methods/dispatch/pressure-admission.js';
@@ -302,12 +303,14 @@ async function main(): Promise<void> {
   let stopPRListCollection = (): void => {};
   let stopUpstreamInterest = (): void => {};
   let stopWorkGraphBackgroundTick = (): void => {};
+  let stopDetachedCiWatch = (): void => {};
   let stopGatewayUpdateCollection = async (): Promise<void> => {};
   let stopGitHubAccountsCollection = async (): Promise<void> => {};
   let stopPRDetailCollection = async (): Promise<void> => {};
   let stopRunnerModelCatalogCollection = async (): Promise<void> => {};
   let stopProviderAccountsCollection = async (): Promise<void> => {};
   const releaseIdentityResources = (): void => {
+    stopDetachedCiWatch();
     stopWorkGraphBackgroundTick();
     stopUpstreamInterest();
     stopPRListCollection();
@@ -321,6 +324,7 @@ async function main(): Promise<void> {
   const shutdown = async (code: number): Promise<void> => {
     if (isGatewayShuttingDown()) return;
     beginGatewayShutdown();
+    stopDetachedCiWatch();
     stopWorkGraphBackgroundTick();
     stopIdleDevServerSweep();
     stopRunBundleStoreWatch();
@@ -821,6 +825,9 @@ async function main(): Promise<void> {
                 : {}),
             },
             observedBroadcast,
+            pending.verifiedAttestationReceipt
+              ? { deferredAttestationReceipt: pending.verifiedAttestationReceipt }
+              : {},
           ),
         );
       }
@@ -1197,6 +1204,8 @@ async function main(): Promise<void> {
     startIdleDevServerSweep();
     const workGraphTick = startWorkGraphBackgroundTick();
     stopWorkGraphBackgroundTick = () => workGraphTick.stop();
+    const detachedCiWatch = startDetachedCiWatchPoller();
+    stopDetachedCiWatch = () => detachedCiWatch.stop();
   }
 
   // Bootstrap fleet from pool configs if file is missing or cache is empty.

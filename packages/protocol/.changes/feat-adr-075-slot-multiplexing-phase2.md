@@ -1,0 +1,1 @@
+- Add ADR-075 Phase 2 slot multiplexing contracts: `detachedCiWatch`, `detachedWatchDelta` (`DetachedWatchDelta`), `reloadTier` (`MachineParkReloadTier`), and `warmAffinityRetained` on `MachineParkRecord`/`Run`/`GateParkView`, plus gateway-owned `verifiedAttestationReceipt` (`QueueVerifiedAttestationReceipt`) on `QueuePendingDecisionResolution`.

@@ -223,6 +223,45 @@ export function countProjectActiveSlotsOnMachine(
   ).length;
 }
 
+/**
+ * Pure check over a queue snapshot: true when at least one queued entry
+ * (`dispatch` or `restore`) targets `project` and is eligible for `machineId`
+ * (ADR-075 Phase 2 warm-infra affinity).
+ */
+export function hasQueuedSameProjectWorkInItems(
+  items: readonly Pick<
+    QueueItem,
+    'status' | 'project' | 'kind' | 'queueKind' | 'restoreRunId' | 'restoreMachineId'
+  >[],
+  project: string,
+  machineId?: string,
+  excludeRunId?: string,
+): boolean {
+  return items.some((item) => {
+    if (item.status !== 'queued') return false;
+    if (item.project !== project) return false;
+    if (excludeRunId && isRestoreQueueItem(item) && item.restoreRunId === excludeRunId) {
+      return false;
+    }
+    if (machineId && item.restoreMachineId && item.restoreMachineId !== machineId) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * True when the live dispatch queue currently holds immediately eligible queued
+ * work (`restore` or `dispatch`) for `project` on `machineId`.
+ */
+export function hasQueuedSameProjectWork(
+  project: string,
+  machineId?: string,
+  excludeRunId?: string,
+): boolean {
+  return hasQueuedSameProjectWorkInItems(queue, project, machineId, excludeRunId);
+}
+
 /** Thrown when a holder loses exclusive ownership before durable run creation. */
 export class QueueClaimLostError extends Error {
   readonly claim: QueueClaim;
