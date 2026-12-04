@@ -729,6 +729,29 @@ export async function readRetainedRunText(
   return bundle.readText(file);
 }
 
+/**
+ * Verify a single retained text file's metadata size before allocating/hashing its contents so
+ * oversized files (> `maxBytes`) are rejected without reading the full file into memory.
+ */
+export async function readRetainedRunTextBounded(
+  run: Run,
+  file: string,
+  maxBytes: number,
+  ref = retainedRunBundleRef(run),
+): Promise<string> {
+  ref = localBundleRef(run, ref);
+  const bundle = await readRetainedBundleFor(ref, run.id);
+  const entry = await bundle.resolveEntry(file, { metadataOnly: true });
+  if (entry.bytes > maxBytes) {
+    throw new GatewayMethodError('INVALID_PARAMS', `HTML artifact exceeds ${maxBytes}-byte limit`);
+  }
+  const text = await bundle.readText(file);
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new GatewayMethodError('INVALID_PARAMS', `HTML artifact exceeds ${maxBytes}-byte limit`);
+  }
+  return text;
+}
+
 export async function retainedRunArtifactManifest(
   run: Run,
   ref = retainedRunBundleRef(run),

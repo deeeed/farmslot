@@ -263,3 +263,40 @@ test('visual-card-viewer hides Annotate toggle when annotatable is false and ope
   assert.equal(focusedBack, true);
   assert.doesNotMatch(litText(el.render()), /visual-card-modal-iframe/);
 });
+
+test('visual-card-viewer modalOnly opens directly into fullscreen modal with Jump to message and sandbox="allow-scripts"', () => {
+  const el = new VisualCardViewerElement();
+  let closed = 0;
+  let jumped = 0;
+  el.modalOnly = true;
+  el.card = makeVisualCard({ annotatable: true });
+  el.cardKey = 'persisted:vis-1';
+  el.onCloseModal = () => {
+    closed += 1;
+  };
+  el.onJumpToMessage = () => {
+    jumped += 1;
+  };
+  Reflect.get(el, 'willUpdate').call(
+    el,
+    new Map([
+      ['card', undefined],
+      ['modalOnly', false],
+    ]),
+  );
+
+  const markup = litText(el.render());
+  assert.match(markup, /visual-card-modal/);
+  assert.match(markup, /visual-card-modal-iframe/);
+  assert.match(markup, /visual-card-modal-annotate/);
+  assert.match(markup, /visual-card-modal-jump/);
+  assert.match(markup, /sandbox="allow-scripts"/);
+  assert.doesNotMatch(markup, /allow-same-origin/i);
+  assert.doesNotMatch(markup, /visual-card-expand/);
+
+  el.onJumpToMessage?.();
+  assert.equal(jumped, 1);
+
+  Reflect.get(el, 'closeExpanded').call(el);
+  assert.equal(closed, 1);
+});

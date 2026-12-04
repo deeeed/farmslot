@@ -248,7 +248,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
             ${nativeDisplayModeLabel(ctx.displayMode)}
           </button>`
         : nothing}
-      ${session && (ctx.artifactCount ?? 0) > 0 && ctx.onToggleArtifacts
+      ${(ctx.artifactCount ?? 0) > 0 && ctx.onToggleArtifacts
         ? html`<button
             type="button"
             class="artifacts-badge"

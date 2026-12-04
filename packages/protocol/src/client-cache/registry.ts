@@ -879,6 +879,20 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     timeoutMs: 10_000,
     dependencies: () => [copilotRuntimeKey],
   },
+  [Methods.COPILOT_ARTIFACTS_LIST]: {
+    ...domainDefinition,
+    timeoutMs: 10_000,
+    dependencies: () => [copilotRuntimeKey],
+  },
+  [Methods.COPILOT_ARTIFACTS_GET]: {
+    persisted: true,
+    maxBytes: 3 * mb,
+    retention: { maxEntries: 16, maxBytes: 16 * mb },
+    live: true,
+    timeoutMs: 15_000,
+    normalizeParams: (params: unknown) => idParams(params, ['id']),
+    dependencies: () => [copilotRuntimeKey],
+  },
   [Methods.CHAT_CONTEXT]: {
     ...domainDefinition,
     dependencies: () => [

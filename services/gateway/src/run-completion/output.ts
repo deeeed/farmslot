@@ -22,6 +22,7 @@ import {
   waitForRunBundleQueueTurn,
 } from '@farmslot/run-bundle';
 
+import { getCopilotRuntime } from '../copilot-runtime/controller.js';
 import { GATEWAY_OWNED_DIFF_ARTIFACT_PATHS } from '../core/artifact-copy-policy.js';
 import { failedBeforeWorkerLaunch } from '../run-lifecycle/pre-worker-failure.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -389,12 +390,12 @@ async function captureRunOutputNow(
   ];
   let report: ArtifactRef | undefined;
   for (const candidate of candidates) {
-    if (
-      candidate &&
-      (await readFile(path.join(path.dirname(taskFile), candidate.path), 'utf8')).trim()
-    ) {
-      report = candidate;
-      break;
+    if (candidate) {
+      const text = await readFile(path.join(path.dirname(taskFile), candidate.path), 'utf8');
+      if (text.trim()) {
+        report = candidate;
+        break;
+      }
     }
   }
   const current = getRun(runId);
@@ -415,6 +416,7 @@ async function captureRunOutputNow(
     manifestDigest: outputManifestDigest(artifacts),
     ...(report ? { reportPath: report.path } : {}),
   };
+  let committedRef: RunOutput['artifactBundle'];
   const retained = await timeCompletePhase('capture.retain', () =>
     retainCapturedRunArtifacts({
       run: { ...current, output },
@@ -423,6 +425,7 @@ async function captureRunOutputNow(
       manifestDigest: output.manifestDigest,
       releaseStagingMedia: true,
       commit: async (ref, missingData) => {
+        committedRef = ref;
         const latest = getRun(runId);
         if (
           !latest ||
@@ -463,6 +466,32 @@ async function captureRunOutputNow(
     });
     if (missing.length)
       throw new Error(`Final result artifacts were not retained: ${missing.join(', ')}`);
+  }
+  if (
+    purpose === 'snapshot' &&
+    output.workerFinished &&
+    report &&
+    /\.html$/i.test(report.path) &&
+    committedRef?.bundleDigest
+  ) {
+    try {
+      // Omit staging `html` so `linkRunHtmlReport` verifies the `.html` report directly inside the
+      // committed retained bundle (never advertising an unretained 404). Indexing failures are
+      // recoverable and must never abort run output capture or persistence.
+      await getCopilotRuntime().linkRunHtmlReport({
+        runId,
+        reportPath: report.path,
+        bundleDigest: committedRef.bundleDigest,
+        ...(current.ticketOrPr
+          ? { title: `${current.ticketOrPr} · ${path.basename(report.path)}` }
+          : {}),
+      });
+    } catch (error) {
+      console.warn(
+        `[output] ${runId} skipped linking retained HTML report ${report.path}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
   console.info(
     `[output] ${runId} acquisition scan: files=${retained.acquisitionScan.fileCount} settledDirs=${retained.acquisitionScan.settledDirs} durationMs=${retained.acquisitionScan.durationMs.toFixed(1)}`,

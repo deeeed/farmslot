@@ -6,12 +6,15 @@ import { repeat } from 'lit/directives/repeat.js';
 
 import {
   type ChatMessage,
+  type CopilotArtifactsGetResult,
+  type CopilotArtifactsListResult,
   type CopilotRuntimeSession,
   type CopilotStatusResult,
   type GatewayStatusResult,
   type GatewayVoiceSttCapability,
   type InteractiveCardReceipt,
   type InteractiveCardSegment,
+  type InteractiveVisualCard,
   Methods,
   type NativeApprovalMode,
   type NativeChatAttachmentRef,
@@ -33,6 +36,7 @@ import {
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
   parseInteractiveCards,
+  type PersistedChatArtifactSummary,
   reconcileQueuedCardReceipt,
   type RunCreateParams,
   type RunCreateResult,
@@ -105,6 +109,7 @@ import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
 import './chat-message.js';
 import './native-interactive-card.js';
+import './visual-card-viewer.js';
 import '../diff-viewer/pierre-views.js';
 import './native-workspace.js';
 import './native-workspace-picker.js';
@@ -138,7 +143,9 @@ import type { ChatOpenFileDetail } from './chat-message.js';
 import {
   type ConversationArtifactItem,
   extractConversationArtifacts,
+  mergeConversationArtifacts,
   renderConversationArtifactsDrawer,
+  renderStandaloneHtmlPreviewModal,
 } from './native-artifacts-drawer.js';
 import {
   type DraftNativeAttachment,
@@ -484,6 +491,33 @@ export class NativeSessionView extends LitElement {
         : null;
     },
   );
+  @state() private persistedArtifacts: PersistedChatArtifactSummary[] = [];
+  private readonly copilotArtifactsQuery = new ResourceQueryController<CopilotArtifactsListResult>(
+    this,
+    (state) => {
+      this.persistedArtifacts = this.copilotArtifactsQuery.belongsToWorkspace
+        ? (state.data?.artifacts ?? [])
+        : [];
+    },
+  );
+  @state() private artifactPreview:
+    | {
+        kind: 'visual';
+        card: InteractiveVisualCard;
+        cardKey: string;
+        sessionItem?: ConversationArtifactItem;
+      }
+    | {
+        kind: 'html';
+        id: string;
+        title: string;
+        summary?: string;
+        html: string;
+        loading: boolean;
+        error?: string;
+      }
+    | null = null;
+  private artifactPreviewRequestSeq = 0;
   private catalogCurrent = false;
   private creatingAttempt?: { token: symbol; target?: string };
   private recoveredFirstPrompt?: {
@@ -847,8 +881,14 @@ export class NativeSessionView extends LitElement {
     textarea?.focus();
   }
 
+  private closeArtifactPreview() {
+    this.artifactPreviewRequestSeq += 1;
+    this.artifactPreview = null;
+  }
+
   private scrollToArtifact(item: ConversationArtifactItem) {
     this.artifactsDrawerOpen = false;
+    this.closeArtifactPreview();
     this.highlightedArtifactEntryKey = item.entryKey;
     if (this.artifactHighlightTimer) clearTimeout(this.artifactHighlightTimer);
     this.artifactHighlightTimer = setTimeout(() => {
@@ -865,6 +905,162 @@ export class NativeSessionView extends LitElement {
       cardTarget ??
       this.renderRoot?.querySelector<HTMLElement>(`article[data-sequence="${item.entryKey}"]`);
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  private handleSelectSessionArtifact(item: ConversationArtifactItem) {
+    this.artifactsDrawerOpen = false;
+    this.artifactPreviewRequestSeq += 1;
+    if (item.card.kind === 'visual') {
+      this.artifactPreview = {
+        kind: 'visual',
+        card: item.card,
+        cardKey: item.cardKey,
+        sessionItem: item,
+      };
+      return;
+    }
+    this.scrollToArtifact(item);
+  }
+
+  private async openPersistedArtifact(item: PersistedChatArtifactSummary) {
+    this.artifactsDrawerOpen = false;
+    const reqSeq = (this.artifactPreviewRequestSeq += 1);
+    const cache = getResourceCache();
+    const workspaceKey = getResourceWorkspaceKey();
+    if (!cache) {
+      this.artifactPreview = {
+        kind: 'html',
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        html: '',
+        loading: false,
+        error: 'Artifact cache is unavailable',
+      };
+      return;
+    }
+    const query = resourceQuery<CopilotArtifactsGetResult>(Methods.COPILOT_ARTIFACTS_GET, {
+      id: item.id,
+    });
+    const initial = cache.read(query);
+    const hasInitialCached =
+      (initial.status === 'ready' || initial.status === 'stale') && Boolean(initial.data);
+    if (!hasInitialCached) {
+      this.artifactPreview = {
+        kind: 'html',
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        html: '',
+        loading: true,
+      };
+    } else if (initial.status === 'stale') {
+      // Display cached stale payload immediately while revalidating in the background when online.
+      void cache.retry(query);
+    }
+    try {
+      const state = hasInitialCached ? initial : await cache.retry(query);
+      if (
+        reqSeq !== this.artifactPreviewRequestSeq ||
+        cache !== getResourceCache() ||
+        workspaceKey !== getResourceWorkspaceKey()
+      ) {
+        return;
+      }
+      if ((state.status !== 'ready' && state.status !== 'stale') || !state.data) {
+        throw new Error(state.error?.message ?? 'Could not load persisted artifact');
+      }
+      const record = state.data.artifact;
+      if (record.kind === 'visual') {
+        const visualCard: InteractiveVisualCard = record.card ?? {
+          version: 1,
+          kind: 'visual',
+          ...(record.cardId ? { id: record.cardId } : {}),
+          title: record.title,
+          ...(record.summary ? { summary: record.summary } : {}),
+          html: record.html,
+          ...(record.height !== undefined ? { height: record.height } : {}),
+          annotatable: record.annotatable !== false,
+        };
+        this.artifactPreview = {
+          kind: 'visual',
+          card: visualCard,
+          cardKey: `persisted:${record.id}`,
+        };
+        return;
+      }
+      this.artifactPreview = {
+        kind: 'html',
+        id: record.id,
+        title: record.title,
+        summary: record.summary,
+        html: record.html,
+        loading: false,
+      };
+    } catch (error) {
+      if (
+        reqSeq !== this.artifactPreviewRequestSeq ||
+        cache !== getResourceCache() ||
+        workspaceKey !== getResourceWorkspaceKey()
+      ) {
+        return;
+      }
+      this.artifactPreview = {
+        kind: 'html',
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        html: '',
+        loading: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  private renderDirectArtifactPreviewModal() {
+    const preview = this.artifactPreview;
+    if (!preview) return nothing;
+    if (preview.kind === 'visual') {
+      const disabledReason = this.canSend ? '' : 'Connect to an active session to send annotations';
+      return html`<visual-card-viewer
+        data-testid="native-artifact-visual-modal"
+        ?modalOnly=${true}
+        .card=${preview.card}
+        .cardKey=${preview.cardKey}
+        ?disabled=${!this.canSend}
+        .disabledReason=${disabledReason}
+        .receipt=${this.cardReceipts.get(preview.cardKey)}
+        .onSendAnnotations=${async (replyText: string, summary: string) => {
+          const outcome = await this.handleInteractiveCardSubmit(preview.cardKey, {
+            card: preview.card,
+            replyText,
+            summary,
+          });
+          return outcome === true || (typeof outcome === 'object' && outcome.status !== 'failed');
+        }}
+        .onJumpToMessage=${preview.sessionItem
+          ? () => {
+              const target = preview.sessionItem!;
+              this.closeArtifactPreview();
+              this.scrollToArtifact(target);
+            }
+          : undefined}
+        .onCloseModal=${() => {
+          this.closeArtifactPreview();
+        }}
+      ></visual-card-viewer>`;
+    }
+    return renderStandaloneHtmlPreviewModal({
+      open: true,
+      title: preview.title,
+      summary: preview.summary,
+      htmlContent: preview.html,
+      loading: preview.loading,
+      error: preview.error,
+      onClose: () => {
+        this.closeArtifactPreview();
+      },
+    });
   }
 
   private cachedArtifacts(
@@ -2080,6 +2276,14 @@ ${JSON.stringify(
     this.copilotQuery.setQuery(
       shouldObserve ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}) : undefined,
     );
+    const shouldObserveArtifacts =
+      !this.fixture && !this.worker && !this.compact && this.hasFarmWorkspaceAccess;
+    this.copilotArtifactsQuery.setQuery(
+      shouldObserveArtifacts
+        ? resourceQuery<CopilotArtifactsListResult>(Methods.COPILOT_ARTIFACTS_LIST, {})
+        : undefined,
+    );
+    if (!shouldObserveArtifacts) this.persistedArtifacts = [];
     this.gatewayStatusQuery.setQuery(
       !this.fixture && this.hasFarmWorkspaceAccess
         ? resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS)
@@ -2173,6 +2377,7 @@ ${JSON.stringify(
   }
 
   disconnectedCallback() {
+    this.artifactPreviewRequestSeq += 1;
     if (this.artifactHighlightTimer) {
       clearTimeout(this.artifactHighlightTimer);
       this.artifactHighlightTimer = undefined;
@@ -2404,6 +2609,7 @@ ${JSON.stringify(
       this.expandedQuietTurns = new Set();
       this.collapsedVerboseTools = new Set();
       this.artifactsDrawerOpen = false;
+      this.closeArtifactPreview();
       this.contextPopoverOpen = false;
       this.retainedContextFill = undefined;
       this.slashNotice = '';
@@ -2793,6 +2999,7 @@ ${JSON.stringify(
     this.expandedQuietTurns = new Set();
     this.collapsedVerboseTools = new Set();
     this.artifactsDrawerOpen = false;
+    this.closeArtifactPreview();
     this.contextPopoverOpen = false;
     this.retainedContextFill = undefined;
     this.slashNotice = '';
@@ -3814,6 +4021,11 @@ ${JSON.stringify(
     const supersededCardKeys = this.resolveSupersededCards(timelineEntries);
     const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
     const artifacts = session ? this.cachedArtifacts(timelineEntries, sessionScope) : [];
+    const mergedArtifacts = mergeConversationArtifacts(
+      artifacts,
+      this.persistedArtifacts,
+      session?.id,
+    );
     const retainedFill =
       session && this.retainedContextFill?.scope === sessionScope
         ? this.retainedContextFill.metrics
@@ -3938,11 +4150,14 @@ ${JSON.stringify(
       },
       displayMode: this.displayMode,
       onCycleDisplayMode: () => this.cycleDisplayMode(),
-      artifactCount: artifacts.length,
+      artifactCount: mergedArtifacts.totalCount,
       artifactsOpen: this.artifactsDrawerOpen,
       onToggleArtifacts: () => {
         this.artifactsDrawerOpen = !this.artifactsDrawerOpen;
-        if (this.artifactsDrawerOpen) this.contextPopoverOpen = false;
+        if (this.artifactsDrawerOpen) {
+          this.contextPopoverOpen = false;
+          void this.copilotArtifactsQuery.retry();
+        }
       },
       contextFill,
       contextPopoverOpen: this.contextPopoverOpen,
@@ -4004,12 +4219,19 @@ ${JSON.stringify(
         : renderNativeSessionHeader(headerContext)}
       ${renderConversationArtifactsDrawer({
         open: this.artifactsDrawerOpen,
-        items: artifacts,
+        items: mergedArtifacts.sessionItems,
+        recentItems: mergedArtifacts.recentItems,
+        loadingRecent:
+          this.copilotArtifactsQuery.state.status === 'loading' &&
+          mergedArtifacts.recentItems.length === 0,
         onClose: () => {
           this.artifactsDrawerOpen = false;
         },
-        onSelect: (item) => this.scrollToArtifact(item),
+        onSelect: (item) => this.handleSelectSessionArtifact(item),
+        onJumpToMessage: (item) => this.scrollToArtifact(item),
+        onSelectRecent: (item) => void this.openPersistedArtifact(item),
       })}
+      ${this.renderDirectArtifactPreviewModal()}
       ${renderContextFillPopover({
         open: this.contextPopoverOpen,
         metrics: contextFill,

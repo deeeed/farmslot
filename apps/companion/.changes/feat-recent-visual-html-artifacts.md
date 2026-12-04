@@ -1,0 +1,1 @@
+- Show rollover-persisted `Recent visuals & HTML` alongside `This session` in the Companion Artifacts sheet and open `visual` and `.html` items directly in a fullscreen sandboxed WebView modal with zero new native dependencies.

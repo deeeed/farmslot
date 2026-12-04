@@ -140,3 +140,71 @@ test('NativeVisualCard renders sandboxed WebView with strict security props, CSP
   assert.doesNotMatch(readOnlyMarkup, /companion-visual-annotate-11b:0/);
   assert.match(readOnlyMarkup, /companion-visual-expand-11b:0/);
 });
+
+test('NativeVisualCard modalOnly and StandaloneHtmlArtifactModal open fullscreen WebView with isAllowedVisualWebViewUrl enforced', async () => {
+  const { NativeVisualCard, StandaloneHtmlArtifactModal } = await loadNativeVisualCard();
+  capturedWebViews.length = 0;
+
+  const visualCard: InteractiveVisualCard = {
+    version: 1,
+    kind: 'visual',
+    id: 'vis-direct-1',
+    title: 'Direct Open Diagram',
+    summary: 'Opened straight from Artifacts sheet.',
+    html: '<div id="direct">Diagram</div>',
+    annotatable: true,
+  };
+
+  const visualModalMarkup = renderToStaticMarkup(
+    React.createElement(NativeVisualCard, {
+      card: visualCard,
+      cardKey: 'persisted:vis-direct-1',
+      modalOnly: true,
+      onJumpToMessage: () => {},
+      onCloseModal: () => {},
+    }),
+  );
+  assert.match(visualModalMarkup, /companion-visual-modal-persisted:vis-direct-1/);
+  assert.match(visualModalMarkup, /companion-visual-modal-jump-persisted:vis-direct-1/);
+  assert.match(visualModalMarkup, /companion-visual-modal-annotate-persisted:vis-direct-1/);
+  assert.match(visualModalMarkup, /companion-visual-modal-webview-persisted:vis-direct-1/);
+  assert.equal(capturedWebViews.length, 1);
+  assert.equal(capturedWebViews[0]?.onShouldStartLoadWithRequest?.({ url: 'about:blank' }), true);
+  assert.equal(
+    capturedWebViews[0]?.onShouldStartLoadWithRequest?.({ url: 'https://evil.example' }),
+    false,
+  );
+
+  // Standalone .html viewer modal uses buildStandaloneHtmlSandboxSrcDoc + strict WebView props.
+  capturedWebViews.length = 0;
+  const htmlModalMarkup = renderToStaticMarkup(
+    React.createElement(StandaloneHtmlArtifactModal, {
+      visible: true,
+      artifactId: 'art-html-1',
+      title: 'Eval Comparison Report',
+      summary: 'Run run-99 · artifacts/report.html',
+      html: '<!DOCTYPE html><html><head><base href="https://evil.example/"></head><body><h1>Eval</h1><script>window.__ok = 1;</script></body></html>',
+      onClose: () => {},
+    }),
+  );
+  assert.match(htmlModalMarkup, /companion-html-modal-art-html-1/);
+  assert.match(htmlModalMarkup, /companion-html-modal-webview-art-html-1/);
+  assert.match(htmlModalMarkup, /Eval Comparison Report/);
+  assert.equal(capturedWebViews.length, 1);
+  const htmlWv = capturedWebViews[0]!;
+  assert.deepEqual(htmlWv.originWhitelist, ['*']);
+  assert.equal(htmlWv.javaScriptEnabled, true);
+  assert.equal(htmlWv.allowFileAccess, false);
+  assert.equal(htmlWv.allowFileAccessFromFileURLs, false);
+  assert.equal(htmlWv.allowUniversalAccessFromFileURLs, false);
+  assert.equal(htmlWv.mixedContentMode, 'never');
+  assert.equal(htmlWv.setSupportMultipleWindows, false);
+  assert.equal(htmlWv.onShouldStartLoadWithRequest?.({ url: 'about:blank' }), true);
+  assert.equal(htmlWv.onShouldStartLoadWithRequest?.({ url: 'https://evil.example' }), false);
+  assert.equal(htmlWv.onShouldStartLoadWithRequest?.({ url: 'file:///etc/passwd' }), false);
+  assert.match(htmlWv.source?.html ?? '', /default-src 'none'/);
+  assert.match(htmlWv.source?.html ?? '', /connect-src 'none'/);
+  assert.match(htmlWv.source?.html ?? '', /window\.__ok = 1;/);
+  assert.doesNotMatch(htmlWv.source?.html ?? '', /evil\.example/i);
+  assert.doesNotMatch(htmlWv.source?.html ?? '', /allow-same-origin/i);
+});

@@ -50,6 +50,9 @@ import {
   type ConfigTemplateOptionsParams,
   type ConfigTemplatePreviewParams,
   type ConfigTemplatesParams,
+  type CopilotArtifactsGetParams,
+  type CopilotArtifactsListParams,
+  type CopilotArtifactsRegisterParams,
   type CopilotConfigureParams,
   type CopilotFormatInstructionParams,
   type CopilotMemoryAppendParams,
@@ -357,6 +360,9 @@ import {
 } from '../methods/config.js';
 import { copilotFormatInstruction } from '../methods/copilot.js';
 import {
+  copilotArtifactsGet,
+  copilotArtifactsList,
+  copilotArtifactsRegister,
   copilotConfigure,
   copilotMemoryAppend,
   copilotMemoryGet,
@@ -2207,6 +2213,15 @@ async function routeAuthorizedMethod(
       return copilotMemorySet(p as CopilotMemorySetParams, authorizeInteractiveCommand);
     case Methods.COPILOT_MEMORY_APPEND:
       return copilotMemoryAppend(p as CopilotMemoryAppendParams, authorizeInteractiveCommand);
+    case Methods.COPILOT_ARTIFACTS_LIST:
+      return copilotArtifactsList(p as CopilotArtifactsListParams);
+    case Methods.COPILOT_ARTIFACTS_GET:
+      return copilotArtifactsGet(p as CopilotArtifactsGetParams);
+    case Methods.COPILOT_ARTIFACTS_REGISTER:
+      return copilotArtifactsRegister(
+        p as CopilotArtifactsRegisterParams,
+        authorizeInteractiveCommand,
+      );
     // Improvement
     case Methods.IMPROVEMENT_CHAT:
       return improvementChat(p as ImprovementChatParams, emit);

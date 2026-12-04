@@ -1,0 +1,1 @@
+- Persist up to 30 recent visual cards and standalone `.html` reports atomically (`recent-artifacts.json`), auto-index Co-Pilot visual cards across rollovers and completed run HTML reports, and serve them via `copilot.artifacts.*` RPCs and sandboxed `GET /api/copilot-artifact?id=<opaque-id>`.

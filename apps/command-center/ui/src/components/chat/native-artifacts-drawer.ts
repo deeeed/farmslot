@@ -1,10 +1,13 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
 import {
+  buildContainedStandaloneHtmlFrameSrcDoc,
   type InteractiveCardEnvelope,
   type InteractiveCardReceipt,
   type NativeInteractiveCard,
   parseInteractiveCards,
+  type PersistedChatArtifactSummary,
+  type VisualCardTheme,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 
@@ -34,6 +37,7 @@ const ARTIFACT_KIND_LABELS: Record<string, string> = {
   media: 'Media',
   diff: 'Diff',
   visual: 'Visual',
+  html: 'HTML',
 };
 
 export function artifactKindLabel(kind: string): string {
@@ -177,14 +181,79 @@ export function extractConversationArtifacts(
   return items;
 }
 
+export interface MergedConversationArtifacts {
+  sessionItems: ConversationArtifactItem[];
+  recentItems: PersistedChatArtifactSummary[];
+  totalCount: number;
+}
+
+/**
+ * Merge active-session cards (`This session`) with gateway-persisted `Recent visuals & HTML`
+ * items, newest-first, omitting persisted entries already represented in the active session.
+ */
+export function mergeConversationArtifacts(
+  sessionItems: readonly ConversationArtifactItem[],
+  persistedItems: readonly PersistedChatArtifactSummary[],
+  activeSessionId?: string,
+): MergedConversationArtifacts {
+  const sessionList = [...sessionItems];
+  const recentList = persistedItems.filter((persisted) => {
+    if (!activeSessionId || persisted.sessionId !== activeSessionId) return true;
+    return !sessionList.some((sessionItem) => {
+      if (sessionItem.kind !== persisted.kind) return false;
+      if (
+        persisted.entryKey !== undefined &&
+        persisted.cardIndex !== undefined &&
+        sessionItem.entryKey === persisted.entryKey &&
+        sessionItem.cardIndex === persisted.cardIndex
+      ) {
+        return true;
+      }
+      if (persisted.cardId && sessionItem.card.id && persisted.cardId === sessionItem.card.id) {
+        return true;
+      }
+      return false;
+    });
+  });
+  return {
+    sessionItems: sessionList,
+    recentItems: recentList,
+    totalCount: sessionList.length + recentList.length,
+  };
+}
+
+function formatRecentMeta(item: PersistedChatArtifactSummary): string {
+  if (item.sourceKind === 'run-report' && item.runId) {
+    return item.reportPath ? `Run ${item.runId} · ${item.reportPath}` : `Run ${item.runId}`;
+  }
+  if (item.sourceKind === 'chat-visual' && item.sessionId) {
+    return 'Previous session';
+  }
+  return item.summary ?? '';
+}
+
 export function renderConversationArtifactsDrawer(options: {
   open: boolean;
   items: readonly ConversationArtifactItem[];
+  recentItems?: readonly PersistedChatArtifactSummary[];
+  loadingRecent?: boolean;
   onClose: () => void;
   onSelect: (item: ConversationArtifactItem) => void;
+  onJumpToMessage?: (item: ConversationArtifactItem) => void;
+  onSelectRecent?: (item: PersistedChatArtifactSummary) => void;
 }): TemplateResult | typeof nothing {
-  const { open, items, onClose, onSelect } = options;
-  if (!open || !items.length) return nothing;
+  const {
+    open,
+    items,
+    recentItems = [],
+    loadingRecent = false,
+    onClose,
+    onSelect,
+    onJumpToMessage,
+    onSelectRecent,
+  } = options;
+  const totalCount = items.length + recentItems.length;
+  if (!open || (totalCount === 0 && !loadingRecent)) return nothing;
   return html`<aside
     class="artifacts-drawer"
     role="region"
@@ -192,7 +261,7 @@ export function renderConversationArtifactsDrawer(options: {
     data-testid="native-artifacts-drawer"
   >
     <div class="artifacts-drawer-header">
-      <strong class="artifacts-drawer-title">Artifacts (${items.length})</strong>
+      <strong class="artifacts-drawer-title">Artifacts (${totalCount})</strong>
       <button
         type="button"
         class="artifacts-drawer-close"
@@ -202,27 +271,166 @@ export function renderConversationArtifactsDrawer(options: {
         Close
       </button>
     </div>
-    <div class="artifacts-drawer-list">
-      ${items.map(
-        (item) =>
-          html`<button
-            type="button"
-            class="artifacts-drawer-item"
-            data-testid=${`native-artifact-item-${item.entryKey}-${item.cardIndex}`}
-            @click=${() => onSelect(item)}
-          >
-            <span class="artifacts-item-top">
-              <span class="artifacts-kind-badge" data-kind=${item.kind}>${item.kindLabel}</span>
-              <span class="artifacts-item-title">${item.title}</span>
-              ${item.receiptLabel
-                ? html`<span class="artifacts-receipt-badge">${item.receiptLabel}</span>`
-                : nothing}
-            </span>
-            ${item.summary
-              ? html`<span class="artifacts-item-summary">${item.summary}</span>`
-              : nothing}
-          </button>`,
-      )}
-    </div>
+    ${items.length > 0
+      ? html`<div class="artifacts-drawer-section" data-testid="native-artifacts-section-session">
+          <div class="artifacts-section-heading">This session (${items.length})</div>
+          <div class="artifacts-drawer-list">
+            ${items.map(
+              (item) =>
+                html`<div class="artifacts-item-card">
+                  <button
+                    type="button"
+                    class="artifacts-drawer-item"
+                    data-testid=${`native-artifact-item-${item.entryKey}-${item.cardIndex}`}
+                    @click=${() => onSelect(item)}
+                  >
+                    <span class="artifacts-item-top">
+                      <span class="artifacts-kind-badge" data-kind=${item.kind}
+                        >${item.kindLabel}</span
+                      >
+                      <span class="artifacts-item-title">${item.title}</span>
+                      ${item.receiptLabel
+                        ? html`<span class="artifacts-receipt-badge">${item.receiptLabel}</span>`
+                        : nothing}
+                    </span>
+                    ${item.summary
+                      ? html`<span class="artifacts-item-summary">${item.summary}</span>`
+                      : nothing}
+                  </button>
+                  ${item.kind === 'visual' && onJumpToMessage
+                    ? html`<button
+                        type="button"
+                        class="artifacts-item-jump"
+                        data-testid=${`native-artifact-jump-${item.entryKey}-${item.cardIndex}`}
+                        @click=${() => onJumpToMessage(item)}
+                      >
+                        Jump to message
+                      </button>`
+                    : nothing}
+                </div>`,
+            )}
+          </div>
+        </div>`
+      : nothing}
+    ${recentItems.length > 0
+      ? html`<div class="artifacts-drawer-section" data-testid="native-artifacts-section-recent">
+          <div class="artifacts-section-heading">
+            Recent visuals &amp; HTML (${recentItems.length})
+          </div>
+          <div class="artifacts-drawer-list">
+            ${recentItems.map((item) => {
+              const subtitle = item.summary || formatRecentMeta(item);
+              return html`<button
+                type="button"
+                class="artifacts-drawer-item"
+                data-testid=${`native-recent-artifact-item-${item.id}`}
+                data-artifact-kind=${item.kind}
+                @click=${() => onSelectRecent?.(item)}
+              >
+                <span class="artifacts-item-top">
+                  <span class="artifacts-kind-badge" data-kind=${item.kind}
+                    >${artifactKindLabel(item.kind)}</span
+                  >
+                  <span class="artifacts-item-title">${item.title}</span>
+                  ${item.sourceKind === 'run-report'
+                    ? html`<span class="artifacts-receipt-badge">Run report</span>`
+                    : nothing}
+                </span>
+                ${subtitle
+                  ? html`<span class="artifacts-item-summary">${subtitle}</span>`
+                  : nothing}
+              </button>`;
+            })}
+          </div>
+        </div>`
+      : loadingRecent
+        ? html`<div class="artifacts-section-heading">Loading recent visuals &amp; HTML…</div>`
+        : nothing}
   </aside>`;
+}
+
+export interface StandaloneHtmlPreviewModalOptions {
+  open: boolean;
+  title: string;
+  summary?: string;
+  htmlContent: string;
+  loading?: boolean;
+  error?: string;
+  theme?: VisualCardTheme;
+  onClose: () => void;
+}
+
+const standaloneFrameLoadedCount = new WeakMap<HTMLIFrameElement, { src: string; count: number }>();
+
+/**
+ * Fullscreen sandboxed modal for standalone `.html` artifacts (eval comparison `report.html`,
+ * visual boards). Uses the shared nested `<iframe sandbox="allow-scripts">` containment shell
+ * (`buildContainedStandaloneHtmlFrameSrcDoc`, never `allow-same-origin`) with `frame-src 'none'`
+ * and offline-only CSP.
+ */
+export function renderStandaloneHtmlPreviewModal(
+  options: StandaloneHtmlPreviewModalOptions,
+): TemplateResult | typeof nothing {
+  if (!options.open) return nothing;
+  const srcDoc = options.htmlContent
+    ? buildContainedStandaloneHtmlFrameSrcDoc({
+        html: options.htmlContent,
+        title: options.title,
+        theme: options.theme ?? 'dark',
+      })
+    : '';
+  return html`<div
+    class="html-artifact-modal-backdrop"
+    data-testid="html-artifact-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-label=${options.title}
+    @click=${(event: Event) => {
+      if (event.target === event.currentTarget) options.onClose();
+    }}
+  >
+    <div class="html-artifact-modal-dialog">
+      <div class="html-artifact-modal-header">
+        <div class="html-artifact-modal-title-group">
+          <span class="artifacts-kind-badge" data-kind="html">HTML</span>
+          <strong class="html-artifact-modal-title">${options.title}</strong>
+          ${options.summary
+            ? html`<span class="artifacts-item-summary">${options.summary}</span>`
+            : nothing}
+        </div>
+        <button
+          type="button"
+          class="artifacts-drawer-close"
+          data-testid="html-artifact-modal-close"
+          @click=${options.onClose}
+        >
+          Close
+        </button>
+      </div>
+      ${options.error
+        ? html`<div class="html-artifact-modal-error" role="alert">${options.error}</div>`
+        : options.loading
+          ? html`<div class="html-artifact-modal-loading">Loading artifact…</div>`
+          : html`<iframe
+              class="html-artifact-modal-iframe"
+              data-testid="html-artifact-modal-iframe"
+              title=${options.title}
+              sandbox="allow-scripts"
+              referrerpolicy="no-referrer"
+              .srcdoc=${srcDoc}
+              @load=${(event: Event) => {
+                const frame = event.currentTarget as HTMLIFrameElement | null;
+                if (!frame) return;
+                // Track load count in a WeakMap (never copying multi-MB srcdoc into DOM attributes).
+                const prev = standaloneFrameLoadedCount.get(frame);
+                if (prev && prev.src === srcDoc && prev.count >= 1) {
+                  standaloneFrameLoadedCount.set(frame, { src: srcDoc, count: 0 });
+                  frame.srcdoc = srcDoc;
+                } else {
+                  standaloneFrameLoadedCount.set(frame, { src: srcDoc, count: 1 });
+                }
+              }}
+            ></iframe>`}
+    </div>
+  </div>`;
 }

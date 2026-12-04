@@ -272,6 +272,18 @@
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },
+    "copilot.artifacts.get": {
+      "surface": "rpc-only",
+      "note": "Shared persisted visual and HTML artifact reader is client-neutral; use `farmslot rpc copilot.artifacts.get '{\"id\":\"...\"}'` until a typed CLI artifact command is promoted."
+    },
+    "copilot.artifacts.list": {
+      "surface": "rpc-only",
+      "note": "Shared persisted visual and HTML artifact index is client-neutral; use `farmslot rpc copilot.artifacts.list` until a typed CLI artifact command is promoted."
+    },
+    "copilot.artifacts.register": {
+      "surface": "rpc-only",
+      "note": "Shared persisted HTML artifact registration is client-neutral; use `farmslot rpc copilot.artifacts.register [json]` until a typed CLI artifact command is promoted."
+    },
     "copilot.configure": {
       "surface": "rpc-only",
       "note": "Shared Co-Pilot runtime configuration is client-neutral; use `farmslot rpc copilot.configure [json]` until a typed CLI lifecycle command is promoted."

@@ -1,0 +1,1 @@
+- Document the persisted visual and standalone HTML artifact gateway RPC methods (`copilot.artifacts.list`, `copilot.artifacts.get`, `copilot.artifacts.register`) in the generated Gateway API reference.

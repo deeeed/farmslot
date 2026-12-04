@@ -1,4 +1,10 @@
 import type {
+  CopilotArtifactsGetParams,
+  CopilotArtifactsGetResult,
+  CopilotArtifactsListParams,
+  CopilotArtifactsListResult,
+  CopilotArtifactsRegisterParams,
+  CopilotArtifactsRegisterResult,
   CopilotConfigureParams,
   CopilotConfigureResult,
   CopilotMemoryAppendParams,
@@ -70,4 +76,23 @@ export function copilotMemoryAppend(
   authorize?: () => void,
 ): Promise<CopilotMemoryAppendResult> {
   return getCopilotRuntime().appendMemory(params, authorize);
+}
+
+export function copilotArtifactsList(
+  params: CopilotArtifactsListParams = {},
+): Promise<CopilotArtifactsListResult> {
+  return getCopilotRuntime().listArtifacts(params);
+}
+
+export function copilotArtifactsGet(
+  params: CopilotArtifactsGetParams,
+): Promise<CopilotArtifactsGetResult> {
+  return getCopilotRuntime().getArtifact(params);
+}
+
+export function copilotArtifactsRegister(
+  params: CopilotArtifactsRegisterParams,
+  authorize?: () => void,
+): Promise<CopilotArtifactsRegisterResult> {
+  return getCopilotRuntime().registerArtifact(params, authorize);
 }

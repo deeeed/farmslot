@@ -3,8 +3,15 @@ import test from 'node:test';
 
 import {
   type ChatAbortResult,
+  type ChatArtifactKind,
   ChatMethods,
   type ChatSendResult,
+  type CopilotArtifactsGetParams,
+  type CopilotArtifactsGetResult,
+  type CopilotArtifactsListParams,
+  type CopilotArtifactsListResult,
+  type CopilotArtifactsRegisterParams,
+  type CopilotArtifactsRegisterResult,
   type CopilotConfigureParams,
   type CopilotMemoryAppendParams,
   type CopilotMemoryAppendResult,
@@ -23,7 +30,11 @@ import {
   MAX_COPILOT_HANDOVER_BYTES,
   MAX_COPILOT_MEMORY_BYTES,
   MAX_COPILOT_SOUL_BYTES,
+  MAX_PERSISTED_CHAT_ARTIFACTS,
+  MAX_STANDALONE_HTML_ARTIFACT_BYTES,
   Methods,
+  type PersistedChatArtifactRecord,
+  type PersistedChatArtifactSummary,
 } from '../src/index.js';
 
 test('Co-Pilot runtime and compatibility method names remain stable', () => {
@@ -37,6 +48,9 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
     memoryGet: 'copilot.memory.get',
     memorySet: 'copilot.memory.set',
     memoryAppend: 'copilot.memory.append',
+    artifactsList: 'copilot.artifacts.list',
+    artifactsGet: 'copilot.artifacts.get',
+    artifactsRegister: 'copilot.artifacts.register',
   });
   assert.equal(CopilotRuntimeMethods.status, Methods.COPILOT_STATUS);
   assert.equal(CopilotRuntimeMethods.configure, Methods.COPILOT_CONFIGURE);
@@ -47,6 +61,47 @@ test('Co-Pilot runtime and compatibility method names remain stable', () => {
   assert.equal(CopilotRuntimeMethods.memoryGet, Methods.COPILOT_MEMORY_GET);
   assert.equal(CopilotRuntimeMethods.memorySet, Methods.COPILOT_MEMORY_SET);
   assert.equal(CopilotRuntimeMethods.memoryAppend, Methods.COPILOT_MEMORY_APPEND);
+  assert.equal(CopilotRuntimeMethods.artifactsList, Methods.COPILOT_ARTIFACTS_LIST);
+  assert.equal(CopilotRuntimeMethods.artifactsGet, Methods.COPILOT_ARTIFACTS_GET);
+  assert.equal(CopilotRuntimeMethods.artifactsRegister, Methods.COPILOT_ARTIFACTS_REGISTER);
+  assert.equal(MAX_PERSISTED_CHAT_ARTIFACTS, 30);
+  assert.equal(MAX_STANDALONE_HTML_ARTIFACT_BYTES, 2 * 1024 * 1024);
+  const artifactKind: ChatArtifactKind = 'html';
+  const artifactSummary: PersistedChatArtifactSummary = {
+    id: '11111111-1111-4111-8111-111111111111',
+    kind: artifactKind,
+    title: 'Eval Report',
+    createdAt: '2026-12-04T00:00:00.000Z',
+    updatedAt: '2026-12-04T00:00:00.000Z',
+    byteLength: 42,
+    sourceKind: 'run-report',
+    runId: 'run-1',
+    reportPath: 'artifacts/report.html',
+    httpPath: '/api/copilot-artifact?id=11111111-1111-4111-8111-111111111111',
+  };
+  const artifactRecord: PersistedChatArtifactRecord = {
+    ...artifactSummary,
+    html: '<h1>Report</h1>',
+  };
+  const listParams: CopilotArtifactsListParams = { limit: 10, kind: 'html' };
+  const listResult: CopilotArtifactsListResult = {
+    artifacts: [artifactSummary],
+    maxItems: MAX_PERSISTED_CHAT_ARTIFACTS,
+  };
+  const getParams: CopilotArtifactsGetParams = { id: artifactSummary.id };
+  const getResult: CopilotArtifactsGetResult = { artifact: artifactRecord };
+  const registerParams: CopilotArtifactsRegisterParams = {
+    runId: 'run-1',
+    artifactPath: 'artifacts/report.html',
+  };
+  const registerResult: CopilotArtifactsRegisterResult = {
+    artifact: artifactSummary,
+    created: true,
+  };
+  assert.equal(listParams.limit, 10);
+  assert.equal(listResult.artifacts.length, 1);
+  assert.equal(getParams.id, getResult.artifact.id);
+  assert.equal(registerParams.runId, registerResult.artifact.runId);
   assert.equal(MAX_COPILOT_SOUL_BYTES, 16 * 1024);
   assert.equal(MAX_COPILOT_MEMORY_BYTES, 16 * 1024);
   assert.equal(MAX_COPILOT_HANDOVER_BYTES, 4096);

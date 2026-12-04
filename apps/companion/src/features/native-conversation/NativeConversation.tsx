@@ -3,6 +3,8 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import {
+  type CopilotArtifactsGetResult,
+  type CopilotArtifactsListResult,
   type CopilotStatusResult,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
@@ -15,6 +17,7 @@ import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
+import { getResourceCache } from '../../lib/resource-cache';
 import { resolveNativePickerSessionRoute } from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
@@ -86,6 +89,10 @@ function openCompanionCardTarget(
 }
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+const copilotArtifactsQuery = resourceQuery<CopilotArtifactsListResult>(
+  Methods.COPILOT_ARTIFACTS_LIST,
+  {},
+);
 
 export function NativeConversation({
   params,
@@ -116,6 +123,40 @@ export function NativeConversation({
   // so pushing a conversation over it never triggers background Co-Pilot status reads.
   const observeCopilot = focused && !embedded && !params.sessionId && access === 'farm';
   const liveCopilotObservation = useResourceQuery(observeCopilot ? copilotStatusQuery : undefined);
+  const observeCopilotArtifacts = focused && !params.runId && access === 'farm';
+  const copilotArtifactsObservation = useResourceQuery(
+    observeCopilotArtifacts ? copilotArtifactsQuery : undefined,
+  );
+  const handleLoadPersistedArtifact = useCallback(
+    async (id: string): Promise<CopilotArtifactsGetResult> => {
+      const cache = getResourceCache();
+      if (!cache) {
+        throw new Error('Connect to the gateway to load persisted artifacts');
+      }
+      const query = resourceQuery<CopilotArtifactsGetResult>(Methods.COPILOT_ARTIFACTS_GET, {
+        id,
+      });
+      const initial = cache.read(query);
+      const hasInitialCached =
+        (initial.status === 'ready' || initial.status === 'stale') && Boolean(initial.data);
+      if (initial.status === 'stale' && initial.data) {
+        // Return cached stale payload immediately while revalidating in the background when online.
+        void cache.retry(query);
+      }
+      const state = hasInitialCached ? initial : await cache.retry(query);
+      if (cache !== getResourceCache()) {
+        throw new Error('Gateway connection changed while loading artifact');
+      }
+      if ((state.status !== 'ready' && state.status !== 'stale') || !state.data) {
+        throw new Error(state.error?.message ?? 'Could not load persisted artifact');
+      }
+      return state.data;
+    },
+    [],
+  );
+  const handleRefreshPersistedArtifacts = useCallback(() => {
+    void getResourceCache()?.retry(copilotArtifactsQuery);
+  }, []);
   const lastFocusedCopilot = useRef<{
     epoch: number;
     observation: typeof liveCopilotObservation;
@@ -288,6 +329,10 @@ export function NativeConversation({
           onNewSessionHere={handleNewSessionHere}
           liveSlotCapture={liveSlotCapture}
           onOpenSlotEvidence={onOpenSlotEvidence}
+          persistedArtifacts={copilotArtifactsObservation.data?.artifacts}
+          loadingPersistedArtifacts={copilotArtifactsObservation.status === 'loading'}
+          onRefreshPersistedArtifacts={handleRefreshPersistedArtifacts}
+          onLoadPersistedArtifact={handleLoadPersistedArtifact}
         />
         <MediaViewer
           visible={Boolean(openedMediaItem && openedMediaUri)}

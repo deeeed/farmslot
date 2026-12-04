@@ -5,6 +5,7 @@ import type {
   InteractiveCardReceipt,
   NativeSessionEvent,
   NativeSessionInfo,
+  PersistedChatArtifactSummary,
 } from '@farmslot/protocol';
 import { nativeTimeline } from '@farmslot/protocol/client-cache';
 
@@ -12,7 +13,9 @@ import { litText } from '../../testing/lit-text.js';
 
 import {
   extractConversationArtifacts,
+  mergeConversationArtifacts,
   renderConversationArtifactsDrawer,
+  renderStandaloneHtmlPreviewModal,
 } from './native-artifacts-drawer.js';
 import { renderNativeSessionHeader } from './native-session-header.js';
 
@@ -275,4 +278,138 @@ test('header renders display mode toggle and shows Artifacts (N) badge only when
   const withArtifacts = litText(renderNativeSessionHeader({ ...baseContext, artifactCount: 3 }));
   assert.match(withArtifacts, /native-artifacts-toggle/);
   assert.match(withArtifacts, /Artifacts \(3\)/);
+});
+
+test('mergeConversationArtifacts merges This session with rollover-persisted Recent visuals & HTML and deduplicates active session cards', () => {
+  const entries = nativeTimeline(
+    [
+      assistantEvent(
+        20,
+        cardFence({
+          kind: 'visual',
+          id: 'vis-active',
+          title: 'Active Architecture',
+          summary: 'Current session visual',
+          html: '<div id="active">Active</div>',
+        }),
+        'c20',
+      ),
+    ],
+    { includeThinking: true },
+  );
+  const sessionItems = extractConversationArtifacts(entries, { sessionScope: 'local:sess-new' });
+  const persisted: PersistedChatArtifactSummary[] = [
+    {
+      id: '11111111-1111-4111-8111-111111111111',
+      kind: 'visual',
+      title: 'Active Architecture',
+      summary: 'Duplicate of active session card',
+      createdAt: '2026-12-04T00:05:00.000Z',
+      updatedAt: '2026-12-04T00:05:00.000Z',
+      byteLength: 32,
+      sourceKind: 'chat-visual',
+      sessionId: 'sess-new',
+      entryKey: 20,
+      cardIndex: 0,
+      cardId: 'vis-active',
+      httpPath: '/api/copilot-artifact?id=11111111-1111-4111-8111-111111111111',
+    },
+    {
+      id: '22222222-2222-4222-8222-222222222222',
+      kind: 'html',
+      title: 'Eval Comparison Report',
+      summary: 'Run run-99 · artifacts/report.html',
+      createdAt: '2026-12-04T00:04:00.000Z',
+      updatedAt: '2026-12-04T00:04:00.000Z',
+      byteLength: 4200,
+      sourceKind: 'run-report',
+      runId: 'run-99',
+      reportPath: 'artifacts/report.html',
+      httpPath: '/api/copilot-artifact?id=22222222-2222-4222-8222-222222222222',
+    },
+    {
+      id: '33333333-3333-4333-8333-333333333333',
+      kind: 'visual',
+      title: 'Pre-Rollover Sequence',
+      summary: 'Survived 65% context rollover',
+      createdAt: '2026-12-04T00:01:00.000Z',
+      updatedAt: '2026-12-04T00:01:00.000Z',
+      byteLength: 240,
+      sourceKind: 'chat-visual',
+      sessionId: 'sess-prev',
+      entryKey: 4,
+      cardIndex: 0,
+      httpPath: '/api/copilot-artifact?id=33333333-3333-4333-8333-333333333333',
+    },
+  ];
+
+  const merged = mergeConversationArtifacts(sessionItems, persisted, 'sess-new');
+  assert.equal(merged.sessionItems.length, 1);
+  assert.equal(merged.recentItems.length, 2);
+  assert.equal(merged.totalCount, 3);
+  assert.equal(merged.recentItems[0]?.title, 'Eval Comparison Report');
+  assert.equal(merged.recentItems[1]?.title, 'Pre-Rollover Sequence');
+
+  const drawerMarkup = litText(
+    renderConversationArtifactsDrawer({
+      open: true,
+      items: merged.sessionItems,
+      recentItems: merged.recentItems,
+      onClose: () => {},
+      onSelect: () => {},
+      onJumpToMessage: () => {},
+      onSelectRecent: () => {},
+    }),
+  );
+  assert.match(drawerMarkup, /Artifacts \(3\)/);
+  assert.match(drawerMarkup, /This session \(1\)/);
+  assert.match(drawerMarkup, /Recent visuals &amp; HTML \(2\)/);
+  assert.match(drawerMarkup, /native-artifact-jump-20-0/);
+  assert.match(drawerMarkup, /Jump to message/);
+  assert.match(drawerMarkup, /native-recent-artifact-item-22222222-2222-4222-8222-222222222222/);
+  assert.match(drawerMarkup, /Eval Comparison Report/);
+  assert.match(drawerMarkup, /Pre-Rollover Sequence/);
+
+  // Drawer stays open after rollover when This session is empty but Recent visuals & HTML has items.
+  const rolloverMarkup = litText(
+    renderConversationArtifactsDrawer({
+      open: true,
+      items: [],
+      recentItems: merged.recentItems,
+      onClose: () => {},
+      onSelect: () => {},
+      onSelectRecent: () => {},
+    }),
+  );
+  assert.match(rolloverMarkup, /Artifacts \(2\)/);
+  assert.match(rolloverMarkup, /Recent visuals &amp; HTML \(2\)/);
+  assert.doesNotMatch(rolloverMarkup, /native-artifacts-section-session/);
+});
+
+test('renderStandaloneHtmlPreviewModal renders sandbox="allow-scripts" iframe without allow-same-origin and enforces offline CSP', () => {
+  const modalMarkup = litText(
+    renderStandaloneHtmlPreviewModal({
+      open: true,
+      title: 'Eval Comparison Report',
+      summary: 'Run run-99 · artifacts/report.html',
+      htmlContent:
+        '<!DOCTYPE html><html><head><base href="https://evil.example/"></head><body><h1>Scores</h1><script>window.x = 1;</script></body></html>',
+      onClose: () => {},
+    }),
+  );
+  assert.match(modalMarkup, /html-artifact-modal/);
+  assert.match(modalMarkup, /html-artifact-modal-iframe/);
+  assert.match(modalMarkup, /sandbox="allow-scripts"/);
+  assert.match(modalMarkup, /referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(modalMarkup, /allow-same-origin/i);
+  assert.match(modalMarkup, /default-src 'none'/);
+  assert.match(modalMarkup, /connect-src 'none'/);
+  assert.match(modalMarkup, /frame-src 'none'/);
+  assert.doesNotMatch(modalMarkup, /navigate-to/i);
+  assert.match(modalMarkup, /window\.navigation/);
+  assert.ok(
+    modalMarkup.indexOf("default-src 'none'") < modalMarkup.indexOf('window.x = 1;'),
+    'CSP meta must precede author scripts',
+  );
+  assert.doesNotMatch(modalMarkup, /evil\.example/i);
 });

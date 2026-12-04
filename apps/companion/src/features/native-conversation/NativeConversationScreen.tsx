@@ -17,12 +17,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  type CopilotArtifactsGetResult,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
+  type InteractiveVisualCard,
   NATIVE_ATTACHMENT_MAX_COUNT,
   nativeMultimodalSummary,
   type NativeSessionInfo,
   type NativeSessionTargetParams,
+  type PersistedChatArtifactSummary,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -46,6 +49,7 @@ import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import {
   type ConversationArtifactItem,
   extractConversationArtifacts,
+  mergeConversationArtifacts,
 } from '../../lib/native-artifacts';
 import { resolveNativeComposerState } from '../../lib/native-composer';
 import {
@@ -108,6 +112,7 @@ import { NativeSessionSetup } from './components/NativeSessionSetup';
 import { NativeSessionState } from './components/NativeSessionState';
 import { NativeSlashCommandBar } from './components/NativeSlashCommandBar';
 import { NativePendingMessageCard, NativeTimelineCard } from './components/NativeTimelineCard';
+import { NativeVisualCard, StandaloneHtmlArtifactModal } from './components/NativeVisualCard';
 import { NativeVoiceDictationBar } from './components/NativeVoiceDictationBar';
 import { NativeWorkCard } from './components/NativeWorkCard';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
@@ -135,6 +140,10 @@ export function NativeConversationScreen({
   onNewSessionHere,
   liveSlotCapture,
   onOpenSlotEvidence,
+  persistedArtifacts = [],
+  loadingPersistedArtifacts = false,
+  onRefreshPersistedArtifacts,
+  onLoadPersistedArtifact,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
@@ -152,6 +161,10 @@ export function NativeConversationScreen({
   onNewSessionHere?: () => void;
   liveSlotCapture?: SlotLiveScreenshotBridge;
   onOpenSlotEvidence?: () => void;
+  persistedArtifacts?: readonly PersistedChatArtifactSummary[];
+  loadingPersistedArtifacts?: boolean;
+  onRefreshPersistedArtifacts?: () => void;
+  onLoadPersistedArtifact?: (id: string) => Promise<CopilotArtifactsGetResult>;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -189,6 +202,25 @@ export function NativeConversationScreen({
   );
   /** Conversation artifacts & context meter sheet visibility plus local slash-command feedback. */
   const [artifactsOpen, setArtifactsOpen] = useState(false);
+  const [artifactPreview, setArtifactPreview] = useState<
+    | {
+        kind: 'visual';
+        card: InteractiveVisualCard;
+        cardKey: string;
+        sessionItem?: ConversationArtifactItem;
+      }
+    | {
+        kind: 'html';
+        id: string;
+        title: string;
+        summary?: string;
+        html: string;
+        loading: boolean;
+        error?: string;
+      }
+    | null
+  >(null);
+  const artifactPreviewReqRef = useRef(0);
   const [contextMeterOpen, setContextMeterOpen] = useState(false);
   const [slashNotice, setSlashNotice] = useState('');
   const cardSessionScope = `${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`;
@@ -199,6 +231,8 @@ export function NativeConversationScreen({
     setThinkingOverrides({});
     setExpandedQuietTurns(new Set());
     setArtifactsOpen(false);
+    artifactPreviewReqRef.current += 1;
+    setArtifactPreview(null);
     setContextMeterOpen(false);
     setSlashNotice('');
     setFollow(NATIVE_FOLLOW_LATEST);
@@ -217,6 +251,10 @@ export function NativeConversationScreen({
         cardReceipts: vm.cardReceipts,
       }),
     [vm.entries, cardSessionScope, vm.cardReceipts],
+  );
+  const mergedArtifacts = useMemo(
+    () => mergeConversationArtifacts(artifacts, persistedArtifacts, vm.session?.id),
+    [artifacts, persistedArtifacts, vm.session?.id],
   );
   const retainedContextFill = useRef<{ scope: string; metrics: NativeContextFillMetrics } | null>(
     null,
@@ -649,9 +687,10 @@ export function NativeConversationScreen({
     },
     [vm.draft, displayModeController, actions],
   );
-  const handleSelectArtifact = useCallback(
+  const handleJumpToArtifactMessage = useCallback(
     (item: ConversationArtifactItem) => {
       setArtifactsOpen(false);
+      setArtifactPreview(null);
       const targetIndex = items.findIndex(
         (row) => row.kind === 'entry' && row.key === item.entryKey,
       );
@@ -674,6 +713,85 @@ export function NativeConversationScreen({
       }
     },
     [items, onOpenMediaItem, onNavigateCard],
+  );
+  const closeArtifactPreview = useCallback(() => {
+    artifactPreviewReqRef.current += 1;
+    setArtifactPreview(null);
+  }, []);
+  const handleSelectArtifact = useCallback(
+    (item: ConversationArtifactItem) => {
+      setArtifactsOpen(false);
+      artifactPreviewReqRef.current += 1;
+      if (item.card.kind === 'visual') {
+        setArtifactPreview({
+          kind: 'visual',
+          card: item.card,
+          cardKey: item.cardKey,
+          sessionItem: item,
+        });
+        return;
+      }
+      handleJumpToArtifactMessage(item);
+    },
+    [handleJumpToArtifactMessage],
+  );
+  const handleSelectRecentArtifact = useCallback(
+    async (item: PersistedChatArtifactSummary) => {
+      setArtifactsOpen(false);
+      if (!onLoadPersistedArtifact) return;
+      const reqId = (artifactPreviewReqRef.current += 1);
+      setArtifactPreview({
+        kind: 'html',
+        id: item.id,
+        title: item.title,
+        summary: item.summary,
+        html: '',
+        loading: true,
+      });
+      try {
+        const result = await onLoadPersistedArtifact(item.id);
+        if (reqId !== artifactPreviewReqRef.current) return;
+        const record = result.artifact;
+        if (record.kind === 'visual') {
+          const visualCard: InteractiveVisualCard = record.card ?? {
+            version: 1,
+            kind: 'visual',
+            ...(record.cardId ? { id: record.cardId } : {}),
+            title: record.title,
+            ...(record.summary ? { summary: record.summary } : {}),
+            html: record.html,
+            ...(record.height !== undefined ? { height: record.height } : {}),
+            annotatable: record.annotatable !== false,
+          };
+          setArtifactPreview({
+            kind: 'visual',
+            card: visualCard,
+            cardKey: `persisted:${record.id}`,
+          });
+          return;
+        }
+        setArtifactPreview({
+          kind: 'html',
+          id: record.id,
+          title: record.title,
+          summary: record.summary,
+          html: record.html,
+          loading: false,
+        });
+      } catch (error) {
+        if (reqId !== artifactPreviewReqRef.current) return;
+        setArtifactPreview({
+          kind: 'html',
+          id: item.id,
+          title: item.title,
+          summary: item.summary,
+          html: '',
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+    [onLoadPersistedArtifact],
   );
   const hasUploadingAttachments = Boolean(
     vm.attachments?.some((item) => item.status === 'uploading'),
@@ -829,10 +947,50 @@ export function NativeConversationScreen({
       </Modal>
       <NativeArtifactsSheet
         visible={artifactsOpen}
-        items={artifacts}
+        items={mergedArtifacts.sessionItems}
+        recentItems={mergedArtifacts.recentItems}
+        loadingRecent={loadingPersistedArtifacts && mergedArtifacts.recentItems.length === 0}
         onClose={() => setArtifactsOpen(false)}
         onSelect={handleSelectArtifact}
+        onJumpToMessage={handleJumpToArtifactMessage}
+        onSelectRecent={(item) => void handleSelectRecentArtifact(item)}
       />
+      {artifactPreview?.kind === 'visual' ? (
+        <NativeVisualCard
+          modalOnly
+          card={artifactPreview.card}
+          cardKey={artifactPreview.cardKey}
+          disabled={!vm.canSendInput}
+          receipt={vm.cardReceipts?.[artifactPreview.cardKey]}
+          onSendAnnotations={async (replyText, summary) => {
+            const outcome = await submitCard(artifactPreview.cardKey, replyText, summary);
+            return outcome.status !== 'failed';
+          }}
+          onNavigate={onNavigateCard}
+          onJumpToMessage={
+            artifactPreview.sessionItem
+              ? () => {
+                  const target = artifactPreview.sessionItem!;
+                  closeArtifactPreview();
+                  handleJumpToArtifactMessage(target);
+                }
+              : undefined
+          }
+          onCloseModal={closeArtifactPreview}
+        />
+      ) : null}
+      {artifactPreview?.kind === 'html' ? (
+        <StandaloneHtmlArtifactModal
+          visible
+          artifactId={artifactPreview.id}
+          title={artifactPreview.title}
+          summary={artifactPreview.summary}
+          html={artifactPreview.html}
+          loading={artifactPreview.loading}
+          error={artifactPreview.error}
+          onClose={closeArtifactPreview}
+        />
+      ) : null}
       <NativeContextMeterSheet
         visible={contextMeterOpen}
         metrics={contextFill}
@@ -894,42 +1052,49 @@ export function NativeConversationScreen({
               ) : null}
             </View>
           </View>
-          {vm.session ? (
+          {vm.session || mergedArtifacts.totalCount > 0 ? (
             <View style={styles.headerControlsRow}>
-              <Pressable
-                testID="companion-native-display-mode-toggle"
-                accessibilityRole="button"
-                accessibilityLabel={`Display mode: ${nativeDisplayModeLabel(displayMode)}. Tap to cycle.`}
-                style={[
-                  styles.displayModePill,
-                  displayMode === 'quiet' && styles.displayModePillQuiet,
-                  displayMode === 'verbose' && styles.displayModePillVerbose,
-                ]}
-                onPress={displayModeController.cycleMode}
-              >
-                <View
+              {vm.session ? (
+                <Pressable
+                  testID="companion-native-display-mode-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Display mode: ${nativeDisplayModeLabel(displayMode)}. Tap to cycle.`}
                   style={[
-                    styles.displayModeDot,
-                    displayMode === 'quiet' && styles.displayModeDotQuiet,
-                    displayMode === 'verbose' && styles.displayModeDotVerbose,
+                    styles.displayModePill,
+                    displayMode === 'quiet' && styles.displayModePillQuiet,
+                    displayMode === 'verbose' && styles.displayModePillVerbose,
                   ]}
-                />
-                <Text style={styles.displayModePillText}>
-                  {nativeDisplayModeLabel(displayMode)}
-                </Text>
-              </Pressable>
-              {artifacts.length > 0 ? (
+                  onPress={displayModeController.cycleMode}
+                >
+                  <View
+                    style={[
+                      styles.displayModeDot,
+                      displayMode === 'quiet' && styles.displayModeDotQuiet,
+                      displayMode === 'verbose' && styles.displayModeDotVerbose,
+                    ]}
+                  />
+                  <Text style={styles.displayModePillText}>
+                    {nativeDisplayModeLabel(displayMode)}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {mergedArtifacts.totalCount > 0 ? (
                 <Pressable
                   testID="companion-native-artifacts-toggle"
                   accessibilityRole="button"
-                  accessibilityLabel={`Artifacts (${artifacts.length})`}
+                  accessibilityLabel={`Artifacts (${mergedArtifacts.totalCount})`}
                   style={styles.artifactsBadge}
-                  onPress={() => setArtifactsOpen(true)}
+                  onPress={() => {
+                    setArtifactsOpen(true);
+                    onRefreshPersistedArtifacts?.();
+                  }}
                 >
-                  <Text style={styles.artifactsBadgeText}>Artifacts ({artifacts.length})</Text>
+                  <Text style={styles.artifactsBadgeText}>
+                    Artifacts ({mergedArtifacts.totalCount})
+                  </Text>
                 </Pressable>
               ) : null}
-              {contextFill ? (
+              {vm.session && contextFill ? (
                 <NativeContextFillPill
                   metrics={contextFill}
                   onPress={() => setContextMeterOpen(true)}
@@ -960,16 +1125,34 @@ export function NativeConversationScreen({
         <View style={styles.launcherHeader}>
           <View style={styles.compactHeaderTop}>
             <Text style={styles.heading}>Native conversations</Text>
-            {vm.connected && vm.inventoryObservation.error ? (
-              <Pressable
-                testID="companion-native-refresh"
-                accessibilityRole="button"
-                style={styles.compactAction}
-                onPress={() => void actions.refresh()}
-              >
-                <Text style={styles.compactActionText}>Retry</Text>
-              </Pressable>
-            ) : null}
+            <View style={styles.compactHeaderMeta}>
+              {mergedArtifacts.totalCount > 0 ? (
+                <Pressable
+                  testID="companion-native-artifacts-toggle"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Artifacts (${mergedArtifacts.totalCount})`}
+                  style={styles.artifactsBadge}
+                  onPress={() => {
+                    setArtifactsOpen(true);
+                    onRefreshPersistedArtifacts?.();
+                  }}
+                >
+                  <Text style={styles.artifactsBadgeText}>
+                    Artifacts ({mergedArtifacts.totalCount})
+                  </Text>
+                </Pressable>
+              ) : null}
+              {vm.connected && vm.inventoryObservation.error ? (
+                <Pressable
+                  testID="companion-native-refresh"
+                  accessibilityRole="button"
+                  style={styles.compactAction}
+                  onPress={() => void actions.refresh()}
+                >
+                  <Text style={styles.compactActionText}>Retry</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
           <Text style={styles.muted}>
             {!vm.connected ? 'Offline' : 'Start a conversation or continue an existing one.'}
