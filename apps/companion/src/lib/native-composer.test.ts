@@ -241,4 +241,26 @@ test('nativeQueuedSteerAvailable offers 1-tap Steer only for unsubmitted queued 
   );
   assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, false, false), false);
   assert.equal(nativeQueuedSteerAvailable(runningInterruptible, queued, true, true), false);
+  // Only the first queued command in the generation is steerable when multiple messages are queued.
+  assert.equal(
+    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
+      { ...queued, commandId: 'c0' },
+      queued,
+    ]),
+    false,
+  );
+  assert.equal(
+    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
+      queued,
+      { ...queued, commandId: 'c2' },
+    ]),
+    true,
+  );
+  assert.equal(
+    nativeQueuedSteerAvailable(runningInterruptible, queued, true, false, [
+      queued,
+      { ...queued, commandId: 'c-steer', steered: true },
+    ]),
+    false,
+  );
 });

@@ -3,22 +3,40 @@ import type { NativeCommandReceipt, NativeSessionInfo } from '@farmslot/protocol
 export const NATIVE_COMPOSER_MIN_HEIGHT = 38;
 export const NATIVE_COMPOSER_MAX_HEIGHT = 120;
 
-/** Whether an already-queued message can interrupt the active turn to send next. */
+/**
+ * Whether an already-queued message can interrupt the active turn to send next.
+ * Only true when this receipt is the next queued command the host will drain (no steered or
+ * earlier queued message ahead of it in the same generation).
+ */
 export function nativeQueuedSteerAvailable(
   session: Pick<NativeSessionInfo, 'state' | 'capabilities'> | undefined,
   receipt: NativeCommandReceipt | undefined,
   writable: boolean,
   busy: boolean,
+  commands?: readonly NativeCommandReceipt[],
 ): boolean {
-  return Boolean(
-    receipt?.queued &&
-    !receipt.submitted &&
-    !receipt.steered &&
-    session?.state === 'running' &&
-    session.capabilities.interrupt &&
-    writable &&
-    !busy,
+  if (
+    !receipt?.queued ||
+    receipt.submitted ||
+    receipt.steered ||
+    session?.state !== 'running' ||
+    !session.capabilities.interrupt ||
+    !writable ||
+    busy
+  ) {
+    return false;
+  }
+  if (!commands?.length) return true;
+  const pendingQueued = commands.filter(
+    (entry) =>
+      entry.generation === receipt.generation &&
+      entry.queued &&
+      !entry.submitted &&
+      entry.state !== 'failed' &&
+      entry.state !== 'completed',
   );
+  if (pendingQueued.some((entry) => entry.steered)) return false;
+  return !pendingQueued.length || pendingQueued[0]!.commandId === receipt.commandId;
 }
 
 export interface NativeComposerPrimaryAction {

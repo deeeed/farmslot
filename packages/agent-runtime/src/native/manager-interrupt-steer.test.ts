@@ -180,3 +180,36 @@ test('interrupt-backed steer handles race when active turn finishes right before
     fixture.restore();
   }
 });
+
+test('interrupt-backed steer rolls back persisted queued command on non-race interrupt failure', async () => {
+  const fixture = setupAcpFixture();
+  const manager = new NativeSessionManager(fixture.root);
+  try {
+    const session = await manager.create('owner', {
+      runner: 'grok',
+      cwd: fixture.cwd,
+      approvalMode: 'bypass',
+    });
+    await manager.send('owner', session.id, 'c-run', 'slow-turn');
+    await until(() => manager.read('owner', session.id).session.state === 'running');
+
+    const record = sessionRecordOf(manager, session.id);
+    const adapter = record.adapter as NativeAdapterSession;
+    adapter.interrupt = async () => {
+      throw new Error('simulated interrupt transport failure');
+    };
+
+    await assert.rejects(
+      () => manager.steer('owner', session.id, 'c-fail-steer', 'redirect'),
+      /simulated interrupt transport failure/,
+    );
+    const page = manager.read('owner', session.id);
+    const failed = page.commands.find((c) => c.commandId === 'c-fail-steer');
+    assert.equal(failed?.queued, false);
+    assert.equal(failed?.state, 'failed');
+    assert.equal(failed?.submitted, false);
+  } finally {
+    for (const item of manager.list('owner')) await manager.close('owner', item.id);
+    fixture.restore();
+  }
+});

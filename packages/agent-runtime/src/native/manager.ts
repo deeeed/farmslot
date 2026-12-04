@@ -2571,12 +2571,20 @@ export class NativeSessionManager {
         if (this.sessions.get(record.info.id)?.info.state === 'idle') {
           this.scheduleQueuedInput(record);
         } else {
+          // Mark an unsubmitted queued command failed in the append-only journal so
+          // scheduleQueuedInput never drains it and a client retry never creates duplicates.
+          if (queued.queued && !queued.submitted && record.commands.get(commandId) === queued) {
+            queued.queued = false;
+            queued.state = 'failed';
+            queued.outcome = 'failed';
+            this.persist(record);
+          }
           throw error;
         }
       }
       return {
         commandId,
-        ...(queued.queued ? { queued: true } : {}),
+        queued: true,
         state: queued.state,
         submitted: queued.submitted,
         accepted: queued.accepted,

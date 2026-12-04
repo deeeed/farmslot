@@ -279,11 +279,13 @@ test('resolveNativeQueuedFollowUps waits for host queued receipts and preserves 
   assert.equal(items[0]?.commandId, 'cmd-remote');
   assert.equal(items[0]?.isLocal, false);
   assert.equal(items[0]?.editable, false);
+  assert.equal(items[0]?.steerable, true);
   assert.equal(items[1]?.commandId, 'cmd-local');
   assert.equal(items[1]?.isLocal, true);
   assert.equal(items[1]?.cancelable, true);
   assert.equal(items[1]?.editable, true);
-  assert.equal(items[1]?.steerable, true);
+  // Only the first queued message drains next on interrupt; later queued rows omit Steer.
+  assert.equal(items[1]?.steerable, false);
 
   const markup = litText(
     renderQueuedFollowUpsStrip({ items, disabled: false, onCancel: () => {}, onSteer: () => {} }),

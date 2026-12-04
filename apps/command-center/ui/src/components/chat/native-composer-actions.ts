@@ -192,16 +192,19 @@ export function resolveNativeQueuedFollowUps(input: {
   const matchingLocal =
     localCommand && localCommand.generation === session.generation ? localCommand : undefined;
 
-  for (const receipt of receipts) {
-    if (
-      receipt.generation !== session.generation ||
-      !receipt.queued ||
-      receipt.submitted ||
-      receipt.state === 'failed' ||
-      receipt.state === 'completed' ||
-      seen.has(receipt.commandId) ||
-      nativeMessageShown(events, receipt.commandId)
-    ) {
+  const queuedReceipts = receipts.filter(
+    (receipt) =>
+      receipt.generation === session.generation &&
+      receipt.queued &&
+      !receipt.submitted &&
+      receipt.state !== 'failed' &&
+      receipt.state !== 'completed' &&
+      !nativeMessageShown(events, receipt.commandId),
+  );
+  const hasSteeredQueued = queuedReceipts.some((receipt) => receipt.steered);
+
+  for (const receipt of queuedReceipts) {
+    if (seen.has(receipt.commandId)) {
       continue;
     }
     seen.add(receipt.commandId);
@@ -211,8 +214,12 @@ export function resolveNativeQueuedFollowUps(input: {
     const cancelable =
       (isLocal || !session.workerManaged) && nativeMessageCancelable(session, receipt);
     const editable = isLocal && matchingLocal?.origin !== 'card';
+    // Only the first non-steered queued message is guaranteed to drain next on interrupt.
     const steerable =
-      session.state === 'running' && Boolean(session.capabilities.interrupt) && !receipt.steered;
+      session.state === 'running' &&
+      Boolean(session.capabilities.interrupt) &&
+      !hasSteeredQueued &&
+      items.length === 0;
     items.push({
       commandId: receipt.commandId,
       ...(isLocal && matchingLocal ? { text: matchingLocal.text } : {}),

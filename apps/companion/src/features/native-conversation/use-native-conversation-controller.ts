@@ -1330,7 +1330,13 @@ export function useNativeConversationController(params: NativeConversationParams
       receipt,
       canRetry: nativeRetryAvailable(receipt),
       canEdit: nativeMessageCancelable(session, receipt),
-      canSteerQueued: nativeQueuedSteerAvailable(session, receipt, writable, busy),
+      canSteerQueued: nativeQueuedSteerAvailable(
+        session,
+        receipt,
+        writable,
+        busy,
+        snapshot?.commands,
+      ),
       error: nativeConversationError(
         {
           action: error,
