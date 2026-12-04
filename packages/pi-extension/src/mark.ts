@@ -4,7 +4,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 import type { EnvRecord } from './profile.js';
-import { resolveTaskDir } from './task-workspace.js';
+import {
+  isOperatorExplicitTaskSource,
+  resolveTaskDir,
+  type ResolveTaskDirOptions,
+} from './task-workspace.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,6 +64,8 @@ export interface MarkExecutionResult {
 export interface RunMarkOptions {
   cwd: string;
   env?: EnvRecord;
+  /** Optional explicit task-dir/root overrides from Pi flags or `/farmslot-task path`. */
+  taskDirOptions?: Pick<ResolveTaskDirOptions, 'commandTaskDir' | 'flagTaskDir' | 'flagTasksRoot'>;
   /** Whether Pi/caller explicitly trusts this checkout for auto-discovered tasks and checkout shims. */
   projectTrusted?: boolean;
   signal?: AbortSignal;
@@ -302,22 +308,22 @@ function isContainedRegularFile(rootDir: string, candidate: string): boolean {
 
 export function resolveMarkExecutable(
   input: MarkCommandInput,
-  options: Pick<RunMarkOptions, 'cwd' | 'env' | 'agentBinary' | 'projectTrusted'>,
+  options: Pick<
+    RunMarkOptions,
+    'cwd' | 'env' | 'agentBinary' | 'projectTrusted' | 'taskDirOptions'
+  >,
 ): ResolvedMarkInvocation {
   const argv = validateAndBuildMarkArgv(input);
   const env = options.env ?? process.env;
-  const resolvedTask = resolveTaskDir(options.cwd, env);
+  const resolvedTask = resolveTaskDir(options.cwd, env, options.taskDirOptions);
   if (!resolvedTask) {
     throw new MarkValidationError(
-      'No Farmslot task directory found (set FARMSLOT_TASK_DIR or create a .task/ directory with task files).',
+      'No Farmslot task directory found (set FARMSLOT_TASK_DIR, TASK_DIR, FARMSLOT_TASKS_ROOT, --farmslot-task-dir, project.json task_dir, or create a temp/tasks/ or .task/ directory with task files).',
     );
   }
 
   const { taskDir, source: taskSource } = resolvedTask;
-  const taskTrusted =
-    taskSource === 'env-task-dir' ||
-    taskSource === 'env-task-file' ||
-    options.projectTrusted === true;
+  const taskTrusted = isOperatorExplicitTaskSource(taskSource) || options.projectTrusted === true;
 
   // Require trusted task provenance before running EITHER a local shim OR `farmslot-agent mark`,
   // because `farmslot-agent mark` can run deterministic checks declared in task inputs.

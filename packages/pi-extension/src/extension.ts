@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   DEFAULT_EXPLORE_MAX_TURNS,
   executeExploreQuery,
@@ -32,7 +34,11 @@ import {
 import {
   buildTaskAnchor,
   inspectTaskWorkspace,
+  isOperatorExplicitTaskSource,
   MAX_TASK_ANCHOR_BYTES,
+  type ResolveTaskDirOptions,
+  TASK_DIR_FLAG_NAME,
+  TASKS_ROOT_FLAG_NAME,
   type TaskWorkspaceSnapshot,
 } from './task-workspace.js';
 import { LiveTelemetryTracker } from './telemetry.js';
@@ -174,26 +180,63 @@ function isFlagEnabled(pi: PiExtensionAPI): boolean {
   return pi.getFlag?.(SUBAGENT_FLAG_NAME) === true;
 }
 
+function getStringFlag(pi: PiExtensionAPI, name: string): string | undefined {
+  const value = pi.getFlag?.(name);
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+type ExplicitTaskDirOverrides = Pick<
+  ResolveTaskDirOptions,
+  'commandTaskDir' | 'flagTaskDir' | 'flagTasksRoot'
+>;
+
 /**
- * Only inject task-workspace files into the system prompt / context when the
- * task directory was explicitly provided by operator env (`FARMSLOT_TASK_DIR` /
- * `FARMSLOT_TASK_FILE`) OR Pi explicitly trusts the checkout (`ctx.isProjectTrusted()`).
+ * Only inject or inspect workspace-discovered task files (`project.json`, `.task`,
+ * `temp/tasks`, `.farmslot/tasks`) when Pi explicitly trusts the checkout
+ * (`ctx.isProjectTrusted() === true`). Operator-explicit overrides (command/flag/env)
+ * are always permitted.
  */
 function inspectTrustedTaskWorkspace(
   ctx: PiExtensionContext,
   env: EnvRecord,
+  taskDirOptions: ExplicitTaskDirOverrides = {},
 ): TaskWorkspaceSnapshot | null {
-  const snapshot = inspectTaskWorkspace(ctx.cwd, env);
+  const projectTrusted = ctx.isProjectTrusted?.() === true;
+  const snapshot = inspectTaskWorkspace(ctx.cwd, env, {
+    ...taskDirOptions,
+    projectTrusted,
+  });
   if (!snapshot) return null;
-  if (snapshot.taskDirSource === 'env-task-dir' || snapshot.taskDirSource === 'env-task-file') {
+  if (isOperatorExplicitTaskSource(snapshot.taskDirSource)) {
     return snapshot;
   }
-  return ctx.isProjectTrusted?.() === true ? snapshot : null;
+  return projectTrusted ? snapshot : null;
 }
 
-function parseTaskWidgetToggleArg(rawArgs: string): boolean | 'toggle' | 'invalid' {
-  const normalized = rawArgs.trim().toLowerCase();
-  if (!normalized) return 'toggle';
+type ParsedTaskCommand =
+  | { kind: 'toggle' }
+  | { kind: 'set-enabled'; enabled: boolean }
+  | { kind: 'set-path'; dir: string }
+  | { kind: 'clear-path' }
+  | { kind: 'invalid' };
+
+function stripMatchingQuotes(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return value.slice(1, -1).trim();
+    }
+  }
+  return value;
+}
+
+function parseTaskCommandArg(rawArgs: string): ParsedTaskCommand {
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return { kind: 'toggle' };
+  const normalized = trimmed.toLowerCase();
   if (
     normalized === 'on' ||
     normalized === 'show' ||
@@ -201,7 +244,7 @@ function parseTaskWidgetToggleArg(rawArgs: string): boolean | 'toggle' | 'invali
     normalized === '1' ||
     normalized === 'true'
   ) {
-    return true;
+    return { kind: 'set-enabled', enabled: true };
   }
   if (
     normalized === 'off' ||
@@ -210,9 +253,24 @@ function parseTaskWidgetToggleArg(rawArgs: string): boolean | 'toggle' | 'invali
     normalized === '0' ||
     normalized === 'false'
   ) {
-    return false;
+    return { kind: 'set-enabled', enabled: false };
   }
-  return 'invalid';
+  const pathMatch = trimmed.match(/^path(?:\s+([\s\S]+))?$/i);
+  if (pathMatch) {
+    const rawTarget = (pathMatch[1] ?? '').trim();
+    if (!rawTarget) return { kind: 'invalid' };
+    if (rawTarget.toLowerCase() === 'clear') return { kind: 'clear-path' };
+    const dir = stripMatchingQuotes(rawTarget);
+    if (!dir) return { kind: 'invalid' };
+    return { kind: 'set-path', dir };
+  }
+  return { kind: 'invalid' };
+}
+
+function formatTaskProgressSummary(snapshot: TaskWorkspaceSnapshot): string {
+  return snapshot.totalSteps > 0
+    ? `${snapshot.completedSteps}/${snapshot.totalSteps} steps`
+    : 'active';
 }
 
 export function createFarmslotPiExtension(
@@ -229,10 +287,17 @@ export function createFarmslotPiExtension(
     });
     let exploreToolRegistered = false;
     let pendingPostResetReason: string | null = null;
+    let commandTaskDirOverride: string | null = null;
+
+    const getTaskDirOptions = (): ExplicitTaskDirOverrides => ({
+      commandTaskDir: commandTaskDirOverride,
+      flagTaskDir: getStringFlag(pi, TASK_DIR_FLAG_NAME),
+      flagTasksRoot: getStringFlag(pi, TASKS_ROOT_FLAG_NAME),
+    });
 
     const refreshTaskSurface = (ctx: PiExtensionContext): TaskWorkspaceSnapshot | null => {
       const env = getEnv();
-      const snapshot = inspectTrustedTaskWorkspace(ctx, env);
+      const snapshot = inspectTrustedTaskWorkspace(ctx, env, getTaskDirOptions());
       updateUiStatus(ctx, snapshot, env);
       uiController.updateTaskWidget(ctx, snapshot);
       return snapshot;
@@ -243,6 +308,18 @@ export function createFarmslotPiExtension(
       default: false,
       description:
         'Opt in to the bounded read-only farmslot_explore subagent (equivalent to FARMSLOT_PI_SUBAGENT=1).',
+    });
+
+    pi.registerFlag?.(TASK_DIR_FLAG_NAME, {
+      type: 'string',
+      description:
+        'Explicit Farmslot task directory or tasks root (overrides auto-discovery; works before project trust).',
+    });
+
+    pi.registerFlag?.(TASKS_ROOT_FLAG_NAME, {
+      type: 'string',
+      description:
+        'Configured Farmslot tasks root directory or delimited list of roots (e.g. temp/tasks,.task).',
     });
 
     const registerExploreToolIfAllowed = (flagEnabled: boolean): void => {
@@ -309,11 +386,11 @@ export function createFarmslotPiExtension(
       },
       async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
         const env = getEnv();
-        const snapshot = inspectTaskWorkspace(ctx.cwd, env);
+        const snapshot = inspectTrustedTaskWorkspace(ctx, env, getTaskDirOptions());
         const profile = resolvePiExtensionProfile(env, isFlagEnabled(pi));
         if (!snapshot) {
           return textToolResult(
-            'No Farmslot task workspace detected (no FARMSLOT_TASK_DIR and no .task/ directory with task files).',
+            'No Farmslot task workspace detected. Configure FARMSLOT_TASK_DIR, TASK_DIR, FARMSLOT_TASKS_ROOT, --farmslot-task-dir / --farmslot-tasks-root, /farmslot-task path <dir>, or project.json task_dir (auto-discovers trusted temp/tasks, .task, and .farmslot/tasks).',
             { inTaskWorkspace: false, profile },
           );
         }
@@ -372,6 +449,7 @@ export function createFarmslotPiExtension(
           const result = await runMarkCommand(input, {
             cwd: ctx.cwd,
             env: getEnv(),
+            taskDirOptions: getTaskDirOptions(),
             projectTrusted: ctx.isProjectTrusted?.() === true,
             signal: signal ?? ctx.signal,
             agentBinary: options.agentBinary,
@@ -402,7 +480,7 @@ export function createFarmslotPiExtension(
       handler: (_args, ctx) => {
         const env = getEnv();
         const profile = resolvePiExtensionProfile(env, isFlagEnabled(pi));
-        const snapshot = inspectTaskWorkspace(ctx.cwd, env);
+        const snapshot = inspectTrustedTaskWorkspace(ctx, env, getTaskDirOptions());
         const message = snapshot
           ? `${profile.variant} (${profile.version})\n${buildTaskAnchor(snapshot, maxAnchorBytes)}`
           : `${profile.variant} (${profile.version}) — no active Farmslot task workspace`;
@@ -411,13 +489,48 @@ export function createFarmslotPiExtension(
     });
 
     pi.registerCommand?.('farmslot-task', {
-      description: 'Toggle the live Farmslot active task & checklist widget ([on|off])',
+      description:
+        'Toggle the live Farmslot task widget or bind a task path ([on|off|path <dir>|path clear])',
       handler: (args, ctx) => {
-        const parsed = parseTaskWidgetToggleArg(args);
-        if (parsed === 'invalid') {
-          ctx.ui?.notify?.('Usage: /farmslot-task [on|off]', 'warning');
+        const parsed = parseTaskCommandArg(args);
+        if (parsed.kind === 'invalid') {
+          ctx.ui?.notify?.('Usage: /farmslot-task [on|off|path <dir>|path clear]', 'warning');
           return;
         }
+        if (parsed.kind === 'set-path') {
+          commandTaskDirOverride = parsed.dir;
+          const snapshot = refreshTaskSurface(ctx);
+          if (snapshot) {
+            ctx.ui?.notify?.(
+              `Farmslot task bound to ${snapshot.taskDir} (${formatTaskProgressSummary(snapshot)}).`,
+              'info',
+            );
+          } else {
+            const resolvedTarget = path.resolve(ctx.cwd, parsed.dir);
+            ctx.ui?.notify?.(
+              `Farmslot task path set to ${resolvedTarget}, but no task workspace markers were found there yet (use /farmslot-task path clear to reset).`,
+              'warning',
+            );
+          }
+          return;
+        }
+        if (parsed.kind === 'clear-path') {
+          commandTaskDirOverride = null;
+          const snapshot = refreshTaskSurface(ctx);
+          if (snapshot) {
+            ctx.ui?.notify?.(
+              `Cleared manual Farmslot task path; auto-discovered ${snapshot.taskDir} (${formatTaskProgressSummary(snapshot)}).`,
+              'info',
+            );
+          } else {
+            ctx.ui?.notify?.(
+              'Cleared manual Farmslot task path (no active trusted Farmslot task workspace auto-discovered).',
+              'info',
+            );
+          }
+          return;
+        }
+
         const env = getEnv();
         if (!isObservabilityUiEnabled(env)) {
           ctx.ui?.notify?.(
@@ -426,8 +539,9 @@ export function createFarmslotPiExtension(
           );
           return;
         }
-        const nextEnabled = parsed === 'toggle' ? !uiController.isTaskWidgetEnabled() : parsed;
-        const snapshot = inspectTrustedTaskWorkspace(ctx, env);
+        const nextEnabled =
+          parsed.kind === 'toggle' ? !uiController.isTaskWidgetEnabled() : parsed.enabled;
+        const snapshot = inspectTrustedTaskWorkspace(ctx, env, getTaskDirOptions());
         uiController.setTaskWidgetEnabled(nextEnabled, ctx, snapshot);
 
         if (!nextEnabled) {
@@ -435,11 +549,10 @@ export function createFarmslotPiExtension(
           return;
         }
         if (snapshot) {
-          const progress =
-            snapshot.totalSteps > 0
-              ? `${snapshot.completedSteps}/${snapshot.totalSteps} steps`
-              : 'active';
-          ctx.ui?.notify?.(`Farmslot task widget enabled (${progress}).`, 'info');
+          ctx.ui?.notify?.(
+            `Farmslot task widget enabled (${formatTaskProgressSummary(snapshot)}).`,
+            'info',
+          );
         } else {
           ctx.ui?.notify?.(
             'Farmslot task widget enabled (no active trusted Farmslot task workspace in cwd).',
@@ -454,14 +567,17 @@ export function createFarmslotPiExtension(
         'Show live Pi observability stats (tok/s, TTFT, context, cache, cost, active tools, task progress)',
       handler: (_args, ctx) => {
         const stats = telemetry.getSnapshot(ctx);
-        const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv());
+        const snapshot = inspectTrustedTaskWorkspace(ctx, getEnv(), getTaskDirOptions());
         ctx.ui?.notify?.(formatStatsSnapshot(stats, snapshot), 'info');
       },
     });
 
-    pi.on('session_start', (_event, ctx) => {
+    pi.on('session_start', (event, ctx) => {
       registerExploreToolIfAllowed(isFlagEnabled(pi));
       pendingPostResetReason = null;
+      if (event.reason === 'new') {
+        commandTaskDirOverride = null;
+      }
       telemetry.reset(ctx.sessionManager?.getEntries?.(), ctx);
       uiController.mountFooterIfEnabled(ctx);
       refreshTaskSurface(ctx);

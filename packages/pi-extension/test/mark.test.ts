@@ -304,4 +304,66 @@ describe('farmslot_mark argv validation, trust gates, and shell-injection refusa
       assert.equal(signalAfter.status, 'running');
     }
   });
+
+  it('resolves and runs mark cleanly inside nested temp/tasks/fix/tat-4865 and respects trust & overrides', async () => {
+    const repoDir = makeTempDir('pi-ext-mark-nested-');
+    const nestedTaskDir = path.join(repoDir, 'temp', 'tasks', 'fix', 'tat-4865');
+    fs.mkdirSync(nestedTaskDir, { recursive: true });
+    fs.writeFileSync(path.join(nestedTaskDir, 'TASK.md'), '# TAT-4865 nested fix\n', 'utf8');
+    fs.writeFileSync(
+      path.join(nestedTaskDir, 'CHECKLIST.md'),
+      '## Fix\n- [ ] 1. Reproduce\n- [ ] 2. Patch\n',
+      'utf8',
+    );
+
+    // Untrusted checkout refuses auto-discovered temp/tasks/...
+    assert.throws(
+      () => resolveMarkExecutable({ subcommand: 'start' }, { cwd: repoDir, env: {} }),
+      /untrusted checkout/,
+    );
+
+    // Explicit TASK_DIR or flagTaskDir works even before checkout trust.
+    const fromEnv = resolveMarkExecutable(
+      { subcommand: 'step', step: 1 },
+      {
+        cwd: repoDir,
+        env: { TASK_DIR: 'temp/tasks/fix/tat-4865' },
+        projectTrusted: false,
+        agentBinary: '/custom/farmslot-agent',
+      },
+    );
+    assert.equal(fromEnv.source, 'farmslot-agent');
+    assert.equal(fromEnv.taskDir, nestedTaskDir);
+    assert.deepEqual(fromEnv.args, ['mark', nestedTaskDir, '1']);
+
+    const fromCommandOverride = resolveMarkExecutable(
+      { subcommand: 'step', step: 2 },
+      {
+        cwd: repoDir,
+        env: {},
+        taskDirOptions: { commandTaskDir: 'temp/tasks' },
+        projectTrusted: false,
+        agentBinary: '/custom/farmslot-agent',
+      },
+    );
+    assert.equal(fromCommandOverride.taskDir, nestedTaskDir);
+    assert.deepEqual(fromCommandOverride.args, ['mark', nestedTaskDir, '2']);
+
+    // Trusted checkout with a task-local ./mark inside temp/tasks/fix/tat-4865 executes it cleanly.
+    const markShim = path.join(nestedTaskDir, 'mark');
+    fs.writeFileSync(
+      markShim,
+      `#!${process.execPath}\nconsole.log('NESTED_MARK:' + process.cwd() + ':' + process.argv.slice(2).join(','));\n`,
+      { mode: 0o755 },
+    );
+
+    const shimRes = await runMarkCommand(
+      { subcommand: 'step', step: 1, reason: 'Fixed nested task' },
+      { cwd: repoDir, env: {}, projectTrusted: true },
+    );
+    assert.equal(shimRes.ok, true, shimRes.stderr);
+    assert.equal(shimRes.source, 'task-mark');
+    assert.equal(shimRes.command, markShim);
+    assert.match(shimRes.stdout, /NESTED_MARK:.*:1,--reason,Fixed nested task/);
+  });
 });

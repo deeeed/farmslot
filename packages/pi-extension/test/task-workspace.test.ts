@@ -6,7 +6,10 @@ import { afterEach, describe, it } from 'node:test';
 
 import {
   buildTaskAnchor,
+  discoverTaskDirs,
   inspectTaskWorkspace,
+  isOperatorExplicitTaskSource,
+  latestTaskDir,
   MAX_TASK_ANCHOR_BYTES,
   parseChecklistMarkdown,
   resolveTaskDir,
@@ -251,5 +254,281 @@ describe('task workspace inspection and compaction anchor', () => {
     const tiny = truncateUtf8ToBytes('こんにちは世界'.repeat(50), 64);
     assert.ok(Buffer.byteLength(tiny, 'utf8') <= 64);
     assert.ok(!tiny.includes('\uFFFD'));
+  });
+
+  it('discovers MetaMask-style temp/tasks/<flow>/<slug>-<stamp> and recipe-cook dirs, ranks by mtime/signal/codepoint, and ignores artifacts and symlinks', () => {
+    const repo = makeTempDir('pi-ext-temp-tasks-');
+    const outsideTask = makeTempDir('pi-ext-symlink-target-');
+    fs.writeFileSync(path.join(outsideTask, 'TASK.md'), '# Outside symlink target\n', 'utf8');
+    fs.writeFileSync(path.join(outsideTask, 'SIGNAL.json'), JSON.stringify({ status: 'running' }));
+    fs.utimesSync(path.join(outsideTask, 'SIGNAL.json'), new Date(9_000_000), new Date(9_000_000));
+
+    const olderTask = path.join(repo, 'temp', 'tasks', 'fix', 'tat-4800-20261201');
+    const newerTask = path.join(repo, 'temp', 'tasks', 'fix', 'tat-4865-20261204');
+    const recipeTask = path.join(repo, 'temp', 'tasks', 'recipe-cook', '20261204-swap-smoke');
+    const depth4Task = path.join(repo, 'temp', 'tasks', 'a', 'b', 'c', 'too-deep');
+    fs.mkdirSync(olderTask, { recursive: true });
+    fs.mkdirSync(newerTask, { recursive: true });
+    fs.mkdirSync(recipeTask, { recursive: true });
+    fs.mkdirSync(depth4Task, { recursive: true });
+
+    // Create mirrored artifacts inside olderTask with a much newer mtime — must NEVER be mistaken for a task!
+    const artifactsDir = path.join(olderTask, 'artifacts');
+    fs.mkdirSync(artifactsDir, { recursive: true });
+    fs.writeFileSync(path.join(artifactsDir, 'TASK.md'), '# Mirrored artifact\n', 'utf8');
+    fs.writeFileSync(
+      path.join(artifactsDir, 'SIGNAL.json'),
+      JSON.stringify({ status: 'complete' }),
+    );
+    fs.utimesSync(path.join(artifactsDir, 'SIGNAL.json'), new Date(8_000_000), new Date(8_000_000));
+
+    // Symlink inside temp/tasks pointing to an external fresher task — must NEVER be followed!
+    fs.symlinkSync(outsideTask, path.join(repo, 'temp', 'tasks', 'fix', 'symlinked-task'));
+
+    fs.writeFileSync(path.join(olderTask, 'TASK.md'), '# Older task\n', 'utf8');
+    fs.writeFileSync(path.join(olderTask, 'SIGNAL.json'), JSON.stringify({ status: 'complete' }));
+    fs.utimesSync(path.join(olderTask, 'TASK.md'), new Date(1_000_000), new Date(1_000_000));
+    fs.utimesSync(path.join(olderTask, 'SIGNAL.json'), new Date(1_000_000), new Date(1_000_000));
+
+    fs.writeFileSync(path.join(newerTask, 'TASK.md'), '# TAT-4865 fix\n', 'utf8');
+    fs.writeFileSync(
+      path.join(newerTask, 'CHECKLIST.md'),
+      '## Fix\n- [x] 1. Reproduce\n- [ ] 2. Patch\n',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(newerTask, 'SIGNAL.json'), JSON.stringify({ status: 'running' }));
+    fs.utimesSync(path.join(newerTask, 'TASK.md'), new Date(2_000_000), new Date(2_000_000));
+    fs.utimesSync(path.join(newerTask, 'CHECKLIST.md'), new Date(2_000_000), new Date(2_000_000));
+    fs.utimesSync(path.join(newerTask, 'SIGNAL.json'), new Date(3_000_000), new Date(3_000_000));
+
+    // Recipe-cook task without SIGNAL.json at equal mtime (3_000_000) — signalled task must win tie-break.
+    fs.writeFileSync(path.join(recipeTask, 'TASK.md'), '# Recipe cook task\n', 'utf8');
+    fs.utimesSync(path.join(recipeTask, 'TASK.md'), new Date(3_000_000), new Date(3_000_000));
+
+    // Depth-4 task with huge mtime must be ignored because search depth is 3.
+    fs.writeFileSync(path.join(depth4Task, 'TASK.md'), '# Too deep\n', 'utf8');
+    fs.utimesSync(path.join(depth4Task, 'TASK.md'), new Date(9_500_000), new Date(9_500_000));
+
+    const discovered = discoverTaskDirs(path.join(repo, 'temp', 'tasks'));
+    assert.deepEqual(
+      discovered.map((entry) => entry.dir).sort(),
+      [olderTask, newerTask, recipeTask].sort(),
+    );
+    assert.equal(latestTaskDir(path.join(repo, 'temp', 'tasks')), newerTask);
+
+    const snapshot = inspectTaskWorkspace(repo, {});
+    assert.ok(snapshot);
+    assert.equal(snapshot.taskDir, newerTask);
+    assert.equal(snapshot.taskDirSource, 'cwd-temp-tasks');
+    assert.equal(snapshot.title, 'TAT-4865 fix');
+    assert.equal(snapshot.completedSteps, 1);
+    assert.equal(snapshot.totalSteps, 2);
+
+    // When recipe-cook checklist is updated later, it wins even without SIGNAL.json.
+    fs.utimesSync(path.join(recipeTask, 'TASK.md'), new Date(4_000_000), new Date(4_000_000));
+    const recipeResolved = resolveTaskDir(repo, {});
+    assert.deepEqual(recipeResolved, { taskDir: recipeTask, source: 'cwd-temp-tasks' });
+
+    // Code-point tie-break: 'B-task' < 'a-task' in UTF-16 code points (unlike en-US localeCompare).
+    const tieRoot = makeTempDir('pi-ext-tie-');
+    const upperDir = path.join(tieRoot, 'B-task');
+    const lowerDir = path.join(tieRoot, 'a-task');
+    fs.mkdirSync(upperDir);
+    fs.mkdirSync(lowerDir);
+    fs.writeFileSync(path.join(upperDir, 'TASK.md'), '# Upper\n', 'utf8');
+    fs.writeFileSync(path.join(lowerDir, 'TASK.md'), '# Lower\n', 'utf8');
+    fs.utimesSync(path.join(upperDir, 'TASK.md'), new Date(5_000_000), new Date(5_000_000));
+    fs.utimesSync(path.join(lowerDir, 'TASK.md'), new Date(5_000_000), new Date(5_000_000));
+    assert.equal(latestTaskDir(tieRoot), upperDir);
+  });
+
+  it('supports trusted project.json task_dir discovery while rejecting traversal, symlinks, and untrusted checkouts', () => {
+    const repo = makeTempDir('pi-ext-proj-cfg-');
+    const outside = makeTempDir('pi-ext-proj-outside-');
+    fs.writeFileSync(path.join(outside, 'TASK.md'), '# Escaped task\n', 'utf8');
+
+    const customTask = path.join(repo, 'custom', 'work', 'fix', 'issue-99');
+    fs.mkdirSync(customTask, { recursive: true });
+    fs.writeFileSync(path.join(customTask, 'TASK.md'), '# Custom root task\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repo, 'project.json'),
+      JSON.stringify({ task_dir: 'custom/work' }),
+      'utf8',
+    );
+
+    // Trusted workspace resolves custom/work via project.json.
+    const trusted = resolveTaskDir(repo, {}, { projectTrusted: true });
+    assert.deepEqual(trusted, { taskDir: customTask, source: 'project-config-task-dir' });
+    assert.equal(isOperatorExplicitTaskSource('project-config-task-dir'), false);
+
+    // Untrusted workspace refuses project.json and temp/tasks discovery.
+    assert.equal(resolveTaskDir(repo, {}, { projectTrusted: false }), null);
+
+    // .farmslot/project.json takes precedence over root project.json and supports camelCase taskDir.
+    const dotFarmslotDir = path.join(repo, '.farmslot');
+    const preferredTask = path.join(repo, 'alt', 'tasks', 'run-1');
+    fs.mkdirSync(dotFarmslotDir, { recursive: true });
+    fs.mkdirSync(preferredTask, { recursive: true });
+    fs.writeFileSync(path.join(preferredTask, 'TASK.md'), '# Preferred config task\n', 'utf8');
+    fs.writeFileSync(
+      path.join(dotFarmslotDir, 'project.json'),
+      JSON.stringify({ taskDir: 'alt/tasks' }),
+      'utf8',
+    );
+    assert.deepEqual(resolveTaskDir(repo, {}, { projectTrusted: true }), {
+      taskDir: preferredTask,
+      source: 'project-config-task-dir',
+    });
+
+    // Reject path traversal outside cwd (`../escape`) and absolute paths.
+    const relEscape = path.relative(repo, outside);
+    fs.writeFileSync(
+      path.join(dotFarmslotDir, 'project.json'),
+      JSON.stringify({ task_dir: relEscape }),
+      'utf8',
+    );
+    assert.equal(resolveTaskDir(repo, {}, { projectTrusted: true }), null);
+
+    fs.writeFileSync(
+      path.join(dotFarmslotDir, 'project.json'),
+      JSON.stringify({ task_dir: outside }),
+      'utf8',
+    );
+    assert.equal(resolveTaskDir(repo, {}, { projectTrusted: true }), null);
+
+    // Reject symlinked task_dir inside cwd pointing outside.
+    fs.symlinkSync(outside, path.join(repo, 'symlink-work'));
+    fs.writeFileSync(
+      path.join(dotFarmslotDir, 'project.json'),
+      JSON.stringify({ task_dir: 'symlink-work' }),
+      'utf8',
+    );
+    assert.equal(resolveTaskDir(repo, {}, { projectTrusted: true }), null);
+  });
+
+  it('enforces full override precedence across command, flags, env vars, multi-root lists, and tasks-root walking', () => {
+    const repo = makeTempDir('pi-ext-precedence-');
+
+    const cmdTask = path.join(repo, 'roots', 'cmd', 'flow', 't1');
+    const flagTask = path.join(repo, 'roots', 'flag', 'flow', 't2');
+    const envFarmslotRoot = path.join(repo, 'roots', 'env-fs');
+    const envFarmslotTask = path.join(envFarmslotRoot, 'fix', 't3');
+    const envTaskDir = path.join(repo, 'roots', 'task-dir');
+    const envTaskFileDir = path.join(repo, 'roots', 'task-file');
+    const flagRootA = path.join(repo, 'roots', 'flag-root-a', 't4');
+    const flagRootB = path.join(repo, 'roots', 'flag-root-b', 't5');
+    const envRootA = path.join(repo, 'roots', 'env-root-a', 't6');
+    const envRootB = path.join(repo, 'roots', 'env-root-b', 't7');
+    const dotFarmslotTasks = path.join(repo, '.farmslot', 'tasks', 'fix', 't8');
+
+    for (const dir of [
+      cmdTask,
+      flagTask,
+      envFarmslotTask,
+      envTaskDir,
+      envTaskFileDir,
+      flagRootA,
+      flagRootB,
+      envRootA,
+      envRootB,
+      dotFarmslotTasks,
+    ]) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'TASK.md'), `# Task ${path.basename(dir)}\n`, 'utf8');
+    }
+
+    fs.utimesSync(path.join(flagRootA, 'TASK.md'), new Date(1_000_000), new Date(1_000_000));
+    fs.utimesSync(path.join(flagRootB, 'TASK.md'), new Date(2_000_000), new Date(2_000_000));
+    fs.utimesSync(path.join(envRootA, 'TASK.md'), new Date(1_000_000), new Date(1_000_000));
+    fs.utimesSync(path.join(envRootB, 'TASK.md'), new Date(3_000_000), new Date(3_000_000));
+
+    // 1. commandTaskDir wins over everything (and works when pointing at a tasks root, even untrusted).
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { FARMSLOT_TASK_DIR: envFarmslotRoot, TASK_DIR: envTaskDir },
+        {
+          commandTaskDir: 'roots/cmd',
+          flagTaskDir: 'roots/flag',
+          flagTasksRoot: 'roots/flag-root-a,roots/flag-root-b',
+          projectTrusted: false,
+        },
+      ),
+      { taskDir: cmdTask, source: 'command-task-dir' },
+    );
+    assert.equal(isOperatorExplicitTaskSource('command-task-dir'), true);
+
+    // 2. flagTaskDir wins over env vars and walks tasks root when no direct markers exist.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { FARMSLOT_TASK_DIR: envFarmslotRoot, TASK_DIR: envTaskDir },
+        { flagTaskDir: 'roots/flag', projectTrusted: false },
+      ),
+      { taskDir: flagTask, source: 'flag-task-dir' },
+    );
+
+    // 3. FARMSLOT_TASK_DIR (pointing at a tasks root!) wins over TASK_DIR and walks depth-3.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { FARMSLOT_TASK_DIR: envFarmslotRoot, TASK_DIR: envTaskDir },
+        { projectTrusted: false },
+      ),
+      { taskDir: envFarmslotTask, source: 'env-task-dir' },
+    );
+
+    // 4. TASK_DIR wins over FARMSLOT_TASK_FILE.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { TASK_DIR: envTaskDir, FARMSLOT_TASK_FILE: path.join(envTaskFileDir, 'TASK.md') },
+        { projectTrusted: false },
+      ),
+      { taskDir: envTaskDir, source: 'env-task-dir' },
+    );
+
+    // 5. FARMSLOT_TASK_FILE wins over tasks roots.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        {
+          FARMSLOT_TASK_FILE: path.join(envTaskFileDir, 'TASK.md'),
+          FARMSLOT_TASKS_ROOT: 'roots/env-root-a,roots/env-root-b',
+        },
+        { projectTrusted: false },
+      ),
+      { taskDir: envTaskFileDir, source: 'env-task-file' },
+    );
+
+    // 6. --farmslot-tasks-root supports comma and path.delimiter and picks freshest across roots.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { FARMSLOT_TASKS_ROOT: 'roots/env-root-a,roots/env-root-b' },
+        {
+          flagTasksRoot: `roots/flag-root-a${path.delimiter}roots/flag-root-b`,
+          projectTrusted: false,
+        },
+      ),
+      { taskDir: flagRootB, source: 'flag-tasks-root' },
+    );
+
+    // 7. FARMSLOT_TASKS_ROOT picks freshest across comma-delimited roots even when untrusted.
+    assert.deepEqual(
+      resolveTaskDir(
+        repo,
+        { FARMSLOT_TASKS_ROOT: 'roots/env-root-a,roots/env-root-b' },
+        { projectTrusted: false },
+      ),
+      { taskDir: envRootB, source: 'env-tasks-root' },
+    );
+
+    // 8. .farmslot/tasks default candidate discovered when trusted, refused when untrusted.
+    assert.equal(resolveTaskDir(repo, {}, { projectTrusted: false }), null);
+    assert.deepEqual(resolveTaskDir(repo, {}, { projectTrusted: true }), {
+      taskDir: dotFarmslotTasks,
+      source: 'cwd-discovered',
+    });
   });
 });

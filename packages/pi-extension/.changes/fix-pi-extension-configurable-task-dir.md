@@ -1,0 +1,1 @@
+- Support configurable and multi-layout Farmslot task directory discovery (`TASK_DIR`, `FARMSLOT_TASK_DIR`, `FARMSLOT_TASKS_ROOT`, `--farmslot-task-dir`, `--farmslot-tasks-root`, `/farmslot-task path <dir|clear>`, trusted `project.json` `task_dir`, and depth-3 non-symlink discovery under `temp/tasks`, `.task`, and `.farmslot/tasks`).
