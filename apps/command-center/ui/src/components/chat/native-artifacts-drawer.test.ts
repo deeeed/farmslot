@@ -405,7 +405,7 @@ test('renderStandaloneHtmlPreviewModal renders sandbox="allow-scripts" iframe wi
   assert.match(modalMarkup, /default-src 'none'/);
   assert.match(modalMarkup, /connect-src 'none'/);
   assert.match(modalMarkup, /frame-src 'none'/);
-  assert.match(modalMarkup, /navigate-to 'none'/);
+  assert.doesNotMatch(modalMarkup, /navigate-to/i);
   assert.match(modalMarkup, /window\.navigation/);
   assert.ok(
     modalMarkup.indexOf("default-src 'none'") < modalMarkup.indexOf('window.x = 1;'),

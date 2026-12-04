@@ -119,6 +119,8 @@ test('GET /api/copilot-artifact enforces auth, opaque ID lookup, sandbox CSP wit
   const body = await okRes.text();
   assert.match(body, /<h1>Bench<\/h1>/);
   assert.match(body, /window\.__ran = true;/);
+  assert.match(body, /frame-src 'none'/);
+  assert.match(body, /<iframe[^>]*sandbox="allow-scripts"[^>]*srcdoc="/);
   assert.doesNotMatch(body, /evil\.example/i);
   assert.doesNotMatch(body, /<base\b/i);
 });

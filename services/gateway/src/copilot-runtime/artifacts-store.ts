@@ -37,13 +37,17 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { farmslotRoot } from '../projects/repo-root.js';
-import { readRetainedRunText, retainedRunBundleRef } from '../run-completion/retained-artifacts.js';
+import {
+  readRetainedRunTextBounded,
+  retainedRunBundleRef,
+} from '../run-completion/retained-artifacts.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import type { CopilotRuntimeStore } from './session-store.js';
 
 const SAFE_ARTIFACT_ID_RE = /^[a-f0-9-]{36}$/i;
 const SAFE_BLOB_NAME_RE = /^[a-f0-9-]{36,64}\.(?:json|html)$/i;
+const SAFE_TMP_FILE_RE = /\.tmp\.\d+\.[a-f0-9-]{36}$/i;
 const HTML_EXT_RE = /\.html$/i;
 const HTML_TITLE_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
 const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
@@ -126,6 +130,12 @@ export interface LinkRunHtmlReportInput {
 interface ResolvedRootPair {
   rawResolved: string;
   canonical: string;
+}
+
+interface AncestorIdentity {
+  dirPath: string;
+  dev: number;
+  ino: number;
 }
 
 function sha256Hex(value: string): string {
@@ -215,6 +225,34 @@ function buildArtifactHttpPath(id: string): string {
   return `/api/copilot-artifact?id=${encodeURIComponent(id)}`;
 }
 
+function errorCode(error: unknown): string | undefined {
+  if (error instanceof GatewayMethodError) return error.code;
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+    return error.code;
+  }
+  return undefined;
+}
+
+/**
+ * Convert unexpected filesystem or retained-store errors into sanitized `GatewayMethodError`
+ * instances so raw host filesystem paths never leak to RPC or HTTP clients.
+ */
+function sanitizeStoreError(error: unknown, fallbackMessage: string): GatewayMethodError {
+  if (error instanceof GatewayMethodError) return error;
+  const code = errorCode(error);
+  if (code === 'ENOENT' || code === 'ENOTDIR') {
+    return new GatewayMethodError('NOT_FOUND', fallbackMessage);
+  }
+  if (code === 'EACCES' || code === 'EPERM' || code === 'ELOOP') {
+    return new GatewayMethodError('INVALID_PARAMS', fallbackMessage);
+  }
+  console.warn(
+    `[copilot-artifacts] ${fallbackMessage}:`,
+    error instanceof Error ? error.message : String(error),
+  );
+  return new GatewayMethodError('INTERNAL_ERROR', fallbackMessage);
+}
+
 async function assertRegularFileOrMissing(filePath: string): Promise<void> {
   try {
     const info = await lstat(filePath);
@@ -225,15 +263,15 @@ async function assertRegularFileOrMissing(filePath: string): Promise<void> {
       throw new GatewayMethodError('INVALID_PARAMS', 'Artifact path is not a regular file');
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
+    if (errorCode(error) === 'ENOENT') return;
+    throw sanitizeStoreError(error, 'Artifact file cannot be accessed');
   }
 }
 
 /**
- * Read at most `maxBytes` UTF-8 bytes from an already-open file handle without ever allocating an
+ * Read at most `maxBytes` raw bytes from an already-open file handle without ever allocating an
  * unbounded buffer. Throws `GatewayMethodError('INVALID_PARAMS', ...)` as soon as a byte beyond
- * `maxBytes` is observed.
+ * `maxBytes` is observed or if UTF-8 decoding expands past `maxBytes`.
  */
 async function readHandleBoundedUtf8(
   handle: Awaited<ReturnType<typeof open>>,
@@ -262,7 +300,11 @@ async function readHandleBoundedUtf8(
     }
     chunks.push(bytesRead === toRead ? chunk : chunk.subarray(0, bytesRead));
   }
-  return Buffer.concat(chunks, totalRead).toString('utf8');
+  const decoded = Buffer.concat(chunks, totalRead).toString('utf8');
+  if (Buffer.byteLength(decoded, 'utf8') > maxBytes) {
+    throw new GatewayMethodError('INVALID_PARAMS', `${label} exceeds ${maxBytes}-byte limit`);
+  }
+  return decoded;
 }
 
 async function readRegularFileUtf8NoFollow(
@@ -275,15 +317,17 @@ async function readRegularFileUtf8NoFollow(
   try {
     handle = await open(filePath, fsConstants.O_RDONLY | noFollowFlag);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errorCode(error);
     if (code === 'ENOENT') return null;
     if (code === 'ELOOP') {
       throw new GatewayMethodError('INVALID_PARAMS', 'Refusing to read symlinked artifact file');
     }
-    throw error;
+    throw sanitizeStoreError(error, `${label} could not be read`);
   }
   try {
     return await readHandleBoundedUtf8(handle, maxBytes, label);
+  } catch (error) {
+    throw sanitizeStoreError(error, `${label} could not be read`);
   } finally {
     await handle.close();
   }
@@ -323,18 +367,14 @@ async function atomicWriteFile0600(
 }
 
 function isRetainedNotFoundError(error: unknown): boolean {
-  if (error instanceof GatewayMethodError) {
-    return error.code === 'NOT_FOUND' || error.code === 'RUN_ARTIFACTS_NOT_RETAINED';
-  }
-  const code = (error as NodeJS.ErrnoException | null)?.code;
-  if (code === 'ENOENT') return true;
-  if (error instanceof Error) {
-    return /not found|missing|not retained|no retained/i.test(error.message);
-  }
-  return false;
+  const code = errorCode(error);
+  return code === 'NOT_FOUND' || code === 'RUN_ARTIFACTS_NOT_RETAINED' || code === 'ENOENT';
 }
 
-/** O(1) retained run `.html` reader using `readRetainedRunText` directly (never scanning the full manifest). */
+/**
+ * O(1) bounded retained run `.html` reader: checks entry metadata size via `resolveEntry` before
+ * reading/hashing, never scans the full manifest, and never leaks raw host paths in errors.
+ */
 async function defaultReadRetainedRunHtml(
   lookup: RetainedRunHtmlLookup,
 ): Promise<RetainedRunHtmlContent> {
@@ -349,23 +389,22 @@ async function defaultReadRetainedRunHtml(
     if (isRetainedNotFoundError(error)) {
       throw new GatewayMethodError('NOT_FOUND', 'Run has no retained artifact bundle');
     }
-    throw error;
+    throw sanitizeStoreError(error, 'Run artifact bundle could not be resolved');
   }
   let html: string;
   try {
-    html = await readRetainedRunText(run, lookup.artifactPath, ref);
+    html = await readRetainedRunTextBounded(
+      run,
+      lookup.artifactPath,
+      MAX_STANDALONE_HTML_ARTIFACT_BYTES,
+      ref,
+    );
   } catch (error) {
+    if (error instanceof GatewayMethodError) throw error;
     if (isRetainedNotFoundError(error)) {
       throw new GatewayMethodError('NOT_FOUND', 'Retained HTML artifact not found');
     }
-    throw error;
-  }
-  const byteLength = Buffer.byteLength(html, 'utf8');
-  if (byteLength > MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
-    throw new GatewayMethodError(
-      'INVALID_PARAMS',
-      `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit`,
-    );
+    throw sanitizeStoreError(error, 'Retained HTML artifact could not be read');
   }
   return {
     html,
@@ -402,10 +441,10 @@ async function resolveRootPairs(roots: readonly string[]): Promise<ResolvedRootP
         resolved.push({ rawResolved, canonical });
       }
     } catch (error) {
-      // Skip roots that do not exist yet on this machine; all other FS errors propagate.
-      const code = (error as NodeJS.ErrnoException).code;
+      // Skip roots that do not exist yet on this machine; sanitize all other FS errors.
+      const code = errorCode(error);
       if (code === 'ENOENT' || code === 'ENOTDIR') continue;
-      throw error;
+      throw sanitizeStoreError(error, 'Allowlisted artifact roots could not be resolved');
     }
   }
   return resolved;
@@ -417,10 +456,11 @@ function isStrictlyInsideRoot(candidate: string, root: string): boolean {
 }
 
 /**
- * Walk every path segment under an allowlisted root using `lstat` to reject both leaf symlinks and
- * ancestor-directory symlinks, then open the verified path with `O_NOFOLLOW`, assert `fstat`
- * `(dev, ino)` matches the walked `lstat`, verify `realpath` remains strictly inside the root, and
- * read bounded UTF-8 without exposing raw host paths in errors.
+ * Walk every path segment under an allowlisted root using `lstat` (recording ancestor `(dev, ino)`
+ * identities and rejecting both leaf and ancestor symlinks), open the verified path with
+ * `O_NOFOLLOW`, assert `fstat` `(dev, ino)` matches the walked leaf, re-verify every ancestor's
+ * `(dev, ino)` + `realpath` after `open` to close ancestor-swap TOCTOU windows, and read bounded
+ * UTF-8 without exposing raw host paths in errors.
  */
 async function readConfinedHtmlFile(
   candidatePath: string,
@@ -455,6 +495,21 @@ async function readConfinedHtmlFile(
     );
   }
 
+  const ancestors: AncestorIdentity[] = [];
+  let rootStat;
+  try {
+    rootStat = await lstat(matchedRoot.canonical);
+  } catch (error) {
+    throw sanitizeStoreError(error, 'Allowlisted artifact root cannot be accessed');
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Artifact path is outside allowlisted directories',
+    );
+  }
+  ancestors.push({ dirPath: matchedRoot.canonical, dev: rootStat.dev, ino: rootStat.ino });
+
   let current = matchedRoot.canonical;
   let leafInfo: Awaited<ReturnType<typeof lstat>> | undefined;
   for (let idx = 0; idx < segments.length; idx += 1) {
@@ -465,11 +520,11 @@ async function readConfinedHtmlFile(
     try {
       info = await lstat(current);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = errorCode(error);
       if (code === 'ENOENT' || code === 'ENOTDIR') {
         throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
       }
-      throw error;
+      throw sanitizeStoreError(error, 'HTML artifact file could not be inspected');
     }
     if (info.isSymbolicLink()) {
       throw new GatewayMethodError(
@@ -487,8 +542,11 @@ async function readConfinedHtmlFile(
         );
       }
       leafInfo = info;
-    } else if (!info.isDirectory()) {
-      throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
+    } else {
+      if (!info.isDirectory()) {
+        throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
+      }
+      ancestors.push({ dirPath: current, dev: info.dev, ino: info.ino });
     }
   }
 
@@ -501,7 +559,7 @@ async function readConfinedHtmlFile(
   try {
     handle = await open(current, fsConstants.O_RDONLY | noFollowFlag);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = errorCode(error);
     if (code === 'ENOENT') {
       throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
     }
@@ -511,7 +569,7 @@ async function readConfinedHtmlFile(
         'Refusing to register symlinked HTML artifact',
       );
     }
-    throw error;
+    throw sanitizeStoreError(error, 'HTML artifact file could not be opened');
   }
 
   try {
@@ -524,6 +582,21 @@ async function readConfinedHtmlFile(
         'INVALID_PARAMS',
         'Artifact file changed while validating confinement',
       );
+    }
+    // Re-verify every ancestor directory identity after open() to block ancestor-swap TOCTOU.
+    for (const ancestor of ancestors) {
+      const check = await lstat(ancestor.dirPath);
+      if (
+        check.isSymbolicLink() ||
+        !check.isDirectory() ||
+        check.dev !== ancestor.dev ||
+        check.ino !== ancestor.ino
+      ) {
+        throw new GatewayMethodError(
+          'INVALID_PARAMS',
+          'Artifact directory changed while validating confinement',
+        );
+      }
     }
     const verifiedCanonical = await realpath(current);
     if (
@@ -538,6 +611,8 @@ async function readConfinedHtmlFile(
     }
     const html = await readHandleBoundedUtf8(handle, maxBytes, 'HTML artifact');
     return { html, canonicalPath: verifiedCanonical };
+  } catch (error) {
+    throw sanitizeStoreError(error, 'HTML artifact file could not be read');
   } finally {
     await handle.close();
   }
@@ -549,6 +624,35 @@ function validateOptionalStringParam(value: unknown, name: string): string | und
     throw new GatewayMethodError('INVALID_PARAMS', `${name} must be a string`);
   }
   return value;
+}
+
+function parseTimestampMs(value: string): number {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+/**
+ * Insert an entry in descending `updatedAt` order so historical replay entries slot cleanly behind
+ * newer HTML/run reports while normal live arrivals land at index 0.
+ */
+function insertChronologicallyDescending(
+  entries: StoredArtifactIndexEntry[],
+  entry: StoredArtifactIndexEntry,
+): void {
+  const targetMs = parseTimestampMs(entry.summary.updatedAt);
+  if (!Number.isFinite(targetMs)) {
+    entries.unshift(entry);
+    return;
+  }
+  const insertIdx = entries.findIndex((existing) => {
+    const existingMs = parseTimestampMs(existing.summary.updatedAt);
+    return !Number.isFinite(existingMs) || targetMs >= existingMs;
+  });
+  if (insertIdx === -1) {
+    entries.push(entry);
+  } else {
+    entries.splice(insertIdx, 0, entry);
+  }
 }
 
 /**
@@ -619,11 +723,30 @@ export class CopilotArtifactsStore {
     return path.join(this.blobsDir, blobName);
   }
 
+  private async sweepAbandonedTempFilesInDir(directory: string): Promise<void> {
+    let names: string[];
+    try {
+      names = await readdir(directory);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names) {
+      if (!SAFE_TMP_FILE_RE.test(name)) continue;
+      try {
+        await unlink(path.join(directory, name));
+      } catch (error) {
+        if (errorCode(error) === 'ENOENT') continue;
+        throw error;
+      }
+    }
+  }
+
   private async sweepOrphanBlobsUnlocked(
     entries: readonly StoredArtifactIndexEntry[],
   ): Promise<void> {
     if (this.sweptOrphans) return;
-    this.sweptOrphans = true;
+    await this.sweepAbandonedTempFilesInDir(this.dir);
     const referenced = new Set<string>();
     for (const entry of entries) {
       if (entry.summary.sourceKind !== 'run-report') {
@@ -634,18 +757,24 @@ export class CopilotArtifactsStore {
     try {
       names = await readdir(this.blobsDir);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (errorCode(error) === 'ENOENT') {
+        this.sweptOrphans = true;
+        return;
+      }
       throw error;
     }
     for (const name of names) {
-      if (!SAFE_BLOB_NAME_RE.test(name) || referenced.has(name)) continue;
-      try {
-        await unlink(path.join(this.blobsDir, name));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw error;
+      if (SAFE_TMP_FILE_RE.test(name) || (SAFE_BLOB_NAME_RE.test(name) && !referenced.has(name))) {
+        try {
+          await unlink(path.join(this.blobsDir, name));
+        } catch (error) {
+          if (errorCode(error) === 'ENOENT') continue;
+          throw error;
+        }
       }
     }
+    // Only mark sweep complete after readdir + cleanup succeeded.
+    this.sweptOrphans = true;
   }
 
   private async loadEntriesUnlocked(): Promise<StoredArtifactIndexEntry[]> {
@@ -659,14 +788,14 @@ export class CopilotArtifactsStore {
       );
     } catch (error) {
       if (error instanceof GatewayMethodError) {
-        // Recover from an oversized/unreadable index file so Co-Pilot startup and listing stay usable.
+        // Recover from an oversized/unreadable index file so Co-Pilot startup and listing stay
+        // usable; skip sweeping blobs so the quarantined `.corrupt.*` index remains recoverable.
         console.warn(
           '[copilot-artifacts] Recovering from unreadable recent-artifacts index:',
           error.message,
         );
         await this.quarantineCorruptIndex();
         this.entries = [];
-        await this.sweepOrphanBlobsUnlocked(this.entries);
         return this.entries;
       }
       throw error;
@@ -680,21 +809,20 @@ export class CopilotArtifactsStore {
     try {
       parsed = JSON.parse(raw);
     } catch (error) {
-      // Recover from a corrupt JSON index rather than permanently bricking Co-Pilot startup/list/register.
+      // Recover from a corrupt JSON index rather than permanently bricking Co-Pilot startup, while
+      // leaving existing blobs intact so the quarantined `.corrupt.*` index remains recoverable.
       console.warn(
         '[copilot-artifacts] Recovering from corrupt recent-artifacts.json:',
         error instanceof Error ? error.message : String(error),
       );
       await this.quarantineCorruptIndex();
       this.entries = [];
-      await this.sweepOrphanBlobsUnlocked(this.entries);
       return this.entries;
     }
     if (!isRecord(parsed) || parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
       console.warn('[copilot-artifacts] Recovering from unsupported recent-artifacts.json schema');
       await this.quarantineCorruptIndex();
       this.entries = [];
-      await this.sweepOrphanBlobsUnlocked(this.entries);
       return this.entries;
     }
     const valid: StoredArtifactIndexEntry[] = [];
@@ -727,7 +855,7 @@ export class CopilotArtifactsStore {
       await rename(this.indexPath, quarantinePath);
     } catch (error) {
       // ENOENT means the corrupt index was already removed/moved; log any other quarantine failure.
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      if (errorCode(error) !== 'ENOENT') {
         console.warn(
           '[copilot-artifacts] Could not quarantine corrupt recent-artifacts.json:',
           error instanceof Error ? error.message : String(error),
@@ -764,7 +892,7 @@ export class CopilotArtifactsStore {
       try {
         await unlink(this.blobPathByName(blobName));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        if (errorCode(error) === 'ENOENT') continue;
         throw error;
       }
     }
@@ -950,6 +1078,15 @@ export class CopilotArtifactsStore {
         ...(input.card.height !== undefined ? { height: input.card.height } : {}),
         httpPath: buildArtifactHttpPath(id),
       };
+      // If the index is already at capacity and a replayed historical visual is older than the
+      // oldest retained entry, skip it rather than evicting newer HTML/run reports.
+      if (!existing && entries.length >= this.maxItems) {
+        const incomingMs = parseTimestampMs(timestamp);
+        const oldestMs = parseTimestampMs(entries[this.maxItems - 1]!.summary.updatedAt);
+        if (Number.isFinite(incomingMs) && Number.isFinite(oldestMs) && incomingMs < oldestMs) {
+          return { artifact: { ...summary }, created: false };
+        }
+      }
       // Write immutable content-addressed blob before atomically committing the updated index.
       await atomicWriteFile0600(this.blobsDir, this.blobPathByName(blobName), serializedPayload);
       const staleBlobs: (string | undefined)[] = [];
@@ -958,7 +1095,7 @@ export class CopilotArtifactsStore {
         if (previousBlob !== blobName) staleBlobs.push(previousBlob);
         entries.splice(existingIdx, 1);
       }
-      entries.unshift({ sourceKey, blobName, summary });
+      insertChronologicallyDescending(entries, { sourceKey, blobName, summary });
       const evicted = entries.splice(this.maxItems);
       for (const dropped of evicted) {
         if (dropped.summary.sourceKind !== 'run-report') {
@@ -1129,7 +1266,8 @@ export class CopilotArtifactsStore {
     }
 
     // Local filePath registration with strict extension, ancestor-walk lstat, O_NOFOLLOW, fstat
-    // dev/ino identity check, realpath confinement, and bounded 2 MiB UTF-8 read.
+    // dev/ino identity check, post-open ancestor re-verification, realpath confinement, and
+    // bounded 2 MiB UTF-8 read.
     const trimmedPath = rawFilePath!.trim();
     if (trimmedPath.includes('\u0000')) {
       throw new GatewayMethodError('INVALID_PARAMS', 'Invalid artifact filePath');
@@ -1151,6 +1289,12 @@ export class CopilotArtifactsStore {
     const byteLength = Buffer.byteLength(html, 'utf8');
     if (byteLength === 0 || !html.trim()) {
       throw new GatewayMethodError('INVALID_PARAMS', 'HTML artifact file is empty');
+    }
+    if (byteLength > MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit`,
+      );
     }
 
     const title = clampSingleLine(

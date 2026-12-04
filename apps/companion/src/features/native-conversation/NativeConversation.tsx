@@ -137,11 +137,13 @@ export function NativeConversation({
         id,
       });
       const initial = cache.read(query);
-      const state = initial.status === 'ready' && initial.data ? initial : await cache.retry(query);
+      const hasInitialCached =
+        (initial.status === 'ready' || initial.status === 'stale') && Boolean(initial.data);
+      const state = hasInitialCached ? initial : await cache.retry(query);
       if (cache !== getResourceCache()) {
         throw new Error('Gateway connection changed while loading artifact');
       }
-      if (state.status !== 'ready' || !state.data) {
+      if ((state.status !== 'ready' && state.status !== 'stale') || !state.data) {
         throw new Error(state.error?.message ?? 'Could not load persisted artifact');
       }
       return state.data;

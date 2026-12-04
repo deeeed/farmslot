@@ -203,6 +203,8 @@ export class CopilotRuntimeController {
   private autoRecoveryTimer?: ReturnType<typeof setTimeout>;
   private hygieneTimer?: ReturnType<typeof setTimeout>;
   private hygieneChecking?: Promise<CopilotHygieneCheckResult>;
+  private backgroundArtifactPolling?: Promise<void>;
+  private backgroundArtifactPollAgain = false;
   private rollingOver = false;
   private lastAutoRolloverFailureMs = -Infinity;
   private observedSessionId?: string;
@@ -218,6 +220,8 @@ export class CopilotRuntimeController {
     text: string;
     lastAt: string;
   } | null = null;
+  private observedToolIdentities = new Set<string>();
+  private observedPlanIdentities = new Set<string>();
   private pendingHardRollover = false;
   private hardCompactionAttemptedForSessionId?: string;
 
@@ -1346,27 +1350,50 @@ export class CopilotRuntimeController {
                 .catch((error) => this.reportBackgroundHygieneFailure(error))
                 .finally(() => this.scheduleNextHygieneDeadline());
             } else if (this.native.read && runningId) {
-              void this.inspectOrPollSession(owner, runningId, MAX_HYGIENE_READ_PAGES).catch(
-                (error) => {
-                  // Recoverable background artifact poll on native change notification; log and
-                  // continue so transient read errors never disrupt the Co-Pilot runtime watcher.
-                  if (
-                    !this.disposed &&
-                    !isNotFoundError(error) &&
-                    !isSourceUnavailableError(error)
-                  ) {
-                    console.warn(
-                      '[copilot-artifacts] Background visual card poll failed:',
-                      error instanceof Error ? error.message : String(error),
-                    );
-                  }
-                },
-              );
+              this.scheduleBackgroundArtifactPoll(owner, runningId);
             }
           }
         })
         .catch((error) => this.backgroundFailed(error));
     });
+  }
+  private scheduleBackgroundArtifactPoll(owner: string, sessionId: string): void {
+    if (this.disposed) return;
+    if (this.backgroundArtifactPolling) {
+      this.backgroundArtifactPollAgain = true;
+      return;
+    }
+    const run = (async () => {
+      try {
+        do {
+          this.backgroundArtifactPollAgain = false;
+          if (
+            this.disposed ||
+            this.rollingOver ||
+            this.startPromise ||
+            this.persisted?.session.status !== 'running' ||
+            this.persisted.session.nativeSession?.sessionId !== sessionId
+          ) {
+            return;
+          }
+          try {
+            await this.inspectOrPollSession(owner, sessionId, MAX_HYGIENE_READ_PAGES);
+          } catch (error) {
+            // Recoverable background artifact poll on native change notification; log and continue
+            // so transient read errors never disrupt the Co-Pilot runtime watcher.
+            if (!this.disposed && !isNotFoundError(error) && !isSourceUnavailableError(error)) {
+              console.warn(
+                '[copilot-artifacts] Background visual card poll failed:',
+                error instanceof Error ? error.message : String(error),
+              );
+            }
+          }
+        } while (this.backgroundArtifactPollAgain && !this.disposed);
+      } finally {
+        this.backgroundArtifactPolling = undefined;
+      }
+    })();
+    this.backgroundArtifactPolling = run;
   }
   private resumedReason(): string {
     return 'This Co-Pilot was resumed from another native view. Stop it before starting another.';
@@ -1845,23 +1872,50 @@ export class CopilotRuntimeController {
                 if (active) {
                   await this.flushObservedAssistantSegment(sessionId, event.at);
                 }
-                if (delta) {
-                  this.observedActiveAssistantSegment = {
-                    generation: event.generation,
-                    commandId: event.commandId,
-                    firstSequence: event.sequence,
-                    text: delta,
-                    lastAt: event.at,
-                  };
+                // Match `nativeTimeline`: even an empty first `text.delta` anchors the entry key.
+                this.observedActiveAssistantSegment = {
+                  generation: event.generation,
+                  commandId: event.commandId,
+                  firstSequence: event.sequence,
+                  text: delta,
+                  lastAt: event.at,
+                };
+              }
+            } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
+              const identity = event.nativeId
+                ? JSON.stringify([event.generation, event.commandId, event.nativeId])
+                : undefined;
+              // Match `nativeTimeline`: updating an existing tool entry in place does NOT push a
+              // new row or split an assistant entry; only a new tool entry splits.
+              if (!identity || !this.observedToolIdentities.has(identity)) {
+                if (identity) this.observedToolIdentities.add(identity);
+                await this.flushObservedAssistantSegment(sessionId, event.at);
+              }
+            } else if (event.type === 'plan.updated') {
+              if (event.plan) {
+                const identity = JSON.stringify([
+                  event.generation,
+                  event.commandId,
+                  event.plan.kind,
+                ]);
+                if (!this.observedPlanIdentities.has(identity)) {
+                  this.observedPlanIdentities.add(identity);
+                  await this.flushObservedAssistantSegment(sessionId, event.at);
                 }
+              }
+            } else if (event.type === 'turn.changes') {
+              if (
+                event.changes &&
+                (event.changes.files.length > 0 || Boolean(event.changes.unavailable))
+              ) {
+                await this.flushObservedAssistantSegment(sessionId, event.at);
+              }
+            } else if (event.type === 'approval.resolved') {
+              if (event.request) {
+                await this.flushObservedAssistantSegment(sessionId, event.at);
               }
             } else if (
               event.type === 'thinking.delta' ||
-              event.type === 'tool.started' ||
-              event.type === 'tool.completed' ||
-              event.type === 'plan.updated' ||
-              event.type === 'turn.changes' ||
-              event.type === 'approval.resolved' ||
               event.type === 'turn.completed' ||
               event.type === 'session.closed' ||
               event.type === 'command.submitted' ||
@@ -2145,6 +2199,8 @@ export class CopilotRuntimeController {
     this.observedRecentEvents = [];
     this.observedEventsTruncated = false;
     this.observedActiveAssistantSegment = null;
+    this.observedToolIdentities.clear();
+    this.observedPlanIdentities.clear();
     this.pendingHardRollover = false;
     this.hardCompactionAttemptedForSessionId = undefined;
   }
@@ -2158,6 +2214,7 @@ export class CopilotRuntimeController {
     this.watchedOwner = undefined;
     await this.reconciling;
     await this.hygieneChecking;
+    await this.backgroundArtifactPolling;
   }
   private legacyReason(): string {
     return 'A legacy Co-Pilot terminal is still active. Open Terminals; explicitly stop it before starting the native Co-Pilot. Its conversation and archive remain unchanged.';

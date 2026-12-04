@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildContainedStandaloneHtmlFrameSrcDoc,
   buildStandaloneHtmlSandboxSrcDoc,
   buildVisualCardCsp,
   buildVisualCardSrcDoc,
@@ -285,7 +286,8 @@ test('buildStandaloneHtmlSandboxSrcDoc enforces offline CSP with inline JS/CSS, 
   assert.ok(fragmentDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
   assert.ok(fragmentDoc.includes('window.__ok = 1;'));
 
-  // Handles <html> without <head> by placing CSP as the very first element after <!DOCTYPE html>.
+  // Handles <html> without <head> by placing CSP as the very first element after <!DOCTYPE html>
+  // and injecting a mobile viewport meta when absent.
   const noHeadDoc = buildStandaloneHtmlSandboxSrcDoc({
     html: '<html><body><p>Hello</p></body></html>',
   });
@@ -294,7 +296,28 @@ test('buildStandaloneHtmlSandboxSrcDoc enforces offline CSP with inline JS/CSS, 
       `<!DOCTYPE html>\n<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
     ),
   );
-  assert.ok(noHeadDoc.includes("navigate-to 'none'"));
+  assert.ok(noHeadDoc.includes("frame-src 'none'"));
+  assert.doesNotMatch(noHeadDoc, /navigate-to/i);
+  assert.ok(
+    noHeadDoc.includes('<meta name="viewport" content="width=device-width,initial-scale=1">'),
+  );
+
+  // Entity-encoded http-equiv refresh/CSP bypasses are decoded and stripped; fragment charset is not duplicated.
+  const entityDoc = buildStandaloneHtmlSandboxSrcDoc({
+    html: '<meta charset="utf-8"><meta http-equiv="&#114;efresh" content="0;url=https://evil.example"><meta http-equiv="Content-Security-&#x50;olicy" content="default-src *"><p>Safe</p>',
+  });
+  assert.doesNotMatch(entityDoc, /evil\.example/i);
+  assert.doesNotMatch(entityDoc, /default-src \*/i);
+  assert.equal((entityDoc.match(/<meta\s+charset=/gi) ?? []).length, 1);
+
+  // Shared nested containment shell enforces frame-src 'none' around a sandbox="allow-scripts" child iframe.
+  const containedDoc = buildContainedStandaloneHtmlFrameSrcDoc({
+    html: '<html><body><p>Board</p></body></html>',
+    title: 'Eval Board',
+  });
+  assert.ok(containedDoc.includes("frame-src 'none'"));
+  assert.match(containedDoc, /<iframe[^>]*sandbox="allow-scripts"[^>]*srcdoc="/);
+  assert.doesNotMatch(containedDoc, /allow-same-origin/i);
 
   // Early <script> before <head> cannot execute before CSP or navigation containment.
   const earlyScriptDoc = buildStandaloneHtmlSandboxSrcDoc({
@@ -323,9 +346,9 @@ test('buildStandaloneHtmlSandboxSrcDoc enforces offline CSP with inline JS/CSS, 
   );
   assert.ok(textareaTrickDoc.includes('<textarea><head></textarea>'));
 
-  // HTTP CSP header contract matches sandbox allow-scripts without allow-same-origin.
+  // HTTP CSP header contract matches sandbox allow-scripts without allow-same-origin or navigate-to.
   assert.ok(STANDALONE_HTML_HTTP_CSP.includes('sandbox allow-scripts'));
   assert.ok(STANDALONE_HTML_HTTP_CSP.includes("connect-src 'none'"));
-  assert.ok(STANDALONE_HTML_HTTP_CSP.includes("navigate-to 'none'"));
-  assert.doesNotMatch(STANDALONE_HTML_HTTP_CSP, /allow-same-origin/i);
+  assert.ok(STANDALONE_HTML_HTTP_CSP.includes("frame-src 'none'"));
+  assert.doesNotMatch(STANDALONE_HTML_HTTP_CSP, /allow-same-origin|navigate-to/i);
 });

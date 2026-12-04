@@ -1,13 +1,12 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
 import {
-  buildStandaloneHtmlSandboxSrcDoc,
+  buildContainedStandaloneHtmlFrameSrcDoc,
   type InteractiveCardEnvelope,
   type InteractiveCardReceipt,
   type NativeInteractiveCard,
   parseInteractiveCards,
   type PersistedChatArtifactSummary,
-  STANDALONE_HTML_SANDBOX_CSP,
   type VisualCardTheme,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
@@ -361,41 +360,25 @@ export interface StandaloneHtmlPreviewModalOptions {
   onClose: () => void;
 }
 
-/**
- * Wrap a standalone `.html` sandbox `srcdoc` inside a parent `srcdoc` shell that enforces
- * `frame-src 'none'`. Because CSP3 permits `srcdoc` child frames under `frame-src 'none'` while
- * blocking any network navigation of that child frame (`window.location = 'https://...'`,
- * `location.assign`, `<a href="https://...">`), the browser blocks self-navigation at the network
- * layer without restricting iframes elsewhere in Command Center.
- */
-function buildContainedStandaloneHtmlFrameSrcDoc(innerSrcDoc: string): string {
-  const escapedInner = innerSrcDoc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return [
-    '<!DOCTYPE html>',
-    `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
-    '<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;display:block;overflow:hidden;}</style>',
-    `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapedInner}"></iframe>`,
-  ].join('\n');
-}
+const standaloneFrameLoadedCount = new WeakMap<HTMLIFrameElement, { src: string; count: number }>();
 
 /**
  * Fullscreen sandboxed modal for standalone `.html` artifacts (eval comparison `report.html`,
- * visual boards). Uses nested `<iframe sandbox="allow-scripts">` containment (never
- * `allow-same-origin`) with `frame-src 'none'` and offline-only CSP injected by
- * `buildStandaloneHtmlSandboxSrcDoc`.
+ * visual boards). Uses the shared nested `<iframe sandbox="allow-scripts">` containment shell
+ * (`buildContainedStandaloneHtmlFrameSrcDoc`, never `allow-same-origin`) with `frame-src 'none'`
+ * and offline-only CSP.
  */
 export function renderStandaloneHtmlPreviewModal(
   options: StandaloneHtmlPreviewModalOptions,
 ): TemplateResult | typeof nothing {
   if (!options.open) return nothing;
-  const innerSrcDoc = options.htmlContent
-    ? buildStandaloneHtmlSandboxSrcDoc({
+  const srcDoc = options.htmlContent
+    ? buildContainedStandaloneHtmlFrameSrcDoc({
         html: options.htmlContent,
         title: options.title,
         theme: options.theme ?? 'dark',
       })
     : '';
-  const srcDoc = innerSrcDoc ? buildContainedStandaloneHtmlFrameSrcDoc(innerSrcDoc) : '';
   return html`<div
     class="html-artifact-modal-backdrop"
     data-testid="html-artifact-modal"
@@ -438,14 +421,13 @@ export function renderStandaloneHtmlPreviewModal(
               @load=${(event: Event) => {
                 const frame = event.currentTarget as HTMLIFrameElement | null;
                 if (!frame) return;
-                // Defense-in-depth navigation containment: the initial srcdoc load marks the
-                // frame loaded; if an in-frame script or link somehow triggers a second load
-                // event, immediately restore the sandboxed srcdoc to neutralize self-navigation.
-                if (frame.dataset.fsLoadedSrc === srcDoc) {
-                  frame.dataset.fsLoadedSrc = '';
+                // Track load count in a WeakMap (never copying multi-MB srcdoc into DOM attributes).
+                const prev = standaloneFrameLoadedCount.get(frame);
+                if (prev && prev.src === srcDoc && prev.count >= 1) {
+                  standaloneFrameLoadedCount.set(frame, { src: srcDoc, count: 0 });
                   frame.srcdoc = srcDoc;
                 } else {
-                  frame.dataset.fsLoadedSrc = srcDoc;
+                  standaloneFrameLoadedCount.set(frame, { src: srcDoc, count: 1 });
                 }
               }}
             ></iframe>`}

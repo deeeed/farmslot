@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
-  buildStandaloneHtmlSandboxSrcDoc,
+  buildContainedStandaloneHtmlFrameSrcDoc,
   buildVisualCardSrcDoc,
   STANDALONE_HTML_HTTP_CSP,
 } from '@farmslot/protocol';
@@ -71,7 +71,7 @@ export async function serveCopilotArtifactRequest(
             cardId: artifact.cardId ?? artifact.id,
             annotatable: false,
           })
-        : buildStandaloneHtmlSandboxSrcDoc({
+        : buildContainedStandaloneHtmlFrameSrcDoc({
             html: artifact.html,
             title: artifact.title,
           });

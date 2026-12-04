@@ -943,7 +943,9 @@ export class NativeSessionView extends LitElement {
       id: item.id,
     });
     const initial = cache.read(query);
-    if (initial.status !== 'ready' || !initial.data) {
+    const hasInitialCached =
+      (initial.status === 'ready' || initial.status === 'stale') && Boolean(initial.data);
+    if (!hasInitialCached) {
       this.artifactPreview = {
         kind: 'html',
         id: item.id,
@@ -954,7 +956,7 @@ export class NativeSessionView extends LitElement {
       };
     }
     try {
-      const state = initial.status === 'ready' && initial.data ? initial : await cache.retry(query);
+      const state = hasInitialCached ? initial : await cache.retry(query);
       if (
         reqSeq !== this.artifactPreviewRequestSeq ||
         cache !== getResourceCache() ||
@@ -962,7 +964,7 @@ export class NativeSessionView extends LitElement {
       ) {
         return;
       }
-      if (state.status !== 'ready' || !state.data) {
+      if ((state.status !== 'ready' && state.status !== 'stale') || !state.data) {
         throw new Error(state.error?.message ?? 'Could not load persisted artifact');
       }
       const record = state.data.artifact;
@@ -2604,6 +2606,7 @@ ${JSON.stringify(
       this.expandedQuietTurns = new Set();
       this.collapsedVerboseTools = new Set();
       this.artifactsDrawerOpen = false;
+      this.closeArtifactPreview();
       this.contextPopoverOpen = false;
       this.retainedContextFill = undefined;
       this.slashNotice = '';

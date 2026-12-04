@@ -2,10 +2,10 @@ export const VISUAL_CARD_CSP_BASE =
   "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
 
 export const STANDALONE_HTML_SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; navigate-to 'none';";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none';";
 
 export const STANDALONE_HTML_HTTP_CSP =
-  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; navigate-to 'none'";
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'";
 
 export function buildVisualCardCsp(scriptNonce: string): string {
   return `default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}'; img-src data:; font-src data:;`;
@@ -1041,20 +1041,53 @@ const STANDALONE_NAVIGATION_GUARD_SCRIPT = `<script>(function(){var h=function(v
 interface StandaloneScanResult {
   html: string;
   hasCharset: boolean;
+  hasViewport: boolean;
   hasDocumentShell: boolean;
+}
+
+function decodeHtmlCharRefs(value: string): string {
+  return value.replace(
+    /&(?:#x([0-9a-fA-F]+);?|#([0-9]+);?|(amp|lt|gt|quot|apos);)/gi,
+    (match, hex?: string, dec?: string, named?: string) => {
+      if (hex) {
+        const cp = Number.parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      if (dec) {
+        const cp = Number.parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      switch (named?.toLowerCase()) {
+        case 'amp':
+          return '&';
+        case 'lt':
+          return '<';
+        case 'gt':
+          return '>';
+        case 'quot':
+          return '"';
+        case 'apos':
+          return "'";
+        default:
+          return match;
+      }
+    },
+  );
 }
 
 /**
  * Strip `<base>`, `<!doctype>`, and `<meta http-equiv="Content-Security-Policy|Refresh">` tags
  * from standalone HTML while preserving raw-text blocks (`<script>`, `<style>`, `<textarea>`,
- * `<title>`, `<xmp>`) verbatim. Also detects whether the author already declared a document shell
- * or `<meta charset>` so the sandbox prelude never emits duplicate doctypes or charsets.
+ * `<title>`, `<xmp>`) verbatim. Decodes HTML character references when inspecting attribute values
+ * and detects whether the author already declared a document shell, `<meta charset>`, or
+ * `<meta name="viewport">`.
  */
 function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
   const input = rawHtml.startsWith('\uFEFF') ? rawHtml.slice(1) : rawHtml;
   const out: string[] = [];
   const len = input.length;
   let hasCharset = false;
+  let hasViewport = false;
   let hasDocumentShell = false;
   let i = 0;
 
@@ -1121,10 +1154,12 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
 
     if (lowerTag === 'meta' && !parsed.isClosing) {
       const hasCharsetAttr = parsed.attrs.some((attr) => attr.name.toLowerCase() === 'charset');
-      const httpEquiv = parsed.attrs
-        .find((attr) => attr.name.toLowerCase() === 'http-equiv')
-        ?.value?.trim()
-        .toLowerCase();
+      const rawHttpEquiv = parsed.attrs.find(
+        (attr) => attr.name.toLowerCase() === 'http-equiv',
+      )?.value;
+      const httpEquiv = rawHttpEquiv
+        ? decodeHtmlCharRefs(rawHttpEquiv).trim().toLowerCase()
+        : undefined;
       if (
         httpEquiv === 'content-security-policy' ||
         httpEquiv === 'content-security-policy-report-only' ||
@@ -1136,12 +1171,17 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
       if (hasCharsetAttr) {
         hasCharset = true;
       } else if (httpEquiv === 'content-type') {
-        const contentVal = parsed.attrs
-          .find((attr) => attr.name.toLowerCase() === 'content')
-          ?.value?.toLowerCase();
+        const rawContent = parsed.attrs.find(
+          (attr) => attr.name.toLowerCase() === 'content',
+        )?.value;
+        const contentVal = rawContent ? decodeHtmlCharRefs(rawContent).toLowerCase() : undefined;
         if (contentVal && /\bcharset\s*=/.test(contentVal)) {
           hasCharset = true;
         }
+      }
+      const rawName = parsed.attrs.find((attr) => attr.name.toLowerCase() === 'name')?.value;
+      if (rawName && decodeHtmlCharRefs(rawName).trim().toLowerCase() === 'viewport') {
+        hasViewport = true;
       }
     }
 
@@ -1152,6 +1192,7 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
   return {
     html: out.join('').trim(),
     hasCharset,
+    hasViewport,
     hasDocumentShell,
   };
 }
@@ -1162,8 +1203,9 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
  * or native WebView. Always emits `<meta http-equiv="Content-Security-Policy">` as the very first
  * element immediately after `<!DOCTYPE html>` (before any author markup, scripts, or `<textarea>`
  * content), enforces inline-only JS/CSS with zero network access (`default-src 'none'`,
- * `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`, `navigate-to 'none'`), installs
- * a top-of-document navigation-containment guard, and never enables `allow-same-origin`.
+ * `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`, `frame-src 'none'`), preserves
+ * mobile viewport scaling, installs a top-of-document navigation-containment guard, and never
+ * enables `allow-same-origin`.
  */
 export function buildStandaloneHtmlSandboxSrcDoc(
   input: BuildStandaloneHtmlSandboxSrcDocInput,
@@ -1174,12 +1216,17 @@ export function buildStandaloneHtmlSandboxSrcDoc(
   const titleTag = input.title
     ? `<title>${escapeHtmlAttr(sanitizeSingleLine(input.title))}</title>`
     : '';
+  const charsetLine = scanned.hasCharset ? [] : ['<meta charset="utf-8">'];
+  const viewportLine = scanned.hasViewport
+    ? []
+    : ['<meta name="viewport" content="width=device-width,initial-scale=1">'];
 
   if (scanned.hasDocumentShell) {
     return [
       '<!DOCTYPE html>',
       cspMeta,
-      ...(scanned.hasCharset ? [] : ['<meta charset="utf-8">']),
+      ...charsetLine,
+      ...viewportLine,
       STANDALONE_NAVIGATION_GUARD_SCRIPT,
       scanned.html,
     ].join('\n');
@@ -1188,11 +1235,11 @@ export function buildStandaloneHtmlSandboxSrcDoc(
   return [
     '<!DOCTYPE html>',
     cspMeta,
-    '<meta charset="utf-8">',
+    ...charsetLine,
     STANDALONE_NAVIGATION_GUARD_SCRIPT,
     `<html lang="en" data-fs-theme="${theme}">`,
     '<head>',
-    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    ...viewportLine,
     ...(titleTag ? [titleTag] : []),
     `<style>${themeCssVariables(theme)}\n${BASE_VISUAL_STYLES}</style>`,
     '</head>',
@@ -1200,6 +1247,31 @@ export function buildStandaloneHtmlSandboxSrcDoc(
     scanned.html,
     '</body>',
     '</html>',
+  ].join('\n');
+}
+
+/**
+ * Wrap a standalone `.html` sandbox `srcdoc` inside a parent `srcdoc` shell that enforces
+ * `frame-src 'none'`. Because CSP3 permits `srcdoc` child frames under `frame-src 'none'` while
+ * blocking any network navigation of that child frame (`window.location = 'https://...'`,
+ * `location.assign`, `<a href="https://...">`), the browser blocks self-navigation at the network
+ * layer for both Command Center modals and direct `/api/copilot-artifact` HTTP loads without
+ * restricting unrelated iframes on the host page.
+ */
+export function buildContainedStandaloneHtmlFrameSrcDoc(
+  input: BuildStandaloneHtmlSandboxSrcDocInput,
+): string {
+  const innerSrcDoc = buildStandaloneHtmlSandboxSrcDoc(input);
+  const escapedInner = innerSrcDoc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const safeTitle = input.title ? escapeHtmlAttr(sanitizeSingleLine(input.title)) : 'HTML Artifact';
+  return [
+    '<!DOCTYPE html>',
+    `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    `<title>${safeTitle}</title>`,
+    '<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;display:block;overflow:hidden;}</style>',
+    `<iframe title="${safeTitle}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapedInner}"></iframe>`,
   ].join('\n');
 }
 
