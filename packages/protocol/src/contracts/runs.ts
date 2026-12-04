@@ -2983,6 +2983,15 @@ export interface MachineParkWorkspace {
    * effect yet. Same fact-versus-intent split as `slotFreedAt`.
    */
   detachedAt?: string;
+  /**
+   * Non-destructive WIP snapshot ref (`refs/farmslot/parked-wip/<runId>`) created
+   * when a `free-slot` park captured uncommitted working-tree changes (ADR-075).
+   */
+  wipRef?: string;
+  /** Commit SHA of the WIP snapshot commit created from a temporary index. */
+  wipSha?: string;
+  /** Base commit SHA (`HEAD`) the WIP snapshot was captured on top of; verified on restore. */
+  baseSha?: string;
 }
 
 /**
@@ -3134,6 +3143,15 @@ export interface MachineParkRecord {
    * anything. Absent once a restore gets past the refusal.
    */
   restoreRefusal?: MachineParkRestoreRefusal;
+  /**
+   * ADR-075: true when a restore encountered busy/pressure-held slots and was
+   * automatically queued onto the dispatch queue's `restore` priority lane.
+   */
+  restorePending?: boolean;
+  /** Dispatch queue item id tracking the deferred restore while `restorePending` is true. */
+  restoreQueueItemId?: string;
+  /** Trigger that requested the deferred restore. */
+  restoreTrigger?: import('./dispatch.js').QueueRestoreTrigger;
   /** Restore intent classification persisted before any selected batch member mutates. */
   restoreDisposition?: 'zero-effect' | 'effectful';
   /**

@@ -3620,6 +3620,20 @@ async function createBlockedDecision(
   });
   broadcastFn(Events.RUN_UPDATED, { run: getRun(runId) });
 
+  // ADR-075: reconcile operator-wait posture when a monitored run enters a
+  // `blocked`/`human-gating` decision wait so `waitPolicy: 'free-slot'` (or
+  // constrained-machine default) parks the slot without deadlocking synchronous
+  // decision waiters.
+  if (run.slotId) {
+    void import('./resource-posture.js')
+      .then(({ reconcileRunPosture }) => reconcileRunPosture({ runId, boundary: 'operator-wait' }))
+      .catch((error: unknown) => {
+        console.warn(
+          `[run-monitor] operator-wait posture for ${runId.slice(0, 8)} deferred: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+  }
+
   return waitForMonitorDecision(
     runId,
     decision,

@@ -3890,12 +3890,14 @@ test('restart reconciliation keeps a freed-slot gate park parked without a pause
 
 // ─── Round 2: workspace preservation and the journalled free transition ───
 
-test('a gate park refuses when freeing the slot would discard uncommitted work', async () => {
+test('a gate park refuses when uncommitted work exceeds WIP snapshot limits or sits on a detached HEAD', async () => {
   const ctx = harness([gateHeldRun('run-gate', 'slot-a')]);
   ctx.workspaces.set('slot-a', {
     branch: 'work/run-gate',
     headSha: 'sha-run-gate',
-    dirtyPaths: [' M src/app.ts', '?? notes.md'],
+    dirtyPaths: [' M src/app.ts', '?? huge.bin'],
+    wipRefusalReason:
+      "working tree uncommitted changes exceed WIP snapshot limit (tripped at 'huge.bin')",
   });
 
   const preview = await ctx.service.preview({
@@ -3907,7 +3909,7 @@ test('a gate park refuses when freeing the slot would discard uncommitted work',
   const entry = preview.runs.find((run) => run.runId === 'run-gate')!;
   assert.equal(entry.eligibility.eligible, false);
   assert.equal(entry.eligibility.code, 'WORKSPACE_NOT_PRESERVABLE');
-  assert.match(entry.eligibility.reason, /src\/app\.ts/);
+  assert.match(entry.eligibility.reason, /huge\.bin/);
   // Fail closed: nothing was detached and the runner was never stopped.
   assert.equal(
     ctx.calls.some((call) => call.startsWith('detach-workspace:')),
@@ -6055,8 +6057,9 @@ for (const status of ['monitoring', 'ci-watching'] as const) {
   });
 }
 
-test('release-mode monitoring refuses dirty work before stopping anything', async () => {
+test('release-mode monitoring refuses unpreservable detached dirty work before stopping anything', async () => {
   const ctx = harness([activeRun('run-dirty', 'slot-a')]);
+  ctx.workspaces.get('slot-a')!.branch = null;
   ctx.workspaces.get('slot-a')!.dirtyPaths = [' M product.ts'];
   const preview = await ctx.service.preview({
     machine: 'machine-a',

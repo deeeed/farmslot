@@ -3325,7 +3325,7 @@ test('a refused re-home tells the operator what will actually clear it', async (
   }
 });
 
-test('runResolveDecision leaves the gate pending when the restore is refused', async (t) => {
+test('runResolveDecision leaves the gate pending when a non-slot-taken restore refusal occurs', async (t) => {
   const { run, decision } = gateParkedRun(
     t,
     'restore-refused',
@@ -3341,25 +3341,85 @@ test('runResolveDecision leaves the gate pending when the restore is refused', a
           ok: false,
           runId,
           slotId: 'macwork-ff-1',
-          code: 'RESTORE_SLOT_TAKEN',
-          reason: "slot 'macwork-ff-1' is now owned by run 'run-successor'",
+          code: 'RESTORE_WORKSPACE_UNAVAILABLE',
+          reason: "branch 'work/run-1' diverged externally",
           record: getRun(runId)!.park!,
         }),
       },
     ),
     (error: unknown) => {
-      assert.equal((error as GatewayMethodError).code, 'RESTORE_SLOT_TAKEN');
-      assert.match((error as Error).message, /run-successor/);
+      assert.equal((error as GatewayMethodError).code, 'RESTORE_WORKSPACE_UNAVAILABLE');
+      assert.match((error as Error).message, /diverged externally/);
       return true;
     },
   );
 
   // A refused restore is not a failed run and not a lost answer: the decision
-  // is still there to answer once the slot comes back.
+  // is still there to answer once the problem clears.
   const persisted = getRun(run.id)!;
   assert.equal(persisted.decisions[0]?.resolvedAt, undefined);
   assert.equal(persisted.status, 'blocked');
   assert.ok(persisted.park?.slotFreedAt, 'the record is still parked and still freed');
+});
+
+test('runResolveDecision queues a deferred restore on RESTORE_SLOT_TAKEN instead of failing', async (t) => {
+  const { run, decision } = gateParkedRun(
+    t,
+    'restore-deferred-queue',
+    gateParkRecord('x', 's', { slotFreedAt: '2026-09-05T00:00:10.000Z' }),
+  );
+  const enqueued: Array<{
+    runId: string;
+    trigger: string;
+    decisionId?: string;
+    actionId?: string;
+  }> = [];
+
+  const result = await runResolveDecision(
+    { runId: run.id, decisionId: decision.id, actionId: 'approve-publish' },
+    () => {},
+    {
+      restoreGatePark: async (runId) => ({
+        ok: false,
+        runId,
+        slotId: 'macwork-ff-1',
+        code: 'RESTORE_SLOT_TAKEN',
+        reason: "slot 'macwork-ff-1' is now owned by run 'run-successor'",
+        record: getRun(runId)!.park!,
+      }),
+      enqueueDeferredRestore: async (req) => {
+        enqueued.push({
+          runId: req.runId,
+          trigger: req.trigger,
+          decisionId: req.pendingDecisionResolution?.decisionId,
+          actionId: req.pendingDecisionResolution?.actionId,
+        });
+        return { id: 'restore-q-1' };
+      },
+    },
+  );
+
+  assert.equal(result.restored, false);
+  assert.equal(result.restoreQueued, true);
+  assert.equal(result.queueItemId, 'restore-q-1');
+  assert.deepEqual(enqueued, [
+    {
+      runId: run.id,
+      trigger: 'decision-resolved',
+      decisionId: decision.id,
+      actionId: 'approve-publish',
+    },
+  ]);
+
+  const persisted = getRun(run.id)!;
+  assert.equal(
+    persisted.decisions[0]?.resolvedAt,
+    undefined,
+    'decision stays pending until restore',
+  );
+  assert.equal(persisted.park?.restorePending, true);
+  assert.equal(persisted.park?.restoreQueueItemId, 'restore-q-1');
+  assert.equal(persisted.park?.restoreTrigger, 'decision-resolved');
 });
 
 test('runResolveDecision refuses to consume a decision the restore replaced by replaying the gate', async (t) => {

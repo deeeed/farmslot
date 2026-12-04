@@ -15,7 +15,25 @@ import type {
 } from './runs.js';
 import type { ProfileFitSuggestion } from './validation-plan.js';
 
-export type QueueItemKind = 'dispatch' | 'eval-cell';
+export type QueueItemKind = 'dispatch' | 'eval-cell' | 'restore';
+
+export type QueueRestoreTrigger =
+  | 'decision-resolved'
+  | 'ci-failed'
+  | 'review-feedback'
+  | 'manual'
+  | 'upstream-unblocked';
+
+export interface QueuePendingDecisionResolution {
+  decisionId: string;
+  actionId: string;
+  reason?: string;
+  evidenceAttestationReason?: string;
+  findingsDigest?: string;
+  selectionData?: Record<string, unknown>;
+  triageAssessmentId?: string;
+  resourcePosture?: import('./resource-posture.js').ResourcePostureGateChoice;
+}
 
 export interface EvalQueueCell {
   capGroupId: string;
@@ -51,6 +69,19 @@ export interface QueueItem {
   id: string;
   prWork?: import('./pr-monitoring.js').PRWorkReference;
   waitingReason?: string;
+  /**
+   * High-level queue lane (ADR-075). Defaults to `'dispatch'` when absent.
+   * `'restore'` items always schedule ahead of fresh `'dispatch'` items.
+   */
+  kind?: 'dispatch' | 'restore';
+  /** Parked run ID to restore when `kind === 'restore'`. */
+  restoreRunId?: string;
+  /** What triggered this deferred restore entry. */
+  restoreTrigger?: QueueRestoreTrigger;
+  /** Target machine constraint for a deferred restore entry. */
+  restoreMachineId?: string;
+  /** Optional decision answer to deliver immediately once the deferred restore completes. */
+  pendingDecisionResolution?: QueuePendingDecisionResolution;
   queueKind?: QueueItemKind;
   /** Backlog item that produced this queue entry, when queued from durable backlog. */
   backlogItemId?: string;

@@ -9,6 +9,7 @@ import {
   isSchedulerAuthoritativeGraph,
   isSuccessfulRun,
   isTerminalRunStatus,
+  type NodeFailurePolicy,
   normalizeRunTags,
   parseGitHubPullUrl,
   type Run,
@@ -1208,11 +1209,13 @@ export function setUpstreamObserverForTests(
 }
 
 interface StackRetargetJob {
-  kind: 'retarget' | 'update-branch' | 'observe-upstream';
+  kind: 'retarget' | 'update-branch' | 'observe-upstream' | 'observe-edge-pr';
   graphId: string;
   nodeId: string;
   runId: string;
   key: string;
+  project?: string;
+  prNumber?: number;
 }
 
 const stackRetargetsInFlight = new Set<string>();
@@ -1365,6 +1368,29 @@ async function observeUpstreamMerge(job: StackRetargetJob): Promise<void> {
   }
 }
 
+/** Observe an upstream PR for a non-stack `merged` edge so external merges unlock downstream overnight. */
+async function observeEdgeUpstreamMerge(job: StackRetargetJob): Promise<void> {
+  if (!job.project || !job.prNumber) return;
+  let pr: UpstreamPr;
+  try {
+    pr = await upstreamPrObserver(job.project, job.prNumber);
+  } catch (err) {
+    console.error(
+      `[work-graph] reading merged-edge PR #${job.prNumber} failed: ${errorMessage(err)}`,
+    );
+    return;
+  }
+  if (!pr.merged) return;
+  const mergedAt = pr.mergedAt ?? new Date().toISOString();
+  for (const upstream of getAllRuns()) {
+    if (upstream.project !== job.project || upstream.prNumber !== job.prNumber) continue;
+    await persistRunNow(
+      updateRun(upstream.id, { prState: 'MERGED', mergedAt }),
+      'work-graph upstream merge observed',
+    );
+  }
+}
+
 /**
  * Runs one retarget outside the graph mutation lock, so a slow GitHub call never
  * holds up other graphs, then records the outcome under the lock.
@@ -1376,6 +1402,10 @@ async function runStackRetarget(job: StackRetargetJob): Promise<void> {
   try {
     if (job.kind === 'observe-upstream') {
       await observeUpstreamMerge(job);
+      return;
+    }
+    if (job.kind === 'observe-edge-pr') {
+      await observeEdgeUpstreamMerge(job);
       return;
     }
     let outcome: {
@@ -2026,14 +2056,76 @@ function acquireLease(snapshot: WorkGraphSnapshot, owner: string, nowMs: number)
   return true;
 }
 
+function effectiveFailurePolicy(snapshot: WorkGraphSnapshot, node: WorkNode): NodeFailurePolicy {
+  return node.onFailure ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
+}
+
+interface IsolatedSkipReason {
+  rootFailedNodeId: string;
+  policy: Exclude<NodeFailurePolicy, 'halt'>;
+  edgeId: string;
+}
+
+/**
+ * Walk forward from every failed node whose effective failure policy is
+ * `'isolate'` or `'skip-dependents'` along required outbound edges, collecting
+ * all direct and transitive downstream dependents to skip cleanly without
+ * halting independent sibling branches (ADR-075).
+ */
+function computeIsolatedDownstreamSkips(
+  snapshot: WorkGraphSnapshot,
+): Map<string, IsolatedSkipReason> {
+  const skipped = new Map<string, IsolatedSkipReason>();
+  const queue: Array<{
+    nodeId: string;
+    rootFailedNodeId: string;
+    policy: Exclude<NodeFailurePolicy, 'halt'>;
+  }> = [];
+
+  for (const node of snapshot.nodes) {
+    if (node.status !== 'failed') continue;
+    const policy = effectiveFailurePolicy(snapshot, node);
+    if (policy === 'halt') continue;
+    queue.push({ nodeId: node.id, rootFailedNodeId: node.id, policy });
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const edge of snapshot.edges) {
+      if (edge.fromNodeId !== current.nodeId || !edge.required) continue;
+      if (skipped.has(edge.toNodeId)) continue;
+      const target = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
+      if (!target || target.status === 'failed') continue;
+      skipped.set(edge.toNodeId, {
+        rootFailedNodeId: current.rootFailedNodeId,
+        policy: current.policy,
+        edgeId: edge.id,
+      });
+      queue.push({
+        nodeId: edge.toNodeId,
+        rootFailedNodeId: current.rootFailedNodeId,
+        policy: current.policy,
+      });
+    }
+  }
+  return skipped;
+}
+
 export async function schedulerTick(
-  params: { graphId?: string; forceEnqueue?: boolean; operator?: boolean } = {},
+  params: {
+    graphId?: string;
+    forceEnqueue?: boolean;
+    operator?: boolean;
+    observeExternal?: boolean;
+  } = {},
 ): Promise<{ ok: true; graphs: WorkGraphProjection[] }> {
   // Only an operator's tick (the workGraph.schedulerTick RPC) retries failed
-  // stack steps and asks GitHub; run events also tick one graph and must not.
+  // stack steps. Both operator ticks and periodic background ticks
+  // (`observeExternal: true`) observe external GitHub merges overnight.
   const operatorTargeted = params.operator === true;
+  const observeExternal = operatorTargeted || params.observeExternal === true;
   let retargets: StackRetargetJob[] = [];
-  const result = await schedulerTickLocked(params, retargets, operatorTargeted);
+  const result = await schedulerTickLocked(params, retargets, operatorTargeted, observeExternal);
   if (retargets.length === 0) return result;
   // Nothing else ticks a quiet graph, so each step's follow-on (a retarget after
   // an observed merge, update-branch after a retarget) runs in this same call.
@@ -2043,7 +2135,12 @@ export async function schedulerTick(
     retargets = [];
     // Follow-on passes neither retry what just failed nor ask GitHub again.
     for (const graphId of graphIds) {
-      await schedulerTickLocked({ graphId, forceEnqueue: params.forceEnqueue }, retargets, false);
+      await schedulerTickLocked(
+        { graphId, forceEnqueue: params.forceEnqueue },
+        retargets,
+        false,
+        false,
+      );
     }
   }
   return {
@@ -2056,6 +2153,7 @@ function schedulerTickLocked(
   params: { graphId?: string; forceEnqueue?: boolean },
   retargets: StackRetargetJob[],
   operatorTargeted: boolean,
+  observeExternal: boolean,
 ): Promise<{ ok: true; graphs: WorkGraphProjection[] }> {
   return withMutation(async () => {
     const owner = `gateway-${process.pid}`;
@@ -2085,6 +2183,35 @@ function schedulerTickLocked(
         if (syncNodeFromBacklogQueueRuns(node, runs)) reclaimed.add(node.id);
       }
       for (const edge of snapshot.edges) evaluateEdge(edge, snapshot, runs, now);
+      if (observeExternal) {
+        for (const edge of snapshot.edges) {
+          if (edge.condition.kind !== 'merged' || edge.status !== 'pending') continue;
+          const to = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
+          // Stacked completion/rebase merged edges are already observed by `stackObserveJob`.
+          if (to && isStackRebaseEdge(edge, stackUpstreamId(snapshot, to))) continue;
+          const from = snapshot.nodes.find((candidate) => candidate.id === edge.fromNodeId);
+          if (!from) continue;
+          const published = publishedPrForNode(from, runs);
+          if (!published || published.merged) continue;
+          const key = `${snapshot.graph.id}:${edge.id}:observe-pr:${published.run.prNumber}`;
+          if (
+            stackRetargetsInFlight.has(key) ||
+            retargets.some((candidate) => candidate.key === key)
+          ) {
+            continue;
+          }
+          retargets.push({
+            kind: 'observe-edge-pr',
+            graphId: snapshot.graph.id,
+            nodeId: from.id,
+            runId: published.run.id,
+            project: published.run.project,
+            prNumber: published.run.prNumber,
+            key,
+          });
+        }
+      }
+      const isolatedSkips = computeIsolatedDownstreamSkips(snapshot);
       let runnable = 0;
       let graphNeedsAttention = false;
       for (const node of snapshot.nodes) {
@@ -2103,7 +2230,7 @@ function schedulerTickLocked(
         if (stackUpstream) {
           const job =
             stackRetargetJob(snapshot, node, runs, operatorTargeted) ??
-            (operatorTargeted ? stackObserveJob(snapshot, node, runs) : null);
+            (observeExternal ? stackObserveJob(snapshot, node, runs) : null);
           if (job) retargets.push(job);
         }
         if (isOperatorCancelledRun(latestRun)) {
@@ -2112,6 +2239,27 @@ function schedulerTickLocked(
             {
               kind: 'policy',
               detail: OPERATOR_CANCEL_WAIT_DETAIL,
+            },
+          ];
+          node.updatedAt = now;
+          continue;
+        }
+        const skipInfo = isolatedSkips.get(node.id);
+        if (skipInfo && !['running', 'gated', 'succeeded'].includes(node.status)) {
+          if (node.status === 'queued' && node.backlogItemId) {
+            await cancelGraphQueuedItem({
+              workGraphId: snapshot.graph.id,
+              workNodeId: node.id,
+              reason: `Skipped because upstream node ${skipInfo.rootFailedNodeId} failed (policy: ${skipInfo.policy})`,
+            }).catch(() => undefined);
+          }
+          node.status = 'skipped';
+          node.waitingOn = [
+            {
+              kind: 'upstream',
+              edgeId: skipInfo.edgeId,
+              upstreamNodeId: skipInfo.rootFailedNodeId,
+              detail: `Skipped because upstream node ${skipInfo.rootFailedNodeId} failed (policy: ${skipInfo.policy})`,
             },
           ];
           node.updatedAt = now;
@@ -2272,22 +2420,56 @@ function schedulerTickLocked(
       ) {
         snapshot.graph.status = 'needs-attention';
       } else {
+        const failedNodes = snapshot.nodes.filter((node) => node.status === 'failed');
+        const hasUnsettledNodes = snapshot.nodes.some(
+          (node) => !['succeeded', 'skipped', 'failed'].includes(node.status),
+        );
         const allDone =
           snapshot.nodes.length > 0 &&
           snapshot.nodes.every((node) => node.status === 'succeeded' || node.status === 'skipped');
         const allRequiredEdgesSettled = snapshot.edges.every(
           (edge) => !edge.required || edge.status === 'satisfied' || edge.status === 'waived',
         );
+        const skippedOrFailedIds = new Set(
+          snapshot.nodes
+            .filter((node) => node.status === 'skipped' || node.status === 'failed')
+            .map((node) => node.id),
+        );
+        const allActiveRequiredEdgesSettled = snapshot.edges.every(
+          (edge) =>
+            !edge.required ||
+            skippedOrFailedIds.has(edge.toNodeId) ||
+            edge.status === 'satisfied' ||
+            edge.status === 'waived',
+        );
         // A stacked PR still owed a GitHub step keeps the graph swept.
         const stackStepOwed = snapshot.nodes.some(
           (node) => !!nextStackStep(snapshot, node, runs, false),
         );
-        snapshot.graph.status =
-          allDone && allRequiredEdgesSettled && !stackStepOwed
-            ? 'done'
-            : runnable === 0
-              ? 'waiting'
-              : 'active';
+        if (allDone && allRequiredEdgesSettled && !stackStepOwed) {
+          snapshot.graph.status = 'done';
+        } else if (
+          snapshot.nodes.length > 0 &&
+          !hasUnsettledNodes &&
+          !stackStepOwed &&
+          failedNodes.length > 0
+        ) {
+          const allSkipDependents = failedNodes.every(
+            (node) => effectiveFailurePolicy(snapshot, node) === 'skip-dependents',
+          );
+          const anyIsolated = failedNodes.some(
+            (node) => effectiveFailurePolicy(snapshot, node) === 'isolate',
+          );
+          if (allSkipDependents && allActiveRequiredEdgesSettled) {
+            snapshot.graph.status = 'done';
+          } else if (anyIsolated) {
+            snapshot.graph.status = 'needs-attention';
+          } else {
+            snapshot.graph.status = runnable === 0 ? 'waiting' : 'active';
+          }
+        } else {
+          snapshot.graph.status = runnable === 0 ? 'waiting' : 'active';
+        }
       }
       snapshot.graph.updatedAt = now;
       await persistNow(snapshot);
@@ -2345,4 +2527,75 @@ export async function gateResolve(
   });
   await schedulerTick({ graphId });
   return { graph: project(requireGraph(graphId)) };
+}
+
+/** Default periodic background tick interval for active work graphs (120s, ADR-075). */
+export const DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS = 120_000;
+
+/** Returns true when at least one loaded work graph is scheduler-authoritative (`active` or `waiting`). */
+export function hasActiveWorkGraphs(): boolean {
+  for (const snapshot of graphs.values()) {
+    if (isSchedulerAuthoritativeGraph(snapshot.graph.status)) return true;
+  }
+  return false;
+}
+
+export interface WorkGraphBackgroundTickOptions {
+  intervalMs?: number;
+  hasActiveGraphs?: () => boolean;
+  tick?: () => Promise<unknown>;
+  onError?: (error: unknown) => void;
+}
+
+export interface WorkGraphBackgroundTickHandle {
+  readonly intervalMs: number;
+  stop(): void;
+}
+
+/**
+ * Start a lightweight periodic background ticker for active work graphs so
+ * external `merged` / `published` edges unlock downstream work overnight
+ * without manual operator ticks (ADR-075). No-ops when no active/waiting graph
+ * exists and prevents overlapping ticks.
+ */
+export function startWorkGraphBackgroundTick(
+  options: WorkGraphBackgroundTickOptions = {},
+): WorkGraphBackgroundTickHandle {
+  const envMs = Number(process.env.FARMSLOT_WORK_GRAPH_TICK_MS);
+  const intervalMs =
+    options.intervalMs ??
+    (Number.isFinite(envMs) && envMs >= 1_000 ? envMs : DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS);
+  const checkActive = options.hasActiveGraphs ?? hasActiveWorkGraphs;
+  const runTick = options.tick ?? (() => schedulerTick({ observeExternal: true }));
+  const onError =
+    options.onError ??
+    ((error: unknown) => {
+      console.error(
+        `[work-graph] periodic background tick failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+
+  let stopped = false;
+  let inFlight = false;
+  const timer = setInterval(() => {
+    if (stopped || inFlight) return;
+    if (!checkActive()) return;
+    inFlight = true;
+    Promise.resolve()
+      .then(() => runTick())
+      .catch(onError)
+      .finally(() => {
+        inFlight = false;
+      });
+  }, intervalMs);
+  timer.unref();
+
+  return {
+    intervalMs,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
 }

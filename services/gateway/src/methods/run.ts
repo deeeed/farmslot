@@ -1814,6 +1814,10 @@ export interface RunResolveDecisionDependencies {
    * tmux session.
    */
   restoreGatePark?: (runId: string) => Promise<MachineParkGateRestoreResult>;
+  /** ADR-075: injectable deferred-restore queue hook for busy-slot restores. */
+  enqueueDeferredRestore?: (
+    params: import('../backlog/dispatch-queue.js').EnqueueRestoreParams,
+  ) => { id: string } | Promise<{ id: string }>;
   /** Send back admission; injectable so refusal-before-consumption can be proved. */
   admitVisualRepair?: typeof admitVisualRepair;
 }
@@ -1876,19 +1880,84 @@ function gateParkRestoreUserAction(code: string, slotId: string): string {
   return 'Resolve the reported problem and answer the gate again, or cancel the run.';
 }
 
+type GateParkRestoreAttemptResult =
+  | { kind: 'none' }
+  | {
+      kind: 'restored';
+      gateParkRestore: NonNullable<RunResolveDecisionResult['gateParkRestore']>;
+    }
+  | {
+      kind: 'queued';
+      run: Run;
+      queueItemId: string;
+    };
+
 async function restoreGateParkForResolution(
-  runId: string,
+  params: RunResolveDecisionParams,
   run: Run,
+  emit: Emit,
   dependencies: RunResolveDecisionDependencies,
-): Promise<RunResolveDecisionResult['gateParkRestore']> {
+): Promise<GateParkRestoreAttemptResult> {
+  const runId = params.runId;
   // Keyed on what the RESTORE still owes, not on whether the run currently
   // occupies its slot. A restore whose reload started the worker and then
   // failed to get an acknowledgement leaves an occupied slot and a running
   // process, and reading occupancy there skips the restore and consumes the
   // gate with no proof the worker ever came back.
-  if (!needsGateParkRestore(run)) return undefined;
+  if (!needsGateParkRestore(run)) return { kind: 'none' };
   const restore = await (dependencies.restoreGatePark ?? defaultRestoreGatePark)(runId);
   if (!restore.ok) {
+    const slotBusy =
+      restore.code === MachineParkEligibilityCodes.restoreSlotTaken ||
+      (restore.code === MachineParkEligibilityCodes.restoreNoRehomeTarget &&
+        /sustained pressure/i.test(restore.reason));
+    if (slotBusy) {
+      const enqueue =
+        dependencies.enqueueDeferredRestore ??
+        (async (req: import('../backlog/dispatch-queue.js').EnqueueRestoreParams) => {
+          const { enqueueRestore } = await import('../backlog/dispatch-queue.js');
+          return enqueueRestore(req, currentSessionOriginator());
+        });
+      const queued = await enqueue({
+        runId,
+        project: run.project,
+        machineId: run.park?.machine,
+        slotId: run.park?.slotId ?? run.slotId ?? undefined,
+        trigger: 'decision-resolved',
+        pendingDecisionResolution: {
+          decisionId: params.decisionId,
+          actionId: params.actionId,
+          ...(params.reason !== undefined ? { reason: params.reason } : {}),
+          ...(params.evidenceAttestationReason !== undefined
+            ? { evidenceAttestationReason: params.evidenceAttestationReason }
+            : {}),
+          ...(params.findingsDigest !== undefined ? { findingsDigest: params.findingsDigest } : {}),
+          ...(params.selectionData ? { selectionData: structuredClone(params.selectionData) } : {}),
+          ...(params.triageAssessmentId !== undefined
+            ? { triageAssessmentId: params.triageAssessmentId }
+            : {}),
+          ...(params.resourcePosture !== undefined
+            ? { resourcePosture: params.resourcePosture }
+            : {}),
+        },
+        autoDispatch: false,
+      });
+      const current = getRun(runId) ?? run;
+      const updated = current.park
+        ? updateRun(runId, {
+            park: {
+              ...current.park,
+              restorePending: true,
+              restoreQueueItemId: queued.id,
+              restoreTrigger: 'decision-resolved',
+              updatedAt: new Date().toISOString(),
+            },
+          })
+        : current;
+      await persistRunNow(updated, 'deferred-restore-queued');
+      emit(Events.RUN_UPDATED, { run: updated });
+      return { kind: 'queued', run: updated, queueItemId: queued.id };
+    }
     throw new GatewayMethodError(
       restore.code,
       `Run ${runId} could not be restored into slot ${restore.slotId}: ${restore.reason}`,
@@ -1907,10 +1976,13 @@ async function restoreGateParkForResolution(
     );
   }
   return {
-    runId,
-    slotId: restore.slotId,
-    restoredGeneration: restore.restoredGeneration,
-    reloadedSessionId: restore.reloadedSessionId,
+    kind: 'restored',
+    gateParkRestore: {
+      runId,
+      slotId: restore.slotId,
+      restoredGeneration: restore.restoredGeneration,
+      reloadedSessionId: restore.reloadedSessionId,
+    },
   };
 }
 
@@ -2504,7 +2576,17 @@ export async function resolveRunDecision(
       decision.payload,
     );
   }
-  const gateParkRestore = await restoreGateParkForResolution(params.runId, existing, dependencies);
+  const restoreAttempt = await restoreGateParkForResolution(params, existing, emit, dependencies);
+  if (restoreAttempt.kind === 'queued') {
+    return {
+      run: restoreAttempt.run,
+      restored: false,
+      restoreQueued: true,
+      queueItemId: restoreAttempt.queueItemId,
+    };
+  }
+  const gateParkRestore =
+    restoreAttempt.kind === 'restored' ? restoreAttempt.gateParkRestore : undefined;
   assertDecisionStillUnresolved(params.runId, params.decisionId);
   decision = getRun(params.runId)!.decisions.find((entry) => entry.id === params.decisionId)!;
   const currentDescription = await assertReadyPublishResolveIsFresh(

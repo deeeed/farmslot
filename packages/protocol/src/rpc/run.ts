@@ -826,6 +826,14 @@ export interface RunResolveDecisionResult {
     /** The persisted runner session that was reloaded, with structured acceptance. */
     reloadedSessionId: string;
   };
+  /**
+   * ADR-075: set when a `free-slot` parked run could not claim a compatible slot
+   * immediately, so the restore (and pending decision delivery) was queued on the
+   * dispatch queue's `restore` priority lane instead of failing with `RESTORE_SLOT_TAKEN`.
+   */
+  restored?: boolean;
+  restoreQueued?: boolean;
+  queueItemId?: string;
 }
 
 export interface RunProbeWorkerSignalParams {
