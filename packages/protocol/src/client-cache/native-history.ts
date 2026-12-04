@@ -174,6 +174,46 @@ export interface NativeTimelineEntry {
   usage?: NativeTurnUsage;
 }
 
+/**
+ * Whether a timeline entry is an automatic approval resolution (e.g. YOLO / bypass mode).
+ * Retained for auditability and verbose mode, folded away from top-level noise in standard/quiet.
+ */
+export function isAutomaticApprovalResolution(entry: NativeTimelineEntry): boolean {
+  return (
+    entry.kind === 'resolution' &&
+    entry.event.type === 'approval.resolved' &&
+    entry.event.data?.automatic === true &&
+    entry.event.data?.decision === 'approve'
+  );
+}
+
+/**
+ * Whether a timeline entry is a settled, non-denied approval resolution (automatic or
+ * human-approved), excluding denied/rejected approvals and answered questions.
+ */
+export function isSettledNonDeniedApprovalResolution(entry: NativeTimelineEntry): boolean {
+  if (entry.kind !== 'resolution' || entry.event.type !== 'approval.resolved') return false;
+  if (isAutomaticApprovalResolution(entry)) return true;
+  if (entry.event.request?.questions?.length || entry.event.response?.answers) return false;
+  const responseDecision = entry.event.response?.decision;
+  const dataDecision = entry.event.data?.decision;
+  if (responseDecision !== undefined && responseDecision !== 'approve') return false;
+  if (dataDecision !== undefined && dataDecision !== 'approve') return false;
+  return true;
+}
+
+/**
+ * Whether a timeline entry is a routine `turn.completed` status banner.
+ * Never matches failed/interrupted turns, runner errors, or `session.closed`.
+ */
+export function isRoutineTurnCompletedStatus(entry: NativeTimelineEntry): boolean {
+  return (
+    entry.kind === 'status' &&
+    entry.event.type === 'turn.completed' &&
+    (entry.event.status === undefined || entry.event.status === 'completed')
+  );
+}
+
 export interface NativeTimelineOptions {
   /** Include coalesced `thinking` entries. Off by default until a surface renders collapsible thinking blocks. */
   includeThinking?: boolean;
@@ -1362,15 +1402,19 @@ function timelineRows(entries: NativeTimelineEntry[]): NativeTimelineRow[] {
       continue;
     }
     const tools = turn.filter((item) => item.kind === 'tool');
+    const autoApprovals = turn.filter(isAutomaticApprovalResolution);
+    const hasFold = tools.length > 0 || autoApprovals.length > 0;
     for (const item of turn)
       rows.push({
         kind: 'entry',
         key: item.key,
         entry: item,
-        ...(tools.length && item.kind === 'tool' ? { fold: entry.key } : {}),
+        ...(hasFold && (item.kind === 'tool' || isAutomaticApprovalResolution(item))
+          ? { fold: entry.key }
+          : {}),
         ...(item.kind === 'plan' || item.kind === 'thinking' ? { ended: true as const } : {}),
       });
-    if (tools.length) {
+    if (hasFold) {
       const prompt =
         turn.find(
           (item) =>
@@ -1387,10 +1431,13 @@ function timelineRows(entries: NativeTimelineEntry[]): NativeTimelineRow[] {
           : entry.event.status === 'failed'
             ? 'Failed after'
             : 'Worked for';
+      const detail = tools.length
+        ? `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`
+        : `${autoApprovals.length} ${autoApprovals.length === 1 ? 'auto-approval' : 'auto-approvals'}`;
       rows.push({
         kind: 'work',
         key: entry.key,
-        label: `${outcome} ${elapsed} · ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`,
+        label: `${outcome} ${elapsed} · ${detail}`,
         tools: tools.map((tool) => tool.key),
         ...(entry.usage ? { usage: entry.usage } : {}),
       });

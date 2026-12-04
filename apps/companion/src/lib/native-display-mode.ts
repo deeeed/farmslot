@@ -1,5 +1,8 @@
 import type { NativeSessionEvent, NativeSessionInfo, NativeSessionTool } from '@farmslot/protocol';
 import {
+  isAutomaticApprovalResolution,
+  isRoutineTurnCompletedStatus,
+  isSettledNonDeniedApprovalResolution,
   nativeFoldWatched,
   nativeThinkingBlock,
   type NativeTimelineEntry,
@@ -105,6 +108,7 @@ export interface NativeQuietTurnItem {
   stepCount: number;
   toolCount: number;
   thinkingCount: number;
+  autoApprovalCount: number;
   entries: Array<Extract<NativeTimelineRow, { kind: 'entry' }>>;
 }
 
@@ -113,7 +117,13 @@ function isTerminalTurnStatus(event: NativeSessionEvent): boolean {
 }
 
 function isHiddenQuietEntry(entry: NativeTimelineEntry): boolean {
-  return entry.kind === 'thinking' || entry.kind === 'tool';
+  if (entry.kind === 'thinking' || entry.kind === 'tool' || entry.kind === 'changes') {
+    return true;
+  }
+  if (entry.kind === 'plan') {
+    return entry.event.plan?.kind === 'checklist';
+  }
+  return isSettledNonDeniedApprovalResolution(entry);
 }
 
 function isClosedSessionState(state: NativeSessionInfo['state'] | undefined): boolean {
@@ -186,13 +196,25 @@ function formatQuietTurnLabel(input: {
   workLabel?: string;
   terminalEvent?: NativeSessionEvent;
   streaming: boolean;
-}): { label: string; toolCount: number; thinkingCount: number; stepCount: number } {
+}): {
+  label: string;
+  toolCount: number;
+  thinkingCount: number;
+  autoApprovalCount: number;
+  stepCount: number;
+} {
   const { entries, rows, workLabel, terminalEvent, streaming } = input;
   let toolCount = 0;
   let thinkingCount = 0;
+  let autoApprovalCount = 0;
+  let planCount = 0;
+  let changesCount = 0;
   for (const { row } of entries) {
     if (row.entry.kind === 'tool') toolCount += 1;
     else if (row.entry.kind === 'thinking') thinkingCount += 1;
+    else if (isAutomaticApprovalResolution(row.entry)) autoApprovalCount += 1;
+    else if (row.entry.kind === 'plan') planCount += 1;
+    else if (row.entry.kind === 'changes') changesCount += 1;
   }
   const stepCount = toolCount + thinkingCount;
 
@@ -206,6 +228,7 @@ function formatQuietTurnLabel(input: {
           label: `Working · ${phase}${phase.endsWith('…') ? '' : '…'}${suffix}`,
           toolCount,
           thinkingCount,
+          autoApprovalCount,
           stepCount,
         };
       }
@@ -215,6 +238,7 @@ function formatQuietTurnLabel(input: {
           label: `Working · Thinking…${suffix}`,
           toolCount,
           thinkingCount,
+          autoApprovalCount,
           stepCount,
         };
       }
@@ -224,13 +248,24 @@ function formatQuietTurnLabel(input: {
         label: `Working · ${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`,
         toolCount,
         thinkingCount,
+        autoApprovalCount,
+        stepCount,
+      };
+    }
+    if (thinkingCount > 0) {
+      return {
+        label: 'Working · Thinking…',
+        toolCount,
+        thinkingCount,
+        autoApprovalCount,
         stepCount,
       };
     }
     return {
-      label: 'Working · Thinking…',
+      label: planCount > 0 ? 'Working · Updating plan…' : 'Working…',
       toolCount,
       thinkingCount,
+      autoApprovalCount,
       stepCount,
     };
   }
@@ -243,19 +278,31 @@ function formatQuietTurnLabel(input: {
       : terminalEvent?.status === 'failed'
         ? 'Failed'
         : parsed.verb;
-  const stepsWord = stepCount === 1 ? 'step' : 'steps';
-  if (elapsed) {
+  if (stepCount > 0) {
+    const stepsWord = stepCount === 1 ? 'step' : 'steps';
     return {
-      label: `${verb} ${elapsed} · ${stepCount} ${stepsWord}`,
+      label: elapsed
+        ? `${verb} ${elapsed} · ${stepCount} ${stepsWord}`
+        : `${stepCount} ${stepsWord} hidden · Tap to inspect`,
       toolCount,
       thinkingCount,
+      autoApprovalCount,
       stepCount,
     };
   }
+  const detailText =
+    autoApprovalCount > 0 && planCount === 0 && changesCount === 0
+      ? `${autoApprovalCount} ${autoApprovalCount === 1 ? 'auto-approval' : 'auto-approvals'}`
+      : changesCount > 0 && planCount === 0 && autoApprovalCount === 0
+        ? 'Changes'
+        : planCount > 0 && changesCount === 0 && autoApprovalCount === 0
+          ? 'Plan'
+          : `${entries.length} ${entries.length === 1 ? 'detail' : 'details'}`;
   return {
-    label: `${stepCount} ${stepsWord} hidden · Tap to inspect`,
+    label: elapsed ? `${verb} ${elapsed} · ${detailText}` : `${detailText} hidden · Tap to inspect`,
     toolCount,
     thinkingCount,
+    autoApprovalCount,
     stepCount,
   };
 }
@@ -272,9 +319,9 @@ interface PendingQuietTurn {
 }
 
 /**
- * Collapse each assistant turn's hidden thinking + tool + work rows into a single crisp
- * `quiet-turn` pill. When `expandedQuietTurns` contains a turn's `turnKey`, its hidden
- * thinking & tool entries are expanded inline immediately beneath that pill.
+ * Collapse each assistant turn's hidden thinking + tool + checklist plan + changes + settled
+ * approval + work rows into a single crisp `quiet-turn` pill. When `expandedQuietTurns` contains
+ * a turn's `turnKey`, its hidden entries are expanded inline immediately beneath that pill.
  */
 export function buildQuietTimelineRows(
   rows: readonly NativeTimelineRow[],
@@ -283,11 +330,9 @@ export function buildQuietTimelineRows(
 ): Array<NativeTimelineRow | NativeQuietTurnItem> {
   const staged: Array<NativeTimelineRow | NativeQuietTurnItem | null> = [];
   let activeTurn: PendingQuietTurn | null = null;
+  let lastFinalizedTurn: PendingQuietTurn | null = null;
 
-  const finalizeTurn = () => {
-    if (!activeTurn) return;
-    const turn = activeTurn;
-    activeTurn = null;
+  const emitTurn = (turn: PendingQuietTurn) => {
     if (!turn.entries.length) return;
     const hasStreamingEntry = turn.entries.some(({ row, rowIndex }) => {
       if (row.entry.kind === 'thinking') return isThinkingRowStreaming(rows, rowIndex);
@@ -313,8 +358,18 @@ export function buildQuietTimelineRows(
       stepCount: summary.stepCount,
       toolCount: summary.toolCount,
       thinkingCount: summary.thinkingCount,
+      autoApprovalCount: summary.autoApprovalCount,
       entries: turn.entries.map((item) => item.row),
     };
+  };
+
+  const finalizeTurn = (): PendingQuietTurn | null => {
+    if (!activeTurn) return null;
+    const turn = activeTurn;
+    activeTurn = null;
+    if (!turn.entries.length) return null;
+    emitTurn(turn);
+    return turn;
   };
 
   for (let index = 0; index < rows.length; index += 1) {
@@ -327,7 +382,8 @@ export function buildQuietTimelineRows(
     const entry = row.entry;
     if (entry.kind === 'user') {
       // Keep steered user messages visible without splitting an active live turn;
-      // new turns settle via `turn.completed` / `session.closed` or a commandId/generation switch.
+      // clear lastFinalizedTurn so a late turn.changes never mutates an older pill across a prompt.
+      lastFinalizedTurn = null;
       staged.push(row);
       continue;
     }
@@ -336,13 +392,28 @@ export function buildQuietTimelineRows(
       if (activeTurn) {
         activeTurn.terminalEvent = entry.event;
         activeTurn.settled = true;
-        finalizeTurn();
+        lastFinalizedTurn = finalizeTurn() ?? lastFinalizedTurn;
       }
-      staged.push(row);
+      if (!isRoutineTurnCompletedStatus(entry)) {
+        staged.push(row);
+      }
       continue;
     }
 
     if (isHiddenQuietEntry(entry)) {
+      if (
+        !activeTurn &&
+        entry.kind === 'changes' &&
+        lastFinalizedTurn &&
+        lastFinalizedTurn.generation === entry.event.generation &&
+        (lastFinalizedTurn.commandId !== undefined
+          ? lastFinalizedTurn.commandId === entry.event.commandId
+          : entry.event.commandId === undefined)
+      ) {
+        lastFinalizedTurn.entries.push({ row, rowIndex: index });
+        emitTurn(lastFinalizedTurn);
+        continue;
+      }
       const switchedTurn =
         activeTurn &&
         (activeTurn.generation !== entry.event.generation ||
@@ -351,7 +422,7 @@ export function buildQuietTimelineRows(
             activeTurn.commandId !== entry.event.commandId));
       if (switchedTurn && activeTurn) {
         activeTurn.settled = true;
-        finalizeTurn();
+        lastFinalizedTurn = finalizeTurn() ?? lastFinalizedTurn;
       }
       let turn: PendingQuietTurn | null = activeTurn;
       if (!turn) {

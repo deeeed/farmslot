@@ -8,10 +8,14 @@ import {
   type ResourceReadResult,
 } from '../../src/client-cache/index.js';
 import {
+  isAutomaticApprovalResolution,
+  isRoutineTurnCompletedStatus,
+  isSettledNonDeniedApprovalResolution,
   nativeHistoryParams,
   nativeHistoryQuery,
   nativeObservationDependencies,
   nativeTimeline,
+  nativeTimelineRows,
   nativeWork,
   readNativeHistory,
   retainNativeMessages,
@@ -1001,4 +1005,156 @@ test('a journaled final tool correction updates the existing timeline card', () 
   assert.equal(rows.length, 1);
   assert.equal(rows[0].key, 1);
   assert.deepEqual(rows[0].event.tool?.diffs, corrected.tool?.diffs);
+});
+
+test('approval and status predicates distinguish automatic approvals, denials, questions, and terminal errors', () => {
+  const autoApproved: NativeSessionEvent = {
+    ...event(1, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-auto', title: 'Run ls' },
+    data: { automatic: true, decision: 'approve', approvalMode: 'bypass' },
+  };
+  const humanApproved: NativeSessionEvent = {
+    ...event(2, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-human', title: 'Run git status' },
+    response: { decision: 'approve' },
+  };
+  const humanDenied: NativeSessionEvent = {
+    ...event(3, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-deny', title: 'Run rm -rf' },
+    response: { decision: 'deny' },
+  };
+  const policyRejected: NativeSessionEvent = {
+    ...event(4, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-reject', title: 'Write /etc/hosts' },
+    data: { automatic: true, decision: 'reject' },
+  };
+  const answeredQuestion: NativeSessionEvent = {
+    ...event(5, ''),
+    type: 'approval.resolved',
+    request: {
+      id: 'req-q',
+      title: 'Pick target',
+      questions: [{ id: 'q1', prompt: 'Which target?', options: [{ label: 'A' }] }],
+    },
+    response: { answers: { q1: ['A'] } },
+  };
+  const routineDone: NativeSessionEvent = {
+    ...event(6, ''),
+    type: 'turn.completed',
+    status: 'completed',
+  };
+  const failedDone: NativeSessionEvent = {
+    ...event(7, ''),
+    type: 'turn.completed',
+    status: 'failed',
+  };
+  const interruptedDone: NativeSessionEvent = {
+    ...event(8, ''),
+    type: 'turn.completed',
+    status: 'interrupted',
+  };
+  const closedSession: NativeSessionEvent = {
+    ...event(9, ''),
+    type: 'session.closed',
+    status: 'completed',
+  };
+  const runnerError: NativeSessionEvent = {
+    ...event(10, 'Runner crashed'),
+    type: 'error',
+  };
+  const escalatedResolution: NativeSessionEvent = {
+    ...event(11, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-esc', kind: 'approval', title: 'Escalated command' },
+    data: { decision: 'escalate' },
+  };
+
+  const entries = nativeTimeline([
+    autoApproved,
+    humanApproved,
+    humanDenied,
+    policyRejected,
+    answeredQuestion,
+    routineDone,
+    failedDone,
+    interruptedDone,
+    closedSession,
+    runnerError,
+    escalatedResolution,
+  ]);
+
+  assert.equal(isAutomaticApprovalResolution(entries[0]!), true);
+  assert.equal(isAutomaticApprovalResolution(entries[1]!), false);
+  assert.equal(isAutomaticApprovalResolution(entries[2]!), false);
+  assert.equal(isAutomaticApprovalResolution(entries[3]!), false);
+  assert.equal(isAutomaticApprovalResolution(entries[4]!), false);
+  assert.equal(isAutomaticApprovalResolution(entries[10]!), false);
+
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[0]!), true);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[1]!), true);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[2]!), false);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[3]!), false);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[4]!), false);
+  assert.equal(isSettledNonDeniedApprovalResolution(entries[10]!), false);
+
+  assert.equal(isRoutineTurnCompletedStatus(entries[5]!), true);
+  assert.equal(isRoutineTurnCompletedStatus(entries[6]!), false);
+  assert.equal(isRoutineTurnCompletedStatus(entries[7]!), false);
+  assert.equal(isRoutineTurnCompletedStatus(entries[8]!), false);
+  assert.equal(isRoutineTurnCompletedStatus(entries[9]!), false);
+});
+
+test('nativeTimelineRows folds automatic bypass approvals inside the work fold without inflating tool counts', () => {
+  const at = (sequence: number, extra: Partial<NativeSessionEvent>): NativeSessionEvent => ({
+    ...event(sequence, ''),
+    at: new Date(Date.UTC(2026, 10, 1, 10, 0, sequence * 2)).toISOString(),
+    ...extra,
+  });
+  const events: NativeSessionEvent[] = [
+    at(1, { type: 'command.submitted', text: 'Check fleet' }),
+    at(2, {
+      type: 'tool.started',
+      nativeId: 't1',
+      tool: { name: 'Read', kind: 'file-read', paths: ['a.ts'], status: 'in_progress' },
+    }),
+    at(3, {
+      type: 'approval.resolved',
+      request: { id: 'a1', title: 'Read a.ts' },
+      data: { automatic: true, decision: 'approve', approvalMode: 'bypass' },
+    }),
+    at(4, {
+      type: 'tool.completed',
+      nativeId: 't1',
+      tool: { name: 'Read', kind: 'file-read', paths: ['a.ts'], status: 'completed' },
+    }),
+    at(5, {
+      type: 'approval.resolved',
+      request: { id: 'h1', title: 'Run git status' },
+      response: { decision: 'approve' },
+    }),
+    at(6, {
+      type: 'approval.resolved',
+      request: { id: 'd1', title: 'Run rm -rf' },
+      response: { decision: 'deny' },
+    }),
+    at(7, { type: 'text.delta', text: 'Done.' }),
+    at(8, { type: 'turn.completed', status: 'completed' }),
+  ];
+
+  const rows = nativeTimelineRows(nativeTimeline(events));
+  const work = rows.find((row) => row.kind === 'work');
+  assert.ok(work && work.kind === 'work');
+  assert.equal(work.label, 'Worked for 14s · 1 tool');
+  assert.deepEqual(work.tools, [2]);
+
+  const autoRow = rows.find((row) => row.kind === 'entry' && row.key === 3);
+  const humanRow = rows.find((row) => row.kind === 'entry' && row.key === 5);
+  const deniedRow = rows.find((row) => row.kind === 'entry' && row.key === 6);
+  assert.equal(autoRow?.kind === 'entry' && autoRow.fold, work.key);
+  assert.equal(humanRow?.kind === 'entry' && humanRow.fold, undefined);
+  assert.equal(deniedRow?.kind === 'entry' && deniedRow.fold, undefined);
 });

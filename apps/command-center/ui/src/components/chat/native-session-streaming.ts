@@ -8,6 +8,7 @@ import type {
   NativeTurnUsage,
 } from '@farmslot/protocol';
 import {
+  isAutomaticApprovalResolution,
   nativeThinkingBlock,
   type NativeTimelineEntry,
   type NativeTimelineRow,
@@ -360,14 +361,16 @@ function canGroupExploreRow(
 
 /**
  * Group consecutive completed `file-read` / `search` tool rows (length >= 2 within the same
- * fold/turn, excluding running or manually opened tools) into collapsible activity-group rows
- * and enrich work fold labels.
+ * fold/turn, excluding running or manually opened tools, and tolerating interleaved automatic
+ * approval resolutions when `collapseAutoApprovals` is enabled) into collapsible activity-group
+ * rows and enrich work fold labels.
  */
 export function buildNativeDisplayRows(
   rows: readonly NativeTimelineRow[],
-  options?: { expandedMessages?: ReadonlySet<string> },
+  options?: { expandedMessages?: ReadonlySet<string>; collapseAutoApprovals?: boolean },
 ): NativeDisplayRow[] {
   const expandedMessages = options?.expandedMessages;
+  const collapseAutoApprovals = options?.collapseAutoApprovals !== false;
   const toolByKey = new Map<number, NativeSessionTool | undefined>();
   for (const row of rows) {
     if (row.kind === 'entry' && row.entry.kind === 'tool') {
@@ -393,22 +396,46 @@ export function buildNativeDisplayRows(
       const run: Array<{ row: Extract<NativeTimelineRow, { kind: 'entry' }>; rowIndex: number }> = [
         { row, rowIndex: index },
       ];
+      const pendingAutoApprovals: Array<{
+        row: Extract<NativeTimelineRow, { kind: 'entry' }>;
+        rowIndex: number;
+      }> = [];
+      let exploreCount = 1;
       let next = index + 1;
+      let lastExploreNext = next;
       while (next < rows.length) {
         const candidate = rows[next];
         if (
           candidate.kind !== 'entry' ||
           candidate.fold !== row.fold ||
-          !sameTurn(row.entry.event, candidate.entry.event) ||
-          !canGroupExploreRow(candidate, expandedMessages)
+          !sameTurn(row.entry.event, candidate.entry.event)
         ) {
           break;
         }
-        run.push({ row: candidate, rowIndex: next });
-        next++;
+        if (canGroupExploreRow(candidate, expandedMessages)) {
+          if (pendingAutoApprovals.length) {
+            run.push(...pendingAutoApprovals);
+            pendingAutoApprovals.length = 0;
+          }
+          run.push({ row: candidate, rowIndex: next });
+          exploreCount++;
+          next++;
+          lastExploreNext = next;
+          continue;
+        }
+        if (collapseAutoApprovals && isAutomaticApprovalResolution(candidate.entry)) {
+          pendingAutoApprovals.push({ row: candidate, rowIndex: next });
+          next++;
+          continue;
+        }
+        break;
       }
-      if (run.length >= 2) {
-        const summary = nativeActivityGroupSummary(run.map((item) => item.row.entry.event.tool));
+      if (exploreCount >= 2) {
+        const summary = nativeActivityGroupSummary(
+          run
+            .filter((item) => item.row.entry.kind === 'tool')
+            .map((item) => item.row.entry.event.tool),
+        );
         if (summary) {
           display.push({
             kind: 'activity-group',
@@ -417,7 +444,7 @@ export function buildNativeDisplayRows(
             summary,
             entries: run,
           });
-          index = next;
+          index = lastExploreNext;
           continue;
         }
       }
