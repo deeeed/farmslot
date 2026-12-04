@@ -36,6 +36,7 @@ import {
   packEntryLinkTarget,
 } from '@farmslot/protocol/node/pack-portability';
 import {
+  effectiveSlotMode,
   ORCHESTRATOR_TASK_DIR,
   parseProjectRequires,
   scaffoldRequiredFiles,
@@ -60,6 +61,7 @@ import {
   registerSlot,
   writePool,
 } from './pool-config.js';
+import { resolveProjectSlotSizing } from './slot-sizing.js';
 import {
   initWorkspaceState,
   readState,
@@ -88,6 +90,10 @@ export interface ProjectAddOptions {
   noSetup?: boolean;
   /** Limit the add/repair to these project names or pack short names. */
   projects?: string[];
+  /** Override slot counts per project: `<N>` (single project) or `<project=N>` (`1..32`). */
+  slots?: string[];
+  /** Limit initially enabled slots per project: `<N>` or `<project=N>` (`0..slots`); extra slots get `enabled: false`. */
+  activeSlots?: string[];
   /** Existing checkouts registered as slot 1 of the project whose repo_url their origin tracks. */
   adopt?: string[];
   /** Local checkout new slot clones borrow objects from (`--reference-if-able --dissociate`). */
@@ -959,6 +965,15 @@ function numericResourcePort(
   return typeof port === 'number' ? port : null;
 }
 
+function isSlotDisabled(slot: { enabled?: boolean; mode?: string } | undefined): boolean {
+  if (!slot) return false;
+  const mode =
+    slot.mode === 'dispatch' || slot.mode === 'custom' || slot.mode === 'disabled'
+      ? slot.mode
+      : undefined;
+  return effectiveSlotMode({ enabled: slot.enabled, mode }) === 'disabled';
+}
+
 function writeBaselineRuntimeContext(
   ws: Workspace,
   registered: RegisteredProject,
@@ -1158,7 +1173,19 @@ function projectAddLocked(
   if (!pack) {
     throw new AddError(`invalid pack at ${packDir}:\n  - ${errors.join('\n  - ')}`);
   }
-  const selectedPack = filterPackProjects(pack, options.projects);
+  const filteredPack = filterPackProjects(pack, options.projects);
+  const slotSizing = resolveProjectSlotSizing(
+    filteredPack.projects,
+    { slots: options.slots, activeSlots: options.activeSlots },
+    (message) => new AddError(message),
+  );
+  const selectedPack: PackJson = {
+    ...filteredPack,
+    projects: filteredPack.projects.map((proj) => {
+      const sizing = slotSizing.get(projectName(proj));
+      return sizing ? { ...proj, slots: sizing.slots } : proj;
+    }),
+  };
   const reference = options.reference ? resolve(options.reference) : undefined;
   if (reference && !existsSync(join(reference, '.git'))) {
     throw new AddError(`--reference ${reference}: not a git checkout`);
@@ -1265,10 +1292,12 @@ function projectAddLocked(
       // Before fixture sync, so slots receive the scaffolded files.
       scaffoldProjectFiles(registered.name, ws, progress);
       const adoptedRepo = adopted.get(registered.name);
+      const activeSlots = slotSizing.get(registered.name)?.activeSlots ?? registered.slots;
 
       for (let n = 1; n <= registered.slots; n++) {
         const slotId = `${pool.machine}-${registered.short}-${n}`;
         const session = `${registered.short}-${n}`;
+        const slotInitiallyDisabled = n > activeSlots;
 
         // Conflicts were already rejected by the pre-pass above; here `existing`
         // is this project's own slot (re-add/repair) or absent.
@@ -1313,6 +1342,7 @@ function projectAddLocked(
             id: slotId,
             project: registered.name,
             platform: registered.platform,
+            ...(slotInitiallyDisabled ? { enabled: false } : {}),
             repo: repoPath,
             session,
             branch: registered.defaultBranch,
@@ -1323,7 +1353,12 @@ function projectAddLocked(
           });
           if (added) {
             writePool(poolPath, pool);
-            progress.step({ label: `slot ${slotId} registered`, detail: state.pool_file });
+            progress.step({
+              label: slotInitiallyDisabled
+                ? `slot ${slotId} registered (disabled)`
+                : `slot ${slotId} registered`,
+              detail: state.pool_file,
+            });
           } else if (existing) {
             // Backfill platform resources missing on slots created before
             // defaultResources existed. Merge-only: user-edited values win.
@@ -1347,48 +1382,63 @@ function projectAddLocked(
             }
           }
 
-          // Existing lifecycle scripts own fixtures and hook expansion; never
-          // reimplement them. `--no-setup` stops before build/preflight so teams
-          // can register farms quickly and prepare one project later.
-          run('bash', ['scripts/sync-fixtures.sh', '--slot', slotId], {
-            cwd: ws.farmslotDir,
-            env: lifecycleEnvironment(ws, state),
-            stdio: childStdio(progress),
-          });
-          progress.step({ label: `slot ${slotId} fixtures synced` });
           const slot = pool.slots.find((s) => s.id === slotId);
-          writeBaselineRuntimeContext(
-            ws,
-            registered,
-            slotId,
-            pool.machine,
-            repoPath,
-            numericResourcePort(slot, 'dev-server'),
-            numericResourcePort(slot, 'dev-server', 'metro_port'),
-            progress,
-          );
-          if (options.noSetup) {
-            progress.info(`slot ${slotId} setup/preflight deferred (--no-setup)`);
+          if (isSlotDisabled(slot)) {
+            writeBaselineRuntimeContext(
+              ws,
+              registered,
+              slotId,
+              pool.machine,
+              repoPath,
+              numericResourcePort(slot, 'dev-server'),
+              numericResourcePort(slot, 'dev-server', 'metro_port'),
+              progress,
+            );
+            progress.info(`slot ${slotId} disabled — skipped fixtures/setup/preflight`);
           } else {
-            run('bash', ['scripts/setup-slot.sh', slotId, registered.defaultBranch], {
+            // Existing lifecycle scripts own fixtures and hook expansion; never
+            // reimplement them. `--no-setup` stops before build/preflight so teams
+            // can register farms quickly and prepare one project later.
+            run('bash', ['scripts/sync-fixtures.sh', '--slot', slotId], {
               cwd: ws.farmslotDir,
               env: lifecycleEnvironment(ws, state),
               stdio: childStdio(progress),
             });
-            progress.step({ label: `slot ${slotId} setup complete` });
-
-            if (registered.preflight) {
-              run('bash', ['scripts/run-project-hook.sh', slotId, 'preflight'], {
+            progress.step({ label: `slot ${slotId} fixtures synced` });
+            writeBaselineRuntimeContext(
+              ws,
+              registered,
+              slotId,
+              pool.machine,
+              repoPath,
+              numericResourcePort(slot, 'dev-server'),
+              numericResourcePort(slot, 'dev-server', 'metro_port'),
+              progress,
+            );
+            if (options.noSetup) {
+              progress.info(`slot ${slotId} setup/preflight deferred (--no-setup)`);
+            } else {
+              run('bash', ['scripts/setup-slot.sh', slotId, registered.defaultBranch], {
                 cwd: ws.farmslotDir,
                 env: lifecycleEnvironment(ws, state),
                 stdio: childStdio(progress),
               });
-              progress.step({ label: `slot ${slotId} preflight hook ran` });
+              progress.step({ label: `slot ${slotId} setup complete` });
+
+              if (registered.preflight) {
+                run('bash', ['scripts/run-project-hook.sh', slotId, 'preflight'], {
+                  cwd: ws.farmslotDir,
+                  env: lifecycleEnvironment(ws, state),
+                  stdio: childStdio(progress),
+                });
+                progress.step({ label: `slot ${slotId} preflight hook ran` });
+              }
             }
           }
         }
 
-        if (!options.noSetup) {
+        const currentSlot = pool.slots.find((s) => s.id === slotId);
+        if (!options.noSetup && !isSlotDisabled(currentSlot)) {
           run('bash', ['scripts/preflight-slot.sh', slotId], {
             cwd: ws.farmslotDir,
             env: lifecycleEnvironment(ws, state),
