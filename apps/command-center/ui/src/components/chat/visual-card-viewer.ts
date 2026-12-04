@@ -80,6 +80,10 @@ export class VisualCardViewerElement extends LitElement {
     event: MouseEvent,
     link: InteractiveCardLink,
   ) => void;
+  /** When true, skips the inline card wrapper and opens straight into the fullscreen modal. */
+  @property({ type: Boolean }) modalOnly = false;
+  @property({ attribute: false }) onCloseModal?: () => void;
+  @property({ attribute: false }) onJumpToMessage?: () => void;
 
   @state() private frameHeight = VISUAL_CARD_DEFAULT_HEIGHT;
   @state() private annotateMode = false;
@@ -573,16 +577,18 @@ export class VisualCardViewerElement extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has('card') || changed.has('cardKey')) {
+    if (changed.has('card') || changed.has('cardKey') || changed.has('modalOnly')) {
       const nextIdentity = this.currentIdentity();
       if (nextIdentity !== this.seededIdentity) {
         this.seededIdentity = nextIdentity;
         this.frameHeight = clampVisualCardHeight(this.card?.height ?? VISUAL_CARD_DEFAULT_HEIGHT);
         this.annotateMode = false;
-        this.expanded = false;
+        this.expanded = this.modalOnly;
         this.pendingSelection = null;
         this.pendingNote = '';
         this.annotations = [];
+      } else if (this.modalOnly && !this.expanded) {
+        this.expanded = true;
       }
     }
   }
@@ -647,6 +653,7 @@ export class VisualCardViewerElement extends LitElement {
     if (trigger && typeof trigger.focus === 'function') {
       trigger.focus();
     }
+    this.onCloseModal?.();
   }
 
   private pinPendingAnnotation(): void {
@@ -870,6 +877,16 @@ export class VisualCardViewerElement extends LitElement {
               : nothing}
           </div>
           <div class="header-controls">
+            ${this.onJumpToMessage
+              ? html`<button
+                  type="button"
+                  class="btn btn--ghost"
+                  data-testid="visual-card-modal-jump"
+                  @click=${() => this.onJumpToMessage?.()}
+                >
+                  Jump to message
+                </button>`
+              : nothing}
             ${card.annotatable
               ? html`<button
                   type="button"
@@ -919,6 +936,9 @@ export class VisualCardViewerElement extends LitElement {
   override render() {
     const card = this.card;
     if (!card) return nothing;
+    if (this.modalOnly) {
+      return this.renderExpandedModal(card);
+    }
     const summaryText = card.summary ?? card.detail;
     const receiptBadge =
       this.receipt?.phase === 'submitted'

@@ -879,6 +879,11 @@ export const RESOURCE_QUERY_DEFINITIONS = {
     timeoutMs: 10_000,
     dependencies: () => [copilotRuntimeKey],
   },
+  [Methods.COPILOT_ARTIFACTS_LIST]: {
+    ...domainDefinition,
+    timeoutMs: 10_000,
+    dependencies: () => [copilotRuntimeKey],
+  },
   [Methods.CHAT_CONTEXT]: {
     ...domainDefinition,
     dependencies: () => [

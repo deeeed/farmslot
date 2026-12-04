@@ -13,6 +13,9 @@ export const CopilotRuntimeMethods = {
   memoryGet: Methods.COPILOT_MEMORY_GET,
   memorySet: Methods.COPILOT_MEMORY_SET,
   memoryAppend: Methods.COPILOT_MEMORY_APPEND,
+  artifactsList: Methods.COPILOT_ARTIFACTS_LIST,
+  artifactsGet: Methods.COPILOT_ARTIFACTS_GET,
+  artifactsRegister: Methods.COPILOT_ARTIFACTS_REGISTER,
 } as const;
 
 /** Maximum UTF-8 byte length accepted for a custom Co-Pilot SOUL.md file. */

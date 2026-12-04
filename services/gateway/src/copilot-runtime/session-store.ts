@@ -5,6 +5,8 @@ import path from 'node:path';
 import type { CopilotDangerousConfirmation, CopilotRuntimeSession } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
+
 export interface PersistedPendingRollover {
   fromSessionId: string;
   successorSessionId: string;
@@ -139,9 +141,11 @@ export class CopilotRuntimeStore {
 
   constructor(home?: string) {
     this.dir =
-      home === undefined
-        ? currentFarmPaths('gateway').state.copilotRuntime
-        : path.join(home, 'copilot-runtime');
+      home !== undefined
+        ? path.join(home, 'copilot-runtime')
+        : !process.env.FARMSLOT_HOME && isGatewayTestProcess(process.env, process.argv)
+          ? isolatedTestPath('farmslot-test-copilot-runtime')
+          : currentFarmPaths('gateway').state.copilotRuntime;
     this.sessionPath = path.join(this.dir, 'session.json');
     this.auditPath = path.join(this.dir, 'audit.jsonl');
     this.rawTranscriptPath = path.join(this.dir, 'tmux-transcript.log');

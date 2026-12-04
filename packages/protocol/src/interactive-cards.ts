@@ -10,6 +10,8 @@ const MAX_TITLE_CHARS = 200;
 export const MAX_VISUAL_TITLE_CHARS = 160;
 export const MAX_VISUAL_SUMMARY_CHARS = 400;
 export const MAX_VISUAL_HTML_BYTES = 131_072;
+export const MAX_PERSISTED_CHAT_ARTIFACTS = 30;
+export const MAX_STANDALONE_HTML_ARTIFACT_BYTES = 2 * 1024 * 1024;
 export const MIN_VISUAL_HEIGHT = 180;
 export const MAX_VISUAL_HEIGHT = 900;
 const MAX_DETAIL_CHARS = 1_000;
@@ -330,6 +332,75 @@ export interface InteractiveVisualCard extends InteractiveCardEnvelope {
   html: string;
   height?: number;
   annotatable: boolean;
+}
+
+export type ChatArtifactKind = 'visual' | 'html';
+
+export type ChatArtifactSourceKind = 'chat-visual' | 'run-report' | 'registered-html';
+
+/** Lightweight metadata returned by `copilot.artifacts.list`; never exposes raw host filesystem paths. */
+export interface PersistedChatArtifactSummary {
+  id: string;
+  kind: ChatArtifactKind;
+  title: string;
+  summary?: string;
+  createdAt: string;
+  updatedAt: string;
+  byteLength: number;
+  sourceKind: ChatArtifactSourceKind;
+  sessionId?: string;
+  entryKey?: number;
+  cardIndex?: number;
+  cardId?: string;
+  runId?: string;
+  /** Safe relative artifact path inside a retained run bundle (e.g. `artifacts/report.html`). */
+  reportPath?: string;
+  bundleDigest?: string;
+  annotatable?: boolean;
+  height?: number;
+  /** Authenticated read-only gateway HTTP path (`/api/copilot-artifact?id=<opaque-id>`). */
+  httpPath: string;
+}
+
+/** Full persisted artifact payload returned by `copilot.artifacts.get`. */
+export interface PersistedChatArtifactRecord extends PersistedChatArtifactSummary {
+  html: string;
+  card?: InteractiveVisualCard;
+}
+
+export interface CopilotArtifactsListParams {
+  limit?: number;
+  kind?: ChatArtifactKind;
+}
+
+export interface CopilotArtifactsListResult {
+  artifacts: PersistedChatArtifactSummary[];
+  maxItems: number;
+}
+
+export interface CopilotArtifactsGetParams {
+  id: string;
+}
+
+export interface CopilotArtifactsGetResult {
+  artifact: PersistedChatArtifactRecord;
+}
+
+export interface CopilotArtifactsRegisterParams {
+  title?: string;
+  summary?: string;
+  /** Allowlisted local `.html` file path (validated server-side with lstat/realpath; never echoed back). */
+  filePath?: string;
+  /** Retained run ID owning `artifactPath`. */
+  runId?: string;
+  /** Safe relative `.html` path within the retained run bundle (e.g. `artifacts/report.html`). */
+  artifactPath?: string;
+  bundleDigest?: string;
+}
+
+export interface CopilotArtifactsRegisterResult {
+  artifact: PersistedChatArtifactSummary;
+  created: boolean;
 }
 
 export type NativeInteractiveCard =

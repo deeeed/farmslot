@@ -60,6 +60,7 @@ import { checkDailyAutosave, ensureCopilotDirs } from './chat/chat-memory.js';
 import { getAllSessions, initChatStore } from './chat/chat-store.js';
 import { initCopilotObserver, routeEventToObserver } from './chat/copilot-observer.js';
 import { initCIMonitor } from './ci-monitor/service.js';
+import { serveCopilotArtifactRequest } from './copilot-runtime/artifact-http.js';
 import { initCopilotRuntime } from './copilot-runtime/controller.js';
 import { loadGatewayEnvFiles } from './core/env-loader.js';
 import { beginGatewayShutdown, isGatewayShuttingDown } from './core/gateway-shutdown.js';
@@ -776,7 +777,7 @@ async function main(): Promise<void> {
 
   const serveHttpResource = (
     res: ServerResponse,
-    resource: 'file' | 'run-artifact' | 'voice-transcribe',
+    resource: 'file' | 'run-artifact' | 'copilot-artifact' | 'voice-transcribe',
     serve: () => Promise<void>,
   ): void => {
     void serve().catch((err: unknown) => {
@@ -838,6 +839,14 @@ async function main(): Promise<void> {
       recordGatewayHttpRoute('http.run-artifact');
       serveHttpResource(res, 'run-artifact', () =>
         serveRunArtifactRequest(req, res, gatewayAuthRuntime),
+      );
+      return;
+    }
+    // Serve persisted visual & standalone HTML artifacts: GET /api/copilot-artifact?id=<opaque-id>
+    if (req.url === '/api/copilot-artifact' || req.url?.startsWith('/api/copilot-artifact?')) {
+      recordGatewayHttpRoute('http.copilot-artifact');
+      serveHttpResource(res, 'copilot-artifact', () =>
+        serveCopilotArtifactRequest(req, res, gatewayAuthRuntime),
       );
       return;
     }

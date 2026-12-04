@@ -1,0 +1,1 @@
+- Show rollover-persisted `Recent visuals & HTML` alongside `This session` in the native chat Artifacts drawer and open `visual` and `.html` items directly in a fullscreen sandboxed modal with secondary jump-to-message support.

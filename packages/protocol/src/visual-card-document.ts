@@ -1,6 +1,12 @@
 export const VISUAL_CARD_CSP_BASE =
   "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
 
+export const STANDALONE_HTML_SANDBOX_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';";
+
+export const STANDALONE_HTML_HTTP_CSP =
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
 export function buildVisualCardCsp(scriptNonce: string): string {
   return `default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}'; img-src data:; font-src data:;`;
 }
@@ -22,6 +28,12 @@ export interface BuildVisualCardSrcDocInput {
   annotatable?: boolean;
   /** Optional deterministic nonce for testing; defaults to a fresh cryptographic 128-bit hex nonce. */
   nonce?: string;
+}
+
+export interface BuildStandaloneHtmlSandboxSrcDocInput {
+  html: string;
+  title?: string;
+  theme?: VisualCardTheme;
 }
 
 export interface VisualCardAnnotation {
@@ -1016,6 +1028,184 @@ export function clampVisualCardHeight(
 ): number {
   if (!Number.isFinite(height)) return VISUAL_CARD_DEFAULT_HEIGHT;
   return Math.round(Math.min(max, Math.max(min, height)));
+}
+
+/**
+ * Strip `<base>` and `<meta http-equiv="Content-Security-Policy|Refresh">` directives from
+ * standalone HTML while preserving inline `<script>` and `<style>` blocks verbatim.
+ */
+function stripStandaloneUnsafeHeadTags(rawHtml: string): string {
+  const out: string[] = [];
+  const len = rawHtml.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = rawHtml.indexOf('<', i);
+    if (lt === -1) {
+      out.push(rawHtml.slice(i));
+      break;
+    }
+    if (lt > i) {
+      out.push(rawHtml.slice(i, lt));
+    }
+
+    if (rawHtml.startsWith('<!--', lt)) {
+      const commentEnd = rawHtml.indexOf('-->', lt + 4);
+      const end = commentEnd === -1 ? len : commentEnd + 3;
+      out.push(rawHtml.slice(lt, end));
+      i = end;
+      continue;
+    }
+
+    if (rawHtml[lt + 1] === '!' || rawHtml[lt + 1] === '?') {
+      const declEnd = rawHtml.indexOf('>', lt + 2);
+      const end = declEnd === -1 ? len : declEnd + 1;
+      out.push(rawHtml.slice(lt, end));
+      i = end;
+      continue;
+    }
+
+    const parsed = scanHtmlTag(rawHtml, lt);
+    if (!parsed) {
+      out.push('<');
+      i = lt + 1;
+      continue;
+    }
+
+    const lowerTag = parsed.tagName.toLowerCase();
+    // Preserve raw-text elements verbatim so JS/CSS string literals containing `<base>` or `<meta>` are untouched.
+    if (
+      (lowerTag === 'script' || lowerTag === 'style') &&
+      !parsed.isClosing &&
+      !parsed.isSelfClosing
+    ) {
+      const closeRe = new RegExp(`</${lowerTag}\\s*>`, 'gi');
+      closeRe.lastIndex = parsed.endIndex;
+      const closeMatch = closeRe.exec(rawHtml);
+      const end = closeMatch ? closeMatch.index + closeMatch[0].length : len;
+      out.push(rawHtml.slice(lt, end));
+      i = end;
+      continue;
+    }
+
+    if (lowerTag === 'base') {
+      i = parsed.endIndex;
+      continue;
+    }
+
+    if (lowerTag === 'meta' && !parsed.isClosing) {
+      const httpEquiv = parsed.attrs
+        .find((attr) => attr.name.toLowerCase() === 'http-equiv')
+        ?.value?.trim()
+        .toLowerCase();
+      if (
+        httpEquiv === 'content-security-policy' ||
+        httpEquiv === 'content-security-policy-report-only' ||
+        httpEquiv === 'refresh'
+      ) {
+        i = parsed.endIndex;
+        continue;
+      }
+    }
+
+    out.push(rawHtml.slice(lt, parsed.endIndex));
+    i = parsed.endIndex;
+  }
+
+  return out.join('');
+}
+
+function findFirstTopLevelTagEnd(rawHtml: string, targetTag: 'head' | 'html'): number {
+  const len = rawHtml.length;
+  let i = 0;
+  while (i < len) {
+    const lt = rawHtml.indexOf('<', i);
+    if (lt === -1) return -1;
+    if (rawHtml.startsWith('<!--', lt)) {
+      const commentEnd = rawHtml.indexOf('-->', lt + 4);
+      i = commentEnd === -1 ? len : commentEnd + 3;
+      continue;
+    }
+    if (rawHtml[lt + 1] === '!' || rawHtml[lt + 1] === '?') {
+      const declEnd = rawHtml.indexOf('>', lt + 2);
+      i = declEnd === -1 ? len : declEnd + 1;
+      continue;
+    }
+    const parsed = scanHtmlTag(rawHtml, lt);
+    if (!parsed) {
+      i = lt + 1;
+      continue;
+    }
+    const lowerTag = parsed.tagName.toLowerCase();
+    if (
+      (lowerTag === 'script' || lowerTag === 'style') &&
+      !parsed.isClosing &&
+      !parsed.isSelfClosing
+    ) {
+      const closeRe = new RegExp(`</${lowerTag}\\s*>`, 'gi');
+      closeRe.lastIndex = parsed.endIndex;
+      const closeMatch = closeRe.exec(rawHtml);
+      i = closeMatch ? closeMatch.index + closeMatch[0].length : len;
+      continue;
+    }
+    if (lowerTag === targetTag && !parsed.isClosing) {
+      return parsed.endIndex;
+    }
+    i = parsed.endIndex;
+  }
+  return -1;
+}
+
+/**
+ * Wrap a standalone `.html` viewer document (such as an eval comparison `report.html` or visual
+ * board) for offline fullscreen preview inside an opaque-origin `<iframe sandbox="allow-scripts">`
+ * or native WebView. Enforces inline-only JS/CSS with zero network access (`default-src 'none'`,
+ * `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`) and never enables
+ * `allow-same-origin`.
+ */
+export function buildStandaloneHtmlSandboxSrcDoc(
+  input: BuildStandaloneHtmlSandboxSrcDocInput,
+): string {
+  const theme: VisualCardTheme = input.theme === 'light' ? 'light' : 'dark';
+  const cleaned = stripStandaloneUnsafeHeadTags(input.html).trim();
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`;
+  const titleTag = input.title
+    ? `<title>${escapeHtmlAttr(sanitizeSingleLine(input.title))}</title>`
+    : '';
+
+  const headEnd = findFirstTopLevelTagEnd(cleaned, 'head');
+  if (headEnd !== -1) {
+    return `${cleaned.slice(0, headEnd)}\n<meta charset="utf-8">\n${cspMeta}\n${cleaned.slice(headEnd)}`;
+  }
+
+  const htmlEnd = findFirstTopLevelTagEnd(cleaned, 'html');
+  if (htmlEnd !== -1) {
+    const headBlock = [
+      '<head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+      cspMeta,
+      ...(titleTag ? [titleTag] : []),
+      '</head>',
+    ].join('\n');
+    return `${cleaned.slice(0, htmlEnd)}\n${headBlock}\n${cleaned.slice(htmlEnd)}`;
+  }
+
+  return [
+    '<!DOCTYPE html>',
+    `<html lang="en" data-fs-theme="${theme}">`,
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    cspMeta,
+    ...(titleTag ? [titleTag] : []),
+    `<style>${themeCssVariables(theme)}\n${BASE_VISUAL_STYLES}</style>`,
+    '</head>',
+    '<body>',
+    cleaned,
+    '</body>',
+    '</html>',
+  ].join('\n');
 }
 
 /**

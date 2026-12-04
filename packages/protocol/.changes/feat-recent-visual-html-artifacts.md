@@ -1,0 +1,1 @@
+- Add persisted recent visual and standalone `.html` chat artifact contracts (`copilot.artifacts.list`, `copilot.artifacts.get`, `copilot.artifacts.register`) and `buildStandaloneHtmlSandboxSrcDoc` enforcing offline inline-only CSP without `allow-same-origin`.

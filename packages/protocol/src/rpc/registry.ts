@@ -472,6 +472,9 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
+  COPILOT_ARTIFACTS_LIST: 'copilot.artifacts.list',
+  COPILOT_ARTIFACTS_GET: 'copilot.artifacts.get',
+  COPILOT_ARTIFACTS_REGISTER: 'copilot.artifacts.register',
 
   // Node Health
   NODE_HEALTH: 'node.health',

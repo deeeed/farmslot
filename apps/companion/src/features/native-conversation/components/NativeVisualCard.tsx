@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-nativ
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import {
+  buildStandaloneHtmlSandboxSrcDoc,
   buildVisualCardSrcDoc,
   clampVisualCardHeight,
   formatVisualAnnotationsPrompt,
@@ -42,6 +43,10 @@ export interface NativeVisualCardProps {
   onSendAnnotations?: (replyText: string, summary: string) => Promise<boolean> | boolean;
   onDismiss?: () => void;
   onNavigate?: (target: InteractiveCardTarget) => void;
+  /** When true, opens straight into the fullscreen WebView modal without inline card chrome. */
+  modalOnly?: boolean;
+  onCloseModal?: () => void;
+  onJumpToMessage?: () => void;
 }
 
 /** Strictly allow only the initial inline `about:blank` document (and in-document anchors). */
@@ -69,6 +74,9 @@ export function NativeVisualCard({
   onSendAnnotations,
   onDismiss,
   onNavigate,
+  modalOnly = false,
+  onCloseModal,
+  onJumpToMessage,
 }: NativeVisualCardProps) {
   const effectiveCardId = card.id || cardKey || 'visual-card';
   const cardIdentity = `${cardKey}::${JSON.stringify(card)}`;
@@ -78,7 +86,7 @@ export function NativeVisualCard({
     clampVisualCardHeight(card.height ?? VISUAL_CARD_DEFAULT_HEIGHT),
   );
   const [annotateMode, setAnnotateMode] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(modalOnly);
   const [pendingSelection, setPendingSelection] = useState<PendingVisualSelection | null>(null);
   const [pendingNote, setPendingNote] = useState('');
   const [annotations, setAnnotations] = useState<TrackedVisualAnnotation[]>([]);
@@ -98,11 +106,11 @@ export function NativeVisualCard({
     seededIdentityRef.current = cardIdentity;
     setFrameHeight(clampVisualCardHeight(card.height ?? VISUAL_CARD_DEFAULT_HEIGHT));
     setAnnotateMode(false);
-    setExpanded(false);
+    setExpanded(modalOnly);
     setPendingSelection(null);
     setPendingNote('');
     setAnnotations([]);
-  }, [cardIdentity, card.height]);
+  }, [cardIdentity, card.height, modalOnly]);
 
   const srcDoc = useMemo(
     () =>
@@ -362,6 +370,97 @@ export function NativeVisualCard({
     );
   };
 
+  const closeExpandedModal = () => {
+    setExpanded(false);
+    onCloseModal?.();
+  };
+
+  const renderFullscreenModal = () => (
+    <Modal
+      visible
+      animationType="slide"
+      presentationStyle="fullScreen"
+      onRequestClose={closeExpandedModal}
+    >
+      <View style={styles.modalRoot} testID={`companion-visual-modal-${cardKey}`}>
+        <View style={styles.modalHeader}>
+          <Text style={styles.title} numberOfLines={1}>
+            {card.title}
+          </Text>
+          <View style={styles.toolbarRow}>
+            {onJumpToMessage ? (
+              <Pressable
+                testID={`companion-visual-modal-jump-${cardKey}`}
+                accessibilityRole="button"
+                style={styles.ghostButton}
+                onPress={onJumpToMessage}
+              >
+                <Text style={styles.ghostButtonText}>Jump</Text>
+              </Pressable>
+            ) : null}
+            {card.annotatable ? (
+              <Pressable
+                testID={`companion-visual-modal-annotate-${cardKey}`}
+                accessibilityRole="button"
+                style={[styles.secondaryButton, annotateMode && styles.secondaryButtonActive]}
+                onPress={handleToggleAnnotate}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  {annotateMode ? 'Annotating' : 'Annotate'}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              testID={`companion-visual-modal-close-${cardKey}`}
+              accessibilityRole="button"
+              style={styles.ghostButton}
+              onPress={closeExpandedModal}
+            >
+              <Text style={styles.ghostButtonText}>Close</Text>
+            </Pressable>
+          </View>
+        </View>
+        <View style={[styles.modalWebViewWrap, annotateMode && styles.frameShellAnnotating]}>
+          {annotateMode ? (
+            <View style={styles.annotateBanner}>
+              <Text style={styles.annotateBannerText}>
+                Tap any element to pin feedback ({annotations.length} pinned)
+              </Text>
+            </View>
+          ) : null}
+          <WebView
+            ref={modalWebViewRef}
+            testID={`companion-visual-modal-webview-${cardKey}`}
+            source={{ html: srcDoc }}
+            // Route every URL through onShouldStartLoadWithRequest so none leaks to Linking.openURL.
+            originWhitelist={['*']}
+            javaScriptEnabled
+            allowFileAccess={false}
+            allowFileAccessFromFileURLs={false}
+            allowUniversalAccessFromFileURLs={false}
+            mixedContentMode="never"
+            setSupportMultipleWindows={false}
+            onShouldStartLoadWithRequest={(req) => isAllowedVisualWebViewUrl(req.url)}
+            onLoadEnd={() => syncWebViews(annotateMode, annotations, pendingSelection)}
+            onMessage={(event) => handleWebViewMessage(event, false)}
+            style={styles.modalWebView}
+          />
+        </View>
+        <ScrollView
+          style={styles.modalAnnotationsScroll}
+          contentContainerStyle={styles.modalAnnotationsContent}
+        >
+          {renderAnnotationControls('modal')}
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+
+  if (modalOnly) {
+    return expanded ? renderFullscreenModal() : null;
+  }
+
   const summaryText = card.summary ?? card.detail;
 
   return (
@@ -462,77 +561,92 @@ export function NativeVisualCard({
         </View>
       ) : null}
 
-      {expanded ? (
-        <Modal
-          visible
-          animationType="slide"
-          presentationStyle="fullScreen"
-          onRequestClose={() => setExpanded(false)}
-        >
-          <View style={styles.modalRoot} testID={`companion-visual-modal-${cardKey}`}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.title} numberOfLines={1}>
-                {card.title}
-              </Text>
-              <View style={styles.toolbarRow}>
-                {card.annotatable ? (
-                  <Pressable
-                    testID={`companion-visual-modal-annotate-${cardKey}`}
-                    accessibilityRole="button"
-                    style={[styles.secondaryButton, annotateMode && styles.secondaryButtonActive]}
-                    onPress={handleToggleAnnotate}
-                  >
-                    <Text style={styles.secondaryButtonText}>
-                      {annotateMode ? 'Annotating' : 'Annotate'}
-                    </Text>
-                  </Pressable>
-                ) : null}
-                <Pressable
-                  testID={`companion-visual-modal-close-${cardKey}`}
-                  accessibilityRole="button"
-                  style={styles.ghostButton}
-                  onPress={() => setExpanded(false)}
-                >
-                  <Text style={styles.ghostButtonText}>Close</Text>
-                </Pressable>
-              </View>
-            </View>
-            <View style={[styles.modalWebViewWrap, annotateMode && styles.frameShellAnnotating]}>
-              {annotateMode ? (
-                <View style={styles.annotateBanner}>
-                  <Text style={styles.annotateBannerText}>
-                    Tap any element to pin feedback ({annotations.length} pinned)
-                  </Text>
-                </View>
-              ) : null}
-              <WebView
-                ref={modalWebViewRef}
-                testID={`companion-visual-modal-webview-${cardKey}`}
-                source={{ html: srcDoc }}
-                // Route every URL through onShouldStartLoadWithRequest so none leaks to Linking.openURL.
-                originWhitelist={['*']}
-                javaScriptEnabled
-                allowFileAccess={false}
-                allowFileAccessFromFileURLs={false}
-                allowUniversalAccessFromFileURLs={false}
-                mixedContentMode="never"
-                setSupportMultipleWindows={false}
-                onShouldStartLoadWithRequest={(req) => isAllowedVisualWebViewUrl(req.url)}
-                onLoadEnd={() => syncWebViews(annotateMode, annotations, pendingSelection)}
-                onMessage={(event) => handleWebViewMessage(event, false)}
-                style={styles.modalWebView}
-              />
-            </View>
-            <ScrollView
-              style={styles.modalAnnotationsScroll}
-              contentContainerStyle={styles.modalAnnotationsContent}
-            >
-              {renderAnnotationControls('modal')}
-              {error ? <Text style={styles.errorText}>{error}</Text> : null}
-            </ScrollView>
-          </View>
-        </Modal>
-      ) : null}
+      {expanded ? renderFullscreenModal() : null}
     </View>
+  );
+}
+
+export interface StandaloneHtmlArtifactModalProps {
+  visible: boolean;
+  artifactId: string;
+  title: string;
+  summary?: string;
+  html: string;
+  loading?: boolean;
+  error?: string;
+  onClose: () => void;
+}
+
+/**
+ * Fullscreen sandboxed WebView modal for standalone `.html` viewer artifacts (eval reports,
+ * boards). Reuses `react-native-webview` with `source={{ html }}` + `isAllowedVisualWebViewUrl`
+ * so zero new native dependencies are required and all external navigation is blocked.
+ */
+export function StandaloneHtmlArtifactModal({
+  visible,
+  artifactId,
+  title,
+  summary,
+  html,
+  loading = false,
+  error = '',
+  onClose,
+}: StandaloneHtmlArtifactModalProps) {
+  const srcDoc = useMemo(
+    () => (html ? buildStandaloneHtmlSandboxSrcDoc({ html, title, theme: 'dark' }) : ''),
+    [html, title],
+  );
+  if (!visible) return null;
+  return (
+    <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <View style={styles.modalRoot} testID={`companion-html-modal-${artifactId}`}>
+        <View style={styles.modalHeader}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.title} numberOfLines={1}>
+              {title}
+            </Text>
+            {summary ? (
+              <Text style={styles.summary} numberOfLines={1}>
+                {summary}
+              </Text>
+            ) : null}
+          </View>
+          <Pressable
+            testID={`companion-html-modal-close-${artifactId}`}
+            accessibilityRole="button"
+            style={styles.ghostButton}
+            onPress={onClose}
+          >
+            <Text style={styles.ghostButtonText}>Close</Text>
+          </Pressable>
+        </View>
+        {error ? (
+          <View style={{ padding: 16 }}>
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : loading ? (
+          <View style={{ padding: 16 }}>
+            <Text style={styles.summary}>Loading artifact…</Text>
+          </View>
+        ) : (
+          <View style={styles.modalWebViewWrap}>
+            <WebView
+              testID={`companion-html-modal-webview-${artifactId}`}
+              source={{ html: srcDoc }}
+              // Route every URL through onShouldStartLoadWithRequest so none leaks to Linking.openURL.
+              originWhitelist={['*']}
+              javaScriptEnabled
+              allowFileAccess={false}
+              allowFileAccessFromFileURLs={false}
+              allowUniversalAccessFromFileURLs={false}
+              mixedContentMode="never"
+              setSupportMultipleWindows={false}
+              onShouldStartLoadWithRequest={(req) => isAllowedVisualWebViewUrl(req.url)}
+              style={styles.modalWebView}
+            />
+          </View>
+        )}
+      </View>
+    </Modal>
   );
 }

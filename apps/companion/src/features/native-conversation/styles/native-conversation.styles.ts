@@ -785,7 +785,33 @@ export const nativeStyles = StyleSheet.create({
     gap: spacing.sm,
   },
   artifactsSheetList: {
+    gap: spacing.md,
+  },
+  artifactsSection: {
     gap: spacing.sm,
+  },
+  artifactsSectionHeading: {
+    color: colors.textMuted,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  artifactRowWrap: {
+    gap: 4,
+  },
+  artifactJumpButton: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: colors.bgCardHover,
+  },
+  artifactJumpButtonText: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
   },
   artifactRow: {
     padding: spacing.md,

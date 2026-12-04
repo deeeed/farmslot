@@ -6,6 +6,7 @@ import {
   type ArtifactRef,
   FLOW_WORKER_REPORT_ARTIFACTS,
   isTerminalRunStatus,
+  MAX_STANDALONE_HTML_ARTIFACT_BYTES,
   PipelineSteps,
   RecordedEvidenceReadError,
   type Run,
@@ -22,6 +23,7 @@ import {
   waitForRunBundleQueueTurn,
 } from '@farmslot/run-bundle';
 
+import { getCopilotRuntime } from '../copilot-runtime/controller.js';
 import { GATEWAY_OWNED_DIFF_ARTIFACT_PATHS } from '../core/artifact-copy-policy.js';
 import { failedBeforeWorkerLaunch } from '../run-lifecycle/pre-worker-failure.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
@@ -388,13 +390,15 @@ async function captureRunOutputNow(
     ),
   ];
   let report: ArtifactRef | undefined;
+  let reportContent: string | undefined;
   for (const candidate of candidates) {
-    if (
-      candidate &&
-      (await readFile(path.join(path.dirname(taskFile), candidate.path), 'utf8')).trim()
-    ) {
-      report = candidate;
-      break;
+    if (candidate) {
+      const text = await readFile(path.join(path.dirname(taskFile), candidate.path), 'utf8');
+      if (text.trim()) {
+        report = candidate;
+        reportContent = text;
+        break;
+      }
     }
   }
   const current = getRun(runId);
@@ -415,6 +419,7 @@ async function captureRunOutputNow(
     manifestDigest: outputManifestDigest(artifacts),
     ...(report ? { reportPath: report.path } : {}),
   };
+  let committedRef: RunOutput['artifactBundle'];
   const retained = await timeCompletePhase('capture.retain', () =>
     retainCapturedRunArtifacts({
       run: { ...current, output },
@@ -423,6 +428,7 @@ async function captureRunOutputNow(
       manifestDigest: output.manifestDigest,
       releaseStagingMedia: true,
       commit: async (ref, missingData) => {
+        committedRef = ref;
         const latest = getRun(runId);
         if (
           !latest ||
@@ -463,6 +469,28 @@ async function captureRunOutputNow(
     });
     if (missing.length)
       throw new Error(`Final result artifacts were not retained: ${missing.join(', ')}`);
+  }
+  if (
+    !process.env.FARMSLOT_SANDBOX_HOME &&
+    purpose === 'snapshot' &&
+    output.workerFinished &&
+    report &&
+    /\.html$/i.test(report.path) &&
+    reportContent !== undefined
+  ) {
+    const byteLength = Buffer.byteLength(reportContent, 'utf8');
+    if (byteLength <= MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
+      await getCopilotRuntime().linkRunHtmlReport({
+        runId,
+        reportPath: report.path,
+        ...(committedRef?.bundleDigest ? { bundleDigest: committedRef.bundleDigest } : {}),
+        ...(current.ticketOrPr
+          ? { title: `${current.ticketOrPr} · ${path.basename(report.path)}` }
+          : {}),
+        html: reportContent,
+        byteLength,
+      });
+    }
   }
   console.info(
     `[output] ${runId} acquisition scan: files=${retained.acquisitionScan.fileCount} settledDirs=${retained.acquisitionScan.settledDirs} durationMs=${retained.acquisitionScan.durationMs.toFixed(1)}`,

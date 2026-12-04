@@ -69,6 +69,9 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `config.templateOptions`                | admin                |                                                                                    |
 | `config.templatePreview`                | admin                |                                                                                    |
 | `config.templates`                      | admin                |                                                                                    |
+| `copilot.artifacts.get`                 | admin                |                                                                                    |
+| `copilot.artifacts.list`                | admin                |                                                                                    |
+| `copilot.artifacts.register`            | admin                |                                                                                    |
 | `copilot.configure`                     | admin                |                                                                                    |
 | `copilot.formatInstruction`             | admin                |                                                                                    |
 | `copilot.memory.append`                 | admin                |                                                                                    |

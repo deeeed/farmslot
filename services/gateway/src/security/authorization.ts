@@ -44,7 +44,12 @@ export function authorizeGatewayHttp(
   return authorizeGatewayIngress(runtime, session, { kind: 'http', resource });
 }
 
-export type GatewayHttpResource = 'file' | 'run-artifact' | 'metrics' | 'voice-transcribe';
+export type GatewayHttpResource =
+  | 'file'
+  | 'run-artifact'
+  | 'copilot-artifact'
+  | 'metrics'
+  | 'voice-transcribe';
 
 type GatewayIngressRequest =
   | { kind: 'method'; method: string }

@@ -7,6 +7,12 @@ import {
   observeExistingNativeHost,
 } from '@farmslot/agent-runtime/native';
 import {
+  type CopilotArtifactsGetParams,
+  type CopilotArtifactsGetResult,
+  type CopilotArtifactsListParams,
+  type CopilotArtifactsListResult,
+  type CopilotArtifactsRegisterParams,
+  type CopilotArtifactsRegisterResult,
   type CopilotCheckoutIdentity,
   type CopilotConfigureParams,
   type CopilotConfigureResult,
@@ -50,6 +56,7 @@ import { getAllRuns } from '../runs/store.js';
 import { requireGenerationZeroOwner } from '../security/native-node.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
+import { CopilotArtifactsStore, type LinkRunHtmlReportInput } from './artifacts-store.js';
 import {
   assertDangerousConfirmation,
   COPILOT_DANGEROUS_TYPED_PHRASE,
@@ -136,6 +143,7 @@ function configuredOwner(): string {
 }
 export interface CopilotRuntimeControllerOptions {
   store?: CopilotRuntimeStore;
+  artifactsStore?: CopilotArtifactsStore;
   /** Legacy detection and explicit stop only. Never launches or reads a TUI. */
   tmux?: Pick<CopilotTmuxAdapter, 'listCandidates' | 'kill'>;
   native?: CopilotNative;
@@ -158,6 +166,7 @@ export interface CopilotRuntimeControllerOptions {
 /** Singleton launch policy only. The native host is the sole conversation writer. */
 export class CopilotRuntimeController {
   private readonly store: CopilotRuntimeStore;
+  private readonly artifactsStore: CopilotArtifactsStore;
   private readonly tmux: Pick<CopilotTmuxAdapter, 'listCandidates' | 'kill'>;
   private readonly native: CopilotNative;
   private readonly owner: () => string;
@@ -202,6 +211,10 @@ export class CopilotRuntimeController {
   private observedContextFill: NativeContextFillMetrics | null = null;
   private observedRecentEvents: NativeSessionEvent[] = [];
   private observedEventsTruncated = false;
+  private observedTurnBuffers = new Map<
+    string,
+    { firstSequence: number; text: string; lastAt: string }
+  >();
   private pendingHardRollover = false;
   private hardCompactionAttemptedForSessionId?: string;
 
@@ -216,6 +229,12 @@ export class CopilotRuntimeController {
 
   constructor(options: CopilotRuntimeControllerOptions = {}) {
     this.store = options.store ?? new CopilotRuntimeStore();
+    this.artifactsStore =
+      options.artifactsStore ??
+      CopilotArtifactsStore.forRuntimeStore(this.store, {
+        checkoutDir: () => this.checkout,
+        now: options.now,
+      });
     this.tmux = options.tmux ?? localCopilotTmuxAdapter;
     this.native = options.native ?? nativeSessionManager;
     this.owner = options.owner ?? configuredOwner;
@@ -1187,6 +1206,54 @@ export class CopilotRuntimeController {
       return { ...result, bootstrapRefreshed };
     });
   }
+  listArtifacts(params: CopilotArtifactsListParams = {}): Promise<CopilotArtifactsListResult> {
+    return this.artifactsStore.list(params);
+  }
+  getArtifact(params: CopilotArtifactsGetParams): Promise<CopilotArtifactsGetResult> {
+    return this.artifactsStore.get(params);
+  }
+  async registerArtifact(
+    params: CopilotArtifactsRegisterParams,
+    authorize: () => void = () => {},
+  ): Promise<CopilotArtifactsRegisterResult> {
+    authorize();
+    const result = await this.artifactsStore.register(params);
+    resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+    return result;
+  }
+  async linkRunHtmlReport(
+    input: LinkRunHtmlReportInput,
+  ): Promise<CopilotArtifactsRegisterResult | null> {
+    const result = await this.artifactsStore.linkRunHtmlReport(input);
+    if (result) {
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+    }
+    return result;
+  }
+  private async flushObservedTurnBuffer(
+    sessionId: string,
+    turnKey: string,
+    at?: string,
+  ): Promise<void> {
+    const entry = this.observedTurnBuffers.get(turnKey);
+    if (!entry) return;
+    this.observedTurnBuffers.delete(turnKey);
+    const recorded = await this.artifactsStore.indexVisualCardsFromAssistantText({
+      sessionId,
+      entryKey: entry.firstSequence,
+      text: entry.text,
+      at: at || entry.lastAt,
+    });
+    if (recorded.length > 0) {
+      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+    }
+  }
+  private async flushAllObservedTurnBuffers(sessionId: string, at?: string): Promise<void> {
+    const keys = [...this.observedTurnBuffers.keys()];
+    for (const key of keys) {
+      await this.flushObservedTurnBuffer(sessionId, key, at);
+    }
+  }
   private async refreshBootstrap(
     label: string,
   ): Promise<{ bootstrapRefreshed: boolean; checkout?: CopilotCheckoutIdentity }> {
@@ -1431,6 +1498,20 @@ export class CopilotRuntimeController {
       this.applyCommandObservation(observed);
       if (!this.initialized && session.status === 'running')
         session.reconnectedAt = this.timestamp();
+      if (
+        session.status === 'running' &&
+        this.native.read &&
+        this.persisted?.nativeOwnerPrincipalId &&
+        !this.disposed &&
+        !this.rollingOver &&
+        this.persisted.session.nativeSession?.sessionId === expected
+      ) {
+        await this.inspectOrPollSession(
+          this.persisted.nativeOwnerPrincipalId,
+          expected,
+          MAX_HYGIENE_READ_PAGES,
+        );
+      }
     } catch (error) {
       if (
         this.rollingOver ||
@@ -1719,6 +1800,29 @@ export class CopilotRuntimeController {
             this.observedLastActivityMs = Math.max(this.observedLastActivityMs ?? eventMs, eventMs);
           }
           this.observedRecentEvents.push(event);
+          const isInternalCommand =
+            event.commandId?.startsWith('copilot-bootstrap:') ||
+            event.commandId?.startsWith('copilot-compact:');
+          if (!isInternalCommand) {
+            const turnKey = event.turnId ?? event.commandId ?? 'default';
+            if (event.type === 'text.delta' && event.text) {
+              const existing = this.observedTurnBuffers.get(turnKey);
+              if (!existing) {
+                this.observedTurnBuffers.set(turnKey, {
+                  firstSequence: event.sequence,
+                  text: event.text,
+                  lastAt: event.at,
+                });
+              } else if (existing.text.length < 524_288) {
+                existing.text += event.text;
+                existing.lastAt = event.at;
+              }
+            } else if (event.type === 'turn.completed') {
+              await this.flushObservedTurnBuffer(sessionId, turnKey, event.at);
+            } else if (event.type === 'session.closed') {
+              await this.flushAllObservedTurnBuffers(sessionId, event.at);
+            }
+          }
         }
         if (this.observedRecentEvents.length > MAX_OBSERVED_RECENT_EVENTS) {
           this.observedEventsTruncated = true;
@@ -1892,6 +1996,7 @@ export class CopilotRuntimeController {
       session.status = 'stopped';
       session.terminalReason = `rollover: ${rolloverReason}`;
       session.updatedAt = rolledOverAt;
+      await this.flushAllObservedTurnBuffers(previousSessionId, rolledOverAt);
       this.resetObservedSession();
       await this.persist();
       await this.audit('rollover', {
@@ -1990,6 +2095,7 @@ export class CopilotRuntimeController {
     this.observedContextFill = null;
     this.observedRecentEvents = [];
     this.observedEventsTruncated = false;
+    this.observedTurnBuffers.clear();
     this.pendingHardRollover = false;
     this.hardCompactionAttemptedForSessionId = undefined;
   }

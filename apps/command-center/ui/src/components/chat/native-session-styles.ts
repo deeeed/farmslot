@@ -1313,6 +1313,91 @@ export const nativeSessionStyles = css`
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 8px;
   }
+  .artifacts-drawer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .artifacts-section-heading {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .artifacts-item-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .artifacts-item-jump {
+    align-self: flex-start;
+    padding: 2px 7px;
+    font-size: 10px;
+    border-radius: 4px;
+    border: 1px solid #323252;
+    background: transparent;
+    color: ${unsafeCSS(colors.textSecondary)};
+    cursor: pointer;
+  }
+  .artifacts-item-jump:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: ${unsafeCSS(colors.accent)};
+  }
+  .html-artifact-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    background: rgba(5, 5, 12, 0.86);
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+  .html-artifact-modal-dialog {
+    width: min(1200px, 96vw);
+    height: min(92vh, 960px);
+    background: ${unsafeCSS(colors.bgSurface)};
+    border: 1px solid #35355c;
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: grid;
+    grid-template-rows: auto minmax(260px, 1fr);
+    gap: 10px;
+    overflow: hidden;
+  }
+  .html-artifact-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .html-artifact-modal-title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+    flex-wrap: wrap;
+  }
+  .html-artifact-modal-title {
+    font-size: ${unsafeCSS(fonts.sizeMd)};
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .html-artifact-modal-iframe {
+    width: 100%;
+    height: 100%;
+    border: 1px solid #2b2b4a;
+    border-radius: 8px;
+    background: ${unsafeCSS(colors.bgBase)};
+  }
+  .html-artifact-modal-loading,
+  .html-artifact-modal-error {
+    padding: 16px;
+    font-size: ${unsafeCSS(fonts.sizeSm)};
+  }
+  .html-artifact-modal-error {
+    color: ${unsafeCSS(colors.statusFail)};
+  }
   .artifacts-drawer-item {
     display: flex;
     flex-direction: column;

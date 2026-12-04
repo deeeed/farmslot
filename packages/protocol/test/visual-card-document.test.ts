@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildStandaloneHtmlSandboxSrcDoc,
   buildVisualCardCsp,
   buildVisualCardSrcDoc,
   clampVisualCardHeight,
   formatVisualAnnotationsPrompt,
   parseVisualBridgeMessage,
+  STANDALONE_HTML_HTTP_CSP,
+  STANDALONE_HTML_SANDBOX_CSP,
   summarizeVisualAnnotations,
 } from '../src/visual-card-document.js';
 
@@ -232,4 +235,65 @@ test('formatVisualAnnotationsPrompt and summarizeVisualAnnotations produce canon
     formatVisualAnnotationsPrompt({ title: 'Empty', annotations: [] }),
     'Visual feedback — Empty',
   );
+});
+
+test('buildStandaloneHtmlSandboxSrcDoc enforces offline CSP with inline JS/CSS, strips unsafe head directives, and never adds allow-same-origin', () => {
+  const fullDoc = buildStandaloneHtmlSandboxSrcDoc({
+    title: 'Eval Report',
+    html: [
+      '<!DOCTYPE html>',
+      '<html>',
+      '<head>',
+      '<base href="https://evil.example/">',
+      '<meta http-equiv="Content-Security-Policy" content="default-src *">',
+      '<meta http-equiv="refresh" content="0;url=https://evil.example/redirect">',
+      '<style>body { color: #eee; }</style>',
+      '</head>',
+      '<body>',
+      '<h1>Comparison</h1>',
+      '<script>const tag = "<base href=\\"https://ignored.local\\">"; document.body.dataset.ready = tag;</script>',
+      '</body>',
+      '</html>',
+    ].join('\n'),
+  });
+
+  assert.ok(fullDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
+  assert.ok(fullDoc.includes("default-src 'none'"));
+  assert.ok(fullDoc.includes("script-src 'unsafe-inline'"));
+  assert.ok(fullDoc.includes("style-src 'unsafe-inline'"));
+  assert.ok(fullDoc.includes('img-src data:'));
+  assert.ok(fullDoc.includes('font-src data:'));
+  assert.ok(fullDoc.includes("connect-src 'none'"));
+  assert.ok(fullDoc.includes("form-action 'none'"));
+  assert.ok(fullDoc.includes("base-uri 'none'"));
+  assert.doesNotMatch(fullDoc, /allow-same-origin/i);
+  assert.doesNotMatch(fullDoc, /evil\.example/i);
+  assert.doesNotMatch(fullDoc, /http-equiv="refresh"/i);
+  // Preserves inline script/style blocks verbatim, including raw-text strings inside <script>.
+  assert.ok(fullDoc.includes('<style>body { color: #eee; }</style>'));
+  assert.ok(fullDoc.includes('const tag = "<base href=\\"https://ignored.local\\">"'));
+
+  // Wraps fragments cleanly with CSP and theme variables.
+  const fragmentDoc = buildStandaloneHtmlSandboxSrcDoc({
+    html: '<section id="board"><h2>Board</h2><script>window.__ok = 1;</script></section>',
+    title: 'Sprint Board',
+    theme: 'light',
+  });
+  assert.match(fragmentDoc, /^<!DOCTYPE html>/);
+  assert.ok(fragmentDoc.includes('data-fs-theme="light"'));
+  assert.ok(fragmentDoc.includes('<title>Sprint Board</title>'));
+  assert.ok(fragmentDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
+  assert.ok(fragmentDoc.includes('window.__ok = 1;'));
+
+  // Handles <html> without <head> by injecting a <head> with CSP right after <html>.
+  const noHeadDoc = buildStandaloneHtmlSandboxSrcDoc({
+    html: '<html><body><p>Hello</p></body></html>',
+  });
+  assert.ok(noHeadDoc.includes('<head>'));
+  assert.ok(noHeadDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
+
+  // HTTP CSP header contract matches sandbox allow-scripts without allow-same-origin.
+  assert.ok(STANDALONE_HTML_HTTP_CSP.includes('sandbox allow-scripts'));
+  assert.ok(STANDALONE_HTML_HTTP_CSP.includes("connect-src 'none'"));
+  assert.doesNotMatch(STANDALONE_HTML_HTTP_CSP, /allow-same-origin/i);
 });

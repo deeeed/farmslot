@@ -3,6 +3,7 @@ import {
   type InteractiveCardReceipt,
   type NativeInteractiveCard,
   parseInteractiveCards,
+  type PersistedChatArtifactSummary,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 
@@ -32,6 +33,7 @@ const ARTIFACT_KIND_LABELS: Record<string, string> = {
   media: 'Media',
   diff: 'Diff',
   visual: 'Visual',
+  html: 'HTML',
 };
 
 export function artifactKindLabel(kind: string): string {
@@ -173,4 +175,45 @@ export function extractConversationArtifacts(
     }
   }
   return items;
+}
+
+export interface MergedConversationArtifacts {
+  sessionItems: ConversationArtifactItem[];
+  recentItems: PersistedChatArtifactSummary[];
+  totalCount: number;
+}
+
+/**
+ * Merge active-session cards (`This session`) with gateway-persisted `Recent visuals & HTML`
+ * items, newest-first, deduplicating persisted entries already shown in the active session.
+ */
+export function mergeConversationArtifacts(
+  sessionItems: readonly ConversationArtifactItem[],
+  persistedItems: readonly PersistedChatArtifactSummary[],
+  activeSessionId?: string,
+): MergedConversationArtifacts {
+  const sessionList = [...sessionItems];
+  const recentList = persistedItems.filter((persisted) => {
+    if (!activeSessionId || persisted.sessionId !== activeSessionId) return true;
+    return !sessionList.some((sessionItem) => {
+      if (sessionItem.kind !== persisted.kind) return false;
+      if (
+        persisted.entryKey !== undefined &&
+        persisted.cardIndex !== undefined &&
+        sessionItem.entryKey === persisted.entryKey &&
+        sessionItem.cardIndex === persisted.cardIndex
+      ) {
+        return true;
+      }
+      if (persisted.cardId && sessionItem.card.id && persisted.cardId === sessionItem.card.id) {
+        return true;
+      }
+      return false;
+    });
+  });
+  return {
+    sessionItems: sessionList,
+    recentItems: recentList,
+    totalCount: sessionList.length + recentList.length,
+  };
 }
