@@ -2,6 +2,7 @@ import { listFiles, parse as parseDotenvFiles } from 'dotenv-flow';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 import Joi from 'joi';
 
+import { loadOtaChanges } from './src/lib/load-ota-changes.cjs';
 import packageJson from './package.json';
 
 type AppVariant = 'development' | 'preview' | 'production';
@@ -141,6 +142,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     variant === 'development' && localFarmslotRuntime,
   );
   const remoteGatewayToken = env.FARMSLOT_REMOTE_GATEWAY_TOKEN;
+  const otaReleaseNotes = loadOtaChanges();
 
   return {
     ...config,
@@ -268,6 +270,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       appDisplayName: variantInfo.displayName,
       appAccentColor: variantInfo.accentColor,
       metroPort,
+      otaReleaseNotes,
     },
   };
 };

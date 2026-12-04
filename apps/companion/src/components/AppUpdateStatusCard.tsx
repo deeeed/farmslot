@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { type AppUpdateStatus, useAppUpdates } from '../hooks/useAppUpdates';
+import { useWhatsNewRuntime } from '../hooks/useWhatsNewRuntime';
+import { buildManualWhatsNewPayload } from '../lib/release-notes';
 import { colors, fonts, radii, spacing } from '../lib/theme';
+
+import { WhatsNewModal } from './WhatsNewModal';
 
 const STATUS_LABEL: Record<AppUpdateStatus, string> = {
   disabled: 'disabled',
@@ -23,6 +27,12 @@ function statusColor(status: AppUpdateStatus): string {
 
 export function AppUpdateStatusCard() {
   const updateState = useAppUpdates();
+  const whatsNewRuntime = useWhatsNewRuntime();
+  const [whatsNewVisible, setWhatsNewVisible] = useState(false);
+  const whatsNewPayload = useMemo(
+    () => buildManualWhatsNewPayload(whatsNewRuntime),
+    [whatsNewRuntime],
+  );
   const busy =
     updateState.status === 'checking' ||
     updateState.status === 'downloading' ||
@@ -69,9 +79,25 @@ export function AppUpdateStatusCard() {
             <Text style={styles.buttonText}>Restart</Text>
           </Pressable>
         ) : null}
+        {whatsNewPayload ? (
+          <Pressable
+            style={[styles.button, styles.secondaryButton]}
+            onPress={() => setWhatsNewVisible(true)}
+            testID="app-update-whats-new-button"
+          >
+            <Text style={styles.buttonText}>What's New</Text>
+          </Pressable>
+        ) : null}
       </View>
       {updateState.isEmergencyLaunch ? (
         <Text style={styles.warningText}>Expo Updates started from emergency fallback.</Text>
+      ) : null}
+      {whatsNewPayload ? (
+        <WhatsNewModal
+          visible={whatsNewVisible}
+          notes={whatsNewPayload}
+          onDismiss={() => setWhatsNewVisible(false)}
+        />
       ) : null}
     </View>
   );

@@ -1,49 +1,106 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useState } from 'react';
 
-import { getCompanionEnvironment } from '../lib/app-environment';
-import { COMPANION_RELEASE_NOTES, isVersionNewer } from '../lib/release-notes';
+import { useWhatsNewRuntime } from '../hooks/useWhatsNewRuntime';
+import {
+  COMPANION_RELEASE_NOTES,
+  evaluateWhatsNewPrompt,
+  mergeSeenOtaItemIds,
+  parseSeenOtaItemIds,
+  WHATS_NEW_SEEN_OTA_ITEM_IDS_KEY,
+  WHATS_NEW_SEEN_UPDATE_ID_KEY,
+  WHATS_NEW_SEEN_VERSION_KEY,
+  type WhatsNewDisplayPayload,
+  type WhatsNewPersistedState,
+} from '../lib/release-notes';
 
 import { WhatsNewModal } from './WhatsNewModal';
 
-const WHATS_NEW_SEEN_VERSION_KEY = '@farmslot:whats-new-seen-version';
+async function loadPersistedWhatsNewState(): Promise<WhatsNewPersistedState> {
+  const entries = await AsyncStorage.multiGet([
+    WHATS_NEW_SEEN_VERSION_KEY,
+    WHATS_NEW_SEEN_UPDATE_ID_KEY,
+    WHATS_NEW_SEEN_OTA_ITEM_IDS_KEY,
+  ]);
+  const byKey = new Map(entries);
+  return {
+    seenVersion: byKey.get(WHATS_NEW_SEEN_VERSION_KEY) ?? null,
+    seenUpdateId: byKey.get(WHATS_NEW_SEEN_UPDATE_ID_KEY) ?? null,
+    seenOtaItemIds: parseSeenOtaItemIds(byKey.get(WHATS_NEW_SEEN_OTA_ITEM_IDS_KEY)),
+  };
+}
+
+async function persistWhatsNewState(state: WhatsNewPersistedState): Promise<void> {
+  const writes: Array<[string, string]> = [];
+  if (state.seenVersion) {
+    writes.push([WHATS_NEW_SEEN_VERSION_KEY, state.seenVersion]);
+  }
+  if (state.seenUpdateId) {
+    writes.push([WHATS_NEW_SEEN_UPDATE_ID_KEY, state.seenUpdateId]);
+  }
+  if (state.seenOtaItemIds.length > 0) {
+    writes.push([WHATS_NEW_SEEN_OTA_ITEM_IDS_KEY, JSON.stringify(state.seenOtaItemIds)]);
+  }
+  if (writes.length > 0) {
+    await AsyncStorage.multiSet(writes);
+  }
+}
 
 export const WhatsNewMonitor = React.memo(function WhatsNewMonitor() {
-  const [visible, setVisible] = useState(false);
+  const runtime = useWhatsNewRuntime();
+  const [modalState, setModalState] = useState<{
+    payload: WhatsNewDisplayPayload;
+    onDismissState: WhatsNewPersistedState;
+  } | null>(null);
 
   useEffect(() => {
     let disposed = false;
     const evaluate = async () => {
-      const notes = COMPANION_RELEASE_NOTES;
-      if (!notes.items.length) return;
-      const seenVersion = await AsyncStorage.getItem(WHATS_NEW_SEEN_VERSION_KEY);
-      const { appVersion } = getCompanionEnvironment();
-      const targetVersion = notes.version || appVersion;
+      const persisted = await loadPersistedWhatsNewState();
+      if (disposed) return;
+
+      const targetVersion = COMPANION_RELEASE_NOTES.version || runtime.appVersion;
       if (__DEV__ && process.env.EXPO_PUBLIC_FARMSLOT_PREPARED === '1') {
-        await AsyncStorage.setItem(WHATS_NEW_SEEN_VERSION_KEY, targetVersion);
+        await persistWhatsNewState({
+          seenVersion: targetVersion,
+          seenUpdateId: runtime.currentUpdateId ?? persisted.seenUpdateId,
+          seenOtaItemIds: mergeSeenOtaItemIds(
+            persisted.seenOtaItemIds,
+            runtime.otaReleaseNotes.map((item) => item.id),
+          ),
+        });
         return;
       }
-      if (!isVersionNewer(targetVersion, seenVersion)) return;
-      if (!disposed) setVisible(true);
+
+      const result = evaluateWhatsNewPrompt(persisted, runtime);
+      if (disposed) return;
+
+      if (result.action === 'silent-update') {
+        await persistWhatsNewState(result.nextState);
+        return;
+      }
+
+      if (result.action === 'show') {
+        setModalState({
+          payload: result.payload,
+          onDismissState: result.onDismissState,
+        });
+      }
     };
     void evaluate();
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [runtime]);
 
   const dismiss = async () => {
-    const notes = COMPANION_RELEASE_NOTES;
-    const { appVersion } = getCompanionEnvironment();
-    await AsyncStorage.setItem(WHATS_NEW_SEEN_VERSION_KEY, notes.version || appVersion);
-    setVisible(false);
+    if (!modalState) return;
+    const nextState = modalState.onDismissState;
+    setModalState(null);
+    await persistWhatsNewState(nextState);
   };
 
-  return (
-    <WhatsNewModal
-      visible={visible}
-      notes={COMPANION_RELEASE_NOTES}
-      onDismiss={() => void dismiss()}
-    />
-  );
+  if (!modalState) return null;
+
+  return <WhatsNewModal visible notes={modalState.payload} onDismiss={() => void dismiss()} />;
 });

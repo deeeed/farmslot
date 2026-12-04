@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import createExpoConfig from '../../app.config';
+
+import {
+  hashOtaChangeText,
+  loadOtaChanges,
+  parseChangeFragmentBullets,
+} from './load-ota-changes.cjs';
 
 const require = createRequire(import.meta.url);
 const noWebSocketRedirects = require('../../plugins/withNoWebSocketRedirects.cjs') as {
@@ -399,6 +408,58 @@ test('Expo config registers Android Share Sheet intent filters idempotently', ()
   // Applying a second time must be strictly idempotent.
   androidShareIntent.applyAndroidShareIntent(manifest);
   assert.equal(JSON.stringify(manifest), firstSnapshot);
+});
+
+test('Expo config embeds deterministic OTA release notes from .changes fragments in extra', () => {
+  const config = createExpoConfig({
+    config: { name: 'FarmDev', slug: 'farmslot' },
+  } as ConfigContext);
+
+  const otaNotes = config.extra?.otaReleaseNotes as Array<{ id: string; text: string }> | undefined;
+  assert.ok(Array.isArray(otaNotes), 'extra.otaReleaseNotes must be an array');
+  assert.equal(config.runtimeVersion, config.version);
+  for (const item of otaNotes) {
+    assert.match(item.id, /^[^/]+\.md:[0-9a-f]{8}$/);
+    assert.ok(item.text.length > 0);
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'companion-ota-changes-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, 'b-second.md'),
+      '- Second feature line one\n  continued on line two.\n\n- Third bullet.\n',
+    );
+    fs.writeFileSync(path.join(tmpDir, 'a-first.md'), '- First feature.\n');
+    fs.writeFileSync(path.join(tmpDir, 'README.md'), '- Ignored readme bullet.\n');
+    fs.writeFileSync(path.join(tmpDir, 'notes.txt'), '- Ignored text file.\n');
+    fs.mkdirSync(path.join(tmpDir, 'nested.md'));
+
+    const loaded = loadOtaChanges(tmpDir);
+    assert.deepEqual(loaded, [
+      {
+        id: `a-first.md:${hashOtaChangeText('First feature.')}`,
+        text: 'First feature.',
+      },
+      {
+        id: `b-second.md:${hashOtaChangeText('Second feature line one continued on line two.')}`,
+        text: 'Second feature line one continued on line two.',
+      },
+      {
+        id: `b-second.md:${hashOtaChangeText('Third bullet.')}`,
+        text: 'Third bullet.',
+      },
+    ]);
+
+    assert.deepEqual(
+      parseChangeFragmentBullets(
+        '- Active-development baseline; add user-facing changes here.\n- Real bullet\n  with wrapped line.\n',
+      ),
+      ['Real bullet with wrapped line.'],
+    );
+    assert.deepEqual(loadOtaChanges(path.join(tmpDir, 'missing')), []);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 function restoreEnv(name: string, value: string | undefined): void {
