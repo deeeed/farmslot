@@ -24,7 +24,10 @@ import type { ResourceChangedPayload } from '../transport/events.js';
 import { canonicalResourceJson } from './keys.js';
 import {
   applyToolOutputDelta,
+  findActivePrefixAfter,
+  findCoalesceSegmentIndex,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
+  resolveProjectionLastSequences,
   storedNativeHistoryMatches,
 } from './native-history.js';
 import { resourceQuery } from './registry.js';
@@ -156,10 +159,23 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
+    const lastSequences = resolveProjectionLastSequences(
+      snapshot.events,
+      snapshot.cursor,
+      'omissions' in snapshot ? snapshot.omissions : undefined,
+      'coalescedThrough' in snapshot ? snapshot.coalescedThrough : undefined,
+    );
+    const coalescedThrough: Record<number, number> = {};
+    for (let index = 0; index < snapshot.events.length; index += 1) {
+      const seq = snapshot.events[index]!.sequence;
+      const through = lastSequences[index]!;
+      if (through > seq) coalescedThrough[seq] = through;
+    }
     return {
       ...snapshot,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
+      ...(Object.keys(coalescedThrough).length ? { coalescedThrough } : {}),
       historyRead: { pageReadCount: 0, pageAfters: [] },
     };
   }
@@ -169,44 +185,73 @@ export function reduceNativeConversation(
   let cursor = previous.cursor;
   const events = [...previous.events];
   const omissions = previous.omissions?.map((item) => ({ ...item })) ?? [];
+  const coalescedThrough: Record<number, number> = { ...previous.coalescedThrough };
   let retainedBytes = previous.retainedBytes;
   let historyBefore = previous.historyBefore;
+  const parentNativeSessionId =
+    update.page.session?.nativeSessionId || previous.session.nativeSessionId || undefined;
   for (const event of update.page.events) {
     if (event.sequence <= cursor) continue;
     if (event.sequence !== cursor + 1 || event.sessionId !== update.cursor.sessionId)
       throw new Error('Conversation event gap');
     cursor = event.sequence;
-    const last = events.at(-1);
-    if (
-      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-      last?.type === event.type &&
-      event.commandId === last.commandId &&
-      event.generation === last.generation
-    ) {
-      const nextDuration = event.durationMs ?? last.durationMs;
+    const targetIndex = findCoalesceSegmentIndex(
+      events,
+      event,
+      (item) => item,
+      parentNativeSessionId,
+    );
+    const target = targetIndex >= 0 ? events[targetIndex] : undefined;
+    if (target) {
+      const nextDuration = event.durationMs ?? target.durationMs;
       const durationDelta =
         event.durationMs === undefined
           ? 0
-          : last.durationMs === undefined
+          : target.durationMs === undefined
             ? bytes({ durationMs: event.durationMs }) - 1
-            : String(event.durationMs).length - String(last.durationMs).length;
+            : String(event.durationMs).length - String(target.durationMs).length;
       const added = bytes(event.text ?? '') - 2 + durationDelta;
-      const omitted = omissions.find((item) => item.anchorSequence === last.sequence);
+      const omitted = omissions.find((item) => item.anchorSequence === target.sequence);
+      let canFit = !omitted;
+      if (canFit && retainedBytes + added > MAX_PROJECTION_BYTES) {
+        let earliestProtected = targetIndex;
+        let minProtectedSeq = target.sequence;
+        for (let i = targetIndex - 1; i >= 0; i -= 1) {
+          const entry = events[i]!;
+          const absorbed = coalescedThrough[entry.sequence] ?? entry.sequence;
+          if (absorbed >= minProtectedSeq) {
+            earliestProtected = i;
+            minProtectedSeq = entry.sequence;
+          }
+        }
+        // Only encode evictable prefix rows (0 when earliestProtected === 0) instead of re-encoding
+        // the growing active reply on every delta at the projection cap.
+        let evictableBytes = 0;
+        for (let i = 0; i < earliestProtected; i += 1) {
+          evictableBytes += bytes(events[i]);
+        }
+        const protectedBytes = retainedBytes - evictableBytes;
+        canFit = protectedBytes + added <= MAX_PROJECTION_BYTES;
+      }
       if (omitted) omitted.through = event.sequence;
-      else if (retainedBytes + added > MAX_PROJECTION_BYTES) {
+      else if (!canFit) {
         omissions.push({
-          anchorSequence: last.sequence,
+          anchorSequence: target.sequence,
           after: event.sequence - 1,
           through: event.sequence,
         });
       } else {
-        events[events.length - 1] = {
-          ...last,
-          text: (last.text ?? '') + (event.text ?? ''),
+        events[targetIndex] = {
+          ...target,
+          text: (target.text ?? '') + (event.text ?? ''),
           ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
         };
         retainedBytes += added;
       }
+      coalescedThrough[target.sequence] = Math.max(
+        coalescedThrough[target.sequence] ?? target.sequence,
+        event.sequence,
+      );
     } else if (event.type === 'tool.output.delta') {
       if (event.nativeId && event.chunk) {
         for (let idx = events.length - 1; idx >= 0; idx--) {
@@ -228,6 +273,10 @@ export function reduceNativeConversation(
             const updated = { ...candidate, tool: updatedTool };
             retainedBytes += bytes(updated) - bytes(candidate);
             events[idx] = updated;
+            coalescedThrough[candidate.sequence] = Math.max(
+              coalescedThrough[candidate.sequence] ?? candidate.sequence,
+              event.sequence,
+            );
           }
           break;
         }
@@ -241,25 +290,45 @@ export function reduceNativeConversation(
         events.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
       events.length > 1
     ) {
-      const removed = events.shift()!;
-      retainedBytes -= bytes(removed);
-      historyBefore = events[0].sequence - 1;
-      const omission = omissions.findIndex((item) => item.anchorSequence === removed.sequence);
-      if (omission >= 0) omissions.splice(omission, 1);
+      // Cascade eviction through the evicted anchor's highest absorbed sequence so no
+      // absorbed non-contiguous delta is silently dropped above `historyBefore`.
+      let evictThrough = 0;
+      do {
+        const removed = events.shift()!;
+        retainedBytes -= bytes(removed);
+        const absorbed = coalescedThrough[removed.sequence] ?? removed.sequence;
+        delete coalescedThrough[removed.sequence];
+        const omissionIdx = omissions.findIndex((item) => item.anchorSequence === removed.sequence);
+        const omissionThrough = omissionIdx >= 0 ? omissions[omissionIdx]!.through : 0;
+        if (omissionIdx >= 0) omissions.splice(omissionIdx, 1);
+        evictThrough = Math.max(evictThrough, removed.sequence, absorbed, omissionThrough);
+      } while (events.length > 0 && events[0]!.sequence <= evictThrough);
+      historyBefore = Math.max(historyBefore, events[0] ? events[0].sequence - 1 : evictThrough);
     }
   }
   if (cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
+  const { activePrefixAfter: _prevActivePrefixAfter, ...restPrevious } = previous;
+  const activePrefixAfter = findActivePrefixAfter(
+    events,
+    (item) => item,
+    (item) => omissions.find((omission) => omission.anchorSequence === item.sequence),
+    parentNativeSessionId,
+  );
   return {
-    ...previous,
+    ...restPrevious,
     ...changes,
     events,
     hasMore: false,
     retainedBytes,
+    ...(Object.keys(coalescedThrough).length
+      ? { coalescedThrough }
+      : { coalescedThrough: undefined }),
     cursor,
     streamCursor: update.cursor,
     omissions,
+    ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
     historyBefore,
     metadataOmitted:
       page.metadataOmitted === null

@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { NativeSessionEvent } from '@farmslot/protocol';
 import { nativeTimeline, nativeTimelineRows } from '@farmslot/protocol/client-cache';
 
+import { extractConversationArtifacts } from './native-artifacts';
 import {
   nativeTranscriptItemKey,
   nativeTranscriptItemType,
@@ -334,4 +335,59 @@ test('quiet and standard modes preserve denied resolutions, answered questions, 
     (item) => item.kind === 'entry' && item.entry.kind === 'resolution',
   );
   assert.equal(standardResolutions.length, 3);
+});
+
+test('Companion Quiet/Standard/Verbose modes and artifacts drawer keep one intact visual card across interleaved subagent tools', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const events: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Show golden bank' }),
+    event(2, 'thinking.delta', { commandId: 'c1', text: 'Drafting HTML card.' }),
+    event(3, 'text.delta', {
+      commandId: 'c1',
+      text: '```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Eval Bank","html":"<div>15 PRs',
+    }),
+    event(4, 'tool.started', {
+      commandId: 'c1',
+      nativeId: `${subagentUuid}:call_1127`,
+      tool: { name: 'gh pr view', kind: 'command', status: 'pending' },
+    }),
+    event(5, 'approval.resolved', {
+      commandId: 'c1',
+      nativeId: 'string:195',
+      request: { id: 'req-1', title: 'gh pr view' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+    event(6, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: `${subagentUuid}:call_1127`,
+      tool: { name: 'gh pr view', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+    event(7, 'text.delta', {
+      commandId: 'c1',
+      text: ' across 3 teams</div>"}\n```',
+    }),
+    event(8, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+  ];
+
+  const entries = nativeTimeline(events, { includeThinking: true });
+  const rows = nativeTimelineRows(entries);
+  for (const mode of ['quiet', 'standard', 'verbose'] as const) {
+    const list = nativeTranscriptListForMode(rows, {
+      mode,
+      foldIsOpen: () => false,
+      expandedQuietTurns: new Set(),
+      sessionState: 'idle',
+      pendingCommandId: undefined,
+      requests: [],
+    });
+    const assistants = list.items.filter(
+      (item) => item.kind === 'entry' && item.entry.kind === 'assistant',
+    );
+    assert.equal(assistants.length, 1, `expected 1 assistant bubble in ${mode} mode`);
+  }
+
+  const artifacts = extractConversationArtifacts(entries);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0]!.kind, 'visual');
+  assert.equal(artifacts[0]!.title, 'Golden Eval Bank');
 });

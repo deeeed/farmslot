@@ -8,7 +8,13 @@ import type {
   NativeSessionEvent,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
-import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import {
+  applyToolOutputDelta,
+  findActivePrefixAfter,
+  findCoalesceSegmentIndex,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  resolveProjectionLastSequences,
+} from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 const MAX_FRAME = 1024 * 1024;
@@ -44,7 +50,15 @@ interface ProjectionEntry {
 
 /** Keep request/receipt counts explicit when metadata needs an authorized detail read. */
 function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage {
-  const base = { ...page, events: [], commands: [], pendingRequests: [] };
+  const {
+    omissions: _omissions,
+    historyBefore: _historyBefore,
+    truncated: _truncated,
+    activePrefixAfter: _activePrefixAfter,
+    coalescedThrough: _coalescedThrough,
+    ...pageMetadata
+  } = page as NativeConversationReset;
+  const base = { ...pageMetadata, events: [], commands: [], pendingRequests: [] };
   let remaining = 96 * 1024 - encodedBytes(base);
   const take = <T>(items: T[]): T[] => {
     const kept: T[] = [];
@@ -56,17 +70,21 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
     }
     return kept;
   };
-  const pendingRequests = take(page.pendingRequests);
-  const commands = take(page.commands);
+  const pendingRequests = take(pageMetadata.pendingRequests);
+  const commands = take(pageMetadata.commands);
   const inherited =
-    'metadataOmitted' in page ? (page as NativeConversationPage).metadataOmitted : undefined;
+    'metadataOmitted' in pageMetadata
+      ? (pageMetadata as NativeConversationPage).metadataOmitted
+      : undefined;
   const omitted = {
-    commands: page.commands.length - commands.length + (inherited?.commands ?? 0),
+    commands: pageMetadata.commands.length - commands.length + (inherited?.commands ?? 0),
     pendingRequests:
-      page.pendingRequests.length - pendingRequests.length + (inherited?.pendingRequests ?? 0),
+      pageMetadata.pendingRequests.length -
+      pendingRequests.length +
+      (inherited?.pendingRequests ?? 0),
   };
   return {
-    ...page,
+    ...pageMetadata,
     events: [],
     commands,
     pendingRequests,
@@ -108,47 +126,67 @@ export class NativeConversationJournal {
   commit(page: NativeSessionReadResult): void {
     if (!this.page && page.events[0] && page.events[0].sequence > (page.scope?.startAfter ?? 0) + 1)
       this.historyBefore = page.events[0].sequence - 1;
+    const parentNativeSessionId =
+      page.session.nativeSessionId || this.page?.session.nativeSessionId || undefined;
     for (const event of page.events) {
       if (event.sequence <= this.sequence) continue;
       this.recent.push(event);
       this.recentBytes += encodedBytes(event);
       while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
         this.recentBytes -= encodedBytes(this.recent.shift()!);
-      const last = this.projection.at(-1);
-      const sameSegment =
-        (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-        last?.event.type === event.type &&
-        event.commandId === last.event.commandId &&
-        event.generation === last.event.generation;
-      if (sameSegment) {
+      const targetIndex = findCoalesceSegmentIndex(
+        this.projection,
+        event,
+        (entry) => entry.event,
+        parentNativeSessionId,
+      );
+      const target = targetIndex >= 0 ? this.projection[targetIndex] : undefined;
+      if (target) {
         // Account for only this delta. Stringifying the cumulative prefix on every token
         // makes a long response quadratic even when its transport contains only deltas.
-        const nextDuration = event.durationMs ?? last.event.durationMs;
+        const nextDuration = event.durationMs ?? target.event.durationMs;
         const durationDelta =
           event.durationMs === undefined
             ? 0
-            : last.event.durationMs === undefined
+            : target.event.durationMs === undefined
               ? encodedBytes({ durationMs: event.durationMs }) - 1
-              : String(event.durationMs).length - String(last.event.durationMs).length;
+              : String(event.durationMs).length - String(target.event.durationMs).length;
         const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
-        if (last.omission || last.bytes + added >= MAX_PROJECTION) {
-          last.omission ??= {
-            anchorSequence: last.event.sequence,
-            after: last.lastSequence,
+        let canFit = !target.omission;
+        if (canFit && this.projectionBytes + added > MAX_PROJECTION) {
+          let earliestProtected = targetIndex;
+          let minProtectedSeq = target.event.sequence;
+          for (let i = targetIndex - 1; i >= 0; i -= 1) {
+            const entry = this.projection[i]!;
+            if (entry.lastSequence >= minProtectedSeq) {
+              earliestProtected = i;
+              minProtectedSeq = entry.event.sequence;
+            }
+          }
+          let evictableBytes = 0;
+          for (let i = 0; i < earliestProtected; i += 1) {
+            evictableBytes += this.projection[i]!.bytes;
+          }
+          const protectedBytes = this.projectionBytes - evictableBytes;
+          canFit = protectedBytes + added <= MAX_PROJECTION;
+        }
+        if (!canFit) {
+          target.omission ??= {
+            anchorSequence: target.event.sequence,
+            after: event.sequence - 1,
             through: event.sequence,
           };
-          last.omission.through = event.sequence;
-          last.lastSequence = event.sequence;
+          target.omission.through = event.sequence;
         } else {
-          last.event = {
-            ...last.event,
-            text: (last.event.text ?? '') + (event.text ?? ''),
+          target.event = {
+            ...target.event,
+            text: (target.event.text ?? '') + (event.text ?? ''),
             ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
           };
-          last.lastSequence = event.sequence;
-          last.bytes += added;
+          target.bytes += added;
           this.projectionBytes += added;
         }
+        target.lastSequence = Math.max(target.lastSequence, event.sequence);
       } else if (event.type === 'tool.output.delta') {
         if (event.nativeId && event.chunk) {
           for (let idx = this.projection.length - 1; idx >= 0; idx--) {
@@ -172,7 +210,7 @@ export class NativeConversationJournal {
               this.projectionBytes += nextBytes - candidate.bytes;
               candidate.event = updated;
               candidate.bytes = nextBytes;
-              if (idx === this.projection.length - 1) candidate.lastSequence = event.sequence;
+              candidate.lastSequence = Math.max(candidate.lastSequence, event.sequence);
             }
             break;
           }
@@ -185,11 +223,25 @@ export class NativeConversationJournal {
       while (
         (this.projectionBytes > MAX_PROJECTION ||
           this.projection.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
-        this.projection.length
+        this.projection.length > 1
       ) {
-        const removed = this.projection.shift()!;
-        this.projectionBytes -= removed.bytes;
-        this.historyBefore = removed.lastSequence;
+        // Cascade eviction through the evicted anchor's highest absorbed sequence so no
+        // absorbed non-contiguous delta is silently dropped above `historyBefore`.
+        let evictThrough = 0;
+        do {
+          const removed = this.projection.shift()!;
+          this.projectionBytes -= removed.bytes;
+          evictThrough = Math.max(
+            evictThrough,
+            removed.event.sequence,
+            removed.lastSequence,
+            removed.omission?.through ?? 0,
+          );
+        } while (this.projection.length > 0 && this.projection[0]!.event.sequence <= evictThrough);
+        this.historyBefore = Math.max(
+          this.historyBefore,
+          this.projection[0] ? this.projection[0].event.sequence - 1 : evictThrough,
+        );
       }
     }
     this.page =
@@ -208,13 +260,18 @@ export class NativeConversationJournal {
     this.historyBefore = snapshot.historyBefore;
     this.recent = [];
     this.recentBytes = 0;
+    const lastSequences = resolveProjectionLastSequences(
+      snapshot.events,
+      snapshot.cursor,
+      snapshot.omissions,
+      snapshot.coalescedThrough,
+    );
     this.projection = snapshot.events.map((event, index) => {
       const omission = snapshot.omissions?.find((item) => item.anchorSequence === event.sequence);
       return {
         event,
         bytes: encodedBytes(event),
-        lastSequence:
-          omission?.through ?? (snapshot.events[index + 1]?.sequence ?? snapshot.cursor + 1) - 1,
+        lastSequence: lastSequences[index]!,
         ...(omission ? { omission: { ...omission } } : {}),
       };
     });
@@ -252,17 +309,28 @@ export class NativeConversationJournal {
     const omissions = this.projection.flatMap((entry) =>
       entry.omission ? [{ ...entry.omission }] : [],
     );
-    const active = this.projection.at(-1);
+    const coalescedThrough: Record<number, number> = {};
+    for (let index = 0; index < this.projection.length; index += 1) {
+      const entry = this.projection[index]!;
+      const nextSequence = this.projection[index + 1]?.event.sequence;
+      if (nextSequence !== undefined && entry.lastSequence >= nextSequence) {
+        coalescedThrough[entry.event.sequence] = entry.lastSequence;
+      }
+    }
+    const activePrefixAfter = findActivePrefixAfter(
+      this.projection,
+      (entry) => entry.event,
+      (entry) => entry.omission,
+      page.session.nativeSessionId || undefined,
+    );
     const snapshot: NativeConversationReset = {
       ...page,
       events: this.projection.map((entry) => entry.event),
       historyBefore: this.historyBefore,
       truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),
-      ...((active?.event.type === 'text.delta' || active?.event.type === 'thinking.delta') &&
-      active.omission
-        ? { activePrefixAfter: active.omission.after }
-        : {}),
+      ...(Object.keys(coalescedThrough).length ? { coalescedThrough } : {}),
+      ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
     };
     // Omitted metadata is explicit; the original authorized read keeps the full detail.
     const update: NativeConversationUpdate = { kind: 'reset', cursor, snapshot };

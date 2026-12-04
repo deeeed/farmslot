@@ -701,6 +701,12 @@ export interface NativeConversationReset extends NativeConversationPage {
   truncated: boolean;
   /** An oversized active segment continues in authorized journal pages after this sequence. */
   activePrefixAfter?: number;
+  /**
+   * Highest sequence folded into a projected anchor that absorbed a non-contiguous delta
+   * beyond the next projected row (`lastSequence >= nextRow.sequence`), so mirrors and
+   * clients cascade eviction identically across the anchor's absorbed range.
+   */
+  coalescedThrough?: Record<number, number>;
 }
 export interface NativeConversationDeltaPage {
   events: NativeSessionEvent[];

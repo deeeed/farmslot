@@ -17,11 +17,13 @@ import {
 } from '../src/client-cache/native-history.js';
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
-import type {
-  NativeConversationUpdate,
-  NativeSessionDeltaPayload,
-  NativeSessionReadResult,
-  NativeSessionSubscribeParams,
+import { parseInteractiveCards } from '../src/interactive-cards.js';
+import {
+  NATIVE_CONVERSATION_LIMITS,
+  type NativeConversationUpdate,
+  type NativeSessionDeltaPayload,
+  type NativeSessionReadResult,
+  type NativeSessionSubscribeParams,
 } from '../src/rpc/native-session.js';
 
 const target = { sessionId: 'session', executionNodeId: 'mini' };
@@ -1255,4 +1257,300 @@ test('reduceNativeConversation preserves structured initial tool output when too
     }),
   );
   assert.equal(snapshot.events[1].tool?.output, 'checking\ndone\n');
+});
+
+test('reduceNativeConversation coalesces text.delta across interleaved subagent tools without merging across parent tools', () => {
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-12-04T07:06:00Z',
+          commandId: 'command',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(1, {
+      type: 'text.delta',
+      text: '```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Bank","html":"<div>part1',
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(2, {
+      type: 'tool.started',
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'run_command', kind: 'command', status: 'pending' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(3, {
+      type: 'approval.resolved',
+      nativeId: 'string:195',
+      request: { id: 'req-1', title: 'run_command' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(4, {
+      type: 'tool.completed',
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'run_command', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(5, {
+      type: 'text.delta',
+      text: ' part2</div>"}\n```',
+    }),
+  );
+  // Real parent tool call MUST split subsequent text.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(6, {
+      type: 'tool.started',
+      nativeId: 'call_parent',
+      tool: { name: 'read_file', kind: 'file-read', status: 'in_progress' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(7, {
+      type: 'tool.completed',
+      nativeId: 'call_parent',
+      tool: { name: 'read_file', kind: 'file-read', status: 'completed' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(8, {
+      type: 'text.delta',
+      text: 'Second parent bubble.',
+    }),
+  );
+
+  const textEvents = snapshot.events.filter((e) => e.type === 'text.delta');
+  assert.equal(textEvents.length, 2);
+  assert.equal(textEvents[1]!.text, 'Second parent bubble.');
+
+  const parsed = parseInteractiveCards(textEvents[0]!.text ?? '');
+  const card = parsed.find((segment) => segment.type === 'card');
+  assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
+  assert.equal(card.card.html, '<div>part1 part2</div>');
+  assert.deepEqual(
+    snapshot.events.map((e) => e.sequence),
+    [1, 2, 3, 4, 6, 7, 8],
+  );
+});
+
+test('reduceNativeConversation cascades eviction past absorbed non-tail sequences including after a wire reset', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  // Hydrate from a wire reset where seq 1 absorbed seq 5 across interleaved subagent rows seq 2..4.
+  const resetEvents = [
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 1,
+      at: '2026-12-04T07:06:00Z',
+      commandId: 'command',
+      type: 'text.delta' as const,
+      text: 'part1 part2',
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 2,
+      at: '2026-12-04T07:06:01Z',
+      commandId: 'command',
+      type: 'tool.started' as const,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command' as const, status: 'pending' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 3,
+      at: '2026-12-04T07:06:02Z',
+      commandId: 'command',
+      type: 'approval.resolved' as const,
+      nativeId: 'string:1',
+      request: { id: 'req-1', title: 'ls' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 4,
+      at: '2026-12-04T07:06:03Z',
+      commandId: 'command',
+      type: 'tool.completed' as const,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command' as const, status: 'completed', output: 'ok' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 6,
+      at: '2026-12-04T07:06:04Z',
+      commandId: 'command',
+      type: 'tool.started' as const,
+      nativeId: 'call_parent_6',
+      tool: { name: 'read_file', kind: 'file-read' as const, status: 'completed' },
+    },
+  ];
+  let snapshot = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: 6 },
+    snapshot: {
+      ...page,
+      events: resetEvents,
+      cursor: 6,
+      historyBefore: 0,
+      truncated: false,
+      coalescedThrough: { 1: 5 },
+    },
+  });
+  for (let seq = 7; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
+    snapshot = reduceNativeConversation(snapshot, {
+      subscriptionId: 'subscription',
+      kind: 'delta',
+      cursor: { ...cursor, sequence: seq },
+      page: {
+        cursor: seq,
+        events: [
+          {
+            sessionId: target.sessionId,
+            generation: 'process',
+            sequence: seq,
+            at: '2026-12-04T07:06:05Z',
+            commandId: 'command',
+            type: 'tool.started',
+            nativeId: `call_parent_${seq}`,
+            tool: { name: `tool-${seq}`, kind: 'command', status: 'completed' },
+          },
+        ],
+      },
+    });
+  }
+  assert.equal(snapshot.events[0]!.sequence, 6);
+  assert.equal(snapshot.historyBefore, 5);
+  assert.equal(snapshot.truncated, true);
+});
+
+test('reduceNativeConversation updates and clears activePrefixAfter across command switches and anchor eviction', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-12-04T08:15:00Z',
+          commandId: 'command-1',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  // Overflow an active segment at index 0 so activePrefixAfter is set.
+  for (let seq = 1; seq <= 16; seq += 1) {
+    snapshot = reduceNativeConversation(snapshot, customDelta(seq, { text: 'a'.repeat(60_000) }));
+  }
+  assert.ok(snapshot.activePrefixAfter !== undefined);
+  const expectedAfter = snapshot.activePrefixAfter;
+
+  // Same-command subagent tool keeps activePrefixAfter intact.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(17, {
+      type: 'tool.started',
+      text: undefined,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command', status: 'pending' },
+    }),
+  );
+  assert.equal(snapshot.activePrefixAfter, expectedAfter);
+
+  // Switching to command-2 (even with a subagent tool) clears activePrefixAfter immediately.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(18, {
+      commandId: 'command-2',
+      type: 'tool.started',
+      text: undefined,
+      nativeId: `${subagentUuid}:call_2`,
+      tool: { name: 'ls', kind: 'command', status: 'pending' },
+    }),
+  );
+  assert.equal(snapshot.activePrefixAfter, undefined);
+
+  // Also test anchor eviction clearing activePrefixAfter cleanly when a reset seeded it.
+  let seeded = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: 17 },
+    snapshot: {
+      ...page,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 1,
+          at: '2026-12-04T08:15:00Z',
+          commandId: 'command-1',
+          type: 'text.delta',
+          text: 'a'.repeat(500_000),
+        },
+      ],
+      omissions: [{ anchorSequence: 1, after: 14, through: 17 }],
+      activePrefixAfter: 14,
+      cursor: 17,
+      historyBefore: 0,
+      truncated: true,
+    },
+  });
+  assert.equal(seeded.activePrefixAfter, 14);
+  for (let seq = 18; seq <= 28; seq += 1) {
+    seeded = reduceNativeConversation(
+      seeded,
+      customDelta(seq, {
+        commandId: 'command-1',
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: `call_parent_${seq}`,
+        tool: { name: 'fill', kind: 'command', status: 'completed', output: 'y'.repeat(55_000) },
+      }),
+    );
+  }
+  assert.equal(seeded.activePrefixAfter, undefined);
+  assert.deepEqual(seeded.omissions, []);
 });
