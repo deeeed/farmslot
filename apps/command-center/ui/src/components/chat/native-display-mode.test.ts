@@ -261,3 +261,180 @@ test('quiet mode keeps steered user messages inside the live turn and uses stabl
     2,
   );
 });
+
+test('Antigravity YOLO turn folds automatic bypass approvals and routine Turn completed across quiet and standard modes while verbose shows all', () => {
+  const events: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Audit all 10 services' }),
+    event(2, 'thinking.delta', { commandId: 'c1', text: 'Scanning service configs first' }),
+    event(3, 'plan.updated', {
+      commandId: 'c1',
+      plan: {
+        kind: 'checklist',
+        text: 'Audit',
+        steps: [{ text: 'Inspect configs', status: 'completed' }],
+      },
+    }),
+  ];
+  let seq = 4;
+  for (let i = 1; i <= 10; i += 1) {
+    events.push(
+      event(seq++, 'tool.started', {
+        commandId: 'c1',
+        nativeId: `read-${i}`,
+        tool: {
+          name: 'Read',
+          title: `Read service-${i}.ts`,
+          kind: 'file-read',
+          paths: [`src/service-${i}.ts`],
+          status: 'in_progress',
+        },
+      }),
+      event(seq++, 'approval.resolved', {
+        commandId: 'c1',
+        request: { id: `auto-${i}`, title: `Read service-${i}.ts` },
+        data: { automatic: true, decision: 'approve', approvalMode: 'bypass' },
+      }),
+      event(seq++, 'tool.completed', {
+        commandId: 'c1',
+        nativeId: `read-${i}`,
+        tool: {
+          name: 'Read',
+          title: `Read service-${i}.ts`,
+          kind: 'file-read',
+          paths: [`src/service-${i}.ts`],
+          status: 'completed',
+        },
+      }),
+    );
+  }
+  events.push(
+    event(seq++, 'approval.resolved', {
+      commandId: 'c1',
+      request: { id: 'human-deny', title: 'Run destructive command' },
+      response: { decision: 'deny' },
+    }),
+    event(seq++, 'text.delta', { commandId: 'c1', text: 'Audit complete across all 10 services.' }),
+    event(seq++, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+    event(seq++, 'turn.changes', {
+      commandId: 'c1',
+      changes: { files: [{ path: 'report.md', status: 'added', additions: 12, deletions: 0 }] },
+    }),
+  );
+
+  const rows = nativeTimelineRows(nativeTimeline(events, { includeThinking: true }));
+
+  // Quiet mode: user + single quiet-turn pill + denied resolution + assistant (zero auto-approvals or Turn completed).
+  const quietRows = buildNativeDisplayRowsForMode(rows, {
+    mode: 'quiet',
+    sessionState: 'idle',
+  });
+  assert.deepEqual(
+    quietRows.map((row) => (row.kind === 'entry' ? row.row.entry.kind : row.kind)),
+    ['user', 'quiet-turn', 'resolution', 'assistant'],
+  );
+  const pill = quietRows[1];
+  assert.ok(pill && pill.kind === 'quiet-turn');
+  assert.equal(pill.toolCount, 10);
+  assert.equal(pill.thinkingCount, 1);
+  assert.equal(pill.autoApprovalCount, 10);
+  assert.equal(pill.stepCount, 11);
+  assert.match(pill.label, /^Worked .+ · 11 steps$/);
+  assert.equal(
+    quietRows.some(
+      (row) =>
+        row.kind === 'entry' &&
+        (row.row.entry.kind === 'status' ||
+          (row.row.entry.kind === 'resolution' &&
+            row.row.entry.text.startsWith('Automatically approved'))),
+    ),
+    false,
+  );
+
+  // Standard mode: automatic bypass approvals are folded inside the work fold (and absorbed into explore activity-group),
+  // while the denied resolution stays top-level (`fold === undefined`).
+  const standardRows = buildNativeDisplayRowsForMode(rows, {
+    mode: 'standard',
+    sessionState: 'idle',
+  });
+  const workRow = standardRows.find((row) => row.kind === 'work');
+  assert.ok(workRow && workRow.kind === 'work');
+  const unfoldedAutoApprovals = standardRows.filter(
+    (row) =>
+      row.kind === 'entry' &&
+      row.row.entry.kind === 'resolution' &&
+      row.row.entry.text.startsWith('Automatically approved') &&
+      row.row.fold === undefined,
+  );
+  assert.equal(unfoldedAutoApprovals.length, 0);
+  const activityGroup = standardRows.find((row) => row.kind === 'activity-group');
+  assert.ok(activityGroup && activityGroup.kind === 'activity-group');
+  assert.equal(activityGroup.summary, 'Explored 10 files');
+  assert.equal(activityGroup.fold, workRow.key);
+  const deniedRow = standardRows.find(
+    (row) =>
+      row.kind === 'entry' &&
+      row.row.entry.kind === 'resolution' &&
+      row.row.entry.event.request?.id === 'human-deny',
+  );
+  assert.ok(deniedRow && deniedRow.kind === 'entry');
+  assert.equal(deniedRow.row.fold, undefined);
+
+  // Verbose mode: no activity-group or quiet-turn, work fold defaults open, and all 10 automatic approvals render individually.
+  const verboseRows = buildNativeDisplayRowsForMode(rows, {
+    mode: 'verbose',
+    sessionState: 'idle',
+  });
+  assert.equal(
+    verboseRows.some((row) => row.kind === 'activity-group' || row.kind === 'quiet-turn'),
+    false,
+  );
+  assert.equal(
+    verboseRows.filter(
+      (row) =>
+        row.kind === 'entry' &&
+        row.row.entry.kind === 'resolution' &&
+        row.row.entry.text.startsWith('Automatically approved'),
+    ).length,
+    10,
+  );
+  assert.equal(
+    resolveFoldOpenForMode(workRow.key, workRow.row, new Set(), new Map(), 'verbose'),
+    true,
+  );
+});
+
+test('quiet mode keeps errors, failed/interrupted turns, session.closed, answered questions, and plan proposals visible', () => {
+  const events: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Check deploy' }),
+    event(2, 'approval.resolved', {
+      commandId: 'c1',
+      request: { id: 'ok', title: 'Run test' },
+      response: { decision: 'approve' },
+    }),
+    event(3, 'approval.resolved', {
+      commandId: 'c1',
+      request: {
+        id: 'q1',
+        title: 'Pick cluster',
+        questions: [{ id: 'cluster', prompt: 'Cluster?', options: [{ label: 'prod' }] }],
+      },
+      response: { answers: { cluster: ['prod'] } },
+    }),
+    event(4, 'plan.updated', {
+      commandId: 'c1',
+      plan: { kind: 'proposal', text: '1. Roll out cleanly' },
+    }),
+    event(5, 'error', { commandId: 'c1', text: 'Upstream timed out' }),
+    event(6, 'turn.completed', { commandId: 'c1', status: 'interrupted' }),
+    event(7, 'session.closed', { commandId: 'c1', status: 'failed', text: 'Runner exited' }),
+  ];
+  const rows = nativeTimelineRows(nativeTimeline(events, { includeThinking: true }));
+  const quietRows = buildNativeDisplayRowsForMode(rows, {
+    mode: 'quiet',
+    sessionState: 'failed',
+  });
+  const entryKeys = quietRows
+    .filter((row): row is Extract<typeof row, { kind: 'entry' }> => row.kind === 'entry')
+    .map((row) => row.key);
+  assert.deepEqual(entryKeys, [1, 3, 4, 5, 6, 7]);
+});

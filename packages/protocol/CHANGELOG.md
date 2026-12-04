@@ -4,6 +4,7 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 ## Unreleased
 
+- Export `isAutomaticApprovalResolution`, `isSettledNonDeniedApprovalResolution`, and `isRoutineTurnCompletedStatus` from `@farmslot/protocol/client-cache`, and fold automatic bypass approval resolutions inside the finished turn's `work` fold in `nativeTimelineRows` without inflating tool counts.
 - Add optional `domains?: string[]` to `ProjectRecipeLibrary` (`recipe.libraries[]` schema and `validateProjectRecipeConfig`) and export `libraryAppliesToDomain` so project recipe libraries can be scoped consistently to specific domains.
 - Active-development baseline; add user-facing changes here before release or package publication.
 
