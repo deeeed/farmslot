@@ -409,4 +409,137 @@ describe('farmslot_mark argv validation, trust gates, and shell-injection refusa
     assert.equal(shimRes.command, markShim);
     assert.match(shimRes.stdout, /NESTED_MARK:.*:1,--reason,Fixed nested task/);
   });
+
+  it('falls back to mm-harness checklist mark when <taskDir>/mark and farmslot-agent are missing, preserving priority', async () => {
+    const repoDir = makeTempDir('pi-ext-mark-harness-');
+    const taskDir = path.join(repoDir, 'temp', 'tasks', 'recipe-cook', 'run-1');
+    fs.mkdirSync(taskDir, { recursive: true });
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Recipe Cook Run\n', 'utf8');
+    fs.writeFileSync(
+      path.join(taskDir, 'CHECKLIST.md'),
+      '## Cook\n- [ ] 1. Start\n- [ ] 2. Verify\n',
+      'utf8',
+    );
+
+    const fakeBinDir = makeTempDir('pi-ext-fake-bin-');
+    const argvDumpFile = path.join(repoDir, 'harness-argv.json');
+    const sentinelFile = path.join(repoDir, 'harness-should-not-exist');
+    const fakeHarness = path.join(fakeBinDir, 'mm-harness');
+    fs.writeFileSync(
+      fakeHarness,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        `fs.writeFileSync(${JSON.stringify(argvDumpFile)}, JSON.stringify(process.argv.slice(2)));`,
+        "console.log('HARNESS_OK:' + process.argv.slice(2).join('|'));",
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    // 1. PATH contains only mm-harness (no farmslot-agent, no <taskDir>/mark) -> resolves and runs mm-harness checklist mark.
+    const pathOnlyEnv = { PATH: fakeBinDir };
+    const dangerousReason = `cook $(touch ${sentinelFile}) ; echo pwn`;
+    const resolved = resolveMarkExecutable(
+      { subcommand: 'step', step: 2, reason: dangerousReason },
+      { cwd: repoDir, env: pathOnlyEnv, projectTrusted: true },
+    );
+    assert.equal(resolved.source, 'mm-harness');
+    assert.equal(resolved.command, 'mm-harness');
+    assert.deepEqual(resolved.args, [
+      'checklist',
+      'mark',
+      taskDir,
+      '2',
+      '--reason',
+      dangerousReason,
+    ]);
+
+    const runRes = await runMarkCommand(
+      { subcommand: 'step', step: 2, reason: dangerousReason },
+      { cwd: repoDir, env: pathOnlyEnv, projectTrusted: true },
+    );
+    assert.equal(runRes.ok, true, runRes.stderr);
+    assert.equal(runRes.source, 'mm-harness');
+    assert.equal(fs.existsSync(sentinelFile), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(argvDumpFile, 'utf8')), [
+      'checklist',
+      'mark',
+      taskDir,
+      '2',
+      '--reason',
+      dangerousReason,
+    ]);
+    assert.match(runRes.stdout, /HARNESS_OK:checklist\|mark\|/);
+
+    // 2. Explicit harnessBinary override works when agentBinary is missing.
+    const overrideRes = await runMarkCommand(
+      { subcommand: 'complete', markLast: true },
+      {
+        cwd: repoDir,
+        env: { FARMSLOT_TASK_DIR: taskDir, PATH: '' },
+        agentBinary: '/nonexistent/farmslot-agent',
+        harnessBinary: fakeHarness,
+      },
+    );
+    assert.equal(overrideRes.ok, true, overrideRes.stderr);
+    assert.equal(overrideRes.source, 'mm-harness');
+    assert.deepEqual(JSON.parse(fs.readFileSync(argvDumpFile, 'utf8')), [
+      'checklist',
+      'mark',
+      taskDir,
+      'complete',
+      '--mark-last',
+    ]);
+
+    // 3. Priority: farmslot-agent wins over mm-harness when both are on PATH.
+    const fakeAgent = path.join(fakeBinDir, 'farmslot-agent');
+    fs.writeFileSync(
+      fakeAgent,
+      `#!${process.execPath}\nconsole.log('AGENT_OK:' + process.argv.slice(2).join('|'));\n`,
+      { mode: 0o755 },
+    );
+    const agentPriority = resolveMarkExecutable(
+      { subcommand: 'start' },
+      { cwd: repoDir, env: pathOnlyEnv, projectTrusted: true },
+    );
+    assert.equal(agentPriority.source, 'farmslot-agent');
+    assert.deepEqual(agentPriority.args, ['mark', taskDir, 'start']);
+
+    // 4. Priority: <taskDir>/mark wins over both farmslot-agent and mm-harness.
+    const taskMark = path.join(taskDir, 'mark');
+    fs.writeFileSync(taskMark, `#!${process.execPath}\nconsole.log('SHIM_OK');\n`, { mode: 0o755 });
+    const shimPriority = resolveMarkExecutable(
+      { subcommand: 'start' },
+      { cwd: repoDir, env: pathOnlyEnv, projectTrusted: true },
+    );
+    assert.equal(shimPriority.source, 'task-mark');
+    assert.equal(shimPriority.command, taskMark);
+  });
+
+  it('returns a clean actionable error instead of ENOENT when no mark runner exists', async () => {
+    const repoDir = makeTempDir('pi-ext-mark-missing-');
+    const taskDir = path.join(repoDir, 'temp', 'tasks', 'recipe-cook', 'run-empty');
+    fs.mkdirSync(taskDir, { recursive: true });
+    fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Missing Runner Task\n', 'utf8');
+
+    const result = await runMarkCommand(
+      { subcommand: 'start' },
+      {
+        cwd: repoDir,
+        env: { FARMSLOT_TASK_DIR: taskDir, PATH: '' },
+        agentBinary: '/nonexistent/farmslot-agent',
+        harnessBinary: '/nonexistent/mm-harness',
+      },
+    );
+
+    assert.equal(result.ok, false);
+    assert.equal(result.exitCode, null);
+    assert.equal(result.signal, null);
+    assert.equal(result.source, 'none');
+    assert.equal(
+      result.stderr,
+      `No task mark runner found (${path.join(taskDir, 'mark')}, farmslot-agent, or mm-harness). Initialize a task via MetaMask skills (recipe-cook) or install @farmslot/agent-runtime.`,
+    );
+    assert.doesNotMatch(result.stderr, /ENOENT/);
+  });
 });

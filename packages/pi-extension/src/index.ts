@@ -43,6 +43,7 @@ export {
   type CreateFarmslotPiExtensionOptions,
   default,
   default as farmslotPiExtension,
+  MARK_PROMPT_GUIDELINE,
   TASK_ANCHOR_CUSTOM_TYPE,
   TASK_ANCHOR_SECTION_KEY,
 } from './extension.js';

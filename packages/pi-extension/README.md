@@ -2,6 +2,26 @@
 
 Thin, versioned, optional extension for [`pi`](https://pi.dev) (`@earendil-works/pi-coding-agent` v1.7.0+) implementing the `pi-farmslot-v1` harness profile while keeping `pi-stock` vs `pi-farmslot-v1` vs `pi-farmslot-v1+subagent` strictly A/B-testable.
 
+## Quick Start for Standalone / MetaMask Skills Users (No Farmslot Server Needed)
+
+You do **not** need a Farmslot daemon, server, or CLI installed to use `@farmslot/pi-extension` with [`pi`](https://pi.dev) and MetaMask skills (`recipe-cook`, `perps-review-pr`).
+
+```bash
+# Install directly into pi (recommended)
+pi install npm:@farmslot/pi-extension
+
+# Or install via npx helper (add --local for project-local .pi/settings.json)
+npx @farmslot/pi-extension install
+```
+
+What works out of the box standalone:
+
+- **Live Telemetry Footer:** real-time streaming `tok/s`, per-turn TTFT, context fill % with color rollover thresholds, prompt cache hit %, cumulative session cost, and active tool/file badges (disable anytime with `FARMSLOT_PI_UI=0`).
+- **Active `temp/tasks/` & `recipe-cook` Checklist Widget:** automatically discovers trusted `temp/tasks/<flow>/<slug>/` (including `recipe-cook` / `perps-review-pr`) and `.task/` workspaces and displays a live 2–5 line checklist progress panel.
+- **Compaction Task-Anchor Hook:** preserves your active checklist and signal across compaction and tree navigation — with **zero** task-anchor or mark prompt overhead during ordinary ad-hoc coding outside a task workspace.
+- **Slash Commands:** `/farmslot-task [on|off|path <dir>|path clear]` to toggle the widget or bind/clear a task path, and `/farmslot-stats` for a live telemetry + task snapshot.
+- **Graceful `farmslot_mark` Fallback:** runs `<taskDir>/mark` when present, falls back to `farmslot-agent mark`, then `mm-harness checklist mark`, and returns a clean actionable message if no mark runner is installed.
+
 ## Capabilities
 
 1. **Compaction Task-Anchor Hook & Configurable Task Discovery**
@@ -11,10 +31,10 @@ Thin, versioned, optional extension for [`pi`](https://pi.dev) (`@earendil-works
      3. Trusted workspace defaults: scans `.task` (preserving top-level `.task` symlinks for managed checkouts), `temp/tasks`, and `.farmslot/tasks` (supporting both flat `.task/` and nested layouts like `temp/tasks/<flow>/<slug>-<stamp>/` or `temp/tasks/recipe-cook/<stamp>-<slug>/`), never following nested directory symlinks, stopping descent once a nested directory qualifies as a task dir (ignoring `<task>/artifacts/`), collecting both root and nested candidates so stray root marker files do not hide fresher nested tasks, and ranking by newest `SIGNAL.json` / `CHECKLIST.md` / `TASK.md` / `progress.json` mtime.
    - Reads `TASK.md`, `CHECKLIST.md` / `checklist-target.json`, `progress.json`, role-matched `SIGNAL.json` (deriving `<ROLE>-SIGNAL.json` for role checklists such as `REVIEW.md`), and `./mark` path.
    - Injects a concise, strictly bounded (<2 KB UTF-8) task-anchor section on `before_agent_start` (via `event.systemPromptOptions.sections.farmslot_task_anchor` to preserve prompt caching) and immediately refreshes it before the next LLM request after `session_compact` and `session_tree` via the `context` hook. Any discovered task workspace (root walks, `$TASK_DIR`, `$FARMSLOT_TASKS_ROOT`, `project.json`, `temp/tasks`, `.task`, `.farmslot/tasks`) requires explicit project trust (`ctx.isProjectTrusted()`).
-   - Safe no-op outside a Farmslot task workspace.
+   - Safe no-op outside a Farmslot task workspace (no task-anchor section or mark prompt guidelines are injected during ad-hoc coding).
 2. **Structured Farmslot Tools**
    - `farmslot_task_status`: read-only structured snapshot of the current task workspace (`TASK.md` header, checklist progress, `progress.json`, active phase/step, recent `SIGNAL.json`, and mark command path).
-   - `farmslot_mark`: typed, shell-injection-safe wrapper around `<taskDir>/mark` (or `farmslot-agent mark <taskDir>` fallback) validating subcommands (`start`, `step`, `done`, `complete`, `blocked`, `no-change`, `wait`, `resume`, `note`, `phase`), accepting legacy `{ action }` compatibility arguments, resolving the same configurable task directory (including `temp/tasks/...` and session/flag overrides), requiring explicit project trust (`ctx.isProjectTrusted()`) or an operator-explicit task source before running repo-local `./mark`, invoking via `spawn(..., { shell: false, detached: true })`, and terminating the child process group on abort or timeout.
+   - `farmslot_mark`: typed, shell-injection-safe wrapper around `<taskDir>/mark` (with automatic fallback to `farmslot-agent mark <taskDir>`, then `mm-harness checklist mark <taskDir>`, and a clean actionable error when no runner is installed) validating subcommands (`start`, `step`, `done`, `complete`, `blocked`, `no-change`, `wait`, `resume`, `note`, `phase`), accepting legacy `{ action }` compatibility arguments, resolving the same configurable task directory (including `temp/tasks/...` and session/flag overrides), requiring explicit project trust (`ctx.isProjectTrusted()`) or an operator-explicit task source before running repo-local `./mark`, invoking via `spawn(..., { shell: false, detached: true })`, and terminating the child process group on abort or timeout.
 3. **Live Observability Footer & Active Task Widget (TUI interactive mode, opt-out via `FARMSLOT_PI_UI=0`)**
    - **Live Telemetry Footer (`ctx.ui.setFooter`):** 2-line ANSI-width-safe status bar displaying model, thinking level, git branch, live streaming `tok/s` (rolling window + turn average reconciled to exact output tokens on `turn_end`), per-turn TTFT, context fill % with rollover color thresholds (`normal <65%`, `warn >=65%`, `critical >=80%`), prompt cache hit %, cumulative session cost, active tool badges with elapsed timer and unique touched file counts, and preserved extension statuses.
    - **Active Task & Checklist Widget (`ctx.ui.setWidget('farmslot-task', ...)`):** compact 2–5 line live panel inside trusted Farmslot task workspaces showing task title, status/phase, checklist progress bar (`3/7`), active/next step, and latest signal summary. Automatically refreshes on `session_start`, `farmslot_mark`, `turn_end`, `session_compact`, `session_tree`, and `/farmslot-task path`.
@@ -85,7 +105,7 @@ resolvePiExtensionProfile({ FARMSLOT_PI_SUBAGENT: '1' }).variant;
 - `src/telemetry.ts` — Live streaming `tok/s` (rolling window + turn average + exact `turn_end` reconciliation), TTFT, context rollover tone, prompt cache hit %, cumulative session cost, and active tool / touched file tracker.
 - `src/observability-ui.ts` — ANSI-width-safe live telemetry footer, compact 2–5 line active task/checklist widget, `/farmslot-stats` formatter, and `FARMSLOT_PI_UI=0` / headless guard.
 - `src/task-workspace.ts` — Task workspace resolution, `TASK.md` / `CHECKLIST.md` / `checklist-target.json` / `progress.json` / `SIGNAL.json` inspection, and UTF-8 byte-bounded (<2 KB) task-anchor formatting.
-- `src/mark.ts` — Typed argv validation, trust checks, shell/option injection guards, and process-group-managed `spawn` runner for `./mark` and `farmslot-agent` fallback.
+- `src/mark.ts` — Typed argv validation, trust checks, shell/option injection guards, and process-group-managed `spawn` runner for `./mark`, `farmslot-agent`, and standalone `mm-harness checklist mark` fallback.
 - `src/explore.ts` — Opt-in bounded read-only `farmslot_explore` launcher with depth=1 cap, realpath workspace confinement, literal prompt framing, and turn/error/output enforcement.
 - `src/explore-guard.ts` — In-process `pi` guard extension loaded into `farmslot_explore` children to enforce tool/path confinement before filesystem access and turn caps before the next model request.
 - `src/profile.ts` — `PI_EXTENSION_PROFILE` metadata (version read from `package.json`) and `FARMSLOT_PI_SUBAGENT` capability resolution.
