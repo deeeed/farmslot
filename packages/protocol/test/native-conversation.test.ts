@@ -18,11 +18,12 @@ import {
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
 import { parseInteractiveCards } from '../src/interactive-cards.js';
-import type {
-  NativeConversationUpdate,
-  NativeSessionDeltaPayload,
-  NativeSessionReadResult,
-  NativeSessionSubscribeParams,
+import {
+  NATIVE_CONVERSATION_LIMITS,
+  type NativeConversationUpdate,
+  type NativeSessionDeltaPayload,
+  type NativeSessionReadResult,
+  type NativeSessionSubscribeParams,
 } from '../src/rpc/native-session.js';
 
 const target = { sessionId: 'session', executionNodeId: 'mini' };
@@ -1359,4 +1360,91 @@ test('reduceNativeConversation coalesces text.delta across interleaved subagent 
     snapshot.events.map((e) => e.sequence),
     [1, 2, 3, 4, 6, 7, 8],
   );
+});
+
+test('reduceNativeConversation cascades eviction past absorbed non-tail sequences including after a wire reset', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  // Hydrate from a wire reset where seq 1 absorbed seq 5 across interleaved subagent rows seq 2..4.
+  const resetEvents = [
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 1,
+      at: '2026-12-04T07:06:00Z',
+      commandId: 'command',
+      type: 'text.delta' as const,
+      text: 'part1 part2',
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 2,
+      at: '2026-12-04T07:06:01Z',
+      commandId: 'command',
+      type: 'tool.started' as const,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command' as const, status: 'pending' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 3,
+      at: '2026-12-04T07:06:02Z',
+      commandId: 'command',
+      type: 'approval.resolved' as const,
+      nativeId: 'string:1',
+      request: { id: 'req-1', title: 'ls' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 4,
+      at: '2026-12-04T07:06:03Z',
+      commandId: 'command',
+      type: 'tool.completed' as const,
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'ls', kind: 'command' as const, status: 'completed', output: 'ok' },
+    },
+    {
+      sessionId: target.sessionId,
+      generation: 'process',
+      sequence: 6,
+      at: '2026-12-04T07:06:04Z',
+      commandId: 'command',
+      type: 'tool.started' as const,
+      nativeId: 'call_parent_6',
+      tool: { name: 'read_file', kind: 'file-read' as const, status: 'completed' },
+    },
+  ];
+  let snapshot = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: 6 },
+    snapshot: { ...page, events: resetEvents, cursor: 6, historyBefore: 0, truncated: false },
+  });
+  for (let seq = 7; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
+    snapshot = reduceNativeConversation(snapshot, {
+      subscriptionId: 'subscription',
+      kind: 'delta',
+      cursor: { ...cursor, sequence: seq },
+      page: {
+        cursor: seq,
+        events: [
+          {
+            sessionId: target.sessionId,
+            generation: 'process',
+            sequence: seq,
+            at: '2026-12-04T07:06:05Z',
+            commandId: 'command',
+            type: 'tool.started',
+            nativeId: `call_parent_${seq}`,
+            tool: { name: `tool-${seq}`, kind: 'command', status: 'completed' },
+          },
+        ],
+      },
+    });
+  }
+  assert.equal(snapshot.events[0]!.sequence, 6);
+  assert.equal(snapshot.historyBefore, 5);
+  assert.equal(snapshot.truncated, true);
 });

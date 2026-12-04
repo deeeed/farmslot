@@ -11,6 +11,7 @@ import type {
 import {
   applyToolOutputDelta,
   findCoalesceSegmentIndex,
+  inferProjectionLastSequences,
   isInterleavedBackgroundNativeEvent,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
 } from '@farmslot/protocol/client-cache';
@@ -49,7 +50,14 @@ interface ProjectionEntry {
 
 /** Keep request/receipt counts explicit when metadata needs an authorized detail read. */
 function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage {
-  const base = { ...page, events: [], commands: [], pendingRequests: [] };
+  const {
+    omissions: _omissions,
+    historyBefore: _historyBefore,
+    truncated: _truncated,
+    activePrefixAfter: _activePrefixAfter,
+    ...pageMetadata
+  } = page as NativeConversationReset;
+  const base = { ...pageMetadata, events: [], commands: [], pendingRequests: [] };
   let remaining = 96 * 1024 - encodedBytes(base);
   const take = <T>(items: T[]): T[] => {
     const kept: T[] = [];
@@ -61,17 +69,21 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
     }
     return kept;
   };
-  const pendingRequests = take(page.pendingRequests);
-  const commands = take(page.commands);
+  const pendingRequests = take(pageMetadata.pendingRequests);
+  const commands = take(pageMetadata.commands);
   const inherited =
-    'metadataOmitted' in page ? (page as NativeConversationPage).metadataOmitted : undefined;
+    'metadataOmitted' in pageMetadata
+      ? (pageMetadata as NativeConversationPage).metadataOmitted
+      : undefined;
   const omitted = {
-    commands: page.commands.length - commands.length + (inherited?.commands ?? 0),
+    commands: pageMetadata.commands.length - commands.length + (inherited?.commands ?? 0),
     pendingRequests:
-      page.pendingRequests.length - pendingRequests.length + (inherited?.pendingRequests ?? 0),
+      pageMetadata.pendingRequests.length -
+      pendingRequests.length +
+      (inherited?.pendingRequests ?? 0),
   };
   return {
-    ...page,
+    ...pageMetadata,
     events: [],
     commands,
     pendingRequests,
@@ -132,7 +144,24 @@ export class NativeConversationJournal {
               ? encodedBytes({ durationMs: event.durationMs }) - 1
               : String(event.durationMs).length - String(target.event.durationMs).length;
         const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
-        if (target.omission || target.bytes + added >= MAX_PROJECTION) {
+        let canFit = !target.omission;
+        if (canFit && this.projectionBytes + added > MAX_PROJECTION) {
+          let earliestProtected = targetIndex;
+          let minProtectedSeq = target.event.sequence;
+          for (let i = targetIndex - 1; i >= 0; i -= 1) {
+            const entry = this.projection[i]!;
+            if (entry.lastSequence >= minProtectedSeq) {
+              earliestProtected = i;
+              minProtectedSeq = entry.event.sequence;
+            }
+          }
+          let protectedBytes = 0;
+          for (let i = earliestProtected; i < this.projection.length; i += 1) {
+            protectedBytes += this.projection[i]!.bytes;
+          }
+          canFit = protectedBytes + added <= MAX_PROJECTION;
+        }
+        if (!canFit) {
           target.omission ??= {
             anchorSequence: target.event.sequence,
             after: event.sequence - 1,
@@ -148,11 +177,7 @@ export class NativeConversationJournal {
           target.bytes += added;
           this.projectionBytes += added;
         }
-        if (targetIndex === this.projection.length - 1) {
-          target.lastSequence = event.sequence;
-        } else {
-          this.projection[this.projection.length - 1]!.lastSequence = event.sequence;
-        }
+        target.lastSequence = Math.max(target.lastSequence, event.sequence);
       } else if (event.type === 'tool.output.delta') {
         if (event.nativeId && event.chunk) {
           for (let idx = this.projection.length - 1; idx >= 0; idx--) {
@@ -176,7 +201,7 @@ export class NativeConversationJournal {
               this.projectionBytes += nextBytes - candidate.bytes;
               candidate.event = updated;
               candidate.bytes = nextBytes;
-              if (idx === this.projection.length - 1) candidate.lastSequence = event.sequence;
+              candidate.lastSequence = Math.max(candidate.lastSequence, event.sequence);
             }
             break;
           }
@@ -189,13 +214,23 @@ export class NativeConversationJournal {
       while (
         (this.projectionBytes > MAX_PROJECTION ||
           this.projection.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
-        this.projection.length
+        this.projection.length > 1
       ) {
-        const removed = this.projection.shift()!;
-        this.projectionBytes -= removed.bytes;
-        this.historyBefore = this.projection[0]
-          ? this.projection[0].event.sequence - 1
-          : Math.max(this.historyBefore, removed.lastSequence);
+        let evictThrough = 0;
+        do {
+          const removed = this.projection.shift()!;
+          this.projectionBytes -= removed.bytes;
+          evictThrough = Math.max(
+            evictThrough,
+            removed.event.sequence,
+            removed.lastSequence,
+            removed.omission?.through ?? 0,
+          );
+        } while (this.projection.length > 0 && this.projection[0]!.event.sequence <= evictThrough);
+        this.historyBefore = Math.max(
+          this.historyBefore,
+          this.projection[0] ? this.projection[0].event.sequence - 1 : evictThrough,
+        );
       }
     }
     this.page =
@@ -214,15 +249,17 @@ export class NativeConversationJournal {
     this.historyBefore = snapshot.historyBefore;
     this.recent = [];
     this.recentBytes = 0;
+    const lastSequences = inferProjectionLastSequences(
+      snapshot.events,
+      snapshot.cursor,
+      snapshot.omissions,
+    );
     this.projection = snapshot.events.map((event, index) => {
       const omission = snapshot.omissions?.find((item) => item.anchorSequence === event.sequence);
       return {
         event,
         bytes: encodedBytes(event),
-        lastSequence:
-          index === snapshot.events.length - 1
-            ? Math.max(omission?.through ?? 0, snapshot.cursor)
-            : snapshot.events[index + 1]!.sequence - 1,
+        lastSequence: lastSequences[index]!,
         ...(omission ? { omission: { ...omission } } : {}),
       };
     });
@@ -261,13 +298,22 @@ export class NativeConversationJournal {
       entry.omission ? [{ ...entry.omission }] : [],
     );
     let active: ProjectionEntry | undefined;
-    for (let index = this.projection.length - 1; index >= 0; index -= 1) {
-      const entry = this.projection[index]!;
-      if (entry.event.type === 'text.delta' || entry.event.type === 'thinking.delta') {
-        active = entry;
-        break;
+    const tail = this.projection.at(-1)?.event;
+    if (tail) {
+      for (let index = this.projection.length - 1; index >= 0; index -= 1) {
+        const entry = this.projection[index]!;
+        if (
+          entry.event.commandId !== tail.commandId ||
+          entry.event.generation !== tail.generation
+        ) {
+          break;
+        }
+        if (entry.event.type === 'text.delta' || entry.event.type === 'thinking.delta') {
+          active = entry;
+          break;
+        }
+        if (!isInterleavedBackgroundNativeEvent(entry.event)) break;
       }
-      if (!isInterleavedBackgroundNativeEvent(entry.event)) break;
     }
     const snapshot: NativeConversationReset = {
       ...page,

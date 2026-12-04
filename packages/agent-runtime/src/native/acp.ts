@@ -319,7 +319,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   automatic: true,
                   ...(workerApproval ? { policy: 'worker-launch' } : { approvalMode: 'bypass' }),
                   ...(toolCallId ? { toolCallId } : {}),
-                  ...(subagentId ? { subagentId } : {}),
+                  subagentId: subagentId ?? null,
                 },
               });
               rpc.write({ id: message.id, result });
@@ -328,19 +328,17 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             const key = `${typeof message.id}:${message.id}`;
             if (requests.has(key)) throw new Error('Duplicate ACP request ID');
             requests.set(key, { id: message.id, request, toolCallId, subagentId });
+            const { subagentId: _rawRequestSubagentId, ...sanitizedRequestData } =
+              request.event.data ?? {};
             publish({
               ...request.event,
               nativeId: key,
               request: { ...request.event.request!, id: key },
-              ...(subagentId
-                ? {
-                    data: {
-                      ...request.event.data,
-                      ...(toolCallId ? { toolCallId } : {}),
-                      subagentId,
-                    },
-                  }
-                : {}),
+              data: {
+                ...sanitizedRequestData,
+                ...(toolCallId ? { toolCallId } : {}),
+                subagentId: subagentId ?? null,
+              },
             });
             return;
           }
@@ -401,7 +399,9 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   }),
                 }
               : update;
-            const details = subagentId ? { ...baseDetails, subagentId } : baseDetails;
+            // Strip any raw runner-sent `subagentId` and record adapter-resolved provenance (`null` for parent).
+            const { subagentId: _rawToolSubagentId, ...sanitizedDetails } = baseDetails;
+            const details = { ...sanitizedDetails, subagentId: subagentId ?? null };
             const tool = {
               ...previous,
               name:
@@ -452,7 +452,14 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   if (typeof value !== 'string') continue;
                   const chunk = acpIncrementalDelta(state[stream] ?? '', value);
                   state[stream] = value;
-                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream });
+                  if (chunk)
+                    publish({
+                      type: 'tool.output.delta',
+                      nativeId: id,
+                      chunk,
+                      stream,
+                      data: { subagentId: subagentId ?? null },
+                    });
                 }
                 toolPartialState.set(id, state);
               } else {
@@ -461,7 +468,13 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
                   const chunk = acpIncrementalDelta(state.text ?? '', partial);
                   state.text = partial;
                   toolPartialState.set(id, state);
-                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
+                  if (chunk)
+                    publish({
+                      type: 'tool.output.delta',
+                      nativeId: id,
+                      chunk,
+                      data: { subagentId: subagentId ?? null },
+                    });
                 }
               }
             }
@@ -733,7 +746,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               decision: response.decision,
               answers: response.answers,
               ...(pending.toolCallId ? { toolCallId: pending.toolCallId } : {}),
-              ...(pending.subagentId ? { subagentId: pending.subagentId } : {}),
+              subagentId: pending.subagentId ?? null,
             },
           });
         },

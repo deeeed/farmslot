@@ -25,6 +25,7 @@ import { canonicalResourceJson } from './keys.js';
 import {
   applyToolOutputDelta,
   findCoalesceSegmentIndex,
+  inferProjectionLastSequences,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   storedNativeHistoryMatches,
 } from './native-history.js';
@@ -39,6 +40,8 @@ export interface NativeConversationSnapshot extends NativeConversationReset {
   historyRead: { pageReadCount: number; pageAfters: number[] };
   /** Incremental projection accounting; never sent to a runner or gateway. */
   retainedBytes: number;
+  /** Highest sequence folded into each non-contiguous anchor row; never sent to a runner or gateway. */
+  coalescedThrough?: Record<number, number>;
 }
 export interface NativeConversationState extends ResourceQueryState<NativeConversationSnapshot> {
   /** The attached subscription. It changes on a fresh subscribe even at the same cursor. */
@@ -157,10 +160,22 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
+    const lastSequences = inferProjectionLastSequences(
+      snapshot.events,
+      snapshot.cursor,
+      'omissions' in snapshot ? snapshot.omissions : undefined,
+    );
+    const coalescedThrough: Record<number, number> = {};
+    for (let index = 0; index < snapshot.events.length; index += 1) {
+      const seq = snapshot.events[index]!.sequence;
+      const through = lastSequences[index]!;
+      if (through > seq) coalescedThrough[seq] = through;
+    }
     return {
       ...snapshot,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
+      ...(Object.keys(coalescedThrough).length ? { coalescedThrough } : {}),
       historyRead: { pageReadCount: 0, pageAfters: [] },
     };
   }
@@ -170,6 +185,7 @@ export function reduceNativeConversation(
   let cursor = previous.cursor;
   const events = [...previous.events];
   const omissions = previous.omissions?.map((item) => ({ ...item })) ?? [];
+  const coalescedThrough: Record<number, number> = { ...previous.coalescedThrough };
   let retainedBytes = previous.retainedBytes;
   let historyBefore = previous.historyBefore;
   for (const event of update.page.events) {
@@ -189,8 +205,26 @@ export function reduceNativeConversation(
             : String(event.durationMs).length - String(target.durationMs).length;
       const added = bytes(event.text ?? '') - 2 + durationDelta;
       const omitted = omissions.find((item) => item.anchorSequence === target.sequence);
+      let canFit = !omitted;
+      if (canFit && retainedBytes + added > MAX_PROJECTION_BYTES) {
+        let earliestProtected = targetIndex;
+        let minProtectedSeq = target.sequence;
+        for (let i = targetIndex - 1; i >= 0; i -= 1) {
+          const entry = events[i]!;
+          const absorbed = coalescedThrough[entry.sequence] ?? entry.sequence;
+          if (absorbed >= minProtectedSeq) {
+            earliestProtected = i;
+            minProtectedSeq = entry.sequence;
+          }
+        }
+        let protectedBytes = 0;
+        for (let i = earliestProtected; i < events.length; i += 1) {
+          protectedBytes += bytes(events[i]);
+        }
+        canFit = protectedBytes + added <= MAX_PROJECTION_BYTES;
+      }
       if (omitted) omitted.through = event.sequence;
-      else if (retainedBytes + added > MAX_PROJECTION_BYTES) {
+      else if (!canFit) {
         omissions.push({
           anchorSequence: target.sequence,
           after: event.sequence - 1,
@@ -204,6 +238,10 @@ export function reduceNativeConversation(
         };
         retainedBytes += added;
       }
+      coalescedThrough[target.sequence] = Math.max(
+        coalescedThrough[target.sequence] ?? target.sequence,
+        event.sequence,
+      );
     } else if (event.type === 'tool.output.delta') {
       if (event.nativeId && event.chunk) {
         for (let idx = events.length - 1; idx >= 0; idx--) {
@@ -225,6 +263,10 @@ export function reduceNativeConversation(
             const updated = { ...candidate, tool: updatedTool };
             retainedBytes += bytes(updated) - bytes(candidate);
             events[idx] = updated;
+            coalescedThrough[candidate.sequence] = Math.max(
+              coalescedThrough[candidate.sequence] ?? candidate.sequence,
+              event.sequence,
+            );
           }
           break;
         }
@@ -238,11 +280,18 @@ export function reduceNativeConversation(
         events.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
       events.length > 1
     ) {
-      const removed = events.shift()!;
-      retainedBytes -= bytes(removed);
-      historyBefore = events[0].sequence - 1;
-      const omission = omissions.findIndex((item) => item.anchorSequence === removed.sequence);
-      if (omission >= 0) omissions.splice(omission, 1);
+      let evictThrough = 0;
+      do {
+        const removed = events.shift()!;
+        retainedBytes -= bytes(removed);
+        const absorbed = coalescedThrough[removed.sequence] ?? removed.sequence;
+        delete coalescedThrough[removed.sequence];
+        const omissionIdx = omissions.findIndex((item) => item.anchorSequence === removed.sequence);
+        const omissionThrough = omissionIdx >= 0 ? omissions[omissionIdx]!.through : 0;
+        if (omissionIdx >= 0) omissions.splice(omissionIdx, 1);
+        evictThrough = Math.max(evictThrough, removed.sequence, absorbed, omissionThrough);
+      } while (events.length > 0 && events[0]!.sequence <= evictThrough);
+      historyBefore = Math.max(historyBefore, events[0] ? events[0].sequence - 1 : evictThrough);
     }
   }
   if (cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
@@ -254,6 +303,9 @@ export function reduceNativeConversation(
     events,
     hasMore: false,
     retainedBytes,
+    ...(Object.keys(coalescedThrough).length
+      ? { coalescedThrough }
+      : { coalescedThrough: undefined }),
     cursor,
     streamCursor: update.cursor,
     omissions,

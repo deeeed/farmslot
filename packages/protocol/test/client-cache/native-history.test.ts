@@ -9,6 +9,7 @@ import {
 } from '../../src/client-cache/index.js';
 import {
   findCoalesceSegmentIndex,
+  inferProjectionLastSequences,
   isAutomaticApprovalResolution,
   isInterleavedBackgroundNativeEvent,
   isRoutineTurnCompletedStatus,
@@ -1217,10 +1218,25 @@ test('subagent helpers distinguish foreign subagent UUID toolCallIds from parent
     request: { id: 'req-4', title: 'Manual approve' },
     response: { decision: 'approve' },
   };
+  const workerLaunchAutoApproval: NativeSessionEvent = {
+    ...event(7, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-5', title: 'Worker policy approve' },
+    data: { decision: 'approve', automatic: true, policy: 'worker-launch' },
+  };
+  const adapterProvenParentTool: NativeSessionEvent = {
+    ...event(8, ''),
+    sessionId: parentUuid,
+    type: 'tool.started',
+    // Distinct provider nativeSessionId prefix, already resolved as parent (`subagentId: null`) by adapter.
+    nativeId: '11111111-2222-3333-4444-555555555555:call_parent',
+    data: { subagentId: null },
+  };
 
   assert.equal(nativeEventSubagentId(subTool), subagentUuid);
   assert.equal(nativeEventSubagentId(parentTool), undefined);
   assert.equal(nativeEventSubagentId(explicitSubagentApproval), subagentUuid);
+  assert.equal(nativeEventSubagentId(adapterProvenParentTool), undefined);
 
   assert.equal(isInterleavedBackgroundNativeEvent(subTool), true);
   assert.equal(isInterleavedBackgroundNativeEvent(parentTool), false);
@@ -1228,6 +1244,21 @@ test('subagent helpers distinguish foreign subagent UUID toolCallIds from parent
   assert.equal(isInterleavedBackgroundNativeEvent(explicitParentAutoApproval), false);
   assert.equal(isInterleavedBackgroundNativeEvent(explicitSubagentApproval), true);
   assert.equal(isInterleavedBackgroundNativeEvent(manualParentApproval), false);
+  assert.equal(isInterleavedBackgroundNativeEvent(workerLaunchAutoApproval), false);
+  assert.equal(isInterleavedBackgroundNativeEvent(adapterProvenParentTool), false);
+
+  assert.deepEqual(
+    inferProjectionLastSequences(
+      [
+        event(1, 'hello world'),
+        { ...subTool, sequence: 2 },
+        { ...legacyAutoApproval, sequence: 3 },
+        { ...parentTool, sequence: 5 },
+      ],
+      5,
+    ),
+    [4, 2, 4, 5],
+  );
 
   assert.equal(
     findCoalesceSegmentIndex(

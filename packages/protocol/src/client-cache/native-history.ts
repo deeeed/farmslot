@@ -1,5 +1,6 @@
 import type {
   NativeCommandReceipt,
+  NativeConversationOmission,
   NativeConversationPage,
   NativePlanStep,
   NativeSessionCreateParams,
@@ -199,10 +200,16 @@ export function nativeSubagentIdFromToolCallId(
 /**
  * Extract the subagent conversation UUID associated with a native session event when it originated
  * from a background subagent rather than the parent conversation.
- * Works both for explicitly tagged events (`data.subagentId` / `data.toolCallId`) and
- * already-persisted journals whose subagent tool calls carry `<uuid>:call_<id>` in `nativeId`.
+ *
+ * Three-state provenance on `event.data?.subagentId`:
+ * - non-empty string: adapter-confirmed foreign subagent UUID
+ * - `null`: adapter-confirmed parent-owned event (never re-parsed against Farmslot `event.sessionId`)
+ * - `undefined`: legacy journal predating adapter provenance; falls back to `<uuid>:<id>` parsing
  */
 export function nativeEventSubagentId(event: NativeSessionEvent): string | undefined {
+  if (event.data?.subagentId === null) {
+    return undefined;
+  }
   if (typeof event.data?.subagentId === 'string' && event.data.subagentId.trim()) {
     return event.data.subagentId.trim();
   }
@@ -239,9 +246,10 @@ export function nativeEventSubagentId(event: NativeSessionEvent): string | undef
  * Whether an event can interleave asynchronously inside a parent agent's streaming `text.delta`
  * or `thinking.delta` segment without starting a new parent assistant message:
  * - Background subagent tool lifecycle and approval events (`nativeEventSubagentId(event) !== undefined`)
- * - Untagged automatic bypass `approval.resolved` events (legacy journals predate `toolCallId`
- *   tagging on `approval.resolved`; parent tool calls always emit a non-subagent `tool.started` /
- *   `tool.completed` event which still separates genuinely distinct parent assistant messages).
+ * - Legacy untagged automatic bypass `approval.resolved` events (`approvalMode === 'bypass'`, no
+ *   `policy` and no `toolCallId`, and `subagentId === undefined` — legacy journals predate
+ *   `toolCallId` tagging on bypass approvals, while parent tool calls always emit a non-subagent
+ *   `tool.started` / `tool.completed` event which still separates distinct parent assistant messages).
  */
 export function isInterleavedBackgroundNativeEvent(event: NativeSessionEvent): boolean {
   if (nativeEventSubagentId(event) !== undefined) {
@@ -253,16 +261,64 @@ export function isInterleavedBackgroundNativeEvent(event: NativeSessionEvent): b
       event.type === 'approval.resolved'
     );
   }
+  if (event.data?.subagentId === null) {
+    return false;
+  }
   if (
     event.type === 'approval.resolved' &&
     event.data?.automatic === true &&
-    event.data?.decision === 'approve'
+    event.data?.decision === 'approve' &&
+    event.data?.approvalMode === 'bypass' &&
+    event.data?.policy === undefined
   ) {
     const explicitToolCallId =
       typeof event.data.toolCallId === 'string' && event.data.toolCallId.trim().length > 0;
     return !explicitToolCallId;
   }
   return false;
+}
+
+/**
+ * Infer the highest sequence absorbed into each projection event from a wire `NativeConversationReset`
+ * snapshot (`events`, `cursor`, `omissions`) so host mirrors and live clients enforce identical
+ * non-tail eviction boundaries when a coalesced head entry is shifted out.
+ */
+export function inferProjectionLastSequences(
+  events: readonly NativeSessionEvent[],
+  cursor: number,
+  omissions?: readonly NativeConversationOmission[],
+): number[] {
+  const omissionThroughByAnchor = new Map<number, number>();
+  for (const omission of omissions ?? []) {
+    omissionThroughByAnchor.set(
+      omission.anchorSequence,
+      Math.max(omissionThroughByAnchor.get(omission.anchorSequence) ?? 0, omission.through),
+    );
+  }
+  return events.map((event, index) => {
+    let lastSequence = Math.max(event.sequence, omissionThroughByAnchor.get(event.sequence) ?? 0);
+    const nextSequence = events[index + 1]?.sequence ?? cursor + 1;
+    if (nextSequence - 1 > lastSequence) {
+      lastSequence = nextSequence - 1;
+    }
+    if (event.type === 'text.delta' || event.type === 'thinking.delta') {
+      for (let probe = index + 1; probe < events.length; probe += 1) {
+        const candidate = events[probe]!;
+        if (
+          candidate.commandId !== event.commandId ||
+          candidate.generation !== event.generation ||
+          !isInterleavedBackgroundNativeEvent(candidate)
+        ) {
+          break;
+        }
+        const afterProbe = events[probe + 1]?.sequence ?? cursor + 1;
+        if (afterProbe > candidate.sequence + 1) {
+          lastSequence = Math.max(lastSequence, afterProbe - 1);
+        }
+      }
+    }
+    return lastSequence;
+  });
 }
 
 /**
@@ -371,9 +427,30 @@ export function nativeTimeline(
   const includeThinking = options?.includeThinking === true;
   const entries: NativeTimelineEntry[] = [];
   const sources = new Map<NativeTimelineEntry, NativeSessionEvent[]>();
+  let activeSegment:
+    | {
+        entry: NativeTimelineEntry;
+        kind: 'assistant' | 'thinking';
+        generation: NativeSessionEvent['generation'];
+        commandId: NativeSessionEvent['commandId'];
+      }
+    | undefined;
   const add = (entry: NativeTimelineEntry, ...from: NativeSessionEvent[]) => {
     entries.push(entry);
     sources.set(entry, from);
+    activeSegment = undefined;
+    return entry;
+  };
+  const addPreservingBackground = (entry: NativeTimelineEntry, event: NativeSessionEvent) => {
+    const preserve = Boolean(
+      activeSegment &&
+      activeSegment.commandId === event.commandId &&
+      activeSegment.generation === event.generation &&
+      isInterleavedBackgroundNativeEvent(event),
+    );
+    entries.push(entry);
+    sources.set(entry, [event]);
+    if (!preserve) activeSegment = undefined;
     return entry;
   };
   const userCommands = new Set<string>();
@@ -405,31 +482,55 @@ export function nativeTimeline(
     }
     const turnKey = turnKeyOf(event);
     if (event.type === 'text.delta') {
-      const targetIndex = findCoalesceSegmentIndex(entries, event, (entry) => entry.event);
-      const target = targetIndex >= 0 ? entries[targetIndex] : undefined;
-      if (target && target.kind === 'assistant') {
-        target.text += event.text ?? '';
-        sources.get(target)!.push(event);
-        lastAssistantByTurn.set(turnKey, target);
+      if (
+        activeSegment &&
+        activeSegment.kind === 'assistant' &&
+        activeSegment.commandId === event.commandId &&
+        activeSegment.generation === event.generation
+      ) {
+        activeSegment.entry.text += event.text ?? '';
+        sources.get(activeSegment.entry)!.push(event);
+        lastAssistantByTurn.set(turnKey, activeSegment.entry);
       } else {
         const entry = add(
           { key: event.sequence, kind: 'assistant', event, text: event.text ?? '' },
           event,
         );
         lastAssistantByTurn.set(turnKey, entry);
+        activeSegment = {
+          entry,
+          kind: 'assistant',
+          generation: event.generation,
+          commandId: event.commandId,
+        };
       }
     } else if (event.type === 'thinking.delta') {
       if (!includeThinking) continue;
-      const targetIndex = findCoalesceSegmentIndex(entries, event, (entry) => entry.event);
-      const target = targetIndex >= 0 ? entries[targetIndex] : undefined;
-      if (target && target.kind === 'thinking') {
-        target.text += event.text ?? '';
+      if (
+        activeSegment &&
+        activeSegment.kind === 'thinking' &&
+        activeSegment.commandId === event.commandId &&
+        activeSegment.generation === event.generation
+      ) {
+        activeSegment.entry.text += event.text ?? '';
         if (event.durationMs !== undefined) {
-          target.event = { ...target.event, durationMs: event.durationMs };
+          activeSegment.entry.event = {
+            ...activeSegment.entry.event,
+            durationMs: event.durationMs,
+          };
         }
-        sources.get(target)!.push(event);
+        sources.get(activeSegment.entry)!.push(event);
       } else {
-        add({ key: event.sequence, kind: 'thinking', event, text: event.text ?? '' }, event);
+        const entry = add(
+          { key: event.sequence, kind: 'thinking', event, text: event.text ?? '' },
+          event,
+        );
+        activeSegment = {
+          entry,
+          kind: 'thinking',
+          generation: event.generation,
+          commandId: event.commandId,
+        };
       }
     } else if (event.type === 'tool.output.delta') {
       const identity =
@@ -479,7 +580,7 @@ export function nativeTimeline(
           event,
           text: nativeToolLabel(event.tool),
         };
-        add(entry, event);
+        addPreservingBackground(entry, event);
         if (identity) tools.set(identity, entry);
       }
     } else if (event.type === 'turn.usage' && event.usage) {
@@ -522,7 +623,7 @@ export function nativeTimeline(
         event,
       );
     } else if (event.type === 'approval.resolved' && event.request) {
-      add(
+      addPreservingBackground(
         {
           key: event.sequence,
           kind: 'resolution',

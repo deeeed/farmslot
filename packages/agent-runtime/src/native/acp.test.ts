@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { NativeSessionEvent } from '@farmslot/protocol';
+import {
+  isInterleavedBackgroundNativeEvent,
+  nativeEventSubagentId,
+  nativeTimeline,
+} from '@farmslot/protocol/client-cache';
+
 import { acpAdapters, registerReplayIdentity, setup, until } from './acp.test-support.js';
 import type { NativeEventInput } from './types.js';
 
@@ -145,6 +152,57 @@ test('ACP tags foreign subagent tool calls and bypass/manual approvals with tool
     );
     assert.equal(manualResolved?.data?.toolCallId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a:call_777');
     assert.equal(manualResolved?.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});
+
+test('ACP strips spoofed raw subagentId and marks parent nativeSessionId-prefixed tools with subagentId: null across distinct Farmslot sessionId', async () => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const parentNativeSessionId = '11111111-2222-4333-8444-555555555555';
+  const farmslotSessionId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const session = await adapter.start(
+    { ...f, approvalMode: 'bypass', resumeSessionId: parentNativeSessionId },
+    (event) => events.push(event),
+  );
+  try {
+    await session.send('parent-prefixed-tool', 'c-own');
+    await until(() =>
+      events.some((event) => event.commandId === 'c-own' && event.type === 'turn.completed'),
+    );
+    const turnInputs = events.filter((event) => event.commandId === 'c-own');
+    const journaled: NativeSessionEvent[] = turnInputs.map((input, idx) => ({
+      ...input,
+      sessionId: farmslotSessionId,
+      generation: 'gen-1',
+      sequence: idx + 1,
+      at: new Date(Date.UTC(2026, 11, 4, 8, 0, idx)).toISOString(),
+    }));
+    const started = journaled.find((event) => event.type === 'tool.started')!;
+    const resolved = journaled.find((event) => event.type === 'approval.resolved')!;
+    const completed = journaled.find((event) => event.type === 'tool.completed')!;
+
+    assert.equal(started.nativeId, `${parentNativeSessionId}:call_parent`);
+    assert.equal(started.data?.subagentId, null);
+    assert.equal(resolved.data?.toolCallId, `${parentNativeSessionId}:call_parent`);
+    assert.equal(resolved.data?.subagentId, null);
+    assert.equal(completed.data?.subagentId, null);
+
+    for (const ev of [started, resolved, completed]) {
+      assert.equal(nativeEventSubagentId(ev), undefined);
+      assert.equal(isInterleavedBackgroundNativeEvent(ev), false);
+    }
+
+    const assistants = nativeTimeline(journaled, { includeThinking: true }).filter(
+      (entry) => entry.kind === 'assistant',
+    );
+    assert.deepEqual(
+      assistants.map((entry) => entry.text),
+      ['before', 'after'],
+    );
   } finally {
     await session.close();
     f.cleanup();
