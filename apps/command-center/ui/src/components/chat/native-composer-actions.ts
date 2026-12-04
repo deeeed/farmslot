@@ -9,6 +9,7 @@ import {
   nativeDeliveryLabel,
   nativeMessageCancelable,
   nativeMessageShown,
+  nativeSessionSupportsSteer,
 } from '@farmslot/protocol/client-cache';
 
 export interface CommandCenterComposerAction {
@@ -60,6 +61,8 @@ export interface NativeQueuedFollowUp {
   cancelable: boolean;
   /** True only when canceling returns the queued message text back to the composer draft. */
   editable: boolean;
+  /** True when interrupting the active turn will run this queued follow-up now. */
+  steerable: boolean;
   isLocal: boolean;
 }
 
@@ -81,7 +84,8 @@ export function resolveCommandCenterComposerState(
   const hasDraft = Boolean(input.draft.trim()) || Boolean(input.hasAttachments);
   const uploading = Boolean(input.uploadingAttachments);
   const localSlashReady = Boolean(input.localSlashReady);
-  const steerable = Boolean(input.session?.capabilities.steer);
+  const nativeMidTurnSteer = Boolean(input.session?.capabilities.steer);
+  const steerable = nativeSessionSupportsSteer(input.session);
   const interruptible = Boolean(input.session?.capabilities.interrupt);
 
   const placeholder = turnActive
@@ -126,7 +130,9 @@ export function resolveCommandCenterComposerState(
       primaryAction = {
         kind: 'steer',
         label: 'Steer',
-        title: 'Add this message to the running turn',
+        title: nativeMidTurnSteer
+          ? 'Add this message to the running turn'
+          : 'Interrupts the current turn and sends this message',
         ariaLabel: 'Steer running turn',
         testId: 'native-steer',
         disabled: !input.canSend || uploading,
@@ -186,16 +192,19 @@ export function resolveNativeQueuedFollowUps(input: {
   const matchingLocal =
     localCommand && localCommand.generation === session.generation ? localCommand : undefined;
 
-  for (const receipt of receipts) {
-    if (
-      receipt.generation !== session.generation ||
-      !receipt.queued ||
-      receipt.submitted ||
-      receipt.state === 'failed' ||
-      receipt.state === 'completed' ||
-      seen.has(receipt.commandId) ||
-      nativeMessageShown(events, receipt.commandId)
-    ) {
+  const queuedReceipts = receipts.filter(
+    (receipt) =>
+      receipt.generation === session.generation &&
+      receipt.queued &&
+      !receipt.submitted &&
+      receipt.state !== 'failed' &&
+      receipt.state !== 'completed' &&
+      !nativeMessageShown(events, receipt.commandId),
+  );
+  const hasSteeredQueued = queuedReceipts.some((receipt) => receipt.steered);
+
+  for (const receipt of queuedReceipts) {
+    if (seen.has(receipt.commandId)) {
       continue;
     }
     seen.add(receipt.commandId);
@@ -205,6 +214,12 @@ export function resolveNativeQueuedFollowUps(input: {
     const cancelable =
       (isLocal || !session.workerManaged) && nativeMessageCancelable(session, receipt);
     const editable = isLocal && matchingLocal?.origin !== 'card';
+    // Only the first non-steered queued message is guaranteed to drain next on interrupt.
+    const steerable =
+      session.state === 'running' &&
+      Boolean(session.capabilities.interrupt) &&
+      !hasSteeredQueued &&
+      items.length === 0;
     items.push({
       commandId: receipt.commandId,
       ...(isLocal && matchingLocal ? { text: matchingLocal.text } : {}),
@@ -212,6 +227,7 @@ export function resolveNativeQueuedFollowUps(input: {
       deliveryLabel: nativeDeliveryLabel(receipt),
       cancelable,
       editable,
+      steerable,
       isLocal,
     });
   }
@@ -239,8 +255,9 @@ export function renderQueuedFollowUpsStrip(options: {
   items: readonly NativeQueuedFollowUp[];
   disabled: boolean;
   onCancel: (item: NativeQueuedFollowUp) => void;
+  onSteer?: (item: NativeQueuedFollowUp) => void;
 }): TemplateResult | typeof nothing {
-  const { items, disabled, onCancel } = options;
+  const { items, disabled, onCancel, onSteer } = options;
   if (!items.length) return nothing;
   return html`<div
     class="queued-strip"
@@ -254,6 +271,18 @@ export function renderQueuedFollowUpsStrip(options: {
           <span class="queued-badge">Queued</span>
           <span class="queued-preview">${summarizeQueuedPreview(item)}</span>
           <span class="queued-meta">${item.deliveryLabel}</span>
+          ${item.steerable && onSteer
+            ? html`<button
+                type="button"
+                class="queued-steer"
+                data-testid="native-queued-steer"
+                title="Interrupts the current turn and sends this message"
+                ?disabled=${disabled}
+                @click=${() => onSteer(item)}
+              >
+                Steer
+              </button>`
+            : nothing}
           ${item.cancelable
             ? html`<button
                 type="button"

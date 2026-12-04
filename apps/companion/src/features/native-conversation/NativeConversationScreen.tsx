@@ -425,6 +425,14 @@ export function NativeConversationScreen({
               attachmentPreviewUris={vm.sentAttachmentPreviews}
               delivery={delivery}
               onDisclosure={disclose}
+              steer={
+                vm.canSteerQueued
+                  ? {
+                      disabled: !vm.writable || vm.busy,
+                      onPress: () => void latest.current.actions.stop(),
+                    }
+                  : undefined
+              }
               edit={
                 vm.canEdit
                   ? {
@@ -482,6 +490,7 @@ export function NativeConversationScreen({
       vm.pendingText,
       vm.pendingAttachments,
       delivery,
+      vm.canSteerQueued,
       vm.canEdit,
       vm.writable,
       vm.busy,
@@ -739,11 +748,13 @@ export function NativeConversationScreen({
         canSteer: vm.canSteer,
         canStop: vm.canStop,
         steerable: vm.steerable,
+        nativeSteer: Boolean(vm.session?.capabilities.steer),
         interruptible: Boolean(vm.session?.capabilities.interrupt),
         sendLabel: vm.sendLabel,
       }),
     [
       vm.session?.state,
+      vm.session?.capabilities.steer,
       vm.session?.capabilities.interrupt,
       vm.draft,
       vm.attachments?.length,

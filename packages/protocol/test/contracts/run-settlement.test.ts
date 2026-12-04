@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { isSettledBlockedRun } from '../../src/contracts/runs.js';
+import { isArchivableRun, isSettledBlockedRun } from '../../src/contracts/runs.js';
 
 test('isSettledBlockedRun needs blocked status, no running step, no pending decision', () => {
   const resolved = {
@@ -90,4 +90,33 @@ test('isSettledBlockedRun needs blocked status, no running step, no pending deci
     true,
     'legacy persisted runs may lack the arrays',
   );
+});
+
+test('isArchivableRun accepts terminal runs and settled blocked runs only', () => {
+  const skipped = [{ name: 'monitor', status: 'skipped' as const }];
+  const resolved = { resolvedAt: '2026-09-19T00:01:00.000Z' };
+  const pending = { resolvedAt: undefined };
+
+  for (const status of ['done', 'failed', 'cancelled'] as const) {
+    assert.equal(isArchivableRun({ status, steps: skipped, decisions: [] }), true);
+  }
+  assert.equal(isArchivableRun({ status: 'blocked', steps: skipped, decisions: [resolved] }), true);
+  assert.equal(isArchivableRun({ status: 'blocked', steps: skipped, decisions: [pending] }), false);
+  assert.equal(
+    isArchivableRun({
+      status: 'blocked',
+      steps: [{ name: 'dispatch', status: 'failed', outputs: { promptDeliveryUncertain: true } }],
+      decisions: [],
+    }),
+    false,
+  );
+  for (const status of [
+    'created',
+    'monitoring',
+    'human-gating',
+    'needs-decision',
+    'paused',
+  ] as const) {
+    assert.equal(isArchivableRun({ status, steps: skipped, decisions: [] }), false);
+  }
 });

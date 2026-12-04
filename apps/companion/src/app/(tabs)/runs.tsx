@@ -1,7 +1,15 @@
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -20,6 +28,7 @@ import {
   slotMachineMap,
   viewChoiceField,
 } from '@farmslot/protocol';
+import { canActOn } from '@farmslot/protocol/client-cache';
 import { FLOW_COLORS, FLOW_LABELS, projectColor, RUNNER_COLORS } from '@farmslot/theme';
 
 import { BeforeAfterPreview } from '../../components/BeforeAfterPreview';
@@ -43,7 +52,13 @@ import {
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
   groupVisualArtifactPairs,
 } from '../../lib/artifact-url';
-import { openNativeRunHistory } from '../../lib/run-collections';
+import { currentFarmConnection } from '../../lib/connection-authority';
+import {
+  archiveCompanionRun,
+  canArchiveCompanionRun,
+  runArchiveConfirmationCopy,
+} from '../../lib/run-archive';
+import { openNativeRunHistory, retryNativeRuns } from '../../lib/run-collections';
 import {
   type RunEvidenceSignal,
   runEvidenceSignalRouteTarget,
@@ -116,6 +131,9 @@ const RunCard = React.memo(function RunCard({
   isLastFamilyRun,
   gatewayUrl,
   artifactAuthHeaders,
+  canArchive,
+  archiving,
+  onArchive,
 }: {
   run: RunListRow;
   familyRunIndex: number;
@@ -124,6 +142,9 @@ const RunCard = React.memo(function RunCard({
   isLastFamilyRun: boolean;
   gatewayUrl: string;
   artifactAuthHeaders: ArtifactHttpHeaders;
+  canArchive: boolean;
+  archiving: boolean;
+  onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
   const statusColor = companionRunStatusColor(run);
@@ -273,6 +294,24 @@ const RunCard = React.memo(function RunCard({
           </View>
         ) : null}
         <RunEvidenceSignals run={run} />
+        {canArchive ? (
+          <View style={styles.runCardActionRow}>
+            <Pressable
+              testID={`companion-run-archive-${run.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Archive run ${run.ticketOrPr}`}
+              accessibilityState={{ disabled: archiving }}
+              disabled={archiving}
+              style={[
+                styles.runCardArchiveButton,
+                archiving && styles.runCardArchiveButtonDisabled,
+              ]}
+              onPress={() => onArchive(run)}
+            >
+              <Text style={styles.runCardArchiveText}>{archiving ? 'Archiving…' : 'Archive'}</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </Pressable>
     </View>
   );
@@ -686,11 +725,16 @@ function RunsScreen() {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const runs = useRunStore((s) => s.runs);
+  const runObservation = useRunStore((s) => s.observation);
   const activeLoading = useRunStore((s) => s.activeLoading);
   const hasRunData = useRunStore((s) => Boolean(s.observation.data));
   const historyLoading = useRunStore((s) => s.historyLoading);
+  const client = useConnectionStore((s) => s.client);
   const status = useConnectionStore((s) => s.status);
   const lastSyncError = useConnectionStore((s) => s.lastSyncError);
+  const [archivingRunId, setArchivingRunId] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const runsActionable = canActOn(runObservation, status === 'connected') && Boolean(client);
   const syncRunHistory = openNativeRunHistory;
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
@@ -837,6 +881,44 @@ function RunsScreen() {
     </View>
   );
 
+  const archiveRun = useCallback(
+    async (run: RunListRow) => {
+      if (!client || archivingRunId) return;
+      const isCurrent = currentFarmConnection(client);
+      if (!isCurrent()) return;
+      setArchivingRunId(run.id);
+      setArchiveError(null);
+      try {
+        await archiveCompanionRun(client, run.id);
+        if (!isCurrent()) return;
+        void retryNativeRuns().catch(() => undefined);
+      } catch (err) {
+        if (isCurrent()) {
+          setArchiveError(`Failed to archive ${run.ticketOrPr}: ${(err as Error).message}`);
+        }
+      } finally {
+        if (isCurrent()) setArchivingRunId(null);
+      }
+    },
+    [archivingRunId, client],
+  );
+
+  const confirmArchiveRun = useCallback(
+    (run: RunListRow) => {
+      if (archivingRunId) return;
+      const copy = runArchiveConfirmationCopy(run);
+      Alert.alert(copy.title, copy.message, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive',
+          style: 'destructive',
+          onPress: () => void archiveRun(run),
+        },
+      ]);
+    },
+    [archiveRun, archivingRunId],
+  );
+
   const renderRow = useCallback(
     ({ item }: { item: RunsListRow }) =>
       item.kind === 'family' ? (
@@ -854,15 +936,30 @@ function RunsScreen() {
           isLastFamilyRun={item.isLastFamilyRun}
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
+          canArchive={canArchiveCompanionRun(item.run, runsActionable)}
+          archiving={archivingRunId === item.run.id}
+          onArchive={confirmArchiveRun}
         />
       ),
-    [artifactAuthHeaders, gatewayUrl],
+    [archivingRunId, artifactAuthHeaders, confirmArchiveRun, gatewayUrl, runsActionable],
   );
 
   return (
     <View testID="companion-screen-review" collapsable={false} style={baseStyles.container}>
       <RunsReadStatus />
       {status === 'connected' || hasRunData ? runScopeHeader : null}
+      {archiveError ? (
+        <View testID="companion-runs-archive-error" style={styles.archiveErrorBanner}>
+          <Text style={styles.archiveErrorText}>{archiveError}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss archive error"
+            onPress={() => setArchiveError(null)}
+          >
+            <Text style={styles.archiveErrorDismiss}>Dismiss</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {runRows.length === 0 ? (
         status === 'connected' && runsSyncMessage ? (
           <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
@@ -1372,6 +1469,50 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '900',
+  },
+  runCardActionRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: spacing.sm,
+  },
+  runCardArchiveButton: {
+    backgroundColor: colors.statusWarn + '18',
+    borderColor: colors.statusWarn + '66',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  runCardArchiveButtonDisabled: {
+    opacity: 0.45,
+  },
+  runCardArchiveText: {
+    color: colors.statusWarn,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+  },
+  archiveErrorBanner: {
+    alignItems: 'center',
+    backgroundColor: colors.statusFail + '18',
+    borderBottomColor: colors.statusFail + '44',
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.md,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  archiveErrorText: {
+    color: colors.statusFail,
+    flex: 1,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  archiveErrorDismiss: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
   },
 });
 

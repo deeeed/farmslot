@@ -27,6 +27,7 @@ import {
   nativePlanOpen,
   nativePlanStepMark,
   nativeSendLabel,
+  nativeSessionSupportsSteer,
   nativeSteerAvailable,
   nativeThinkingBlock,
   nativeThinkingDisclosureKey,
@@ -544,18 +545,36 @@ test('a queued message can be taken back while its host removes queued messages'
   assert.equal(nativeDeliveryLabel(removed), 'Removed');
 });
 
-test('Steer is offered while a turn runs on a host whose runner can take a message into it', () => {
+test('Steer is offered while a turn runs on runners with native steer or interrupt capability', () => {
   const session = page([]).session;
-  const steering = { ...session, capabilities: { ...session.capabilities, steer: true } };
-  assert.equal(nativeSteerAvailable({ ...steering, state: 'running' }), true);
+  const nativeSteering = { ...session, capabilities: { ...session.capabilities, steer: true } };
+  const interruptOnly = {
+    ...session,
+    capabilities: { ...session.capabilities, steer: undefined, interrupt: true },
+  };
+  const nonInterruptible = {
+    ...session,
+    capabilities: { ...session.capabilities, steer: undefined, interrupt: false },
+  };
+  assert.equal(nativeSessionSupportsSteer(nativeSteering), true);
+  assert.equal(nativeSessionSupportsSteer(interruptOnly), true);
+  assert.equal(nativeSessionSupportsSteer(nonInterruptible), false);
+  assert.equal(nativeSessionSupportsSteer(undefined), false);
+
+  assert.equal(nativeSteerAvailable({ ...nativeSteering, state: 'running' }), true);
+  assert.equal(nativeSteerAvailable({ ...interruptOnly, state: 'running' }), true);
   // A request waiting for an answer: the host would queue the message, so Steer waits too.
-  assert.equal(nativeSteerAvailable({ ...steering, state: 'running' }, [{}]), false);
-  // An older host, or a runner without steering, reports no capability: only Queue message.
-  assert.equal(nativeSteerAvailable({ ...session, state: 'running' }), false);
+  assert.equal(nativeSteerAvailable({ ...nativeSteering, state: 'running' }, [{}]), false);
+  assert.equal(nativeSteerAvailable({ ...interruptOnly, state: 'running' }, [{}]), false);
+  // A runner with neither native steer nor interrupt offers only Queue message.
+  assert.equal(nativeSteerAvailable({ ...nonInterruptible, state: 'running' }), false);
   // Idle sends start a turn; a turn waiting on a request queues the message instead.
-  for (const state of ['idle', 'waiting', 'closed'] as const)
-    assert.equal(nativeSteerAvailable({ ...steering, state }), false);
+  for (const state of ['idle', 'waiting', 'closed'] as const) {
+    assert.equal(nativeSteerAvailable({ ...nativeSteering, state }), false);
+    assert.equal(nativeSteerAvailable({ ...interruptOnly, state }), false);
+  }
   assert.equal(nativeSteerAvailable(undefined), false);
+
   const steered: NativeCommandReceipt = {
     commandId: 'more',
     generation: 'generation',
@@ -567,6 +586,35 @@ test('Steer is offered while a turn runs on a host whose runner can take a messa
   assert.equal(nativeDeliveryLabel(steered), 'Added to the running turn');
   assert.equal(nativeDeliveryLabel({ ...steered, state: 'completed' }), 'Completed');
   assert.equal(nativeDeliveryLabel({ ...steered, state: 'failed' }), 'Failed');
+
+  // Interrupt-backed steer stays queued until the running turn finishes interrupting; it renders
+  // a truthful interrupting label and remains cancelable/editable while queued.
+  const queuedSteer: NativeCommandReceipt = {
+    commandId: 'interrupt-next',
+    generation: 'generation',
+    state: 'pending',
+    queued: true,
+    submitted: false,
+    accepted: false,
+    steered: true,
+  };
+  assert.equal(nativeDeliveryLabel(queuedSteer), 'Interrupting turn to send next');
+  assert.equal(
+    nativeMessageCancelable(
+      { ...interruptOnly, capabilities: { ...interruptOnly.capabilities, cancelQueued: true } },
+      queuedSteer,
+    ),
+    true,
+  );
+  assert.equal(
+    nativeCommandLockSettled(
+      { commandId: queuedSteer.commandId, generation: queuedSteer.generation },
+      queuedSteer.generation,
+      queuedSteer,
+      [],
+    ),
+    false,
+  );
 });
 
 test('late acceptance restores the user prompt before its assistant response', () => {

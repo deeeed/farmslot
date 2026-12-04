@@ -50,6 +50,8 @@ export function RunDetailHeaderCard({
   onSaveTickets,
   onOpenTerminal,
   onAskCopilot,
+  onArchive,
+  archiving = false,
   children,
 }: {
   row: RunListRow;
@@ -57,6 +59,8 @@ export function RunDetailHeaderCard({
   onSaveTickets?: (refs: string[]) => Promise<void>;
   onOpenTerminal: () => void;
   onAskCopilot?: () => void;
+  onArchive?: () => void;
+  archiving?: boolean;
   children?: ReactNode;
 }) {
   const header = runDetailHeaderModel(row);
@@ -75,15 +79,32 @@ export function RunDetailHeaderCard({
         }
       />
       <RunDetailTerminalTile header={header} onPress={onOpenTerminal} />
-      {onAskCopilot ? (
-        <Pressable
-          testID="run-ask-copilot"
-          accessibilityRole="button"
-          style={styles.askCopilotButton}
-          onPress={onAskCopilot}
-        >
-          <Text style={styles.askCopilotButtonText}>Ask Co-Pilot</Text>
-        </Pressable>
+      {onAskCopilot || onArchive ? (
+        <View style={styles.headerActionsRow}>
+          {onAskCopilot ? (
+            <Pressable
+              testID="run-ask-copilot"
+              accessibilityRole="button"
+              style={styles.askCopilotButton}
+              onPress={onAskCopilot}
+            >
+              <Text style={styles.askCopilotButtonText}>Ask Co-Pilot</Text>
+            </Pressable>
+          ) : null}
+          {onArchive ? (
+            <Pressable
+              testID="companion-run-archive"
+              accessibilityRole="button"
+              accessibilityLabel="Archive run"
+              accessibilityState={{ disabled: archiving }}
+              disabled={archiving}
+              style={[styles.archiveButton, archiving && styles.archiveButtonDisabled]}
+              onPress={onArchive}
+            >
+              <Text style={styles.archiveButtonText}>{archiving ? 'Archiving…' : 'Archive'}</Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
       <RunDetailSlotLine header={header} />
       {children}

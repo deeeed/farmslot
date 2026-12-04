@@ -184,6 +184,11 @@ export const nativeStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   buttonText: { color: colors.accent, fontWeight: '700', fontSize: fonts.sizeSm },
+  pendingActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
   inlineAction: {
     alignSelf: 'flex-start',
     paddingVertical: spacing.xs,

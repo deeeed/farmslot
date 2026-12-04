@@ -12,6 +12,7 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 import {
+  isArchivableRun,
   isSettledBlockedRun,
   productRunsFirst,
   selectRunList,
@@ -28,12 +29,7 @@ import { type RunInventorySortKey, runInventorySortValue } from './run-list-inve
 import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-list-state.js';
 import { formatElapsed } from './run-utils.js';
 
-/** Runs the gateway lets `run.archive` evict: terminal, or blocked with nothing left to advance. */
-export function isArchivableRun(
-  run: Pick<Run, 'status' | 'steps'> & { decisions?: ReadonlyArray<{ resolvedAt?: string }> },
-): boolean {
-  return TERMINAL_STATUSES.has(run.status) || isSettledBlockedRun(run);
-}
+export { isArchivableRun };
 
 export const TERMINAL_STATUSES = new Set<RunStatus>(TERMINAL_RUN_STATUSES);
 

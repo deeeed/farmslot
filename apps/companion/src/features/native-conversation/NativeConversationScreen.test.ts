@@ -293,6 +293,7 @@ async function renderConversation(
     receipt: undefined,
     canRetry: false,
     canEdit: false,
+    canSteerQueued: false,
     error: '',
     busy: false,
     focused: true,

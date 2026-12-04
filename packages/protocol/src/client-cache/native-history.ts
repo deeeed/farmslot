@@ -1011,19 +1011,34 @@ export function nativeSendLabel(
 }
 
 /**
- * Steer is offered while a turn runs, with no request waiting for an answer, on a session whose
- * runner can take a message into it. The host would queue it otherwise.
+ * Whether a session can accept Steer: natively mid-turn (`capabilities.steer`) or by interrupting
+ * the active turn and sending next (`capabilities.interrupt`).
+ */
+export function nativeSessionSupportsSteer(
+  session: Pick<NativeSessionInfo, 'capabilities'> | undefined,
+): boolean {
+  return Boolean(session?.capabilities.steer || session?.capabilities.interrupt);
+}
+
+/**
+ * Steer is offered while a turn runs, with no request waiting for an answer, on any session whose
+ * runner accepts mid-turn steering or can interrupt the active turn to send next. The host would
+ * queue it otherwise.
  */
 export function nativeSteerAvailable(
-  session: NativeSessionInfo | undefined,
+  session: Pick<NativeSessionInfo, 'state' | 'capabilities'> | undefined,
   pendingRequests: readonly unknown[] = [],
 ): boolean {
-  return !!session?.capabilities.steer && session.state === 'running' && !pendingRequests.length;
+  return (
+    nativeSessionSupportsSteer(session) && session?.state === 'running' && !pendingRequests.length
+  );
 }
 
 export function nativeDeliveryLabel(receipt?: NativeCommandReceipt): string {
   if (!receipt) return 'Delivery unknown';
-  if (receipt.queued) return 'Queued for the next turn';
+  if (receipt.queued) {
+    return receipt.steered ? 'Interrupting turn to send next' : 'Queued for the next turn';
+  }
   if (receipt.outcome === 'interrupted') return 'Interrupted';
   if (receipt.outcome === 'cancelled') return 'Removed';
   if (receipt.steered && receipt.state === 'accepted') return 'Added to the running turn';
