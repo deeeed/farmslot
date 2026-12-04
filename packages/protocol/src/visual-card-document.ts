@@ -2,10 +2,10 @@ export const VISUAL_CARD_CSP_BASE =
   "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
 
 export const STANDALONE_HTML_SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; navigate-to 'none';";
 
 export const STANDALONE_HTML_HTTP_CSP =
-  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; navigate-to 'none'";
 
 export function buildVisualCardCsp(scriptNonce: string): string {
   return `default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-${scriptNonce}'; img-src data:; font-src data:;`;
@@ -1034,38 +1034,63 @@ export function clampVisualCardHeight(
  * Strip `<base>` and `<meta http-equiv="Content-Security-Policy|Refresh">` directives from
  * standalone HTML while preserving inline `<script>` and `<style>` blocks verbatim.
  */
-function stripStandaloneUnsafeHeadTags(rawHtml: string): string {
+const STANDALONE_RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title', 'xmp']);
+
+const STANDALONE_NAVIGATION_GUARD_SCRIPT = `<script>(function(){var h=function(v){return typeof v==='string'&&v.trim().charAt(0)==='#';};var stop=function(e){e.preventDefault();if(typeof e.stopImmediatePropagation==='function')e.stopImmediatePropagation();};document.addEventListener('click',function(e){var t=e.target;var el=t&&typeof t.closest==='function'?t.closest('a[href],area[href]'):null;if(!el)return;var href=el.getAttribute('href');if(href!==null&&!h(href))stop(e);},true);document.addEventListener('submit',stop,true);if(window.navigation&&typeof window.navigation.addEventListener==='function'){window.navigation.addEventListener('navigate',function(e){if(!e.hashChange&&e.cancelable)e.preventDefault();});}var protoClick=window.HTMLAnchorElement&&window.HTMLAnchorElement.prototype&&window.HTMLAnchorElement.prototype.click;if(typeof protoClick==='function'){Object.defineProperty(window.HTMLAnchorElement.prototype,'click',{configurable:false,writable:false,value:function(){var href=this.getAttribute('href');if(href!==null&&!h(href))return;return protoClick.apply(this,arguments);}});}try{Object.defineProperty(window,'open',{configurable:false,writable:false,value:function(){return null;}});}catch(_e){/* Browser marks window.open non-configurable in some engines; sandbox already blocks popups. */}try{var lp=window.Location&&window.Location.prototype;if(lp){['assign','replace','reload'].forEach(function(m){if(typeof lp[m]==='function'){Object.defineProperty(lp,m,{configurable:false,writable:false,value:function(){}});}});}}catch(_e){/* Browser marks Location.prototype non-configurable in some engines; navigation listener handles it. */}})();</script>`;
+
+interface StandaloneScanResult {
+  html: string;
+  hasCharset: boolean;
+  hasDocumentShell: boolean;
+}
+
+/**
+ * Strip `<base>`, `<!doctype>`, and `<meta http-equiv="Content-Security-Policy|Refresh">` tags
+ * from standalone HTML while preserving raw-text blocks (`<script>`, `<style>`, `<textarea>`,
+ * `<title>`, `<xmp>`) verbatim. Also detects whether the author already declared a document shell
+ * or `<meta charset>` so the sandbox prelude never emits duplicate doctypes or charsets.
+ */
+function stripStandaloneUnsafeHeadTags(rawHtml: string): StandaloneScanResult {
+  const input = rawHtml.startsWith('\uFEFF') ? rawHtml.slice(1) : rawHtml;
   const out: string[] = [];
-  const len = rawHtml.length;
+  const len = input.length;
+  let hasCharset = false;
+  let hasDocumentShell = false;
   let i = 0;
 
   while (i < len) {
-    const lt = rawHtml.indexOf('<', i);
+    const lt = input.indexOf('<', i);
     if (lt === -1) {
-      out.push(rawHtml.slice(i));
+      out.push(input.slice(i));
       break;
     }
     if (lt > i) {
-      out.push(rawHtml.slice(i, lt));
+      out.push(input.slice(i, lt));
     }
 
-    if (rawHtml.startsWith('<!--', lt)) {
-      const commentEnd = rawHtml.indexOf('-->', lt + 4);
+    if (input.startsWith('<!--', lt)) {
+      const commentEnd = input.indexOf('-->', lt + 4);
       const end = commentEnd === -1 ? len : commentEnd + 3;
-      out.push(rawHtml.slice(lt, end));
+      out.push(input.slice(lt, end));
       i = end;
       continue;
     }
 
-    if (rawHtml[lt + 1] === '!' || rawHtml[lt + 1] === '?') {
-      const declEnd = rawHtml.indexOf('>', lt + 2);
+    if (input[lt + 1] === '!' || input[lt + 1] === '?') {
+      const declEnd = input.indexOf('>', lt + 2);
       const end = declEnd === -1 ? len : declEnd + 1;
-      out.push(rawHtml.slice(lt, end));
+      const decl = input.slice(lt, end);
+      if (/^<!doctype\b/i.test(decl)) {
+        hasDocumentShell = true;
+        i = end;
+        continue;
+      }
+      out.push(decl);
       i = end;
       continue;
     }
 
-    const parsed = scanHtmlTag(rawHtml, lt);
+    const parsed = scanHtmlTag(input, lt);
     if (!parsed) {
       out.push('<');
       i = lt + 1;
@@ -1073,19 +1098,20 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): string {
     }
 
     const lowerTag = parsed.tagName.toLowerCase();
-    // Preserve raw-text elements verbatim so JS/CSS string literals containing `<base>` or `<meta>` are untouched.
-    if (
-      (lowerTag === 'script' || lowerTag === 'style') &&
-      !parsed.isClosing &&
-      !parsed.isSelfClosing
-    ) {
+    // Preserve raw-text elements verbatim so JS/CSS/textarea content containing `<head>`, `<base>`,
+    // or `<meta>` is never rewritten or misparsed as document structure.
+    if (STANDALONE_RAW_TEXT_TAGS.has(lowerTag) && !parsed.isClosing && !parsed.isSelfClosing) {
       const closeRe = new RegExp(`</${lowerTag}\\s*>`, 'gi');
       closeRe.lastIndex = parsed.endIndex;
-      const closeMatch = closeRe.exec(rawHtml);
+      const closeMatch = closeRe.exec(input);
       const end = closeMatch ? closeMatch.index + closeMatch[0].length : len;
-      out.push(rawHtml.slice(lt, end));
+      out.push(input.slice(lt, end));
       i = end;
       continue;
+    }
+
+    if (lowerTag === 'html' || lowerTag === 'head' || lowerTag === 'body') {
+      hasDocumentShell = true;
     }
 
     if (lowerTag === 'base') {
@@ -1094,6 +1120,7 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): string {
     }
 
     if (lowerTag === 'meta' && !parsed.isClosing) {
+      const hasCharsetAttr = parsed.attrs.some((attr) => attr.name.toLowerCase() === 'charset');
       const httpEquiv = parsed.attrs
         .find((attr) => attr.name.toLowerCase() === 'http-equiv')
         ?.value?.trim()
@@ -1106,103 +1133,71 @@ function stripStandaloneUnsafeHeadTags(rawHtml: string): string {
         i = parsed.endIndex;
         continue;
       }
+      if (hasCharsetAttr) {
+        hasCharset = true;
+      } else if (httpEquiv === 'content-type') {
+        const contentVal = parsed.attrs
+          .find((attr) => attr.name.toLowerCase() === 'content')
+          ?.value?.toLowerCase();
+        if (contentVal && /\bcharset\s*=/.test(contentVal)) {
+          hasCharset = true;
+        }
+      }
     }
 
-    out.push(rawHtml.slice(lt, parsed.endIndex));
+    out.push(input.slice(lt, parsed.endIndex));
     i = parsed.endIndex;
   }
 
-  return out.join('');
-}
-
-function findFirstTopLevelTagEnd(rawHtml: string, targetTag: 'head' | 'html'): number {
-  const len = rawHtml.length;
-  let i = 0;
-  while (i < len) {
-    const lt = rawHtml.indexOf('<', i);
-    if (lt === -1) return -1;
-    if (rawHtml.startsWith('<!--', lt)) {
-      const commentEnd = rawHtml.indexOf('-->', lt + 4);
-      i = commentEnd === -1 ? len : commentEnd + 3;
-      continue;
-    }
-    if (rawHtml[lt + 1] === '!' || rawHtml[lt + 1] === '?') {
-      const declEnd = rawHtml.indexOf('>', lt + 2);
-      i = declEnd === -1 ? len : declEnd + 1;
-      continue;
-    }
-    const parsed = scanHtmlTag(rawHtml, lt);
-    if (!parsed) {
-      i = lt + 1;
-      continue;
-    }
-    const lowerTag = parsed.tagName.toLowerCase();
-    if (
-      (lowerTag === 'script' || lowerTag === 'style') &&
-      !parsed.isClosing &&
-      !parsed.isSelfClosing
-    ) {
-      const closeRe = new RegExp(`</${lowerTag}\\s*>`, 'gi');
-      closeRe.lastIndex = parsed.endIndex;
-      const closeMatch = closeRe.exec(rawHtml);
-      i = closeMatch ? closeMatch.index + closeMatch[0].length : len;
-      continue;
-    }
-    if (lowerTag === targetTag && !parsed.isClosing) {
-      return parsed.endIndex;
-    }
-    i = parsed.endIndex;
-  }
-  return -1;
+  return {
+    html: out.join('').trim(),
+    hasCharset,
+    hasDocumentShell,
+  };
 }
 
 /**
  * Wrap a standalone `.html` viewer document (such as an eval comparison `report.html` or visual
  * board) for offline fullscreen preview inside an opaque-origin `<iframe sandbox="allow-scripts">`
- * or native WebView. Enforces inline-only JS/CSS with zero network access (`default-src 'none'`,
- * `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`) and never enables
- * `allow-same-origin`.
+ * or native WebView. Always emits `<meta http-equiv="Content-Security-Policy">` as the very first
+ * element immediately after `<!DOCTYPE html>` (before any author markup, scripts, or `<textarea>`
+ * content), enforces inline-only JS/CSS with zero network access (`default-src 'none'`,
+ * `connect-src 'none'`, `form-action 'none'`, `base-uri 'none'`, `navigate-to 'none'`), installs
+ * a top-of-document navigation-containment guard, and never enables `allow-same-origin`.
  */
 export function buildStandaloneHtmlSandboxSrcDoc(
   input: BuildStandaloneHtmlSandboxSrcDocInput,
 ): string {
   const theme: VisualCardTheme = input.theme === 'light' ? 'light' : 'dark';
-  const cleaned = stripStandaloneUnsafeHeadTags(input.html).trim();
+  const scanned = stripStandaloneUnsafeHeadTags(input.html);
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`;
   const titleTag = input.title
     ? `<title>${escapeHtmlAttr(sanitizeSingleLine(input.title))}</title>`
     : '';
 
-  const headEnd = findFirstTopLevelTagEnd(cleaned, 'head');
-  if (headEnd !== -1) {
-    return `${cleaned.slice(0, headEnd)}\n<meta charset="utf-8">\n${cspMeta}\n${cleaned.slice(headEnd)}`;
-  }
-
-  const htmlEnd = findFirstTopLevelTagEnd(cleaned, 'html');
-  if (htmlEnd !== -1) {
-    const headBlock = [
-      '<head>',
-      '<meta charset="utf-8">',
-      '<meta name="viewport" content="width=device-width,initial-scale=1">',
+  if (scanned.hasDocumentShell) {
+    return [
+      '<!DOCTYPE html>',
       cspMeta,
-      ...(titleTag ? [titleTag] : []),
-      '</head>',
+      ...(scanned.hasCharset ? [] : ['<meta charset="utf-8">']),
+      STANDALONE_NAVIGATION_GUARD_SCRIPT,
+      scanned.html,
     ].join('\n');
-    return `${cleaned.slice(0, htmlEnd)}\n${headBlock}\n${cleaned.slice(htmlEnd)}`;
   }
 
   return [
     '<!DOCTYPE html>',
+    cspMeta,
+    '<meta charset="utf-8">',
+    STANDALONE_NAVIGATION_GUARD_SCRIPT,
     `<html lang="en" data-fs-theme="${theme}">`,
     '<head>',
-    '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    cspMeta,
     ...(titleTag ? [titleTag] : []),
     `<style>${themeCssVariables(theme)}\n${BASE_VISUAL_STYLES}</style>`,
     '</head>',
     '<body>',
-    cleaned,
+    scanned.html,
     '</body>',
     '</html>',
   ].join('\n');

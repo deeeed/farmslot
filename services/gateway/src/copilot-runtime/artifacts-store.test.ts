@@ -158,8 +158,22 @@ test('CopilotArtifactsStore enforces .html extension, lstat/realpath confinement
   await assert.rejects(() => store.register({ filePath: nonHtmlPath }), /Only \.html files/);
   await assert.rejects(() => store.register({ filePath: outsideHtmlPath }), /outside allowlisted/);
   await assert.rejects(() => store.register({ filePath: directSymlinkPath }), /symlinked HTML/);
-  await assert.rejects(() => store.register({ filePath: escapeFilePath }), /outside allowlisted/);
+  await assert.rejects(
+    () => store.register({ filePath: escapeFilePath }),
+    /symlinked artifact directory|outside allowlisted/,
+  );
   await assert.rejects(() => store.register({ filePath: hugeHtmlPath }), /exceeds 2097152-byte/);
+
+  // Param type validation throws structured INVALID_PARAMS rather than raw TypeError.
+  await assert.rejects(
+    () =>
+      store.register({
+        filePath: validHtmlPath,
+        title: 123 as unknown as string,
+      }),
+    /title must be a string/,
+  );
+  await assert.rejects(() => store.list({ kind: 'invalid' as unknown as 'html' }), /kind must be/);
 
   // Retained run HTML registration succeeds and rejects path traversal / non-.html.
   const runLinked = await store.register({
@@ -405,4 +419,273 @@ test('CopilotRuntimeController auto-indexes visual cards from assistant turns an
   const full = await controller.getArtifact({ id: afterRollover.artifacts[0]!.id });
   assert.match(full.artifact.html, /id="arch"/);
   assert.equal(full.artifact.card?.annotatable, true);
+});
+
+test('CopilotArtifactsStore recovers from corrupt index, preserves replay ordering, sweeps orphan blobs, and splits post-tool visuals', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'farmslot-artifacts-durability-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const storeDir = path.join(root, 'copilot');
+  await mkdir(path.join(storeDir, 'artifacts'), { recursive: true });
+  await writeFile(path.join(storeDir, 'recent-artifacts.json'), '{not valid json', 'utf8');
+  const orphanPath = path.join(storeDir, 'artifacts', `${'f'.repeat(64)}.html`);
+  await writeFile(orphanPath, '<html>orphan</html>', 'utf8');
+
+  const allowedDir = path.join(root, 'allowed');
+  await mkdir(allowedDir, { recursive: true });
+  const boardHtml = path.join(allowedDir, 'board.html');
+  await writeFile(
+    boardHtml,
+    '<html><head><title>Newer Board</title></head><body>ok</body></html>',
+    'utf8',
+  );
+
+  const store = new CopilotArtifactsStore({
+    dir: storeDir,
+    maxItems: 2,
+    allowlistedRoots: () => [allowedDir],
+    checkoutDir: () => allowedDir,
+  });
+
+  // Corrupt index recovers cleanly to empty list and sweeps orphan blobs.
+  const recovered = await store.list();
+  assert.deepEqual(recovered.artifacts, []);
+  await assert.rejects(() => stat(orphanPath), { code: 'ENOENT' });
+
+  // Record an older visual, then a newer HTML board; replaying the older visual must NOT re-promote it.
+  const firstVisual = await store.recordVisualCard({
+    sessionId: 'sess-1',
+    entryKey: 10,
+    cardIndex: 0,
+    card: {
+      version: 1,
+      kind: 'visual',
+      id: 'v-old',
+      title: 'Old Diagram',
+      html: '<div id="old">Old</div>',
+      annotatable: true,
+    },
+  });
+  const board = await store.register({ filePath: boardHtml });
+  const replayed = await store.recordVisualCard({
+    sessionId: 'sess-1',
+    entryKey: 10,
+    cardIndex: 0,
+    card: {
+      version: 1,
+      kind: 'visual',
+      id: 'v-old',
+      title: 'Old Diagram',
+      html: '<div id="old">Old</div>',
+      annotatable: true,
+    },
+  });
+  assert.equal(replayed.created, false);
+  const ordered = await store.list();
+  assert.equal(ordered.artifacts[0]?.id, board.artifact.id);
+  assert.equal(ordered.artifacts[1]?.id, firstVisual.artifact.id);
+
+  // Verify post-tool visual cards split at tool boundaries so entryKey matches nativeTimeline.
+  const splitStoreDir = path.join(root, 'split-copilot');
+  const runtimeStore = new CopilotRuntimeStore(splitStoreDir);
+  const checkoutDir = path.join(root, 'checkout');
+  await mkdir(checkoutDir, { recursive: true });
+  const sessionInfo: NativeSessionInfo = {
+    id: 'sess-split',
+    executionNodeId: 'local',
+    hostPid: 1,
+    ownerPrincipalId: 'owner',
+    runner: 'codex',
+    executable: '/usr/local/bin/codex',
+    accountMode: 'native',
+    cwd: checkoutDir,
+    mode: 'default',
+    state: 'idle',
+    generation: '1',
+    version: '1.0.0',
+    nativeSessionId: 'native-split',
+    accountContextId: 'acct-1',
+    model: 'gpt-5',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      interrupt: true,
+      steer: true,
+      questions: true,
+      approvals: true,
+      resume: false,
+    },
+  };
+  const splitEvents: NativeSessionEvent[] = [
+    {
+      sessionId: 'sess-split',
+      generation: '1',
+      sequence: 1,
+      commandId: 'cmd-1',
+      turnId: 'turn-1',
+      at: '2026-12-04T00:00:01.000Z',
+      type: 'text.delta',
+      text: visualFence({ id: 'pre-tool', title: 'Pre-Tool', html: '<div>pre</div>' }),
+    },
+    {
+      sessionId: 'sess-split',
+      generation: '1',
+      sequence: 2,
+      commandId: 'cmd-1',
+      turnId: 'turn-1',
+      at: '2026-12-04T00:00:02.000Z',
+      type: 'tool.started',
+      nativeId: 't1',
+      tool: { name: 'bash' },
+    },
+    {
+      sessionId: 'sess-split',
+      generation: '1',
+      sequence: 3,
+      commandId: 'cmd-1',
+      turnId: 'turn-1',
+      at: '2026-12-04T00:00:03.000Z',
+      type: 'tool.completed',
+      nativeId: 't1',
+      tool: { name: 'bash', status: 'completed' },
+    },
+    {
+      sessionId: 'sess-split',
+      generation: '1',
+      sequence: 4,
+      commandId: 'cmd-1',
+      turnId: 'turn-1',
+      at: '2026-12-04T00:00:04.000Z',
+      type: 'text.delta',
+      text: visualFence({ id: 'post-tool', title: 'Post-Tool', html: '<div>post</div>' }),
+    },
+    {
+      sessionId: 'sess-split',
+      generation: '1',
+      sequence: 5,
+      commandId: 'cmd-1',
+      turnId: 'turn-1',
+      at: '2026-12-04T00:00:05.000Z',
+      type: 'turn.completed',
+      status: 'completed',
+    },
+  ];
+  await runtimeStore.save({
+    schemaVersion: 1,
+    nativeOwnerPrincipalId: 'owner',
+    session: {
+      runtimeId: 'gateway-copilot',
+      status: 'running',
+      nativeSession: { sessionId: 'sess-split', executionNodeId: 'local' },
+      runner: 'codex',
+      model: 'gpt-5',
+      autostart: false,
+      safetyTier: 'sandboxed',
+      checkout: {
+        path: checkoutDir,
+        branch: 'main',
+        head: 'abc',
+        dirtyFileCount: 0,
+        dirtyPaths: [],
+      },
+      workload: {
+        severity: 'normal',
+        totals: {
+          implementation: 0,
+          review: 0,
+          reviewRework: 0,
+          ciFix: 0,
+          fullQa: 0,
+          recipe: 0,
+          prepare: 0,
+          devServer: 0,
+          copilot: 1,
+          total: 1,
+        },
+        hosts: [],
+        policy: {
+          singleton: true,
+          automaticCancellation: false,
+          automaticDispatch: false,
+          automaticFanOut: false,
+        },
+      },
+      lastDelivery: { id: 'none', state: 'idle', requestedAt: '2026-12-04T00:00:00.000Z' },
+      updatedAt: '2026-12-04T00:00:00.000Z',
+      dangerousLaunch: {
+        fingerprint: 'fp',
+        typedPhrase: 'ENABLE DANGEROUS CO-PILOT',
+        warning: 'warn',
+        checkout: checkoutDir,
+        branch: 'main',
+        head: 'abc',
+        dirtyFileCount: 0,
+        runner: 'codex',
+        model: 'gpt-5',
+        safetyTier: 'dangerous',
+      },
+    },
+  });
+  const splitController = new CopilotRuntimeController({
+    store: runtimeStore,
+    checkout: checkoutDir,
+    owner: () => 'owner',
+    hygieneCheckIntervalMs: 0,
+    buildBootstrap: async () => '# deterministic test bootstrap',
+    tmux: { listCandidates: async () => [], kill: async () => {} },
+    inspectCheckout: async (p) => ({
+      path: p,
+      branch: 'main',
+      head: 'abc',
+      dirtyFileCount: 0,
+      dirtyPaths: [],
+    }),
+    observeCheckout: async () => async () => {},
+    observeNative: () => () => {},
+    probeProvider: async () => ({ reachable: true, checkedAt: '2026-12-04T00:00:00.000Z' }),
+    native: {
+      ensure: async () => sessionInfo,
+      inspect: async () => sessionInfo,
+      read: async (_owner, _id, cursor = 0) => {
+        const events = splitEvents.filter((e) => e.sequence > cursor);
+        return {
+          session: sessionInfo,
+          events,
+          cursor: events.at(-1)?.sequence ?? cursor,
+          hasMore: false,
+          pendingRequests: [],
+          commands: [],
+        };
+      },
+      commandStatus: async (_owner, _id, commandId) => ({
+        session: sessionInfo,
+        receipt: {
+          commandId,
+          generation: '1',
+          submitted: true,
+          accepted: true,
+          state: 'completed',
+        },
+      }),
+      send: async (_owner, _id, commandId) => ({
+        commandId,
+        generation: '1',
+        submitted: true,
+        accepted: true,
+        state: 'completed',
+        session: sessionInfo,
+      }),
+      close: async () => {},
+    },
+  });
+  t.after(() => splitController.dispose());
+  await splitController.initialize();
+  const splitListed = await splitController.listArtifacts();
+  const pre = splitListed.artifacts.find((item) => item.cardId === 'pre-tool');
+  const post = splitListed.artifacts.find((item) => item.cardId === 'post-tool');
+  assert.equal(pre?.entryKey, 1);
+  assert.equal(pre?.cardIndex, 0);
+  assert.equal(post?.entryKey, 4);
+  assert.equal(post?.cardIndex, 0);
 });

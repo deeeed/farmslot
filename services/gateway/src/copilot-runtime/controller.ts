@@ -211,10 +211,13 @@ export class CopilotRuntimeController {
   private observedContextFill: NativeContextFillMetrics | null = null;
   private observedRecentEvents: NativeSessionEvent[] = [];
   private observedEventsTruncated = false;
-  private observedTurnBuffers = new Map<
-    string,
-    { firstSequence: number; text: string; lastAt: string }
-  >();
+  private observedActiveAssistantSegment: {
+    generation?: string;
+    commandId?: string;
+    firstSequence: number;
+    text: string;
+    lastAt: string;
+  } | null = null;
   private pendingHardRollover = false;
   private hardCompactionAttemptedForSessionId?: string;
 
@@ -1230,28 +1233,27 @@ export class CopilotRuntimeController {
     }
     return result;
   }
-  private async flushObservedTurnBuffer(
-    sessionId: string,
-    turnKey: string,
-    at?: string,
-  ): Promise<void> {
-    const entry = this.observedTurnBuffers.get(turnKey);
+  private async flushObservedAssistantSegment(sessionId: string, at?: string): Promise<void> {
+    const entry = this.observedActiveAssistantSegment;
     if (!entry) return;
-    this.observedTurnBuffers.delete(turnKey);
-    const recorded = await this.artifactsStore.indexVisualCardsFromAssistantText({
-      sessionId,
-      entryKey: entry.firstSequence,
-      text: entry.text,
-      at: at || entry.lastAt,
-    });
-    if (recorded.length > 0) {
-      resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
-    }
-  }
-  private async flushAllObservedTurnBuffers(sessionId: string, at?: string): Promise<void> {
-    const keys = [...this.observedTurnBuffers.keys()];
-    for (const key of keys) {
-      await this.flushObservedTurnBuffer(sessionId, key, at);
+    this.observedActiveAssistantSegment = null;
+    try {
+      const recorded = await this.artifactsStore.indexVisualCardsFromAssistantText({
+        sessionId,
+        entryKey: entry.firstSequence,
+        text: entry.text,
+        at: at || entry.lastAt,
+      });
+      if (recorded.length > 0) {
+        resourceRevisions.advance({ family: 'copilot', ownerId: 'gateway-copilot' });
+      }
+    } catch (error) {
+      // Artifact index writes are secondary to session continuity; log and recover so a disk or
+      // corrupt-index error never drops native session events or aborts a Co-Pilot rollover.
+      console.warn(
+        '[copilot-artifacts] Failed to index assistant visual cards:',
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
   private async refreshBootstrap(
@@ -1337,9 +1339,30 @@ export class CopilotRuntimeController {
             !this.startPromise &&
             this.persisted?.session.status === 'running'
           ) {
-            void this.checkSessionHygiene()
-              .catch((error) => this.reportBackgroundHygieneFailure(error))
-              .finally(() => this.scheduleNextHygieneDeadline());
+            const runningSession = this.persisted.session;
+            const runningId = runningSession.nativeSession?.sessionId;
+            if (resolveCopilotHygienePolicy(runningSession).autoRollover) {
+              void this.checkSessionHygiene()
+                .catch((error) => this.reportBackgroundHygieneFailure(error))
+                .finally(() => this.scheduleNextHygieneDeadline());
+            } else if (this.native.read && runningId) {
+              void this.inspectOrPollSession(owner, runningId, MAX_HYGIENE_READ_PAGES).catch(
+                (error) => {
+                  // Recoverable background artifact poll on native change notification; log and
+                  // continue so transient read errors never disrupt the Co-Pilot runtime watcher.
+                  if (
+                    !this.disposed &&
+                    !isNotFoundError(error) &&
+                    !isSourceUnavailableError(error)
+                  ) {
+                    console.warn(
+                      '[copilot-artifacts] Background visual card poll failed:',
+                      error instanceof Error ? error.message : String(error),
+                    );
+                  }
+                },
+              );
+            }
           }
         })
         .catch((error) => this.backgroundFailed(error));
@@ -1496,21 +1519,23 @@ export class CopilotRuntimeController {
       )
         return;
       this.applyCommandObservation(observed);
-      if (!this.initialized && session.status === 'running')
+      if (!this.initialized && session.status === 'running') {
         session.reconnectedAt = this.timestamp();
-      if (
-        session.status === 'running' &&
-        this.native.read &&
-        this.persisted?.nativeOwnerPrincipalId &&
-        !this.disposed &&
-        !this.rollingOver &&
-        this.persisted.session.nativeSession?.sessionId === expected
-      ) {
-        await this.inspectOrPollSession(
-          this.persisted.nativeOwnerPrincipalId,
-          expected,
-          MAX_HYGIENE_READ_PAGES,
-        );
+        // Perform startup replay once on reconnect so pre-restart visual cards are indexed without
+        // adding extra native inspect calls during subsequent throttled `copilot.status` refreshes.
+        if (
+          this.native.read &&
+          this.persisted?.nativeOwnerPrincipalId &&
+          !this.disposed &&
+          !this.rollingOver &&
+          this.persisted.session.nativeSession?.sessionId === expected
+        ) {
+          await this.inspectOrPollSession(
+            this.persisted.nativeOwnerPrincipalId,
+            expected,
+            MAX_HYGIENE_READ_PAGES,
+          );
+        }
       }
     } catch (error) {
       if (
@@ -1804,23 +1829,47 @@ export class CopilotRuntimeController {
             event.commandId?.startsWith('copilot-bootstrap:') ||
             event.commandId?.startsWith('copilot-compact:');
           if (!isInternalCommand) {
-            const turnKey = event.turnId ?? event.commandId ?? 'default';
-            if (event.type === 'text.delta' && event.text) {
-              const existing = this.observedTurnBuffers.get(turnKey);
-              if (!existing) {
-                this.observedTurnBuffers.set(turnKey, {
-                  firstSequence: event.sequence,
-                  text: event.text,
-                  lastAt: event.at,
-                });
-              } else if (existing.text.length < 524_288) {
-                existing.text += event.text;
-                existing.lastAt = event.at;
+            if (event.type === 'text.delta') {
+              const delta = event.text ?? '';
+              const active = this.observedActiveAssistantSegment;
+              if (
+                active &&
+                active.generation === event.generation &&
+                active.commandId === event.commandId
+              ) {
+                if (active.text.length < 524_288) {
+                  active.text += delta;
+                  active.lastAt = event.at;
+                }
+              } else {
+                if (active) {
+                  await this.flushObservedAssistantSegment(sessionId, event.at);
+                }
+                if (delta) {
+                  this.observedActiveAssistantSegment = {
+                    generation: event.generation,
+                    commandId: event.commandId,
+                    firstSequence: event.sequence,
+                    text: delta,
+                    lastAt: event.at,
+                  };
+                }
               }
-            } else if (event.type === 'turn.completed') {
-              await this.flushObservedTurnBuffer(sessionId, turnKey, event.at);
-            } else if (event.type === 'session.closed') {
-              await this.flushAllObservedTurnBuffers(sessionId, event.at);
+            } else if (
+              event.type === 'thinking.delta' ||
+              event.type === 'tool.started' ||
+              event.type === 'tool.completed' ||
+              event.type === 'plan.updated' ||
+              event.type === 'turn.changes' ||
+              event.type === 'approval.resolved' ||
+              event.type === 'turn.completed' ||
+              event.type === 'session.closed' ||
+              event.type === 'command.submitted' ||
+              event.type === 'error'
+            ) {
+              // Split assistant segments at the exact boundaries used by `nativeTimeline` so
+              // post-tool visual cards share `(entryKey, cardIndex)` parity with `This session`.
+              await this.flushObservedAssistantSegment(sessionId, event.at);
             }
           }
         }
@@ -1996,7 +2045,7 @@ export class CopilotRuntimeController {
       session.status = 'stopped';
       session.terminalReason = `rollover: ${rolloverReason}`;
       session.updatedAt = rolledOverAt;
-      await this.flushAllObservedTurnBuffers(previousSessionId, rolledOverAt);
+      await this.flushObservedAssistantSegment(previousSessionId, rolledOverAt);
       this.resetObservedSession();
       await this.persist();
       await this.audit('rollover', {
@@ -2095,7 +2144,7 @@ export class CopilotRuntimeController {
     this.observedContextFill = null;
     this.observedRecentEvents = [];
     this.observedEventsTruncated = false;
-    this.observedTurnBuffers.clear();
+    this.observedActiveAssistantSegment = null;
     this.pendingHardRollover = false;
     this.hardCompactionAttemptedForSessionId = undefined;
   }

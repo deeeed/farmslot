@@ -56,6 +56,8 @@ test('reads screens used to send directly are cached with stable identities', ()
     ['finetune.index', { project: 'p' }],
     ['machine.pause.status', { machine: 'node-a' }],
     ['dispatch.pressureAdmission.get', {}],
+    ['copilot.artifacts.list', {}],
+    ['copilot.artifacts.get', { id: '00000000-0000-4000-8000-000000000001' }],
     ['native.session.turn.diff', { sessionId: 's', sequence: 3, path: 'src/a.ts' }],
   ];
   for (const [method, params] of cases) {

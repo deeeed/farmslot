@@ -11,7 +11,7 @@ import {
 } from '../copilot-runtime/controller.js';
 import { CopilotRuntimeStore } from '../copilot-runtime/session-store.js';
 import { captureRunOutput } from '../run-completion/output.js';
-import { createRun, deleteRun } from '../runs/store.js';
+import { createRun, deleteRun, updateRun } from '../runs/store.js';
 
 import {
   copilotArtifactsGet,
@@ -82,8 +82,9 @@ test('copilot.artifacts.* methods delegate to controller and auto-link completed
     taskFile,
     runner: 'codex',
   });
-  t.after(() => {
-    deleteRun(run.id);
+  t.after(async () => {
+    updateRun(run.id, { status: 'done' });
+    await deleteRun(run.id);
   });
 
   await captureRunOutput(run.id, false, true);

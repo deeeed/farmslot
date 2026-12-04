@@ -116,7 +116,6 @@ export function NativeConversation({
   const router = useRouter();
   const focused = useIsFocused();
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
-  const client = useConnectionStore((state) => state.client);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const access = useWorkspaceRenderAccess();
@@ -130,12 +129,24 @@ export function NativeConversation({
   );
   const handleLoadPersistedArtifact = useCallback(
     async (id: string): Promise<CopilotArtifactsGetResult> => {
-      if (!client) {
+      const cache = getResourceCache();
+      if (!cache) {
         throw new Error('Connect to the gateway to load persisted artifacts');
       }
-      return client.request<CopilotArtifactsGetResult>(Methods.COPILOT_ARTIFACTS_GET, { id });
+      const query = resourceQuery<CopilotArtifactsGetResult>(Methods.COPILOT_ARTIFACTS_GET, {
+        id,
+      });
+      const initial = cache.read(query);
+      const state = initial.status === 'ready' && initial.data ? initial : await cache.retry(query);
+      if (cache !== getResourceCache()) {
+        throw new Error('Gateway connection changed while loading artifact');
+      }
+      if (state.status !== 'ready' || !state.data) {
+        throw new Error(state.error?.message ?? 'Could not load persisted artifact');
+      }
+      return state.data;
     },
-    [client],
+    [],
   );
   const handleRefreshPersistedArtifacts = useCallback(() => {
     void getResourceCache()?.retry(copilotArtifactsQuery);

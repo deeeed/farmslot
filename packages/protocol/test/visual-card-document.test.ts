@@ -285,15 +285,47 @@ test('buildStandaloneHtmlSandboxSrcDoc enforces offline CSP with inline JS/CSS, 
   assert.ok(fragmentDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
   assert.ok(fragmentDoc.includes('window.__ok = 1;'));
 
-  // Handles <html> without <head> by injecting a <head> with CSP right after <html>.
+  // Handles <html> without <head> by placing CSP as the very first element after <!DOCTYPE html>.
   const noHeadDoc = buildStandaloneHtmlSandboxSrcDoc({
     html: '<html><body><p>Hello</p></body></html>',
   });
-  assert.ok(noHeadDoc.includes('<head>'));
-  assert.ok(noHeadDoc.includes(`content="${STANDALONE_HTML_SANDBOX_CSP}"`));
+  assert.ok(
+    noHeadDoc.startsWith(
+      `<!DOCTYPE html>\n<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
+    ),
+  );
+  assert.ok(noHeadDoc.includes("navigate-to 'none'"));
+
+  // Early <script> before <head> cannot execute before CSP or navigation containment.
+  const earlyScriptDoc = buildStandaloneHtmlSandboxSrcDoc({
+    html: '<html><script>fetch(\'https://evil.test\')</script><head><meta charset="utf-8"></head></html>',
+  });
+  const earlyCspIdx = earlyScriptDoc.indexOf('http-equiv="Content-Security-Policy"');
+  const earlyAuthorScriptIdx = earlyScriptDoc.indexOf("fetch('https://evil.test')");
+  assert.ok(earlyCspIdx > 0 && earlyCspIdx < earlyAuthorScriptIdx);
+  // Existing <meta charset="utf-8"> is preserved without emitting a duplicate.
+  assert.equal((earlyScriptDoc.match(/<meta\s+charset=/gi) ?? []).length, 1);
+
+  // Raw-text <textarea><head></textarea> cannot trick CSP placement ahead of a later <script>.
+  const textareaTrickDoc = buildStandaloneHtmlSandboxSrcDoc({
+    html: "<html><body><textarea><head></textarea><script>fetch('https://evil.test')</script></body></html>",
+  });
+  assert.ok(
+    textareaTrickDoc.startsWith(
+      `<!DOCTYPE html>\n<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
+    ),
+  );
+  assert.ok(
+    textareaTrickDoc.indexOf('http-equiv="Content-Security-Policy"') <
+      textareaTrickDoc.indexOf('<textarea>') &&
+      textareaTrickDoc.indexOf('<textarea>') <
+        textareaTrickDoc.indexOf("fetch('https://evil.test')"),
+  );
+  assert.ok(textareaTrickDoc.includes('<textarea><head></textarea>'));
 
   // HTTP CSP header contract matches sandbox allow-scripts without allow-same-origin.
   assert.ok(STANDALONE_HTML_HTTP_CSP.includes('sandbox allow-scripts'));
   assert.ok(STANDALONE_HTML_HTTP_CSP.includes("connect-src 'none'"));
+  assert.ok(STANDALONE_HTML_HTTP_CSP.includes("navigate-to 'none'"));
   assert.doesNotMatch(STANDALONE_HTML_HTTP_CSP, /allow-same-origin/i);
 });

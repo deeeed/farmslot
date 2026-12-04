@@ -6,7 +6,6 @@ import {
   type ArtifactRef,
   FLOW_WORKER_REPORT_ARTIFACTS,
   isTerminalRunStatus,
-  MAX_STANDALONE_HTML_ARTIFACT_BYTES,
   PipelineSteps,
   RecordedEvidenceReadError,
   type Run,
@@ -390,13 +389,11 @@ async function captureRunOutputNow(
     ),
   ];
   let report: ArtifactRef | undefined;
-  let reportContent: string | undefined;
   for (const candidate of candidates) {
     if (candidate) {
       const text = await readFile(path.join(path.dirname(taskFile), candidate.path), 'utf8');
       if (text.trim()) {
         report = candidate;
-        reportContent = text;
         break;
       }
     }
@@ -471,25 +468,29 @@ async function captureRunOutputNow(
       throw new Error(`Final result artifacts were not retained: ${missing.join(', ')}`);
   }
   if (
-    !process.env.FARMSLOT_SANDBOX_HOME &&
     purpose === 'snapshot' &&
     output.workerFinished &&
     report &&
     /\.html$/i.test(report.path) &&
-    reportContent !== undefined
+    committedRef?.bundleDigest
   ) {
-    const byteLength = Buffer.byteLength(reportContent, 'utf8');
-    if (byteLength <= MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
+    try {
+      // Omit staging `html` so `linkRunHtmlReport` verifies the `.html` report directly inside the
+      // committed retained bundle (never advertising an unretained 404). Indexing failures are
+      // recoverable and must never abort run output capture or persistence.
       await getCopilotRuntime().linkRunHtmlReport({
         runId,
         reportPath: report.path,
-        ...(committedRef?.bundleDigest ? { bundleDigest: committedRef.bundleDigest } : {}),
+        bundleDigest: committedRef.bundleDigest,
         ...(current.ticketOrPr
           ? { title: `${current.ticketOrPr} · ${path.basename(report.path)}` }
           : {}),
-        html: reportContent,
-        byteLength,
       });
+    } catch (error) {
+      console.warn(
+        `[output] ${runId} skipped linking retained HTML report ${report.path}:`,
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
   console.info(

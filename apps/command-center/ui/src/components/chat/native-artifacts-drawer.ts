@@ -7,6 +7,7 @@ import {
   type NativeInteractiveCard,
   parseInteractiveCards,
   type PersistedChatArtifactSummary,
+  STANDALONE_HTML_SANDBOX_CSP,
   type VisualCardTheme,
 } from '@farmslot/protocol';
 import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
@@ -361,21 +362,40 @@ export interface StandaloneHtmlPreviewModalOptions {
 }
 
 /**
+ * Wrap a standalone `.html` sandbox `srcdoc` inside a parent `srcdoc` shell that enforces
+ * `frame-src 'none'`. Because CSP3 permits `srcdoc` child frames under `frame-src 'none'` while
+ * blocking any network navigation of that child frame (`window.location = 'https://...'`,
+ * `location.assign`, `<a href="https://...">`), the browser blocks self-navigation at the network
+ * layer without restricting iframes elsewhere in Command Center.
+ */
+function buildContainedStandaloneHtmlFrameSrcDoc(innerSrcDoc: string): string {
+  const escapedInner = innerSrcDoc.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  return [
+    '<!DOCTYPE html>',
+    `<meta http-equiv="Content-Security-Policy" content="${STANDALONE_HTML_SANDBOX_CSP}">`,
+    '<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;display:block;overflow:hidden;}</style>',
+    `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapedInner}"></iframe>`,
+  ].join('\n');
+}
+
+/**
  * Fullscreen sandboxed modal for standalone `.html` artifacts (eval comparison `report.html`,
- * visual boards). Uses `<iframe sandbox="allow-scripts">` (never `allow-same-origin`) with
- * offline-only CSP injected by `buildStandaloneHtmlSandboxSrcDoc`.
+ * visual boards). Uses nested `<iframe sandbox="allow-scripts">` containment (never
+ * `allow-same-origin`) with `frame-src 'none'` and offline-only CSP injected by
+ * `buildStandaloneHtmlSandboxSrcDoc`.
  */
 export function renderStandaloneHtmlPreviewModal(
   options: StandaloneHtmlPreviewModalOptions,
 ): TemplateResult | typeof nothing {
   if (!options.open) return nothing;
-  const srcDoc = options.htmlContent
+  const innerSrcDoc = options.htmlContent
     ? buildStandaloneHtmlSandboxSrcDoc({
         html: options.htmlContent,
         title: options.title,
         theme: options.theme ?? 'dark',
       })
     : '';
+  const srcDoc = innerSrcDoc ? buildContainedStandaloneHtmlFrameSrcDoc(innerSrcDoc) : '';
   return html`<div
     class="html-artifact-modal-backdrop"
     data-testid="html-artifact-modal"
@@ -415,6 +435,19 @@ export function renderStandaloneHtmlPreviewModal(
               sandbox="allow-scripts"
               referrerpolicy="no-referrer"
               .srcdoc=${srcDoc}
+              @load=${(event: Event) => {
+                const frame = event.currentTarget as HTMLIFrameElement | null;
+                if (!frame) return;
+                // Defense-in-depth navigation containment: the initial srcdoc load marks the
+                // frame loaded; if an in-frame script or link somehow triggers a second load
+                // event, immediately restore the sandboxed srcdoc to neutralize self-navigation.
+                if (frame.dataset.fsLoadedSrc === srcDoc) {
+                  frame.dataset.fsLoadedSrc = '';
+                  frame.srcdoc = srcDoc;
+                } else {
+                  frame.dataset.fsLoadedSrc = srcDoc;
+                }
+              }}
             ></iframe>`}
     </div>
   </div>`;

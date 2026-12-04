@@ -400,8 +400,16 @@ test('renderStandaloneHtmlPreviewModal renders sandbox="allow-scripts" iframe wi
   assert.match(modalMarkup, /html-artifact-modal/);
   assert.match(modalMarkup, /html-artifact-modal-iframe/);
   assert.match(modalMarkup, /sandbox="allow-scripts"/);
+  assert.match(modalMarkup, /referrerpolicy="no-referrer"/);
   assert.doesNotMatch(modalMarkup, /allow-same-origin/i);
   assert.match(modalMarkup, /default-src 'none'/);
   assert.match(modalMarkup, /connect-src 'none'/);
+  assert.match(modalMarkup, /frame-src 'none'/);
+  assert.match(modalMarkup, /navigate-to 'none'/);
+  assert.match(modalMarkup, /window\.navigation/);
+  assert.ok(
+    modalMarkup.indexOf("default-src 'none'") < modalMarkup.indexOf('window.x = 1;'),
+    'CSP meta must precede author scripts',
+  );
   assert.doesNotMatch(modalMarkup, /evil\.example/i);
 });

@@ -1,6 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { chmod, lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+} from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -27,23 +37,29 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import { GatewayMethodError } from '../core/method-error.js';
 import { farmslotRoot } from '../projects/repo-root.js';
-import {
-  readRetainedRunText,
-  retainedRunArtifactManifest,
-  retainedRunBundleRef,
-} from '../run-completion/retained-artifacts.js';
+import { readRetainedRunText, retainedRunBundleRef } from '../run-completion/retained-artifacts.js';
 import { getRunWithArchived } from '../runs/store.js';
 
 import type { CopilotRuntimeStore } from './session-store.js';
 
 const SAFE_ARTIFACT_ID_RE = /^[a-f0-9-]{36}$/i;
+const SAFE_BLOB_NAME_RE = /^[a-f0-9-]{36,64}\.(?:json|html)$/i;
 const HTML_EXT_RE = /\.html$/i;
 const HTML_TITLE_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
 const SAFE_BUNDLE_DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/i;
 const SAFE_RUN_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+/**
+ * Worst-case UTF-8 JSON envelope size for a max-size 128 KiB `InteractiveVisualCard` after 6x
+ * `\uXXXX` escaping plus card metadata fields.
+ */
+const MAX_VISUAL_JSON_BLOB_BYTES = MAX_VISUAL_HTML_BYTES * 6 + 32_768;
+/** Bounded cap for reading `recent-artifacts.json` (30 summaries easily fit well under 512 KiB). */
+const MAX_INDEX_FILE_BYTES = 512 * 1024;
 
 interface StoredArtifactIndexEntry {
   sourceKey: string;
+  /** Content-addressed immutable filename inside `artifacts/` (`<sha256>.(json|html)`). */
+  blobName?: string;
   summary: PersistedChatArtifactSummary;
 }
 
@@ -54,7 +70,6 @@ interface PersistedRecentArtifactsDocument {
 
 interface StoredVisualPayload {
   schemaVersion: 1;
-  html: string;
   card: InteractiveVisualCard;
 }
 
@@ -106,6 +121,11 @@ export interface LinkRunHtmlReportInput {
   html?: string;
   byteLength?: number;
   at?: string;
+}
+
+interface ResolvedRootPair {
+  rawResolved: string;
+  canonical: string;
 }
 
 function sha256Hex(value: string): string {
@@ -172,6 +192,25 @@ function isValidSummary(value: unknown): value is PersistedChatArtifactSummary {
   );
 }
 
+function isValidStoredVisualPayload(value: unknown): value is StoredVisualPayload {
+  if (!isRecord(value) || value.schemaVersion !== 1) return false;
+  if (!isRecord(value.card)) return false;
+  const card = value.card;
+  return (
+    card.version === 1 &&
+    card.kind === 'visual' &&
+    typeof card.title === 'string' &&
+    card.title.length > 0 &&
+    typeof card.html === 'string' &&
+    card.html.length > 0 &&
+    typeof card.annotatable === 'boolean' &&
+    (card.id === undefined || typeof card.id === 'string') &&
+    (card.summary === undefined || typeof card.summary === 'string') &&
+    (card.detail === undefined || typeof card.detail === 'string') &&
+    (card.height === undefined || (typeof card.height === 'number' && Number.isFinite(card.height)))
+  );
+}
+
 function buildArtifactHttpPath(id: string): string {
   return `/api/copilot-artifact?id=${encodeURIComponent(id)}`;
 }
@@ -180,10 +219,10 @@ async function assertRegularFileOrMissing(filePath: string): Promise<void> {
   try {
     const info = await lstat(filePath);
     if (info.isSymbolicLink()) {
-      throw new Error(`Refusing to access symlinked artifact store file: ${filePath}`);
+      throw new GatewayMethodError('INVALID_PARAMS', 'Refusing to access symlinked artifact file');
     }
     if (!info.isFile()) {
-      throw new Error(`Artifact store path is not a regular file: ${filePath}`);
+      throw new GatewayMethodError('INVALID_PARAMS', 'Artifact path is not a regular file');
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
@@ -191,9 +230,45 @@ async function assertRegularFileOrMissing(filePath: string): Promise<void> {
   }
 }
 
+/**
+ * Read at most `maxBytes` UTF-8 bytes from an already-open file handle without ever allocating an
+ * unbounded buffer. Throws `GatewayMethodError('INVALID_PARAMS', ...)` as soon as a byte beyond
+ * `maxBytes` is observed.
+ */
+async function readHandleBoundedUtf8(
+  handle: Awaited<ReturnType<typeof open>>,
+  maxBytes: number,
+  label: string,
+): Promise<string> {
+  const info = await handle.stat();
+  if (!info.isFile()) {
+    throw new GatewayMethodError('INVALID_PARAMS', `${label} is not a regular file`);
+  }
+  if (info.size > maxBytes) {
+    throw new GatewayMethodError('INVALID_PARAMS', `${label} exceeds ${maxBytes}-byte limit`);
+  }
+  const chunkSize = Math.min(65_536, maxBytes + 1);
+  const chunks: Buffer[] = [];
+  let totalRead = 0;
+  while (totalRead <= maxBytes) {
+    const remaining = maxBytes + 1 - totalRead;
+    const toRead = Math.min(chunkSize, remaining);
+    const chunk = Buffer.allocUnsafe(toRead);
+    const { bytesRead } = await handle.read(chunk, 0, toRead, null);
+    if (bytesRead === 0) break;
+    totalRead += bytesRead;
+    if (totalRead > maxBytes) {
+      throw new GatewayMethodError('INVALID_PARAMS', `${label} exceeds ${maxBytes}-byte limit`);
+    }
+    chunks.push(bytesRead === toRead ? chunk : chunk.subarray(0, bytesRead));
+  }
+  return Buffer.concat(chunks, totalRead).toString('utf8');
+}
+
 async function readRegularFileUtf8NoFollow(
   filePath: string,
-  maxBytes?: number,
+  maxBytes: number,
+  label = 'Artifact',
 ): Promise<string | null> {
   const noFollowFlag = fsConstants.O_NOFOLLOW ?? 0;
   let handle;
@@ -208,24 +283,7 @@ async function readRegularFileUtf8NoFollow(
     throw error;
   }
   try {
-    const info = await handle.stat();
-    if (!info.isFile()) {
-      throw new GatewayMethodError('INVALID_PARAMS', 'Artifact path is not a regular file');
-    }
-    if (maxBytes !== undefined && info.size > maxBytes) {
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        `HTML artifact exceeds ${maxBytes}-byte limit (${info.size} bytes)`,
-      );
-    }
-    const buf = await handle.readFile();
-    if (maxBytes !== undefined && buf.byteLength > maxBytes) {
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        `HTML artifact exceeds ${maxBytes}-byte limit (${buf.byteLength} bytes)`,
-      );
-    }
-    return buf.toString('utf8');
+    return await readHandleBoundedUtf8(handle, maxBytes, label);
   } finally {
     await handle.close();
   }
@@ -264,49 +322,49 @@ async function atomicWriteFile0600(
   }
 }
 
+function isRetainedNotFoundError(error: unknown): boolean {
+  if (error instanceof GatewayMethodError) {
+    return error.code === 'NOT_FOUND' || error.code === 'RUN_ARTIFACTS_NOT_RETAINED';
+  }
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if (code === 'ENOENT') return true;
+  if (error instanceof Error) {
+    return /not found|missing|not retained|no retained/i.test(error.message);
+  }
+  return false;
+}
+
+/** O(1) retained run `.html` reader using `readRetainedRunText` directly (never scanning the full manifest). */
 async function defaultReadRetainedRunHtml(
   lookup: RetainedRunHtmlLookup,
 ): Promise<RetainedRunHtmlContent> {
   const run = await getRunWithArchived(lookup.runId);
   if (!run) {
-    throw new GatewayMethodError('NOT_FOUND', `Run not found: ${lookup.runId}`);
+    throw new GatewayMethodError('NOT_FOUND', 'Run not found');
   }
   let ref;
   try {
     ref = retainedRunBundleRef(run, undefined, lookup.bundleDigest);
   } catch (error) {
-    throw new GatewayMethodError(
-      'NOT_FOUND',
-      error instanceof Error
-        ? error.message
-        : `Run ${lookup.runId} has no retained artifact bundle`,
-    );
+    if (isRetainedNotFoundError(error)) {
+      throw new GatewayMethodError('NOT_FOUND', 'Run has no retained artifact bundle');
+    }
+    throw error;
   }
-  const manifest = await retainedRunArtifactManifest(run, ref);
-  const matched = manifest.find(
-    (entry) => entry.path === lookup.artifactPath && entry.availability === 'available',
-  );
-  if (!matched) {
-    throw new GatewayMethodError(
-      'NOT_FOUND',
-      `Retained HTML artifact not found in run ${lookup.runId}: ${lookup.artifactPath}`,
-    );
+  let html: string;
+  try {
+    html = await readRetainedRunText(run, lookup.artifactPath, ref);
+  } catch (error) {
+    if (isRetainedNotFoundError(error)) {
+      throw new GatewayMethodError('NOT_FOUND', 'Retained HTML artifact not found');
+    }
+    throw error;
   }
-  if (
-    typeof matched.sizeBytes === 'number' &&
-    matched.sizeBytes > MAX_STANDALONE_HTML_ARTIFACT_BYTES
-  ) {
-    throw new GatewayMethodError(
-      'INVALID_PARAMS',
-      `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit (${matched.sizeBytes} bytes)`,
-    );
-  }
-  const html = await readRetainedRunText(run, lookup.artifactPath, ref);
   const byteLength = Buffer.byteLength(html, 'utf8');
   if (byteLength > MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit (${byteLength} bytes)`,
+      `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit`,
     );
   }
   return {
@@ -330,16 +388,18 @@ function defaultAllowlistedRoots(storeDir: string, checkoutDir?: () => string): 
   return roots;
 }
 
-async function resolveCanonicalRoots(roots: readonly string[]): Promise<string[]> {
-  const resolved: string[] = [];
+async function resolveRootPairs(roots: readonly string[]): Promise<ResolvedRootPair[]> {
+  const resolved: ResolvedRootPair[] = [];
   const seen = new Set<string>();
   for (const root of roots) {
     if (!root) continue;
+    const rawResolved = path.resolve(root);
     try {
-      const canonical = await realpath(root);
-      if (!seen.has(canonical)) {
-        seen.add(canonical);
-        resolved.push(canonical);
+      const canonical = await realpath(rawResolved);
+      const key = `${rawResolved}\0${canonical}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        resolved.push({ rawResolved, canonical });
       }
     } catch (error) {
       // Skip roots that do not exist yet on this machine; all other FS errors propagate.
@@ -357,9 +417,145 @@ function isStrictlyInsideRoot(candidate: string, root: string): boolean {
 }
 
 /**
+ * Walk every path segment under an allowlisted root using `lstat` to reject both leaf symlinks and
+ * ancestor-directory symlinks, then open the verified path with `O_NOFOLLOW`, assert `fstat`
+ * `(dev, ino)` matches the walked `lstat`, verify `realpath` remains strictly inside the root, and
+ * read bounded UTF-8 without exposing raw host paths in errors.
+ */
+async function readConfinedHtmlFile(
+  candidatePath: string,
+  rootPairs: readonly ResolvedRootPair[],
+  maxBytes: number,
+): Promise<{ html: string; canonicalPath: string }> {
+  let matchedRoot: ResolvedRootPair | undefined;
+  let relativePath: string | undefined;
+  for (const pair of rootPairs) {
+    if (isStrictlyInsideRoot(candidatePath, pair.canonical)) {
+      matchedRoot = pair;
+      relativePath = path.relative(pair.canonical, candidatePath);
+      break;
+    }
+    if (isStrictlyInsideRoot(candidatePath, pair.rawResolved)) {
+      matchedRoot = pair;
+      relativePath = path.relative(pair.rawResolved, candidatePath);
+      break;
+    }
+  }
+  if (!matchedRoot || !relativePath) {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Artifact path is outside allowlisted directories',
+    );
+  }
+  const segments = relativePath.split(path.sep).filter((segment) => segment.length > 0);
+  if (segments.length === 0 || segments.some((segment) => segment === '.' || segment === '..')) {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Artifact path is outside allowlisted directories',
+    );
+  }
+
+  let current = matchedRoot.canonical;
+  let leafInfo: Awaited<ReturnType<typeof lstat>> | undefined;
+  for (let idx = 0; idx < segments.length; idx += 1) {
+    const segment = segments[idx]!;
+    const isLeaf = idx === segments.length - 1;
+    current = path.join(current, segment);
+    let info;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
+      }
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        isLeaf
+          ? 'Refusing to register symlinked HTML artifact'
+          : 'Refusing to traverse symlinked artifact directory',
+      );
+    }
+    if (isLeaf) {
+      if (!info.isFile()) {
+        throw new GatewayMethodError(
+          'INVALID_PARAMS',
+          'Artifact path must be a regular .html file',
+        );
+      }
+      leafInfo = info;
+    } else if (!info.isDirectory()) {
+      throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
+    }
+  }
+
+  if (!leafInfo || !HTML_EXT_RE.test(current)) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'Only .html files may be registered');
+  }
+
+  const noFollowFlag = fsConstants.O_NOFOLLOW ?? 0;
+  let handle;
+  try {
+    handle = await open(current, fsConstants.O_RDONLY | noFollowFlag);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') {
+      throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
+    }
+    if (code === 'ELOOP') {
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'Refusing to register symlinked HTML artifact',
+      );
+    }
+    throw error;
+  }
+
+  try {
+    const fdInfo = await handle.stat();
+    if (!fdInfo.isFile()) {
+      throw new GatewayMethodError('INVALID_PARAMS', 'Artifact path must be a regular .html file');
+    }
+    if (fdInfo.dev !== leafInfo.dev || fdInfo.ino !== leafInfo.ino) {
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'Artifact file changed while validating confinement',
+      );
+    }
+    const verifiedCanonical = await realpath(current);
+    if (
+      verifiedCanonical !== current ||
+      !isStrictlyInsideRoot(verifiedCanonical, matchedRoot.canonical) ||
+      !HTML_EXT_RE.test(verifiedCanonical)
+    ) {
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'Artifact path is outside allowlisted directories',
+      );
+    }
+    const html = await readHandleBoundedUtf8(handle, maxBytes, 'HTML artifact');
+    return { html, canonicalPath: verifiedCanonical };
+  } finally {
+    await handle.close();
+  }
+}
+
+function validateOptionalStringParam(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new GatewayMethodError('INVALID_PARAMS', `${name} must be a string`);
+  }
+  return value;
+}
+
+/**
  * Atomic, capped durable index of recent visual diagrams and standalone `.html` viewer artifacts.
- * Persists at `<copilotRuntimeDir>/recent-artifacts.json` (`0600`) with bounded payload blobs in
- * `<copilotRuntimeDir>/artifacts/` so items survive gateway restarts and Co-Pilot auto-rollovers.
+ * Persists at `<copilotRuntimeDir>/recent-artifacts.json` (`0600`) with content-addressed immutable
+ * payload blobs in `<copilotRuntimeDir>/artifacts/` so items survive gateway restarts and Co-Pilot
+ * auto-rollovers without mutating live blobs before index commit.
  */
 export class CopilotArtifactsStore {
   readonly dir: string;
@@ -371,6 +567,7 @@ export class CopilotArtifactsStore {
   private readonly checkoutDir?: () => string;
   private readonly readRetainedRunHtml: RetainedRunHtmlReader;
   private entries: StoredArtifactIndexEntry[] | null = null;
+  private sweptOrphans = false;
   private serialQueue: Promise<void> = Promise.resolve();
 
   constructor(options: CopilotArtifactsStoreOptions) {
@@ -408,23 +605,97 @@ export class CopilotArtifactsStore {
     await chmod(this.blobsDir, 0o700);
   }
 
-  private blobPath(id: string, kind: ChatArtifactKind): string {
-    if (!SAFE_ARTIFACT_ID_RE.test(id)) {
-      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid artifact ID');
+  private blobNameForEntry(entry: StoredArtifactIndexEntry): string {
+    if (entry.blobName && SAFE_BLOB_NAME_RE.test(entry.blobName)) {
+      return entry.blobName;
     }
-    return path.join(this.blobsDir, `${id}.${kind === 'visual' ? 'json' : 'html'}`);
+    return `${entry.summary.id}.${entry.summary.kind === 'visual' ? 'json' : 'html'}`;
+  }
+
+  private blobPathByName(blobName: string): string {
+    if (!SAFE_BLOB_NAME_RE.test(blobName)) {
+      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid artifact blob name');
+    }
+    return path.join(this.blobsDir, blobName);
+  }
+
+  private async sweepOrphanBlobsUnlocked(
+    entries: readonly StoredArtifactIndexEntry[],
+  ): Promise<void> {
+    if (this.sweptOrphans) return;
+    this.sweptOrphans = true;
+    const referenced = new Set<string>();
+    for (const entry of entries) {
+      if (entry.summary.sourceKind !== 'run-report') {
+        referenced.add(this.blobNameForEntry(entry));
+      }
+    }
+    let names: string[];
+    try {
+      names = await readdir(this.blobsDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const name of names) {
+      if (!SAFE_BLOB_NAME_RE.test(name) || referenced.has(name)) continue;
+      try {
+        await unlink(path.join(this.blobsDir, name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+    }
   }
 
   private async loadEntriesUnlocked(): Promise<StoredArtifactIndexEntry[]> {
     if (this.entries !== null) return this.entries;
-    const raw = await readRegularFileUtf8NoFollow(this.indexPath);
+    let raw: string | null;
+    try {
+      raw = await readRegularFileUtf8NoFollow(
+        this.indexPath,
+        MAX_INDEX_FILE_BYTES,
+        'Artifact index',
+      );
+    } catch (error) {
+      if (error instanceof GatewayMethodError) {
+        // Recover from an oversized/unreadable index file so Co-Pilot startup and listing stay usable.
+        console.warn(
+          '[copilot-artifacts] Recovering from unreadable recent-artifacts index:',
+          error.message,
+        );
+        await this.quarantineCorruptIndex();
+        this.entries = [];
+        await this.sweepOrphanBlobsUnlocked(this.entries);
+        return this.entries;
+      }
+      throw error;
+    }
     if (raw === null) {
       this.entries = [];
+      await this.sweepOrphanBlobsUnlocked(this.entries);
       return this.entries;
     }
-    const parsed: unknown = JSON.parse(raw);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      // Recover from a corrupt JSON index rather than permanently bricking Co-Pilot startup/list/register.
+      console.warn(
+        '[copilot-artifacts] Recovering from corrupt recent-artifacts.json:',
+        error instanceof Error ? error.message : String(error),
+      );
+      await this.quarantineCorruptIndex();
+      this.entries = [];
+      await this.sweepOrphanBlobsUnlocked(this.entries);
+      return this.entries;
+    }
     if (!isRecord(parsed) || parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) {
-      throw new Error(`Unsupported Co-Pilot recent-artifacts index at ${this.indexPath}`);
+      console.warn('[copilot-artifacts] Recovering from unsupported recent-artifacts.json schema');
+      await this.quarantineCorruptIndex();
+      this.entries = [];
+      await this.sweepOrphanBlobsUnlocked(this.entries);
+      return this.entries;
     }
     const valid: StoredArtifactIndexEntry[] = [];
     for (const item of parsed.entries) {
@@ -434,14 +705,35 @@ export class CopilotArtifactsStore {
         item.sourceKey.length > 0 &&
         isValidSummary(item.summary)
       ) {
+        const blobName =
+          typeof item.blobName === 'string' && SAFE_BLOB_NAME_RE.test(item.blobName)
+            ? item.blobName
+            : undefined;
         valid.push({
           sourceKey: item.sourceKey,
+          ...(blobName ? { blobName } : {}),
           summary: { ...item.summary, httpPath: buildArtifactHttpPath(item.summary.id) },
         });
       }
     }
     this.entries = valid.slice(0, this.maxItems);
+    await this.sweepOrphanBlobsUnlocked(this.entries);
     return this.entries;
+  }
+
+  private async quarantineCorruptIndex(): Promise<void> {
+    const quarantinePath = `${this.indexPath}.corrupt.${this.now().getTime()}`;
+    try {
+      await rename(this.indexPath, quarantinePath);
+    } catch (error) {
+      // ENOENT means the corrupt index was already removed/moved; log any other quarantine failure.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(
+          '[copilot-artifacts] Could not quarantine corrupt recent-artifacts.json:',
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
   }
 
   private async saveEntriesUnlocked(entries: StoredArtifactIndexEntry[]): Promise<void> {
@@ -454,47 +746,82 @@ export class CopilotArtifactsStore {
     this.entries = entries;
   }
 
-  private async removeBlobIfPresent(entry: StoredArtifactIndexEntry): Promise<void> {
-    if (entry.summary.sourceKind === 'run-report') return;
-    const filePath = this.blobPath(entry.summary.id, entry.summary.kind);
-    try {
-      await unlink(filePath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw error;
+  private async removeUnreferencedBlobsUnlocked(
+    candidates: readonly (string | undefined)[],
+    liveEntries: readonly StoredArtifactIndexEntry[],
+  ): Promise<void> {
+    const liveBlobs = new Set<string>();
+    for (const entry of liveEntries) {
+      if (entry.summary.sourceKind !== 'run-report') {
+        liveBlobs.add(this.blobNameForEntry(entry));
+      }
+    }
+    const seen = new Set<string>();
+    for (const blobName of candidates) {
+      if (!blobName || seen.has(blobName) || liveBlobs.has(blobName)) continue;
+      seen.add(blobName);
+      if (!SAFE_BLOB_NAME_RE.test(blobName)) continue;
+      try {
+        await unlink(this.blobPathByName(blobName));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
     }
   }
 
   async list(params: CopilotArtifactsListParams = {}): Promise<CopilotArtifactsListResult> {
+    if (params !== undefined && !isRecord(params)) {
+      throw new GatewayMethodError('INVALID_PARAMS', 'List parameters must be an object');
+    }
+    if (params.kind !== undefined && !isValidKind(params.kind)) {
+      throw new GatewayMethodError('INVALID_PARAMS', 'kind must be "visual" or "html"');
+    }
+    if (
+      params.limit !== undefined &&
+      (typeof params.limit !== 'number' || !Number.isFinite(params.limit) || params.limit <= 0)
+    ) {
+      throw new GatewayMethodError('INVALID_PARAMS', 'limit must be a positive number');
+    }
+    const kindFilter = params.kind;
+    const requestedLimit =
+      typeof params.limit === 'number'
+        ? Math.min(Math.floor(params.limit), this.maxItems)
+        : this.maxItems;
     return this.enqueue(async () => {
       const entries = await this.loadEntriesUnlocked();
-      const filtered = params.kind
-        ? entries.filter((entry) => entry.summary.kind === params.kind)
+      const filtered = kindFilter
+        ? entries.filter((entry) => entry.summary.kind === kindFilter)
         : entries;
-      const limit =
-        typeof params.limit === 'number' && Number.isFinite(params.limit) && params.limit > 0
-          ? Math.min(Math.floor(params.limit), this.maxItems)
-          : this.maxItems;
       return {
-        artifacts: filtered.slice(0, limit).map((entry) => ({ ...entry.summary })),
+        artifacts: filtered.slice(0, requestedLimit).map((entry) => ({ ...entry.summary })),
         maxItems: this.maxItems,
       };
     });
   }
 
   async get(params: CopilotArtifactsGetParams): Promise<CopilotArtifactsGetResult> {
-    const id = typeof params?.id === 'string' ? params.id.trim() : '';
+    if (!isRecord(params) || typeof params.id !== 'string') {
+      throw new GatewayMethodError('INVALID_PARAMS', 'Artifact id must be a valid opaque UUID');
+    }
+    const id = params.id.trim();
     if (!SAFE_ARTIFACT_ID_RE.test(id)) {
       throw new GatewayMethodError('INVALID_PARAMS', 'Artifact id must be a valid opaque UUID');
     }
-    const summary = await this.enqueue(async () => {
+    const found = await this.enqueue(async () => {
       const entries = await this.loadEntriesUnlocked();
-      const found = entries.find((entry) => entry.summary.id === id);
-      return found ? { ...found.summary } : null;
+      const match = entries.find((entry) => entry.summary.id === id);
+      if (!match) return null;
+      return {
+        summary: { ...match.summary },
+        blobName:
+          match.summary.sourceKind === 'run-report' ? undefined : this.blobNameForEntry(match),
+      };
     });
-    if (!summary) {
+    if (!found) {
       throw new GatewayMethodError('NOT_FOUND', `Artifact not found: ${id}`);
     }
+    const { summary, blobName } = found;
 
     if (summary.sourceKind === 'run-report') {
       if (!summary.runId || !summary.reportPath) {
@@ -515,24 +842,35 @@ export class CopilotArtifactsStore {
 
     if (summary.kind === 'visual') {
       const raw = await readRegularFileUtf8NoFollow(
-        this.blobPath(id, 'visual'),
-        MAX_VISUAL_HTML_BYTES * 2,
+        this.blobPathByName(blobName!),
+        MAX_VISUAL_JSON_BLOB_BYTES,
+        'Visual artifact',
       );
       if (raw === null) {
         throw new GatewayMethodError('NOT_FOUND', `Visual artifact payload missing: ${id}`);
       }
-      const parsed = JSON.parse(raw) as StoredVisualPayload;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        // Corrupt stored blob should surface cleanly as NOT_FOUND instead of leaking parser internals.
+        throw new GatewayMethodError('NOT_FOUND', `Visual artifact payload corrupt: ${id}`);
+      }
+      if (!isValidStoredVisualPayload(parsed)) {
+        throw new GatewayMethodError('NOT_FOUND', `Visual artifact payload invalid: ${id}`);
+      }
       const artifact: PersistedChatArtifactRecord = {
         ...summary,
-        html: parsed.html,
-        ...(parsed.card ? { card: parsed.card } : {}),
+        html: parsed.card.html,
+        card: parsed.card,
       };
       return { artifact };
     }
 
     const html = await readRegularFileUtf8NoFollow(
-      this.blobPath(id, 'html'),
+      this.blobPathByName(blobName!),
       MAX_STANDALONE_HTML_ARTIFACT_BYTES,
+      'HTML artifact',
     );
     if (html === null) {
       throw new GatewayMethodError('NOT_FOUND', `HTML artifact payload missing: ${id}`);
@@ -565,19 +903,41 @@ export class CopilotArtifactsStore {
       input.card.id ?? contentHash,
     ].join(':');
     const timestamp = input.at ?? this.now().toISOString();
+    const payload: StoredVisualPayload = {
+      schemaVersion: 1,
+      card: input.card,
+    };
+    const serializedPayload = `${JSON.stringify(payload)}\n`;
+    const blobName = `${sha256Hex(serializedPayload)}.json`;
+    const title = clampSingleLine(input.card.title, MAX_VISUAL_TITLE_CHARS);
+    const rawSummary = input.card.summary ?? input.card.detail;
+    const summaryText = rawSummary
+      ? clampSingleLine(rawSummary, MAX_VISUAL_SUMMARY_CHARS)
+      : undefined;
 
     return this.enqueue(async () => {
       await this.ensureDirs();
       const entries = [...(await this.loadEntriesUnlocked())];
       const existingIdx = entries.findIndex((entry) => entry.sourceKey === sourceKey);
       const existing = existingIdx >= 0 ? entries[existingIdx]! : undefined;
+      // Idempotent replay: unchanged entries keep their original position so startup replay never
+      // re-promotes old visuals ahead of newer HTML reports or triggers spurious evictions.
+      if (
+        existing &&
+        this.blobNameForEntry(existing) === blobName &&
+        existing.summary.title === title &&
+        existing.summary.summary === summaryText &&
+        existing.summary.height === input.card.height &&
+        existing.summary.annotatable === input.card.annotatable
+      ) {
+        return { artifact: { ...existing.summary }, created: false };
+      }
       const id = existing?.summary.id ?? randomUUID();
-      const summaryText = input.card.summary ?? input.card.detail;
       const summary: PersistedChatArtifactSummary = {
         id,
         kind: 'visual',
-        title: clampSingleLine(input.card.title, MAX_VISUAL_TITLE_CHARS),
-        ...(summaryText ? { summary: clampSingleLine(summaryText, MAX_VISUAL_SUMMARY_CHARS) } : {}),
+        title,
+        ...(summaryText ? { summary: summaryText } : {}),
         createdAt: existing?.summary.createdAt ?? timestamp,
         updatedAt: timestamp,
         byteLength: htmlBytes,
@@ -590,23 +950,23 @@ export class CopilotArtifactsStore {
         ...(input.card.height !== undefined ? { height: input.card.height } : {}),
         httpPath: buildArtifactHttpPath(id),
       };
-      const payload: StoredVisualPayload = {
-        schemaVersion: 1,
-        html: input.card.html,
-        card: input.card,
-      };
-      await atomicWriteFile0600(
-        this.blobsDir,
-        this.blobPath(id, 'visual'),
-        `${JSON.stringify(payload)}\n`,
-      );
-      if (existingIdx >= 0) entries.splice(existingIdx, 1);
-      entries.unshift({ sourceKey, summary });
-      const evicted = entries.splice(this.maxItems);
-      await this.saveEntriesUnlocked(entries);
-      for (const dropped of evicted) {
-        await this.removeBlobIfPresent(dropped);
+      // Write immutable content-addressed blob before atomically committing the updated index.
+      await atomicWriteFile0600(this.blobsDir, this.blobPathByName(blobName), serializedPayload);
+      const staleBlobs: (string | undefined)[] = [];
+      if (existing) {
+        const previousBlob = this.blobNameForEntry(existing);
+        if (previousBlob !== blobName) staleBlobs.push(previousBlob);
+        entries.splice(existingIdx, 1);
       }
+      entries.unshift({ sourceKey, blobName, summary });
+      const evicted = entries.splice(this.maxItems);
+      for (const dropped of evicted) {
+        if (dropped.summary.sourceKind !== 'run-report') {
+          staleBlobs.push(this.blobNameForEntry(dropped));
+        }
+      }
+      await this.saveEntriesUnlocked(entries);
+      await this.removeUnreferencedBlobsUnlocked(staleBlobs, entries);
       return { artifact: { ...summary }, created: existing === undefined };
     });
   }
@@ -640,7 +1000,7 @@ export class CopilotArtifactsStore {
     input: LinkRunHtmlReportInput,
   ): Promise<CopilotArtifactsRegisterResult | null> {
     if (!SAFE_RUN_ID_RE.test(input.runId)) {
-      throw new GatewayMethodError('INVALID_PARAMS', `Invalid runId: ${input.runId}`);
+      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid runId');
     }
     if (!isSafeInteractiveArtifactPath(input.reportPath) || !HTML_EXT_RE.test(input.reportPath)) {
       return null;
@@ -663,7 +1023,7 @@ export class CopilotArtifactsStore {
     if (byteLength <= 0 || byteLength > MAX_STANDALONE_HTML_ARTIFACT_BYTES) {
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit (${byteLength} bytes)`,
+        `HTML artifact exceeds ${MAX_STANDALONE_HTML_ARTIFACT_BYTES}-byte limit`,
       );
     }
     const title = clampSingleLine(
@@ -700,25 +1060,33 @@ export class CopilotArtifactsStore {
       if (existingIdx >= 0) entries.splice(existingIdx, 1);
       entries.unshift({ sourceKey, summary });
       const evicted = entries.splice(this.maxItems);
+      const staleBlobs = evicted
+        .filter((dropped) => dropped.summary.sourceKind !== 'run-report')
+        .map((dropped) => this.blobNameForEntry(dropped));
       await this.saveEntriesUnlocked(entries);
-      for (const dropped of evicted) {
-        await this.removeBlobIfPresent(dropped);
-      }
+      await this.removeUnreferencedBlobsUnlocked(staleBlobs, entries);
       return { artifact: { ...summary }, created: existing === undefined };
     });
   }
 
   /**
    * Register either a retained run `.html` artifact (`runId` + `artifactPath`) or a strictly
-   * confined local `.html` file (`filePath`). Rejects non-`.html` paths, symlinks, symlink
-   * escapes outside allowlisted roots, and files exceeding 2 MiB UTF-8.
+   * confined local `.html` file (`filePath`). Rejects non-`.html` paths, leaf and ancestor
+   * symlinks, escapes outside allowlisted roots, and files exceeding 2 MiB UTF-8.
    */
   async register(params: CopilotArtifactsRegisterParams): Promise<CopilotArtifactsRegisterResult> {
-    if (!params || typeof params !== 'object') {
+    if (!isRecord(params)) {
       throw new GatewayMethodError('INVALID_PARAMS', 'Register parameters are required');
     }
-    const hasRunRef = Boolean(params.runId || params.artifactPath);
-    const hasFilePath = typeof params.filePath === 'string' && params.filePath.trim().length > 0;
+    const rawFilePath = validateOptionalStringParam(params.filePath, 'filePath');
+    const rawRunId = validateOptionalStringParam(params.runId, 'runId');
+    const rawArtifactPath = validateOptionalStringParam(params.artifactPath, 'artifactPath');
+    const rawBundleDigest = validateOptionalStringParam(params.bundleDigest, 'bundleDigest');
+    const rawTitle = validateOptionalStringParam(params.title, 'title');
+    const rawSummary = validateOptionalStringParam(params.summary, 'summary');
+
+    const hasRunRef = Boolean(rawRunId || rawArtifactPath);
+    const hasFilePath = Boolean(rawFilePath && rawFilePath.trim().length > 0);
     if (hasRunRef && hasFilePath) {
       throw new GatewayMethodError(
         'INVALID_PARAMS',
@@ -733,9 +1101,8 @@ export class CopilotArtifactsStore {
     }
 
     if (hasRunRef) {
-      const runId = typeof params.runId === 'string' ? params.runId.trim() : '';
-      const artifactPath =
-        typeof params.artifactPath === 'string' ? params.artifactPath.trim() : '';
+      const runId = rawRunId?.trim() ?? '';
+      const artifactPath = rawArtifactPath?.trim() ?? '';
       if (!SAFE_RUN_ID_RE.test(runId)) {
         throw new GatewayMethodError('INVALID_PARAMS', 'Invalid runId');
       }
@@ -745,15 +1112,15 @@ export class CopilotArtifactsStore {
           'Retained artifactPath must be a safe relative .html path',
         );
       }
-      if (params.bundleDigest !== undefined && !normalizeBundleDigest(params.bundleDigest)) {
+      if (rawBundleDigest !== undefined && !normalizeBundleDigest(rawBundleDigest)) {
         throw new GatewayMethodError('INVALID_PARAMS', 'Invalid bundleDigest');
       }
       const linked = await this.linkRunHtmlReport({
         runId,
         reportPath: artifactPath,
-        ...(params.bundleDigest ? { bundleDigest: params.bundleDigest } : {}),
-        ...(params.title ? { title: params.title } : {}),
-        ...(params.summary ? { summary: params.summary } : {}),
+        ...(rawBundleDigest ? { bundleDigest: rawBundleDigest } : {}),
+        ...(rawTitle?.trim() ? { title: rawTitle.trim() } : {}),
+        ...(rawSummary?.trim() ? { summary: rawSummary.trim() } : {}),
       });
       if (!linked) {
         throw new GatewayMethodError('INVALID_PARAMS', 'Only .html artifacts can be registered');
@@ -761,68 +1128,41 @@ export class CopilotArtifactsStore {
       return linked;
     }
 
-    // Local filePath registration with strict extension, lstat, realpath, allowlist, and size checks.
-    const rawPath = params.filePath!.trim();
-    if (rawPath.includes('\u0000')) {
+    // Local filePath registration with strict extension, ancestor-walk lstat, O_NOFOLLOW, fstat
+    // dev/ino identity check, realpath confinement, and bounded 2 MiB UTF-8 read.
+    const trimmedPath = rawFilePath!.trim();
+    if (trimmedPath.includes('\u0000')) {
       throw new GatewayMethodError('INVALID_PARAMS', 'Invalid artifact filePath');
     }
-    if (!HTML_EXT_RE.test(rawPath)) {
+    if (!HTML_EXT_RE.test(trimmedPath)) {
       throw new GatewayMethodError('INVALID_PARAMS', 'Only .html files may be registered');
     }
     const baseDir = this.checkoutDir?.() ?? farmslotRoot();
-    const candidatePath = path.isAbsolute(rawPath)
-      ? path.resolve(rawPath)
-      : path.resolve(baseDir, rawPath);
+    const candidatePath = path.isAbsolute(trimmedPath)
+      ? path.resolve(trimmedPath)
+      : path.resolve(baseDir, trimmedPath);
 
-    let linkInfo;
-    try {
-      linkInfo = await lstat(candidatePath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
-      }
-      throw error;
-    }
-    if (linkInfo.isSymbolicLink()) {
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        'Refusing to register symlinked HTML artifact',
-      );
-    }
-    if (!linkInfo.isFile()) {
-      throw new GatewayMethodError('INVALID_PARAMS', 'Artifact path must be a regular .html file');
-    }
-
-    const realTarget = await realpath(candidatePath);
-    if (!HTML_EXT_RE.test(realTarget)) {
-      throw new GatewayMethodError('INVALID_PARAMS', 'Resolved artifact must end in .html');
-    }
-    const canonicalRoots = await resolveCanonicalRoots(this.allowlistedRoots());
-    if (!canonicalRoots.some((root) => isStrictlyInsideRoot(realTarget, root))) {
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        'Artifact path is outside allowlisted directories',
-      );
-    }
-
-    const html = await readRegularFileUtf8NoFollow(realTarget, MAX_STANDALONE_HTML_ARTIFACT_BYTES);
-    if (html === null) {
-      throw new GatewayMethodError('NOT_FOUND', 'HTML artifact file not found');
-    }
+    const rootPairs = await resolveRootPairs(this.allowlistedRoots());
+    const { html, canonicalPath } = await readConfinedHtmlFile(
+      candidatePath,
+      rootPairs,
+      MAX_STANDALONE_HTML_ARTIFACT_BYTES,
+    );
     const byteLength = Buffer.byteLength(html, 'utf8');
     if (byteLength === 0 || !html.trim()) {
       throw new GatewayMethodError('INVALID_PARAMS', 'HTML artifact file is empty');
     }
 
     const title = clampSingleLine(
-      params.title?.trim() || extractHtmlTitle(html) || path.basename(realTarget),
+      rawTitle?.trim() || extractHtmlTitle(html) || path.basename(canonicalPath),
       MAX_VISUAL_TITLE_CHARS,
     );
-    const summaryText = params.summary?.trim()
-      ? clampSingleLine(params.summary.trim(), MAX_VISUAL_SUMMARY_CHARS)
-      : path.basename(realTarget);
+    const summaryText = rawSummary?.trim()
+      ? clampSingleLine(rawSummary.trim(), MAX_VISUAL_SUMMARY_CHARS)
+      : path.basename(canonicalPath);
     // Deduplicate by SHA-256 of canonical path; never persist or return the raw host path.
-    const sourceKey = `registered-html:${sha256Hex(realTarget)}`;
+    const sourceKey = `registered-html:${sha256Hex(canonicalPath)}`;
+    const blobName = `${sha256Hex(html)}.html`;
     const timestamp = this.now().toISOString();
 
     return this.enqueue(async () => {
@@ -842,14 +1182,23 @@ export class CopilotArtifactsStore {
         sourceKind: 'registered-html',
         httpPath: buildArtifactHttpPath(id),
       };
-      await atomicWriteFile0600(this.blobsDir, this.blobPath(id, 'html'), html);
-      if (existingIdx >= 0) entries.splice(existingIdx, 1);
-      entries.unshift({ sourceKey, summary });
-      const evicted = entries.splice(this.maxItems);
-      await this.saveEntriesUnlocked(entries);
-      for (const dropped of evicted) {
-        await this.removeBlobIfPresent(dropped);
+      // Write immutable content-addressed blob before atomically committing the updated index.
+      await atomicWriteFile0600(this.blobsDir, this.blobPathByName(blobName), html);
+      const staleBlobs: (string | undefined)[] = [];
+      if (existing) {
+        const previousBlob = this.blobNameForEntry(existing);
+        if (previousBlob !== blobName) staleBlobs.push(previousBlob);
+        entries.splice(existingIdx, 1);
       }
+      entries.unshift({ sourceKey, blobName, summary });
+      const evicted = entries.splice(this.maxItems);
+      for (const dropped of evicted) {
+        if (dropped.summary.sourceKind !== 'run-report') {
+          staleBlobs.push(this.blobNameForEntry(dropped));
+        }
+      }
+      await this.saveEntriesUnlocked(entries);
+      await this.removeUnreferencedBlobsUnlocked(staleBlobs, entries);
       return { artifact: { ...summary }, created: existing === undefined };
     });
   }
