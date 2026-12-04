@@ -163,3 +163,13 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and kee
   assert.equal(isCopilotShortcutKey({ key: 'k', metaKey: true, altKey: true }), false);
   assert.equal(isCopilotShortcutKey({ key: 'k' }), false);
 });
+
+test('Plan route is graduated out of Alpha immediately after Dispatch', () => {
+  const dispatchIndex = SHELL_NAV_ITEMS.findIndex((item) => item.route === 'dispatch');
+  const planIndex = SHELL_NAV_ITEMS.findIndex((item) => item.route === 'plan');
+  assert.ok(dispatchIndex >= 0);
+  assert.equal(planIndex, dispatchIndex + 1);
+  const planItem = SHELL_NAV_ITEMS[planIndex]!;
+  assert.equal(planItem.label, 'Plan');
+  assert.equal(planItem.maturity, undefined);
+});

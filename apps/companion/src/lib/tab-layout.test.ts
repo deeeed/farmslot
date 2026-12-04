@@ -90,15 +90,17 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
   const tabBar = [...declared]
     .filter(([, options]) => options.href !== null && options.tabBarItemStyle?.display !== 'none')
     .map(([name]) => name);
-  assert.deepEqual(tabBar, ['runs', 'workers', 'advanced', 'settings']);
+  assert.deepEqual(tabBar, ['runs', 'workers', 'plan', 'advanced', 'settings']);
   assert.equal(declared.get('workers')?.title, 'Sessions');
   assert.equal(declared.get('workers')?.tabBarButtonTestID, 'companion-tab-terminals');
+  assert.equal(declared.get('plan')?.title, 'Plan');
+  assert.equal(declared.get('plan')?.tabBarButtonTestID, 'companion-tab-plan');
   assert.equal(declared.get('copilot')?.title, 'Co-Pilot');
 });
 
 test('without farm access, every farm screen stays hidden so the redirect applies', async () => {
   const declared = await layoutScreens('none');
-  for (const name of [...linkOnly, 'runs', 'workers', 'advanced'])
+  for (const name of [...linkOnly, 'runs', 'workers', 'plan', 'advanced'])
     assert.equal(declared.get(name)?.href, null, `${name} is hidden`);
   assert.notEqual(declared.get('settings')?.href, null);
 });

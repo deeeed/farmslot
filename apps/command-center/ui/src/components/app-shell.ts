@@ -65,6 +65,7 @@ import './fleet-map/fleet-canvas.js';
 import './terminal/split-view.js';
 import './terminal/terminal-launch-view.js';
 import './dispatch/dispatch-wizard.js';
+import './plan/execution-plan-panel.js';
 import './backlog/backlog-panel.js';
 import './roadmap/roadmap-panel.js';
 import './work-graph/work-graph-panel.js';
@@ -1000,6 +1001,7 @@ export class FarmApp extends LitElement {
       'terminal',
       'devices',
       'dispatch',
+      'plan',
       'roadmap',
       'backlog',
       'work-graphs',
@@ -2290,12 +2292,14 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         return html`<device-grid></device-grid>`;
       case 'dispatch':
         return html`<dispatch-wizard></dispatch-wizard>`;
+      case 'plan':
+        return html`<execution-plan-panel .initialTab=${'queue'}></execution-plan-panel>`;
       case 'roadmap':
-        return html`<roadmap-panel></roadmap-panel>`;
+        return html`<execution-plan-panel .initialTab=${'ideas'}></execution-plan-panel>`;
       case 'backlog':
-        return html`<backlog-panel></backlog-panel>`;
+        return html`<execution-plan-panel .initialTab=${'queue'}></execution-plan-panel>`;
       case 'work-graphs':
-        return html`<work-graph-panel></work-graph-panel>`;
+        return html`<execution-plan-panel .initialTab=${'graph'}></execution-plan-panel>`;
       case 'prs':
         return html`<pr-board></pr-board>`;
       case 'decisions':

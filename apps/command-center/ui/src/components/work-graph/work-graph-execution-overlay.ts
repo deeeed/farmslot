@@ -58,6 +58,11 @@ export interface SlotExecutionView {
   runIds: string[];
 }
 
+export type WorkGraphNodeMultiplexBadge =
+  | 'Restore queued'
+  | 'Parked · CI watch'
+  | 'Parked (0 slots)';
+
 export interface WorkGraphNodeExecutionView {
   graphId: string;
   nodeId: string;
@@ -66,6 +71,7 @@ export interface WorkGraphNodeExecutionView {
   project: string;
   graphStatus: WorkNodeStatus;
   executionStatus: WorkGraphExecutionStatus;
+  multiplexBadge?: WorkGraphNodeMultiplexBadge;
   summary: string;
   blockers: WorkGraphNodeBlocker[];
   backlogItem?: BacklogItem;
@@ -218,6 +224,18 @@ function statusForRun(run: RunListRow): WorkGraphExecutionStatus {
   if (run.status === 'blocked' || run.status === 'human-gating') return 'gated';
   if (run.status === 'dispatching' || run.status === 'preparing') return 'dispatching';
   return 'running';
+}
+
+function multiplexBadgeForRun(run: RunListRow): WorkGraphNodeMultiplexBadge | undefined {
+  if (isTerminalRunStatus(run.status)) return undefined;
+  const park = run.park;
+  const parkActive = Boolean(park && park.phase !== 'restored' && park.phase !== 'cancelled');
+  if (parkActive && park?.restorePending) return 'Restore queued';
+  if (run.detachedCiWatch === true || (parkActive && park?.detachedCiWatch === true)) {
+    return 'Parked · CI watch';
+  }
+  if (parkActive && park?.slotDisposition === 'freed') return 'Parked (0 slots)';
+  return undefined;
 }
 
 function terminalNodeStatus(status: WorkNodeStatus): WorkGraphExecutionStatus | null {
@@ -406,6 +424,7 @@ export function buildWorkGraphExecutionOverlay(
 
     if (run && !isTerminalRunStatus(run.status)) {
       const executionStatus = statusForRun(run);
+      const multiplexBadge = multiplexBadgeForRun(run);
       return {
         graphId: input.graph.graph.id,
         nodeId: node.id,
@@ -414,9 +433,12 @@ export function buildWorkGraphExecutionOverlay(
         project,
         graphStatus: node.status,
         executionStatus,
-        summary: run.slotId
-          ? `${executionStatus} on ${run.slotId}${run.metrics.runner ? ` with ${run.metrics.runner}${run.metrics.model ? `/${run.metrics.model}` : ''}` : ''}.`
-          : `${executionStatus}.`,
+        ...(multiplexBadge ? { multiplexBadge } : {}),
+        summary: multiplexBadge
+          ? `${multiplexBadge} (${executionStatus}).`
+          : run.slotId
+            ? `${executionStatus} on ${run.slotId}${run.metrics.runner ? ` with ${run.metrics.runner}${run.metrics.model ? `/${run.metrics.model}` : ''}` : ''}.`
+            : `${executionStatus}.`,
         blockers,
         backlogItem,
         queueItem,

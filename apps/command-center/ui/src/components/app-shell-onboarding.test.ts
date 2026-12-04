@@ -21,6 +21,7 @@ for (const child of [
   './terminal/split-view.js',
   './terminal/terminal-launch-view.js',
   './dispatch/dispatch-wizard.js',
+  './plan/execution-plan-panel.js',
   './backlog/backlog-panel.js',
   './roadmap/roadmap-panel.js',
   './work-graph/work-graph-panel.js',

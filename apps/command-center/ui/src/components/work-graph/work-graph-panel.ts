@@ -722,6 +722,11 @@ export class WorkGraphPanel extends LitElement {
             <span class=${`badge ${view?.executionStatus ?? node.status}`}
               >${view?.executionStatus ?? node.status}</span
             >
+            ${view?.multiplexBadge
+              ? html`<span class="badge waiting-for-slot" data-testid="work-graph-multiplex-badge"
+                  >${view.multiplexBadge}</span
+                >`
+              : nothing}
             <span class=${`badge ${specStatus}`}>spec:${specStatus}</span>
           </div>
         </div>
