@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type {
-  NativeConversationUpdate,
-  NativeSessionEvent,
-  NativeSessionReadResult,
+import {
+  type NativeConversationUpdate,
+  type NativeSessionEvent,
+  type NativeSessionReadResult,
+  parseInteractiveCards,
 } from '@farmslot/protocol';
 import { MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 
@@ -472,4 +473,124 @@ test('compactEventDiagnostics bounds oversized inline tool.diffs under the frame
   const reset = journal.resume();
   assert.equal(reset.kind, 'reset');
   assert.ok(Buffer.byteLength(JSON.stringify(reset)) < 1024 * 1024);
+});
+
+test('journal coalesces text.delta across interleaved subagent tool events and preserves monotonic eviction & activePrefixAfter', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      event(
+        1,
+        '```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Bank","html":"<div>part1',
+      ),
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(2),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_1`,
+        tool: { name: 'run_command', kind: 'command', status: 'pending' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(3),
+        type: 'approval.resolved',
+        text: undefined,
+        nativeId: 'string:195',
+        request: { id: 'req-1', title: 'run_command' },
+        data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(4),
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_1`,
+        tool: { name: 'run_command', kind: 'command', status: 'completed', output: 'ok' },
+      },
+    ]),
+  );
+  journal.commit(page([event(5, ' part2</div>"}\n```')]));
+  // Real parent tool call must separate subsequent text.
+  journal.commit(
+    page([
+      {
+        ...event(6),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: 'call_parent',
+        tool: { name: 'read_file', kind: 'file-read', status: 'in_progress' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(7),
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: 'call_parent',
+        tool: { name: 'read_file', kind: 'file-read', status: 'completed' },
+      },
+    ]),
+  );
+  journal.commit(page([event(8, 'After parent tool')]));
+
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    const texts = reset.snapshot.events.filter((e) => e.type === 'text.delta');
+    assert.equal(texts.length, 2);
+    assert.equal(texts[1]!.text, 'After parent tool');
+    const card = parseInteractiveCards(texts[0]!.text ?? '').find((s) => s.type === 'card');
+    assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
+    assert.equal(card.card.html, '<div>part1 part2</div>');
+    assert.deepEqual(
+      reset.snapshot.events.map((e) => e.sequence),
+      [1, 2, 3, 4, 6, 7, 8],
+    );
+    // Re-seeding a mirror journal preserves historyBefore/sequence bounds cleanly.
+    const mirror = new NativeConversationJournal('host');
+    mirror.reset(reset.snapshot);
+    const mirrorReset = mirror.resume();
+    assert.equal(mirrorReset.kind, 'reset');
+    if (mirrorReset.kind === 'reset') {
+      assert.deepEqual(mirrorReset.snapshot.events, reset.snapshot.events);
+    }
+  }
+
+  // Oversized active text followed by an interleaved subagent tool retains activePrefixAfter.
+  const huge = new NativeConversationJournal('host');
+  for (let i = 1; i <= 25; i++) {
+    huge.commit(page([event(i, 'a'.repeat(60_000))]));
+  }
+  huge.commit(
+    page([
+      {
+        ...event(26),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_99`,
+        tool: { name: 'ls', kind: 'command', status: 'pending' },
+      },
+    ]),
+  );
+  const hugeReset = huge.resume();
+  assert.equal(hugeReset.kind, 'reset');
+  if (hugeReset.kind === 'reset') {
+    assert.ok(
+      hugeReset.snapshot.activePrefixAfter !== undefined &&
+        hugeReset.snapshot.activePrefixAfter < hugeReset.cursor.sequence,
+    );
+  }
 });

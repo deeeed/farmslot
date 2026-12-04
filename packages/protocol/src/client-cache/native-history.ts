@@ -174,6 +174,127 @@ export interface NativeTimelineEntry {
   usage?: NativeTurnUsage;
 }
 
+const SUBAGENT_TOOL_CALL_ID_RE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(.+)$/i;
+
+/**
+ * Extract the foreign subagent conversation UUID from a subagent-scoped tool call ID
+ * (e.g. Antigravity ACP streams subagent calls on the parent session as `<subagent-uuid>:call_<id>`).
+ * Returns `undefined` when the prefix is absent or matches `parentSessionId`.
+ */
+export function nativeSubagentIdFromToolCallId(
+  toolCallId: string | undefined,
+  parentSessionId?: string,
+): string | undefined {
+  if (!toolCallId) return undefined;
+  const match = SUBAGENT_TOOL_CALL_ID_RE.exec(toolCallId);
+  if (!match) return undefined;
+  const candidate = match[1];
+  if (parentSessionId && candidate.toLowerCase() === parentSessionId.toLowerCase()) {
+    return undefined;
+  }
+  return candidate;
+}
+
+/**
+ * Extract the subagent conversation UUID associated with a native session event when it originated
+ * from a background subagent rather than the parent conversation.
+ * Works both for explicitly tagged events (`data.subagentId` / `data.toolCallId`) and
+ * already-persisted journals whose subagent tool calls carry `<uuid>:call_<id>` in `nativeId`.
+ */
+export function nativeEventSubagentId(event: NativeSessionEvent): string | undefined {
+  if (typeof event.data?.subagentId === 'string' && event.data.subagentId.trim()) {
+    return event.data.subagentId.trim();
+  }
+  if (
+    event.type === 'tool.started' ||
+    event.type === 'tool.completed' ||
+    event.type === 'tool.output.delta'
+  ) {
+    return (
+      nativeSubagentIdFromToolCallId(event.nativeId, event.sessionId) ??
+      nativeSubagentIdFromToolCallId(
+        typeof event.data?.toolCallId === 'string' ? event.data.toolCallId : undefined,
+        event.sessionId,
+      )
+    );
+  }
+  if (event.type === 'approval.requested' || event.type === 'approval.resolved') {
+    const dataToolCall =
+      event.data?.toolCall && typeof event.data.toolCall === 'object'
+        ? (event.data.toolCall as Record<string, unknown>)
+        : undefined;
+    const dataToolCallId =
+      typeof event.data?.toolCallId === 'string'
+        ? event.data.toolCallId
+        : typeof dataToolCall?.toolCallId === 'string'
+          ? dataToolCall.toolCallId
+          : undefined;
+    return nativeSubagentIdFromToolCallId(dataToolCallId, event.sessionId);
+  }
+  return undefined;
+}
+
+/**
+ * Whether an event can interleave asynchronously inside a parent agent's streaming `text.delta`
+ * or `thinking.delta` segment without starting a new parent assistant message:
+ * - Background subagent tool lifecycle and approval events (`nativeEventSubagentId(event) !== undefined`)
+ * - Untagged automatic bypass `approval.resolved` events (legacy journals predate `toolCallId`
+ *   tagging on `approval.resolved`; parent tool calls always emit a non-subagent `tool.started` /
+ *   `tool.completed` event which still separates genuinely distinct parent assistant messages).
+ */
+export function isInterleavedBackgroundNativeEvent(event: NativeSessionEvent): boolean {
+  if (nativeEventSubagentId(event) !== undefined) {
+    return (
+      event.type === 'tool.started' ||
+      event.type === 'tool.completed' ||
+      event.type === 'tool.output.delta' ||
+      event.type === 'approval.requested' ||
+      event.type === 'approval.resolved'
+    );
+  }
+  if (
+    event.type === 'approval.resolved' &&
+    event.data?.automatic === true &&
+    event.data?.decision === 'approve'
+  ) {
+    const explicitToolCallId =
+      typeof event.data.toolCallId === 'string' && event.data.toolCallId.trim().length > 0;
+    return !explicitToolCallId;
+  }
+  return false;
+}
+
+/**
+ * Find the existing `text.delta` / `thinking.delta` item index in `items` that `incoming` should
+ * coalesce into, scanning past interleaved background subagent tool & approval events within the
+ * same `(generation, commandId)` and stopping at any parent-owned event.
+ */
+export function findCoalesceSegmentIndex<T>(
+  items: readonly T[],
+  incoming: NativeSessionEvent,
+  eventOf: (item: T) => NativeSessionEvent,
+): number {
+  if (incoming.type !== 'text.delta' && incoming.type !== 'thinking.delta') return -1;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const candidate = eventOf(items[index]!);
+    if (
+      candidate.commandId !== incoming.commandId ||
+      candidate.generation !== incoming.generation
+    ) {
+      return -1;
+    }
+    if (candidate.type === incoming.type) {
+      return index;
+    }
+    if (isInterleavedBackgroundNativeEvent(candidate)) {
+      continue;
+    }
+    return -1;
+  }
+  return -1;
+}
+
 /**
  * Whether a timeline entry is an automatic approval resolution (e.g. YOLO / bypass mode).
  * Retained for auditability and verbose mode, folded away from top-level noise in standard/quiet.
@@ -284,15 +405,12 @@ export function nativeTimeline(
     }
     const turnKey = turnKeyOf(event);
     if (event.type === 'text.delta') {
-      const last = entries.at(-1);
-      if (
-        last?.kind === 'assistant' &&
-        last.event.commandId === event.commandId &&
-        last.event.generation === event.generation
-      ) {
-        last.text += event.text ?? '';
-        sources.get(last)!.push(event);
-        lastAssistantByTurn.set(turnKey, last);
+      const targetIndex = findCoalesceSegmentIndex(entries, event, (entry) => entry.event);
+      const target = targetIndex >= 0 ? entries[targetIndex] : undefined;
+      if (target && target.kind === 'assistant') {
+        target.text += event.text ?? '';
+        sources.get(target)!.push(event);
+        lastAssistantByTurn.set(turnKey, target);
       } else {
         const entry = add(
           { key: event.sequence, kind: 'assistant', event, text: event.text ?? '' },
@@ -302,17 +420,14 @@ export function nativeTimeline(
       }
     } else if (event.type === 'thinking.delta') {
       if (!includeThinking) continue;
-      const last = entries.at(-1);
-      if (
-        last?.kind === 'thinking' &&
-        last.event.commandId === event.commandId &&
-        last.event.generation === event.generation
-      ) {
-        last.text += event.text ?? '';
+      const targetIndex = findCoalesceSegmentIndex(entries, event, (entry) => entry.event);
+      const target = targetIndex >= 0 ? entries[targetIndex] : undefined;
+      if (target && target.kind === 'thinking') {
+        target.text += event.text ?? '';
         if (event.durationMs !== undefined) {
-          last.event = { ...last.event, durationMs: event.durationMs };
+          target.event = { ...target.event, durationMs: event.durationMs };
         }
-        sources.get(last)!.push(event);
+        sources.get(target)!.push(event);
       } else {
         add({ key: event.sequence, kind: 'thinking', event, text: event.text ?? '' }, event);
       }

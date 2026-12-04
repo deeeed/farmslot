@@ -17,6 +17,7 @@ import {
 } from '../src/client-cache/native-history.js';
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
+import { parseInteractiveCards } from '../src/interactive-cards.js';
 import type {
   NativeConversationUpdate,
   NativeSessionDeltaPayload,
@@ -1255,4 +1256,107 @@ test('reduceNativeConversation preserves structured initial tool output when too
     }),
   );
   assert.equal(snapshot.events[1].tool?.output, 'checking\ndone\n');
+});
+
+test('reduceNativeConversation coalesces text.delta across interleaved subagent tools without merging across parent tools', () => {
+  const customDelta = (
+    sequence: number,
+    event: Partial<Extract<NativeSessionDeltaPayload, { kind: 'delta' }>['page']['events'][number]>,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence },
+    page: {
+      cursor: sequence,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence,
+          at: '2026-12-04T07:06:00Z',
+          commandId: 'command',
+          type: 'text.delta',
+          ...event,
+        },
+      ],
+    },
+  });
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(1, {
+      type: 'text.delta',
+      text: '```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Bank","html":"<div>part1',
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(2, {
+      type: 'tool.started',
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'run_command', kind: 'command', status: 'pending' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(3, {
+      type: 'approval.resolved',
+      nativeId: 'string:195',
+      request: { id: 'req-1', title: 'run_command' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(4, {
+      type: 'tool.completed',
+      nativeId: `${subagentUuid}:call_1`,
+      tool: { name: 'run_command', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(5, {
+      type: 'text.delta',
+      text: ' part2</div>"}\n```',
+    }),
+  );
+  // Real parent tool call MUST split subsequent text.
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(6, {
+      type: 'tool.started',
+      nativeId: 'call_parent',
+      tool: { name: 'read_file', kind: 'file-read', status: 'in_progress' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(7, {
+      type: 'tool.completed',
+      nativeId: 'call_parent',
+      tool: { name: 'read_file', kind: 'file-read', status: 'completed' },
+    }),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    customDelta(8, {
+      type: 'text.delta',
+      text: 'Second parent bubble.',
+    }),
+  );
+
+  const textEvents = snapshot.events.filter((e) => e.type === 'text.delta');
+  assert.equal(textEvents.length, 2);
+  assert.equal(textEvents[1]!.text, 'Second parent bubble.');
+
+  const parsed = parseInteractiveCards(textEvents[0]!.text ?? '');
+  const card = parsed.find((segment) => segment.type === 'card');
+  assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
+  assert.equal(card.card.html, '<div>part1 part2</div>');
+  assert.deepEqual(
+    snapshot.events.map((e) => e.sequence),
+    [1, 2, 3, 4, 6, 7, 8],
+  );
 });

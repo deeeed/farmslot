@@ -8,12 +8,16 @@ import {
   type ResourceReadResult,
 } from '../../src/client-cache/index.js';
 import {
+  findCoalesceSegmentIndex,
   isAutomaticApprovalResolution,
+  isInterleavedBackgroundNativeEvent,
   isRoutineTurnCompletedStatus,
   isSettledNonDeniedApprovalResolution,
+  nativeEventSubagentId,
   nativeHistoryParams,
   nativeHistoryQuery,
   nativeObservationDependencies,
+  nativeSubagentIdFromToolCallId,
   nativeTimeline,
   nativeTimelineRows,
   nativeWork,
@@ -21,6 +25,7 @@ import {
   retainNativeMessages,
   sameNativeHistoryIdentity,
 } from '../../src/client-cache/native-history.js';
+import { parseInteractiveCards } from '../../src/interactive-cards.js';
 import type { NativeSessionEvent, NativeSessionReadResult } from '../../src/rpc/native-session.js';
 import { Methods } from '../../src/rpc/registry.js';
 
@@ -1157,4 +1162,189 @@ test('nativeTimelineRows folds automatic bypass approvals inside the work fold w
   assert.equal(autoRow?.kind === 'entry' && autoRow.fold, work.key);
   assert.equal(humanRow?.kind === 'entry' && humanRow.fold, undefined);
   assert.equal(deniedRow?.kind === 'entry' && deniedRow.fold, undefined);
+});
+
+test('subagent helpers distinguish foreign subagent UUID toolCallIds from parent calls', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const parentUuid = '1accf506-5169-4f48-a3a1-004afe4c6c3b';
+  assert.equal(
+    nativeSubagentIdFromToolCallId(`${subagentUuid}:call_11271362882505313930`),
+    subagentUuid,
+  );
+  assert.equal(
+    nativeSubagentIdFromToolCallId(`${parentUuid}:call_1`, parentUuid),
+    undefined,
+    'parent session UUID prefix must never be treated as a foreign subagent',
+  );
+  assert.equal(nativeSubagentIdFromToolCallId('call_12685962102560705921'), undefined);
+  assert.equal(nativeSubagentIdFromToolCallId(undefined), undefined);
+
+  const subTool: NativeSessionEvent = {
+    ...event(1, ''),
+    type: 'tool.started',
+    nativeId: `${subagentUuid}:call_1`,
+  };
+  const parentTool: NativeSessionEvent = {
+    ...event(2, ''),
+    type: 'tool.started',
+    nativeId: 'call_1',
+  };
+  const legacyAutoApproval: NativeSessionEvent = {
+    ...event(3, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-1', title: 'Run cmd' },
+    data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+  };
+  const explicitParentAutoApproval: NativeSessionEvent = {
+    ...event(4, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-2', title: 'Run parent cmd' },
+    data: { decision: 'approve', automatic: true, approvalMode: 'bypass', toolCallId: 'call_1' },
+  };
+  const explicitSubagentApproval: NativeSessionEvent = {
+    ...event(5, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-3', title: 'Run subagent cmd' },
+    data: {
+      decision: 'approve',
+      toolCallId: `${subagentUuid}:call_1`,
+      subagentId: subagentUuid,
+    },
+  };
+  const manualParentApproval: NativeSessionEvent = {
+    ...event(6, ''),
+    type: 'approval.resolved',
+    request: { id: 'req-4', title: 'Manual approve' },
+    response: { decision: 'approve' },
+  };
+
+  assert.equal(nativeEventSubagentId(subTool), subagentUuid);
+  assert.equal(nativeEventSubagentId(parentTool), undefined);
+  assert.equal(nativeEventSubagentId(explicitSubagentApproval), subagentUuid);
+
+  assert.equal(isInterleavedBackgroundNativeEvent(subTool), true);
+  assert.equal(isInterleavedBackgroundNativeEvent(parentTool), false);
+  assert.equal(isInterleavedBackgroundNativeEvent(legacyAutoApproval), true);
+  assert.equal(isInterleavedBackgroundNativeEvent(explicitParentAutoApproval), false);
+  assert.equal(isInterleavedBackgroundNativeEvent(explicitSubagentApproval), true);
+  assert.equal(isInterleavedBackgroundNativeEvent(manualParentApproval), false);
+
+  assert.equal(
+    findCoalesceSegmentIndex(
+      [event(1, 'hello '), subTool, legacyAutoApproval],
+      event(4, 'world'),
+      (e) => e,
+    ),
+    0,
+  );
+  assert.equal(
+    findCoalesceSegmentIndex([event(1, 'hello '), parentTool], event(3, 'world'), (e) => e),
+    -1,
+  );
+});
+
+test('nativeTimeline coalesces assistant text and visual farmslot-card across interleaved subagent tool events while splitting on parent tools', () => {
+  const subagentA = 'de3404a2-6ce7-4c18-84ab-8f0c0a69a5eb';
+  const subagentB = '6b2c6e0c-0d70-4410-9887-aa6fc2d85cf0';
+  const at = (sequence: number, extra: Partial<NativeSessionEvent>): NativeSessionEvent => ({
+    ...event(sequence, ''),
+    at: new Date(Date.UTC(2026, 11, 4, 7, 6, sequence)).toISOString(),
+    ...extra,
+  });
+
+  const events: NativeSessionEvent[] = [
+    at(1, { type: 'command.submitted', text: 'Show golden bank visual card' }),
+    at(2, { type: 'thinking.delta', text: 'Designing card ' }),
+    at(3, {
+      type: 'tool.started',
+      nativeId: `${subagentA}:call_100`,
+      tool: { name: 'rg -n foo', kind: 'command', status: 'pending' },
+    }),
+    at(4, {
+      type: 'approval.resolved',
+      nativeId: 'string:194',
+      request: { id: 'r1', title: 'rg -n foo' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+    at(5, {
+      type: 'tool.completed',
+      nativeId: `${subagentA}:call_100`,
+      tool: { name: 'rg -n foo', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+    at(6, { type: 'thinking.delta', text: 'with 15 tickets.' }),
+    at(7, {
+      type: 'text.delta',
+      text: 'Here is the Golden Eval Bank:\n\n```farmslot-card\n{\n  "version": 1,\n  "kind": "visual",\n  "title": "Golden Eval Bank",\n  "html": "<div class=\\"hero\\">15 PRs',
+    }),
+    at(8, {
+      type: 'tool.started',
+      nativeId: `${subagentB}:call_6857`,
+      tool: { name: 'ls packages/protocol', kind: 'command', status: 'pending' },
+    }),
+    at(9, {
+      type: 'approval.resolved',
+      nativeId: 'string:198',
+      request: { id: 'r2', title: 'ls packages/protocol' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+    at(10, {
+      type: 'tool.completed',
+      nativeId: `${subagentB}:call_6857`,
+      tool: { name: 'ls packages/protocol', kind: 'command', status: 'completed', output: 'done' },
+    }),
+    at(11, {
+      type: 'text.delta',
+      text: ' across 3 teams</div>"\n}\n```\n\nLet me check one more thing.',
+    }),
+    // Real parent tool call MUST start a separate assistant entry afterwards.
+    at(12, {
+      type: 'tool.started',
+      nativeId: 'call_999',
+      tool: { name: 'read_file', kind: 'file-read', paths: ['README.md'], status: 'in_progress' },
+    }),
+    at(13, {
+      type: 'tool.completed',
+      nativeId: 'call_999',
+      tool: { name: 'read_file', kind: 'file-read', paths: ['README.md'], status: 'completed' },
+    }),
+    at(14, { type: 'text.delta', text: 'Follow-up after parent tool.' }),
+    at(15, { type: 'turn.completed', status: 'completed' }),
+  ];
+
+  // Incremental streaming maintains referential stability for unchanged entries while updating coalesced text.
+  const firstHalf = nativeTimeline(events.slice(0, 10), { includeThinking: true });
+  const full = nativeTimeline(events, firstHalf, { includeThinking: true });
+
+  const thinkingEntries = full.filter((entry) => entry.kind === 'thinking');
+  assert.equal(thinkingEntries.length, 1);
+  assert.equal(thinkingEntries[0]!.text, 'Designing card with 15 tickets.');
+
+  const assistantEntries = full.filter((entry) => entry.kind === 'assistant');
+  assert.equal(assistantEntries.length, 2);
+  assert.equal(assistantEntries[1]!.text, 'Follow-up after parent tool.');
+
+  const segments = parseInteractiveCards(assistantEntries[0]!.text);
+  const visualSegment = segments.find((segment) => segment.type === 'card');
+  assert.ok(visualSegment && visualSegment.type === 'card');
+  assert.equal(visualSegment.card.kind, 'visual');
+  assert.equal(visualSegment.card.title, 'Golden Eval Bank');
+  assert.equal(visualSegment.card.html, '<div class="hero">15 PRs across 3 teams</div>');
+
+  // Unchanged user entry and completed subagent tool entry keep object identity across incremental updates.
+  assert.equal(full[0], firstHalf[0]);
+  assert.equal(
+    full.find((entry) => entry.key === 3),
+    firstHalf.find((entry) => entry.key === 3),
+  );
+
+  // retainNativeMessages preserves the coalesced visual card intact as well.
+  const retained = retainNativeMessages(events);
+  const retainedAssistants = nativeTimeline(retained, { includeThinking: true }).filter(
+    (entry) => entry.kind === 'assistant',
+  );
+  assert.equal(retainedAssistants.length, 2);
+  const retainedCard = parseInteractiveCards(retainedAssistants[0]!.text).find(
+    (segment) => segment.type === 'card',
+  );
+  assert.ok(retainedCard && retainedCard.type === 'card' && retainedCard.card.kind === 'visual');
 });

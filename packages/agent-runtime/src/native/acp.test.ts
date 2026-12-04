@@ -102,3 +102,51 @@ test('ACP preserves structured JSON-RPC error code and data on failed prompt eve
     f.cleanup();
   }
 });
+
+test('ACP tags foreign subagent tool calls and bypass/manual approvals with toolCallId and subagentId', async () => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const session = await adapter.start({ ...f, approvalMode: 'bypass' }, (event) =>
+    events.push(event),
+  );
+  try {
+    await session.send('subagent-interleave', 'c-sub-bypass');
+    await until(() =>
+      events.some((event) => event.commandId === 'c-sub-bypass' && event.type === 'turn.completed'),
+    );
+    const bypassTurn = events.filter((event) => event.commandId === 'c-sub-bypass');
+    const started = bypassTurn.find((event) => event.type === 'tool.started');
+    const resolved = bypassTurn.find((event) => event.type === 'approval.resolved');
+    const completed = bypassTurn.find((event) => event.type === 'tool.completed');
+    assert.equal(started?.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+    assert.equal(completed?.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+    assert.equal(resolved?.data?.toolCallId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a:call_777');
+    assert.equal(resolved?.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+
+    // Manual ask-mode approval also preserves toolCallId and subagentId on requested + resolved.
+    await session.setApprovalMode!('ask');
+    await session.send('subagent-interleave', 'c-sub-ask');
+    await until(() =>
+      events.some(
+        (event) => event.commandId === 'c-sub-ask' && event.type === 'approval.requested',
+      ),
+    );
+    const pending = events.find(
+      (event) => event.commandId === 'c-sub-ask' && event.type === 'approval.requested',
+    )!;
+    assert.equal(pending.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+    await session.respond(pending.request!.id, { decision: 'approve' });
+    await until(() =>
+      events.some((event) => event.commandId === 'c-sub-ask' && event.type === 'turn.completed'),
+    );
+    const manualResolved = events.find(
+      (event) => event.commandId === 'c-sub-ask' && event.type === 'approval.resolved',
+    );
+    assert.equal(manualResolved?.data?.toolCallId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a:call_777');
+    assert.equal(manualResolved?.data?.subagentId, 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a');
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});

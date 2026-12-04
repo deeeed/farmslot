@@ -8,7 +8,12 @@ import type {
   NativeSessionEvent,
   NativeSessionReadResult,
 } from '@farmslot/protocol';
-import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import {
+  applyToolOutputDelta,
+  findCoalesceSegmentIndex,
+  isInterleavedBackgroundNativeEvent,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+} from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 const MAX_FRAME = 1024 * 1024;
@@ -114,40 +119,39 @@ export class NativeConversationJournal {
       this.recentBytes += encodedBytes(event);
       while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
         this.recentBytes -= encodedBytes(this.recent.shift()!);
-      const last = this.projection.at(-1);
-      const sameSegment =
-        (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-        last?.event.type === event.type &&
-        event.commandId === last.event.commandId &&
-        event.generation === last.event.generation;
-      if (sameSegment) {
+      const targetIndex = findCoalesceSegmentIndex(this.projection, event, (entry) => entry.event);
+      const target = targetIndex >= 0 ? this.projection[targetIndex] : undefined;
+      if (target) {
         // Account for only this delta. Stringifying the cumulative prefix on every token
         // makes a long response quadratic even when its transport contains only deltas.
-        const nextDuration = event.durationMs ?? last.event.durationMs;
+        const nextDuration = event.durationMs ?? target.event.durationMs;
         const durationDelta =
           event.durationMs === undefined
             ? 0
-            : last.event.durationMs === undefined
+            : target.event.durationMs === undefined
               ? encodedBytes({ durationMs: event.durationMs }) - 1
-              : String(event.durationMs).length - String(last.event.durationMs).length;
+              : String(event.durationMs).length - String(target.event.durationMs).length;
         const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
-        if (last.omission || last.bytes + added >= MAX_PROJECTION) {
-          last.omission ??= {
-            anchorSequence: last.event.sequence,
-            after: last.lastSequence,
+        if (target.omission || target.bytes + added >= MAX_PROJECTION) {
+          target.omission ??= {
+            anchorSequence: target.event.sequence,
+            after: event.sequence - 1,
             through: event.sequence,
           };
-          last.omission.through = event.sequence;
-          last.lastSequence = event.sequence;
+          target.omission.through = event.sequence;
         } else {
-          last.event = {
-            ...last.event,
-            text: (last.event.text ?? '') + (event.text ?? ''),
+          target.event = {
+            ...target.event,
+            text: (target.event.text ?? '') + (event.text ?? ''),
             ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
           };
-          last.lastSequence = event.sequence;
-          last.bytes += added;
+          target.bytes += added;
           this.projectionBytes += added;
+        }
+        if (targetIndex === this.projection.length - 1) {
+          target.lastSequence = event.sequence;
+        } else {
+          this.projection[this.projection.length - 1]!.lastSequence = event.sequence;
         }
       } else if (event.type === 'tool.output.delta') {
         if (event.nativeId && event.chunk) {
@@ -189,7 +193,9 @@ export class NativeConversationJournal {
       ) {
         const removed = this.projection.shift()!;
         this.projectionBytes -= removed.bytes;
-        this.historyBefore = removed.lastSequence;
+        this.historyBefore = this.projection[0]
+          ? this.projection[0].event.sequence - 1
+          : Math.max(this.historyBefore, removed.lastSequence);
       }
     }
     this.page =
@@ -214,7 +220,9 @@ export class NativeConversationJournal {
         event,
         bytes: encodedBytes(event),
         lastSequence:
-          omission?.through ?? (snapshot.events[index + 1]?.sequence ?? snapshot.cursor + 1) - 1,
+          index === snapshot.events.length - 1
+            ? Math.max(omission?.through ?? 0, snapshot.cursor)
+            : snapshot.events[index + 1]!.sequence - 1,
         ...(omission ? { omission: { ...omission } } : {}),
       };
     });
@@ -252,7 +260,15 @@ export class NativeConversationJournal {
     const omissions = this.projection.flatMap((entry) =>
       entry.omission ? [{ ...entry.omission }] : [],
     );
-    const active = this.projection.at(-1);
+    let active: ProjectionEntry | undefined;
+    for (let index = this.projection.length - 1; index >= 0; index -= 1) {
+      const entry = this.projection[index]!;
+      if (entry.event.type === 'text.delta' || entry.event.type === 'thinking.delta') {
+        active = entry;
+        break;
+      }
+      if (!isInterleavedBackgroundNativeEvent(entry.event)) break;
+    }
     const snapshot: NativeConversationReset = {
       ...page,
       events: this.projection.map((entry) => entry.event),

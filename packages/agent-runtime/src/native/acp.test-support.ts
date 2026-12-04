@@ -84,6 +84,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
    update({sessionUpdate:'tool_call_update',toolCallId:'cmd2',status:'completed',rawOutput:{stdout:'out1\\nout2\\n',stderr:'err1\\nerr2\\n'}});
    return result(prompt,{stopReason:'end_turn'});
   }
+  if(text==='subagent-interleave'){
+   const sub='ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a:call_777';
+   update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'part1 '}});
+   update({sessionUpdate:'tool_call',toolCallId:sub,title:'Run subagent cmd',kind:'execute',status:'pending',rawInput:{command:'ls'}});
+   send({id:74,method:'session/request_permission',params:{sessionId:session,toolCall:{toolCallId:sub,title:'Run subagent cmd',rawInput:{command:'ls'}},options:[{optionId:'allow-once',kind:'allow_once'},{optionId:'deny-once',kind:'reject_once'}]}});
+   return;
+  }
   send({method:'session/update',params:{sessionId:'other-session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'FOREIGN'}}}});
   if(text==='permission')return send({id:71,method:'session/request_permission',params:{sessionId:session,toolCall:{title:'Write fixture',rawInput:{path:'fixture'}},options:[{optionId:'allow-once',kind:'allow_once'},{optionId:'deny-once',kind:'reject_once'}]}});
   if(text==='unknown')return send({id:72,method:'fs/read_text_file',params:{path:'/private'}});
@@ -96,6 +103,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(m.method==='session/cancel')return result(prompt,{stopReason:'cancelled'});
  if(m.id===71&&!m.method){fs.writeFileSync('permission',JSON.stringify(m.result));return result(prompt,{stopReason:'end_turn'})}
  if(m.id===72&&!m.method){fs.writeFileSync('unsupported',JSON.stringify(m.error));return result(prompt,{stopReason:'end_turn'})}
+ if(m.id===74&&!m.method){
+  const sub='ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a:call_777';
+  update({sessionUpdate:'tool_call_update',toolCallId:sub,status:'completed',rawOutput:'ok'});
+  update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'part2'}});
+  return result(prompt,{stopReason:'end_turn'});
+ }
  if(m.id===73&&!m.method){
   fs.writeFileSync('context-delivered','1');
   const gate=setInterval(()=>{

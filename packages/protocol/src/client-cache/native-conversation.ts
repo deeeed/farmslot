@@ -24,6 +24,7 @@ import type { ResourceChangedPayload } from '../transport/events.js';
 import { canonicalResourceJson } from './keys.js';
 import {
   applyToolOutputDelta,
+  findCoalesceSegmentIndex,
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   storedNativeHistoryMatches,
 } from './native-history.js';
@@ -176,33 +177,29 @@ export function reduceNativeConversation(
     if (event.sequence !== cursor + 1 || event.sessionId !== update.cursor.sessionId)
       throw new Error('Conversation event gap');
     cursor = event.sequence;
-    const last = events.at(-1);
-    if (
-      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-      last?.type === event.type &&
-      event.commandId === last.commandId &&
-      event.generation === last.generation
-    ) {
-      const nextDuration = event.durationMs ?? last.durationMs;
+    const targetIndex = findCoalesceSegmentIndex(events, event, (item) => item);
+    const target = targetIndex >= 0 ? events[targetIndex] : undefined;
+    if (target) {
+      const nextDuration = event.durationMs ?? target.durationMs;
       const durationDelta =
         event.durationMs === undefined
           ? 0
-          : last.durationMs === undefined
+          : target.durationMs === undefined
             ? bytes({ durationMs: event.durationMs }) - 1
-            : String(event.durationMs).length - String(last.durationMs).length;
+            : String(event.durationMs).length - String(target.durationMs).length;
       const added = bytes(event.text ?? '') - 2 + durationDelta;
-      const omitted = omissions.find((item) => item.anchorSequence === last.sequence);
+      const omitted = omissions.find((item) => item.anchorSequence === target.sequence);
       if (omitted) omitted.through = event.sequence;
       else if (retainedBytes + added > MAX_PROJECTION_BYTES) {
         omissions.push({
-          anchorSequence: last.sequence,
+          anchorSequence: target.sequence,
           after: event.sequence - 1,
           through: event.sequence,
         });
       } else {
-        events[events.length - 1] = {
-          ...last,
-          text: (last.text ?? '') + (event.text ?? ''),
+        events[targetIndex] = {
+          ...target,
+          text: (target.text ?? '') + (event.text ?? ''),
           ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
         };
         retainedBytes += added;
