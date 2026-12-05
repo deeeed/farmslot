@@ -15,11 +15,76 @@ export function renderConfigPanelStyles() {
 
     /* Sidebar */
     config-panel .cp-sidebar {
-      width: 200px;
+      width: 220px;
       flex-shrink: 0;
       border-right: 1px solid ${colors.bgCard};
       overflow-y: auto;
       padding: ${spacing.md};
+    }
+
+    config-panel .cp-sidebar-search {
+      display: flex;
+      align-items: center;
+      gap: ${spacing.xs};
+      margin-bottom: ${spacing.md};
+      padding: 4px ${spacing.sm};
+      background: ${colors.bgInput};
+      border: 1px solid ${colors.bgCard};
+      border-radius: ${radii.sm};
+    }
+
+    config-panel .cp-sidebar-search:focus-within {
+      border-color: ${colors.accent};
+    }
+
+    config-panel .cp-sidebar-search-input {
+      flex: 1;
+      min-width: 0;
+      border: none;
+      background: transparent;
+      color: ${colors.textPrimary};
+      font-family: ${fonts.mono};
+      font-size: ${fonts.sizeXs};
+      outline: none;
+      padding: 2px;
+    }
+
+    config-panel .cp-sidebar-search-input::placeholder {
+      color: ${colors.textMuted};
+    }
+
+    config-panel .cp-sidebar-search-count {
+      font-size: ${fonts.sizeXs};
+      color: ${colors.accent};
+      background: ${colors.accent}22;
+      padding: 1px 5px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    config-panel .cp-sidebar-search-clear {
+      border: none;
+      background: transparent;
+      color: ${colors.textMuted};
+      font-family: ${fonts.mono};
+      font-size: ${fonts.sizeSm};
+      line-height: 1;
+      padding: 0 3px;
+      cursor: pointer;
+      border-radius: ${radii.sm};
+      flex-shrink: 0;
+    }
+
+    config-panel .cp-sidebar-search-clear:hover {
+      color: ${colors.textPrimary};
+      background: ${colors.bgCard};
+    }
+
+    config-panel .cp-sidebar-empty {
+      color: ${colors.textMuted};
+      font-size: ${fonts.sizeXs};
+      padding: ${spacing.lg} ${spacing.sm};
+      text-align: center;
     }
 
     config-panel .cp-sidebar-section {

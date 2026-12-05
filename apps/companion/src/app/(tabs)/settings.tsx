@@ -1,18 +1,20 @@
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
   Linking,
+  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -22,10 +24,16 @@ import {
 } from '@farmslot/protocol';
 
 import voiceAsrTestClipAssetModule from '../../../assets/asr/voice-command-status.wav';
-import { AppEnvironmentCard } from '../../components/AppEnvironmentCard';
-import { AppUpdateStatusCard } from '../../components/AppUpdateStatusCard';
-import { AppVersionBanner } from '../../components/AppVersionBanner';
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  useCollapsibleHeaderScroll,
+} from '../../components/CollapsibleHeader';
+import { ScalePressable } from '../../components/ui/ScalePressable';
+import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { withViewState } from '../../components/view-state';
+import { WhatsNewModal } from '../../components/WhatsNewModal';
 import {
   DEFAULT_VOICE_DICTATION_ENGINE,
   formatGatewayVoiceSttStatus,
@@ -35,8 +43,24 @@ import {
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
   type VoiceDictationEngine,
 } from '../../features/native-conversation/gateway-voice-dictation';
-import { CommandCenterUrlEditor } from '../../features/settings/components/CommandCenterUrlEditor';
 import { GatewayPairingScanner } from '../../features/settings/components/GatewayPairingScanner';
+import { GatewaySettingsSheetBody } from '../../features/settings/components/GatewaySettingsSheetBody';
+import { SystemSettingsSheetBody } from '../../features/settings/components/SystemSettingsSheetBody';
+import { VoiceSettingsSheetBody } from '../../features/settings/components/VoiceSettingsSheetBody';
+import {
+  formatDiagnosticsRowSummary,
+  formatProfilesRowSummary,
+  shouldHighlightConnectionSetup,
+  summarizeGatewayHeroStatus,
+  summarizeVoiceAsrRow,
+} from '../../features/settings/settings-summary-model';
+import { SettingsHeroCard } from '../../features/settings/SettingsHeroCard';
+import {
+  SettingsActionRow,
+  SettingsInlineBlock,
+  SettingsRowGroup,
+} from '../../features/settings/SettingsRowGroup';
+import { SettingsSheetModal } from '../../features/settings/SettingsSheetModal';
 import { useGatewayPairingController } from '../../features/settings/use-gateway-pairing-controller';
 import {
   connectionHealthNeedsAttention,
@@ -46,7 +70,10 @@ import {
 } from '../../features/settings/use-gateway-profile-controller';
 import { useGatewaySignInController } from '../../features/settings/use-gateway-sign-in-controller';
 import { SourceStatusSection } from '../../features/sources/SourceStatusSection';
+import { useAppUpdates } from '../../hooks/useAppUpdates';
 import { useShownMarker } from '../../hooks/useShownMarker';
+import { useWhatsNewRuntime } from '../../hooks/useWhatsNewRuntime';
+import { getCompanionEnvironment } from '../../lib/app-environment';
 import {
   microphonePermissionIsBlocked,
   microphonePermissionSetupState,
@@ -56,25 +83,24 @@ import {
   type MicrophonePermissionState,
   requestMicrophonePermissionState,
 } from '../../lib/audio-permissions';
-import { connectionHealthLabel, formatLastGatewayResponse } from '../../lib/connection-liveness';
 import {
   type GatewayProfile,
   type GatewayProfileAuthMode,
   profilesSharingPersonLogin,
   readGatewayProfilePersonSession,
 } from '../../lib/gateway-profiles';
+import { triggerSelectionHaptic } from '../../lib/haptics';
+import { buildManualWhatsNewPayload } from '../../lib/release-notes';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
+import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import {
   downloadVoiceAsrModel,
   formatVoiceAsrSmokeTestResult,
   getConfiguredSherpaAsrModelId,
   getPreferredVoiceAsrModelId,
   getStoredVoiceAsrModelPreference,
-  getVoiceAsrModelBadge,
-  getVoiceAsrModelSourceLabel,
   getVoiceAsrModelState,
-  getVoiceAsrStorageRequirementLabel,
   getVoiceCopilotRuntimeState,
   resetVoiceAsrModel,
   smokeTestVoiceAsrModelFile,
@@ -87,8 +113,23 @@ import { useAttentionPrefsStore } from '../../store/attention-prefs';
 import { useConnectionStore } from '../../store/connection';
 import { type TmuxPrefixOption, useTerminalPrefsStore } from '../../store/terminal-prefs';
 
-const FARMSLOT_PROJECT_URL = 'https://farmslot.io';
-const FARMSLOT_PRIVACY_URL = 'https://siteed.net/farmslot/privacy';
+type SettingsSheetKind = 'gateway' | 'voice' | 'system' | null;
+
+const TMUX_PREFIX_OPTIONS: readonly SegmentedControlOption<TmuxPrefixOption>[] = [
+  { value: 'C-a', label: 'C-a' },
+  { value: 'C-b', label: 'C-b' },
+];
+
+const VOICE_ENGINE_SEGMENTS: readonly SegmentedControlOption<VoiceDictationEngine>[] =
+  VOICE_DICTATION_ENGINE_OPTIONS.map((option) => ({
+    value: option.id,
+    label: option.label,
+    testID: `companion-voice-engine-${option.id}`,
+  }));
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function microphonePermissionColor(
   status: ReturnType<typeof microphonePermissionSetupState>['status'],
@@ -109,6 +150,19 @@ async function smokeTestVoiceModel(modelId: string): Promise<string> {
 function SettingsScreen() {
   useShownMarker('companion-screen-settings');
   const insets = useSafeAreaInsets();
+  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+  const appEnvironment = useMemo(() => getCompanionEnvironment(), []);
+  const workspaceAccess = useWorkspaceRenderAccess();
+  const updateState = useAppUpdates();
+  const whatsNewRuntime = useWhatsNewRuntime();
+  const whatsNewPayload = useMemo(
+    () => buildManualWhatsNewPayload(whatsNewRuntime),
+    [whatsNewRuntime],
+  );
+  const [whatsNewVisible, setWhatsNewVisible] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
+  const pendingScannerOpenRef = useRef(false);
+
   const connectionStatus = useConnectionStore((s) => s.status);
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const gatewayVoiceStt = useConnectionStore((s) => s.gatewayVoiceStt);
@@ -121,6 +175,7 @@ function SettingsScreen() {
   const gatewayCompatibilityHint = useConnectionStore((s) => s.gatewayCompatibilityHint);
   const lastSyncError = useConnectionStore((s) => s.lastSyncError);
   const connect = useConnectionStore((s) => s.connect);
+
   const tmuxPrefix = useTerminalPrefsStore((s) => s.tmuxPrefix);
   const setTmuxPrefix = useTerminalPrefsStore((s) => s.setTmuxPrefix);
   const attentionEnabled = useAttentionPrefsStore((s) => s.enabled);
@@ -129,6 +184,7 @@ function SettingsScreen() {
   const setAttentionEnabled = useAttentionPrefsStore((s) => s.setEnabled);
   const setAttentionSound = useAttentionPrefsStore((s) => s.setSound);
   const setAttentionHaptics = useAttentionPrefsStore((s) => s.setHaptics);
+
   const activeProfile = useMemo(
     () => profiles.find((profile) => profile.id === activeProfileId),
     [activeProfileId, profiles],
@@ -171,7 +227,7 @@ function SettingsScreen() {
   });
   const [pairingImportMessage, setPairingImportMessage] = useState<string | null>(null);
   const [advancedGatewaySetupOpen, setAdvancedGatewaySetupOpen] = useState(false);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+
   const {
     signOutCurrentAccount,
     signingOut,
@@ -197,6 +253,7 @@ function SettingsScreen() {
     setPairingImportMessage,
     setRecentImportedProfiles,
   });
+
   const {
     closePairingScanner,
     handlePairingBarcodeScanned,
@@ -212,6 +269,7 @@ function SettingsScreen() {
     setAdvancedGatewaySetupOpen,
     onPaired: clearAddProfileDraft,
   });
+
   const configuredVoiceModelId = getConfiguredSherpaAsrModelId();
   const voiceModelSelectionLocked = Boolean(configuredVoiceModelId);
   const [voiceDictationEngine, setVoiceDictationEngine] = useState<VoiceDictationEngine>(
@@ -233,6 +291,7 @@ function SettingsScreen() {
   );
   const [microphonePermissionFailed, setMicrophonePermissionFailed] = useState(false);
   const [isRequestingMicrophonePermission, setIsRequestingMicrophonePermission] = useState(false);
+
   const voiceRuntimePending = !voiceRuntimeState;
   const voiceRuntimeUnavailable = voiceRuntimeState?.available === false;
   const voiceModelActionBlocked =
@@ -290,6 +349,100 @@ function SettingsScreen() {
   );
   const showProfileAuthSetup = advancedGatewaySetupOpen || activeProfileHasConnectionIssue;
 
+  const gatewayVoiceSttStatus = useMemo(
+    () =>
+      formatGatewayVoiceSttStatus({
+        connected: connectionStatus === 'connected',
+        gatewayVoiceStt,
+      }),
+    [connectionStatus, gatewayVoiceStt],
+  );
+
+  const highlightConnectionSetup = useMemo(
+    () =>
+      shouldHighlightConnectionSetup({
+        healthStatus,
+        connectionStatus,
+        signedOut,
+        workspaceAccess,
+        profileCount: displayedProfiles.length,
+        hasActiveProfile: Boolean(activeProfile),
+      }),
+    [
+      activeProfile,
+      connectionStatus,
+      displayedProfiles.length,
+      healthStatus,
+      signedOut,
+      workspaceAccess,
+    ],
+  );
+
+  const heroStatus = useMemo(
+    () =>
+      summarizeGatewayHeroStatus({
+        healthStatus,
+        connectionStatus,
+        signedOut,
+        workspaceAccess,
+        hasActiveProfile: Boolean(activeProfile),
+        lastSuccessfulProbeAt,
+        lastProbeLatencyMs,
+        lastSyncError,
+      }),
+    [
+      activeProfile,
+      connectionStatus,
+      healthStatus,
+      lastProbeLatencyMs,
+      lastSuccessfulProbeAt,
+      lastSyncError,
+      signedOut,
+      workspaceAccess,
+    ],
+  );
+
+  const profilesRowSummary = useMemo(
+    () =>
+      formatProfilesRowSummary({
+        profileCount: displayedProfiles.length,
+        activeProfileName: activeProfile?.name ?? null,
+        signedOut,
+        hasManualUrl: Boolean(gatewayUrl),
+      }),
+    [activeProfile?.name, displayedProfiles.length, gatewayUrl, signedOut],
+  );
+
+  const voiceAsrSummary = useMemo(
+    () =>
+      summarizeVoiceAsrRow({
+        engine: voiceDictationEngine,
+        gatewayVoiceSttReady: gatewayVoiceSttStatus.ready,
+        voiceModelName: selectedVoiceModel.name,
+        voiceModelStatus: voiceModelState?.status ?? null,
+        voiceRuntimeAvailable: voiceRuntimeState?.available ?? null,
+        voiceRuntimePending,
+      }),
+    [
+      gatewayVoiceSttStatus.ready,
+      selectedVoiceModel.name,
+      voiceDictationEngine,
+      voiceModelState?.status,
+      voiceRuntimePending,
+      voiceRuntimeState?.available,
+    ],
+  );
+  const voiceAsrRowSummary = voiceAsrSummary.label;
+
+  const diagnosticsRowSummary = useMemo(
+    () =>
+      formatDiagnosticsRowSummary({
+        appVersion: appEnvironment.appVersion,
+        updateStatus: updateState.status,
+      }),
+    [appEnvironment.appVersion, updateState.status],
+  );
+
   const refreshVoiceModelState = useCallback(
     async (modelId = selectedVoiceModelId) => {
       try {
@@ -298,7 +451,7 @@ function SettingsScreen() {
         setVoiceModelMessage(state.message);
         setVoiceModelMessageFailed(state.status !== 'ready');
       } catch (error) {
-        setVoiceModelMessage(`Failed to inspect transcription model: ${(error as Error).message}`);
+        setVoiceModelMessage(`Failed to inspect transcription model: ${errorMessage(error)}`);
         setVoiceModelMessageFailed(true);
       }
     },
@@ -316,7 +469,7 @@ function SettingsScreen() {
       setMicrophonePermission(null);
       setMicrophonePermissionFailed(true);
       setMicrophonePermissionMessage(
-        `Failed to inspect microphone permission: ${(error as Error).message}`,
+        `Failed to inspect microphone permission: ${errorMessage(error)}`,
       );
     }
   }, []);
@@ -330,7 +483,7 @@ function SettingsScreen() {
       );
     } catch (error) {
       setMicrophonePermissionFailed(true);
-      setMicrophonePermissionMessage(`Failed to open system settings: ${(error as Error).message}`);
+      setMicrophonePermissionMessage(`Failed to open system settings: ${errorMessage(error)}`);
     }
   }, []);
 
@@ -365,7 +518,7 @@ function SettingsScreen() {
     } catch (error) {
       setMicrophonePermissionFailed(true);
       setMicrophonePermissionMessage(
-        `Microphone permission request failed: ${(error as Error).message}`,
+        `Microphone permission request failed: ${errorMessage(error)}`,
       );
     } finally {
       setIsRequestingMicrophonePermission(false);
@@ -386,11 +539,11 @@ function SettingsScreen() {
           setVoiceEngineError(null);
         }
       })
-      .catch((cause) => {
+      .catch((cause: unknown) => {
         if (active) {
           setVoiceDictationEngine('device');
           setVoiceEngineError(
-            `Could not load dictation engine preference; using On-device (${cause instanceof Error ? cause.message : String(cause)}).`,
+            `Could not load dictation engine preference; using On-device (${errorMessage(cause)}).`,
           );
         }
       });
@@ -408,20 +561,9 @@ function SettingsScreen() {
       notifyVoiceDictationEngineChanged(engine);
     } catch (cause) {
       setVoiceDictationEngine(previous);
-      setVoiceEngineError(
-        `Could not save dictation engine preference: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+      setVoiceEngineError(`Could not save dictation engine preference: ${errorMessage(cause)}`);
     }
   };
-
-  const gatewayVoiceSttStatus = useMemo(
-    () =>
-      formatGatewayVoiceSttStatus({
-        connected: connectionStatus === 'connected',
-        gatewayVoiceStt,
-      }),
-    [connectionStatus, gatewayVoiceStt],
-  );
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
@@ -436,11 +578,11 @@ function SettingsScreen() {
       .then((state) => {
         if (!disposed) setVoiceRuntimeState(state);
       })
-      .catch((error: Error) => {
+      .catch((error: unknown) => {
         if (!disposed) {
           setVoiceRuntimeState({
             available: false,
-            message: `Voice runtime check failed: ${error.message}`,
+            message: `Voice runtime check failed: ${errorMessage(error)}`,
           });
         }
       });
@@ -467,9 +609,9 @@ function SettingsScreen() {
           }
         }
       })
-      .catch((error: Error) => {
+      .catch((error: unknown) => {
         if (!disposed) {
-          setVoiceModelMessage(`Failed to load voice model preference: ${error.message}`);
+          setVoiceModelMessage(`Failed to load voice model preference: ${errorMessage(error)}`);
           setVoiceModelMessageFailed(true);
         }
       });
@@ -485,12 +627,22 @@ function SettingsScreen() {
   const handleDeleteProfile = async (profile: GatewayProfile) => {
     if (profile.readonly) return;
     const isActive = profile.id === activeProfile?.id;
-    // A profile that holds a person login is signed out as part of the delete, unless another
-    // address from the same pairing may still use that sign-in.
-    const signedIn = (await readGatewayProfilePersonSession(profile).catch(() => null)) !== null;
-    const sharedWith = signedIn
-      ? await profilesSharingPersonLogin(profile, profiles).catch(() => [])
-      : [];
+    let signedIn = false;
+    let sharedWith: GatewayProfile[] = [];
+    try {
+      signedIn = (await readGatewayProfilePersonSession(profile)) !== null;
+    } catch {
+      // Session read failure during pre-delete confirmation defaults conservatively to signed-out.
+      signedIn = false;
+    }
+    if (signedIn) {
+      try {
+        sharedWith = await profilesSharingPersonLogin(profile, profiles);
+      } catch {
+        // Shared-login lookup failure during pre-delete confirmation defaults conservatively to unshared.
+        sharedWith = [];
+      }
+    }
     const signsOut = signedIn && sharedWith.length === 0;
     const message = signsOut
       ? [`Signs this device out of ${profile.name} and removes the profile.`]
@@ -501,10 +653,11 @@ function SettingsScreen() {
         : isActive
           ? []
           : ['The saved profile and its credential will be removed.'];
-    if (isActive)
+    if (isActive) {
       message.push(
         'This is the active profile. Farmslot will switch to the next available profile.',
       );
+    }
     Alert.alert(`Delete ${profile.name}?`, message.join(' '), [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -513,14 +666,15 @@ function SettingsScreen() {
         onPress: () => {
           void deleteProfile(profile.id)
             .then(({ deviceStillListed }) => {
-              if (deviceStillListed)
+              if (deviceStillListed) {
                 Alert.alert(
                   'Profile deleted',
                   `${profile.name} did not confirm the sign-out, so it may still list this device. Its sign-in is gone from this device; revoke the device in Command Center to end it there too.`,
                 );
+              }
               connect();
             })
-            .catch((error: Error) => Alert.alert('Profile delete failed', error.message));
+            .catch((error: unknown) => Alert.alert('Profile delete failed', errorMessage(error)));
         },
       },
     ]);
@@ -530,7 +684,7 @@ function SettingsScreen() {
     try {
       await Linking.openURL(url);
     } catch (error) {
-      Alert.alert('Could not open link', (error as Error).message);
+      Alert.alert('Could not open link', errorMessage(error));
     }
   }, []);
 
@@ -542,7 +696,7 @@ function SettingsScreen() {
       setVoiceModelMessage(null);
       setVoiceModelMessageFailed(false);
     } catch (error) {
-      setVoiceModelMessage(`Failed to save voice model preference: ${(error as Error).message}`);
+      setVoiceModelMessage(`Failed to save voice model preference: ${errorMessage(error)}`);
       setVoiceModelMessageFailed(true);
     }
   };
@@ -572,7 +726,7 @@ function SettingsScreen() {
       setVoiceModelMessage(`Download OK. Test ${smokeTestSummary}`);
       setVoiceModelMessageFailed(false);
     } catch (error) {
-      setVoiceModelMessage(`Model setup failed: ${(error as Error).message}`);
+      setVoiceModelMessage(`Model setup failed: ${errorMessage(error)}`);
       setVoiceModelMessageFailed(true);
     } finally {
       setIsDownloadingVoiceModel(false);
@@ -589,7 +743,7 @@ function SettingsScreen() {
       setVoiceModelMessage(state.message);
       setVoiceModelMessageFailed(state.status !== 'ready');
     } catch (error) {
-      setVoiceModelMessage(`Reset failed: ${(error as Error).message}`);
+      setVoiceModelMessage(`Reset failed: ${errorMessage(error)}`);
       setVoiceModelMessageFailed(true);
     } finally {
       setIsResettingVoiceModel(false);
@@ -616,832 +770,501 @@ function SettingsScreen() {
       setVoiceModelMessage(`Test OK: ${smokeTestSummary}`);
       setVoiceModelMessageFailed(false);
     } catch (error) {
-      setVoiceModelMessage(`Test failed: ${(error as Error).message}`);
+      setVoiceModelMessage(`Test failed: ${errorMessage(error)}`);
       setVoiceModelMessageFailed(true);
     } finally {
       setIsTestingVoiceAsr(false);
     }
   };
 
+  const openSettingsSheet = useCallback((sheet: Exclude<SettingsSheetKind, null>) => {
+    pendingScannerOpenRef.current = false;
+    setActiveSheet(sheet);
+  }, []);
+
+  const handleOpenPairingFromSheet = useCallback(() => {
+    if (activeSheet !== null) {
+      // Close the active sheet before presenting the QR scanner modal (iOS refuses dual Modals).
+      pendingScannerOpenRef.current = true;
+      setActiveSheet(null);
+      return;
+    }
+    void handleOpenPairingScanner();
+  }, [activeSheet, handleOpenPairingScanner]);
+
+  const handleGatewaySheetDismiss = useCallback(() => {
+    if (!pendingScannerOpenRef.current) return;
+    pendingScannerOpenRef.current = false;
+    void handleOpenPairingScanner();
+  }, [handleOpenPairingScanner]);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') return;
+    if (activeSheet === null && pendingScannerOpenRef.current) {
+      // RN Modal onDismiss is iOS-only; on Android open the scanner once the sheet closes.
+      pendingScannerOpenRef.current = false;
+      void handleOpenPairingScanner();
+    }
+  }, [activeSheet, handleOpenPairingScanner]);
+
+  const gatewayDisplayName = activeProfile
+    ? activeProfile.name
+    : gatewayUrl
+      ? 'Manual Gateway'
+      : 'No Gateway Connected';
+  const gatewayDisplayUrl = activeProfile?.url ?? gatewayUrl;
+  const accountSummary = personSession !== null ? personSessionCaption(personSession) : null;
+  const versionBadgeLabel = appEnvironment.appVersion.startsWith('v')
+    ? appEnvironment.appVersion
+    : `v${appEnvironment.appVersion}`;
+  const voiceSummaryTone = voiceAsrSummary.tone;
+
   return (
-    <ScrollView
-      testID="companion-screen-settings"
-      keyboardShouldPersistTaps="handled"
-      collapsable={false}
-      style={baseStyles.container}
-      contentContainerStyle={[
-        styles.content,
-        { paddingBottom: styles.content.padding + insets.bottom },
-      ]}
-    >
-      <AppVersionBanner />
-      <SourceStatusSection
-        context={{ target: { scope: 'farm', targetId: 'farm' }, actions: ['sync', 'pin', 'unpin'] }}
+    <View style={baseStyles.container}>
+      <CollapsibleHeaderBar
+        title="Settings"
+        scrollY={scrollY}
+        showFilterError={false}
+        showConnectionBanner={true}
       />
 
-      <View style={styles.infoSection}>
-        <Text style={styles.sectionTitle}>Attention alerts</Text>
-        <Text style={styles.helperText}>
-          Notify this device when a new decision or monitor violation needs operator action.
-        </Text>
-        <View style={styles.modeRow}>
-          {[
-            { label: 'Enabled', active: attentionEnabled, toggle: setAttentionEnabled },
-            { label: 'Sound', active: attentionSound, toggle: setAttentionSound },
-            { label: 'Haptics', active: attentionHaptics, toggle: setAttentionHaptics },
-          ].map((preference) => (
-            <Pressable
-              key={preference.label}
-              style={[styles.modeChip, preference.active && styles.modeChipActive]}
-              onPress={() => preference.toggle(!preference.active)}
-              disabled={preference.label !== 'Enabled' && !attentionEnabled}
-              accessibilityRole="switch"
-              accessibilityState={{
-                checked: preference.active,
-                disabled: preference.label !== 'Enabled' && !attentionEnabled,
-              }}
-            >
-              <Text style={[styles.modeText, preference.active && styles.modeTextActive]}>
-                {preference.label}
+      <Animated.ScrollView
+        testID="companion-screen-settings"
+        keyboardShouldPersistTaps="handled"
+        collapsable={false}
+        onScroll={scrollHandler}
+        scrollEventThrottle={16}
+        style={baseStyles.container}
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
+      >
+        <CollapsibleLargeTitle
+          title="Settings"
+          subtitle={appEnvironment.appDisplayName}
+          scrollY={scrollY}
+        />
+
+        <SettingsHeroCard
+          heroStatus={heroStatus}
+          gatewayName={gatewayDisplayName}
+          gatewayKindLabel={activeProfile ? formatProfileKind(activeProfile.kind) : null}
+          gatewayUrl={gatewayDisplayUrl}
+          accountSummary={accountSummary}
+          versionLabel={versionBadgeLabel}
+          accentColor={appEnvironment.appAccentColor}
+          hasWhatsNew={Boolean(whatsNewPayload)}
+          onOpenWhatsNew={() => setWhatsNewVisible(true)}
+          highlightConnectionSetup={highlightConnectionSetup}
+          onPrimaryAction={() => openSettingsSheet('gateway')}
+          primaryActionLabel={
+            highlightConnectionSetup ? 'Sign in / Switch Gateway' : 'Switch Gateway'
+          }
+          signedOut={signedOut}
+          signOutDisabled={signedOut || signingOut || connectionTestsInProgress}
+          onSignOut={() => void signOutCurrentAccount()}
+        />
+
+        {highlightConnectionSetup ? (
+          <View style={styles.quickConnectCard} testID="settings-quick-connect">
+            <View style={styles.quickConnectHeader}>
+              <Ionicons name="radio-outline" size={18} color={colors.statusWarn} />
+              <Text style={styles.quickConnectTitle}>
+                {signedOut
+                  ? 'Sign in or pair a gateway'
+                  : displayedProfiles.length === 0
+                    ? 'Connect your first gateway'
+                    : 'Gateway needs attention'}
               </Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
-
-      <Text style={styles.sectionTitle}>Gateway Connection</Text>
-
-      <View style={styles.statusRow}>
-        <Text style={styles.label}>Status</Text>
-        <View style={styles.statusValue}>
-          <View
-            style={[
-              styles.statusDot,
-              {
-                backgroundColor:
-                  healthStatus === 'healthy'
-                    ? colors.statusOk
-                    : healthStatus === 'disconnected'
-                      ? colors.statusFail
-                      : healthStatus === 'connecting' ||
-                          healthStatus === 'socket-up-not-proven' ||
-                          healthStatus === 'degraded'
-                        ? colors.statusWarn
-                        : colors.statusFail,
-              },
-            ]}
-          />
-          <Text style={baseStyles.textPrimary}>{connectionHealthLabel(healthStatus)}</Text>
-        </View>
-      </View>
-
-      {microphonePermissionMissing ? (
-        <View
-          style={[
-            styles.requiredSetupCard,
-            {
-              backgroundColor: microphoneAttentionColor + '14',
-              borderColor: microphoneAttentionColor + '88',
-            },
-          ]}
-        >
-          <View style={styles.requiredSetupCopy}>
-            <Text style={[styles.requiredSetupEyebrow, { color: microphoneAttentionColor }]}>
-              {microphoneSetupState.blocked
-                ? 'Microphone permission blocked'
-                : 'Voice mode setup required'}
-            </Text>
-            <Text style={styles.requiredSetupTitle}>{microphoneSetupState.title}</Text>
-            <Text style={styles.requiredSetupText}>{microphoneSetupState.body}</Text>
-          </View>
-          {microphonePermissionActionLabel ? (
-            <Pressable
-              style={[
-                styles.button,
-                styles.compactButton,
-                styles.requiredSetupButton,
-                isRequestingMicrophonePermission && styles.disabledButton,
-              ]}
-              onPress={() => void handleRequestMicrophonePermission()}
-              disabled={isRequestingMicrophonePermission}
-            >
-              <Text style={styles.buttonText}>{microphonePermissionActionLabel}</Text>
-            </Pressable>
-          ) : (
-            <ActivityIndicator color={colors.statusWarn} />
-          )}
-        </View>
-      ) : null}
-
-      <View style={styles.infoSection}>
-        <Text style={styles.sectionTitle}>Account</Text>
-        {personSession !== null ? (
-          <Text style={styles.helperTextNoMargin}>{personSessionCaption(personSession)}</Text>
-        ) : null}
-        <Pressable
-          testID="account-sign-out"
-          accessibilityRole="button"
-          style={[styles.button, styles.secondaryButton, styles.compactButton]}
-          onPress={() => void signOutCurrentAccount()}
-          disabled={signedOut || signingOut || connectionTestsInProgress}
-        >
-          <Text style={styles.buttonText}>Sign out…</Text>
-        </Pressable>
-        {signedOut ? (
-          <Text style={styles.helperTextNoMargin}>{ACCOUNT_SESSION_CONTROL.signedOut}</Text>
-        ) : null}
-      </View>
-
-      <View style={styles.infoSection}>
-        <View style={styles.gatewayActionHeader}>
-          <View style={styles.gatewayActionCopy}>
-            <Text style={[styles.sectionTitle, styles.gatewayActionTitle]}>
-              Pair from Command Center
-            </Text>
-            <Text style={styles.helperTextNoMargin}>
-              Scan a Command Center QR to import gateway profiles and select the best reachable one.
-            </Text>
-          </View>
-          <Pressable
-            style={[styles.button, styles.compactButton]}
-            onPress={() => void handleOpenPairingScanner()}
-          >
-            <Text style={styles.buttonText}>Pair QR</Text>
-          </Pressable>
-        </View>
-        {pairingImportMessage ? (
-          <Text style={styles.pairingImportText}>{pairingImportMessage}</Text>
-        ) : null}
-      </View>
-
-      <View style={styles.infoSection}>
-        <View style={styles.gatewayActionHeader}>
-          <View style={styles.gatewayActionCopy}>
-            <Text style={[styles.sectionTitle, styles.gatewayActionTitle]}>
-              Connection profiles
-            </Text>
-            <Text style={styles.helperTextNoMargin}>
-              {activeProfile
-                ? `${healthStatus === 'healthy' ? 'Active & connected' : 'Active'}: ${activeProfile.name} · ${formatProfileKind(activeProfile.kind)} · ${connectionHealthLabel(healthStatus)}`
-                : gatewayUrl
-                  ? `${healthStatus === 'healthy' ? 'Active & connected' : 'Active'}: Manual URL · ${connectionHealthLabel(healthStatus)}`
-                  : 'No gateway profile selected.'}
-            </Text>
-            <Text style={styles.helperTextNoMargin}>
-              Testing never switches. Switching validates first.
-            </Text>
-            {activeProfile ? (
-              <Text style={styles.helperTextNoMargin}>
-                Last successful response: {formatLastGatewayResponse(lastSuccessfulProbeAt)}
-                {lastProbeLatencyMs === null ? '' : ` · ${lastProbeLatencyMs}ms`}
-              </Text>
-            ) : null}
-            {gatewayCompatibilityHint ? (
-              <Text style={[styles.helperTextNoMargin, styles.connectionTestFailed]}>
-                {gatewayCompatibilityHint}
-              </Text>
-            ) : null}
-          </View>
-          {displayedProfiles.length > 0 ? (
-            <Pressable
-              style={styles.profileTestAllButton}
-              onPress={() => void handleTestAllProfiles()}
-              disabled={connectionTestsInProgress}
-            >
-              <Text style={styles.profileActionButtonText}>
-                {testingAllProfiles ? 'Testing…' : 'Test all profiles'}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.profileList}>
-          {displayedProfiles.length === 0 ? (
-            <View style={styles.emptyProfileCard}>
-              <Text style={styles.profileName}>No profiles yet</Text>
-              <Text style={styles.helperTextNoMargin}>Pair from QR to add a gateway profile.</Text>
             </View>
-          ) : (
-            displayedProfiles.map((profile) => {
-              const selected = profile.id === activeProfile?.id && !signedOut;
-              const connectionTest = profileConnectionTests[profile.id];
-              const testInProgress = connectionTest?.status === 'testing';
-              const activeBadge =
-                healthStatus === 'healthy'
-                  ? 'Active · Connected'
-                  : `Active · ${connectionHealthLabel(healthStatus)}`;
-              return (
-                <View
-                  key={profile.id}
-                  style={[styles.profileCard, selected && styles.profileCardActive]}
-                >
-                  <View style={styles.profileButton}>
-                    <View style={styles.profileHeader}>
-                      <Text style={styles.profileName}>{profile.name}</Text>
-                      <View style={styles.profileBadges}>
-                        <Text style={styles.profileBadge}>{formatProfileKind(profile.kind)}</Text>
-                        {selected ? (
-                          <Text
-                            style={[
-                              styles.profileBadge,
-                              {
-                                color:
-                                  healthStatus === 'healthy'
-                                    ? colors.statusOk
-                                    : healthStatus === 'disconnected'
-                                      ? colors.statusFail
-                                      : colors.statusWarn,
-                              },
-                            ]}
-                          >
-                            {activeBadge}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-                    <Text style={styles.profileUrl}>{profile.url}</Text>
-                    <Text style={styles.profileAuth}>
-                      Auth:{' '}
-                      {profile.authMode && profile.authMode !== 'none' ? profile.authMode : 'none'}
-                    </Text>
-                  </View>
-                  <CommandCenterUrlEditor profile={profile} />
-                  <View style={styles.profileActions}>
-                    {selected ? (
-                      <View style={[styles.profileActionButton, styles.profileActionButtonActive]}>
-                        <Text style={styles.profileActionButtonTextActive}>Current profile</Text>
-                      </View>
-                    ) : (
-                      <Pressable
-                        style={styles.profileActionButton}
-                        onPress={() => void handleActivateProfile(profile)}
-                        disabled={connectionTestsInProgress}
-                      >
-                        <Text style={styles.profileActionButtonText}>Switch to this</Text>
-                      </Pressable>
-                    )}
-                    <Pressable
-                      style={styles.profileTestButton}
-                      onPress={() => void handleTestProfile(profile, { showAlert: true })}
-                      disabled={connectionTestsInProgress}
-                    >
-                      <Text style={styles.profileActionButtonText}>
-                        {testInProgress ? 'Testing…' : 'Test connection'}
-                      </Text>
-                    </Pressable>
-                    {!profile.readonly ? (
-                      <Pressable
-                        style={styles.deleteButton}
-                        onPress={() => void handleDeleteProfile(profile)}
-                      >
-                        <Text style={styles.deleteText}>Delete</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  {connectionTest ? (
-                    <Text
-                      style={[
-                        styles.profileConnectionTestResult,
-                        connectionTest.status === 'failed'
-                          ? styles.connectionTestFailed
-                          : connectionTest.status === 'healthy'
-                            ? styles.connectionTestOk
-                            : styles.connectionTestTesting,
-                      ]}
-                    >
-                      {connectionTest.message}
-                    </Text>
-                  ) : null}
-                </View>
-              );
-            })
-          )}
-        </View>
-
-        {displayedProfiles.some((profile) => !profile.readonly) ? (
-          <Pressable style={styles.profileResetButton} onPress={handleResetSavedProfiles}>
-            <Text style={styles.deleteText}>Reset saved profiles</Text>
-          </Pressable>
-        ) : null}
-
-        <Pressable
-          style={styles.advancedToggle}
-          onPress={() => setAdvancedGatewaySetupOpen((open) => !open)}
-        >
-          <Text style={styles.advancedToggleText}>
-            {advancedGatewaySetupOpen ? 'Hide manual setup' : 'Advanced manual setup'}
-          </Text>
-        </Pressable>
-
-        {advancedGatewaySetupOpen ? (
-          <>
-            <View style={styles.field}>
-              <Text style={styles.label}>Gateway URL</Text>
-              <TextInput
-                style={styles.input}
-                value={urlInput}
-                onChangeText={setUrlInput}
-                placeholder="ws://your-mac.local:<port>/ws or wss://your-gateway.example/ws"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-              />
-            </View>
-
-            <View style={styles.buttonRow}>
-              <Pressable
-                style={[styles.button, styles.secondaryButton]}
-                onPress={() => void handleSaveCurrentUrl()}
-                disabled={manualUrlValidationInProgress}
+            <Text style={styles.quickConnectBody}>
+              {signedOut
+                ? ACCOUNT_SESSION_CONTROL.signedOut
+                : (lastSyncError ??
+                  gatewayCompatibilityHint ??
+                  'Scan a Command Center QR code or enter credentials to reconnect.')}
+            </Text>
+            {pairingImportMessage ? (
+              <Text style={styles.pairingImportText}>{pairingImportMessage}</Text>
+            ) : null}
+            <View style={styles.quickConnectButtons}>
+              <ScalePressable
+                testID="settings-quick-pair-qr"
+                accessibilityRole="button"
+                haptic="selection"
+                style={[styles.quickBtn, styles.quickBtnPrimary]}
+                onPress={() => void handleOpenPairingScanner()}
               >
-                <Text style={styles.buttonText}>
-                  {manualUrlValidationInProgress ? 'Validating…' : 'Validate & use URL'}
-                </Text>
-              </Pressable>
+                <Ionicons name="qr-code-outline" size={15} color={colors.bgBase} />
+                <Text style={styles.quickBtnPrimaryText}>Pair QR</Text>
+              </ScalePressable>
+              <ScalePressable
+                testID="settings-quick-manage-profiles"
+                accessibilityRole="button"
+                haptic="selection"
+                style={[styles.quickBtn, styles.quickBtnSecondary]}
+                onPress={() => openSettingsSheet('gateway')}
+              >
+                <Text style={styles.quickBtnSecondaryText}>All Profiles</Text>
+              </ScalePressable>
             </View>
-          </>
-        ) : null}
-      </View>
 
-      {!isStoreScreenshotMode ? (
-        <View style={styles.infoSection}>
-          <View style={styles.voiceSectionHeader}>
-            <View style={styles.voiceSectionTitleBlock}>
-              <Text style={[styles.sectionTitle, styles.voiceSectionTitle]}>
-                Voice Transcription
-              </Text>
-              <Text style={styles.voiceSectionSubtitle} numberOfLines={1}>
-                {selectedVoiceModel.name} · {getVoiceAsrModelBadge(selectedVoiceModel)}
-              </Text>
-            </View>
-            <View style={[styles.voiceStatusPill, { borderColor: voiceModelStatusColor + '88' }]}>
-              <View style={[styles.voiceStatusDot, { backgroundColor: voiceModelStatusColor }]} />
-              <Text style={[styles.voiceStatusText, { color: voiceModelStatusColor }]}>
-                {voiceModelStatusLabel}
-              </Text>
-            </View>
+            {activeProfile && activeSheet !== 'gateway' ? (
+              <View style={styles.inlineAuthBlock}>
+                {authUsernameShown ? (
+                  <TextInput
+                    style={styles.inlineInput}
+                    value={authUsername}
+                    onChangeText={setAuthUsername}
+                    placeholder="Username"
+                    placeholderTextColor={colors.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType="username"
+                    testID="gateway-auth-username"
+                  />
+                ) : null}
+                <TextInput
+                  style={styles.inlineInput}
+                  value={authSecret}
+                  onChangeText={setAuthSecret}
+                  placeholder={SIGN_IN_FIELD_PLACEHOLDER}
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  textContentType="password"
+                  testID="gateway-auth-secret"
+                />
+                <View style={styles.inlineAuthActions}>
+                  {authUsernameShown ? null : (
+                    <Pressable
+                      testID="gateway-auth-switch-user"
+                      onPress={() => setAuthUsernameShown(true)}
+                    >
+                      <Text style={styles.inlineLink}>Another user</Text>
+                    </Pressable>
+                  )}
+                  <ScalePressable
+                    testID="gateway-auth-save"
+                    accessibilityRole="button"
+                    haptic="selection"
+                    style={[styles.inlineSaveBtn, signingIn && styles.disabledButton]}
+                    disabled={signingIn}
+                    onPress={() => void handleSaveAuth()}
+                  >
+                    <Text style={styles.inlineSaveText}>
+                      {signingIn ? 'Signing in…' : 'Sign in'}
+                    </Text>
+                  </ScalePressable>
+                </View>
+              </View>
+            ) : null}
           </View>
+        ) : null}
+
+        {microphonePermissionMissing ? (
           <View
             style={[
-              styles.voicePermissionCard,
-              microphonePermissionMissing && styles.voicePermissionCardNeedsAction,
-              microphonePermissionMissing && {
+              styles.requiredSetupCard,
+              {
                 backgroundColor: microphoneAttentionColor + '14',
                 borderColor: microphoneAttentionColor + '88',
               },
             ]}
           >
-            <View style={styles.voicePermissionHeader}>
-              <View style={styles.voicePermissionTitleBlock}>
-                <Text style={styles.voicePermissionTitle}>{microphoneSetupState.title}</Text>
-                <Text style={styles.voicePermissionText}>{microphoneSetupState.body}</Text>
-              </View>
-              <View style={[styles.voiceStatusPill, { borderColor: microphoneStatusColor + '88' }]}>
-                <View style={[styles.voiceStatusDot, { backgroundColor: microphoneStatusColor }]} />
-                <Text style={[styles.voiceStatusText, { color: microphoneStatusColor }]}>
-                  {microphoneStatusLabel}
-                </Text>
-              </View>
-            </View>
-            {microphonePermissionMessage ? (
-              <Text
-                style={[
-                  styles.voicePermissionMessage,
-                  microphonePermissionFailed
-                    ? styles.connectionTestFailed
-                    : styles.connectionTestOk,
-                ]}
-              >
-                {microphonePermissionMessage}
+            <View style={styles.requiredSetupCopy}>
+              <Text style={[styles.requiredSetupEyebrow, { color: microphoneAttentionColor }]}>
+                {microphoneSetupState.blocked
+                  ? 'Microphone permission blocked'
+                  : 'Voice mode setup required'}
               </Text>
-            ) : null}
-            {microphonePermissionMissing && microphonePermissionActionLabel ? (
-              <Pressable
+              <Text style={styles.requiredSetupTitle}>{microphoneSetupState.title}</Text>
+              <Text style={styles.requiredSetupText}>{microphoneSetupState.body}</Text>
+            </View>
+            {microphonePermissionActionLabel ? (
+              <ScalePressable
+                haptic="selection"
                 style={[
-                  styles.button,
-                  styles.compactButton,
+                  styles.requiredSetupButton,
                   isRequestingMicrophonePermission && styles.disabledButton,
                 ]}
                 onPress={() => void handleRequestMicrophonePermission()}
                 disabled={isRequestingMicrophonePermission}
               >
-                <Text style={styles.buttonText}>{microphonePermissionActionLabel}</Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <View style={styles.voiceModelStatusCard}>
-            <View style={styles.voicePermissionHeader}>
-              <Text style={styles.voiceModelStatusTitle}>Dictation Engine</Text>
-              <View
-                style={[
-                  styles.voiceStatusPill,
-                  {
-                    borderColor:
-                      (gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textMuted) + '88',
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.voiceStatusDot,
-                    {
-                      backgroundColor: gatewayVoiceSttStatus.ready
-                        ? colors.statusOk
-                        : colors.textMuted,
-                    },
-                  ]}
-                />
-                <Text
-                  style={[
-                    styles.voiceStatusText,
-                    {
-                      color: gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textSecondary,
-                    },
-                  ]}
-                >
-                  {gatewayVoiceSttStatus.label}
+                <Text style={styles.requiredSetupButtonText}>
+                  {microphonePermissionActionLabel}
                 </Text>
-              </View>
-            </View>
-            <View style={styles.voiceModelChoices}>
-              {VOICE_DICTATION_ENGINE_OPTIONS.map((option) => {
-                const selected = option.id === voiceDictationEngine;
+              </ScalePressable>
+            ) : (
+              <ActivityIndicator color={colors.statusWarn} />
+            )}
+          </View>
+        ) : null}
+
+        <SourceStatusSection
+          context={{
+            target: { scope: 'farm', targetId: 'farm' },
+            actions: ['sync', 'pin', 'unpin'],
+          }}
+        />
+
+        <SettingsRowGroup title="Daily Preferences">
+          <SettingsInlineBlock
+            icon="notifications-outline"
+            iconColor={colors.statusWarn}
+            title="Attention Alerts"
+            subtitle="Alert when a decision or monitor needs operator action"
+          >
+            <View style={styles.chipRow}>
+              {[
+                { label: 'Enabled', active: attentionEnabled, toggle: setAttentionEnabled },
+                { label: 'Sound', active: attentionSound, toggle: setAttentionSound },
+                { label: 'Haptics', active: attentionHaptics, toggle: setAttentionHaptics },
+              ].map((preference) => {
+                const disabled = preference.label !== 'Enabled' && !attentionEnabled;
                 return (
                   <Pressable
-                    key={option.id}
-                    testID={`companion-voice-engine-${option.id}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    style={[styles.voiceModelChoice, selected && styles.voiceModelChoiceActive]}
-                    onPress={() => void handleSelectVoiceDictationEngine(option.id)}
+                    key={preference.label}
+                    style={[
+                      styles.prefChip,
+                      preference.active && styles.prefChipActive,
+                      disabled && styles.disabledButton,
+                    ]}
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      preference.toggle(!preference.active);
+                    }}
+                    disabled={disabled}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: preference.active,
+                      disabled,
+                    }}
                   >
                     <Text
-                      style={[styles.voiceModelName, selected && styles.voiceModelNameActive]}
-                      numberOfLines={1}
+                      style={[styles.prefChipText, preference.active && styles.prefChipTextActive]}
                     >
-                      {option.label}
-                    </Text>
-                    <Text style={styles.voiceModelMeta} numberOfLines={2}>
-                      {option.description}
+                      {preference.label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-            <Text style={styles.voiceRuntimeText}>{gatewayVoiceSttStatus.detail}</Text>
-            {voiceEngineError ? (
-              <Text style={[styles.voicePermissionMessage, styles.connectionTestFailed]}>
-                {voiceEngineError}
-              </Text>
-            ) : null}
-          </View>
-          <View style={styles.voiceModelChoices}>
-            {VOICE_ASR_MODELS.map((model) => {
-              const selected = model.id === selectedVoiceModelId;
-              return (
-                <Pressable
-                  key={model.id}
+          </SettingsInlineBlock>
+
+          {!isStoreScreenshotMode ? (
+            <SettingsInlineBlock
+              icon="mic-outline"
+              iconColor={colors.accent}
+              title="Voice Dictation"
+              subtitle={gatewayVoiceSttStatus.detail}
+              trailing={
+                <View
                   style={[
-                    styles.voiceModelChoice,
-                    selected && styles.voiceModelChoiceActive,
-                    voiceModelSelectionLocked && styles.disabledButton,
+                    styles.miniBadge,
+                    {
+                      borderColor:
+                        (gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textMuted) + '66',
+                    },
                   ]}
-                  onPress={() => void handleSelectVoiceModel(model.id)}
-                  disabled={
-                    voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel
-                  }
                 >
                   <Text
-                    style={[styles.voiceModelName, selected && styles.voiceModelNameActive]}
-                    numberOfLines={1}
-                  >
-                    {model.name}
-                  </Text>
-                  <Text style={styles.voiceModelMeta} numberOfLines={2}>
-                    {getVoiceAsrModelBadge(model)} · {getVoiceAsrStorageRequirementLabel(model)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {showVoiceModelStatusDetail && voiceModelState ? (
-            <View style={styles.voiceModelStatusCard}>
-              <Text style={styles.voiceModelStatusTitle}>
-                {voiceModelState.model.name} · {getVoiceAsrModelSourceLabel(voiceModelState.source)}
-              </Text>
-              <Text
-                style={[
-                  styles.voiceModelStatusText,
-                  voiceModelMessageFailed ? styles.connectionTestFailed : styles.connectionTestOk,
-                ]}
-              >
-                {voiceModelMessage ?? voiceModelState.message}
-              </Text>
-              {voiceModelState.progress != null && voiceModelState.status !== 'ready' ? (
-                <View style={styles.voiceModelProgressTrack}>
-                  <View
                     style={[
-                      styles.voiceModelProgressFill,
-                      { width: `${Math.round(voiceModelState.progress * 100)}%` },
+                      styles.miniBadgeText,
+                      {
+                        color: gatewayVoiceSttStatus.ready ? colors.statusOk : colors.textSecondary,
+                      },
                     ]}
-                  />
-                </View>
-              ) : null}
-              {voiceRuntimeState ? (
-                <Text style={styles.voiceRuntimeText}>{voiceRuntimeState.message}</Text>
-              ) : null}
-            </View>
-          ) : null}
-          <View style={styles.buttonRowCompact}>
-            {voiceModelState?.status !== 'ready' && voiceModelState?.source !== 'configured' ? (
-              <Pressable
-                style={[
-                  styles.button,
-                  styles.compactButton,
-                  voiceModelActionBlocked && styles.disabledButton,
-                ]}
-                onPress={() => void handleDownloadVoiceModel()}
-                disabled={voiceModelActionBlocked}
-              >
-                <Text style={styles.buttonText}>
-                  {voiceRuntimePending
-                    ? 'Checking Runtime…'
-                    : isDownloadingVoiceModel
-                      ? 'Setting Up…'
-                      : 'Download Model'}
-                </Text>
-              </Pressable>
-            ) : null}
-            {voiceModelState?.status === 'ready' ? (
-              <Pressable
-                style={[
-                  styles.button,
-                  styles.secondaryButton,
-                  styles.compactButton,
-                  voiceModelActionBlocked && styles.disabledButton,
-                ]}
-                onPress={() => void handleTestVoiceModel()}
-                disabled={voiceModelActionBlocked}
-              >
-                <Text style={styles.buttonText}>
-                  {voiceRuntimePending
-                    ? 'Checking…'
-                    : isTestingVoiceAsr
-                      ? 'Testing…'
-                      : 'Test Model'}
-                </Text>
-              </Pressable>
-            ) : null}
-            {voiceModelState?.status !== 'not_downloaded' &&
-            voiceModelState?.source !== 'configured' ? (
-              <Pressable
-                style={[
-                  styles.button,
-                  styles.dangerButton,
-                  styles.compactButton,
-                  isResettingVoiceModel && styles.disabledButton,
-                ]}
-                onPress={() => void handleResetVoiceModel()}
-                disabled={isDownloadingVoiceModel || isResettingVoiceModel}
-              >
-                <Text style={styles.buttonText}>
-                  {isResettingVoiceModel ? 'Resetting…' : 'Reset Model'}
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          {voiceModelSelectionLocked ? (
-            <Text style={styles.helperText}>
-              Model selection is locked by EXPO_PUBLIC_SHERPA_ASR_MODEL_DIR / MODEL_ID.
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {showProfileAuthSetup ? (
-        <>
-          <View style={styles.infoSection}>
-            <Text style={styles.sectionTitle}>Profile Auth</Text>
-            <Text style={styles.helperText}>
-              A password or pairing code starts a device session; only that session is kept in
-              SecureStore. Leave it empty for a local gateway that needs no sign-in.
-            </Text>
-            {authUsernameShown ? (
-              <View style={styles.field}>
-                <Text style={styles.label}>Username</Text>
-                <TextInput
-                  style={styles.input}
-                  value={authUsername}
-                  onChangeText={setAuthUsername}
-                  placeholder="Username"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="username"
-                  testID="gateway-auth-username"
-                />
-              </View>
-            ) : null}
-            <View style={styles.field}>
-              <Text style={styles.label}>Sign in</Text>
-              <TextInput
-                style={styles.input}
-                value={authSecret}
-                onChangeText={setAuthSecret}
-                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry
-                textContentType="password"
-                testID="gateway-auth-secret"
-              />
-            </View>
-            {authUsernameShown ? null : (
-              <Pressable
-                testID="gateway-auth-switch-user"
-                onPress={() => setAuthUsernameShown(true)}
-              >
-                <Text style={styles.helperText}>Sign in as another user</Text>
-              </Pressable>
-            )}
-            <Pressable
-              testID="gateway-auth-save"
-              style={styles.button}
-              disabled={signingIn}
-              onPress={() => void handleSaveAuth()}
-            >
-              <Text style={styles.buttonText}>Save Auth for Active Profile</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.infoSection}>
-            <Text style={styles.sectionTitle}>Add Profile</Text>
-            <View style={styles.field}>
-              <Text style={styles.label}>Profile name</Text>
-              <TextInput
-                style={styles.input}
-                value={profileName}
-                onChangeText={setProfileName}
-                placeholder="Cloudflare / remote"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="words"
-              />
-            </View>
-            <View style={styles.modeRow}>
-              {(['remote', 'tailnet', 'custom', 'lan'] as const).map((kind) => (
-                <Pressable
-                  key={kind}
-                  style={[styles.modeChip, profileKind === kind && styles.modeChipActive]}
-                  onPress={() => setProfileKind(kind)}
-                >
-                  <Text style={[styles.modeText, profileKind === kind && styles.modeTextActive]}>
-                    {kind}
+                  >
+                    {gatewayVoiceSttStatus.label}
                   </Text>
-                </Pressable>
-              ))}
-            </View>
-            {addProfileAuthUsernameShown ? (
-              <View style={styles.field}>
-                <Text style={styles.label}>Username (new profile)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={addProfileAuthUsername}
-                  onChangeText={setAddProfileAuthUsername}
-                  placeholder="Username"
-                  placeholderTextColor={colors.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType="username"
-                  testID="add-profile-auth-username"
-                />
-              </View>
-            ) : null}
-            <View style={styles.field}>
-              <Text style={styles.label}>Sign in (optional)</Text>
-              <TextInput
-                style={styles.input}
-                value={addProfileAuthSecret}
-                onChangeText={setAddProfileAuthSecret}
-                placeholder={SIGN_IN_FIELD_PLACEHOLDER}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                secureTextEntry
-                textContentType="password"
-                testID="add-profile-auth-secret"
+                </View>
+              }
+            >
+              <SegmentedControl
+                size="sm"
+                options={VOICE_ENGINE_SEGMENTS}
+                value={voiceDictationEngine}
+                onChange={(nextEngine) => void handleSelectVoiceDictationEngine(nextEngine)}
               />
-            </View>
-            {addProfileAuthUsernameShown ? null : (
-              <Pressable
-                testID="add-profile-auth-switch-user"
-                onPress={() => setAddProfileAuthUsernameShown(true)}
-              >
-                <Text style={styles.helperText}>Sign in as another user</Text>
-              </Pressable>
-            )}
-            <Pressable
-              style={styles.button}
-              disabled={signingIn}
-              onPress={() => void handleAddProfile()}
-            >
-              <Text style={styles.buttonText}>Add Profile from URL</Text>
-            </Pressable>
-            <Text style={styles.helperText}>
-              LAN and tailnet profiles can use ws:// on trusted private networks. Remote profiles
-              require wss://; TLS termination can be handled by your port-forward/proxy setup.
-            </Text>
-          </View>
-        </>
-      ) : null}
-
-      <View style={styles.infoSection}>
-        <Text style={styles.sectionTitle}>Terminal</Text>
-        <Text style={[baseStyles.textMuted, { marginBottom: spacing.sm }]}>
-          tmux prefix used by the terminal control bar (Prev win, Next win, Split, etc.). Pick the
-          binding configured on your gateway machines.
-        </Text>
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          {(['C-a', 'C-b'] as TmuxPrefixOption[]).map((option) => {
-            const active = tmuxPrefix === option;
-            return (
-              <Pressable
-                key={option}
-                onPress={() => setTmuxPrefix(option)}
-                style={{
-                  backgroundColor: active ? colors.accent : colors.bgCard,
-                  borderColor: active ? colors.accent : colors.bgSurface,
-                  borderRadius: radii.lg,
-                  borderWidth: 1,
-                  paddingHorizontal: spacing.md,
-                  paddingVertical: spacing.sm,
-                }}
-              >
-                <Text
-                  style={{
-                    color: active ? colors.bgBase : colors.textPrimary,
-                    fontFamily: fonts.mono,
-                    fontWeight: '600',
-                  }}
-                >
-                  {option}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      {!isStoreScreenshotMode ? (
-        <View style={styles.infoSection}>
-          <View style={styles.diagnosticsHeader}>
-            <View style={styles.diagnosticsCopy}>
-              <Text style={[styles.sectionTitle, styles.diagnosticsTitle]}>
-                Advanced diagnostics
-              </Text>
-              <Text style={styles.helperTextNoMargin}>
-                Environment, update status, and raw troubleshooting live here so pairing stays
-                first.
-              </Text>
-            </View>
-            <Pressable
-              style={styles.advancedToggle}
-              onPress={() => setDiagnosticsOpen((open) => !open)}
-            >
-              <Text style={styles.advancedToggleText}>{diagnosticsOpen ? 'Hide' : 'Show'}</Text>
-            </Pressable>
-          </View>
-          {diagnosticsOpen ? (
-            <View style={styles.diagnosticsCards}>
-              <AppEnvironmentCard />
-              <AppUpdateStatusCard />
-            </View>
+              {voiceEngineError ? <Text style={styles.errorText}>{voiceEngineError}</Text> : null}
+            </SettingsInlineBlock>
           ) : null}
-        </View>
-      ) : null}
 
-      <View style={styles.infoSection}>
-        <Text style={styles.sectionTitle}>About</Text>
-        <Text style={baseStyles.textSecondary}>
-          Farmslot keeps the fleet observable from your phone and tablet.
-        </Text>
-        <Text style={styles.aboutCredit}>Built by Arthur Breton · Siteed</Text>
-        <View style={styles.aboutLinks}>
-          <Pressable
-            style={styles.aboutLink}
-            onPress={() => void handleOpenExternalUrl(FARMSLOT_PROJECT_URL)}
+          <SettingsInlineBlock
+            icon="terminal-outline"
+            iconColor={colors.lifecycleCustom}
+            title="Terminal Prefix"
+            subtitle="tmux prefix used by the terminal control bar"
+            isLast
           >
-            <Text style={styles.aboutLinkText}>farmslot.io</Text>
-          </Pressable>
-          <Pressable
-            style={styles.aboutLink}
-            onPress={() => void handleOpenExternalUrl(FARMSLOT_PRIVACY_URL)}
-          >
-            <Text style={styles.aboutLinkText}>Privacy Policy</Text>
-          </Pressable>
-        </View>
-      </View>
+            <SegmentedControl
+              size="sm"
+              options={TMUX_PREFIX_OPTIONS}
+              value={tmuxPrefix}
+              onChange={(nextPrefix) => setTmuxPrefix(nextPrefix)}
+            />
+          </SettingsInlineBlock>
+        </SettingsRowGroup>
+
+        <SettingsRowGroup title="Workspace & System">
+          <SettingsActionRow
+            testID="settings-row-gateway"
+            icon="server-outline"
+            iconColor={colors.accent}
+            title="Gateway Profiles & Auth"
+            subtitle="Profiles, QR pairing, credentials & URLs"
+            value={profilesRowSummary}
+            valueTone={heroStatus.tone}
+            onPress={() => openSettingsSheet('gateway')}
+          />
+
+          {!isStoreScreenshotMode ? (
+            <SettingsActionRow
+              testID="settings-row-voice"
+              icon="hardware-chip-outline"
+              iconColor={colors.lifecycleReleasing}
+              title="Voice Models & Setup"
+              subtitle="Sherpa on-device ASR & microphone check"
+              value={voiceAsrRowSummary}
+              valueTone={voiceSummaryTone}
+              onPress={() => openSettingsSheet('voice')}
+            />
+          ) : null}
+
+          <SettingsActionRow
+            testID="settings-row-system"
+            icon="shield-checkmark-outline"
+            iconColor={colors.statusOk}
+            title="Updates, Diagnostics & About"
+            subtitle="OTA updates, environment & app info"
+            value={diagnosticsRowSummary}
+            valueTone={updateState.status === 'downloaded' ? 'warn' : undefined}
+            onPress={() => openSettingsSheet('system')}
+            isLast
+          />
+        </SettingsRowGroup>
+
+        <View
+          testID="companion-screen-settings-end"
+          accessible
+          collapsable={false}
+          accessibilityLabel="End of Settings"
+          style={styles.captureEndMarker}
+        />
+      </Animated.ScrollView>
+
+      <SettingsSheetModal
+        visible={activeSheet === 'gateway'}
+        testID="settings-sheet-gateway"
+        title="Gateway Profiles & Auth"
+        subtitle={profilesRowSummary}
+        onClose={() => setActiveSheet(null)}
+        onDismiss={handleGatewaySheetDismiss}
+      >
+        <GatewaySettingsSheetBody
+          healthStatus={healthStatus}
+          gatewayUrl={gatewayUrl}
+          activeProfile={activeProfile}
+          displayedProfiles={displayedProfiles}
+          lastSuccessfulProbeAt={lastSuccessfulProbeAt}
+          lastProbeLatencyMs={lastProbeLatencyMs}
+          gatewayCompatibilityHint={gatewayCompatibilityHint}
+          personSession={personSession}
+          signedOut={signedOut}
+          signingOut={signingOut}
+          connectionTestsInProgress={connectionTestsInProgress}
+          testingAllProfiles={testingAllProfiles}
+          profileConnectionTests={profileConnectionTests}
+          pairingImportMessage={pairingImportMessage}
+          advancedGatewaySetupOpen={advancedGatewaySetupOpen}
+          showProfileAuthSetup={showProfileAuthSetup}
+          urlInput={urlInput}
+          manualUrlValidationInProgress={manualUrlValidationInProgress}
+          profileName={profileName}
+          profileKind={profileKind}
+          authUsername={authUsername}
+          authSecret={authSecret}
+          authUsernameShown={authUsernameShown}
+          addProfileAuthUsername={addProfileAuthUsername}
+          addProfileAuthSecret={addProfileAuthSecret}
+          addProfileAuthUsernameShown={addProfileAuthUsernameShown}
+          signingIn={signingIn}
+          onSignOut={() => void signOutCurrentAccount()}
+          onOpenPairingScanner={handleOpenPairingFromSheet}
+          onTestAllProfiles={() => void handleTestAllProfiles()}
+          onActivateProfile={(profile) => void handleActivateProfile(profile)}
+          onTestProfile={(profile) => void handleTestProfile(profile, { showAlert: true })}
+          onDeleteProfile={(profile) => void handleDeleteProfile(profile)}
+          onResetSavedProfiles={handleResetSavedProfiles}
+          onToggleAdvancedGatewaySetup={() => setAdvancedGatewaySetupOpen((open) => !open)}
+          onChangeUrlInput={setUrlInput}
+          onSaveCurrentUrl={() => void handleSaveCurrentUrl()}
+          onChangeAuthUsername={setAuthUsername}
+          onChangeAuthSecret={setAuthSecret}
+          onShowAuthUsername={() => setAuthUsernameShown(true)}
+          onSaveAuth={() => void handleSaveAuth()}
+          onChangeProfileName={setProfileName}
+          onChangeProfileKind={setProfileKind}
+          onChangeAddProfileAuthUsername={setAddProfileAuthUsername}
+          onChangeAddProfileAuthSecret={setAddProfileAuthSecret}
+          onShowAddProfileAuthUsername={() => setAddProfileAuthUsernameShown(true)}
+          onAddProfile={() => void handleAddProfile()}
+        />
+      </SettingsSheetModal>
+
+      <SettingsSheetModal
+        visible={activeSheet === 'voice'}
+        testID="settings-sheet-voice"
+        title="Voice Models & Setup"
+        subtitle={voiceAsrRowSummary}
+        onClose={() => setActiveSheet(null)}
+      >
+        <VoiceSettingsSheetBody
+          selectedVoiceModel={selectedVoiceModel}
+          selectedVoiceModelId={selectedVoiceModelId}
+          voiceModelState={voiceModelState}
+          voiceRuntimeState={voiceRuntimeState}
+          voiceModelStatusLabel={voiceModelStatusLabel}
+          voiceModelStatusColor={voiceModelStatusColor}
+          voiceModelSelectionLocked={voiceModelSelectionLocked}
+          voiceRuntimePending={voiceRuntimePending}
+          voiceModelActionBlocked={voiceModelActionBlocked}
+          isDownloadingVoiceModel={isDownloadingVoiceModel}
+          isResettingVoiceModel={isResettingVoiceModel}
+          isTestingVoiceAsr={isTestingVoiceAsr}
+          showVoiceModelStatusDetail={showVoiceModelStatusDetail}
+          voiceModelMessage={voiceModelMessage}
+          voiceModelMessageFailed={voiceModelMessageFailed}
+          microphoneTitle={microphoneSetupState.title}
+          microphoneBody={microphoneSetupState.body}
+          microphoneStatusLabel={microphoneStatusLabel}
+          microphoneStatusColor={microphoneStatusColor}
+          microphonePermissionMissing={microphonePermissionMissing}
+          microphoneAttentionColor={microphoneAttentionColor}
+          microphonePermissionMessage={microphonePermissionMessage}
+          microphonePermissionFailed={microphonePermissionFailed}
+          microphonePermissionActionLabel={microphonePermissionActionLabel}
+          isRequestingMicrophonePermission={isRequestingMicrophonePermission}
+          gatewayVoiceSttReady={gatewayVoiceSttStatus.ready}
+          gatewayVoiceSttLabel={gatewayVoiceSttStatus.label}
+          gatewayVoiceSttDetail={gatewayVoiceSttStatus.detail}
+          onRequestMicrophonePermission={() => void handleRequestMicrophonePermission()}
+          onSelectVoiceModel={(modelId) => void handleSelectVoiceModel(modelId)}
+          onDownloadVoiceModel={() => void handleDownloadVoiceModel()}
+          onTestVoiceModel={() => void handleTestVoiceModel()}
+          onResetVoiceModel={() => void handleResetVoiceModel()}
+        />
+      </SettingsSheetModal>
+
+      <SettingsSheetModal
+        visible={activeSheet === 'system'}
+        testID="settings-sheet-system"
+        title="Updates, Diagnostics & About"
+        subtitle={diagnosticsRowSummary}
+        onClose={() => setActiveSheet(null)}
+      >
+        <SystemSettingsSheetBody onOpenExternalUrl={(url) => void handleOpenExternalUrl(url)} />
+      </SettingsSheetModal>
 
       <GatewayPairingScanner
         visible={pairingScannerOpen}
@@ -1449,322 +1272,141 @@ function SettingsScreen() {
         onBarcodeScanned={(result) => void handlePairingBarcodeScanned(result)}
         onClose={closePairingScanner}
       />
-      <View
-        testID="companion-screen-settings-end"
-        accessible
-        collapsable={false}
-        accessibilityLabel="End of Settings"
-        style={styles.captureEndMarker}
-      />
-    </ScrollView>
+
+      {whatsNewPayload ? (
+        <WhatsNewModal
+          visible={whatsNewVisible}
+          notes={whatsNewPayload}
+          onDismiss={() => setWhatsNewVisible(false)}
+        />
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  captureEndMarker: { height: 1 },
+  captureEndMarker: {
+    height: 1,
+  },
   content: {
-    padding: spacing.xl,
+    gap: spacing.xl,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xs,
   },
-  sectionTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeLg,
-    fontWeight: '600',
-    marginBottom: spacing.lg,
-  },
-  field: {
-    marginBottom: spacing.lg,
-  },
-  label: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-    marginBottom: spacing.sm,
-  },
-  input: {
-    backgroundColor: colors.bgInput,
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.lg,
-    borderRadius: radii.md,
+  quickConnectCard: {
+    backgroundColor: colors.statusWarn + '12',
+    borderColor: colors.statusWarn + '55',
+    borderRadius: radii.lg,
     borderWidth: 1,
-    borderColor: colors.bgCard,
-  },
-  profileList: {
     gap: spacing.md,
-    marginBottom: spacing.xl,
-  },
-  emptyProfileCard: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgSurface,
-    borderRadius: radii.md,
-    borderStyle: 'dashed',
-    borderWidth: 1,
-    gap: spacing.xs,
     padding: spacing.lg,
   },
-  profileCard: {
-    backgroundColor: colors.bgCard,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.bgCard,
-  },
-  profileCardActive: {
-    borderColor: colors.accent,
-  },
-  profileButton: {
-    padding: spacing.lg,
-  },
-  profileHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  profileBadges: {
-    alignItems: 'flex-end',
-    gap: spacing.xs,
-  },
-  profileName: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd,
-    fontWeight: '600',
-  },
-  profileBadge: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    textTransform: 'uppercase',
-  },
-  profileBadgeActive: {
-    color: colors.statusOk,
-  },
-  profileUrl: {
-    color: colors.textSecondary,
-    fontFamily: fonts.mono,
-    fontSize: fonts.sizeXs,
-  },
-  profileAuth: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    marginTop: spacing.xs,
-    textTransform: 'uppercase',
-  },
-  profileActions: {
-    borderTopWidth: 1,
-    borderTopColor: colors.bgSurface,
-    flexDirection: 'row',
-  },
-  profileActionButton: {
-    flex: 1,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  profileActionButtonActive: {
-    backgroundColor: colors.accent + '18',
-  },
-  profileActionButtonText: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '700',
-  },
-  profileActionButtonTextActive: {
-    color: colors.statusOk,
-  },
-  profileTestButton: {
-    borderLeftWidth: 1,
-    borderLeftColor: colors.bgSurface,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  profileTestAllButton: {
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  profileConnectionTestResult: {
-    borderTopColor: colors.bgSurface,
-    borderTopWidth: 1,
-    fontSize: fonts.sizeSm,
-    lineHeight: 18,
-    padding: spacing.md,
-  },
-  profileResetButton: {
+  quickConnectHeader: {
     alignItems: 'center',
-    borderColor: colors.statusFail + '80',
-    borderRadius: radii.md,
-    borderWidth: 1,
-    marginBottom: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  deleteButton: {
-    borderLeftWidth: 1,
-    borderLeftColor: colors.bgSurface,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  deleteText: {
-    color: colors.statusFail,
-    fontSize: fonts.sizeSm,
-    fontWeight: '600',
-  },
-  buttonRow: {
-    gap: spacing.md,
-    marginBottom: spacing.xxl,
-  },
-  buttonRowCompact: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.md,
-    marginTop: spacing.lg,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: spacing.sm,
-    marginBottom: spacing.lg,
   },
-  modeChip: {
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+  quickConnectTitle: {
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd,
+    fontWeight: '800',
   },
-  modeChipActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  modeText: {
+  quickConnectBody: {
     color: colors.textSecondary,
     fontSize: fonts.sizeSm,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  modeTextActive: {
-    color: '#fff',
-  },
-  button: {
-    backgroundColor: colors.accent,
-    paddingVertical: spacing.lg,
-    borderRadius: radii.md,
-    alignItems: 'center',
-  },
-  secondaryButton: {
-    backgroundColor: colors.bgCardHover,
-  },
-  dangerButton: {
-    backgroundColor: colors.statusFail + '33',
-    borderColor: colors.statusFail + '70',
-    borderWidth: 1,
-  },
-  disabledButton: {
-    opacity: 0.5,
-  },
-  buttonText: {
-    color: '#fff',
-    fontSize: fonts.sizeMd,
-    fontWeight: '600',
-  },
-  compactButton: {
-    flex: 1,
-    minWidth: 140,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  connectionTestText: {
-    fontSize: fonts.sizeSm,
     lineHeight: 18,
-    marginBottom: spacing.lg,
-    marginTop: -spacing.lg,
-  },
-  connectionTestInline: {
-    marginTop: -spacing.md,
-  },
-  connectionTestOk: {
-    color: colors.statusOk,
-  },
-  connectionTestFailed: {
-    color: colors.statusFail,
-  },
-  connectionTestTesting: {
-    color: colors.statusWarn,
-  },
-  helperText: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeSm,
-    lineHeight: 18,
-    marginTop: spacing.md,
-  },
-  helperTextNoMargin: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeSm,
-    lineHeight: 18,
-  },
-  gatewayActionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
-  gatewayActionCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  gatewayActionTitle: {
-    marginBottom: spacing.xs,
   },
   pairingImportText: {
     color: colors.statusOk,
     fontSize: fonts.sizeSm,
     lineHeight: 18,
-    marginTop: spacing.md,
   },
-  advancedToggle: {
+  quickConnectButtons: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  quickBtn: {
     alignItems: 'center',
-    borderColor: colors.bgCardHover,
     borderRadius: radii.md,
-    borderWidth: 1,
-    paddingVertical: spacing.md,
+    flex: 1,
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
+    justifyContent: 'center',
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
   },
-  advancedToggleText: {
-    color: colors.textSecondary,
+  quickBtnPrimary: {
+    backgroundColor: colors.accent,
+  },
+  quickBtnSecondary: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+  },
+  quickBtnPrimaryText: {
+    color: colors.bgBase,
+    fontSize: fonts.sizeSm,
+    fontWeight: '800',
+  },
+  quickBtnSecondaryText: {
+    color: colors.textPrimary,
     fontSize: fonts.sizeSm,
     fontWeight: '700',
   },
-  statusRow: {
+  inlineAuthBlock: {
+    borderTopColor: colors.borderSubtle,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: spacing.sm,
+    paddingTop: spacing.md,
+  },
+  inlineInput: {
+    backgroundColor: colors.bgInput,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeSm + 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  inlineAuthActions: {
+    alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: spacing.xl,
+    marginTop: spacing.xs,
   },
-  statusValue: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
+  inlineLink: {
+    color: colors.accent,
+    fontSize: fonts.sizeSm,
+    fontWeight: '600',
   },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+  inlineSaveBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radii.md,
+    marginLeft: 'auto',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
+  },
+  inlineSaveText: {
+    color: colors.bgBase,
+    fontSize: fonts.sizeSm,
+    fontWeight: '800',
   },
   requiredSetupCard: {
     alignItems: 'center',
-    backgroundColor: colors.statusWarn + '14',
-    borderColor: colors.statusWarn + '88',
     borderRadius: radii.lg,
     borderWidth: 1,
     flexDirection: 'row',
     gap: spacing.md,
-    marginBottom: spacing.xl,
-    padding: spacing.md,
+    padding: spacing.lg,
   },
   requiredSetupCopy: {
     flex: 1,
+    gap: spacing.xs,
     minWidth: 0,
   },
   requiredSetupEyebrow: {
-    color: colors.statusWarn,
     fontSize: fonts.sizeXs,
     fontWeight: '800',
     letterSpacing: 0.5,
@@ -1774,195 +1416,67 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     fontSize: fonts.sizeMd,
     fontWeight: '800',
-    marginTop: spacing.xs,
   },
   requiredSetupText: {
     color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    lineHeight: 17,
-    marginTop: spacing.xs,
+    fontSize: fonts.sizeXs + 1,
+    lineHeight: 16,
   },
   requiredSetupButton: {
-    flex: 0,
-  },
-  voicePermissionCard: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCardHover,
+    backgroundColor: colors.accent,
     borderRadius: radii.md,
-    borderWidth: 1,
-    gap: spacing.sm,
-    padding: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
   },
-  voicePermissionCardNeedsAction: {
-    backgroundColor: colors.statusWarn + '14',
-    borderColor: colors.statusWarn + '88',
-  },
-  voicePermissionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
-  voicePermissionTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  voicePermissionTitle: {
-    color: colors.textPrimary,
+  requiredSetupButtonText: {
+    color: colors.bgBase,
     fontSize: fonts.sizeSm,
     fontWeight: '800',
   },
-  voicePermissionText: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    marginTop: spacing.xs,
-  },
-  voicePermissionMessage: {
-    fontSize: fonts.sizeXs,
-  },
-  voiceModelChoices: {
+  chipRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: spacing.md,
-    marginTop: spacing.lg,
+    gap: spacing.sm,
   },
-  voiceModelChoice: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCard,
-    borderRadius: radii.md,
+  prefChip: {
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.pill,
     borderWidth: 1,
-    flex: 1,
-    minWidth: 150,
-    padding: spacing.md,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm,
   },
-  voiceModelChoiceActive: {
-    backgroundColor: colors.accent + '22',
+  prefChipActive: {
+    backgroundColor: colors.accent + '24',
     borderColor: colors.accent,
   },
-  voiceModelName: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd,
+  prefChipText: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+  },
+  prefChipTextActive: {
+    color: colors.accent,
     fontWeight: '800',
   },
-  voiceModelNameActive: {
-    color: colors.accent,
-  },
-  voiceModelMeta: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    lineHeight: 16,
-    marginTop: spacing.xs,
-  },
-  voiceSectionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
-  voiceSectionTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  voiceSectionTitle: {
-    marginBottom: spacing.xs,
-  },
-  voiceSectionSubtitle: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-  },
-  voiceStatusPill: {
-    alignItems: 'center',
-    borderRadius: 999,
+  miniBadge: {
+    borderRadius: radii.pill,
     borderWidth: 1,
-    flexDirection: 'row',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 2,
   },
-  voiceStatusDot: {
-    borderRadius: 4,
-    height: 8,
-    width: 8,
-  },
-  voiceStatusText: {
+  miniBadgeText: {
     fontSize: fonts.sizeXs,
-    fontWeight: '900',
+    fontWeight: '800',
     textTransform: 'uppercase',
   },
-  voiceModelStatusCard: {
-    backgroundColor: colors.bgInput,
-    borderRadius: radii.md,
-    marginTop: spacing.lg,
-    padding: spacing.lg,
-  },
-  voiceModelStatusTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '800',
-    marginBottom: spacing.sm,
-  },
-  voiceModelStatusText: {
-    fontSize: fonts.sizeSm,
-    lineHeight: 18,
-  },
-  voiceRuntimeText: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
+  errorText: {
+    color: colors.statusFail,
+    fontSize: fonts.sizeXs + 1,
     lineHeight: 16,
-    marginTop: spacing.sm,
   },
-  voiceModelProgressTrack: {
-    backgroundColor: colors.bgCard,
-    borderRadius: 999,
-    height: 6,
-    marginTop: spacing.md,
-    overflow: 'hidden',
-  },
-  voiceModelProgressFill: {
-    backgroundColor: colors.accent,
-    borderRadius: 999,
-    height: '100%',
-  },
-  aboutCredit: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    lineHeight: 16,
-    marginTop: spacing.md,
-  },
-  aboutLinks: {
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  aboutLink: {
-    paddingVertical: spacing.xs,
-  },
-  aboutLinkText: {
-    color: colors.accent,
-    fontSize: fonts.sizeSm,
-  },
-  infoSection: {
-    marginTop: spacing.xxl,
-    paddingTop: spacing.xxl,
-    borderTopWidth: 1,
-    borderTopColor: colors.bgCard,
-  },
-  diagnosticsHeader: {
-    alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: spacing.md,
-    justifyContent: 'space-between',
-  },
-  diagnosticsCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  diagnosticsTitle: {
-    marginBottom: spacing.sm,
-  },
-  diagnosticsCards: {
-    gap: spacing.lg,
-    marginTop: spacing.lg,
+  disabledButton: {
+    opacity: 0.45,
   },
 });
 

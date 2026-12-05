@@ -58,6 +58,7 @@ import {
   formatConfigPanelRoute,
   parseConfigPanelRoute,
 } from './config-panel-url-state.js';
+import { CONFIG_SIDEBAR_POLICIES, filterConfigSidebar } from './config-search-model.js';
 
 type PoolViewMode = 'structured' | 'editor';
 type ProjectTab = ConfigProjectTab;
@@ -100,6 +101,7 @@ export class ConfigPanel extends LitElement {
   @state() private _projectLearningsError = '';
   @state() private _alphaFeaturesEnabled = getAlphaFeaturesEnabled();
   @state() private _attentionAlerts = getAttentionAlertPreferences();
+  @state() private _sidebarQuery = '';
 
   // Light DOM so Monaco CSS works
   protected override createRenderRoot() {
@@ -490,92 +492,177 @@ export class ConfigPanel extends LitElement {
   private renderSidebar() {
     const pools = this.filteredPools;
     const projects = this.filteredProjects;
+    const search = filterConfigSidebar({
+      query: this._sidebarQuery,
+      pools,
+      projects,
+      policies: CONFIG_SIDEBAR_POLICIES,
+    });
+    const matchedPolicies = new Set(search.policies.map((policy) => policy.id));
+    const showPoolsSection = !search.hasQuery || search.pools.length > 0;
+    const showProjectsSection =
+      !search.hasQuery || search.projects.length > 0 || matchedPolicies.has('maturity');
+
     return html`
       <div class="cp-sidebar">
-        <div class="cp-sidebar-section">
-          <div class="cp-sidebar-title">Pools</div>
-          ${pools.map(
-            (p) => html`
-              <button
-                class="cp-sidebar-item ${this._selection?.kind === 'pool' &&
-                (this._selection as { kind: 'pool'; machine: string }).machine === p.machine
-                  ? 'active'
-                  : ''}"
-                @click=${() => this.selectPool(p.machine)}
-              >
-                <span class="cp-item-icon">#</span>
-                <span class="cp-item-label">${p.machine}</span>
-                <span class="cp-item-badge">${p.slots.length}</span>
-              </button>
-            `,
-          )}
-        </div>
-        <div class="cp-sidebar-section">
-          <div class="cp-sidebar-title">Projects</div>
-          <button
-            class="cp-sidebar-item ${this._selection?.kind === 'maturity' ? 'active' : ''}"
-            data-testid="config-sidebar-maturity"
-            @click=${() => {
-              this.leavePoolEditor();
-              this._selection = { kind: 'maturity' };
-              this._updateHash();
+        <div class="cp-sidebar-search">
+          <input
+            type="text"
+            class="cp-sidebar-search-input"
+            data-testid="config-sidebar-search"
+            aria-label="Filter machines, slots, projects"
+            placeholder="Filter machines, slots, projects…"
+            .value=${this._sidebarQuery}
+            @input=${(event: Event) => {
+              if (event.currentTarget instanceof HTMLInputElement) {
+                this._sidebarQuery = event.currentTarget.value;
+              }
             }}
-          >
-            <span class="cp-item-icon">*</span>
-            <span class="cp-item-label">Maturity</span>
-            <span class="cp-item-badge">${projects.length}</span>
-          </button>
-          ${projects.map(
-            (p) => html`
-              <button
-                class="cp-sidebar-item ${this._selection?.kind === 'project' &&
-                (this._selection as { kind: 'project'; name: string }).name === p.name
-                  ? 'active'
-                  : ''}"
-                @click=${() => this.selectProject(p.name)}
-              >
-                <span class="cp-item-icon">@</span>
-                <span class="cp-item-label">${p.name}</span>
-              </button>
-            `,
-          )}
-        </div>
-        <div class="cp-sidebar-section">
-          <button
-            class="cp-sidebar-item ${this._selection?.kind === 'flows' ? 'active' : ''}"
-            @click=${() => {
-              this._selection = { kind: 'flows' };
-              this._updateHash();
+            @keydown=${(event: KeyboardEvent) => {
+              if (event.key === 'Escape' && this._sidebarQuery) {
+                event.preventDefault();
+                this._sidebarQuery = '';
+              }
             }}
-          >
-            <span class="cp-item-icon">/</span>
-            <span class="cp-item-label">Flows</span>
-          </button>
+          />
+          ${search.hasQuery
+            ? html`
+                <span class="cp-sidebar-search-count" data-testid="config-sidebar-search-count">
+                  ${search.totalMatches}
+                </span>
+                <button
+                  type="button"
+                  class="cp-sidebar-search-clear"
+                  data-testid="config-sidebar-search-clear"
+                  aria-label="Clear filter"
+                  title="Clear filter"
+                  @click=${() => {
+                    this._sidebarQuery = '';
+                  }}
+                >
+                  ×
+                </button>
+              `
+            : nothing}
         </div>
-        <div class="cp-sidebar-section">
-          <button
-            class="cp-sidebar-item ${this._selection?.kind === 'llm' ? 'active' : ''}"
-            @click=${() => {
-              this._selection = { kind: 'llm' };
-              this._updateHash();
-            }}
-          >
-            <span class="cp-item-icon">~</span>
-            <span class="cp-item-label">LLM</span>
-          </button>
-        </div>
-        <div class="cp-sidebar-section">
-          <button
-            class="cp-sidebar-item ${this._selection?.kind === 'settings' ? 'active' : ''}"
-            @click=${() => {
-              this._selection = { kind: 'settings' };
-              this._updateHash();
-            }}
-          >
-            <span class="cp-item-icon">s</span>
-            <span class="cp-item-label">Settings</span>
-          </button>
-        </div>
+        ${search.hasQuery && search.totalMatches === 0
+          ? html`<div class="cp-sidebar-empty" data-testid="config-sidebar-empty">
+              No matching config items
+            </div>`
+          : html`
+              ${showPoolsSection
+                ? html`
+                    <div class="cp-sidebar-section">
+                      <div class="cp-sidebar-title">Pools</div>
+                      ${search.pools.map(
+                        (p) => html`
+                          <button
+                            class="cp-sidebar-item ${this._selection?.kind === 'pool' &&
+                            this._selection.machine === p.machine
+                              ? 'active'
+                              : ''}"
+                            @click=${() => this.selectPool(p.machine)}
+                          >
+                            <span class="cp-item-icon">#</span>
+                            <span class="cp-item-label">${p.machine}</span>
+                            <span class="cp-item-badge">${p.slots.length}</span>
+                          </button>
+                        `,
+                      )}
+                    </div>
+                  `
+                : nothing}
+              ${showProjectsSection
+                ? html`
+                    <div class="cp-sidebar-section">
+                      <div class="cp-sidebar-title">Projects</div>
+                      ${matchedPolicies.has('maturity')
+                        ? html`
+                            <button
+                              class="cp-sidebar-item ${this._selection?.kind === 'maturity'
+                                ? 'active'
+                                : ''}"
+                              data-testid="config-sidebar-maturity"
+                              @click=${() => {
+                                this.leavePoolEditor();
+                                this._selection = { kind: 'maturity' };
+                                this._updateHash();
+                              }}
+                            >
+                              <span class="cp-item-icon">*</span>
+                              <span class="cp-item-label">Maturity</span>
+                              <span class="cp-item-badge">${projects.length}</span>
+                            </button>
+                          `
+                        : nothing}
+                      ${search.projects.map(
+                        (p) => html`
+                          <button
+                            class="cp-sidebar-item ${this._selection?.kind === 'project' &&
+                            this._selection.name === p.name
+                              ? 'active'
+                              : ''}"
+                            @click=${() => this.selectProject(p.name)}
+                          >
+                            <span class="cp-item-icon">@</span>
+                            <span class="cp-item-label">${p.name}</span>
+                          </button>
+                        `,
+                      )}
+                    </div>
+                  `
+                : nothing}
+              ${matchedPolicies.has('flows')
+                ? html`
+                    <div class="cp-sidebar-section">
+                      <button
+                        class="cp-sidebar-item ${this._selection?.kind === 'flows' ? 'active' : ''}"
+                        @click=${() => {
+                          this._selection = { kind: 'flows' };
+                          this._updateHash();
+                        }}
+                      >
+                        <span class="cp-item-icon">/</span>
+                        <span class="cp-item-label">Flows</span>
+                      </button>
+                    </div>
+                  `
+                : nothing}
+              ${matchedPolicies.has('llm')
+                ? html`
+                    <div class="cp-sidebar-section">
+                      <button
+                        class="cp-sidebar-item ${this._selection?.kind === 'llm' ? 'active' : ''}"
+                        @click=${() => {
+                          this._selection = { kind: 'llm' };
+                          this._updateHash();
+                        }}
+                      >
+                        <span class="cp-item-icon">~</span>
+                        <span class="cp-item-label">LLM</span>
+                      </button>
+                    </div>
+                  `
+                : nothing}
+              ${matchedPolicies.has('settings')
+                ? html`
+                    <div class="cp-sidebar-section">
+                      <button
+                        class="cp-sidebar-item ${this._selection?.kind === 'settings'
+                          ? 'active'
+                          : ''}"
+                        @click=${() => {
+                          this._selection = { kind: 'settings' };
+                          this._updateHash();
+                        }}
+                      >
+                        <span class="cp-item-icon">s</span>
+                        <span class="cp-item-label">Settings</span>
+                      </button>
+                    </div>
+                  `
+                : nothing}
+            `}
       </div>
     `;
   }

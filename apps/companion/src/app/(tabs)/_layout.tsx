@@ -68,7 +68,7 @@ export default function TabLayout() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bgBase }}>
-      {/* Every tab but Settings shows the banner, and Settings has no read-status slot. */}
+      {/* Every tab renders a ConnectionBanner directly or inside CollapsibleHeaderBar. */}
       <OfflineShown.Provider value={true}>
         <Tabs
           screenListeners={{
@@ -256,6 +256,7 @@ export default function TabLayout() {
                   color={tabIconColor(color)}
                 />
               ),
+              headerShown: false,
             }}
           />
         </Tabs>

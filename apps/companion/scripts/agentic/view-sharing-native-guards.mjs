@@ -77,7 +77,15 @@ if (mode === 'check-import') {
       let readyScreen;
       do {
         readyScreen = await snapshot();
-        if (readyScreen.nodes.some((n) => n.identifier === 'companion-screen-settings')) break;
+        if (
+          readyScreen.nodes.some(
+            (n) =>
+              n.identifier === 'companion-screen-settings' ||
+              n.identifier === 'settings-sheet-gateway',
+          )
+        ) {
+          break;
+        }
         assert(Date.now() < readinessDeadline, 'The actual Settings viewport did not mount');
         await new Promise((resolve) => setTimeout(resolve, 250));
       } while (Date.now() < readinessDeadline);
@@ -91,9 +99,17 @@ if (mode === 'check-import') {
         const field = screen.nodes.find(
           (n) => n.identifier === 'companion-command-center-url-configured-gateway',
         );
+        const gatewaySheetOpen = screen.nodes.some(
+          (n) => n.identifier === 'settings-sheet-gateway',
+        );
+        const gatewayRow = !gatewaySheetOpen
+          ? screen.nodes.find((n) => n.identifier === 'settings-row-gateway')
+          : undefined;
         const scrolls = screen.nodes.filter(
           (n) =>
-            n.identifier === 'companion-screen-settings' &&
+            (gatewaySheetOpen
+              ? n.identifier === 'settings-sheet-gateway-scroll'
+              : n.identifier === 'companion-screen-settings') &&
             /ScrollView$/.test(n.type ?? '') &&
             n.rect?.height > 200 &&
             n.rect?.width > 200 &&
@@ -109,6 +125,23 @@ if (mode === 'check-import') {
         ) {
           found = true;
           break;
+        }
+        if (
+          !field &&
+          gatewayRow?.rect &&
+          gatewayRow.rect.y >= rect.y &&
+          gatewayRow.rect.y + gatewayRow.rect.height <= rect.y + rect.height
+        ) {
+          await device.interactions.press({
+            ...selection,
+            selector: 'id="settings-row-gateway"',
+            settle: true,
+            verify: true,
+          });
+          towardsEnd = true;
+          unchanged = 0;
+          previous = '';
+          continue;
         }
         const digest = JSON.stringify(
           screen.nodes.map((n) => [n.identifier, n.label, n.value, n.rect]),
@@ -165,7 +198,13 @@ if (mode === 'check-import') {
       await save(mode, { screen, expected, realInput: true });
     } else if (mode === 'invalid-url' || mode === 'restored-url') {
       const screen = await snapshot();
-      assert(screen.nodes.some((n) => n.identifier === 'companion-screen-settings'));
+      assert(
+        screen.nodes.some(
+          (n) =>
+            n.identifier === 'companion-screen-settings' ||
+            n.identifier === 'settings-sheet-gateway',
+        ),
+      );
       const field = screen.nodes.find(
         (n) => n.identifier === 'companion-command-center-url-configured-gateway',
       );
