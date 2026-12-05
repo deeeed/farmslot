@@ -634,6 +634,29 @@ export const mediaLightboxStyles = css`
     align-self: flex-start;
     margin-bottom: 4px;
   }
+  .ml-cmp-blink-stage {
+    cursor: pointer;
+  }
+  .ml-cmp-blink-img.visible {
+    opacity: 1;
+  }
+  .ml-cmp-blink-img.hidden {
+    opacity: 0;
+  }
+  .ml-cmp-blink-badge {
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    font-weight: 800;
+    padding: 3px 10px;
+  }
+  .ml-cmp-blink-badge.before {
+    border-color: ${unsafeCSS(colors.statusWarn)}88;
+    color: ${unsafeCSS(colors.statusWarn)};
+  }
+  .ml-cmp-blink-badge.after {
+    border-color: ${unsafeCSS(colors.statusOk)}88;
+    color: ${unsafeCSS(colors.statusOk)};
+  }
 
   /* Compare: video grid */
   .ml-cmp-video-grid {

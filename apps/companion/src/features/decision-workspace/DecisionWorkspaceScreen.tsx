@@ -155,7 +155,6 @@ import { GateActions, GateReviewEntryCard } from '../gate-review/components/gate
 import { GateBlockers } from '../gate-review/components/GateBlockers';
 import { GateReviewSkeleton } from '../gate-review/components/GateReviewSkeleton';
 import { PlanningChoices } from '../planning/PlanningControls';
-import { ReviewDispatchPicker } from '../review-dispatch/ReviewDispatchPicker';
 import { ReviewHistoryPanel } from '../run-detail/components/ReviewHistoryPanel';
 import { VisualReviewEntryCard } from '../visual-review/components/VisualReviewEntryCard';
 import { ImageAnnotatorModal, useEvidenceAnnotator } from '../visual-review/use-evidence-annotator';
@@ -175,12 +174,14 @@ import {
   routeParamString,
   signalTarget,
 } from './components/decision-workspace-panels';
+import { DecisionInlineActionList, DecisionStickyDock } from './components/DecisionStickyDock';
 import {
   ResourcePostureGatePanel,
   ResourcePostureWithheldNotice,
   RunGateParkNotice,
 } from './components/ResourcePostureGatePanel';
 import { decisionWorkspaceStyles as styles } from './styles/decision-workspace.styles';
+import { deriveDecisionDockState, evaluateDecisionActions } from './decision-dock-model';
 import { useDecisionCIContext } from './use-decision-ci-context';
 
 const TONE_COLORS = {
@@ -1051,6 +1052,29 @@ export default function DecisionDetailScreen({
           ? 'slot'
           : 'none';
   const focusedArtifactPath = requestedArtifactPath || diffArtifact?.path || null;
+  const evaluatedActions = evaluateDecisionActions(presentation.actions, {
+    actionsCurrent,
+    withheldActionIds: withheldActions,
+    attestedActionId: APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION,
+    attestationValid: isValidEvidenceAttestationReason(draftState.attestationReason),
+    hasRunMeta: Boolean(decisionWithRunContext?.runMeta),
+    isReviewPosting: decision.type === 'engine_review_posting',
+    reviewPostBlocked:
+      !reviewPublication.curation ||
+      reviewPublication.disabled ||
+      reviewPublication.busy ||
+      reviewPublication.postBlocked,
+    hasSlotPicker: Boolean(slotPicker),
+    hasSelectedSlot: Boolean(slotPicker?.selectedSlotId),
+  });
+  const dockState = deriveDecisionDockState({
+    embedded,
+    resolved: Boolean(decision.resolvedAt),
+    isHumanGate: Boolean(humanGate),
+    isResultDecision: decision.payload?.kind === 'result-decision',
+    requiresInlineSlotSelection: Boolean(slotPicker && !slotPicker.selectedSlotId),
+    actions: evaluatedActions,
+  });
 
   return (
     <View style={baseStyles.container}>
@@ -1077,9 +1101,14 @@ export default function DecisionDetailScreen({
         testID="companion-screen-decision-workspace"
         collapsable={false}
         ref={scrollRef}
+        style={baseStyles.container}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: styles.scrollContent.paddingBottom + insets.bottom },
+          {
+            paddingBottom:
+              styles.scrollContent.paddingBottom +
+              (dockState.kind === 'hidden' ? insets.bottom : 0),
+          },
         ]}
       >
         <View style={[styles.headerCard, { borderLeftColor: toneColor }]}>
@@ -1978,57 +2007,13 @@ export default function DecisionDetailScreen({
                   onAction={(actionId, reason) => resolveAction(actionId, undefined, reason)}
                 />
               ) : (
-                presentation.actions.map((action) => {
-                  const disabled =
-                    !actionsCurrent ||
-                    withheldActions.has(action.id) ||
-                    (action.id === APPROVE_PUBLISH_EVIDENCE_ATTESTED_ACTION &&
-                      (!isValidEvidenceAttestationReason(draftState.attestationReason) ||
-                        !decisionWithRunContext?.runMeta)) ||
-                    (decision.type === 'engine_review_posting' &&
-                      action.id === 'post' &&
-                      (!reviewPublication.curation ||
-                        reviewPublication.disabled ||
-                        reviewPublication.busy ||
-                        reviewPublication.postBlocked ||
-                        !decisionWithRunContext?.runMeta)) ||
-                    (!!slotPicker && action.id === 'pick' && !slotPicker.selectedSlotId);
-                  if (action.id === 'request-review') {
-                    return (
-                      <ReviewDispatchPicker
-                        key={action.id}
-                        model={reviewPicker}
-                        testID="companion-gate-review"
-                        disabled={!actionsCurrent || disabled || reviewBudget?.remaining === 0}
-                        action="request-review"
-                        actionLabel={action.label}
-                        onInvoke={(actionId, payload) =>
-                          resolveAction(actionId, { reviewRequest: payload })
-                        }
-                      />
-                    );
-                  }
-                  return (
-                    <Pressable
-                      key={action.id}
-                      testID={`companion-decision-action-${action.id}`}
-                      disabled={disabled}
-                      accessibilityState={{ disabled }}
-                      style={[
-                        styles.actionButton,
-                        action.style === 'primary' && { backgroundColor: colors.accent },
-                        action.style === 'danger' && { backgroundColor: colors.statusFail },
-                        disabled && styles.actionButtonDisabled,
-                      ]}
-                      onPress={() => resolveAction(action.id)}
-                    >
-                      <Text style={styles.actionText}>{action.label}</Text>
-                      {action.description && (
-                        <Text style={styles.actionDescription}>{action.description}</Text>
-                      )}
-                    </Pressable>
-                  );
-                })
+                <DecisionInlineActionList
+                  actions={evaluatedActions}
+                  actionsCurrent={actionsCurrent}
+                  reviewBudgetRemaining={reviewBudget?.remaining}
+                  reviewPicker={reviewPicker}
+                  onResolve={(actionId, selection) => resolveAction(actionId, selection)}
+                />
               )}
             </>
           )}
@@ -2092,6 +2077,12 @@ export default function DecisionDetailScreen({
           }
         />
       </Animated.ScrollView>
+      <DecisionStickyDock
+        state={dockState}
+        bottomInset={insets.bottom}
+        onAction={(actionId) => resolveAction(actionId)}
+        onJumpToActions={() => scrollToSection('actions')}
+      />
     </View>
   );
 }

@@ -108,6 +108,17 @@ export function mediaLightboxFileTypeBadge(type: LightboxFileType): string {
   }
 }
 
+export type ImageCompareLayout = 'slider' | 'blink' | 'side-by-side';
+export type ImageCompareBlinkSide = 'before' | 'after';
+
+export function toggleBlinkCompareLayout(layout: ImageCompareLayout): ImageCompareLayout {
+  return layout === 'blink' ? 'slider' : 'blink';
+}
+
+export function toggleBlinkCompareSide(side: ImageCompareBlinkSide): ImageCompareBlinkSide {
+  return side === 'before' ? 'after' : 'before';
+}
+
 /** Verify saved publication-gate diff bytes against `reviewSnapshot.diffHash`, failing closed on mismatch. */
 export function verifyExpectedDiffBytes(
   bytes: Uint8Array,

@@ -48,6 +48,10 @@ mock.module('./BeforeAfterPreview', {
   },
 });
 
+mock.module('./EvidenceAcStoryStrip', {
+  namedExports: { EvidenceAcStoryStrip: () => null },
+});
+
 mock.module('./EvidenceReviewSkeleton', {
   namedExports: { EvidenceReviewSkeleton: () => null },
 });

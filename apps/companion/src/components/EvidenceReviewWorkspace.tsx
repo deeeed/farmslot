@@ -38,6 +38,8 @@ import type { UniversalImageTarget } from '../lib/universal-visual-feedback';
 
 import { ArtifactImage } from './ArtifactImage';
 import { BeforeAfterPreview, CompareMedia } from './BeforeAfterPreview';
+import { buildAcStoryStripModel } from './evidence-ac-strip-model';
+import { EvidenceAcStoryStrip } from './EvidenceAcStoryStrip';
 import { EvidenceReviewSkeleton } from './EvidenceReviewSkeleton';
 import { SkeletonError } from './Skeleton';
 import { useViewChoice, useViewToggle } from './view-state';
@@ -121,7 +123,7 @@ export function EvidenceReviewWorkspace({
             ? recordedEvidenceArtifactUrl(gatewayUrl, runId, evidenceModel, path)
             : artifactUrlForEntry(gatewayUrl, runId, { path, purpose: 'evidence' }),
         );
-  const [, refreshComparisons] = useState(0);
+  const [comparisonRevision, refreshComparisons] = useState(0);
   const workspaceScroll = useRef<ScrollViewInstance>(null);
   const layouts = useRef<ComparisonLayouts>({ workspace: 0, rail: 0, rows: {} });
   const focusRow = (offset: number) => {
@@ -173,10 +175,29 @@ export function EvidenceReviewWorkspace({
     }
   }, [artifactCounts, evidenceFilter]);
   const [compareIndex, setCompareIndex] = useViewChoice(viewIntegerField('compareIndex'));
+  const [activeClaimId, setActiveClaimId] = useState<string | null>(focusClaim?.claimId ?? null);
+
+  const jumpToClaim = (claimId: string) => {
+    if (!evidenceModel) return;
+    setActiveClaimId(claimId);
+    const offset = layouts.current.rows[claimId];
+    if (evidenceModel.comparisonFilter === 'all' && typeof offset === 'number') {
+      focusRow(layouts.current.rail + offset);
+      return;
+    }
+    layouts.current.pending = claimId;
+    if (evidenceModel.comparisonFilter !== 'all') {
+      evidenceModel.setComparisonFilter('all');
+      refreshComparisons((value) => value + 1);
+    } else if (typeof offset === 'number') {
+      focusRow(layouts.current.rail + offset);
+    }
+  };
 
   useEffect(() => {
     if (!focusClaim || !evidenceModel) return;
     const id = focusClaim.claimId;
+    setActiveClaimId(id);
     const offset = layouts.current.rows[id];
     if (evidenceModel.comparisonFilter === 'all' && typeof offset === 'number')
       focusRow(layouts.current.rail + offset);
@@ -186,6 +207,36 @@ export function EvidenceReviewWorkspace({
       refreshComparisons((value) => value + 1);
     }
   }, [focusClaim, evidenceModel]);
+
+  const comparisonRows = evidenceModel?.comparisonView.rows ?? [];
+  const acStoryModel = useMemo(() => {
+    void comparisonRevision;
+    if (!evidenceModel) return null;
+    const rows = evidenceModel.comparisonView.rows;
+    if (rows.length === 0) return null;
+    const judgmentRows = evidenceModel.judgmentRows(reviewer ?? null);
+    const claimRows = acceptanceClaimRows({
+      claims: rows.map((row) => row.claim),
+      judgmentRows,
+      pendingVisualClaimIds: evidenceModel.pendingVisualClaimIds,
+      recording: evidenceModel.recording,
+    });
+    const toneById = new Map(claimRows.map((entry) => [entry.id, entry.tone]));
+    return buildAcStoryStripModel(
+      rows.map((row) => ({
+        claimId: row.claim.id,
+        claimText: row.claim.text,
+        claimTone: toneById.get(row.claim.id),
+        hasBeforeAfterPair: Boolean(row.selectedBefore && row.selectedAfter),
+        hasVideoClip: Boolean(
+          row.primaryClip ||
+          [...row.before, ...row.after, ...row.review].some((media) => media.clips.length > 0),
+        ),
+        mediaCount:
+          row.before.length + row.after.length + row.review.length + row.primaryFiles.length,
+      })),
+    );
+  }, [comparisonRevision, evidenceModel, reviewer]);
 
   if (loading && !artifacts.length) return <EvidenceReviewSkeleton />;
   return (
@@ -199,6 +250,13 @@ export function EvidenceReviewWorkspace({
       }}
     >
       {error ? <SkeletonError message={error} retry={retry} /> : null}
+      {acStoryModel ? (
+        <EvidenceAcStoryStrip
+          model={acStoryModel}
+          activeClaimId={activeClaimId ?? comparisonRows[0]?.claim.id ?? null}
+          onSelectClaim={jumpToClaim}
+        />
+      ) : null}
       {evidenceModel ? (
         <View
           style={styles.railSection}
@@ -306,7 +364,7 @@ export function EvidenceReviewWorkspace({
             return (
               <View
                 key={row.claim.id}
-                style={styles.largeCard}
+                style={[styles.largeCard, activeClaimId === row.claim.id && styles.largeCardActive]}
                 onLayout={(event) => {
                   layouts.current.rows[row.claim.id] = event.nativeEvent.layout.y;
                   if (layouts.current.pending === row.claim.id) {
@@ -927,6 +985,25 @@ function LargeComparisonCard({
         authHeaders={authHeaders}
         onOpenBefore={() => onOpenVisual(pair.before.url)}
         onOpenAfter={() => onOpenVisual(pair.after.url)}
+        onAnnotateSide={
+          onAnnotateVisual
+            ? (targetSide) => {
+                const artifact = targetSide === 'before' ? pair.before : pair.after;
+                const name = targetSide === 'before' ? beforeName : afterName;
+                if (classifyArtifact(artifact) !== 'image') return;
+                onAnnotateVisual({
+                  uri: artifact.url,
+                  label: `${targetSide === 'before' ? 'Before' : 'After'} · ${name}`,
+                  artifactPath: artifact.path,
+                  runId,
+                  recipeRunId: artifact.recipeRunId,
+                  bundleDigest: artifact.bundleDigest,
+                  headers: authHeaders,
+                  sha256: artifact.sha256,
+                });
+              }
+            : undefined
+        }
         eyebrow="Visual difference"
         title={comparisonStem(pair)}
         hint="Swipe left or right"
@@ -1328,8 +1405,13 @@ const styles = StyleSheet.create({
   },
   largeCard: {
     backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.lg,
+    borderWidth: 1,
     padding: spacing.lg,
+  },
+  largeCardActive: {
+    borderColor: colors.accent,
   },
   deltaChecklist: {
     backgroundColor: colors.bgInput,

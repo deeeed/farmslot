@@ -11,6 +11,8 @@ import {
   lightboxReportArtifactResolver,
   mediaLightboxFileType,
   mediaLightboxFileTypeBadge,
+  toggleBlinkCompareLayout,
+  toggleBlinkCompareSide,
   verifyExpectedDiffBytes,
 } from './media-lightbox-model.js';
 import type { LightboxItem } from './media-lightbox-types.js';
@@ -145,4 +147,12 @@ test('verifyExpectedDiffBytes verifies saved gate diffs and fails closed on mism
     () => verifyExpectedDiffBytes(new TextEncoder().encode('tampered diff'), sha),
     /doesn't match its saved package/i,
   );
+});
+
+test('blink compare helpers switch between slider/blink layouts and flip before/after sides', () => {
+  assert.equal(toggleBlinkCompareLayout('slider'), 'blink');
+  assert.equal(toggleBlinkCompareLayout('side-by-side'), 'blink');
+  assert.equal(toggleBlinkCompareLayout('blink'), 'slider');
+  assert.equal(toggleBlinkCompareSide('before'), 'after');
+  assert.equal(toggleBlinkCompareSide('after'), 'before');
 });

@@ -6,6 +6,12 @@ export const gateReviewStyles = StyleSheet.create({
   scrollContent: { padding: spacing.xl, paddingBottom: spacing.xxxl * 2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg },
   section: { marginBottom: spacing.xl },
+  dock: {
+    backgroundColor: colors.bgSurface,
+    borderTopColor: colors.borderSubtle,
+    borderTopWidth: 1,
+    paddingTop: spacing.xs,
+  },
   sectionTitle: {
     color: colors.textSecondary,
     fontSize: fonts.sizeSm,
