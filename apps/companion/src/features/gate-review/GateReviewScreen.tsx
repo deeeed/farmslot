@@ -96,10 +96,7 @@ export function GateReviewScreen({
   return (
     <View
       testID="companion-screen-gate-review"
-      style={[
-        baseStyles.container,
-        { paddingBottom: insets.bottom, backgroundColor: palette.background },
-      ]}
+      style={[baseStyles.container, { backgroundColor: palette.background }]}
     >
       <ResourceReadStatus observation={viewModel.observation} label="run" />
       {viewModel.error ? <Text style={styles.error}>{viewModel.error}</Text> : null}
@@ -255,7 +252,7 @@ export function GateReviewScreen({
           style={styles.endMarker}
         />
       </ScrollView>
-      <View style={styles.section}>
+      <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         {viewModel.decision.payload?.kind === 'ready' &&
         viewModel.decision.payload.reviewRoundBudget?.noVerdict ? (
           <Text style={styles.muted} testID="companion-gate-review-round-budget">

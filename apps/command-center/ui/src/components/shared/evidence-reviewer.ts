@@ -28,6 +28,11 @@ import {
   evidenceReviewerTimeline,
   INSPECTION_CONTEXT_CAPTION,
 } from './evidence-reviewer-recording.js';
+import {
+  buildEvidenceReviewerStrip,
+  shouldIgnoreReviewerKeyEvent,
+  stepAdjacentClaimId,
+} from './evidence-reviewer-strip-model.js';
 import type { EvidenceReviewerView } from './evidence-reviewer-url-state.js';
 import { gatewayMediaSrc } from './gateway-media-src.js';
 import type { MediaLightbox } from './media-lightbox.js';
@@ -142,16 +147,117 @@ export class EvidenceReviewer extends LitElement {
     }
     header {
       display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.md)};
+      flex-direction: column;
+      gap: ${unsafeCSS(spacing.sm)};
       padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.lg)};
       padding-top: calc(${unsafeCSS(spacing.sm)} + env(safe-area-inset-top, 0px));
       border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
     }
-    header h2 {
+    .header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: ${unsafeCSS(spacing.md)};
+    }
+    .header-title {
       flex: 1;
+      min-width: 0;
+    }
+    header h2 {
       margin: 0;
       font-size: 13px;
+    }
+    header p {
+      margin: 2px 0 0;
+      color: ${unsafeCSS(colors.textSecondary)};
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ac-strip {
+      display: flex;
+      align-items: center;
+      gap: ${unsafeCSS(spacing.sm)};
+      min-width: 0;
+    }
+    .ac-progress {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+      background: color-mix(in srgb, currentColor 12%, transparent);
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .ac-progress[data-tone='ok'],
+    .ac-dot[data-tone='ok'] {
+      color: ${unsafeCSS(colors.statusOk)};
+    }
+    .ac-progress[data-tone='warn'],
+    .ac-dot[data-tone='warn'] {
+      color: ${unsafeCSS(colors.statusWarn)};
+    }
+    .ac-progress[data-tone='fail'],
+    .ac-dot[data-tone='fail'] {
+      color: ${unsafeCSS(colors.statusFail)};
+    }
+    .ac-progress[data-tone='muted'],
+    .ac-dot[data-tone='muted'] {
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .ac-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      min-width: 0;
+      padding-bottom: 2px;
+    }
+    .ac-pills > span {
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+    .ac-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      min-height: 28px;
+      padding: 2px 10px;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: ${unsafeCSS(colors.textSecondary)};
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .ac-pill:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)}88;
+    }
+    .ac-pill[aria-current='true'] {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+      background: ${unsafeCSS(colors.accent)}22;
+    }
+    .ac-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+    .ac-keys {
+      flex-shrink: 0;
+      color: ${unsafeCSS(colors.textMuted)};
+      font-size: 10px;
     }
     .btn {
       min-height: 36px;
@@ -753,11 +859,34 @@ export class EvidenceReviewer extends LitElement {
     this.dispatchEvent(new CustomEvent('reviewer-files', { detail: { claimId: this.claimId } }));
   }
 
-  /** Escape still leaves when no player is shown to take it (a criterion without media). */
+  /** Escape closes without a player; [ and ] step between criteria when not typing or in an overlay. */
   private onKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || this.player) return;
+    if (event.defaultPrevented) return;
+    if (event.key === 'Escape' && !this.player) {
+      event.preventDefault();
+      this.close();
+      return;
+    }
+    if (event.key !== '[' && event.key !== ']') return;
+    if (
+      this.checkStep !== null ||
+      Boolean(document.fullscreenElement) ||
+      Boolean(this.player?.shadowRoot?.fullscreenElement) ||
+      shouldIgnoreReviewerKeyEvent(event)
+    ) {
+      return;
+    }
+    const ordered = this.orderedClaims();
+    const nextId = stepAdjacentClaimId(
+      ordered.map(({ claim }) => claim.id),
+      this.claimId,
+      event.key === '[' ? -1 : 1,
+    );
+    if (!nextId) return;
+    const target = ordered.find(({ claim }) => claim.id === nextId)?.claim;
+    if (!target) return;
     event.preventDefault();
-    this.close();
+    this.chooseClaim(target);
   };
 
   connectedCallback(): void {
@@ -1032,20 +1161,65 @@ export class EvidenceReviewer extends LitElement {
       </header>`;
     const current = this.claim();
     const row = current ? this.row(current) : undefined;
+    const ordered = this.orderedClaims();
+    const toneById = new Map(
+      (this.selection.judgments?.rows ?? []).map((entry) => [entry.id, entry.tone] as const),
+    );
+    const strip = buildEvidenceReviewerStrip(
+      ordered.map(({ claim }) => claim),
+      toneById,
+    );
+    const claimById = new Map(ordered.map(({ claim }) => [claim.id, claim] as const));
     const items = this.playerItems().map((item) =>
       row && !item.caption ? { ...item, caption: acceptanceClaimLabel(row) } : item,
     );
     return html`
       <header>
-        <div>
-          <h2>Evidence review${current ? html` · ${current.id}` : nothing}</h2>
-          ${current
-            ? html`<p data-testid="evidence-review-criterion">${current.text}</p>`
-            : nothing}
+        <div class="header-top">
+          <div class="header-title">
+            <h2>Evidence review${current ? html` · ${current.id}` : nothing}</h2>
+            ${current
+              ? html`<p data-testid="evidence-review-criterion">${current.text}</p>`
+              : nothing}
+          </div>
+          <button class="btn" data-testid="evidence-review-close" @click=${() => this.close()}>
+            Close
+          </button>
         </div>
-        <button class="btn" data-testid="evidence-review-close" @click=${() => this.close()}>
-          Close
-        </button>
+        ${strip.total > 0
+          ? html`<div
+              class="ac-strip"
+              data-testid="evidence-review-ac-strip"
+              aria-label="Acceptance criteria progress"
+            >
+              <span
+                class="ac-progress"
+                data-testid="evidence-review-ac-progress"
+                data-tone=${strip.progressTone}
+              >
+                <span class="ac-dot" data-tone=${strip.progressTone}></span>
+                ${strip.progressLabel}
+              </span>
+              <div class="ac-pills" role="list">
+                ${strip.items.map((item) => {
+                  const claim = claimById.get(item.id);
+                  return html`<span role="listitem">
+                    <button
+                      class="ac-pill"
+                      data-testid=${`evidence-review-ac-pill-${item.id}`}
+                      aria-current=${item.id === this.claimId}
+                      title=${`${item.id}: ${item.text}`}
+                      @click=${() => claim && this.chooseClaim(claim)}
+                    >
+                      <span class="ac-dot" data-tone=${item.tone}></span>
+                      <span>${item.shortLabel}</span>
+                    </button>
+                  </span>`;
+                })}
+              </div>
+              <span class="ac-keys" title="Use [ and ] to switch criteria">[ / ]</span>
+            </div>`
+          : nothing}
       </header>
       <div class="body" style="--nav-width:${this.navWidth}px">
         <nav aria-label="Evidence navigation">
@@ -1072,7 +1246,7 @@ export class EvidenceReviewer extends LitElement {
           ${this.selection.recording
             ? this.renderRecordingTimeline(model, this.selection.recording.path)
             : nothing}
-          ${this.orderedClaims().map(({ claim, start }) => {
+          ${ordered.map(({ claim, start }) => {
             const selected = claim.id === this.claimId;
             return html`<button
                 class="claim"

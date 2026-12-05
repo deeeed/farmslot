@@ -4,6 +4,7 @@ import { property, state } from 'lit/decorators.js';
 import type { ArtifactKind } from '../../utils/artifact-kind.js';
 import type { MdFetchEntry } from '../../utils/markdown.js';
 
+import type { ImageCompareBlinkSide, ImageCompareLayout } from './media-lightbox-model.js';
 import type { LightboxItem, LightboxPair } from './media-lightbox-types.js';
 
 export const MD_CACHE_LIMIT = 50;
@@ -36,7 +37,8 @@ export abstract class MediaLightboxState extends LitElement {
   @state() protected _panY = 0;
   @state() protected _broken = new Set<number>();
   @state() protected _divider = 50; // percent, for image compare
-  @state() protected _imageCompareLayout: 'slider' | 'side-by-side' = 'slider';
+  @state() protected _imageCompareLayout: ImageCompareLayout = 'slider';
+  @state() protected _blinkSide: ImageCompareBlinkSide = 'before';
   @state() protected _kindFilter: ArtifactKind | 'all' = 'all';
   @state() protected _mdCacheVersion = 0; // bumped to trigger re-render when _mdCache updates
   @state() protected _videoTime = 0;

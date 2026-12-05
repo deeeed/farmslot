@@ -44,6 +44,8 @@ import {
   lightboxReportArtifactResolver,
   mediaLightboxFileType,
   mediaLightboxFileTypeBadge,
+  toggleBlinkCompareLayout,
+  toggleBlinkCompareSide,
   verifyExpectedDiffBytes,
 } from './media-lightbox-model.js';
 import {
@@ -183,6 +185,7 @@ export class MediaLightbox extends MediaLightboxState {
     ) {
       this._resetView();
       this._divider = 50;
+      this._blinkSide = 'before';
       this._appliedVideoMarker = '';
     }
     if (
@@ -292,7 +295,8 @@ export class MediaLightbox extends MediaLightboxState {
   }
 
   private _onKeyDown = (e: KeyboardEvent) => {
-    if (!this.open || (this.embedded && !this.ownsKeys && !this._fullscreen)) return;
+    if (e.defaultPrevented || !this.open || (this.embedded && !this.ownsKeys && !this._fullscreen))
+      return;
     if (
       e
         .composedPath()
@@ -327,9 +331,19 @@ export class MediaLightbox extends MediaLightboxState {
     } else if (e.key.toLowerCase() === 'c' && this.pairs.length > 0) {
       e.preventDefault();
       this._toggleMode();
+    } else if (e.key.toLowerCase() === 'b' && this.mode === 'compare') {
+      const pair = this.pairs[this.pairIndex];
+      if (!pair || pair.kind !== 'image') return;
+      e.preventDefault();
+      this._imageCompareLayout = toggleBlinkCompareLayout(this._imageCompareLayout);
     } else if (e.key === ' ' || e.code === 'Space') {
       if (this.mode === 'compare') {
         const pair = this.pairs[this.pairIndex];
+        if (pair?.kind === 'image' && this._imageCompareLayout === 'blink') {
+          e.preventDefault();
+          this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+          return;
+        }
         if (!pair || pair.kind !== 'video') return;
       } else {
         const item = this.items[this.selectedIndex];
@@ -1505,9 +1519,12 @@ export class MediaLightbox extends MediaLightboxState {
                 : nothing}
               ${hasMultiple
                 ? html`<div class="ml-count">
-                    ${this.pairIndex + 1} / ${this.pairs.length} pairs · ← → navigate · c to exit
+                    ${this.pairIndex + 1} / ${this.pairs.length} pairs · ← → navigate ·
+                    ${pair.kind === 'image' ? 'b blink · ' : ''}c to exit
                   </div>`
-                : html`<div class="ml-count">c to exit compare</div>`}
+                : html`<div class="ml-count">
+                    ${pair.kind === 'image' ? 'b blink · ' : ''}c to exit compare
+                  </div>`}
             </div>
             <div class="ml-actions">
               <button
@@ -1948,6 +1965,9 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
 
   private _renderImagePair(pair: LightboxPair) {
     const isSlider = this._imageCompareLayout === 'slider';
+    const isBlink = this._imageCompareLayout === 'blink';
+    const isSideBySide = this._imageCompareLayout === 'side-by-side';
+    const blinkBefore = this._blinkSide === 'before';
     return html`
       ${isSlider
         ? html`
@@ -1976,26 +1996,67 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
               <div class="ml-cmp-label ml-cmp-label-r">AFTER</div>
             </div>
           `
-        : html`
-            <div class="ml-cmp-image-grid">
-              <div class="ml-cmp-image-cell">
-                <div class="ml-cmp-label ml-cmp-label-static">BEFORE</div>
+        : isBlink
+          ? html`
+              <div
+                class="ml-cmp-stage ml-cmp-blink-stage"
+                data-testid="media-compare-blink-stage"
+                role="button"
+                tabindex="0"
+                aria-label=${`Blink compare showing ${this._blinkSide}. Click or press Space to toggle.`}
+                @click=${() => {
+                  this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+                }}
+                @keydown=${(e: KeyboardEvent) => {
+                  if (e.key === 'Enter' || e.key === ' ' || e.code === 'Space') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+                  }
+                }}
+              >
                 <img
-                  class="ml-cmp-img-side"
+                  class="ml-cmp-img ml-cmp-blink-img ${blinkBefore ? 'visible' : 'hidden'}"
                   src=${gatewayMediaSrc(pair.before.url)}
                   alt=${pair.before.path}
                 />
-              </div>
-              <div class="ml-cmp-image-cell">
-                <div class="ml-cmp-label ml-cmp-label-static">AFTER</div>
                 <img
-                  class="ml-cmp-img-side"
+                  class="ml-cmp-img ml-cmp-after ml-cmp-blink-img ${blinkBefore
+                    ? 'hidden'
+                    : 'visible'}"
                   src=${gatewayMediaSrc(pair.after.url)}
                   alt=${pair.after.path}
                 />
+                <div
+                  class="ml-cmp-label ml-cmp-label-l ml-cmp-blink-badge ${blinkBefore
+                    ? 'before'
+                    : 'after'}"
+                  data-testid="media-compare-blink-badge"
+                >
+                  ${blinkBefore ? 'BEFORE' : 'AFTER'}
+                </div>
               </div>
-            </div>
-          `}
+            `
+          : html`
+              <div class="ml-cmp-image-grid">
+                <div class="ml-cmp-image-cell">
+                  <div class="ml-cmp-label ml-cmp-label-static">BEFORE</div>
+                  <img
+                    class="ml-cmp-img-side"
+                    src=${gatewayMediaSrc(pair.before.url)}
+                    alt=${pair.before.path}
+                  />
+                </div>
+                <div class="ml-cmp-image-cell">
+                  <div class="ml-cmp-label ml-cmp-label-static">AFTER</div>
+                  <img
+                    class="ml-cmp-img-side"
+                    src=${gatewayMediaSrc(pair.after.url)}
+                    alt=${pair.after.path}
+                  />
+                </div>
+              </div>
+            `}
       <div class="ml-toolbar">
         <button
           class="ml-btn ${isSlider ? 'active' : ''}"
@@ -2007,7 +2068,17 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
           Slider
         </button>
         <button
-          class="ml-btn ${!isSlider ? 'active' : ''}"
+          class="ml-btn ${isBlink ? 'active' : ''}"
+          data-testid="media-compare-blink-toggle"
+          @click=${() => {
+            this._imageCompareLayout = 'blink';
+          }}
+          title="Blink compare (b to toggle, Space or click to flip)"
+        >
+          Blink
+        </button>
+        <button
+          class="ml-btn ${isSideBySide ? 'active' : ''}"
           @click=${() => {
             this._imageCompareLayout = 'side-by-side';
           }}
@@ -2043,7 +2114,19 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
                 Full Before
               </button>
             `
-          : nothing}
+          : isBlink
+            ? html`
+                <button
+                  class="ml-btn"
+                  data-testid="media-compare-blink-flip"
+                  @click=${() => {
+                    this._blinkSide = toggleBlinkCompareSide(this._blinkSide);
+                  }}
+                >
+                  Showing ${blinkBefore ? 'Before' : 'After'} (Space to flip)
+                </button>
+              `
+            : nothing}
       </div>
     `;
   }

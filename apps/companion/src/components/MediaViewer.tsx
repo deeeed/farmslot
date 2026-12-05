@@ -55,7 +55,7 @@ import {
   textPreviewChunks,
   textPreviewTotalBytes,
 } from '../lib/text-preview';
-import { colors, fonts } from '../lib/theme';
+import { colors, fonts, radii, spacing, tabularNums } from '../lib/theme';
 import {
   type LoadedVideoSource,
   observeLoadedVideoReady,
@@ -64,6 +64,7 @@ import {
   videoSourceLoadDurationMs,
 } from '../lib/video-source-load';
 
+import { ScalePressable } from './ui/ScalePressable';
 import { ArtifactImage } from './ArtifactImage';
 import { type EvidenceAcceptanceReview, EvidenceAcOverlay } from './EvidenceAcOverlay';
 import { RecordingTimeline } from './RecordingTimeline';
@@ -312,41 +313,56 @@ export function MediaViewer({
                 {currentIndex + 1}/{viewerItems.length}
               </Text>
             </View>
-            {viewerItems.length > 1 && (
-              <View style={[styles.navBar, { bottom: bottomInset + 28 }]} pointerEvents="box-none">
-                <Pressable
-                  style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
-                  disabled={currentIndex === 0}
-                  onPress={() => goToIndex(currentIndex - 1)}
-                >
-                  <Text style={styles.navText}>Prev</Text>
-                </Pressable>
-                <Pressable
-                  style={[
-                    styles.navButton,
-                    currentIndex === viewerItems.length - 1 && styles.navButtonDisabled,
-                  ]}
-                  disabled={currentIndex === viewerItems.length - 1}
-                  onPress={() => goToIndex(currentIndex + 1)}
-                >
-                  <Text style={styles.navText}>Next</Text>
-                </Pressable>
+            {(viewerItems.length > 1 || (canAnnotateCurrent && current)) && (
+              <View
+                style={[
+                  styles.bottomDock,
+                  { bottom: bottomInset + 24 },
+                  viewerItems.length <= 1 && styles.bottomDockCentered,
+                ]}
+                pointerEvents="box-none"
+              >
+                {viewerItems.length > 1 ? (
+                  <ScalePressable
+                    haptic="selection"
+                    style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
+                    disabled={currentIndex === 0}
+                    onPress={() => goToIndex(currentIndex - 1)}
+                  >
+                    <Text style={styles.navText}>Prev</Text>
+                  </ScalePressable>
+                ) : null}
+                {canAnnotateCurrent && current ? (
+                  <ScalePressable
+                    haptic="light"
+                    scaleTo={0.96}
+                    style={styles.annotatePill}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Annotate ${current.title ?? 'image'}`}
+                    onPress={() =>
+                      onAnnotate?.({ ...current, authHeaders: current.authHeaders ?? authHeaders })
+                    }
+                    testID={testID ? `${testID}-annotate` : 'companion-media-viewer-annotate'}
+                  >
+                    <Text style={styles.annotatePillText}>Annotate & Steer</Text>
+                  </ScalePressable>
+                ) : null}
+                {viewerItems.length > 1 ? (
+                  <ScalePressable
+                    haptic="selection"
+                    style={[
+                      styles.navButton,
+                      currentIndex === viewerItems.length - 1 && styles.navButtonDisabled,
+                    ]}
+                    disabled={currentIndex === viewerItems.length - 1}
+                    onPress={() => goToIndex(currentIndex + 1)}
+                  >
+                    <Text style={styles.navText}>Next</Text>
+                  </ScalePressable>
+                ) : null}
               </View>
             )}
             <View style={[styles.topActions, { top: topInset + 12 }]} pointerEvents="box-none">
-              {canAnnotateCurrent && current ? (
-                <Pressable
-                  style={styles.annotateButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Annotate ${current.title ?? 'image'}`}
-                  onPress={() =>
-                    onAnnotate?.({ ...current, authHeaders: current.authHeaders ?? authHeaders })
-                  }
-                  testID={testID ? `${testID}-annotate` : 'companion-media-viewer-annotate'}
-                >
-                  <Text style={styles.closeText}>Annotate</Text>
-                </Pressable>
-              ) : null}
               <Pressable
                 style={styles.closeButton}
                 onPress={closeViewer}
@@ -1191,7 +1207,7 @@ const styles = StyleSheet.create({
   captionBar: {
     position: 'absolute',
     left: 20,
-    right: 196,
+    right: 108,
     top: 20,
     gap: 4,
   },
@@ -1206,8 +1222,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   indexText: {
-    color: 'rgba(255,255,255,0.65)',
+    ...tabularNums,
+    color: 'rgba(255,255,255,0.72)',
     fontSize: 12,
+    fontWeight: '700',
   },
   textSlide: {
     flexGrow: 0,
@@ -1225,20 +1243,27 @@ const styles = StyleSheet.create({
     color: '#ff6b6b',
     fontSize: 12,
   },
-  navBar: {
+  bottomDock: {
     position: 'absolute',
     left: 20,
     right: 20,
-    bottom: 28,
+    bottom: 24,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  bottomDockCentered: {
+    justifyContent: 'center',
   },
   // Opaque: the recording's own text must not read through the controls.
   navButton: {
     backgroundColor: '#2a2a33',
+    borderColor: colors.borderStrong,
+    borderWidth: 1,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: 999,
+    borderRadius: radii.pill,
   },
   navButtonDisabled: {
     opacity: 0.35,
@@ -1256,17 +1281,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  annotateButton: {
+  annotatePill: {
     backgroundColor: colors.accent,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 6,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md + 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  annotatePillText: {
+    color: colors.bgBase,
+    fontSize: fonts.sizeSm + 1,
+    fontWeight: '900',
+    letterSpacing: 0.2,
   },
   closeButton: {
-    backgroundColor: 'rgba(255,255,255,0.15)',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderColor: colors.borderStrong,
+    borderWidth: 1,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: 6,
+    borderRadius: radii.pill,
   },
   closeText: {
     color: '#fff',
