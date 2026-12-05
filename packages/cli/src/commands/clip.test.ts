@@ -5,13 +5,22 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 
-import { CLIP_ARTIFACT_MAX_BYTES, CLIP_TEXT_MAX_BYTES } from '@farmslot/protocol';
+import { Command } from 'commander';
+
+import { CLIP_ARTIFACT_MAX_BYTES, CLIP_TEXT_MAX_BYTES, Methods } from '@farmslot/protocol';
 
 import {
   clipPushParams,
+  dropCliViewerUrl,
+  dropPushParams,
   gatewayHttpBaseFromWsUrl,
+  pushDropWithFallback,
   readClipStdin,
+  readDropStdin,
+  registerClipCommand,
+  registerDropCommand,
   resolveClipAttribution,
+  resolveDropAttribution,
   tmuxSessionArgs,
 } from './clip.js';
 
@@ -49,8 +58,8 @@ test('--text and --link need no stdin; a link must be one URL', () => {
     () => clipPushParams({ link: 'https://example.com', text: 'x' }, undefined),
     /--link takes no other text/,
   );
-  assert.throws(() => clipPushParams({}, undefined), /Nothing to clip/);
-  assert.throws(() => clipPushParams({}, '  \n'), /Nothing to clip/);
+  assert.throws(() => clipPushParams({}, undefined), /Nothing to drop/);
+  assert.throws(() => clipPushParams({}, '  \n'), /Nothing to drop/);
 });
 
 test('text over the byte cap fails before anything is sent', async () => {
@@ -199,4 +208,99 @@ test('gatewayHttpBaseFromWsUrl converts ws/wss gateway targets to clean HTTP(S) 
     gatewayHttpBaseFromWsUrl('wss://farm.example.test/ws/'),
     'https://farm.example.test',
   );
+});
+
+test('registerDropCommand registers canonical `drop` command with `clip` alias and exports aliases', () => {
+  assert.equal(dropPushParams, clipPushParams);
+  assert.equal(readDropStdin, readClipStdin);
+  assert.equal(resolveDropAttribution, resolveClipAttribution);
+  assert.equal(registerDropCommand, registerClipCommand);
+
+  const program = new Command();
+  registerDropCommand(program);
+  const dropCmd = program.commands.find((cmd) => cmd.name() === 'drop');
+  assert.ok(dropCmd, 'expected canonical drop command');
+  assert.deepEqual(dropCmd.aliases(), ['clip']);
+  const optionFlags = dropCmd.options.map((opt) => opt.long);
+  for (const flag of [
+    '--text',
+    '--link',
+    '--file',
+    '--label',
+    '--slug',
+    '--tag',
+    '--source',
+    '--source-kind',
+  ]) {
+    assert.ok(optionFlags.includes(flag), `expected option ${flag}`);
+  }
+});
+
+test('pushDropWithFallback uses drop.push on new gateways and falls back to clip.push on unknown method', async () => {
+  const sampleItem = {
+    id: 'drop-1',
+    kind: 'artifact' as const,
+    text: 'Farm Board',
+    slug: 'farm-board',
+    principalId: 'bot',
+    createdAt: '2026-12-05T00:00:00.000Z',
+  };
+
+  // New gateway supports drop.push -> prints canonical /drops/<slug>.
+  const modernCalls: string[] = [];
+  const modern = await pushDropWithFallback(
+    {
+      call: async <T>(method: string): Promise<T> => {
+        modernCalls.push(method);
+        return { drop: sampleItem, clip: sampleItem } as T;
+      },
+    },
+    { text: 'hi' },
+  );
+  assert.deepEqual(modernCalls, [Methods.DROP_PUSH]);
+  assert.equal(modern.usedLegacyClipPush, false);
+  assert.equal(
+    dropCliViewerUrl('wss://farm.example.test/ws', modern.item, modern.usedLegacyClipPush),
+    'https://farm.example.test/drops/farm-board',
+  );
+
+  // Older gateway rejects drop.push with METHOD_NOT_FOUND -> falls back to clip.push and /clips/<slug>.
+  const legacyCalls: string[] = [];
+  const legacy = await pushDropWithFallback(
+    {
+      call: async <T>(method: string): Promise<T> => {
+        legacyCalls.push(method);
+        if (method === Methods.DROP_PUSH) {
+          throw Object.assign(new Error('Unknown method: drop.push'), {
+            code: 'METHOD_NOT_FOUND',
+          });
+        }
+        return { clip: sampleItem } as T;
+      },
+    },
+    { text: 'hi' },
+  );
+  assert.deepEqual(legacyCalls, [Methods.DROP_PUSH, Methods.CLIP_PUSH]);
+  assert.equal(legacy.usedLegacyClipPush, true);
+  assert.equal(legacy.item.id, 'drop-1');
+  assert.equal(
+    dropCliViewerUrl('wss://farm.example.test/ws', legacy.item, legacy.usedLegacyClipPush),
+    'https://farm.example.test/clips/farm-board',
+  );
+
+  // Non-method errors (e.g. auth or validation) are never swallowed into a fallback retry.
+  const authCalls: string[] = [];
+  await assert.rejects(
+    pushDropWithFallback(
+      {
+        call: async <T>(method: string): Promise<T> => {
+          authCalls.push(method);
+          throw Object.assign(new Error('Forbidden'), { code: 'FORBIDDEN' });
+        },
+      },
+      { text: 'hi' },
+    ),
+    /Forbidden/,
+  );
+  assert.deepEqual(authCalls, [Methods.DROP_PUSH]);
 });

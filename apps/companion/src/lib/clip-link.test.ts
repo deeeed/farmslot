@@ -512,3 +512,45 @@ test('openResolvedClipLink bounds large drafts cheaply during render, queues Co-
   assert.deepEqual(externalResult, { ok: true });
   assert.deepEqual(external, ['https://play.google.com/store']);
 });
+
+test('recognizes both /drops/* and backwards-compatible /clips/* and /clipboard routes', async () => {
+  const { extractDropKeyFromUrl, resolveDropLink } = await import('./clip-link');
+
+  for (const href of [
+    'farmslot://drops',
+    'farmslot://clips',
+    'farmslot://clipboard',
+    'farmslot://view/#drops',
+    'farmslot://view/#clipboard',
+  ]) {
+    const resolved = resolveDropLink(href);
+    assert.equal(resolved?.kind, 'in-app', href);
+    if (resolved?.kind === 'in-app') {
+      assert.deepEqual(resolved.target, { kind: 'route', route: '/drops' });
+      assert.equal(resolved.subtitle, 'Farmslot · Drops');
+    }
+  }
+
+  for (const href of [
+    'farmslot://drops/farm-board',
+    'farmslot://clips/farm-board',
+    'farmslot://view/#drops/farm-board',
+    'farmslot://view/#clips/farm-board',
+  ]) {
+    const resolved = resolveDropLink(href);
+    assert.equal(resolved?.kind, 'in-app', href);
+    if (resolved?.kind === 'in-app') {
+      assert.deepEqual(resolved.target, {
+        kind: 'route',
+        route: { pathname: '/drops', params: { drop: 'farm-board' } },
+      });
+      assert.equal(resolved.subtitle, 'Farmslot · Drop farm-board');
+    }
+  }
+
+  assert.equal(extractDropKeyFromUrl('https://farm.example.test/drops/ops-board'), 'ops-board');
+  assert.equal(extractDropKeyFromUrl('https://farm.example.test/clips/ops-board'), 'ops-board');
+  assert.equal(extractDropKeyFromUrl('farmslot://drops/ops-board'), 'ops-board');
+  assert.equal(extractDropKeyFromUrl('farmslot://clips/ops-board'), 'ops-board');
+  assert.equal(extractDropKeyFromUrl('https://farm.example.test/drops/../secret'), undefined);
+});

@@ -27,7 +27,7 @@ export interface CommandPaletteItem {
   shortcut?: string;
   keywords: readonly string[];
   href: string;
-  actionId?: 'open-copilot' | 'open-afk' | 'open-clipboard' | 'open-config';
+  actionId?: 'open-copilot' | 'open-afk' | 'open-drops' | 'open-config';
 }
 
 export interface CommandPaletteBuildInput {
@@ -73,7 +73,7 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
   prs: ['prs', 'pull requests', 'github', 'reviews'],
   decisions: ['decisions', 'review', 'inbox', 'gates', 'approve'],
   runs: ['runs', 'jobs', 'pipelines', 'history'],
-  clipboard: ['clipboard', 'artifacts', 'notes', 'paste', 'share'],
+  drops: ['drops', 'drop', 'clipboard', 'clip', 'artifacts', 'boards', 'notes', 'paste', 'share'],
   intelligence: ['intelligence', 'audit', 'incidents'],
   analytics: ['analytics', 'metrics', 'spend', 'telemetry'],
   evals: ['evals', 'benchmarks', 'scores'],
@@ -96,7 +96,7 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   prs: 'Open pull requests across projects',
   decisions: 'Review inbox and pending approval gates',
   runs: 'Active and completed run pipelines',
-  clipboard: 'Shared clipboard and captured artifacts',
+  drops: 'Shared drops, live HTML boards, links, and snippets',
   intelligence: 'Incidents and quality audit feed',
   analytics: 'Fleet throughput and token analytics',
   evals: 'Evaluation cockpit and scorecards',
@@ -166,14 +166,24 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       actionId: 'open-afk',
     },
     {
-      id: 'action:open-clipboard',
+      id: 'action:open-drops',
       category: 'Quick Actions',
-      title: 'Open Clipboard',
-      subtitle: 'Browse shared clipboard items and captured artifacts',
+      title: 'Go to Drops',
+      subtitle: 'Browse shared drops, live HTML boards, links, and snippets',
       icon: '[]',
-      keywords: ['clipboard', 'artifacts', 'paste', 'notes', 'quick'],
-      href: '#clipboard',
-      actionId: 'open-clipboard',
+      keywords: [
+        'drops',
+        'drop',
+        'clipboard',
+        'clip',
+        'artifacts',
+        'boards',
+        'paste',
+        'notes',
+        'quick',
+      ],
+      href: '#drops',
+      actionId: 'open-drops',
     },
     {
       id: 'action:open-config',

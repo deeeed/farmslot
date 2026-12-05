@@ -1,73 +1,102 @@
-import { type Clip, clipArtifactShortBadge } from '@farmslot/protocol';
+import { dropArtifactShortBadge, type DropItem, dropViewerPath } from '@farmslot/protocol';
 
-export type ClipboardKindFilter = 'all' | 'artifact' | 'link' | 'text';
+export type DropKindFilter = 'all' | 'artifact' | 'link' | 'text';
+export type ClipboardKindFilter = DropKindFilter;
 
-export interface ClipboardFilterState {
-  kind: ClipboardKindFilter;
+export interface DropFilterState {
+  kind: DropKindFilter;
   source: string;
   search: string;
 }
+export type ClipboardFilterState = DropFilterState;
 
-export const CLIPBOARD_KIND_FILTERS: readonly { id: ClipboardKindFilter; label: string }[] = [
+export const DROP_KIND_FILTERS: readonly { id: DropKindFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'artifact', label: 'Artifacts' },
   { id: 'link', label: 'Links' },
   { id: 'text', label: 'Text' },
 ];
+export const CLIPBOARD_KIND_FILTERS = DROP_KIND_FILTERS;
 
-export function deriveClipboardSources(clips: readonly Clip[]): string[] {
+export function deriveDropSources(drops: readonly DropItem[]): string[] {
   const seen = new Set<string>();
   const sources: string[] = [];
-  for (const clip of clips) {
-    const source = clip.source?.trim();
+  for (const drop of drops) {
+    const source = drop.source?.trim();
     if (!source || seen.has(source)) continue;
     seen.add(source);
     sources.push(source);
   }
   return sources;
 }
+export const deriveClipboardSources = deriveDropSources;
 
-export function filterClipboardItems(
-  clips: readonly Clip[],
-  filters: ClipboardFilterState,
-): Clip[] {
+export function filterDropItems(drops: readonly DropItem[], filters: DropFilterState): DropItem[] {
   const query = filters.search.trim().toLowerCase();
   const sourceFilter = filters.source.trim();
-  return clips.filter((clip) => {
-    if (filters.kind !== 'all' && clip.kind !== filters.kind) return false;
-    if (sourceFilter && (clip.source?.trim() ?? '') !== sourceFilter) return false;
+  return drops.filter((drop) => {
+    if (filters.kind !== 'all' && drop.kind !== filters.kind) return false;
+    if (sourceFilter && (drop.source?.trim() ?? '') !== sourceFilter) return false;
     if (!query) return true;
     const haystacks = [
-      clip.label,
-      clip.text,
-      clip.source,
-      clip.sourceKind,
-      clip.slug,
-      clip.principalId,
-      clip.artifact?.fileName,
-      clip.artifact?.contentType,
-      ...(clip.tags ?? []),
+      drop.label,
+      drop.text,
+      drop.source,
+      drop.sourceKind,
+      drop.slug,
+      drop.principalId,
+      drop.artifact?.fileName,
+      drop.artifact?.contentType,
+      ...(drop.tags ?? []),
     ];
     return haystacks.some(
       (value) => typeof value === 'string' && value.toLowerCase().includes(query),
     );
   });
 }
+export const filterClipboardItems = filterDropItems;
 
-export function clipBadgeLabel(clip: Clip): string {
-  if (clip.kind === 'artifact' && clip.artifact) {
-    return clipArtifactShortBadge(clip.artifact.contentType);
+export function dropBadgeLabel(drop: DropItem): string {
+  if (drop.kind === 'artifact' && drop.artifact) {
+    return dropArtifactShortBadge(drop.artifact.contentType);
   }
-  return clip.kind === 'link' ? 'LINK' : 'TEXT';
+  return drop.kind === 'link' ? 'LINK' : 'TEXT';
 }
+export const clipBadgeLabel = dropBadgeLabel;
 
-export function formatClipBytes(bytes: number): string {
+export function formatDropBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
+export const formatClipBytes = formatDropBytes;
 
-export function isImageArtifact(clip: Clip): boolean {
-  const ct = clip.artifact?.contentType;
+export function isImageArtifact(drop: DropItem): boolean {
+  const ct = drop.artifact?.contentType;
   return ct === 'image/png' || ct === 'image/jpeg' || ct === 'image/webp';
+}
+
+/**
+ * Derive a clean, token-free shareable viewer URL for a drop artifact.
+ * Prefers the namespace confirmed by an active gateway grant (`viewerUrl` with query stripped),
+ * and otherwise matches the item's `artifact.path` namespace (`/api/clips/` → `/clips/`,
+ * `/api/drops/` → `/drops/`) so links copied against older gateways never 404.
+ */
+export function resolveDropShareViewerUrl(
+  origin: string,
+  drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
+  grantedViewerUrl?: string,
+): string {
+  if (grantedViewerUrl) {
+    try {
+      const parsed = new URL(grantedViewerUrl, origin);
+      return `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      // Fall through to path-based derivation below.
+    }
+  }
+  const viewerPath = drop.artifact?.path?.startsWith('/api/clips/')
+    ? `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`
+    : dropViewerPath(drop);
+  return `${origin.replace(/\/+$/u, '')}${viewerPath}`;
 }

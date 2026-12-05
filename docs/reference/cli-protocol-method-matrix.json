@@ -213,11 +213,12 @@
     },
     "clip.list": {
       "surface": "na",
-      "note": "Companion clipboard list."
+      "note": "Backwards-compatible alias for drop.list (Command Center and Companion Drops list)."
     },
     "clip.push": {
       "surface": "typed-command",
-      "command": "farmslot clip"
+      "command": "farmslot clip",
+      "note": "Backwards-compatible alias for drop.push (`farmslot drop`)."
     },
     "config.githubAccounts": {
       "surface": "rpc-only",
@@ -400,6 +401,14 @@
     "dispatch.queue.update": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "drop.list": {
+      "surface": "na",
+      "note": "Command Center and Companion Drops list."
+    },
+    "drop.push": {
+      "surface": "typed-command",
+      "command": "farmslot drop"
     },
     "eval.bench.comparison.get": {
       "surface": "rpc-only",

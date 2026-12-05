@@ -4,27 +4,27 @@ import { Modal, Platform, Pressable, StatusBar, StyleSheet, Text, View } from 'r
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 
-import { type Clip, clipArtifactShortBadge } from '@farmslot/protocol';
+import { dropArtifactShortBadge, type DropItem } from '@farmslot/protocol';
 
 import type { GatewayHttpAuthHeaders } from '../../lib/gateway-http-auth';
 import { colors, fonts, radii, spacing } from '../../lib/theme';
 
 import {
-  clipArtifactContentUrl,
+  dropArtifactContentUrl,
   formatArtifactBytes,
-  isAllowedClipArtifactWebViewUrl,
+  isAllowedDropArtifactWebViewUrl,
 } from './clipboard-model';
 
 export interface ClipArtifactModalProps {
-  clip: Clip | null;
+  clip: DropItem | null;
   gatewayUrl?: string;
   authHeaders?: GatewayHttpAuthHeaders;
   onClose: () => void;
-  onCopyLink?: (clip: Clip) => void;
+  onCopyLink?: (clip: DropItem) => void;
   copied?: boolean;
 }
 
-/** Fullscreen sandboxed WebView viewer for HTML, SVG, Markdown, and Image clip artifacts. */
+/** Fullscreen sandboxed WebView viewer for HTML, SVG, Markdown, and Image drop artifacts. */
 export function ClipArtifactModal({
   clip,
   gatewayUrl,
@@ -36,9 +36,9 @@ export function ClipArtifactModal({
   const insets = useSafeAreaInsets();
   if (!clip?.artifact) return null;
 
-  const contentUrl = clipArtifactContentUrl(gatewayUrl, clip);
-  const badge = clipArtifactShortBadge(clip.artifact.contentType);
-  const title = clip.label ?? clip.artifact.fileName ?? 'Artifact';
+  const contentUrl = dropArtifactContentUrl(gatewayUrl, clip);
+  const badge = dropArtifactShortBadge(clip.artifact.contentType);
+  const title = clip.label ?? clip.artifact.fileName ?? 'Drop Artifact';
   const sourceText = [clip.source ?? clip.principalId, clip.sourceKind].filter(Boolean).join(' · ');
   const hasHeaders = Boolean(authHeaders && Object.keys(authHeaders).length > 0);
   const allowScripts = clip.artifact.contentType === 'text/html';
@@ -69,7 +69,7 @@ export function ClipArtifactModal({
             <Pressable
               testID="clip-artifact-modal-copy"
               accessibilityRole="button"
-              accessibilityLabel="Copy artifact link"
+              accessibilityLabel="Copy drop link"
               style={styles.iconButton}
               onPress={() => onCopyLink(clip)}
             >
@@ -83,7 +83,7 @@ export function ClipArtifactModal({
           <Pressable
             testID="clip-artifact-modal-close"
             accessibilityRole="button"
-            accessibilityLabel="Close artifact viewer"
+            accessibilityLabel="Close drop viewer"
             style={styles.closeButton}
             onPress={onClose}
           >
@@ -102,14 +102,14 @@ export function ClipArtifactModal({
             sharedCookiesEnabled={false}
             setSupportMultipleWindows={false}
             onShouldStartLoadWithRequest={(req) =>
-              isAllowedClipArtifactWebViewUrl(req.url, contentUrl)
+              isAllowedDropArtifactWebViewUrl(req.url, contentUrl)
             }
             style={styles.webview}
           />
         ) : (
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyText}>
-              Gateway URL unavailable. Reconnect to view this artifact.
+              Gateway URL unavailable. Reconnect to view this drop.
             </Text>
           </View>
         )}
@@ -117,6 +117,7 @@ export function ClipArtifactModal({
     </Modal>
   );
 }
+export const DropArtifactModal = ClipArtifactModal;
 
 const styles = StyleSheet.create({
   container: {

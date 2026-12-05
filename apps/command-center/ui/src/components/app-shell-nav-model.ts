@@ -42,7 +42,7 @@ export type ShellRoute =
   | 'prs'
   | 'decisions'
   | 'runs'
-  | 'clipboard'
+  | 'drops'
   | 'run'
   | 'family'
   | 'run-compare'
@@ -77,7 +77,7 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'prs', icon: '&', label: 'PRs' },
   { route: 'decisions', icon: '?', label: 'Decisions' },
   { route: 'runs', icon: '@', label: 'Runs' },
-  { route: 'clipboard', icon: '[]', label: 'Clipboard' },
+  { route: 'drops', icon: '[]', label: 'Drops' },
   { route: 'intelligence', icon: 'i', label: 'Intelligence', maturity: 'alpha' },
   { route: 'analytics', icon: '^', label: 'Analytics', maturity: 'alpha' },
   { route: 'evals', icon: '$', label: 'Evals', maturity: 'alpha' },
@@ -100,7 +100,7 @@ export function normalizeShellHashPath(hashPath: string): string {
 export const SIDEBAR_WIDTH_PREF_KEY = 'farmslot:sidebar-expanded-width';
 
 /** Routes whose view owns its own scroll regions and needs a height-bounded flex content box. */
-const STACKED_CONTENT_ROUTES = new Set(['native', 'copilot', 'clipboard']);
+const STACKED_CONTENT_ROUTES = new Set(['native', 'copilot', 'drops', 'clipboard']);
 
 export function contentClassForRoute(route: string): string {
   return STACKED_CONTENT_ROUTES.has(route) ? 'fa-content fa-content--stacked' : 'fa-content';

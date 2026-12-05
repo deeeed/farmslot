@@ -137,9 +137,16 @@ function CompanionRootLayout() {
             </Stack.Protected>
             <Stack.Protected guard={farm}>
               <Stack.Screen
+                name="drops"
+                options={{
+                  title: 'Drops',
+                  headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
+                }}
+              />
+              <Stack.Screen
                 name="clipboard"
                 options={{
-                  title: 'Clipboard',
+                  title: 'Drops',
                   headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
                 }}
               />

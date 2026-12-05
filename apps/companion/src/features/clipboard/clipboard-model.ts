@@ -1,57 +1,62 @@
-import { type Clip, clipContentPath, clipViewerPath } from '@farmslot/protocol';
+import { dropContentPath, type DropItem, dropViewerPath } from '@farmslot/protocol';
 
-export type ClipboardKindFilter = 'all' | 'artifact' | 'link' | 'text';
+export type DropKindFilter = 'all' | 'artifact' | 'link' | 'text';
+export type ClipboardKindFilter = DropKindFilter;
 
-export interface ClipboardFilterState {
-  kind: ClipboardKindFilter;
+export interface DropFilterState {
+  kind: DropKindFilter;
   source: string;
   search: string;
 }
+export type ClipboardFilterState = DropFilterState;
 
-export const CLIPBOARD_KIND_FILTERS: readonly { id: ClipboardKindFilter; label: string }[] = [
+export const DROP_KIND_FILTERS: readonly { id: DropKindFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'artifact', label: 'Artifacts' },
   { id: 'link', label: 'Links' },
   { id: 'text', label: 'Text' },
 ];
+export const CLIPBOARD_KIND_FILTERS = DROP_KIND_FILTERS;
 
-/** Unique lane/session sources present on clips, preserving newest-first order. */
-export function deriveClipboardSources(clips: readonly Clip[]): string[] {
+/** Unique lane/session sources present on drops, preserving newest-first order. */
+export function deriveDropSources(drops: readonly DropItem[]): string[] {
   const seen = new Set<string>();
   const sources: string[] = [];
-  for (const clip of clips) {
-    const source = clip.source?.trim();
+  for (const drop of drops) {
+    const source = drop.source?.trim();
     if (!source || seen.has(source)) continue;
     seen.add(source);
     sources.push(source);
   }
   return sources;
 }
+export const deriveClipboardSources = deriveDropSources;
 
-/** Filter clips by kind, lane/source attribution, and case-insensitive search query. */
-export function filterClips(clips: readonly Clip[], filters: ClipboardFilterState): Clip[] {
+/** Filter drops by kind, lane/source attribution, and case-insensitive search query. */
+export function filterDrops(drops: readonly DropItem[], filters: DropFilterState): DropItem[] {
   const query = filters.search.trim().toLowerCase();
   const sourceFilter = filters.source.trim();
-  return clips.filter((clip) => {
-    if (filters.kind !== 'all' && clip.kind !== filters.kind) return false;
-    if (sourceFilter && (clip.source?.trim() ?? '') !== sourceFilter) return false;
+  return drops.filter((drop) => {
+    if (filters.kind !== 'all' && drop.kind !== filters.kind) return false;
+    if (sourceFilter && (drop.source?.trim() ?? '') !== sourceFilter) return false;
     if (!query) return true;
     const haystacks = [
-      clip.label,
-      clip.text,
-      clip.source,
-      clip.sourceKind,
-      clip.slug,
-      clip.principalId,
-      clip.artifact?.fileName,
-      clip.artifact?.contentType,
-      ...(clip.tags ?? []),
+      drop.label,
+      drop.text,
+      drop.source,
+      drop.sourceKind,
+      drop.slug,
+      drop.principalId,
+      drop.artifact?.fileName,
+      drop.artifact?.contentType,
+      ...(drop.tags ?? []),
     ];
     return haystacks.some(
       (value) => typeof value === 'string' && value.toLowerCase().includes(query),
     );
   });
 }
+export const filterClips = filterDrops;
 
 /** Convert a gateway WebSocket URL (`ws://...` or `wss://...`) into its HTTP(S) base URL. */
 export function gatewayHttpBaseFromUrl(gatewayUrl: string | null | undefined): string | undefined {
@@ -65,32 +70,66 @@ export function gatewayHttpBaseFromUrl(gatewayUrl: string | null | undefined): s
   return /^https?:\/\//i.test(httpBase) ? httpBase : undefined;
 }
 
-/** Absolute gateway viewer URL (`/clips/<slug-or-id>`) for sharing or opening externally. */
-export function clipArtifactViewerUrl(
-  gatewayUrl: string | null | undefined,
-  clip: Pick<Clip, 'id' | 'slug'>,
-): string | undefined {
-  const base = gatewayHttpBaseFromUrl(gatewayUrl);
-  if (!base) return undefined;
-  return `${base}${clipViewerPath(clip)}`;
+/** Gateway-relative viewer path matching the artifact's served namespace (`/drops/` vs legacy `/clips/`). */
+export function dropArtifactViewerPathForItem(
+  drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
+): string {
+  if (drop.artifact?.path?.startsWith('/api/clips/')) {
+    return `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`;
+  }
+  return dropViewerPath(drop);
 }
 
-/** Absolute gateway sandboxed content URL (`/api/clips/<id>/content`) for authenticated WebView loading. */
-export function clipArtifactContentUrl(
+/** Absolute gateway viewer URL (`/drops/<slug-or-id>`, or `/clips/<slug-or-id>` for legacy artifact paths) for sharing or opening externally. */
+export function dropArtifactViewerUrl(
   gatewayUrl: string | null | undefined,
-  clip: Pick<Clip, 'id' | 'artifact'>,
+  drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
 ): string | undefined {
   const base = gatewayHttpBaseFromUrl(gatewayUrl);
   if (!base) return undefined;
-  return `${base}${clipContentPath(clip)}`;
+  return `${base}${dropArtifactViewerPathForItem(drop)}`;
 }
+export const clipArtifactViewerUrl = dropArtifactViewerUrl;
+
+/** Normalize a route query parameter (`string | string[] | undefined`) to a single trimmed lookup key. */
+export function normalizeDropRouteParam(value: string | string[] | undefined): string | undefined {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const trimmed = raw?.trim();
+  return trimmed || undefined;
+}
+
+/** Resolve an artifact drop matching a deep-link `drop` route parameter by `id` or `slug`. */
+export function findRequestedArtifactDrop(
+  drops: readonly DropItem[],
+  dropParam: string | string[] | undefined,
+): DropItem | undefined {
+  const key = normalizeDropRouteParam(dropParam);
+  if (!key) return undefined;
+  return drops.find(
+    (entry) =>
+      entry.kind === 'artifact' &&
+      Boolean(entry.artifact) &&
+      (entry.id === key || entry.slug === key),
+  );
+}
+
+/** Absolute gateway sandboxed content URL (`/api/drops/<id>/content`) for authenticated WebView loading. */
+export function dropArtifactContentUrl(
+  gatewayUrl: string | null | undefined,
+  drop: Pick<DropItem, 'id' | 'artifact'>,
+): string | undefined {
+  const base = gatewayHttpBaseFromUrl(gatewayUrl);
+  if (!base) return undefined;
+  return `${base}${dropContentPath(drop)}`;
+}
+export const clipArtifactContentUrl = dropArtifactContentUrl;
 
 /**
  * Strictly allows only `about:blank` or the exact artifact content URL inside the
  * sandboxed Companion WebView, preventing navigation to external URLs, `file://`,
  * `javascript:`, or other gateway endpoints.
  */
-export function isAllowedClipArtifactWebViewUrl(url: string, expectedContentUrl: string): boolean {
+export function isAllowedDropArtifactWebViewUrl(url: string, expectedContentUrl: string): boolean {
   const trimmed = url.trim();
   if (trimmed === 'about:blank' || trimmed.startsWith('about:blank#')) return true;
   try {
@@ -102,6 +141,7 @@ export function isAllowedClipArtifactWebViewUrl(url: string, expectedContentUrl:
     return false;
   }
 }
+export const isAllowedClipArtifactWebViewUrl = isAllowedDropArtifactWebViewUrl;
 
 /** Compact byte size label for artifact cards. */
 export function formatArtifactBytes(bytes: number): string {
@@ -111,7 +151,7 @@ export function formatArtifactBytes(bytes: number): string {
 }
 
 /** Compact relative timestamp (`just now`, `5m ago`, `2h ago`, `3d ago`). */
-export function formatRelativeClipTime(iso: string, nowMs = Date.now()): string {
+export function formatRelativeDropTime(iso: string, nowMs = Date.now()): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return '';
   const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
@@ -124,3 +164,4 @@ export function formatRelativeClipTime(iso: string, nowMs = Date.now()): string 
   if (diffDays < 14) return `${diffDays}d ago`;
   return new Date(parsed).toLocaleDateString();
 }
+export const formatRelativeClipTime = formatRelativeDropTime;

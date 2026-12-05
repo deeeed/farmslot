@@ -187,7 +187,7 @@ import { registerGatewayPresence } from './security/gateway-presence.js';
 import { requireNativeProfileOwner } from './security/native-worker-owner.js';
 import { applyGatewayCors } from './security/origin.js';
 import { runWithSessionOriginator, runWithWorkOriginator } from './security/work-originator.js';
-import { isClipHttpRoute, serveClipHttpRequest } from './server/clip-http.js';
+import { isDropHttpRoute, serveDropHttpRequest } from './server/clip-http.js';
 import { initializeSources, stopSourceReconciliation } from './sources/runtime.js';
 import { onTaskProgress, onWorkerSignal, startWatchingActiveSlots } from './tasks/watcher.js';
 import { applyRunningWorkerSignalToContext } from './tasks/worker-signal-context.js';
@@ -911,10 +911,11 @@ async function main(): Promise<void> {
       );
       return;
     }
-    // Serve sandboxed clipboard artifacts: /api/clips/:idOrSlug/(content|grant) and /clips/:idOrSlug
-    if (isClipHttpRoute(req.url)) {
+    // Serve sandboxed Drops artifacts: /api/drops/:idOrSlug/(content|grant), /drops/:idOrSlug,
+    // and backwards-compatible /api/clips/:idOrSlug/(content|grant), /clips/:idOrSlug
+    if (isDropHttpRoute(req.url)) {
       recordGatewayHttpRoute('http.clip');
-      serveHttpResource(res, 'clip', () => serveClipHttpRequest(req, res, gatewayAuthRuntime));
+      serveHttpResource(res, 'clip', () => serveDropHttpRequest(req, res, gatewayAuthRuntime));
       return;
     }
     // Opt-in compressed voice dictation transcription: POST /api/voice/transcribe

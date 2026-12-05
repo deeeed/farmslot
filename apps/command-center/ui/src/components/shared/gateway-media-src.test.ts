@@ -16,6 +16,7 @@ import {
   GatewayMedia,
   GatewayMediaDocument,
   gatewayMediaHtml,
+  loadDropArtifactGrant,
   loadGatewayMedia,
   requiresGatewayMediaHeaders,
 } from './gateway-media-src.js';
@@ -343,4 +344,60 @@ test('a missing artifact settles: re-rendering its URL does not fetch it again',
   view.render(missing);
   await settle();
   assert.deepEqual(calls, ['run-1', 'run-2', 'run-1']);
+});
+
+test('loadDropArtifactGrant tries /api/drops/:id/grant first and falls back to /api/clips/:id/grant on 404', async (t) => {
+  setGatewayMemoryAuth({ token: 'service-fixture' }, 'ws://localhost:7777/ws');
+  t.after(clearGatewayMemoryAuth);
+  const endpoints: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    endpoints.push(`${init?.method ?? 'GET'} ${pathname}`);
+    if (pathname === '/api/drops/art-1/grant') {
+      return new Response('Not found', { status: 404 });
+    }
+    if (pathname === '/api/clips/art-1/grant') {
+      return new Response(
+        JSON.stringify({
+          contentUrl: '/api/clips/art-1/content?_fs_clip=tok-c',
+          viewerUrl: '/clips/farm-board?_fs_clip=tok-v',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (pathname === '/api/drops/art-2/grant') {
+      return new Response(
+        JSON.stringify({
+          contentUrl: '/api/drops/art-2/content?_fs_drop=tok-c2',
+          viewerUrl: '/drops/live-board?_fs_drop=tok-v2',
+        }),
+        { status: 201, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response('Unexpected', { status: 500 });
+  });
+
+  const controller = new AbortController();
+  const legacyGrant = await loadDropArtifactGrant(
+    { id: 'art-1', slug: 'farm-board' },
+    controller.signal,
+  );
+  assert.deepEqual(endpoints, ['POST /api/drops/art-1/grant', 'POST /api/clips/art-1/grant']);
+  assert.equal(
+    legacyGrant.contentUrl,
+    'http://localhost:7777/api/clips/art-1/content?_fs_clip=tok-c',
+  );
+  assert.equal(legacyGrant.viewerUrl, 'http://localhost:7777/clips/farm-board?_fs_clip=tok-v');
+
+  endpoints.length = 0;
+  const modernGrant = await loadDropArtifactGrant(
+    { id: 'art-2', slug: 'live-board' },
+    controller.signal,
+  );
+  assert.deepEqual(endpoints, ['POST /api/drops/art-2/grant']);
+  assert.equal(
+    modernGrant.contentUrl,
+    'http://localhost:7777/api/drops/art-2/content?_fs_drop=tok-c2',
+  );
+  assert.equal(modernGrant.viewerUrl, 'http://localhost:7777/drops/live-board?_fs_drop=tok-v2');
 });

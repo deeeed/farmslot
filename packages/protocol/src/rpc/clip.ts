@@ -1,4 +1,5 @@
-// clip.push / clip.list: copy-ready snippets, links, and sandboxed artifacts agents hand the farm's admins.
+// drop.push / drop.list (backwards-compatible aliases: clip.push / clip.list):
+// shared hub for live sandboxed HTML reports/boards, markdown specs, links, and quick text snippets.
 
 import {
   clipTextLinkParts,
@@ -8,23 +9,37 @@ import {
 } from '../client-cache/text-links.js';
 
 export { clipTextLinkParts, FARMSLOT_DEEP_LINK_SCHEMES, type FarmslotDeepLinkScheme };
+export const dropTextLinkParts = clipTextLinkParts;
 
-/** Largest clip text in UTF-8 bytes. */
-export const CLIP_TEXT_MAX_BYTES = 64 * 1024;
-/** Largest clip artifact payload in raw bytes (5 MiB). */
-export const CLIP_ARTIFACT_MAX_BYTES = 5 * 1024 * 1024;
-export const CLIP_LABEL_MAX_LENGTH = 120;
-export const CLIP_SOURCE_MAX_LENGTH = 120;
-export const CLIP_TAGS_MAX_COUNT = 8;
-export const CLIP_TAG_MAX_LENGTH = 32;
-export const CLIP_SLUG_MAX_LENGTH = 64;
-export const CLIP_FILE_NAME_MAX_LENGTH = 120;
-/** Clips the gateway keeps for the farm; older unslugged clips are evicted first. */
-export const CLIP_HISTORY_LIMIT = 50;
-/** Query parameter carrying a short-lived HMAC grant for sandboxed clip artifact delivery. */
+/** Largest drop text in UTF-8 bytes. */
+export const DROP_TEXT_MAX_BYTES = 64 * 1024;
+/** Largest drop artifact payload in raw bytes (5 MiB). */
+export const DROP_ARTIFACT_MAX_BYTES = 5 * 1024 * 1024;
+export const DROP_LABEL_MAX_LENGTH = 120;
+export const DROP_SOURCE_MAX_LENGTH = 120;
+export const DROP_TAGS_MAX_COUNT = 8;
+export const DROP_TAG_MAX_LENGTH = 32;
+export const DROP_SLUG_MAX_LENGTH = 64;
+export const DROP_FILE_NAME_MAX_LENGTH = 120;
+/** Drops the gateway keeps for the farm; older unslugged drops are evicted first. */
+export const DROP_HISTORY_LIMIT = 50;
+/** Query parameter carrying a short-lived HMAC grant for sandboxed drop artifact delivery. */
+export const DROP_GRANT_PARAM = '_fs_drop';
+/** Legacy query parameter carrying a short-lived HMAC grant for sandboxed clip artifact delivery. */
 export const CLIP_GRANT_PARAM = '_fs_clip';
 
-export const CLIP_ARTIFACT_CONTENT_TYPES = [
+// Backwards-compatible constant aliases.
+export const CLIP_TEXT_MAX_BYTES = DROP_TEXT_MAX_BYTES;
+export const CLIP_ARTIFACT_MAX_BYTES = DROP_ARTIFACT_MAX_BYTES;
+export const CLIP_LABEL_MAX_LENGTH = DROP_LABEL_MAX_LENGTH;
+export const CLIP_SOURCE_MAX_LENGTH = DROP_SOURCE_MAX_LENGTH;
+export const CLIP_TAGS_MAX_COUNT = DROP_TAGS_MAX_COUNT;
+export const CLIP_TAG_MAX_LENGTH = DROP_TAG_MAX_LENGTH;
+export const CLIP_SLUG_MAX_LENGTH = DROP_SLUG_MAX_LENGTH;
+export const CLIP_FILE_NAME_MAX_LENGTH = DROP_FILE_NAME_MAX_LENGTH;
+export const CLIP_HISTORY_LIMIT = DROP_HISTORY_LIMIT;
+
+export const DROP_ARTIFACT_CONTENT_TYPES = [
   'text/html',
   'image/svg+xml',
   'text/markdown',
@@ -33,10 +48,13 @@ export const CLIP_ARTIFACT_CONTENT_TYPES = [
   'image/webp',
 ] as const;
 
-export type ClipArtifactContentType = (typeof CLIP_ARTIFACT_CONTENT_TYPES)[number];
+export const CLIP_ARTIFACT_CONTENT_TYPES = DROP_ARTIFACT_CONTENT_TYPES;
 
-export const CLIP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
-  Record<string, ClipArtifactContentType>
+export type DropArtifactContentType = (typeof DROP_ARTIFACT_CONTENT_TYPES)[number];
+export type ClipArtifactContentType = DropArtifactContentType;
+
+export const DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
+  Record<string, DropArtifactContentType>
 > = {
   '.html': 'text/html',
   '.htm': 'text/html',
@@ -48,114 +66,147 @@ export const CLIP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE: Readonly<
   '.webp': 'image/webp',
 };
 
-export const CLIP_SOURCE_KINDS = ['tmux', 'copilot', 'worker', 'cli'] as const;
-export type ClipSourceKind = (typeof CLIP_SOURCE_KINDS)[number];
+export const CLIP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE = DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE;
 
-export type ClipVisibility = 'farm' | 'public';
+export const DROP_SOURCE_KINDS = ['tmux', 'copilot', 'worker', 'cli'] as const;
+export const CLIP_SOURCE_KINDS = DROP_SOURCE_KINDS;
+export type DropSourceKind = (typeof DROP_SOURCE_KINDS)[number];
+export type ClipSourceKind = DropSourceKind;
 
-/** `link` clips hold exactly one http(s) or Farmslot deep-link URL in `text`; `artifact` clips attach a sandboxed file served by the gateway. */
-export type ClipKind = 'text' | 'link' | 'artifact';
+export type DropVisibility = 'farm' | 'public';
+export type ClipVisibility = DropVisibility;
 
-export interface ClipArtifact {
-  contentType: ClipArtifactContentType;
+/** `link` drops hold exactly one http(s) or Farmslot deep-link URL in `text`; `artifact` drops attach a sandboxed file served by the gateway. */
+export type DropKind = 'text' | 'link' | 'artifact';
+export type ClipKind = DropKind;
+
+export interface DropArtifact {
+  contentType: DropArtifactContentType;
   fileName?: string;
   byteLength: number;
   sha256: string;
-  /** Gateway-relative authenticated content endpoint (`/api/clips/<id>/content`). */
+  /** Gateway-relative authenticated content endpoint (`/api/drops/<id>/content`, or legacy `/api/clips/<id>/content`). */
   path: string;
 }
+export type ClipArtifact = DropArtifact;
 
-export interface ClipArtifactPushInput {
+export interface DropArtifactPushInput {
   contentBase64: string;
   contentType: string;
   fileName?: string;
 }
+export type ClipArtifactPushInput = DropArtifactPushInput;
 
-export interface ClipArtifactGrant {
+export interface DropArtifactGrant {
   /** Gateway-relative sandboxed content URL with short-lived HMAC grant. */
   contentUrl: string;
   /** Gateway-relative browser viewer URL with short-lived HMAC grant. */
   viewerUrl: string;
 }
+export type ClipArtifactGrant = DropArtifactGrant;
 
-export interface Clip {
+export interface DropItem {
   id: string;
-  kind: ClipKind;
+  kind: DropKind;
   text: string;
   label?: string;
   /** The principal that pushed it. */
   principalId: string;
   /** The session or lane that pushed it, e.g. a tmux session name. */
   source?: string;
-  sourceKind?: ClipSourceKind;
+  sourceKind?: DropSourceKind;
   tags?: string[];
-  /** Stable lowercase slug for live-updating canonical clips (e.g. `farm-board`). */
+  /** Stable lowercase slug for live-updating canonical drops (e.g. `farm-board`). */
   slug?: string;
   /** Future-ready visibility scope; currently only `'farm'` is supported. */
-  visibility?: ClipVisibility;
+  visibility?: DropVisibility;
   /** Lightweight artifact metadata; raw bytes are fetched via `artifact.path`. */
-  artifact?: ClipArtifact;
+  artifact?: DropArtifact;
   createdAt: string;
   updatedAt?: string;
 }
+export type Drop = DropItem;
+export type Clip = DropItem;
 
-export interface ClipPushParams {
+export interface DropPushParams {
   text?: string;
-  kind?: ClipKind;
+  kind?: DropKind;
   label?: string;
   source?: string;
-  sourceKind?: ClipSourceKind;
+  sourceKind?: DropSourceKind;
   tags?: string[];
   slug?: string;
-  visibility?: ClipVisibility;
-  artifact?: ClipArtifactPushInput;
+  visibility?: DropVisibility;
+  artifact?: DropArtifactPushInput;
+}
+export type ClipPushParams = DropPushParams;
+
+export type DropListParams = Record<string, never>;
+export type ClipListParams = DropListParams;
+
+export interface DropPushResult {
+  drop: DropItem;
+  /** Backwards-compatible alias for `drop`. */
+  clip: DropItem;
 }
 
 export interface ClipPushResult {
   clip: Clip;
+  drop?: DropItem;
 }
 
 /** Newest first. */
+export interface DropListResult {
+  drops: DropItem[];
+}
+
+/** Newest first (legacy `clip.list` response shape). */
 export interface ClipListResult {
   clips: Clip[];
 }
 
-export interface ClipLinkTarget {
+export interface DropLinkTarget {
   kind: 'web' | 'deeplink';
   url: URL;
 }
+export type ClipLinkTarget = DropLinkTarget;
 
-const CLIP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const CLIP_TAG_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
-const CLIP_ARTIFACT_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(CLIP_ARTIFACT_CONTENT_TYPES);
-const CLIP_SOURCE_KIND_SET: ReadonlySet<string> = new Set(CLIP_SOURCE_KINDS);
+const DROP_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DROP_TAG_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const DROP_ARTIFACT_CONTENT_TYPE_SET: ReadonlySet<string> = new Set(DROP_ARTIFACT_CONTENT_TYPES);
+const DROP_SOURCE_KIND_SET: ReadonlySet<string> = new Set(DROP_SOURCE_KINDS);
 
-export function isValidClipSlug(value: string): boolean {
-  return CLIP_SLUG_RE.test(value);
+export function isValidDropSlug(value: string): boolean {
+  return DROP_SLUG_RE.test(value);
 }
+export const isValidClipSlug = isValidDropSlug;
 
-export function isValidClipTag(value: string): boolean {
-  return CLIP_TAG_RE.test(value);
+export function isValidDropTag(value: string): boolean {
+  return DROP_TAG_RE.test(value);
 }
+export const isValidClipTag = isValidDropTag;
 
-export function isClipSourceKind(value: string): value is ClipSourceKind {
-  return CLIP_SOURCE_KIND_SET.has(value);
+export function isDropSourceKind(value: string): value is DropSourceKind {
+  return DROP_SOURCE_KIND_SET.has(value);
 }
+export const isClipSourceKind = isDropSourceKind;
 
-export function isClipArtifactContentType(value: string): value is ClipArtifactContentType {
-  return CLIP_ARTIFACT_CONTENT_TYPE_SET.has(value);
+export function isDropArtifactContentType(value: string): value is DropArtifactContentType {
+  return DROP_ARTIFACT_CONTENT_TYPE_SET.has(value);
 }
+export const isClipArtifactContentType = isDropArtifactContentType;
 
-export function clipArtifactContentTypeForFileName(
+export function dropArtifactContentTypeForFileName(
   fileName: string,
-): ClipArtifactContentType | undefined {
+): DropArtifactContentType | undefined {
   const lower = fileName.trim().toLowerCase();
   const dot = lower.lastIndexOf('.');
   if (dot < 0) return undefined;
-  return CLIP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE[lower.slice(dot)];
+  return DROP_ARTIFACT_EXTENSION_TO_CONTENT_TYPE[lower.slice(dot)];
 }
+export const clipArtifactContentTypeForFileName = dropArtifactContentTypeForFileName;
 
-export function clipArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'MD' | 'IMG' {
+export function dropArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'MD' | 'IMG' {
   switch (contentType) {
     case 'text/html':
       return 'HTML';
@@ -167,16 +218,23 @@ export function clipArtifactShortBadge(contentType: string): 'HTML' | 'SVG' | 'M
       return 'IMG';
   }
 }
+export const clipArtifactShortBadge = dropArtifactShortBadge;
 
-/** Gateway-relative browser viewer route for a clip artifact. */
-export function clipViewerPath(clip: Pick<Clip, 'id' | 'slug'>): string {
-  return `/clips/${encodeURIComponent(clip.slug ?? clip.id)}`;
+/** Gateway-relative browser viewer route for a drop artifact (`/drops/<slug-or-id>`). */
+export function dropViewerPath(drop: Pick<DropItem, 'id' | 'slug'>): string {
+  return `/drops/${encodeURIComponent(drop.slug ?? drop.id)}`;
 }
 
-/** Gateway-relative sandboxed raw content route for a clip artifact. */
-export function clipContentPath(clip: Pick<Clip, 'id' | 'artifact'>): string {
-  return clip.artifact?.path ?? `/api/clips/${encodeURIComponent(clip.id)}/content`;
+/** Backwards-compatible alias returning the canonical `/drops/<slug-or-id>` viewer route. */
+export const clipViewerPath = dropViewerPath;
+
+/** Gateway-relative sandboxed raw content route for a drop artifact. */
+export function dropContentPath(drop: Pick<DropItem, 'id' | 'artifact'>): string {
+  return drop.artifact?.path ?? `/api/drops/${encodeURIComponent(drop.id)}/content`;
 }
+
+/** Backwards-compatible alias for `dropContentPath`. */
+export const clipContentPath = dropContentPath;
 
 const FARMSLOT_DEEP_LINK_PROTOCOLS: ReadonlySet<string> = new Set(
   FARMSLOT_DEEP_LINK_SCHEMES.map((scheme) => `${scheme}:`),
@@ -190,12 +248,12 @@ export function isFarmslotDeepLinkUrl(url: URL): boolean {
 }
 
 /**
- * The URL of a link clip, or undefined unless `text` is exactly one allowlisted http(s) or
+ * The URL of a link drop, or undefined unless `text` is exactly one allowlisted http(s) or
  * Farmslot deep-link address (so other schemes such as javascript:, data:, file:, mailto:,
  * tel:, or intent: are never links). Explicit Farmslot deep links bypass prose punctuation
  * trimming so `encodeURIComponent` query values ending in `!` or `.` stay valid.
  */
-export function clipLinkUrl(text: string): URL | undefined {
+export function dropLinkUrl(text: string): URL | undefined {
   const trimmed = text.trim();
   if (EXPLICIT_FARMSLOT_DEEP_LINK.test(trimmed)) {
     try {
@@ -216,13 +274,15 @@ export function clipLinkUrl(text: string): URL | undefined {
     return undefined;
   }
 }
+export const clipLinkUrl = dropLinkUrl;
 
-/** Classifies a single validated clip URL as an external web link or a Farmslot deep link. */
-export function clipLinkTarget(text: string): ClipLinkTarget | undefined {
-  const url = clipLinkUrl(text);
+/** Classifies a single validated drop URL as an external web link or a Farmslot deep link. */
+export function dropLinkTarget(text: string): DropLinkTarget | undefined {
+  const url = dropLinkUrl(text);
   if (!url) return undefined;
   return {
     kind: isFarmslotDeepLinkUrl(url) ? 'deeplink' : 'web',
     url,
   };
 }
+export const clipLinkTarget = dropLinkTarget;

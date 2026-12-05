@@ -14,16 +14,16 @@ type AdvancedRoute = {
   title: string;
   subtitle: string;
   icon: keyof typeof Ionicons.glyphMap;
-  pathname: '/(tabs)/fleet' | '/(tabs)/prs' | '/(tabs)/inbox' | '/(tabs)/copilot' | '/clipboard';
+  pathname: '/(tabs)/fleet' | '/(tabs)/prs' | '/(tabs)/inbox' | '/(tabs)/copilot' | '/drops';
 };
 
 const ADVANCED_ROUTES: AdvancedRoute[] = [
   {
-    testID: 'companion-advanced-clipboard',
-    title: 'Clipboard',
-    subtitle: 'Links and copy-ready text agents sent with farmslot clip.',
-    icon: 'clipboard-outline',
-    pathname: '/clipboard',
+    testID: 'companion-advanced-drops',
+    title: 'Drops',
+    subtitle: 'Live HTML boards, artifacts, links, and snippets sent with farmslot drop.',
+    icon: 'albums-outline',
+    pathname: '/drops',
   },
   {
     testID: 'companion-advanced-fleet',

@@ -12,6 +12,7 @@ import {
   clipArtifactViewerUrl,
   deriveClipboardSources,
   filterClips,
+  findRequestedArtifactDrop,
   isAllowedClipArtifactWebViewUrl,
 } from './clipboard-model';
 
@@ -31,6 +32,7 @@ const pushedRoutes: Href[] = [];
 const openedExternalUrls: string[] = [];
 const copiedStrings: string[] = [];
 let mockClips: Clip[] = [];
+let mockSearchParams: { drop?: string | string[] } = {};
 
 mock.module('react-native', {
   namedExports: {
@@ -129,6 +131,7 @@ mock.module('expo-linking', {
 
 mock.module('expo-router', {
   namedExports: {
+    useLocalSearchParams: () => mockSearchParams,
     useRouter: () => ({
       push: (href: Href) => pushedRoutes.push(href),
     }),
@@ -149,7 +152,14 @@ mock.module('../../hooks/useShownMarker', {
 
 mock.module('./use-clips', {
   namedExports: {
+    useDrops: () => ({ status: 'ready', data: { clips: mockClips } }),
     useClips: () => ({ status: 'ready', data: { clips: mockClips } }),
+    useDropOpenContext: () => ({
+      workspaceKey: 'ws-key-test',
+      authorityEpoch: 7,
+      gatewayUrl: 'wss://farm.example.test/ws',
+      authHeaders: { Authorization: 'Bearer secret-token' },
+    }),
     useClipOpenContext: () => ({
       workspaceKey: 'ws-key-test',
       authorityEpoch: 7,
@@ -256,7 +266,7 @@ test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and 
   assert.match(markup, /data-testid="clip-open-art-1"[^>]*>.*Open/);
   assert.match(markup, /data-testid="clip-copy-art-1"[^>]*>.*Copy link/);
 
-  // Copying artifact link copies clean viewer URL with no auth token leaked.
+  // Copying artifact link matches the artifact's served namespace (/clips/ for /api/clips/ paths) with no auth token leaked.
   pressByTestId.get('clip-copy-art-1')?.();
   await Promise.resolve();
   assert.deepEqual(copiedStrings, ['https://farm.example.test/clips/farm-board']);
@@ -340,6 +350,16 @@ test('ClipboardScreen renders artifact cards, filter pills, Open/Copy link, and 
       'pathname' in standaloneRoute,
   );
   assert.equal(standaloneRoute.pathname, '/(tabs)/copilot');
+
+  // Deep-linking with `?drop=<slug>` auto-opens the matching artifact modal cleanly.
+  mockSearchParams = { drop: 'farm-board' };
+  const deepLinkedMarkup = renderToStaticMarkup(React.createElement(ClipboardScreen));
+  assert.match(deepLinkedMarkup, /data-testid="clip-artifact-modal"/);
+  assert.match(
+    deepLinkedMarkup,
+    /data-testid="clip-artifact-webview"[^>]*src="https:\/\/farm\.example\.test\/api\/clips\/art-1\/content"/,
+  );
+  mockSearchParams = {};
 });
 
 test('clipboard-model filters by kind, source/lane, search and locks down artifact WebView navigation', () => {
@@ -405,6 +425,31 @@ test('clipboard-model filters by kind, source/lane, search and locks down artifa
   const contentUrl = clipArtifactContentUrl('wss://gw.test/ws', sample[0]!);
   assert.equal(viewerUrl, 'https://gw.test/clips/sparks-board');
   assert.equal(contentUrl, 'https://gw.test/api/clips/a1/content');
+
+  // Items with canonical /api/drops/ paths (or no explicit path) resolve to /drops/<slug>.
+  assert.equal(
+    clipArtifactViewerUrl('wss://gw.test/ws', {
+      id: 'a2',
+      slug: 'live-board',
+      artifact: {
+        contentType: 'text/html',
+        byteLength: 100,
+        sha256: 'c'.repeat(64),
+        path: '/api/drops/a2/content',
+      },
+    }),
+    'https://gw.test/drops/live-board',
+  );
+  assert.equal(
+    clipArtifactViewerUrl('wss://gw.test/ws', { id: 'a2', slug: 'live-board' }),
+    'https://gw.test/drops/live-board',
+  );
+
+  // findRequestedArtifactDrop resolves matching artifacts by id or slug and ignores non-artifacts.
+  assert.equal(findRequestedArtifactDrop(sample, 'sparks-board')?.id, 'a1');
+  assert.equal(findRequestedArtifactDrop(sample, ['a1'])?.id, 'a1');
+  assert.equal(findRequestedArtifactDrop(sample, 'l1'), undefined);
+  assert.equal(findRequestedArtifactDrop(sample, 'missing'), undefined);
 
   assert.equal(isAllowedClipArtifactWebViewUrl('about:blank', contentUrl!), true);
   assert.equal(

@@ -1,0 +1,1 @@
+- Add the `farmslot-drop` skill documenting `farmslot drop` and `/drops/<slug>` and update `farmslot-clip` as a documented backwards-compatible alias.

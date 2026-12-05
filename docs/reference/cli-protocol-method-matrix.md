@@ -90,10 +90,10 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## clip.\*
 
-| Method      | Surface       | CLI command     | TUI | Note                      |
-| ----------- | ------------- | --------------- | --- | ------------------------- |
-| `clip.push` | typed-command | `farmslot clip` |     |                           |
-| `clip.list` | na            |                 |     | Companion clipboard list. |
+| Method      | Surface       | CLI command     | TUI | Note                                                                                |
+| ----------- | ------------- | --------------- | --- | ----------------------------------------------------------------------------------- |
+| `clip.push` | typed-command | `farmslot clip` |     | Backwards-compatible alias for drop.push (`farmslot drop`).                         |
+| `clip.list` | na            |                 |     | Backwards-compatible alias for drop.list (Command Center and Companion Drops list). |
 
 ## config.\*
 
@@ -168,6 +168,13 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `dispatch.queue.removeOrphan`           | rpc-only      |                                                        |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `dispatch.queue.update`                 | rpc-only      |                                                        |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `dispatch.queue.reorder`                | rpc-only      |                                                        |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
+
+## drop.\*
+
+| Method      | Surface       | CLI command     | TUI | Note                                     |
+| ----------- | ------------- | --------------- | --- | ---------------------------------------- |
+| `drop.push` | typed-command | `farmslot drop` |     |                                          |
+| `drop.list` | na            |                 |     | Command Center and Companion Drops list. |
 
 ## eval.\*
 

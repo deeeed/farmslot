@@ -100,6 +100,8 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `dispatch.queue.removeOrphan`           | admin                |                                                                                    |
 | `dispatch.queue.reorder`                | admin                |                                                                                    |
 | `dispatch.queue.update`                 | admin                |                                                                                    |
+| `drop.list`                             | admin                |                                                                                    |
+| `drop.push`                             | admin                |                                                                                    |
 | `eval.bench.comparison.get`             | admin                |                                                                                    |
 | `eval.bench.get`                        | admin                |                                                                                    |
 | `eval.experiment.create`                | admin                |                                                                                    |

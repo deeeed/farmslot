@@ -4,11 +4,12 @@ import { directive, type Part, PartType } from 'lit/directive.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import {
-  type Clip,
   CLIP_GRANT_PARAM,
-  type ClipArtifactGrant,
-  clipContentPath,
-  clipViewerPath,
+  DROP_GRANT_PARAM,
+  type DropArtifactGrant,
+  dropContentPath,
+  type DropItem,
+  dropViewerPath,
   isRunArtifactImagePath,
   isRunEvidenceVideoArtifact,
   RUN_ARTIFACT_MEDIA_GRANT_PARAM,
@@ -150,53 +151,69 @@ async function loadContentMedia(url: string, sha256: string, signal: AbortSignal
 }
 
 /**
- * Issue short-lived signed gateway URLs for sandboxed clip artifact iframe preview
+ * Issue short-lived signed gateway URLs for sandboxed drop artifact iframe preview
  * and "Open in new tab" without putting long-lived gateway tokens in the URL.
+ * Tries canonical `POST /api/drops/:id/grant` first and falls back to legacy
+ * `POST /api/clips/:id/grant` on HTTP 404 for rolling deploys against older gateways.
  */
-export async function loadClipArtifactGrant(
-  clip: Pick<Clip, 'id' | 'slug' | 'artifact'>,
+export async function loadDropArtifactGrant(
+  drop: Pick<DropItem, 'id' | 'slug' | 'artifact'>,
   signal: AbortSignal,
-): Promise<ClipArtifactGrant> {
+): Promise<DropArtifactGrant> {
   const origin = gatewayHttpOrigin();
-  const rawContentPath = clipContentPath(clip);
-  const rawViewerPath = clipViewerPath(clip);
-  const grantEndpoint = new URL(
-    `/api/clips/${encodeURIComponent(clip.id)}/grant`,
-    origin,
-  ).toString();
-  await waitForGatewayMediaAuth(grantEndpoint, signal);
+  const rawContentPath = dropContentPath(drop);
+  const rawViewerPath = drop.artifact?.path?.startsWith('/api/clips/')
+    ? `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`
+    : dropViewerPath(drop);
+  const encodedId = encodeURIComponent(drop.id);
+  const dropGrantEndpoint = new URL(`/api/drops/${encodedId}/grant`, origin).toString();
+  await waitForGatewayMediaAuth(dropGrantEndpoint, signal);
   if (!hasGatewayMediaAuth()) {
     return {
       contentUrl: sameOriginGatewayHttpUrl(new URL(rawContentPath, origin).toString()),
       viewerUrl: sameOriginGatewayHttpUrl(new URL(rawViewerPath, origin).toString()),
     };
   }
-  const response = await gatewayHttpFetch(grantEndpoint, { method: 'POST', signal });
+  let response = await gatewayHttpFetch(dropGrantEndpoint, { method: 'POST', signal });
+  if (response.status === 404) {
+    await response.body?.cancel();
+    const legacyGrantEndpoint = new URL(`/api/clips/${encodedId}/grant`, origin).toString();
+    response = await gatewayHttpFetch(legacyGrantEndpoint, { method: 'POST', signal });
+  }
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`Could not open clip artifact (${response.status}).`);
+    throw new Error(`Could not open drop artifact (${response.status}).`);
   }
-  const grant = (await response.json()) as ClipArtifactGrant;
+  const grant = (await response.json()) as DropArtifactGrant;
   signal.throwIfAborted();
   const content = new URL(grant.contentUrl, origin);
   const viewer = new URL(grant.viewerUrl, origin);
+  const validContentPath =
+    content.pathname.startsWith('/api/drops/') || content.pathname.startsWith('/api/clips/');
+  const validViewerPath =
+    viewer.pathname.startsWith('/drops/') || viewer.pathname.startsWith('/clips/');
+  const hasContentGrant =
+    content.searchParams.has(DROP_GRANT_PARAM) || content.searchParams.has(CLIP_GRANT_PARAM);
+  const hasViewerGrant =
+    viewer.searchParams.has(DROP_GRANT_PARAM) || viewer.searchParams.has(CLIP_GRANT_PARAM);
   if (
     content.origin !== origin ||
     viewer.origin !== origin ||
-    !content.pathname.startsWith('/api/clips/') ||
-    !viewer.pathname.startsWith('/clips/') ||
-    !content.searchParams.has(CLIP_GRANT_PARAM) ||
-    !viewer.searchParams.has(CLIP_GRANT_PARAM) ||
+    !validContentPath ||
+    !validViewerPath ||
+    !hasContentGrant ||
+    !hasViewerGrant ||
     content.searchParams.has('token') ||
     viewer.searchParams.has('token')
   ) {
-    throw new Error('Gateway returned an invalid clip artifact URL.');
+    throw new Error('Gateway returned an invalid drop artifact URL.');
   }
   return {
     contentUrl: sameOriginGatewayHttpUrl(content.toString()),
     viewerUrl: sameOriginGatewayHttpUrl(viewer.toString()),
   };
 }
+export const loadClipArtifactGrant = loadDropArtifactGrant;
 
 /** The owner releases the object URL when its view closes or changes source. */
 export async function loadGatewayMedia(
