@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { ScalePressable } from '../../../components/ui/ScalePressable';
+import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import {
   formatDictationElapsed,
   LOCAL_VOICE_DICTATION_BAR_COUNT,
@@ -88,35 +89,41 @@ export function NativeVoiceDictationBar({
           </View>
         </View>
         <View style={styles.recordingActions}>
-          <Pressable
+          <ScalePressable
             testID="companion-native-voice-cancel"
             accessibilityRole="button"
             accessibilityLabel="Cancel voice dictation"
+            haptic="selection"
+            scaleTo={0.96}
             style={styles.secondaryAction}
             onPress={onCancel}
           >
             <Text style={styles.secondaryActionText}>Cancel</Text>
-          </Pressable>
+          </ScalePressable>
           <View style={styles.recordingRightActions}>
-            <Pressable
+            <ScalePressable
               testID="companion-native-voice-stop"
               accessibilityRole="button"
               accessibilityLabel="Stop and transcribe into draft"
+              haptic="selection"
+              scaleTo={0.96}
               style={styles.secondaryAction}
               onPress={onStopToDraft}
             >
               <Text style={styles.transcribeActionText}>Transcribe</Text>
-            </Pressable>
+            </ScalePressable>
             {canStopAndSend ? (
-              <Pressable
+              <ScalePressable
                 testID="companion-native-voice-stop-send"
                 accessibilityRole="button"
                 accessibilityLabel="Stop dictation and send message"
+                haptic="light"
+                scaleTo={0.96}
                 style={styles.primaryAction}
                 onPress={onStopAndSend}
               >
                 <Text style={styles.primaryActionText}>Stop & Send</Text>
-              </Pressable>
+              </ScalePressable>
             ) : null}
           </View>
         </View>
@@ -284,6 +291,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.statusFail,
   },
   timerText: {
+    ...tabularNums,
     color: colors.textPrimary,
     fontFamily: fonts.mono,
     fontSize: fonts.sizeXs,

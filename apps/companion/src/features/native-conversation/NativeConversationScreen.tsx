@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList, type FlashListRef, type ListRenderItemInfo } from '@shopify/flash-list';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -41,8 +41,10 @@ import {
 } from '@farmslot/protocol/client-cache';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { ScalePressable } from '../../components/ui/ScalePressable';
 import { useViewChoice } from '../../components/view-state';
 import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
+import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
 import {
   type ConversationArtifactItem,
   extractConversationArtifacts,
@@ -101,7 +103,9 @@ import {
   NativeContextMeterSheet,
 } from './components/NativeContextMeterSheet';
 import { NativeJumpLatestPill } from './components/NativeJumpLatestPill';
+import { NativeLiveActivityPill } from './components/NativeLiveActivityPill';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
+import { NativeQuickSteerBar } from './components/NativeQuickSteerBar';
 import { NativeQuietTurnCard } from './components/NativeQuietTurnCard';
 import { NativeRequestCard } from './components/NativeRequestCard';
 import { NativeRunProgressStrip } from './components/NativeRunProgressStrip';
@@ -112,6 +116,7 @@ import { NativePendingMessageCard, NativeTimelineCard } from './components/Nativ
 import { NativeVoiceDictationBar } from './components/NativeVoiceDictationBar';
 import { NativeWorkCard } from './components/NativeWorkCard';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
+import { buildQuickSteerChips, type QuickSteerChip } from './native-quick-steer-model';
 import { useLocalVoiceDictation } from './use-local-voice-dictation';
 import type { useNativeConversationController } from './use-native-conversation-controller';
 import { useNativeDisplayMode } from './use-native-display-mode';
@@ -156,6 +161,7 @@ export function NativeConversationScreen({
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
+  const draftInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [follow, setFollow] = useState(NATIVE_FOLLOW_LATEST);
   const viewport = useRef({ offset: 0, height: 0, content: 0 });
   const distanceFromEnd = (contentHeight: number) =>
@@ -172,10 +178,16 @@ export function NativeConversationScreen({
    * reader's own drag, ends it.
    */
   const autoScrolling = useRef(false);
-  const scrollToLatest = (contentHeight: number) => {
-    autoScrolling.current = nativeAwayFromEnd(distanceFromEnd(contentHeight));
+  const scrollToLatest = useCallback((contentHeight: number) => {
+    autoScrolling.current = nativeAwayFromEnd(
+      contentHeight - viewport.current.offset - viewport.current.height,
+    );
     void list.current?.scrollToEnd({ animated: false });
-  };
+  }, []);
+  const handleJumpToLatest = useCallback(() => {
+    setFollow(NATIVE_FOLLOW_LATEST);
+    scrollToLatest(viewport.current.content);
+  }, [scrollToLatest]);
   const watchedTools = useRef(new Set<number>());
   /** Folds the reader opened or closed, by the key of the entry that ended the turn. */
   const [foldOpen, setFoldOpen] = useViewChoice(viewToggleMapField('folds'));
@@ -729,6 +741,56 @@ export function NativeConversationScreen({
     vm.writable,
   ]);
   const transcribingDictation = voiceDictation.phase === 'transcribing';
+  const streaming = vm.session?.state === 'running';
+  const quickSteerChips = useMemo(
+    () =>
+      buildQuickSteerChips({
+        streaming,
+        hasDraft: vm.draft.trim().length > 0,
+        contextFillPercent: contextFill?.fillPercent ?? null,
+        hasActiveRun: Boolean(vm.runProgress),
+        canStop: vm.canStop,
+        voiceActive: voiceDictation.active,
+        disabled: !composerEditable || !vm.connected,
+      }),
+    [
+      streaming,
+      vm.draft,
+      contextFill?.fillPercent,
+      vm.runProgress,
+      vm.canStop,
+      voiceDictation.active,
+      composerEditable,
+      vm.connected,
+    ],
+  );
+  const handleSelectQuickSteerChip = useCallback(
+    (chip: QuickSteerChip) => {
+      if (chip.action.kind === 'stop') {
+        void actions.stop();
+        return;
+      }
+      if (slashNotice) setSlashNotice('');
+      actions.setDraft(chip.action.text);
+      if (chip.action.focus) {
+        draftInputRef.current?.focus();
+      }
+    },
+    [actions, slashNotice],
+  );
+  const handleVoiceMicPress = useCallback(() => {
+    if (voiceDictation.active) {
+      triggerSelectionHaptic();
+    } else {
+      triggerImpactLight();
+    }
+    voiceDictation.toggleDictation();
+  }, [voiceDictation]);
+  const handleVoiceMicLongPress = useCallback(() => {
+    if (voiceDictation.active || voiceDictation.micButton.disabled) return;
+    triggerImpactLight();
+    voiceDictation.toggleDictation();
+  }, [voiceDictation]);
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -1325,6 +1387,15 @@ export function NativeConversationScreen({
               {slashNotice}
             </Text>
           ) : null}
+          <NativeLiveActivityPill
+            streaming={streaming}
+            connected={vm.connected}
+            work={vm.work}
+            activeStepLabel={vm.runProgress?.activeStepLabel ?? null}
+            awayFromLatest={!follow.following}
+            onJumpLatest={handleJumpToLatest}
+          />
+          <NativeQuickSteerBar chips={quickSteerChips} onSelect={handleSelectQuickSteerChip} />
           {voiceDictation.showBar ? (
             <NativeVoiceDictationBar
               phase={voiceDictation.phase}
@@ -1383,6 +1454,7 @@ export function NativeConversationScreen({
               </Pressable>
             ) : null}
             <TextInput
+              ref={draftInputRef}
               testID="companion-native-draft"
               accessibilityLabel="Message to agent"
               multiline
@@ -1399,23 +1471,29 @@ export function NativeConversationScreen({
               }}
               onBlur={() => void actions.saveDraft()}
             />
-            <Pressable
+            <ScalePressable
               testID="companion-native-voice-dictate"
               accessibilityRole="button"
               accessibilityLabel={voiceDictation.micButton.accessibilityLabel}
-              accessibilityHint={voiceDictation.micButton.accessibilityHint}
+              accessibilityHint={
+                voiceDictation.micButton.accessibilityHint ??
+                'Tap to toggle or press and hold to start dictation'
+              }
               accessibilityState={{
                 disabled: voiceDictation.micButton.disabled,
                 selected: voiceDictation.micButton.active,
               }}
               disabled={voiceDictation.micButton.disabled}
+              scaleTo={0.94}
               style={[
                 styles.composerMicButton,
                 voiceDictation.micButton.active && styles.composerMicButtonActive,
                 voiceDictation.micButton.needsSetup && styles.composerMicButtonSetup,
                 voiceDictation.micButton.disabled && styles.disabled,
               ]}
-              onPress={voiceDictation.toggleDictation}
+              onPress={handleVoiceMicPress}
+              onLongPress={handleVoiceMicLongPress}
+              delayLongPress={250}
             >
               <Ionicons
                 name={
@@ -1434,7 +1512,7 @@ export function NativeConversationScreen({
                       : colors.accent
                 }
               />
-            </Pressable>
+            </ScalePressable>
             <View style={styles.composerActions}>
               {composer.secondaryAction ? (
                 <Pressable

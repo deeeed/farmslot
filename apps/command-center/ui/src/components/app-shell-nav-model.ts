@@ -65,7 +65,7 @@ export interface ShellNavItem {
 
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'onboarding', icon: '*', label: 'Setup' },
-  { route: 'copilot', icon: '✦', label: 'Co-Pilot', shortcut: '⌘K' },
+  { route: 'copilot', icon: '✦', label: 'Co-Pilot' },
   { route: 'fleet', icon: '#', label: 'Fleet' },
   { route: 'terminal', icon: '>', label: 'Sessions' },
   { route: 'devices', icon: '=', label: 'Devices' },
@@ -95,20 +95,6 @@ export function normalizeShellHashPath(hashPath: string): string {
   if (hashPath === 'sessions') return 'terminal';
   if (hashPath.startsWith('sessions/')) return `terminal/${hashPath.slice('sessions/'.length)}`;
   return hashPath;
-}
-
-export interface GlobalShortcutEvent {
-  key: string;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  altKey?: boolean;
-  shiftKey?: boolean;
-}
-
-/** Global Co-Pilot keyboard shortcut (`Cmd/Ctrl+K`). */
-export function isCopilotShortcutKey(event: GlobalShortcutEvent): boolean {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
-  return event.key.toLowerCase() === 'k';
 }
 
 export const SIDEBAR_WIDTH_PREF_KEY = 'farmslot:sidebar-expanded-width';

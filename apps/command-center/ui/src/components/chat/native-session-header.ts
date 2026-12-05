@@ -227,11 +227,13 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
         ? html`<button
             aria-pressed=${ctx.workspace}
             data-testid="native-workspace-toggle"
+            title="Toggle split Files / Changes drawer (⌘⇧D)"
             @click=${ctx.toggleWorkspace}
           >
             ${ctx.workspace ? 'Conversation' : 'Files / Changes'}${ctx.requestCount
               ? ` · ${ctx.requestCount} waiting`
               : ''}
+            <kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>
           </button>`
         : nothing}
       ${ctx.onCycleDisplayMode && ctx.displayMode
@@ -254,9 +256,15 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
             class="artifacts-badge"
             aria-pressed=${ctx.artifactsOpen ? 'true' : 'false'}
             data-testid="native-artifacts-toggle"
+            title=${ctx.workspaceAllowed
+              ? 'Toggle conversation artifacts drawer'
+              : 'Toggle conversation artifacts drawer (⌘⇧D)'}
             @click=${ctx.onToggleArtifacts}
           >
-            Artifacts (${ctx.artifactCount})
+            ${`Artifacts (${ctx.artifactCount})`}
+            ${!ctx.workspaceAllowed
+              ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
+              : nothing}
           </button>`
         : nothing}
       ${session && ctx.contextFill && ctx.onToggleContextPopover

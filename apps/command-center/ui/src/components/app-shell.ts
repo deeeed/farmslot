@@ -60,6 +60,7 @@ import './shared/hydrating-placeholder.js';
 import './shared/update-banner.js';
 import './shared/notification-tray.js';
 import './shared/whats-new-modal.js';
+import './shared/command-palette.js';
 import './shared/file-transfer-progress-banner.js';
 import './fleet-map/fleet-canvas.js';
 import './terminal/split-view.js';
@@ -150,6 +151,11 @@ import {
   deliverCopilotPromptToPanel,
 } from './chat/copilot-handoff-prompts.js';
 import { runStatusColor } from './runs/run-utils.js';
+import {
+  buildCommandPaletteItems,
+  type CommandPaletteItem,
+  isCommandPaletteShortcutKey,
+} from './shared/command-palette-model.js';
 import { ReadNoticeDelay } from './shared/read-notice-delay.js';
 import { heldDataIsSaved, ResourceQueryController } from './shared/resource-query-controller.js';
 import { renderRunTitle } from './shared/run-title.js';
@@ -160,7 +166,6 @@ import {
   contentClassForRoute,
   DEFAULT_SIDEBAR_WIDTH,
   indexNativeSessions,
-  isCopilotShortcutKey,
   isPinnedNativeSessionVisible,
   navItemTitle,
   normalizeShellHashPath,
@@ -267,6 +272,7 @@ export class FarmApp extends LitElement {
   });
   @state() private versionDetailsCopied = false;
   @state() private whatsNewOpen = false;
+  @state() private commandPaletteOpen = false;
   @state() private updateDismissedSha: string | null = localStorage.getItem(UPDATE_DISMISS_KEY);
   @state() private alphaEnabled = getAlphaFeaturesEnabled();
   @state() private decisionCount = 0;
@@ -827,15 +833,55 @@ export class FarmApp extends LitElement {
 
   private onGlobalKeyDown = (e: KeyboardEvent) => {
     if (gateway.workspaceAccess !== 'farm') return;
+    if (e.key === 'Escape' && this.commandPaletteOpen) {
+      e.preventDefault();
+      this.commandPaletteOpen = false;
+      return;
+    }
     if (e.key === 'Escape' && this.versionDetailsOpen) {
       this.versionDetailsOpen = false;
       return;
     }
-    if (isCopilotShortcutKey(e)) {
+    if (isCommandPaletteShortcutKey(e)) {
       e.preventDefault();
-      this.openCopilot();
+      this.commandPaletteOpen = !this.commandPaletteOpen;
     }
   };
+
+  private handleCommandPaletteSelect(item: CommandPaletteItem) {
+    this.commandPaletteOpen = false;
+    if (item.actionId === 'open-copilot') {
+      this.openCopilot();
+      return;
+    }
+    navigateHash(item.href);
+    this.parseHash();
+  }
+
+  private renderCommandPalette() {
+    const items = this.commandPaletteOpen
+      ? buildCommandPaletteItems({
+          route: this.route,
+          alphaEnabled: this.alphaEnabled,
+          runs: this.runs,
+          slots: this.fleetSlots,
+          decisionCount: this.decisionCount,
+          connection: this.connection,
+        })
+      : [];
+    return html`
+      <command-palette
+        .open=${this.commandPaletteOpen}
+        .items=${items}
+        @palette-close=${() => {
+          this.commandPaletteOpen = false;
+        }}
+        @palette-select=${(event: CustomEvent<CommandPaletteItem>) => {
+          this.handleCommandPaletteSelect(event.detail);
+        }}
+      ></command-palette>
+    `;
+  }
 
   private openCopilot() {
     navigateHash('#copilot?copilotTarget=copilot');
@@ -920,6 +966,7 @@ export class FarmApp extends LitElement {
     this.nativeNodeParam = selection.get('executionNodeId') ?? '';
     const access = this.shownWorkspaceAccess;
     if (access !== 'farm') {
+      if (this.commandPaletteOpen) this.commandPaletteOpen = false;
       if (access === 'native') {
         this.route = 'native';
         if (!location.hash || location.hash === '#' || location.hash.startsWith('#?'))
@@ -1067,6 +1114,9 @@ export class FarmApp extends LitElement {
   }
 
   private syncState(s: AppState) {
+    if (this.shownWorkspaceAccess !== 'farm' && this.commandPaletteOpen) {
+      this.commandPaletteOpen = false;
+    }
     const principalId = gateway.authenticatedPrincipalId;
     if (principalId !== this.devicesPrincipalId) {
       this.devicesPrincipalId = principalId;
@@ -2808,6 +2858,22 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         >
           ${this._sidebarExpanded ? '\u00AB' : '\u00BB'}
         </button>
+        <button
+          type="button"
+          class="fa-palette-trigger"
+          data-testid="cc-command-palette-trigger"
+          aria-label="Open Quick-Jump Command Palette (Cmd+K)"
+          title="Quick-Jump Command Palette (⌘K)"
+          @click=${() => {
+            this.commandPaletteOpen = !this.commandPaletteOpen;
+          }}
+        >
+          <span class="fa-palette-trigger-icon" aria-hidden="true">⌘</span>
+          ${this._sidebarExpanded
+            ? html`<span class="fa-palette-trigger-label">Quick jump…</span>
+                <kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
+            : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
+        </button>
         ${NAV_ITEMS.filter(
           (item) =>
             (item.route !== 'onboarding' || this.connection !== 'connected') &&
@@ -2882,6 +2948,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
       </div>
 
       ${this.renderPairingPanel()} ${this.renderVersionDetailsModal()} ${this.renderWhatsNewModal()}
+      ${this.renderCommandPalette()}
     `;
   }
 }

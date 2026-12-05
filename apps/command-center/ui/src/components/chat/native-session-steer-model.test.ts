@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  buildNativeSessionSteerChips,
+  isSplitDrawerShortcutKey,
+  NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT,
+} from './native-session-steer-model.js';
+
+test('isSplitDrawerShortcutKey matches Cmd+Shift+D and Ctrl+Shift+D only', () => {
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true }), false);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', shiftKey: true }), false);
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true, altKey: true }),
+    false,
+  );
+  assert.equal(isSplitDrawerShortcutKey({ key: 'k', metaKey: true, shiftKey: true }), false);
+});
+
+test('buildNativeSessionSteerChips hides when disabled, typing, or recording voice', () => {
+  assert.deepEqual(
+    buildNativeSessionSteerChips({
+      busy: false,
+      hasDraft: true,
+      contextFillPercent: 88,
+      disabled: false,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    buildNativeSessionSteerChips({
+      busy: true,
+      hasDraft: false,
+      contextFillPercent: 88,
+      disabled: true,
+    }),
+    [],
+  );
+  assert.deepEqual(
+    buildNativeSessionSteerChips({
+      busy: false,
+      hasDraft: false,
+      contextFillPercent: null,
+      disabled: false,
+      voiceActive: true,
+    }),
+    [],
+  );
+});
+
+test('buildNativeSessionSteerChips returns busy chips and adds Compact at >= 75%', () => {
+  const busyLow = buildNativeSessionSteerChips({
+    busy: true,
+    hasDraft: false,
+    contextFillPercent: NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT - 1,
+    disabled: false,
+  });
+  assert.deepEqual(
+    busyLow.map((c) => c.label),
+    ['Status?', 'Steer…'],
+  );
+  assert.equal(busyLow[1]?.prompt, 'Quick steer: ');
+  assert.equal(busyLow[1]?.tone, 'accent');
+
+  const busyHigh = buildNativeSessionSteerChips({
+    busy: true,
+    hasDraft: false,
+    contextFillPercent: NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT,
+    disabled: false,
+  });
+  assert.deepEqual(
+    busyHigh.map((c) => ({ label: c.label, tone: c.tone })),
+    [
+      { label: 'Status?', tone: 'default' },
+      { label: 'Steer…', tone: 'accent' },
+      { label: 'Compact', tone: 'warn' },
+    ],
+  );
+  assert.equal(busyHigh[2]?.prompt, '/compact ');
+});
+
+test('buildNativeSessionSteerChips returns idle chips and prepends Compact at >= 75%', () => {
+  const idleLow = buildNativeSessionSteerChips({
+    busy: false,
+    hasDraft: false,
+    contextFillPercent: 40,
+    disabled: false,
+  });
+  assert.deepEqual(
+    idleLow.map((c) => c.label),
+    ['Summarize diff', 'Run checks'],
+  );
+
+  const idleHigh = buildNativeSessionSteerChips({
+    busy: false,
+    hasDraft: false,
+    contextFillPercent: 92,
+    disabled: false,
+  });
+  assert.deepEqual(
+    idleHigh.map((c) => c.label),
+    ['Compact', 'Summarize diff', 'Run checks'],
+  );
+  assert.equal(idleHigh[0]?.tone, 'warn');
+});

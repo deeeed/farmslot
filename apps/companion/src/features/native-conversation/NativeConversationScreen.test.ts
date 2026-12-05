@@ -1063,3 +1063,54 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
     'Add notes to draft',
   );
 });
+
+test('composer renders quick-steer chips and live activity pill contextually and hides chips when typing', async () => {
+  const drafts: string[] = [];
+  let stopCalls = 0;
+
+  const idleMarkup = await renderConversation(
+    'idle',
+    { draft: '' },
+    {
+      actions: {
+        setDraft: (value) => drafts.push(value),
+      },
+    },
+  );
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-bar"/);
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-summarize-diff"/);
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-run-checks"/);
+  assert.doesNotMatch(idleMarkup, /data-testid="companion-native-live-activity-pill"/);
+
+  pressHandlers.get('companion-native-quick-steer-chip-summarize-diff')?.();
+  assert.equal(drafts.length, 1);
+  assert.match(drafts[0]!, /Summarize the current diff/);
+
+  const typingMarkup = await renderConversation('idle', { draft: 'Working on a message' });
+  assert.doesNotMatch(typingMarkup, /data-testid="companion-native-quick-steer-bar"/);
+
+  const runningMarkup = await renderConversation(
+    'running',
+    {
+      draft: '',
+      canStop: true,
+      work: { since: Date.now() - 14_000, tool: 'Run yarn test' },
+    },
+    {
+      actions: {
+        stop: async () => {
+          stopCalls += 1;
+        },
+      },
+    },
+  );
+  assert.match(runningMarkup, /data-testid="companion-native-live-activity-pill"/);
+  assert.match(runningMarkup, /Run yarn test/);
+  assert.match(runningMarkup, /data-testid="companion-native-live-activity-elapsed"/);
+  assert.match(runningMarkup, /data-testid="companion-native-quick-steer-chip-status"/);
+  assert.match(runningMarkup, /data-testid="companion-native-quick-steer-chip-steer"/);
+  assert.match(runningMarkup, /data-testid="companion-native-quick-steer-chip-stop"/);
+
+  pressHandlers.get('companion-native-quick-steer-chip-stop')?.();
+  assert.equal(stopCalls, 1);
+});
