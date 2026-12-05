@@ -73,13 +73,21 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   const categories = new Set(items.map((item) => item.category));
   assert.deepEqual([...categories], ['Quick Actions', 'Navigation', 'Active Runs', 'Slots']);
 
-  // Quick actions include Co-Pilot (without stale Cmd+K label), AFK Mode, Clipboard, Config
+  // Quick actions include Co-Pilot (without stale Cmd+K label), AFK Mode, Drops, Config
   const quickActions = items.filter((i) => i.category === 'Quick Actions');
   assert.deepEqual(
     quickActions.map((i) => i.title),
-    ['Open Co-Pilot', 'Open AFK Mode', 'Open Clipboard', 'Open Config'],
+    ['Open Co-Pilot', 'Open AFK Mode', 'Go to Drops', 'Open Config'],
   );
   assert.equal(quickActions[0]?.shortcut, undefined);
+  assert.equal(quickActions[2]?.href, '#drops');
+  assert.ok(quickActions[2]?.keywords.includes('clipboard'));
+  assert.ok(quickActions[2]?.keywords.includes('clip'));
+  const dropsNav = items.find((i) => i.id === 'nav:drops');
+  assert.equal(dropsNav?.title, 'Drops');
+  assert.equal(dropsNav?.href, '#drops');
+  assert.ok(dropsNav?.keywords.includes('clipboard'));
+  assert.ok(dropsNav?.keywords.includes('clip'));
 
   // Alpha routes hidden when alphaEnabled is false
   assert.equal(

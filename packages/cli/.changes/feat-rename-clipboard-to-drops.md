@@ -1,0 +1,1 @@
+- Promote `farmslot drop` as the primary CLI command (with automatic `clip.push` fallback against older gateways and `INVALID_DROP` error code) printing canonical `/drops/<slug>` URLs while keeping `farmslot clip` as a full backwards-compatible CLI alias.

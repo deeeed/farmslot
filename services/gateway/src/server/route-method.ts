@@ -339,7 +339,7 @@ import {
   chatSessions,
   chatSessionsBulkDelete,
 } from '../methods/chat.js';
-import { clipList, clipPush } from '../methods/clip.js';
+import { clipList, clipPush, dropList, dropPush } from '../methods/clip.js';
 import {
   configGitHubAccounts,
   configPool,
@@ -970,6 +970,10 @@ async function routeAuthorizedMethod(
       return runnerVisibleModelsGet(p);
     case Methods.RUNNER_VISIBLE_MODELS_SET:
       return runnerVisibleModelsSet(p);
+    case Methods.DROP_PUSH:
+      return dropPush(authorizeGatewayMethod(authRuntime, state, method), params);
+    case Methods.DROP_LIST:
+      return dropList();
     case Methods.CLIP_PUSH:
       return clipPush(authorizeGatewayMethod(authRuntime, state, method), params);
     case Methods.CLIP_LIST:

@@ -5,6 +5,7 @@ import { resourceQuery } from '../src/client-cache/registry.js';
 import { clipTextLinkParts, textLinkParts } from '../src/client-cache/text-links.js';
 import {
   CLIP_ARTIFACT_MAX_BYTES,
+  CLIP_GRANT_PARAM,
   CLIP_HISTORY_LIMIT,
   clipArtifactContentTypeForFileName,
   clipArtifactShortBadge,
@@ -12,11 +13,25 @@ import {
   clipLinkTarget,
   clipLinkUrl,
   clipViewerPath,
+  DROP_ARTIFACT_MAX_BYTES,
+  DROP_GRANT_PARAM,
+  DROP_HISTORY_LIMIT,
+  dropArtifactContentTypeForFileName,
+  dropArtifactShortBadge,
+  dropContentPath,
+  dropLinkTarget,
+  dropLinkUrl,
+  dropTextLinkParts,
+  dropViewerPath,
   isClipArtifactContentType,
   isClipSourceKind,
+  isDropArtifactContentType,
+  isDropSourceKind,
   isFarmslotDeepLinkUrl,
   isValidClipSlug,
   isValidClipTag,
+  isValidDropSlug,
+  isValidDropTag,
 } from '../src/rpc/clip.js';
 import { Methods } from '../src/rpc/registry.js';
 
@@ -117,64 +132,100 @@ test('links inside clip text keep balanced brackets, drop sentence punctuation, 
   );
 });
 
-test('clip.list is a live read of the farm clipboard key', () => {
-  const query = resourceQuery(Methods.CLIP_LIST, {});
-  assert.equal(query.live, true);
-  assert.deepEqual(query.dependencies, [{ family: 'clipboard', scope: 'farm' }]);
+test('drop.list and legacy clip.list are live reads of the farm clipboard key', () => {
+  const dropQuery = resourceQuery(Methods.DROP_LIST, {});
+  assert.equal(dropQuery.live, true);
+  assert.deepEqual(dropQuery.dependencies, [{ family: 'clipboard', scope: 'farm' }]);
+  assert.throws(() => resourceQuery(Methods.DROP_LIST, { ownerId: 'bob' }));
+
+  const clipQuery = resourceQuery(Methods.CLIP_LIST, {});
+  assert.equal(clipQuery.live, true);
+  assert.deepEqual(clipQuery.dependencies, [{ family: 'clipboard', scope: 'farm' }]);
   assert.throws(() => resourceQuery(Methods.CLIP_LIST, { ownerId: 'bob' }));
+
+  assert.equal(Methods.DROP_PUSH, 'drop.push');
+  assert.equal(Methods.DROP_LIST, 'drop.list');
+  assert.equal(Methods.CLIP_PUSH, 'clip.push');
+  assert.equal(Methods.CLIP_LIST, 'clip.list');
 });
 
-test('clip artifact helpers validate slugs, tags, source kinds, MIME types, badges, and paths', () => {
-  assert.equal(CLIP_HISTORY_LIMIT, 50);
-  assert.equal(CLIP_ARTIFACT_MAX_BYTES, 5 * 1024 * 1024);
+test('drop and legacy clip artifact helpers validate slugs, tags, source kinds, MIME types, badges, and paths', () => {
+  assert.equal(DROP_HISTORY_LIMIT, 50);
+  assert.equal(CLIP_HISTORY_LIMIT, DROP_HISTORY_LIMIT);
+  assert.equal(DROP_ARTIFACT_MAX_BYTES, 5 * 1024 * 1024);
+  assert.equal(CLIP_ARTIFACT_MAX_BYTES, DROP_ARTIFACT_MAX_BYTES);
+  assert.equal(DROP_GRANT_PARAM, '_fs_drop');
+  assert.equal(CLIP_GRANT_PARAM, '_fs_clip');
+  assert.equal(isValidDropSlug, isValidClipSlug);
+  assert.equal(isValidDropTag, isValidClipTag);
+  assert.equal(isDropSourceKind, isClipSourceKind);
+  assert.equal(isDropArtifactContentType, isClipArtifactContentType);
+  assert.equal(dropArtifactContentTypeForFileName, clipArtifactContentTypeForFileName);
+  assert.equal(dropArtifactShortBadge, clipArtifactShortBadge);
+  assert.equal(dropLinkUrl, clipLinkUrl);
+  assert.equal(dropLinkTarget, clipLinkTarget);
+  assert.equal(dropTextLinkParts, clipTextLinkParts);
 
-  assert.equal(isValidClipSlug('farm-board'), true);
-  assert.equal(isValidClipSlug('a'), true);
-  assert.equal(isValidClipSlug('a'.repeat(64)), true);
-  assert.equal(isValidClipSlug('a'.repeat(65)), false);
-  assert.equal(isValidClipSlug('Farm-Board'), false);
-  assert.equal(isValidClipSlug('../etc/passwd'), false);
-  assert.equal(isValidClipSlug('-leading'), false);
+  assert.equal(isValidDropSlug('farm-board'), true);
+  assert.equal(isValidDropSlug('a'), true);
+  assert.equal(isValidDropSlug('a'.repeat(64)), true);
+  assert.equal(isValidDropSlug('a'.repeat(65)), false);
+  assert.equal(isValidDropSlug('Farm-Board'), false);
+  assert.equal(isValidDropSlug('../etc/passwd'), false);
+  assert.equal(isValidDropSlug('-leading'), false);
 
-  assert.equal(isValidClipTag('qa'), true);
-  assert.equal(isValidClipTag('v1.2_beta-1'), true);
-  assert.equal(isValidClipTag('UPPER'), false);
-  assert.equal(isValidClipTag('has space'), false);
-  assert.equal(isValidClipTag('a'.repeat(33)), false);
+  assert.equal(isValidDropTag('qa'), true);
+  assert.equal(isValidDropTag('v1.2_beta-1'), true);
+  assert.equal(isValidDropTag('UPPER'), false);
+  assert.equal(isValidDropTag('has space'), false);
+  assert.equal(isValidDropTag('a'.repeat(33)), false);
 
-  assert.equal(isClipSourceKind('tmux'), true);
-  assert.equal(isClipSourceKind('copilot'), true);
-  assert.equal(isClipSourceKind('worker'), true);
-  assert.equal(isClipSourceKind('cli'), true);
-  assert.equal(isClipSourceKind('unknown'), false);
+  assert.equal(isDropSourceKind('tmux'), true);
+  assert.equal(isDropSourceKind('copilot'), true);
+  assert.equal(isDropSourceKind('worker'), true);
+  assert.equal(isDropSourceKind('cli'), true);
+  assert.equal(isDropSourceKind('unknown'), false);
 
-  assert.equal(isClipArtifactContentType('text/html'), true);
-  assert.equal(isClipArtifactContentType('image/svg+xml'), true);
-  assert.equal(isClipArtifactContentType('text/markdown'), true);
-  assert.equal(isClipArtifactContentType('image/png'), true);
-  assert.equal(isClipArtifactContentType('image/jpeg'), true);
-  assert.equal(isClipArtifactContentType('image/webp'), true);
-  assert.equal(isClipArtifactContentType('application/javascript'), false);
-  assert.equal(isClipArtifactContentType('application/pdf'), false);
+  assert.equal(isDropArtifactContentType('text/html'), true);
+  assert.equal(isDropArtifactContentType('image/svg+xml'), true);
+  assert.equal(isDropArtifactContentType('text/markdown'), true);
+  assert.equal(isDropArtifactContentType('image/png'), true);
+  assert.equal(isDropArtifactContentType('image/jpeg'), true);
+  assert.equal(isDropArtifactContentType('image/webp'), true);
+  assert.equal(isDropArtifactContentType('application/javascript'), false);
+  assert.equal(isDropArtifactContentType('application/pdf'), false);
 
-  assert.equal(clipArtifactContentTypeForFileName('board.HTML'), 'text/html');
-  assert.equal(clipArtifactContentTypeForFileName('page.htm'), 'text/html');
-  assert.equal(clipArtifactContentTypeForFileName('diagram.svg'), 'image/svg+xml');
-  assert.equal(clipArtifactContentTypeForFileName('notes.md'), 'text/markdown');
-  assert.equal(clipArtifactContentTypeForFileName('shot.png'), 'image/png');
-  assert.equal(clipArtifactContentTypeForFileName('photo.jpg'), 'image/jpeg');
-  assert.equal(clipArtifactContentTypeForFileName('photo.jpeg'), 'image/jpeg');
-  assert.equal(clipArtifactContentTypeForFileName('banner.webp'), 'image/webp');
-  assert.equal(clipArtifactContentTypeForFileName('script.js'), undefined);
-  assert.equal(clipArtifactContentTypeForFileName('README'), undefined);
+  assert.equal(dropArtifactContentTypeForFileName('board.HTML'), 'text/html');
+  assert.equal(dropArtifactContentTypeForFileName('page.htm'), 'text/html');
+  assert.equal(dropArtifactContentTypeForFileName('diagram.svg'), 'image/svg+xml');
+  assert.equal(dropArtifactContentTypeForFileName('notes.md'), 'text/markdown');
+  assert.equal(dropArtifactContentTypeForFileName('shot.png'), 'image/png');
+  assert.equal(dropArtifactContentTypeForFileName('photo.jpg'), 'image/jpeg');
+  assert.equal(dropArtifactContentTypeForFileName('photo.jpeg'), 'image/jpeg');
+  assert.equal(dropArtifactContentTypeForFileName('banner.webp'), 'image/webp');
+  assert.equal(dropArtifactContentTypeForFileName('script.js'), undefined);
+  assert.equal(dropArtifactContentTypeForFileName('README'), undefined);
 
-  assert.equal(clipArtifactShortBadge('text/html'), 'HTML');
-  assert.equal(clipArtifactShortBadge('image/svg+xml'), 'SVG');
-  assert.equal(clipArtifactShortBadge('text/markdown'), 'MD');
-  assert.equal(clipArtifactShortBadge('image/png'), 'IMG');
+  assert.equal(dropArtifactShortBadge('text/html'), 'HTML');
+  assert.equal(dropArtifactShortBadge('image/svg+xml'), 'SVG');
+  assert.equal(dropArtifactShortBadge('text/markdown'), 'MD');
+  assert.equal(dropArtifactShortBadge('image/png'), 'IMG');
 
-  assert.equal(clipViewerPath({ id: 'abc', slug: 'farm-board' }), '/clips/farm-board');
-  assert.equal(clipViewerPath({ id: 'abc' }), '/clips/abc');
+  assert.equal(dropViewerPath({ id: 'abc', slug: 'farm-board' }), '/drops/farm-board');
+  assert.equal(dropViewerPath({ id: 'abc' }), '/drops/abc');
+  assert.equal(clipViewerPath({ id: 'abc', slug: 'farm-board' }), '/drops/farm-board');
+  assert.equal(
+    dropContentPath({
+      id: 'abc',
+      artifact: {
+        contentType: 'text/html',
+        byteLength: 10,
+        sha256: '0'.repeat(64),
+        path: '/api/drops/abc/content',
+      },
+    }),
+    '/api/drops/abc/content',
+  );
   assert.equal(
     clipContentPath({
       id: 'abc',
@@ -187,5 +238,6 @@ test('clip artifact helpers validate slugs, tags, source kinds, MIME types, badg
     }),
     '/api/clips/abc/content',
   );
-  assert.equal(clipContentPath({ id: 'abc' }), '/api/clips/abc/content');
+  assert.equal(dropContentPath({ id: 'abc' }), '/api/drops/abc/content');
+  assert.equal(clipContentPath({ id: 'abc' }), '/api/drops/abc/content');
 });

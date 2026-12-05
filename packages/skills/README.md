@@ -79,7 +79,8 @@ Supported layouts:
 | `worker-template-quality` | Lint and review Farmslot worker/execution prompt templates against contract and quality rubrics.        |
 | `retro-bulk`              | Bulk-curate pending Farmslot retrospectives into canonical learnings and resolve decisions in one pass. |
 | `packet`                  | Communicate plans, blockers, decisions, and evidence reviews as compact operator packets.               |
-| `farmslot-clip`           | Share copy-ready text, links, and sandboxed HTML/SVG/Markdown/image artifacts via Farmslot Clipboard.   |
+| `farmslot-drop`           | Share live HTML boards, markdown, links, snippets, and sandboxed artifacts via Farmslot Drops.          |
+| `farmslot-clip`           | Backwards-compatible alias for `farmslot-drop` (`farmslot clip` → `farmslot drop`).                     |
 
 ## Checklist-shaped skills
 

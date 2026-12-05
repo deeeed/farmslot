@@ -18,7 +18,10 @@ import {
   clearClipsForTests,
   clipList,
   clipPush,
+  dropList,
+  dropPush,
   findClipByIdOrSlug,
+  findDropByIdOrSlug,
   readClipArtifactBytes,
   reloadClipsForTests,
   setClipsDirForTests,
@@ -245,4 +248,25 @@ test('persists artifact clips on disk across reloads, updates slugs in place, an
   assert.ok(findClipByIdOrSlug('farm-board'), 'slugged clip must survive rolling eviction');
   assert.equal(findClipByIdOrSlug(unslugged.id), undefined);
   assert.equal(existsSync(unsluggedBlob), false, 'evicted artifact blob must be deleted from disk');
+});
+
+test('dropPush/dropList and legacy clipPush/clipList share the exact same store and revision key', (t) => {
+  t.after(clearClipsForTests);
+  const key = { family: 'clipboard', scope: 'farm' } as const;
+  const before = resourceRevisions.revision(key);
+
+  const pushedDrop = dropPush(lane, { text: 'from drop.push', label: 'Board', slug: 'ops-board' });
+  assert.equal(pushedDrop.drop.id, pushedDrop.clip.id);
+  assert.equal(resourceRevisions.revision(key), before + 1);
+
+  const pushedClip = clipPush(arthur, { text: 'from clip.push', label: 'Legacy' });
+  assert.equal(pushedClip.clip.id, pushedClip.drop?.id);
+  assert.equal(resourceRevisions.revision(key), before + 2);
+
+  const { drops } = dropList();
+  const { clips } = clipList();
+  assert.equal(drops.length, 2);
+  assert.deepEqual(drops, clips);
+  assert.equal(findDropByIdOrSlug('ops-board')?.id, pushedDrop.drop.id);
+  assert.equal(findClipByIdOrSlug('ops-board')?.id, pushedDrop.drop.id);
 });

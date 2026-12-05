@@ -1,0 +1,1 @@
+- Rename the Command Center shared hub navigation, panel, `#drops` route, and Command Palette entry (`Go to Drops`) to **Drops** while keeping `#clipboard` and `clipboard`/`clip` palette search keywords working seamlessly.

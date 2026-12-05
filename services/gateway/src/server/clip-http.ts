@@ -1,55 +1,61 @@
-// clip-http.ts — authenticated, sandboxed HTTP endpoints for clip artifacts and browser viewer.
+// clip-http.ts — authenticated, sandboxed HTTP endpoints for drop artifacts and browser viewer
+// (serves canonical /drops/* & /api/drops/* and backwards-compatible /clips/* & /api/clips/*).
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import {
-  type Clip,
   CLIP_GRANT_PARAM,
-  type ClipArtifactGrant,
-  clipArtifactShortBadge,
-  clipViewerPath,
+  DROP_GRANT_PARAM,
+  type DropArtifactGrant,
+  dropArtifactShortBadge,
+  type DropItem,
+  dropViewerPath,
 } from '@farmslot/protocol';
 
 import {
-  findClipByIdOrSlug,
-  isValidClipLookupKey,
-  readClipArtifactBytes,
+  findDropByIdOrSlug,
+  isValidDropLookupKey,
+  readDropArtifactBytes,
 } from '../methods/clip.js';
 import { authorizeHttpRequest, type GatewayAuthRuntime } from '../security/auth.js';
 
 const GRANT_LIFETIME_MS = 15 * 60 * 1000;
 const GRANT_TOKEN_RE = /^(\d{1,16})\.([a-f0-9]{64})\.([\w-]{43})$/u;
 
-export const CLIP_ARTIFACT_CONTENT_CSP =
+export const DROP_ARTIFACT_CONTENT_CSP =
   "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; script-src 'unsafe-inline'; frame-ancestors 'self'";
+export const CLIP_ARTIFACT_CONTENT_CSP = DROP_ARTIFACT_CONTENT_CSP;
 
-export const CLIP_ARTIFACT_VIEWER_CSP =
+export const DROP_ARTIFACT_VIEWER_CSP =
   "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'";
+export const CLIP_ARTIFACT_VIEWER_CSP = DROP_ARTIFACT_VIEWER_CSP;
 
-type ClipGrantScope = 'content' | 'viewer';
+type DropGrantScope = 'content' | 'viewer';
+type DropRouteNamespace = 'drops' | 'clips';
 
-export interface ClipArtifactGrants {
-  issueToken(clipId: string, sha256: string, scope: ClipGrantScope): string;
-  verifyToken(token: string, clipId: string, sha256: string, scope: ClipGrantScope): boolean;
-  issueGrantUrls(clip: Clip): ClipArtifactGrant;
+export interface DropArtifactGrants {
+  issueToken(dropId: string, sha256: string, scope: DropGrantScope): string;
+  verifyToken(token: string, dropId: string, sha256: string, scope: DropGrantScope): boolean;
+  issueGrantUrls(drop: DropItem, namespace?: DropRouteNamespace): DropArtifactGrant;
 }
+export type ClipArtifactGrants = DropArtifactGrants;
 
-export function createClipArtifactGrants(now = Date.now): ClipArtifactGrants {
+export function createDropArtifactGrants(now = Date.now): DropArtifactGrants {
   const key = randomBytes(32);
-  const sign = (scope: ClipGrantScope, clipId: string, claims: string) =>
-    createHmac('sha256', key).update(`${scope}\n${clipId}\n${claims}`).digest();
+  const sign = (scope: DropGrantScope, dropId: string, claims: string) =>
+    createHmac('sha256', key).update(`${scope}\n${dropId}\n${claims}`).digest();
 
-  const issueToken = (clipId: string, sha256: string, scope: ClipGrantScope): string => {
+  const issueToken = (dropId: string, sha256: string, scope: DropGrantScope): string => {
     const claims = `${now() + GRANT_LIFETIME_MS}.${sha256}`;
-    const mac = sign(scope, clipId, claims).toString('base64url');
+    const mac = sign(scope, dropId, claims).toString('base64url');
     return `${claims}.${mac}`;
   };
 
   const verifyToken = (
     token: string,
-    clipId: string,
+    dropId: string,
     sha256: string,
-    scope: ClipGrantScope,
+    scope: DropGrantScope,
   ): boolean => {
     const match = GRANT_TOKEN_RE.exec(token);
     if (!match) return false;
@@ -58,52 +64,68 @@ export function createClipArtifactGrants(now = Date.now): ClipArtifactGrants {
     if (tokenSha !== sha256) return false;
     const mac = Buffer.from(encodedMac!, 'base64url');
     if (mac.toString('base64url') !== encodedMac) return false;
-    const expected = sign(scope, clipId, `${expires}.${sha256}`);
+    const expected = sign(scope, dropId, `${expires}.${sha256}`);
     return mac.length === expected.length && timingSafeEqual(expected, mac);
   };
 
-  const issueGrantUrls = (clip: Clip): ClipArtifactGrant => {
-    const sha256 = clip.artifact?.sha256;
-    if (!sha256) throw new Error('Clip has no artifact');
-    const contentToken = issueToken(clip.id, sha256, 'content');
-    const viewerToken = issueToken(clip.id, sha256, 'viewer');
+  const issueGrantUrls = (
+    drop: DropItem,
+    namespace: DropRouteNamespace = 'drops',
+  ): DropArtifactGrant => {
+    const sha256 = drop.artifact?.sha256;
+    if (!sha256) throw new Error('Drop has no artifact');
+    const contentToken = issueToken(drop.id, sha256, 'content');
+    const viewerToken = issueToken(drop.id, sha256, 'viewer');
+    const grantParam = namespace === 'clips' ? CLIP_GRANT_PARAM : DROP_GRANT_PARAM;
+    const viewerPath =
+      namespace === 'clips'
+        ? `/clips/${encodeURIComponent(drop.slug ?? drop.id)}`
+        : dropViewerPath(drop);
     return {
-      contentUrl: `/api/clips/${encodeURIComponent(clip.id)}/content?${CLIP_GRANT_PARAM}=${encodeURIComponent(contentToken)}`,
-      viewerUrl: `${clipViewerPath(clip)}?${CLIP_GRANT_PARAM}=${encodeURIComponent(viewerToken)}`,
+      contentUrl: `/api/${namespace}/${encodeURIComponent(drop.id)}/content?${grantParam}=${encodeURIComponent(contentToken)}`,
+      viewerUrl: `${viewerPath}?${grantParam}=${encodeURIComponent(viewerToken)}`,
     };
   };
 
   return { issueToken, verifyToken, issueGrantUrls };
 }
+export const createClipArtifactGrants = createDropArtifactGrants;
 
-export const clipArtifactGrants = createClipArtifactGrants();
+export const dropArtifactGrants = createDropArtifactGrants();
+export const clipArtifactGrants = dropArtifactGrants;
 
-type ParsedClipRoute =
-  | { kind: 'content'; rawKey: string }
-  | { kind: 'grant'; rawKey: string }
-  | { kind: 'viewer'; rawKey: string };
+type ParsedDropRoute =
+  | { kind: 'content'; namespace: DropRouteNamespace; rawKey: string }
+  | { kind: 'grant'; namespace: DropRouteNamespace; rawKey: string }
+  | { kind: 'viewer'; namespace: DropRouteNamespace; rawKey: string };
 
-function parseClipRoute(reqUrl: string | undefined): ParsedClipRoute | undefined {
+function parseDropRoute(reqUrl: string | undefined): ParsedDropRoute | undefined {
   if (!reqUrl) return undefined;
   const queryStart = reqUrl.indexOf('?');
   const pathname = queryStart >= 0 ? reqUrl.slice(0, queryStart) : reqUrl;
-  const apiMatch = /^\/api\/clips\/([^/]+)\/(content|grant)$/u.exec(pathname);
+  const apiMatch = /^\/api\/(drops|clips)\/([^/]+)\/(content|grant)$/u.exec(pathname);
   if (apiMatch) {
     return {
-      kind: apiMatch[2] as 'content' | 'grant',
-      rawKey: apiMatch[1]!,
+      kind: apiMatch[3] as 'content' | 'grant',
+      namespace: apiMatch[1] as DropRouteNamespace,
+      rawKey: apiMatch[2]!,
     };
   }
-  const viewerMatch = /^\/clips\/([^/]+)$/u.exec(pathname);
+  const viewerMatch = /^\/(drops|clips)\/([^/]+)$/u.exec(pathname);
   if (viewerMatch) {
-    return { kind: 'viewer', rawKey: viewerMatch[1]! };
+    return {
+      kind: 'viewer',
+      namespace: viewerMatch[1] as DropRouteNamespace,
+      rawKey: viewerMatch[2]!,
+    };
   }
   return undefined;
 }
 
-export function isClipHttpRoute(reqUrl: string | undefined): boolean {
-  return parseClipRoute(reqUrl) !== undefined;
+export function isDropHttpRoute(reqUrl: string | undefined): boolean {
+  return parseDropRoute(reqUrl) !== undefined;
 }
+export const isClipHttpRoute = isDropHttpRoute;
 
 function decodeLookupKey(rawKey: string): string | undefined {
   let decoded: string;
@@ -112,7 +134,7 @@ function decodeLookupKey(rawKey: string): string | undefined {
   } catch {
     return undefined;
   }
-  return isValidClipLookupKey(decoded) ? decoded : undefined;
+  return isValidDropLookupKey(decoded) ? decoded : undefined;
 }
 
 function escapeHtml(text: string): string {
@@ -136,21 +158,21 @@ function responseContentType(contentType: string): string {
   return contentType;
 }
 
-function renderViewerHtml(clip: Clip, contentSrc: string, markdownText?: string): string {
-  const artifact = clip.artifact!;
-  const title = clip.label ?? artifact.fileName ?? 'Clip Artifact';
-  const badge = clipArtifactShortBadge(artifact.contentType);
-  const sourceParts = [clip.source ?? clip.principalId, clip.sourceKind].filter(Boolean);
+function renderViewerHtml(drop: DropItem, contentSrc: string, markdownText?: string): string {
+  const artifact = drop.artifact!;
+  const title = drop.label ?? artifact.fileName ?? 'Drop Artifact';
+  const badge = dropArtifactShortBadge(artifact.contentType);
+  const sourceParts = [drop.source ?? drop.principalId, drop.sourceKind].filter(Boolean);
   const metaParts = [
     sourceParts.join(' · '),
     formatByteSize(artifact.byteLength),
-    clip.slug ? `/${clip.slug}` : undefined,
-    new Date(clip.updatedAt ?? clip.createdAt).toLocaleString('en-US', {
+    drop.slug ? `/${drop.slug}` : undefined,
+    new Date(drop.updatedAt ?? drop.createdAt).toLocaleString('en-US', {
       dateStyle: 'medium',
       timeStyle: 'short',
     }),
   ].filter(Boolean);
-  const tagsHtml = (clip.tags ?? [])
+  const tagsHtml = (drop.tags ?? [])
     .map((tag) => `<span class="tag">#${escapeHtml(tag)}</span>`)
     .join('');
 
@@ -172,7 +194,7 @@ function renderViewerHtml(clip: Clip, contentSrc: string, markdownText?: string)
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(title)} · Farmslot Clip</title>
+<title>${escapeHtml(title)} · Farmslot Drop</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; background: #0d1017; color: #e6edf3; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -214,13 +236,13 @@ function sendPlain(res: ServerResponse, status: number, message: string): void {
   res.end(message);
 }
 
-export async function serveClipHttpRequest(
+export async function serveDropHttpRequest(
   req: IncomingMessage,
   res: ServerResponse,
   runtime: GatewayAuthRuntime,
-  grants: ClipArtifactGrants = clipArtifactGrants,
+  grants: DropArtifactGrants = dropArtifactGrants,
 ): Promise<void> {
-  const route = parseClipRoute(req.url);
+  const route = parseDropRoute(req.url);
   if (!route) {
     sendPlain(res, 404, 'Not found');
     return;
@@ -228,7 +250,7 @@ export async function serveClipHttpRequest(
 
   const lookupKey = decodeLookupKey(route.rawKey);
   if (!lookupKey) {
-    sendPlain(res, 400, 'Invalid clip identifier');
+    sendPlain(res, 400, 'Invalid drop identifier');
     return;
   }
 
@@ -253,12 +275,12 @@ export async function serveClipHttpRequest(
     ) {
       return;
     }
-    const clip = findClipByIdOrSlug(lookupKey);
-    if (!clip?.artifact) {
-      sendPlain(res, 404, 'Clip artifact not found');
+    const drop = findDropByIdOrSlug(lookupKey);
+    if (!drop?.artifact) {
+      sendPlain(res, 404, 'Drop artifact not found');
       return;
     }
-    const grant = grants.issueGrantUrls(clip);
+    const grant = grants.issueGrantUrls(drop, route.namespace);
     res.writeHead(201, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'private, no-store',
@@ -274,68 +296,72 @@ export async function serveClipHttpRequest(
     return;
   }
 
-  const grantValues = url.searchParams.getAll(CLIP_GRANT_PARAM);
+  const grantValues = [
+    ...url.searchParams.getAll(DROP_GRANT_PARAM),
+    ...url.searchParams.getAll(CLIP_GRANT_PARAM),
+  ];
   const hasGrant = grantValues.length > 0;
-  let clip: Clip | undefined;
+  let drop: DropItem | undefined;
 
   if (hasGrant) {
-    clip = findClipByIdOrSlug(lookupKey);
+    drop = findDropByIdOrSlug(lookupKey);
     const grantToken = grantValues.length === 1 ? grantValues[0]! : '';
-    const scope: ClipGrantScope = route.kind === 'content' ? 'content' : 'viewer';
-    if (!clip?.artifact || !grants.verifyToken(grantToken, clip.id, clip.artifact.sha256, scope)) {
-      sendPlain(res, 401, 'Clip artifact link is invalid or expired');
+    const scope: DropGrantScope = route.kind === 'content' ? 'content' : 'viewer';
+    if (!drop?.artifact || !grants.verifyToken(grantToken, drop.id, drop.artifact.sha256, scope)) {
+      sendPlain(res, 401, 'Drop artifact link is invalid or expired');
       return;
     }
   } else {
     if (!(await authorizeHttpRequest({ runtime, req, res, resource: 'clip' }))) {
       return;
     }
-    clip = findClipByIdOrSlug(lookupKey);
+    drop = findDropByIdOrSlug(lookupKey);
   }
 
-  if (!clip?.artifact) {
-    sendPlain(res, 404, 'Clip artifact not found');
+  if (!drop?.artifact) {
+    sendPlain(res, 404, 'Drop artifact not found');
     return;
   }
 
-  const bytes = await readClipArtifactBytes(clip);
+  const bytes = await readDropArtifactBytes(drop);
   if (!bytes) {
-    sendPlain(res, 404, 'Clip artifact content missing');
+    sendPlain(res, 404, 'Drop artifact content missing');
     return;
   }
   const actualSha = createHash('sha256').update(bytes).digest('hex');
-  if (actualSha !== clip.artifact.sha256) {
-    sendPlain(res, 500, 'Clip artifact integrity mismatch');
+  if (actualSha !== drop.artifact.sha256) {
+    sendPlain(res, 500, 'Drop artifact integrity mismatch');
     return;
   }
 
   if (route.kind === 'content') {
     res.writeHead(200, {
-      'Content-Type': responseContentType(clip.artifact.contentType),
+      'Content-Type': responseContentType(drop.artifact.contentType),
       'Content-Length': String(bytes.byteLength),
-      'Content-Security-Policy': CLIP_ARTIFACT_CONTENT_CSP,
+      'Content-Security-Policy': DROP_ARTIFACT_CONTENT_CSP,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',
-      ETag: `"${clip.artifact.sha256}"`,
+      ETag: `"${drop.artifact.sha256}"`,
     });
     if (req.method === 'HEAD') res.end();
     else res.end(bytes);
     return;
   }
 
-  // Viewer shell route (`/clips/:idOrSlug`): issue a fresh short-lived content grant
-  // so the sandboxed `<iframe sandbox="allow-scripts">` (opaque origin) can load its bytes.
-  const contentToken = grants.issueToken(clip.id, clip.artifact.sha256, 'content');
-  const contentSrc = `/api/clips/${encodeURIComponent(clip.id)}/content?${CLIP_GRANT_PARAM}=${encodeURIComponent(contentToken)}`;
+  // Viewer shell route (`/drops/:idOrSlug` or legacy `/clips/:idOrSlug`): issue a fresh
+  // short-lived content grant so the sandboxed `<iframe sandbox="allow-scripts">` can load its bytes.
+  const contentToken = grants.issueToken(drop.id, drop.artifact.sha256, 'content');
+  const grantParam = route.namespace === 'clips' ? CLIP_GRANT_PARAM : DROP_GRANT_PARAM;
+  const contentSrc = `/api/${route.namespace}/${encodeURIComponent(drop.id)}/content?${grantParam}=${encodeURIComponent(contentToken)}`;
   const markdownText =
-    clip.artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
-  const html = renderViewerHtml(clip, contentSrc, markdownText);
+    drop.artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
+  const html = renderViewerHtml(drop, contentSrc, markdownText);
   const htmlBytes = Buffer.from(html, 'utf8');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': String(htmlBytes.byteLength),
-    'Content-Security-Policy': CLIP_ARTIFACT_VIEWER_CSP,
+    'Content-Security-Policy': DROP_ARTIFACT_VIEWER_CSP,
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, no-store',
     'Referrer-Policy': 'no-referrer',
@@ -343,3 +369,4 @@ export async function serveClipHttpRequest(
   if (req.method === 'HEAD') res.end();
   else res.end(htmlBytes);
 }
+export const serveClipHttpRequest = serveDropHttpRequest;

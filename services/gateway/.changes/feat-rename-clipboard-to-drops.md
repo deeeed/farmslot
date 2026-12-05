@@ -1,0 +1,1 @@
+- Serve canonical `drop.push` / `drop.list` RPC methods and `/drops/:idOrSlug`, `/api/drops/:idOrSlug/content`, and `/api/drops/:idOrSlug/grant` HTTP endpoints backed by the existing on-disk store while keeping all legacy `clip.*`, `/clips/*`, and `/api/clips/*` routes working identically.

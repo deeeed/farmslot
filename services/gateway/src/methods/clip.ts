@@ -1,4 +1,5 @@
-// clip.ts — clip.push / clip.list: copy-ready snippets, links, and sandboxed artifacts for farm admins.
+// clip.ts — drop.push / drop.list (backwards-compatible aliases: clip.push / clip.list):
+// shared hub for copy-ready snippets, links, and sandboxed artifacts for farm admins.
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -15,24 +16,26 @@ import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
-  type Clip,
-  CLIP_ARTIFACT_MAX_BYTES,
-  CLIP_FILE_NAME_MAX_LENGTH,
-  CLIP_HISTORY_LIMIT,
-  CLIP_LABEL_MAX_LENGTH,
-  CLIP_SOURCE_MAX_LENGTH,
-  CLIP_TAGS_MAX_COUNT,
-  CLIP_TEXT_MAX_BYTES,
-  type ClipArtifact,
-  type ClipArtifactContentType,
-  clipLinkUrl,
   type ClipListResult,
   type ClipPushResult,
-  type ClipSourceKind,
-  isClipArtifactContentType,
-  isClipSourceKind,
-  isValidClipSlug,
-  isValidClipTag,
+  DROP_ARTIFACT_MAX_BYTES,
+  DROP_FILE_NAME_MAX_LENGTH,
+  DROP_HISTORY_LIMIT,
+  DROP_LABEL_MAX_LENGTH,
+  DROP_SOURCE_MAX_LENGTH,
+  DROP_TAGS_MAX_COUNT,
+  DROP_TEXT_MAX_BYTES,
+  type DropArtifact,
+  type DropArtifactContentType,
+  type DropItem,
+  dropLinkUrl,
+  type DropListResult,
+  type DropPushResult,
+  type DropSourceKind,
+  isDropArtifactContentType,
+  isDropSourceKind,
+  isValidDropSlug,
+  isValidDropTag,
   type Principal,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -43,10 +46,10 @@ import { redactLogContent } from '../observability/log-registry.js';
 import { resourceRevisions } from '../resources/revisions.js';
 
 const CLIP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const BASE64_MAX_LENGTH = Math.ceil(CLIP_ARTIFACT_MAX_BYTES / 3) * 4;
+const BASE64_MAX_LENGTH = Math.ceil(DROP_ARTIFACT_MAX_BYTES / 3) * 4;
 const FLAT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
-const CONTENT_TYPE_TO_EXT: Readonly<Record<ClipArtifactContentType, string>> = {
+const CONTENT_TYPE_TO_EXT: Readonly<Record<DropArtifactContentType, string>> = {
   'text/html': 'html',
   'image/svg+xml': 'svg',
   'text/markdown': 'md',
@@ -57,7 +60,7 @@ const CONTENT_TYPE_TO_EXT: Readonly<Record<ClipArtifactContentType, string>> = {
 
 let clipsDirOverride: string | undefined;
 let loadedDir: string | undefined;
-let clips: Clip[] = [];
+let clips: DropItem[] = [];
 
 function resolveClipsDir(): string {
   if (clipsDirOverride) return clipsDirOverride;
@@ -75,9 +78,9 @@ function blobsDirPath(dir: string): string {
   return path.join(dir, 'blobs');
 }
 
-function blobFilePathFor(dir: string, id: string, contentType: ClipArtifactContentType): string {
+function blobFilePathFor(dir: string, id: string, contentType: DropArtifactContentType): string {
   if (!CLIP_ID_RE.test(id)) {
-    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid clip id');
+    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid drop id');
   }
   const ext = CONTENT_TYPE_TO_EXT[contentType];
   return path.join(blobsDirPath(dir), `${id}.${ext}`);
@@ -110,19 +113,19 @@ function atomicWriteFile(filePath: string, data: string | Buffer): void {
   }
 }
 
-function removeBlobIfExists(dir: string, clip: Clip): void {
+function removeBlobIfExists(dir: string, clip: DropItem): void {
   if (!clip.artifact) return;
-  if (!CLIP_ID_RE.test(clip.id) || !isClipArtifactContentType(clip.artifact.contentType)) return;
+  if (!CLIP_ID_RE.test(clip.id) || !isDropArtifactContentType(clip.artifact.contentType)) return;
   try {
     unlinkSync(blobFilePathFor(dir, clip.id, clip.artifact.contentType));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`[clip] failed to remove evicted blob ${clip.id}: ${(err as Error).message}`);
+      console.warn(`[drop] failed to remove evicted blob ${clip.id}: ${(err as Error).message}`);
     }
   }
 }
 
-function isStoredClip(value: unknown): value is Clip {
+function isStoredClip(value: unknown): value is DropItem {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Record<string, unknown>;
   if (
@@ -141,7 +144,7 @@ function isStoredClip(value: unknown): value is Clip {
       !art ||
       typeof art !== 'object' ||
       typeof art.contentType !== 'string' ||
-      !isClipArtifactContentType(art.contentType) ||
+      !isDropArtifactContentType(art.contentType) ||
       typeof art.byteLength !== 'number' ||
       typeof art.sha256 !== 'string' ||
       typeof art.path !== 'string'
@@ -165,9 +168,9 @@ function ensureLoaded(): string {
       raw && typeof raw === 'object' && Array.isArray((raw as { clips?: unknown }).clips)
         ? (raw as { clips: unknown[] }).clips
         : [];
-    clips = list.filter(isStoredClip).slice(0, CLIP_HISTORY_LIMIT);
+    clips = list.filter(isStoredClip).slice(0, DROP_HISTORY_LIMIT);
   } catch (err) {
-    console.warn(`[clip] failed to read persisted clip index ${file}: ${(err as Error).message}`);
+    console.warn(`[drop] failed to read persisted index ${file}: ${(err as Error).message}`);
     clips = [];
   }
   return dir;
@@ -188,13 +191,13 @@ function optionalText(value: unknown, name: string, max: number): string | undef
   return trimmed || undefined;
 }
 
-function parseSourceKind(value: unknown): ClipSourceKind | undefined {
+function parseSourceKind(value: unknown): DropSourceKind | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string')
     throw new GatewayMethodError('INVALID_PARAMS', 'sourceKind must be a string');
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (!isClipSourceKind(trimmed)) {
+  if (!isDropSourceKind(trimmed)) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
       "sourceKind must be 'tmux', 'copilot', 'worker', or 'cli'",
@@ -209,7 +212,7 @@ function parseSlug(value: unknown): string | undefined {
     throw new GatewayMethodError('INVALID_PARAMS', 'slug must be a string');
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (!isValidClipSlug(trimmed)) {
+  if (!isValidDropSlug(trimmed)) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
       'slug must match lowercase [a-z0-9][a-z0-9-]{0,63}',
@@ -229,7 +232,7 @@ function parseTags(value: unknown): string[] | undefined {
       throw new GatewayMethodError('INVALID_PARAMS', 'each tag must be a string');
     const normalized = raw.trim().toLowerCase();
     if (!normalized) continue;
-    if (!isValidClipTag(normalized)) {
+    if (!isValidDropTag(normalized)) {
       throw new GatewayMethodError(
         'INVALID_PARAMS',
         `Invalid tag "${raw}": tags must match lowercase [a-z0-9][a-z0-9._-]{0,31}`,
@@ -240,10 +243,10 @@ function parseTags(value: unknown): string[] | undefined {
       deduped.push(normalized);
     }
   }
-  if (deduped.length > CLIP_TAGS_MAX_COUNT) {
+  if (deduped.length > DROP_TAGS_MAX_COUNT) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      `At most ${CLIP_TAGS_MAX_COUNT} tags are allowed`,
+      `At most ${DROP_TAGS_MAX_COUNT} tags are allowed`,
     );
   }
   return deduped.length > 0 ? deduped : undefined;
@@ -254,7 +257,7 @@ function parseVisibility(value: unknown): 'farm' {
   if (value === 'public') {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      "Public clip visibility is not enabled yet; use 'farm'",
+      "Public drop visibility is not enabled yet; use 'farm'",
     );
   }
   throw new GatewayMethodError('INVALID_PARAMS', "visibility must be 'farm'");
@@ -274,10 +277,10 @@ function sanitizeFileName(value: unknown): string | undefined {
   ) {
     throw new GatewayMethodError('INVALID_PARAMS', 'artifact.fileName must be a plain file name');
   }
-  if (trimmed.length > CLIP_FILE_NAME_MAX_LENGTH) {
+  if (trimmed.length > DROP_FILE_NAME_MAX_LENGTH) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      `artifact.fileName is longer than ${CLIP_FILE_NAME_MAX_LENGTH} characters`,
+      `artifact.fileName is longer than ${DROP_FILE_NAME_MAX_LENGTH} characters`,
     );
   }
   return trimmed;
@@ -285,7 +288,7 @@ function sanitizeFileName(value: unknown): string | undefined {
 
 function decodeArtifactInput(rawArtifact: unknown): {
   bytes: Buffer;
-  contentType: ClipArtifactContentType;
+  contentType: DropArtifactContentType;
   fileName?: string;
   sha256: string;
 } {
@@ -297,7 +300,7 @@ function decodeArtifactInput(rawArtifact: unknown): {
     throw new GatewayMethodError('INVALID_PARAMS', 'artifact.contentType is required');
   }
   const contentType = artifact.contentType.trim().toLowerCase();
-  if (!isClipArtifactContentType(contentType)) {
+  if (!isDropArtifactContentType(contentType)) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
       `Unsupported artifact contentType "${artifact.contentType}"`,
@@ -311,7 +314,7 @@ function decodeArtifactInput(rawArtifact: unknown): {
   if (compact.length > BASE64_MAX_LENGTH) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      `Artifact exceeds the ${CLIP_ARTIFACT_MAX_BYTES}-byte limit`,
+      `Artifact exceeds the ${DROP_ARTIFACT_MAX_BYTES}-byte limit`,
     );
   }
   if (!compact || compact.length % 4 !== 0 || !FLAT_BASE64_RE.test(compact)) {
@@ -321,20 +324,20 @@ function decodeArtifactInput(rawArtifact: unknown): {
   if (bytes.byteLength === 0) {
     throw new GatewayMethodError('INVALID_PARAMS', 'Artifact cannot be empty');
   }
-  if (bytes.byteLength > CLIP_ARTIFACT_MAX_BYTES) {
+  if (bytes.byteLength > DROP_ARTIFACT_MAX_BYTES) {
     throw new GatewayMethodError(
       'INVALID_PARAMS',
-      `Artifact is ${bytes.byteLength} bytes; the limit is ${CLIP_ARTIFACT_MAX_BYTES}`,
+      `Artifact is ${bytes.byteLength} bytes; the limit is ${DROP_ARTIFACT_MAX_BYTES}`,
     );
   }
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   return { bytes, contentType, ...(fileName ? { fileName } : {}), sha256 };
 }
 
-function evictOverflow(dir: string, list: Clip[]): Clip[] {
+function evictOverflow(dir: string, list: DropItem[]): DropItem[] {
   const next = [...list];
-  while (next.length > CLIP_HISTORY_LIMIT) {
-    // Prefer evicting the oldest unslugged clip so live canonical slugged pages survive rolling history.
+  while (next.length > DROP_HISTORY_LIMIT) {
+    // Prefer evicting the oldest unslugged drop so live canonical slugged pages survive rolling history.
     let victimIndex = -1;
     for (let i = next.length - 1; i >= 0; i--) {
       if (!next[i]!.slug) {
@@ -349,7 +352,7 @@ function evictOverflow(dir: string, list: Clip[]): Clip[] {
   return next;
 }
 
-export function clipPush(principal: Principal, params: unknown): ClipPushResult {
+function pushDropItem(principal: Principal, params: unknown): DropItem {
   const dir = ensureLoaded();
   const input = (params ?? {}) as Record<string, unknown>;
   const hasArtifact = input.artifact !== undefined && input.artifact !== null;
@@ -366,8 +369,8 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
     throw new GatewayMethodError('INVALID_PARAMS', "artifact is required when kind is 'artifact'");
   }
 
-  const label = optionalText(input.label, 'label', CLIP_LABEL_MAX_LENGTH);
-  const source = optionalText(input.source, 'source', CLIP_SOURCE_MAX_LENGTH);
+  const label = optionalText(input.label, 'label', DROP_LABEL_MAX_LENGTH);
+  const source = optionalText(input.source, 'source', DROP_SOURCE_MAX_LENGTH);
   const sourceKind = parseSourceKind(input.sourceKind);
   const tags = parseTags(input.tags);
   const slug = parseSlug(input.slug);
@@ -383,41 +386,41 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
         ? input.text.trim()
         : (label ?? decodedArtifact.fileName ?? 'Artifact');
     const captionBytes = Buffer.byteLength(rawCaption, 'utf8');
-    if (captionBytes > CLIP_TEXT_MAX_BYTES) {
+    if (captionBytes > DROP_TEXT_MAX_BYTES) {
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        `Clip text is ${captionBytes} bytes; the limit is ${CLIP_TEXT_MAX_BYTES}`,
+        `Drop text is ${captionBytes} bytes; the limit is ${DROP_TEXT_MAX_BYTES}`,
       );
     }
     text = redactLogContent(rawCaption);
     const storedBytes = Buffer.byteLength(text, 'utf8');
-    if (storedBytes > CLIP_TEXT_MAX_BYTES) {
+    if (storedBytes > DROP_TEXT_MAX_BYTES) {
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        `Clip text is ${storedBytes} bytes after redaction; the limit is ${CLIP_TEXT_MAX_BYTES}`,
+        `Drop text is ${storedBytes} bytes after redaction; the limit is ${DROP_TEXT_MAX_BYTES}`,
       );
     }
   } else {
     if (typeof input.text !== 'string' || !input.text.trim())
       throw new GatewayMethodError('INVALID_PARAMS', 'text is required');
     const bytes = Buffer.byteLength(input.text, 'utf8');
-    if (bytes > CLIP_TEXT_MAX_BYTES)
+    if (bytes > DROP_TEXT_MAX_BYTES)
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        `Clip text is ${bytes} bytes; the limit is ${CLIP_TEXT_MAX_BYTES}`,
+        `Drop text is ${bytes} bytes; the limit is ${DROP_TEXT_MAX_BYTES}`,
       );
-    if (kind === 'link' && !clipLinkUrl(input.text))
+    if (kind === 'link' && !dropLinkUrl(input.text))
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        'A link clip must be one http(s) or Farmslot URL',
+        'A link drop must be one http(s) or Farmslot URL',
       );
     text = redactLogContent(kind === 'link' ? input.text.trim() : input.text);
     // Redaction markers can be longer than what they replace, so the stored text is checked too.
     const storedBytes = Buffer.byteLength(text, 'utf8');
-    if (storedBytes > CLIP_TEXT_MAX_BYTES)
+    if (storedBytes > DROP_TEXT_MAX_BYTES)
       throw new GatewayMethodError(
         'INVALID_PARAMS',
-        `Clip text is ${storedBytes} bytes after redaction; the limit is ${CLIP_TEXT_MAX_BYTES}`,
+        `Drop text is ${storedBytes} bytes after redaction; the limit is ${DROP_TEXT_MAX_BYTES}`,
       );
   }
 
@@ -426,12 +429,12 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
   const existing = existingIndex >= 0 ? clips[existingIndex] : undefined;
   const id = existing ? existing.id : randomUUID();
 
-  let artifactMeta: ClipArtifact | undefined;
+  let artifactMeta: DropArtifact | undefined;
   if (decodedArtifact) {
     ensureClipsDirs(dir);
     const nextBlobPath = blobFilePathFor(dir, id, decodedArtifact.contentType);
     atomicWriteFile(nextBlobPath, decodedArtifact.bytes);
-    // If an updated slugged clip switched MIME/extension, remove the old blob file.
+    // If an updated slugged drop switched MIME/extension, remove the old blob file.
     if (existing?.artifact && existing.artifact.contentType !== decodedArtifact.contentType) {
       removeBlobIfExists(dir, existing);
     }
@@ -440,14 +443,16 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
       ...(decodedArtifact.fileName ? { fileName: decodedArtifact.fileName } : {}),
       byteLength: decodedArtifact.bytes.byteLength,
       sha256: decodedArtifact.sha256,
+      // Keep stored path under /api/clips/ so older clients and gateway rollbacks never 404;
+      // /drops/:idOrSlug and POST /api/drops/:idOrSlug/grant serve canonical /api/drops/ URLs.
       path: `/api/clips/${id}/content`,
     };
   } else if (existing?.artifact) {
-    // Slugged clip replaced with non-artifact text/link: clean up its old artifact blob.
+    // Slugged drop replaced with non-artifact text/link: clean up its old artifact blob.
     removeBlobIfExists(dir, existing);
   }
 
-  const clip: Clip = {
+  const drop: DropItem = {
     id,
     kind,
     text,
@@ -464,39 +469,58 @@ export function clipPush(principal: Principal, params: unknown): ClipPushResult 
   };
 
   const withoutExisting = existing ? clips.filter((entry) => entry.id !== existing.id) : clips;
-  clips = evictOverflow(dir, [clip, ...withoutExisting]);
+  clips = evictOverflow(dir, [drop, ...withoutExisting]);
   persistIndex(dir);
   resourceRevisions.advance({ family: 'clipboard', scope: 'farm' });
-  return { clip };
+  return drop;
+}
+
+export function dropPush(principal: Principal, params: unknown): DropPushResult {
+  const drop = pushDropItem(principal, params);
+  return { drop, clip: drop };
+}
+
+/** Backwards-compatible alias for `drop.push`. */
+export function clipPush(principal: Principal, params: unknown): ClipPushResult {
+  const clip = pushDropItem(principal, params);
+  return { clip, drop: clip };
 }
 
 /** Newest first. */
+export function dropList(): DropListResult {
+  ensureLoaded();
+  return { drops: [...clips] };
+}
+
+/** Newest first (backwards-compatible `clip.list`). */
 export function clipList(): ClipListResult {
   ensureLoaded();
   return { clips: [...clips] };
 }
 
 /** Validates an incoming `:idOrSlug` path parameter strictly before lookup. */
-export function isValidClipLookupKey(idOrSlug: string): boolean {
-  return CLIP_ID_RE.test(idOrSlug) || isValidClipSlug(idOrSlug);
+export function isValidDropLookupKey(idOrSlug: string): boolean {
+  return CLIP_ID_RE.test(idOrSlug) || isValidDropSlug(idOrSlug);
 }
+export const isValidClipLookupKey = isValidDropLookupKey;
 
-/** Resolve a clip by UUID or lowercase slug. */
-export function findClipByIdOrSlug(idOrSlug: string): Clip | undefined {
-  if (!isValidClipLookupKey(idOrSlug)) return undefined;
+/** Resolve a drop by UUID or lowercase slug. */
+export function findDropByIdOrSlug(idOrSlug: string): DropItem | undefined {
+  if (!isValidDropLookupKey(idOrSlug)) return undefined;
   ensureLoaded();
   return clips.find((entry) => entry.id === idOrSlug || entry.slug === idOrSlug);
 }
+export const findClipByIdOrSlug = findDropByIdOrSlug;
 
-/** Read a clip artifact's bytes from disk with symlink/path-confinement guards. */
-export async function readClipArtifactBytes(clip: Clip): Promise<Buffer | undefined> {
-  if (!clip.artifact) return undefined;
-  if (!CLIP_ID_RE.test(clip.id) || !isClipArtifactContentType(clip.artifact.contentType)) {
+/** Read a drop artifact's bytes from disk with symlink/path-confinement guards. */
+export async function readDropArtifactBytes(drop: DropItem): Promise<Buffer | undefined> {
+  if (!drop.artifact) return undefined;
+  if (!CLIP_ID_RE.test(drop.id) || !isDropArtifactContentType(drop.artifact.contentType)) {
     return undefined;
   }
   const dir = ensureLoaded();
   const baseDir = blobsDirPath(dir);
-  const filePath = blobFilePathFor(dir, clip.id, clip.artifact.contentType);
+  const filePath = blobFilePathFor(dir, drop.id, drop.artifact.contentType);
   let resolvedBase: string;
   let resolvedTarget: string;
   try {
@@ -507,19 +531,20 @@ export async function readClipArtifactBytes(clip: Clip): Promise<Buffer | undefi
   }
   const rel = path.relative(resolvedBase, resolvedTarget);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new Error('Clip artifact path escaped clips directory');
+    throw new Error('Drop artifact path escaped storage directory');
   }
   const handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const bytes = await handle.readFile();
-    if (bytes.byteLength > CLIP_ARTIFACT_MAX_BYTES) {
-      throw new Error('Clip artifact exceeds maximum size');
+    if (bytes.byteLength > DROP_ARTIFACT_MAX_BYTES) {
+      throw new Error('Drop artifact exceeds maximum size');
     }
     return bytes;
   } finally {
     await handle.close();
   }
 }
+export const readClipArtifactBytes = readDropArtifactBytes;
 
 export function setClipsDirForTests(dir: string | undefined): void {
   clipsDirOverride = dir;

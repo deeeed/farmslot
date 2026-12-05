@@ -6,16 +6,19 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CLIP_GRANT_PARAM, type Principal } from '@farmslot/protocol';
+import { CLIP_GRANT_PARAM, DROP_GRANT_PARAM, type Principal } from '@farmslot/protocol';
 
-import { clearClipsForTests, clipPush, setClipsDirForTests } from '../methods/clip.js';
+import { clearClipsForTests, clipPush, dropPush, setClipsDirForTests } from '../methods/clip.js';
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
 
 import {
   CLIP_ARTIFACT_CONTENT_CSP,
   CLIP_ARTIFACT_VIEWER_CSP,
   createClipArtifactGrants,
+  DROP_ARTIFACT_CONTENT_CSP,
+  DROP_ARTIFACT_VIEWER_CSP,
   isClipHttpRoute,
+  isDropHttpRoute,
   serveClipHttpRequest,
 } from './clip-http.js';
 
@@ -78,7 +81,14 @@ async function listen(server: ReturnType<typeof createServer>): Promise<string> 
   return `http://127.0.0.1:${port}`;
 }
 
-test('isClipHttpRoute matches only clip content, grant, and viewer routes', () => {
+test('isDropHttpRoute and isClipHttpRoute match canonical /drops/* and legacy /clips/* routes', () => {
+  assert.equal(isDropHttpRoute('/api/drops/farm-board/content'), true);
+  assert.equal(isDropHttpRoute('/api/drops/farm-board/grant'), true);
+  assert.equal(isDropHttpRoute('/drops/farm-board'), true);
+  assert.equal(isDropHttpRoute('/drops/farm-board?_fs_drop=abc'), true);
+  assert.equal(isDropHttpRoute('/api/drops/a/b/content'), false);
+  assert.equal(isDropHttpRoute('/drops/'), false);
+
   assert.equal(isClipHttpRoute('/api/clips/farm-board/content'), true);
   assert.equal(isClipHttpRoute('/api/clips/farm-board/grant'), true);
   assert.equal(isClipHttpRoute('/clips/farm-board'), true);
@@ -224,4 +234,80 @@ test('viewer escapes markdown artifacts and renders image artifacts safely', asy
   });
   assert.equal(imgViewer.status, 200);
   assert.match(await imgViewer.text(), /<img class="img-view" src="\/api\/clips\//);
+});
+
+test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped grants identically', async (t) => {
+  const { server, adminToken, operatorToken, advanceMs } = setupAuthenticatedGateway(t);
+  const baseUrl = await listen(server);
+
+  const htmlPayload = '<!doctype html><html><body><h1>Live Drop Board</h1></body></html>';
+  const { drop } = dropPush(adminPrincipal, {
+    label: 'Live Drop Board',
+    source: 'lead',
+    sourceKind: 'copilot',
+    tags: ['ops'],
+    slug: 'live-drop-board',
+    artifact: {
+      contentBase64: Buffer.from(htmlPayload, 'utf8').toString('base64'),
+      contentType: 'text/html',
+      fileName: 'board.html',
+    },
+  });
+
+  // Unauthenticated and non-admin requests are rejected on /drops/* too.
+  assert.equal((await fetch(`${baseUrl}/drops/live-drop-board`)).status, 401);
+  assert.equal(
+    (
+      await fetch(`${baseUrl}/api/drops/${drop.id}/content`, {
+        headers: { Authorization: `Bearer ${operatorToken}` },
+      })
+    ).status,
+    403,
+  );
+
+  // Admin GET /api/drops/:slug/content and GET /drops/:slug succeed with strict CSP.
+  const contentRes = await fetch(`${baseUrl}/api/drops/live-drop-board/content`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(contentRes.status, 200);
+  assert.equal(contentRes.headers.get('content-security-policy'), DROP_ARTIFACT_CONTENT_CSP);
+  assert.equal(await contentRes.text(), htmlPayload);
+
+  const viewerRes = await fetch(`${baseUrl}/drops/live-drop-board`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(viewerRes.status, 200);
+  assert.equal(viewerRes.headers.get('content-security-policy'), DROP_ARTIFACT_VIEWER_CSP);
+  const viewerHtml = await viewerRes.text();
+  assert.match(viewerHtml, /Farmslot Drop<\/title>/);
+  assert.match(viewerHtml, /<iframe class="frame" sandbox="allow-scripts" src="\/api\/drops\//);
+
+  // POST /api/drops/:slug/grant issues /api/drops/* and /drops/* grant URLs with _fs_drop.
+  const grantRes = await fetch(`${baseUrl}/api/drops/live-drop-board/grant`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(grantRes.status, 201);
+  const grant = (await grantRes.json()) as { contentUrl: string; viewerUrl: string };
+  assert.ok(grant.contentUrl.startsWith(`/api/drops/${drop.id}/content?${DROP_GRANT_PARAM}=`));
+  assert.ok(grant.viewerUrl.startsWith(`/drops/live-drop-board?${DROP_GRANT_PARAM}=`));
+
+  // Granted URLs work without auth headers, and scope isolation holds.
+  assert.equal((await fetch(`${baseUrl}${grant.contentUrl}`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}${grant.viewerUrl}`)).status, 200);
+  const viewerToken = new URL(grant.viewerUrl, baseUrl).searchParams.get(DROP_GRANT_PARAM)!;
+  const wrongScope = await fetch(
+    `${baseUrl}/api/drops/${drop.id}/content?${DROP_GRANT_PARAM}=${encodeURIComponent(viewerToken)}`,
+  );
+  assert.equal(wrongScope.status, 401);
+
+  // Legacy /clips/:slug resolves the exact same drop!
+  const legacyViewer = await fetch(`${baseUrl}/clips/live-drop-board`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(legacyViewer.status, 200);
+
+  // Expiry rejects granted URLs cleanly.
+  advanceMs(16 * 60 * 1000);
+  assert.equal((await fetch(`${baseUrl}${grant.contentUrl}`)).status, 401);
 });

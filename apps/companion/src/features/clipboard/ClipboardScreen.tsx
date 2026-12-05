@@ -1,53 +1,60 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import {
-  type Clip,
-  clipArtifactShortBadge,
-  clipTextLinkParts,
-  clipViewerPath,
-} from '@farmslot/protocol';
+import { dropArtifactShortBadge, type DropItem, dropTextLinkParts } from '@farmslot/protocol';
 
 import { ScrollJumpControls, useScrollJumpTracking } from '../../components/ScrollJumpControls';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
-  openResolvedClipLink,
-  resolveActionableClipLink,
-  resolveClipLink,
+  openResolvedDropLink,
+  resolveActionableDropLink,
+  resolveDropLink,
 } from '../../lib/clip-link';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 
 import { ClipArtifactModal } from './ClipArtifactModal';
 import {
-  clipArtifactViewerUrl,
-  CLIPBOARD_KIND_FILTERS,
-  type ClipboardKindFilter,
-  deriveClipboardSources,
-  filterClips,
+  deriveDropSources,
+  DROP_KIND_FILTERS,
+  dropArtifactViewerPathForItem,
+  dropArtifactViewerUrl,
+  type DropKindFilter,
+  filterDrops,
+  findRequestedArtifactDrop,
   formatArtifactBytes,
-  formatRelativeClipTime,
+  formatRelativeDropTime,
+  normalizeDropRouteParam,
 } from './clipboard-model';
-import { useClipOpenContext, useClips } from './use-clips';
+import { useDropOpenContext, useDrops } from './use-clips';
 
-/** Artifacts, links, and copy-ready text agents sent with `farmslot clip`, newest first. */
+/** Artifacts, links, and copy-ready snippets agents sent with `farmslot drop`, newest first. */
 export default function ClipboardScreen() {
-  useShownMarker('companion-screen-clipboard');
+  useShownMarker('companion-screen-drops');
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const state = useClips();
-  const { workspaceKey, authorityEpoch, gatewayUrl, authHeaders } = useClipOpenContext();
+  const params = useLocalSearchParams<{ drop?: string | string[] }>();
+  const requestedDropKey = normalizeDropRouteParam(params.drop);
+  const state = useDrops();
+  const { workspaceKey, authorityEpoch, gatewayUrl, authHeaders } = useDropOpenContext();
+  const drops = useMemo(() => state.data?.clips ?? [], [state.data?.clips]);
+  const initialRequestedDrop = findRequestedArtifactDrop(drops, requestedDropKey);
+  const openedDropParamRef = useRef<string | undefined>(
+    initialRequestedDrop ? requestedDropKey : undefined,
+  );
   const [copiedId, setCopiedId] = useState('');
   const [error, setError] = useState('');
-  const [kindFilter, setKindFilter] = useState<ClipboardKindFilter>('all');
+  const [kindFilter, setKindFilter] = useState<DropKindFilter>('all');
   const [sourceFilter, setSourceFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeArtifactClip, setActiveArtifactClip] = useState<Clip | null>(null);
+  const [activeArtifactDrop, setActiveArtifactDrop] = useState<DropItem | null>(
+    () => initialRequestedDrop ?? null,
+  );
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
@@ -60,30 +67,41 @@ export default function ClipboardScreen() {
   }, [scrollRef]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const clips = useMemo(() => state.data?.clips ?? [], [state.data?.clips]);
-  const sources = useMemo(() => deriveClipboardSources(clips), [clips]);
+  useEffect(() => {
+    if (!requestedDropKey) {
+      openedDropParamRef.current = undefined;
+      return;
+    }
+    if (openedDropParamRef.current === requestedDropKey) return;
+    const match = findRequestedArtifactDrop(drops, requestedDropKey);
+    if (!match) return;
+    openedDropParamRef.current = requestedDropKey;
+    setActiveArtifactDrop(match);
+  }, [drops, requestedDropKey]);
+
+  const sources = useMemo(() => deriveDropSources(drops), [drops]);
   const activeSourceFilter = sourceFilter && sources.includes(sourceFilter) ? sourceFilter : '';
   const filtered = useMemo(
     () =>
-      filterClips(clips, {
+      filterDrops(drops, {
         kind: kindFilter,
         source: activeSourceFilter,
         search: searchQuery,
       }),
-    [activeSourceFilter, clips, kindFilter, searchQuery],
+    [activeSourceFilter, drops, kindFilter, searchQuery],
   );
 
-  const artifacts = filtered.filter((clip) => clip.kind === 'artifact' && Boolean(clip.artifact));
-  const links = filtered.filter((clip) => clip.kind === 'link');
-  const texts = filtered.filter((clip) => clip.kind === 'text');
+  const artifacts = filtered.filter((drop) => drop.kind === 'artifact' && Boolean(drop.artifact));
+  const links = filtered.filter((drop) => drop.kind === 'link');
+  const texts = filtered.filter((drop) => drop.kind === 'text');
   const hasActiveFilter =
     kindFilter !== 'all' || Boolean(activeSourceFilter) || Boolean(searchQuery.trim());
 
-  const copyValue = (clipId: string, value: string) =>
+  const copyValue = (dropId: string, value: string) =>
     Clipboard.setStringAsync(value).then(
       () => {
         setError('');
-        setCopiedId(clipId);
+        setCopiedId(dropId);
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setCopiedId(''), 1500);
       },
@@ -91,16 +109,16 @@ export default function ClipboardScreen() {
         setError(`Copy failed: ${reason instanceof Error ? reason.message : String(reason)}`),
     );
 
-  const copy = (clip: Clip) => copyValue(clip.id, clip.text);
+  const copy = (drop: DropItem) => copyValue(drop.id, drop.text);
 
-  const copyArtifactLink = (clip: Clip) => {
-    const link = clipArtifactViewerUrl(gatewayUrl, clip) ?? clipViewerPath(clip);
-    return copyValue(clip.id, link);
+  const copyArtifactLink = (drop: DropItem) => {
+    const link = dropArtifactViewerUrl(gatewayUrl, drop) ?? dropArtifactViewerPathForItem(drop);
+    return copyValue(drop.id, link);
   };
 
   // Opens only validated http(s) URLs externally or allowlisted Farmslot deep links in-app.
   const open = async (text: string) => {
-    const result = await openResolvedClipLink(text, {
+    const result = await openResolvedDropLink(text, {
       pushRoute: (href) => router.push(href),
       openExternal: (href) => Linking.openURL(href),
       workspaceKey,
@@ -111,7 +129,7 @@ export default function ClipboardScreen() {
   };
 
   const copyButton = (
-    clip: Clip,
+    drop: DropItem,
     variant: 'primary' | 'secondary' = 'primary',
     options?: { label?: string; onPress?: () => void },
   ) => {
@@ -120,19 +138,19 @@ export default function ClipboardScreen() {
     const idleLabel = options?.label ?? 'Copy';
     return (
       <Pressable
-        testID={`clip-copy-${clip.id}`}
+        testID={`clip-copy-${drop.id}`}
         accessibilityRole="button"
-        accessibilityLabel={`${idleLabel} ${clip.label ?? 'clip'}`}
+        accessibilityLabel={`${idleLabel} ${drop.label ?? 'drop'}`}
         style={isSecondary ? styles.copySecondary : styles.copy}
-        onPress={() => void (options?.onPress ? options.onPress() : copy(clip))}
+        onPress={() => void (options?.onPress ? options.onPress() : copy(drop))}
       >
         <Ionicons
-          name={copiedId === clip.id ? 'checkmark' : 'copy-outline'}
+          name={copiedId === drop.id ? 'checkmark' : 'copy-outline'}
           size={16}
           color={iconColor}
         />
         <Text style={isSecondary ? styles.copySecondaryText : styles.copyText}>
-          {copiedId === clip.id ? 'Copied' : idleLabel}
+          {copiedId === drop.id ? 'Copied' : idleLabel}
         </Text>
       </Pressable>
     );
@@ -151,8 +169,8 @@ export default function ClipboardScreen() {
     );
   };
 
-  const renderAttribution = (clip: Clip) => {
-    const parts = [clip.source ?? clip.principalId, clip.sourceKind].filter(Boolean);
+  const renderAttribution = (drop: DropItem) => {
+    const parts = [drop.source ?? drop.principalId, drop.sourceKind].filter(Boolean);
     return parts.join(' · ');
   };
 
@@ -160,7 +178,7 @@ export default function ClipboardScreen() {
     <View style={baseStyles.container}>
       <Animated.ScrollView
         ref={scrollRef}
-        testID="companion-screen-clipboard"
+        testID="companion-screen-drops"
         style={baseStyles.container}
         onScroll={scrollHandler}
         onContentSizeChange={onContentSizeChange}
@@ -171,7 +189,7 @@ export default function ClipboardScreen() {
         {state.error ? <Text style={styles.error}>{state.error.message}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        {clips.length > 0 ? (
+        {drops.length > 0 ? (
           <View style={styles.filterBlock}>
             <View style={styles.searchRow}>
               <Ionicons name="search-outline" size={16} color={colors.textMuted} />
@@ -180,7 +198,7 @@ export default function ClipboardScreen() {
                 style={styles.searchInput}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="Search clips, labels, tags, lanes…"
+                placeholder="Search drops, labels, tags, lanes…"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -198,7 +216,7 @@ export default function ClipboardScreen() {
             </View>
 
             <View style={styles.pillRow}>
-              {CLIPBOARD_KIND_FILTERS.map((entry) => {
+              {DROP_KIND_FILTERS.map((entry) => {
                 const active = kindFilter === entry.id;
                 return (
                   <Pressable
@@ -255,15 +273,15 @@ export default function ClipboardScreen() {
         ) : null}
 
         {state.status === 'loading' && !state.data ? (
-          <Text style={styles.hint}>Loading clips…</Text>
-        ) : clips.length === 0 ? (
+          <Text style={styles.hint}>Loading drops…</Text>
+        ) : drops.length === 0 ? (
           <Text style={styles.hint}>
-            No clips yet. Agents send text, links, and artifacts with farmslot clip; the last 50
-            stay here.
+            No drops yet. Agents send HTML boards, links, and snippets with farmslot drop; the last
+            50 stay here.
           </Text>
         ) : filtered.length === 0 && hasActiveFilter ? (
           <View style={styles.emptyFilter}>
-            <Text style={styles.hint}>No clips match the current filter.</Text>
+            <Text style={styles.hint}>No drops match the current filter.</Text>
             <Pressable
               testID="clip-filter-reset"
               accessibilityRole="button"
@@ -280,13 +298,13 @@ export default function ClipboardScreen() {
         ) : null}
 
         {artifacts.length ? <Text style={styles.section}>Artifacts</Text> : null}
-        {artifacts.map((clip) => {
-          const artifact = clip.artifact!;
-          const badge = clipArtifactShortBadge(artifact.contentType);
-          const title = clip.label ?? artifact.fileName ?? 'Artifact';
-          const relativeTime = formatRelativeClipTime(clip.updatedAt ?? clip.createdAt);
+        {artifacts.map((drop) => {
+          const artifact = drop.artifact!;
+          const badge = dropArtifactShortBadge(artifact.contentType);
+          const title = drop.label ?? artifact.fileName ?? 'Artifact';
+          const relativeTime = formatRelativeDropTime(drop.updatedAt ?? drop.createdAt);
           return (
-            <View key={clip.id} style={styles.artifactCard} testID={`clip-artifact-${clip.id}`}>
+            <View key={drop.id} style={styles.artifactCard} testID={`clip-artifact-${drop.id}`}>
               <View style={styles.artifactHead}>
                 <View style={styles.kindBadge}>
                   <Text style={styles.kindBadgeText}>{badge}</Text>
@@ -296,28 +314,28 @@ export default function ClipboardScreen() {
                     {title}
                   </Text>
                   <Text style={styles.meta} numberOfLines={1}>
-                    {renderAttribution(clip)}
-                    {clip.slug ? ` · /${clip.slug}` : ''} ·{' '}
+                    {renderAttribution(drop)}
+                    {drop.slug ? ` · /${drop.slug}` : ''} ·{' '}
                     {formatArtifactBytes(artifact.byteLength)}
                     {relativeTime ? ` · ${relativeTime}` : ''}
                   </Text>
                 </View>
               </View>
-              {renderTags(clip.tags)}
+              {renderTags(drop.tags)}
               <View style={styles.linkActions}>
                 <Pressable
-                  testID={`clip-open-${clip.id}`}
+                  testID={`clip-open-${drop.id}`}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${title}`}
                   style={styles.openButton}
-                  onPress={() => setActiveArtifactClip(clip)}
+                  onPress={() => setActiveArtifactDrop(drop)}
                 >
                   <Ionicons name="browsers-outline" size={16} color={colors.bgBase} />
                   <Text style={styles.openButtonText}>Open</Text>
                 </Pressable>
-                {copyButton(clip, 'secondary', {
+                {copyButton(drop, 'secondary', {
                   label: 'Copy link',
-                  onPress: () => void copyArtifactLink(clip),
+                  onPress: () => void copyArtifactLink(drop),
                 })}
               </View>
             </View>
@@ -325,38 +343,38 @@ export default function ClipboardScreen() {
         })}
 
         {links.length ? <Text style={styles.section}>Links</Text> : null}
-        {links.map((clip) => {
-          const resolved = resolveClipLink(clip.text);
+        {links.map((drop) => {
+          const resolved = resolveDropLink(drop.text);
           const actionable =
             resolved && resolved.kind !== 'unsupported-deeplink' ? resolved : undefined;
           const subtitle = actionable ? actionable.subtitle : 'Unsupported link';
           return (
-            <View key={clip.id} style={styles.linkCard} testID={`clip-link-${clip.id}`}>
+            <View key={drop.id} style={styles.linkCard} testID={`clip-link-${drop.id}`}>
               <Pressable
                 accessibilityRole="link"
                 style={styles.linkBody}
-                onPress={() => void open(clip.text)}
+                onPress={() => void open(drop.text)}
               >
                 <Text style={styles.label} numberOfLines={1}>
-                  {clip.label ?? actionable?.subtitle ?? clip.text}
+                  {drop.label ?? actionable?.subtitle ?? drop.text}
                 </Text>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {subtitle} · {renderAttribution(clip)}
+                  {subtitle} · {renderAttribution(drop)}
                 </Text>
               </Pressable>
-              {renderTags(clip.tags)}
+              {renderTags(drop.tags)}
               <View style={styles.linkActions}>
                 {actionable ? (
                   <Pressable
-                    testID={`clip-open-${clip.id}`}
+                    testID={`clip-open-${drop.id}`}
                     accessibilityRole="button"
                     accessibilityLabel={
                       actionable.kind === 'in-app'
-                        ? `Open ${clip.label ?? actionable.subtitle} in app`
-                        : `Open ${clip.label ?? actionable.host}`
+                        ? `Open ${drop.label ?? actionable.subtitle} in app`
+                        : `Open ${drop.label ?? actionable.host}`
                     }
                     style={styles.openButton}
-                    onPress={() => void open(clip.text)}
+                    onPress={() => void open(drop.text)}
                   >
                     <Ionicons
                       name={actionable.kind === 'in-app' ? 'arrow-forward-outline' : 'open-outline'}
@@ -366,38 +384,38 @@ export default function ClipboardScreen() {
                     <Text style={styles.openButtonText}>{actionable.label}</Text>
                   </Pressable>
                 ) : null}
-                {copyButton(clip, actionable ? 'secondary' : 'primary')}
+                {copyButton(drop, actionable ? 'secondary' : 'primary')}
               </View>
             </View>
           );
         })}
 
-        {texts.length ? <Text style={styles.section}>Clipboard</Text> : null}
-        {texts.map((clip) => (
-          <View key={clip.id} style={styles.textCard} testID={`clip-text-${clip.id}`}>
+        {texts.length ? <Text style={styles.section}>Snippets</Text> : null}
+        {texts.map((drop) => (
+          <View key={drop.id} style={styles.textCard} testID={`clip-text-${drop.id}`}>
             <View style={styles.head}>
               <View style={styles.headText}>
                 <Text style={styles.label} numberOfLines={1}>
-                  {clip.label ?? 'Clip'}
+                  {drop.label ?? 'Drop'}
                 </Text>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {renderAttribution(clip)} · {new Date(clip.createdAt).toLocaleString()}
+                  {renderAttribution(drop)} · {new Date(drop.createdAt).toLocaleString()}
                 </Text>
               </View>
-              {copyButton(clip)}
+              {copyButton(drop)}
             </View>
-            {renderTags(clip.tags)}
+            {renderTags(drop.tags)}
             <Text style={styles.body} selectable numberOfLines={12}>
-              {resolveActionableClipLink(clip.text) ? (
+              {resolveActionableDropLink(drop.text) ? (
                 <Text
                   style={styles.inlineLink}
-                  onPress={() => void open(clip.text)}
+                  onPress={() => void open(drop.text)}
                   accessibilityRole="link"
                 >
-                  {clip.text.trim()}
+                  {drop.text.trim()}
                 </Text>
               ) : (
-                clipTextLinkParts(clip.text).map((part, index) => {
+                dropTextLinkParts(drop.text).map((part, index) => {
                   const { href } = part;
                   return href ? (
                     <Text
@@ -427,12 +445,12 @@ export default function ClipboardScreen() {
       />
 
       <ClipArtifactModal
-        clip={activeArtifactClip}
+        clip={activeArtifactDrop}
         gatewayUrl={gatewayUrl}
         authHeaders={authHeaders}
-        onClose={() => setActiveArtifactClip(null)}
-        onCopyLink={(clip) => void copyArtifactLink(clip)}
-        copied={Boolean(activeArtifactClip && copiedId === activeArtifactClip.id)}
+        onClose={() => setActiveArtifactDrop(null)}
+        onCopyLink={(drop) => void copyArtifactLink(drop)}
+        copied={Boolean(activeArtifactDrop && copiedId === activeArtifactDrop.id)}
       />
     </View>
   );

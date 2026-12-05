@@ -2,31 +2,33 @@ import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
-  type Clip,
-  type ClipArtifactGrant,
-  clipLinkTarget,
   type ClipListResult,
-  clipViewerPath,
+  type DropArtifactGrant,
+  type DropItem,
+  dropLinkTarget,
   Methods,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { gatewayHttpOrigin } from '../../utils/gateway-origin.js';
-import { loadClipArtifactGrant } from '../shared/gateway-media-src.js';
+import { loadDropArtifactGrant } from '../shared/gateway-media-src.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
-  clipBadgeLabel,
-  CLIPBOARD_KIND_FILTERS,
-  type ClipboardKindFilter,
-  deriveClipboardSources,
-  filterClipboardItems,
-  formatClipBytes,
+  deriveDropSources,
+  DROP_KIND_FILTERS,
+  dropBadgeLabel,
+  type DropKindFilter,
+  filterDropItems,
+  formatDropBytes,
   isImageArtifact,
+  resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
 
-const clipsQuery = resourceQuery<ClipListResult>(Methods.CLIP_LIST, {});
+// Keep querying clip.list on the wire for zero-downtime rolling deploys against older gateways;
+// Methods.DROP_LIST is registered on new gateways and clients can switch once all gateways run this release.
+const dropsQuery = resourceQuery<ClipListResult>(Methods.CLIP_LIST, {});
 
 @customElement('clipboard-panel')
 export class ClipboardPanel extends LitElement {
@@ -294,21 +296,21 @@ export class ClipboardPanel extends LitElement {
     }
   `;
 
-  private readonly clipsController = new ResourceQueryController<ClipListResult>(this);
+  private readonly dropsController = new ResourceQueryController<ClipListResult>(this);
   private grantAbort: AbortController | undefined;
   private grantKey = '';
 
-  @state() private kindFilter: ClipboardKindFilter = 'all';
+  @state() private kindFilter: DropKindFilter = 'all';
   @state() private sourceFilter = '';
   @state() private searchQuery = '';
   @state() private selectedId = '';
   @state() private copiedId = '';
-  @state() private artifactGrant: ClipArtifactGrant | null = null;
+  @state() private artifactGrant: DropArtifactGrant | null = null;
   @state() private artifactError = '';
 
   override connectedCallback(): void {
     super.connectedCallback();
-    this.clipsController.setQuery(clipsQuery);
+    this.dropsController.setQuery(dropsQuery);
   }
 
   override disconnectedCallback(): void {
@@ -317,8 +319,8 @@ export class ClipboardPanel extends LitElement {
     super.disconnectedCallback();
   }
 
-  private ensureGrantLoaded(clip: Clip | undefined): void {
-    if (!clip?.artifact) {
+  private ensureGrantLoaded(drop: DropItem | undefined): void {
+    if (!drop?.artifact) {
       this.grantAbort?.abort();
       this.grantAbort = undefined;
       this.grantKey = '';
@@ -326,7 +328,7 @@ export class ClipboardPanel extends LitElement {
       this.artifactError = '';
       return;
     }
-    const nextKey = `${clip.id}:${clip.artifact.sha256}`;
+    const nextKey = `${drop.id}:${drop.artifact.sha256}`;
     if (this.grantKey === nextKey) return;
     this.grantAbort?.abort();
     this.grantKey = nextKey;
@@ -334,7 +336,7 @@ export class ClipboardPanel extends LitElement {
     this.artifactError = '';
     const abort = new AbortController();
     this.grantAbort = abort;
-    void loadClipArtifactGrant(clip, abort.signal)
+    void loadDropArtifactGrant(drop, abort.signal)
       .then((grant) => {
         if (abort.signal.aborted) return;
         this.artifactGrant = grant;
@@ -345,52 +347,52 @@ export class ClipboardPanel extends LitElement {
       });
   }
 
-  private async copyText(clipId: string, value: string): Promise<void> {
+  private async copyText(dropId: string, value: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(value);
-      this.copiedId = clipId;
+      this.copiedId = dropId;
       window.setTimeout(() => {
-        if (this.copiedId === clipId) this.copiedId = '';
+        if (this.copiedId === dropId) this.copiedId = '';
       }, 1500);
     } catch {
       // Clipboard API may be unavailable in restricted contexts.
     }
   }
 
-  private renderPreview(clip: Clip | undefined) {
-    if (!clip) {
+  private renderPreview(drop: DropItem | undefined) {
+    if (!drop) {
       return html`<div class="empty">
-        Select a clip or artifact to inspect it. Push files with
-        <code>farmslot clip --file report.html --label "Report"</code>.
+        Select a drop to inspect it. Push files with
+        <code>farmslot drop --file report.html --label "Report"</code>.
       </div>`;
     }
 
-    const attribution = [clip.source ?? clip.principalId, clip.sourceKind]
+    const attribution = [drop.source ?? drop.principalId, drop.sourceKind]
       .filter(Boolean)
       .join(' · ');
-    const title = clip.label ?? clip.artifact?.fileName ?? (clip.kind === 'link' ? 'Link' : 'Clip');
-    const canonicalViewerUrl = clip.artifact
-      ? `${gatewayHttpOrigin()}${clipViewerPath(clip)}`
+    const title = drop.label ?? drop.artifact?.fileName ?? (drop.kind === 'link' ? 'Link' : 'Drop');
+    const canonicalViewerUrl = drop.artifact
+      ? resolveDropShareViewerUrl(gatewayHttpOrigin(), drop, this.artifactGrant?.viewerUrl)
       : undefined;
-    const webLink = clip.kind === 'link' ? clipLinkTarget(clip.text) : undefined;
+    const webLink = drop.kind === 'link' ? dropLinkTarget(drop.text) : undefined;
 
     return html`
       <div class="preview-bar">
-        <span class="badge">${clipBadgeLabel(clip)}</span>
+        <span class="badge">${dropBadgeLabel(drop)}</span>
         <div class="preview-title-wrap">
           <div class="preview-title">${title}</div>
           <div class="preview-meta">
-            ${attribution}${clip.slug ? ` · /${clip.slug}` : ''}${clip.artifact
-              ? ` · ${formatClipBytes(clip.artifact.byteLength)}`
+            ${attribution}${drop.slug ? ` · /${drop.slug}` : ''}${drop.artifact
+              ? ` · ${formatDropBytes(drop.artifact.byteLength)}`
               : ''}
-            · ${new Date(clip.updatedAt ?? clip.createdAt).toLocaleString()}
+            · ${new Date(drop.updatedAt ?? drop.createdAt).toLocaleString()}
           </div>
         </div>
         <div class="actions">
-          ${clip.artifact && canonicalViewerUrl
+          ${drop.artifact && canonicalViewerUrl
             ? html`
-                <button class="btn" @click=${() => void this.copyText(clip.id, canonicalViewerUrl)}>
-                  ${this.copiedId === clip.id ? 'Copied link' : 'Copy link'}
+                <button class="btn" @click=${() => void this.copyText(drop.id, canonicalViewerUrl)}>
+                  ${this.copiedId === drop.id ? 'Copied link' : 'Copy link'}
                 </button>
                 ${this.artifactGrant
                   ? html`
@@ -406,8 +408,8 @@ export class ClipboardPanel extends LitElement {
                   : nothing}
               `
             : html`
-                <button class="btn" @click=${() => void this.copyText(clip.id, clip.text)}>
-                  ${this.copiedId === clip.id ? 'Copied' : 'Copy'}
+                <button class="btn" @click=${() => void this.copyText(drop.id, drop.text)}>
+                  ${this.copiedId === drop.id ? 'Copied' : 'Copy'}
                 </button>
                 ${webLink?.kind === 'web'
                   ? html`
@@ -425,12 +427,12 @@ export class ClipboardPanel extends LitElement {
         </div>
       </div>
 
-      ${clip.artifact
+      ${drop.artifact
         ? this.artifactError
           ? html`<div class="error">${this.artifactError}</div>`
           : !this.artifactGrant
             ? html`<div class="empty">Loading sandboxed artifact…</div>`
-            : isImageArtifact(clip)
+            : isImageArtifact(drop)
               ? html`<div class="img-preview">
                   <img src=${this.artifactGrant.contentUrl} alt=${title} />
                 </div>`
@@ -441,44 +443,44 @@ export class ClipboardPanel extends LitElement {
                   title=${title}
                 ></iframe>`
         : html`<div class="text-preview">
-            <pre class="text-pre">${clip.text}</pre>
+            <pre class="text-pre">${drop.text}</pre>
           </div>`}
     `;
   }
 
   override render() {
-    const queryState = this.clipsController.state;
-    const clips = queryState.data?.clips ?? [];
-    const sources = deriveClipboardSources(clips);
+    const queryState = this.dropsController.state;
+    const drops = queryState.data?.clips ?? [];
+    const sources = deriveDropSources(drops);
     const activeSource =
       this.sourceFilter && sources.includes(this.sourceFilter) ? this.sourceFilter : '';
-    const filtered = filterClipboardItems(clips, {
+    const filtered = filterDropItems(drops, {
       kind: this.kindFilter,
       source: activeSource,
       search: this.searchQuery,
     });
-    const selected = filtered.find((clip) => clip.id === this.selectedId) ?? filtered[0];
+    const selected = filtered.find((drop) => drop.id === this.selectedId) ?? filtered[0];
     this.ensureGrantLoaded(selected);
 
     return html`
-      <div class="shell" data-testid="clipboard-panel">
+      <div class="shell" data-testid="drops-panel">
         <section class="list-pane">
           <div class="toolbar">
             <div class="toolbar-head">
-              <h2 class="heading">Clipboard &amp; Artifacts</h2>
-              <span class="count">${filtered.length} / ${clips.length}</span>
+              <h2 class="heading">Drops</h2>
+              <span class="count">${filtered.length} / ${drops.length}</span>
             </div>
             <input
               class="search"
               type="search"
-              placeholder="Search labels, tags, lanes, slugs…"
+              placeholder="Search drops, labels, tags, lanes, slugs…"
               .value=${this.searchQuery}
               @input=${(event: Event) => {
                 this.searchQuery = (event.target as HTMLInputElement).value;
               }}
             />
             <div class="pills">
-              ${CLIPBOARD_KIND_FILTERS.map(
+              ${DROP_KIND_FILTERS.map(
                 (entry) => html`
                   <button
                     class="pill ${this.kindFilter === entry.id ? 'active' : ''}"
@@ -523,41 +525,41 @@ export class ClipboardPanel extends LitElement {
 
           <div class="list">
             ${queryState.status === 'loading' && !queryState.data
-              ? html`<div class="empty">Loading clips…</div>`
+              ? html`<div class="empty">Loading drops…</div>`
               : filtered.length === 0
                 ? html`<div class="empty">
-                    ${clips.length === 0
-                      ? 'No clips yet. Agents send artifacts, links, and snippets with `farmslot clip`.'
-                      : 'No clips match the current filter.'}
+                    ${drops.length === 0
+                      ? 'No drops yet. Agents share HTML boards, markdown, links, and snippets with `farmslot drop`.'
+                      : 'No drops match the current filter.'}
                   </div>`
-                : filtered.map((clip) => {
+                : filtered.map((drop) => {
                     const title =
-                      clip.label ??
-                      clip.artifact?.fileName ??
-                      (clip.kind === 'link' ? clip.text : 'Clip');
+                      drop.label ??
+                      drop.artifact?.fileName ??
+                      (drop.kind === 'link' ? drop.text : 'Drop');
                     const meta = [
-                      clip.source ?? clip.principalId,
-                      clip.sourceKind,
-                      clip.slug ? `/${clip.slug}` : undefined,
-                      clip.artifact ? formatClipBytes(clip.artifact.byteLength) : undefined,
+                      drop.source ?? drop.principalId,
+                      drop.sourceKind,
+                      drop.slug ? `/${drop.slug}` : undefined,
+                      drop.artifact ? formatDropBytes(drop.artifact.byteLength) : undefined,
                     ]
                       .filter(Boolean)
                       .join(' · ');
                     return html`
                       <button
-                        class="item ${selected?.id === clip.id ? 'selected' : ''}"
+                        class="item ${selected?.id === drop.id ? 'selected' : ''}"
                         @click=${() => {
-                          this.selectedId = clip.id;
+                          this.selectedId = drop.id;
                         }}
                       >
                         <div class="item-top">
-                          <span class="badge">${clipBadgeLabel(clip)}</span>
+                          <span class="badge">${dropBadgeLabel(drop)}</span>
                           <span class="item-title">${title}</span>
                         </div>
                         <div class="item-meta">${meta}</div>
-                        ${clip.tags?.length
+                        ${drop.tags?.length
                           ? html`<div class="tags">
-                              ${clip.tags.map((tag) => html`<span class="tag">#${tag}</span>`)}
+                              ${drop.tags.map((tag) => html`<span class="tag">#${tag}</span>`)}
                             </div>`
                           : nothing}
                       </button>

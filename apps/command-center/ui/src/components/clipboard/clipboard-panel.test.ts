@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Clip } from '@farmslot/protocol';
+import type { DropItem } from '@farmslot/protocol';
 
 import {
   clipBadgeLabel,
   deriveClipboardSources,
+  deriveDropSources,
+  dropBadgeLabel,
   filterClipboardItems,
+  filterDropItems,
   formatClipBytes,
+  formatDropBytes,
   isImageArtifact,
+  resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
 
-const sampleClips: Clip[] = [
+const sampleDrops: DropItem[] = [
   {
     id: 'art-html',
     kind: 'artifact',
@@ -27,7 +32,7 @@ const sampleClips: Clip[] = [
       fileName: 'board.html',
       byteLength: 4096,
       sha256: 'a'.repeat(64),
-      path: '/api/clips/art-html/content',
+      path: '/api/drops/art-html/content',
     },
     createdAt: '2026-12-03T10:00:00.000Z',
   },
@@ -68,43 +73,73 @@ const sampleClips: Clip[] = [
   },
 ];
 
-test('deriveClipboardSources returns unique lane/source values in newest-first order', () => {
-  assert.deepEqual(deriveClipboardSources(sampleClips), ['lead', 'sparks']);
+test('deriveDropSources returns unique lane/source values in newest-first order', () => {
+  assert.equal(deriveDropSources, deriveClipboardSources);
+  assert.deepEqual(deriveDropSources(sampleDrops), ['lead', 'sparks']);
 });
 
-test('filterClipboardItems filters by kind, source, and search across tags/slug/filenames', () => {
+test('filterDropItems filters by kind, source, and search across tags/slug/filenames', () => {
+  assert.equal(filterDropItems, filterClipboardItems);
   assert.deepEqual(
-    filterClipboardItems(sampleClips, { kind: 'artifact', source: '', search: '' }).map(
-      (c) => c.id,
-    ),
+    filterDropItems(sampleDrops, { kind: 'artifact', source: '', search: '' }).map((c) => c.id),
     ['art-html', 'art-png'],
   );
   assert.deepEqual(
-    filterClipboardItems(sampleClips, { kind: 'all', source: 'lead', search: '' }).map((c) => c.id),
+    filterDropItems(sampleDrops, { kind: 'all', source: 'lead', search: '' }).map((c) => c.id),
     ['art-html', 'link-1'],
   );
   assert.deepEqual(
-    filterClipboardItems(sampleClips, { kind: 'all', source: '', search: 'qa' }).map((c) => c.id),
+    filterDropItems(sampleDrops, { kind: 'all', source: '', search: 'qa' }).map((c) => c.id),
     ['art-png'],
   );
   assert.deepEqual(
-    filterClipboardItems(sampleClips, { kind: 'all', source: '', search: 'farm-board' }).map(
+    filterDropItems(sampleDrops, { kind: 'all', source: '', search: 'farm-board' }).map(
       (c) => c.id,
     ),
     ['art-html'],
   );
 });
 
-test('clipBadgeLabel, formatClipBytes, and isImageArtifact classify clip metadata', () => {
-  assert.equal(clipBadgeLabel(sampleClips[0]!), 'HTML');
-  assert.equal(clipBadgeLabel(sampleClips[1]!), 'IMG');
-  assert.equal(clipBadgeLabel(sampleClips[2]!), 'LINK');
-  assert.equal(clipBadgeLabel(sampleClips[3]!), 'TEXT');
+test('dropBadgeLabel, formatDropBytes, and isImageArtifact classify drop metadata', () => {
+  assert.equal(dropBadgeLabel, clipBadgeLabel);
+  assert.equal(formatDropBytes, formatClipBytes);
+  assert.equal(dropBadgeLabel(sampleDrops[0]!), 'HTML');
+  assert.equal(dropBadgeLabel(sampleDrops[1]!), 'IMG');
+  assert.equal(dropBadgeLabel(sampleDrops[2]!), 'LINK');
+  assert.equal(dropBadgeLabel(sampleDrops[3]!), 'TEXT');
 
-  assert.equal(isImageArtifact(sampleClips[0]!), false);
-  assert.equal(isImageArtifact(sampleClips[1]!), true);
+  assert.equal(isImageArtifact(sampleDrops[0]!), false);
+  assert.equal(isImageArtifact(sampleDrops[1]!), true);
 
-  assert.equal(formatClipBytes(512), '512 B');
-  assert.equal(formatClipBytes(4096), '4.0 KB');
-  assert.equal(formatClipBytes(1024 * 1024), '1.00 MB');
+  assert.equal(formatDropBytes(512), '512 B');
+  assert.equal(formatDropBytes(4096), '4.0 KB');
+  assert.equal(formatDropBytes(1024 * 1024), '1.00 MB');
+});
+
+test('resolveDropShareViewerUrl strips grant tokens and respects gateway/path namespace', () => {
+  assert.equal(
+    resolveDropShareViewerUrl(
+      'https://gw.example',
+      sampleDrops[0]!,
+      'https://gw.example/drops/farm-board?_fs_drop=secret',
+    ),
+    'https://gw.example/drops/farm-board',
+  );
+  assert.equal(
+    resolveDropShareViewerUrl(
+      'https://gw.example',
+      sampleDrops[1]!,
+      'https://gw.example/clips/art-png?_fs_clip=secret',
+    ),
+    'https://gw.example/clips/art-png',
+  );
+  // Without a grant yet, match artifact.path namespace so older gateways never 404.
+  assert.equal(
+    resolveDropShareViewerUrl('https://gw.example', sampleDrops[0]!),
+    'https://gw.example/drops/farm-board',
+  );
+  assert.equal(
+    resolveDropShareViewerUrl('https://gw.example', sampleDrops[1]!),
+    'https://gw.example/clips/art-png',
+  );
 });

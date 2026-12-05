@@ -1,0 +1,1 @@
+- Regenerate the gateway API reference (`gateway-api.generated.md`) with `drop.list` and `drop.push` alongside the legacy `clip.list` and `clip.push` aliases.

@@ -61,7 +61,9 @@ mock.module('react-native-safe-area-context', {
 
 mock.module('./use-clips', {
   namedExports: {
+    useDrops: () => ({ status: 'ready', data: { clips: [] } }),
     useClips: () => ({ status: 'ready', data: { clips: [] } }),
+    useDropOpenContext: () => ({ workspaceKey: 'ws-key', authorityEpoch: 1 }),
     useClipOpenContext: () => ({ workspaceKey: 'ws-key', authorityEpoch: 1 }),
   },
 });
