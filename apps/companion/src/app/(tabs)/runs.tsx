@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { FlashListRef, ListRenderItemInfo } from '@shopify/flash-list';
 import { useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,10 +11,20 @@ import {
   Text,
   View,
 } from 'react-native';
+import ReanimatedSwipeable, {
+  type SwipeableMethods,
+} from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  type SharedValue,
+  useAnimatedStyle,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useShallow } from 'zustand/react/shallow';
 
 import {
+  deriveRunLifecycleView,
   evalRunBadge,
   extractRunArtifactManifest,
   groupRunsByFamily,
@@ -49,6 +60,9 @@ import {
   RunPipelineMini,
 } from '../../components/RunPipeline';
 import { RunTitle } from '../../components/RunTitle';
+import { LivePulseDot } from '../../components/ui/LivePulseDot';
+import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useViewChoice, withViewState } from '../../components/view-state';
 import { useSharedViewSelection } from '../../features/quick-actions/QuickActionsProvider';
 import { resolveRunCardHref } from '../../features/slot-workspace/unified-slot-hud-model';
@@ -61,6 +75,7 @@ import {
   groupVisualArtifactPairs,
 } from '../../lib/artifact-url';
 import { currentFarmConnection } from '../../lib/connection-authority';
+import { triggerImpactLight } from '../../lib/haptics';
 import {
   archiveCompanionRun,
   canArchiveCompanionRun,
@@ -74,7 +89,7 @@ import {
 } from '../../lib/run-evidence-signals';
 import { selectCompanionRunList } from '../../lib/run-list-selection';
 import { companionRunStatusColor, companionRunStatusLabel } from '../../lib/run-status-display';
-import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
+import { baseStyles, colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 import {
   selectReadyWorkspaceDecision,
   selectRetrospectiveWorkspaceDecision,
@@ -93,6 +108,10 @@ import { useRunStore } from '../../store/runs';
 
 const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 const RUNS_TAB_FIELD = viewChoiceField<'active' | 'all'>('runsTab', 'active', ['active', 'all']);
+const RUNS_SCOPE_OPTIONS: readonly SegmentedControlOption<'active' | 'all'>[] = [
+  { value: 'active', label: 'Active' },
+  { value: 'all', label: 'History' },
+];
 
 function ProjectBadge({ project }: { project: string }) {
   const color = projectColor(project);
@@ -132,6 +151,39 @@ type RunsListRow =
 
 const AnimatedRunsList = createAnimatedFlashList<RunsListRow>();
 
+function SwipeArchiveAction({
+  progress,
+  archiving,
+  ticketOrPr,
+  onPress,
+}: {
+  progress: SharedValue<number>;
+  archiving: boolean;
+  ticketOrPr: string;
+  onPress: () => void;
+}) {
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.35, 1], [0.25, 0.85, 1], Extrapolation.CLAMP),
+    transform: [{ scale: interpolate(progress.value, [0, 1], [0.9, 1], Extrapolation.CLAMP) }],
+  }));
+
+  return (
+    <Animated.View style={[styles.swipeArchiveWrap, animatedStyle]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Archive run ${ticketOrPr}`}
+        accessibilityState={{ disabled: archiving }}
+        disabled={archiving}
+        style={[styles.swipeArchiveButton, archiving && styles.runCardArchiveButtonDisabled]}
+        onPress={onPress}
+      >
+        <Ionicons name="trash-outline" size={18} color="#ffffff" />
+        <Text style={styles.swipeArchiveText}>{archiving ? 'Archiving…' : 'Archive'}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 // Rows re-render only when their run changes, not on every list or store update.
 const RunCard = React.memo(function RunCard({
   run,
@@ -157,8 +209,10 @@ const RunCard = React.memo(function RunCard({
   onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
+  const swipeableRef = useRef<SwipeableMethods>(null);
   const statusColor = companionRunStatusColor(run);
   const statusLabel = companionRunStatusLabel(run);
+  const isWorkingRun = deriveRunLifecycleView(run).tone === 'running';
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
@@ -176,6 +230,162 @@ const RunCard = React.memo(function RunCard({
       : isFamilyRoot
         ? 'Root run'
         : `Child run ${familyRunIndex + 1}/${familyRunCount}`;
+
+  useEffect(() => {
+    swipeableRef.current?.reset();
+  }, [run.id]);
+
+  const handleSwipeOpen = useCallback(() => {
+    triggerImpactLight();
+  }, []);
+
+  const renderRightActions = useCallback(
+    (
+      progress: SharedValue<number>,
+      _translation: SharedValue<number>,
+      methods: SwipeableMethods,
+    ) => (
+      <SwipeArchiveAction
+        progress={progress}
+        archiving={archiving}
+        ticketOrPr={run.ticketOrPr}
+        onPress={() => {
+          triggerImpactLight();
+          methods.close();
+          onArchive(run);
+        }}
+      />
+    ),
+    [archiving, onArchive, run],
+  );
+
+  const cardPressable = (
+    <Pressable
+      testID={`companion-run-${run.id}`}
+      accessibilityRole="button"
+      accessibilityLabel={`Open run ${run.id}`}
+      style={[
+        styles.runCard,
+        isFamilyRoot && styles.rootRunCard,
+        isEvalRun(run) && styles.evalRunCard,
+      ]}
+      onPress={() => router.push(resolveRunCardHref(run))}
+    >
+      <View style={styles.row}>
+        <View style={styles.runBadgeRow}>
+          <ProjectBadge project={run.project} />
+          {!isSingletonFamily ? (
+            <View style={styles.familyRunPositionBadge}>
+              <Text style={styles.familyRunPositionText}>{runPositionLabel}</Text>
+            </View>
+          ) : null}
+          <View
+            style={[
+              styles.flowBadge,
+              {
+                backgroundColor: (FLOW_COLORS[run.flowType] ?? colors.textMuted) + '30',
+              },
+            ]}
+          >
+            <Text
+              style={[styles.badgeText, { color: FLOW_COLORS[run.flowType] ?? colors.textMuted }]}
+            >
+              {FLOW_LABELS[run.flowType] ?? run.flowType}
+            </Text>
+          </View>
+          {evalBadge ? (
+            <View
+              testID={`companion-run-eval-${run.id}`}
+              accessibilityLabel={evalBadge.title}
+              style={styles.evalBadge}
+            >
+              <Text style={[styles.badgeText, styles.evalBadgeText]}>{evalBadge.label}</Text>
+            </View>
+          ) : null}
+          {run.metrics?.runner ? (
+            <View
+              style={[
+                styles.flowBadge,
+                {
+                  backgroundColor: (RUNNER_COLORS[run.metrics.runner] ?? colors.textMuted) + '30',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.badgeText,
+                  { color: RUNNER_COLORS[run.metrics.runner] ?? colors.textMuted },
+                ]}
+              >
+                {run.metrics.runner}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={[styles.statusBadge, { backgroundColor: statusColor + '28' }]}>
+          {isWorkingRun ? <LivePulseDot color={statusColor} active size={6} /> : null}
+          <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
+        </View>
+      </View>
+      <RunLinkedTickets key={run.id} run={run} compact />
+      {run.summary ? <RunTitle style={styles.runSummary} title={run.summary} /> : null}
+      {tags.length > 0 ? (
+        <View style={styles.tagRow}>
+          {tags.map((tag) => (
+            <Text key={tag} style={styles.tagChip}>
+              #{tag}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+      <View style={styles.metaRow}>
+        {run.slotId && <Text style={baseStyles.textMuted}>{run.slotId}</Text>}
+        <RunElapsedTime run={run} />
+      </View>
+      {(run.steps ?? []).length > 0 && <RunPipelineMini run={run} />}
+      {primaryVisualPair ? (
+        <View style={styles.runComparePreview}>
+          <BeforeAfterPreview
+            pair={primaryVisualPair}
+            authHeaders={artifactAuthHeaders}
+            onOpenArtifact={(artifactPath) =>
+              router.push({
+                pathname: '/workspace/run/[runId]/files',
+                params: {
+                  runId: run.id,
+                  recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                  filter: artifactFilterParamForWorkspaceNav('compare'),
+                  artifact: artifactPath,
+                },
+              })
+            }
+            eyebrow="Run evidence"
+            title="Before → after"
+            hint={`${visualPairSummary.pairs.length} pair${
+              visualPairSummary.pairs.length === 1 ? '' : 's'
+            }`}
+            imageHeight={54}
+          />
+        </View>
+      ) : null}
+      <RunEvidenceSignals run={run} />
+      {canArchive ? (
+        <View style={styles.runCardActionRow}>
+          <Pressable
+            testID={`companion-run-archive-${run.id}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Archive run ${run.ticketOrPr}`}
+            accessibilityState={{ disabled: archiving }}
+            disabled={archiving}
+            style={[styles.runCardArchiveButton, archiving && styles.runCardArchiveButtonDisabled]}
+            onPress={() => onArchive(run)}
+          >
+            <Text style={styles.runCardArchiveText}>{archiving ? 'Archiving…' : 'Archive'}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </Pressable>
+  );
 
   return (
     <View
@@ -196,133 +406,24 @@ const RunCard = React.memo(function RunCard({
           />
         </View>
       ) : null}
-      <Pressable
-        testID={`companion-run-${run.id}`}
-        accessibilityRole="button"
-        accessibilityLabel={`Open run ${run.id}`}
-        style={[
-          styles.runCard,
-          isFamilyRoot && styles.rootRunCard,
-          isEvalRun(run) && styles.evalRunCard,
-        ]}
-        onPress={() => router.push(resolveRunCardHref(run))}
-      >
-        <View style={styles.row}>
-          <View style={styles.runBadgeRow}>
-            <ProjectBadge project={run.project} />
-            {!isSingletonFamily ? (
-              <View style={styles.familyRunPositionBadge}>
-                <Text style={styles.familyRunPositionText}>{runPositionLabel}</Text>
-              </View>
-            ) : null}
-            <View
-              style={[
-                styles.flowBadge,
-                {
-                  backgroundColor: (FLOW_COLORS[run.flowType] ?? colors.textMuted) + '30',
-                },
-              ]}
-            >
-              <Text
-                style={[styles.badgeText, { color: FLOW_COLORS[run.flowType] ?? colors.textMuted }]}
-              >
-                {FLOW_LABELS[run.flowType] ?? run.flowType}
-              </Text>
-            </View>
-            {evalBadge ? (
-              <View
-                testID={`companion-run-eval-${run.id}`}
-                accessibilityLabel={evalBadge.title}
-                style={styles.evalBadge}
-              >
-                <Text style={[styles.badgeText, styles.evalBadgeText]}>{evalBadge.label}</Text>
-              </View>
-            ) : null}
-            {run.metrics?.runner ? (
-              <View
-                style={[
-                  styles.flowBadge,
-                  {
-                    backgroundColor: (RUNNER_COLORS[run.metrics.runner] ?? colors.textMuted) + '30',
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.badgeText,
-                    { color: RUNNER_COLORS[run.metrics.runner] ?? colors.textMuted },
-                  ]}
-                >
-                  {run.metrics.runner}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-          <View style={[styles.statusBadge, { backgroundColor: statusColor + '30' }]}>
-            <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
-          </View>
-        </View>
-        <RunLinkedTickets key={run.id} run={run} compact />
-        {run.summary ? <RunTitle style={styles.runSummary} title={run.summary} /> : null}
-        {tags.length > 0 ? (
-          <View style={styles.tagRow}>
-            {tags.map((tag) => (
-              <Text key={tag} style={styles.tagChip}>
-                #{tag}
-              </Text>
-            ))}
-          </View>
-        ) : null}
-        <View style={styles.metaRow}>
-          {run.slotId && <Text style={baseStyles.textMuted}>{run.slotId}</Text>}
-          <RunElapsedTime run={run} />
-        </View>
-        {(run.steps ?? []).length > 0 && <RunPipelineMini run={run} />}
-        {primaryVisualPair ? (
-          <View style={styles.runComparePreview}>
-            <BeforeAfterPreview
-              pair={primaryVisualPair}
-              authHeaders={artifactAuthHeaders}
-              onOpenArtifact={(artifactPath) =>
-                router.push({
-                  pathname: '/workspace/run/[runId]/files',
-                  params: {
-                    runId: run.id,
-                    recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                    filter: artifactFilterParamForWorkspaceNav('compare'),
-                    artifact: artifactPath,
-                  },
-                })
-              }
-              eyebrow="Run evidence"
-              title="Before → after"
-              hint={`${visualPairSummary.pairs.length} pair${
-                visualPairSummary.pairs.length === 1 ? '' : 's'
-              }`}
-              imageHeight={54}
-            />
-          </View>
-        ) : null}
-        <RunEvidenceSignals run={run} />
-        {canArchive ? (
-          <View style={styles.runCardActionRow}>
-            <Pressable
-              testID={`companion-run-archive-${run.id}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Archive run ${run.ticketOrPr}`}
-              accessibilityState={{ disabled: archiving }}
-              disabled={archiving}
-              style={[
-                styles.runCardArchiveButton,
-                archiving && styles.runCardArchiveButtonDisabled,
-              ]}
-              onPress={() => onArchive(run)}
-            >
-              <Text style={styles.runCardArchiveText}>{archiving ? 'Archiving…' : 'Archive'}</Text>
-            </Pressable>
-          </View>
-        ) : null}
-      </Pressable>
+      {canArchive ? (
+        // RNGH v3 maps dragOffsetFromRight/Left to Pan activeOffsetX [-20, 20] so vertical drags don't grab swipe rows.
+        <ReanimatedSwipeable
+          ref={swipeableRef}
+          containerStyle={styles.swipeableContainer}
+          friction={2}
+          dragOffsetFromLeft={20}
+          dragOffsetFromRight={-20}
+          rightThreshold={48}
+          overshootRight={false}
+          onSwipeableWillOpen={handleSwipeOpen}
+          renderRightActions={renderRightActions}
+        >
+          {cardPressable}
+        </ReanimatedSwipeable>
+      ) : (
+        cardPressable
+      )}
     </View>
   );
 });
@@ -778,13 +879,16 @@ function RunsScreen() {
     void syncRunHistory();
   }, [activeLoading, showAllRuns, status, syncRunHistory]);
 
-  const toggleHistoryScope = useCallback(() => {
-    if (showAllRuns) {
+  const handleChangeScope = useCallback(
+    (next: 'active' | 'all') => {
+      if (next === 'all') {
+        openHistory();
+        return;
+      }
       setRunsTab('active');
-      return;
-    }
-    openHistory();
-  }, [openHistory, setRunsTab, showAllRuns]);
+    },
+    [openHistory, setRunsTab],
+  );
 
   const runsSyncMessage = historyLoading
     ? 'Downloading run history…'
@@ -872,7 +976,7 @@ function RunsScreen() {
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     reset();
-  }, [reset, showAllRuns]);
+  }, [filters, reset, runFilters, showAllRuns]);
 
   useEffect(() => {
     if (runRows.length === 0) reset();
@@ -899,9 +1003,13 @@ function RunsScreen() {
             {runFilterCount > 0 ? `Refine (${runFilterCount})` : 'Refine'}
           </Text>
         </Pressable>
-        <Pressable style={styles.scopeToggle} onPress={toggleHistoryScope}>
-          <Text style={styles.scopeToggleText}>{showAllRuns ? 'Active' : 'History'}</Text>
-        </Pressable>
+        <SegmentedControl
+          size="sm"
+          options={RUNS_SCOPE_OPTIONS}
+          value={runsTab}
+          onChange={handleChangeScope}
+          style={styles.scopeSegment}
+        />
       </View>
     </View>
   );
@@ -1064,7 +1172,13 @@ function RunsScreen() {
               ref={listRef}
               data={shownRows}
               extraData={archivingRunId}
-              getItemType={(item) => item.kind}
+              getItemType={(item) =>
+                item.kind === 'family'
+                  ? 'family'
+                  : canArchiveCompanionRun(item.run, runsActionable)
+                    ? 'run-swipeable'
+                    : 'run'
+              }
               keyExtractor={(item) =>
                 item.kind === 'family' ? `family:${item.group.familyId}` : `run:${item.run.id}`
               }
@@ -1155,6 +1269,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
   },
   scopeMeta: {
+    ...tabularNums,
     color: colors.textMuted,
     flex: 1,
     fontSize: fonts.sizeXs,
@@ -1167,19 +1282,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.sm,
   },
+  scopeSegment: {
+    minWidth: 132,
+  },
   scopeToggle: {
     backgroundColor: colors.accent + '18',
     borderColor: colors.accent + '66',
     borderRadius: 999,
     borderWidth: 1,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+    paddingVertical: spacing.xs + 1,
   },
   scopeToggleActive: {
     backgroundColor: colors.statusOk + '22',
     borderColor: colors.statusOk + '88',
   },
   scopeToggleText: {
+    ...tabularNums,
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '900',
@@ -1231,6 +1350,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   familyEyebrow: {
+    ...tabularNums,
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '900',
@@ -1238,6 +1358,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   familyRunCountPill: {
+    ...tabularNums,
     backgroundColor: colors.accent + '22',
     borderRadius: 999,
     color: colors.textPrimary,
@@ -1277,6 +1398,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   familyMeta: {
+    ...tabularNums,
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
     marginTop: spacing.xs,
@@ -1381,9 +1503,31 @@ const styles = StyleSheet.create({
   familyRunLineLast: {
     backgroundColor: 'transparent',
   },
+  swipeableContainer: {
+    flex: 1,
+  },
+  swipeArchiveWrap: {
+    justifyContent: 'center',
+    paddingLeft: spacing.sm,
+  },
+  swipeArchiveButton: {
+    alignItems: 'center',
+    backgroundColor: colors.statusFail,
+    borderRadius: radii.md,
+    flex: 1,
+    gap: spacing.xs,
+    justifyContent: 'center',
+    minWidth: 82,
+    paddingHorizontal: spacing.md,
+  },
+  swipeArchiveText: {
+    color: '#ffffff',
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
+  },
   runCard: {
     backgroundColor: colors.bgCard,
-    borderColor: colors.bgCardHover,
+    borderColor: colors.borderSubtle,
     borderWidth: 1,
     borderRadius: radii.md,
     flex: 1,
@@ -1484,8 +1628,15 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  flowBadge: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 4 },
-  statusBadge: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: 4 },
+  flowBadge: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.sm },
+  statusBadge: {
+    alignItems: 'center',
+    borderRadius: radii.sm,
+    flexDirection: 'row',
+    gap: spacing.xs + 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
   badgeText: { fontSize: fonts.sizeXs, fontWeight: '600' },
   runSummary: {
     color: colors.textSecondary,

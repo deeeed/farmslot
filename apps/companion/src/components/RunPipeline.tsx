@@ -30,7 +30,7 @@ import {
   companionPipelineStepColor,
   resolveRunPipelineSummaryDisplay,
 } from '../lib/run-status-display';
-import { colors, fonts, spacing } from '../lib/theme';
+import { colors, fonts, spacing, tabularNums } from '../lib/theme';
 
 import { RunChecklistProgress } from './RunChecklistProgress';
 
@@ -88,7 +88,7 @@ export function RunElapsedTime({ run }: { run: RunListRow }) {
     <Text
       testID="run-elapsed-time"
       numberOfLines={1}
-      style={{ color: colors.textMuted, fontSize: fonts.sizeSm, flexShrink: 1 }}
+      style={[tabularNums, { color: colors.textMuted, fontSize: fonts.sizeSm, flexShrink: 1 }]}
     >
       {timing.label}
     </Text>
@@ -370,6 +370,7 @@ const miniStyles = StyleSheet.create({
     opacity: 0.85,
   },
   label: {
+    ...tabularNums,
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
@@ -441,6 +442,7 @@ const fullStyles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   duration: {
+    ...tabularNums,
     color: colors.textMuted,
     fontSize: 8,
     fontWeight: '700',

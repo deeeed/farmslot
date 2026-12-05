@@ -43,10 +43,32 @@ mock.module('react-native', {
     Platform: { OS: 'ios' },
     Pressable: primitive('button'),
     ScrollView: primitive('div'),
-    StyleSheet: { create: (styles: unknown) => styles },
+    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
     Text: primitive('span'),
     TextInput: primitive('textarea'),
     View: primitive('div'),
+  },
+});
+mock.module('react-native-reanimated', {
+  defaultExport: {
+    View: primitive('div'),
+    createAnimatedComponent: (Component: React.ComponentType<PrimitiveProps>) => Component,
+  },
+  namedExports: {
+    Easing: { inOut: (fn: unknown) => fn, ease: (v: number) => v },
+    cancelAnimation: () => undefined,
+    interpolate: (_value: number, _input: number[], output: number[]) => output[0] ?? 0,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useSharedValue: <T>(initial: T) => ({ value: initial }),
+    withRepeat: <T>(value: T) => value,
+    withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
+  },
+});
+mock.module('../../lib/haptics', {
+  namedExports: {
+    triggerSelectionHaptic: () => undefined,
+    triggerImpactLight: () => undefined,
   },
 });
 mock.module('react-native-safe-area-context', {

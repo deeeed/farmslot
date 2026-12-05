@@ -100,6 +100,7 @@ import {
   NativeContextFillPill,
   NativeContextMeterSheet,
 } from './components/NativeContextMeterSheet';
+import { NativeJumpLatestPill } from './components/NativeJumpLatestPill';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
 import { NativeQuietTurnCard } from './components/NativeQuietTurnCard';
 import { NativeRequestCard } from './components/NativeRequestCard';
@@ -1148,20 +1149,14 @@ export function NativeConversationScreen({
             }}
           />
         )}
-        {jumpLabel ? (
-          <Pressable
-            testID="companion-native-jump-latest"
-            accessibilityRole="button"
-            style={styles.jumpLatest}
-            onPress={() => {
-              setFollow(NATIVE_FOLLOW_LATEST);
-              // Instant, like Command Center: an animated scroll reports positions short of the end.
-              scrollToLatest(viewport.current.content);
-            }}
-          >
-            <Text style={styles.buttonText}>{jumpLabel}</Text>
-          </Pressable>
-        ) : null}
+        <NativeJumpLatestPill
+          label={jumpLabel}
+          onPress={() => {
+            setFollow(NATIVE_FOLLOW_LATEST);
+            // Instant, like Command Center: an animated scroll reports positions short of the end.
+            scrollToLatest(viewport.current.content);
+          }}
+        />
       </View>
       {selected && vm.resume.available ? (
         <View testID="companion-native-resume-footer" style={styles.composer}>

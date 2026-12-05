@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import type {
   SlotInspectorTab,
   UnifiedSlotBlockedAlert,
@@ -327,6 +327,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   metricPillText: {
+    ...tabularNums,
     color: colors.textSecondary,
     fontFamily: fonts.mono,
     fontSize: fonts.sizeXs,
@@ -342,6 +343,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   spendPillText: {
+    ...tabularNums,
     color: colors.statusOk,
     fontFamily: fonts.mono,
     fontSize: fonts.sizeXs,
@@ -385,6 +387,7 @@ const styles = StyleSheet.create({
     borderColor: colors.accent + '66',
   },
   evidenceChipText: {
+    ...tabularNums,
     color: colors.textSecondary,
     fontSize: fonts.sizeXs,
     fontWeight: '800',

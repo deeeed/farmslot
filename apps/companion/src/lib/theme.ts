@@ -1,9 +1,12 @@
-import { StyleSheet } from 'react-native';
+import { StyleSheet, type TextStyle } from 'react-native';
 
 import { colors as sharedColors, lifecycleColor as baseLifecycleColor } from '@farmslot/theme';
 
 export const colors = {
   ...sharedColors,
+  // Subtle translucent surface & elevation tokens
+  borderSubtle: 'rgba(255, 255, 255, 0.08)',
+  borderStrong: 'rgba(255, 255, 255, 0.15)',
   // Companion-only lifecycle phase tokens
   lifecycleReady: '#00ff88',
   lifecycleDispatching: '#6366f1',
@@ -25,9 +28,10 @@ export const spacing = {
 } as const;
 
 export const radii = {
-  sm: 3,
-  md: 6,
-  lg: 10,
+  sm: 6,
+  md: 10,
+  lg: 14,
+  pill: 999,
 } as const;
 
 export const fonts = {
@@ -38,6 +42,11 @@ export const fonts = {
   sizeLg: 16,
   sizeXl: 20,
 } as const;
+
+/** Fixed-width numerals for timers, spend figures, counts, and badge labels. */
+export const tabularNums: TextStyle = {
+  fontVariant: ['tabular-nums'],
+};
 
 // Keeps lower-right controls clear of the draggable global Co-Pilot button.
 export const floatingCopilotGutter = 64;
@@ -66,7 +75,9 @@ export const baseStyles = StyleSheet.create({
   },
   card: {
     backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.md,
+    borderWidth: 1,
     padding: spacing.lg,
   },
   textPrimary: {
