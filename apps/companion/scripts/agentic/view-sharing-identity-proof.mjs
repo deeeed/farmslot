@@ -219,25 +219,62 @@ if (mode === 'check-import') {
         assert(Date.now() < until, 'The actual connected profile or destination did not settle');
         if (
           mode === 'begin' &&
-          profileScrolls < 2 &&
-          screen.nodes.some((node) => node.identifier === 'companion-screen-settings') &&
           !screen.nodes.some(
             (node) => node.identifier === 'companion-command-center-url-configured-gateway',
           )
         ) {
-          const views = screen.nodes.filter(
-            (node) => /ScrollView/.test(node.type) && node.rect.y > 0 && node.rect.height > 400,
+          const gatewaySheetOpen = screen.nodes.some(
+            (node) => node.identifier === 'settings-sheet-gateway',
           );
-          assert.equal(views.length, 1, 'Require the current unique Settings scroll viewport');
-          const rect = safeRect(screen, views[0]);
-          await paired('profile-before-scroll-' + profileScrolls, screen);
-          await device.interactions.swipe({
-            ...selection,
-            from: { x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.8 },
-            to: { x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.2 },
-            durationMs: 300,
-          });
-          profileScrolls += 1;
+          const onSettings = screen.nodes.some(
+            (node) =>
+              node.identifier === 'companion-screen-settings' ||
+              node.identifier === 'settings-sheet-gateway',
+          );
+          const views = screen.nodes.filter(
+            (node) =>
+              (gatewaySheetOpen
+                ? node.identifier === 'settings-sheet-gateway-scroll'
+                : node.identifier === 'companion-screen-settings' ||
+                  (/ScrollView/.test(node.type) && node.rect.y > 0 && node.rect.height > 400)) &&
+              /ScrollView/.test(node.type) &&
+              node.rect.y > 0 &&
+              node.rect.height > 400,
+          );
+          const viewportRect = views.length > 0 ? safeRect(screen, views[0]) : null;
+          const gatewayRow = !gatewaySheetOpen
+            ? screen.nodes.find(
+                (node) =>
+                  node.identifier === 'settings-row-gateway' &&
+                  node.visibleToUser !== false &&
+                  (!viewportRect ||
+                    (node.rect.y >= viewportRect.y &&
+                      node.rect.y + node.rect.height <= viewportRect.y + viewportRect.height)),
+              )
+            : undefined;
+          if (gatewayRow) {
+            await device.interactions.press({
+              ...selection,
+              selector: 'id="settings-row-gateway"',
+              settle: true,
+              verify: true,
+            });
+          } else if (profileScrolls < 4 && onSettings && viewportRect) {
+            await paired('profile-before-scroll-' + profileScrolls, screen);
+            await device.interactions.swipe({
+              ...selection,
+              from: {
+                x: viewportRect.x + viewportRect.width * 0.5,
+                y: viewportRect.y + viewportRect.height * 0.8,
+              },
+              to: {
+                x: viewportRect.x + viewportRect.width * 0.5,
+                y: viewportRect.y + viewportRect.height * 0.2,
+              },
+              durationMs: 300,
+            });
+            profileScrolls += 1;
+          }
         }
         await pause();
       } while (!ready);

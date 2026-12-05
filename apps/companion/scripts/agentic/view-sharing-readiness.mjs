@@ -21,7 +21,11 @@ export function viewSharingRectFits(viewport, rect) {
 export function viewSharingProfileReady(screen, { gatewayUrl, webBase }) {
   const nodes = visible(screen);
   return (
-    nodes.some((node) => node.identifier === 'companion-screen-settings') &&
+    nodes.some(
+      (node) =>
+        node.identifier === 'companion-screen-settings' ||
+        node.identifier === 'settings-sheet-gateway',
+    ) &&
     nodes.some((node) => text(node) === 'ACTIVE · CONNECTED') &&
     nodes.some((node) =>
       /^Active & connected: Configured Gateway · .* · Healthy$/.test(text(node)),

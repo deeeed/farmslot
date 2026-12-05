@@ -70,6 +70,19 @@ test('a visible floating button on disconnected Review is not a restored profile
 
 test('readiness requires the active connected profile and its exact web URL', () => {
   assert.equal(viewSharingProfileReady(profile, expected), true);
+  assert.equal(
+    viewSharingProfileReady(
+      {
+        nodes: profile.nodes.map((node) =>
+          node.identifier === 'companion-screen-settings'
+            ? { identifier: 'settings-sheet-gateway' }
+            : node,
+        ),
+      },
+      expected,
+    ),
+    true,
+  );
   for (let index = 0; index < profile.nodes.length; index += 1) {
     assert.equal(
       viewSharingProfileReady({ nodes: profile.nodes.filter((_, i) => i !== index) }, expected),

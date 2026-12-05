@@ -1,0 +1,1 @@
+- Add quick sidebar search and section filtering to Command Center Config so operators can filter machines, slot IDs, projects, and policy sections with live match count, clear button, Escape-to-clear, and empty state.

@@ -53,11 +53,12 @@ if (action === 'apply-profile-auth') {
       );
     }
   }
-  for (let attempt = 0; attempt < 10; attempt++) {
+  for (let attempt = 0; attempt < 16; attempt++) {
     const snapshot = await device(['snapshot', '-i']);
     const field =
       snapshot.nodes.find((node) => node.identifier === 'gateway-auth-secret') ??
-      snapshot.nodes.find((node) => node.label === 'Advanced manual setup');
+      snapshot.nodes.find((node) => node.label === 'Advanced manual setup') ??
+      snapshot.nodes.find((node) => node.identifier === 'settings-row-gateway');
     assert(field, 'Open the real native settings before entering a credential');
     const viewport = snapshot.nodes.find((node) => /scrollview/i.test(node.type))?.rect;
     assert(viewport, 'The native settings scroll viewport is missing');
@@ -65,10 +66,14 @@ if (action === 'apply-profile-auth') {
     const target = viewport.y + viewport.height * 0.3;
     if (Math.abs(center - target) < viewport.height * 0.2) {
       if (field.identifier === 'gateway-auth-secret') break;
+      if (field.identifier === 'settings-row-gateway') {
+        await device(['press', 'id="settings-row-gateway"', '--settle']);
+        continue;
+      }
       await device(['press', 'label="Advanced manual setup"', '--settle']);
       continue;
     }
-    assert(attempt < 9, 'The secure input did not scroll into view');
+    assert(attempt < 15, 'The secure input did not scroll into view');
     const direction = center > target ? 1 : -1;
     const distance = Math.min(Math.abs(center - target), viewport.height * 0.4);
     const x = viewport.x + viewport.width / 2;
