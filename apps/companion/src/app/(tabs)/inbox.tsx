@@ -1,4 +1,3 @@
-import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -7,7 +6,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PendingDecision } from '@farmslot/protocol';
 import { KIND_COLORS } from '@farmslot/theme';
 
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  createAnimatedFlashList,
+  useCollapsibleHeaderScroll,
+} from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
+import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
 import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
@@ -27,7 +33,9 @@ import { useDecisionStore } from '../../store/decisions';
 import { filterDecisions, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 
-function DecisionCard({ decision }: { decision: PendingDecision }) {
+const AnimatedInboxList = createAnimatedFlashList<PendingDecision>();
+
+const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: PendingDecision }) {
   const router = useRouter();
   const presentation = presentDecision(decision);
   const toneColor = TONE_COLORS[presentation.tone];
@@ -158,7 +166,7 @@ function DecisionCard({ decision }: { decision: PendingDecision }) {
       </View>
     </View>
   );
-}
+});
 
 function InboxScreen() {
   const insets = useSafeAreaInsets();
@@ -169,6 +177,7 @@ function InboxScreen() {
   const clearFilters = useFilterStore((s) => s.clearAll);
   const fleet = useFleetStore((s) => s.fleet);
   const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
+  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
 
   const filteredDecisions = useMemo(() => {
     const slotById = new Map(
@@ -184,9 +193,26 @@ function InboxScreen() {
     [],
   );
 
+  const listHeader = useMemo(
+    () => (
+      <CollapsibleLargeTitle
+        title="Inbox"
+        subtitle={`${filteredDecisions.length} pending decision${filteredDecisions.length === 1 ? '' : 's'}`}
+        scrollY={scrollY}
+      />
+    ),
+    [filteredDecisions.length, scrollY],
+  );
+
   return (
     <View testID="companion-screen-inbox" collapsable={false} style={baseStyles.container}>
-      <ResourceReadStatus observation={observation} label="decisions" />
+      <CollapsibleHeaderBar
+        title="Inbox"
+        scrollY={scrollY}
+        alwaysShowTitle={filteredDecisions.length === 0}
+        rightSlot={<HeaderFilterButton />}
+      />
+      <ResourceReadStatus observation={observation} label="decisions" collapseWhenIdle />
       {filteredDecisions.length === 0 ? (
         status === 'connected' && hasFilters ? (
           <FilterEmptyState
@@ -205,10 +231,14 @@ function InboxScreen() {
         )
       ) : (
         // FlashList v2 self-measures items; the current API has no estimatedItemSize prop.
-        <FlashList
+        <AnimatedInboxList
           data={filteredDecisions}
+          getItemType={(decision) => decision.type}
           keyExtractor={(d) => d.id}
           renderItem={renderDecision}
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
+          ListHeaderComponent={listHeader}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: styles.listContent.paddingBottom + insets.bottom },

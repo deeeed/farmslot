@@ -1,4 +1,3 @@
-import { FlashList } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo } from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +12,14 @@ import {
   type SlotStatus,
 } from '@farmslot/protocol';
 
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  createAnimatedFlashList,
+  useCollapsibleHeaderScroll,
+} from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
+import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
 import { withViewState } from '../../components/view-state';
@@ -38,7 +44,7 @@ import { filterSlots, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
-function SlotCard({
+const SlotCard = React.memo(function SlotCard({
   slot,
   contextRun,
   contextRunId,
@@ -139,7 +145,7 @@ function SlotCard({
       )}
     </Pressable>
   );
-}
+});
 
 type FleetListItem =
   | { type: 'header'; title: string; count: number; machineHealth?: MachineHealth }
@@ -150,6 +156,8 @@ type FleetListItem =
       contextRun: Run | RunListRow | null;
       contextRunId: string | null;
     };
+
+const AnimatedFleetList = createAnimatedFlashList<FleetListItem>();
 
 function latestRunBySlot(runs: RunListRow[]): Map<string, RunListRow> {
   const bySlot = new Map<string, RunListRow>();
@@ -262,25 +270,47 @@ function FleetScreen() {
     [openMachineCopilot],
   );
 
-  return (
-    <View testID="companion-screen-fleet" collapsable={false} style={baseStyles.container}>
-      <View style={styles.summaryBar}>
-        <Text style={styles.summaryText}>{summaryText}</Text>
+  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.listHeader}>
+        <CollapsibleLargeTitle
+          title="Fleet"
+          subtitle={summaryText || undefined}
+          scrollY={scrollY}
+        />
         <FleetRecoveryControl slots={filteredSlots} />
       </View>
+    ),
+    [filteredSlots, scrollY, summaryText],
+  );
+
+  return (
+    <View testID="companion-screen-fleet" collapsable={false} style={baseStyles.container}>
+      <CollapsibleHeaderBar
+        title="Fleet"
+        scrollY={scrollY}
+        alwaysShowTitle={!fleet}
+        rightSlot={<HeaderFilterButton />}
+      />
       <ResourceReadStatus
         observation={observation}
         label="fleet"
         notice={fleetStale ? 'Fleet source stale' : null}
         onRetry={() => void getResourceCache()?.retry(nativeFleetQuery)}
         retryLabel="Retry reading fleet"
+        collapseWhenIdle
       />
       {!fleet ? (
-        <View style={[styles.content, { paddingBottom: spacing.lg + insets.bottom }]} />
+        <View style={[styles.content, { paddingBottom: spacing.lg + insets.bottom }]}>
+          {summaryText ? <Text style={styles.summaryText}>{summaryText}</Text> : null}
+        </View>
       ) : (
         // FlashList v2 self-measures rows; the current API has no estimatedItemSize prop.
-        <FlashList
+        <AnimatedFleetList
           data={listItems}
+          getItemType={(item) => item.type}
           keyExtractor={(item) =>
             item.type === 'header'
               ? `header:${item.title}`
@@ -290,6 +320,9 @@ function FleetScreen() {
           }
           renderItem={renderItem}
           stickyHeaderIndices={stickyHeaderIndices}
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
+          ListHeaderComponent={listHeader}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
@@ -321,12 +354,8 @@ function FleetScreen() {
 
 const styles = StyleSheet.create({
   captureEndMarker: { height: 1 },
-  summaryBar: {
-    backgroundColor: colors.bgSurface,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xl,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.bgCard,
+  listHeader: {
+    paddingTop: spacing.xs,
   },
   summaryText: {
     color: colors.textSecondary,

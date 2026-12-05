@@ -7,14 +7,12 @@ import { useFilterStore } from '../store/filters';
 
 export function FilterBar() {
   const router = useRouter();
-  const {
-    filters,
-    availableProjects,
-    availableMachines,
-    clearAll,
-    initialized,
-    lastPersistenceError,
-  } = useFilterStore();
+  const filters = useFilterStore((s) => s.filters);
+  const availableProjects = useFilterStore((s) => s.availableProjects);
+  const availableMachines = useFilterStore((s) => s.availableMachines);
+  const clearAll = useFilterStore((s) => s.clearAll);
+  const initialized = useFilterStore((s) => s.initialized);
+  const lastPersistenceError = useFilterStore((s) => s.lastPersistenceError);
   const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
   const filterCount = filters.projects.length + filters.machines.length;
   const hasOptions = availableProjects.length > 0 || availableMachines.length > 0;

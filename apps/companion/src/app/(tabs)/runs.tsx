@@ -1,4 +1,4 @@
-import { FlashList } from '@shopify/flash-list';
+import type { FlashListRef, ListRenderItemInfo } from '@shopify/flash-list';
 import { useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -32,7 +32,15 @@ import { canActOn } from '@farmslot/protocol/client-cache';
 import { FLOW_COLORS, FLOW_LABELS, projectColor, RUNNER_COLORS } from '@farmslot/theme';
 
 import { BeforeAfterPreview } from '../../components/BeforeAfterPreview';
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  CollapsibleSubBar,
+  createAnimatedFlashList,
+  useCollapsibleHeaderScroll,
+} from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
+import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunLinkedTickets } from '../../components/RunLinkedTickets';
 import {
@@ -121,6 +129,8 @@ type RunsListRow =
       isFamilyRoot: boolean;
       isLastFamilyRun: boolean;
     };
+
+const AnimatedRunsList = createAnimatedFlashList<RunsListRow>();
 
 // Rows re-render only when their run changes, not on every list or store update.
 const RunCard = React.memo(function RunCard({
@@ -367,7 +377,7 @@ function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id;
 }
 
-function FamilyHeader({
+const FamilyHeader = React.memo(function FamilyHeader({
   group,
   familyIndex,
   familyCount,
@@ -447,7 +457,7 @@ function FamilyHeader({
       {group.familySummary ? <Text style={styles.familySummary}>{group.familySummary}</Text> : null}
     </View>
   );
-}
+});
 
 function familyRetrospectiveLabel(group: RunFamilyGroup): string | null {
   if (group.pendingRetrospectiveCount > 0) {
@@ -716,7 +726,7 @@ function NoActiveRunsWorkspace({
 /** The read status re-renders on every refresh; the list above it only when its rows change. */
 function RunsReadStatus() {
   const observation = useRunStore((s) => s.observation);
-  return <ResourceReadStatus observation={observation} label="runs" />;
+  return <ResourceReadStatus observation={observation} label="runs" collapseWhenIdle />;
 }
 
 function RunsScreen() {
@@ -852,17 +862,32 @@ function RunsScreen() {
   if (focused) lastFocusedRows.current = runRows;
   const shownRows = focused ? runRows : lastFocusedRows.current;
 
-  const runScopeHeader = (
+  const showScopeBar = status === 'connected' || hasRunData;
+  const listRef = useRef<FlashListRef<RunsListRow>>(null);
+  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(44);
+  const { scrollY, subBarOffset, scrollHandler, reset } = useCollapsibleHeaderScroll({
+    subBarHeight: showScopeBar && runRows.length > 0 ? measuredSubBarHeight : 0,
+  });
+
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    reset();
+  }, [reset, showAllRuns]);
+
+  useEffect(() => {
+    if (runRows.length === 0) reset();
+  }, [reset, runRows.length]);
+
+  const scopeSummary = useMemo(() => {
+    const base = `${activeRuns.length} active package${activeRuns.length === 1 ? '' : 's'} · ${filteredRuns.length} total`;
+    return `${base}${hasFilters ? ' · filtered' : ''}${runFilterCount > 0 ? ` · ${visibleRuns.length} shown` : ''}`;
+  }, [activeRuns.length, filteredRuns.length, hasFilters, runFilterCount, visibleRuns.length]);
+
+  const runScopeControls = (
     <View style={styles.scopeBar}>
-      <View style={styles.scopeTextBlock}>
-        <Text style={styles.scopeTitle}>{showAllRuns ? 'Review history' : 'Review queue'}</Text>
-        <Text style={styles.scopeMeta}>
-          {activeRuns.length} active package{activeRuns.length === 1 ? '' : 's'} ·{' '}
-          {filteredRuns.length} total
-          {hasFilters ? ' · filtered' : ''}
-          {runFilterCount > 0 ? ` · ${visibleRuns.length} shown` : ''}
-        </Text>
-      </View>
+      <Text style={styles.scopeMeta} numberOfLines={1}>
+        {scopeSummary}
+      </Text>
       <View style={styles.scopeActions}>
         <Pressable
           style={[styles.scopeToggle, runFilterCount > 0 && styles.scopeToggleActive]}
@@ -881,11 +906,14 @@ function RunsScreen() {
     </View>
   );
 
+  const isArchivingRef = useRef(false);
+
   const archiveRun = useCallback(
     async (run: RunListRow) => {
-      if (!client || archivingRunId) return;
+      if (!client || isArchivingRef.current) return;
       const isCurrent = currentFarmConnection(client);
       if (!isCurrent()) return;
+      isArchivingRef.current = true;
       setArchivingRunId(run.id);
       setArchiveError(null);
       try {
@@ -897,15 +925,16 @@ function RunsScreen() {
           setArchiveError(`Failed to archive ${run.ticketOrPr}: ${(err as Error).message}`);
         }
       } finally {
+        isArchivingRef.current = false;
         if (isCurrent()) setArchivingRunId(null);
       }
     },
-    [archivingRunId, client],
+    [client],
   );
 
   const confirmArchiveRun = useCallback(
     (run: RunListRow) => {
-      if (archivingRunId) return;
+      if (isArchivingRef.current) return;
       const copy = runArchiveConfirmationCopy(run);
       Alert.alert(copy.title, copy.message, [
         { text: 'Cancel', style: 'cancel' },
@@ -916,12 +945,13 @@ function RunsScreen() {
         },
       ]);
     },
-    [archiveRun, archivingRunId],
+    [archiveRun],
   );
 
   const renderRow = useCallback(
-    ({ item }: { item: RunsListRow }) =>
-      item.kind === 'family' ? (
+    ({ item, extraData }: ListRenderItemInfo<RunsListRow>) => {
+      const currentArchivingId = typeof extraData === 'string' ? extraData : null;
+      return item.kind === 'family' ? (
         <FamilyHeader
           group={item.group}
           familyIndex={item.familyIndex}
@@ -937,17 +967,37 @@ function RunsScreen() {
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           canArchive={canArchiveCompanionRun(item.run, runsActionable)}
-          archiving={archivingRunId === item.run.id}
+          archiving={currentArchivingId === item.run.id}
           onArchive={confirmArchiveRun}
         />
-      ),
-    [archivingRunId, artifactAuthHeaders, confirmArchiveRun, gatewayUrl, runsActionable],
+      );
+    },
+    [artifactAuthHeaders, confirmArchiveRun, gatewayUrl, runsActionable],
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        {showScopeBar ? <View style={{ height: measuredSubBarHeight }} /> : null}
+        <CollapsibleLargeTitle
+          title={showAllRuns ? 'Review history' : 'Review'}
+          subtitle={scopeSummary}
+          scrollY={scrollY}
+        />
+      </View>
+    ),
+    [measuredSubBarHeight, scopeSummary, scrollY, showAllRuns, showScopeBar],
   );
 
   return (
     <View testID="companion-screen-review" collapsable={false} style={baseStyles.container}>
+      <CollapsibleHeaderBar
+        title={showAllRuns ? 'History' : 'Review'}
+        scrollY={scrollY}
+        alwaysShowTitle={runRows.length === 0}
+        rightSlot={<HeaderFilterButton />}
+      />
       <RunsReadStatus />
-      {status === 'connected' || hasRunData ? runScopeHeader : null}
       {archiveError ? (
         <View testID="companion-runs-archive-error" style={styles.archiveErrorBanner}>
           <Text style={styles.archiveErrorText}>{archiveError}</Text>
@@ -960,65 +1010,85 @@ function RunsScreen() {
           </Pressable>
         </View>
       ) : null}
-      {runRows.length === 0 ? (
-        status === 'connected' && runsSyncMessage ? (
-          <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-            <ActivityIndicator size="large" color={colors.accent} />
-            <Text style={[baseStyles.textSecondary, styles.syncEmptyText]}>{runsSyncMessage}</Text>
-          </View>
-        ) : status === 'connected' && hasFilters && (showAllRuns || filteredRuns.length === 0) ? (
-          <FilterEmptyState
-            message={
-              showAllRuns
-                ? 'No runs match the active filters.'
-                : 'No active runs match the active filters.'
-            }
-            onClear={clearFilters}
-            style={{ flex: 1, paddingBottom: insets.bottom }}
-          />
-        ) : status === 'connected' && !showAllRuns && filteredRuns.length > 0 ? (
-          <NoActiveRunsWorkspace
-            recentFamilies={recentFamilyShortcuts}
-            onShowCompleted={openHistory}
-            bottomInset={insets.bottom}
-            gatewayUrl={gatewayUrl}
-            artifactAuthHeaders={artifactAuthHeaders}
-          />
-        ) : status === 'connected' && lastSyncError && !runsSyncMessage ? (
-          <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-            <Text style={baseStyles.textSecondary}>{lastSyncError}</Text>
-          </View>
+      <View style={styles.listViewport}>
+        {showScopeBar ? (
+          <CollapsibleSubBar
+            subBarOffset={subBarOffset}
+            maxHeight={measuredSubBarHeight}
+            onMeasuredHeight={setMeasuredSubBarHeight}
+            overlay={runRows.length > 0}
+          >
+            {runScopeControls}
+          </CollapsibleSubBar>
+        ) : null}
+        {runRows.length === 0 ? (
+          status === 'connected' && runsSyncMessage ? (
+            <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+              <ActivityIndicator size="large" color={colors.accent} />
+              <Text style={[baseStyles.textSecondary, styles.syncEmptyText]}>
+                {runsSyncMessage}
+              </Text>
+            </View>
+          ) : status === 'connected' && hasFilters && (showAllRuns || filteredRuns.length === 0) ? (
+            <FilterEmptyState
+              message={
+                showAllRuns
+                  ? 'No runs match the active filters.'
+                  : 'No active runs match the active filters.'
+              }
+              onClear={clearFilters}
+              style={{ flex: 1, paddingBottom: insets.bottom }}
+            />
+          ) : status === 'connected' && !showAllRuns && filteredRuns.length > 0 ? (
+            <NoActiveRunsWorkspace
+              recentFamilies={recentFamilyShortcuts}
+              onShowCompleted={openHistory}
+              bottomInset={insets.bottom}
+              gatewayUrl={gatewayUrl}
+              artifactAuthHeaders={artifactAuthHeaders}
+            />
+          ) : status === 'connected' && lastSyncError && !runsSyncMessage ? (
+            <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+              <Text style={baseStyles.textSecondary}>{lastSyncError}</Text>
+            </View>
+          ) : (
+            <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+              <Text style={baseStyles.textSecondary}>
+                {status === 'connected' ? (showAllRuns ? 'No runs found' : 'No active runs') : ''}
+              </Text>
+            </View>
+          )
         ) : (
-          <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-            <Text style={baseStyles.textSecondary}>
-              {status === 'connected' ? (showAllRuns ? 'No runs found' : 'No active runs') : ''}
-            </Text>
-          </View>
-        )
-      ) : (
-        <RunPipelineLiveContext.Provider value={focused}>
-          <FlashList
-            data={shownRows}
-            keyExtractor={(item) =>
-              item.kind === 'family' ? `family:${item.group.familyId}` : `run:${item.run.id}`
-            }
-            renderItem={renderRow}
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-            ]}
-            ListFooterComponent={
-              <View
-                testID="companion-screen-review-end"
-                accessible
-                collapsable={false}
-                accessibilityLabel="End of Review queue"
-                style={styles.captureEndMarker}
-              />
-            }
-          />
-        </RunPipelineLiveContext.Provider>
-      )}
+          <RunPipelineLiveContext.Provider value={focused}>
+            <AnimatedRunsList
+              ref={listRef}
+              data={shownRows}
+              extraData={archivingRunId}
+              getItemType={(item) => item.kind}
+              keyExtractor={(item) =>
+                item.kind === 'family' ? `family:${item.group.familyId}` : `run:${item.run.id}`
+              }
+              renderItem={renderRow}
+              onScroll={scrollHandler}
+              scrollEventThrottle={16}
+              ListHeaderComponent={listHeader}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+              ]}
+              ListFooterComponent={
+                <View
+                  testID="companion-screen-review-end"
+                  accessible
+                  collapsable={false}
+                  accessibilityLabel="End of Review queue"
+                  style={styles.captureEndMarker}
+                />
+              }
+            />
+          </RunPipelineLiveContext.Provider>
+        )}
+      </View>
     </View>
   );
 }
@@ -1070,32 +1140,26 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     fontWeight: '900',
   },
-  listContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  listViewport: { flex: 1, overflow: 'hidden' },
+  listContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xxxl,
+  },
   scopeBar: {
     alignItems: 'center',
-    backgroundColor: colors.bgSurface,
-    borderBottomColor: colors.bgCard,
-    borderBottomWidth: 1,
     flexDirection: 'row',
     gap: spacing.md,
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  scopeTextBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  scopeTitle: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeMd,
-    fontWeight: '900',
+    paddingVertical: spacing.sm + 2,
   },
   scopeMeta: {
     color: colors.textMuted,
+    flex: 1,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
-    marginTop: 2,
+    minWidth: 0,
     textTransform: 'uppercase',
   },
   scopeActions: {
