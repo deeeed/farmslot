@@ -109,6 +109,7 @@ export interface CollapsibleHeaderBarProps {
   collapseStart?: number;
   collapseEnd?: number;
   showConnectionBanner?: boolean;
+  showFilterError?: boolean;
 }
 
 export function CollapsibleHeaderBar({
@@ -120,6 +121,7 @@ export function CollapsibleHeaderBar({
   collapseStart = COMPACT_TITLE_REVEAL_START,
   collapseEnd = COMPACT_TITLE_REVEAL_END,
   showConnectionBanner = true,
+  showFilterError = true,
 }: CollapsibleHeaderBarProps) {
   const insets = useSafeAreaInsets();
 
@@ -151,7 +153,7 @@ export function CollapsibleHeaderBar({
         </Animated.Text>
         {rightSlot ? <View style={styles.rightSlot}>{rightSlot}</View> : null}
       </View>
-      <FilterPersistenceErrorStrip />
+      {showFilterError ? <FilterPersistenceErrorStrip /> : null}
       <Animated.View pointerEvents="none" style={[styles.headerHairline, borderStyle]} />
     </View>
   );
@@ -307,7 +309,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   headerHairline: {
-    backgroundColor: colors.bgCardHover,
+    backgroundColor: colors.borderSubtle,
     bottom: 0,
     height: StyleSheet.hairlineWidth,
     left: 0,
@@ -347,8 +349,8 @@ const styles = StyleSheet.create({
   },
   subBarOverlay: {
     backgroundColor: colors.bgSurface,
-    borderBottomColor: colors.bgCard,
-    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     left: 0,
     position: 'absolute',
     right: 0,
@@ -357,7 +359,7 @@ const styles = StyleSheet.create({
   },
   subBarInline: {
     backgroundColor: colors.bgSurface,
-    borderBottomColor: colors.bgCard,
-    borderBottomWidth: 1,
+    borderBottomColor: colors.borderSubtle,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });

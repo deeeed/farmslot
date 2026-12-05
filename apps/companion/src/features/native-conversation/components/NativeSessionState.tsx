@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { type NativeWork, nativeWorkLabel } from '@farmslot/protocol/client-cache';
 
+import { LivePulseDot } from '../../../components/ui/LivePulseDot';
+import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 /**
@@ -17,7 +19,8 @@ export function NativeSessionState({
   state: NativeSessionInfo['state'];
   work?: NativeWork;
 }) {
-  const working = state === 'running' ? work : undefined;
+  const running = state === 'running';
+  const working = running ? work : undefined;
   const [now, setNow] = useState(Date.now);
   const ticking = working !== undefined;
   useEffect(() => {
@@ -27,13 +30,18 @@ export function NativeSessionState({
     return () => clearInterval(timer);
   }, [ticking]);
   return (
-    <Text
-      testID="companion-native-session-state"
-      style={styles.sessionStateText}
-      numberOfLines={1}
-      ellipsizeMode="tail"
-    >
-      {working ? nativeWorkLabel(working, now) : state}
-    </Text>
+    <View style={styles.sessionStateRow}>
+      {running ? (
+        <LivePulseDot testID="companion-native-live-dot" color={colors.statusOk} active size={6} />
+      ) : null}
+      <Text
+        testID="companion-native-session-state"
+        style={styles.sessionStateText}
+        numberOfLines={1}
+        ellipsizeMode="tail"
+      >
+        {working ? nativeWorkLabel(working, now) : state}
+      </Text>
+    </View>
   );
 }

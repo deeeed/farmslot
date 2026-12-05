@@ -30,6 +30,9 @@ import {
   useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { LivePulseDot } from '../../components/ui/LivePulseDot';
+import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { withViewState } from '../../components/view-state';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
@@ -52,7 +55,7 @@ import {
   shouldObserveNativeSessions,
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
-import { colors, fonts, radii, spacing } from '../../lib/theme';
+import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 import {
   buildTmuxWorkerRows,
   filterTmuxWorkerNodes,
@@ -321,7 +324,7 @@ const WorkerRowCard = React.memo(function WorkerRowCard({
     >
       {item.isActive ? <View style={styles.activeAccentBar} /> : null}
       <View style={styles.workerTopRow}>
-        {item.isActive ? <View style={styles.activeDot} /> : null}
+        {item.isActive ? <LivePulseDot color={colors.statusOk} active size={7} /> : null}
         <Text style={styles.workerTitle} numberOfLines={1}>
           {title}
         </Text>
@@ -793,7 +796,46 @@ function WorkersScreen() {
   useEffect(() => {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     reset();
-  }, [reset, transportFilter]);
+  }, [reset, transportFilter, workerFilter]);
+
+  const transportOptions = useMemo<readonly SegmentedControlOption<SessionTransportFilter>[]>(
+    () => [
+      {
+        value: 'all',
+        label: transportFilter !== 'tmux' ? `All ${transportCounts.all}` : 'All',
+        testID: 'sessions-filter-all',
+      },
+      {
+        value: 'native',
+        label: transportFilter !== 'tmux' ? `Native ${transportCounts.native}` : 'Native',
+        testID: 'sessions-filter-native',
+      },
+      {
+        value: 'tmux',
+        label: `Tmux ${transportCounts.tmux}`,
+        testID: 'sessions-filter-tmux',
+      },
+    ],
+    [transportCounts.all, transportCounts.native, transportCounts.tmux, transportFilter],
+  );
+
+  const workerFilterOptions = useMemo<readonly SegmentedControlOption<WorkerPaneFilter>[]>(
+    () => [
+      {
+        value: 'adhoc',
+        label: `Non-Farmslot ${workerFilterCounts.adhoc}`,
+      },
+      {
+        value: 'farmslot',
+        label: `Farmslot ${workerFilterCounts.farmslot}`,
+      },
+      {
+        value: 'all',
+        label: `All tmux ${workerFilterCounts.all}`,
+      },
+    ],
+    [workerFilterCounts.adhoc, workerFilterCounts.all, workerFilterCounts.farmslot],
+  );
 
   const listHeader = useMemo(
     () => (
@@ -814,7 +856,13 @@ function WorkersScreen() {
 
   return (
     <View testID="companion-screen-terminals" collapsable={false} style={styles.container}>
-      <CollapsibleHeaderBar title="Sessions" scrollY={scrollY} rightSlot={headerRetrySlot} />
+      {/* Sessions does not expose the global filter button, so suppress filter persistence errors here. */}
+      <CollapsibleHeaderBar
+        title="Sessions"
+        scrollY={scrollY}
+        rightSlot={headerRetrySlot}
+        showFilterError={false}
+      />
       {readObservations.length > 0 ? (
         <ResourceReadStatus observations={readObservations} collapseWhenIdle />
       ) : null}
@@ -827,60 +875,23 @@ function WorkersScreen() {
           style={styles.subBarPadding}
         >
           <View style={styles.filterRow}>
-            {(['all', 'native', 'tmux'] as SessionTransportFilter[]).map((transport) => (
-              <Pressable
-                key={transport}
-                testID={`sessions-filter-${transport}`}
-                style={[
-                  styles.filterButton,
-                  transportFilter === transport && styles.filterButtonActive,
-                ]}
-                onPress={() => setTransportFilter(transport)}
-              >
-                <Text
-                  style={[
-                    styles.filterButtonText,
-                    transportFilter === transport && styles.filterButtonTextActive,
-                  ]}
-                >
-                  {transport === 'all'
-                    ? transportFilter !== 'tmux'
-                      ? `All ${transportCounts.all}`
-                      : 'All'
-                    : transport === 'native'
-                      ? transportFilter !== 'tmux'
-                        ? `Native ${transportCounts.native}`
-                        : 'Native'
-                      : `Tmux ${transportCounts.tmux}`}
-                </Text>
-              </Pressable>
-            ))}
+            <SegmentedControl
+              size="sm"
+              options={transportOptions}
+              value={transportFilter}
+              onChange={setTransportFilter}
+              style={styles.segmentedControl}
+            />
           </View>
           {transportFilter !== 'native' ? (
             <View style={styles.filterRow}>
-              {(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map((filter) => (
-                <Pressable
-                  key={filter}
-                  style={[
-                    styles.filterButton,
-                    workerFilter === filter && styles.filterButtonActive,
-                  ]}
-                  onPress={() => setWorkerFilter(filter)}
-                >
-                  <Text
-                    style={[
-                      styles.filterButtonText,
-                      workerFilter === filter && styles.filterButtonTextActive,
-                    ]}
-                  >
-                    {filter === 'adhoc'
-                      ? `Non-Farmslot ${workerFilterCounts.adhoc}`
-                      : filter === 'farmslot'
-                        ? `Farmslot ${workerFilterCounts.farmslot}`
-                        : `All tmux ${workerFilterCounts.all}`}
-                  </Text>
-                </Pressable>
-              ))}
+              <SegmentedControl
+                size="sm"
+                options={workerFilterOptions}
+                value={workerFilter}
+                onChange={setWorkerFilter}
+                style={styles.segmentedControl}
+              />
             </View>
           ) : null}
         </CollapsibleSubBar>
@@ -942,19 +953,15 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xs,
     paddingHorizontal: spacing.md,
   },
-  filterButton: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCard,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+  segmentedControl: {
+    flex: 1,
   },
   filterButtonActive: {
     backgroundColor: colors.accent + '18',
     borderColor: colors.accent,
   },
   filterButtonText: {
+    ...tabularNums,
     color: colors.textSecondary,
     fontFamily: fonts.mono,
     fontSize: 11,
@@ -977,6 +984,7 @@ const styles = StyleSheet.create({
   watchTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 14 },
   watchHint: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   watchCount: {
+    ...tabularNums,
     color: colors.textMuted,
     fontFamily: fonts.mono,
     fontSize: 12,
@@ -1062,6 +1070,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 13 },
   headerMeta: {
+    ...tabularNums,
     color: colors.textMuted,
     flex: 1,
     fontFamily: fonts.mono,
@@ -1071,7 +1080,7 @@ const styles = StyleSheet.create({
   headerError: { color: colors.statusWarn },
   workerCard: {
     backgroundColor: colors.bgSurface,
-    borderColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.lg,
     borderWidth: 1,
     marginBottom: spacing.sm,
@@ -1108,6 +1117,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   windowMeta: {
+    ...tabularNums,
     color: colors.textMuted,
     fontFamily: fonts.mono,
     fontSize: 10,
@@ -1134,12 +1144,6 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: 3,
-    backgroundColor: colors.statusOk,
-  },
-  activeDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
     backgroundColor: colors.statusOk,
   },
   expandRow: {

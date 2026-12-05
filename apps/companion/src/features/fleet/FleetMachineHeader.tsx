@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MachineHealth } from '@farmslot/protocol';
 
 import { isCompanionMachineUnhealthy } from '../../lib/copilot-handoff';
-import { colors, fonts, spacing } from '../../lib/theme';
+import { colors, fonts, spacing, tabularNums } from '../../lib/theme';
 
 function machineBadge(machine: MachineHealth): { label: string; color: string } {
   if (!machine.online) return { label: 'OFFLINE', color: colors.statusFail };
@@ -84,6 +84,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   sectionCount: {
+    ...tabularNums,
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
   },

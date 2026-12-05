@@ -22,6 +22,7 @@ import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
+import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { withViewState } from '../../components/view-state';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
@@ -38,7 +39,15 @@ import { nativeFleetQuery } from '../../lib/gateway-run-sync';
 import { usePersistentFlag } from '../../lib/held-connection';
 import { getResourceCache } from '../../lib/resource-cache';
 import { runDisplayTitle } from '../../lib/run-display';
-import { baseStyles, colors, fonts, lifecycleColor, spacing } from '../../lib/theme';
+import {
+  baseStyles,
+  colors,
+  fonts,
+  lifecycleColor,
+  radii,
+  spacing,
+  tabularNums,
+} from '../../lib/theme';
 import { useConnectionStore } from '../../store/connection';
 import { filterSlots, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
@@ -120,9 +129,14 @@ const SlotCard = React.memo(function SlotCard({
           <View
             style={[
               styles.lifecycleBadge,
-              { backgroundColor: lifecycleColor(slot.lifecycle) + '30' },
+              { backgroundColor: lifecycleColor(slot.lifecycle) + '28' },
             ]}
           >
+            <LivePulseDot
+              color={lifecycleColor(slot.lifecycle)}
+              active={slot.lifecycle === 'busy'}
+              size={6}
+            />
             <Text style={[styles.lifecycleText, { color: lifecycleColor(slot.lifecycle) }]}>
               {slot.lifecycle}
             </Text>
@@ -358,6 +372,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
   },
   summaryText: {
+    ...tabularNums,
     color: colors.textSecondary,
     fontSize: fonts.sizeSm,
     textAlign: 'center',
@@ -374,7 +389,9 @@ const styles = StyleSheet.create({
   },
   slotCard: {
     backgroundColor: colors.bgCard,
-    borderRadius: 6,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
     padding: spacing.lg,
     marginBottom: spacing.md,
   },
@@ -402,9 +419,12 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeXs,
   },
   lifecycleBadge: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.xs + 1,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
-    borderRadius: 4,
+    borderRadius: radii.sm,
   },
   lifecycleText: {
     fontSize: fonts.sizeXs,

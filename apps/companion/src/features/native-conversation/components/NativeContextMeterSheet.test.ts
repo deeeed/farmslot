@@ -23,7 +23,7 @@ mock.module('react-native', {
     Modal: ({ visible, children }: PrimitiveProps) =>
       visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
     Pressable: primitive('button'),
-    StyleSheet: { create: (styles: unknown) => styles },
+    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
     Text: primitive('span'),
     View: primitive('div'),
   },

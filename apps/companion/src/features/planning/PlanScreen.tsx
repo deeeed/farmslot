@@ -20,8 +20,11 @@ import {
 } from '../../components/CollapsibleHeader';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { LivePulseDot } from '../../components/ui/LivePulseDot';
+import { ScalePressable } from '../../components/ui/ScalePressable';
+import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useShownMarker } from '../../hooks/useShownMarker';
-import { colors, fonts, radii, spacing } from '../../lib/theme';
+import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 
 import {
   buildPlanListItems,
@@ -37,6 +40,11 @@ import type { usePlanController } from './use-plan-controller';
 
 const STICKY_SEGMENT_INDICES = [0];
 const AnimatedPlanList = createAnimatedFlashList<PlanListItem>();
+const PLAN_SEGMENT_OPTIONS = PLAN_SEGMENTS.map((seg) => ({
+  value: seg.id,
+  label: seg.label,
+  testID: `companion-plan-segment-${seg.id}`,
+}));
 
 const RestoreQueueCard = React.memo(function RestoreQueueCard({
   item,
@@ -385,16 +393,18 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
           {summary.activeSlots.items.length > 0 ? (
             <View style={styles.slotPillRow}>
               {summary.activeSlots.items.map((slot) => (
-                <Pressable
+                <ScalePressable
                   key={slot.slotId}
+                  haptic="selection"
                   style={styles.slotPill}
                   onPress={() => actions.openSlot(slot.slotId)}
                 >
+                  <LivePulseDot color={colors.statusOk} active size={6} />
                   <Text style={styles.slotPillName}>{slot.slotId}</Text>
                   <Text style={styles.slotPillTitle} numberOfLines={1}>
                     {slot.title}
                   </Text>
-                </Pressable>
+                </ScalePressable>
               ))}
             </View>
           ) : null}
@@ -472,25 +482,11 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         case 'segment-bar':
           return (
             <View style={styles.segmentStickyContainer}>
-              <View style={styles.segmentRow}>
-                {PLAN_SEGMENTS.map((seg) => {
-                  const active = state.segment === seg.id;
-                  return (
-                    <Pressable
-                      key={seg.id}
-                      testID={`companion-plan-segment-${seg.id}`}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                      style={[styles.segmentBtn, active ? styles.segmentBtnActive : null]}
-                      onPress={() => handleSelectSegment(seg.id)}
-                    >
-                      <Text style={[styles.segmentText, active ? styles.segmentTextActive : null]}>
-                        {seg.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <SegmentedControl
+                options={PLAN_SEGMENT_OPTIONS}
+                value={state.segment}
+                onChange={handleSelectSegment}
+              />
             </View>
           );
         case 'read-status':
@@ -701,7 +697,7 @@ const styles = StyleSheet.create({
   headerRight: { alignItems: 'center', flexDirection: 'row', gap: spacing.sm },
   stripCard: {
     backgroundColor: colors.bgCard,
-    borderColor: colors.bgCardHover,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.lg,
     borderWidth: 1,
     gap: spacing.sm,
@@ -714,25 +710,31 @@ const styles = StyleSheet.create({
   metricRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   metricChip: {
     backgroundColor: colors.bgSurface,
-    borderColor: colors.bgCardHover,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.md,
     borderWidth: 1,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.xs,
   },
   metricLabel: { color: colors.textMuted, fontSize: 10, textTransform: 'uppercase' },
-  metricValue: { fontFamily: fonts.mono, fontSize: fonts.sizeSm, fontWeight: '800' },
+  metricValue: {
+    ...tabularNums,
+    fontFamily: fonts.mono,
+    fontSize: fonts.sizeSm,
+    fontWeight: '800',
+  },
   slotPillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   slotPill: {
+    alignItems: 'center',
     backgroundColor: colors.bgSurface,
-    borderColor: colors.statusOk,
-    borderRadius: 999,
+    borderColor: colors.statusOk + '99',
+    borderRadius: radii.pill,
     borderWidth: 1,
     flexDirection: 'row',
-    gap: spacing.xs,
+    gap: spacing.xs + 2,
     maxWidth: '100%',
     paddingHorizontal: spacing.md,
-    paddingVertical: 4,
+    paddingVertical: 5,
   },
   slotPillName: {
     color: colors.statusOk,
@@ -743,7 +745,7 @@ const styles = StyleSheet.create({
   slotPillTitle: { color: colors.textSecondary, fontSize: fonts.sizeXs, maxWidth: 160 },
   digestCard: {
     backgroundColor: colors.bgCard,
-    borderColor: colors.accent,
+    borderColor: colors.accent + '88',
     borderRadius: radii.lg,
     borderWidth: 1,
     gap: spacing.sm,
@@ -753,7 +755,7 @@ const styles = StyleSheet.create({
   decisionRow: {
     alignItems: 'center',
     backgroundColor: colors.bgSurface,
-    borderColor: colors.bgCardHover,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.md,
     borderWidth: 1,
     flexDirection: 'row',
@@ -765,32 +767,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgBase,
     paddingVertical: spacing.sm,
   },
-  segmentRow: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    flexDirection: 'row',
-    padding: 4,
-  },
-  segmentBtn: {
-    alignItems: 'center',
-    borderRadius: radii.sm,
-    flex: 1,
-    paddingVertical: spacing.sm,
-  },
-  segmentBtnActive: { backgroundColor: colors.accent },
-  segmentText: { color: colors.textSecondary, fontSize: fonts.sizeSm, fontWeight: '800' },
-  segmentTextActive: { color: colors.bgBase },
   sectionHeaderRow: {
     marginBottom: spacing.sm,
     marginTop: spacing.md,
   },
-  sectionTitle: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '800' },
-  warnSectionTitle: { color: colors.statusWarn, fontSize: fonts.sizeMd, fontWeight: '800' },
+  sectionTitle: {
+    ...tabularNums,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeMd,
+    fontWeight: '800',
+  },
+  warnSectionTitle: {
+    ...tabularNums,
+    color: colors.statusWarn,
+    fontSize: fonts.sizeMd,
+    fontWeight: '800',
+  },
   card: {
     backgroundColor: colors.bgSurface,
-    borderColor: colors.bgCardHover,
+    borderColor: colors.borderSubtle,
     borderRadius: radii.lg,
     borderWidth: 1,
     gap: spacing.xs,
@@ -810,7 +805,7 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeSm,
     fontWeight: '800',
   },
-  meta: { color: colors.textMuted, fontSize: fonts.sizeXs },
+  meta: { ...tabularNums, color: colors.textMuted, fontSize: fonts.sizeXs },
   badge: {
     color: colors.textSecondary,
     fontFamily: fonts.mono,

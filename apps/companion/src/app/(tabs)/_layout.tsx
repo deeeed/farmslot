@@ -1,16 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
-import React from 'react';
-import { type ColorValue, View } from 'react-native';
+import React, { useMemo } from 'react';
+import { type ColorValue, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { SlotStatus } from '@farmslot/protocol';
 
 import { ConnectionBanner } from '../../components/ConnectionBanner';
 import { FilterBar } from '../../components/FilterBar';
 import { OfflineShown } from '../../components/offline-shown';
+import { triggerSelectionHaptic } from '../../lib/haptics';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
-import { colors } from '../../lib/theme';
+import { computeTabBadgeCounts, formatTabBadge } from '../../lib/tab-badges';
+import { colors, tabularNums } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { workspaceHome } from '../../lib/workspace-access';
+import { useFilterStore } from '../../store/filters';
+import { useFleetStore } from '../../store/fleet';
+import { useRunStore } from '../../store/runs';
+
+const EMPTY_SLOTS: readonly SlotStatus[] = [];
 
 // React Navigation passes tab icons a string; RN 0.88 widened ColorValue to null and numbers.
 const tabIconColor = (color: ColorValue) => (typeof color === 'string' ? color : undefined);
@@ -25,10 +34,26 @@ const linkOnlyTab = (farmTabs: boolean) =>
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const access = useWorkspaceRenderAccess();
+  const runs = useRunStore((s) => s.runs);
+  const slots = useFleetStore((s) => s.fleet?.slots) ?? EMPTY_SLOTS;
+  const filters = useFilterStore((s) => s.filters);
+  const farmTabs = isStoreScreenshotMode || access === 'farm';
+  const { reviewBadge, planBadge } = useMemo(() => {
+    if (!farmTabs) return { reviewBadge: undefined, planBadge: undefined };
+    const counts = computeTabBadgeCounts({
+      runs,
+      slots,
+      selectedProjects: filters.projects,
+      selectedMachines: filters.machines,
+    });
+    return {
+      reviewBadge: formatTabBadge(counts.reviewBadgeCount),
+      planBadge: formatTabBadge(counts.planBadgeCount),
+    };
+  }, [farmTabs, filters.machines, filters.projects, runs, slots]);
   if (!isStoreScreenshotMode && access === 'native') {
     return <Redirect href={workspaceHome(access)} />;
   }
-  const farmTabs = isStoreScreenshotMode || access === 'farm';
   const connectedHeader = (
     <View style={{ paddingTop: insets.top, backgroundColor: colors.bgSurface }}>
       <ConnectionBanner />
@@ -46,12 +71,21 @@ export default function TabLayout() {
       {/* Every tab but Settings shows the banner, and Settings has no read-status slot. */}
       <OfflineShown.Provider value={true}>
         <Tabs
+          screenListeners={{
+            tabPress: () => {
+              triggerSelectionHaptic();
+            },
+          }}
           screenOptions={{
             tabBarActiveTintColor: colors.accent,
             tabBarInactiveTintColor: colors.textMuted,
+            tabBarLabelStyle: {
+              fontWeight: '600',
+            },
             tabBarStyle: {
               backgroundColor: colors.bgSurface,
-              borderTopColor: colors.bgCard,
+              borderTopColor: colors.borderSubtle,
+              borderTopWidth: StyleSheet.hairlineWidth,
             },
             headerStyle: {
               backgroundColor: colors.bgSurface,
@@ -66,8 +100,20 @@ export default function TabLayout() {
               title: 'Review',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-review',
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="play-circle-outline" size={size} color={tabIconColor(color)} />
+              tabBarBadge: reviewBadge,
+              tabBarBadgeStyle: {
+                ...tabularNums,
+                backgroundColor: colors.accent,
+                color: colors.bgBase,
+                fontSize: 10,
+                fontWeight: '800',
+              },
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={focused ? 'play-circle' : 'play-circle-outline'}
+                  size={size}
+                  color={tabIconColor(color)}
+                />
               ),
               headerShown: false,
             }}
@@ -77,8 +123,12 @@ export default function TabLayout() {
             options={{
               title: 'Fleet',
               ...linkOnlyTab(farmTabs),
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="grid-outline" size={size} color={tabIconColor(color)} />
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={focused ? 'grid' : 'grid-outline'}
+                  size={size}
+                  color={tabIconColor(color)}
+                />
               ),
               headerShown: false,
             }}
@@ -89,8 +139,12 @@ export default function TabLayout() {
               title: 'Sessions',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-terminals',
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="terminal-outline" size={size} color={tabIconColor(color)} />
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={focused ? 'terminal' : 'terminal-outline'}
+                  size={size}
+                  color={tabIconColor(color)}
+                />
               ),
               headerShown: false,
             }}
@@ -101,8 +155,20 @@ export default function TabLayout() {
               title: 'Plan',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-plan',
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="layers-outline" size={size} color={tabIconColor(color)} />
+              tabBarBadge: planBadge,
+              tabBarBadgeStyle: {
+                ...tabularNums,
+                backgroundColor: colors.statusWarn,
+                color: colors.bgBase,
+                fontSize: 10,
+                fontWeight: '800',
+              },
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={focused ? 'layers' : 'layers-outline'}
+                  size={size}
+                  color={tabIconColor(color)}
+                />
               ),
               headerShown: false,
             }}
@@ -166,9 +232,11 @@ export default function TabLayout() {
               title: 'Advanced',
               href: farmTabs ? undefined : null,
               tabBarButtonTestID: 'companion-tab-advanced',
-              tabBarIcon: ({ color, size }) => (
+              tabBarIcon: ({ color, size, focused }) => (
                 <Ionicons
-                  name="ellipsis-horizontal-circle-outline"
+                  name={
+                    focused ? 'ellipsis-horizontal-circle' : 'ellipsis-horizontal-circle-outline'
+                  }
                   size={size}
                   color={tabIconColor(color)}
                 />
@@ -181,8 +249,12 @@ export default function TabLayout() {
             options={{
               title: 'Settings',
               tabBarButtonTestID: 'companion-tab-settings',
-              tabBarIcon: ({ color, size }) => (
-                <Ionicons name="settings-outline" size={size} color={tabIconColor(color)} />
+              tabBarIcon: ({ color, size, focused }) => (
+                <Ionicons
+                  name={focused ? 'settings' : 'settings-outline'}
+                  size={size}
+                  color={tabIconColor(color)}
+                />
               ),
             }}
           />

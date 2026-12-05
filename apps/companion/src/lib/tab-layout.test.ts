@@ -4,76 +4,121 @@
  * Expo Router 58 turns a tab's `href: null` into a hidden tab, and its tabs navigator replaces a
  * focused hidden tab with the first visible one (`useVisibleTabsWithRedirect`). So a screen that
  * is opened only from links (Advanced > Fleet, PR links, the inbox notification) must stay
- * declared without `href: null`, or every link to it lands on Review. This calls the layout with
+ * declared without `href: null`, or every link to it lands on Review. This renders the layout with
  * its hooks and children mocked and reads the options it gives each `Tabs.Screen`.
  */
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 
 import React, { type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 
+import type { TabBadgeCounts, TabBadgeInput } from './tab-badges';
 import type { WorkspaceAccess } from './workspace-access';
 
-function Tabs() {
-  return null;
+type TabBarIconArgs = { color: string; size: number; focused: boolean };
+type ScreenOptions = {
+  title?: string;
+  href?: string | null;
+  tabBarButtonTestID?: string;
+  tabBarBadge?: number | string;
+  tabBarItemStyle?: { display?: string };
+  tabBarIcon?: (args: TabBarIconArgs) => ReactElement<{ name: string }>;
+};
+
+let capturedScreens = new Map<string, ScreenOptions>();
+let lastBadgeInput: TabBadgeInput | null = null;
+let mockBadgeCounts: TabBadgeCounts = { reviewBadgeCount: 0, planBadgeCount: 0 };
+let access: WorkspaceAccess = 'farm';
+let mockFilters = { projects: [] as string[], machines: [] as string[] };
+
+function Tabs({ children }: { children?: ReactNode }) {
+  return React.createElement(React.Fragment, null, children);
 }
-function TabsScreen() {
+function TabsScreen({ name, options }: { name: string; options: ScreenOptions }) {
+  capturedScreens.set(name, options);
   return null;
 }
 Tabs.Screen = TabsScreen;
+function ViewStub({ children }: { children?: ReactNode }) {
+  return React.createElement(React.Fragment, null, children);
+}
 function Stub() {
   return null;
 }
-
-let access: WorkspaceAccess = 'farm';
+function IoniconsStub() {
+  return null;
+}
 
 mock.module('expo-router', { namedExports: { Tabs, Redirect: Stub } });
-mock.module('@expo/vector-icons', { namedExports: { Ionicons: Stub } });
-mock.module('react-native', { namedExports: { View: Stub } });
+mock.module('@expo/vector-icons', { namedExports: { Ionicons: IoniconsStub } });
+mock.module('react-native', {
+  namedExports: { View: ViewStub, StyleSheet: { hairlineWidth: 0.5 } },
+});
 mock.module('react-native-safe-area-context', {
   namedExports: { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
 });
 mock.module('../components/ConnectionBanner', { namedExports: { ConnectionBanner: Stub } });
 mock.module('../components/FilterBar', { namedExports: { FilterBar: Stub } });
+mock.module('./haptics', {
+  namedExports: { triggerSelectionHaptic: () => undefined, triggerImpactLight: () => undefined },
+});
 mock.module('./store-screenshot-mode', { namedExports: { isStoreScreenshotMode: false } });
 mock.module('./theme', {
-  namedExports: { colors: new Proxy({}, { get: () => '#000000' }) },
+  namedExports: {
+    colors: new Proxy({}, { get: () => '#000000' }),
+    tabularNums: { fontVariant: ['tabular-nums'] },
+  },
 });
 // The real module loads the whole protocol index for one string; the layout only redirects with it.
 mock.module('./workspace-access', { namedExports: { workspaceHome: () => '/native' } });
 mock.module('./use-workspace-render-access', {
   namedExports: { useWorkspaceRenderAccess: () => access },
 });
+mock.module('./tab-badges', {
+  namedExports: {
+    computeTabBadgeCounts: (input: TabBadgeInput) => {
+      lastBadgeInput = input;
+      return mockBadgeCounts;
+    },
+    formatTabBadge: (count: number) => (count > 99 ? '99+' : count > 0 ? count : undefined),
+  },
+});
+mock.module('../store/runs', {
+  namedExports: {
+    useRunStore: <T>(selector: (state: { runs: readonly unknown[] }) => T) =>
+      selector({ runs: [] }),
+  },
+});
+mock.module('../store/fleet', {
+  namedExports: {
+    useFleetStore: <T>(selector: (state: { fleet: { slots: readonly unknown[] } | null }) => T) =>
+      selector({ fleet: { slots: [] } }),
+  },
+});
+mock.module('../store/filters', {
+  namedExports: {
+    useFilterStore: <T>(
+      selector: (state: { filters: { projects: string[]; machines: string[] } }) => T,
+    ) => selector({ filters: mockFilters }),
+  },
+});
 
-type ScreenOptions = {
-  title?: string;
-  href?: string | null;
-  tabBarButtonTestID?: string;
-  tabBarItemStyle?: { display?: string };
-};
-type ScreenElement = ReactElement<{ name: string; options: ScreenOptions }>;
-type ParentElement = ReactElement<{ children?: ReactNode }>;
-
-/** Each declared screen's options, from the layout's element tree. */
-function screens(node: ReactNode): Map<string, ScreenOptions> {
-  const found = new Map<string, ScreenOptions>();
-  const walk = (child: ReactNode) => {
-    if (!React.isValidElement(child)) return;
-    if (child.type === TabsScreen) {
-      const screen = child as ScreenElement;
-      found.set(screen.props.name, screen.props.options);
-      return;
-    }
-    React.Children.forEach((child as ParentElement).props.children, walk);
-  };
-  walk(node);
-  return found;
-}
-
-async function layoutScreens(nextAccess: WorkspaceAccess) {
+async function layoutScreens(
+  nextAccess: WorkspaceAccess,
+  options?: {
+    counts?: TabBadgeCounts;
+    filters?: { projects: string[]; machines: string[] };
+  },
+) {
   access = nextAccess;
+  mockBadgeCounts = options?.counts ?? { reviewBadgeCount: 0, planBadgeCount: 0 };
+  mockFilters = options?.filters ?? { projects: [], machines: [] };
+  capturedScreens = new Map();
+  lastBadgeInput = null;
   const { default: TabLayout } = await import('../app/(tabs)/_layout');
-  return screens(TabLayout());
+  renderToStaticMarkup(React.createElement(TabLayout));
+  return capturedScreens;
 }
 
 const linkOnly = ['fleet', 'prs', 'inbox', 'copilot', 'backlog', 'roadmap'];
@@ -96,6 +141,45 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
   assert.equal(declared.get('plan')?.title, 'Plan');
   assert.equal(declared.get('plan')?.tabBarButtonTestID, 'companion-tab-plan');
   assert.equal(declared.get('copilot')?.title, 'Co-Pilot');
+});
+
+test('visible tabs use filled active icons and outline inactive icons', async () => {
+  const declared = await layoutScreens('farm');
+  const expected: Array<[string, string, string]> = [
+    ['runs', 'play-circle', 'play-circle-outline'],
+    ['workers', 'terminal', 'terminal-outline'],
+    ['plan', 'layers', 'layers-outline'],
+    ['advanced', 'ellipsis-horizontal-circle', 'ellipsis-horizontal-circle-outline'],
+    ['settings', 'settings', 'settings-outline'],
+  ];
+  for (const [name, focusedIcon, unfocusedIcon] of expected) {
+    const iconFn = declared.get(name)?.tabBarIcon;
+    assert.ok(iconFn, `${name} defines tabBarIcon`);
+    assert.equal(iconFn({ color: '#fff', size: 22, focused: true }).props.name, focusedIcon);
+    assert.equal(iconFn({ color: '#888', size: 22, focused: false }).props.name, unfocusedIcon);
+  }
+});
+
+test('Review and Plan tabs display filter-scoped live badges when farm tabs are active', async () => {
+  const empty = await layoutScreens('farm');
+  assert.equal(empty.get('runs')?.tabBarBadge, undefined);
+  assert.equal(empty.get('plan')?.tabBarBadge, undefined);
+
+  const populated = await layoutScreens('farm', {
+    counts: { reviewBadgeCount: 4, planBadgeCount: 1 },
+    filters: { projects: ['acme-app'], machines: ['laptop-1'] },
+  });
+  assert.equal(populated.get('runs')?.tabBarBadge, 4);
+  assert.equal(populated.get('plan')?.tabBarBadge, 1);
+  assert.deepEqual(lastBadgeInput?.selectedProjects, ['acme-app']);
+  assert.deepEqual(lastBadgeInput?.selectedMachines, ['laptop-1']);
+
+  const hidden = await layoutScreens('none', {
+    counts: { reviewBadgeCount: 4, planBadgeCount: 1 },
+  });
+  assert.equal(hidden.get('runs')?.tabBarBadge, undefined);
+  assert.equal(hidden.get('plan')?.tabBarBadge, undefined);
+  assert.equal(lastBadgeInput, null);
 });
 
 test('without farm access, every farm screen stays hidden so the redirect applies', async () => {
