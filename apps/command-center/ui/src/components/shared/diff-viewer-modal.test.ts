@@ -78,3 +78,29 @@ test('a URL read for a replaced source never applies, and the current one does',
   await flush();
   assert.deepEqual(loaded(modal), { text: diffB, error: '', loading: false });
 });
+
+test('review notes and viewed paths survive close/reopen and reset only when diff source changes', () => {
+  const modal = new DiffViewerModal();
+  show(modal, { open: true, diffText: diffA });
+  Reflect.set(modal, '_viewedPaths', new Set(['a.ts']));
+  Reflect.set(modal, '_reviewNotes', [
+    { filename: 'a.ts', lineNumber: 1, code: '+A', note: 'Check edge case' },
+  ]);
+
+  show(modal, { open: false });
+  show(modal, { open: true });
+  const reopenedViewed = Reflect.get(modal, '_viewedPaths');
+  const reopenedNotes = Reflect.get(modal, '_reviewNotes');
+  assert.ok(reopenedViewed instanceof Set);
+  assert.deepEqual([...reopenedViewed], ['a.ts']);
+  assert.ok(Array.isArray(reopenedNotes));
+  assert.equal(reopenedNotes.length, 1);
+
+  show(modal, { diffText: diffB });
+  const resetViewed = Reflect.get(modal, '_viewedPaths');
+  const resetNotes = Reflect.get(modal, '_reviewNotes');
+  assert.ok(resetViewed instanceof Set);
+  assert.deepEqual([...resetViewed], []);
+  assert.ok(Array.isArray(resetNotes));
+  assert.equal(resetNotes.length, 0);
+});

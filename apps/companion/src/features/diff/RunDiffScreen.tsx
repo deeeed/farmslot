@@ -11,7 +11,8 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
-import { MobileDiffViewer } from '../../components/MobileDiffViewer';
+import { buildDiffLineCopilotDraft } from '../../components/mobile-diff-review-model';
+import { type DiffLineSelection, MobileDiffViewer } from '../../components/MobileDiffViewer';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
 import { observeD12RunDiff, type RunDiffFrame } from '../../farmslot/d12-native-proof';
@@ -27,6 +28,7 @@ import {
   groupVisualArtifactPairs,
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
+import { companionCopilotWorkspaceKey, copilotHandoffRoute } from '../../lib/copilot-handoff';
 import { diffArtifactCandidate, diffFocusedFilePathFromRequest } from '../../lib/diff';
 import { gateDiffFallsBack } from '../../lib/held-content';
 import { prRepoFromWorkspaceSource } from '../../lib/pr-links';
@@ -337,6 +339,19 @@ export default function DiffViewerScreen() {
     runId,
     workspaceRecipeRunId,
   ]);
+  const steerDiffLine = useCallback(
+    (selection: DiffLineSelection) => {
+      const draft = buildDiffLineCopilotDraft(selection, {
+        runId,
+        ticketOrPr: run?.ticketOrPr,
+        slotId: run?.slotId,
+      });
+      router.push(
+        copilotHandoffRoute(draft, companionCopilotWorkspaceKey(useConnectionStore.getState())),
+      );
+    },
+    [router, run?.slotId, run?.ticketOrPr, runId],
+  );
   return (
     <SafeAreaView
       edges={insideReviewPackageTabs ? ['bottom'] : ['top', 'bottom']}
@@ -452,6 +467,7 @@ export default function DiffViewerScreen() {
             diffText={gateDiffText}
             initialPath={focusedFilePath}
             onOpenEvidence={openEvidenceFromDiff}
+            onSteerLine={steerDiffLine}
           />
         ) : gateDiff.status === 'ready' ? (
           <Text style={styles.emptyText}>The gate package has no changes.</Text>
@@ -470,6 +486,7 @@ export default function DiffViewerScreen() {
             initialPath={focusedFilePath}
             fetchHeaders={artifactAuthHeaders}
             onOpenEvidence={openEvidenceFromDiff}
+            onSteerLine={steerDiffLine}
           />
         ) : diffPin.pinnedActive ? (
           <Text testID="companion-pinned-diff-unavailable" style={styles.emptyText}>
@@ -481,6 +498,7 @@ export default function DiffViewerScreen() {
             diffText={workspaceDiffSource}
             initialPath={focusedFilePath}
             onOpenEvidence={openEvidenceFromDiff}
+            onSteerLine={steerDiffLine}
           />
         ) : currentWorkspaceDiff?.loading ? (
           <Text style={styles.emptyText}>Loading live workspace diff…</Text>
