@@ -261,8 +261,8 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
               : 'Toggle conversation artifacts drawer (⌘⇧D)'}
             @click=${ctx.onToggleArtifacts}
           >
-            Artifacts
-            (${ctx.artifactCount})${!ctx.workspaceAllowed
+            ${`Artifacts (${ctx.artifactCount})`}
+            ${!ctx.workspaceAllowed
               ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
               : nothing}
           </button>`
