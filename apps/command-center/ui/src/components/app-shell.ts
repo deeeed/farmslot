@@ -58,6 +58,7 @@ import './shared/summary-bar.js';
 import './shared/global-filter-bar.js';
 import './shared/hydrating-placeholder.js';
 import './shared/update-banner.js';
+import './shared/ui-update-pill.js';
 import './shared/notification-tray.js';
 import './shared/whats-new-modal.js';
 import './shared/command-palette.js';
@@ -136,6 +137,11 @@ import {
   unpinWorkspace,
 } from '../utils/pinned-slots.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
+import {
+  createUiUpdatePoller,
+  getCurrentLoadedEntryAsset,
+  type UiUpdatePoller,
+} from '../utils/ui-update-check.js';
 import {
   buildHash,
   hashParams,
@@ -274,6 +280,9 @@ export class FarmApp extends LitElement {
   @state() private whatsNewOpen = false;
   @state() private commandPaletteOpen = false;
   @state() private updateDismissedSha: string | null = localStorage.getItem(UPDATE_DISMISS_KEY);
+  @state() private uiUpdateNextAsset: string | null = null;
+  @state() private uiUpdateDismissedAsset: string | null = null;
+  private uiUpdatePoller?: UiUpdatePoller;
   @state() private alphaEnabled = getAlphaFeaturesEnabled();
   @state() private decisionCount = 0;
   @state() private violationCount = 0;
@@ -443,10 +452,22 @@ export class FarmApp extends LitElement {
       this.requestUpdate();
     });
     this.maybeOpenWhatsNew();
+    this.uiUpdatePoller = createUiUpdatePoller({
+      currentAsset: getCurrentLoadedEntryAsset(),
+      onUpdateAvailable: (nextAsset) => {
+        this.uiUpdateNextAsset = nextAsset;
+      },
+      // Background index.html checks are best-effort; log recoverable network/parse failures without disrupting the shell.
+      onError: (error) => {
+        console.warn('[ui-update-check]', error);
+      },
+    });
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    this.uiUpdatePoller?.dispose();
+    this.uiUpdatePoller = undefined;
     window.removeEventListener('hashchange', this.onHashChange);
     this.removeEventListener('click', this.onWorkspaceNavigation, true);
     this.removeEventListener('auxclick', this.onWorkspaceNavigation, true);
@@ -2784,9 +2805,17 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
           flex-direction: column;
           height: 100%;
         }
-        .native-connection {
+        .native-header-bar {
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 12px;
           padding: 12px 16px;
           border-bottom: 1px solid var(--color-border, #292933);
+        }
+        .native-connection {
+          flex: 1;
+          min-width: 0;
         }
         .native-connection summary {
           cursor: pointer;
@@ -2797,11 +2826,21 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
           min-height: 0;
         }
       </style>
-      <details class="native-connection">
-        <summary>Farmslot · Gateway connection</summary>
-        <p>${gateway.gatewayUrl}</p>
-        ${this.renderAuthScreen()} ${this.renderAccountControl()}
-      </details>
+      <div class="native-header-bar">
+        <details class="native-connection">
+          <summary>Farmslot · Gateway connection</summary>
+          <p>${gateway.gatewayUrl}</p>
+          ${this.renderAuthScreen()} ${this.renderAccountControl()}
+        </details>
+        <ui-update-pill
+          .nextAsset=${this.uiUpdateNextAsset}
+          .dismissedAsset=${this.uiUpdateDismissedAsset}
+          @reload=${() => window.location.reload()}
+          @dismiss=${() => {
+            this.uiUpdateDismissedAsset = this.uiUpdateNextAsset;
+          }}
+        ></ui-update-pill>
+      </div>
       <native-session-view></native-session-view>
     `;
   }
@@ -2938,6 +2977,15 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
           .authMode=${gateway.authCredentialKind}
           @connection-details=${() => this.openPairingPanel()}
         >
+          <ui-update-pill
+            slot="ui-update"
+            .nextAsset=${this.uiUpdateNextAsset}
+            .dismissedAsset=${this.uiUpdateDismissedAsset}
+            @reload=${() => window.location.reload()}
+            @dismiss=${() => {
+              this.uiUpdateDismissedAsset = this.uiUpdateNextAsset;
+            }}
+          ></ui-update-pill>
           <file-transfer-progress-banner
             slot="transfers"
             mode="header"

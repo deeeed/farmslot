@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'expo-dev-client';
 
 import { AppEnvironmentIndicator } from '../components/AppEnvironmentIndicator';
+import { AppUpdateBanner } from '../components/AppUpdateBanner';
 import { AppUpdatesMonitor } from '../components/AppUpdatesMonitor';
 import { FallbackHeaderBack } from '../components/FallbackHeaderBack';
 import { GatewayConnectionIndicator } from '../components/GatewayConnectionIndicator';
@@ -52,6 +53,7 @@ export default function RootLayout() {
 function CompanionRootLayout() {
   const init = useConnectionStore((s) => s.init);
   const access = useConnectionStore((s) => s.workspaceAccess);
+  const initializing = useConnectionStore((s) => s.initializing);
   const renderAccess = useWorkspaceRenderAccess();
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const workspaceKey = useSyncExternalStore(
@@ -97,11 +99,16 @@ function CompanionRootLayout() {
           <StatusBar style="light" />
           <GatewayConnectionIndicator />
           {farm ? <GlobalFilterCoordinator /> : null}
+          {!isStoreScreenshotMode ? (
+            <AppUpdatesMonitor
+              coldLaunchReady={!initializing || access === 'farm' || access === 'native'}
+              allowColdLaunchAutoReload={access === 'farm' || access === 'native'}
+            />
+          ) : null}
           {access === 'farm' && !isStoreScreenshotMode ? (
             <>
               <PRPushRegistration />
               <WhatsNewMonitor />
-              <AppUpdatesMonitor />
               <ClipBanner />
               <ShareIntakeCoordinator />
             </>
@@ -262,6 +269,7 @@ function CompanionRootLayout() {
               <Stack.Screen name="diff/slot/[slotId]" options={{ headerShown: false }} />
             </Stack.Protected>
           </Stack>
+          {!isStoreScreenshotMode ? <AppUpdateBanner /> : null}
           {!isStoreScreenshotMode ? <ResourceStoreNotice /> : null}
           {!isStoreScreenshotMode ? <AppEnvironmentIndicator /> : null}
           {!isStoreScreenshotMode ? <QuickActionsRoot /> : null}
