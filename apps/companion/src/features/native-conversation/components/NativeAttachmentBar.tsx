@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -150,12 +151,14 @@ export function NativeAttachmentPickerModal({
   visible,
   capabilities,
   existingCount = 0,
+  onCaptureLiveScreen,
   onClose,
   onAttach,
 }: {
   visible: boolean;
   capabilities: NativeMultimodalCapabilities;
   existingCount?: number;
+  onCaptureLiveScreen?: () => void;
   onClose: () => void;
   onAttach: (payload: NativeAttachmentPayloadInput) => void;
 }) {
@@ -171,6 +174,7 @@ export function NativeAttachmentPickerModal({
   const audioRecorder = useAudioRecorder();
   const recordingRef = useRef(false);
   const pickingRef = useRef(false);
+  const pendingLiveCaptureRef = useRef(false);
   const pickerSessionRef = useRef(0);
   const audioRecorderRef = useRef(audioRecorder);
   audioRecorderRef.current = audioRecorder;
@@ -574,8 +578,20 @@ export function NativeAttachmentPickerModal({
     closeAll();
   };
 
+  const handleModalDismiss = useCallback(() => {
+    if (!pendingLiveCaptureRef.current) return;
+    pendingLiveCaptureRef.current = false;
+    onCaptureLiveScreen?.();
+  }, [onCaptureLiveScreen]);
+
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={closeAll}>
+    <Modal
+      transparent
+      visible={visible}
+      animationType="fade"
+      onRequestClose={closeAll}
+      onDismiss={handleModalDismiss}
+    >
       <View style={styles.backdrop}>
         <View testID="companion-native-attach-modal" style={styles.sheet}>
           <View style={styles.sheetHeader}>
@@ -648,13 +664,35 @@ export function NativeAttachmentPickerModal({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.options}
             >
+              {onCaptureLiveScreen ? (
+                <Pressable
+                  testID="companion-native-attach-live-screen"
+                  accessibilityRole="button"
+                  disabled={picking}
+                  style={[styles.optionBtn, styles.featuredOptionBtn, picking && styles.disabled]}
+                  onPress={() => {
+                    if (Platform.OS === 'ios') {
+                      pendingLiveCaptureRef.current = true;
+                      closeAll();
+                      return;
+                    }
+                    closeAll();
+                    onCaptureLiveScreen();
+                  }}
+                >
+                  <Text style={styles.optionTitle}>Capture live app screen</Text>
+                  <Text style={styles.optionHint}>
+                    Grab the live Simulator, Android, or Extension frame and annotate directly
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 testID="companion-native-attach-photo-library"
                 accessibilityRole="button"
                 disabled={!canImage || !imagePickerAvailable || picking || remainingSlots <= 0}
                 style={[
                   styles.optionBtn,
-                  styles.featuredOptionBtn,
+                  !onCaptureLiveScreen && styles.featuredOptionBtn,
                   (!canImage || !imagePickerAvailable || picking || remainingSlots <= 0) &&
                     styles.disabled,
                 ]}
@@ -706,20 +744,6 @@ export function NativeAttachmentPickerModal({
                 </Text>
               </Pressable>
               <Pressable
-                testID="companion-native-attach-camera"
-                accessibilityRole="button"
-                disabled={!canImage || picking}
-                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
-                onPress={() => void handleOpenCamera()}
-              >
-                <Text style={styles.optionTitle}>Take photo</Text>
-                <Text style={styles.optionHint}>
-                  {canImage
-                    ? 'Capture directly with the camera (JPEG)'
-                    : 'Images unavailable for this model'}
-                </Text>
-              </Pressable>
-              <Pressable
                 testID="companion-native-attach-audio"
                 accessibilityRole="button"
                 disabled={!canAudio || picking}
@@ -763,6 +787,20 @@ export function NativeAttachmentPickerModal({
                   {canDocument
                     ? 'Compose or paste a named .md / .txt / .json file'
                     : 'Documents unavailable for this model'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="companion-native-attach-camera"
+                accessibilityRole="button"
+                disabled={!canImage || picking}
+                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
+                onPress={() => void handleOpenCamera()}
+              >
+                <Text style={styles.optionTitle}>Phone camera photo</Text>
+                <Text style={styles.optionHint}>
+                  {canImage
+                    ? 'Capture with your phone camera (JPEG)'
+                    : 'Images unavailable for this model'}
                 </Text>
               </Pressable>
             </ScrollView>

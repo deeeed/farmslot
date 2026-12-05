@@ -34,6 +34,17 @@ mock.module('@expo/vector-icons', {
   },
 });
 
+mock.module('expo-file-system/legacy', {
+  namedExports: {
+    cacheDirectory: '/tmp/',
+    EncodingType: { Base64: 'base64' },
+    makeDirectoryAsync: async () => undefined,
+    downloadAsync: async (_uri: string, dest: string) => ({ status: 200, uri: dest }),
+    readAsStringAsync: async () => 'aGVsbG8=',
+    deleteAsync: async () => undefined,
+  },
+});
+
 mock.module('react-native', {
   namedExports: {
     ActivityIndicator: () => React.createElement('span', { 'data-testid': 'activity-indicator' }),
@@ -1062,6 +1073,14 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
     capturedAnnotatorState.imageAnnotatorProps?.secondaryActionLabel,
     'Add notes to draft',
   );
+
+  // Read-only conversation disables the live capture trigger button.
+  const readOnlyMarkup = await renderConversation(
+    'idle',
+    { writable: false },
+    { liveSlotCapture: { ...liveCapture, capture: null } },
+  );
+  assert.match(readOnlyMarkup, /data-testid="companion-native-capture-screen-button"[^>]*disabled/);
 });
 
 test('composer renders quick-steer chips and live activity pill contextually and hides chips when typing', async () => {

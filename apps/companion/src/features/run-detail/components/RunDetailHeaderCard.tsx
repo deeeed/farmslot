@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 
 import type { RunListRow } from '@farmslot/protocol';
 
@@ -49,6 +50,8 @@ export function RunDetailHeaderCard({
   ticketsDisabled,
   onSaveTickets,
   onOpenTerminal,
+  onCaptureScreen,
+  capturingScreen = false,
   onAskCopilot,
   onArchive,
   archiving = false,
@@ -58,6 +61,8 @@ export function RunDetailHeaderCard({
   ticketsDisabled: boolean;
   onSaveTickets?: (refs: string[]) => Promise<void>;
   onOpenTerminal: () => void;
+  onCaptureScreen?: () => void;
+  capturingScreen?: boolean;
   onAskCopilot?: () => void;
   onArchive?: () => void;
   archiving?: boolean;
@@ -79,8 +84,28 @@ export function RunDetailHeaderCard({
         }
       />
       <RunDetailTerminalTile header={header} onPress={onOpenTerminal} />
-      {onAskCopilot || onArchive ? (
+      {onCaptureScreen || onAskCopilot || onArchive ? (
         <View style={styles.headerActionsRow}>
+          {onCaptureScreen ? (
+            <Pressable
+              testID="companion-run-capture-screen"
+              accessibilityRole="button"
+              accessibilityLabel="Capture Screen and Annotate"
+              accessibilityState={{ disabled: capturingScreen, busy: capturingScreen }}
+              disabled={capturingScreen}
+              style={[styles.captureScreenButton, capturingScreen && styles.archiveButtonDisabled]}
+              onPress={onCaptureScreen}
+            >
+              {capturingScreen ? (
+                <ActivityIndicator size="small" color={colors.bgBase} />
+              ) : (
+                <Ionicons name="scan-outline" size={14} color={colors.bgBase} />
+              )}
+              <Text style={styles.captureScreenButtonText}>
+                {capturingScreen ? 'Capturing…' : 'Capture Screen & Annotate'}
+              </Text>
+            </Pressable>
+          ) : null}
           {onAskCopilot ? (
             <Pressable
               testID="run-ask-copilot"

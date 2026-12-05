@@ -93,6 +93,7 @@ import {
   type ImageAnnotatorModalResult,
 } from '../visual-review/components/ImageAnnotatorModal';
 
+import { LiveScreenCaptureSheet } from './components/LiveScreenCaptureSheet';
 import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
 import {
   NativeAttachmentPickerModal,
@@ -116,7 +117,13 @@ import { NativePendingMessageCard, NativeTimelineCard } from './components/Nativ
 import { NativeVoiceDictationBar } from './components/NativeVoiceDictationBar';
 import { NativeWorkCard } from './components/NativeWorkCard';
 import { nativeStyles as styles } from './styles/native-conversation.styles';
+import {
+  decideCaptureTriggerAction,
+  type RecentRecipeFrame,
+  toUniversalTargetFromRecipeFrame,
+} from './live-capture-sources-model';
 import { buildQuickSteerChips, type QuickSteerChip } from './native-quick-steer-model';
+import { loadRecipeFrameAttachment } from './recipe-frame-attachment';
 import { useLocalVoiceDictation } from './use-local-voice-dictation';
 import type { useNativeConversationController } from './use-native-conversation-controller';
 import { useNativeDisplayMode } from './use-native-display-mode';
@@ -140,6 +147,7 @@ export function NativeConversationScreen({
   onOpenVoiceSettings,
   onNewSessionHere,
   liveSlotCapture,
+  recentRecipeFrames = [],
   onOpenSlotEvidence,
 }: Screen & {
   selected: boolean;
@@ -157,6 +165,7 @@ export function NativeConversationScreen({
   onOpenVoiceSettings?: () => void;
   onNewSessionHere?: () => void;
   liveSlotCapture?: SlotLiveScreenshotBridge;
+  recentRecipeFrames?: readonly RecentRecipeFrame[];
   onOpenSlotEvidence?: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -516,7 +525,14 @@ export function NativeConversationScreen({
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [captureSheetOpen, setCaptureSheetOpen] = useState(false);
+  const pendingCaptureActionRef = useRef<
+    { kind: 'live' } | { kind: 'frame'; frame: RecentRecipeFrame } | null
+  >(null);
   const [annotatingAttachmentId, setAnnotatingAttachmentId] = useState<string | null>(null);
+  const [annotatingRecipeFrame, setAnnotatingRecipeFrame] = useState<RecentRecipeFrame | null>(
+    null,
+  );
   const annotatingAttachment = useMemo(
     () =>
       annotatingAttachmentId
@@ -530,17 +546,24 @@ export function NativeConversationScreen({
     if (!uri) return null;
     return { uri, label: annotatingAttachment.filename };
   }, [annotatingAttachment]);
-  const activeLiveCapture = annotatingAttachment ? null : (liveSlotCapture?.capture ?? null);
+  const recipeFrameTarget = useMemo<UniversalImageTarget | null>(() => {
+    if (annotatingAttachment || !annotatingRecipeFrame) return null;
+    return toUniversalTargetFromRecipeFrame(annotatingRecipeFrame, artifactAuthHeaders);
+  }, [annotatingAttachment, annotatingRecipeFrame, artifactAuthHeaders]);
+  const activeLiveCapture =
+    annotatingAttachment || annotatingRecipeFrame ? null : (liveSlotCapture?.capture ?? null);
   const effectiveAnnotatorTarget = useMemo<UniversalImageTarget | null>(() => {
     if (annotatorTarget) return annotatorTarget;
+    if (recipeFrameTarget) return recipeFrameTarget;
     if (!activeLiveCapture) return null;
     return toUniversalTargetFromLiveCapture(activeLiveCapture);
-  }, [activeLiveCapture, annotatorTarget]);
+  }, [activeLiveCapture, annotatorTarget, recipeFrameTarget]);
   const handleApplyVisualFeedback = useCallback(
     (result: ImageAnnotatorModalResult) => {
       if (slashNotice) setSlashNotice('');
       actions.setDraft(appendVisualFeedbackToDraft(vm.draft, result.markdown));
       setAnnotatingAttachmentId(null);
+      setAnnotatingRecipeFrame(null);
     },
     [actions, slashNotice, vm.draft],
   );
@@ -550,6 +573,36 @@ export function NativeConversationScreen({
   const attachmentSlotsFull =
     supportsImageAttachments && (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
   const canAttachLiveCaptureImage = supportsImageAttachments && !attachmentSlotsFull;
+  const handleSendRecipeFrameFeedback = useCallback(
+    async (result: ImageAnnotatorModalResult) => {
+      const frame = annotatingRecipeFrame;
+      if (slashNotice) setSlashNotice('');
+      let attachWarning = '';
+      if (frame && supportsImageAttachments && !attachmentSlotsFull) {
+        const loaded = await loadRecipeFrameAttachment(frame, artifactAuthHeaders);
+        if (loaded.ok) {
+          actions.addAttachment(loaded.payload, { deferUpload: true });
+        } else {
+          attachWarning = `Sent annotated coordinates (could not attach frame image: ${loaded.reason}).`;
+        }
+      }
+      const nextDraft = appendVisualFeedbackToDraft(vm.draft, result.markdown);
+      setAnnotatingRecipeFrame(null);
+      await actions.send(undefined, nextDraft);
+      if (attachWarning) {
+        setSlashNotice(attachWarning);
+      }
+    },
+    [
+      actions,
+      annotatingRecipeFrame,
+      artifactAuthHeaders,
+      attachmentSlotsFull,
+      slashNotice,
+      supportsImageAttachments,
+      vm.draft,
+    ],
+  );
   const handleAddLiveCaptureToDraft = useCallback(
     (result: ImageAnnotatorModalResult) => {
       if (!activeLiveCapture || !liveSlotCapture) return;
@@ -611,6 +664,9 @@ export function NativeConversationScreen({
   );
   useEffect(() => {
     setAnnotatingAttachmentId(null);
+    setAnnotatingRecipeFrame(null);
+    setCaptureSheetOpen(false);
+    pendingCaptureActionRef.current = null;
   }, [cardSessionScope]);
   const composerVisible = selected && !vm.resume.available;
   const composerEditable = vm.writable && !vm.busy && !vm.pending;
@@ -698,7 +754,7 @@ export function NativeConversationScreen({
     composerVisible,
     canSendInput: vm.canSendInput,
     hasUploadingAttachments,
-    attachModalOpen: attachOpen || Boolean(effectiveAnnotatorTarget),
+    attachModalOpen: attachOpen || captureSheetOpen || Boolean(effectiveAnnotatorTarget),
     focused: vm.focused,
     onApplyDraft: actions.setDraft,
     onAutoSendDraft: (nextDraft) => actions.send(undefined, nextDraft),
@@ -709,13 +765,51 @@ export function NativeConversationScreen({
     Boolean(liveSlotCapture?.capturing) ||
     !vm.multimodal?.supported ||
     (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
-  const liveCaptureDisabled = Boolean(
-    !liveSlotCapture ||
-    liveSlotCapture.capturing ||
-    attachOpen ||
+  const captureTriggerAction = useMemo(
+    () =>
+      decideCaptureTriggerAction({
+        hasLiveSlot: Boolean(liveSlotCapture),
+        recentFrames: recentRecipeFrames,
+      }),
+    [liveSlotCapture, recentRecipeFrames],
+  );
+  const liveCaptureBaseDisabled = Boolean(
+    captureTriggerAction === 'unavailable' ||
+    !vm.writable ||
+    liveSlotCapture?.capturing ||
     !vm.connected ||
     voiceDictation.active,
   );
+  const liveCaptureDisabled = liveCaptureBaseDisabled || attachOpen;
+  const handleTriggerScreenCapture = useCallback(() => {
+    if (captureTriggerAction === 'live-direct') {
+      void liveSlotCapture?.captureNow();
+      return;
+    }
+    if (captureTriggerAction === 'picker-sheet') {
+      setCaptureSheetOpen(true);
+    }
+  }, [captureTriggerAction, liveSlotCapture]);
+  const handleCaptureSheetDismiss = useCallback(() => {
+    const pending = pendingCaptureActionRef.current;
+    if (!pending) return;
+    pendingCaptureActionRef.current = null;
+    if (pending.kind === 'live') {
+      void liveSlotCapture?.captureNow();
+      return;
+    }
+    setAnnotatingRecipeFrame(pending.frame);
+  }, [liveSlotCapture]);
+  const recipeFrameSendDisabledReason = useMemo(() => {
+    if (!annotatingRecipeFrame) return null;
+    if (!vm.writable || !vm.canSendInput) {
+      return 'Session cannot accept messages right now. Use Add to draft or Copy instead.';
+    }
+    if (vm.busy || vm.pending) {
+      return 'Wait for the current send to finish, or use Add to draft.';
+    }
+    return null;
+  }, [annotatingRecipeFrame, vm.busy, vm.canSendInput, vm.pending, vm.writable]);
   const liveCaptureSendDisabledReason = useMemo(() => {
     if (!activeLiveCapture) return null;
     if (attachmentSlotsFull) {
@@ -1293,39 +1387,94 @@ export function NativeConversationScreen({
             visible={attachOpen}
             capabilities={vm.multimodal}
             existingCount={vm.attachments?.length ?? 0}
+            onCaptureLiveScreen={
+              captureTriggerAction !== 'unavailable' && !liveCaptureBaseDisabled
+                ? handleTriggerScreenCapture
+                : undefined
+            }
             onClose={() => setAttachOpen(false)}
             onAttach={actions.addAttachment}
           />
+          <LiveScreenCaptureSheet
+            visible={captureSheetOpen}
+            hasLiveSlot={Boolean(liveSlotCapture)}
+            capturingLive={Boolean(liveSlotCapture?.capturing)}
+            recentFrames={recentRecipeFrames}
+            artifactAuthHeaders={artifactAuthHeaders}
+            onCaptureLive={() => {
+              if (Platform.OS === 'ios') {
+                pendingCaptureActionRef.current = { kind: 'live' };
+                setCaptureSheetOpen(false);
+                return;
+              }
+              setCaptureSheetOpen(false);
+              void liveSlotCapture?.captureNow();
+            }}
+            onSelectFrame={(frame) => {
+              if (Platform.OS === 'ios') {
+                pendingCaptureActionRef.current = { kind: 'frame', frame };
+                setCaptureSheetOpen(false);
+                return;
+              }
+              setCaptureSheetOpen(false);
+              setAnnotatingRecipeFrame(frame);
+            }}
+            onClose={() => {
+              pendingCaptureActionRef.current = null;
+              setCaptureSheetOpen(false);
+            }}
+            onDismiss={handleCaptureSheetDismiss}
+          />
           <ImageAnnotatorModal
-            visible={Boolean(effectiveAnnotatorTarget) && !attachOpen}
+            visible={Boolean(effectiveAnnotatorTarget) && !attachOpen && !captureSheetOpen}
             target={effectiveAnnotatorTarget}
             primaryActionLabel={
               activeLiveCapture
                 ? supportsImageAttachments
                   ? 'Send'
                   : 'Send notes only'
-                : 'Add to draft'
+                : annotatingRecipeFrame
+                  ? supportsImageAttachments
+                    ? 'Send'
+                    : 'Send notes only'
+                  : 'Add to draft'
             }
             primaryActionDisabledReason={
-              activeLiveCapture ? liveCaptureSendDisabledReason : undefined
+              activeLiveCapture
+                ? liveCaptureSendDisabledReason
+                : annotatingRecipeFrame
+                  ? recipeFrameSendDisabledReason
+                  : undefined
             }
-            onSubmit={activeLiveCapture ? handleSendLiveCapture : handleApplyVisualFeedback}
+            onSubmit={
+              activeLiveCapture
+                ? handleSendLiveCapture
+                : annotatingRecipeFrame
+                  ? handleSendRecipeFrameFeedback
+                  : handleApplyVisualFeedback
+            }
             secondaryActionLabel={
               activeLiveCapture && composerEditable && !attachmentSlotsFull
                 ? supportsImageAttachments
                   ? 'Add to draft'
                   : 'Add notes to draft'
-                : undefined
+                : annotatingRecipeFrame && composerEditable
+                  ? 'Add to draft'
+                  : undefined
             }
             onSecondaryAction={
               activeLiveCapture && composerEditable && !attachmentSlotsFull
                 ? handleAddLiveCaptureToDraft
-                : undefined
+                : annotatingRecipeFrame && composerEditable
+                  ? handleApplyVisualFeedback
+                  : undefined
             }
-            showCopyAction={Boolean(activeLiveCapture)}
+            showCopyAction={Boolean(activeLiveCapture || annotatingRecipeFrame)}
             onClose={() => {
               if (annotatingAttachmentId) {
                 setAnnotatingAttachmentId(null);
+              } else if (annotatingRecipeFrame) {
+                setAnnotatingRecipeFrame(null);
               } else {
                 liveSlotCapture?.cancelCapture();
               }
@@ -1429,29 +1578,34 @@ export function NativeConversationScreen({
             >
               <Text style={styles.composerAttachButtonText}>+</Text>
             </Pressable>
-            {liveSlotCapture ? (
-              <Pressable
+            {captureTriggerAction !== 'unavailable' ? (
+              <ScalePressable
                 testID="companion-native-capture-screen-button"
                 accessibilityRole="button"
                 accessibilityLabel={
-                  liveSlotCapture.capturing
+                  liveSlotCapture?.capturing
                     ? 'Capturing live slot screen'
-                    : 'Capture live slot screen'
+                    : recentRecipeFrames.length > 0
+                      ? 'Capture live app screen or annotate recipe frame'
+                      : 'Capture live slot screen'
                 }
                 accessibilityState={{
                   disabled: liveCaptureDisabled,
-                  busy: liveSlotCapture.capturing,
+                  busy: Boolean(liveSlotCapture?.capturing),
                 }}
+                haptic="selection"
+                scaleTo={0.94}
                 disabled={liveCaptureDisabled}
-                style={[styles.composerAttachButton, liveCaptureDisabled && styles.disabled]}
-                onPress={() => void liveSlotCapture.captureNow()}
+                style={[styles.composerCapturePill, liveCaptureDisabled && styles.disabled]}
+                onPress={handleTriggerScreenCapture}
               >
-                {liveSlotCapture.capturing ? (
+                {liveSlotCapture?.capturing ? (
                   <ActivityIndicator size="small" color={colors.accent} />
                 ) : (
-                  <Ionicons name="camera-outline" size={18} color={colors.accent} />
+                  <Ionicons name="scan-outline" size={16} color={colors.accent} />
                 )}
-              </Pressable>
+                <Text style={styles.composerCapturePillText}>Screen</Text>
+              </ScalePressable>
             ) : null}
             <TextInput
               ref={draftInputRef}

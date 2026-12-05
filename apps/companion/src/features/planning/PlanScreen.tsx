@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useMemo } from 'react';
+import type { FlashListRef } from '@shopify/flash-list';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import {
@@ -20,6 +21,7 @@ import {
 } from '../../components/CollapsibleHeader';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -296,7 +298,17 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
   useShownMarker('companion-screen-plan');
   const { state, actions } = screen;
   const { summary, digest } = state;
-  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+  const listRef = useRef<FlashListRef<PlanListItem>>(null);
+  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
+    useCollapsibleHeaderScroll();
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
 
   const listItems = useMemo(
     () =>
@@ -623,6 +635,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
       <CollapsibleHeaderBar
         title="Plan"
         scrollY={scrollY}
+        onPressTitle={scrollToTop}
         rightSlot={
           <View style={styles.headerRight}>
             <View style={styles.afkRow}>
@@ -640,6 +653,7 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         }
       />
       <AnimatedPlanList
+        ref={listRef}
         data={listItems}
         extraData={listExtraData}
         getItemType={(item) => item.kind}
@@ -647,6 +661,8 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
         renderItem={renderItem}
         stickyHeaderIndices={STICKY_SEGMENT_INDICES}
         onScroll={scrollHandler}
+        onContentSizeChange={onContentSizeChange}
+        onLayout={onLayout}
         scrollEventThrottle={16}
         ListHeaderComponent={listHeader}
         contentContainerStyle={[styles.content, { paddingBottom: state.bottomPadding }]}
@@ -659,6 +675,14 @@ export default function PlanScreen({ screen }: { screen: ReturnType<typeof usePl
             style={styles.captureEndMarker}
           />
         }
+      />
+      <ScrollJumpControls
+        scrollY={scrollY}
+        contentHeight={contentHeight}
+        viewportHeight={viewportHeight}
+        onScrollToTop={scrollToTop}
+        onScrollToBottom={scrollToBottom}
+        hasTabBar
       />
     </View>
   );

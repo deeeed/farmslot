@@ -36,7 +36,10 @@ mock.module('react-native', {
   namedExports: {
     Modal: ({ children, visible }: PrimitiveProps) =>
       visible ? React.createElement('div', { 'data-modal': 'true' }, children) : null,
-    Platform: { OS: 'ios' },
+    Platform: {
+      OS: 'ios',
+      select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default,
+    },
     Pressable: ({ children, testID, onPress }: PrimitiveProps) => {
       if (testID && onPress) pressByTestId.set(testID, onPress);
       return React.createElement('button', { 'data-testid': testID }, children);
@@ -44,7 +47,7 @@ mock.module('react-native', {
     ScrollView: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
     StatusBar: { currentHeight: 0 },
-    StyleSheet: { create: (styles: unknown) => styles },
+    StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
     Text: ({ children, testID, accessibilityRole, onPress }: PrimitiveProps) => {
       if (accessibilityRole === 'link' && onPress) {
         inlineLinkPressHandlers.push({ text: String(children), onPress });
@@ -59,6 +62,37 @@ mock.module('react-native', {
       React.createElement('input', { 'data-testid': testID, value, placeholder }),
     View: ({ children, testID }: PrimitiveProps) =>
       React.createElement('div', { 'data-testid': testID }, children),
+  },
+});
+
+mock.module('react-native-reanimated', {
+  defaultExport: {
+    View: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('div', { 'data-testid': testID }, children),
+    Text: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('span', { 'data-testid': testID }, children),
+    ScrollView: ({ children, testID }: PrimitiveProps) =>
+      React.createElement('div', { 'data-testid': testID }, children),
+    createAnimatedComponent: (Component: React.ComponentType<PrimitiveProps>) => Component,
+  },
+  namedExports: {
+    Extrapolation: { CLAMP: 'clamp' },
+    interpolate: (_value: number, _input: number[], output: number[]) => output[0] ?? 0,
+    useAnimatedProps: (fn: () => Record<string, unknown>) => fn(),
+    useAnimatedRef: () => ({ current: null }),
+    useAnimatedScrollHandler: () => () => undefined,
+    useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
+    useDerivedValue: <T>(fn: () => T) => ({ value: fn() }),
+    useSharedValue: <T>(initial: T) => ({ value: initial }),
+    withSpring: <T>(value: T) => value,
+    withTiming: <T>(value: T) => value,
+  },
+});
+
+mock.module('../../lib/haptics', {
+  namedExports: {
+    triggerSelectionHaptic: () => undefined,
+    triggerImpactLight: () => undefined,
   },
 });
 

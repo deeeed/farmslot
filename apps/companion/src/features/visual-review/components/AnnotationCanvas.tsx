@@ -142,6 +142,7 @@ export function AnnotationCanvas({
   selectedAnnotationId,
   mode,
   fullWidth,
+  availableHeight,
   scrollRef,
   onAdd,
   onSelect,
@@ -153,6 +154,7 @@ export function AnnotationCanvas({
   selectedAnnotationId: string | null;
   mode: VisualReviewAnnotationMode;
   fullWidth: boolean;
+  availableHeight?: number;
   scrollRef: RefObject<LegacyScrollView | null>;
   onAdd: (input: VisualReviewAnnotationInput) => void;
   onSelect: (annotationId: string) => void;
@@ -204,10 +206,14 @@ export function AnnotationCanvas({
   const stage = useMemo<Size | null>(() => {
     if (!measured || containerWidth === 0) return null;
     const aspect = measured.height / measured.width;
-    const maxHeight = fullWidth ? Number.POSITIVE_INFINITY : windowSize.height * 0.55;
+    const maxHeight = fullWidth
+      ? Number.POSITIVE_INFINITY
+      : availableHeight && availableHeight > 0
+        ? availableHeight
+        : windowSize.height * 0.55;
     const width = Math.min(containerWidth, maxHeight / aspect);
     return { width, height: width * aspect };
-  }, [containerWidth, fullWidth, measured, windowSize.height]);
+  }, [availableHeight, containerWidth, fullWidth, measured, windowSize.height]);
 
   const areaGesture = useMemo(
     () =>

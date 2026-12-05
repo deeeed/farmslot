@@ -2,6 +2,7 @@ import { FlashList, type FlashListProps, type FlashListRef } from '@shopify/flas
 import React, { useCallback } from 'react';
 import {
   type LayoutChangeEvent,
+  Pressable,
   type StyleProp,
   StyleSheet,
   Text,
@@ -19,6 +20,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { triggerSelectionHaptic } from '../lib/haptics';
 import { colors, fonts, spacing } from '../lib/theme';
 import { useFilterStore } from '../store/filters';
 
@@ -52,7 +54,11 @@ export interface CollapsibleHeaderScrollOptions {
 export interface CollapsibleHeaderScrollState {
   scrollY: SharedValue<number>;
   subBarOffset: SharedValue<number>;
+  contentHeight: SharedValue<number>;
+  viewportHeight: SharedValue<number>;
   scrollHandler: ReturnType<typeof useAnimatedScrollHandler>;
+  onContentSizeChange: (_width: number, height: number) => void;
+  onLayout: (event: LayoutChangeEvent) => void;
   reset: () => void;
 }
 
@@ -63,12 +69,16 @@ export function useCollapsibleHeaderScroll(
   const scrollY = useSharedValue(0);
   const subBarOffset = useSharedValue(0);
   const lastScrollY = useSharedValue(0);
+  const contentHeight = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
 
   const scrollHandler = useAnimatedScrollHandler(
     {
       onScroll: (event) => {
         const y = event.contentOffset.y;
         scrollY.value = y;
+        contentHeight.value = event.contentSize.height;
+        viewportHeight.value = event.layoutMeasurement.height;
         subBarOffset.value = computeSubBarOffsetDelta({
           currentOffset: subBarOffset.value,
           prevScrollY: lastScrollY.value,
@@ -81,13 +91,41 @@ export function useCollapsibleHeaderScroll(
     [subBarHeight],
   );
 
+  const onContentSizeChange = useCallback(
+    (_width: number, height: number) => {
+      if (Number.isFinite(height) && height >= 0) {
+        contentHeight.value = height;
+      }
+    },
+    [contentHeight],
+  );
+
+  const onLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const height = event.nativeEvent.layout.height;
+      if (Number.isFinite(height) && height >= 0) {
+        viewportHeight.value = height;
+      }
+    },
+    [viewportHeight],
+  );
+
   const reset = useCallback(() => {
     scrollY.value = 0;
     subBarOffset.value = 0;
     lastScrollY.value = 0;
   }, [lastScrollY, scrollY, subBarOffset]);
 
-  return { scrollY, subBarOffset, scrollHandler, reset };
+  return {
+    scrollY,
+    subBarOffset,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  };
 }
 
 function FilterPersistenceErrorStrip() {
@@ -110,6 +148,7 @@ export interface CollapsibleHeaderBarProps {
   collapseEnd?: number;
   showConnectionBanner?: boolean;
   showFilterError?: boolean;
+  onPressTitle?: () => void;
 }
 
 export function CollapsibleHeaderBar({
@@ -122,6 +161,7 @@ export function CollapsibleHeaderBar({
   collapseEnd = COMPACT_TITLE_REVEAL_END,
   showConnectionBanner = true,
   showFilterError = true,
+  onPressTitle,
 }: CollapsibleHeaderBarProps) {
   const insets = useSafeAreaInsets();
 
@@ -143,14 +183,42 @@ export function CollapsibleHeaderBar({
     return { opacity };
   }, [alwaysShowTitle, collapseEnd, collapseStart]);
 
+  const handlePressTitle = useCallback(() => {
+    if (!onPressTitle) return;
+    triggerSelectionHaptic();
+    onPressTitle();
+  }, [onPressTitle]);
+
+  const titleText = (
+    <Animated.Text
+      numberOfLines={1}
+      style={[
+        styles.compactTitle,
+        onPressTitle ? styles.compactTitleInPress : null,
+        compactTitleStyle,
+      ]}
+    >
+      {title}
+    </Animated.Text>
+  );
+
   return (
     <View style={[styles.headerOuter, { paddingTop: insets.top }]}>
       {showConnectionBanner ? <ConnectionBanner compact /> : null}
       <View style={styles.headerBar}>
         {leftSlot ? <View style={styles.sideSlot}>{leftSlot}</View> : null}
-        <Animated.Text numberOfLines={1} style={[styles.compactTitle, compactTitleStyle]}>
-          {title}
-        </Animated.Text>
+        {onPressTitle ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Scroll ${title} to top`}
+            style={styles.compactTitlePress}
+            onPress={handlePressTitle}
+          >
+            {titleText}
+          </Pressable>
+        ) : (
+          titleText
+        )}
         {rightSlot ? <View style={styles.rightSlot}>{rightSlot}</View> : null}
       </View>
       {showFilterError ? <FilterPersistenceErrorStrip /> : null}
@@ -229,8 +297,10 @@ export function CollapsibleSubBar({
     [onMeasuredHeight],
   );
 
-  const overlayAnimatedStyle = useAnimatedStyle(() => {
-    if (maxHeight <= 0) {
+  const animatedStyle = useAnimatedStyle(() => {
+    // Inline mode is used when no scrollable list is mounted (e.g. empty states), so it stays
+    // fully visible and ignores scroll-driven subBarOffset to prevent controls being trapped hidden.
+    if (!overlay || maxHeight <= 0) {
       return { opacity: 1, transform: [{ translateY: 0 }] };
     }
     const clamped = clampValue(subBarOffset.value, 0, maxHeight);
@@ -239,36 +309,28 @@ export function CollapsibleSubBar({
       opacity,
       transform: [{ translateY: -clamped }],
     };
-  }, [maxHeight]);
+  }, [maxHeight, overlay]);
 
-  const overlayAnimatedProps = useAnimatedProps(
+  const animatedProps = useAnimatedProps(
     () => ({
       pointerEvents:
-        maxHeight > 0 && subBarOffset.value >= maxHeight * 0.9
+        overlay && maxHeight > 0 && subBarOffset.value >= maxHeight * 0.9
           ? ('none' as const)
           : ('auto' as const),
     }),
-    [maxHeight],
+    [maxHeight, overlay],
   );
 
-  if (overlay) {
-    return (
-      <Animated.View
-        onLayout={handleLayout}
-        animatedProps={overlayAnimatedProps}
-        style={[styles.subBarOverlay, style, overlayAnimatedStyle]}
-      >
-        {children}
-      </Animated.View>
-    );
-  }
-
-  // Inline mode is used when no scrollable list is mounted (e.g. empty states), so it stays
-  // fully visible and ignores scroll-driven subBarOffset to prevent controls being trapped hidden.
+  // Always render Animated.View so switching between overlay and inline (e.g. when a search
+  // filter temporarily yields 0 rows) never remounts children or drops TextInput focus.
   return (
-    <View onLayout={handleLayout} style={[styles.subBarInline, style]}>
+    <Animated.View
+      onLayout={handleLayout}
+      animatedProps={animatedProps}
+      style={[overlay ? styles.subBarOverlay : styles.subBarInline, style, animatedStyle]}
+    >
       {children}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -289,6 +351,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: spacing.xs,
   },
+  compactTitlePress: {
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 32,
+    minWidth: 0,
+  },
   compactTitle: {
     color: colors.textPrimary,
     flex: 1,
@@ -296,6 +364,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.2,
     minWidth: 0,
+  },
+  compactTitleInPress: {
+    flex: 0,
+    flexShrink: 1,
   },
   rightSlot: {
     alignItems: 'center',
