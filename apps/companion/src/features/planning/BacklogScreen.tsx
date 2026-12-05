@@ -1,14 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useRef } from 'react';
+import { ActivityIndicator, type FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import type { BacklogItem, BacklogStatus } from '@farmslot/protocol';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { ScrollJumpControls, useScrollJumpTracking } from '../../components/ScrollJumpControls';
 import {
   isBacklogReadyTouchProofEnabled,
   recordBacklogReadyTouch,
 } from '../../farmslot/backlog-ready-touch-proof';
+import { triggerSelectionHaptic } from '../../lib/haptics';
 import { colors, floatingCopilotGutter, fonts, radii, spacing } from '../../lib/theme';
 
 import type { useBacklogController } from './use-backlog-controller';
@@ -19,13 +22,34 @@ export default function BacklogScreen({
   screen: ReturnType<typeof useBacklogController>;
 }) {
   const { state, actions } = screen;
+  const listRef = useRef<FlatList<BacklogItem>>(null);
+  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
+    useScrollJumpTracking();
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  const handlePressToolbarTitle = useCallback(() => {
+    triggerSelectionHaptic();
+    scrollToTop();
+  }, [scrollToTop]);
+
   return (
     <View style={styles.container} testID="companion-screen-backlog">
       <View style={styles.toolbar}>
-        <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Scroll Backlog to top"
+          onPress={handlePressToolbarTitle}
+        >
           <Text style={styles.title}>Backlog</Text>
           <Text style={styles.count}>{state.visibleItems.length} active items</Text>
-        </View>
+        </Pressable>
         <Pressable style={styles.createButton} disabled={!state.ready} onPress={actions.openCreate}>
           <Ionicons name="add" size={18} color={colors.bgBase} />
           <Text style={styles.createText}>New</Text>
@@ -56,9 +80,14 @@ export default function BacklogScreen({
         retryDisabled={!state.connected}
       />
       {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
-      <FlatList
+      <Animated.FlatList
+        ref={listRef}
         data={state.visibleItems}
         keyExtractor={(item) => item.id}
+        onScroll={scrollHandler}
+        onContentSizeChange={onContentSizeChange}
+        onLayout={onLayout}
+        scrollEventThrottle={16}
         contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}
         ListEmptyComponent={
           state.loading ? (
@@ -78,6 +107,14 @@ export default function BacklogScreen({
             onOpenRun={item.runId ? () => actions.openRun(item) : undefined}
           />
         )}
+      />
+      <ScrollJumpControls
+        scrollY={scrollY}
+        contentHeight={contentHeight}
+        viewportHeight={viewportHeight}
+        onScrollToTop={scrollToTop}
+        onScrollToBottom={scrollToBottom}
+        hasTabBar
       />
     </View>
   );

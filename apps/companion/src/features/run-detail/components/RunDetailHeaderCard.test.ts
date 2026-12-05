@@ -22,8 +22,15 @@ function primitive(name: string) {
   };
 }
 
+mock.module('@expo/vector-icons', {
+  namedExports: {
+    Ionicons: primitive('Ionicons'),
+  },
+});
+
 mock.module('react-native', {
   namedExports: {
+    ActivityIndicator: primitive('ActivityIndicator'),
     View: primitive('View'),
     Text: primitive('Text'),
     TextInput: primitive('TextInput'),

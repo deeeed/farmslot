@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { PendingDecision, RunListRow } from '@farmslot/protocol';
+
+import { filterDecisionsByQuery, filterRunsByQuery } from './list-search-filter';
+
+function makeRun(overrides: Partial<RunListRow>): RunListRow {
+  return {
+    id: 'run-1',
+    familyId: 'fam-1',
+    lane: 'production',
+    project: 'farmslot',
+    flowType: 'dev',
+    ticketOrPr: 'PR #101',
+    slotId: 'slot-1',
+    branch: 'feat/demo',
+    taskFile: null,
+    status: 'monitoring',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+    steps: [],
+    decisions: [],
+    metrics: { nudgeCount: 0, model: 'sonnet', runner: 'claude' },
+    ...overrides,
+  };
+}
+
+function makeDecision(overrides: Partial<PendingDecision>): PendingDecision {
+  return {
+    id: 'dec-1',
+    type: 'review_posting',
+    slotId: null,
+    title: 'Review layout update',
+    description: 'Verify spacing on header',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    actions: [],
+    context: {},
+    ...overrides,
+  };
+}
+
+test('filterRunsByQuery returns all runs on blank query and matches key fields case-insensitively', () => {
+  const runs = [
+    makeRun({
+      id: 'run-alpha',
+      ticketOrPr: 'TICKET-42',
+      summary: 'Improve chart animation',
+      branch: 'feat/chart-spring',
+      slotId: 'slot-ios-1',
+      project: 'companion',
+      tags: ['ui', 'perf'],
+    }),
+    makeRun({
+      id: 'run-beta',
+      ticketOrPr: 'PR #99',
+      summary: 'Fix gateway reconnect',
+      branch: 'fix/ws-backoff',
+      slotId: 'slot-srv-2',
+      project: 'gateway',
+    }),
+  ];
+
+  assert.equal(filterRunsByQuery(runs, '   ').length, 2);
+  assert.deepEqual(
+    filterRunsByQuery(runs, 'CHART-SPRING').map((r) => r.id),
+    ['run-alpha'],
+  );
+  assert.deepEqual(
+    filterRunsByQuery(runs, 'slot-srv-2').map((r) => r.id),
+    ['run-beta'],
+  );
+  assert.deepEqual(
+    filterRunsByQuery(runs, 'perf').map((r) => r.id),
+    ['run-alpha'],
+  );
+  assert.deepEqual(
+    filterRunsByQuery(runs, 'run-beta').map((r) => r.id),
+    ['run-beta'],
+  );
+  assert.deepEqual(filterRunsByQuery(runs, 'nonexistent'), []);
+});
+
+test('filterDecisionsByQuery matches title, description, ticket/PR, slot, and run ID', () => {
+  const decisions = [
+    makeDecision({
+      id: 'dec-1',
+      title: 'Approve PR #204',
+      description: 'Checks green on iOS',
+      slotId: 'worker-a',
+      context: { ticketOrPr: 'PR #204', project: 'mobile', runId: 'run-204' },
+    }),
+    makeDecision({
+      id: 'dec-2',
+      title: 'Retrospective for backend migration',
+      description: 'Database schema verified',
+      slotId: 'worker-b',
+      context: { ticketOrPr: 'ISSUE-88', project: 'api', runId: 'run-500' },
+    }),
+  ];
+
+  assert.equal(filterDecisionsByQuery(decisions, '').length, 2);
+  assert.deepEqual(
+    filterDecisionsByQuery(decisions, 'pr #204').map((d) => d.id),
+    ['dec-1'],
+  );
+  assert.deepEqual(
+    filterDecisionsByQuery(decisions, 'worker-b').map((d) => d.id),
+    ['dec-2'],
+  );
+  assert.deepEqual(
+    filterDecisionsByQuery(decisions, 'run-500').map((d) => d.id),
+    ['dec-2'],
+  );
+  assert.deepEqual(
+    filterDecisionsByQuery(decisions, 'schema').map((d) => d.id),
+    ['dec-2'],
+  );
+});

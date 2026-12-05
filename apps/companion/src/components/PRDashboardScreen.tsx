@@ -1,4 +1,4 @@
-import { FlashList } from '@shopify/flash-list';
+import type { FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -44,8 +44,12 @@ import { useConnectionStore } from '../store/connection';
 import { useFilterStore } from '../store/filters';
 import { usePRStore } from '../store/prs';
 
+import { createAnimatedFlashList, useCollapsibleHeaderScroll } from './CollapsibleHeader';
 import { ResourceReadStatus } from './ResourceReadStatus';
+import { ScrollJumpControls } from './ScrollJumpControls';
 import { useViewChoice } from './view-state';
+
+const AnimatedPRList = createAnimatedFlashList<PRDashboardRow>();
 
 type PRFilter = 'attention' | 'active' | 'ready' | 'all';
 
@@ -518,6 +522,16 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
     [client, router, sourceSelections, sourceSelectionRefusal],
   );
 
+  const listRef = useRef<FlashListRef<PRDashboardRow>>(null);
+  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
+    useCollapsibleHeaderScroll();
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
   const header = (
     <View style={styles.headerContent}>
       <SourceStatusSection
@@ -526,7 +540,17 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
         onSelectionStateChange={setSourceSelectionRefusal}
       />
       <View style={styles.titleRow}>
-        {showStackTitle ? <View /> : <Text style={styles.screenTitle}>Pull Requests</Text>}
+        {showStackTitle ? (
+          <View />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scroll Pull Requests to top"
+            onPress={scrollToTop}
+          >
+            <Text style={styles.screenTitle}>Pull Requests</Text>
+          </Pressable>
+        )}
         <Pressable
           style={[styles.actionButton, styles.headerRefreshButton]}
           onPress={() => void checkGitHub()}
@@ -666,145 +690,160 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
           </Text>
         </View>
       ) : (
-        <FlashList
-          data={visibleRows}
-          keyExtractor={prDashboardRowKey}
-          ListHeaderComponent={header}
-          renderItem={({ item }) =>
-            item.kind === 'group' ? (
-              <View style={styles.groupHeader}>
-                <Text style={styles.groupHeaderText}>{item.group.label}</Text>
-                <Text style={styles.groupHeaderCount}>{item.count}</Text>
-              </View>
-            ) : (
-              <PRCard
-                pr={item.pr}
-                dispatching={dispatchingKey === `${item.pr.repo}#${item.pr.pr}`}
-                onOpenGithub={() => handleOpenGithub(item.pr)}
-                onOpenFamily={() => {
-                  if (!item.pr.familyId) return;
-                  router.push({
-                    pathname: '/family/[familyId]',
-                    params: {
-                      familyId: item.pr.familyId,
-                      project: item.pr.project,
-                      ...familySectionRouteContextParams(
-                        'focus',
-                        prWorkspaceRouteContext.decisionKind,
-                      ),
-                      ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                      section: 'focus',
-                    },
-                  });
-                }}
-                onOpenLatestRun={() => {
-                  if (!item.pr.latestRunId) return;
-                  router.push({
-                    pathname: '/workspace/run/[runId]/evidence',
-                    params: {
-                      runId: item.pr.latestRunId,
-                      ...prWorkspaceRouteContext,
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                    },
-                  });
-                }}
-                onOpenSlot={() => {
-                  if (!item.pr.slot) return;
-                  router.push({
-                    pathname: '/workspace/slot/[slotId]/slot',
-                    params: {
-                      slotId: item.pr.slot,
-                      ...prWorkspaceRouteContext,
-                      ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                    },
-                  });
-                }}
-                onOpenArtifacts={() => {
-                  if (!item.pr.latestRunId) return;
-                  router.push({
-                    pathname: '/workspace/run/[runId]/files',
-                    params: {
-                      runId: item.pr.latestRunId,
-                      ...prWorkspaceRouteContext,
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      filter: artifactFilterParamForWorkspaceNav('review'),
-                    },
-                  });
-                }}
-                onOpenCompare={() => {
-                  if (!item.pr.latestRunId) return;
-                  router.push({
-                    pathname: '/workspace/run/[runId]/files',
-                    params: {
-                      runId: item.pr.latestRunId,
-                      ...prWorkspaceRouteContext,
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      filter: artifactFilterParamForWorkspaceNav('compare'),
-                    },
-                  });
-                }}
-                onOpenRecipe={() => {
-                  if (!item.pr.latestRunId) return;
-                  router.push({
-                    pathname: '/workspace/run/[runId]/files',
-                    params: {
-                      runId: item.pr.latestRunId,
-                      ...prWorkspaceRouteContext,
-                      recipeRun: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-                      filter: artifactFilterParamForWorkspaceNav('recipe'),
-                    },
-                  });
-                }}
-                onOpenDiff={() => {
-                  if (!item.pr.latestRunId) {
+        <>
+          <AnimatedPRList
+            ref={listRef}
+            data={visibleRows}
+            keyExtractor={prDashboardRowKey}
+            onScroll={scrollHandler}
+            onContentSizeChange={onContentSizeChange}
+            onLayout={onLayout}
+            scrollEventThrottle={16}
+            ListHeaderComponent={header}
+            renderItem={({ item }) =>
+              item.kind === 'group' ? (
+                <View style={styles.groupHeader}>
+                  <Text style={styles.groupHeaderText}>{item.group.label}</Text>
+                  <Text style={styles.groupHeaderCount}>{item.count}</Text>
+                </View>
+              ) : (
+                <PRCard
+                  pr={item.pr}
+                  dispatching={dispatchingKey === `${item.pr.repo}#${item.pr.pr}`}
+                  onOpenGithub={() => handleOpenGithub(item.pr)}
+                  onOpenFamily={() => {
+                    if (!item.pr.familyId) return;
+                    router.push({
+                      pathname: '/family/[familyId]',
+                      params: {
+                        familyId: item.pr.familyId,
+                        project: item.pr.project,
+                        ...familySectionRouteContextParams(
+                          'focus',
+                          prWorkspaceRouteContext.decisionKind,
+                        ),
+                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
+                        section: 'focus',
+                      },
+                    });
+                  }}
+                  onOpenLatestRun={() => {
+                    if (!item.pr.latestRunId) return;
+                    router.push({
+                      pathname: '/workspace/run/[runId]/evidence',
+                      params: {
+                        runId: item.pr.latestRunId,
+                        ...prWorkspaceRouteContext,
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                      },
+                    });
+                  }}
+                  onOpenSlot={() => {
                     if (!item.pr.slot) return;
                     router.push({
-                      pathname: '/workspace/slot/[slotId]/diff',
-                      params: { slotId: item.pr.slot, ...diffRouteContext },
+                      pathname: '/workspace/slot/[slotId]/slot',
+                      params: {
+                        slotId: item.pr.slot,
+                        ...prWorkspaceRouteContext,
+                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                      },
                     });
-                    return;
-                  }
-                  router.push({
-                    pathname: '/workspace/run/[runId]/diff',
-                    params: {
-                      runId: item.pr.latestRunId,
-                      ...diffRouteContext,
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                    },
-                  });
-                }}
-                onOpenTerminal={() => {
-                  if (!item.pr.slot) return;
-                  router.push({
-                    pathname: '/workspace/slot/[slotId]/terminal',
-                    params: {
-                      slotId: item.pr.slot,
-                      ...prWorkspaceRouteContext,
-                      details: '1',
-                      ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                      recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                    },
-                  });
-                }}
-                onDispatchComplete={() => handleDispatchComplete(item.pr)}
+                  }}
+                  onOpenArtifacts={() => {
+                    if (!item.pr.latestRunId) return;
+                    router.push({
+                      pathname: '/workspace/run/[runId]/files',
+                      params: {
+                        runId: item.pr.latestRunId,
+                        ...prWorkspaceRouteContext,
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                        filter: artifactFilterParamForWorkspaceNav('review'),
+                      },
+                    });
+                  }}
+                  onOpenCompare={() => {
+                    if (!item.pr.latestRunId) return;
+                    router.push({
+                      pathname: '/workspace/run/[runId]/files',
+                      params: {
+                        runId: item.pr.latestRunId,
+                        ...prWorkspaceRouteContext,
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                        filter: artifactFilterParamForWorkspaceNav('compare'),
+                      },
+                    });
+                  }}
+                  onOpenRecipe={() => {
+                    if (!item.pr.latestRunId) return;
+                    router.push({
+                      pathname: '/workspace/run/[runId]/files',
+                      params: {
+                        runId: item.pr.latestRunId,
+                        ...prWorkspaceRouteContext,
+                        recipeRun: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+                        filter: artifactFilterParamForWorkspaceNav('recipe'),
+                      },
+                    });
+                  }}
+                  onOpenDiff={() => {
+                    if (!item.pr.latestRunId) {
+                      if (!item.pr.slot) return;
+                      router.push({
+                        pathname: '/workspace/slot/[slotId]/diff',
+                        params: { slotId: item.pr.slot, ...diffRouteContext },
+                      });
+                      return;
+                    }
+                    router.push({
+                      pathname: '/workspace/run/[runId]/diff',
+                      params: {
+                        runId: item.pr.latestRunId,
+                        ...diffRouteContext,
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                      },
+                    });
+                  }}
+                  onOpenTerminal={() => {
+                    if (!item.pr.slot) return;
+                    router.push({
+                      pathname: '/workspace/slot/[slotId]/terminal',
+                      params: {
+                        slotId: item.pr.slot,
+                        ...prWorkspaceRouteContext,
+                        details: '1',
+                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
+                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                      },
+                    });
+                  }}
+                  onDispatchComplete={() => handleDispatchComplete(item.pr)}
+                />
+              )
+            }
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+            ]}
+            ListFooterComponent={
+              <View
+                testID="companion-screen-prs-end"
+                accessible
+                collapsable={false}
+                accessibilityLabel="End of Pull requests"
+                style={styles.captureEndMarker}
               />
-            )
-          }
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-          ]}
-          ListFooterComponent={
-            <View
-              testID="companion-screen-prs-end"
-              accessible
-              collapsable={false}
-              accessibilityLabel="End of Pull requests"
-              style={styles.captureEndMarker}
-            />
-          }
-        />
+            }
+          />
+          <ScrollJumpControls
+            scrollY={scrollY}
+            contentHeight={contentHeight}
+            viewportHeight={viewportHeight}
+            onScrollToTop={scrollToTop}
+            onScrollToBottom={scrollToBottom}
+            hasTabBar={!showStackTitle}
+          />
+        </>
       )}
     </View>
   );

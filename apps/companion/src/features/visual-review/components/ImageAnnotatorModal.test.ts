@@ -246,8 +246,11 @@ test('renders AnnotationCanvas, AnnotationInspector, and gateway voice dictation
   assert.match(markup, /data-testid="mock-annotation-canvas"/);
   assert.match(markup, /data-testid="mock-annotation-inspector"/);
   assert.match(markup, /data-testid="universal-annotator-voice-dictate"/);
+  assert.match(markup, /data-testid="universal-annotator-notes-toggle"/);
+  assert.match(markup, /Notes \(0\)/);
   assert.match(markup, /Login screen/);
   assert.ok(lastCanvasProps);
+  assert.equal(lastCanvasProps.fullWidth, false);
   assert.ok(lastInspectorProps);
   assert.ok(lastVoiceOptions);
   assert.equal(lastVoiceOptions.canSendInput, false);

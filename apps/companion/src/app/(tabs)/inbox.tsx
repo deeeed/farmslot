@@ -1,5 +1,6 @@
+import type { FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,14 +10,17 @@ import { KIND_COLORS } from '@farmslot/theme';
 import {
   CollapsibleHeaderBar,
   CollapsibleLargeTitle,
+  CollapsibleSubBar,
   createAnimatedFlashList,
   useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
+import { InlineSearchInput } from '../../components/InlineSearchInput';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
 import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { withViewState } from '../../components/view-state';
 import {
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
@@ -24,6 +28,7 @@ import {
 } from '../../lib/artifact-url';
 import { formatDiffStat, presentDecision } from '../../lib/decision-presentation';
 import { diffArtifactCandidate } from '../../lib/diff';
+import { filterDecisionsByQuery } from '../../lib/list-search-filter';
 import { decisionDisplayTitle } from '../../lib/run-display';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
 import { decisionWorkspaceNavMeta } from '../../lib/workspace-nav-meta';
@@ -177,9 +182,10 @@ function InboxScreen() {
   const clearFilters = useFilterStore((s) => s.clearAll);
   const fleet = useFleetStore((s) => s.fleet);
   const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
-  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+  const [searchQuery, setSearchQuery] = useState('');
+  const hasSearchQuery = searchQuery.trim().length > 0;
 
-  const filteredDecisions = useMemo(() => {
+  const scopedDecisions = useMemo(() => {
     const slotById = new Map(
       (fleet?.slots ?? []).map(
         (slot) => [slot.slot, { project: slot.project, machine: slot.machine }] as const,
@@ -188,6 +194,39 @@ function InboxScreen() {
     return filterDecisions(decisions, filters, slotById);
   }, [decisions, filters, fleet]);
 
+  const filteredDecisions = useMemo(
+    () => filterDecisionsByQuery(scopedDecisions, searchQuery),
+    [scopedDecisions, searchQuery],
+  );
+
+  const showSearchBar = scopedDecisions.length > 0 || hasSearchQuery;
+  const listRef = useRef<FlashListRef<PendingDecision>>(null);
+  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(52);
+  const {
+    scrollY,
+    subBarOffset,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll({
+    subBarHeight: showSearchBar && filteredDecisions.length > 0 ? measuredSubBarHeight : 0,
+  });
+
+  useEffect(() => {
+    if (filteredDecisions.length === 0) reset();
+  }, [filteredDecisions.length, reset]);
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
   const renderDecision = useCallback(
     ({ item }: { item: PendingDecision }) => <DecisionCard decision={item} />,
     [],
@@ -195,13 +234,18 @@ function InboxScreen() {
 
   const listHeader = useMemo(
     () => (
-      <CollapsibleLargeTitle
-        title="Inbox"
-        subtitle={`${filteredDecisions.length} pending decision${filteredDecisions.length === 1 ? '' : 's'}`}
-        scrollY={scrollY}
-      />
+      <View>
+        {showSearchBar && filteredDecisions.length > 0 ? (
+          <View style={{ height: measuredSubBarHeight }} />
+        ) : null}
+        <CollapsibleLargeTitle
+          title="Inbox"
+          subtitle={`${filteredDecisions.length} pending decision${filteredDecisions.length === 1 ? '' : 's'}`}
+          scrollY={scrollY}
+        />
+      </View>
     ),
-    [filteredDecisions.length, scrollY],
+    [filteredDecisions.length, measuredSubBarHeight, scrollY, showSearchBar],
   );
 
   return (
@@ -211,55 +255,102 @@ function InboxScreen() {
         scrollY={scrollY}
         alwaysShowTitle={filteredDecisions.length === 0}
         rightSlot={<HeaderFilterButton />}
+        onPressTitle={filteredDecisions.length > 0 ? scrollToTop : undefined}
       />
       <ResourceReadStatus observation={observation} label="decisions" collapseWhenIdle />
-      {filteredDecisions.length === 0 ? (
-        status === 'connected' && hasFilters ? (
-          <FilterEmptyState
-            message="No pending decisions match the active filters."
-            onClear={clearFilters}
-            style={{ flex: 1, paddingBottom: insets.bottom }}
-          />
-        ) : (
-          <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-            <Text style={baseStyles.textSecondary}>
-              {status === 'connected'
-                ? 'No pending decisions'
-                : 'Connect to gateway to see decisions'}
-            </Text>
-          </View>
-        )
-      ) : (
-        // FlashList v2 self-measures items; the current API has no estimatedItemSize prop.
-        <AnimatedInboxList
-          data={filteredDecisions}
-          getItemType={(decision) => decision.type}
-          keyExtractor={(d) => d.id}
-          renderItem={renderDecision}
-          onScroll={scrollHandler}
-          scrollEventThrottle={16}
-          ListHeaderComponent={listHeader}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-          ]}
-          ListFooterComponent={
-            <View
-              testID="companion-screen-inbox-end"
-              accessible
-              collapsable={false}
-              accessibilityLabel="End of Decision inbox"
-              style={styles.captureEndMarker}
+      <View style={styles.listViewport}>
+        {showSearchBar ? (
+          <CollapsibleSubBar
+            subBarOffset={subBarOffset}
+            maxHeight={measuredSubBarHeight}
+            onMeasuredHeight={setMeasuredSubBarHeight}
+            overlay={filteredDecisions.length > 0}
+          >
+            <View style={styles.searchSubBar}>
+              <InlineSearchInput
+                testID="companion-review-search"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search decisions, tickets, slots, runs…"
+              />
+            </View>
+          </CollapsibleSubBar>
+        ) : null}
+        {filteredDecisions.length === 0 ? (
+          hasSearchQuery ? (
+            <FilterEmptyState
+              message="No pending decisions match the current search."
+              onClear={() => setSearchQuery('')}
+              style={{ flex: 1, paddingBottom: insets.bottom }}
             />
-          }
-        />
-      )}
+          ) : status === 'connected' && hasFilters ? (
+            <FilterEmptyState
+              message="No pending decisions match the active filters."
+              onClear={clearFilters}
+              style={{ flex: 1, paddingBottom: insets.bottom }}
+            />
+          ) : (
+            <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+              <Text style={baseStyles.textSecondary}>
+                {status === 'connected'
+                  ? 'No pending decisions'
+                  : 'Connect to gateway to see decisions'}
+              </Text>
+            </View>
+          )
+        ) : (
+          // FlashList v2 self-measures items; the current API has no estimatedItemSize prop.
+          <>
+            <AnimatedInboxList
+              ref={listRef}
+              data={filteredDecisions}
+              getItemType={(decision) => decision.type}
+              keyExtractor={(d) => d.id}
+              renderItem={renderDecision}
+              onScroll={scrollHandler}
+              onContentSizeChange={onContentSizeChange}
+              onLayout={onLayout}
+              scrollEventThrottle={16}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              ListHeaderComponent={listHeader}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+              ]}
+              ListFooterComponent={
+                <View
+                  testID="companion-screen-inbox-end"
+                  accessible
+                  collapsable={false}
+                  accessibilityLabel="End of Decision inbox"
+                  style={styles.captureEndMarker}
+                />
+              }
+            />
+            <ScrollJumpControls
+              scrollY={scrollY}
+              contentHeight={contentHeight}
+              viewportHeight={viewportHeight}
+              onScrollToTop={scrollToTop}
+              onScrollToBottom={scrollToBottom}
+              hasTabBar
+            />
+          </>
+        )}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   captureEndMarker: { height: 1 },
+  listViewport: { flex: 1, overflow: 'hidden' },
+  searchSubBar: {
+    paddingBottom: spacing.sm + 2,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs + 2,
+  },
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   listContent: { padding: spacing.lg, paddingBottom: spacing.xxxl },
   decisionCard: {

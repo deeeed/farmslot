@@ -111,6 +111,18 @@ test('universal annotator reducer reuses visual-review geometry and palette rule
   assert.equal(state.draft.annotations.length, 0);
   assert.equal(universalAnnotatorOverallNote(state), '');
   assert.equal(state.mode, 'point');
+  assert.equal(state.activeColor, null);
+
+  // Explicit color selection applies to newly added annotations and recolors selected pin
+  state = universalAnnotatorReducer(state, { type: 'set-color', color: VISUAL_REVIEW_PALETTE[4] });
+  assert.equal(state.activeColor, VISUAL_REVIEW_PALETTE[4]);
+  state = universalAnnotatorReducer(state, {
+    type: 'add-annotation',
+    input: { shape: 'point', x: 0.5, y: 0.5 },
+  });
+  assert.equal(state.draft.annotations[0]!.color, VISUAL_REVIEW_PALETTE[4]);
+  state = universalAnnotatorReducer(state, { type: 'set-color', color: VISUAL_REVIEW_PALETTE[2] });
+  assert.equal(state.draft.annotations[0]!.color, VISUAL_REVIEW_PALETTE[2]);
 });
 
 test('evidence worker send availability handles offline, detached, terminal, and ready runs', () => {

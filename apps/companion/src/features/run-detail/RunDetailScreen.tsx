@@ -85,6 +85,7 @@ import DecisionDetailScreen from '../decision-workspace/DecisionWorkspaceScreen'
 import { GateReviewEntryCard } from '../gate-review/components/gate-review-panels';
 import { NativeWorkerLinks } from '../native-conversation/components/NativeWorkerLinks';
 import { SourceStatusSection } from '../sources/SourceStatusSection';
+import { ImageAnnotatorModal } from '../visual-review/components/ImageAnnotatorModal';
 import { CancelledRunSlotRelease } from '../workspace-shared/CancelledRunSlotRelease';
 import { useReviewPackageTab } from '../workspace-shared/review-package-tabs';
 import { ReviewPublication } from '../workspace-shared/ReviewPublication';
@@ -118,6 +119,7 @@ import {
 } from './run-evidence';
 import { offeredSlotRelease } from './run-slot-release';
 import { useRunDetailRun } from './use-run-detail-run';
+import { useRunLiveCaptureAnnotator } from './use-run-live-capture-annotator';
 
 const emptyRecipeRuns: RecipeRunArtifactGroup[] = [];
 
@@ -330,6 +332,11 @@ export default function RunDetailScreen() {
     gatewayUrl,
     authHeaders: artifactAuthHeaders,
     contextKey: JSON.stringify([profileId, authorityEpoch, recipeQuery?.id]),
+  });
+  const liveCaptureAnnotator = useRunLiveCaptureAnnotator({
+    run,
+    connected: connectionStatus === 'connected',
+    commandsReady: connectionStatus === 'connected' && runObservation.status === 'ready',
   });
   const retryRun = useCallback(
     () =>
@@ -739,6 +746,12 @@ export default function RunDetailScreen() {
           ticketsDisabled={runObservation.status !== 'ready' || connectionStatus !== 'connected'}
           onSaveTickets={saveLinkedTickets}
           onOpenTerminal={openTerminal}
+          onCaptureScreen={
+            liveCaptureAnnotator.canCapture && connectionStatus === 'connected'
+              ? () => void liveCaptureAnnotator.captureNow()
+              : undefined
+          }
+          capturingScreen={liveCaptureAnnotator.capturing}
           onAskCopilot={() =>
             router.push(
               copilotHandoffRoute(
@@ -761,6 +774,18 @@ export default function RunDetailScreen() {
             />
           ) : null}
         </RunDetailHeaderCard>
+        {liveCaptureAnnotator.unavailableReason ? (
+          <View testID="companion-run-capture-error" style={styles.captureErrorRow}>
+            <Text style={styles.captureErrorText}>{liveCaptureAnnotator.unavailableReason}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss screenshot error"
+              onPress={liveCaptureAnnotator.dismissError}
+            >
+              <Text style={styles.captureErrorDismiss}>Dismiss</Text>
+            </Pressable>
+          </View>
+        ) : null}
         {actionError ? (
           <Text testID="companion-run-action-error" style={styles.errorText}>
             {actionError}
@@ -1328,6 +1353,7 @@ export default function RunDetailScreen() {
         onOpenEvidence={openAcceptanceEvidence}
         onOpenArtifact={(path) => openRunEvidenceArtifact(path, DECISION_EVIDENCE_RECIPE_RUN_PARAM)}
       />
+      <ImageAnnotatorModal {...liveCaptureAnnotator.modalProps} />
     </View>
   );
 }

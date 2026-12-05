@@ -4,6 +4,7 @@ import { Pressable, Text } from 'react-native';
 
 import {
   type CopilotStatusResult,
+  extractRunArtifactManifest,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   Methods,
@@ -18,10 +19,20 @@ import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { resolveNativePickerSessionRoute } from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
+import { useFleetStore } from '../../store/fleet';
+import { useRunStore } from '../../store/runs';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
-import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
+import {
+  type SlotLiveScreenshotBridge,
+  useSlotLiveScreenshot,
+} from '../slot-workspace/use-slot-live-screenshot';
 
 import { buildCompanionMediaArtifactUrl } from './components/NativeInteractiveCard';
+import {
+  extractRecentRecipeFrames,
+  type RecentRecipeFrame,
+  resolveActiveLiveCaptureSlotId,
+} from './live-capture-sources-model';
 import { NativeConversationScreen } from './NativeConversationScreen';
 import {
   type NativeConversationParams,
@@ -95,6 +106,7 @@ export function NativeConversation({
   suppressSharedViewSelection = false,
   forceReadOnly = false,
   liveSlotCapture,
+  recentRecipeFrames: providedRecipeFrames,
   onOpenSlotEvidence,
 }: {
   params: NativeConversationParams;
@@ -104,6 +116,7 @@ export function NativeConversation({
   suppressSharedViewSelection?: boolean;
   forceReadOnly?: boolean;
   liveSlotCapture?: SlotLiveScreenshotBridge;
+  recentRecipeFrames?: readonly RecentRecipeFrame[];
   onOpenSlotEvidence?: () => void;
 }) {
   const router = useRouter();
@@ -111,6 +124,8 @@ export function NativeConversation({
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
+  const runs = useRunStore((state) => state.runs);
+  const fleetSlots = useFleetStore((state) => state.fleet?.slots);
   const access = useWorkspaceRenderAccess();
   // Observe the shared copilot.status cache entry only while the standalone picker is focused
   // so pushing a conversation over it never triggers background Co-Pilot status reads.
@@ -137,6 +152,53 @@ export function NativeConversation({
     !copilotObservation.error &&
     (copilotObservation.status === 'loading' || copilotObservation.status === 'stale');
   const selected = screen.viewModel.session;
+  const resolvedRunId = params.runId?.trim() || screen.viewModel.runProgress?.runId || undefined;
+  const observedRun = screen.viewModel.runObservation?.data?.run;
+  const storeRunRow = useMemo(
+    () => (resolvedRunId ? (runs.find((item) => item.id === resolvedRunId) ?? null) : null),
+    [resolvedRunId, runs],
+  );
+  const resolvedSlotId = useMemo(
+    () =>
+      resolveActiveLiveCaptureSlotId({
+        run: observedRun ?? storeRunRow,
+        fleetSlots,
+      }),
+    [fleetSlots, observedRun, storeRunRow],
+  );
+  const autoCaptureSessionScope = selected
+    ? `${selected.executionNodeId}:${selected.id}:${selected.generation ?? ''}`
+    : '';
+  const autoLiveSlotCapture = useSlotLiveScreenshot({
+    slotId: resolvedSlotId,
+    runId: resolvedRunId ?? null,
+    sessionScope: autoCaptureSessionScope,
+    enabled: Boolean(!liveSlotCapture && resolvedSlotId && !forceReadOnly),
+  });
+  const effectiveLiveSlotCapture =
+    liveSlotCapture ?? (resolvedSlotId && !forceReadOnly ? autoLiveSlotCapture : undefined);
+  const recentRecipeFrames = useMemo(() => {
+    if (providedRecipeFrames) return providedRecipeFrames;
+    const sourceRun = observedRun ?? storeRunRow;
+    if (!sourceRun || !resolvedRunId || !gatewayUrl) return [];
+    return extractRecentRecipeFrames(
+      extractRunArtifactManifest(sourceRun),
+      gatewayUrl,
+      resolvedRunId,
+    );
+  }, [gatewayUrl, observedRun, providedRecipeFrames, resolvedRunId, storeRunRow]);
+  const effectiveOpenSlotEvidence = useMemo(() => {
+    if (onOpenSlotEvidence) return onOpenSlotEvidence;
+    if (!resolvedRunId) return undefined;
+    return () =>
+      router.push({
+        pathname: '/workspace/run/[runId]/files',
+        params: {
+          runId: resolvedRunId,
+          recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+        },
+      });
+  }, [onOpenSlotEvidence, resolvedRunId, router]);
   const handleNavigateCard = useCallback(
     (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
     [router],
@@ -286,8 +348,9 @@ export function NativeConversation({
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
           onNewSessionHere={handleNewSessionHere}
-          liveSlotCapture={liveSlotCapture}
-          onOpenSlotEvidence={onOpenSlotEvidence}
+          liveSlotCapture={effectiveLiveSlotCapture}
+          recentRecipeFrames={recentRecipeFrames}
+          onOpenSlotEvidence={effectiveOpenSlotEvidence}
         />
         <MediaViewer
           visible={Boolean(openedMediaItem && openedMediaUri)}

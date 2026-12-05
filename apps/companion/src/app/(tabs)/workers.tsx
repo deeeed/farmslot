@@ -30,6 +30,7 @@ import {
   useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -789,7 +790,16 @@ function WorkersScreen() {
 
   const listRef = useRef<FlashListRef<SessionListItem>>(null);
   const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(72);
-  const { scrollY, subBarOffset, scrollHandler, reset } = useCollapsibleHeaderScroll({
+  const {
+    scrollY,
+    subBarOffset,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll({
     subBarHeight: measuredSubBarHeight,
   });
 
@@ -797,6 +807,14 @@ function WorkersScreen() {
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     reset();
   }, [reset, transportFilter, workerFilter]);
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
 
   const transportOptions = useMemo<readonly SegmentedControlOption<SessionTransportFilter>[]>(
     () => [
@@ -862,6 +880,7 @@ function WorkersScreen() {
         scrollY={scrollY}
         rightSlot={headerRetrySlot}
         showFilterError={false}
+        onPressTitle={scrollToTop}
       />
       {readObservations.length > 0 ? (
         <ResourceReadStatus observations={readObservations} collapseWhenIdle />
@@ -913,6 +932,8 @@ function WorkersScreen() {
           }}
           renderItem={renderItem}
           onScroll={scrollHandler}
+          onContentSizeChange={onContentSizeChange}
+          onLayout={onLayout}
           scrollEventThrottle={16}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={<Text style={styles.emptyText}>{empty}</Text>}
@@ -929,6 +950,14 @@ function WorkersScreen() {
             styles.listContent,
             { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
           ]}
+        />
+        <ScrollJumpControls
+          scrollY={scrollY}
+          contentHeight={contentHeight}
+          viewportHeight={viewportHeight}
+          onScrollToTop={scrollToTop}
+          onScrollToBottom={scrollToBottom}
+          hasTabBar
         />
       </View>
     </View>

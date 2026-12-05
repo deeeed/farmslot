@@ -24,6 +24,7 @@ export interface UniversalAnnotatorState {
   draft: VisualReviewFeedbackDraft;
   selectedAnnotationId: string | null;
   mode: VisualReviewAnnotationMode;
+  activeColor: string | null;
 }
 
 export interface UniversalAnnotatorResult {
@@ -36,6 +37,7 @@ export interface UniversalAnnotatorResult {
 export type UniversalAnnotatorAction =
   | { type: 'reset' }
   | { type: 'set-mode'; mode: VisualReviewAnnotationMode }
+  | { type: 'set-color'; color: string }
   | { type: 'add-annotation'; input: VisualReviewAnnotationInput }
   | { type: 'select-annotation'; annotationId: string | null }
   | { type: 'move-annotation'; annotationId: string; delta: { x: number; y: number } }
@@ -53,6 +55,7 @@ export function initialUniversalAnnotatorState(): UniversalAnnotatorState {
     draft: emptyVisualReviewDraft(),
     selectedAnnotationId: null,
     mode: 'point',
+    activeColor: null,
   };
 }
 
@@ -65,13 +68,25 @@ export function universalAnnotatorReducer(
       return initialUniversalAnnotatorState();
     case 'set-mode':
       return state.mode === action.mode ? state : { ...state, mode: action.mode };
+    case 'set-color': {
+      const nextDraft = state.selectedAnnotationId
+        ? updateVisualReviewAnnotation(state.draft, state.selectedAnnotationId, {
+            color: action.color,
+          })
+        : state.draft;
+      return { ...state, activeColor: action.color, draft: nextDraft };
+    }
     case 'add-annotation': {
       const { draft, annotation } = addVisualReviewAnnotation(
         state.draft,
         UNIVERSAL_TARGET,
         action.input,
       );
-      return annotation ? { ...state, draft, selectedAnnotationId: annotation.id } : state;
+      if (!annotation) return state;
+      const coloredDraft = state.activeColor
+        ? updateVisualReviewAnnotation(draft, annotation.id, { color: state.activeColor })
+        : draft;
+      return { ...state, draft: coloredDraft, selectedAnnotationId: annotation.id };
     }
     case 'select-annotation':
       return state.selectedAnnotationId === action.annotationId

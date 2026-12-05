@@ -52,6 +52,7 @@ import {
 } from '../../components/CollapsibleHeader';
 import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
+import { InlineSearchInput } from '../../components/InlineSearchInput';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunLinkedTickets } from '../../components/RunLinkedTickets';
 import {
@@ -60,6 +61,7 @@ import {
   RunPipelineMini,
 } from '../../components/RunPipeline';
 import { RunTitle } from '../../components/RunTitle';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -76,6 +78,7 @@ import {
 } from '../../lib/artifact-url';
 import { currentFarmConnection } from '../../lib/connection-authority';
 import { triggerImpactLight } from '../../lib/haptics';
+import { filterRunsByQuery } from '../../lib/list-search-filter';
 import {
   archiveCompanionRun,
   canArchiveCompanionRun,
@@ -845,6 +848,7 @@ function RunsScreen() {
   const lastSyncError = useConnectionStore((s) => s.lastSyncError);
   const [archivingRunId, setArchivingRunId] = useState<string | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const runsActionable = canActOn(runObservation, status === 'connected') && Boolean(client);
   const syncRunHistory = openNativeRunHistory;
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
@@ -910,7 +914,7 @@ function RunsScreen() {
     () => selectRunList(filteredRuns, { scope: 'active' }),
     [filteredRuns],
   );
-  const visibleRuns = useMemo(
+  const scopedVisibleRuns = useMemo(
     () =>
       selectCompanionRunList(runs, {
         ...runFilters,
@@ -920,6 +924,11 @@ function RunsScreen() {
         slotMachines,
       }),
     [filters, runFilters, runs, showAllRuns, slotMachines],
+  );
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const visibleRuns = useMemo(
+    () => filterRunsByQuery(scopedVisibleRuns, searchQuery),
+    [scopedVisibleRuns, searchQuery],
   );
   // Shortcuts follow the list: product families first, and no eval families under Hide evals.
   const recentFamilyShortcuts = useMemo(
@@ -968,8 +977,17 @@ function RunsScreen() {
 
   const showScopeBar = status === 'connected' || hasRunData;
   const listRef = useRef<FlashListRef<RunsListRow>>(null);
-  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(44);
-  const { scrollY, subBarOffset, scrollHandler, reset } = useCollapsibleHeaderScroll({
+  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(88);
+  const {
+    scrollY,
+    subBarOffset,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll({
     subBarHeight: showScopeBar && runRows.length > 0 ? measuredSubBarHeight : 0,
   });
 
@@ -982,35 +1000,58 @@ function RunsScreen() {
     if (runRows.length === 0) reset();
   }, [reset, runRows.length]);
 
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
   const scopeSummary = useMemo(() => {
     const base = `${activeRuns.length} active package${activeRuns.length === 1 ? '' : 's'} · ${filteredRuns.length} total`;
-    return `${base}${hasFilters ? ' · filtered' : ''}${runFilterCount > 0 ? ` · ${visibleRuns.length} shown` : ''}`;
-  }, [activeRuns.length, filteredRuns.length, hasFilters, runFilterCount, visibleRuns.length]);
+    return `${base}${hasFilters ? ' · filtered' : ''}${runFilterCount > 0 || hasSearchQuery ? ` · ${visibleRuns.length} shown` : ''}`;
+  }, [
+    activeRuns.length,
+    filteredRuns.length,
+    hasFilters,
+    hasSearchQuery,
+    runFilterCount,
+    visibleRuns.length,
+  ]);
 
   const runScopeControls = (
-    <View style={styles.scopeBar}>
-      <Text style={styles.scopeMeta} numberOfLines={1}>
-        {scopeSummary}
-      </Text>
-      <View style={styles.scopeActions}>
-        <Pressable
-          style={[styles.scopeToggle, runFilterCount > 0 && styles.scopeToggleActive]}
-          onPress={() => router.push('/run-filters')}
-        >
-          <Text
-            style={[styles.scopeToggleText, runFilterCount > 0 && styles.scopeToggleTextActive]}
+    <View style={styles.scopeBarWrap}>
+      <View style={styles.scopeBar}>
+        <Text style={styles.scopeMeta} numberOfLines={1}>
+          {scopeSummary}
+        </Text>
+        <View style={styles.scopeActions}>
+          <Pressable
+            style={[styles.scopeToggle, runFilterCount > 0 && styles.scopeToggleActive]}
+            onPress={() => router.push('/run-filters')}
           >
-            {runFilterCount > 0 ? `Refine (${runFilterCount})` : 'Refine'}
-          </Text>
-        </Pressable>
-        <SegmentedControl
-          size="sm"
-          options={RUNS_SCOPE_OPTIONS}
-          value={runsTab}
-          onChange={handleChangeScope}
-          style={styles.scopeSegment}
-        />
+            <Text
+              style={[styles.scopeToggleText, runFilterCount > 0 && styles.scopeToggleTextActive]}
+            >
+              {runFilterCount > 0 ? `Refine (${runFilterCount})` : 'Refine'}
+            </Text>
+          </Pressable>
+          <SegmentedControl
+            size="sm"
+            options={RUNS_SCOPE_OPTIONS}
+            value={runsTab}
+            onChange={handleChangeScope}
+            style={styles.scopeSegment}
+          />
+        </View>
       </View>
+      <InlineSearchInput
+        testID="companion-runs-search"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        placeholder="Search runs, tickets, branches, slots…"
+      />
     </View>
   );
 
@@ -1104,6 +1145,7 @@ function RunsScreen() {
         scrollY={scrollY}
         alwaysShowTitle={runRows.length === 0}
         rightSlot={<HeaderFilterButton />}
+        onPressTitle={runRows.length > 0 ? scrollToTop : undefined}
       />
       <RunsReadStatus />
       {archiveError ? (
@@ -1137,6 +1179,12 @@ function RunsScreen() {
                 {runsSyncMessage}
               </Text>
             </View>
+          ) : hasSearchQuery ? (
+            <FilterEmptyState
+              message="No runs match the current search."
+              onClear={() => setSearchQuery('')}
+              style={{ flex: 1, paddingBottom: insets.bottom }}
+            />
           ) : status === 'connected' && hasFilters && (showAllRuns || filteredRuns.length === 0) ? (
             <FilterEmptyState
               message={
@@ -1184,7 +1232,11 @@ function RunsScreen() {
               }
               renderItem={renderRow}
               onScroll={scrollHandler}
+              onContentSizeChange={onContentSizeChange}
+              onLayout={onLayout}
               scrollEventThrottle={16}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
               ListHeaderComponent={listHeader}
               contentContainerStyle={[
                 styles.listContent,
@@ -1199,6 +1251,14 @@ function RunsScreen() {
                   style={styles.captureEndMarker}
                 />
               }
+            />
+            <ScrollJumpControls
+              scrollY={scrollY}
+              contentHeight={contentHeight}
+              viewportHeight={viewportHeight}
+              onScrollToTop={scrollToTop}
+              onScrollToBottom={scrollToBottom}
+              hasTabBar
             />
           </RunPipelineLiveContext.Provider>
         )}
@@ -1260,13 +1320,17 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     paddingBottom: spacing.xxxl,
   },
+  scopeBarWrap: {
+    gap: spacing.sm,
+    paddingBottom: spacing.sm + 2,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+  },
   scopeBar: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.md,
     justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm + 2,
   },
   scopeMeta: {
     ...tabularNums,

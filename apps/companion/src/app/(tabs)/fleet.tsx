@@ -1,5 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -15,6 +17,7 @@ import {
 import {
   CollapsibleHeaderBar,
   CollapsibleLargeTitle,
+  CollapsibleSubBar,
   createAnimatedFlashList,
   useCollapsibleHeaderScroll,
 } from '../../components/CollapsibleHeader';
@@ -22,10 +25,18 @@ import { FilterEmptyState } from '../../components/FilterEmptyState';
 import { HeaderFilterButton } from '../../components/HeaderFilterButton';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { RunTitle } from '../../components/RunTitle';
+import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
+import { ScalePressable } from '../../components/ui/ScalePressable';
 import { withViewState } from '../../components/view-state';
+import {
+  filterFleetSlots,
+  type FleetStatusFilter,
+  summarizeFleetCounts,
+} from '../../features/fleet/fleet-filter-model';
 import { FleetMachineHeader } from '../../features/fleet/FleetMachineHeader';
 import { FleetRecoveryControl } from '../../features/fleet/FleetRecoveryControl';
+import { FleetSummaryControls } from '../../features/fleet/FleetSummaryControls';
 import { NodeSourceStatusDisclosure } from '../../features/sources/SourceStatusSection';
 import { CancelledRunSlotRelease } from '../../features/workspace-shared/CancelledRunSlotRelease';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
@@ -36,6 +47,7 @@ import {
   copilotHandoffRoute,
 } from '../../lib/copilot-handoff';
 import { nativeFleetQuery } from '../../lib/gateway-run-sync';
+import { triggerSelectionHaptic } from '../../lib/haptics';
 import { usePersistentFlag } from '../../lib/held-connection';
 import { getResourceCache } from '../../lib/resource-cache';
 import { runDisplayTitle } from '../../lib/run-display';
@@ -63,8 +75,43 @@ const SlotCard = React.memo(function SlotCard({
   contextRunId: string | null;
 }) {
   const router = useRouter();
+  const activeSlotRunId =
+    slot.currentRunId ??
+    (contextRun && !isTerminalRunStatus(contextRun.status) ? contextRun.id : null);
+  const hasNativeContext = Boolean(slot.agentContexts && slot.agentContexts.length > 0);
+  const showChatAction = Boolean(activeSlotRunId || hasNativeContext || slot.lifecycle === 'busy');
+  const showTerminalAction = Boolean(contextRunId || slot.lifecycle === 'busy');
+
+  const openRun = (event: GestureResponderEvent) => {
+    event.stopPropagation();
+    if (!activeSlotRunId) return;
+    triggerSelectionHaptic();
+    router.push({
+      pathname: '/run/[id]',
+      params: { id: activeSlotRunId },
+    });
+  };
+
+  const openChat = (event: GestureResponderEvent) => {
+    event.stopPropagation();
+    triggerSelectionHaptic();
+    router.push({
+      pathname: '/workspace/slot/[slotId]/slot',
+      params: {
+        slotId: slot.slot,
+        ...(activeSlotRunId
+          ? {
+              runId: activeSlotRunId,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            }
+          : {}),
+      },
+    });
+  };
+
   const openTerminal = (event: GestureResponderEvent) => {
     event.stopPropagation();
+    triggerSelectionHaptic();
     router.push({
       pathname: '/workspace/slot/[slotId]/terminal',
       params: {
@@ -79,14 +126,12 @@ const SlotCard = React.memo(function SlotCard({
       },
     });
   };
-  const showTerminalAction = Boolean(contextRunId || slot.lifecycle === 'busy');
+
   const cancelledHold = cancelledRunSlotHold(slot);
   const displayTitle = contextRun
     ? runDisplayTitle(contextRun)
     : { title: slot.currentTicketOrPr ?? slot.branch, subtitle: slot.branch };
-  const activeSlotRunId =
-    slot.currentRunId ??
-    (contextRun && !isTerminalRunStatus(contextRun.status) ? contextRun.id : null);
+
   return (
     <Pressable
       style={styles.slotCard}
@@ -141,13 +186,51 @@ const SlotCard = React.memo(function SlotCard({
               {slot.lifecycle}
             </Text>
           </View>
+        </View>
+      </View>
+      {activeSlotRunId || showChatAction || showTerminalAction ? (
+        <View style={styles.quickActionRow}>
+          {activeSlotRunId ? (
+            <Pressable
+              testID={`fleet-slot-run-${slot.slot}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Open run for ${slot.slot}`}
+              style={styles.quickActionChip}
+              onPress={openRun}
+              hitSlop={6}
+            >
+              <Ionicons name="pulse-outline" size={12} color={colors.accent} />
+              <Text style={styles.quickActionText}>Run</Text>
+            </Pressable>
+          ) : null}
+          {showChatAction ? (
+            <Pressable
+              testID={`fleet-slot-chat-${slot.slot}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Open chat for ${slot.slot}`}
+              style={styles.quickActionChip}
+              onPress={openChat}
+              hitSlop={6}
+            >
+              <Ionicons name="chatbubble-outline" size={12} color={colors.accent} />
+              <Text style={styles.quickActionText}>Chat</Text>
+            </Pressable>
+          ) : null}
           {showTerminalAction ? (
-            <Pressable style={styles.terminalChip} onPress={openTerminal} hitSlop={8}>
-              <Text style={styles.terminalChipText}>Terminal</Text>
+            <Pressable
+              testID={`fleet-slot-terminal-${slot.slot}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Open terminal for ${slot.slot}`}
+              style={styles.quickActionChip}
+              onPress={openTerminal}
+              hitSlop={6}
+            >
+              <Ionicons name="terminal-outline" size={12} color={colors.accent} />
+              <Text style={styles.quickActionText}>Terminal</Text>
             </Pressable>
           ) : null}
         </View>
-      </View>
+      ) : null}
       <FleetRecoveryControl slot={slot} />
       {cancelledHold ? <CancelledRunSlotRelease hold={cancelledHold} /> : null}
       {slot.taskStepProgress != null && slot.taskStepProgress > 0 && (
@@ -169,7 +252,8 @@ type FleetListItem =
       slot: SlotStatus;
       contextRun: Run | RunListRow | null;
       contextRunId: string | null;
-    };
+    }
+  | { type: 'disabled-toggle'; count: number; expanded: boolean };
 
 const AnimatedFleetList = createAnimatedFlashList<FleetListItem>();
 
@@ -199,23 +283,67 @@ function FleetScreen() {
   const status = useConnectionStore((s) => s.status);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
-  const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
+  const hasGlobalFilters = filters.projects.length > 0 || filters.machines.length > 0;
 
-  const filteredSlots = useMemo(() => {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<FleetStatusFilter>('all');
+  const [showDisabled, setShowDisabled] = useState(false);
+
+  const scopedSlots = useMemo(() => {
     if (!fleet) return [];
     return filterSlots(fleet.slots, filters);
   }, [fleet, filters]);
 
-  const sections = useMemo(
-    () => buildFleetMachineSections(filteredSlots, fleet?.machines, hasFilters),
-    [filteredSlots, fleet?.machines, hasFilters],
+  const fleetCounts = useMemo(
+    () => summarizeFleetCounts(scopedSlots, fleet?.machines),
+    [fleet?.machines, scopedSlots],
   );
 
   const runBySlot = useMemo(() => latestRunBySlot(runs), [runs]);
   const runById = useMemo(() => new Map(runs.map((run) => [run.id, run] as const)), [runs]);
 
+  const fleetFilterResult = useMemo(
+    () =>
+      filterFleetSlots(scopedSlots, {
+        query,
+        statusFilter,
+        latestRunBySlot: runBySlot,
+        runById,
+        machines: fleet?.machines,
+        showDisabled,
+      }),
+    [fleet?.machines, query, runById, runBySlot, scopedSlots, showDisabled, statusFilter],
+  );
+
+  const hasLocalFilter = query.trim().length > 0 || statusFilter !== 'all';
+  const hasAnyFilter = hasGlobalFilters || hasLocalFilter;
+  const hasSearchQuery = query.trim().length > 0;
+
+  // When searching, matching disabled slots appear inline in machine sections; when browsing
+  // without a query, disabled slots stay grouped directly under the Disabled toggle at the bottom.
+  const sectionSlots = hasSearchQuery
+    ? fleetFilterResult.visibleSlots
+    : fleetFilterResult.activeSlots;
+
+  const sections = useMemo(
+    () => buildFleetMachineSections(sectionSlots, fleet?.machines, hasAnyFilter),
+    [fleet?.machines, hasAnyFilter, sectionSlots],
+  );
+
+  const buildSlotRow = useCallback(
+    (slot: SlotStatus): FleetListItem => ({
+      type: 'slot' as const,
+      slot,
+      contextRun: slot.currentRunId
+        ? (runById.get(slot.currentRunId) ?? runBySlot.get(slot.slot) ?? null)
+        : (runBySlot.get(slot.slot) ?? null),
+      contextRunId: slot.currentRunId ?? runBySlot.get(slot.slot)?.id ?? null,
+    }),
+    [runById, runBySlot],
+  );
+
   const listItems = useMemo((): FleetListItem[] => {
-    return sections.flatMap((section) => [
+    const rows: FleetListItem[] = sections.flatMap((section) => [
       {
         type: 'header' as const,
         title: section.title,
@@ -223,16 +351,20 @@ function FleetScreen() {
         machineHealth: section.machineHealth,
       },
       { type: 'sources' as const, nodeId: section.title },
-      ...section.data.map((slot) => ({
-        type: 'slot' as const,
-        slot,
-        contextRun: slot.currentRunId
-          ? (runById.get(slot.currentRunId) ?? runBySlot.get(slot.slot) ?? null)
-          : (runBySlot.get(slot.slot) ?? null),
-        contextRunId: slot.currentRunId ?? runBySlot.get(slot.slot)?.id ?? null,
-      })),
+      ...section.data.map(buildSlotRow),
     ]);
-  }, [runById, runBySlot, sections]);
+    if (!hasSearchQuery && fleetFilterResult.disabledSlots.length > 0) {
+      rows.push({
+        type: 'disabled-toggle',
+        count: fleetFilterResult.disabledSlots.length,
+        expanded: showDisabled,
+      });
+      if (showDisabled) {
+        rows.push(...fleetFilterResult.disabledSlots.map(buildSlotRow));
+      }
+    }
+    return rows;
+  }, [buildSlotRow, fleetFilterResult.disabledSlots, hasSearchQuery, sections, showDisabled]);
 
   const openMachineCopilot = useCallback(
     (machine: MachineHealth) => {
@@ -257,12 +389,46 @@ function FleetScreen() {
   const summaryText = useMemo(() => {
     // Offline, the connection banner says so; the summary stays empty.
     if (!fleet) return status === 'connected' ? 'Loading fleet…' : '';
-    // "busy" is the current protocol lifecycle for slots doing active worker work.
-    const working = filteredSlots.filter((s) => s.lifecycle === 'busy').length;
-    const ready = filteredSlots.filter((s) => s.lifecycle === 'ready').length;
-    const suffix = hasFilters ? ` (filtered from ${fleet.slots.length})` : '';
-    return `${working} working | ${ready} ready | ${filteredSlots.length} total${suffix}`;
-  }, [fleet, filteredSlots, hasFilters, status]);
+    const suffix = hasGlobalFilters ? ` (filtered from ${fleet.slots.length})` : '';
+    return `${fleetCounts.busy} working · ${fleetCounts.ready} ready · ${fleetCounts.total} active${suffix}`;
+  }, [fleet, fleetCounts.busy, fleetCounts.ready, fleetCounts.total, hasGlobalFilters, status]);
+
+  const listRef = useRef<FlashListRef<FleetListItem>>(null);
+  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(112);
+  const {
+    scrollY,
+    subBarOffset,
+    contentHeight,
+    viewportHeight,
+    scrollHandler,
+    onContentSizeChange,
+    onLayout,
+    reset,
+  } = useCollapsibleHeaderScroll({
+    subBarHeight: fleet && listItems.length > 0 ? measuredSubBarHeight : 0,
+  });
+
+  useEffect(() => {
+    if (listItems.length === 0) reset();
+  }, [listItems.length, reset]);
+
+  const scrollToTop = useCallback(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  const clearAllFleetFilters = useCallback(() => {
+    setQuery('');
+    setStatusFilter('all');
+    if (hasGlobalFilters) clearFilters();
+  }, [clearFilters, hasGlobalFilters]);
+
+  const toggleDisabledSlots = useCallback(() => {
+    setShowDisabled((value) => !value);
+  }, []);
 
   const renderItem = useCallback(
     ({ item }: { item: FleetListItem }) => {
@@ -277,27 +443,51 @@ function FleetScreen() {
         );
       }
       if (item.type === 'sources') return <NodeSourceStatusDisclosure nodeId={item.nodeId} />;
+      if (item.type === 'disabled-toggle') {
+        return (
+          <ScalePressable
+            testID="companion-fleet-disabled-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: item.expanded }}
+            haptic="selection"
+            scaleTo={0.98}
+            style={styles.disabledToggleRow}
+            onPress={toggleDisabledSlots}
+          >
+            <View style={styles.disabledToggleLeft}>
+              <Ionicons
+                name={item.expanded ? 'chevron-down' : 'chevron-forward'}
+                size={15}
+                color={colors.textMuted}
+              />
+              <Text style={styles.disabledToggleText}>Disabled slots ({item.count})</Text>
+            </View>
+            <Text style={styles.disabledToggleHint}>{item.expanded ? 'Hide' : 'Show'}</Text>
+          </ScalePressable>
+        );
+      }
       return (
         <SlotCard slot={item.slot} contextRun={item.contextRun} contextRunId={item.contextRunId} />
       );
     },
-    [openMachineCopilot],
+    [openMachineCopilot, toggleDisabledSlots],
   );
 
-  const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
+  const subBarOverlay = listItems.length > 0;
 
   const listHeader = useMemo(
     () => (
       <View style={styles.listHeader}>
+        {fleet && subBarOverlay ? <View style={{ height: measuredSubBarHeight }} /> : null}
         <CollapsibleLargeTitle
           title="Fleet"
           subtitle={summaryText || undefined}
           scrollY={scrollY}
         />
-        <FleetRecoveryControl slots={filteredSlots} />
+        <FleetRecoveryControl slots={scopedSlots} />
       </View>
     ),
-    [filteredSlots, scrollY, summaryText],
+    [fleet, measuredSubBarHeight, scopedSlots, scrollY, subBarOverlay, summaryText],
   );
 
   return (
@@ -307,6 +497,7 @@ function FleetScreen() {
         scrollY={scrollY}
         alwaysShowTitle={!fleet}
         rightSlot={<HeaderFilterButton />}
+        onPressTitle={fleet ? scrollToTop : undefined}
       />
       <ResourceReadStatus
         observation={observation}
@@ -321,46 +512,77 @@ function FleetScreen() {
           {summaryText ? <Text style={styles.summaryText}>{summaryText}</Text> : null}
         </View>
       ) : (
-        // FlashList v2 self-measures rows; the current API has no estimatedItemSize prop.
-        <AnimatedFleetList
-          data={listItems}
-          getItemType={(item) => item.type}
-          keyExtractor={(item) =>
-            item.type === 'header'
-              ? `header:${item.title}`
-              : item.type === 'sources'
-                ? `sources:${item.nodeId}`
-                : `slot:${item.slot.slot}`
-          }
-          renderItem={renderItem}
-          stickyHeaderIndices={stickyHeaderIndices}
-          onScroll={scrollHandler}
-          scrollEventThrottle={16}
-          ListHeaderComponent={listHeader}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-          ]}
-          ListEmptyComponent={
-            hasFilters ? (
-              <FilterEmptyState
-                message="No slots match the active filters."
-                onClear={clearFilters}
-              />
-            ) : (
-              <Text style={baseStyles.textSecondary}>No slots found</Text>
-            )
-          }
-          ListFooterComponent={
-            <View
-              testID="companion-screen-fleet-end"
-              accessible
-              collapsable={false}
-              accessibilityLabel="End of Fleet"
-              style={styles.captureEndMarker}
+        <View style={styles.listViewport}>
+          <CollapsibleSubBar
+            subBarOffset={subBarOffset}
+            maxHeight={measuredSubBarHeight}
+            onMeasuredHeight={setMeasuredSubBarHeight}
+            overlay={listItems.length > 0}
+          >
+            <FleetSummaryControls
+              counts={fleetCounts}
+              query={query}
+              onChangeQuery={setQuery}
+              statusFilter={statusFilter}
+              onChangeStatusFilter={setStatusFilter}
             />
-          }
-        />
+          </CollapsibleSubBar>
+          {/* FlashList v2 self-measures rows; the current API has no estimatedItemSize prop. */}
+          <AnimatedFleetList
+            ref={listRef}
+            data={listItems}
+            getItemType={(item) => item.type}
+            keyExtractor={(item) =>
+              item.type === 'header'
+                ? `header:${item.title}`
+                : item.type === 'sources'
+                  ? `sources:${item.nodeId}`
+                  : item.type === 'disabled-toggle'
+                    ? 'disabled-toggle'
+                    : `slot:${item.slot.slot}`
+            }
+            renderItem={renderItem}
+            stickyHeaderIndices={stickyHeaderIndices}
+            onScroll={scrollHandler}
+            onContentSizeChange={onContentSizeChange}
+            onLayout={onLayout}
+            scrollEventThrottle={16}
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            ListHeaderComponent={listHeader}
+            contentContainerStyle={[
+              styles.listContent,
+              { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+            ]}
+            ListEmptyComponent={
+              hasAnyFilter ? (
+                <FilterEmptyState
+                  message="No slots match the current search or filters."
+                  onClear={clearAllFleetFilters}
+                />
+              ) : (
+                <Text style={baseStyles.textSecondary}>No slots found</Text>
+              )
+            }
+            ListFooterComponent={
+              <View
+                testID="companion-screen-fleet-end"
+                accessible
+                collapsable={false}
+                accessibilityLabel="End of Fleet"
+                style={styles.captureEndMarker}
+              />
+            }
+          />
+          <ScrollJumpControls
+            scrollY={scrollY}
+            contentHeight={contentHeight}
+            viewportHeight={viewportHeight}
+            onScrollToTop={scrollToTop}
+            onScrollToBottom={scrollToBottom}
+            hasTabBar
+          />
+        </View>
       )}
     </View>
   );
@@ -368,6 +590,7 @@ function FleetScreen() {
 
 const styles = StyleSheet.create({
   captureEndMarker: { height: 1 },
+  listViewport: { flex: 1, overflow: 'hidden' },
   listHeader: {
     paddingTop: spacing.xs,
   },
@@ -430,18 +653,56 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     fontWeight: '600',
   },
-  terminalChip: {
-    backgroundColor: colors.accent + '22',
-    borderColor: colors.accent + '70',
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
+  quickActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm + 2,
   },
-  terminalChipText: {
+  quickActionChip: {
+    alignItems: 'center',
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.xs + 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 1,
+  },
+  quickActionText: {
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '800',
+  },
+  disabledToggleRow: {
+    alignItems: 'center',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  disabledToggleLeft: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  disabledToggleText: {
+    ...tabularNums,
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+  },
+  disabledToggleHint: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
   },
   progressTrack: {
     height: 3,

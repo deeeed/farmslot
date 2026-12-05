@@ -2,8 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -13,6 +14,7 @@ import {
   clipViewerPath,
 } from '@farmslot/protocol';
 
+import { ScrollJumpControls, useScrollJumpTracking } from '../../components/ScrollJumpControls';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import {
   openResolvedClipLink,
@@ -47,6 +49,15 @@ export default function ClipboardScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeArtifactClip, setActiveArtifactClip] = useState<Clip | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const { scrollY, contentHeight, viewportHeight, scrollHandler, onContentSizeChange, onLayout } =
+    useScrollJumpTracking();
+  const scrollToTop = useCallback(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, [scrollRef]);
+  const scrollToBottom = useCallback(() => {
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, [scrollRef]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const clips = useMemo(() => state.data?.clips ?? [], [state.data?.clips]);
@@ -147,9 +158,14 @@ export default function ClipboardScreen() {
 
   return (
     <View style={baseStyles.container}>
-      <ScrollView
+      <Animated.ScrollView
+        ref={scrollRef}
         testID="companion-screen-clipboard"
         style={baseStyles.container}
+        onScroll={scrollHandler}
+        onContentSizeChange={onContentSizeChange}
+        onLayout={onLayout}
+        scrollEventThrottle={16}
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxxl }]}
       >
         {state.error ? <Text style={styles.error}>{state.error.message}</Text> : null}
@@ -400,7 +416,15 @@ export default function ClipboardScreen() {
             </Text>
           </View>
         ))}
-      </ScrollView>
+      </Animated.ScrollView>
+
+      <ScrollJumpControls
+        scrollY={scrollY}
+        contentHeight={contentHeight}
+        viewportHeight={viewportHeight}
+        onScrollToTop={scrollToTop}
+        onScrollToBottom={scrollToBottom}
+      />
 
       <ClipArtifactModal
         clip={activeArtifactClip}
