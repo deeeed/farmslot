@@ -38,6 +38,7 @@ import { withViewState } from '../../components/view-state';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { useShownMarker } from '../../hooks/useShownMarker';
+import { triggerSelectionHaptic } from '../../lib/haptics';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import {
   buildCopilotCardModel,
@@ -74,8 +75,17 @@ import {
 import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
+import { useRunStore } from '../../store/runs';
+import { useWatchlistStore } from '../../store/watchlist';
+import {
+  isNativeInWatchlist,
+  type ResolvedWatchlistItem,
+  resolveWatchlistItems,
+  type WatchlistDestinationHref,
+} from '../../store/watchlist-model';
 
 const TERMINAL_WATCHLIST_STORAGE_KEY = 'farmslot:terminal-watchlist:v1';
+const EMPTY_NATIVE_SESSIONS: readonly NativeSessionInfo[] = [];
 
 function parseWatchItems(raw: string | null): TmuxWorkerWatchItem[] {
   if (!raw) return [];
@@ -179,10 +189,14 @@ const CopilotPinnedCard = React.memo(function CopilotPinnedCard({
 
 const NativeSessionCard = React.memo(function NativeSessionCard({
   session,
+  watched,
   onPress,
+  onToggleWatch,
 }: {
   session: NativeSessionInfo;
+  watched: boolean;
   onPress: (session: NativeSessionInfo) => void;
+  onToggleWatch: (session: NativeSessionInfo, event?: GestureResponderEvent) => void;
 }) {
   const stateTone = nativeSessionStateTone(session.state);
   return (
@@ -193,8 +207,19 @@ const NativeSessionCard = React.memo(function NativeSessionCard({
     >
       <View style={styles.workerTopRow}>
         <Text style={styles.workerTitle} numberOfLines={1}>
-          {nativeSessionTitle(session)}
+          {session.name?.trim() || nativeSessionTitle(session)}
         </Text>
+        <Pressable
+          testID="companion-session-watch-toggle"
+          accessibilityRole="button"
+          accessibilityState={{ selected: watched }}
+          accessibilityLabel={watched ? 'Unpin session from watchlist' : 'Pin session to watchlist'}
+          style={[styles.watchButton, watched && styles.watchButtonActive]}
+          onPress={(event) => onToggleWatch(session, event)}
+          hitSlop={8}
+        >
+          <Text style={styles.watchButtonText}>{watched ? '★' : '☆'}</Text>
+        </Pressable>
         <View style={styles.nativeBadge}>
           <Text style={styles.nativeBadgeText}>native</Text>
         </View>
@@ -228,6 +253,90 @@ const NativeSessionCard = React.memo(function NativeSessionCard({
       <Text style={styles.workerSubtitle} numberOfLines={2}>
         {session.cwd}
       </Text>
+    </Pressable>
+  );
+});
+
+const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
+  entry,
+  onOpenHref,
+  onRemove,
+}: {
+  entry: ResolvedWatchlistItem;
+  onOpenHref: (href: WatchlistDestinationHref) => void;
+  onRemove: (id: string, event?: GestureResponderEvent) => void;
+}) {
+  const isRun = entry.item.kind === 'run';
+  const badgeStyle =
+    entry.statusTone === 'running' || entry.statusTone === 'ok'
+      ? styles.statusBadgeOk
+      : entry.statusTone === 'warn' || entry.statusTone === 'fail'
+        ? styles.statusBadgeWarn
+        : styles.statusBadgeMuted;
+  const badgeTextStyle =
+    entry.statusTone === 'running' || entry.statusTone === 'ok'
+      ? styles.statusTextOk
+      : entry.statusTone === 'warn' || entry.statusTone === 'fail'
+        ? styles.statusTextWarn
+        : styles.statusTextMuted;
+
+  return (
+    <Pressable
+      testID={`sessions-watch-${entry.item.id}`}
+      style={[styles.watchCard, !entry.live && styles.watchCardStale]}
+      onPress={() => {
+        triggerSelectionHaptic();
+        onOpenHref(entry.talkHref);
+      }}
+    >
+      <View style={styles.workerTopRow}>
+        {entry.pulsing ? <LivePulseDot color={colors.statusOk} active size={7} /> : null}
+        <Text style={styles.workerTitle} numberOfLines={1}>
+          {entry.title}
+        </Text>
+        <View style={isRun ? styles.pinnedBadge : styles.nativeBadge}>
+          <Text style={isRun ? styles.pinnedBadgeText : styles.nativeBadgeText}>
+            {isRun ? 'run' : 'native'}
+          </Text>
+        </View>
+        <View style={[styles.statusBadge, badgeStyle]}>
+          <Text style={[styles.statusText, badgeTextStyle]}>{entry.statusLabel}</Text>
+        </View>
+        <Pressable
+          testID={`sessions-watch-unpin-${entry.item.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={`Unpin ${entry.title}`}
+          style={[styles.watchButton, styles.watchButtonActive]}
+          onPress={(event) => onRemove(entry.item.id, event)}
+          hitSlop={8}
+        >
+          <Text style={styles.watchButtonText}>★</Text>
+        </Pressable>
+      </View>
+      {entry.subtitle ? (
+        <Text style={styles.workerRef} numberOfLines={1}>
+          {entry.subtitle}
+        </Text>
+      ) : null}
+      {isRun && entry.timelineHref ? (
+        <View style={styles.watchActionRow}>
+          <Text style={styles.watchTalkHint}>Tap to talk</Text>
+          <Pressable
+            testID={`sessions-watch-timeline-${entry.item.runId}`}
+            accessibilityRole="button"
+            accessibilityLabel={`Open timeline for ${entry.title}`}
+            style={styles.timelineChip}
+            onPress={(event) => {
+              event.stopPropagation();
+              triggerSelectionHaptic();
+              if (entry.timelineHref) onOpenHref(entry.timelineHref);
+            }}
+            hitSlop={6}
+          >
+            <Text style={styles.timelineChipText}>Timeline</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </Pressable>
   );
 });
@@ -401,7 +510,12 @@ function WorkersScreen() {
   const status = useConnectionStore((s) => s.status);
   const principalId = useConnectionStore((s) => s.principalId);
   const filters = useFilterStore((s) => s.filters);
+  const fleetSlots = useFleetStore((s) => s.fleet?.slots);
   const localGatewayMachine = useFleetStore((s) => resolveLocalGatewayMachine(s.fleet?.slots));
+  const runs = useRunStore((s) => s.runs);
+  const orchestratorWatchlistItems = useWatchlistStore((s) => s.items);
+  const toggleNativeWatch = useWatchlistStore((s) => s.toggleNativeWatch);
+  const removeOrchestratorWatchItem = useWatchlistStore((s) => s.removeItem);
   const [transportFilter, setTransportFilter] = useState<SessionTransportFilter>('all');
   const [workerFilter, setWorkerFilter] = useState<WorkerPaneFilter>('adhoc');
   const [showClosedNative, setShowClosedNative] = useState(false);
@@ -549,15 +663,16 @@ function WorkersScreen() {
     () => buildCopilotCardModel(copilotVm.runtime, copilotVm.connected, copilotVm.loading),
     [copilotVm.connected, copilotVm.loading, copilotVm.runtime],
   );
+  const rawNativeSessions = nativeObservation.data?.sessions ?? EMPTY_NATIVE_SESSIONS;
   const { active: activeNativeSessions, closed: closedNativeSessions } = useMemo(
     () =>
       partitionStandaloneNativeSessions(
-        nativeObservation.data?.sessions ?? [],
+        rawNativeSessions,
         filters,
         copilotVm.runtime,
         localGatewayMachine,
       ),
-    [copilotVm.runtime, filters, localGatewayMachine, nativeObservation.data?.sessions],
+    [copilotVm.runtime, filters, localGatewayMachine, rawNativeSessions],
   );
   const nativeSessions = useMemo(
     () =>
@@ -577,6 +692,15 @@ function WorkersScreen() {
     () => buildTmuxWorkerRows(filteredNodes, expandedSessions),
     [expandedSessions, filteredNodes],
   );
+  const resolvedOrchestratorWatchItems = useMemo(
+    () =>
+      resolveWatchlistItems(orchestratorWatchlistItems, {
+        runs,
+        slots: fleetSlots,
+        nativeSessions: rawNativeSessions,
+      }),
+    [fleetSlots, orchestratorWatchlistItems, rawNativeSessions, runs],
+  );
   const items = useMemo(
     (): SessionListItem[] =>
       buildSessionListItems({
@@ -584,6 +708,7 @@ function WorkersScreen() {
         copilotCard,
         nativeSessions,
         closedNativeCount: closedNativeSessions.length,
+        orchestratorWatchItems: resolvedOrchestratorWatchItems,
         watchEntries,
         workerRows,
       }),
@@ -591,6 +716,7 @@ function WorkersScreen() {
       closedNativeSessions.length,
       copilotCard,
       nativeSessions,
+      resolvedOrchestratorWatchItems,
       transportFilter,
       watchEntries,
       workerRows,
@@ -642,6 +768,35 @@ function WorkersScreen() {
       persistWatchItems(next);
     },
     [persistWatchItems],
+  );
+
+  const openWatchlistHref = useCallback(
+    (href: WatchlistDestinationHref) => {
+      router.push(href);
+    },
+    [router],
+  );
+
+  const toggleWatchedNativeSession = useCallback(
+    (session: NativeSessionInfo, event?: GestureResponderEvent) => {
+      event?.stopPropagation();
+      triggerSelectionHaptic();
+      toggleNativeWatch({
+        sessionId: session.id,
+        executionNodeId: session.executionNodeId,
+        title: session.name?.trim() || nativeSessionTitle(session),
+      });
+    },
+    [toggleNativeWatch],
+  );
+
+  const removeWatchedOrchestratorItem = useCallback(
+    (id: string, event?: GestureResponderEvent) => {
+      event?.stopPropagation();
+      triggerSelectionHaptic();
+      removeOrchestratorWatchItem(id);
+    },
+    [removeOrchestratorWatchItem],
   );
 
   const removeWatchedEntry = useCallback(
@@ -699,17 +854,39 @@ function WorkersScreen() {
         );
       }
       if (item.type === 'native-session') {
-        return <NativeSessionCard session={item.session} onPress={openNativeSession} />;
+        return (
+          <NativeSessionCard
+            session={item.session}
+            watched={isNativeInWatchlist(
+              orchestratorWatchlistItems,
+              item.session.executionNodeId,
+              item.session.id,
+            )}
+            onPress={openNativeSession}
+            onToggleWatch={toggleWatchedNativeSession}
+          />
+        );
       }
       if (item.type === 'watch-header') {
         return (
-          <View style={styles.watchHeader}>
+          <View testID="sessions-watchlist-header" style={styles.watchHeader}>
             <View>
               <Text style={styles.watchTitle}>Watchlist</Text>
-              <Text style={styles.watchHint}>Local only. Pin tmux panes you want on mobile.</Text>
+              <Text style={styles.watchHint}>
+                Local only. Pin runs, native sessions, or tmux panes for 1-tap access.
+              </Text>
             </View>
             <Text style={styles.watchCount}>{item.count}</Text>
           </View>
+        );
+      }
+      if (item.type === 'orchestrator-watch') {
+        return (
+          <OrchestratorWatchCard
+            entry={item.entry}
+            onOpenHref={openWatchlistHref}
+            onRemove={removeWatchedOrchestratorItem}
+          />
         );
       }
       if (item.type === 'watch-entry') {
@@ -759,11 +936,15 @@ function WorkersScreen() {
       openCopilot,
       openNativeSession,
       openNativeSessions,
+      openWatchlistHref,
       openWorker,
       openWorkerRef,
+      orchestratorWatchlistItems,
       removeWatchedEntry,
+      removeWatchedOrchestratorItem,
       showClosedNative,
       toggleSession,
+      toggleWatchedNativeSession,
       toggleWatchedWorker,
       watchItems,
     ],
@@ -925,6 +1106,8 @@ function WorkersScreen() {
               return `native:${item.session.executionNodeId}:${item.session.id}`;
             }
             if (item.type === 'watch-header') return 'watch-header';
+            if (item.type === 'orchestrator-watch')
+              return `orchestrator-watch:${item.entry.item.id}`;
             if (item.type === 'watch-entry') return `watch:${item.entry.id}`;
             if (item.type === 'header') return `node:${item.node.nodeId}`;
             if (item.type === 'window') return `window:${item.windowKey}`;
@@ -1029,6 +1212,29 @@ const styles = StyleSheet.create({
   watchCardStale: {
     borderColor: colors.bgCard,
     opacity: 0.78,
+  },
+  watchActionRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: spacing.xs + 2,
+  },
+  watchTalkHint: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+  },
+  timelineChip: {
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 2,
+  },
+  timelineChipText: {
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
   },
   copilotCard: {
     backgroundColor: colors.bgCard,

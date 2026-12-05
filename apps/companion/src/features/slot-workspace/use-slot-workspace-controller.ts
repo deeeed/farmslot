@@ -98,11 +98,11 @@ import type {
 import {
   buildUnifiedSlotHudModel,
   hasDirectWorkerNativeTarget,
-  resolveSlotConversationMode,
   resolveSlotExecutionNodeId,
-  type SlotConversationMode,
-  type SlotConversationModePreference,
+  resolveSlotWorkspaceViewMode,
   type SlotInspectorTab,
+  type SlotWorkspaceViewMode,
+  type SlotWorkspaceViewModePreference,
   type UnifiedSlotBlockedAlert,
 } from './unified-slot-hud-model';
 import { useSlotLiveScreenshot } from './use-slot-live-screenshot';
@@ -111,10 +111,10 @@ const emptyHistory: SlotRunHistoryEntry[] = [];
 const emptyRecipes: RecipeRunArtifactGroup[] = [];
 const emptyNativeSessions: NativeSessionInfo[] = [];
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
-const SLOT_CHAT_MODE_FIELD = viewChoiceField<SlotConversationModePreference>(
+const SLOT_CHAT_MODE_FIELD = viewChoiceField<SlotWorkspaceViewModePreference>(
   'slotChatMode',
   'auto',
-  ['auto', 'native', 'terminal'],
+  ['auto', 'timeline', 'native', 'terminal'],
 );
 
 export function useSlotWorkspaceController() {
@@ -124,6 +124,7 @@ export function useSlotWorkspaceController() {
     runId: routeRunId,
     recipeRun: routeRecipeRunId,
     artifact: routeArtifactPath,
+    mode: routeMode,
     workspace,
     decisionKind,
   } = useLocalSearchParams<{
@@ -132,6 +133,7 @@ export function useSlotWorkspaceController() {
     runId?: string | string[];
     recipeRun?: string | string[];
     artifact?: string | string[];
+    mode?: string | string[];
     workspace?: string | string[];
     decisionKind?: string | string[];
   }>();
@@ -611,16 +613,18 @@ export function useSlotWorkspaceController() {
     ],
   );
 
-  // Store explicit Chat/Terminal toggle in shared view state (default `'auto'` omits itself).
+  // Store explicit Timeline/Chat/Terminal toggle in shared view state (default `'auto'` omits itself).
   const [storedModePreference, setStoredModePreference] = useViewChoice(SLOT_CHAT_MODE_FIELD);
-  const conversationMode = resolveSlotConversationMode(unifiedHudModel, storedModePreference);
+  const baseViewMode = resolveSlotWorkspaceViewMode(unifiedHudModel, { routeMode });
+  const conversationMode = resolveSlotWorkspaceViewMode(unifiedHudModel, {
+    routeMode,
+    preference: storedModePreference,
+  });
   const setConversationMode = useCallback(
-    (nextMode: SlotConversationMode) => {
-      setStoredModePreference(
-        nextMode === unifiedHudModel.defaultConversationMode ? 'auto' : nextMode,
-      );
+    (nextMode: SlotWorkspaceViewMode) => {
+      setStoredModePreference(nextMode === baseViewMode ? 'auto' : nextMode);
     },
-    [setStoredModePreference, unifiedHudModel.defaultConversationMode],
+    [baseViewMode, setStoredModePreference],
   );
 
   const [inspectorState, setInspectorState] = useState<{
@@ -716,6 +720,17 @@ export function useSlotWorkspaceController() {
     enabled: !unifiedHudModel.pinnedHistoricalRun,
   });
 
+  const openFullTimeline = useCallback(() => {
+    if (!currentRun) return;
+    router.push({
+      pathname: '/workspace/run/[runId]/timeline',
+      params: {
+        runId: currentRun.id,
+        recipeRun: selectedRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+      },
+    });
+  }, [currentRun, router, selectedRecipeRunId]);
+
   return {
     insets,
     router,
@@ -756,6 +771,7 @@ export function useSlotWorkspaceController() {
     artifactAuthHeaders,
     setSelectedRecipeRunId,
     openLiveTerminal,
+    openFullTimeline,
     unifiedHudModel,
     conversationMode,
     setConversationMode,

@@ -246,6 +246,8 @@ async function renderConversation(
     onOpenVoiceSettings?: () => void;
     liveSlotCapture?: ScreenProps['liveSlotCapture'];
     onOpenSlotEvidence?: ScreenProps['onOpenSlotEvidence'];
+    watched?: ScreenProps['watched'];
+    onToggleWatch?: ScreenProps['onToggleWatch'];
     actions?: Partial<ScreenProps['actions']>;
   },
 ) {
@@ -419,6 +421,8 @@ async function renderConversation(
       onOpenVoiceSettings: extra?.onOpenVoiceSettings,
       liveSlotCapture: extra?.liveSlotCapture,
       onOpenSlotEvidence: extra?.onOpenSlotEvidence,
+      watched: extra?.watched,
+      onToggleWatch: extra?.onToggleWatch,
     }),
   );
 }
@@ -1132,4 +1136,36 @@ test('composer renders quick-steer chips and live activity pill contextually and
 
   pressHandlers.get('companion-native-quick-steer-chip-stop')?.();
   assert.equal(stopCalls, 1);
+});
+
+test('header renders compact watch pin button when onToggleWatch is provided and omits it when absent', async () => {
+  let toggles = 0;
+
+  const withoutWatch = await renderConversation('idle');
+  assert.doesNotMatch(withoutWatch, /data-testid="companion-native-watch-toggle"/);
+
+  const unwatched = await renderConversation(
+    'idle',
+    {},
+    {
+      watched: false,
+      onToggleWatch: () => {
+        toggles += 1;
+      },
+    },
+  );
+  assert.match(unwatched, /data-testid="companion-native-watch-toggle"/);
+  assert.match(unwatched, /data-icon="star-outline"/);
+  pressHandlers.get('companion-native-watch-toggle')?.();
+  assert.equal(toggles, 1);
+
+  const watchedMarkup = await renderConversation(
+    'idle',
+    {},
+    {
+      watched: true,
+      onToggleWatch: () => undefined,
+    },
+  );
+  assert.match(watchedMarkup, /data-icon="star"/);
 });

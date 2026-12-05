@@ -99,6 +99,7 @@ const SlotCard = React.memo(function SlotCard({
       pathname: '/workspace/slot/[slotId]/slot',
       params: {
         slotId: slot.slot,
+        mode: 'chat',
         ...(activeSlotRunId
           ? {
               runId: activeSlotRunId,

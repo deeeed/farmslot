@@ -90,6 +90,21 @@ export const nativeStyles = StyleSheet.create({
     fontWeight: '700',
     fontSize: fonts.sizeXs,
   },
+  watchButton: {
+    alignItems: 'center',
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    flexShrink: 0,
+    height: 26,
+    justifyContent: 'center',
+    width: 26,
+  },
+  watchButtonActive: {
+    backgroundColor: colors.statusWarn + '20',
+    borderColor: colors.statusWarn + '88',
+  },
   historyShade: {
     flex: 1,
     justifyContent: 'center',

@@ -16,11 +16,18 @@ import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
-import { resolveNativePickerSessionRoute } from '../../lib/sessions-screen';
+import { getResourceCache } from '../../lib/resource-cache';
+import {
+  isCopilotNativeSession,
+  nativeSessionTitle,
+  resolveNativePickerSessionRoute,
+} from '../../lib/sessions-screen';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
+import { useWatchlistStore } from '../../store/watchlist';
+import { isNativeInWatchlist } from '../../store/watchlist-model';
 import { useSharedViewSelection } from '../quick-actions/QuickActionsProvider';
 import {
   type SlotLiveScreenshotBridge,
@@ -103,6 +110,7 @@ export function NativeConversation({
   embedded = false,
   bottomSafeArea,
   hideRunProgressStrip = false,
+  hideWatchToggle = false,
   suppressSharedViewSelection = false,
   forceReadOnly = false,
   liveSlotCapture,
@@ -113,6 +121,7 @@ export function NativeConversation({
   embedded?: boolean;
   bottomSafeArea?: boolean;
   hideRunProgressStrip?: boolean;
+  hideWatchToggle?: boolean;
   suppressSharedViewSelection?: boolean;
   forceReadOnly?: boolean;
   liveSlotCapture?: SlotLiveScreenshotBridge;
@@ -126,6 +135,8 @@ export function NativeConversation({
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
   const runs = useRunStore((state) => state.runs);
   const fleetSlots = useFleetStore((state) => state.fleet?.slots);
+  const watchlistItems = useWatchlistStore((state) => state.items);
+  const toggleNativeWatch = useWatchlistStore((state) => state.toggleNativeWatch);
   const access = useWorkspaceRenderAccess();
   // Observe the shared copilot.status cache entry only while the standalone picker is focused
   // so pushing a conversation over it never triggers background Co-Pilot status reads.
@@ -303,6 +314,37 @@ export function NativeConversation({
         : screen.viewModel,
     [forceReadOnly, screen.viewModel],
   );
+  const cachedCopilotRuntime =
+    copilotRuntime ??
+    (access === 'farm'
+      ? (getResourceCache()?.read(copilotStatusQuery).data?.session ?? null)
+      : null);
+  const isSelectedCopilot = Boolean(
+    selected &&
+    (isCopilotNativeSession(selected, cachedCopilotRuntime) ||
+      selected.name?.trim().toLowerCase() === 'co-pilot'),
+  );
+  const canToggleWatch = Boolean(
+    params.sessionId && selected && !hideWatchToggle && !isSelectedCopilot,
+  );
+  const sessionWatched =
+    selected && canToggleWatch
+      ? isNativeInWatchlist(watchlistItems, selected.executionNodeId, selected.id)
+      : false;
+  const handleToggleWatch = useMemo(
+    () =>
+      canToggleWatch && selected
+        ? () =>
+            toggleNativeWatch({
+              sessionId: selected.id,
+              executionNodeId: selected.executionNodeId,
+              title: selected.name?.trim() || nativeSessionTitle(selected),
+              runId: resolvedRunId,
+              slotId: resolvedSlotId,
+            })
+        : undefined,
+    [canToggleWatch, resolvedRunId, resolvedSlotId, selected, toggleNativeWatch],
+  );
   return (
     <>
       {!embedded ? (
@@ -351,6 +393,8 @@ export function NativeConversation({
           liveSlotCapture={effectiveLiveSlotCapture}
           recentRecipeFrames={recentRecipeFrames}
           onOpenSlotEvidence={effectiveOpenSlotEvidence}
+          watched={sessionWatched}
+          onToggleWatch={handleToggleWatch}
         />
         <MediaViewer
           visible={Boolean(openedMediaItem && openedMediaUri)}

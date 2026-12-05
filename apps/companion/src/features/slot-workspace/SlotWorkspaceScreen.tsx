@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { baseStyles, colors, fonts, spacing } from '../../lib/theme';
+import { useWatchlistStore } from '../../store/watchlist';
+import { isRunInWatchlist } from '../../store/watchlist-model';
 import { NativeConversation } from '../native-conversation/NativeConversation';
 import { ResolvedTerminal } from '../terminal/ResolvedTerminal';
 import {
@@ -12,16 +14,28 @@ import {
 
 import { SlotInspectorSheet } from './components/SlotInspectorSheet';
 import { SlotRunHud } from './components/SlotRunHud';
+import { SlotTimelineOverview } from './components/SlotTimelineOverview';
 import { slotWorkspaceStyles as styles } from './styles/slot-workspace.styles';
-import type { SlotConversationMode } from './unified-slot-hud-model';
+import {
+  availableSlotWorkspaceViewModes,
+  type SlotWorkspaceViewMode,
+} from './unified-slot-hud-model';
 import { useSlotWorkspaceController } from './use-slot-workspace-controller';
+
+const VIEW_MODE_META: Record<SlotWorkspaceViewMode, { label: string; testID: string }> = {
+  timeline: { label: 'Timeline', testID: 'companion-slot-mode-timeline' },
+  native: { label: 'Chat', testID: 'companion-slot-mode-native' },
+  terminal: { label: 'Terminal', testID: 'companion-slot-mode-terminal' },
+};
 
 export function SlotConversationModeSwitch({
   mode,
+  availableModes = ['native', 'terminal'],
   onSelectMode,
 }: {
-  mode: SlotConversationMode;
-  onSelectMode: (mode: SlotConversationMode) => void;
+  mode: SlotWorkspaceViewMode;
+  availableModes?: readonly SlotWorkspaceViewMode[];
+  onSelectMode: (mode: SlotWorkspaceViewMode) => void;
 }) {
   return (
     <View
@@ -29,44 +43,27 @@ export function SlotConversationModeSwitch({
       accessibilityRole="tablist"
       style={unifiedStyles.modeSwitch}
     >
-      <Pressable
-        testID="companion-slot-mode-native"
-        accessibilityRole="tab"
-        accessibilityState={{ selected: mode === 'native' }}
-        style={[
-          unifiedStyles.modeSwitchPill,
-          mode === 'native' && unifiedStyles.modeSwitchPillActive,
-        ]}
-        onPress={() => onSelectMode('native')}
-      >
-        <Text
-          style={[
-            unifiedStyles.modeSwitchText,
-            mode === 'native' && unifiedStyles.modeSwitchTextActive,
-          ]}
-        >
-          Chat
-        </Text>
-      </Pressable>
-      <Pressable
-        testID="companion-slot-mode-terminal"
-        accessibilityRole="tab"
-        accessibilityState={{ selected: mode === 'terminal' }}
-        style={[
-          unifiedStyles.modeSwitchPill,
-          mode === 'terminal' && unifiedStyles.modeSwitchPillActive,
-        ]}
-        onPress={() => onSelectMode('terminal')}
-      >
-        <Text
-          style={[
-            unifiedStyles.modeSwitchText,
-            mode === 'terminal' && unifiedStyles.modeSwitchTextActive,
-          ]}
-        >
-          Terminal
-        </Text>
-      </Pressable>
+      {availableModes.map((item) => {
+        const meta = VIEW_MODE_META[item];
+        const active = mode === item;
+        return (
+          <Pressable
+            key={item}
+            testID={meta.testID}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            style={[unifiedStyles.modeSwitchPill, active && unifiedStyles.modeSwitchPillActive]}
+            onPress={() => onSelectMode(item)}
+          >
+            <Text
+              numberOfLines={1}
+              style={[unifiedStyles.modeSwitchText, active && unifiedStyles.modeSwitchTextActive]}
+            >
+              {meta.label}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -102,6 +99,7 @@ export default function SlotWorkspaceScreen() {
     artifactAuthHeaders,
     setSelectedRecipeRunId,
     openLiveTerminal,
+    openFullTimeline,
     unifiedHudModel,
     conversationMode,
     setConversationMode,
@@ -116,17 +114,47 @@ export default function SlotWorkspaceScreen() {
     liveSlotCapture,
   } = useSlotWorkspaceController();
 
+  const watchlistItems = useWatchlistStore((s) => s.items);
+  const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
+  const activeRunId = unifiedHudModel.mode === 'active' ? unifiedHudModel.runId : null;
+  const activeRunWatched = activeRunId ? isRunInWatchlist(watchlistItems, activeRunId) : false;
+  const handleToggleActiveRunWatch = useCallback(() => {
+    if (!activeRunId) return;
+    toggleRunWatch({
+      runId: activeRunId,
+      slotId: slot?.slot ?? id,
+      title: unifiedHudModel.runTitle ?? currentRun?.ticketOrPr ?? activeRunId,
+      project: currentRun?.project ?? slot?.project,
+    });
+  }, [
+    activeRunId,
+    currentRun?.project,
+    currentRun?.ticketOrPr,
+    id,
+    slot?.project,
+    slot?.slot,
+    toggleRunWatch,
+    unifiedHudModel.runTitle,
+  ]);
+
   const insideSlotWorkspaceTabs = useSlotWorkspaceTabs();
   const setHeaderRight = useSetSlotWorkspaceHeaderRight();
-  const showModeSwitch =
-    unifiedHudModel.availableModes.native && unifiedHudModel.availableModes.terminal;
+  const availableViewModes = useMemo(
+    () => availableSlotWorkspaceViewModes(unifiedHudModel),
+    [unifiedHudModel],
+  );
+  const showModeSwitch = availableViewModes.length >= 2;
 
   const modeSwitchElement = useMemo(
     () =>
       showModeSwitch ? (
-        <SlotConversationModeSwitch mode={conversationMode} onSelectMode={setConversationMode} />
+        <SlotConversationModeSwitch
+          mode={conversationMode}
+          availableModes={availableViewModes}
+          onSelectMode={setConversationMode}
+        />
       ) : null,
-    [conversationMode, setConversationMode, showModeSwitch],
+    [availableViewModes, conversationMode, setConversationMode, showModeSwitch],
   );
 
   useEffect(() => {
@@ -168,6 +196,8 @@ export default function SlotWorkspaceScreen() {
     };
   }, [unifiedHudModel.nativeTarget]);
 
+  const inTimelineMode =
+    conversationMode === 'timeline' && unifiedHudModel.mode === 'active' && Boolean(currentRun);
   const inNativeMode = conversationMode === 'native' && Boolean(nativeConversationParams);
   const activeLiveSlotCapture = !unifiedHudModel.pinnedHistoricalRun ? liveSlotCapture : undefined;
   const onCaptureLiveScreen = activeLiveSlotCapture
@@ -200,6 +230,8 @@ export default function SlotWorkspaceScreen() {
         onSwitchToLiveSlot={switchToLiveSlot}
         onCaptureScreen={onCaptureLiveScreen}
         capturingScreen={Boolean(activeLiveSlotCapture?.capturing)}
+        watched={activeRunWatched}
+        onToggleWatch={activeRunId ? handleToggleActiveRunWatch : undefined}
       />
 
       {!inNativeMode && activeLiveSlotCapture?.unavailableReason ? (
@@ -241,12 +273,26 @@ export default function SlotWorkspaceScreen() {
       />
 
       <View testID="companion-slot-conversation-viewport" style={unifiedStyles.conversationBody}>
-        {inNativeMode && nativeConversationParams ? (
+        {inTimelineMode && currentRun ? (
+          <SlotTimelineOverview
+            model={unifiedHudModel}
+            run={currentRun}
+            currentEvidenceModel={currentEvidenceModel}
+            shouldShowTaskProgress={shouldShowTaskProgress}
+            activeTaskProgress={activeTaskProgress}
+            fallbackTaskProgress={fallbackTaskProgress}
+            onSelectViewMode={setConversationMode}
+            onOpenInspector={openInspector}
+            onPressBlockedAlert={openBlockedAlert}
+            onOpenFullTimeline={openFullTimeline}
+          />
+        ) : inNativeMode && nativeConversationParams ? (
           <NativeConversation
             key={`${nativeConversationParams.executionNodeId}:${nativeConversationParams.sessionId}:${nativeConversationParams.leaseId ?? ''}`}
             embedded
             bottomSafeArea
             hideRunProgressStrip
+            hideWatchToggle
             suppressSharedViewSelection
             forceReadOnly={unifiedHudModel.pinnedHistoricalRun}
             params={nativeConversationParams}
@@ -406,7 +452,7 @@ const unifiedStyles = StyleSheet.create({
   },
   modeSwitchPill: {
     borderRadius: 999,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm + 1,
     paddingVertical: 3,
   },
   modeSwitchPillActive: {
@@ -414,7 +460,7 @@ const unifiedStyles = StyleSheet.create({
   },
   modeSwitchText: {
     color: colors.textSecondary,
-    fontSize: fonts.sizeXs,
+    fontSize: 11,
     fontWeight: '800',
   },
   modeSwitchTextActive: {

@@ -18,6 +18,8 @@ export interface SlotRunHudProps {
   onSwitchToLiveSlot?: () => void;
   onCaptureScreen?: () => void;
   capturingScreen?: boolean;
+  watched?: boolean;
+  onToggleWatch?: () => void;
 }
 
 /**
@@ -38,6 +40,8 @@ export const SlotRunHud = memo(function SlotRunHud({
   onSwitchToLiveSlot,
   onCaptureScreen,
   capturingScreen = false,
+  watched = false,
+  onToggleWatch,
 }: SlotRunHudProps) {
   const capturePill =
     !model.pinnedHistoricalRun && onCaptureScreen ? (
@@ -167,6 +171,23 @@ export const SlotRunHud = memo(function SlotRunHud({
         </Pressable>
 
         <View style={styles.actionsCluster}>
+          {onToggleWatch ? (
+            <Pressable
+              testID="companion-slot-hud-watch"
+              accessibilityRole="button"
+              accessibilityState={{ selected: watched }}
+              accessibilityLabel={watched ? 'Unpin run from watchlist' : 'Pin run to watchlist'}
+              hitSlop={6}
+              style={[styles.watchButton, watched && styles.watchButtonActive]}
+              onPress={onToggleWatch}
+            >
+              <Ionicons
+                name={watched ? 'star' : 'star-outline'}
+                size={13}
+                color={watched ? colors.statusWarn : colors.textSecondary}
+              />
+            </Pressable>
+          ) : null}
           {capturePill}
           <Pressable
             testID="companion-slot-hud-evidence"
@@ -354,6 +375,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexShrink: 0,
     gap: spacing.xs + 2,
+  },
+  watchButton: {
+    alignItems: 'center',
+    backgroundColor: colors.bgCard,
+    borderColor: colors.bgCardHover,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    height: 26,
+    justifyContent: 'center',
+    width: 26,
+  },
+  watchButtonActive: {
+    backgroundColor: colors.statusWarn + '20',
+    borderColor: colors.statusWarn + '88',
   },
   captureChip: {
     alignItems: 'center',

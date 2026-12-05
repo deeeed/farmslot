@@ -806,6 +806,27 @@ export const runDetailStyles = StyleSheet.create({
     gap: spacing.sm,
     marginTop: spacing.md,
   },
+  watchButton: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm,
+  },
+  watchButtonActive: {
+    backgroundColor: colors.statusWarn + '20',
+    borderColor: colors.statusWarn + '88',
+  },
+  watchButtonText: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+    fontWeight: '700',
+  },
+  watchButtonTextActive: {
+    color: colors.statusWarn,
+  },
   askCopilotButton: {
     alignSelf: 'flex-start',
     backgroundColor: colors.accent + '18',
