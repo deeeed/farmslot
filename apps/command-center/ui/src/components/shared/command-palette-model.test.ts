@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  buildCommandPaletteItems,
+  clampPaletteActiveIndex,
+  type CommandPaletteItem,
+  filterCommandPaletteItems,
+  isCommandPaletteShortcutKey,
+  stepPaletteIndex,
+} from './command-palette-model.js';
+
+test('isCommandPaletteShortcutKey matches Cmd/Ctrl+K without extra modifiers', () => {
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true }), true);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'K', ctrlKey: true }), true);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, shiftKey: true }), false);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k', metaKey: true, altKey: true }), false);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'p', metaKey: true }), false);
+  assert.equal(isCommandPaletteShortcutKey({ key: 'k' }), false);
+});
+
+test('buildCommandPaletteItems creates categorized quick actions, nav, active runs, and slots', () => {
+  const items = buildCommandPaletteItems({
+    route: 'fleet',
+    alphaEnabled: false,
+    connection: 'connected',
+    decisionCount: 3,
+    runs: [
+      {
+        id: 'run-done',
+        status: 'done',
+        project: 'demo',
+        ticketOrPr: 'PR #1',
+        summary: 'Finished run',
+        branch: 'feat/done',
+        slotId: null,
+        steps: [],
+      },
+      {
+        id: 'run-monitoring',
+        status: 'monitoring',
+        project: 'farmslot',
+        ticketOrPr: 'PR #42',
+        summary: 'Add quick steering',
+        branch: 'feat/steer',
+        slotId: 'slot-alpha',
+        steps: [{ name: 'verify', status: 'running', detail: 'Running tests' }],
+      },
+      {
+        id: 'run-blocked',
+        status: 'blocked',
+        project: 'farmslot',
+        ticketOrPr: 'PR #99',
+        summary: 'Awaiting gate review',
+        branch: 'fix/gate',
+        slotId: null,
+        steps: [],
+      },
+    ],
+    slots: [
+      {
+        slot: 'slot-alpha',
+        machine: 'mac-node-1',
+        project: 'farmslot',
+        branch: 'feat/steer',
+        lifecycle: 'busy',
+        phase: 'working',
+        currentTicketOrPr: 'PR #42',
+      },
+    ],
+  });
+
+  const categories = new Set(items.map((item) => item.category));
+  assert.deepEqual([...categories], ['Quick Actions', 'Navigation', 'Active Runs', 'Slots']);
+
+  // Quick actions include Co-Pilot (without stale Cmd+K label), AFK Mode, Clipboard, Config
+  const quickActions = items.filter((i) => i.category === 'Quick Actions');
+  assert.deepEqual(
+    quickActions.map((i) => i.title),
+    ['Open Co-Pilot', 'Open AFK Mode', 'Open Clipboard', 'Open Config'],
+  );
+  assert.equal(quickActions[0]?.shortcut, undefined);
+
+  // Alpha routes hidden when alphaEnabled is false
+  assert.equal(
+    items.some((i) => i.id === 'nav:backlog'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:roadmap'),
+    false,
+  );
+
+  // Decisions carries pending badge
+  const decisions = items.find((i) => i.id === 'nav:decisions');
+  assert.equal(decisions?.badge, '3 pending');
+  assert.equal(decisions?.badgeTone, 'warn');
+
+  // Active runs exclude terminal 'done' and prioritize 'blocked' before 'monitoring'
+  const runItems = items.filter((i) => i.category === 'Active Runs');
+  assert.deepEqual(
+    runItems.map((r) => r.id),
+    ['run:run-blocked', 'run:run-monitoring'],
+  );
+  assert.equal(runItems[1]?.href, '#slot/slot-alpha');
+  assert.equal(runItems[0]?.href, '#run/run-blocked');
+
+  // Slots map to #slot/<slot>
+  const slotItems = items.filter((i) => i.category === 'Slots');
+  assert.equal(slotItems.length, 1);
+  assert.equal(slotItems[0]?.href, '#slot/slot-alpha');
+  assert.equal(slotItems[0]?.badge, 'busy');
+});
+
+test('buildCommandPaletteItems includes alpha navigation routes when alphaEnabled is true', () => {
+  const items = buildCommandPaletteItems({
+    route: 'backlog',
+    alphaEnabled: true,
+    runs: [],
+    slots: [],
+  });
+  const backlog = items.find((i) => i.id === 'nav:backlog');
+  assert.ok(backlog);
+  assert.equal(backlog.badge, 'Current');
+  assert.ok(items.some((i) => i.id === 'nav:roadmap'));
+});
+
+test('filterCommandPaletteItems ranks prefix > word-boundary > substring and supports multi-token queries', () => {
+  const sample: CommandPaletteItem[] = [
+    {
+      id: 'sub',
+      category: 'Navigation',
+      title: 'Autoconfig',
+      subtitle: 'Nested substring match',
+      icon: '~',
+      keywords: [],
+      href: '#sub',
+    },
+    {
+      id: 'word',
+      category: 'Quick Actions',
+      title: 'Open Config',
+      subtitle: 'Word boundary match',
+      icon: '~',
+      keywords: [],
+      href: '#config',
+    },
+    {
+      id: 'prefix',
+      category: 'Navigation',
+      title: 'Config',
+      subtitle: 'Exact / prefix match',
+      icon: '~',
+      keywords: [],
+      href: '#config',
+    },
+    {
+      id: 'slot-1',
+      category: 'Slots',
+      title: 'mac-worker-2',
+      subtitle: 'mini · farmslot · feat/ux',
+      icon: '#',
+      keywords: ['mini', 'farmslot', 'slot'],
+      href: '#slot/mac-worker-2',
+    },
+  ];
+
+  // Empty query returns all in original order
+  assert.deepEqual(
+    filterCommandPaletteItems(sample, '   ').map((i) => i.id),
+    ['sub', 'word', 'prefix', 'slot-1'],
+  );
+
+  // Prefix/exact > word-boundary > substring
+  assert.deepEqual(
+    filterCommandPaletteItems(sample, 'conf').map((i) => i.id),
+    ['prefix', 'word', 'sub'],
+  );
+
+  // Multi-token across title + subtitle/keywords
+  assert.deepEqual(
+    filterCommandPaletteItems(sample, 'mini worker').map((i) => i.id),
+    ['slot-1'],
+  );
+
+  // Non-matching token returns empty
+  assert.deepEqual(filterCommandPaletteItems(sample, 'mini nonexistent'), []);
+});
+
+test('clampPaletteActiveIndex clamps out-of-bounds indices when live list shrinks', () => {
+  assert.equal(clampPaletteActiveIndex(0, 0), -1);
+  assert.equal(clampPaletteActiveIndex(0, 4), -1);
+  assert.equal(clampPaletteActiveIndex(3, 5), 2);
+  assert.equal(clampPaletteActiveIndex(3, 3), 2);
+  assert.equal(clampPaletteActiveIndex(3, 1), 1);
+  assert.equal(clampPaletteActiveIndex(3, -2), 0);
+  assert.equal(clampPaletteActiveIndex(3, Number.NaN), 0);
+});
+
+test('stepPaletteIndex wraps cleanly across bounds and handles empty lists', () => {
+  assert.equal(stepPaletteIndex(0, 0, 1), -1);
+  assert.equal(stepPaletteIndex(0, -1, -1), -1);
+  assert.equal(stepPaletteIndex(4, 0, 1), 1);
+  assert.equal(stepPaletteIndex(4, 3, 1), 0);
+  assert.equal(stepPaletteIndex(4, 0, -1), 3);
+  assert.equal(stepPaletteIndex(4, -1, 1), 0);
+  assert.equal(stepPaletteIndex(4, -1, -1), 3);
+});

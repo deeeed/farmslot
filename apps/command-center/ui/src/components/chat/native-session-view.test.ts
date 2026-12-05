@@ -2361,3 +2361,103 @@ test('NativeSessionView renders mid-turn Queue/Steer/Stop parity, queued strip, 
   assert.equal(Reflect.get(view, 'model'), 'sonnet');
   assert.equal(Reflect.get(view, 'approvalMode'), 'ask');
 });
+
+test('Cmd+Shift+D toggles split drawer only on active visible non-compact NativeSessionView and stops propagation', () => {
+  const session: NativeSessionInfo = {
+    id: 'drawer-session-1',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'codex',
+    nativeSessionId: 'native-drawer-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    accountContextId: 'acct-1',
+    cwd: '/dev/farmslot',
+    executable: '/usr/local/bin/codex',
+    version: '1.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+
+  function makeView(compact: boolean, visible: boolean) {
+    const view = new NativeSessionView();
+    Object.assign(view, {
+      compact,
+      connected: true,
+      selectedId: session.id,
+      selectedNodeId: session.executionNodeId,
+      session,
+      sessions: [session],
+      workspace: false,
+      hidden: !visible,
+    });
+    Object.defineProperty(view, 'isConnected', { value: true, configurable: true });
+    Object.defineProperty(view, 'offsetParent', {
+      value: visible ? {} : null,
+      configurable: true,
+    });
+    Object.defineProperty(view, 'workspaceAllowed', { value: true, configurable: true });
+    return view;
+  }
+
+  function makeShortcutEvent() {
+    let defaultPrevented = false;
+    let stoppedImmediate = false;
+    return {
+      key: 'D',
+      metaKey: true,
+      shiftKey: true,
+      altKey: false,
+      ctrlKey: false,
+      get defaultPrevented() {
+        return defaultPrevented;
+      },
+      preventDefault() {
+        defaultPrevented = true;
+      },
+      stopImmediatePropagation() {
+        stoppedImmediate = true;
+      },
+      get stoppedImmediate() {
+        return stoppedImmediate;
+      },
+    };
+  }
+
+  // Compact view ignores Cmd+Shift+D
+  const compactView = makeView(true, true);
+  const compactEvt = makeShortcutEvent();
+  Reflect.get(compactView, 'onWindowKeyDown').call(compactView, compactEvt);
+  assert.equal(Reflect.get(compactView, 'workspace'), false);
+  assert.equal(compactEvt.defaultPrevented, false);
+
+  // Hidden view ignores Cmd+Shift+D
+  const hiddenView = makeView(false, false);
+  const hiddenEvt = makeShortcutEvent();
+  Reflect.get(hiddenView, 'onWindowKeyDown').call(hiddenView, hiddenEvt);
+  assert.equal(Reflect.get(hiddenView, 'workspace'), false);
+  assert.equal(hiddenEvt.defaultPrevented, false);
+
+  // Active visible non-compact view handles it, prevents default, and stops immediate propagation
+  const activeView = makeView(false, true);
+  const secondView = makeView(false, true);
+  const activeEvt = makeShortcutEvent();
+  Reflect.get(activeView, 'onWindowKeyDown').call(activeView, activeEvt);
+  assert.equal(Reflect.get(activeView, 'workspace'), true);
+  assert.equal(activeEvt.defaultPrevented, true);
+  assert.equal(activeEvt.stoppedImmediate, true);
+
+  // Already-prevented event is ignored by any subsequent view
+  Reflect.get(secondView, 'onWindowKeyDown').call(secondView, activeEvt);
+  assert.equal(Reflect.get(secondView, 'workspace'), false);
+});

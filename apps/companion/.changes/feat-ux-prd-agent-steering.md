@@ -1,0 +1,1 @@
+- Add one-thumb contextual quick-steer chips (`NativeQuickSteerBar`), a self-ticking live activity pill (`NativeLiveActivityPill`), and tactile voice dictation polish (tabular timer numerals, spring pressables with haptics, and hold-to-talk start) to Companion native conversations.

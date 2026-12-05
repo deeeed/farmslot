@@ -193,6 +193,11 @@ import {
 } from './native-session-observation.js';
 import { renderNativeSessionRequest } from './native-session-request.js';
 import {
+  buildNativeSessionSteerChips,
+  isSplitDrawerShortcutKey,
+  type NativeSessionSteerChip,
+} from './native-session-steer-model.js';
+import {
   isThinkingRowStreaming,
   isToolEntryInProgress,
   isToolRowLive,
@@ -2149,6 +2154,9 @@ ${JSON.stringify(
       this.customCwd = params.get('custom') === 'true';
     }
     document.addEventListener('fullscreenchange', this.fullscreenChanged);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', this.onWindowKeyDown);
+    }
     this.connected = Boolean(this.fixture) || gateway.connectionState === 'connected';
     if (!this.fixture) {
       this.ownerStop = subscribeResourceCache(() => {
@@ -2182,6 +2190,9 @@ ${JSON.stringify(
     this.removeEventListener('chat-open-file', this.openFile);
     clearTimeout(this.savedHistoryBoundary);
     document.removeEventListener('fullscreenchange', this.fullscreenChanged);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.onWindowKeyDown);
+    }
     this.revision++;
     clearTimeout(this.timer);
     this.globalStop?.();
@@ -2194,6 +2205,68 @@ ${JSON.stringify(
     this.revokeDraftPreviews(this.draftAttachments);
     this.revokeDraftPreviews(this.newSessionAttachments);
     this.revokeSentPreviews();
+  }
+
+  private isActiveShortcutTarget(event: KeyboardEvent): boolean {
+    if (!this.isConnected || this.hidden || this.compact) return false;
+    const composedTarget =
+      typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
+    if (typeof Node !== 'undefined' && composedTarget instanceof Node) {
+      if (this.contains(composedTarget) || this.renderRoot?.contains(composedTarget)) {
+        return true;
+      }
+      if (
+        typeof Element !== 'undefined' &&
+        composedTarget instanceof Element &&
+        composedTarget.closest('native-session-view:not([compact])')
+      ) {
+        return false;
+      }
+    }
+    if (this.offsetParent !== null) return true;
+    const rect = this.getBoundingClientRect?.();
+    return Boolean(rect && (rect.width > 0 || rect.height > 0));
+  }
+
+  private onWindowKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || !isSplitDrawerShortcutKey(event)) return;
+    if (!this.isActiveShortcutTarget(event)) return;
+    const session = this.session;
+    if (!session) return;
+    if (this.workspaceAllowed) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.workspace = !this.workspace;
+      return;
+    }
+    const sessionScope = `${session.executionNodeId}:${session.id}`;
+    const artifacts = this.cachedArtifacts(this.timeline(), sessionScope);
+    if (artifacts.length > 0 || this.artifactsDrawerOpen) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.artifactsDrawerOpen = !this.artifactsDrawerOpen;
+      if (this.artifactsDrawerOpen) this.contextPopoverOpen = false;
+    }
+  };
+
+  private applyQuickSteerChip(chip: NativeSessionSteerChip) {
+    this.draft = chip.prompt;
+    this.slashActiveIndex = 0;
+    this.slashDismissedDraft = '';
+    if (this.slashNotice) this.slashNotice = '';
+    if (this.selectedId) {
+      safeLsSet(this.sessionKey(`draft:${this.selectedId}`), this.draft);
+    }
+    void this.updateComplete.then(() => {
+      const textarea = this.renderRoot?.querySelector<HTMLTextAreaElement>(
+        '[data-testid="native-message"]',
+      );
+      if (textarea) {
+        textarea.focus();
+        const end = textarea.value.length;
+        textarea.setSelectionRange(end, end);
+      }
+    });
   }
 
   private revokeSentPreviews() {
@@ -4524,6 +4597,36 @@ ${JSON.stringify(
                       controller: this.voiceDictation,
                       target: 'draft',
                     })}
+                    ${(() => {
+                      const steerChips = buildNativeSessionSteerChips({
+                        busy: session.state === 'running',
+                        hasDraft: this.draft.trim().length > 0,
+                        contextFillPercent: contextFill?.fillPercent ?? null,
+                        disabled: !this.inputAllowed || !this.connected || this.busy,
+                        voiceActive: this.voiceDictation.active,
+                      });
+                      if (!steerChips.length) return nothing;
+                      return html`<div
+                        class="quick-steer-bar"
+                        role="toolbar"
+                        aria-label="Quick-steer prompts"
+                        data-testid="native-quick-steer-bar"
+                      >
+                        ${steerChips.map(
+                          (chip) =>
+                            html`<button
+                              type="button"
+                              class="quick-steer-chip"
+                              data-tone=${chip.tone}
+                              data-testid=${`native-quick-steer-chip-${chip.id}`}
+                              aria-label=${chip.ariaLabel}
+                              @click=${() => this.applyQuickSteerChip(chip)}
+                            >
+                              ${chip.label}
+                            </button>`,
+                        )}
+                      </div>`;
+                    })()}
                     <label
                       >Message<textarea
                         data-testid="native-message"

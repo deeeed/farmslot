@@ -1590,4 +1590,55 @@ export const nativeSessionStyles = css`
     flex-wrap: wrap;
     gap: 8px;
   }
+  .drawer-shortcut-kbd {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-family: ${unsafeCSS(fonts.mono)};
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .quick-steer-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 1px 0;
+  }
+  .quick-steer-chip {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  .quick-steer-chip:hover:not(:disabled) {
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .quick-steer-chip[data-tone='accent'] {
+    border-color: rgba(99, 102, 241, 0.5);
+    background: rgba(99, 102, 241, 0.14);
+    color: ${unsafeCSS(colors.accentHover)};
+  }
+  .quick-steer-chip[data-tone='warn'] {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: ${unsafeCSS(colors.statusWarn)};
+  }
 `;

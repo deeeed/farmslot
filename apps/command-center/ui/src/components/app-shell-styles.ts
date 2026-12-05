@@ -406,6 +406,60 @@ export function renderAppShellStyles(
         background: ${colors.bgCard};
         color: ${colors.textSecondary};
       }
+      farm-app .fa-palette-trigger {
+        width: ${sidebarExpanded ? 'auto' : '36px'};
+        height: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: ${sidebarExpanded ? 'flex-start' : 'center'};
+        gap: ${sidebarExpanded ? '7px' : '1px'};
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.03);
+        color: ${colors.textSecondary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        cursor: pointer;
+        border-radius: 7px;
+        padding: ${sidebarExpanded ? '0 10px' : '0'};
+        margin: ${sidebarExpanded ? '0 6px 6px' : '0 0 6px'};
+        white-space: nowrap;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          color 0.15s ease;
+      }
+      farm-app .fa-palette-trigger:hover {
+        background: ${colors.accent}1c;
+        border-color: ${colors.accent}66;
+        color: ${colors.textPrimary};
+      }
+      farm-app .fa-palette-trigger-icon {
+        color: ${colors.accent};
+        font-weight: 700;
+        font-size: 11px;
+      }
+      farm-app .fa-palette-trigger-label {
+        color: ${colors.textMuted};
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      farm-app .fa-palette-trigger-kbd {
+        margin-left: auto;
+        font-family: ${fonts.mono};
+        font-size: 9px;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05);
+        color: ${colors.textSecondary};
+      }
+      farm-app .fa-palette-trigger-compact-kbd {
+        font-size: 10px;
+        font-weight: 700;
+        color: ${colors.textSecondary};
+      }
       farm-app .fa-badge-count {
         position: absolute;
         top: 2px;
