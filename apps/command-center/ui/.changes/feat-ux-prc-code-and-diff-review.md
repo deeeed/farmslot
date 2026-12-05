@@ -1,0 +1,1 @@
+- Upgrade Command Center diff review with hunk and file keyboard navigation (`j`/`k` hunks, `s` split/unified, `n`/`p` files, `v` viewed with auto-advance), per-file viewed progress bar and checkmarks, auto-collapse for lockfiles/generated diffs, and inline line review notes with Markdown batch copy.

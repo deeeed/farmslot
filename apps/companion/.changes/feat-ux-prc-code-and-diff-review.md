@@ -1,0 +1,1 @@
+- Upgrade Companion diff review with per-file viewed checkmarks, reviewed progress pill with auto-advance, a searchable bottom file-switcher sheet (`DiffFileSheetModal`), automatic collapse for lockfiles/snapshots/generated files, and tap-a-line copy or Co-Pilot handoff (`Ask Agent`).

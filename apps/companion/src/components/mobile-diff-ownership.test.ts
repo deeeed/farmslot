@@ -30,6 +30,8 @@ mock.module('react-native', {
   namedExports: {
     Platform: { OS: 'android' },
     StatusBar: { currentHeight: 0 },
+    KeyboardAvoidingView: primitive('div'),
+    Modal: primitive('div'),
     View: primitive('div'),
     Text: primitive('span'),
     TextInput: () => null,
@@ -38,9 +40,15 @@ mock.module('react-native', {
       if (props.onPress) buttons.push({ label: text(props.children), press: props.onPress });
       return React.createElement('button', null, props.children);
     },
-    StyleSheet: { create: (value: unknown) => value },
+    StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width: 400, height: 800 }),
   },
+});
+mock.module('expo-clipboard', {
+  namedExports: { setStringAsync: async () => true },
+});
+mock.module('../lib/haptics', {
+  namedExports: { triggerSelectionHaptic: () => undefined, triggerImpactLight: () => undefined },
 });
 mock.module('react-native-safe-area-context', {
   namedExports: { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
