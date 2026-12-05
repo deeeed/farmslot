@@ -8,6 +8,7 @@ import type { ResourceQueryState } from '@farmslot/protocol/client-cache';
 
 import { copilotStatusLine, copilotTerminalNotice } from '../features/copilot/copilot-status';
 import { type GlobalFilters, normalizeFilters } from '../store/filters';
+import type { ResolvedWatchlistItem } from '../store/watchlist-model';
 
 import type { LabelledReadObservation } from './resource-read-status';
 import type { TmuxWorkerListItem } from './tmux-workers';
@@ -31,6 +32,7 @@ export type SessionListItem =
   | { type: 'native-header'; count: number }
   | { type: 'native-session'; session: NativeSessionInfo }
   | { type: 'watch-header'; count: number }
+  | { type: 'orchestrator-watch'; entry: ResolvedWatchlistItem }
   | { type: 'watch-entry'; entry: TmuxWorkerWatchEntry }
   | TmuxWorkerListItem;
 
@@ -236,12 +238,30 @@ export function buildSessionListItems(params: {
   copilotCard: CopilotCardModel;
   nativeSessions: readonly NativeSessionInfo[];
   closedNativeCount?: number;
+  orchestratorWatchItems?: readonly ResolvedWatchlistItem[];
   watchEntries: readonly TmuxWorkerWatchEntry[];
   workerRows: readonly TmuxWorkerListItem[];
 }): SessionListItem[] {
   const items: SessionListItem[] = [];
   if (params.transportFilter !== 'tmux') {
     items.push({ type: 'copilot-pinned', card: params.copilotCard });
+  }
+
+  const visibleOrchestratorWatch =
+    params.transportFilter === 'tmux' ? [] : (params.orchestratorWatchItems ?? []);
+  const visibleTmuxWatch = params.transportFilter === 'native' ? [] : params.watchEntries;
+  const totalWatchCount = visibleOrchestratorWatch.length + visibleTmuxWatch.length;
+  if (totalWatchCount > 0) {
+    items.push({ type: 'watch-header', count: totalWatchCount });
+    for (const entry of visibleOrchestratorWatch) {
+      items.push({ type: 'orchestrator-watch', entry });
+    }
+    for (const entry of visibleTmuxWatch) {
+      items.push({ type: 'watch-entry', entry });
+    }
+  }
+
+  if (params.transportFilter !== 'tmux') {
     if (
       params.nativeSessions.length > 0 ||
       (params.closedNativeCount ?? 0) > 0 ||
@@ -254,12 +274,6 @@ export function buildSessionListItems(params: {
     }
   }
   if (params.transportFilter !== 'native') {
-    if (params.watchEntries.length > 0) {
-      items.push({ type: 'watch-header', count: params.watchEntries.length });
-      for (const entry of params.watchEntries) {
-        items.push({ type: 'watch-entry', entry });
-      }
-    }
     items.push(...params.workerRows);
   }
   return items;

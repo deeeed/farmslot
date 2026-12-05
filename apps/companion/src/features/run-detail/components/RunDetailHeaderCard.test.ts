@@ -88,6 +88,8 @@ test('the header card keys no two siblings alike, with and without a title', asy
       row,
       ticketsDisabled: false,
       onOpenTerminal: () => undefined,
+      watched: true,
+      onToggleWatch: () => undefined,
     });
     assert.deepEqual(duplicateSiblingKeys(card), [], `summary ${JSON.stringify(summary)}`);
     // The ticket editor still resets its draft per run, as before the header moved here.

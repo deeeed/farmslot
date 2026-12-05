@@ -62,6 +62,7 @@ function makeActiveModel(overrides: Partial<UnifiedSlotHudModel> = {}): UnifiedS
     hasEvidence: true,
     availableModes: { native: true, terminal: true },
     defaultConversationMode: 'native',
+    defaultViewMode: 'timeline',
     nativeTarget: null,
     availableSheetTabs: ['evidence', 'diff', 'files', 'timeline', 'slot-controls'],
     defaultSheetTab: 'evidence',
@@ -232,4 +233,35 @@ test('SlotRunHud shows 1-tap Screen capture pill on live slots and hides it on p
     }),
   );
   assert.doesNotMatch(historicalMarkup, /companion-slot-hud-capture/);
+});
+
+test('SlotRunHud renders 1-tap Watch toggle button in active run HUD', async () => {
+  pressHandlers.clear();
+  let toggles = 0;
+  const { SlotRunHud } = await import('./SlotRunHud');
+
+  const unwatched = renderToStaticMarkup(
+    React.createElement(SlotRunHud, {
+      model: makeActiveModel(),
+      onOpenInspector: () => undefined,
+      watched: false,
+      onToggleWatch: () => {
+        toggles += 1;
+      },
+    }),
+  );
+  assert.match(unwatched, /data-testid="companion-slot-hud-watch"/);
+  assert.match(unwatched, /data-icon="star-outline"/);
+  pressHandlers.get('companion-slot-hud-watch')?.();
+  assert.equal(toggles, 1);
+
+  const watchedMarkup = renderToStaticMarkup(
+    React.createElement(SlotRunHud, {
+      model: makeActiveModel(),
+      onOpenInspector: () => undefined,
+      watched: true,
+      onToggleWatch: () => undefined,
+    }),
+  );
+  assert.match(watchedMarkup, /data-icon="star"/);
 });

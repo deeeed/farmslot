@@ -81,6 +81,8 @@ import {
 import { useConnectionStore } from '../../store/connection';
 import { useFleetStore } from '../../store/fleet';
 import { heldConnectionCurrent } from '../../store/held-connection';
+import { useWatchlistStore } from '../../store/watchlist';
+import { isRunInWatchlist } from '../../store/watchlist-model';
 import DecisionDetailScreen from '../decision-workspace/DecisionWorkspaceScreen';
 import { GateReviewEntryCard } from '../gate-review/components/gate-review-panels';
 import { NativeWorkerLinks } from '../native-conversation/components/NativeWorkerLinks';
@@ -156,6 +158,8 @@ export default function RunDetailScreen() {
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
   const fleetSlots = useFleetStore((s) => s.fleet?.slots);
+  const watchlistItems = useWatchlistStore((s) => s.items);
+  const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
   const profileId = useConnectionStore((s) => s.activeProfileId);
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const requestedRecipeRunId = Array.isArray(recipeRun)
@@ -549,6 +553,19 @@ export default function RunDetailScreen() {
       }
     : undefined;
 
+  const watchedRunId = run?.id ?? row?.id ?? resolvedRunId;
+  const isRunWatched = watchedRunId ? isRunInWatchlist(watchlistItems, watchedRunId) : false;
+  const handleToggleRunWatch = useCallback(() => {
+    const target = run ?? row;
+    if (!target) return;
+    toggleRunWatch({
+      runId: target.id,
+      slotId: target.slotId,
+      title: target.ticketOrPr?.trim() || target.summary?.trim() || target.id,
+      project: target.project,
+    });
+  }, [row, run, toggleRunWatch]);
+
   // No run.get yet: the list row paints the header card at once; the sections wait for the
   // detail. The loaded screen renders the same card, so nothing in it moves when run.get lands.
   if (!run && row) {
@@ -567,6 +584,8 @@ export default function RunDetailScreen() {
             ticketsDisabled
             onSaveTickets={saveLinkedTickets}
             onOpenTerminal={openTerminal}
+            watched={isRunWatched}
+            onToggleWatch={handleToggleRunWatch}
           />
           <RunDetailSkeleton
             error={
@@ -746,6 +765,8 @@ export default function RunDetailScreen() {
           ticketsDisabled={runObservation.status !== 'ready' || connectionStatus !== 'connected'}
           onSaveTickets={saveLinkedTickets}
           onOpenTerminal={openTerminal}
+          watched={isRunWatched}
+          onToggleWatch={handleToggleRunWatch}
           onCaptureScreen={
             liveCaptureAnnotator.canCapture && connectionStatus === 'connected'
               ? () => void liveCaptureAnnotator.captureNow()

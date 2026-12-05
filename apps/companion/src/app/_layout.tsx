@@ -39,6 +39,7 @@ import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { useAttentionPrefsStore } from '../store/attention-prefs';
 import { useConnectionStore } from '../store/connection';
 import { useTerminalPrefsStore } from '../store/terminal-prefs';
+import { useWatchlistStore } from '../store/watchlist';
 
 export default function RootLayout() {
   return (
@@ -61,6 +62,7 @@ function CompanionRootLayout() {
   const farm = isStoreScreenshotMode || renderAccess === 'farm';
   const initTerminalPrefs = useTerminalPrefsStore((s) => s.init);
   const initAttentionPrefs = useAttentionPrefsStore((s) => s.init);
+  const hydrateWatchlist = useWatchlistStore((s) => s.hydrate);
 
   useEffect(() => {
     const stopResourceCache = isStoreScreenshotMode ? () => {} : initializeNativeResourceCache();
@@ -72,11 +74,12 @@ function CompanionRootLayout() {
     }
     void initTerminalPrefs();
     void initAttentionPrefs();
+    void hydrateWatchlist();
     return () => {
       stopRunCollections();
       stopResourceCache();
     };
-  }, [init, initAttentionPrefs, initTerminalPrefs]);
+  }, [hydrateWatchlist, init, initAttentionPrefs, initTerminalPrefs]);
 
   useEffect(() => {
     if (

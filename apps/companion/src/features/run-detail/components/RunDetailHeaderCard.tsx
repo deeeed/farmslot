@@ -52,6 +52,8 @@ export function RunDetailHeaderCard({
   onOpenTerminal,
   onCaptureScreen,
   capturingScreen = false,
+  watched = false,
+  onToggleWatch,
   onAskCopilot,
   onArchive,
   archiving = false,
@@ -63,6 +65,8 @@ export function RunDetailHeaderCard({
   onOpenTerminal: () => void;
   onCaptureScreen?: () => void;
   capturingScreen?: boolean;
+  watched?: boolean;
+  onToggleWatch?: () => void;
   onAskCopilot?: () => void;
   onArchive?: () => void;
   archiving?: boolean;
@@ -84,8 +88,22 @@ export function RunDetailHeaderCard({
         }
       />
       <RunDetailTerminalTile header={header} onPress={onOpenTerminal} />
-      {onCaptureScreen || onAskCopilot || onArchive ? (
+      {onToggleWatch || onCaptureScreen || onAskCopilot || onArchive ? (
         <View style={styles.headerActionsRow}>
+          {onToggleWatch ? (
+            <Pressable
+              testID="companion-run-watch-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ selected: watched }}
+              accessibilityLabel={watched ? 'Unpin run from watchlist' : 'Pin run to watchlist'}
+              style={[styles.watchButton, watched && styles.watchButtonActive]}
+              onPress={onToggleWatch}
+            >
+              <Text style={[styles.watchButtonText, watched && styles.watchButtonTextActive]}>
+                {watched ? '★ Watching' : '☆ Watch'}
+              </Text>
+            </Pressable>
+          ) : null}
           {onCaptureScreen ? (
             <Pressable
               testID="companion-run-capture-screen"

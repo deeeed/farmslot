@@ -12,14 +12,17 @@ import type {
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 
 import {
+  availableSlotWorkspaceViewModes,
   buildUnifiedSlotHudModel,
   deriveSlotBlockedAlert,
   formatRecordedRunSpend,
   hasDirectWorkerNativeTarget,
   mergeSlotInspectorArtifacts,
+  parseSlotWorkspaceModeParam,
   resolveRunCardHref,
   resolveSlotConversationMode,
   resolveSlotExecutionNodeId,
+  resolveSlotWorkspaceViewMode,
 } from './unified-slot-hud-model';
 
 function makeSlot(overrides: Partial<SlotStatus> = {}): SlotStatus {
@@ -537,5 +540,104 @@ test('resolveRunCardHref opens unified slot view for active slot-bound runs and 
         recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
       },
     },
+  );
+});
+
+test('3-way view mode defaults active runs to timeline, honors explicit chat/native/terminal route params, and preserves idle defaults', () => {
+  assert.equal(parseSlotWorkspaceModeParam('timeline'), 'timeline');
+  assert.equal(parseSlotWorkspaceModeParam('chat'), 'native');
+  assert.equal(parseSlotWorkspaceModeParam('native'), 'native');
+  assert.equal(parseSlotWorkspaceModeParam('terminal'), 'terminal');
+  assert.equal(parseSlotWorkspaceModeParam(['CHAT', 'timeline']), 'native');
+  assert.equal(parseSlotWorkspaceModeParam('unknown'), null);
+  assert.equal(parseSlotWorkspaceModeParam(undefined), null);
+
+  const activeWithNative = buildUnifiedSlotHudModel({
+    slotId: 'macwork-ff-1',
+    slot: makeSlot({ currentRunId: 'run-42', lifecycle: 'busy' }),
+    run: makeRun({
+      transport: 'native',
+      agentContexts: [
+        {
+          id: 'ctx-1',
+          runId: 'run-42',
+          slotId: 'macwork-ff-1',
+          role: 'primary',
+          label: 'Primary Worker',
+          status: 'working',
+          nativeSession: {
+            sessionId: 'sess-1',
+            executionNodeId: 'macwork',
+            leaseId: 'lease-1',
+            commandId: 'cmd-1',
+            generation: 'gen-1',
+            ownerPrincipalId: 'owner-1',
+            acceptedAt: '2026-12-03T08:00:02.000Z',
+          },
+        },
+      ],
+    }),
+    boundRunId: 'run-42',
+  });
+
+  assert.equal(activeWithNative.defaultViewMode, 'timeline');
+  assert.deepEqual(availableSlotWorkspaceViewModes(activeWithNative), [
+    'timeline',
+    'native',
+    'terminal',
+  ]);
+  assert.equal(resolveSlotWorkspaceViewMode(activeWithNative), 'timeline');
+  assert.equal(resolveSlotWorkspaceViewMode(activeWithNative, { routeMode: 'chat' }), 'native');
+  assert.equal(resolveSlotWorkspaceViewMode(activeWithNative, { routeMode: 'native' }), 'native');
+  assert.equal(
+    resolveSlotWorkspaceViewMode(activeWithNative, { routeMode: 'terminal' }),
+    'terminal',
+  );
+  // Explicit user tap preference overrides incoming routeMode.
+  assert.equal(
+    resolveSlotWorkspaceViewMode(activeWithNative, {
+      routeMode: 'chat',
+      preference: 'timeline',
+    }),
+    'timeline',
+  );
+
+  // Active tmux-only run (no native session) omits Chat from mode list and falls back to timeline if mode=chat.
+  const activeTmuxOnly = buildUnifiedSlotHudModel({
+    slotId: 'macwork-ff-1',
+    slot: makeSlot({ currentRunId: 'run-42', lifecycle: 'busy' }),
+    run: makeRun({ transport: 'tmux', agentContexts: [] }),
+    boundRunId: 'run-42',
+  });
+  assert.equal(activeTmuxOnly.defaultViewMode, 'timeline');
+  assert.deepEqual(availableSlotWorkspaceViewModes(activeTmuxOnly), ['timeline', 'terminal']);
+  assert.equal(resolveSlotWorkspaceViewMode(activeTmuxOnly, { routeMode: 'chat' }), 'timeline');
+  assert.equal(resolveSlotWorkspaceViewMode(activeTmuxOnly, { routeMode: 'terminal' }), 'terminal');
+
+  // Idle slot with standalone native session defaults to native, and never selects timeline.
+  const idleWithNative = buildUnifiedSlotHudModel({
+    slotId: 'macwork-ff-1',
+    slot: makeSlot({ currentRunId: null, lifecycle: 'ready' }),
+    run: null,
+    boundRunId: null,
+    standaloneSessions: [makeNativeSession()],
+  });
+  assert.equal(idleWithNative.defaultViewMode, 'native');
+  assert.deepEqual(availableSlotWorkspaceViewModes(idleWithNative), ['native', 'terminal']);
+  assert.equal(resolveSlotWorkspaceViewMode(idleWithNative, { routeMode: 'timeline' }), 'native');
+  assert.equal(resolveSlotWorkspaceViewMode(idleWithNative, { routeMode: 'terminal' }), 'terminal');
+
+  // Idle slot without native session defaults to terminal.
+  const idleTerminalOnly = buildUnifiedSlotHudModel({
+    slotId: 'macwork-ff-1',
+    slot: makeSlot({ currentRunId: null, lifecycle: 'ready' }),
+    run: null,
+    boundRunId: null,
+  });
+  assert.equal(idleTerminalOnly.defaultViewMode, 'terminal');
+  assert.deepEqual(availableSlotWorkspaceViewModes(idleTerminalOnly), ['terminal']);
+  assert.equal(
+    resolveSlotWorkspaceViewMode(idleTerminalOnly, { routeMode: 'chat', preference: 'timeline' }),
+    'terminal',
   );
 });

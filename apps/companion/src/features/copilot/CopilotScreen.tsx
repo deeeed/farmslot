@@ -145,6 +145,7 @@ export function CopilotScreen({
         ) : null}
         <NativeConversation
           embedded
+          hideWatchToggle
           params={{
             sessionId: native.sessionId,
             executionNodeId: native.executionNodeId,

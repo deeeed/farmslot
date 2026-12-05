@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  type GestureResponderEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,6 +30,7 @@ import {
   extractRunArtifactManifest,
   groupRunsByFamily,
   isEvalRun,
+  isTerminalRunStatus,
   normalizeRunTags,
   productFamiliesFirst,
   type RunFamilyGroup,
@@ -66,6 +68,7 @@ import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import type { SegmentedControlOption } from '../../components/ui/segmented-control-model';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { useViewChoice, withViewState } from '../../components/view-state';
+import { WatchlistQuickRail } from '../../components/WatchlistQuickRail';
 import { useSharedViewSelection } from '../../features/quick-actions/QuickActionsProvider';
 import { resolveRunCardHref } from '../../features/slot-workspace/unified-slot-hud-model';
 import { useShownMarker } from '../../hooks/useShownMarker';
@@ -77,7 +80,7 @@ import {
   groupVisualArtifactPairs,
 } from '../../lib/artifact-url';
 import { currentFarmConnection } from '../../lib/connection-authority';
-import { triggerImpactLight } from '../../lib/haptics';
+import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
 import { filterRunsByQuery } from '../../lib/list-search-filter';
 import {
   archiveCompanionRun,
@@ -108,6 +111,12 @@ import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunFilterStore } from '../../store/run-filters';
 import { useRunStore } from '../../store/runs';
+import { useWatchlistStore } from '../../store/watchlist';
+import {
+  isRunInWatchlist,
+  resolveWatchlistItems,
+  type WatchlistDestinationHref,
+} from '../../store/watchlist-model';
 
 const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 const RUNS_TAB_FIELD = viewChoiceField<'active' | 'all'>('runsTab', 'active', ['active', 'all']);
@@ -198,6 +207,8 @@ const RunCard = React.memo(function RunCard({
   artifactAuthHeaders,
   canArchive,
   archiving,
+  watched,
+  onToggleWatch,
   onArchive,
 }: {
   run: RunListRow;
@@ -209,6 +220,8 @@ const RunCard = React.memo(function RunCard({
   artifactAuthHeaders: ArtifactHttpHeaders;
   canArchive: boolean;
   archiving: boolean;
+  watched: boolean;
+  onToggleWatch: (run: RunListRow, event: GestureResponderEvent) => void;
   onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
@@ -216,6 +229,7 @@ const RunCard = React.memo(function RunCard({
   const statusColor = companionRunStatusColor(run);
   const statusLabel = companionRunStatusLabel(run);
   const isWorkingRun = deriveRunLifecycleView(run).tone === 'running';
+  const showWatchButton = !isTerminalRunStatus(run.status) || watched;
   const visualPairSummary = useMemo(
     () =>
       groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
@@ -325,9 +339,30 @@ const RunCard = React.memo(function RunCard({
             </View>
           ) : null}
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: statusColor + '28' }]}>
-          {isWorkingRun ? <LivePulseDot color={statusColor} active size={6} /> : null}
-          <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
+        <View style={styles.statusCluster}>
+          {showWatchButton ? (
+            <Pressable
+              testID={`companion-run-watch-${run.id}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: watched }}
+              accessibilityLabel={
+                watched
+                  ? `Unpin run ${run.ticketOrPr} from watchlist`
+                  : `Pin run ${run.ticketOrPr} to watchlist`
+              }
+              hitSlop={8}
+              style={[styles.runWatchButton, watched && styles.runWatchButtonActive]}
+              onPress={(event) => onToggleWatch(run, event)}
+            >
+              <Text style={[styles.runWatchText, watched && styles.runWatchTextActive]}>
+                {watched ? '★' : '☆'}
+              </Text>
+            </Pressable>
+          ) : null}
+          <View style={[styles.statusBadge, { backgroundColor: statusColor + '28' }]}>
+            {isWorkingRun ? <LivePulseDot color={statusColor} active size={6} /> : null}
+            <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
+          </View>
         </View>
       </View>
       <RunLinkedTickets key={run.id} run={run} compact />
@@ -856,7 +891,12 @@ function RunsScreen() {
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
   // Slot status changes many times a minute; the list only needs which machine holds each slot.
+  const fleetSlots = useFleetStore((s) => s.fleet?.slots);
   const slotMachines = useFleetStore(useShallow((s) => slotMachineMap(s.fleet?.slots ?? [])));
+  const watchlistItems = useWatchlistStore((s) => s.items);
+  const watchlistStorageError = useWatchlistStore((s) => s.storageError);
+  const toggleRunWatch = useWatchlistStore((s) => s.toggleRunWatch);
+  const removeWatchItem = useWatchlistStore((s) => s.removeItem);
   const runFilters = useRunFilterStore((s) => s.filters);
   const runFilterCount = useRunFilterStore((s) => s.activeCount)();
   const initRunFilters = useRunFilterStore((s) => s.init);
@@ -1020,6 +1060,40 @@ function RunsScreen() {
     visibleRuns.length,
   ]);
 
+  const resolvedWatchlist = useMemo(
+    () =>
+      resolveWatchlistItems(watchlistItems, {
+        runs,
+        slots: fleetSlots,
+      }),
+    [fleetSlots, runs, watchlistItems],
+  );
+  const watchlistExtraKey = useMemo(
+    () => watchlistItems.map((item) => item.id).join(','),
+    [watchlistItems],
+  );
+
+  const handleOpenWatchlistItem = useCallback(
+    (href: WatchlistDestinationHref) => {
+      router.push(href);
+    },
+    [router],
+  );
+
+  const handleToggleRunCardWatch = useCallback(
+    (run: RunListRow, event: GestureResponderEvent) => {
+      event.stopPropagation();
+      triggerSelectionHaptic();
+      toggleRunWatch({
+        runId: run.id,
+        slotId: run.slotId,
+        title: run.ticketOrPr?.trim() || run.summary?.trim() || run.id,
+        project: run.project,
+      });
+    },
+    [toggleRunWatch],
+  );
+
   const runScopeControls = (
     <View style={styles.scopeBarWrap}>
       <View style={styles.scopeBar}>
@@ -1097,9 +1171,10 @@ function RunsScreen() {
     [archiveRun],
   );
 
+  const listExtraData = `${archivingRunId ?? ''}|${watchlistExtraKey}`;
+
   const renderRow = useCallback(
-    ({ item, extraData }: ListRenderItemInfo<RunsListRow>) => {
-      const currentArchivingId = typeof extraData === 'string' ? extraData : null;
+    ({ item }: ListRenderItemInfo<RunsListRow>) => {
       return item.kind === 'family' ? (
         <FamilyHeader
           group={item.group}
@@ -1116,18 +1191,38 @@ function RunsScreen() {
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           canArchive={canArchiveCompanionRun(item.run, runsActionable)}
-          archiving={currentArchivingId === item.run.id}
+          archiving={archivingRunId === item.run.id}
+          watched={isRunInWatchlist(watchlistItems, item.run.id)}
+          onToggleWatch={handleToggleRunCardWatch}
           onArchive={confirmArchiveRun}
         />
       );
     },
-    [artifactAuthHeaders, confirmArchiveRun, gatewayUrl, runsActionable],
+    [
+      archivingRunId,
+      artifactAuthHeaders,
+      confirmArchiveRun,
+      gatewayUrl,
+      handleToggleRunCardWatch,
+      runsActionable,
+      watchlistItems,
+    ],
   );
 
   const listHeader = useMemo(
     () => (
       <View>
         {showScopeBar ? <View style={{ height: measuredSubBarHeight }} /> : null}
+        {resolvedWatchlist.length > 0 || watchlistStorageError ? (
+          <View style={styles.watchlistHeaderRail}>
+            <WatchlistQuickRail
+              items={resolvedWatchlist}
+              storageError={watchlistStorageError}
+              onPressItem={handleOpenWatchlistItem}
+              onRemoveItem={removeWatchItem}
+            />
+          </View>
+        ) : null}
         <CollapsibleLargeTitle
           title={showAllRuns ? 'Review history' : 'Review'}
           subtitle={scopeSummary}
@@ -1135,7 +1230,17 @@ function RunsScreen() {
         />
       </View>
     ),
-    [measuredSubBarHeight, scopeSummary, scrollY, showAllRuns, showScopeBar],
+    [
+      handleOpenWatchlistItem,
+      measuredSubBarHeight,
+      removeWatchItem,
+      resolvedWatchlist,
+      scopeSummary,
+      scrollY,
+      showAllRuns,
+      showScopeBar,
+      watchlistStorageError,
+    ],
   );
 
   return (
@@ -1170,6 +1275,16 @@ function RunsScreen() {
           >
             {runScopeControls}
           </CollapsibleSubBar>
+        ) : null}
+        {runRows.length === 0 && (resolvedWatchlist.length > 0 || watchlistStorageError) ? (
+          <View style={styles.watchlistEmptyRail}>
+            <WatchlistQuickRail
+              items={resolvedWatchlist}
+              storageError={watchlistStorageError}
+              onPressItem={handleOpenWatchlistItem}
+              onRemoveItem={removeWatchItem}
+            />
+          </View>
         ) : null}
         {runRows.length === 0 ? (
           status === 'connected' && runsSyncMessage ? (
@@ -1219,7 +1334,7 @@ function RunsScreen() {
             <AnimatedRunsList
               ref={listRef}
               data={shownRows}
-              extraData={archivingRunId}
+              extraData={listExtraData}
               getItemType={(item) =>
                 item.kind === 'family'
                   ? 'family'
@@ -1323,6 +1438,14 @@ const styles = StyleSheet.create({
   scopeBarWrap: {
     gap: spacing.sm,
     paddingBottom: spacing.sm + 2,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+  },
+  watchlistHeaderRail: {
+    paddingBottom: spacing.xs,
+    paddingTop: spacing.sm,
+  },
+  watchlistEmptyRail: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
   },
@@ -1692,6 +1815,35 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  statusCluster: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: spacing.xs + 2,
+  },
+  runWatchButton: {
+    alignItems: 'center',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    height: 24,
+    justifyContent: 'center',
+    width: 24,
+  },
+  runWatchButtonActive: {
+    backgroundColor: colors.statusWarn + '20',
+    borderColor: colors.statusWarn + '88',
+  },
+  runWatchText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
+  runWatchTextActive: {
+    color: colors.statusWarn,
+  },
   flowBadge: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.sm },
   statusBadge: {
     alignItems: 'center',

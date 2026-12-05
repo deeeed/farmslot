@@ -40,6 +40,8 @@ import {
 
 export type SlotConversationMode = 'native' | 'terminal';
 export type SlotConversationModePreference = 'auto' | SlotConversationMode;
+export type SlotWorkspaceViewMode = 'timeline' | 'native' | 'terminal';
+export type SlotWorkspaceViewModePreference = 'auto' | SlotWorkspaceViewMode;
 
 export type SlotInspectorTab =
   | 'evidence'
@@ -100,6 +102,7 @@ export interface UnifiedSlotHudModel {
     terminal: boolean;
   };
   defaultConversationMode: SlotConversationMode;
+  defaultViewMode: SlotWorkspaceViewMode;
   nativeTarget: UnifiedSlotNativeTarget | null;
   availableSheetTabs: SlotInspectorTab[];
   defaultSheetTab: SlotInspectorTab;
@@ -683,6 +686,7 @@ export function buildUnifiedSlotHudModel(input: BuildUnifiedSlotHudInput): Unifi
       hasEvidence,
       availableModes,
       defaultConversationMode,
+      defaultViewMode: defaultConversationMode,
       nativeTarget,
       availableSheetTabs,
       defaultSheetTab: hasEvidence ? 'evidence' : historicalRun ? 'timeline' : 'slot-controls',
@@ -717,6 +721,7 @@ export function buildUnifiedSlotHudModel(input: BuildUnifiedSlotHudInput): Unifi
       hasEvidence,
       availableModes,
       defaultConversationMode,
+      defaultViewMode: defaultConversationMode,
       nativeTarget,
       availableSheetTabs,
       defaultSheetTab: 'slot-controls',
@@ -767,6 +772,7 @@ export function buildUnifiedSlotHudModel(input: BuildUnifiedSlotHudInput): Unifi
     hasEvidence,
     availableModes,
     defaultConversationMode,
+    defaultViewMode: 'timeline',
     nativeTarget,
     availableSheetTabs,
     defaultSheetTab,
@@ -783,6 +789,69 @@ export function resolveSlotConversationMode(
   if (override === 'native' && model.availableModes.native) return 'native';
   if (override === 'terminal' && model.availableModes.terminal) return 'terminal';
   return model.defaultConversationMode;
+}
+
+/**
+ * Normalize an optional route `mode` query param (`timeline`, `chat`, `native`, `terminal`).
+ */
+export function parseSlotWorkspaceModeParam(
+  raw: string | string[] | null | undefined,
+): SlotWorkspaceViewMode | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  const normalized = first?.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'timeline') return 'timeline';
+  if (normalized === 'chat' || normalized === 'native') return 'native';
+  if (normalized === 'terminal') return 'terminal';
+  return null;
+}
+
+/**
+ * List the available view modes in header display order: Timeline | Chat | Terminal.
+ */
+export function availableSlotWorkspaceViewModes(
+  model: Pick<UnifiedSlotHudModel, 'mode' | 'availableModes'>,
+): SlotWorkspaceViewMode[] {
+  const modes: SlotWorkspaceViewMode[] = [];
+  if (model.mode === 'active') modes.push('timeline');
+  if (model.availableModes.native) modes.push('native');
+  if (model.availableModes.terminal) modes.push('terminal');
+  return modes;
+}
+
+function isViewModeAvailable(
+  model: Pick<UnifiedSlotHudModel, 'mode' | 'availableModes'>,
+  candidate: SlotWorkspaceViewMode,
+): boolean {
+  if (candidate === 'timeline') return model.mode === 'active';
+  if (candidate === 'native') return model.availableModes.native;
+  return model.availableModes.terminal;
+}
+
+/**
+ * Resolve the active 3-way SlotWorkspace view mode (`timeline` | `native` | `terminal`):
+ * 1. Explicit user tap preference (`preference` !== `'auto'`) when available.
+ * 2. Explicit route `mode` query param (`?mode=chat`, `?mode=native`, `?mode=terminal`, `?mode=timeline`) when available.
+ * 3. Default: `'timeline'` for active runs; `'native'` (if available) else `'terminal'` for idle slots.
+ */
+export function resolveSlotWorkspaceViewMode(
+  model: Pick<UnifiedSlotHudModel, 'mode' | 'availableModes' | 'defaultViewMode'>,
+  options?: {
+    routeMode?: string | string[] | null;
+    preference?: SlotWorkspaceViewModePreference | null;
+  },
+): SlotWorkspaceViewMode {
+  const preference = options?.preference;
+  if (preference && preference !== 'auto' && isViewModeAvailable(model, preference)) {
+    return preference;
+  }
+
+  const parsedRouteMode = parseSlotWorkspaceModeParam(options?.routeMode);
+  if (parsedRouteMode && isViewModeAvailable(model, parsedRouteMode)) {
+    return parsedRouteMode;
+  }
+
+  return model.defaultViewMode;
 }
 
 /**

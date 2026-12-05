@@ -481,3 +481,96 @@ test('buildSessionReadObservations merges active session observations into one l
     ['workers'],
   );
 });
+
+test('buildSessionListItems places unified Watchlist (runs + native + tmux) directly beneath Co-Pilot', () => {
+  const copilotCard = buildCopilotCardModel(makeCopilotRuntime(), true, false);
+  const nativeSessions = [makeNativeSession('native-1')];
+  const orchestratorWatchItems = [
+    {
+      item: {
+        kind: 'run' as const,
+        id: 'run:run-42',
+        runId: 'run-42',
+        slotId: 'macwork-ff-1',
+        title: 'PR #128',
+        addedAt: '2026-12-05T10:00:00.000Z',
+      },
+      title: 'PR #128',
+      subtitle: 'macwork-ff-1 · Monitoring',
+      live: true,
+      pulsing: true,
+      statusLabel: 'Monitoring',
+      statusTone: 'running' as const,
+      talkHref: {
+        pathname: '/workspace/slot/[slotId]/slot' as const,
+        params: {
+          slotId: 'macwork-ff-1',
+          runId: 'run-42',
+          recipeRun: 'decision-evidence',
+          mode: 'chat' as const,
+        },
+      },
+    },
+  ];
+  const watchEntries: TmuxWorkerWatchEntry[] = [
+    {
+      id: 'tmux-1',
+      live: true,
+      ref: { nodeId: 'macwork', session: 'dev', target: '%1' },
+      item: {
+        id: 'tmux-1',
+        nodeId: 'macwork',
+        target: '%1',
+        ref: { nodeId: 'macwork', session: 'dev', target: '%1' },
+      },
+    } as TmuxWorkerWatchEntry,
+  ];
+
+  const allItems = buildSessionListItems({
+    transportFilter: 'all',
+    copilotCard,
+    nativeSessions,
+    orchestratorWatchItems,
+    watchEntries,
+    workerRows: [],
+  });
+  assert.deepEqual(
+    allItems.map((item) => item.type),
+    [
+      'copilot-pinned',
+      'watch-header',
+      'orchestrator-watch',
+      'watch-entry',
+      'native-header',
+      'native-session',
+    ],
+  );
+  const header = allItems.find((item) => item.type === 'watch-header');
+  assert.equal(header?.type === 'watch-header' ? header.count : 0, 2);
+
+  const nativeItems = buildSessionListItems({
+    transportFilter: 'native',
+    copilotCard,
+    nativeSessions,
+    orchestratorWatchItems,
+    watchEntries,
+    workerRows: [],
+  });
+  assert.deepEqual(
+    nativeItems.map((item) => item.type),
+    ['copilot-pinned', 'watch-header', 'orchestrator-watch', 'native-header', 'native-session'],
+  );
+
+  const tmuxItems = buildSessionListItems({
+    transportFilter: 'tmux',
+    copilotCard,
+    nativeSessions,
+    orchestratorWatchItems,
+    watchEntries,
+    workerRows: [],
+  });
+  assert.deepEqual(
+    tmuxItems.map((item) => item.type),
+    ['watch-header', 'watch-entry'],
+  );
+});

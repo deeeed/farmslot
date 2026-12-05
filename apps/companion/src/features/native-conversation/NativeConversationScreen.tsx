@@ -149,6 +149,8 @@ export function NativeConversationScreen({
   liveSlotCapture,
   recentRecipeFrames = [],
   onOpenSlotEvidence,
+  watched = false,
+  onToggleWatch,
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
@@ -167,6 +169,8 @@ export function NativeConversationScreen({
   liveSlotCapture?: SlotLiveScreenshotBridge;
   recentRecipeFrames?: readonly RecentRecipeFrame[];
   onOpenSlotEvidence?: () => void;
+  watched?: boolean;
+  onToggleWatch?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const list = useRef<FlashListRef<NativeTranscriptItem>>(null);
@@ -1028,6 +1032,28 @@ export function NativeConversationScreen({
                   state={vm.session.state}
                   work={vm.connected ? vm.work : undefined}
                 />
+              ) : null}
+              {vm.session && onToggleWatch ? (
+                <Pressable
+                  testID="companion-native-watch-toggle"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: watched }}
+                  accessibilityLabel={
+                    watched ? 'Unpin session from watchlist' : 'Pin session to watchlist'
+                  }
+                  hitSlop={6}
+                  style={[styles.watchButton, watched && styles.watchButtonActive]}
+                  onPress={() => {
+                    triggerSelectionHaptic();
+                    onToggleWatch();
+                  }}
+                >
+                  <Ionicons
+                    name={watched ? 'star' : 'star-outline'}
+                    size={13}
+                    color={watched ? colors.statusWarn : colors.textSecondary}
+                  />
+                </Pressable>
               ) : null}
               {vm.connected && (vm.historyObservation.error || vm.inventoryObservation.error) ? (
                 <Pressable

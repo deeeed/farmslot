@@ -4,7 +4,7 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import type { SlotConversationMode, UnifiedSlotHudModel } from './unified-slot-hud-model';
+import type { SlotWorkspaceViewMode, UnifiedSlotHudModel } from './unified-slot-hud-model';
 
 interface PrimitiveProps {
   children?: ReactNode;
@@ -38,11 +38,13 @@ mock.module('../../components/ResourceReadStatus', {
 const captured: {
   nativeProps: Record<string, unknown> | null;
   terminalProps: Record<string, unknown> | null;
+  timelineProps: Record<string, unknown> | null;
   hudProps: Record<string, unknown> | null;
   sheetProps: Record<string, unknown> | null;
 } = {
   nativeProps: null,
   terminalProps: null,
+  timelineProps: null,
   hudProps: null,
   sheetProps: null,
 };
@@ -50,9 +52,27 @@ const captured: {
 function resetCaptured(): void {
   captured.nativeProps = null;
   captured.terminalProps = null;
+  captured.timelineProps = null;
   captured.hudProps = null;
   captured.sheetProps = null;
 }
+
+mock.module('../../store/watchlist', {
+  namedExports: {
+    useWatchlistStore: (
+      selector: (s: { items: unknown[]; toggleRunWatch: () => void }) => unknown,
+    ) => selector({ items: [], toggleRunWatch: () => undefined }),
+  },
+});
+
+mock.module('./components/SlotTimelineOverview', {
+  namedExports: {
+    SlotTimelineOverview: (props: Record<string, unknown>) => {
+      captured.timelineProps = props;
+      return React.createElement('div', { 'data-testid': 'mock-slot-timeline-overview' });
+    },
+  },
+});
 
 mock.module('../native-conversation/NativeConversation', {
   namedExports: {
@@ -121,6 +141,7 @@ function makeHudModel(overrides: Partial<UnifiedSlotHudModel> = {}): UnifiedSlot
     hasEvidence: true,
     availableModes: { native: true, terminal: true },
     defaultConversationMode: 'native',
+    defaultViewMode: 'timeline',
     nativeTarget: {
       sessionId: 'sess-worker-99',
       executionNodeId: 'macwork',
@@ -168,8 +189,9 @@ function makeController(overrides: Record<string, unknown> = {}) {
     artifactAuthHeaders: {},
     setSelectedRecipeRunId: () => undefined,
     openLiveTerminal: () => undefined,
+    openFullTimeline: () => undefined,
     unifiedHudModel: makeHudModel(),
-    conversationMode: 'native' as SlotConversationMode,
+    conversationMode: 'native' as SlotWorkspaceViewMode,
     setConversationMode: () => undefined,
     inspectorOpen: false,
     inspectorTab: 'evidence',
@@ -187,9 +209,9 @@ test('SlotWorkspaceScreen renders SlotRunHud, Chat/Terminal switch, and embedded
   pressHandlers.clear();
   resetCaptured();
 
-  const selectedModes: SlotConversationMode[] = [];
+  const selectedModes: SlotWorkspaceViewMode[] = [];
   controllerState = makeController({
-    setConversationMode: (mode: SlotConversationMode) => selectedModes.push(mode),
+    setConversationMode: (mode: SlotWorkspaceViewMode) => selectedModes.push(mode),
   });
 
   const { default: SlotWorkspaceScreen } = await import('./SlotWorkspaceScreen');
@@ -197,6 +219,9 @@ test('SlotWorkspaceScreen renders SlotRunHud, Chat/Terminal switch, and embedded
 
   assert.match(markup, /data-testid="companion-screen-slot-workspace"/);
   assert.match(markup, /data-testid="companion-slot-mode-switch"/);
+  assert.match(markup, /data-testid="companion-slot-mode-timeline"/);
+  assert.match(markup, /data-testid="companion-slot-mode-native"/);
+  assert.match(markup, /data-testid="companion-slot-mode-terminal"/);
   assert.match(markup, /data-testid="mock-slot-run-hud"/);
   assert.match(markup, /data-testid="mock-native-conversation"/);
   assert.doesNotMatch(markup, /data-testid="mock-resolved-terminal"/);
@@ -205,6 +230,7 @@ test('SlotWorkspaceScreen renders SlotRunHud, Chat/Terminal switch, and embedded
   assert.equal(captured.nativeProps?.embedded, true);
   assert.equal(captured.nativeProps?.bottomSafeArea, true);
   assert.equal(captured.nativeProps?.hideRunProgressStrip, true);
+  assert.equal(captured.nativeProps?.hideWatchToggle, true);
   assert.equal(captured.nativeProps?.suppressSharedViewSelection, true);
   assert.equal(captured.nativeProps?.forceReadOnly, false);
   assert.deepEqual(captured.nativeProps?.params, {
@@ -216,8 +242,26 @@ test('SlotWorkspaceScreen renders SlotRunHud, Chat/Terminal switch, and embedded
     generation: 'gen-2',
   });
 
+  pressHandlers.get('companion-slot-mode-timeline')?.();
   pressHandlers.get('companion-slot-mode-terminal')?.();
-  assert.deepEqual(selectedModes, ['terminal']);
+  assert.deepEqual(selectedModes, ['timeline', 'terminal']);
+});
+
+test('SlotWorkspaceScreen renders SlotTimelineOverview when conversationMode is timeline on an active run', async () => {
+  pressHandlers.clear();
+  resetCaptured();
+
+  controllerState = makeController({
+    conversationMode: 'timeline',
+  });
+
+  const { default: SlotWorkspaceScreen } = await import('./SlotWorkspaceScreen');
+  const markup = renderToStaticMarkup(React.createElement(SlotWorkspaceScreen));
+
+  assert.match(markup, /data-testid="mock-slot-timeline-overview"/);
+  assert.doesNotMatch(markup, /data-testid="mock-native-conversation"/);
+  assert.doesNotMatch(markup, /data-testid="mock-resolved-terminal"/);
+  assert.equal(captured.hudProps?.watched, false);
 });
 
 test('SlotWorkspaceScreen switches to ResolvedTerminal with slot shell override when toggled from native worker and keeps conversation mounted behind open SlotInspectorSheet', async () => {
