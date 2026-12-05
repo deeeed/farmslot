@@ -164,6 +164,7 @@ export class FleetSummaryBar extends LitElement {
       </span>
       ${this.renderQuota()}
       <span class="conn">
+        <slot name="ui-update"></slot>
         <slot name="transfers"></slot>
         <button
           class="conn-button"

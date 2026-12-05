@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { LivePulseDot } from '../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../components/ui/ScalePressable';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
+import type { AppUpdateStatus } from '../../store/app-updates-model';
 
 import type { GatewayHeroSummary, SettingsStatusTone } from './settings-summary-model';
 
@@ -18,6 +19,11 @@ export interface SettingsHeroCardProps {
   accentColor: string;
   hasWhatsNew: boolean;
   onOpenWhatsNew: () => void;
+  updateStatus?: AppUpdateStatus;
+  updateSubtitle?: string | null;
+  updateCheckedUpToDate?: boolean;
+  onCheckUpdate?: () => void;
+  onRestartUpdate?: () => void;
   highlightConnectionSetup: boolean;
   onPrimaryAction: () => void;
   primaryActionLabel: string;
@@ -43,6 +49,11 @@ export function SettingsHeroCard({
   accentColor,
   hasWhatsNew,
   onOpenWhatsNew,
+  updateStatus,
+  updateSubtitle,
+  updateCheckedUpToDate = false,
+  onCheckUpdate,
+  onRestartUpdate,
   highlightConnectionSetup,
   onPrimaryAction,
   primaryActionLabel,
@@ -51,6 +62,31 @@ export function SettingsHeroCard({
   onSignOut,
 }: SettingsHeroCardProps) {
   const statusColor = toneColor(heroStatus.tone);
+  const updateBusy =
+    updateStatus === 'checking' || updateStatus === 'downloading' || updateStatus === 'restarting';
+  const showInlineUpdatePill =
+    updateStatus !== undefined &&
+    updateStatus !== 'disabled' &&
+    updateStatus !== 'downloaded' &&
+    Boolean(onCheckUpdate);
+  const inlineUpdateLabel =
+    updateStatus === 'checking'
+      ? 'Checking…'
+      : updateStatus === 'downloading'
+        ? 'Downloading…'
+        : updateStatus === 'restarting'
+          ? 'Restarting…'
+          : updateStatus === 'error'
+            ? 'Retry update'
+            : updateCheckedUpToDate
+              ? 'Up to date'
+              : 'Check update';
+  const inlineUpdateColor =
+    updateStatus === 'error'
+      ? colors.statusFail
+      : updateStatus === 'idle' && updateCheckedUpToDate
+        ? colors.statusOk
+        : colors.textSecondary;
 
   return (
     <View style={styles.card} testID="settings-hero-card">
@@ -91,6 +127,42 @@ export function SettingsHeroCard({
               <Text style={styles.whatsNewText}>What's New</Text>
             </ScalePressable>
           ) : null}
+          {showInlineUpdatePill ? (
+            <ScalePressable
+              testID="settings-hero-check-update"
+              accessibilityRole="button"
+              accessibilityLabel={inlineUpdateLabel}
+              haptic="selection"
+              scaleTo={0.96}
+              disabled={updateBusy}
+              style={[
+                styles.updatePill,
+                updateStatus === 'error' && styles.updatePillError,
+                updateStatus === 'idle' && updateCheckedUpToDate && styles.updatePillOk,
+                updateBusy && styles.disabledButton,
+              ]}
+              onPress={onCheckUpdate}
+            >
+              {updateBusy ? (
+                <ActivityIndicator size="small" color={colors.accent} />
+              ) : (
+                <Ionicons
+                  name={
+                    updateStatus === 'error'
+                      ? 'alert-circle-outline'
+                      : updateCheckedUpToDate
+                        ? 'checkmark-circle-outline'
+                        : 'refresh-outline'
+                  }
+                  size={12}
+                  color={inlineUpdateColor}
+                />
+              )}
+              <Text style={[styles.updatePillText, { color: inlineUpdateColor }]}>
+                {inlineUpdateLabel}
+              </Text>
+            </ScalePressable>
+          ) : null}
         </View>
       </View>
 
@@ -116,6 +188,31 @@ export function SettingsHeroCard({
           {accountSummary ? `${accountSummary} · ${heroStatus.subtitle}` : heroStatus.subtitle}
         </Text>
       </View>
+
+      {updateStatus === 'downloaded' && onRestartUpdate ? (
+        <ScalePressable
+          testID="settings-hero-restart-update"
+          accessibilityRole="button"
+          accessibilityLabel="Restart to update"
+          haptic="light"
+          scaleTo={0.975}
+          style={styles.restartUpdateButton}
+          onPress={onRestartUpdate}
+        >
+          <Ionicons name="arrow-up-circle" size={17} color={colors.bgBase} />
+          <View style={styles.restartUpdateCopy}>
+            <Text style={styles.restartUpdateTitle} numberOfLines={1}>
+              Restart to update
+            </Text>
+            {updateSubtitle ? (
+              <Text style={styles.restartUpdateSubtitle} numberOfLines={1}>
+                {updateSubtitle}
+              </Text>
+            ) : null}
+          </View>
+          <Ionicons name="chevron-forward" size={15} color={colors.bgBase} />
+        </ScalePressable>
+      ) : null}
 
       <View style={styles.actionRow}>
         <ScalePressable
@@ -201,6 +298,7 @@ const styles = StyleSheet.create({
   topMeta: {
     alignItems: 'center',
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: spacing.sm,
   },
   versionPill: {
@@ -241,6 +339,53 @@ const styles = StyleSheet.create({
     color: colors.accent,
     fontSize: fonts.sizeXs,
     fontWeight: '700',
+  },
+  updatePill: {
+    alignItems: 'center',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs + 2,
+  },
+  updatePillOk: {
+    backgroundColor: colors.statusOk + '14',
+    borderColor: colors.statusOk + '44',
+  },
+  updatePillError: {
+    backgroundColor: colors.statusFail + '14',
+    borderColor: colors.statusFail + '50',
+  },
+  updatePillText: {
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  restartUpdateButton: {
+    alignItems: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: radii.md,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 2,
+  },
+  restartUpdateCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  restartUpdateTitle: {
+    color: colors.bgBase,
+    fontSize: fonts.sizeSm,
+    fontWeight: '800',
+  },
+  restartUpdateSubtitle: {
+    color: colors.bgBase,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
+    opacity: 0.85,
   },
   identityBlock: {
     gap: spacing.xs + 1,

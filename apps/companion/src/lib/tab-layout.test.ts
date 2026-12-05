@@ -13,6 +13,8 @@ import test, { mock } from 'node:test';
 import React, { type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import type { AppUpdateStatus } from '../store/app-updates-model';
+
 import type { TabBadgeCounts, TabBadgeInput } from './tab-badges';
 import type { WorkspaceAccess } from './workspace-access';
 
@@ -31,6 +33,7 @@ let lastBadgeInput: TabBadgeInput | null = null;
 let mockBadgeCounts: TabBadgeCounts = { reviewBadgeCount: 0, planBadgeCount: 0 };
 let access: WorkspaceAccess = 'farm';
 let mockFilters = { projects: [] as string[], machines: [] as string[] };
+let mockUpdateStatus: AppUpdateStatus = 'idle';
 
 function Tabs({ children }: { children?: ReactNode }) {
   return React.createElement(React.Fragment, null, children);
@@ -60,6 +63,9 @@ mock.module('react-native-safe-area-context', {
 });
 mock.module('../components/ConnectionBanner', { namedExports: { ConnectionBanner: Stub } });
 mock.module('../components/FilterBar', { namedExports: { FilterBar: Stub } });
+mock.module('../hooks/useAppUpdates', {
+  namedExports: { useAppUpdates: () => ({ status: mockUpdateStatus }) },
+});
 mock.module('./haptics', {
   namedExports: { triggerSelectionHaptic: () => undefined, triggerImpactLight: () => undefined },
 });
@@ -109,11 +115,13 @@ async function layoutScreens(
   options?: {
     counts?: TabBadgeCounts;
     filters?: { projects: string[]; machines: string[] };
+    updateStatus?: AppUpdateStatus;
   },
 ) {
   access = nextAccess;
   mockBadgeCounts = options?.counts ?? { reviewBadgeCount: 0, planBadgeCount: 0 };
   mockFilters = options?.filters ?? { projects: [], machines: [] };
+  mockUpdateStatus = options?.updateStatus ?? 'idle';
   capturedScreens = new Map();
   lastBadgeInput = null;
   const { default: TabLayout } = await import('../app/(tabs)/_layout');
@@ -187,4 +195,15 @@ test('without farm access, every farm screen stays hidden so the redirect applie
   for (const name of [...linkOnly, 'runs', 'workers', 'plan', 'advanced'])
     assert.equal(declared.get(name)?.href, null, `${name} is hidden`);
   assert.notEqual(declared.get('settings')?.href, null);
+});
+
+test('Settings tab displays OTA update badge when an update is ready or errored', async () => {
+  const idle = await layoutScreens('farm', { updateStatus: 'idle' });
+  assert.equal(idle.get('settings')?.tabBarBadge, undefined);
+
+  const ready = await layoutScreens('farm', { updateStatus: 'downloaded' });
+  assert.equal(ready.get('settings')?.tabBarBadge, '1');
+
+  const errored = await layoutScreens('farm', { updateStatus: 'error' });
+  assert.equal(errored.get('settings')?.tabBarBadge, '!');
 });

@@ -1,26 +1,22 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Updates from 'expo-updates';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { getCompanionEnvironment } from '../lib/app-environment';
+import { useAppUpdatesStore } from '../store/app-updates';
+import {
+  type AppUpdateStatus,
+  extractDownloadedUpdateSummary,
+  parseUpdateRestartAttempt,
+  shouldShowUpdateBanner,
+  shouldSkipAutoReloadForAttempt,
+  type UpdateRestartAttempt,
+} from '../store/app-updates-model';
+
+export type { AppUpdateStatus };
 
 const UPDATE_RESTART_ATTEMPT_KEY = '@farmslot:updateRestartAttempt';
 const UPDATE_RELOAD_SETTLE_MS = 250;
-
-type UpdateRestartAttempt = {
-  attemptedAt: string;
-  currentUpdateId?: string;
-  targetUpdateId?: string;
-};
-
-export type AppUpdateStatus =
-  | 'disabled'
-  | 'idle'
-  | 'checking'
-  | 'downloading'
-  | 'downloaded'
-  | 'restarting'
-  | 'error';
 
 export interface CheckUpdatesOptions {
   silent?: boolean;
@@ -35,17 +31,22 @@ export interface AppUpdatesState {
   runtimeVersion?: string;
   isEmbeddedLaunch: boolean;
   isEmergencyLaunch: boolean;
+  downloadedUpdateId: string | null;
+  downloadedUpdateMessage: string | null;
+  lastCheckedAt: number | null;
+  lastError: string | null;
+  checkedUpToDate: boolean;
+  bannerVisible: boolean;
   checkUpdates: (options?: CheckUpdatesOptions) => Promise<void>;
   reloadDownloadedUpdate: () => Promise<void>;
+  dismissBanner: () => void;
+  resetDismissal: () => void;
 }
+
+const inspectedRestartAttempts = new Set<string>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function updateIdFromInfo(update: Updates.UpdateInfo | undefined): string | undefined {
-  if (!update || update.type !== Updates.UpdateInfoType.NEW) return undefined;
-  return update.updateId;
 }
 
 function getErrorMessage(error: unknown): string {
@@ -54,12 +55,39 @@ function getErrorMessage(error: unknown): string {
 
 export function useAppUpdates(): AppUpdatesState {
   const environment = getCompanionEnvironment();
-  const [manualStatus, setManualStatus] = useState<AppUpdateStatus>('idle');
-  const [message, setMessage] = useState('Updates are ready.');
+  const manualStatus = useAppUpdatesStore((s) => s.manualStatus);
+  const storeMessage = useAppUpdatesStore((s) => s.message);
+  const storeDownloadedUpdateId = useAppUpdatesStore((s) => s.downloadedUpdateId);
+  const storeDownloadedUpdateMessage = useAppUpdatesStore((s) => s.downloadedUpdateMessage);
+  const lastCheckedAt = useAppUpdatesStore((s) => s.lastCheckedAt);
+  const lastError = useAppUpdatesStore((s) => s.lastError);
+  const checkedUpToDate = useAppUpdatesStore((s) => s.checkedUpToDate);
+  const dismissedBannerUpdateId = useAppUpdatesStore((s) => s.dismissedBannerUpdateId);
+
   const updatesState = Updates.useUpdates();
   const updatesEnabled = Updates.isEnabled && !__DEV__;
   const currentUpdateId = updatesState.currentlyRunning.updateId ?? Updates.updateId ?? undefined;
-  const downloadedUpdateId = updateIdFromInfo(updatesState.downloadedUpdate);
+
+  const nativeDownloadedSummary = useMemo(() => {
+    const info = updatesState.downloadedUpdate;
+    if (!info || info.type !== Updates.UpdateInfoType.NEW) return null;
+    return extractDownloadedUpdateSummary(info.manifest, info.updateId);
+  }, [updatesState.downloadedUpdate]);
+
+  const downloadedUpdateId = nativeDownloadedSummary?.updateId ?? storeDownloadedUpdateId;
+  const downloadedUpdateMessage = nativeDownloadedSummary?.message ?? storeDownloadedUpdateMessage;
+
+  useEffect(() => {
+    if (!nativeDownloadedSummary) return;
+    const state = useAppUpdatesStore.getState();
+    if (
+      state.downloadedUpdateId !== nativeDownloadedSummary.updateId ||
+      (nativeDownloadedSummary.message !== null &&
+        state.downloadedUpdateMessage !== nativeDownloadedSummary.message)
+    ) {
+      state.setDownloadedUpdate(nativeDownloadedSummary);
+    }
+  }, [nativeDownloadedSummary]);
 
   const status = useMemo<AppUpdateStatus>(() => {
     if (!updatesEnabled) return 'disabled';
@@ -71,27 +99,39 @@ export function useAppUpdates(): AppUpdatesState {
     return 'idle';
   }, [manualStatus, updatesEnabled, updatesState]);
 
+  const message = !updatesEnabled
+    ? __DEV__
+      ? 'OTA updates are disabled in development.'
+      : 'Expo Updates are disabled.'
+    : storeMessage;
+
   useEffect(() => {
-    if (!updatesEnabled) {
-      setMessage(
-        __DEV__ ? 'OTA updates are disabled in development.' : 'Expo Updates are disabled.',
-      );
-      return;
-    }
+    if (!updatesEnabled) return;
+    const inspectionKey = currentUpdateId ?? '__embedded__';
+    if (inspectedRestartAttempts.has(inspectionKey)) return;
+
     let disposed = false;
     const clearCompletedRestartAttempt = async () => {
       try {
         const rawAttempt = await AsyncStorage.getItem(UPDATE_RESTART_ATTEMPT_KEY);
-        if (!rawAttempt || disposed) return;
-        const attempt = JSON.parse(rawAttempt) as UpdateRestartAttempt;
-        if (attempt.targetUpdateId && attempt.targetUpdateId === currentUpdateId) {
+        if (disposed) return;
+        inspectedRestartAttempts.add(inspectionKey);
+        if (!rawAttempt) return;
+        const attempt = parseUpdateRestartAttempt(rawAttempt);
+        if (attempt?.targetUpdateId && attempt.targetUpdateId === currentUpdateId) {
           await AsyncStorage.removeItem(UPDATE_RESTART_ATTEMPT_KEY);
-          if (!disposed) setMessage('Updated to the latest OTA bundle.');
+          if (!disposed) {
+            useAppUpdatesStore.getState().setMessage('Updated to the latest OTA bundle.');
+          }
         }
       } catch (error) {
+        console.warn('[app-updates] failed to inspect previous update restart:', error);
         if (!disposed) {
-          setManualStatus('error');
-          setMessage(`Could not inspect previous update restart: ${getErrorMessage(error)}`);
+          inspectedRestartAttempts.add(inspectionKey);
+          const errorDetail = `Could not inspect previous update restart: ${getErrorMessage(error)}`;
+          const store = useAppUpdatesStore.getState();
+          store.setLastError(errorDetail);
+          store.setStatusAndMessage('error', errorDetail);
         }
       }
     };
@@ -103,14 +143,14 @@ export function useAppUpdates(): AppUpdatesState {
 
   const restartWithUpdate = useCallback(
     async (targetUpdateId?: string) => {
+      const store = useAppUpdatesStore.getState();
       if (!updatesEnabled) {
-        setManualStatus('disabled');
-        setMessage('OTA updates are disabled for this runtime.');
+        store.setStatusAndMessage('disabled', 'OTA updates are disabled for this runtime.');
         return;
       }
 
-      setManualStatus('restarting');
-      setMessage('Restarting Farmslot to finish the update…');
+      store.setLastError(null);
+      store.setStatusAndMessage('restarting', 'Restarting Farmslot to finish the update…');
       try {
         await AsyncStorage.setItem(
           UPDATE_RESTART_ATTEMPT_KEY,
@@ -128,7 +168,7 @@ export function useAppUpdates(): AppUpdatesState {
             spinner: { enabled: true, color: '#ffffff', size: 'large' },
           },
         });
-        void Updates.reloadAsync({
+        await Updates.reloadAsync({
           reloadScreenOptions: {
             backgroundColor: environment.appAccentColor,
             fade: true,
@@ -136,66 +176,187 @@ export function useAppUpdates(): AppUpdatesState {
           },
         });
       } catch (error) {
-        setManualStatus('error');
-        setMessage(`Failed to restart with downloaded update: ${getErrorMessage(error)}`);
+        console.warn('[app-updates] failed to restart with downloaded update:', error);
+        const errorDetail = `Failed to restart with downloaded update: ${getErrorMessage(error)}`;
+        const nextStore = useAppUpdatesStore.getState();
+        nextStore.setLastError(errorDetail);
+        nextStore.setStatusAndMessage('error', errorDetail);
       }
     },
     [currentUpdateId, environment.appAccentColor, updatesEnabled],
   );
 
   const reloadDownloadedUpdate = useCallback(async () => {
-    if (!updatesState.downloadedUpdate) {
-      setManualStatus('idle');
-      setMessage('No downloaded update is ready to install.');
+    const store = useAppUpdatesStore.getState();
+    const hasPendingUpdate = Boolean(
+      updatesState.downloadedUpdate ||
+      downloadedUpdateId !== null ||
+      store.manualStatus === 'downloaded',
+    );
+    if (!hasPendingUpdate) {
+      store.setStatusAndMessage('idle', 'No downloaded update is ready to install.');
       return;
     }
-    await restartWithUpdate(downloadedUpdateId);
+    await restartWithUpdate(downloadedUpdateId ?? undefined);
   }, [downloadedUpdateId, restartWithUpdate, updatesState.downloadedUpdate]);
 
   const checkUpdates = useCallback(
     async (options: CheckUpdatesOptions = {}) => {
+      const store = useAppUpdatesStore.getState();
       if (!updatesEnabled) {
-        setManualStatus('disabled');
-        if (!options.silent) setMessage('OTA updates are disabled for this runtime.');
+        store.setManualStatus('disabled');
+        if (!options.silent) {
+          store.setMessage('OTA updates are disabled for this runtime.');
+        }
         return;
       }
-      if (status === 'checking' || status === 'downloading' || status === 'restarting') return;
+      if (
+        store.inFlightCheck ||
+        status === 'checking' ||
+        status === 'downloading' ||
+        status === 'restarting'
+      ) {
+        return;
+      }
 
-      setManualStatus('checking');
-      if (!options.silent) setMessage('Checking for OTA updates…');
+      const hasDownloadedUpdate = Boolean(
+        updatesState.downloadedUpdate ||
+        store.downloadedUpdateId !== null ||
+        store.manualStatus === 'downloaded',
+      );
+      if (options.silent && hasDownloadedUpdate) {
+        return;
+      }
+
+      // Record check start timestamp so periodic 15-minute polls stay on cadence
+      // instead of drifting past the throttle window when network calls take time.
+      store.setLastCheckedAt(Date.now());
+      store.setInFlightCheck(true);
+      store.setManualStatus('checking');
+      if (!options.silent) {
+        store.setLastError(null);
+        store.setMessage('Checking for OTA updates…');
+      }
+
       try {
         const result = await Updates.checkForUpdateAsync();
-        if (!result.isAvailable) {
-          setManualStatus('idle');
-          if (!options.silent)
-            setMessage(`Already up to date on ${Updates.channel ?? 'this channel'}.`);
-          return;
-        }
+        const nextStore = useAppUpdatesStore.getState();
+        nextStore.setLastError(null);
 
-        setManualStatus('downloading');
-        setMessage('Downloading OTA update…');
-        const fetchResult = await Updates.fetchUpdateAsync();
-        if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
-          setManualStatus('downloaded');
-          setMessage('Update downloaded. Restarting Farmslot…');
-          if (options.reloadWhenDownloaded) {
-            await restartWithUpdate(
-              fetchResult.isNew && 'id' in fetchResult.manifest
-                ? String(fetchResult.manifest.id)
-                : undefined,
-            );
+        if (!result.isAvailable && !result.isRollBackToEmbedded) {
+          if (hasDownloadedUpdate) {
+            nextStore.setManualStatus('downloaded');
+            if (!options.silent) {
+              nextStore.setMessage('Update already downloaded. Tap Restart to apply.');
+            }
+          } else {
+            nextStore.setManualStatus('idle');
+            if (!options.silent) {
+              nextStore.setCheckedUpToDate(true);
+              nextStore.setMessage(`Already up to date on ${Updates.channel ?? 'this channel'}.`);
+            }
           }
           return;
         }
 
-        setManualStatus('idle');
-        setMessage('No newer OTA bundle was downloaded.');
+        nextStore.setStatusAndMessage('downloading', 'Downloading OTA update…');
+        const fetchResult = await Updates.fetchUpdateAsync();
+        if (fetchResult.isNew || fetchResult.isRollBackToEmbedded) {
+          const summary = extractDownloadedUpdateSummary(
+            fetchResult.isNew ? fetchResult.manifest : undefined,
+          );
+          const downloadedStore = useAppUpdatesStore.getState();
+          // setDownloadedUpdate preserves banner dismissal for an identical updateId
+          // and automatically clears dismissal when a genuinely newer updateId lands.
+          downloadedStore.setDownloadedUpdate(summary);
+
+          let shouldAutoReload = Boolean(options.reloadWhenDownloaded);
+          if (shouldAutoReload) {
+            try {
+              const rawAttempt = await AsyncStorage.getItem(UPDATE_RESTART_ATTEMPT_KEY);
+              const priorAttempt = parseUpdateRestartAttempt(rawAttempt);
+              if (
+                shouldSkipAutoReloadForAttempt({
+                  attempt: priorAttempt,
+                  currentUpdateId,
+                  targetUpdateId: summary.updateId,
+                  nowMs: Date.now(),
+                })
+              ) {
+                console.warn(
+                  '[app-updates] skipping automatic reload after recent failed attempt for update:',
+                  summary.updateId,
+                );
+                shouldAutoReload = false;
+              }
+            } catch (attemptError) {
+              console.warn(
+                '[app-updates] failed to inspect prior restart attempt before auto-reload; leaving banner for manual restart:',
+                attemptError,
+              );
+              shouldAutoReload = false;
+            }
+          }
+
+          downloadedStore.setStatusAndMessage(
+            'downloaded',
+            shouldAutoReload
+              ? 'Update downloaded. Restarting Farmslot…'
+              : 'Update downloaded. Tap Restart to apply.',
+          );
+          if (shouldAutoReload) {
+            await restartWithUpdate(summary.updateId ?? undefined);
+          }
+          return;
+        }
+
+        const idleStore = useAppUpdatesStore.getState();
+        if (hasDownloadedUpdate) {
+          idleStore.setStatusAndMessage(
+            'downloaded',
+            'Update already downloaded. Tap Restart to apply.',
+          );
+        } else {
+          idleStore.setCheckedUpToDate(false);
+          idleStore.setStatusAndMessage('idle', 'No newer OTA bundle was downloaded.');
+        }
       } catch (error) {
-        setManualStatus('error');
-        setMessage(`Update check failed: ${getErrorMessage(error)}`);
+        console.warn('[app-updates] OTA update check failed:', error);
+        const errorDetail = `Update check failed: ${getErrorMessage(error)}`;
+        const errorStore = useAppUpdatesStore.getState();
+        errorStore.setLastError(errorDetail);
+        if (options.silent) {
+          // Silent background checks fail softly without raising a red Settings badge.
+          errorStore.setManualStatus(hasDownloadedUpdate ? 'downloaded' : 'idle');
+        } else if (hasDownloadedUpdate) {
+          errorStore.setStatusAndMessage('downloaded', errorDetail);
+        } else {
+          errorStore.setCheckedUpToDate(false);
+          errorStore.setStatusAndMessage('error', errorDetail);
+        }
+      } finally {
+        useAppUpdatesStore.getState().setInFlightCheck(false);
       }
     },
-    [restartWithUpdate, status, updatesEnabled],
+    [currentUpdateId, restartWithUpdate, status, updatesEnabled, updatesState.downloadedUpdate],
+  );
+
+  const dismissBanner = useCallback(() => {
+    useAppUpdatesStore.getState().dismissBanner(downloadedUpdateId);
+  }, [downloadedUpdateId]);
+
+  const resetDismissal = useCallback(() => {
+    useAppUpdatesStore.getState().resetDismissal();
+  }, []);
+
+  const bannerVisible = useMemo(
+    () =>
+      shouldShowUpdateBanner({
+        status,
+        downloadedUpdateId,
+        dismissedBannerUpdateId,
+      }),
+    [dismissedBannerUpdateId, downloadedUpdateId, status],
   );
 
   return {
@@ -207,7 +368,15 @@ export function useAppUpdates(): AppUpdatesState {
       updatesState.currentlyRunning.runtimeVersion ?? Updates.runtimeVersion ?? undefined,
     isEmbeddedLaunch: updatesState.currentlyRunning.isEmbeddedLaunch,
     isEmergencyLaunch: updatesState.currentlyRunning.isEmergencyLaunch,
+    downloadedUpdateId,
+    downloadedUpdateMessage,
+    lastCheckedAt,
+    lastError,
+    checkedUpToDate,
+    bannerVisible,
     checkUpdates,
     reloadDownloadedUpdate,
+    dismissBanner,
+    resetDismissal,
   };
 }

@@ -109,6 +109,7 @@ import {
   type VoiceAsrModelState,
   type VoiceCopilotRuntimeState,
 } from '../../lib/voice-copilot';
+import { formatUpdateBannerSubtitle } from '../../store/app-updates-model';
 import { useAttentionPrefsStore } from '../../store/attention-prefs';
 import { useConnectionStore } from '../../store/connection';
 import { type TmuxPrefixOption, useTerminalPrefsStore } from '../../store/terminal-prefs';
@@ -438,9 +439,20 @@ function SettingsScreen() {
     () =>
       formatDiagnosticsRowSummary({
         appVersion: appEnvironment.appVersion,
-        updateStatus: updateState.status,
+        updateStatus:
+          updateState.status === 'idle' && updateState.checkedUpToDate
+            ? 'up-to-date'
+            : updateState.status,
       }),
-    [appEnvironment.appVersion, updateState.status],
+    [appEnvironment.appVersion, updateState.checkedUpToDate, updateState.status],
+  );
+  const updateSubtitle = useMemo(
+    () =>
+      formatUpdateBannerSubtitle({
+        downloadedUpdateId: updateState.downloadedUpdateId,
+        downloadedUpdateMessage: updateState.downloadedUpdateMessage,
+      }),
+    [updateState.downloadedUpdateId, updateState.downloadedUpdateMessage],
   );
 
   const refreshVoiceModelState = useCallback(
@@ -853,6 +865,11 @@ function SettingsScreen() {
           accentColor={appEnvironment.appAccentColor}
           hasWhatsNew={Boolean(whatsNewPayload)}
           onOpenWhatsNew={() => setWhatsNewVisible(true)}
+          updateStatus={isStoreScreenshotMode ? 'disabled' : updateState.status}
+          updateSubtitle={updateSubtitle}
+          updateCheckedUpToDate={updateState.checkedUpToDate}
+          onCheckUpdate={() => void updateState.checkUpdates({ silent: false })}
+          onRestartUpdate={() => void updateState.reloadDownloadedUpdate()}
           highlightConnectionSetup={highlightConnectionSetup}
           onPrimaryAction={() => openSettingsSheet('gateway')}
           primaryActionLabel={

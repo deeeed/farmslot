@@ -9,12 +9,14 @@ import type { SlotStatus } from '@farmslot/protocol';
 import { ConnectionBanner } from '../../components/ConnectionBanner';
 import { FilterBar } from '../../components/FilterBar';
 import { OfflineShown } from '../../components/offline-shown';
+import { useAppUpdates } from '../../hooks/useAppUpdates';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { computeTabBadgeCounts, formatTabBadge } from '../../lib/tab-badges';
 import { colors, tabularNums } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { workspaceHome } from '../../lib/workspace-access';
+import { resolveSettingsTabBadge } from '../../store/app-updates-model';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
@@ -37,6 +39,8 @@ export default function TabLayout() {
   const runs = useRunStore((s) => s.runs);
   const slots = useFleetStore((s) => s.fleet?.slots) ?? EMPTY_SLOTS;
   const filters = useFilterStore((s) => s.filters);
+  const { status: updateStatus } = useAppUpdates();
+  const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
   const { reviewBadge, planBadge } = useMemo(() => {
     if (!farmTabs) return { reviewBadge: undefined, planBadge: undefined };
@@ -249,6 +253,15 @@ export default function TabLayout() {
             options={{
               title: 'Settings',
               tabBarButtonTestID: 'companion-tab-settings',
+              tabBarBadge: settingsBadge?.badge,
+              tabBarBadgeStyle: {
+                ...tabularNums,
+                backgroundColor:
+                  settingsBadge?.tone === 'error' ? colors.statusFail : colors.accent,
+                color: colors.bgBase,
+                fontSize: 10,
+                fontWeight: '800',
+              },
               tabBarIcon: ({ color, size, focused }) => (
                 <Ionicons
                   name={focused ? 'settings' : 'settings-outline'}
