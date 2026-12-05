@@ -2,14 +2,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  type BacklogItem,
   buildAfkDigest,
   buildSlotMultiplexerSummary,
+  type ParkedRunSummary,
   type QueueItem,
+  type RoadmapItem,
   type RunListRow,
   type SlotStatus,
+  type WorkGraphProjection,
 } from '@farmslot/protocol';
 
 import {
+  buildPlanListItems,
   COMPANION_AFK_MODE_KEY,
   companionParkedCategoryLabel,
   companionRestoreTriggerLabel,
@@ -17,6 +22,7 @@ import {
   formatCompanionSpend,
   parseCompanionAfkMode,
   PLAN_SEGMENTS,
+  planListItemKey,
   serializeCompanionAfkMode,
 } from './plan-model';
 
@@ -177,4 +183,137 @@ test('Companion PlanScreen filters project/machine scope and projects protocol s
   assert.equal(formatCompanionSpend(digest.totalRecordedSpendUsd), '$2.00');
   assert.equal(companionRestoreTriggerLabel('ci-failed'), 'CI failed');
   assert.equal(companionParkedCategoryLabel('detachedCiWatch'), 'Detached CI');
+});
+
+test('buildPlanListItems projects sticky segment bar and typed FlashList rows across segments', () => {
+  const parkedRun: ParkedRunSummary = {
+    runId: 'run-parked',
+    project: 'acme-mobile',
+    machine: 'laptop-1',
+    slotId: null,
+    title: 'Parked PR review',
+    status: 'needs-decision',
+    category: 'needsDecision',
+    detachedCiWatch: false,
+    restorePending: false,
+    restoreQueueItemId: null,
+    restoreTrigger: null,
+    prNumber: null,
+    prUrl: null,
+    parkedAt: '2026-12-05T04:00:00.000Z',
+    generation: 1,
+  };
+  const summary = {
+    restorePending: [makeQueue({ id: 'q-restore', kind: 'restore', restoreRunId: 'run-parked' })],
+    queuedDispatches: [makeQueue({ id: 'q-normal', kind: 'dispatch' })],
+    parkedRuns: {
+      total: 1,
+      detachedCiWatch: [],
+      needsDecision: [parkedRun],
+      paused: [],
+      all: [parkedRun],
+    },
+  };
+
+  const backlogItem = {
+    id: 'bl-1',
+    project: 'acme-mobile',
+    title: 'Add collapsible headers',
+    status: 'ready',
+    createdAt: '2026-12-05T01:00:00.000Z',
+    updatedAt: '2026-12-05T02:00:00.000Z',
+  } as BacklogItem;
+
+  const workGraph = {
+    graph: {
+      id: 'wg-1',
+      project: 'acme-mobile',
+      title: 'Companion UX overhaul',
+      status: 'active',
+    },
+    nodes: [],
+    edges: [],
+  } as unknown as WorkGraphProjection;
+
+  const roadmapItem = {
+    id: 'rm-1',
+    project: 'acme-mobile',
+    title: '120fps scroll polish',
+    stage: 'idea',
+    createdAt: '2026-12-05T01:00:00.000Z',
+    updatedAt: '2026-12-05T02:00:00.000Z',
+  } as unknown as RoadmapItem;
+
+  const queueRows = buildPlanListItems({
+    segment: 'queue',
+    summary,
+    backlogItems: [backlogItem],
+    backlogLoading: false,
+    workGraphs: [workGraph],
+    graphsLoading: false,
+    roadmapItems: [roadmapItem],
+    roadmapLoading: false,
+  });
+  assert.deepEqual(
+    queueRows.map((row) => row.kind),
+    [
+      'segment-bar',
+      'read-status',
+      'section-header',
+      'restore-item',
+      'section-header',
+      'queue-item',
+      'section-header',
+      'parked-run',
+      'section-header',
+      'backlog-item',
+    ],
+  );
+  assert.equal(new Set(queueRows.map(planListItemKey)).size, queueRows.length);
+
+  const graphRows = buildPlanListItems({
+    segment: 'graph',
+    summary,
+    backlogItems: [],
+    backlogLoading: false,
+    workGraphs: [workGraph],
+    graphsLoading: false,
+    roadmapItems: [],
+    roadmapLoading: false,
+  });
+  assert.deepEqual(
+    graphRows.map((row) => row.kind),
+    ['segment-bar', 'read-status', 'work-graph'],
+  );
+  assert.equal(planListItemKey(graphRows[2]), 'graph:wg-1');
+
+  const emptyIdeasRows = buildPlanListItems({
+    segment: 'ideas',
+    summary,
+    backlogItems: [],
+    backlogLoading: false,
+    workGraphs: [],
+    graphsLoading: false,
+    roadmapItems: [],
+    roadmapLoading: false,
+  });
+  assert.deepEqual(
+    emptyIdeasRows.map((row) => row.kind),
+    ['segment-bar', 'read-status', 'empty'],
+  );
+
+  const loadingIdeasRows = buildPlanListItems({
+    segment: 'ideas',
+    summary,
+    backlogItems: [],
+    backlogLoading: false,
+    workGraphs: [],
+    graphsLoading: false,
+    roadmapItems: [],
+    roadmapLoading: true,
+  });
+  assert.deepEqual(
+    loadingIdeasRows.map((row) => row.kind),
+    ['segment-bar', 'read-status', 'loading'],
+  );
 });

@@ -69,7 +69,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="play-circle-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -80,7 +80,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="grid-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -92,7 +92,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="terminal-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => connectedHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -104,7 +104,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="layers-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen
@@ -157,7 +157,7 @@ export default function TabLayout() {
               tabBarIcon: ({ color, size }) => (
                 <Ionicons name="mail-outline" size={size} color={tabIconColor(color)} />
               ),
-              header: () => filteredHeader,
+              headerShown: false,
             }}
           />
           <Tabs.Screen

@@ -24,6 +24,26 @@ import { quickActionsStyles as styles } from './quick-actions.styles';
 import { useQuickActions } from './QuickActionsProvider';
 import { useFloatingActionPosition } from './use-floating-action-position';
 
+function sameLocationParams(
+  left?: CompanionViewLocation['params'],
+  right?: CompanionViewLocation['params'],
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key) => {
+    const a = left[key];
+    const b = right[key];
+    if (a === b) return true;
+    if (Array.isArray(a) && Array.isArray(b)) {
+      return a.length === b.length && a.every((value, index) => value === b[index]);
+    }
+    return false;
+  });
+}
+
 export function FloatingQuickActions({
   selection,
   beforeVoice,
@@ -51,16 +71,16 @@ export function FloatingQuickActions({
   const [open, setOpen] = useState(false);
   const [feedback, setFeedback] = useState('');
   const longPressed = useRef(false);
-  const identity = JSON.stringify([
-    pathname,
-    params,
-    filters,
-    runFilters,
-    actions.scope,
-    actions.viewSelection?.location,
-    selection,
-    base,
-  ]);
+  const lastResetContextRef = useRef<{
+    routeKey: string;
+    scope: string;
+    viewLocation: CompanionViewLocation | undefined;
+    filters: typeof filters;
+    runFilters: typeof runFilters;
+    selectionPathname: string | undefined;
+    selectionParams: CompanionViewLocation['params'] | undefined;
+    base: string | undefined;
+  } | null>(null);
   const currentView =
     actions.viewSelection?.scope === actions.scope && actions.viewSelection.ownerPath === pathname
       ? actions.viewSelection.location
@@ -85,9 +105,43 @@ export function FloatingQuickActions({
     [selected, base, appScheme],
   );
   useEffect(() => {
+    const prev = lastResetContextRef.current;
+    const next = {
+      routeKey: actions.routeKey,
+      scope: actions.scope,
+      viewLocation: actions.viewSelection?.location,
+      filters,
+      runFilters,
+      selectionPathname: selection?.pathname,
+      selectionParams: selection?.params,
+      base,
+    };
+    lastResetContextRef.current = next;
+    if (
+      prev &&
+      prev.routeKey === next.routeKey &&
+      prev.scope === next.scope &&
+      prev.viewLocation === next.viewLocation &&
+      prev.filters === next.filters &&
+      prev.runFilters === next.runFilters &&
+      prev.selectionPathname === next.selectionPathname &&
+      prev.base === next.base &&
+      sameLocationParams(prev.selectionParams, next.selectionParams)
+    ) {
+      return;
+    }
     setOpen(false);
     setFeedback('');
-  }, [identity]);
+  }, [
+    actions.routeKey,
+    actions.scope,
+    actions.viewSelection?.location,
+    base,
+    filters,
+    runFilters,
+    selection?.params,
+    selection?.pathname,
+  ]);
   const voice = useCallback(() => {
     setOpen(false);
     beforeVoice?.();

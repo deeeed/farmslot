@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { FlashList } from '@shopify/flash-list';
+import type { FlashListRef } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -22,6 +22,13 @@ import {
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 
+import {
+  CollapsibleHeaderBar,
+  CollapsibleLargeTitle,
+  CollapsibleSubBar,
+  createAnimatedFlashList,
+  useCollapsibleHeaderScroll,
+} from '../../components/CollapsibleHeader';
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
 import { withViewState } from '../../components/view-state';
 import { useCopilotController } from '../../features/copilot/use-copilot-controller';
@@ -32,6 +39,7 @@ import {
   buildCopilotCardModel,
   buildSessionListItems,
   buildSessionReadObservations,
+  type CopilotCardModel,
   nativeSessionRouteParams,
   nativeSessionStateTone,
   nativeSessionTitle,
@@ -102,6 +110,284 @@ function watchEntryMatchesFilter(entry: TmuxWorkerWatchEntry, filter: WorkerPane
   const farmslot = isFarmslotWatchEntry(entry);
   return filter === 'farmslot' ? farmslot : !farmslot;
 }
+
+type TmuxWorkerItem = Extract<SessionListItem, { type: 'worker' }>;
+
+const AnimatedSessionsList = createAnimatedFlashList<SessionListItem>();
+
+const CopilotPinnedCard = React.memo(function CopilotPinnedCard({
+  card,
+  onPress,
+}: {
+  card: CopilotCardModel;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      testID="sessions-copilot-card"
+      style={[styles.copilotCard, card.active && styles.copilotCardActive]}
+      onPress={onPress}
+    >
+      <View style={styles.workerTopRow}>
+        <Text style={styles.workerTitle} numberOfLines={1}>
+          ✦ {card.title}
+        </Text>
+        <View style={styles.pinnedBadge}>
+          <Text style={styles.pinnedBadgeText}>pinned</Text>
+        </View>
+        <View
+          style={[
+            styles.statusBadge,
+            card.statusTone === 'ok'
+              ? styles.statusBadgeOk
+              : card.statusTone === 'warn'
+                ? styles.statusBadgeWarn
+                : styles.statusBadgeMuted,
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusText,
+              card.statusTone === 'ok'
+                ? styles.statusTextOk
+                : card.statusTone === 'warn'
+                  ? styles.statusTextWarn
+                  : styles.statusTextMuted,
+            ]}
+          >
+            {card.statusLabel}
+          </Text>
+        </View>
+      </View>
+      {card.modelLine ? (
+        <Text style={styles.workerRef} numberOfLines={1}>
+          {card.modelLine}
+        </Text>
+      ) : null}
+      {card.statusLine ? (
+        <Text style={styles.workerStatus} numberOfLines={2}>
+          {card.statusLine}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+});
+
+const NativeSessionCard = React.memo(function NativeSessionCard({
+  session,
+  onPress,
+}: {
+  session: NativeSessionInfo;
+  onPress: (session: NativeSessionInfo) => void;
+}) {
+  const stateTone = nativeSessionStateTone(session.state);
+  return (
+    <Pressable
+      testID={`sessions-native-${session.id}`}
+      style={[styles.workerCard, stateTone === 'ok' && styles.workerCardActive]}
+      onPress={() => onPress(session)}
+    >
+      <View style={styles.workerTopRow}>
+        <Text style={styles.workerTitle} numberOfLines={1}>
+          {nativeSessionTitle(session)}
+        </Text>
+        <View style={styles.nativeBadge}>
+          <Text style={styles.nativeBadgeText}>native</Text>
+        </View>
+        <View
+          style={[
+            styles.statusBadge,
+            stateTone === 'ok'
+              ? styles.statusBadgeOk
+              : stateTone === 'warn'
+                ? styles.statusBadgeWarn
+                : styles.statusBadgeMuted,
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusText,
+              stateTone === 'ok'
+                ? styles.statusTextOk
+                : stateTone === 'warn'
+                  ? styles.statusTextWarn
+                  : styles.statusTextMuted,
+            ]}
+          >
+            {session.state}
+          </Text>
+        </View>
+      </View>
+      <Text style={styles.workerRef} numberOfLines={1}>
+        {session.executionNodeId} · {session.id}
+      </Text>
+      <Text style={styles.workerSubtitle} numberOfLines={2}>
+        {session.cwd}
+      </Text>
+    </Pressable>
+  );
+});
+
+const WatchEntryCard = React.memo(function WatchEntryCard({
+  entry,
+  onOpen,
+  onRemove,
+}: {
+  entry: TmuxWorkerWatchEntry;
+  onOpen: (ref: TmuxWorkerRef, title?: string) => void;
+  onRemove: (entry: TmuxWorkerWatchEntry, event?: GestureResponderEvent) => void;
+}) {
+  const title = tmuxWorkerWatchEntryTitle(entry);
+  const subtitle = tmuxWorkerWatchEntrySubtitle(entry);
+  return (
+    <Pressable
+      style={[styles.watchCard, !entry.live && styles.watchCardStale]}
+      onPress={() => onOpen(entry.ref, title)}
+    >
+      <View style={styles.workerTopRow}>
+        <Text style={styles.workerTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <View
+          style={[styles.statusBadge, entry.live ? styles.statusBadgeOk : styles.statusBadgeMuted]}
+        >
+          <Text
+            style={[styles.statusText, entry.live ? styles.statusTextOk : styles.statusTextMuted]}
+          >
+            {entry.live ? 'live' : 'stale'}
+          </Text>
+        </View>
+        <Pressable
+          style={[styles.watchButton, styles.watchButtonActive]}
+          onPress={(event) => onRemove(entry, event)}
+          hitSlop={8}
+        >
+          <Text style={styles.watchButtonText}>★</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.workerRef} numberOfLines={1}>
+        {entry.ref.nodeId} · {entry.ref.session} · {entry.ref.target}
+      </Text>
+      <Text style={styles.workerStatus} numberOfLines={1}>
+        {entry.worker?.status.label ?? entry.item.statusLabel ?? 'last seen terminal'}
+      </Text>
+      {subtitle ? (
+        <Text style={styles.workerSubtitle} numberOfLines={2}>
+          {subtitle}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+});
+
+const WorkerRowCard = React.memo(function WorkerRowCard({
+  item,
+  watched,
+  onOpen,
+  onToggleWatch,
+  onToggleSession,
+}: {
+  item: TmuxWorkerItem;
+  watched: boolean;
+  onOpen: (worker: TmuxWorkerSummary) => void;
+  onToggleWatch: (worker: TmuxWorkerSummary, event?: GestureResponderEvent) => void;
+  onToggleSession: (sessionKey: string) => void;
+}) {
+  const { worker } = item;
+  const stateTone = tmuxWorkerStateTone(worker);
+  const isSiblingRole = item.role !== 'primary';
+  const isShell = item.isShell;
+  const hasSiblings = item.siblingCount > 0;
+  const window = worker.ref.window ?? '0';
+  const pane = worker.ref.pane ?? '0';
+  const paneLabel = `${window}:${pane}`;
+  const windowName = worker.ref.windowName;
+  const command = worker.command;
+  const title = isSiblingRole
+    ? windowName
+      ? `${windowName} · ${command ?? `pane ${paneLabel}`}`
+      : worker.title || command || `pane ${paneLabel}`
+    : tmuxWorkerTitle(worker);
+
+  return (
+    <Pressable
+      style={[
+        styles.workerCard,
+        isSiblingRole && styles.workerCardSibling,
+        isShell && styles.workerCardShell,
+        item.isActive && styles.workerCardActive,
+      ]}
+      onPress={() => onOpen(worker)}
+    >
+      {item.isActive ? <View style={styles.activeAccentBar} /> : null}
+      <View style={styles.workerTopRow}>
+        {item.isActive ? <View style={styles.activeDot} /> : null}
+        <Text style={styles.workerTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <Pressable
+          style={[styles.watchButton, watched && styles.watchButtonActive]}
+          onPress={(event) => onToggleWatch(worker, event)}
+          hitSlop={8}
+        >
+          <Text style={styles.watchButtonText}>{watched ? '★' : '☆'}</Text>
+        </Pressable>
+        <View
+          style={[
+            styles.statusBadge,
+            stateTone === 'ok'
+              ? styles.statusBadgeOk
+              : stateTone === 'warn'
+                ? styles.statusBadgeWarn
+                : styles.statusBadgeMuted,
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusText,
+              stateTone === 'ok'
+                ? styles.statusTextOk
+                : stateTone === 'warn'
+                  ? styles.statusTextWarn
+                  : styles.statusTextMuted,
+            ]}
+          >
+            {tmuxWorkerStateLabel(worker)}
+          </Text>
+        </View>
+      </View>
+      <Text style={styles.workerRef} numberOfLines={1}>
+        {tmuxWorkerRefLabel(worker, item.sessionPaneCount)}
+      </Text>
+      <Text style={styles.workerStatus} numberOfLines={1}>
+        {worker.status.label}
+        {worker.status.stale ? ' · stale' : ''}
+      </Text>
+      <Text style={styles.workerSubtitle} numberOfLines={2}>
+        {tmuxWorkerSubtitle(worker)}
+      </Text>
+      {isShell ? (
+        <View style={styles.shellBadge}>
+          <Text style={styles.shellBadgeText}>shell</Text>
+        </View>
+      ) : null}
+      {!isSiblingRole && hasSiblings ? (
+        <Pressable
+          style={styles.expandRow}
+          onPress={() => onToggleSession(item.sessionKey)}
+          hitSlop={8}
+        >
+          <Text style={styles.expandText}>
+            {item.expanded
+              ? `Hide ${item.siblingCount} other pane${item.siblingCount === 1 ? '' : 's'}`
+              : `Show ${item.siblingCount} other pane${item.siblingCount === 1 ? '' : 's'}`}
+          </Text>
+          <Text style={styles.expandChevron}>{item.expanded ? '▾' : '▸'}</Text>
+        </Pressable>
+      ) : null}
+    </Pressable>
+  );
+});
 
 function WorkersScreen() {
   useShownMarker('companion-screen-terminals');
@@ -345,75 +631,27 @@ function WorkersScreen() {
   const toggleWatchedWorker = useCallback(
     (worker: TmuxWorkerSummary, event?: GestureResponderEvent) => {
       event?.stopPropagation();
-      const next = isTmuxWorkerWatched(watchItems, worker.ref)
-        ? removeTmuxWorkerWatchItem(watchItems, worker.ref)
-        : upsertTmuxWorkerWatchItem(watchItems, worker);
+      const current = watchItemsRef.current;
+      const next = isTmuxWorkerWatched(current, worker.ref)
+        ? removeTmuxWorkerWatchItem(current, worker.ref)
+        : upsertTmuxWorkerWatchItem(current, worker);
       persistWatchItems(next);
     },
-    [persistWatchItems, watchItems],
+    [persistWatchItems],
   );
 
   const removeWatchedEntry = useCallback(
     (entry: TmuxWorkerWatchEntry, event?: GestureResponderEvent) => {
       event?.stopPropagation();
-      persistWatchItems(removeTmuxWorkerWatchItem(watchItems, entry.ref));
+      persistWatchItems(removeTmuxWorkerWatchItem(watchItemsRef.current, entry.ref));
     },
-    [persistWatchItems, watchItems],
+    [persistWatchItems],
   );
 
   const renderItem = useCallback(
     ({ item }: { item: SessionListItem }) => {
       if (item.type === 'copilot-pinned') {
-        const { card } = item;
-        return (
-          <Pressable
-            testID="sessions-copilot-card"
-            style={[styles.copilotCard, card.active && styles.copilotCardActive]}
-            onPress={openCopilot}
-          >
-            <View style={styles.workerTopRow}>
-              <Text style={styles.workerTitle} numberOfLines={1}>
-                ✦ {card.title}
-              </Text>
-              <View style={styles.pinnedBadge}>
-                <Text style={styles.pinnedBadgeText}>pinned</Text>
-              </View>
-              <View
-                style={[
-                  styles.statusBadge,
-                  card.statusTone === 'ok'
-                    ? styles.statusBadgeOk
-                    : card.statusTone === 'warn'
-                      ? styles.statusBadgeWarn
-                      : styles.statusBadgeMuted,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.statusText,
-                    card.statusTone === 'ok'
-                      ? styles.statusTextOk
-                      : card.statusTone === 'warn'
-                        ? styles.statusTextWarn
-                        : styles.statusTextMuted,
-                  ]}
-                >
-                  {card.statusLabel}
-                </Text>
-              </View>
-            </View>
-            {card.modelLine ? (
-              <Text style={styles.workerRef} numberOfLines={1}>
-                {card.modelLine}
-              </Text>
-            ) : null}
-            {card.statusLine ? (
-              <Text style={styles.workerStatus} numberOfLines={2}>
-                {card.statusLine}
-              </Text>
-            ) : null}
-          </Pressable>
-        );
+        return <CopilotPinnedCard card={item.card} onPress={openCopilot} />;
       }
       if (item.type === 'native-header') {
         return (
@@ -457,53 +695,7 @@ function WorkersScreen() {
         );
       }
       if (item.type === 'native-session') {
-        const { session } = item;
-        const stateTone = nativeSessionStateTone(session.state);
-        return (
-          <Pressable
-            testID={`sessions-native-${session.id}`}
-            style={[styles.workerCard, stateTone === 'ok' && styles.workerCardActive]}
-            onPress={() => openNativeSession(session)}
-          >
-            <View style={styles.workerTopRow}>
-              <Text style={styles.workerTitle} numberOfLines={1}>
-                {nativeSessionTitle(session)}
-              </Text>
-              <View style={styles.nativeBadge}>
-                <Text style={styles.nativeBadgeText}>native</Text>
-              </View>
-              <View
-                style={[
-                  styles.statusBadge,
-                  stateTone === 'ok'
-                    ? styles.statusBadgeOk
-                    : stateTone === 'warn'
-                      ? styles.statusBadgeWarn
-                      : styles.statusBadgeMuted,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.statusText,
-                    stateTone === 'ok'
-                      ? styles.statusTextOk
-                      : stateTone === 'warn'
-                        ? styles.statusTextWarn
-                        : styles.statusTextMuted,
-                  ]}
-                >
-                  {session.state}
-                </Text>
-              </View>
-            </View>
-            <Text style={styles.workerRef} numberOfLines={1}>
-              {session.executionNodeId} · {session.id}
-            </Text>
-            <Text style={styles.workerSubtitle} numberOfLines={2}>
-              {session.cwd}
-            </Text>
-          </Pressable>
-        );
+        return <NativeSessionCard session={item.session} onPress={openNativeSession} />;
       }
       if (item.type === 'watch-header') {
         return (
@@ -517,53 +709,8 @@ function WorkersScreen() {
         );
       }
       if (item.type === 'watch-entry') {
-        const { entry } = item;
-        const title = tmuxWorkerWatchEntryTitle(entry);
-        const subtitle = tmuxWorkerWatchEntrySubtitle(entry);
         return (
-          <Pressable
-            style={[styles.watchCard, !entry.live && styles.watchCardStale]}
-            onPress={() => openWorkerRef(entry.ref, title)}
-          >
-            <View style={styles.workerTopRow}>
-              <Text style={styles.workerTitle} numberOfLines={1}>
-                {title}
-              </Text>
-              <View
-                style={[
-                  styles.statusBadge,
-                  entry.live ? styles.statusBadgeOk : styles.statusBadgeMuted,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.statusText,
-                    entry.live ? styles.statusTextOk : styles.statusTextMuted,
-                  ]}
-                >
-                  {entry.live ? 'live' : 'stale'}
-                </Text>
-              </View>
-              <Pressable
-                style={[styles.watchButton, styles.watchButtonActive]}
-                onPress={(event) => removeWatchedEntry(entry, event)}
-                hitSlop={8}
-              >
-                <Text style={styles.watchButtonText}>★</Text>
-              </Pressable>
-            </View>
-            <Text style={styles.workerRef} numberOfLines={1}>
-              {entry.ref.nodeId} · {entry.ref.session} · {entry.ref.target}
-            </Text>
-            <Text style={styles.workerStatus} numberOfLines={1}>
-              {entry.worker?.status.label ?? entry.item.statusLabel ?? 'last seen terminal'}
-            </Text>
-            {subtitle ? (
-              <Text style={styles.workerSubtitle} numberOfLines={2}>
-                {subtitle}
-              </Text>
-            ) : null}
-          </Pressable>
+          <WatchEntryCard entry={item.entry} onOpen={openWorkerRef} onRemove={removeWatchedEntry} />
         );
       }
       if (item.type === 'header') {
@@ -593,99 +740,14 @@ function WorkersScreen() {
           </View>
         );
       }
-      const worker = item.worker;
-      const watched = isTmuxWorkerWatched(watchItems, worker.ref);
-      const stateTone = tmuxWorkerStateTone(worker);
-      const isSiblingRole = item.role !== 'primary';
-      const isShell = item.isShell;
-      const hasSiblings = item.siblingCount > 0;
-      const window = worker.ref.window ?? '0';
-      const pane = worker.ref.pane ?? '0';
-      const paneLabel = `${window}:${pane}`;
-      const windowName = worker.ref.windowName;
-      const command = worker.command;
-      const title = isSiblingRole
-        ? windowName
-          ? `${windowName} · ${command ?? `pane ${paneLabel}`}`
-          : worker.title || command || `pane ${paneLabel}`
-        : tmuxWorkerTitle(worker);
       return (
-        <Pressable
-          style={[
-            styles.workerCard,
-            isSiblingRole && styles.workerCardSibling,
-            isShell && styles.workerCardShell,
-            item.isActive && styles.workerCardActive,
-          ]}
-          onPress={() => openWorker(worker)}
-        >
-          {item.isActive ? <View style={styles.activeAccentBar} /> : null}
-          <View style={styles.workerTopRow}>
-            {item.isActive ? <View style={styles.activeDot} /> : null}
-            <Text style={styles.workerTitle} numberOfLines={1}>
-              {title}
-            </Text>
-            <Pressable
-              style={[styles.watchButton, watched && styles.watchButtonActive]}
-              onPress={(event) => toggleWatchedWorker(worker, event)}
-              hitSlop={8}
-            >
-              <Text style={styles.watchButtonText}>{watched ? '★' : '☆'}</Text>
-            </Pressable>
-            <View
-              style={[
-                styles.statusBadge,
-                stateTone === 'ok'
-                  ? styles.statusBadgeOk
-                  : stateTone === 'warn'
-                    ? styles.statusBadgeWarn
-                    : styles.statusBadgeMuted,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.statusText,
-                  stateTone === 'ok'
-                    ? styles.statusTextOk
-                    : stateTone === 'warn'
-                      ? styles.statusTextWarn
-                      : styles.statusTextMuted,
-                ]}
-              >
-                {tmuxWorkerStateLabel(worker)}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.workerRef} numberOfLines={1}>
-            {tmuxWorkerRefLabel(worker, item.sessionPaneCount)}
-          </Text>
-          <Text style={styles.workerStatus} numberOfLines={1}>
-            {worker.status.label}
-            {worker.status.stale ? ' · stale' : ''}
-          </Text>
-          <Text style={styles.workerSubtitle} numberOfLines={2}>
-            {tmuxWorkerSubtitle(worker)}
-          </Text>
-          {isShell ? (
-            <View style={styles.shellBadge}>
-              <Text style={styles.shellBadgeText}>shell</Text>
-            </View>
-          ) : null}
-          {!isSiblingRole && hasSiblings ? (
-            <Pressable
-              style={styles.expandRow}
-              onPress={() => toggleSession(item.sessionKey)}
-              hitSlop={8}
-            >
-              <Text style={styles.expandText}>
-                {item.expanded
-                  ? `Hide ${item.siblingCount} other pane${item.siblingCount === 1 ? '' : 's'}`
-                  : `Show ${item.siblingCount} other pane${item.siblingCount === 1 ? '' : 's'}`}
-              </Text>
-              <Text style={styles.expandChevron}>{item.expanded ? '▾' : '▸'}</Text>
-            </Pressable>
-          ) : null}
-        </Pressable>
+        <WorkerRowCard
+          item={item}
+          watched={isTmuxWorkerWatched(watchItems, item.worker.ref)}
+          onOpen={openWorker}
+          onToggleWatch={toggleWatchedWorker}
+          onToggleSession={toggleSession}
+        />
       );
     },
     [
@@ -722,108 +784,142 @@ function WorkersScreen() {
     [nativeObservation, nativeQuery, observation, transportFilter],
   );
 
+  const listRef = useRef<FlashListRef<SessionListItem>>(null);
+  const [measuredSubBarHeight, setMeasuredSubBarHeight] = useState(72);
+  const { scrollY, subBarOffset, scrollHandler, reset } = useCollapsibleHeaderScroll({
+    subBarHeight: measuredSubBarHeight,
+  });
+
+  useEffect(() => {
+    listRef.current?.scrollToOffset({ offset: 0, animated: false });
+    reset();
+  }, [reset, transportFilter]);
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        <View style={{ height: measuredSubBarHeight }} />
+        <CollapsibleLargeTitle title="Sessions" scrollY={scrollY} />
+      </View>
+    ),
+    [measuredSubBarHeight, scrollY],
+  );
+
+  const headerRetrySlot =
+    observation.status !== 'ready' && status === 'connected' ? (
+      <Pressable style={styles.refreshButton} onPress={() => void refresh()} disabled={refreshing}>
+        <Text style={styles.refreshText}>{refreshing ? 'Reading…' : 'Retry'}</Text>
+      </Pressable>
+    ) : null;
+
   return (
     <View testID="companion-screen-terminals" collapsable={false} style={styles.container}>
-      <View style={styles.summaryRow}>
-        <Text style={styles.summaryTitle}>Sessions</Text>
-        {observation.status !== 'ready' && status === 'connected' ? (
-          <Pressable
-            style={styles.refreshButton}
-            onPress={() => void refresh()}
-            disabled={refreshing}
-          >
-            <Text style={styles.refreshText}>{refreshing ? 'Reading…' : 'Retry'}</Text>
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={styles.filterRow}>
-        {(['all', 'native', 'tmux'] as SessionTransportFilter[]).map((transport) => (
-          <Pressable
-            key={transport}
-            testID={`sessions-filter-${transport}`}
-            style={[
-              styles.filterButton,
-              transportFilter === transport && styles.filterButtonActive,
-            ]}
-            onPress={() => setTransportFilter(transport)}
-          >
-            <Text
-              style={[
-                styles.filterButtonText,
-                transportFilter === transport && styles.filterButtonTextActive,
-              ]}
-            >
-              {transport === 'all'
-                ? transportFilter !== 'tmux'
-                  ? `All ${transportCounts.all}`
-                  : 'All'
-                : transport === 'native'
-                  ? transportFilter !== 'tmux'
-                    ? `Native ${transportCounts.native}`
-                    : 'Native'
-                  : `Tmux ${transportCounts.tmux}`}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      {transportFilter !== 'native' ? (
-        <View style={styles.filterRow}>
-          {(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map((filter) => (
-            <Pressable
-              key={filter}
-              style={[styles.filterButton, workerFilter === filter && styles.filterButtonActive]}
-              onPress={() => setWorkerFilter(filter)}
-            >
-              <Text
-                style={[
-                  styles.filterButtonText,
-                  workerFilter === filter && styles.filterButtonTextActive,
-                ]}
-              >
-                {filter === 'adhoc'
-                  ? `Non-Farmslot ${workerFilterCounts.adhoc}`
-                  : filter === 'farmslot'
-                    ? `Farmslot ${workerFilterCounts.farmslot}`
-                    : `All tmux ${workerFilterCounts.all}`}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      <CollapsibleHeaderBar title="Sessions" scrollY={scrollY} rightSlot={headerRetrySlot} />
       {readObservations.length > 0 ? (
         <ResourceReadStatus observations={readObservations} collapseWhenIdle />
       ) : null}
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      <FlashList
-        data={items}
-        keyExtractor={(item, index) => {
-          if (item.type === 'copilot-pinned') return 'copilot-pinned';
-          if (item.type === 'native-header') return 'native-header';
-          if (item.type === 'native-session') {
-            return `native:${item.session.executionNodeId}:${item.session.id}`;
+      <View style={styles.listViewport}>
+        <CollapsibleSubBar
+          subBarOffset={subBarOffset}
+          maxHeight={measuredSubBarHeight}
+          onMeasuredHeight={setMeasuredSubBarHeight}
+          style={styles.subBarPadding}
+        >
+          <View style={styles.filterRow}>
+            {(['all', 'native', 'tmux'] as SessionTransportFilter[]).map((transport) => (
+              <Pressable
+                key={transport}
+                testID={`sessions-filter-${transport}`}
+                style={[
+                  styles.filterButton,
+                  transportFilter === transport && styles.filterButtonActive,
+                ]}
+                onPress={() => setTransportFilter(transport)}
+              >
+                <Text
+                  style={[
+                    styles.filterButtonText,
+                    transportFilter === transport && styles.filterButtonTextActive,
+                  ]}
+                >
+                  {transport === 'all'
+                    ? transportFilter !== 'tmux'
+                      ? `All ${transportCounts.all}`
+                      : 'All'
+                    : transport === 'native'
+                      ? transportFilter !== 'tmux'
+                        ? `Native ${transportCounts.native}`
+                        : 'Native'
+                      : `Tmux ${transportCounts.tmux}`}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          {transportFilter !== 'native' ? (
+            <View style={styles.filterRow}>
+              {(['adhoc', 'farmslot', 'all'] as WorkerPaneFilter[]).map((filter) => (
+                <Pressable
+                  key={filter}
+                  style={[
+                    styles.filterButton,
+                    workerFilter === filter && styles.filterButtonActive,
+                  ]}
+                  onPress={() => setWorkerFilter(filter)}
+                >
+                  <Text
+                    style={[
+                      styles.filterButtonText,
+                      workerFilter === filter && styles.filterButtonTextActive,
+                    ]}
+                  >
+                    {filter === 'adhoc'
+                      ? `Non-Farmslot ${workerFilterCounts.adhoc}`
+                      : filter === 'farmslot'
+                        ? `Farmslot ${workerFilterCounts.farmslot}`
+                        : `All tmux ${workerFilterCounts.all}`}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+        </CollapsibleSubBar>
+        <AnimatedSessionsList
+          ref={listRef}
+          data={items}
+          getItemType={(item) => item.type}
+          keyExtractor={(item, index) => {
+            if (item.type === 'copilot-pinned') return 'copilot-pinned';
+            if (item.type === 'native-header') return 'native-header';
+            if (item.type === 'native-session') {
+              return `native:${item.session.executionNodeId}:${item.session.id}`;
+            }
+            if (item.type === 'watch-header') return 'watch-header';
+            if (item.type === 'watch-entry') return `watch:${item.entry.id}`;
+            if (item.type === 'header') return `node:${item.node.nodeId}`;
+            if (item.type === 'window') return `window:${item.windowKey}`;
+            return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
+          }}
+          renderItem={renderItem}
+          onScroll={scrollHandler}
+          scrollEventThrottle={16}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={<Text style={styles.emptyText}>{empty}</Text>}
+          ListFooterComponent={
+            <View
+              testID="companion-screen-terminals-end"
+              accessible
+              collapsable={false}
+              accessibilityLabel="End of Sessions"
+              style={styles.captureEndMarker}
+            />
           }
-          if (item.type === 'watch-header') return 'watch-header';
-          if (item.type === 'watch-entry') return `watch:${item.entry.id}`;
-          if (item.type === 'header') return `node:${item.node.nodeId}`;
-          if (item.type === 'window') return `window:${item.windowKey}`;
-          return `worker:${item.worker.ref.nodeId}:${item.worker.ref.target}:${index}`;
-        }}
-        renderItem={renderItem}
-        ListEmptyComponent={<Text style={styles.emptyText}>{empty}</Text>}
-        ListFooterComponent={
-          <View
-            testID="companion-screen-terminals-end"
-            accessible
-            collapsable={false}
-            accessibilityLabel="End of Sessions"
-            style={styles.captureEndMarker}
-          />
-        }
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-        ]}
-      />
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+          ]}
+        />
+      </View>
     </View>
   );
 }
@@ -831,15 +927,8 @@ function WorkersScreen() {
 const styles = StyleSheet.create({
   captureEndMarker: { height: 1 },
   container: { flex: 1, backgroundColor: colors.bgBase },
-  summaryRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xs,
-    paddingBottom: spacing.xs,
-  },
-  summaryTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 17 },
+  listViewport: { flex: 1, overflow: 'hidden' },
+  subBarPadding: { paddingTop: spacing.xs },
   refreshButton: {
     backgroundColor: colors.bgCard,
     borderRadius: radii.lg,

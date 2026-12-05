@@ -252,6 +252,74 @@ export function usePlanController() {
     [backlogQuery.data],
   );
 
+  const dismissDigest = useCallback(() => setDigestDismissed(true), []);
+  const showDigest = useCallback(() => setDigestDismissed(false), []);
+  const selectGraph = useCallback(
+    (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
+    [],
+  );
+  const openSlot = useCallback(
+    (slotId: string) => router.push({ pathname: '/slot/[id]', params: { id: slotId } }),
+    [router],
+  );
+  const openRun = useCallback(
+    (runId: string, status?: RunStatus) =>
+      router.push({ pathname: runWorkspacePathnameForStatus(status), params: { runId } }),
+    [router],
+  );
+  const markBacklogReady = useCallback(
+    (item: BacklogItem) => runBacklogAction(item, 'ready'),
+    [runBacklogAction],
+  );
+  const enqueueBacklogItem = useCallback(
+    (item: BacklogItem) => runBacklogAction(item, 'enqueue'),
+    [runBacklogAction],
+  );
+  const openBacklogItem = useCallback(
+    (id: string) => router.push({ pathname: '/backlog/[id]', params: { id } }),
+    [router],
+  );
+  const openCreateBacklog = useCallback(() => router.push('/backlog/create'), [router]);
+  const openRoadmapItem = useCallback(
+    (id: string) => router.push({ pathname: '/roadmap/[id]', params: { id } }),
+    [router],
+  );
+
+  const actions = useMemo(
+    () => ({
+      setSegment,
+      toggleAfkMode,
+      dismissDigest,
+      showDigest,
+      selectGraph,
+      openSlot,
+      openRun,
+      restoreParkedRun,
+      cancelQueueItem,
+      markBacklogReady,
+      enqueueBacklogItem,
+      openBacklogItem,
+      openCreateBacklog,
+      openRoadmapItem,
+    }),
+    [
+      cancelQueueItem,
+      dismissDigest,
+      enqueueBacklogItem,
+      markBacklogReady,
+      openBacklogItem,
+      openCreateBacklog,
+      openRoadmapItem,
+      openRun,
+      openSlot,
+      restoreParkedRun,
+      selectGraph,
+      setSegment,
+      showDigest,
+      toggleAfkMode,
+    ],
+  );
+
   return {
     state: {
       segment,
@@ -274,22 +342,6 @@ export function usePlanController() {
       error,
       bottomPadding: insets.bottom + spacing.xxxl,
     },
-    actions: {
-      setSegment,
-      toggleAfkMode,
-      dismissDigest: () => setDigestDismissed(true),
-      showDigest: () => setDigestDismissed(false),
-      selectGraph: (id: string) => setSelectedGraphId((cur) => (cur === id ? null : id)),
-      openSlot: (slotId: string) => router.push({ pathname: '/slot/[id]', params: { id: slotId } }),
-      openRun: (runId: string, status?: RunStatus) =>
-        router.push({ pathname: runWorkspacePathnameForStatus(status), params: { runId } }),
-      restoreParkedRun,
-      cancelQueueItem,
-      markBacklogReady: (item: BacklogItem) => runBacklogAction(item, 'ready'),
-      enqueueBacklogItem: (item: BacklogItem) => runBacklogAction(item, 'enqueue'),
-      openBacklogItem: (id: string) => router.push({ pathname: '/backlog/[id]', params: { id } }),
-      openCreateBacklog: () => router.push('/backlog/create'),
-      openRoadmapItem: (id: string) => router.push({ pathname: '/roadmap/[id]', params: { id } }),
-    },
+    actions,
   };
 }

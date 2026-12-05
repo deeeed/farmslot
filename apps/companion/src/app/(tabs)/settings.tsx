@@ -109,20 +109,18 @@ async function smokeTestVoiceModel(modelId: string): Promise<string> {
 function SettingsScreen() {
   useShownMarker('companion-screen-settings');
   const insets = useSafeAreaInsets();
-  const {
-    status: connectionStatus,
-    gatewayUrl,
-    gatewayVoiceStt,
-    profiles,
-    activeProfileId,
-    deleteProfile,
-    healthStatus,
-    lastSuccessfulProbeAt,
-    lastProbeLatencyMs,
-    gatewayCompatibilityHint,
-    lastSyncError,
-    connect,
-  } = useConnectionStore();
+  const connectionStatus = useConnectionStore((s) => s.status);
+  const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
+  const gatewayVoiceStt = useConnectionStore((s) => s.gatewayVoiceStt);
+  const profiles = useConnectionStore((s) => s.profiles);
+  const activeProfileId = useConnectionStore((s) => s.activeProfileId);
+  const deleteProfile = useConnectionStore((s) => s.deleteProfile);
+  const healthStatus = useConnectionStore((s) => s.healthStatus);
+  const lastSuccessfulProbeAt = useConnectionStore((s) => s.lastSuccessfulProbeAt);
+  const lastProbeLatencyMs = useConnectionStore((s) => s.lastProbeLatencyMs);
+  const gatewayCompatibilityHint = useConnectionStore((s) => s.gatewayCompatibilityHint);
+  const lastSyncError = useConnectionStore((s) => s.lastSyncError);
+  const connect = useConnectionStore((s) => s.connect);
   const tmuxPrefix = useTerminalPrefsStore((s) => s.tmuxPrefix);
   const setTmuxPrefix = useTerminalPrefsStore((s) => s.setTmuxPrefix);
   const attentionEnabled = useAttentionPrefsStore((s) => s.enabled);
