@@ -1,4 +1,8 @@
+import { compareSemver, isVersionNewer } from '@farmslot/protocol/format';
+
 import releaseNotesJson from './generated/release-notes.json';
+
+export { compareSemver, isVersionNewer };
 
 declare const __FARMSLOT_APP_VERSION__: string;
 
@@ -23,24 +27,3 @@ export const COMMAND_CENTER_RELEASE_NOTES: ReleaseNotesPayload = {
       )
     : [],
 };
-
-export function compareSemver(a: string, b: string): number {
-  const parse = (value: string) =>
-    value
-      .split('.')
-      .map((part) => Number.parseInt(part, 10))
-      .map((part) => (Number.isFinite(part) ? part : 0));
-  const left = parse(a);
-  const right = parse(b);
-  const length = Math.max(left.length, right.length);
-  for (let i = 0; i < length; i += 1) {
-    const delta = (left[i] ?? 0) - (right[i] ?? 0);
-    if (delta !== 0) return delta;
-  }
-  return 0;
-}
-
-export function isVersionNewer(candidate: string, baseline: string | null | undefined): boolean {
-  if (!baseline) return true;
-  return compareSemver(candidate, baseline) > 0;
-}

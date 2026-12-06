@@ -44,6 +44,41 @@
       "import": "./dist/feature-flags.js",
       "default": "./dist/feature-flags.js"
     },
+    "./format": {
+      "types": "./dist/format.d.ts",
+      "import": "./dist/format.js",
+      "default": "./dist/format.js"
+    },
+    "./unified-diff": {
+      "types": "./dist/unified-diff.d.ts",
+      "import": "./dist/unified-diff.js",
+      "default": "./dist/unified-diff.js"
+    },
+    "./native-session-models": {
+      "types": "./dist/native-session-models/index.d.ts",
+      "import": "./dist/native-session-models/index.js",
+      "default": "./dist/native-session-models/index.js"
+    },
+    "./native-session-models/artifacts": {
+      "types": "./dist/native-session-models/artifacts.d.ts",
+      "import": "./dist/native-session-models/artifacts.js",
+      "default": "./dist/native-session-models/artifacts.js"
+    },
+    "./native-session-models/display-mode": {
+      "types": "./dist/native-session-models/display-mode.d.ts",
+      "import": "./dist/native-session-models/display-mode.js",
+      "default": "./dist/native-session-models/display-mode.js"
+    },
+    "./native-session-models/slash-commands": {
+      "types": "./dist/native-session-models/slash-commands.d.ts",
+      "import": "./dist/native-session-models/slash-commands.js",
+      "default": "./dist/native-session-models/slash-commands.js"
+    },
+    "./native-session-models/streaming": {
+      "types": "./dist/native-session-models/streaming.d.ts",
+      "import": "./dist/native-session-models/streaming.js",
+      "default": "./dist/native-session-models/streaming.js"
+    },
     "./notification-prefs": {
       "types": "./dist/notification-prefs.d.ts",
       "import": "./dist/notification-prefs.js",
@@ -98,6 +133,11 @@
       "types": "./dist/recipe/pipeline-visual-judgments.d.ts",
       "import": "./dist/recipe/pipeline-visual-judgments.js",
       "default": "./dist/recipe/pipeline-visual-judgments.js"
+    },
+    "./recipe/runner-ui-options": {
+      "types": "./dist/recipe/runner-ui-options.d.ts",
+      "import": "./dist/recipe/runner-ui-options.js",
+      "default": "./dist/recipe/runner-ui-options.js"
     },
     "./recipes/step-io": {
       "types": "./dist/recipes/step-io.d.ts",

@@ -1,0 +1,1 @@
+- Reuse shared `@farmslot/protocol/format` helpers (`formatBytes`, `formatDuration`) in run-completion package scope and PR publication modules.

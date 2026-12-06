@@ -10,6 +10,7 @@ import {
   modelsMatch,
   type Run,
 } from '@farmslot/protocol';
+import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
 
 import { isConventionalCommitSubject } from '../../../../scripts/quality/conventional-subject.mjs';
 import { loadProjectVars } from '../core/config.js';
@@ -76,8 +77,7 @@ export function shouldPostWorkerReportComment(
 }
 
 function formatDuration(ms: number | undefined): string {
-  if (!ms) return '?';
-  return `${Math.round(ms / 60000)}m`;
+  return formatDurationShared(ms, { style: 'rounded-minutes', emptyFallback: '?' });
 }
 
 async function buildPRCommentHardcoded(

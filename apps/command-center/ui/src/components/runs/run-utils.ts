@@ -30,6 +30,7 @@ import {
   runStepQueuedMs,
   unavailableContributionLabel,
 } from '@farmslot/protocol';
+import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
 import { DEFAULT_REVIEW_DISPATCH_CATALOG } from '@farmslot/review-dispatch';
 export { isCIWatchWorkerFixActive } from '@farmslot/review-dispatch';
 
@@ -217,12 +218,7 @@ export function dispositionColor(
 }
 
 export function formatDuration(ms?: number): string {
-  if (!ms) return '';
-  if (ms < 1000) return `${ms}ms`;
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${s % 60}s`;
+  return formatDurationShared(ms, { style: 'short', emptyFallback: '' });
 }
 
 export function formatElapsed(startedAt?: string, nowMs = Date.now()): string {

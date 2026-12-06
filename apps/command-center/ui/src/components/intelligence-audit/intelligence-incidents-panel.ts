@@ -9,6 +9,7 @@ import {
   type MonitorViolation,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
+import { formatDurationBetween } from '@farmslot/protocol/format';
 
 import './assessment-panel.js';
 
@@ -46,13 +47,7 @@ function formatExactTime(iso: string): string {
 }
 
 function formatDuration(startIso: string, endIso: string): string {
-  const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
-  if (!Number.isFinite(ms) || ms < 0) return '';
-  const sec = Math.round(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return rem ? `${min}m ${rem}s` : `${min}m`;
+  return formatDurationBetween(startIso, endIso, { style: 'seconds' });
 }
 
 type IncidentStatus = 'recovered' | 'failed' | 'in-flight' | 'skipped' | 'human';

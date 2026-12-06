@@ -1,6 +1,12 @@
 import type { ProjectConfig } from '@farmslot/protocol';
+import {
+  DEFAULT_RECIPE_PLAYBACK_SLOW_MS,
+  type RecipeRunnerProjectCapabilities,
+  recipeRunnerUiOptions as recipeRunnerUiOptionsShared,
+  recipeRunnerUiOptionsForProject as recipeRunnerUiOptionsForProjectShared,
+} from '@farmslot/protocol/recipe/runner-ui-options';
 
-export const DEFAULT_RECIPE_PLAYBACK_SLOW_MS = 2000;
+export { DEFAULT_RECIPE_PLAYBACK_SLOW_MS };
 
 export interface RecipeRunnerUiOptions {
   playbackSlowMs: number;
@@ -9,28 +15,28 @@ export interface RecipeRunnerUiOptions {
   recordVideo: boolean;
 }
 
-export function recipeRunnerUiOptions(
-  project?: Pick<
-    ProjectConfig,
-    'recipeRunSupportsPlaybackSlow' | 'recipeRunSupportsVideoRecording'
-  > | null,
+function toCommandCenterOptions(
+  shared: ReturnType<typeof recipeRunnerUiOptionsShared>,
 ): RecipeRunnerUiOptions {
-  const supportsPlayback = project?.recipeRunSupportsPlaybackSlow === true;
-  const supportsVideo = project?.recipeRunSupportsVideoRecording === true;
   return {
-    playbackSlowMs: supportsPlayback ? DEFAULT_RECIPE_PLAYBACK_SLOW_MS : 0,
-    showPlayback: supportsPlayback,
-    showArtifactAction: supportsVideo,
-    recordVideo: supportsVideo,
+    playbackSlowMs: shared.playbackSlowMs,
+    showPlayback: shared.showPlayback,
+    showArtifactAction: shared.showRecordVideo,
+    recordVideo: shared.recordVideo,
   };
+}
+
+export function recipeRunnerUiOptions(
+  project?: RecipeRunnerProjectCapabilities | null,
+): RecipeRunnerUiOptions {
+  return toCommandCenterOptions(recipeRunnerUiOptionsShared(project));
 }
 
 export function recipeRunnerUiOptionsForProject(
   projectName: string,
   configs: readonly ProjectConfig[],
 ): RecipeRunnerUiOptions {
-  if (!projectName) return recipeRunnerUiOptions(null);
-  return recipeRunnerUiOptions(configs.find((entry) => entry.name === projectName));
+  return toCommandCenterOptions(recipeRunnerUiOptionsForProjectShared(projectName, configs));
 }
 
 export async function loadRecipeRunnerUiOptionsForProject(

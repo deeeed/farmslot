@@ -1,3 +1,11 @@
+import {
+  formatBytes as formatBytesShared,
+  formatDuration as formatDurationShared,
+  formatPreciseDuration,
+} from '@farmslot/protocol/format';
+
+export { formatPreciseDuration };
+
 export function relativeTime(dateStr: string | null | undefined): string {
   if (!dateStr) return '';
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -10,20 +18,7 @@ export function relativeTime(dateStr: string | null | undefined): string {
 }
 
 export function formatDuration(ms: number | undefined): string {
-  if (!ms) return '-';
-  const mins = Math.floor(ms / 60000);
-  if (mins < 1) return '<1m';
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  return `${hrs}h ${mins % 60}m`;
-}
-
-export function formatPreciseDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)}m`;
-  return `${(ms / 3_600_000).toFixed(1)}h`;
+  return formatDurationShared(ms, { style: 'minutes', emptyFallback: '-' });
 }
 
 export function shortId(value: string | null | undefined): string {
@@ -38,8 +33,5 @@ export function formatDateTime(value: string): string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '-';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatBytesShared(bytes, { maxUnit: 'MB', invalidFallback: '-' });
 }
