@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
+import { commandCenterPrTasks } from './lib/pr-ci-command-center-tasks.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import { ownerOf, readGraph, selectAffectedTests } from './affected-tests.mjs';
 import { ciParitySteps } from './ci-local.mjs';
@@ -280,22 +281,7 @@ export function createPrPlan({
   tasks.push(command('type-escape-ratchet', ['yarn', 'lint:type-escapes'], 15));
   const touches = (prefixes) =>
     changed === null || changed.some((file) => prefixes.some((prefix) => file.startsWith(prefix)));
-  if (affected.has('@farmslot/command-center') || affected.has('@farmslot/command-center-ui')) {
-    tasks.push(
-      command('command-center-authority', [
-        'bash',
-        'apps/command-center/scripts/check-auto-recovery-authority.sh',
-      ]),
-    );
-    tasks.push(
-      command('recipe-operational-scripts', [
-        'node',
-        '--test',
-        'apps/command-center/scripts/agentic/run-recipe.test.mjs',
-        'apps/command-center/scripts/agentic/recording-target.test.mjs',
-      ]),
-    );
-  }
+  tasks.push(...commandCenterPrTasks(command, affected, touches));
   if (affected.has('@farmslot/mobile'))
     tasks.push(
       command('companion-structure', ['yarn', '--cwd', 'apps/companion', 'quality:structure:ci']),

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "distDir": "apps/command-center/ui/dist",
+  "eagerDynamicEntryNames": ["start"],
+  "budgets": {
+    "initialEntryRawBytes": 1350000,
+    "initialEntryGzipBytes": 390000,
+    "maxInitialChunkRawBytes": 1050000,
+    "maxInitialChunkGzipBytes": 295000
+  },
+  "forbiddenEagerVendors": ["monaco", "mermaid", "xterm", "diff2html", "shiki", "qrcode"],
+  "forbiddenEagerContentSignatures": [
+    {
+      "vendor": "monaco",
+      "pattern": "MonacoEnvironment"
+    },
+    {
+      "vendor": "mermaid",
+      "pattern": "mermaidAPI"
+    },
+    {
+      "vendor": "xterm",
+      "pattern": "xterm-rows"
+    },
+    {
+      "vendor": "diff2html",
+      "pattern": "d2h-wrapper"
+    },
+    {
+      "vendor": "dompurify",
+      "pattern": "DOMPurify"
+    }
+  ]
+}

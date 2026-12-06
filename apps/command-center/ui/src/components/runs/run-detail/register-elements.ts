@@ -3,6 +3,7 @@ import '../failure-triage-panel.js';
 import '../decision-advice-panel.js';
 import '../step-inspector.js';
 import '../blocked-run-recovery.js';
+import '../run-pipeline.js';
 import '../run-pipeline-mini.js';
 import '../run-tag-editor.js';
 import '../../shared/evidence-reviewer.js';

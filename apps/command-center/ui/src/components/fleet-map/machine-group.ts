@@ -26,7 +26,6 @@ import {
 import './slot-card.js';
 import '../shared/cancelled-run-slot-release.js';
 import './machine-health-bar.js';
-import '../runs/run-pipeline.js';
 import '../runs/run-pipeline-mini.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -52,6 +51,7 @@ import { renderRunTitle } from '../shared/run-title.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
+import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
 import { slotBranchDisplay } from './slot-branch-display.js';
 
 @customElement('machine-group')
@@ -1388,12 +1388,7 @@ ${deployHint}"
           </div>
         </div>
         ${detail?.id === run.id
-          ? html`<run-pipeline
-              .run=${detail}
-              .taskProgress=${this.expandedRunProgress.belongsToWorkspace
-                ? this.expandedRunProgress.state.data?.structured
-                : undefined}
-            ></run-pipeline>`
+          ? renderLazyRunPipeline(detail, this.expandedRunProgress, this)
           : html`<run-pipeline-mini
               .run=${run}
               .steps=${run.steps}

@@ -9,8 +9,10 @@ import {
   buildCommandPaletteItems,
   type CommandPaletteItem,
 } from '../shared/command-palette-model.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
 import { heldDataIsSaved } from '../shared/resource-query-controller.js';
 
+import { shellLazyPanels } from './lazy-panels.js';
 import {
   copyVersionDiagnostics,
   dismissUpdateBanner,
@@ -43,6 +45,23 @@ export function renderUpdateBanner(host: AppShellHost) {
 }
 
 export function renderWhatsNewModal(host: AppShellHost) {
+  if (!host.whatsNewOpen || !COMMAND_CENTER_RELEASE_NOTES.items.length) return nothing;
+  const state = shellLazyPanels.getState('whats-new');
+  if (state.status === 'idle') void shellLazyPanels.load('whats-new');
+  if (state.status === 'error') {
+    return html`
+      <div class="fa-modal-backdrop" @click=${() => dismissWhatsNew(host)}>
+        <section class="fa-version-modal" @click=${(event: Event) => event.stopPropagation()}>
+          <div class="fa-version-modal-head">
+            <h2>What's new</h2>
+            <button class="fa-modal-close" @click=${() => dismissWhatsNew(host)}>Close</button>
+          </div>
+          ${renderLazyView(shellLazyPanels, 'whats-new', () => html``)}
+        </section>
+      </div>
+    `;
+  }
+  if (state.status !== 'loaded') return nothing;
   return html`
     <whats-new-modal
       .open=${host.whatsNewOpen}
@@ -198,26 +217,27 @@ export function renderVersionDetailsModal(host: AppShellHost) {
 }
 
 export function renderCommandPalette(host: AppShellHost) {
-  const items = host.commandPaletteOpen
-    ? buildCommandPaletteItems({
-        route: host.route,
-        featureFlags: host.featureFlags,
-        runs: host.runs,
-        slots: host.fleetSlots,
-        decisionCount: host.decisionCount,
-        connection: host.connection,
-      })
-    : [];
-  return html`
-    <command-palette
-      .open=${host.commandPaletteOpen}
-      .items=${items}
-      @palette-close=${() => {
-        host.commandPaletteOpen = false;
-      }}
-      @palette-select=${(event: CustomEvent<CommandPaletteItem>) => {
-        handleCommandPaletteSelect(host, event.detail);
-      }}
-    ></command-palette>
-  `;
+  if (!host.commandPaletteOpen) return nothing;
+  return renderLazyView(shellLazyPanels, 'command-palette', () => {
+    const items = buildCommandPaletteItems({
+      route: host.route,
+      featureFlags: host.featureFlags,
+      runs: host.runs,
+      slots: host.fleetSlots,
+      decisionCount: host.decisionCount,
+      connection: host.connection,
+    });
+    return html`
+      <command-palette
+        .open=${host.commandPaletteOpen}
+        .items=${items}
+        @palette-close=${() => {
+          host.commandPaletteOpen = false;
+        }}
+        @palette-select=${(event: CustomEvent<CommandPaletteItem>) => {
+          handleCommandPaletteSelect(host, event.detail);
+        }}
+      ></command-palette>
+    `;
+  });
 }

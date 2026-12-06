@@ -24,9 +24,9 @@ import type { GlobalFilters } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { compareInventoryValues, sortInventoryRows } from '../shared/work-inventory-table-model.js';
 
-import { familyLearningTimeAgo } from './family-observability-run-detail-renderers.js';
 import { type RunInventorySortKey, runInventorySortValue } from './run-list-inventory.js';
 import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-list-state.js';
+import { familyLearningTimeAgo } from './run-time-ago.js';
 import { formatElapsed } from './run-utils.js';
 
 export { isArchivableRun };

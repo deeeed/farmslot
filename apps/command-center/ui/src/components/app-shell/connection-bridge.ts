@@ -3,6 +3,7 @@ import {
   type GatewayStatusResult,
   Methods,
   type NativeSessionListResult,
+  type SlotStatus,
   type TmuxWorkerListResult,
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
@@ -41,6 +42,7 @@ import {
   handleOpenCopilotOverlayEvent,
   stopCopilotAlertSubscription,
 } from './copilot-controller.js';
+import { preloadShellRoutePanel, shellLazyPanels } from './lazy-panels.js';
 import { maybeOpenWhatsNew } from './modals-controller.js';
 import {
   applyShellHash,
@@ -49,6 +51,8 @@ import {
   navigateShellRoute,
 } from './navigation-controller.js';
 import type { AppShellHost } from './types.js';
+
+const EMPTY_SLOTS: SlotStatus[] = [];
 
 /** The live access level, or the kept workspace's while it reconnects. */
 export function resolveShownWorkspaceAccess(): 'farm' | 'native' | 'none' {
@@ -107,7 +111,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
     host.devicesError = '';
   }
   host.summary = s.fleet?.summary ?? null;
-  host.fleetSlots = s.fleet?.slots ?? [];
+  host.fleetSlots = s.fleet?.slots ?? EMPTY_SLOTS;
   const currentGatewayUrl = gateway.gatewayUrl;
   const gatewayUrlChanged = currentGatewayUrl !== host.authDraftGatewayUrl;
   host.authSecret = nextSignInSecret(
@@ -138,6 +142,7 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
   host.violationCount = s.violations.length;
   host.runs = s.runs;
   host.globalFilters = s.globalFilters;
+  if (host.shownWorkspaceAccess === 'native') preloadShellRoutePanel(host);
 }
 
 export function connectShellSubscriptions(host: AppShellHost): () => void {
@@ -192,6 +197,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   syncShellState(host, getState());
 
   const unsub = subscribe((state) => syncShellState(host, state));
+  const unsubLazyPanels = shellLazyPanels.subscribe(() => host.requestUpdate());
   const unsubResourceCache = subscribeResourceCache(() => {
     applyShellHash(host);
     host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
@@ -237,6 +243,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     clearTimeout(host.copilotOverlayCopyTimer);
     host.copilotOverlayCopyTimer = undefined;
     unsub();
+    unsubLazyPanels();
     unsubResourceCache();
   };
 }

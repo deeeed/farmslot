@@ -24,6 +24,7 @@ import {
 } from '../chat/copilot-overlay-context.js';
 import { observeNativeConversationResource } from '../chat/native-session-observation.js';
 
+import { shellLazyPanels } from './lazy-panels.js';
 import { applyShellHash } from './navigation-controller.js';
 import type { AppShellHost } from './types.js';
 
@@ -91,8 +92,12 @@ export function syncCopilotAlertSubscription(
 export function setCopilotOverlayOpen(host: AppShellHost, open: boolean): void {
   if (host.copilotOverlayOpen === open) return;
   host.copilotOverlayOpen = open;
-  void host.updateComplete.then(() => {
+  const ready = open
+    ? shellLazyPanels.load('copilot').then((loaded) => (loaded ? host.updateComplete : false))
+    : host.updateComplete;
+  void ready.then((ok) => {
     if (open) {
+      if (!ok || !host.copilotOverlayOpen) return;
       const nativeView = host.querySelector<HTMLElement>(
         '.fa-copilot-overlay-drawer native-session-view',
       );
@@ -144,14 +149,26 @@ export function sendCopilotOverlayQuickAsk(
   chip: CopilotOverlayQuickAsk,
   overlayContext: CommandCenterOverlayContext,
 ): void {
-  const panel = host.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
-  if (!panel) return;
-  if (host.copilotOverlayIncludeContext) {
-    const prompt = formatOverlayPromptWithContext(chip.prompt, overlayContext, true);
-    deliverCopilotPromptToPanel(panel, { prompt, submit: true }, buildChatClientContext());
+  const deliver = () => {
+    if (!host.copilotOverlayOpen) return;
+    const panel = host.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
+    if (!panel) return;
+    if (host.copilotOverlayIncludeContext) {
+      const prompt = formatOverlayPromptWithContext(chip.prompt, overlayContext, true);
+      deliverCopilotPromptToPanel(panel, { prompt, submit: true }, buildChatClientContext());
+      return;
+    }
+    void panel.submitPrompt(chip.prompt, undefined, 'general');
+  };
+  if (shellLazyPanels.getState('copilot').status === 'loaded') {
+    deliver();
     return;
   }
-  void panel.submitPrompt(chip.prompt, undefined, 'general');
+  void shellLazyPanels.load('copilot').then(async (loaded) => {
+    if (!loaded) return;
+    await host.updateComplete;
+    deliver();
+  });
 }
 
 export function openQuickAsksSettings(host: AppShellHost): void {
@@ -170,7 +187,9 @@ export function handleCopilotPromptRequest(
   const expectedWorkspaceKey = getResourceWorkspaceKey();
   navigateHash('#copilot?copilotTarget=copilot');
   applyShellHash(host);
-  void host.updateComplete.then(() => {
+  void shellLazyPanels.load('copilot').then(async (loaded) => {
+    if (!loaded) return;
+    await host.updateComplete;
     if (getResourceWorkspaceKey() !== expectedWorkspaceKey) return;
     const panel = host.querySelector<ChatPanel>('chat-panel');
     const contextOverride: Partial<ChatClientContext> = {

@@ -11,9 +11,11 @@ import {
   renderAppShellNoAccessStyles,
   renderAppShellOnboardingStyles,
 } from '../app-shell-styles.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { renderAccountControl } from './account-renderers.js';
 import { applyOnboardingConnection, submitGatewayAuth } from './auth-controller.js';
+import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
@@ -242,6 +244,10 @@ export function renderNativeWorkspace(host: AppShellHost) {
         }}
       ></ui-update-pill>
     </div>
-    <native-session-view></native-session-view>
+    ${renderLazyView(
+      shellLazyPanels,
+      'native',
+      () => html`<native-session-view></native-session-view>`,
+    )}
   `;
 }
