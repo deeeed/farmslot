@@ -489,30 +489,6 @@
       "lines": 102,
       "complexity": 26
     },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._acceptRecipeObservation": {
-      "lines": 80,
-      "complexity": 30
-    },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._applyEvidenceArtifactFromHash": {
-      "lines": 145,
-      "complexity": 39
-    },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._applyReviewFromHash": {
-      "lines": 105,
-      "complexity": 37
-    },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.render": {
-      "lines": 301,
-      "complexity": 4
-    },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.syncRun": {
-      "lines": 165,
-      "complexity": 39
-    },
-    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.willUpdate": {
-      "lines": 81,
-      "complexity": 26
-    },
     "apps/command-center/ui/src/components/runs/run-list-model.ts::runProgressSummary": {
       "lines": 65,
       "complexity": 35

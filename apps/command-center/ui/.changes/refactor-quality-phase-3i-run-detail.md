@@ -1,0 +1,1 @@
+- Decompose `components/runs/run-detail.ts` (3,148 -> 212 LOC) into focused `<= 450 LOC` controllers, renderers, and pinned-snapshot helpers while removing `run-detail.ts` from the large-files and function-complexity baselines.
