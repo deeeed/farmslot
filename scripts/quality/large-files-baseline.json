@@ -79,7 +79,6 @@
     "apps/command-center/ui/src/components/queue/dispatch-queue-panel.ts": 674,
     "apps/command-center/ui/src/components/recipe-graph/recipe-graph.ts": 532,
     "apps/command-center/ui/src/components/roadmap/roadmap-graph-composer.ts": 789,
-    "apps/command-center/ui/src/components/roadmap/roadmap-panel.ts": 2948,
     "apps/command-center/ui/src/components/runs/family-observability-evidence-styles.ts": 917,
     "apps/command-center/ui/src/components/runs/family-observability-layout-styles.ts": 1044,
     "apps/command-center/ui/src/components/runs/family-observability.ts": 1253,
