@@ -79,6 +79,46 @@
       "import": "./dist/native-session-models/streaming.js",
       "default": "./dist/native-session-models/streaming.js"
     },
+    "./t3-links": {
+      "types": "./dist/t3-links/index.d.ts",
+      "import": "./dist/t3-links/index.js",
+      "default": "./dist/t3-links/index.js"
+    },
+    "./t3-links/path": {
+      "types": "./dist/t3-links/path.d.ts",
+      "import": "./dist/t3-links/path.js",
+      "default": "./dist/t3-links/path.js"
+    },
+    "./t3-links/file-links": {
+      "types": "./dist/t3-links/file-links.d.ts",
+      "import": "./dist/t3-links/file-links.js",
+      "default": "./dist/t3-links/file-links.js"
+    },
+    "./t3-links/markdown-links": {
+      "types": "./dist/t3-links/markdown-links.d.ts",
+      "import": "./dist/t3-links/markdown-links.js",
+      "default": "./dist/t3-links/markdown-links.js"
+    },
+    "./run-posture": {
+      "types": "./dist/run-posture/index.d.ts",
+      "import": "./dist/run-posture/index.js",
+      "default": "./dist/run-posture/index.js"
+    },
+    "./run-posture/resource": {
+      "types": "./dist/run-posture/resource.d.ts",
+      "import": "./dist/run-posture/resource.js",
+      "default": "./dist/run-posture/resource.js"
+    },
+    "./run-posture/gate": {
+      "types": "./dist/run-posture/gate.d.ts",
+      "import": "./dist/run-posture/gate.js",
+      "default": "./dist/run-posture/gate.js"
+    },
+    "./run-posture/gate-state": {
+      "types": "./dist/run-posture/gate-state.d.ts",
+      "import": "./dist/run-posture/gate-state.js",
+      "default": "./dist/run-posture/gate-state.js"
+    },
     "./notification-prefs": {
       "types": "./dist/notification-prefs.d.ts",
       "import": "./dist/notification-prefs.js",
@@ -570,6 +610,8 @@
   "files": [
     "README.md",
     "LICENSE",
+    "src/t3-links/LICENSE",
+    "src/t3-links/UPSTREAM.md",
     "schemas/**/*.json",
     "dist/**/*.js",
     "dist/**/*.d.ts",

@@ -1,0 +1,1 @@
+- Delegate `t3/shared/{path,fileLinks,markdownLinks}.ts` and `lib/{run-resource-posture,run-posture-gate}.ts` domain logic to shared `@farmslot/protocol/t3-links` and `@farmslot/protocol/run-posture` subpath exports.
