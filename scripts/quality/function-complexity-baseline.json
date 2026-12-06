@@ -705,14 +705,6 @@
       "lines": 69,
       "complexity": 27
     },
-    "apps/command-center/ui/src/components/terminal/split-view.ts::TerminalSplitView._renderWorkerPanel": {
-      "lines": 163,
-      "complexity": 26
-    },
-    "apps/command-center/ui/src/components/terminal/split-view.ts::TerminalSplitView.render": {
-      "lines": 217,
-      "complexity": 23
-    },
     "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTerminalChrome": {
       "lines": 195,
       "complexity": 32
@@ -720,14 +712,6 @@
     "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTmuxToolbar": {
       "lines": 146,
       "complexity": 12
-    },
-    "apps/command-center/ui/src/components/terminal/terminal-view.ts::TerminalView._subscribe": {
-      "lines": 259,
-      "complexity": 31
-    },
-    "apps/command-center/ui/src/components/terminal/terminal-view.ts::TerminalView.render": {
-      "lines": 101,
-      "complexity": 37
     },
     "apps/command-center/ui/src/components/work-graph/work-graph-execution-overlay.ts::buildWorkGraphExecutionOverlay": {
       "lines": 309,

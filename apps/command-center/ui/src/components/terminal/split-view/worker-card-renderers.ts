@@ -1,0 +1,202 @@
+import { html, nothing } from 'lit';
+
+import type {
+  CopilotRuntimeSession,
+  NativeSessionInfo,
+  TmuxWorkerRef,
+  TmuxWorkerSummary,
+  TmuxWorkerWatchEntry,
+} from '@farmslot/protocol';
+import { tmuxWorkerRefsMatch } from '@farmslot/protocol';
+
+import { gateway } from '../../../gateway-client.js';
+import { getResourceWorkspaceKey } from '../../../resource-cache.js';
+import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
+import {
+  nativeSessionHref,
+  type NativeSessionPaneRef,
+  nativeSessionTitle,
+  sameNativeSessionPane,
+  watchEntryDescription,
+  watchEntryTitle,
+  workerDescription,
+  workerTitle,
+} from '../split-view-model.js';
+
+import {
+  closeWorkerPane,
+  endWorkerSession,
+  openWorkerPane,
+  removeWatchEntry,
+  toggleNativePane,
+  toggleWorkerWatch,
+} from './pane-actions-controller.js';
+import type { TerminalSplitViewHost } from './types.js';
+
+export function renderPinnedCopilotCard(
+  host: TerminalSplitViewHost,
+  copilot: CopilotRuntimeSession,
+) {
+  const modelLine = [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ');
+  const target = copilot.nativeSession?.sessionId
+    ? {
+        sessionId: copilot.nativeSession.sessionId,
+        executionNodeId: copilot.nativeSession.executionNodeId ?? 'local',
+        label: 'Co-Pilot',
+        copilot: true,
+      }
+    : null;
+  const tiled = Boolean(
+    target && host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, target)),
+  );
+  return html`<div class="worker-chip live copilot-pinned" data-testid="sessions-pinned-copilot">
+    <span class="session-kind-badge copilot">Co-Pilot</span>
+    <div class="worker-chip-title">Co-Pilot · ${copilot.status}</div>
+    <div class="worker-chip-meta">${modelLine || 'Pinned operator Co-Pilot'}</div>
+    <div class="worker-chip-actions">
+      ${target
+        ? html`<button
+              type="button"
+              class="worker-chip-btn ${tiled ? 'active' : ''}"
+              data-testid="sessions-watch-copilot"
+              @click=${() => toggleNativePane(host, target)}
+            >
+              ${tiled ? 'Hide pane' : 'Tile inline'}
+            </button>
+            <workspace-pin
+              .nativeSessionId=${target.sessionId}
+              .executionNodeId=${target.executionNodeId}
+              .workspaceScope=${getResourceWorkspaceKey() ?? ''}
+              .label=${'Co-Pilot'}
+            ></workspace-pin>`
+        : nothing}
+      <a class="worker-chip-btn ${target ? '' : 'active'}" href="#copilot">Open full</a>
+    </div>
+  </div>`;
+}
+
+export function renderNativeSessionCard(host: TerminalSplitViewHost, session: NativeSessionInfo) {
+  const title = nativeSessionTitle(session);
+  const live = ['starting', 'running', 'idle', 'waiting'].includes(session.state);
+  const pinLabel = defaultNativeSessionPinLabel(session);
+  const paneRef: NativeSessionPaneRef = {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    label: pinLabel,
+  };
+  const tiled = host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, paneRef));
+  return html`<div class="worker-chip ${live ? 'live' : 'stale'}" data-native-session=${session.id}>
+    <span class="session-kind-badge native">Native</span>
+    <div class="worker-chip-title" title=${title}>${title}</div>
+    <div class="worker-chip-meta" title=${session.cwd}>
+      ${session.executionNodeId} · ${session.state} · ${session.cwd}
+    </div>
+    <div class="worker-chip-actions">
+      <button
+        type="button"
+        class="worker-chip-btn ${tiled ? 'active' : ''}"
+        data-watch-native=${session.id}
+        @click=${() => toggleNativePane(host, paneRef)}
+      >
+        ${tiled ? 'Hide pane' : 'Tile inline'}
+      </button>
+      <workspace-pin
+        .nativeSessionId=${session.id}
+        .executionNodeId=${session.executionNodeId}
+        .workspaceScope=${getResourceWorkspaceKey() ?? ''}
+        .label=${pinLabel}
+      ></workspace-pin>
+      <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open full</a>
+    </div>
+  </div>`;
+}
+
+function renderSessionCard(
+  host: TerminalSplitViewHost,
+  ref: TmuxWorkerRef,
+  title: string,
+  description: string,
+  worker: TmuxWorkerSummary | undefined,
+  watched: boolean,
+  toggleWatch: () => void,
+) {
+  const open = host._selectedWorkers.some((selected) => tmuxWorkerRefsMatch(selected, ref));
+  const ending = host._endingSession === `${ref.nodeId}:${ref.session}`;
+  const cannotEnd =
+    !gateway.isGlobalAdmin || !worker?.canEndSession || !worker.pid || Boolean(host._endingSession);
+  // A paced reread still blocks the action, but native disabling would drop focus.
+  const endDisabled = cannotEnd || !host._workerInventoryVerified || !host.workerQuery.actable;
+  return html`<div
+    data-session=${ref.session}
+    class="worker-chip ${worker ? 'live' : 'stale'} ${worker?.status.requiresAttention
+      ? 'needs-attention'
+      : ''}"
+  >
+    <button
+      class="worker-chip-btn ${watched ? 'pinned' : ''}"
+      title=${watched ? 'Remove from watchlist' : 'Add to watchlist'}
+      @click=${toggleWatch}
+    >
+      ${watched ? '★' : '☆'}
+    </button>
+    <div class="worker-chip-title" title=${title}>${title}</div>
+    <div class="worker-chip-meta" title=${description}>
+      ${ref.nodeId} · ${worker?.status.label ?? 'Unavailable'} · ${worker?.cwd ?? ''}
+    </div>
+    <div class="worker-chip-actions">
+      <button
+        class="worker-chip-btn ${open ? 'active' : ''}"
+        @click=${() => (open ? closeWorkerPane(host, ref) : openWorkerPane(host, ref))}
+      >
+        ${open ? 'Hide terminal' : 'Open terminal'}
+      </button>
+      ${worker?.linkedSlotId
+        ? html`<workspace-pin .slotId=${worker.linkedSlotId}></workspace-pin
+            ><a class="worker-chip-btn" href=${`#slot/${worker.linkedSlotId}`}>Workspace</a>`
+        : worker?.linkedRunId
+          ? html`<workspace-pin
+                .runId=${worker.linkedRunId}
+                .label=${host._runs.find((run) => run.id === worker.linkedRunId)?.ticketOrPr ?? ''}
+              ></workspace-pin
+              ><a class="worker-chip-btn" href=${`#run/${worker.linkedRunId}`}>Workspace</a>`
+          : html`<button
+              class="worker-chip-btn danger"
+              data-end-session=${ref.session}
+              ?disabled=${endDisabled}
+              aria-disabled=${endDisabled || !host._hasCurrentWorkerSession(ref)}
+              title=${!gateway.isGlobalAdmin
+                ? 'Only a farm administrator can end sessions'
+                : worker?.canEndSession
+                  ? 'Stop every pane in this session'
+                  : 'Session termination requires current inventory from an updated gateway'}
+              @click=${() => worker && endWorkerSession(host, worker)}
+            >
+              ${ending ? 'Ending…' : 'End session'}
+            </button>`}
+    </div>
+  </div>`;
+}
+
+export function renderWatchEntry(host: TerminalSplitViewHost, entry: TmuxWorkerWatchEntry) {
+  return renderSessionCard(
+    host,
+    entry.ref,
+    watchEntryTitle(entry),
+    watchEntryDescription(entry),
+    entry.worker,
+    true,
+    () => removeWatchEntry(host, entry),
+  );
+}
+
+export function renderLiveWorker(host: TerminalSplitViewHost, worker: TmuxWorkerSummary) {
+  return renderSessionCard(
+    host,
+    worker.ref,
+    workerTitle(worker),
+    workerDescription(worker),
+    worker,
+    false,
+    () => toggleWorkerWatch(host, worker),
+  );
+}

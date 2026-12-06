@@ -35,80 +35,78 @@ export abstract class TerminalViewState extends LitElement {
   @property({ attribute: false }) nativeWorker?: NativeWorkerViewTarget;
   @property({ type: Boolean }) bareSession = false;
 
-  @state() protected _lifecycle = '';
-  @state() protected _agent = '';
-  @state() protected _runner = '';
-  @state() protected _model = '';
-  @state() protected _taskId = '';
-  @state() protected _summary = '';
-  @state() protected _inputText = '';
-  @state() protected _connected = false;
-  @state() protected _taskMarkdown = '';
-  @state() protected _mode: TerminalMode = 'none';
-  @state() protected _attachPhase: TerminalAttachPhase = 'idle';
-  @state() protected _exited = false;
-  @state() protected _reconnecting = false;
-  @state() protected _recoveryMessage = '';
+  @state() _lifecycle = '';
+  @state() _agent = '';
+  @state() _runner = '';
+  @state() _model = '';
+  @state() _taskId = '';
+  @state() _summary = '';
+  @state() _inputText = '';
+  @state() _connected = false;
+  @state() _taskMarkdown = '';
+  @state() _mode: TerminalMode = 'none';
+  @state() _attachPhase: TerminalAttachPhase = 'idle';
+  @state() _exited = false;
+  @state() _reconnecting = false;
+  @state() _recoveryMessage = '';
   // Drops role/contextId/runId from subscribe so a dead role pane falls back to bare-session postmortem view.
-  @state() protected _postmortem = false;
-  @state() protected _retiredTarget = false;
-  protected _lastSubscribeError = '';
-  protected _subscribeOkAt = 0;
-  @state() protected _tmuxWindows: TmuxWindowSummary[] = [];
-  @state() protected _renaming = false;
-  @state() protected _renameValue = '';
-  @state() protected _selectMode = false;
+  @state() _postmortem = false;
+  @state() _retiredTarget = false;
+  _lastSubscribeError = '';
+  _subscribeOkAt = 0;
+  @state() _tmuxWindows: TmuxWindowSummary[] = [];
+  @state() _renaming = false;
+  @state() _renameValue = '';
+  @state() _selectMode = false;
   /** Select mode has a non-empty selection to offer a native conversation (renders only on change). */
-  @state() protected _hasSelection = false;
-  @state() protected _copyToast = false;
-  @state() protected _attachments: TerminalAttachment[] = [];
-  @state() protected _dragActive = false;
+  @state() _hasSelection = false;
+  @state() _copyToast = false;
+  @state() _attachments: TerminalAttachment[] = [];
+  @state() _dragActive = false;
 
-  @query('.terminal-container') protected _termContainer!: HTMLDivElement;
-  @query('.input-field') protected _inputField!: HTMLInputElement;
+  @query('.terminal-container') _termContainer!: HTMLDivElement;
+  @query('.input-field') _inputField!: HTMLInputElement;
 
-  protected _terminal?: Terminal;
-  protected _fitAddon?: FitAddon;
-  protected _unsubData?: () => void;
-  protected _unsubSlot?: () => void;
-  protected _unsubMode?: () => void;
-  protected _unsubConn?: () => void;
-  protected _unsubExit?: () => void;
-  protected _resizeObserver?: ResizeObserver;
-  protected _xtermDataDisposable?: { dispose(): void };
-  protected _xtermSelectionDisposable?: { dispose(): void };
-  protected _selectionCopyTimer?: ReturnType<typeof setTimeout>;
-  protected _copyToastTimer?: ReturnType<typeof setTimeout>;
-  protected _instanceId = ++terminalInstanceSeq;
-  protected _dataCount = 0;
-  protected _resizeTimer?: ReturnType<typeof setTimeout>;
-  protected _targetChangeTimer?: ReturnType<typeof setTimeout>;
-  protected _tmuxPollTimer?: ReturnType<typeof setInterval>;
-  protected _tmuxListInFlight = false;
-  protected _tmuxListBackoffUntil = 0;
-  protected _ptyReady = false; // true after first resize settles
-  protected _paneDirectedInput = false;
-  protected _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(
-    () => this._paneDirectedInput,
-  );
-  protected _wheelScrollController?: TerminalWheelScrollController;
-  protected _wheelCaptureBound = false;
-  protected _subscribeSeq = 0;
-  protected _ptySizeCommitSeq = 0;
-  protected _ptySizeCommitPromise?: Promise<void>;
-  protected _ptyInputBound = false;
-  protected _activeSubscribeIdentity: TerminalTargetIdentity | null = null;
-  protected _activeSubscribePostmortem = false;
-  protected _attachmentQueue?: TerminalAttachmentQueue;
+  _terminal?: Terminal;
+  _fitAddon?: FitAddon;
+  _unsubData?: () => void;
+  _unsubSlot?: () => void;
+  _unsubMode?: () => void;
+  _unsubConn?: () => void;
+  _unsubExit?: () => void;
+  _resizeObserver?: ResizeObserver;
+  _xtermDataDisposable?: { dispose(): void };
+  _xtermSelectionDisposable?: { dispose(): void };
+  _selectionCopyTimer?: ReturnType<typeof setTimeout>;
+  _copyToastTimer?: ReturnType<typeof setTimeout>;
+  _instanceId = ++terminalInstanceSeq;
+  _dataCount = 0;
+  _resizeTimer?: ReturnType<typeof setTimeout>;
+  _targetChangeTimer?: ReturnType<typeof setTimeout>;
+  _tmuxPollTimer?: ReturnType<typeof setInterval>;
+  _tmuxListInFlight = false;
+  _tmuxListBackoffUntil = 0;
+  _ptyReady = false; // true after first resize settles
+  _paneDirectedInput = false;
+  _outputFilter: TerminalOutputFilter = createTerminalOutputFilter(() => this._paneDirectedInput);
+  _wheelScrollController?: TerminalWheelScrollController;
+  _wheelCaptureBound = false;
+  _subscribeSeq = 0;
+  _ptySizeCommitSeq = 0;
+  _ptySizeCommitPromise?: Promise<void>;
+  _ptyInputBound = false;
+  _activeSubscribeIdentity: TerminalTargetIdentity | null = null;
+  _activeSubscribePostmortem = false;
+  _attachmentQueue?: TerminalAttachmentQueue;
   // dragenter/dragleave fire per descendant; count them so the overlay does not flicker.
-  protected _dragDepth = 0;
-  protected _pasteCaptureBound = false;
+  _dragDepth = 0;
+  _pasteCaptureBound = false;
 
-  protected _workerRef(): TmuxWorkerRef | null {
+  _workerRef(): TmuxWorkerRef | null {
     return parseWorkerRef(this.workerRefJson);
   }
 
-  protected _targetState(): TerminalTargetState {
+  _targetState(): TerminalTargetState {
     return {
       slotId: this.slotId,
       runId: this.runId,
@@ -119,23 +117,23 @@ export abstract class TerminalViewState extends LitElement {
     };
   }
 
-  protected _hasTarget(): boolean {
+  _hasTarget(): boolean {
     return !this.nativeWorker && terminalHasTarget(this._targetState());
   }
 
-  protected _targetLabel(): string {
+  _targetLabel(): string {
     return terminalTargetLabel(this._targetState());
   }
 
-  protected _targetParams() {
+  _targetParams() {
     return terminalTargetParams(this._targetState());
   }
 
-  protected _matchesTarget(p: TerminalTargetPayload): boolean {
+  _matchesTarget(p: TerminalTargetPayload): boolean {
     return terminalMatchesTarget(this._targetState(), p);
   }
 
-  protected _log(action: string, detail?: string) {
+  _log(action: string, detail?: string) {
     const parts = [`[terminal #${this._instanceId}] ${action}`];
     const worker = this._workerRef();
     if (worker) parts.push(`worker=${worker.nodeId}:${worker.target}`);
@@ -145,7 +143,7 @@ export abstract class TerminalViewState extends LitElement {
     console.log(parts.join(' '));
   }
 
-  protected _warn(action: string, err: unknown) {
+  _warn(action: string, err: unknown) {
     console.warn(
       `[terminal #${this._instanceId}] ${action} failed:`,
       err instanceof Error ? err.message : String(err),
