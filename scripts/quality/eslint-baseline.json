@@ -158,10 +158,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/methods/run.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/methods/run/lifecycle-control.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },

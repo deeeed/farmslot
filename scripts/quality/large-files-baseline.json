@@ -530,7 +530,6 @@
     "services/gateway/src/methods/pr/raw-cache.ts": 1113,
     "services/gateway/src/methods/recipe.ts": 2033,
     "services/gateway/src/methods/resource.ts": 1122,
-    "services/gateway/src/methods/run.ts": 3098,
     "services/gateway/src/methods/run/adopt-published-pr.ts": 557,
     "services/gateway/src/methods/run/lifecycle-control.ts": 1134,
     "services/gateway/src/methods/run/retention.ts": 840,

@@ -202,10 +202,6 @@
       "count": 2
     },
     {
-      "key": "services/gateway/src/methods/run.ts:as-any:as any",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/methods/slot-actions.ts:as-unknown:as unknown",
       "count": 1
     },
