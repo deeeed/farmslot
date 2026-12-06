@@ -1,0 +1,5501 @@
+{
+  "version": 1,
+  "thresholds": {
+    "maxLines": 120,
+    "maxComplexity": 25
+  },
+  "entries": {
+    "apps/command-center-desktop/src/app-updater.mjs::checkForAppUpdate": {
+      "lines": 147,
+      "complexity": 33
+    },
+    "apps/command-center-desktop/src/main.mjs::cb:then": {
+      "lines": 266,
+      "complexity": 20
+    },
+    "apps/command-center-desktop/src/server.mjs::startUiServer": {
+      "lines": 154,
+      "complexity": 11
+    },
+    "apps/command-center-desktop/src/ui-sync.mjs::syncUiBundle": {
+      "lines": 266,
+      "complexity": 31
+    },
+    "apps/command-center-desktop/src/ui-sync.mjs::validateUiManifest": {
+      "lines": 64,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/app-shell-nav-model.ts::resolvePinnedNativeSessionDisplay": {
+      "lines": 71,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/app-shell-styles.ts::renderAppShellOnboardingStyles": {
+      "lines": 155,
+      "complexity": 2
+    },
+    "apps/command-center/ui/src/components/app-shell-styles.ts::renderAppShellStyles": {
+      "lines": 1101,
+      "complexity": 18
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.parseHash": {
+      "lines": 136,
+      "complexity": 44
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderAccountControl": {
+      "lines": 159,
+      "complexity": 10
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderContent": {
+      "lines": 81,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderCopilotOverlay": {
+      "lines": 170,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderPairingPanel": {
+      "lines": 354,
+      "complexity": 19
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderPinnedSlotShortcut": {
+      "lines": 119,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderWorkspace": {
+      "lines": 149,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/backlog/backlog-panel.ts::BacklogPanel._renderItemActionButtons": {
+      "lines": 90,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/backlog/backlog-panel.ts::BacklogPanel._updateCreateDispatchConfig": {
+      "lines": 22,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/chat/chat-action-card.ts::ChatActionCard.render": {
+      "lines": 143,
+      "complexity": 18
+    },
+    "apps/command-center/ui/src/components/chat/chat-history-modal.ts::ChatHistoryModal.render": {
+      "lines": 287,
+      "complexity": 2
+    },
+    "apps/command-center/ui/src/components/chat/chat-panel.ts::ChatPanel.render": {
+      "lines": 772,
+      "complexity": 57
+    },
+    "apps/command-center/ui/src/components/chat/copilot-handoff-prompts.ts::collectSlotFailingHealthChecks": {
+      "lines": 52,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/chat/copilot-ops-dock-model.ts::buildCopilotOpsDockState": {
+      "lines": 141,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/chat/copilot-overlay-context.ts::resolveRouteIdentity": {
+      "lines": 153,
+      "complexity": 47
+    },
+    "apps/command-center/ui/src/components/chat/copilot-soul-modal.ts::CopilotSoulModal.render": {
+      "lines": 281,
+      "complexity": 10
+    },
+    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.render": {
+      "lines": 162,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.renderDispatchCard": {
+      "lines": 162,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.renderReviewGateCard": {
+      "lines": 125,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/chat/native-profiles.ts::NativeProfiles.render": {
+      "lines": 144,
+      "complexity": 25
+    },
+    "apps/command-center/ui/src/components/chat/native-read-status.ts::nativeReadStatus": {
+      "lines": 49,
+      "complexity": 35
+    },
+    "apps/command-center/ui/src/components/chat/native-run-progress-model.ts::buildNativeRunStripModel": {
+      "lines": 105,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/chat/native-session-header.ts::renderNativeSessionHeader": {
+      "lines": 190,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.create": {
+      "lines": 192,
+      "complexity": 69
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.loadLocal": {
+      "lines": 72,
+      "complexity": 34
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.observeHistory.changed": {
+      "lines": 58,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.poll": {
+      "lines": 86,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.refreshSessions": {
+      "lines": 130,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.render": {
+      "lines": 999,
+      "complexity": 160
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.renderEntry": {
+      "lines": 151,
+      "complexity": 36
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.setApprovalMode": {
+      "lines": 77,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.updated": {
+      "lines": 117,
+      "complexity": 58
+    },
+    "apps/command-center/ui/src/components/chat/native-session-view.ts::isPersistedCardReceipt": {
+      "lines": 38,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/chat/native-workspace-picker-model.ts::resolveNativeNodeSelectionState": {
+      "lines": 132,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/chat/native-workspace-picker.ts::NativeWorkspacePicker.render": {
+      "lines": 485,
+      "complexity": 47
+    },
+    "apps/command-center/ui/src/components/chat/native-workspace.ts::NativeWorkspace.render": {
+      "lines": 128,
+      "complexity": 21
+    },
+    "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts::VoiceDictationController.start": {
+      "lines": 149,
+      "complexity": 35
+    },
+    "apps/command-center/ui/src/components/chat/voice-dictation-controller.ts::VoiceDictationController.stop": {
+      "lines": 124,
+      "complexity": 25
+    },
+    "apps/command-center/ui/src/components/config/config-panel-styles.ts::renderConfigPanelStyles": {
+      "lines": 741,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/config/config-panel.ts::ConfigPanel.renderProjectConfig": {
+      "lines": 278,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/config/config-panel.ts::ConfigPanel.renderSettingsContent": {
+      "lines": 227,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/config/config-panel.ts::ConfigPanel.renderSidebar": {
+      "lines": 177,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/config/llm-config.ts::LLMConfig._renderProviderCard": {
+      "lines": 150,
+      "complexity": 35
+    },
+    "apps/command-center/ui/src/components/config/quick-asks-config-section.ts::QuickAsksConfigSection._renderStyles": {
+      "lines": 213,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/config/quick-asks-config-section.ts::QuickAsksConfigSection.render": {
+      "lines": 280,
+      "complexity": 5
+    },
+    "apps/command-center/ui/src/components/config/quick-asks-config-section.ts::QuickAsksConfigSection.render.cb:presets.map": {
+      "lines": 151,
+      "complexity": 11
+    },
+    "apps/command-center/ui/src/components/decisions/decision-inbox.ts::DecisionInbox._renderRetrospectiveCard": {
+      "lines": 133,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/diff-viewer/code-viewer.ts::CodeViewer.render": {
+      "lines": 208,
+      "complexity": 3
+    },
+    "apps/command-center/ui/src/components/diff-viewer/code-viewer.ts::CodeViewer.updated": {
+      "lines": 45,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/diff-viewer/diff-review.ts::DiffReview.render": {
+      "lines": 451,
+      "complexity": 21
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard-actions.ts::buildDispatchWizardPayloadDraft": {
+      "lines": 55,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard-prefill.ts::parseDispatchWizardHash": {
+      "lines": 62,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard-view-renderer.ts::renderDispatchWizardView": {
+      "lines": 149,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts::DispatchWizard._blockingState": {
+      "lines": 121,
+      "complexity": 49
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts::DispatchWizard._dispatchPayloadDraft": {
+      "lines": 95,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/dispatch/dispatch-wizard.ts::DispatchWizard.render": {
+      "lines": 267,
+      "complexity": 15
+    },
+    "apps/command-center/ui/src/components/evals/eval-bench-comparison-view.ts::EvalBenchComparisonView.render": {
+      "lines": 141,
+      "complexity": 10
+    },
+    "apps/command-center/ui/src/components/evals/eval-bench-view.ts::EvalBenchView.render": {
+      "lines": 241,
+      "complexity": 9
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix": {
+      "lines": 278,
+      "complexity": 7
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-candidate-renderer.ts::renderEvalCockpitCandidateMatrix.cb:options.candidateRows.map": {
+      "lines": 239,
+      "complexity": 7
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-case-renderer.ts::renderEvalCockpitCaseBrowser": {
+      "lines": 363,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-launcher.ts::launchEvalCockpitLocalSuite": {
+      "lines": 146,
+      "complexity": 19
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-manual-renderer.ts::renderEvalCockpitManualEntry": {
+      "lines": 138,
+      "complexity": 6
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-model.ts::sanitizeCandidateRows.cb:rows.flatMap": {
+      "lines": 46,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-model.ts::sanitizeSelectedCases.cb:value.flatMap": {
+      "lines": 48,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/evals/eval-cockpit-operational-renderer.ts::renderEvalCockpitOperationalSummary": {
+      "lines": 147,
+      "complexity": 12
+    },
+    "apps/command-center/ui/src/components/evals/eval-suite-helpers.ts::catalogItemFromPr": {
+      "lines": 61,
+      "complexity": 41
+    },
+    "apps/command-center/ui/src/components/fleet-map/fleet-canvas.ts::FleetCanvas.render": {
+      "lines": 122,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/fleet-map/fleet-canvas.ts::FleetCanvas.renderResourceView": {
+      "lines": 151,
+      "complexity": 19
+    },
+    "apps/command-center/ui/src/components/fleet-map/machine-group.ts::MachineGroup.renderListRow": {
+      "lines": 155,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/fleet-map/machine-pause-dialog.ts::MachinePauseDialog.render": {
+      "lines": 149,
+      "complexity": 20
+    },
+    "apps/command-center/ui/src/components/fleet-map/machine-pressure-overview.ts::MachinePressureOverview.render": {
+      "lines": 218,
+      "complexity": 11
+    },
+    "apps/command-center/ui/src/components/fleet-map/machine-pressure-overview.ts::MachinePressureOverview.render.cb:machines.map#2": {
+      "lines": 151,
+      "complexity": 22
+    },
+    "apps/command-center/ui/src/components/fleet-map/slot-card.ts::SlotCard.render": {
+      "lines": 210,
+      "complexity": 46
+    },
+    "apps/command-center/ui/src/components/flow-graph/flow-graph.ts::FlowGraphComponent.renderNeighborhoodGraph": {
+      "lines": 133,
+      "complexity": 6
+    },
+    "apps/command-center/ui/src/components/intelligence-audit/assessment-panel.ts::AssessmentPanel.load": {
+      "lines": 97,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/intelligence-audit/assessment-panel.ts::AssessmentPanel.render": {
+      "lines": 407,
+      "complexity": 34
+    },
+    "apps/command-center/ui/src/components/intelligence-audit/assessment-panel.ts::AssessmentPanel.render.cb:repeat#2": {
+      "lines": 244,
+      "complexity": 54
+    },
+    "apps/command-center/ui/src/components/intelligence-audit/assessment-suggestion-panel.ts::AssessmentSuggestionPanel.render": {
+      "lines": 282,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-attention.ts::prAttentionReasons": {
+      "lines": 120,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-cards.ts::monitorCard": {
+      "lines": 244,
+      "complexity": 45
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts::PRAutomationPanel.render": {
+      "lines": 156,
+      "complexity": 18
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts::PRAutomationPanel.renderEditor": {
+      "lines": 207,
+      "complexity": 20
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts::PRAutomationPanel.renderReviews": {
+      "lines": 147,
+      "complexity": 22
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts::PRAutomationPanel.renderRules": {
+      "lines": 248,
+      "complexity": 8
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts::PRAutomationPanel.restoreRoute": {
+      "lines": 74,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-board.ts::PRBoard.render": {
+      "lines": 367,
+      "complexity": 73
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-card.ts::PRCard.render": {
+      "lines": 268,
+      "complexity": 34
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-execution-picker.ts::PRExecutionPicker.render": {
+      "lines": 187,
+      "complexity": 24
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-monitor-form.ts::PRMonitorForm.render": {
+      "lines": 138,
+      "complexity": 11
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-predicate-editor.ts::PRPredicateEditor.comparison": {
+      "lines": 185,
+      "complexity": 16
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-repository-policies.ts::PRRepositoryPolicies.render": {
+      "lines": 125,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-review-queue.ts::evaluate": {
+      "lines": 141,
+      "complexity": 39
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-review-request-form.ts::PRReviewRequestForm.render": {
+      "lines": 206,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-review-status.ts::prReviewReadiness": {
+      "lines": 99,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-rule-form.ts::PRRuleForm.render": {
+      "lines": 253,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-team-form.ts::PRTeamForm.render": {
+      "lines": 255,
+      "complexity": 3
+    },
+    "apps/command-center/ui/src/components/pr-dashboard/pr-team-form.ts::PRTeamForm.renderSourcePicker": {
+      "lines": 126,
+      "complexity": 4
+    },
+    "apps/command-center/ui/src/components/progress-tracker/acceptance-claim-list.ts::renderAcceptanceClaimList": {
+      "lines": 159,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/progress-tracker/acceptance-claim-list.ts::renderAcceptanceClaimList.cb:rows.map": {
+      "lines": 148,
+      "complexity": 34
+    },
+    "apps/command-center/ui/src/components/progress-tracker/acceptance-panel.ts::renderAcceptancePanel": {
+      "lines": 416,
+      "complexity": 35
+    },
+    "apps/command-center/ui/src/components/progress-tracker/acceptance-panel.ts::renderAcceptancePanel.inlineProof": {
+      "lines": 98,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/recipe/recipe-quality-cockpit.ts::renderRecipeQualityCockpit": {
+      "lines": 123,
+      "complexity": 24
+    },
+    "apps/command-center/ui/src/components/resources/resource-toolbar.ts::ResourceToolbar.render": {
+      "lines": 128,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/resources/resource-toolbar.ts::ResourceToolbar.render.cb:resources.map": {
+      "lines": 124,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/reviews/gate-summary-panel.ts::GateSummaryPanel.render": {
+      "lines": 150,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/roadmap/roadmap-graph-composer.ts::RoadmapGraphComposer.render": {
+      "lines": 373,
+      "complexity": 23
+    },
+    "apps/command-center/ui/src/components/roadmap/roadmap-panel.ts::RoadmapPanel._renderEditor": {
+      "lines": 132,
+      "complexity": 9
+    },
+    "apps/command-center/ui/src/components/roadmap/roadmap-panel.ts::RoadmapPanel.render": {
+      "lines": 136,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/runs/blocked-run-recovery.ts::BlockedRunRecovery.render": {
+      "lines": 106,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/runs/decision-advice-panel.ts::DecisionAdvicePanel.render": {
+      "lines": 71,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/runs/failure-triage-panel.ts::FailureTriagePanel.render": {
+      "lines": 179,
+      "complexity": 58
+    },
+    "apps/command-center/ui/src/components/runs/family-observability-grading-renderers.ts::renderFamilyGradingPanel": {
+      "lines": 123,
+      "complexity": 18
+    },
+    "apps/command-center/ui/src/components/runs/family-observability-ledger-renderers.ts::renderFamilyChangeLedger": {
+      "lines": 133,
+      "complexity": 2
+    },
+    "apps/command-center/ui/src/components/runs/family-observability-token-renderers.ts::renderFamilyTokenPanel": {
+      "lines": 125,
+      "complexity": 28
+    },
+    "apps/command-center/ui/src/components/runs/family-observability.ts::FamilyObservability.render": {
+      "lines": 145,
+      "complexity": 7
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-ci-status-renderer.ts::renderRunCiStatus": {
+      "lines": 248,
+      "complexity": 77
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-decision-renderers.ts::linkedRunEvidencePin": {
+      "lines": 108,
+      "complexity": 37
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-decision-renderers.ts::renderBranchAffinityNudge": {
+      "lines": 173,
+      "complexity": 16
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-decision-renderers.ts::renderRunGateSection": {
+      "lines": 402,
+      "complexity": 85
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-decision-renderers.ts::renderSlotPicker": {
+      "lines": 142,
+      "complexity": 6
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-interactive-handoff-renderers.ts::renderInteractiveHandoffGate": {
+      "lines": 186,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-posture-gate-renderers.ts::renderRunPostureGateChoices": {
+      "lines": 153,
+      "complexity": 16
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-posture-renderers.ts::renderRunPostureSummary": {
+      "lines": 190,
+      "complexity": 25
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailHeader": {
+      "lines": 226,
+      "complexity": 38
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailView": {
+      "lines": 837,
+      "complexity": 126
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailView.body#4": {
+      "lines": 172,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunEvidenceContent": {
+      "lines": 138,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-session-renderers.ts::renderRunAgentSessions": {
+      "lines": 292,
+      "complexity": 6
+    },
+    "apps/command-center/ui/src/components/runs/run-detail-session-renderers.ts::renderRunAgentSessions.cb:rows.map": {
+      "lines": 102,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._acceptRecipeObservation": {
+      "lines": 80,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._applyEvidenceArtifactFromHash": {
+      "lines": 145,
+      "complexity": 39
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail._applyReviewFromHash": {
+      "lines": 105,
+      "complexity": 37
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.render": {
+      "lines": 301,
+      "complexity": 4
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.syncRun": {
+      "lines": 165,
+      "complexity": 39
+    },
+    "apps/command-center/ui/src/components/runs/run-detail.ts::RunDetail.willUpdate": {
+      "lines": 81,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/runs/run-list-model.ts::runProgressSummary": {
+      "lines": 65,
+      "complexity": 35
+    },
+    "apps/command-center/ui/src/components/runs/run-list.ts::RunList.render": {
+      "lines": 217,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/runs/run-list.ts::RunList.renderCard": {
+      "lines": 174,
+      "complexity": 40
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-mini.ts::RunPipelineMini.reviewSegments": {
+      "lines": 64,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-model.ts::computeLayout": {
+      "lines": 189,
+      "complexity": 55
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-model.ts::publicationReviewPlanNodes": {
+      "lines": 127,
+      "complexity": 22
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-model.ts::publicationReviewPlanNodes.cb:map": {
+      "lines": 56,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderCompletePipelineNode": {
+      "lines": 117,
+      "complexity": 41
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderFinalizePipelineNode": {
+      "lines": 135,
+      "complexity": 51
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderHumanGatePipelineNode": {
+      "lines": 109,
+      "complexity": 38
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderMonitorPipelineNode": {
+      "lines": 101,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderPublicationReviewPipelineNode": {
+      "lines": 74,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-special-node-renderers.ts::renderReviewPipelineNode": {
+      "lines": 170,
+      "complexity": 60
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-status.ts::pipelineStepTone": {
+      "lines": 77,
+      "complexity": 38
+    },
+    "apps/command-center/ui/src/components/runs/run-pipeline-svg-renderers.ts::renderDefaultPipelineNode": {
+      "lines": 95,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/runs/run-utils.ts::resolveReviewStepEngine": {
+      "lines": 162,
+      "complexity": 54
+    },
+    "apps/command-center/ui/src/components/runs/step-inspector-ci-watch-renderer.ts::renderStepInspectorCiWatchBanner": {
+      "lines": 193,
+      "complexity": 69
+    },
+    "apps/command-center/ui/src/components/runs/step-inspector-review-renderer.ts::renderReviewAttempt": {
+      "lines": 172,
+      "complexity": 40
+    },
+    "apps/command-center/ui/src/components/runs/step-inspector.ts::StepInspector.render": {
+      "lines": 254,
+      "complexity": 47
+    },
+    "apps/command-center/ui/src/components/runtime-capabilities/runtime-capabilities-panel.ts::RuntimeCapabilitiesPanel.renderCapability": {
+      "lines": 191,
+      "complexity": 50
+    },
+    "apps/command-center/ui/src/components/shared/command-palette-model.ts::buildCommandPaletteItems": {
+      "lines": 196,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/shared/diff-viewer-modal.ts::DiffViewerModal.render": {
+      "lines": 467,
+      "complexity": 22
+    },
+    "apps/command-center/ui/src/components/shared/dispatch-config-summary.ts::summarizeBacklogDispatchConfig": {
+      "lines": 106,
+      "complexity": 37
+    },
+    "apps/command-center/ui/src/components/shared/evidence-reviewer-recording.ts::evidenceReviewerSelection": {
+      "lines": 63,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/shared/evidence-reviewer.ts::EvidenceReviewer.render": {
+      "lines": 170,
+      "complexity": 15
+    },
+    "apps/command-center/ui/src/components/shared/evidence-reviewer.ts::EvidenceReviewer.willUpdate": {
+      "lines": 106,
+      "complexity": 61
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._applyInitialVideoMarker": {
+      "lines": 48,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._onKeyDown": {
+      "lines": 59,
+      "complexity": 36
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderCompare": {
+      "lines": 136,
+      "complexity": 20
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderImagePair": {
+      "lines": 167,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox._renderVideoMarkers": {
+      "lines": 127,
+      "complexity": 8
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox.render": {
+      "lines": 326,
+      "complexity": 42
+    },
+    "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox.updated": {
+      "lines": 59,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/shared/notification-tray.ts::NotificationTray.render": {
+      "lines": 181,
+      "complexity": 17
+    },
+    "apps/command-center/ui/src/components/shared/review-dispatch-picker.ts::ReviewDispatchPicker.render": {
+      "lines": 337,
+      "complexity": 9
+    },
+    "apps/command-center/ui/src/components/shared/review-dispatch-picker.ts::ReviewDispatchPicker.render.cb:vm.rows.map": {
+      "lines": 300,
+      "complexity": 41
+    },
+    "apps/command-center/ui/src/components/shared/sleek-select.ts::SleekSelect.renderPanelContents": {
+      "lines": 141,
+      "complexity": 14
+    },
+    "apps/command-center/ui/src/components/shared/slot-prepare-options.ts::SlotPrepareOptions.render": {
+      "lines": 164,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/shared/update-banner.ts::UpdateBanner.render": {
+      "lines": 105,
+      "complexity": 36
+    },
+    "apps/command-center/ui/src/components/slot-actions/slot-actions-panel.ts::SlotActionsPanel.render": {
+      "lines": 333,
+      "complexity": 19
+    },
+    "apps/command-center/ui/src/components/slot-detail/slot-detail.ts::SlotDetail._renderDetail": {
+      "lines": 173,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-load-run-modal.ts::SlotLoadRunModal.render": {
+      "lines": 148,
+      "complexity": 20
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-header-renderers.ts::renderSlotViewHeader": {
+      "lines": 273,
+      "complexity": 40
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-info-renderers.ts::renderSlotViewInfoPanel": {
+      "lines": 162,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-keyboard-model.ts::slotViewKeyboardAction": {
+      "lines": 44,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-effects.ts::applySlotViewLinkedRun": {
+      "lines": 136,
+      "complexity": 39
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-live-effects.ts::handleSlotViewTreeAction": {
+      "lines": 122,
+      "complexity": 44
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-panel-renderers.ts::renderSlotViewBody": {
+      "lines": 699,
+      "complexity": 105
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-panel-styles.ts::renderSlotViewPanelStyles": {
+      "lines": 399,
+      "complexity": 2
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-pinned-effects.ts::autoPinSlotViewTaskFolder": {
+      "lines": 112,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-helpers.ts::parseEvidenceManifestEntriesWithDiagnostics": {
+      "lines": 65,
+      "complexity": 29
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeDependenciesList": {
+      "lines": 149,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeEvidenceSection": {
+      "lines": 216,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderRecipeHostBody": {
+      "lines": 224,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-recipe-renderers.ts::renderSlotRecipePanel": {
+      "lines": 237,
+      "complexity": 41
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-shell-styles.ts::renderSlotViewShellStyles": {
+      "lines": 572,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-update-effects.ts::handleSlotViewUpdated": {
+      "lines": 106,
+      "complexity": 54
+    },
+    "apps/command-center/ui/src/components/slot-view/slot-view-workspace-styles.ts::renderSlotViewWorkspaceStyles": {
+      "lines": 488,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/slot-view/worker-session-history.ts::WorkerSessionHistoryElement.resubscribe": {
+      "lines": 69,
+      "complexity": 27
+    },
+    "apps/command-center/ui/src/components/terminal/split-view.ts::TerminalSplitView._renderWorkerPanel": {
+      "lines": 163,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/terminal/split-view.ts::TerminalSplitView.render": {
+      "lines": 217,
+      "complexity": 23
+    },
+    "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTerminalChrome": {
+      "lines": 195,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/terminal/terminal-view-renderers.ts::renderTmuxToolbar": {
+      "lines": 146,
+      "complexity": 12
+    },
+    "apps/command-center/ui/src/components/terminal/terminal-view.ts::TerminalView._subscribe": {
+      "lines": 259,
+      "complexity": 31
+    },
+    "apps/command-center/ui/src/components/terminal/terminal-view.ts::TerminalView.render": {
+      "lines": 101,
+      "complexity": 37
+    },
+    "apps/command-center/ui/src/components/work-graph/work-graph-execution-overlay.ts::buildWorkGraphExecutionOverlay": {
+      "lines": 309,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/work-graph/work-graph-execution-overlay.ts::buildWorkGraphExecutionOverlay.cb:input.graph.nodes.map": {
+      "lines": 303,
+      "complexity": 42
+    },
+    "apps/command-center/ui/src/components/workspace/pr-comments-panel.ts::PRCommentsPanel._renderThread": {
+      "lines": 202,
+      "complexity": 23
+    },
+    "apps/command-center/ui/src/components/workspace/publication-gate-panel.ts::renderPublicationGatePanel": {
+      "lines": 196,
+      "complexity": 57
+    },
+    "apps/command-center/ui/src/components/workspace/ready-workspace-action-presenter.ts::ReadyWorkspaceActionPresenter._loadBranchDiff": {
+      "lines": 130,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/components/workspace/ready-workspace-action-presenter.ts::ReadyWorkspaceActionPresenter._resolve": {
+      "lines": 128,
+      "complexity": 24
+    },
+    "apps/command-center/ui/src/components/workspace/ready-workspace-styles.ts::readyWorkspaceLightStyles": {
+      "lines": 948,
+      "complexity": 1
+    },
+    "apps/command-center/ui/src/components/workspace/recipe-output-panel.ts::RecipeOutputPanel.rerun": {
+      "lines": 159,
+      "complexity": 21
+    },
+    "apps/command-center/ui/src/components/workspace/recipe-runner-controls.ts::RecipeRunnerControls.render": {
+      "lines": 245,
+      "complexity": 33
+    },
+    "apps/command-center/ui/src/components/workspace/review-workspace-renderers.ts::renderReviewWorkspaceStyles": {
+      "lines": 616,
+      "complexity": 2
+    },
+    "apps/command-center/ui/src/components/workspace/review-workspace-shell-renderers.ts::renderReviewTopBar": {
+      "lines": 150,
+      "complexity": 30
+    },
+    "apps/command-center/ui/src/components/workspace/review-workspace.ts::ReviewWorkspace._loadBranchDiff": {
+      "lines": 120,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/workspace/review-workspace.ts::ReviewWorkspace.render": {
+      "lines": 173,
+      "complexity": 32
+    },
+    "apps/command-center/ui/src/components/workspace/workspace-evidence-preview.ts::renderComparisonPreview": {
+      "lines": 379,
+      "complexity": 12
+    },
+    "apps/command-center/ui/src/components/workspace/workspace-evidence-preview.ts::renderWorkspaceEvidencePreview": {
+      "lines": 136,
+      "complexity": 13
+    },
+    "apps/command-center/ui/src/gateway-client.ts::GatewayClient.authenticate": {
+      "lines": 142,
+      "complexity": 40
+    },
+    "apps/command-center/ui/src/gateway-client.ts::GatewayClient.connect#2": {
+      "lines": 172,
+      "complexity": 7
+    },
+    "apps/command-center/ui/src/gateway-client.ts::GatewayClient.connect.cb:ws.addEventListener(open).cb:catch": {
+      "lines": 76,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/gateway-client.ts::GatewayClient.constructor": {
+      "lines": 93,
+      "complexity": 34
+    },
+    "apps/command-center/ui/src/gateway-client.ts::GatewayClient.createPersonClient.onAccess": {
+      "lines": 76,
+      "complexity": 26
+    },
+    "apps/command-center/ui/src/state.ts::bindFarmCollections": {
+      "lines": 184,
+      "complexity": 12
+    },
+    "apps/command-center/ui/src/state.ts::runFetchInitialState": {
+      "lines": 138,
+      "complexity": 9
+    },
+    "apps/command-center/ui/src/testing/fake-gateway.ts::installFakeGateway": {
+      "lines": 152,
+      "complexity": 2
+    },
+    "apps/companion/src/app/(tabs)/_layout.tsx::TabLayout": {
+      "lines": 231,
+      "complexity": 11
+    },
+    "apps/companion/src/app/(tabs)/fleet.tsx::FleetScreen": {
+      "lines": 320,
+      "complexity": 12
+    },
+    "apps/companion/src/app/(tabs)/fleet.tsx::SlotCard": {
+      "lines": 180,
+      "complexity": 26
+    },
+    "apps/companion/src/app/(tabs)/inbox.tsx::DecisionCard": {
+      "lines": 132,
+      "complexity": 25
+    },
+    "apps/companion/src/app/(tabs)/inbox.tsx::InboxScreen": {
+      "lines": 171,
+      "complexity": 12
+    },
+    "apps/companion/src/app/(tabs)/runs.tsx::RecentFamilyShortcut": {
+      "lines": 197,
+      "complexity": 14
+    },
+    "apps/companion/src/app/(tabs)/runs.tsx::RunCard": {
+      "lines": 271,
+      "complexity": 37
+    },
+    "apps/companion/src/app/(tabs)/runs.tsx::RunsScreen": {
+      "lines": 537,
+      "complexity": 39
+    },
+    "apps/companion/src/app/(tabs)/workers.tsx::WorkerRowCard": {
+      "lines": 108,
+      "complexity": 27
+    },
+    "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen": {
+      "lines": 650,
+      "complexity": 17
+    },
+    "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen.cb:useCallback#17": {
+      "lines": 123,
+      "complexity": 17
+    },
+    "apps/companion/src/app/_layout.tsx::CompanionRootLayout": {
+      "lines": 253,
+      "complexity": 20
+    },
+    "apps/companion/src/components/AcceptanceClaimList.tsx::AcceptanceClaimList": {
+      "lines": 251,
+      "complexity": 2
+    },
+    "apps/companion/src/components/AcceptanceClaimList.tsx::AcceptanceClaimList.cb:rows.map": {
+      "lines": 195,
+      "complexity": 40
+    },
+    "apps/companion/src/components/ArtifactDirectoryBrowser.tsx::ArtifactDirectoryBrowser": {
+      "lines": 266,
+      "complexity": 15
+    },
+    "apps/companion/src/components/BacklogCreateForm.tsx::BacklogCreateForm": {
+      "lines": 503,
+      "complexity": 48
+    },
+    "apps/companion/src/components/BacklogCreateForm.tsx::BacklogCreateForm.submit": {
+      "lines": 116,
+      "complexity": 61
+    },
+    "apps/companion/src/components/BeforeAfterPreview.tsx::BeforeAfterPreview": {
+      "lines": 483,
+      "complexity": 35
+    },
+    "apps/companion/src/components/BeforeAfterPreview.tsx::CurtainWipeStage": {
+      "lines": 160,
+      "complexity": 1
+    },
+    "apps/companion/src/components/DiffFileSheetModal.tsx::DiffFileSheetModal": {
+      "lines": 226,
+      "complexity": 11
+    },
+    "apps/companion/src/components/DocumentViewer.tsx::DocumentViewer": {
+      "lines": 122,
+      "complexity": 10
+    },
+    "apps/companion/src/components/EvidenceAcOverlay.tsx::EvidenceAcOverlay": {
+      "lines": 135,
+      "complexity": 18
+    },
+    "apps/companion/src/components/EvidenceReviewWorkspace.tsx::EvidenceReviewWorkspace": {
+      "lines": 667,
+      "complexity": 33
+    },
+    "apps/companion/src/components/EvidenceReviewWorkspace.tsx::EvidenceReviewWorkspace.cb:evidenceModel.comparisonView.rows.map": {
+      "lines": 287,
+      "complexity": 16
+    },
+    "apps/companion/src/components/EvidenceReviewWorkspace.tsx::LargeComparisonCard": {
+      "lines": 136,
+      "complexity": 8
+    },
+    "apps/companion/src/components/GestureProofSurface.tsx::GestureProofSurface": {
+      "lines": 131,
+      "complexity": 8
+    },
+    "apps/companion/src/components/MediaViewer.tsx::FullscreenVideo": {
+      "lines": 538,
+      "complexity": 24
+    },
+    "apps/companion/src/components/MediaViewer.tsx::MediaViewer": {
+      "lines": 265,
+      "complexity": 50
+    },
+    "apps/companion/src/components/MediaViewer.tsx::ZoomableImage": {
+      "lines": 128,
+      "complexity": 1
+    },
+    "apps/companion/src/components/MobileDiffViewer.tsx::DiffFileView": {
+      "lines": 167,
+      "complexity": 15
+    },
+    "apps/companion/src/components/MobileDiffViewer.tsx::MobileDiffViewer": {
+      "lines": 721,
+      "complexity": 84
+    },
+    "apps/companion/src/components/PRDashboardScreen.tsx::PRCard": {
+      "lines": 146,
+      "complexity": 34
+    },
+    "apps/companion/src/components/PRDashboardScreen.tsx::PRDashboardScreen": {
+      "lines": 537,
+      "complexity": 35
+    },
+    "apps/companion/src/components/RecipeRunControls.tsx::RecipeRunControls": {
+      "lines": 374,
+      "complexity": 29
+    },
+    "apps/companion/src/components/RunLinkedTickets.tsx::RunLinkedTickets": {
+      "lines": 157,
+      "complexity": 16
+    },
+    "apps/companion/src/components/RunWorkspaceNav.tsx::RunWorkspaceNav": {
+      "lines": 411,
+      "complexity": 43
+    },
+    "apps/companion/src/components/TaskAcceptancePanel.tsx::TaskAcceptanceContent": {
+      "lines": 356,
+      "complexity": 36
+    },
+    "apps/companion/src/components/VisualClaimJudgment.tsx::VisualClaimJudgment": {
+      "lines": 130,
+      "complexity": 21
+    },
+    "apps/companion/src/components/XtermTerminalView.tsx::XtermTerminalView": {
+      "lines": 155,
+      "complexity": 1
+    },
+    "apps/companion/src/components/XtermTerminalView.tsx::terminalHtml": {
+      "lines": 488,
+      "complexity": 1
+    },
+    "apps/companion/src/farmslot/run-collections-proof.ts::observeRunCollectionsProof": {
+      "lines": 389,
+      "complexity": 55
+    },
+    "apps/companion/src/features/artifacts/ArtifactViewerScreen.tsx::ArtifactViewerScreen": {
+      "lines": 428,
+      "complexity": 24
+    },
+    "apps/companion/src/features/artifacts/components/artifact-viewer-panels.tsx::ArtifactHeader": {
+      "lines": 173,
+      "complexity": 19
+    },
+    "apps/companion/src/features/artifacts/components/artifact-viewer-panels.tsx::ArtifactStickyFilter": {
+      "lines": 150,
+      "complexity": 7
+    },
+    "apps/companion/src/features/artifacts/use-acceptance-evidence-viewer.ts::useAcceptanceEvidenceViewer": {
+      "lines": 143,
+      "complexity": 13
+    },
+    "apps/companion/src/features/artifacts/use-artifact-viewer-controller.ts::useArtifactViewerController": {
+      "lines": 698,
+      "complexity": 50
+    },
+    "apps/companion/src/features/clipboard/ClipboardScreen.tsx::ClipboardScreen": {
+      "lines": 421,
+      "complexity": 22
+    },
+    "apps/companion/src/features/copilot/CopilotScreen.tsx::CopilotScreen": {
+      "lines": 177,
+      "complexity": 30
+    },
+    "apps/companion/src/features/copilot/components/CopilotAlwaysOnControls.tsx::CopilotAlwaysOnControls": {
+      "lines": 139,
+      "complexity": 12
+    },
+    "apps/companion/src/features/copilot/components/CopilotOpsDock.tsx::CopilotOpsDock": {
+      "lines": 163,
+      "complexity": 11
+    },
+    "apps/companion/src/features/copilot/use-copilot-controller.ts::useCopilotController": {
+      "lines": 211,
+      "complexity": 11
+    },
+    "apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx::DecisionDetailScreen": {
+      "lines": 1889,
+      "complexity": 174
+    },
+    "apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx::DecisionDetailScreen.cb:useCallback#5": {
+      "lines": 181,
+      "complexity": 28
+    },
+    "apps/companion/src/features/decision-workspace/components/decision-workspace-panels.tsx::DecisionFocusedArtifactCard": {
+      "lines": 127,
+      "complexity": 18
+    },
+    "apps/companion/src/features/decision-workspace/components/decision-workspace-panels.tsx::DecisionWorkspaceCockpit": {
+      "lines": 449,
+      "complexity": 45
+    },
+    "apps/companion/src/features/diff/RunDiffScreen.tsx::DiffViewerScreen": {
+      "lines": 465,
+      "complexity": 98
+    },
+    "apps/companion/src/features/diff/SlotDiffScreen.tsx::SlotDiffViewerScreen": {
+      "lines": 282,
+      "complexity": 49
+    },
+    "apps/companion/src/features/diff/components/run-diff-panels.tsx::DiffWorkspaceCockpit": {
+      "lines": 241,
+      "complexity": 15
+    },
+    "apps/companion/src/features/diff/components/slot-diff-panels.tsx::SlotDiffCockpit": {
+      "lines": 303,
+      "complexity": 22
+    },
+    "apps/companion/src/features/diff/pinned-run-diff.ts::resolveRunDiffPinContext": {
+      "lines": 202,
+      "complexity": 35
+    },
+    "apps/companion/src/features/family-workspace/FamilyWorkspaceScreen.tsx::FamilyWorkspaceScreen": {
+      "lines": 1202,
+      "complexity": 43
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::EvidenceGroupCard": {
+      "lines": 174,
+      "complexity": 15
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyChangeLedgerPanel": {
+      "lines": 220,
+      "complexity": 6
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyRunWorkspaceCard": {
+      "lines": 457,
+      "complexity": 77
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyWorkspaceCockpit": {
+      "lines": 179,
+      "complexity": 18
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FocusedRunEvidencePreview": {
+      "lines": 132,
+      "complexity": 11
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::RetrospectiveCard": {
+      "lines": 218,
+      "complexity": 32
+    },
+    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::RunCard": {
+      "lines": 233,
+      "complexity": 38
+    },
+    "apps/companion/src/features/family-workspace/use-family-workspace-controller.ts::useFamilyWorkspaceController": {
+      "lines": 700,
+      "complexity": 46
+    },
+    "apps/companion/src/features/fleet/FleetRecoveryControl.tsx::FleetRecoveryDialog": {
+      "lines": 160,
+      "complexity": 11
+    },
+    "apps/companion/src/features/gate-review/GateReviewScreen.tsx::GateReviewScreen": {
+      "lines": 266,
+      "complexity": 36
+    },
+    "apps/companion/src/features/gate-review/components/GateBlockers.tsx::GateBlockers": {
+      "lines": 172,
+      "complexity": 6
+    },
+    "apps/companion/src/features/gate-review/components/gate-review-panels.tsx::GateActions": {
+      "lines": 362,
+      "complexity": 51
+    },
+    "apps/companion/src/features/gate-review/use-gate-review-controller.ts::useGateReviewController": {
+      "lines": 385,
+      "complexity": 7
+    },
+    "apps/companion/src/features/gate-review/use-gate-review-controller.ts::useGateReviewController.cb:useCallback#4": {
+      "lines": 135,
+      "complexity": 12
+    },
+    "apps/companion/src/features/native-connection/NativeConnectionScreen.tsx::NativeConnectionScreen": {
+      "lines": 180,
+      "complexity": 15
+    },
+    "apps/companion/src/features/native-connection/use-native-connection-controller.ts::useNativeConnectionController": {
+      "lines": 188,
+      "complexity": 3
+    },
+    "apps/companion/src/features/native-conversation/NativeConversation.tsx::NativeConversation": {
+      "lines": 416,
+      "complexity": 43
+    },
+    "apps/companion/src/features/native-conversation/NativeConversationScreen.tsx::NativeConversationScreen": {
+      "lines": 1710,
+      "complexity": 150
+    },
+    "apps/companion/src/features/native-conversation/components/LiveScreenCaptureSheet.tsx::LiveScreenCaptureSheet": {
+      "lines": 126,
+      "complexity": 7
+    },
+    "apps/companion/src/features/native-conversation/components/NativeAttachmentBar.tsx::NativeAttachmentPickerModal": {
+      "lines": 666,
+      "complexity": 53
+    },
+    "apps/companion/src/features/native-conversation/components/NativeAttachmentBar.tsx::NativeAttachmentPickerModal.handleChooseDeviceFile": {
+      "lines": 99,
+      "complexity": 27
+    },
+    "apps/companion/src/features/native-conversation/components/NativeConversationModals.tsx::NativeConversationModals": {
+      "lines": 168,
+      "complexity": 32
+    },
+    "apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx::NativeInteractiveCard": {
+      "lines": 1375,
+      "complexity": 94
+    },
+    "apps/companion/src/features/native-conversation/components/NativeRequestCard.tsx::NativeRequestCard": {
+      "lines": 139,
+      "complexity": 17
+    },
+    "apps/companion/src/features/native-conversation/components/NativeRunProgressStrip.tsx::NativeRunProgressStrip": {
+      "lines": 144,
+      "complexity": 14
+    },
+    "apps/companion/src/features/native-conversation/components/NativeSessionSetup.tsx::NativeSessionSetup": {
+      "lines": 154,
+      "complexity": 17
+    },
+    "apps/companion/src/features/native-conversation/components/NativeTimelineCard.tsx::NativeTimelineCard": {
+      "lines": 264,
+      "complexity": 50
+    },
+    "apps/companion/src/features/native-conversation/components/NativeVisualCard.tsx::NativeVisualCard": {
+      "lines": 477,
+      "complexity": 27
+    },
+    "apps/companion/src/features/native-conversation/components/NativeVoiceDictationBar.tsx::NativeVoiceDictationBar": {
+      "lines": 224,
+      "complexity": 24
+    },
+    "apps/companion/src/features/native-conversation/local-voice-dictation-session.ts::createLocalVoiceDictationSession": {
+      "lines": 634,
+      "complexity": 1
+    },
+    "apps/companion/src/features/native-conversation/local-voice-dictation-session.ts::createLocalVoiceDictationSession.finishRecording": {
+      "lines": 96,
+      "complexity": 33
+    },
+    "apps/companion/src/features/native-conversation/local-voice-dictation-session.ts::createLocalVoiceDictationSession.start": {
+      "lines": 201,
+      "complexity": 45
+    },
+    "apps/companion/src/features/native-conversation/native-profile-queries.ts::nativeProfileObservationView": {
+      "lines": 58,
+      "complexity": 29
+    },
+    "apps/companion/src/features/native-conversation/native-quick-steer-model.ts::buildQuickSteerChips": {
+      "lines": 123,
+      "complexity": 13
+    },
+    "apps/companion/src/features/native-conversation/use-local-voice-dictation.ts::useLocalVoiceDictation": {
+      "lines": 303,
+      "complexity": 4
+    },
+    "apps/companion/src/features/native-conversation/use-native-conversation-controller.ts::useNativeConversationController": {
+      "lines": 1339,
+      "complexity": 65
+    },
+    "apps/companion/src/features/native-conversation/use-native-profile-selection.ts::useNativeProfileSelection": {
+      "lines": 187,
+      "complexity": 18
+    },
+    "apps/companion/src/features/native-conversation/use-native-session-resume.ts::useNativeSessionResume": {
+      "lines": 124,
+      "complexity": 13
+    },
+    "apps/companion/src/features/native-conversation/use-native-session-setup.ts::useNativeSessionSetup": {
+      "lines": 295,
+      "complexity": 30
+    },
+    "apps/companion/src/features/native-conversation/use-native-session-setup.ts::useNativeSessionSetup.create": {
+      "lines": 53,
+      "complexity": 26
+    },
+    "apps/companion/src/features/planning/BacklogDetailScreen.tsx::BacklogDetailScreen": {
+      "lines": 151,
+      "complexity": 23
+    },
+    "apps/companion/src/features/planning/PlanScreen.tsx::PlanScreen": {
+      "lines": 393,
+      "complexity": 4
+    },
+    "apps/companion/src/features/planning/RoadmapDetailScreen.tsx::RoadmapDetailScreen": {
+      "lines": 136,
+      "complexity": 13
+    },
+    "apps/companion/src/features/planning/RoadmapScreen.tsx::RoadmapScreen": {
+      "lines": 149,
+      "complexity": 8
+    },
+    "apps/companion/src/features/planning/use-plan-controller.ts::usePlanController": {
+      "lines": 315,
+      "complexity": 13
+    },
+    "apps/companion/src/features/pr-automation/PRAutomationScreen.tsx::PRAutomationScreen": {
+      "lines": 122,
+      "complexity": 16
+    },
+    "apps/companion/src/features/pr-automation/components/PRForms.tsx::PRForms": {
+      "lines": 241,
+      "complexity": 34
+    },
+    "apps/companion/src/features/pr-automation/components/PRMonitorCards.tsx::PRMonitorCards": {
+      "lines": 191,
+      "complexity": 2
+    },
+    "apps/companion/src/features/pr-automation/components/PRMonitorCards.tsx::PRMonitorCards.cb:monitors.map": {
+      "lines": 161,
+      "complexity": 15
+    },
+    "apps/companion/src/features/pr-automation/components/PRReviewCards.tsx::PRReviewCards": {
+      "lines": 169,
+      "complexity": 4
+    },
+    "apps/companion/src/features/pr-automation/components/PRRuleCards.tsx::PRRuleCards": {
+      "lines": 153,
+      "complexity": 3
+    },
+    "apps/companion/src/features/pr-automation/use-pr-automation-controller.ts::usePRAutomationController": {
+      "lines": 580,
+      "complexity": 22
+    },
+    "apps/companion/src/features/quick-actions/CompactQuickActionsSheet.tsx::CompactQuickActionsSheet": {
+      "lines": 143,
+      "complexity": 9
+    },
+    "apps/companion/src/features/quick-actions/CopilotOverlaySheet.tsx::CopilotOverlaySheet": {
+      "lines": 313,
+      "complexity": 28
+    },
+    "apps/companion/src/features/quick-actions/FloatingQuickActions.tsx::FloatingQuickActions": {
+      "lines": 346,
+      "complexity": 29
+    },
+    "apps/companion/src/features/quick-actions/QuickActionsProvider.tsx::QuickActionsProvider": {
+      "lines": 143,
+      "complexity": 5
+    },
+    "apps/companion/src/features/quick-actions/use-floating-action-position.ts::useFloatingActionPosition": {
+      "lines": 178,
+      "complexity": 2
+    },
+    "apps/companion/src/features/review-dispatch/ReviewDispatchPicker.tsx::ReviewDispatchPicker": {
+      "lines": 279,
+      "complexity": 17
+    },
+    "apps/companion/src/features/review-dispatch/ReviewDispatchPicker.tsx::ReviewDispatchPicker.cb:model.rows.map": {
+      "lines": 185,
+      "complexity": 22
+    },
+    "apps/companion/src/features/run-detail/RunDetailScreen.tsx::RunDetailScreen": {
+      "lines": 1253,
+      "complexity": 117
+    },
+    "apps/companion/src/features/run-detail/components/InteractiveOperatorPacketsPanel.tsx::InteractiveOperatorPacketsPanel": {
+      "lines": 237,
+      "complexity": 7
+    },
+    "apps/companion/src/features/run-detail/components/ReviewHistoryPanel.tsx::ReviewRoundCard": {
+      "lines": 154,
+      "complexity": 34
+    },
+    "apps/companion/src/features/run-detail/components/run-detail-panels.tsx::PipelineStepCard": {
+      "lines": 132,
+      "complexity": 17
+    },
+    "apps/companion/src/features/run-detail/components/run-detail-panels.tsx::RunReviewWorkspaceSummary": {
+      "lines": 267,
+      "complexity": 27
+    },
+    "apps/companion/src/features/run-detail/components/run-detail-panels.tsx::RunWorkspaceCockpit": {
+      "lines": 162,
+      "complexity": 16
+    },
+    "apps/companion/src/features/run-detail/components/run-detail-panels.tsx::RunWorkspaceGateRail": {
+      "lines": 149,
+      "complexity": 1
+    },
+    "apps/companion/src/features/run-detail/use-review-history.ts::useReviewHistory": {
+      "lines": 140,
+      "complexity": 10
+    },
+    "apps/companion/src/features/run-detail/use-run-live-capture-annotator.ts::useRunLiveCaptureAnnotator": {
+      "lines": 173,
+      "complexity": 7
+    },
+    "apps/companion/src/features/settings/SettingsHeroCard.tsx::SettingsHeroCard": {
+      "lines": 224,
+      "complexity": 35
+    },
+    "apps/companion/src/features/settings/components/GatewaySettingsSheetBody.tsx::GatewaySettingsSheetBody": {
+      "lines": 419,
+      "complexity": 31
+    },
+    "apps/companion/src/features/settings/components/NotificationsSettingsSection.tsx::NotificationsSettingsSection": {
+      "lines": 238,
+      "complexity": 10
+    },
+    "apps/companion/src/features/settings/components/QuickAsksSettingsSheetBody.tsx::QuickAsksSettingsSheetBody": {
+      "lines": 393,
+      "complexity": 6
+    },
+    "apps/companion/src/features/settings/components/QuickAsksSettingsSheetBody.tsx::QuickAsksSettingsSheetBody.cb:presets.map": {
+      "lines": 145,
+      "complexity": 12
+    },
+    "apps/companion/src/features/settings/components/VoiceSettingsSheetBody.tsx::VoiceSettingsSheetBody": {
+      "lines": 256,
+      "complexity": 32
+    },
+    "apps/companion/src/features/settings/use-gateway-pairing-controller.ts::useGatewayPairingController": {
+      "lines": 157,
+      "complexity": 1
+    },
+    "apps/companion/src/features/settings/use-gateway-profile-controller.ts::useGatewayProfileController": {
+      "lines": 217,
+      "complexity": 1
+    },
+    "apps/companion/src/features/settings/use-gateway-sign-in-controller.ts::useGatewaySignInController": {
+      "lines": 274,
+      "complexity": 2
+    },
+    "apps/companion/src/features/settings/use-settings-controller.ts::useSettingsController": {
+      "lines": 184,
+      "complexity": 4
+    },
+    "apps/companion/src/features/settings/use-settings-gateway-controller.ts::useSettingsGatewayController": {
+      "lines": 275,
+      "complexity": 12
+    },
+    "apps/companion/src/features/settings/use-voice-settings-controller.ts::useVoiceSettingsController": {
+      "lines": 339,
+      "complexity": 21
+    },
+    "apps/companion/src/features/slot-workspace/SlotWorkspaceScreen.tsx::SlotWorkspaceScreen": {
+      "lines": 321,
+      "complexity": 28
+    },
+    "apps/companion/src/features/slot-workspace/components/SlotInspectorSheet.tsx::SlotInspectorSheet": {
+      "lines": 744,
+      "complexity": 63
+    },
+    "apps/companion/src/features/slot-workspace/components/SlotRunHud.tsx::SlotRunHud": {
+      "lines": 237,
+      "complexity": 38
+    },
+    "apps/companion/src/features/slot-workspace/components/SlotTimelineOverview.tsx::SlotTimelineOverview": {
+      "lines": 211,
+      "complexity": 15
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::ActiveRunWorkspaceCard": {
+      "lines": 613,
+      "complexity": 78
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::HistoryRunCard": {
+      "lines": 140,
+      "complexity": 25
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotCockpitSummary": {
+      "lines": 169,
+      "complexity": 21
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotFamilyContextPanel": {
+      "lines": 171,
+      "complexity": 3
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotRecipeEvidencePanel": {
+      "lines": 167,
+      "complexity": 10
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotRetroFocusPanel": {
+      "lines": 128,
+      "complexity": 8
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotWorkspaceSection": {
+      "lines": 853,
+      "complexity": 37
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotWorkspaceSection.cb:visibleHistory.map": {
+      "lines": 153,
+      "complexity": 4
+    },
+    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::WorkspaceGateCard": {
+      "lines": 238,
+      "complexity": 25
+    },
+    "apps/companion/src/features/slot-workspace/unified-slot-hud-model.ts::buildUnifiedSlotHudModel": {
+      "lines": 197,
+      "complexity": 46
+    },
+    "apps/companion/src/features/slot-workspace/unified-slot-hud-model.ts::deriveSlotBlockedAlert": {
+      "lines": 64,
+      "complexity": 30
+    },
+    "apps/companion/src/features/slot-workspace/use-slot-live-screenshot.ts::useSlotLiveScreenshot": {
+      "lines": 128,
+      "complexity": 1
+    },
+    "apps/companion/src/features/slot-workspace/use-slot-workspace-controller.ts::useSlotWorkspaceController": {
+      "lines": 615,
+      "complexity": 72
+    },
+    "apps/companion/src/features/sources/SourceStatusSection.tsx::SourceStatusSection": {
+      "lines": 178,
+      "complexity": 28
+    },
+    "apps/companion/src/features/terminal/ResolvedTerminal.tsx::ResolvedTerminal": {
+      "lines": 121,
+      "complexity": 9
+    },
+    "apps/companion/src/features/terminal/WorkerTerminalScreen.tsx::TerminalPane": {
+      "lines": 1068,
+      "complexity": 79
+    },
+    "apps/companion/src/features/terminal/use-resolved-terminal.ts::useResolvedTerminal": {
+      "lines": 152,
+      "complexity": 27
+    },
+    "apps/companion/src/features/visual-review/VisualReviewScreen.tsx::ReadyVisualReview": {
+      "lines": 142,
+      "complexity": 5
+    },
+    "apps/companion/src/features/visual-review/components/AnnotationCanvas.tsx::AnnotationCanvas": {
+      "lines": 168,
+      "complexity": 4
+    },
+    "apps/companion/src/features/visual-review/components/AnnotationInspector.tsx::AnnotationInspector": {
+      "lines": 122,
+      "complexity": 5
+    },
+    "apps/companion/src/features/visual-review/components/ImageAnnotatorModal.tsx::ImageAnnotatorModal": {
+      "lines": 627,
+      "complexity": 55
+    },
+    "apps/companion/src/features/visual-review/use-evidence-annotator.ts::useEvidenceAnnotator": {
+      "lines": 194,
+      "complexity": 3
+    },
+    "apps/companion/src/features/visual-review/use-visual-review-controller.ts::useVisualReviewController": {
+      "lines": 181,
+      "complexity": 8
+    },
+    "apps/companion/src/features/workspace-shared/ReviewPublication.tsx::ReviewPublicationPanel": {
+      "lines": 208,
+      "complexity": 43
+    },
+    "apps/companion/src/features/workspace-shared/use-review-publication.ts::useReviewPublication": {
+      "lines": 232,
+      "complexity": 37
+    },
+    "apps/companion/src/hooks/useAppUpdates.ts::useAppUpdates": {
+      "lines": 327,
+      "complexity": 12
+    },
+    "apps/companion/src/hooks/useAppUpdates.ts::useAppUpdates.cb:useCallback#3": {
+      "lines": 137,
+      "complexity": 32
+    },
+    "apps/companion/src/hooks/useRunAcceptance.ts::useRunAcceptance": {
+      "lines": 194,
+      "complexity": 10
+    },
+    "apps/companion/src/hooks/useRunAcceptance.ts::useRunAcceptance.cb:useMemo#4": {
+      "lines": 104,
+      "complexity": 40
+    },
+    "apps/companion/src/lib/clip-link.ts::resolveFarmslotDeepLink": {
+      "lines": 44,
+      "complexity": 27
+    },
+    "apps/companion/src/lib/clip-link.ts::resolveFarmslotRoute": {
+      "lines": 458,
+      "complexity": 204
+    },
+    "apps/companion/src/lib/copilot-screen-context.ts::quickAskContextForCompanionPath": {
+      "lines": 42,
+      "complexity": 26
+    },
+    "apps/companion/src/lib/copilot-screen-context.ts::resolveScreenIdentity": {
+      "lines": 178,
+      "complexity": 77
+    },
+    "apps/companion/src/lib/decision-presentation.ts::highlightsForPayload": {
+      "lines": 85,
+      "complexity": 32
+    },
+    "apps/companion/src/lib/evidence-media.ts::createEvidenceMediaHolder": {
+      "lines": 260,
+      "complexity": 3
+    },
+    "apps/companion/src/lib/gateway-connection-test.ts::runGatewayConnection": {
+      "lines": 288,
+      "complexity": 4
+    },
+    "apps/companion/src/lib/gateway-connection-test.ts::runGatewayConnection.<anon:1>": {
+      "lines": 275,
+      "complexity": 2
+    },
+    "apps/companion/src/lib/gateway-connection-test.ts::runGatewayConnection.<anon:1>.ws.onmessage": {
+      "lines": 177,
+      "complexity": 40
+    },
+    "apps/companion/src/lib/gateway-pairing-exchange.ts::sendUnauthenticatedPairingExchange": {
+      "lines": 151,
+      "complexity": 1
+    },
+    "apps/companion/src/lib/gateway-pairing-exchange.ts::sendUnauthenticatedPairingExchange.<anon:1>": {
+      "lines": 146,
+      "complexity": 1
+    },
+    "apps/companion/src/lib/native-conversation-storage.ts::isPersistedCardReceipt": {
+      "lines": 38,
+      "complexity": 28
+    },
+    "apps/companion/src/lib/native-run-progress.ts::buildCompanionNativeRunProgress": {
+      "lines": 106,
+      "complexity": 28
+    },
+    "apps/companion/src/lib/offline-client-store-baseline.ts::createOfflineClientStoreBaseline": {
+      "lines": 180,
+      "complexity": 3
+    },
+    "apps/companion/src/lib/pr-automation.ts::qaRequestFromReview": {
+      "lines": 47,
+      "complexity": 29
+    },
+    "apps/companion/src/lib/slot-live-screenshot.ts::captureLiveSlotScreenshot": {
+      "lines": 119,
+      "complexity": 30
+    },
+    "apps/companion/src/lib/store-screenshot-mode.ts::createStoreScreenshotFixtures": {
+      "lines": 257,
+      "complexity": 1
+    },
+    "apps/companion/src/lib/terminal-worker-ref.ts::resolveTerminalWorkerRef": {
+      "lines": 74,
+      "complexity": 47
+    },
+    "apps/companion/src/store/connection.ts::cb:create": {
+      "lines": 722,
+      "complexity": 3
+    },
+    "apps/companion/src/store/connection.ts::cb:create.saveProfile": {
+      "lines": 147,
+      "complexity": 35
+    },
+    "apps/companion/src/store/quick-asks.ts::createQuickAsksStore": {
+      "lines": 125,
+      "complexity": 1
+    },
+    "apps/companion/src/store/watchlist-model.ts::resolveWatchlistItems": {
+      "lines": 144,
+      "complexity": 4
+    },
+    "apps/companion/src/store/watchlist-model.ts::resolveWatchlistItems.cb:items.map": {
+      "lines": 127,
+      "complexity": 35
+    },
+    "apps/companion/src/t3/features/files/SourceFileSurface.tsx::JavaScriptSourceFileSurface": {
+      "lines": 157,
+      "complexity": 12
+    },
+    "apps/companion/src/t3/lib/markdownBlockScanner.ts::collectProseRanges": {
+      "lines": 202,
+      "complexity": 40
+    },
+    "apps/companion/src/t3/lib/markdownHtmlScanner.ts::findHtmlOrAutolinkEnd": {
+      "lines": 127,
+      "complexity": 76
+    },
+    "apps/companion/src/t3/lib/markdownInlineFileLinks.ts::findInlineLinkDestEnd": {
+      "lines": 85,
+      "complexity": 44
+    },
+    "apps/companion/src/t3/native/EnrichedMarkdownText.tsx::MobileEnrichedMarkdownText": {
+      "lines": 160,
+      "complexity": 1
+    },
+    "packages/adapter-rn/src/agent-device-ui-transport.ts::captureSurface": {
+      "lines": 161,
+      "complexity": 21
+    },
+    "packages/adapter-rn/src/agent-device-ui-transport.ts::createAgentDeviceUiTransport": {
+      "lines": 239,
+      "complexity": 3
+    },
+    "packages/adapter-rn/src/agent-device-ui-transport.ts::createAgentDeviceUiTransport.execute": {
+      "lines": 145,
+      "complexity": 31
+    },
+    "packages/adapter-rn/src/agent-device-ui-transport.ts::waitForNode": {
+      "lines": 95,
+      "complexity": 30
+    },
+    "packages/adapter-rn/src/android-gfxinfo-performance.ts::createAndroidGfxinfoPerformanceBackend": {
+      "lines": 134,
+      "complexity": 5
+    },
+    "packages/adapter-rn/src/cli.ts::parseOptions": {
+      "lines": 54,
+      "complexity": 31
+    },
+    "packages/adapter-rn/src/ios-window-recorder.ts::createVisibleSimulatorRecorder": {
+      "lines": 158,
+      "complexity": 1
+    },
+    "packages/adapter-rn/src/performance-capture.ts::createPerformanceCaptureSession": {
+      "lines": 207,
+      "complexity": 1
+    },
+    "packages/adapter-rn/src/performance-capture.ts::renderPerformanceReport": {
+      "lines": 132,
+      "complexity": 28
+    },
+    "packages/adapter-rn/src/video-recorder.ts::startAndroidRecording": {
+      "lines": 300,
+      "complexity": 6
+    },
+    "packages/adapter-rn/src/video-recorder.ts::startAndroidRecording.stop": {
+      "lines": 129,
+      "complexity": 21
+    },
+    "packages/adapter-sdk/src/engine.ts::createDefaultRecipeEngine": {
+      "lines": 175,
+      "complexity": 6
+    },
+    "packages/adapter-sdk/src/engine.ts::createDefaultRecipeEngine.createRunner": {
+      "lines": 153,
+      "complexity": 21
+    },
+    "packages/adapter-sdk/src/evidence-review-comparisons.ts::projectEvidenceComparisons": {
+      "lines": 131,
+      "complexity": 27
+    },
+    "packages/adapter-sdk/src/evidence-review-model.ts::createEvidenceReviewModel": {
+      "lines": 1375,
+      "complexity": 131
+    },
+    "packages/adapter-sdk/src/evidence-review-status.ts::evidenceReviewPackageStatus": {
+      "lines": 76,
+      "complexity": 43
+    },
+    "packages/adapter-sdk/src/run-evidence-flow.ts::projectRunEvidenceFlow": {
+      "lines": 112,
+      "complexity": 34
+    },
+    "packages/adapter-web/src/browser-cdp.cjs::connectBrowserCdp": {
+      "lines": 153,
+      "complexity": 6
+    },
+    "packages/adapter-web/src/browser-resolver.cjs::probeLaunch": {
+      "lines": 117,
+      "complexity": 26
+    },
+    "packages/adapter-web/src/browser-resolver.cjs::resolveBrowser": {
+      "lines": 228,
+      "complexity": 38
+    },
+    "packages/adapter-web/src/dapp/page-script.cjs::pageMain": {
+      "lines": 353,
+      "complexity": 9
+    },
+    "packages/adapter-web/src/dapp/signature-log.cjs::evaluateSignatureLog": {
+      "lines": 82,
+      "complexity": 32
+    },
+    "packages/adapter-web/src/dapp/wallet-requests.cjs::createWalletRequestBinding": {
+      "lines": 274,
+      "complexity": 1
+    },
+    "packages/adapter-web/src/launch-browser.cjs::runLaunch": {
+      "lines": 306,
+      "complexity": 56
+    },
+    "packages/adapter-web/src/network-observer.cjs::createExtensionNetworkObserver": {
+      "lines": 181,
+      "complexity": 8
+    },
+    "packages/adapter-web/src/plain-web.mjs::createPlainWebAdapter": {
+      "lines": 155,
+      "complexity": 1
+    },
+    "packages/adapter-web/src/web-dapp/index.mjs::createWebDappAdapter": {
+      "lines": 308,
+      "complexity": 5
+    },
+    "packages/adapter-web/src/web-dapp/launch.mjs::launchWebDappBrowser": {
+      "lines": 448,
+      "complexity": 99
+    },
+    "packages/adapter-web/src/web-dapp/lib/policy.mjs::checkPolicy": {
+      "lines": 46,
+      "complexity": 27
+    },
+    "packages/adapter-web/src/web-dapp/lib/readiness.mjs::webDappReadiness": {
+      "lines": 144,
+      "complexity": 24
+    },
+    "packages/agent-runtime/src/execution-template/bundled-catalog.ts::readBundledExecutionTemplateCatalog": {
+      "lines": 62,
+      "complexity": 38
+    },
+    "packages/agent-runtime/src/execution-template/lint.ts::lintExecutionTemplateText": {
+      "lines": 131,
+      "complexity": 33
+    },
+    "packages/agent-runtime/src/native/acp.ts::createAcpAdapter": {
+      "lines": 516,
+      "complexity": 1
+    },
+    "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start": {
+      "lines": 500,
+      "complexity": 49
+    },
+    "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start.<anon:1>": {
+      "lines": 184,
+      "complexity": 72
+    },
+    "packages/agent-runtime/src/native/claude.ts::start": {
+      "lines": 639,
+      "complexity": 20
+    },
+    "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
+      "lines": 315,
+      "complexity": 94
+    },
+    "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
+      "lines": 59,
+      "complexity": 40
+    },
+    "packages/agent-runtime/src/native/codex.ts::start": {
+      "lines": 401,
+      "complexity": 29
+    },
+    "packages/agent-runtime/src/native/codex.ts::start.<anon:1>": {
+      "lines": 163,
+      "complexity": 48
+    },
+    "packages/agent-runtime/src/native/conversation-ipc.ts::subscribeHost": {
+      "lines": 127,
+      "complexity": 1
+    },
+    "packages/agent-runtime/src/native/conversation-ipc.ts::subscribeHost.<anon:1>": {
+      "lines": 121,
+      "complexity": 1
+    },
+    "packages/agent-runtime/src/native/conversation.ts::NativeConversationJournal.commit": {
+      "lines": 96,
+      "complexity": 42
+    },
+    "packages/agent-runtime/src/native/host-cleanup-recovery.ts::recoverStoppedNativeHost": {
+      "lines": 153,
+      "complexity": 64
+    },
+    "packages/agent-runtime/src/native/host.ts::cb:createServer": {
+      "lines": 222,
+      "complexity": 1
+    },
+    "packages/agent-runtime/src/native/host.ts::cb:createServer.cb:socket.on(end)": {
+      "lines": 203,
+      "complexity": 1
+    },
+    "packages/agent-runtime/src/native/host.ts::cb:createServer.cb:socket.on(end).<anon:1>": {
+      "lines": 201,
+      "complexity": 52
+    },
+    "packages/agent-runtime/src/native/ipc.ts::decodeRequest": {
+      "lines": 287,
+      "complexity": 102
+    },
+    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.append": {
+      "lines": 134,
+      "complexity": 65
+    },
+    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.cancelWorker": {
+      "lines": 106,
+      "complexity": 38
+    },
+    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.existingCreation": {
+      "lines": 63,
+      "complexity": 27
+    },
+    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.start": {
+      "lines": 496,
+      "complexity": 164
+    },
+    "packages/agent-runtime/src/native/manager.ts::compactEventDiagnostics": {
+      "lines": 72,
+      "complexity": 26
+    },
+    "packages/agent-runtime/src/native/msp-stream.ts::MspTextStream.accept": {
+      "lines": 46,
+      "complexity": 30
+    },
+    "packages/agent-runtime/src/native/pi.ts::start": {
+      "lines": 311,
+      "complexity": 12
+    },
+    "packages/agent-runtime/src/native/pi.ts::start.<anon:1>": {
+      "lines": 165,
+      "complexity": 58
+    },
+    "packages/agent-runtime/src/native/process.ts::JsonLineProcess.constructor": {
+      "lines": 178,
+      "complexity": 9
+    },
+    "packages/agent-runtime/src/native/service.ts::routeNativeSession": {
+      "lines": 271,
+      "complexity": 81
+    },
+    "packages/agent-runtime/src/native/worker-history.ts::NativeWorkerHistory.observe": {
+      "lines": 74,
+      "complexity": 29
+    },
+    "packages/agent-runtime/src/native/worker-launch.ts::decodeNativeWorkerLaunch": {
+      "lines": 84,
+      "complexity": 35
+    },
+    "packages/agent-runtime/src/native/worker-service.ts::routeNativeWorkerSession": {
+      "lines": 145,
+      "complexity": 35
+    },
+    "packages/agent-runtime/src/recipe-quality.ts::buildRecipeQualityArtifact": {
+      "lines": 75,
+      "complexity": 30
+    },
+    "packages/agent-runtime/src/task-init/artifact-only.ts::applyArtifactOnlyTaskPolicy": {
+      "lines": 129,
+      "complexity": 15
+    },
+    "packages/agent-runtime/src/task-init/branch-update.ts::retireBranchMaintenance": {
+      "lines": 185,
+      "complexity": 42
+    },
+    "packages/agent-runtime/src/task-init/execution-provenance.ts::verifyTaskExecutionProvenance": {
+      "lines": 131,
+      "complexity": 40
+    },
+    "packages/agent-runtime/src/task-init/execution-provenance.ts::writeTaskExecution": {
+      "lines": 183,
+      "complexity": 33
+    },
+    "packages/agent-runtime/src/task-init/index.ts::taskInit": {
+      "lines": 221,
+      "complexity": 69
+    },
+    "packages/agent-runtime/src/task-init/pin.ts::retainTaskInput": {
+      "lines": 200,
+      "complexity": 9
+    },
+    "packages/agent-runtime/src/task-init/pin.ts::retainTaskInput.retainDependencies": {
+      "lines": 71,
+      "complexity": 32
+    },
+    "packages/agent-runtime/src/task-init/task-document.ts::buildTaskDocument": {
+      "lines": 116,
+      "complexity": 30
+    },
+    "packages/agent-runtime/src/tool-usage/adapters/codex.ts::codexParser.push": {
+      "lines": 60,
+      "complexity": 28
+    },
+    "packages/agent-runtime/src/tool-usage/adapters/native.ts::readNativeJournal": {
+      "lines": 51,
+      "complexity": 36
+    },
+    "packages/agent-runtime/src/tool-usage/count.ts::countToolUsage": {
+      "lines": 132,
+      "complexity": 35
+    },
+    "packages/agent-runtime/src/tool-usage/count.ts::mergeToolUsage": {
+      "lines": 60,
+      "complexity": 27
+    },
+    "packages/cli/src/bug/pipeline.ts::runBatch": {
+      "lines": 139,
+      "complexity": 18
+    },
+    "packages/cli/src/commands/auth.ts::registerAuthCommands": {
+      "lines": 279,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/auth.ts::registerAuthCommands.cb:action": {
+      "lines": 152,
+      "complexity": 38
+    },
+    "packages/cli/src/commands/backlog.ts::registerBacklogCommand": {
+      "lines": 507,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/bug.ts::registerBugCommand": {
+      "lines": 357,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/chat-model.ts::evaluateChatWaitState": {
+      "lines": 141,
+      "complexity": 40
+    },
+    "packages/cli/src/commands/chat-model.ts::formatInteractiveCardsPlainText.cb:segments.map": {
+      "lines": 85,
+      "complexity": 41
+    },
+    "packages/cli/src/commands/chat-model.ts::projectChatTurns": {
+      "lines": 181,
+      "complexity": 62
+    },
+    "packages/cli/src/commands/chat.ts::launchChatTui": {
+      "lines": 148,
+      "complexity": 37
+    },
+    "packages/cli/src/commands/chat.ts::registerChatCommand": {
+      "lines": 364,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/chat.ts::sendChatMessage": {
+      "lines": 134,
+      "complexity": 22
+    },
+    "packages/cli/src/commands/chat.ts::waitForChatTurn": {
+      "lines": 164,
+      "complexity": 17
+    },
+    "packages/cli/src/commands/clip.ts::dropPushParams": {
+      "lines": 78,
+      "complexity": 32
+    },
+    "packages/cli/src/commands/credential.ts::registerCredentialCommands": {
+      "lines": 163,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/dispatch.ts::registerDispatchCommand": {
+      "lines": 194,
+      "complexity": 3
+    },
+    "packages/cli/src/commands/doctor.ts::prepareProjectConformance": {
+      "lines": 150,
+      "complexity": 5
+    },
+    "packages/cli/src/commands/doctor.ts::prepareProjectConformance.cb:shared.withProjectRecipeHost": {
+      "lines": 127,
+      "complexity": 17
+    },
+    "packages/cli/src/commands/doctor.ts::registerDoctorCommand": {
+      "lines": 149,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/doctor.ts::registerDoctorCommand.cb:action": {
+      "lines": 108,
+      "complexity": 32
+    },
+    "packages/cli/src/commands/doctor.ts::runProjectConformance": {
+      "lines": 223,
+      "complexity": 33
+    },
+    "packages/cli/src/commands/execution-template.ts::registerExecutionTemplateCommand": {
+      "lines": 157,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/fleet.ts::registerFleetCommand": {
+      "lines": 134,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/gateway.ts::registerServiceSubcommands": {
+      "lines": 136,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/graph.ts::registerGraphCommand": {
+      "lines": 602,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/hosted-task-init.ts::isHostedRequest": {
+      "lines": 95,
+      "complexity": 37
+    },
+    "packages/cli/src/commands/hosted-task-init.ts::runHostedTaskInit": {
+      "lines": 174,
+      "complexity": 37
+    },
+    "packages/cli/src/commands/internal.ts::registerInternalCommand": {
+      "lines": 601,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/machine.ts::registerMachineCommand": {
+      "lines": 147,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/native-session-follow.ts::followNativeSession": {
+      "lines": 155,
+      "complexity": 19
+    },
+    "packages/cli/src/commands/password-prompt.ts::promptHidden.<anon:1>.onData": {
+      "lines": 54,
+      "complexity": 26
+    },
+    "packages/cli/src/commands/paths-migrate-plan.ts::planMigration": {
+      "lines": 606,
+      "complexity": 152
+    },
+    "packages/cli/src/commands/paths-migrate-plan.ts::planMigration.move": {
+      "lines": 70,
+      "complexity": 26
+    },
+    "packages/cli/src/commands/paths-migrate.ts::assertJournal": {
+      "lines": 49,
+      "complexity": 34
+    },
+    "packages/cli/src/commands/paths-migrate.ts::assertSafe": {
+      "lines": 85,
+      "complexity": 44
+    },
+    "packages/cli/src/commands/paths-migrate.ts::migratePaths": {
+      "lines": 150,
+      "complexity": 57
+    },
+    "packages/cli/src/commands/principal.ts::registerPrincipalCommands": {
+      "lines": 161,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/project.ts::registerProjectCommand": {
+      "lines": 125,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/recipe-live-authority.ts::withLiveRecipeAuthority": {
+      "lines": 125,
+      "complexity": 14
+    },
+    "packages/cli/src/commands/recipe-project.ts::registerProjectExecutionCommand": {
+      "lines": 231,
+      "complexity": 6
+    },
+    "packages/cli/src/commands/recipe-project.ts::registerProjectExecutionCommand.cb:command.action": {
+      "lines": 169,
+      "complexity": 19
+    },
+    "packages/cli/src/commands/recipe-recording-resource.ts::withRecordingResource": {
+      "lines": 202,
+      "complexity": 35
+    },
+    "packages/cli/src/commands/recipe.ts::registerRecipeCommand": {
+      "lines": 406,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/resource-posture.ts::registerResourcePostureCommands": {
+      "lines": 252,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/roadmap.ts::registerRoadmapCommand": {
+      "lines": 599,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/run.ts::buildRunCreateParams": {
+      "lines": 75,
+      "complexity": 45
+    },
+    "packages/cli/src/commands/run.ts::buildRunGateParams": {
+      "lines": 103,
+      "complexity": 42
+    },
+    "packages/cli/src/commands/run.ts::registerRunCommand": {
+      "lines": 804,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/run.ts::registerRunCommand.cb:action#6": {
+      "lines": 179,
+      "complexity": 54
+    },
+    "packages/cli/src/commands/runs.ts::registerRunsCommand": {
+      "lines": 308,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/scripted-runner.ts::runScriptedRunner": {
+      "lines": 170,
+      "complexity": 34
+    },
+    "packages/cli/src/commands/slot.ts::registerSlotCommand": {
+      "lines": 556,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/task.ts::registerTaskCommand": {
+      "lines": 163,
+      "complexity": 14
+    },
+    "packages/cli/src/commands/uninstall.ts::registerUninstallCommand": {
+      "lines": 190,
+      "complexity": 1
+    },
+    "packages/cli/src/commands/uninstall.ts::registerUninstallCommand.cb:action": {
+      "lines": 169,
+      "complexity": 37
+    },
+    "packages/cli/src/commands/up.ts::bootstrapLocalOwner.cb:withLocalSetupLock": {
+      "lines": 95,
+      "complexity": 29
+    },
+    "packages/cli/src/commands/up.ts::ensureLocalCredential": {
+      "lines": 68,
+      "complexity": 26
+    },
+    "packages/cli/src/commands/up.ts::up": {
+      "lines": 164,
+      "complexity": 24
+    },
+    "packages/cli/src/gateway-client.ts::GatewayClient.callOnce": {
+      "lines": 121,
+      "complexity": 1
+    },
+    "packages/cli/src/gateway-client.ts::GatewayClient.openConnection": {
+      "lines": 199,
+      "complexity": 2
+    },
+    "packages/cli/src/onboarding/add.ts::projectAddLocked": {
+      "lines": 353,
+      "complexity": 70
+    },
+    "packages/cli/src/onboarding/add.ts::registerProject": {
+      "lines": 157,
+      "complexity": 26
+    },
+    "packages/cli/src/onboarding/doctor.ts::githubAccountsSection": {
+      "lines": 130,
+      "complexity": 30
+    },
+    "packages/cli/src/onboarding/init.ts::runInit": {
+      "lines": 120,
+      "complexity": 30
+    },
+    "packages/cli/src/onboarding/uninstall.ts::executeUninstallPlan": {
+      "lines": 165,
+      "complexity": 27
+    },
+    "packages/cli/src/onboarding/update.ts::updateLocked": {
+      "lines": 187,
+      "complexity": 21
+    },
+    "packages/cli/src/traces/export.ts::exportRunTraces": {
+      "lines": 261,
+      "complexity": 57
+    },
+    "packages/cli/src/tui/app.tsx::App": {
+      "lines": 740,
+      "complexity": 33
+    },
+    "packages/cli/src/tui/app.tsx::App.cb:useInput": {
+      "lines": 258,
+      "complexity": 62
+    },
+    "packages/cli/src/tui/chat-interactive-cards.ts::ChatInteractiveCardComponent.render": {
+      "lines": 139,
+      "complexity": 26
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui": {
+      "lines": 2606,
+      "complexity": 14
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui.cb:tui.addInputListener": {
+      "lines": 308,
+      "complexity": 114
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui.handleCardAction": {
+      "lines": 111,
+      "complexity": 39
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui.renderConversationUi": {
+      "lines": 401,
+      "complexity": 132
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui.submitComposer": {
+      "lines": 474,
+      "complexity": 150
+    },
+    "packages/cli/src/tui/chat-pi-tui.ts::startChatPiTui.updateHeaderAndLoader": {
+      "lines": 123,
+      "complexity": 48
+    },
+    "packages/cli/src/tui/chat-telemetry.ts::ChatTelemetryTracker.observeEvents": {
+      "lines": 98,
+      "complexity": 39
+    },
+    "packages/cli/src/tui/chat-telemetry.ts::computeEventBasedTurnTelemetry": {
+      "lines": 95,
+      "complexity": 50
+    },
+    "packages/cli/src/tui/chat-view-model.ts::buildChatHeaderViewModel": {
+      "lines": 53,
+      "complexity": 28
+    },
+    "packages/cli/src/tui/chat-view-model.ts::buildChatPickerEntries": {
+      "lines": 101,
+      "complexity": 34
+    },
+    "packages/cli/src/tui/chat-view-model.ts::parseChatComposerInput": {
+      "lines": 58,
+      "complexity": 31
+    },
+    "packages/credential-store/src/credential-store.ts::validateCredentialStore": {
+      "lines": 96,
+      "complexity": 40
+    },
+    "packages/handoff/src/closeout/index.ts::closeoutLearningPackage": {
+      "lines": 164,
+      "complexity": 27
+    },
+    "packages/handoff/src/debrief/cli.ts::parseDebriefCliArgs": {
+      "lines": 51,
+      "complexity": 30
+    },
+    "packages/handoff/src/debrief/collect.ts::collectReceipts": {
+      "lines": 109,
+      "complexity": 34
+    },
+    "packages/handoff/src/debrief/index.ts::validateTaskDebrief": {
+      "lines": 73,
+      "complexity": 30
+    },
+    "packages/handoff/src/learning-package/assemble.ts::assembleLearningPackage": {
+      "lines": 317,
+      "complexity": 33
+    },
+    "packages/handoff/src/learning-package/assemble.ts::writeQuarantine": {
+      "lines": 126,
+      "complexity": 13
+    },
+    "packages/handoff/src/learning-package/write.ts::writeLearningPackage": {
+      "lines": 294,
+      "complexity": 22
+    },
+    "packages/handoff/src/validate/json-schema.ts::validateNode": {
+      "lines": 83,
+      "complexity": 45
+    },
+    "packages/handoff/src/validate/validate-package.ts::validateLearningPackage": {
+      "lines": 202,
+      "complexity": 56
+    },
+    "packages/local-store/src/identity.ts::parseResourceStoreIdentity": {
+      "lines": 83,
+      "complexity": 29
+    },
+    "packages/local-store/src/owner.ts::ResourceCacheOwner.update": {
+      "lines": 136,
+      "complexity": 37
+    },
+    "packages/local-store/src/session.ts::createStoredResourceCache": {
+      "lines": 160,
+      "complexity": 3
+    },
+    "packages/local-store/src/sqlite-store.ts::createSqliteResourceStore": {
+      "lines": 418,
+      "complexity": 3
+    },
+    "packages/local-store/src/worker-client.ts::ResourceStoreWorkerClient.open": {
+      "lines": 171,
+      "complexity": 1
+    },
+    "packages/local-store/src/worker-handler.ts::createStoreWorkerHandler.return": {
+      "lines": 104,
+      "complexity": 31
+    },
+    "packages/pi-extension/src/explore.ts::executeExploreQuery": {
+      "lines": 283,
+      "complexity": 16
+    },
+    "packages/pi-extension/src/explore.ts::executeExploreQuery.<anon:1>": {
+      "lines": 212,
+      "complexity": 1
+    },
+    "packages/pi-extension/src/extension.ts::createFarmslotPiExtension": {
+      "lines": 445,
+      "complexity": 1
+    },
+    "packages/pi-extension/src/extension.ts::createFarmslotPiExtension.farmslotPiExtension": {
+      "lines": 441,
+      "complexity": 2
+    },
+    "packages/pi-extension/src/mark.ts::spawnMarkInvocation": {
+      "lines": 144,
+      "complexity": 2
+    },
+    "packages/pi-extension/src/mark.ts::spawnMarkInvocation.<anon:1>": {
+      "lines": 130,
+      "complexity": 1
+    },
+    "packages/pi-extension/src/mark.ts::validateAndBuildMarkArgv": {
+      "lines": 112,
+      "complexity": 47
+    },
+    "packages/pi-extension/src/telemetry.ts::LiveTelemetryTracker.onMessageUpdate": {
+      "lines": 93,
+      "complexity": 38
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache": {
+      "lines": 2103,
+      "complexity": 5
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedConnection": {
+      "lines": 178,
+      "complexity": 33
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedConnection.cb:barrier.then": {
+      "lines": 92,
+      "complexity": 47
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedResources": {
+      "lines": 60,
+      "complexity": 28
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry": {
+      "lines": 485,
+      "complexity": 29
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry.<anon:1>": {
+      "lines": 353,
+      "complexity": 97
+    },
+    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry.<anon:1>.cb:updateStore": {
+      "lines": 81,
+      "complexity": 27
+    },
+    "packages/protocol/src/client-cache/conformance.ts::runResourceStoreConformance": {
+      "lines": 592,
+      "complexity": 80
+    },
+    "packages/protocol/src/client-cache/diff-apply.ts::parseUnifiedDiff": {
+      "lines": 55,
+      "complexity": 36
+    },
+    "packages/protocol/src/client-cache/execution-plan.ts::buildSlotMultiplexerSummary": {
+      "lines": 171,
+      "complexity": 65
+    },
+    "packages/protocol/src/client-cache/native-context-meter.ts::resolveModelContextWindow": {
+      "lines": 100,
+      "complexity": 38
+    },
+    "packages/protocol/src/client-cache/native-conversation.ts::createNativeConversationCache": {
+      "lines": 520,
+      "complexity": 1
+    },
+    "packages/protocol/src/client-cache/native-conversation.ts::createNativeConversationCache.open": {
+      "lines": 71,
+      "complexity": 26
+    },
+    "packages/protocol/src/client-cache/native-conversation.ts::reduceNativeConversation": {
+      "lines": 127,
+      "complexity": 48
+    },
+    "packages/protocol/src/client-cache/native-history.ts::mergeNativeTurnUsage": {
+      "lines": 62,
+      "complexity": 30
+    },
+    "packages/protocol/src/client-cache/native-history.ts::nativeTimeline": {
+      "lines": 237,
+      "complexity": 79
+    },
+    "packages/protocol/src/client-cache/native-history.ts::readNativeHistory": {
+      "lines": 85,
+      "complexity": 41
+    },
+    "packages/protocol/src/client-cache/prefetch.ts::createContentPrefetcher": {
+      "lines": 624,
+      "complexity": 1
+    },
+    "packages/protocol/src/client-cache/prefetch.ts::createContentPrefetcher.prefetchFiles": {
+      "lines": 72,
+      "complexity": 36
+    },
+    "packages/protocol/src/client-cache/prefetch.ts::createContentPrefetcher.prefetchGate": {
+      "lines": 72,
+      "complexity": 27
+    },
+    "packages/protocol/src/client-cache/registry.ts::workspaceParams": {
+      "lines": 62,
+      "complexity": 26
+    },
+    "packages/protocol/src/client-cache/run-details.ts::createRunDetailSync": {
+      "lines": 122,
+      "complexity": 1
+    },
+    "packages/protocol/src/client-cache/run-details.ts::createRunDetailSync.pump": {
+      "lines": 60,
+      "complexity": 31
+    },
+    "packages/protocol/src/client-cache/store.ts::createMemoryResourceStore": {
+      "lines": 161,
+      "complexity": 1
+    },
+    "packages/protocol/src/contracts/config.ts::validateProjectRecipeConfig": {
+      "lines": 99,
+      "complexity": 27
+    },
+    "packages/protocol/src/contracts/evals.ts::isEvalExperimentManifest": {
+      "lines": 44,
+      "complexity": 31
+    },
+    "packages/protocol/src/contracts/evals.ts::isResultPackageManifest": {
+      "lines": 74,
+      "complexity": 60
+    },
+    "packages/protocol/src/contracts/evals.ts::isTemplateProvenance": {
+      "lines": 24,
+      "complexity": 26
+    },
+    "packages/protocol/src/contracts/interactive-operator-packets.ts::parseAnchors.cb:value.forEach": {
+      "lines": 47,
+      "complexity": 30
+    },
+    "packages/protocol/src/contracts/qa.ts::resolveReviewQaDispatch": {
+      "lines": 70,
+      "complexity": 37
+    },
+    "packages/protocol/src/contracts/qa.ts::validateQaConfig": {
+      "lines": 84,
+      "complexity": 36
+    },
+    "packages/protocol/src/contracts/review-rules.ts::parseReviewRuleProposal": {
+      "lines": 96,
+      "complexity": 27
+    },
+    "packages/protocol/src/contracts/runs.ts::isFamilyDiffProvenance": {
+      "lines": 46,
+      "complexity": 40
+    },
+    "packages/protocol/src/contracts/slot-recovery.ts::slotRecoveryEligibility": {
+      "lines": 65,
+      "complexity": 38
+    },
+    "packages/protocol/src/evals/bench-rollup.ts::evalBenchRollups": {
+      "lines": 132,
+      "complexity": 26
+    },
+    "packages/protocol/src/integrations/pr-monitoring.ts::assertPRExecutionProfile": {
+      "lines": 72,
+      "complexity": 31
+    },
+    "packages/protocol/src/integrations/pr-project-import.ts::assertPRImportedProjectView": {
+      "lines": 57,
+      "complexity": 31
+    },
+    "packages/protocol/src/integrations/pr-project-import.ts::compilePRProjectFilter.cb:map": {
+      "lines": 97,
+      "complexity": 28
+    },
+    "packages/protocol/src/integrations/pr-rule-predicates.ts::assertPRRulePredicate.visit": {
+      "lines": 67,
+      "complexity": 45
+    },
+    "packages/protocol/src/integrations/pr-workflow-defaults.ts::resolvePRWorkflowDefaults": {
+      "lines": 67,
+      "complexity": 28
+    },
+    "packages/protocol/src/interactive-cards.ts::parse#5": {
+      "lines": 116,
+      "complexity": 57
+    },
+    "packages/protocol/src/interactive-cards.ts::stripMarkdownContainerPrefix": {
+      "lines": 66,
+      "complexity": 36
+    },
+    "packages/protocol/src/interactive-cards.ts::validateInteractiveCardTarget": {
+      "lines": 103,
+      "complexity": 47
+    },
+    "packages/protocol/src/native-session-models/artifacts.ts::summarizeArtifactCard": {
+      "lines": 52,
+      "complexity": 30
+    },
+    "packages/protocol/src/native-session-models/quiet-turn.ts::formatQuietTurnLabel": {
+      "lines": 125,
+      "complexity": 40
+    },
+    "packages/protocol/src/native-session-models/quiet-turn.ts::projectQuietTimelineRows": {
+      "lines": 149,
+      "complexity": 38
+    },
+    "packages/protocol/src/node/farm-paths.ts::resolveFarmPaths": {
+      "lines": 266,
+      "complexity": 37
+    },
+    "packages/protocol/src/quick-asks.ts::sanitizeQuickAskConfig": {
+      "lines": 72,
+      "complexity": 32
+    },
+    "packages/protocol/src/recipe/artifact.ts::parseRecipeResolution": {
+      "lines": 117,
+      "complexity": 26
+    },
+    "packages/protocol/src/recipe/artifact.ts::validateArtifactManifestDocument": {
+      "lines": 355,
+      "complexity": 17
+    },
+    "packages/protocol/src/recipe/artifact.ts::validateArtifactManifestDocument.cb:artifacts.forEach": {
+      "lines": 251,
+      "complexity": 49
+    },
+    "packages/protocol/src/recipe/artifact.ts::validateRecipeArtifactPackage": {
+      "lines": 122,
+      "complexity": 23
+    },
+    "packages/protocol/src/recipe/artifact.ts::validateRunEvidence": {
+      "lines": 183,
+      "complexity": 24
+    },
+    "packages/protocol/src/recipe/artifact.ts::validateTraceConsistency": {
+      "lines": 179,
+      "complexity": 40
+    },
+    "packages/protocol/src/recipe/claim-reviews.ts::recordedVisualJudgments.cb:authority.receipts.flatMap": {
+      "lines": 75,
+      "complexity": 41
+    },
+    "packages/protocol/src/recipe/document.ts::validateOfficialActionRelationships": {
+      "lines": 95,
+      "complexity": 40
+    },
+    "packages/protocol/src/recipe/manifest.ts::validateActionCatalogEntry": {
+      "lines": 243,
+      "complexity": 31
+    },
+    "packages/protocol/src/recipe/params.ts::validateParamValue": {
+      "lines": 96,
+      "complexity": 28
+    },
+    "packages/protocol/src/recipe/params.ts::validatePropertySchema": {
+      "lines": 163,
+      "complexity": 32
+    },
+    "packages/protocol/src/recipe/recording.ts::validateRecipeRecordingTimelineDocument": {
+      "lines": 72,
+      "complexity": 39
+    },
+    "packages/protocol/src/recipe/repair.ts::validateRecipeRepairScope": {
+      "lines": 116,
+      "complexity": 61
+    },
+    "packages/protocol/src/recipe/suite.ts::parseResolution": {
+      "lines": 127,
+      "complexity": 34
+    },
+    "packages/protocol/src/recipe/suite.ts::validateRecipeSuitePackage": {
+      "lines": 151,
+      "complexity": 17
+    },
+    "packages/protocol/src/recipe/workflow.ts::validateNodeShape": {
+      "lines": 129,
+      "complexity": 29
+    },
+    "packages/protocol/src/runs/list-trim.ts::listStepOutput": {
+      "lines": 51,
+      "complexity": 33
+    },
+    "packages/protocol/src/runs/retained-worker-usage.ts::retainedWorkerLifetimeSessions": {
+      "lines": 69,
+      "complexity": 38
+    },
+    "packages/protocol/src/runs/review-policy.ts::classifyReviewFreshness": {
+      "lines": 136,
+      "complexity": 20
+    },
+    "packages/protocol/src/runs/review-retries.ts::reviewRoundAdmissionIds": {
+      "lines": 124,
+      "complexity": 48
+    },
+    "packages/protocol/src/runs/run-list-filter.ts::runMatchesList": {
+      "lines": 31,
+      "complexity": 31
+    },
+    "packages/protocol/src/runs/session-usage-price.ts::preferRunUsageReceipt": {
+      "lines": 34,
+      "complexity": 30
+    },
+    "packages/protocol/src/sources/controller.ts::SourceStatusController.update": {
+      "lines": 47,
+      "complexity": 28
+    },
+    "packages/protocol/src/sources/status-view.ts::deriveSourceStatusView": {
+      "lines": 163,
+      "complexity": 17
+    },
+    "packages/protocol/src/sources/status-view.ts::deriveSourceStatusView.cb:declarations.map": {
+      "lines": 105,
+      "complexity": 28
+    },
+    "packages/protocol/src/sources/validation.ts::assertSourceConfiguration": {
+      "lines": 40,
+      "complexity": 26
+    },
+    "packages/protocol/src/surfaces/view-links.ts::companionViewRoute": {
+      "lines": 235,
+      "complexity": 96
+    },
+    "packages/protocol/src/surfaces/view-links.ts::nativeViewUrl": {
+      "lines": 67,
+      "complexity": 26
+    },
+    "packages/protocol/src/surfaces/view-links.ts::resolveSharedViewLink": {
+      "lines": 133,
+      "complexity": 59
+    },
+    "packages/protocol/src/transport/password-transport.ts::parsePasswordTransportUrl": {
+      "lines": 60,
+      "complexity": 29
+    },
+    "packages/protocol/src/visual-card-document.ts::buildBridgeScript": {
+      "lines": 357,
+      "complexity": 2
+    },
+    "packages/protocol/src/visual-card-document.ts::sanitizeVisualFragment": {
+      "lines": 86,
+      "complexity": 26
+    },
+    "packages/protocol/src/visual-card-document.ts::scanHtmlTag": {
+      "lines": 66,
+      "complexity": 30
+    },
+    "packages/recipe-cli/src/commands.ts::registerDiscoveryCommands": {
+      "lines": 219,
+      "complexity": 2
+    },
+    "packages/recipe-cli/src/composition.ts::explainRecipe": {
+      "lines": 138,
+      "complexity": 3
+    },
+    "packages/recipe-cli/src/discovery-index.ts::indexActions": {
+      "lines": 86,
+      "complexity": 27
+    },
+    "packages/recipe-cli/src/harness/artifact-validation.ts::validateRecipeArtifactRead": {
+      "lines": 146,
+      "complexity": 37
+    },
+    "packages/recipe-cli/src/harness/catalog.ts::createRuntimeRecipeCatalog": {
+      "lines": 264,
+      "complexity": 1
+    },
+    "packages/recipe-cli/src/harness/catalog.ts::createRuntimeRecipeCatalog.resolveActionManifest": {
+      "lines": 188,
+      "complexity": 29
+    },
+    "packages/recipe-cli/src/harness/command-contract.ts::validatePublicInvocation": {
+      "lines": 174,
+      "complexity": 63
+    },
+    "packages/recipe-cli/src/harness/commands/artifacts-markdown.ts::renderRetainedArtifactsMarkdown": {
+      "lines": 106,
+      "complexity": 59
+    },
+    "packages/recipe-cli/src/harness/commands/artifacts-markdown.ts::renderTaskArtifactsMarkdown": {
+      "lines": 154,
+      "complexity": 33
+    },
+    "packages/recipe-cli/src/harness/commands/call.ts::parameterValidationHelp.cb:findings.flatMap": {
+      "lines": 66,
+      "complexity": 30
+    },
+    "packages/recipe-cli/src/harness/commands/call.ts::runCall": {
+      "lines": 635,
+      "complexity": 90
+    },
+    "packages/recipe-cli/src/harness/commands/checklist.ts::handleChecklist": {
+      "lines": 94,
+      "complexity": 30
+    },
+    "packages/recipe-cli/src/harness/commands/discover.ts::handleActions": {
+      "lines": 176,
+      "complexity": 31
+    },
+    "packages/recipe-cli/src/harness/commands/discover.ts::handleDescribeRecipe": {
+      "lines": 127,
+      "complexity": 24
+    },
+    "packages/recipe-cli/src/harness/commands/discover.ts::handleListExecutables": {
+      "lines": 185,
+      "complexity": 25
+    },
+    "packages/recipe-cli/src/harness/commands/doctor.ts::handleDoctorBody": {
+      "lines": 400,
+      "complexity": 111
+    },
+    "packages/recipe-cli/src/harness/commands/logs.ts::handleLogs": {
+      "lines": 157,
+      "complexity": 47
+    },
+    "packages/recipe-cli/src/harness/commands/prepare.ts::handlePrepareLocked": {
+      "lines": 230,
+      "complexity": 42
+    },
+    "packages/recipe-cli/src/harness/commands/review.ts::handleReview": {
+      "lines": 165,
+      "complexity": 67
+    },
+    "packages/recipe-cli/src/harness/commands/run.ts::handleRunInner": {
+      "lines": 552,
+      "complexity": 82
+    },
+    "packages/recipe-cli/src/harness/commands/run.ts::handleRunPlan": {
+      "lines": 272,
+      "complexity": 51
+    },
+    "packages/recipe-cli/src/harness/commands/status-watch.ts::changedLines": {
+      "lines": 101,
+      "complexity": 51
+    },
+    "packages/recipe-cli/src/harness/commands/status-watch.ts::renderTaskView": {
+      "lines": 169,
+      "complexity": 75
+    },
+    "packages/recipe-cli/src/harness/commands/status-watch.ts::runStatusWatch": {
+      "lines": 177,
+      "complexity": 44
+    },
+    "packages/recipe-cli/src/harness/commands/status.ts::handleStatus": {
+      "lines": 191,
+      "complexity": 64
+    },
+    "packages/recipe-cli/src/harness/commands/transcript.ts::renderRecipeTranscript": {
+      "lines": 165,
+      "complexity": 36
+    },
+    "packages/recipe-cli/src/harness/conformance.ts::checkRecipeConformance": {
+      "lines": 159,
+      "complexity": 17
+    },
+    "packages/recipe-cli/src/harness/context.ts::loadProjectProvider": {
+      "lines": 134,
+      "complexity": 31
+    },
+    "packages/recipe-cli/src/harness/context.ts::resolveHarnessContext": {
+      "lines": 96,
+      "complexity": 33
+    },
+    "packages/recipe-cli/src/harness/context.ts::resolveProjectContext": {
+      "lines": 331,
+      "complexity": 88
+    },
+    "packages/recipe-cli/src/harness/context.ts::selectProject": {
+      "lines": 92,
+      "complexity": 28
+    },
+    "packages/recipe-cli/src/harness/harness-cli.ts::createHarnessCli": {
+      "lines": 161,
+      "complexity": 2
+    },
+    "packages/recipe-cli/src/harness/harness-cli.ts::loadSelectedAdapter": {
+      "lines": 82,
+      "complexity": 26
+    },
+    "packages/recipe-cli/src/harness/overlay.ts::handleHarness": {
+      "lines": 214,
+      "complexity": 47
+    },
+    "packages/recipe-cli/src/harness/project-helpers.ts::withTaskProjectHost": {
+      "lines": 250,
+      "complexity": 42
+    },
+    "packages/recipe-cli/src/harness/project-helpers.ts::withTaskProjectHost.rewrite": {
+      "lines": 51,
+      "complexity": 32
+    },
+    "packages/recipe-cli/src/harness/project-host.ts::projectRecipeHostContext": {
+      "lines": 217,
+      "complexity": 1
+    },
+    "packages/recipe-cli/src/harness/project-host.ts::projectRecipeHostContext.cb:withHarnessInvocation": {
+      "lines": 211,
+      "complexity": 6
+    },
+    "packages/recipe-cli/src/harness/project-host.ts::projectRecipeHostContext.cb:withHarnessInvocation.execute": {
+      "lines": 192,
+      "complexity": 23
+    },
+    "packages/recipe-cli/src/harness/recipe-validation.ts::validateRecipeAdapterAware": {
+      "lines": 137,
+      "complexity": 26
+    },
+    "packages/recipe-cli/src/harness/run-engine.ts::resolveRecipeExecution": {
+      "lines": 159,
+      "complexity": 33
+    },
+    "packages/recipe-cli/src/harness/run-engine.ts::runRecipe": {
+      "lines": 142,
+      "complexity": 19
+    },
+    "packages/recipe-cli/src/harness/shared.ts::spawnScriptStreaming": {
+      "lines": 143,
+      "complexity": 24
+    },
+    "packages/recipe-cli/src/harness/task-view.ts::collectTaskView": {
+      "lines": 175,
+      "complexity": 31
+    },
+    "packages/recipe-cli/src/lint.ts::scanShell": {
+      "lines": 96,
+      "complexity": 36
+    },
+    "packages/recipe-runner/src/adapters/core.ts::evaluateAtomicValue": {
+      "lines": 51,
+      "complexity": 34
+    },
+    "packages/recipe-runner/src/adapters/core.ts::runOwnedRecipeProcess": {
+      "lines": 127,
+      "complexity": 1
+    },
+    "packages/recipe-runner/src/adapters/core.ts::runOwnedRecipeProcess.<anon:1>": {
+      "lines": 121,
+      "complexity": 11
+    },
+    "packages/recipe-runner/src/cli/run-command.ts::registerRunCommand": {
+      "lines": 126,
+      "complexity": 1
+    },
+    "packages/recipe-runner/src/cli/support.ts::validateRecipeCliInput": {
+      "lines": 223,
+      "complexity": 62
+    },
+    "packages/recipe-runner/src/core/execution.ts::executeRecipe": {
+      "lines": 410,
+      "complexity": 11
+    },
+    "packages/recipe-runner/src/core/execution.ts::executeRecipe.runGraph": {
+      "lines": 358,
+      "complexity": 65
+    },
+    "packages/recipe-runner/src/core/flow-timing.ts::createRecipeInvocationTimingProjection": {
+      "lines": 217,
+      "complexity": 2
+    },
+    "packages/recipe-runner/src/core/library-manifest.ts::readRecipeLibraryManifest": {
+      "lines": 96,
+      "complexity": 37
+    },
+    "packages/recipe-runner/src/core/runner.ts::DefaultRecipeRunner.#resolveRequest": {
+      "lines": 153,
+      "complexity": 25
+    },
+    "packages/recipe-runner/src/core/runner.ts::DefaultRecipeRunner.#startRunVideoRecording": {
+      "lines": 134,
+      "complexity": 9
+    },
+    "packages/recipe-runner/src/core/runner.ts::DefaultRecipeRunner.run": {
+      "lines": 761,
+      "complexity": 88
+    },
+    "packages/recipe-runner/src/core/trust.ts::buildRecipeExecutionPlan": {
+      "lines": 148,
+      "complexity": 7
+    },
+    "packages/recipe-runner/src/evidence/assertions.ts::executedProofIndices": {
+      "lines": 49,
+      "complexity": 29
+    },
+    "packages/recipe-runner/src/evidence/capture-comparisons.ts::groupRecipeCaptureComparisons.visit": {
+      "lines": 71,
+      "complexity": 34
+    },
+    "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims": {
+      "lines": 196,
+      "complexity": 2
+    },
+    "packages/recipe-runner/src/evidence/claims.ts::deriveRecipeClaims.cb:input.declarations.map": {
+      "lines": 150,
+      "complexity": 32
+    },
+    "packages/recipe-runner/src/evidence/package.ts::validatePackage": {
+      "lines": 283,
+      "complexity": 114
+    },
+    "packages/recipe-runner/src/evidence/read-package.ts::readPackage": {
+      "lines": 237,
+      "complexity": 68
+    },
+    "packages/recipe-runner/src/recording/android-mirror.ts::createAndroidMirrorVideoRecorder": {
+      "lines": 209,
+      "complexity": 3
+    },
+    "packages/recipe-runner/src/recording/android-mirror.ts::createAndroidMirrorVideoRecorder.start": {
+      "lines": 158,
+      "complexity": 14
+    },
+    "packages/recipe-runner/src/recording/capture-helper.ts::CaptureHelperVideoRecorder.#startOnce": {
+      "lines": 252,
+      "complexity": 14
+    },
+    "packages/recipe-runner/src/recording/capture-helper.ts::CaptureHelperVideoRecorder.#startOnce.cb:child.stderr.on(data)": {
+      "lines": 64,
+      "complexity": 30
+    },
+    "packages/recipe-runner/src/recording/cdp-video-recorder.ts::CdpVideoRecorder.start": {
+      "lines": 239,
+      "complexity": 18
+    },
+    "packages/recipe-runner/src/runtime/cdp-trace.ts::createCdpTraceCollector": {
+      "lines": 130,
+      "complexity": 1
+    },
+    "packages/recipe-runner/src/runtime/cdp.ts::createCdpWebUiTransport": {
+      "lines": 153,
+      "complexity": 1
+    },
+    "packages/recipe-runner/src/runtime/cdp.ts::createCdpWebUiTransport.execute": {
+      "lines": 137,
+      "complexity": 7
+    },
+    "packages/recipe-runner/src/runtime/cdp.ts::createCdpWebUiTransport.execute.cb:withCdpWebPage#2": {
+      "lines": 96,
+      "complexity": 29
+    },
+    "packages/recipe-runner/src/runtime/cdp.ts::probeCdpCompositorInteractivity": {
+      "lines": 143,
+      "complexity": 17
+    },
+    "packages/recipe-runner/src/runtime/cdp.ts::renderCdpHud": {
+      "lines": 207,
+      "complexity": 31
+    },
+    "packages/recipe-runner/src/runtime/source-witness.ts::sourceMetadata": {
+      "lines": 97,
+      "complexity": 28
+    },
+    "packages/recipe-runner/src/runtime/source-witness.ts::supportedOutputs": {
+      "lines": 102,
+      "complexity": 30
+    },
+    "packages/review-dispatch/src/ci-watch-status.ts::ciWatchStatusView": {
+      "lines": 62,
+      "complexity": 32
+    },
+    "packages/review-dispatch/src/criterion-drafts.ts::CriterionDraftModel.setScope.cb:then#2": {
+      "lines": 49,
+      "complexity": 27
+    },
+    "packages/review-dispatch/src/fleet-refresh.ts::fleetWorkspaceRow": {
+      "lines": 39,
+      "complexity": 29
+    },
+    "packages/review-dispatch/src/publication-gate.ts::acceptanceClaimRows": {
+      "lines": 135,
+      "complexity": 36
+    },
+    "packages/review-dispatch/src/publication-gate.ts::publicationGateBlockers": {
+      "lines": 104,
+      "complexity": 30
+    },
+    "packages/review-dispatch/src/publication-gate.ts::publicationGateView": {
+      "lines": 172,
+      "complexity": 73
+    },
+    "packages/review-dispatch/src/review-history-timeline.ts::reviewHistoryTimeline": {
+      "lines": 158,
+      "complexity": 29
+    },
+    "packages/review-dispatch/src/review-history.ts::loadReviewHistoryArtifacts": {
+      "lines": 141,
+      "complexity": 14
+    },
+    "packages/review-dispatch/src/review-history.ts::reviewHistoryView": {
+      "lines": 644,
+      "complexity": 40
+    },
+    "packages/review-dispatch/src/review-history.ts::reviewHistoryView.cb:sources.map": {
+      "lines": 404,
+      "complexity": 228
+    },
+    "packages/review-dispatch/src/run-activity.ts::runActivityView": {
+      "lines": 104,
+      "complexity": 44
+    },
+    "packages/review-dispatch/src/run-cost.ts::reviewRoundCosts.cb:sources.map#2": {
+      "lines": 36,
+      "complexity": 34
+    },
+    "packages/run-bundle/src/export.ts::exportRunsToBundle": {
+      "lines": 163,
+      "complexity": 30
+    },
+    "packages/run-bundle/src/import.ts::importBundle": {
+      "lines": 155,
+      "complexity": 30
+    },
+    "packages/run-bundle/src/retained.ts::archiveRunBundleMediaLockedUntimed": {
+      "lines": 176,
+      "complexity": 43
+    },
+    "packages/run-bundle/src/retained.ts::completeRetainedPayloadsUntimed": {
+      "lines": 189,
+      "complexity": 20
+    },
+    "packages/run-bundle/src/retained.ts::materializeRunBundle": {
+      "lines": 424,
+      "complexity": 7
+    },
+    "packages/run-bundle/src/retained.ts::materializeRunBundle.cb:withBundleLock#2": {
+      "lines": 341,
+      "complexity": 67
+    },
+    "packages/run-bundle/src/retained.ts::openRunBundleStore": {
+      "lines": 95,
+      "complexity": 33
+    },
+    "packages/run-bundle/src/retained.ts::readRetainedRunBundle.resolveEntry": {
+      "lines": 71,
+      "complexity": 26
+    },
+    "packages/run-bundle/src/retained.ts::runBundleHousekeepingInventoryUntimed": {
+      "lines": 143,
+      "complexity": 62
+    },
+    "packages/slot-config/src/config.ts::loadSlotVars": {
+      "lines": 96,
+      "complexity": 31
+    },
+    "packages/slot-config/src/config.ts::normalizeRawProjectPrepare": {
+      "lines": 72,
+      "complexity": 26
+    },
+    "packages/slot-config/src/config.ts::normalizeRawProjectRoadmap": {
+      "lines": 41,
+      "complexity": 28
+    },
+    "packages/slot-config/src/config.ts::normalizeRawStaticReview": {
+      "lines": 101,
+      "complexity": 40
+    },
+    "packages/slot-config/src/config.ts::validateExecutionTemplatesConfig": {
+      "lines": 112,
+      "complexity": 56
+    },
+    "packages/slot-config/src/config.ts::validatePrepareConfig": {
+      "lines": 144,
+      "complexity": 22
+    },
+    "packages/slot-config/src/config.ts::validatePrepareConfig.validateProfile": {
+      "lines": 84,
+      "complexity": 36
+    },
+    "packages/slot-config/src/config.ts::validateRuntimeCapabilitiesConfig": {
+      "lines": 264,
+      "complexity": 85
+    },
+    "packages/slot-config/src/config.ts::validateStaticReviewSupport": {
+      "lines": 110,
+      "complexity": 37
+    },
+    "packages/slot-config/src/fixtures.ts::computeFixturePlan": {
+      "lines": 135,
+      "complexity": 47
+    },
+    "packages/slot-config/src/hooks.ts::expandTemplateInternal": {
+      "lines": 143,
+      "complexity": 29
+    },
+    "packages/slot-config/src/session-usage.ts::fetchOrReadLiteLlmPrices": {
+      "lines": 76,
+      "complexity": 26
+    },
+    "packages/slot-config/src/session-usage.ts::piQuotedCost": {
+      "lines": 41,
+      "complexity": 26
+    },
+    "packages/slot-config/src/session-usage.ts::readPiAssistantUsage": {
+      "lines": 119,
+      "complexity": 76
+    },
+    "packages/slot-config/src/session-usage.ts::runSessionUsage": {
+      "lines": 170,
+      "complexity": 29
+    },
+    "packages/slot-config/src/session-usage.ts::sampleSessionUsageIncremental": {
+      "lines": 175,
+      "complexity": 24
+    },
+    "packages/slot-config/src/session-usage.ts::summarizeAntigravityJournal": {
+      "lines": 51,
+      "complexity": 26
+    },
+    "packages/slot-config/src/session-usage.ts::summarizeClaude": {
+      "lines": 84,
+      "complexity": 33
+    },
+    "packages/slot-config/src/session-usage.ts::summarizeCodex": {
+      "lines": 126,
+      "complexity": 63
+    },
+    "packages/slot-config/src/session-usage.ts::summarizePi": {
+      "lines": 124,
+      "complexity": 46
+    },
+    "packages/slot-config/src/sources/lock.ts::assertSourceLock": {
+      "lines": 89,
+      "complexity": 33
+    },
+    "packages/slot-config/src/task-runtime.ts::runTaskRuntime": {
+      "lines": 293,
+      "complexity": 12
+    },
+    "packages/slot-config/src/task-runtime.ts::runTaskRuntime.<anon:1>": {
+      "lines": 239,
+      "complexity": 2
+    },
+    "services/gateway/src/agents/contexts.ts::resolveAgentTarget": {
+      "lines": 105,
+      "complexity": 38
+    },
+    "services/gateway/src/agents/contexts.ts::upsertAgentContext": {
+      "lines": 140,
+      "complexity": 9
+    },
+    "services/gateway/src/agents/contexts.ts::upsertAgentContext.applyMutation.cb:updateRunAgentContexts": {
+      "lines": 71,
+      "complexity": 29
+    },
+    "services/gateway/src/agents/runtime-recovery.ts::inspectContextRuntime": {
+      "lines": 90,
+      "complexity": 33
+    },
+    "services/gateway/src/agents/runtime-recovery.ts::reconcileTmuxRunAgentRuntime": {
+      "lines": 91,
+      "complexity": 40
+    },
+    "services/gateway/src/agents/runtime-recovery.ts::restoreTmuxWorker": {
+      "lines": 198,
+      "complexity": 52
+    },
+    "services/gateway/src/agents/runtime-recovery.ts::sessionBindingForContext": {
+      "lines": 64,
+      "complexity": 26
+    },
+    "services/gateway/src/assessment/evaluation.ts::evaluateAssessmentReport": {
+      "lines": 196,
+      "complexity": 73
+    },
+    "services/gateway/src/assessment/failure-triage/evaluate.ts::evaluateTriage": {
+      "lines": 367,
+      "complexity": 90
+    },
+    "services/gateway/src/assessment/index.ts::assess": {
+      "lines": 116,
+      "complexity": 30
+    },
+    "services/gateway/src/assessment/input.ts::validateQuestions": {
+      "lines": 47,
+      "complexity": 26
+    },
+    "services/gateway/src/assessment/llm.ts::createLlmAssessmentProvider": {
+      "lines": 134,
+      "complexity": 1
+    },
+    "services/gateway/src/assessment/llm.ts::createLlmAssessmentProvider.assess": {
+      "lines": 122,
+      "complexity": 16
+    },
+    "services/gateway/src/assessment/record-validation.ts::answer": {
+      "lines": 57,
+      "complexity": 35
+    },
+    "services/gateway/src/assessment/record-validation.ts::assertAssessmentRecord": {
+      "lines": 164,
+      "complexity": 63
+    },
+    "services/gateway/src/assessment/record-validation.ts::assertAssessmentSubject": {
+      "lines": 156,
+      "complexity": 73
+    },
+    "services/gateway/src/assessment/record-validation.ts::result": {
+      "lines": 87,
+      "complexity": 31
+    },
+    "services/gateway/src/assessment/suggestion-packet.ts::suggestionPacket": {
+      "lines": 187,
+      "complexity": 61
+    },
+    "services/gateway/src/auto-recovery/watcher.ts::maybeRecoverRun": {
+      "lines": 133,
+      "complexity": 25
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::addItem": {
+      "lines": 183,
+      "complexity": 67
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::loadQueue": {
+      "lines": 144,
+      "complexity": 38
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::selectQueueDispatchSlot": {
+      "lines": 124,
+      "complexity": 19
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::tryDispatchNextOnce": {
+      "lines": 286,
+      "complexity": 84
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::tryProcessRestoreQueueItem": {
+      "lines": 100,
+      "complexity": 30
+    },
+    "services/gateway/src/backlog/dispatch-queue.ts::updateItem": {
+      "lines": 71,
+      "complexity": 37
+    },
+    "services/gateway/src/backlog/refinement.ts::startBacklogRefinement": {
+      "lines": 81,
+      "complexity": 33
+    },
+    "services/gateway/src/backlog/review-qa-migration.ts::migrateQueuedReviewQa": {
+      "lines": 85,
+      "complexity": 36
+    },
+    "services/gateway/src/backlog/store.ts::createBacklogItem.cb:withBacklogMutation": {
+      "lines": 86,
+      "complexity": 37
+    },
+    "services/gateway/src/backlog/store.ts::normalizeStoredItem": {
+      "lines": 166,
+      "complexity": 80
+    },
+    "services/gateway/src/backlog/store.ts::reconcileBacklogLinks": {
+      "lines": 165,
+      "complexity": 56
+    },
+    "services/gateway/src/backlog/store.ts::reconcileBacklogRun.cb:withBacklogMutation": {
+      "lines": 81,
+      "complexity": 30
+    },
+    "services/gateway/src/backlog/store.ts::updateBacklogItem": {
+      "lines": 245,
+      "complexity": 1
+    },
+    "services/gateway/src/backlog/store.ts::updateBacklogItem.cb:withBacklogMutation": {
+      "lines": 240,
+      "complexity": 102
+    },
+    "services/gateway/src/chat/chat-action-normalization.ts::normalizeActionParams": {
+      "lines": 156,
+      "complexity": 50
+    },
+    "services/gateway/src/chat/chat-actions.ts::assertCurrentPreconditions": {
+      "lines": 206,
+      "complexity": 45
+    },
+    "services/gateway/src/chat/chat-context.ts::buildFleetContext": {
+      "lines": 129,
+      "complexity": 30
+    },
+    "services/gateway/src/chat/chat-tools.ts::executeTool": {
+      "lines": 583,
+      "complexity": 101
+    },
+    "services/gateway/src/chat/self-inspection-tools.ts::hasBacktrackingRisk": {
+      "lines": 52,
+      "complexity": 37
+    },
+    "services/gateway/src/ci-monitor/inline-fix.ts::attemptInlineCIFix": {
+      "lines": 787,
+      "complexity": 127
+    },
+    "services/gateway/src/ci-monitor/inline-fix.ts::writeCIFixTask": {
+      "lines": 147,
+      "complexity": 17
+    },
+    "services/gateway/src/ci-monitor/service.ts::monitorCI": {
+      "lines": 1039,
+      "complexity": 144
+    },
+    "services/gateway/src/copilot-runtime/bootstrap-brief.ts::buildCopilotBootstrapBrief": {
+      "lines": 344,
+      "complexity": 19
+    },
+    "services/gateway/src/copilot-runtime/controller.ts::CopilotRuntimeController.checkSessionHygieneOnce": {
+      "lines": 130,
+      "complexity": 42
+    },
+    "services/gateway/src/copilot-runtime/controller.ts::CopilotRuntimeController.configure": {
+      "lines": 83,
+      "complexity": 28
+    },
+    "services/gateway/src/copilot-runtime/controller.ts::CopilotRuntimeController.reconcileOnce": {
+      "lines": 96,
+      "complexity": 46
+    },
+    "services/gateway/src/copilot-runtime/controller.ts::CopilotRuntimeController.retireSessionForRollover": {
+      "lines": 152,
+      "complexity": 26
+    },
+    "services/gateway/src/copilot-runtime/controller.ts::CopilotRuntimeController.startOnce": {
+      "lines": 503,
+      "complexity": 146
+    },
+    "services/gateway/src/copilot-runtime/handover.ts::buildCopilotHandoverMarkdown": {
+      "lines": 134,
+      "complexity": 53
+    },
+    "services/gateway/src/copilot-runtime/resource-policy.ts::buildCopilotWorkloadSnapshot": {
+      "lines": 104,
+      "complexity": 34
+    },
+    "services/gateway/src/core/exec.ts::spawnLocalProcess": {
+      "lines": 147,
+      "complexity": 1
+    },
+    "services/gateway/src/core/exec.ts::spawnLocalProcess.<anon:1>": {
+      "lines": 139,
+      "complexity": 9
+    },
+    "services/gateway/src/core/file-transfer.ts::copyFileChunked": {
+      "lines": 335,
+      "complexity": 72
+    },
+    "services/gateway/src/core/file-transfer.ts::readRemoteFileChunkedToBuffer": {
+      "lines": 184,
+      "complexity": 44
+    },
+    "services/gateway/src/core/slot-io.ts::slotCopyDir": {
+      "lines": 259,
+      "complexity": 14
+    },
+    "services/gateway/src/core/slot-io.ts::slotCopyDir.copyRecursive": {
+      "lines": 124,
+      "complexity": 34
+    },
+    "services/gateway/src/core/slot-io.ts::slotCopyFile": {
+      "lines": 117,
+      "complexity": 31
+    },
+    "services/gateway/src/core/slot-io.ts::slotWriteFileBuffer": {
+      "lines": 135,
+      "complexity": 25
+    },
+    "services/gateway/src/evals/bench-comparison.ts::readEvalBenchComparison": {
+      "lines": 164,
+      "complexity": 50
+    },
+    "services/gateway/src/evals/blind-trial.ts::captureFirstOutput": {
+      "lines": 144,
+      "complexity": 53
+    },
+    "services/gateway/src/evals/judge.ts::readEvalJudgeReceipt": {
+      "lines": 88,
+      "complexity": 38
+    },
+    "services/gateway/src/evals/package-store.ts::captureEvalPackage": {
+      "lines": 91,
+      "complexity": 32
+    },
+    "services/gateway/src/evals/package-store.ts::finalizeEvalResultPackageForRun": {
+      "lines": 101,
+      "complexity": 27
+    },
+    "services/gateway/src/external/ticket-markdown.ts::block": {
+      "lines": 73,
+      "complexity": 26
+    },
+    "services/gateway/src/family-observability/change-ledger.ts::buildFamilyChangeLedger": {
+      "lines": 167,
+      "complexity": 1
+    },
+    "services/gateway/src/family-observability/change-ledger.ts::buildFamilyChangeLedger.cb:runSummaries.map": {
+      "lines": 94,
+      "complexity": 44
+    },
+    "services/gateway/src/family-observability/context.ts::materializeInheritedContext": {
+      "lines": 182,
+      "complexity": 43
+    },
+    "services/gateway/src/family-observability/eval-experiments.ts::experimentManifestProjection": {
+      "lines": 177,
+      "complexity": 6
+    },
+    "services/gateway/src/family-observability/eval-experiments.ts::experimentManifestProjection.addPackageProjection": {
+      "lines": 122,
+      "complexity": 17
+    },
+    "services/gateway/src/family-observability/snapshot.ts::buildRunSummary": {
+      "lines": 247,
+      "complexity": 63
+    },
+    "services/gateway/src/family-observability/snapshot.ts::resolveHistoricalRecipeProvenance": {
+      "lines": 101,
+      "complexity": 28
+    },
+    "services/gateway/src/family-observability/token-summary.ts::buildFamilyObservabilityTokenSummary": {
+      "lines": 150,
+      "complexity": 3
+    },
+    "services/gateway/src/family-observability/token-summary.ts::buildFamilyObservabilityTokenSummary.cb:ordered.map#2": {
+      "lines": 77,
+      "complexity": 27
+    },
+    "services/gateway/src/family-observability/usage.ts::buildFamilyUsage": {
+      "lines": 253,
+      "complexity": 6
+    },
+    "services/gateway/src/family-observability/usage.ts::buildFamilyUsage.cb:flatMap.cb:cards.map": {
+      "lines": 94,
+      "complexity": 43
+    },
+    "services/gateway/src/fleet/node-link-slot-write.ts::writeSnapshotFileThroughNodeLink": {
+      "lines": 198,
+      "complexity": 22
+    },
+    "services/gateway/src/fleet/node-link-task-copy.ts::createNodeLinkTaskStager": {
+      "lines": 247,
+      "complexity": 30
+    },
+    "services/gateway/src/fleet/node-link-terminal.ts::openLinkedPty": {
+      "lines": 148,
+      "complexity": 16
+    },
+    "services/gateway/src/fleet/node-link.ts::acquireNodeLinkSlot": {
+      "lines": 127,
+      "complexity": 11
+    },
+    "services/gateway/src/fleet/node-link.ts::applyNodeLinkStream": {
+      "lines": 141,
+      "complexity": 70
+    },
+    "services/gateway/src/fleet/node-link.ts::invokeUnqueued": {
+      "lines": 398,
+      "complexity": 81
+    },
+    "services/gateway/src/fleet/node-link.ts::reconcileNodeLinkIntent": {
+      "lines": 170,
+      "complexity": 54
+    },
+    "services/gateway/src/fleet/pairing.ts::pairingCandidates": {
+      "lines": 74,
+      "complexity": 31
+    },
+    "services/gateway/src/fleet/pairing.ts::parseTailscaleServeRoutes": {
+      "lines": 58,
+      "complexity": 32
+    },
+    "services/gateway/src/fleet/pairing.ts::reachablePairingCandidates": {
+      "lines": 146,
+      "complexity": 44
+    },
+    "services/gateway/src/fleet/pressure-history-store.ts::normalizeSample": {
+      "lines": 55,
+      "complexity": 27
+    },
+    "services/gateway/src/fleet/process-attribution.ts::attributeProcessInventory": {
+      "lines": 104,
+      "complexity": 27
+    },
+    "services/gateway/src/fleet/process-attribution.ts::classifyWorker": {
+      "lines": 96,
+      "complexity": 33
+    },
+    "services/gateway/src/fleet/project-integration-maturity.ts::evaluateDebriefRetros": {
+      "lines": 112,
+      "complexity": 36
+    },
+    "services/gateway/src/fleet/project-integration-maturity.ts::evaluateRecipes": {
+      "lines": 80,
+      "complexity": 26
+    },
+    "services/gateway/src/fleet/resource-manager.ts::executeResourceControlWithSources": {
+      "lines": 202,
+      "complexity": 46
+    },
+    "services/gateway/src/fleet/resource-manager.ts::handleNodeResourceChanged": {
+      "lines": 119,
+      "complexity": 35
+    },
+    "services/gateway/src/fleet/resource-manager.ts::sendWatchInstructions": {
+      "lines": 180,
+      "complexity": 7
+    },
+    "services/gateway/src/fleet/resource-manager.ts::sendWatchInstructions.cb:withSlotSources": {
+      "lines": 150,
+      "complexity": 32
+    },
+    "services/gateway/src/fleet/slot-cleanup.ts::shutdownSlotResource": {
+      "lines": 157,
+      "complexity": 15
+    },
+    "services/gateway/src/fleet/slot-scaffolding.ts::collectSlotScaffolding": {
+      "lines": 203,
+      "complexity": 45
+    },
+    "services/gateway/src/fleet/slot-scaffolding.ts::inventoryRebuildableScaffolding": {
+      "lines": 69,
+      "complexity": 29
+    },
+    "services/gateway/src/fleet/slot-storage-cleanup.ts::buildSlotStorageCleanupCommand": {
+      "lines": 150,
+      "complexity": 3
+    },
+    "services/gateway/src/fleet/state.ts::loadProjectConfigs": {
+      "lines": 249,
+      "complexity": 70
+    },
+    "services/gateway/src/fleet/state.ts::startFileWatcher": {
+      "lines": 356,
+      "complexity": 5
+    },
+    "services/gateway/src/fleet/state.ts::transformSlot": {
+      "lines": 67,
+      "complexity": 41
+    },
+    "services/gateway/src/fleet/temp-scrub.ts::buildTempScrubCommand": {
+      "lines": 122,
+      "complexity": 1
+    },
+    "services/gateway/src/host-services/parked-work.ts::decodeParkedReceipt": {
+      "lines": 50,
+      "complexity": 33
+    },
+    "services/gateway/src/host-services/post-pr-create-hook.ts::verifyAdoptedPostPrCreateHead": {
+      "lines": 143,
+      "complexity": 22
+    },
+    "services/gateway/src/host-services/skills-source-override.ts::inspectSnapshotBundle": {
+      "lines": 116,
+      "complexity": 27
+    },
+    "services/gateway/src/index.ts::main": {
+      "lines": 996,
+      "complexity": 38
+    },
+    "services/gateway/src/index.ts::main.cb:initDispatchQueue": {
+      "lines": 143,
+      "complexity": 15
+    },
+    "services/gateway/src/index.ts::main.handleHttpRequest": {
+      "lines": 124,
+      "complexity": 19
+    },
+    "services/gateway/src/integrations/pr-linkage.ts::findPRNumber": {
+      "lines": 158,
+      "complexity": 37
+    },
+    "services/gateway/src/intelligence/feedback-candidates.ts::buildFeedbackCandidates": {
+      "lines": 212,
+      "complexity": 46
+    },
+    "services/gateway/src/intelligence/improvement-engine.ts::analyzeAndPropose": {
+      "lines": 211,
+      "complexity": 31
+    },
+    "services/gateway/src/intelligence/improvement-engine.ts::applyImprovement": {
+      "lines": 174,
+      "complexity": 33
+    },
+    "services/gateway/src/intelligence/learning-curation-context.ts::loadLearningCurationContext": {
+      "lines": 153,
+      "complexity": 39
+    },
+    "services/gateway/src/intelligence/learning-curation.ts::validateCuration": {
+      "lines": 56,
+      "complexity": 26
+    },
+    "services/gateway/src/intelligence/learnings-router.ts::routeLearnings": {
+      "lines": 221,
+      "complexity": 39
+    },
+    "services/gateway/src/intelligence/triage/policy.ts::readTriagePolicy": {
+      "lines": 112,
+      "complexity": 49
+    },
+    "services/gateway/src/intelligence/triage/service.ts::analyzeFailureTriage": {
+      "lines": 191,
+      "complexity": 11
+    },
+    "services/gateway/src/intelligence/triage/service.ts::analyzeFailureTriage.<anon:1>": {
+      "lines": 151,
+      "complexity": 12
+    },
+    "services/gateway/src/intelligence/triage/service.ts::inspect": {
+      "lines": 134,
+      "complexity": 33
+    },
+    "services/gateway/src/live-recipe/context.ts::loadContextFromArtifactRoot": {
+      "lines": 156,
+      "complexity": 22
+    },
+    "services/gateway/src/live-recipe/pending-flow.ts::readPendingRecipeFlow": {
+      "lines": 160,
+      "complexity": 27
+    },
+    "services/gateway/src/llm/auth-preflight.ts::evaluateDispatchProviderAuth": {
+      "lines": 86,
+      "complexity": 37
+    },
+    "services/gateway/src/llm/index.ts::callChatViaPiAiUnmeasured": {
+      "lines": 241,
+      "complexity": 30
+    },
+    "services/gateway/src/llm/measured-response.ts::measuredResponsesCallUnmeasured": {
+      "lines": 170,
+      "complexity": 50
+    },
+    "services/gateway/src/machine-parking/default-deps.ts::createDefaultDependencies": {
+      "lines": 219,
+      "complexity": 1
+    },
+    "services/gateway/src/machine-parking/detached-ci-watch.ts::pollDetachedCiWatchOnce": {
+      "lines": 135,
+      "complexity": 22
+    },
+    "services/gateway/src/machine-parking/journal.ts::validRecord": {
+      "lines": 49,
+      "complexity": 45
+    },
+    "services/gateway/src/machine-parking/journal.ts::validRecoveryHandle": {
+      "lines": 63,
+      "complexity": 44
+    },
+    "services/gateway/src/machine-parking/pause-execute.ts::parkOne": {
+      "lines": 203,
+      "complexity": 38
+    },
+    "services/gateway/src/machine-parking/pause-preview-manifest.ts::inspectCapabilityAndBuildManifest": {
+      "lines": 273,
+      "complexity": 27
+    },
+    "services/gateway/src/machine-parking/pause-preview.ts::previewPauseRun": {
+      "lines": 224,
+      "complexity": 45
+    },
+    "services/gateway/src/machine-parking/restore-execute.ts::reloadRestoredRunner": {
+      "lines": 121,
+      "complexity": 21
+    },
+    "services/gateway/src/machine-parking/restore-execute.ts::restoreOne": {
+      "lines": 261,
+      "complexity": 23
+    },
+    "services/gateway/src/machine-parking/restore-operations.ts::executeBatchRestore": {
+      "lines": 146,
+      "complexity": 3
+    },
+    "services/gateway/src/machine-parking/restore-operations.ts::executeBatchRestore.cb:withMachineRunTransition": {
+      "lines": 123,
+      "complexity": 21
+    },
+    "services/gateway/src/machine-parking/restore-preview.ts::buildRestorePreview": {
+      "lines": 187,
+      "complexity": 1
+    },
+    "services/gateway/src/machine-parking/restore-preview.ts::buildRestorePreview.cb:records.map": {
+      "lines": 166,
+      "complexity": 35
+    },
+    "services/gateway/src/machine-parking/restore-preview.ts::persistRestoreIntents": {
+      "lines": 139,
+      "complexity": 24
+    },
+    "services/gateway/src/machine-parking/restore-resources.ts::restoreSlotResources": {
+      "lines": 188,
+      "complexity": 39
+    },
+    "services/gateway/src/machine-parking/restore-target.ts::resolveRehomeTarget": {
+      "lines": 200,
+      "complexity": 31
+    },
+    "services/gateway/src/machine-parking/slot-free.ts::completeSlotFree": {
+      "lines": 133,
+      "complexity": 16
+    },
+    "services/gateway/src/machine-parking/workspace-ops.ts::createDefaultWorkspaceOps": {
+      "lines": 157,
+      "complexity": 1
+    },
+    "services/gateway/src/methods/acceptance-evidence.ts::acceptanceEvidenceAnalyze": {
+      "lines": 175,
+      "complexity": 31
+    },
+    "services/gateway/src/methods/acceptance-evidence.ts::outcome": {
+      "lines": 79,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/assessment-suggestion.ts::assessmentSuggestionAnalyze": {
+      "lines": 122,
+      "complexity": 24
+    },
+    "services/gateway/src/methods/clip.ts::pushDropItem": {
+      "lines": 122,
+      "complexity": 43
+    },
+    "services/gateway/src/methods/decision-advice.ts::decisionAdviceAnalyze": {
+      "lines": 208,
+      "complexity": 29
+    },
+    "services/gateway/src/methods/dispatch/execute.ts::dispatchExecute": {
+      "lines": 1342,
+      "complexity": 224
+    },
+    "services/gateway/src/methods/dispatch/execute.ts::ensureWorkerRoleTarget": {
+      "lines": 122,
+      "complexity": 24
+    },
+    "services/gateway/src/methods/dispatch/execute.ts::resolveDispatchRunnerModelEffort": {
+      "lines": 63,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/dispatch/execute.ts::resolveExecutePressureOutcome": {
+      "lines": 143,
+      "complexity": 26
+    },
+    "services/gateway/src/methods/dispatch/execute.ts::resolveRunnerLaunchBlockers": {
+      "lines": 88,
+      "complexity": 27
+    },
+    "services/gateway/src/methods/dispatch/nudge.ts::nudgeDispatch": {
+      "lines": 377,
+      "complexity": 53
+    },
+    "services/gateway/src/methods/dispatch/pressure-admission.ts::evaluatePressureAdmission": {
+      "lines": 159,
+      "complexity": 7
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::dispatchCandidates": {
+      "lines": 164,
+      "complexity": 10
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::findAffinitySlot.cb:slots.filter": {
+      "lines": 37,
+      "complexity": 33
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::previewDispatch": {
+      "lines": 368,
+      "complexity": 47
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::previewDispatch.completePreview": {
+      "lines": 109,
+      "complexity": 39
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::resolveDispatchPreviewFromFleet": {
+      "lines": 224,
+      "complexity": 38
+    },
+    "services/gateway/src/methods/dispatch/preview.ts::selectBranchAffinityEligibleSlots": {
+      "lines": 67,
+      "complexity": 31
+    },
+    "services/gateway/src/methods/dispatch/queue.ts::dispatchQueueAdd": {
+      "lines": 178,
+      "complexity": 66
+    },
+    "services/gateway/src/methods/dispatch/slot-scoring.ts::evaluateSlotIdentityPolicy": {
+      "lines": 73,
+      "complexity": 47
+    },
+    "services/gateway/src/methods/dispatch/warm-session-handoff.ts::warmSessionHandoffDispatch": {
+      "lines": 419,
+      "complexity": 69
+    },
+    "services/gateway/src/methods/eval.ts::evalExperimentCreate": {
+      "lines": 172,
+      "complexity": 23
+    },
+    "services/gateway/src/methods/eval.ts::evalTrialStart": {
+      "lines": 410,
+      "complexity": 71
+    },
+    "services/gateway/src/methods/eval/candidate-setup.ts::resolveCandidateTemplate": {
+      "lines": 224,
+      "complexity": 39
+    },
+    "services/gateway/src/methods/file-transfer.ts::fileTransferRemoteE2e": {
+      "lines": 532,
+      "complexity": 45
+    },
+    "services/gateway/src/methods/filesystem.ts::serveRunArtifact": {
+      "lines": 158,
+      "complexity": 46
+    },
+    "services/gateway/src/methods/fleet-refresh.ts::runSlot": {
+      "lines": 156,
+      "complexity": 29
+    },
+    "services/gateway/src/methods/fleet.ts::buildRefreshSlotRow": {
+      "lines": 125,
+      "complexity": 52
+    },
+    "services/gateway/src/methods/fleet.ts::checkSingleSlot": {
+      "lines": 175,
+      "complexity": 40
+    },
+    "services/gateway/src/methods/git.ts::gitBranchDiff": {
+      "lines": 158,
+      "complexity": 37
+    },
+    "services/gateway/src/methods/git.ts::gitDiff": {
+      "lines": 123,
+      "complexity": 34
+    },
+    "services/gateway/src/methods/intelligence.ts::parseIntelligenceActionLine": {
+      "lines": 98,
+      "complexity": 50
+    },
+    "services/gateway/src/methods/native-catalog-targets.ts::standaloneCatalogTargets": {
+      "lines": 146,
+      "complexity": 25
+    },
+    "services/gateway/src/methods/native-session.ts::nativeSessionRoute": {
+      "lines": 219,
+      "complexity": 61
+    },
+    "services/gateway/src/methods/operator.ts::runRecoveryProposal": {
+      "lines": 181,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/pr-rules.ts::prRulesMethod": {
+      "lines": 130,
+      "complexity": 48
+    },
+    "services/gateway/src/methods/pr-watch.ts::routePRWatchMethod": {
+      "lines": 148,
+      "complexity": 34
+    },
+    "services/gateway/src/methods/pr.ts::loadPRList": {
+      "lines": 288,
+      "complexity": 51
+    },
+    "services/gateway/src/methods/pr.ts::projectPRData": {
+      "lines": 180,
+      "complexity": 38
+    },
+    "services/gateway/src/methods/pr/detail-collector.ts::PRDetailCollector.read": {
+      "lines": 48,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/pr/raw-cache.ts::synthesizeRawSnapshotFromGraphQL": {
+      "lines": 126,
+      "complexity": 49
+    },
+    "services/gateway/src/methods/recipe.ts::buildHostedRecipeCommand": {
+      "lines": 88,
+      "complexity": 33
+    },
+    "services/gateway/src/methods/recipe.ts::executeRecipeRerunJob": {
+      "lines": 301,
+      "complexity": 34
+    },
+    "services/gateway/src/methods/resource.ts::buildPressureConcerns": {
+      "lines": 107,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/resource.ts::resourceCleanup": {
+      "lines": 180,
+      "complexity": 46
+    },
+    "services/gateway/src/methods/resource.ts::resourcePressureSnapshot": {
+      "lines": 284,
+      "complexity": 41
+    },
+    "services/gateway/src/methods/run.ts::continueResolvedRunDecision": {
+      "lines": 242,
+      "complexity": 4
+    },
+    "services/gateway/src/methods/run.ts::continueResolvedRunDecision.cb:setTimeout": {
+      "lines": 206,
+      "complexity": 1
+    },
+    "services/gateway/src/methods/run.ts::continueResolvedRunDecision.cb:setTimeout.<anon:1>": {
+      "lines": 200,
+      "complexity": 37
+    },
+    "services/gateway/src/methods/run.ts::planRunCreation": {
+      "lines": 484,
+      "complexity": 137
+    },
+    "services/gateway/src/methods/run.ts::resolveRunDecision": {
+      "lines": 741,
+      "complexity": 112
+    },
+    "services/gateway/src/methods/run.ts::resolveRunDecision.consume": {
+      "lines": 375,
+      "complexity": 94
+    },
+    "services/gateway/src/methods/run.ts::runCreateWithSources": {
+      "lines": 143,
+      "complexity": 23
+    },
+    "services/gateway/src/methods/run.ts::runInteractiveDevResolve": {
+      "lines": 142,
+      "complexity": 33
+    },
+    "services/gateway/src/methods/run.ts::runRehydratePrNumber": {
+      "lines": 154,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/run/adopt-published-pr.ts::runAdoptPublishedPr": {
+      "lines": 371,
+      "complexity": 56
+    },
+    "services/gateway/src/methods/run/adopt-published-pr.ts::runAdoptPublishedPr.cb:withRunTransition": {
+      "lines": 154,
+      "complexity": 35
+    },
+    "services/gateway/src/methods/run/adopt.ts::runAdopt": {
+      "lines": 170,
+      "complexity": 1
+    },
+    "services/gateway/src/methods/run/adopt.ts::runAdopt.cb:withRunTransition": {
+      "lines": 168,
+      "complexity": 35
+    },
+    "services/gateway/src/methods/run/claim-overrides.ts::runOverrideClaim": {
+      "lines": 149,
+      "complexity": 39
+    },
+    "services/gateway/src/methods/run/claim-reviews.ts::runReviewVisualClaim": {
+      "lines": 177,
+      "complexity": 40
+    },
+    "services/gateway/src/methods/run/context.ts::runRecipeRunsForRun": {
+      "lines": 115,
+      "complexity": 38
+    },
+    "services/gateway/src/methods/run/engine-ops.ts::runActivateOnSlot": {
+      "lines": 171,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/run/evidence-review.ts::readRunRecordedEvidence": {
+      "lines": 243,
+      "complexity": 107
+    },
+    "services/gateway/src/methods/run/extend-review-budget.ts::runExtendReviewBudget": {
+      "lines": 139,
+      "complexity": 20
+    },
+    "services/gateway/src/methods/run/lifecycle-control.ts::releaseCompletedRunSlotOnce": {
+      "lines": 168,
+      "complexity": 37
+    },
+    "services/gateway/src/methods/run/lifecycle-control.ts::runForceCompleteTransitionLocked": {
+      "lines": 134,
+      "complexity": 23
+    },
+    "services/gateway/src/methods/run/lifecycle-control.ts::runResumeTransitionLocked": {
+      "lines": 242,
+      "complexity": 49
+    },
+    "services/gateway/src/methods/run/operator-message.ts::operatorMessage": {
+      "lines": 215,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/run/replay-step/commit-state.ts::commitReplayState": {
+      "lines": 330,
+      "complexity": 71
+    },
+    "services/gateway/src/methods/run/replay-step/execute.ts::executeReplayRunStep": {
+      "lines": 302,
+      "complexity": 33
+    },
+    "services/gateway/src/methods/run/replay-step/preflight-guards.ts::validateReplayPreflightGuards": {
+      "lines": 147,
+      "complexity": 40
+    },
+    "services/gateway/src/methods/run/replay-step/preflight-input.ts::resolveReplayInputAndOverrides": {
+      "lines": 136,
+      "complexity": 51
+    },
+    "services/gateway/src/methods/run/replay-step/preflight.ts::resolveAndValidateReplayPlan": {
+      "lines": 242,
+      "complexity": 82
+    },
+    "services/gateway/src/methods/run/replay-step/review-stop-reconciliation.ts::reconcileReviewStopsBeforeReplay": {
+      "lines": 164,
+      "complexity": 49
+    },
+    "services/gateway/src/methods/run/replay-step/slot-claim.ts::settleReplaySlotPlacement": {
+      "lines": 202,
+      "complexity": 31
+    },
+    "services/gateway/src/methods/run/rereview.ts::rereviewWithSources": {
+      "lines": 173,
+      "complexity": 46
+    },
+    "services/gateway/src/methods/run/retained-dispatch-signal.ts::retainedDispatchSignal": {
+      "lines": 84,
+      "complexity": 32
+    },
+    "services/gateway/src/methods/run/retention.ts::runRetentionPass": {
+      "lines": 377,
+      "complexity": 37
+    },
+    "services/gateway/src/methods/run/retention.ts::runRetentionPass.cb:turn#3": {
+      "lines": 194,
+      "complexity": 17
+    },
+    "services/gateway/src/methods/run/retention.ts::runRetentionPass.cb:turn.cb:stageStoragePaths": {
+      "lines": 89,
+      "complexity": 36
+    },
+    "services/gateway/src/methods/run/session-command.ts::runSessionCommand": {
+      "lines": 216,
+      "complexity": 40
+    },
+    "services/gateway/src/methods/runtime-capabilities.ts::assertDeviceTargetAvailable": {
+      "lines": 139,
+      "complexity": 20
+    },
+    "services/gateway/src/methods/slot/capture-screenshot.ts::parseDimensionsFromBase64": {
+      "lines": 49,
+      "complexity": 31
+    },
+    "services/gateway/src/methods/slot/capture-screenshot.ts::resolveSlotScreenshotTarget": {
+      "lines": 135,
+      "complexity": 23
+    },
+    "services/gateway/src/methods/slot/capture-screenshot.ts::slotCaptureScreenshot": {
+      "lines": 159,
+      "complexity": 44
+    },
+    "services/gateway/src/methods/slot/check.ts::checkFixtureSteps": {
+      "lines": 297,
+      "complexity": 57
+    },
+    "services/gateway/src/methods/slot/check.ts::slotCheckWithSources": {
+      "lines": 180,
+      "complexity": 18
+    },
+    "services/gateway/src/methods/slot/git-identity.ts::checkCommitSigning": {
+      "lines": 89,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/slot/helpers.ts::slotReopenWithSources": {
+      "lines": 121,
+      "complexity": 29
+    },
+    "services/gateway/src/methods/slot/parked.ts::slotParked": {
+      "lines": 128,
+      "complexity": 22
+    },
+    "services/gateway/src/methods/slot/prepare-command.ts::buildPrepareWrappedCommand": {
+      "lines": 138,
+      "complexity": 6
+    },
+    "services/gateway/src/methods/slot/prepare-command.ts::runPrepareCommand": {
+      "lines": 505,
+      "complexity": 51
+    },
+    "services/gateway/src/methods/slot/prepare-profile.ts::checkPrepareRequirement": {
+      "lines": 188,
+      "complexity": 32
+    },
+    "services/gateway/src/methods/slot/prepare.ts::slotPrepareInner": {
+      "lines": 1934,
+      "complexity": 271
+    },
+    "services/gateway/src/methods/slot/prepare.ts::slotPrepareWithSources": {
+      "lines": 184,
+      "complexity": 44
+    },
+    "services/gateway/src/methods/slot/recover-workspace.ts::recoverSlotWorkspace": {
+      "lines": 457,
+      "complexity": 78
+    },
+    "services/gateway/src/methods/slot/recover-workspace.ts::recoverSlotWorkspace.cb:markSlotStatusIf": {
+      "lines": 40,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/slot/release.ts::killAgentInSession": {
+      "lines": 194,
+      "complexity": 22
+    },
+    "services/gateway/src/methods/slot/release.ts::releasePreflight": {
+      "lines": 154,
+      "complexity": 63
+    },
+    "services/gateway/src/methods/slot/release.ts::slotReleaseImpl": {
+      "lines": 841,
+      "complexity": 140
+    },
+    "services/gateway/src/methods/slot/release.ts::slotReleaseImpl.cb:withSlotSnapshotWriteFenceLock.cb:markSlotStatusIf": {
+      "lines": 98,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/slot/temp-scrub.ts::taskBundleCheck": {
+      "lines": 76,
+      "complexity": 32
+    },
+    "services/gateway/src/methods/slot/unmerged-work.ts::refIncludedInMergedPullRequest": {
+      "lines": 75,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/slot/workspace-ancestry.ts::readDefaultWorkspaceAncestry": {
+      "lines": 74,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/slot/workspace.ts::inspectSlotWorkspace": {
+      "lines": 245,
+      "complexity": 64
+    },
+    "services/gateway/src/methods/slot/workspace.ts::observeSlotWorkspaces": {
+      "lines": 150,
+      "complexity": 4
+    },
+    "services/gateway/src/methods/slot/workspace.ts::observeSlotWorkspaces.cb:slots.map": {
+      "lines": 131,
+      "complexity": 21
+    },
+    "services/gateway/src/methods/slot/workspace.ts::observeSlotWorkspaces.cb:slots.map.cb:then": {
+      "lines": 44,
+      "complexity": 28
+    },
+    "services/gateway/src/methods/sources.ts::sourcesStatus": {
+      "lines": 137,
+      "complexity": 39
+    },
+    "services/gateway/src/methods/static-ui.ts::serveUiBundleRoute": {
+      "lines": 154,
+      "complexity": 39
+    },
+    "services/gateway/src/methods/task.ts::admitProgressSource": {
+      "lines": 72,
+      "complexity": 26
+    },
+    "services/gateway/src/methods/task.ts::readTaskProgress": {
+      "lines": 152,
+      "complexity": 37
+    },
+    "services/gateway/src/methods/task.ts::taskProgress": {
+      "lines": 126,
+      "complexity": 48
+    },
+    "services/gateway/src/methods/terminal.ts::terminalInputLanding": {
+      "lines": 201,
+      "complexity": 9
+    },
+    "services/gateway/src/methods/terminal.ts::terminalSubscribe": {
+      "lines": 150,
+      "complexity": 21
+    },
+    "services/gateway/src/methods/tmux-worker-create.ts::tmuxWorkerCreateSession": {
+      "lines": 82,
+      "complexity": 34
+    },
+    "services/gateway/src/methods/tmux-workers.ts::buildSessionCorrelation": {
+      "lines": 76,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/tmux-workers.ts::tmuxPaneActivityState": {
+      "lines": 40,
+      "complexity": 30
+    },
+    "services/gateway/src/methods/tmux-workers.ts::tmuxWorkerStatusFromPane": {
+      "lines": 112,
+      "complexity": 33
+    },
+    "services/gateway/src/methods/worker-session-history.ts::workerSessionHistoryGet": {
+      "lines": 206,
+      "complexity": 40
+    },
+    "services/gateway/src/methods/worker-session-history.ts::workerSessionHistorySubscribe": {
+      "lines": 127,
+      "complexity": 8
+    },
+    "services/gateway/src/node-support/ensure.ts::ensureNodeSupportBundle": {
+      "lines": 320,
+      "complexity": 33
+    },
+    "services/gateway/src/pr-monitoring/dispatch.ts::PRRepairDispatcher.reconcileOnce": {
+      "lines": 164,
+      "complexity": 41
+    },
+    "services/gateway/src/pr-monitoring/github-observation.ts::loadPRMonitorObservation": {
+      "lines": 211,
+      "complexity": 65
+    },
+    "services/gateway/src/pr-monitoring/repair-plan.ts::monitorRepairRefusal": {
+      "lines": 54,
+      "complexity": 26
+    },
+    "services/gateway/src/pr-monitoring/store.ts::PRMonitorStore.observe.cb:change": {
+      "lines": 104,
+      "complexity": 40
+    },
+    "services/gateway/src/pr-monitoring/store.ts::PRMonitorStore.reconcileRepairHistory.cb:change": {
+      "lines": 82,
+      "complexity": 31
+    },
+    "services/gateway/src/pr-push/service.ts::PRPushService.reconcile": {
+      "lines": 95,
+      "complexity": 27
+    },
+    "services/gateway/src/pr-push/store.ts::PRPushStore.register.cb:change": {
+      "lines": 67,
+      "complexity": 28
+    },
+    "services/gateway/src/pr-rules/dispatch.ts::PRReviewDispatcher.reconcileOnce": {
+      "lines": 274,
+      "complexity": 76
+    },
+    "services/gateway/src/pr-rules/dispatch.ts::PRReviewDispatcher.refusal": {
+      "lines": 95,
+      "complexity": 41
+    },
+    "services/gateway/src/pr-rules/github-sources.ts::collectPRSubjects": {
+      "lines": 425,
+      "complexity": 105
+    },
+    "services/gateway/src/pr-rules/recheck.ts::retainRecheckVersion": {
+      "lines": 129,
+      "complexity": 27
+    },
+    "services/gateway/src/pr-rules/service.ts::PRRuleService.publishReview": {
+      "lines": 125,
+      "complexity": 25
+    },
+    "services/gateway/src/pr-rules/service.ts::PRRuleService.reconcileQaAfterReviewsOnce": {
+      "lines": 151,
+      "complexity": 44
+    },
+    "services/gateway/src/pr-rules/source-review.ts::validateQaSourceReviewRecord": {
+      "lines": 66,
+      "complexity": 40
+    },
+    "services/gateway/src/pr-rules/store-schema.ts::decodePRRuleStore": {
+      "lines": 111,
+      "complexity": 38
+    },
+    "services/gateway/src/pr-rules/store.ts::PRRuleStore.applyPreview": {
+      "lines": 265,
+      "complexity": 1
+    },
+    "services/gateway/src/pr-rules/store.ts::PRRuleStore.applyPreview.apply": {
+      "lines": 256,
+      "complexity": 70
+    },
+    "services/gateway/src/pr-rules/submissions.ts::applyReviewSubmission": {
+      "lines": 130,
+      "complexity": 25
+    },
+    "services/gateway/src/qa/completion.ts::readQaCompletion": {
+      "lines": 174,
+      "complexity": 49
+    },
+    "services/gateway/src/qa/completion.ts::validateQaPackage": {
+      "lines": 161,
+      "complexity": 21
+    },
+    "services/gateway/src/quality/pr-body-recipe.ts::extractRecipeFromPRBody": {
+      "lines": 115,
+      "complexity": 28
+    },
+    "services/gateway/src/quality/recipe-quality.ts::buildFallbackEvaluation": {
+      "lines": 132,
+      "complexity": 7
+    },
+    "services/gateway/src/quality/recipe-shape-feedback.ts::parseCatalog": {
+      "lines": 55,
+      "complexity": 33
+    },
+    "services/gateway/src/resources/authorization.ts::canReadResourceKey": {
+      "lines": 126,
+      "complexity": 48
+    },
+    "services/gateway/src/resources/native-conversations.ts::NativeConversations.subscribe": {
+      "lines": 138,
+      "complexity": 33
+    },
+    "services/gateway/src/resources/native-observations.ts::GatewayNativeObservations.assertProfileExecutablesCurrent": {
+      "lines": 77,
+      "complexity": 26
+    },
+    "services/gateway/src/resources/native-observations.ts::GatewayNativeObservations.read": {
+      "lines": 271,
+      "complexity": 73
+    },
+    "services/gateway/src/resources/native-observations.ts::authorizeNativeObservation.cb:runWithSessionOriginator": {
+      "lines": 90,
+      "complexity": 33
+    },
+    "services/gateway/src/review-publication/provider.ts::publishOnce": {
+      "lines": 326,
+      "complexity": 84
+    },
+    "services/gateway/src/review-workspaces/admission.ts::inspectReviewWorkspaceTarget": {
+      "lines": 84,
+      "complexity": 26
+    },
+    "services/gateway/src/review-workspaces/admission.ts::settleReviewWorkspaceFollowups": {
+      "lines": 64,
+      "complexity": 32
+    },
+    "services/gateway/src/review-workspaces/cache-cleanup.ts::cleanupReviewWorkspaceCaches": {
+      "lines": 150,
+      "complexity": 1
+    },
+    "services/gateway/src/review-workspaces/cache-cleanup.ts::cleanupReviewWorkspaceCaches.cb:reclaimReviewWorkspaceStorage": {
+      "lines": 145,
+      "complexity": 42
+    },
+    "services/gateway/src/review-workspaces/continuity.ts::configureWorkspaceContinuity": {
+      "lines": 118,
+      "complexity": 37
+    },
+    "services/gateway/src/review-workspaces/continuity.ts::resolveWorkspaceContinuationSource": {
+      "lines": 57,
+      "complexity": 32
+    },
+    "services/gateway/src/review-workspaces/coverage.ts::prepareReviewCoverage": {
+      "lines": 142,
+      "complexity": 23
+    },
+    "services/gateway/src/review-workspaces/direct-defaults.ts::resolveDirectWorkflowDefaults": {
+      "lines": 260,
+      "complexity": 84
+    },
+    "services/gateway/src/review-workspaces/gate.ts::holdWorkspaceReview": {
+      "lines": 132,
+      "complexity": 38
+    },
+    "services/gateway/src/review-workspaces/pipeline.ts::executeOwnedReviewWorkspaceStep": {
+      "lines": 567,
+      "complexity": 104
+    },
+    "services/gateway/src/review-workspaces/pipeline.ts::teardownReviewWorkspace": {
+      "lines": 86,
+      "complexity": 27
+    },
+    "services/gateway/src/review-workspaces/retention.ts::cleanupExpiredReviewWorkspaces": {
+      "lines": 194,
+      "complexity": 4
+    },
+    "services/gateway/src/review-workspaces/retention.ts::cleanupExpiredReviewWorkspaces.cb:reclaimReviewWorkspaceStorage": {
+      "lines": 189,
+      "complexity": 40
+    },
+    "services/gateway/src/review-workspaces/skills.ts::collectReviewWorkspaceSupport": {
+      "lines": 175,
+      "complexity": 17
+    },
+    "services/gateway/src/review-workspaces/support.ts::ensureReviewWorkspaceSupport": {
+      "lines": 226,
+      "complexity": 4
+    },
+    "services/gateway/src/review-workspaces/support.ts::ensureReviewWorkspaceSupport.cb:shared": {
+      "lines": 209,
+      "complexity": 35
+    },
+    "services/gateway/src/review-workspaces/task.ts::materializeReviewWorkspaceTask": {
+      "lines": 371,
+      "complexity": 63
+    },
+    "services/gateway/src/review-workspaces/task.ts::materializeSkillReviewBundle": {
+      "lines": 139,
+      "complexity": 13
+    },
+    "services/gateway/src/review-workspaces/task.ts::readOwnedReviewWorkspaceSignal": {
+      "lines": 56,
+      "complexity": 31
+    },
+    "services/gateway/src/review-workspaces/task.ts::readReviewTaskCompletion": {
+      "lines": 117,
+      "complexity": 28
+    },
+    "services/gateway/src/review-workspaces/task.ts::readReviewWorkspaceCompletion": {
+      "lines": 238,
+      "complexity": 47
+    },
+    "services/gateway/src/review-workspaces/workspace.ts::allocateReviewWorkspace": {
+      "lines": 187,
+      "complexity": 1
+    },
+    "services/gateway/src/review-workspaces/workspace.ts::allocateReviewWorkspace.cb:exclusive": {
+      "lines": 181,
+      "complexity": 46
+    },
+    "services/gateway/src/review/feedback.ts::parseStructuredReviewFeedback": {
+      "lines": 170,
+      "complexity": 34
+    },
+    "services/gateway/src/review/interdiff.ts::parseInterdiffReceipt": {
+      "lines": 62,
+      "complexity": 31
+    },
+    "services/gateway/src/review/native-review-agent.ts::runNativeReviewAttempt": {
+      "lines": 1297,
+      "complexity": 235
+    },
+    "services/gateway/src/review/native-review-agent.ts::runNativeReviewAttempt.cb:withNativeReviewMutation": {
+      "lines": 265,
+      "complexity": 74
+    },
+    "services/gateway/src/review/native-review-completion.ts::continueNativeReviewCompletion": {
+      "lines": 217,
+      "complexity": 61
+    },
+    "services/gateway/src/review/orchestrator.ts::completeReviewFix": {
+      "lines": 104,
+      "complexity": 37
+    },
+    "services/gateway/src/review/orchestrator.ts::executeOwnedReview": {
+      "lines": 371,
+      "complexity": 81
+    },
+    "services/gateway/src/review/orchestrator.ts::recoverReviewFixPass": {
+      "lines": 653,
+      "complexity": 97
+    },
+    "services/gateway/src/review/orchestrator.ts::relaunchWorkerForFix": {
+      "lines": 196,
+      "complexity": 39
+    },
+    "services/gateway/src/review/orchestrator.ts::resumeReviewFixPromptDelivery": {
+      "lines": 173,
+      "complexity": 44
+    },
+    "services/gateway/src/review/orchestrator.ts::runReviewRetryLoop": {
+      "lines": 603,
+      "complexity": 87
+    },
+    "services/gateway/src/review/orchestrator.ts::sendOwnedFeedbackToWorker": {
+      "lines": 338,
+      "complexity": 36
+    },
+    "services/gateway/src/review/progress.ts::startProgressWatcher": {
+      "lines": 166,
+      "complexity": 6
+    },
+    "services/gateway/src/review/review-agent.ts::recoverRunningReviewAgent": {
+      "lines": 278,
+      "complexity": 47
+    },
+    "services/gateway/src/review/review-agent.ts::resumeReviewAgentPromptDelivery": {
+      "lines": 192,
+      "complexity": 55
+    },
+    "services/gateway/src/review/review-agent.ts::waitForReviewCompletion": {
+      "lines": 184,
+      "complexity": 23
+    },
+    "services/gateway/src/review/session-mode.ts::persistedWarmReviewerSession": {
+      "lines": 117,
+      "complexity": 27
+    },
+    "services/gateway/src/review/session-mode.ts::persistedWarmReviewerSession.cb:filter": {
+      "lines": 44,
+      "complexity": 35
+    },
+    "services/gateway/src/review/snapshots.ts::captureCurrentReviewSnapshot": {
+      "lines": 165,
+      "complexity": 37
+    },
+    "services/gateway/src/review/snapshots.ts::captureFixDeltaSnapshot": {
+      "lines": 128,
+      "complexity": 16
+    },
+    "services/gateway/src/review/snapshots.ts::captureReviewSnapshot": {
+      "lines": 286,
+      "complexity": 7
+    },
+    "services/gateway/src/review/snapshots.ts::captureReviewSnapshot.cb:withSlotSnapshotWriteFenceLock#2": {
+      "lines": 225,
+      "complexity": 28
+    },
+    "services/gateway/src/review/templates.ts::expandReviewTemplate": {
+      "lines": 179,
+      "complexity": 33
+    },
+    "services/gateway/src/review/terminal-result.ts::matchesRecoverableReviewStartupError": {
+      "lines": 45,
+      "complexity": 28
+    },
+    "services/gateway/src/roadmap/store.ts::parseFrontmatter": {
+      "lines": 56,
+      "complexity": 26
+    },
+    "services/gateway/src/roadmap/store.ts::startRoadmapRefinement": {
+      "lines": 88,
+      "complexity": 33
+    },
+    "services/gateway/src/run-completion/artifact-mirror.ts::refreshArtifactMirror": {
+      "lines": 365,
+      "complexity": 47
+    },
+    "services/gateway/src/run-completion/artifact-mirror.ts::refreshArtifactMirror.copy": {
+      "lines": 137,
+      "complexity": 14
+    },
+    "services/gateway/src/run-completion/baseline-debug-marker.ts::fileDeclaresConsoleBinding.visit": {
+      "lines": 34,
+      "complexity": 30
+    },
+    "services/gateway/src/run-completion/baseline-debug-marker.ts::isTicketMarkerCommit": {
+      "lines": 222,
+      "complexity": 32
+    },
+    "services/gateway/src/run-completion/baseline-debug-marker.ts::isTicketMarkerCommit.finishHunk.onlyLogs": {
+      "lines": 78,
+      "complexity": 36
+    },
+    "services/gateway/src/run-completion/baseline-debug-marker.ts::markerBaselineVerifier": {
+      "lines": 151,
+      "complexity": 1
+    },
+    "services/gateway/src/run-completion/baseline-debug-marker.ts::markerBaselineVerifier.verify": {
+      "lines": 124,
+      "complexity": 19
+    },
+    "services/gateway/src/run-completion/completion-send-back.ts::parseDelivery": {
+      "lines": 34,
+      "complexity": 29
+    },
+    "services/gateway/src/run-completion/completion-send-back.ts::sendBackCompletion": {
+      "lines": 395,
+      "complexity": 65
+    },
+    "services/gateway/src/run-completion/evidence-manifest.ts::autoDetectEvidenceManifest": {
+      "lines": 69,
+      "complexity": 29
+    },
+    "services/gateway/src/run-completion/evidence-manifest.ts::buildEvidenceSection": {
+      "lines": 198,
+      "complexity": 41
+    },
+    "services/gateway/src/run-completion/inherited-acceptance.ts::readInheritedAcceptanceCandidate": {
+      "lines": 70,
+      "complexity": 31
+    },
+    "services/gateway/src/run-completion/multi-attempt-browser.live-support.ts::browserPersistenceAttempts": {
+      "lines": 289,
+      "complexity": 17
+    },
+    "services/gateway/src/run-completion/orchestrator.ts::extractAndPersistSessionCost": {
+      "lines": 122,
+      "complexity": 41
+    },
+    "services/gateway/src/run-completion/orchestrator.ts::prepareCompletionPackageWithStorageBudget": {
+      "lines": 365,
+      "complexity": 48
+    },
+    "services/gateway/src/run-completion/orchestrator.ts::publishCompletionPackage": {
+      "lines": 429,
+      "complexity": 69
+    },
+    "services/gateway/src/run-completion/orchestrator.ts::runCompletionPipeline": {
+      "lines": 299,
+      "complexity": 77
+    },
+    "services/gateway/src/run-completion/output.ts::captureRunOutputNow": {
+      "lines": 193,
+      "complexity": 31
+    },
+    "services/gateway/src/run-completion/output.ts::verifyRunOutputReview": {
+      "lines": 75,
+      "complexity": 34
+    },
+    "services/gateway/src/run-completion/pr-publication.ts::postPRComment": {
+      "lines": 104,
+      "complexity": 30
+    },
+    "services/gateway/src/run-completion/publication-artifacts.ts::assertPublicationManifestOwnership": {
+      "lines": 295,
+      "complexity": 82
+    },
+    "services/gateway/src/run-completion/publication-artifacts.ts::postProcessPRBody": {
+      "lines": 140,
+      "complexity": 39
+    },
+    "services/gateway/src/run-completion/published-evidence-refresh.ts::refreshPublishedEvidenceLocked": {
+      "lines": 184,
+      "complexity": 43
+    },
+    "services/gateway/src/run-completion/recorded-publication-evidence.ts::recordedPublicationDependencies": {
+      "lines": 128,
+      "complexity": 38
+    },
+    "services/gateway/src/run-completion/result-decision.ts::resolveResultDecision": {
+      "lines": 215,
+      "complexity": 13
+    },
+    "services/gateway/src/run-completion/result-decision.ts::resolveResultDecision.cb:withRunTransition": {
+      "lines": 175,
+      "complexity": 48
+    },
+    "services/gateway/src/run-completion/retained-artifacts.ts::retainCapturedRunArtifacts": {
+      "lines": 234,
+      "complexity": 44
+    },
+    "services/gateway/src/run-completion/retrospective.ts::createRetrospective": {
+      "lines": 203,
+      "complexity": 46
+    },
+    "services/gateway/src/run-completion/reviews.ts::materializeReviewArtifacts": {
+      "lines": 168,
+      "complexity": 55
+    },
+    "services/gateway/src/run-completion/run-episode.ts::buildRunEpisode": {
+      "lines": 123,
+      "complexity": 19
+    },
+    "services/gateway/src/run-engine/acceptance-proof.ts::assessRecordedAcceptance": {
+      "lines": 244,
+      "complexity": 32
+    },
+    "services/gateway/src/run-engine/acceptance-proof.ts::describeUnsatisfiedClaimVerdictPolicy": {
+      "lines": 94,
+      "complexity": 34
+    },
+    "services/gateway/src/run-engine/branch-maintenance.ts::completeBranchMaintenance": {
+      "lines": 132,
+      "complexity": 20
+    },
+    "services/gateway/src/run-engine/branch-maintenance.ts::prepareBranchMaintenance": {
+      "lines": 134,
+      "complexity": 47
+    },
+    "services/gateway/src/run-engine/budget-usage-sample.ts::sampleBudgetUsage": {
+      "lines": 149,
+      "complexity": 28
+    },
+    "services/gateway/src/run-engine/ci-watch-step.ts::executeCIWatchStep": {
+      "lines": 356,
+      "complexity": 50
+    },
+    "services/gateway/src/run-engine/diff-artifacts.ts::captureReviewInputArtifactsForRunUnlocked": {
+      "lines": 174,
+      "complexity": 20
+    },
+    "services/gateway/src/run-engine/diff-artifacts.ts::captureRunDiffSnapshot": {
+      "lines": 180,
+      "complexity": 33
+    },
+    "services/gateway/src/run-engine/diff-artifacts.ts::readReviewInputSnapshot": {
+      "lines": 55,
+      "complexity": 31
+    },
+    "services/gateway/src/run-engine/dispatch-lifecycle-steps.ts::executeDispatchStep": {
+      "lines": 409,
+      "complexity": 58
+    },
+    "services/gateway/src/run-engine/dispatch-lifecycle-steps.ts::executePrepareStep": {
+      "lines": 385,
+      "complexity": 75
+    },
+    "services/gateway/src/run-engine/engine-decisions.ts::createEngineDecision": {
+      "lines": 185,
+      "complexity": 54
+    },
+    "services/gateway/src/run-engine/finalize-step.ts::executeFinalizeStep": {
+      "lines": 571,
+      "complexity": 105
+    },
+    "services/gateway/src/run-engine/find-slot-step.ts::commitSlotClaim": {
+      "lines": 183,
+      "complexity": 20
+    },
+    "services/gateway/src/run-engine/find-slot-step.ts::executeFindSlotStep": {
+      "lines": 94,
+      "complexity": 26
+    },
+    "services/gateway/src/run-engine/find-slot-step.ts::findSlotAttempt": {
+      "lines": 1259,
+      "complexity": 233
+    },
+    "services/gateway/src/run-engine/find-slot-step.ts::previewWhenSlotClaimable": {
+      "lines": 124,
+      "complexity": 6
+    },
+    "services/gateway/src/run-engine/gate-policy.ts::buildPublishGateReviewStatus": {
+      "lines": 123,
+      "complexity": 47
+    },
+    "services/gateway/src/run-engine/gate-policy.ts::reviewSnapshotDiffMatchesPackage": {
+      "lines": 50,
+      "complexity": 34
+    },
+    "services/gateway/src/run-engine/gate-prerequisites.ts::collectRunGateAssessment": {
+      "lines": 454,
+      "complexity": 131
+    },
+    "services/gateway/src/run-engine/gate-prerequisites.ts::readGateAcceptance": {
+      "lines": 113,
+      "complexity": 30
+    },
+    "services/gateway/src/run-engine/orchestrator.ts::driveRun": {
+      "lines": 622,
+      "complexity": 112
+    },
+    "services/gateway/src/run-engine/orchestrator.ts::executeSourcedStep": {
+      "lines": 138,
+      "complexity": 14
+    },
+    "services/gateway/src/run-engine/orchestrator.ts::rearmPublicationReviewRecovery": {
+      "lines": 211,
+      "complexity": 12
+    },
+    "services/gateway/src/run-engine/orchestrator.ts::rearmPublicationReviewRecovery.poll": {
+      "lines": 116,
+      "complexity": 34
+    },
+    "services/gateway/src/run-engine/post-dispatch-steps.ts::executeCompleteStepUnmeasured": {
+      "lines": 284,
+      "complexity": 60
+    },
+    "services/gateway/src/run-engine/post-dispatch-steps.ts::executeHumanGateStep": {
+      "lines": 511,
+      "complexity": 96
+    },
+    "services/gateway/src/run-engine/post-dispatch-steps.ts::executeMonitorStep": {
+      "lines": 214,
+      "complexity": 60
+    },
+    "services/gateway/src/run-engine/post-dispatch-steps.ts::executeReviewStep": {
+      "lines": 410,
+      "complexity": 86
+    },
+    "services/gateway/src/run-engine/publish-package-refresh.ts::refreshPublishPackageTransitionLocked": {
+      "lines": 337,
+      "complexity": 68
+    },
+    "services/gateway/src/run-engine/push-verification.ts::verifyWorkerPushedBranch": {
+      "lines": 138,
+      "complexity": 26
+    },
+    "services/gateway/src/run-engine/ready-gate.ts::executePublishGateReviewPlan": {
+      "lines": 203,
+      "complexity": 55
+    },
+    "services/gateway/src/run-engine/ready-gate.ts::executeReadyGate": {
+      "lines": 688,
+      "complexity": 165
+    },
+    "services/gateway/src/run-engine/ready-gate.ts::resumeVisualRepairOnce": {
+      "lines": 105,
+      "complexity": 26
+    },
+    "services/gateway/src/run-engine/recorded-evidence-sources.ts::readFrozenPublicationRecipeSources": {
+      "lines": 127,
+      "complexity": 22
+    },
+    "services/gateway/src/run-engine/recover-inflight-reviews.ts::buildRecoveredReview": {
+      "lines": 126,
+      "complexity": 52
+    },
+    "services/gateway/src/run-engine/recover-inflight-reviews.ts::ingestRecoveredReviewer": {
+      "lines": 325,
+      "complexity": 118
+    },
+    "services/gateway/src/run-engine/recover-inflight-reviews.ts::recoverInflightPublicationReviews": {
+      "lines": 144,
+      "complexity": 44
+    },
+    "services/gateway/src/run-engine/recovery.ts::reconcileOrphanedSlotsOnce": {
+      "lines": 373,
+      "complexity": 80
+    },
+    "services/gateway/src/run-engine/recovery.ts::recoverActiveRuns": {
+      "lines": 912,
+      "complexity": 181
+    },
+    "services/gateway/src/run-engine/review-artifacts.ts::readReviewArtifacts": {
+      "lines": 148,
+      "complexity": 28
+    },
+    "services/gateway/src/run-engine/review-gate.ts::executeReviewGate": {
+      "lines": 473,
+      "complexity": 68
+    },
+    "services/gateway/src/run-engine/review-gate.ts::refreshReviewGate": {
+      "lines": 154,
+      "complexity": 16
+    },
+    "services/gateway/src/run-engine/review-session-chain.ts::resolveRepeatReviewResumePlan": {
+      "lines": 212,
+      "complexity": 64
+    },
+    "services/gateway/src/run-engine/run-links.ts::computeRunLinks": {
+      "lines": 64,
+      "complexity": 26
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::armInteractiveHandoffAutoRecovery": {
+      "lines": 125,
+      "complexity": 2
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::detectViolations": {
+      "lines": 135,
+      "complexity": 22
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::monitorRun": {
+      "lines": 1077,
+      "complexity": 128
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::monitorRun.recordOperatorWait": {
+      "lines": 53,
+      "complexity": 29
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::pollBudgetGuardStep": {
+      "lines": 185,
+      "complexity": 33
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::pollRunBudgetGuardState": {
+      "lines": 134,
+      "complexity": 34
+    },
+    "services/gateway/src/run-engine/run-monitor.ts::probeWorkerSignalForRun": {
+      "lines": 171,
+      "complexity": 26
+    },
+    "services/gateway/src/run-engine/sub-step-collector.ts::createSubStepCollector.emit": {
+      "lines": 59,
+      "complexity": 29
+    },
+    "services/gateway/src/run-engine/task-steps.ts::executeGradeStep": {
+      "lines": 245,
+      "complexity": 47
+    },
+    "services/gateway/src/run-engine/task-steps.ts::executeWriteTaskStep": {
+      "lines": 354,
+      "complexity": 50
+    },
+    "services/gateway/src/run-engine/task-sync.ts::copyTaskFilesToSlot": {
+      "lines": 111,
+      "complexity": 31
+    },
+    "services/gateway/src/run-engine/ticket-data.ts::fetchPRData": {
+      "lines": 141,
+      "complexity": 31
+    },
+    "services/gateway/src/run-engine/ticket-data.ts::fetchTicketData": {
+      "lines": 55,
+      "complexity": 27
+    },
+    "services/gateway/src/run-engine/worker-launch-preflight.ts::admitWorkerLaunch": {
+      "lines": 259,
+      "complexity": 8
+    },
+    "services/gateway/src/run-engine/worker-toolchain-preflight.ts::checkToolchainObservation": {
+      "lines": 89,
+      "complexity": 26
+    },
+    "services/gateway/src/run-lifecycle/browser-session-reap.ts::reapSlotBrowserSession": {
+      "lines": 150,
+      "complexity": 18
+    },
+    "services/gateway/src/run-lifecycle/cancel-transition.ts::defaultCancelCollaborators": {
+      "lines": 121,
+      "complexity": 1
+    },
+    "services/gateway/src/run-lifecycle/idle-devserver-service.ts::pointer": {
+      "lines": 108,
+      "complexity": 41
+    },
+    "services/gateway/src/run-lifecycle/idle-devserver.ts::IdleDevServerReaper.sweep": {
+      "lines": 147,
+      "complexity": 38
+    },
+    "services/gateway/src/run-lifecycle/parked-work-retention.ts::parkedWorkRetentionPass": {
+      "lines": 82,
+      "complexity": 27
+    },
+    "services/gateway/src/run-lifecycle/safe-idle-slot.ts::reuseSafeIdleSlot": {
+      "lines": 93,
+      "complexity": 29
+    },
+    "services/gateway/src/run-lifecycle/slot-teardown.ts::idleOwnedShellChildren": {
+      "lines": 73,
+      "complexity": 30
+    },
+    "services/gateway/src/run-lifecycle/slot-teardown.ts::slotTeardownBlocker": {
+      "lines": 246,
+      "complexity": 85
+    },
+    "services/gateway/src/run-traces/labels.ts::buildTraceLabels": {
+      "lines": 112,
+      "complexity": 29
+    },
+    "services/gateway/src/runners/claude-background-work.ts::renderClaudeBackgroundProbe": {
+      "lines": 165,
+      "complexity": 1
+    },
+    "services/gateway/src/runners/codex-auth-status.ts::parseCodexAuthJson": {
+      "lines": 54,
+      "complexity": 31
+    },
+    "services/gateway/src/runners/codexbar-usage.ts::parseCodexBarUsageJson": {
+      "lines": 128,
+      "complexity": 40
+    },
+    "services/gateway/src/runners/grok-observability.ts::buildGrokPromptSignalProbeCommand": {
+      "lines": 250,
+      "complexity": 3
+    },
+    "services/gateway/src/runners/launch-command.ts::buildInteractiveRefinementRunnerCommand": {
+      "lines": 155,
+      "complexity": 37
+    },
+    "services/gateway/src/runners/launch-command.ts::buildLaunchCommand": {
+      "lines": 325,
+      "complexity": 46
+    },
+    "services/gateway/src/runners/launch-command.ts::buildRunnerSessionReloadCommand": {
+      "lines": 166,
+      "complexity": 18
+    },
+    "services/gateway/src/runners/model-catalog.ts::parsePiModelCatalog": {
+      "lines": 61,
+      "complexity": 32
+    },
+    "services/gateway/src/runners/native/node.ts::routeNativeExecution": {
+      "lines": 317,
+      "complexity": 142
+    },
+    "services/gateway/src/runners/native/review-workspace.ts::launchReviewWorkspaceWorker": {
+      "lines": 373,
+      "complexity": 74
+    },
+    "services/gateway/src/runners/native/worker-control.ts::readNativeWorkerCommandFailureSummary": {
+      "lines": 88,
+      "complexity": 36
+    },
+    "services/gateway/src/runners/native/worker-control.ts::sendNativeWorkerInstruction": {
+      "lines": 79,
+      "complexity": 30
+    },
+    "services/gateway/src/runners/native/worker-input.ts::routePinnedWorkerInput": {
+      "lines": 199,
+      "complexity": 45
+    },
+    "services/gateway/src/runners/native/worker-input.ts::routePinnedWorkerInput.current": {
+      "lines": 48,
+      "complexity": 28
+    },
+    "services/gateway/src/runners/native/worker-launch.ts::prepareNativeWorkerLaunch": {
+      "lines": 179,
+      "complexity": 41
+    },
+    "services/gateway/src/runners/native/worker-nudge.ts::nudgeNativeWorker": {
+      "lines": 206,
+      "complexity": 39
+    },
+    "services/gateway/src/runners/native/worker-recovery.ts::resumeNativeWorkerExclusive": {
+      "lines": 568,
+      "complexity": 167
+    },
+    "services/gateway/src/runners/native/worker.ts::cancelNativeWorkerContext": {
+      "lines": 215,
+      "complexity": 41
+    },
+    "services/gateway/src/runners/native/worker.ts::dispatchNativeWorker": {
+      "lines": 776,
+      "complexity": 145
+    },
+    "services/gateway/src/runners/observability-files.ts::deriveRunnerActivity": {
+      "lines": 105,
+      "complexity": 43
+    },
+    "services/gateway/src/runners/observability-files.ts::deriveRunnerSessionDeliveryState": {
+      "lines": 66,
+      "complexity": 33
+    },
+    "services/gateway/src/runners/operator-instruction.ts::deliverOperatorInstruction": {
+      "lines": 178,
+      "complexity": 40
+    },
+    "services/gateway/src/runners/owned-stop.ts::stopRunOwnedTmuxWorkers": {
+      "lines": 137,
+      "complexity": 49
+    },
+    "services/gateway/src/runners/pane-state-script.ts::detectLaunchBlocker": {
+      "lines": 55,
+      "complexity": 30
+    },
+    "services/gateway/src/runners/prompt-delivery-evidence.ts::probeRunnerHandoffAck": {
+      "lines": 127,
+      "complexity": 35
+    },
+    "services/gateway/src/runners/registry.ts::runnerHasDurablePromptHandoff": {
+      "lines": 114,
+      "complexity": 29
+    },
+    "services/gateway/src/runners/registry.ts::sendRunnerInstructionHookOnly": {
+      "lines": 200,
+      "complexity": 29
+    },
+    "services/gateway/src/runners/registry.ts::sendRunnerInstructionSafely": {
+      "lines": 274,
+      "complexity": 54
+    },
+    "services/gateway/src/runners/registry.ts::sendRunnerPostLaunchPrompt": {
+      "lines": 706,
+      "complexity": 114
+    },
+    "services/gateway/src/runners/review-tmux.ts::reviewTmuxOperation": {
+      "lines": 169,
+      "complexity": 40
+    },
+    "services/gateway/src/runners/run-progress.ts::observeContext": {
+      "lines": 103,
+      "complexity": 36
+    },
+    "services/gateway/src/runners/run-progress.ts::readRunProgress": {
+      "lines": 88,
+      "complexity": 37
+    },
+    "services/gateway/src/runners/scripted-progress.ts::readScriptedCommandProgress": {
+      "lines": 92,
+      "complexity": 45
+    },
+    "services/gateway/src/runners/session-archive.ts::copyJsonlArchive": {
+      "lines": 123,
+      "complexity": 14
+    },
+    "services/gateway/src/runners/session-lifecycle.ts::inspectRunnerRecovery": {
+      "lines": 168,
+      "complexity": 32
+    },
+    "services/gateway/src/runners/session-lifecycle.ts::reloadRunnerForPark": {
+      "lines": 147,
+      "complexity": 17
+    },
+    "services/gateway/src/runners/session-lifecycle.ts::resolveRunnerParkHost": {
+      "lines": 154,
+      "complexity": 27
+    },
+    "services/gateway/src/runners/session-lifecycle.ts::stopRunnerForPark": {
+      "lines": 204,
+      "complexity": 28
+    },
+    "services/gateway/src/runners/session-process.ts::tryHookSessionBinding": {
+      "lines": 113,
+      "complexity": 33
+    },
+    "services/gateway/src/runners/session-reactivation.ts::deliverPromptInPlace": {
+      "lines": 155,
+      "complexity": 23
+    },
+    "services/gateway/src/runners/session-reactivation.ts::reactivateRunnerSessionWithPrompt": {
+      "lines": 207,
+      "complexity": 27
+    },
+    "services/gateway/src/runners/session-reactivation.ts::relaunchRunnerWithArgvPrompt": {
+      "lines": 237,
+      "complexity": 35
+    },
+    "services/gateway/src/runners/status-provider.ts::getActiveSubscription#4": {
+      "lines": 43,
+      "complexity": 26
+    },
+    "services/gateway/src/runs/analytics.ts::aggregateAnalytics": {
+      "lines": 122,
+      "complexity": 37
+    },
+    "services/gateway/src/runs/storage-archive.ts::stageStoragePaths": {
+      "lines": 125,
+      "complexity": 34
+    },
+    "services/gateway/src/runs/store.ts::buildRunRecord": {
+      "lines": 401,
+      "complexity": 195
+    },
+    "services/gateway/src/runs/store.ts::normalizePersistedRun": {
+      "lines": 105,
+      "complexity": 32
+    },
+    "services/gateway/src/runs/store.ts::updateRun": {
+      "lines": 243,
+      "complexity": 108
+    },
+    "services/gateway/src/runtime-capabilities/posture.ts::RunResourcePostureReconciler.applyInternal": {
+      "lines": 459,
+      "complexity": 62
+    },
+    "services/gateway/src/runtime-capabilities/posture.ts::resolveEffectivePosturePolicy": {
+      "lines": 161,
+      "complexity": 32
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.acquireInternal": {
+      "lines": 998,
+      "complexity": 124
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.findHeldClaimConflict": {
+      "lines": 69,
+      "complexity": 30
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.recover": {
+      "lines": 320,
+      "complexity": 1
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.recover.cb:mutate": {
+      "lines": 309,
+      "complexity": 34
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.releaseSelected": {
+      "lines": 219,
+      "complexity": 1
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.releaseSelected.cb:mutate": {
+      "lines": 194,
+      "complexity": 22
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.sweepWarmProviders": {
+      "lines": 154,
+      "complexity": 1
+    },
+    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.sweepWarmProviders.cb:mutate": {
+      "lines": 150,
+      "complexity": 17
+    },
+    "services/gateway/src/runtime/agent-session-rows.ts::contextSessionReceipt": {
+      "lines": 96,
+      "complexity": 61
+    },
+    "services/gateway/src/runtime/agent-session-rows.ts::mergeUsageReceipt": {
+      "lines": 126,
+      "complexity": 70
+    },
+    "services/gateway/src/runtime/agent-session-usage.ts::captureRunSessionUsage.cb:then": {
+      "lines": 63,
+      "complexity": 33
+    },
+    "services/gateway/src/runtime/native-proof-fixture.live-support.ts::createNativeProofFixture": {
+      "lines": 133,
+      "complexity": 4
+    },
+    "services/gateway/src/runtime/native-session-usage.ts::resolveNativeAgentSessionUsage": {
+      "lines": 156,
+      "complexity": 60
+    },
+    "services/gateway/src/runtime/reviewer-usage.ts::reviewerUsageReceipts": {
+      "lines": 59,
+      "complexity": 28
+    },
+    "services/gateway/src/runtime/screen-session.ts::spawnAndroid": {
+      "lines": 145,
+      "complexity": 4
+    },
+    "services/gateway/src/runtime/session-usage-selection.ts::sessionUsageContributions": {
+      "lines": 68,
+      "complexity": 28
+    },
+    "services/gateway/src/runtime/session-usage.ts::extractRunWorkerSessionUsage": {
+      "lines": 142,
+      "complexity": 13
+    },
+    "services/gateway/src/runtime/workspace-terminal.ts::workspaceTerminalOperation": {
+      "lines": 83,
+      "complexity": 27
+    },
+    "services/gateway/src/security/evidence-attestation.ts::authorizeVisualClaimReview": {
+      "lines": 67,
+      "complexity": 29
+    },
+    "services/gateway/src/security/native-worker-access.ts::assertNativeWorkerRpcAccess": {
+      "lines": 70,
+      "complexity": 33
+    },
+    "services/gateway/src/security/person-sessions.ts::routePersonSessionMethod": {
+      "lines": 116,
+      "complexity": 40
+    },
+    "services/gateway/src/server.ts::createWebSocketServer": {
+      "lines": 348,
+      "complexity": 2
+    },
+    "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection)": {
+      "lines": 322,
+      "complexity": 7
+    },
+    "services/gateway/src/server.ts::createWebSocketServer.cb:wss.on(connection).cb:ws.on(message)": {
+      "lines": 165,
+      "complexity": 43
+    },
+    "services/gateway/src/server.ts::dispatchMessage": {
+      "lines": 453,
+      "complexity": 123
+    },
+    "services/gateway/src/server/clip-http.ts::serveDropHttpRequest": {
+      "lines": 133,
+      "complexity": 23
+    },
+    "services/gateway/src/server/route-method.ts::routeAuthorizedMethod": {
+      "lines": 1405,
+      "complexity": 445
+    },
+    "services/gateway/src/server/run-route.ts::routeRunMethod": {
+      "lines": 248,
+      "complexity": 80
+    },
+    "services/gateway/src/sources/authority.ts::SourceAuthority.reconcileSource": {
+      "lines": 149,
+      "complexity": 3
+    },
+    "services/gateway/src/sources/authority.ts::SourceAuthority.reconcileSource.cb:previousFetch.then": {
+      "lines": 135,
+      "complexity": 34
+    },
+    "services/gateway/src/sources/runtime.ts::withRunSources": {
+      "lines": 105,
+      "complexity": 38
+    },
+    "services/gateway/src/sources/runtime.ts::withSourceCreationPlan": {
+      "lines": 92,
+      "complexity": 27
+    },
+    "services/gateway/src/tasks/acceptance-execution-contract.ts::syncAcceptanceExecutionContract": {
+      "lines": 90,
+      "complexity": 32
+    },
+    "services/gateway/src/tasks/acceptance-registration-sync.ts::syncAcceptanceRegistration.cb:withRunTransition": {
+      "lines": 101,
+      "complexity": 37
+    },
+    "services/gateway/src/tasks/checklist-timing-read.ts::attachChecklistTiming": {
+      "lines": 65,
+      "complexity": 41
+    },
+    "services/gateway/src/tasks/completion-intake.ts::fetchPRCompletionIntake": {
+      "lines": 138,
+      "complexity": 33
+    },
+    "services/gateway/src/tasks/existing-runtime.ts::initializeAuthoredTaskOnSlot": {
+      "lines": 114,
+      "complexity": 29
+    },
+    "services/gateway/src/tasks/recipe-dispatch-check.ts::checkRecipeDispatchRequirements": {
+      "lines": 99,
+      "complexity": 28
+    },
+    "services/gateway/src/tasks/watcher.ts::watchSlot": {
+      "lines": 397,
+      "complexity": 24
+    },
+    "services/gateway/src/tasks/watcher.ts::watchSlot.<anon:1>": {
+      "lines": 306,
+      "complexity": 17
+    },
+    "services/gateway/src/tasks/worker-signals.ts::normalizeWorkerSignal": {
+      "lines": 129,
+      "complexity": 67
+    },
+    "services/gateway/src/tasks/worker-terminal-contract.ts::readFrozenWorkerTerminalContractForRun": {
+      "lines": 59,
+      "complexity": 26
+    },
+    "services/gateway/src/tasks/worker-terminal-contract.ts::validateDeterministicChecksForRun": {
+      "lines": 146,
+      "complexity": 34
+    },
+    "services/gateway/src/tasks/worker-terminal-contract.ts::validateTerminalSignalArtifacts": {
+      "lines": 188,
+      "complexity": 33
+    },
+    "services/gateway/src/tasks/writer.ts::writeTaskFile": {
+      "lines": 814,
+      "complexity": 173
+    },
+    "services/gateway/src/voice/stt.ts::handleVoiceTranscribeHttpRequest": {
+      "lines": 173,
+      "complexity": 28
+    },
+    "services/gateway/src/work-graph/attach-run.ts::readAttachmentSource": {
+      "lines": 111,
+      "complexity": 30
+    },
+    "services/gateway/src/work-graph/store.ts::attachmentContext": {
+      "lines": 111,
+      "complexity": 41
+    },
+    "services/gateway/src/work-graph/store.ts::evaluateEdge": {
+      "lines": 97,
+      "complexity": 32
+    },
+    "services/gateway/src/work-graph/store.ts::executeNodeUnlock": {
+      "lines": 161,
+      "complexity": 29
+    },
+    "services/gateway/src/work-graph/store.ts::schedulerTickLocked": {
+      "lines": 330,
+      "complexity": 1
+    },
+    "services/gateway/src/work-graph/store.ts::schedulerTickLocked.cb:withMutation": {
+      "lines": 323,
+      "complexity": 67
+    },
+    "services/gateway/src/work-graph/store.ts::syncNodeFromBacklogQueueRuns": {
+      "lines": 128,
+      "complexity": 32
+    },
+    "services/node/src/commands/exec.ts::exec": {
+      "lines": 240,
+      "complexity": 13
+    },
+    "services/node/src/commands/exec.ts::exec.<anon:1>": {
+      "lines": 201,
+      "complexity": 6
+    },
+    "services/node/src/commands/provider-cli-health.ts::sample": {
+      "lines": 77,
+      "complexity": 31
+    },
+    "services/node/src/commands/screen-screenshot.ts::parseImageDimensions": {
+      "lines": 44,
+      "complexity": 29
+    },
+    "services/node/src/commands/screen-screenshot.ts::screenshotForSlot": {
+      "lines": 144,
+      "complexity": 42
+    },
+    "services/node/src/commands/screen.ts::addMacOsSink": {
+      "lines": 123,
+      "complexity": 22
+    },
+    "services/node/src/commands/screen.ts::spawnAndroid": {
+      "lines": 121,
+      "complexity": 3
+    },
+    "services/node/src/commands/tmux.ts::readPaneSignals": {
+      "lines": 85,
+      "complexity": 36
+    },
+    "services/node/src/index.ts::handleRequest": {
+      "lines": 715,
+      "complexity": 112
+    },
+    "services/node/src/index.ts::handshake": {
+      "lines": 130,
+      "complexity": 25
+    },
+    "services/node/src/link/agent.ts::NodeLinkAgent.handle": {
+      "lines": 208,
+      "complexity": 78
+    },
+    "services/node/src/link/commands.ts::NodeLinkCommands.run": {
+      "lines": 158,
+      "complexity": 40
+    },
+    "services/node/src/link/executor.ts::NodeLinkExecutor.execute": {
+      "lines": 199,
+      "complexity": 54
+    },
+    "services/node/src/link/operations.ts::parseNodeLinkOperation": {
+      "lines": 181,
+      "complexity": 51
+    },
+    "services/node/src/link/terminal.ts::openNodeLinkTerminal": {
+      "lines": 121,
+      "complexity": 7
+    }
+  }
+}

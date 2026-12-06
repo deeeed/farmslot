@@ -30,6 +30,10 @@ const IGNORED_PATH_PARTS = new Set([
 ]);
 const IGNORED_SUFFIXES = ['.d.cts', '.d.mts', '.d.ts', '.generated.md', '.lock'];
 const TEST_FILE_PATTERN = /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const IGNORED_QUALITY_BASELINES = new Set([
+  DEFAULT_BASELINE_RELATIVE_PATH,
+  'scripts/quality/function-complexity-baseline.json',
+]);
 
 function compareStrings(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -49,7 +53,7 @@ export function classifyFile(
     ignoredFiles = new Set([DEFAULT_BASELINE_RELATIVE_PATH]),
   } = {},
 ) {
-  if (ignoredFiles.has(file)) return null;
+  if (ignoredFiles.has(file) || IGNORED_QUALITY_BASELINES.has(file)) return null;
   if (IGNORED_SUFFIXES.some((suffix) => file.endsWith(suffix))) return null;
   if (file.split('/').some((part) => IGNORED_PATH_PARTS.has(part))) return null;
 

@@ -50,8 +50,11 @@ export const CI_PARITY_STEPS = [
     ],
   ],
   ['large files', ['yarn', 'quality:large-files']],
-  ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
-  ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
+  ['swallowed exceptions', ['yarn', 'quality:swallowed-exceptions']],
+  ['docs hygiene', ['yarn', 'quality:docs-hygiene']],
+  ['layer boundaries', ['yarn', 'quality:boundaries']],
+  ['function complexity', ['yarn', 'quality:complexity']],
+  ['cross-app clones', ['yarn', 'quality:clones']],
   ['project hook conformance', ['yarn', 'test:project-hooks']],
 ];
 

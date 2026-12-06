@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "minLines": 25,
+  "entries": {
+    "apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx::apps/command-center/ui/src/components/chat/native-interactive-card.ts": {
+      "blocks": 1,
+      "maxLines": 49,
+      "totalLines": 49
+    },
+    "apps/companion/src/features/planning/plan-model.ts::apps/command-center/ui/src/components/plan/execution-plan-model.ts": {
+      "blocks": 1,
+      "maxLines": 29,
+      "totalLines": 29
+    },
+    "apps/companion/src/lib/copilot-ops-dock.ts::apps/command-center/ui/src/components/chat/copilot-ops-dock-model.ts": {
+      "blocks": 1,
+      "maxLines": 34,
+      "totalLines": 34
+    },
+    "apps/companion/src/lib/copilot-ops-dock.ts::apps/command-center/ui/src/components/decisions/decision-inbox.ts": {
+      "blocks": 1,
+      "maxLines": 30,
+      "totalLines": 30
+    },
+    "apps/companion/src/lib/native-conversation-storage.ts::apps/command-center/ui/src/components/chat/native-session-view.ts": {
+      "blocks": 1,
+      "maxLines": 30,
+      "totalLines": 30
+    },
+    "apps/companion/src/lib/native-run-progress.ts::apps/command-center/ui/src/components/chat/native-run-progress-model.ts": {
+      "blocks": 1,
+      "maxLines": 31,
+      "totalLines": 31
+    },
+    "apps/companion/src/lib/run-posture-gate.ts::apps/command-center/ui/src/components/runs/run-detail-posture-gate-renderers.ts": {
+      "blocks": 1,
+      "maxLines": 26,
+      "totalLines": 26
+    },
+    "apps/companion/src/t3/shared/fileLinks.ts::apps/command-center/ui/src/utils/t3/fileLinks.ts": {
+      "blocks": 1,
+      "maxLines": 105,
+      "totalLines": 105
+    },
+    "apps/companion/src/t3/shared/markdownLinks.ts::apps/command-center/ui/src/utils/t3/markdownLinks.ts": {
+      "blocks": 2,
+      "maxLines": 167,
+      "totalLines": 244
+    },
+    "apps/companion/src/t3/shared/path.ts::apps/command-center/ui/src/utils/t3/path.ts": {
+      "blocks": 1,
+      "maxLines": 36,
+      "totalLines": 36
+    }
+  }
+}
