@@ -166,10 +166,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/methods/run/replay-step.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/methods/runner-models.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
