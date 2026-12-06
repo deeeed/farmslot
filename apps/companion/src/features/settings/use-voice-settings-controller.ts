@@ -1,0 +1,391 @@
+import { Asset } from 'expo-asset';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import type { GatewayVoiceSttCapability } from '@farmslot/protocol';
+
+import voiceAsrTestClipAssetModule from '../../../assets/asr/voice-command-status.wav';
+import { colors } from '../../lib/theme';
+import {
+  downloadVoiceAsrModel,
+  formatVoiceAsrSmokeTestResult,
+  getConfiguredSherpaAsrModelId,
+  getPreferredVoiceAsrModelId,
+  getStoredVoiceAsrModelPreference,
+  getVoiceAsrModelState,
+  getVoiceCopilotRuntimeState,
+  resetVoiceAsrModel,
+  smokeTestVoiceAsrModelFile,
+  VOICE_ASR_MODELS,
+  type VoiceAsrModelState,
+  type VoiceCopilotRuntimeState,
+} from '../../lib/voice-copilot';
+import {
+  DEFAULT_VOICE_DICTATION_ENGINE,
+  formatGatewayVoiceSttStatus,
+  type VoiceDictationEngine,
+} from '../native-conversation/gateway-voice-dictation';
+
+import type { VoiceSettingsSheetBodyProps } from './components/VoiceSettingsSheetBody';
+import { formatSettingsError } from './settings-errors';
+import {
+  readStoredVoiceModelId,
+  readVoiceDictationEnginePreference,
+  removeStoredVoiceModelId,
+  saveStoredVoiceModelId,
+  saveVoiceDictationEnginePreference,
+} from './settings-storage';
+import { summarizeVoiceAsrRow } from './settings-summary-model';
+import { useMicrophonePermission } from './use-microphone-permission';
+
+async function smokeTestVoiceModel(modelId: string): Promise<string> {
+  const [asset] = await Asset.loadAsync(voiceAsrTestClipAssetModule);
+  const fileUri = asset.localUri ?? asset.uri;
+  if (!fileUri) throw new Error('Bundled ASR test clip did not resolve to a file URI.');
+  const result = await smokeTestVoiceAsrModelFile(fileUri, modelId);
+  return formatVoiceAsrSmokeTestResult(result);
+}
+
+export interface UseVoiceSettingsControllerInput {
+  connected: boolean;
+  gatewayVoiceStt: GatewayVoiceSttCapability | null;
+}
+
+export function useVoiceSettingsController({
+  connected,
+  gatewayVoiceStt,
+}: UseVoiceSettingsControllerInput) {
+  const configuredVoiceModelId = getConfiguredSherpaAsrModelId();
+  const voiceModelSelectionLocked = Boolean(configuredVoiceModelId);
+  const [voiceDictationEngine, setVoiceDictationEngine] = useState<VoiceDictationEngine>(
+    DEFAULT_VOICE_DICTATION_ENGINE,
+  );
+  const [voiceEngineError, setVoiceEngineError] = useState<string | null>(null);
+  const [selectedVoiceModelId, setSelectedVoiceModelId] = useState(getPreferredVoiceAsrModelId);
+  const [voiceModelState, setVoiceModelState] = useState<VoiceAsrModelState | null>(null);
+  const [voiceRuntimeState, setVoiceRuntimeState] = useState<VoiceCopilotRuntimeState | null>(null);
+  const [isDownloadingVoiceModel, setIsDownloadingVoiceModel] = useState(false);
+  const [isResettingVoiceModel, setIsResettingVoiceModel] = useState(false);
+  const [isTestingVoiceAsr, setIsTestingVoiceAsr] = useState(false);
+  const [voiceModelMessage, setVoiceModelMessage] = useState<string | null>(null);
+  const [voiceModelMessageFailed, setVoiceModelMessageFailed] = useState(false);
+
+  const microphone = useMicrophonePermission();
+
+  const voiceRuntimePending = !voiceRuntimeState;
+  const voiceRuntimeUnavailable = voiceRuntimeState?.available === false;
+  const voiceModelActionBlocked =
+    isDownloadingVoiceModel ||
+    isResettingVoiceModel ||
+    isTestingVoiceAsr ||
+    voiceRuntimePending ||
+    voiceRuntimeUnavailable;
+  const selectedVoiceModel =
+    voiceModelState?.model ??
+    VOICE_ASR_MODELS.find((model) => model.id === selectedVoiceModelId) ??
+    VOICE_ASR_MODELS[0];
+  const voiceModelStatusLabel = voiceRuntimePending
+    ? 'checking'
+    : voiceRuntimeUnavailable
+      ? 'runtime unavailable'
+      : voiceModelState?.status === 'ready'
+        ? 'ready'
+        : voiceModelState?.status === 'downloading'
+          ? 'downloading'
+          : voiceModelState?.status === 'extracting'
+            ? 'extracting'
+            : voiceModelState?.status === 'incomplete'
+              ? 'incomplete'
+              : 'not downloaded';
+  const voiceModelStatusColor =
+    voiceModelState?.status === 'ready'
+      ? colors.statusOk
+      : voiceRuntimeUnavailable || voiceModelState?.status === 'incomplete'
+        ? colors.statusFail
+        : colors.statusWarn;
+  const showVoiceModelStatusDetail = Boolean(
+    voiceModelState &&
+    (voiceModelState.status !== 'ready' ||
+      voiceModelMessageFailed ||
+      isDownloadingVoiceModel ||
+      isResettingVoiceModel ||
+      isTestingVoiceAsr),
+  );
+
+  const gatewayVoiceSttStatus = useMemo(
+    () => formatGatewayVoiceSttStatus({ connected, gatewayVoiceStt }),
+    [connected, gatewayVoiceStt],
+  );
+
+  const voiceAsrSummary = useMemo(
+    () =>
+      summarizeVoiceAsrRow({
+        engine: voiceDictationEngine,
+        gatewayVoiceSttReady: gatewayVoiceSttStatus.ready,
+        voiceModelName: selectedVoiceModel.name,
+        voiceModelStatus: voiceModelState?.status ?? null,
+        voiceRuntimeAvailable: voiceRuntimeState?.available ?? null,
+        voiceRuntimePending,
+      }),
+    [
+      gatewayVoiceSttStatus.ready,
+      selectedVoiceModel.name,
+      voiceDictationEngine,
+      voiceModelState?.status,
+      voiceRuntimePending,
+      voiceRuntimeState?.available,
+    ],
+  );
+
+  const refreshVoiceModelState = useCallback(
+    async (modelId = selectedVoiceModelId) => {
+      try {
+        const state = await getVoiceAsrModelState(modelId);
+        setVoiceModelState(state);
+        setVoiceModelMessage(state.message);
+        setVoiceModelMessageFailed(state.status !== 'ready');
+      } catch (error) {
+        setVoiceModelMessage(
+          `Failed to inspect transcription model: ${formatSettingsError(error)}`,
+        );
+        setVoiceModelMessageFailed(true);
+      }
+    },
+    [selectedVoiceModelId],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void readVoiceDictationEnginePreference()
+      .then((engine) => {
+        if (active) {
+          setVoiceDictationEngine(engine);
+          setVoiceEngineError(null);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (active) {
+          setVoiceDictationEngine('device');
+          setVoiceEngineError(
+            `Could not load dictation engine preference; using On-device (${formatSettingsError(cause)}).`,
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSelectVoiceDictationEngine = async (engine: VoiceDictationEngine) => {
+    const previous = voiceDictationEngine;
+    setVoiceDictationEngine(engine);
+    setVoiceEngineError(null);
+    try {
+      await saveVoiceDictationEnginePreference(engine);
+    } catch (cause) {
+      setVoiceDictationEngine(previous);
+      setVoiceEngineError(
+        `Could not save dictation engine preference: ${formatSettingsError(cause)}`,
+      );
+    }
+  };
+
+  useEffect(() => {
+    let disposed = false;
+    getVoiceCopilotRuntimeState()
+      .then((state) => {
+        if (!disposed) setVoiceRuntimeState(state);
+      })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setVoiceRuntimeState({
+            available: false,
+            message: `Voice runtime check failed: ${formatSettingsError(error)}`,
+          });
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    readStoredVoiceModelId()
+      .then(async (storedModelId) => {
+        if (disposed || !storedModelId || configuredVoiceModelId) return;
+        const storedPreference = getStoredVoiceAsrModelPreference(storedModelId);
+        if (storedPreference.modelId) {
+          setSelectedVoiceModelId(storedPreference.modelId);
+          return;
+        }
+        if (storedPreference.shouldRemove) {
+          await removeStoredVoiceModelId();
+          if (!disposed) {
+            setVoiceModelMessage(storedPreference.message);
+            setVoiceModelMessageFailed(false);
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (!disposed) {
+          setVoiceModelMessage(
+            `Failed to load voice model preference: ${formatSettingsError(error)}`,
+          );
+          setVoiceModelMessageFailed(true);
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [configuredVoiceModelId]);
+
+  useEffect(() => {
+    void refreshVoiceModelState(selectedVoiceModelId);
+  }, [refreshVoiceModelState, selectedVoiceModelId]);
+
+  const handleSelectVoiceModel = async (modelId: string) => {
+    if (voiceModelSelectionLocked || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    try {
+      await saveStoredVoiceModelId(modelId);
+      setSelectedVoiceModelId(modelId);
+      setVoiceModelMessage(null);
+      setVoiceModelMessageFailed(false);
+    } catch (error) {
+      setVoiceModelMessage(`Failed to save voice model preference: ${formatSettingsError(error)}`);
+      setVoiceModelMessageFailed(true);
+    }
+  };
+
+  const handleDownloadVoiceModel = async () => {
+    if (isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (!voiceRuntimeState) {
+      setVoiceModelMessage('Checking Sherpa native runtime before downloading.');
+      setVoiceModelMessageFailed(true);
+      return;
+    }
+    if (!voiceRuntimeState.available) {
+      setVoiceModelMessage(voiceRuntimeState.message);
+      setVoiceModelMessageFailed(true);
+      return;
+    }
+    setIsDownloadingVoiceModel(true);
+    setVoiceModelMessageFailed(false);
+    try {
+      const state = await downloadVoiceAsrModel(selectedVoiceModelId, (nextState) => {
+        setVoiceModelState(nextState);
+        setVoiceModelMessage(nextState.message);
+      });
+      setVoiceModelState(state);
+      setVoiceModelMessage(`Testing ${state.model.name} with bundled voice clip…`);
+      const smokeTestSummary = await smokeTestVoiceModel(selectedVoiceModelId);
+      setVoiceModelMessage(`Download OK. Test ${smokeTestSummary}`);
+      setVoiceModelMessageFailed(false);
+    } catch (error) {
+      setVoiceModelMessage(`Model setup failed: ${formatSettingsError(error)}`);
+      setVoiceModelMessageFailed(true);
+    } finally {
+      setIsDownloadingVoiceModel(false);
+    }
+  };
+
+  const handleResetVoiceModel = async () => {
+    if (isDownloadingVoiceModel || isResettingVoiceModel || !voiceModelState) return;
+    setIsResettingVoiceModel(true);
+    setVoiceModelMessageFailed(false);
+    try {
+      const state = await resetVoiceAsrModel(selectedVoiceModelId);
+      setVoiceModelState(state);
+      setVoiceModelMessage(state.message);
+      setVoiceModelMessageFailed(state.status !== 'ready');
+    } catch (error) {
+      setVoiceModelMessage(`Reset failed: ${formatSettingsError(error)}`);
+      setVoiceModelMessageFailed(true);
+    } finally {
+      setIsResettingVoiceModel(false);
+    }
+  };
+
+  const handleTestVoiceModel = async () => {
+    if (isTestingVoiceAsr || isDownloadingVoiceModel || isResettingVoiceModel) return;
+    if (!voiceRuntimeState) {
+      setVoiceModelMessage('Checking Sherpa native runtime before testing.');
+      setVoiceModelMessageFailed(true);
+      return;
+    }
+    if (!voiceRuntimeState.available) {
+      setVoiceModelMessage(voiceRuntimeState.message);
+      setVoiceModelMessageFailed(true);
+      return;
+    }
+    setIsTestingVoiceAsr(true);
+    setVoiceModelMessageFailed(false);
+    setVoiceModelMessage(`Testing ${voiceModelState?.model.name ?? selectedVoiceModelId}…`);
+    try {
+      const smokeTestSummary = await smokeTestVoiceModel(selectedVoiceModelId);
+      setVoiceModelMessage(`Test OK: ${smokeTestSummary}`);
+      setVoiceModelMessageFailed(false);
+    } catch (error) {
+      setVoiceModelMessage(`Test failed: ${formatSettingsError(error)}`);
+      setVoiceModelMessageFailed(true);
+    } finally {
+      setIsTestingVoiceAsr(false);
+    }
+  };
+
+  const voiceSheetBodyProps: VoiceSettingsSheetBodyProps = {
+    selectedVoiceModel,
+    selectedVoiceModelId,
+    voiceModelState,
+    voiceRuntimeState,
+    voiceModelStatusLabel,
+    voiceModelStatusColor,
+    voiceModelSelectionLocked,
+    voiceRuntimePending,
+    voiceModelActionBlocked,
+    isDownloadingVoiceModel,
+    isResettingVoiceModel,
+    isTestingVoiceAsr,
+    showVoiceModelStatusDetail,
+    voiceModelMessage,
+    voiceModelMessageFailed,
+    microphoneTitle: microphone.microphoneSetupState.title,
+    microphoneBody: microphone.microphoneSetupState.body,
+    microphoneStatusLabel: microphone.microphoneStatusLabel,
+    microphoneStatusColor: microphone.microphoneStatusColor,
+    microphonePermissionMissing: microphone.microphonePermissionMissing,
+    microphoneAttentionColor: microphone.microphoneAttentionColor,
+    microphonePermissionMessage: microphone.microphonePermissionMessage,
+    microphonePermissionFailed: microphone.microphonePermissionFailed,
+    microphonePermissionActionLabel: microphone.microphonePermissionActionLabel,
+    isRequestingMicrophonePermission: microphone.isRequestingMicrophonePermission,
+    gatewayVoiceSttReady: gatewayVoiceSttStatus.ready,
+    gatewayVoiceSttLabel: gatewayVoiceSttStatus.label,
+    gatewayVoiceSttDetail: gatewayVoiceSttStatus.detail,
+    onRequestMicrophonePermission: microphone.onRequestMicrophonePermission,
+    onSelectVoiceModel: (modelId) => void handleSelectVoiceModel(modelId),
+    onDownloadVoiceModel: () => void handleDownloadVoiceModel(),
+    onTestVoiceModel: () => void handleTestVoiceModel(),
+    onResetVoiceModel: () => void handleResetVoiceModel(),
+  };
+
+  return {
+    voiceDictationEngine,
+    voiceEngineError,
+    gatewayVoiceSttStatus,
+    onSelectVoiceDictationEngine: (engine: VoiceDictationEngine) =>
+      void handleSelectVoiceDictationEngine(engine),
+    microphoneCardProps: {
+      visible: microphone.microphonePermissionMissing,
+      blocked: microphone.microphoneSetupState.blocked,
+      attentionColor: microphone.microphoneAttentionColor,
+      title: microphone.microphoneSetupState.title,
+      body: microphone.microphoneSetupState.body,
+      actionLabel: microphone.microphonePermissionActionLabel,
+      isRequesting: microphone.isRequestingMicrophonePermission,
+      onRequestPermission: microphone.onRequestMicrophonePermission,
+    },
+    voiceAsrRowSummary: voiceAsrSummary.label,
+    voiceSummaryTone: voiceAsrSummary.tone,
+    voiceSheetBodyProps,
+  };
+}

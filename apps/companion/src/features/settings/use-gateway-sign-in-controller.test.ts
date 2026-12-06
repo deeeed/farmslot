@@ -370,7 +370,7 @@ test('add-profile sign-in draft is bound to its target URL and cleared on URL ed
 
   // Verify Settings wires onPaired to clearAddProfileDraft.
   const settingsSource = readFileSync(
-    new URL('../../app/(tabs)/settings.tsx', import.meta.url),
+    new URL('./use-settings-gateway-controller.ts', import.meta.url),
     'utf8',
   );
   assert.match(settingsSource, /onPaired:\s*clearAddProfileDraft/);

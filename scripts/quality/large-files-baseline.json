@@ -170,7 +170,6 @@
     "apps/companion/scripts/agentic/view-sharing-identity-proof.mjs": 581,
     "apps/companion/src/app/(tabs)/fleet.tsx": 739,
     "apps/companion/src/app/(tabs)/runs.tsx": 2031,
-    "apps/companion/src/app/(tabs)/settings.tsx": 1447,
     "apps/companion/src/app/(tabs)/workers.tsx": 1446,
     "apps/companion/src/components/BacklogCreateForm.tsx": 594,
     "apps/companion/src/components/BeforeAfterPreview.tsx": 1314,
