@@ -5,11 +5,16 @@ import { PerformanceRecorder } from '@farmslot/protocol/performance';
 
 import {
   gatewayPerformance,
+  LARGE_RPC_RESPONSE_BYTES_THRESHOLD,
+  LARGE_RPC_RESPONSE_WARN_INTERVAL_MS,
   measureGatewayRequest,
   measureManagedOperation,
+  recordGatewayBroadcast,
   recordGatewayResponse,
   recordHostOperationExec,
   registerHostOperations,
+  resetLargeResponseWarningStateForTests,
+  startPerformanceSampling,
   withHostOperation,
 } from './performance.js';
 
@@ -199,4 +204,162 @@ test('a background IPC reply retains its initiating request attribution', async 
     .counters.find((row) => row.name === 'farmslot_exec_calls_total');
   assert.equal(counter?.labels.method, 'foreground');
   assert.equal(counter?.value, 2);
+});
+
+test('startPerformanceSampling records process memory and active WS client gauges', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const metrics = new PerformanceRecorder('gateway');
+  let activeClients = 3;
+  const stop = startPerformanceSampling(() => activeClients, metrics);
+  try {
+    t.mock.timers.tick(1000);
+    let snapshot = metrics.snapshot();
+    const rss = snapshot.gauges.find((row) => row.name === 'farmslot_process_rss_bytes')?.value;
+    const heap = snapshot.gauges.find(
+      (row) => row.name === 'farmslot_process_heap_used_bytes',
+    )?.value;
+    const clients = snapshot.gauges.find((row) => row.name === 'farmslot_ws_clients_active')?.value;
+    assert.ok(typeof rss === 'number' && rss > 0);
+    assert.ok(typeof heap === 'number' && heap > 0);
+    assert.equal(clients, 3);
+
+    activeClients = 5;
+    t.mock.timers.tick(1000);
+    snapshot = metrics.snapshot();
+    assert.equal(
+      snapshot.gauges.find((row) => row.name === 'farmslot_ws_clients_active')?.value,
+      5,
+    );
+  } finally {
+    stop();
+  }
+});
+
+test('startPerformanceSampling preserves backward compatibility when getActiveClients is omitted', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const metrics = new PerformanceRecorder('gateway');
+  const stop = startPerformanceSampling(undefined, metrics);
+  try {
+    t.mock.timers.tick(1000);
+    const snapshot = metrics.snapshot();
+    assert.ok(snapshot.gauges.some((row) => row.name === 'farmslot_process_rss_bytes'));
+    assert.ok(snapshot.gauges.some((row) => row.name === 'farmslot_process_heap_used_bytes'));
+    assert.equal(
+      snapshot.gauges.find((row) => row.name === 'farmslot_ws_clients_active'),
+      undefined,
+    );
+  } finally {
+    stop();
+  }
+});
+
+test('recordGatewayResponse emits rate-limited structured warning above 512 KiB', async (t) => {
+  resetLargeResponseWarningStateForTests();
+  const warnings: Array<{ prefix: string; payload: Record<string, unknown> }> = [];
+  t.mock.method(console, 'warn', (prefix: unknown, json: unknown) => {
+    if (prefix === '[performance] large RPC response' && typeof json === 'string') {
+      warnings.push({ prefix, payload: JSON.parse(json) as Record<string, unknown> });
+    }
+  });
+
+  const metrics = new PerformanceRecorder('gateway', {
+    methods: new Set(['run.get', 'fleet.status']),
+  });
+
+  await measureGatewayRequest(
+    'run.get',
+    async () => {
+      // Exactly at threshold should not warn.
+      recordGatewayResponse(LARGE_RPC_RESPONSE_BYTES_THRESHOLD, true, 1_000);
+    },
+    metrics,
+  );
+  assert.equal(warnings.length, 0);
+
+  // Over threshold warns immediately.
+  await measureGatewayRequest(
+    'run.get',
+    async () => {
+      recordGatewayResponse(LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 1024, true, 1_000);
+    },
+    metrics,
+  );
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(warnings[0]?.payload, {
+    method: 'run.get',
+    responseBytes: LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 1024,
+    ok: true,
+    thresholdBytes: LARGE_RPC_RESPONSE_BYTES_THRESHOLD,
+  });
+
+  // Within rate-limit window: suppressed for same method.
+  await measureGatewayRequest(
+    'run.get',
+    async () => {
+      recordGatewayResponse(LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 2048, false, 30_000);
+    },
+    metrics,
+  );
+  assert.equal(warnings.length, 1);
+
+  // Independent method still warns immediately.
+  await measureGatewayRequest(
+    'fleet.status',
+    async () => {
+      recordGatewayResponse(LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 4096, true, 30_000);
+    },
+    metrics,
+  );
+  assert.equal(warnings.length, 2);
+  assert.equal(warnings[1]?.payload.method, 'fleet.status');
+
+  // After rate-limit interval expires: same method warns again.
+  await measureGatewayRequest(
+    'run.get',
+    async () => {
+      recordGatewayResponse(
+        LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 8192,
+        false,
+        1_000 + LARGE_RPC_RESPONSE_WARN_INTERVAL_MS,
+      );
+    },
+    metrics,
+  );
+  assert.equal(warnings.length, 3);
+  assert.deepEqual(warnings[2]?.payload, {
+    method: 'run.get',
+    responseBytes: LARGE_RPC_RESPONSE_BYTES_THRESHOLD + 8192,
+    ok: false,
+    thresholdBytes: LARGE_RPC_RESPONSE_BYTES_THRESHOLD,
+  });
+});
+
+test('recordGatewayBroadcast tracks outbound frame counts and bytes per event', () => {
+  const metrics = new PerformanceRecorder('gateway');
+  recordGatewayBroadcast('fleet.updated', 4096, 1, metrics);
+  recordGatewayBroadcast('fleet.updated', 3072, 3, metrics);
+  recordGatewayBroadcast('fleet.updated', 999, 0, metrics);
+  recordGatewayBroadcast('custom.unregistered.event', 512, 1, metrics);
+
+  const counters = metrics.snapshot().counters;
+  assert.equal(
+    counters.find(
+      (row) =>
+        row.name === 'farmslot_ws_broadcast_frames_total' && row.labels.event === 'fleet.updated',
+    )?.value,
+    4,
+  );
+  assert.equal(
+    counters.find(
+      (row) =>
+        row.name === 'farmslot_ws_broadcast_bytes_total' && row.labels.event === 'fleet.updated',
+    )?.value,
+    7168,
+  );
+  assert.equal(
+    counters.find(
+      (row) => row.name === 'farmslot_ws_broadcast_frames_total' && row.labels.event === '_unknown',
+    )?.value,
+    1,
+  );
 });

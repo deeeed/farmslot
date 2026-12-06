@@ -22,8 +22,6 @@ import {
   type RequestFrame,
   type ResponseFrame,
   ReviewQaConfigurationError,
-  type Run,
-  type RunUpdatedPayload,
 } from '@farmslot/protocol';
 import {
   entitySyncRead,
@@ -78,6 +76,7 @@ import { workerSessionHistorySubscriptionKey } from './methods/worker-session-hi
 import { metroUnsubscribeAll } from './methods/workspace.js';
 import {
   measureGatewayRequest,
+  recordGatewayBroadcast,
   recordGatewayResponse,
   startPerformanceSampling,
 } from './observability/performance.js';
@@ -145,7 +144,7 @@ import { isGatewayOriginAllowed } from './security/origin.js';
 import { personSessionMethods, routePersonSessionMethod } from './security/person-sessions.js';
 import { principalOwnerGeneration } from './security/work-originator.js';
 import type { ClientState } from './server/client-state.js';
-import { eventFrameText } from './server/event-frame.js';
+import { eventFrameText, wirePayload, withoutHeldList } from './server/event-frame.js';
 import { forgetTerminalRedraws, routeMethod } from './server/route-method.js';
 import { currentSourceResourceChanges, noteRunEvent } from './sources/change-signal.js';
 import { handleAgentFsChanged, invalidateTaskProgressForMachine } from './tasks/watcher.js';
@@ -203,7 +202,7 @@ export function createWebSocketServer(
   authRuntime: GatewayAuthRuntime,
   options?: CreateWebSocketServerOptions,
 ): WebSocketServer {
-  const stopPerformance = startPerformanceSampling();
+  const stopPerformance = startPerformanceSampling(() => clients.size);
   httpServer.once('close', stopPerformance);
   activeAuthRuntime = authRuntime;
   installCredentialSessionInvalidation(authRuntime);
@@ -1205,27 +1204,6 @@ function sendEvent(ws: WebSocket, event: string, payload: unknown): void {
   ws.send(eventFrameText(event, wirePayload(event, payload), ++eventSeq));
 }
 
-/**
- * The payload as a connection receives it. `run.updated` goes out as a notice: the CLI's run
- * watch and recipe proofs read only its fields, and other clients reread the run. The gateway's
- * own observers keep the whole run, in-process.
- */
-function wirePayload(event: string, payload: unknown): unknown {
-  if (event !== Events.RUN_UPDATED) return payload;
-  const run = (payload as { run?: Run } | undefined)?.run;
-  if (!run) return payload;
-  const notice: RunUpdatedPayload = {
-    run: {
-      id: run.id,
-      project: run.project,
-      status: run.status,
-      slotId: run.slotId,
-      updatedAt: run.updatedAt,
-    },
-  };
-  return notice;
-}
-
 let resourcePublicationTail: Promise<void> = Promise.resolve();
 function broadcastResourceChanges(
   payload: import('@farmslot/protocol').ResourceChangedPayload,
@@ -1255,6 +1233,8 @@ async function deliverResourceChanges(
   }>,
 ): Promise<void> {
   if (!activeAuthRuntime) return;
+  let deliveredFrames = 0;
+  let totalBytes = 0;
   for (const { ws, state, authentication, clientKind } of recipients) {
     if (
       (only && ws !== only) ||
@@ -1294,7 +1274,10 @@ async function deliverResourceChanges(
         payload: { ...payload, changes },
         seq: ++eventSeq,
       };
-      ws.send(JSON.stringify(frame), (error) => {
+      const serialized = JSON.stringify(frame);
+      deliveredFrames++;
+      totalBytes += Buffer.byteLength(serialized);
+      ws.send(serialized, (error) => {
         // A failed notice cannot leave a live socket silently out of sync.
         if (error) ws.terminate();
       });
@@ -1305,25 +1288,8 @@ async function deliverResourceChanges(
       ws.close(1011, 'Resource synchronization requires reconnect');
     }
   }
-}
-
-/**
- * `fleet.updated` carries the whole fleet, which the CLI and the TUI render, and
- * `pr.list.updated` the whole PR list when it changed. A connection on entity sync holds those
- * rows already and uses the events only as notices: this is the frame it gets. Undefined for
- * every other event.
- */
-function withoutHeldList(frame: EventFrame): EventFrame | undefined {
-  if (frame.event === Events.FLEET_UPDATED) return { ...frame, payload: {} };
-  if (frame.event !== Events.PR_LIST_UPDATED) return undefined;
-  const payload: unknown = frame.payload;
-  return {
-    ...frame,
-    payload:
-      payload && typeof payload === 'object'
-        ? Object.fromEntries(Object.entries(payload).filter(([field]) => field !== 'prs'))
-        : payload,
-  };
+  if (deliveredFrames > 0)
+    recordGatewayBroadcast(Events.RESOURCE_CHANGED, totalBytes, deliveredFrames);
 }
 
 export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?: number): void {
@@ -1335,7 +1301,11 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
   const sent: EventFrame = { ...frame, payload: wirePayload(frame.event, frame.payload) };
   // Each variant is serialized once, and only when a connection receives it.
   let whole: string | undefined;
+  let wholeBytes = 0;
+  let wholeCount = 0;
   let notice: string | undefined;
+  let noticeBytes = 0;
+  let noticeCount = 0;
   const withoutList = withoutHeldList(sent);
   let authorizationFaultLogged = false;
   for (const [ws, state] of clients) {
@@ -1363,8 +1333,29 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
       continue;
     }
     if (!canReceive) continue;
-    if (withoutList && state.entitySync) ws.send((notice ??= JSON.stringify(withoutList)));
-    else ws.send((whole ??= JSON.stringify(sent)));
+    if (withoutList && state.entitySync) {
+      if (notice === undefined) {
+        notice = JSON.stringify(withoutList);
+        noticeBytes = Buffer.byteLength(notice);
+      }
+      ws.send(notice);
+      noticeCount++;
+    } else {
+      if (whole === undefined) {
+        whole = JSON.stringify(sent);
+        wholeBytes = Buffer.byteLength(whole);
+      }
+      ws.send(whole);
+      wholeCount++;
+    }
+  }
+  const totalFrames = wholeCount + noticeCount;
+  if (totalFrames > 0) {
+    recordGatewayBroadcast(
+      frame.event,
+      wholeCount * wholeBytes + noticeCount * noticeBytes,
+      totalFrames,
+    );
   }
 }
 

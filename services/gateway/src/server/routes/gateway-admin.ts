@@ -1,0 +1,143 @@
+// gateway-admin.ts — Gateway lifecycle, principals, credentials, pairing, sources, drop/clip routes
+
+import {
+  type CredentialIssueParams,
+  type CredentialListParams,
+  type CredentialRevokeParams,
+  type GatewayDoctorParams,
+  type GatewayStatusParams,
+  type GatewayUpdateParams,
+  Methods,
+  type PairingCandidatesParams,
+  type PairingCreateParams,
+  type PrincipalBindNativeOwnerParams,
+  type PrincipalCreateParams,
+  type PrincipalGrantParams,
+  type PrincipalRetireParams,
+  type PrincipalReuseRetiredIdParams,
+  type PrincipalRevokeRoleParams,
+  type SourcesPinParams,
+  type SourcesStatusParams,
+  type SourcesSyncParams,
+  type SourcesUnpinParams,
+} from '@farmslot/protocol';
+import { isClientPerformanceReport } from '@farmslot/protocol/performance';
+
+import { GatewayMethodError } from '../../core/method-error.js';
+import { pairingCandidates, pairingCreate } from '../../fleet/pairing.js';
+import { clipList, clipPush, dropList, dropPush } from '../../methods/clip.js';
+import { gatewayDoctor } from '../../methods/gateway-doctor.js';
+import { gatewayStatus } from '../../methods/gateway-status.js';
+import { gatewayUpdate } from '../../methods/gateway-update.js';
+import {
+  credentialIssue,
+  credentialList,
+  credentialRevoke,
+  principalBindNativeOwner,
+  principalCreate,
+  principalGrant,
+  principalList,
+  principalRetire,
+  principalReuseRetiredId,
+  principalRevokeRole,
+} from '../../methods/principal.js';
+import {
+  runnerModelCatalog,
+  runnerVisibleModelsGet,
+  runnerVisibleModelsSet,
+} from '../../methods/runner-models.js';
+import { sourcesPin, sourcesStatus, sourcesSync, sourcesUnpin } from '../../methods/sources.js';
+import { gatewayPerformance } from '../../observability/performance.js';
+import { farmslotRoot } from '../../projects/repo-root.js';
+import { upstreamObservers } from '../../resources/upstream-observers.js';
+import { authorizeGatewayMethod } from '../../security/authorization.js';
+
+import { type DomainRouteTable, sourceRpcCaller } from './types.js';
+
+async function handleNodeDeploy(p: unknown): Promise<unknown> {
+  const { machine } = p as { machine: string };
+  const { execFile } = await import('node:child_process');
+  const { resolve } = await import('node:path');
+  const scriptPath = resolve(farmslotRoot(), 'scripts/deploy-node.sh');
+  return new Promise((res) => {
+    execFile('bash', [scriptPath, machine], { timeout: 120_000 }, (err, stdout, stderr) => {
+      if (err) {
+        res({ machine, success: false, output: (stderr || '') + '\n' + (err.message || '') });
+      } else {
+        res({ machine, success: true, output: stdout });
+      }
+    });
+  });
+}
+
+export const gatewayAdminRoutes: DomainRouteTable = {
+  // Gateway self-status
+  [Methods.GATEWAY_UPDATE]: (p) => gatewayUpdate(p as GatewayUpdateParams),
+  [Methods.GATEWAY_STATUS]: (p, { state }) =>
+    gatewayStatus(p as GatewayStatusParams, {
+      legacyClientId: state.id,
+      legacyInterest: !upstreamObservers.manages(state, Methods.GATEWAY_STATUS),
+    }),
+  [Methods.GATEWAY_PERFORMANCE_GET]: () => gatewayPerformance.snapshot(),
+  [Methods.GATEWAY_PERFORMANCE_REPORT]: (_p, { authRuntime, method, rawParams, state }) => {
+    if (!isClientPerformanceReport(rawParams))
+      throw new GatewayMethodError('INVALID_PARAMS', 'Invalid performance report');
+    return gatewayPerformance.mergeReport(
+      authorizeGatewayMethod(authRuntime, state, method).id,
+      rawParams,
+    );
+  },
+  [Methods.GATEWAY_DOCTOR]: (p, { authRuntime }) =>
+    gatewayDoctor(p as GatewayDoctorParams, authRuntime),
+  [Methods.RUNNER_MODEL_CATALOG]: (p, { state }) =>
+    runnerModelCatalog(p, {
+      legacyInterest: !upstreamObservers.manages(state, Methods.RUNNER_MODEL_CATALOG),
+    }),
+  [Methods.RUNNER_VISIBLE_MODELS_GET]: (p) => runnerVisibleModelsGet(p),
+  [Methods.RUNNER_VISIBLE_MODELS_SET]: (p) => runnerVisibleModelsSet(p),
+  [Methods.DROP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
+    dropPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
+  [Methods.DROP_LIST]: () => dropList(),
+  [Methods.CLIP_PUSH]: (_p, { authRuntime, method, rawParams, state }) =>
+    clipPush(authorizeGatewayMethod(authRuntime, state, method), rawParams),
+  [Methods.CLIP_LIST]: () => clipList(),
+
+  // Principal and credential management
+  [Methods.PRINCIPAL_CREATE]: (p, { authRuntime }) =>
+    principalCreate(p as PrincipalCreateParams, authRuntime),
+  [Methods.PRINCIPAL_REUSE_RETIRED_ID]: (p, { authRuntime }) =>
+    principalReuseRetiredId(p as PrincipalReuseRetiredIdParams, authRuntime),
+  [Methods.PRINCIPAL_BIND_NATIVE_OWNER]: (p, { authRuntime }) =>
+    principalBindNativeOwner(p as PrincipalBindNativeOwnerParams, authRuntime),
+  [Methods.PRINCIPAL_LIST]: (_p, { authRuntime }) => principalList(authRuntime),
+  [Methods.PRINCIPAL_GRANT]: (p, { authRuntime }) =>
+    principalGrant(p as PrincipalGrantParams, authRuntime),
+  [Methods.PRINCIPAL_REVOKE_ROLE]: (p, { authRuntime }) =>
+    principalRevokeRole(p as PrincipalRevokeRoleParams, authRuntime),
+  [Methods.PRINCIPAL_RETIRE]: (p, { authRuntime }) =>
+    principalRetire(p as PrincipalRetireParams, authRuntime),
+  [Methods.CREDENTIAL_ISSUE]: (p, { authRuntime }) =>
+    credentialIssue(p as CredentialIssueParams, authRuntime),
+  [Methods.CREDENTIAL_LIST]: (p, { authRuntime }) =>
+    credentialList(p as CredentialListParams, authRuntime),
+  [Methods.CREDENTIAL_REVOKE]: (p, { authRuntime }) =>
+    credentialRevoke(p as CredentialRevokeParams, authRuntime),
+
+  // Pairing, node deploy, and sources
+  [Methods.PAIRING_CANDIDATES]: (p) => pairingCandidates(p as PairingCandidatesParams),
+  [Methods.PAIRING_CREATE]: (p, { authRuntime }) =>
+    pairingCreate(p as PairingCreateParams, authRuntime),
+  [Methods.NODE_DEPLOY]: (p) => handleNodeDeploy(p),
+  [Methods.SOURCES_STATUS]: async (p, { authRuntime, method, state }) => {
+    const caller = sourceRpcCaller(authRuntime, state, method);
+    const result = await sourcesStatus(p as SourcesStatusParams);
+    caller.authorize();
+    return result;
+  },
+  [Methods.SOURCES_SYNC]: (p, { authRuntime, method, state }) =>
+    sourcesSync(p as SourcesSyncParams, sourceRpcCaller(authRuntime, state, method)),
+  [Methods.SOURCES_PIN]: (p, { authRuntime, method, state }) =>
+    sourcesPin(p as SourcesPinParams, sourceRpcCaller(authRuntime, state, method)),
+  [Methods.SOURCES_UNPIN]: (p, { authRuntime, method, state }) =>
+    sourcesUnpin(p as SourcesUnpinParams, sourceRpcCaller(authRuntime, state, method)),
+};
