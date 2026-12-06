@@ -3,7 +3,11 @@ import test from 'node:test';
 
 import type { PendingDecision } from '@farmslot/protocol';
 
-import { NotificationTrayModel, type TrayItem } from './notification-tray-model.js';
+import {
+  MAX_RECENT_ACTIVITY,
+  NotificationTrayModel,
+  type TrayItem,
+} from './notification-tray-model.js';
 
 type DecisionNotice = Pick<
   PendingDecision,
@@ -95,4 +99,85 @@ test('slot conditions deduplicate without run metadata and distinct conditions s
   );
   assert.equal(model.items.length, 2);
   assert.equal(model.items[0]?.route, '#slot/slot-1');
+});
+
+test('recent activity ring buffer deduplicates by id, enforces max 25, tracks unread, and resets on owner change', () => {
+  const model = new NotificationTrayModel(() => {});
+  model.setOwner('owner-a');
+
+  // Wrong owner is ignored.
+  assert.equal(
+    model.pushActivity('owner-b', {
+      id: 'wrong-owner',
+      category: 'copilot',
+      title: 'Ignored',
+      body: 'Wrong owner',
+      route: '#copilot',
+    }),
+    false,
+  );
+  assert.equal(model.activity.length, 0);
+
+  // Deduplicates by id.
+  assert.equal(
+    model.pushActivity('owner-a', {
+      id: 'evt-1',
+      category: 'copilot',
+      title: 'Co-Pilot replied',
+      body: 'Summary ready',
+      route: '#copilot',
+      createdAt: 1000,
+    }),
+    true,
+  );
+  assert.equal(
+    model.pushActivity('owner-a', {
+      id: 'evt-1',
+      category: 'copilot',
+      title: 'Duplicate',
+      body: 'Should be ignored',
+      route: '#copilot',
+      createdAt: 2000,
+    }),
+    false,
+  );
+  assert.equal(model.activity.length, 1);
+  assert.equal(model.unreadCount, 1);
+
+  // Ring buffer caps at MAX_RECENT_ACTIVITY (25) keeping newest first.
+  for (let i = 2; i <= MAX_RECENT_ACTIVITY + 5; i += 1) {
+    model.pushActivity('owner-a', {
+      id: `evt-${i}`,
+      category: 'runCompleted',
+      title: `Run ${i} completed`,
+      body: `Details ${i}`,
+      route: `#run/run-${i}`,
+      createdAt: i * 1000,
+    });
+  }
+  assert.equal(model.activity.length, MAX_RECENT_ACTIVITY);
+  assert.equal(model.activity[0]?.id, `evt-${MAX_RECENT_ACTIVITY + 5}`);
+  assert.equal(model.unreadCount, MAX_RECENT_ACTIVITY);
+
+  model.markActivityRead(`evt-${MAX_RECENT_ACTIVITY + 5}`);
+  assert.equal(model.unreadCount, MAX_RECENT_ACTIVITY - 1);
+
+  model.markAllRead();
+  assert.equal(model.unreadCount, 0);
+
+  model.clearActivity();
+  assert.equal(model.activity.length, 0);
+
+  // Owner switch clears activity buffer.
+  model.pushActivity('owner-a', {
+    id: 'evt-before-switch',
+    category: 'runFailed',
+    title: 'Run failed',
+    body: 'Boom',
+    route: '#run/boom',
+  });
+  assert.equal(model.activity.length, 1);
+  model.setOwner('owner-b');
+  assert.equal(model.activity.length, 0);
+  assert.equal(model.unreadCount, 0);
 });

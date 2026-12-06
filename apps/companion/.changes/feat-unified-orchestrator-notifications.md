@@ -1,0 +1,1 @@
+- Upgrade Companion notifications with per-category routing, Watchlist-only focus mode, Snooze/DND pills, direct run/decision deep-linking for decision alerts, live Co-Pilot reply and interactive card notifications, and a dedicated Notifications Settings section with test alert delivery.

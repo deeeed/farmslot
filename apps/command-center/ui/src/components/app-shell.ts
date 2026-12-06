@@ -125,6 +125,7 @@ import {
   subscribe,
 } from '../state.js';
 import { copyTextToClipboard } from '../utils/clipboard.js';
+import { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
 import {
   FEATURE_FLAGS_CHANGED,
   type FeatureFlagsChangedDetail,
@@ -132,9 +133,11 @@ import {
 } from '../utils/feature-flags.js';
 import {
   isUpdateNoticeOpen,
+  publishActivityNotice,
   publishUpdateNotice,
   updateNoticeKey,
 } from '../utils/notification-tray.js';
+import { OPEN_COPILOT_OVERLAY_EVENT } from '../utils/notifications.js';
 import {
   listPinnedWorkspaces as listPinnedSlotPreferences,
   PINNED_SLOTS_CHANGED,
@@ -171,6 +174,7 @@ import {
   isCopilotOverlayShortcutKey,
   shouldShowCopilotOverlayTrigger,
 } from './chat/copilot-overlay-context.js';
+import { observeNativeConversationResource } from './chat/native-session-observation.js';
 import { runStatusColor } from './runs/run-utils.js';
 import {
   buildCommandPaletteItems,
@@ -327,6 +331,17 @@ export class FarmApp extends LitElement {
         : null;
     },
   );
+  private readonly copilotAlertTracker = new CopilotConversationAlertTracker();
+  private copilotAlertTargetKey = '';
+  private stopCopilotAlertStream?: () => void;
+  private readonly copilotAlertStatusQuery = new ResourceQueryController<CopilotStatusResult>(
+    this,
+    (state) => {
+      this.syncCopilotAlertSubscription(
+        this.copilotAlertStatusQuery.belongsToWorkspace ? state.data?.session : undefined,
+      );
+    },
+  );
   @state({ hasChanged: resourcePresentationChanged })
   private workerObservation: ResourceQueryState<TmuxWorkerListResult> = {
     status: 'loading',
@@ -450,11 +465,13 @@ export class FarmApp extends LitElement {
     window.addEventListener('pointermove', this.onSidebarResizeMove);
     window.addEventListener('pointerup', this.onSidebarResizeEnd);
     window.addEventListener('copilot-prompt-request', this.onCopilotPromptRequest as EventListener);
+    window.addEventListener(OPEN_COPILOT_OVERLAY_EVENT, this.onOpenCopilotOverlayEvent);
     window.addEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
     window.addEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
     this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
     this.bindWorkerInventory();
     this.bindPinnedNativeInventory();
+    this.bindCopilotAlertStatus();
     this.updateQuery.setQuery(resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS));
     this.syncState(getState());
     this.unsub = subscribe((s) => this.syncState(s));
@@ -463,6 +480,7 @@ export class FarmApp extends LitElement {
       this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
       this.bindWorkerInventory();
       this.bindPinnedNativeInventory();
+      this.bindCopilotAlertStatus();
       this.requestUpdate();
     });
     this.maybeOpenWhatsNew();
@@ -493,8 +511,10 @@ export class FarmApp extends LitElement {
       'copilot-prompt-request',
       this.onCopilotPromptRequest as EventListener,
     );
+    window.removeEventListener(OPEN_COPILOT_OVERLAY_EVENT, this.onOpenCopilotOverlayEvent);
     window.removeEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
     window.removeEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
+    this.stopCopilotAlertSubscription();
     clearInterval(this.workerAgeTimer);
     this.workerAgeTimer = undefined;
     this.workerReadDelay.clear();
@@ -512,15 +532,84 @@ export class FarmApp extends LitElement {
     this.bindPinnedNativeInventory();
   };
 
+  private onOpenCopilotOverlayEvent = () => {
+    if (this.featureFlags.copilotOverlay) {
+      this.setCopilotOverlayOpen(true);
+      return;
+    }
+    if (this.featureFlags.copilot) {
+      navigateHash('#copilot');
+    }
+  };
+
   private onFeatureFlagsChanged = (event: CustomEvent<FeatureFlagsChangedDetail>) => {
     this.featureFlags = event.detail?.flags ?? getFeatureFlags();
     if (!this.featureFlags.copilotOverlay && this.copilotOverlayOpen) {
       this.copilotOverlayOpen = false;
     }
+    this.bindCopilotAlertStatus();
     // Re-run the route guard: if the operator just disabled a surface while sitting
     // on its route, bounce them to fleet immediately, not on next nav.
     this.parseHash();
   };
+
+  private stopCopilotAlertSubscription(): void {
+    this.stopCopilotAlertStream?.();
+    this.stopCopilotAlertStream = undefined;
+    this.copilotAlertTargetKey = '';
+    this.copilotAlertTracker.reset();
+  }
+
+  private bindCopilotAlertStatus(): void {
+    if (this.shownWorkspaceAccess === 'farm' && this.featureFlags.copilot) {
+      this.copilotAlertStatusQuery.setQuery(
+        resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {}),
+      );
+      return;
+    }
+    this.copilotAlertStatusQuery.setQuery(undefined);
+    this.stopCopilotAlertSubscription();
+  }
+
+  private syncCopilotAlertSubscription(session?: CopilotRuntimeSession): void {
+    const target = session?.nativeSession;
+    if (
+      !target ||
+      !target.sessionId ||
+      !this.featureFlags.copilot ||
+      this.shownWorkspaceAccess !== 'farm'
+    ) {
+      this.stopCopilotAlertSubscription();
+      return;
+    }
+    const key = `${target.executionNodeId ?? 'local'}:${target.sessionId}`;
+    if (key === this.copilotAlertTargetKey && this.stopCopilotAlertStream) {
+      return;
+    }
+    this.stopCopilotAlertSubscription();
+    this.copilotAlertTargetKey = key;
+    this.stopCopilotAlertStream = observeNativeConversationResource(target, (convState) => {
+      if (!convState.data) return;
+      const alerts = this.copilotAlertTracker.observe(convState.data, convState.status === 'ready');
+      if (alerts.length === 0) return;
+      const viewingCopilot =
+        typeof document !== 'undefined' &&
+        document.hasFocus() &&
+        (this.route === 'copilot' || this.copilotOverlayOpen);
+      if (viewingCopilot) return;
+      const owner = getResourceWorkspaceKey();
+      for (const alert of alerts) {
+        publishActivityNotice(owner, {
+          id: alert.id,
+          category: 'copilot',
+          title: alert.title,
+          body: alert.body,
+          route: '#copilot',
+          openCopilotOverlay: true,
+        });
+      }
+    });
+  }
 
   private bindWorkerInventory(): void {
     const hasSlotOrRunPins = this.pinnedSlots.some((pin) => !('nativeSessionId' in pin));

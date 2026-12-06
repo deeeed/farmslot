@@ -8,6 +8,7 @@ import 'expo-dev-client';
 import { AppEnvironmentIndicator } from '../components/AppEnvironmentIndicator';
 import { AppUpdateBanner } from '../components/AppUpdateBanner';
 import { AppUpdatesMonitor } from '../components/AppUpdatesMonitor';
+import { CopilotNotificationMonitor } from '../components/CopilotNotificationMonitor';
 import { FallbackHeaderBack } from '../components/FallbackHeaderBack';
 import { GatewayConnectionIndicator } from '../components/GatewayConnectionIndicator';
 import { GlobalFilterCoordinator } from '../components/GlobalFilterCoordinator';
@@ -68,6 +69,7 @@ function CompanionRootLayout() {
   const hydrateWatchlist = useWatchlistStore((s) => s.hydrate);
   const hydrateFeatureFlags = useFeatureFlagsStore((s) => s.hydrate);
   const featureFlagsHydrated = useFeatureFlagsStore((s) => s.hydrated);
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const dropsEnabled = useFeatureFlagsStore((s) => s.flags.drops);
 
   useEffect(() => {
@@ -113,6 +115,7 @@ function CompanionRootLayout() {
           {access === 'farm' && !isStoreScreenshotMode ? (
             <>
               <PRPushRegistration />
+              {copilotEnabled ? <CopilotNotificationMonitor /> : null}
               <WhatsNewMonitor />
               {featureFlagsHydrated && dropsEnabled ? <ClipBanner /> : null}
               <ShareIntakeCoordinator />

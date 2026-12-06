@@ -1,8 +1,12 @@
-import type { GatewayUpdateStatus } from '@farmslot/protocol';
+import { type GatewayUpdateStatus, shouldDeliverNotification } from '@farmslot/protocol';
 import type { ResourceQuery, ResourceQueryState } from '@farmslot/protocol/client-cache';
 
-import { NotificationTrayModel, type TrayItem } from './notification-tray-model.js';
-import { notify } from './notifications.js';
+import {
+  type ActivityEventInput,
+  NotificationTrayModel,
+  type TrayItem,
+} from './notification-tray-model.js';
+import { getNotificationPreferences, notify } from './notifications.js';
 import { progressReadNotice } from './progress-read-status.js';
 import {
   heldDataIsSaved,
@@ -16,9 +20,50 @@ export const notificationTray = new NotificationTrayModel((item) =>
     tag: item.id,
     route: item.route,
     attention: true,
+    category: 'decisions',
     dedupe: false,
   }),
 );
+
+export interface PublishActivityOptions {
+  isWatched?: boolean;
+  notifySystem?: boolean;
+}
+
+/**
+ * Record an orchestrator event into the tray's Recent Activity ring buffer and
+ * fire an OS/sound alert when notification preferences allow delivery.
+ * When snoozed, the item is still captured quietly in Recent Activity so operators
+ * can review missed events without interrupting focus.
+ */
+export function publishActivityNotice(
+  owner: string | undefined,
+  event: ActivityEventInput,
+  options?: PublishActivityOptions,
+): boolean {
+  const preferences = getNotificationPreferences();
+  const decision = shouldDeliverNotification(preferences, {
+    category: event.category,
+    isWatched: options?.isWatched,
+  });
+  if (!decision.deliver && decision.reason !== 'snoozed') {
+    return false;
+  }
+  const added = notificationTray.pushActivity(owner, event);
+  if (!added) return false;
+  if (options?.notifySystem !== false && decision.deliver) {
+    notify(event.title, {
+      body: event.body,
+      tag: event.id,
+      route: event.openCopilotOverlay ? '#copilot-overlay' : event.route,
+      category: event.category,
+      isWatched: options?.isWatched,
+      dedupe: false,
+    });
+  }
+  return true;
+}
+
 const labels: Record<string, string> = {
   'run.list': 'Runs',
   'run.get': 'Run',

@@ -1,11 +1,12 @@
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
-import { AppState } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 
-import type { PendingDecision, Run } from '@farmslot/protocol';
+import { type PendingDecision, type Run, shouldDeliverNotification } from '@farmslot/protocol';
 
-import { useAttentionPrefsStore } from '../store/attention-prefs';
+import { selectNotificationPreferences, useAttentionPrefsStore } from '../store/attention-prefs';
+import { useWatchlistStore } from '../store/watchlist';
 
 import {
   monitorViolationBody,
@@ -19,17 +20,61 @@ let initialized = false;
 const MONITOR_NOTIFICATION_DEDUPE_MS = 10 * 60 * 1000;
 const recentMonitorNotificationAt = new Map<string, number>();
 const recentDecisionNotificationAt = new Map<string, number>();
-let currentAppState = AppState.currentState;
+const recentRunNotificationAt = new Map<string, number>();
+const recentCopilotNotificationAt = new Map<string, number>();
+let currentAppState: AppStateStatus | string = AppState.currentState ?? 'unknown';
+
+export interface CopilotReplyNotificationInput {
+  title: string;
+  body: string;
+  sessionId: string;
+  eventId?: string;
+  route?: string;
+}
+
+export interface TestNotificationDeliveryResult {
+  delivered: boolean;
+  permissionStatus: string;
+}
+
+function recordIfFresh(
+  bucket: Map<string, number>,
+  key: string,
+  windowMs: number,
+  now = Date.now(),
+): boolean {
+  const previous = bucket.get(key);
+  if (previous && now - previous < windowMs) return false;
+  bucket.set(key, now);
+  return true;
+}
 
 function shouldNotifyMonitorViolation(
   violation: NonNullable<ReturnType<typeof normalizeMonitorViolation>>,
   now = Date.now(),
 ): boolean {
-  const key = monitorViolationDedupeKey(violation);
-  const previous = recentMonitorNotificationAt.get(key);
-  if (previous && now - previous < MONITOR_NOTIFICATION_DEDUPE_MS) return false;
-  recentMonitorNotificationAt.set(key, now);
-  return true;
+  return recordIfFresh(
+    recentMonitorNotificationAt,
+    monitorViolationDedupeKey(violation),
+    MONITOR_NOTIFICATION_DEDUPE_MS,
+    now,
+  );
+}
+
+export function resetNotificationStateForTest(appState: AppStateStatus = 'background'): void {
+  recentMonitorNotificationAt.clear();
+  recentDecisionNotificationAt.clear();
+  recentRunNotificationAt.clear();
+  recentCopilotNotificationAt.clear();
+  currentAppState = appState;
+}
+
+export function decisionDeepLinkRoute(decision: PendingDecision): string {
+  const runId = decision.runMeta?.runId?.trim();
+  if (runId) {
+    return `/run/${encodeURIComponent(runId)}`;
+  }
+  return `/decision/${encodeURIComponent(decision.id)}`;
 }
 
 export async function initNotifications() {
@@ -58,18 +103,21 @@ export async function initNotifications() {
     const data = response.notification.request.content.data;
     // Remote PR notifications select their gateway profile in PRPushRegistration.
     if (data?.notificationId && data?.profileId) return;
-    if (data?.route) {
-      router.push(data.route as string);
+    if (typeof data?.route === 'string' && data.route) {
+      router.push(data.route);
     }
   });
 }
 
 export async function notifyDecision(decision: PendingDecision) {
-  const preferences = useAttentionPrefsStore.getState();
-  if (!preferences.enabled) return;
-  const previous = recentDecisionNotificationAt.get(decision.id);
-  if (previous && Date.now() - previous < MONITOR_NOTIFICATION_DEDUPE_MS) return;
-  recentDecisionNotificationAt.set(decision.id, Date.now());
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  const delivery = shouldDeliverNotification(preferences, { category: 'decisions' });
+  if (!delivery.deliver) return;
+
+  if (!recordIfFresh(recentDecisionNotificationAt, decision.id, MONITOR_NOTIFICATION_DEDUPE_MS)) {
+    return;
+  }
+
   if (preferences.haptics && currentAppState === 'active') {
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
   }
@@ -77,7 +125,7 @@ export async function notifyDecision(decision: PendingDecision) {
     content: {
       title: 'Decision Required',
       body: decision.title,
-      data: { route: '/(tabs)/inbox' },
+      data: { route: decisionDeepLinkRoute(decision) },
       sound: preferences.sound,
     },
     trigger: null,
@@ -86,8 +134,17 @@ export async function notifyDecision(decision: PendingDecision) {
 
 export async function notifyViolation(payload: MonitorViolationInput) {
   const violation = normalizeMonitorViolation(payload);
-  const preferences = useAttentionPrefsStore.getState();
-  if (!preferences.enabled || !violation || !shouldNotifyMonitorViolation(violation)) return;
+  if (!violation) return;
+
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  const watchlistItems = useWatchlistStore.getState().items;
+  const isWatched = watchlistItems.some((item) => item.slotId === violation.slotId);
+  const delivery = shouldDeliverNotification(preferences, {
+    category: 'violations',
+    isWatched,
+  });
+  if (!delivery.deliver || !shouldNotifyMonitorViolation(violation)) return;
+
   if (preferences.haptics && currentAppState === 'active') {
     await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
   }
@@ -97,22 +154,104 @@ export async function notifyViolation(payload: MonitorViolationInput) {
     content: {
       title: monitorViolationTitle(violation),
       body: monitorViolationBody(violation),
-      data: { route: `/slot/${violation.slotId}` },
+      data: { route: `/slot/${encodeURIComponent(violation.slotId)}` },
       sound: preferences.sound,
     },
     trigger: null,
   });
 }
 
-export async function notifyRunCompleted(run: Run) {
-  // Completion is informational, not an operator-attention alert. It keeps the
-  // existing notification behavior independently of decision/violation prefs.
+export type RunCompletionNotice = Pick<
+  Run,
+  'id' | 'flowType' | 'ticketOrPr' | 'status' | 'slotId'
+> & {
+  metrics?: Pick<Run['metrics'], 'outcome'>;
+};
+
+export async function notifyRunCompleted(run: RunCompletionNotice) {
+  const failed = run.status === 'failed';
+  const category = failed ? 'runFailed' : 'runCompleted';
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  const watchlistState = useWatchlistStore.getState();
+  const isWatched =
+    watchlistState.isRunWatched(run.id) ||
+    Boolean(run.slotId && watchlistState.items.some((item) => item.slotId === run.slotId));
+
+  const delivery = shouldDeliverNotification(preferences, {
+    category,
+    isWatched,
+  });
+  if (!delivery.deliver) return;
+
+  const dedupeKey = `${run.id}:${run.status}`;
+  if (!recordIfFresh(recentRunNotificationAt, dedupeKey, MONITOR_NOTIFICATION_DEDUPE_MS)) {
+    return;
+  }
+
+  if (preferences.haptics && currentAppState === 'active') {
+    await Haptics.notificationAsync(
+      failed ? Haptics.NotificationFeedbackType.Error : Haptics.NotificationFeedbackType.Success,
+    );
+  }
+
   await Notifications.scheduleNotificationAsync({
     content: {
-      title: 'Run Completed',
+      title: failed ? 'Run Failed' : 'Run Completed',
       body: `${run.flowType}: ${run.ticketOrPr} — ${run.metrics?.outcome ?? run.status}`,
-      data: { route: `/run/${run.id}` },
+      data: { route: `/run/${encodeURIComponent(run.id)}` },
+      sound: preferences.sound,
     },
     trigger: null,
   });
+}
+
+export async function notifyCopilotReply(input: CopilotReplyNotificationInput) {
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  const delivery = shouldDeliverNotification(preferences, { category: 'copilot' });
+  if (!delivery.deliver) return;
+
+  const dedupeKey = input.eventId || `${input.sessionId}:${input.title}:${input.body}`;
+  if (!recordIfFresh(recentCopilotNotificationAt, dedupeKey, MONITOR_NOTIFICATION_DEDUPE_MS)) {
+    return;
+  }
+
+  if (preferences.haptics && currentAppState === 'active') {
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: input.title,
+      body: input.body,
+      data: { route: input.route ?? '/(tabs)/copilot' },
+      sound: preferences.sound,
+    },
+    trigger: null,
+  });
+}
+
+export async function sendTestNotification(): Promise<TestNotificationDeliveryResult> {
+  const preferences = selectNotificationPreferences(useAttentionPrefsStore.getState());
+  if (preferences.haptics) {
+    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }
+
+  let permission = await Notifications.getPermissionsAsync();
+  if (permission.status !== 'granted') {
+    permission = await Notifications.requestPermissionsAsync();
+  }
+  if (permission.status !== 'granted') {
+    return { delivered: false, permissionStatus: permission.status };
+  }
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Farmslot Test Alert',
+      body: 'Companion notifications are active.',
+      data: { route: '/(tabs)/settings' },
+      sound: preferences.sound,
+    },
+    trigger: null,
+  });
+  return { delivered: true, permissionStatus: permission.status };
 }

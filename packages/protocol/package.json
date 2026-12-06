@@ -44,6 +44,11 @@
       "import": "./dist/feature-flags.js",
       "default": "./dist/feature-flags.js"
     },
+    "./notification-prefs": {
+      "types": "./dist/notification-prefs.d.ts",
+      "import": "./dist/notification-prefs.js",
+      "default": "./dist/notification-prefs.js"
+    },
     "./interactive-cards": {
       "types": "./dist/interactive-cards.d.ts",
       "import": "./dist/interactive-cards.js",

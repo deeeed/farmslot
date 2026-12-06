@@ -11,6 +11,8 @@ import type {
   ConfigProjectsResult,
   FeatureFlagOverrides,
   FeatureFlagsMap,
+  NotificationCategory,
+  NotificationPreferences,
   PoolConfig,
   ProjectConfig,
   ProjectLearningsDocument,
@@ -19,8 +21,11 @@ import type {
 } from '@farmslot/protocol';
 import {
   isFeatureFlagBlockedByDependency,
+  isNotificationSnoozed,
   listFeatureFlagsForSurface,
   Methods,
+  NOTIFICATION_CATEGORY_DEFINITIONS,
+  NOTIFICATION_SNOOZE_PRESETS,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -44,9 +49,15 @@ import {
 } from '../../utils/feature-flags.js';
 import { renderMarkdown } from '../../utils/markdown.js';
 import {
-  type AttentionAlertPreferences,
-  getAttentionAlertPreferences,
-  setAttentionAlertPreferences,
+  clearNotificationSnooze,
+  getNotificationPermissionState,
+  getNotificationPreferences,
+  NOTIFICATION_PREFERENCES_CHANGED,
+  type NotificationPermissionState,
+  requestPermission,
+  sendTestNotification,
+  setNotificationPreferences,
+  snoozeNotifications,
 } from '../../utils/notifications.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { gatewayMediaHtml } from '../shared/gateway-media-src.js';
@@ -113,7 +124,10 @@ export class ConfigPanel extends LitElement {
   @state() private _projectLearningsError = '';
   @state() private _featureFlags: FeatureFlagsMap = getFeatureFlags();
   @state() private _featureFlagOverrides: FeatureFlagOverrides = getFeatureFlagOverrides();
-  @state() private _attentionAlerts = getAttentionAlertPreferences();
+  @state() private _notificationPrefs: NotificationPreferences = getNotificationPreferences();
+  @state() private _notificationPermission: NotificationPermissionState =
+    getNotificationPermissionState();
+  @state() private _testNotificationStatus = '';
   @state() private _sidebarQuery = '';
 
   // Light DOM so Monaco CSS works
@@ -197,17 +211,51 @@ export class ConfigPanel extends LitElement {
     return `Saved projects, ${Math.max(0, Math.floor((Date.now() - state.observedAt) / 1000))}s old. Actions wait for a current read.`;
   }
   private _stateUnsub?: () => void;
+  private _snoozeTimer?: ReturnType<typeof setTimeout>;
+
+  private _syncSnoozeTimer(): void {
+    clearTimeout(this._snoozeTimer);
+    this._snoozeTimer = undefined;
+    if (
+      !isNotificationSnoozed(this._notificationPrefs) ||
+      this._notificationPrefs.snoozedUntilMs === null
+    ) {
+      return;
+    }
+    const remainingMs = Math.max(
+      250,
+      Math.min(this._notificationPrefs.snoozedUntilMs - Date.now() + 250, 60 * 60_000),
+    );
+    this._snoozeTimer = setTimeout(() => {
+      this._notificationPrefs = getNotificationPreferences();
+      this._syncSnoozeTimer();
+      this.requestUpdate();
+    }, remainingMs);
+  }
 
   private _onFeatureFlagsChanged = () => {
     this._featureFlags = getFeatureFlags();
     this._featureFlagOverrides = getFeatureFlagOverrides();
   };
 
+  private _onNotificationPreferencesChanged = () => {
+    this._notificationPrefs = getNotificationPreferences();
+    this._notificationPermission = getNotificationPermissionState();
+    this._syncSnoozeTimer();
+  };
+
   connectedCallback() {
     super.connectedCallback();
     this._featureFlags = getFeatureFlags();
     this._featureFlagOverrides = getFeatureFlagOverrides();
+    this._notificationPrefs = getNotificationPreferences();
+    this._notificationPermission = getNotificationPermissionState();
+    this._syncSnoozeTimer();
     window.addEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
+    window.addEventListener(
+      NOTIFICATION_PREFERENCES_CHANGED,
+      this._onNotificationPreferencesChanged,
+    );
     const s = getState();
     this._filters = s.globalFilters;
     this._fleetSlots = s.fleet?.slots ?? [];
@@ -222,7 +270,13 @@ export class ConfigPanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    clearTimeout(this._snoozeTimer);
+    this._snoozeTimer = undefined;
     window.removeEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
+    window.removeEventListener(
+      NOTIFICATION_PREFERENCES_CHANGED,
+      this._onNotificationPreferencesChanged,
+    );
     this._stateUnsub?.();
   }
 
@@ -1277,38 +1331,166 @@ export class ConfigPanel extends LitElement {
   }
 
   private renderSettingsContent() {
+    const prefs = this._notificationPrefs;
+    const snoozed = isNotificationSnoozed(prefs);
+    const snoozeUntilLabel =
+      snoozed && prefs.snoozedUntilMs !== null
+        ? new Date(prefs.snoozedUntilMs).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
+    const permission = this._notificationPermission;
+    const permissionLabel =
+      permission === 'granted'
+        ? 'Granted'
+        : permission === 'denied'
+          ? 'Blocked'
+          : permission === 'default'
+            ? 'Not enabled'
+            : 'Unsupported';
+    const permissionTone =
+      permission === 'granted' ? 'ok' : permission === 'denied' ? 'fail' : 'warn';
+
     return html`
-      <div class="cp-section">
-        <div class="cp-section-title">Attention alerts</div>
+      <div class="cp-section" data-testid="cc-settings-notifications">
+        <div class="cp-section-title cp-section-title--row">
+          <span>Notifications</span>
+          <div class="cp-notif-actions">
+            ${snoozed
+              ? html`
+                  <span
+                    class="cp-notif-pill cp-notif-pill--warn"
+                    data-testid="cc-notif-snooze-status"
+                  >
+                    Snoozed until ${snoozeUntilLabel}
+                  </span>
+                  <button
+                    type="button"
+                    class="cp-btn-sm"
+                    data-testid="cc-notif-resume"
+                    @click=${() => {
+                      this._notificationPrefs = clearNotificationSnooze();
+                    }}
+                  >
+                    Resume
+                  </button>
+                `
+              : html`
+                  <button
+                    type="button"
+                    class="cp-btn-sm"
+                    data-testid="cc-notif-snooze-1h"
+                    @click=${() => {
+                      const oneHour =
+                        NOTIFICATION_SNOOZE_PRESETS.find((p) => p.id === '1h')?.durationMs ??
+                        60 * 60 * 1000;
+                      this._notificationPrefs = snoozeNotifications(oneHour);
+                    }}
+                  >
+                    Snooze 1h
+                  </button>
+                `}
+          </div>
+        </div>
         <div class="cp-auto-card">
           <div class="cp-auto-card-head">
             <div>
-              <div class="cp-auto-title">Human action required</div>
+              <div class="cp-auto-title">Enable notifications</div>
               <div class="cp-auto-subtitle">
-                Alert this browser when a new decision or monitor violation needs operator action.
+                Master switch for sound, tray banners, and background browser notifications.
               </div>
             </div>
-            ${this.renderAttentionToggle('attentionEnabled', 'Enabled')}
+            ${this.renderNotificationCoreToggle('enabled', prefs.enabled ? 'Enabled' : 'Disabled')}
           </div>
           <div class="cp-auto-card-head">
             <div>
               <div class="cp-auto-title">Sound</div>
               <div class="cp-auto-subtitle">
-                Play a short two-tone alert even while this tab is focused.
+                Play a short two-tone alert chime when an enabled notification arrives.
               </div>
             </div>
-            ${this.renderAttentionToggle('sound', 'Sound')}
+            ${this.renderNotificationCoreToggle('sound', 'Sound')}
           </div>
           <div class="cp-auto-card-head">
             <div>
-              <div class="cp-auto-title">Background notifications</div>
+              <div class="cp-auto-title">Background OS notifications</div>
               <div class="cp-auto-subtitle">
-                Show all browser notifications, including dispatch completion, while Command Center
-                is in the background.
+                Show browser/OS notifications while Command Center is unfocused.
               </div>
             </div>
-            ${this.renderAttentionToggle('backgroundNotifications', 'Background')}
+            ${this.renderNotificationCoreToggle('backgroundNotifications', 'Background')}
           </div>
+          <div class="cp-auto-card-head">
+            <div>
+              <div class="cp-auto-title">Watchlist-only focus</div>
+              <div class="cp-auto-subtitle">
+                Only alert for pinned/watched runs and sessions. Decisions and Co-Pilot replies
+                still honor their category switches below.
+              </div>
+            </div>
+            ${this.renderNotificationCoreToggle('watchlistOnly', 'Watchlist only')}
+          </div>
+          <div class="cp-auto-card-head cp-notif-permission-row">
+            <div>
+              <div class="cp-auto-title cp-feature-title">
+                <span>Browser alerts permission</span>
+                <span
+                  class=${`cp-notif-pill cp-notif-pill--${permissionTone}`}
+                  data-testid="cc-notif-permission-badge"
+                >
+                  ${permissionLabel}
+                </span>
+              </div>
+              <div class="cp-auto-subtitle">
+                ${this._testNotificationStatus ||
+                (permission === 'denied'
+                  ? 'Notifications are blocked in your browser site settings.'
+                  : 'Test sound and desktop notification delivery in this browser.')}
+              </div>
+            </div>
+            <div class="cp-notif-actions">
+              ${permission === 'default'
+                ? html`
+                    <button
+                      type="button"
+                      class="cp-btn-sm cp-btn-sm--accent"
+                      data-testid="cc-notif-enable-browser"
+                      @click=${async () => {
+                        const granted = await requestPermission();
+                        this._notificationPermission = getNotificationPermissionState();
+                        this._testNotificationStatus = granted
+                          ? 'Browser alerts enabled.'
+                          : 'Browser alert permission was not granted.';
+                      }}
+                    >
+                      Enable browser alerts
+                    </button>
+                  `
+                : nothing}
+              <button
+                type="button"
+                class="cp-btn-sm"
+                data-testid="cc-notif-send-test"
+                @click=${async () => {
+                  const res = await sendTestNotification();
+                  this._notificationPermission = res.permission;
+                  this._testNotificationStatus =
+                    res.delivered === 'os'
+                      ? 'Test alert sent.'
+                      : res.delivered === 'sound-only'
+                        ? 'Played sound alert (enable browser alerts for OS popups).'
+                        : 'Browser Notification API unavailable in this environment.';
+                }}
+              >
+                Send test alert
+              </button>
+            </div>
+          </div>
+          <div class="cp-notif-group-label">Alert categories</div>
+          ${NOTIFICATION_CATEGORY_DEFINITIONS.map((def) =>
+            this.renderNotificationCategoryRow(def.id, def.label, def.description),
+          )}
         </div>
       </div>
       <div class="cp-section" data-testid="cc-settings-features">
@@ -1375,22 +1557,66 @@ export class ConfigPanel extends LitElement {
     `;
   }
 
-  private renderAttentionToggle(key: keyof AttentionAlertPreferences, label: string) {
-    return html`<label class="cp-switch-row">
+  private renderNotificationCoreToggle(
+    key: 'enabled' | 'sound' | 'backgroundNotifications' | 'watchlistOnly',
+    label: string,
+  ) {
+    const disabled = key !== 'enabled' && !this._notificationPrefs.enabled;
+    return html`<label class="cp-switch-row ${disabled ? 'is-disabled' : ''}">
       <input
         type="checkbox"
-        .checked=${this._attentionAlerts[key]}
-        ?disabled=${key !== 'attentionEnabled' && !this._attentionAlerts.attentionEnabled}
+        data-testid=${`cc-notif-toggle-${key}`}
+        .checked=${this._notificationPrefs[key]}
+        ?disabled=${disabled}
         @change=${(event: Event) => {
-          this._attentionAlerts = {
-            ...this._attentionAlerts,
-            [key]: (event.target as HTMLInputElement).checked,
-          };
-          setAttentionAlertPreferences(this._attentionAlerts);
+          const checked = (event.target as HTMLInputElement).checked;
+          this._notificationPrefs = setNotificationPreferences({
+            ...this._notificationPrefs,
+            [key]: checked,
+          });
         }}
       />
       ${label}
     </label>`;
+  }
+
+  private renderNotificationCategoryRow(
+    category: NotificationCategory,
+    label: string,
+    description: string,
+  ) {
+    const checked = this._notificationPrefs.categories[category];
+    const disabled = !this._notificationPrefs.enabled;
+    return html`
+      <div
+        class="cp-auto-card-head cp-feature-row ${disabled ? 'is-blocked' : ''}"
+        data-testid=${`cc-notif-category-row-${category}`}
+      >
+        <div>
+          <div class="cp-auto-title">${label}</div>
+          <div class="cp-auto-subtitle">${description}</div>
+        </div>
+        <label class="cp-switch-row ${disabled ? 'is-disabled' : ''}">
+          <input
+            type="checkbox"
+            data-testid=${`cc-notif-category-${category}`}
+            .checked=${checked}
+            ?disabled=${disabled}
+            @change=${(event: Event) => {
+              const nextChecked = (event.target as HTMLInputElement).checked;
+              this._notificationPrefs = setNotificationPreferences({
+                ...this._notificationPrefs,
+                categories: {
+                  ...this._notificationPrefs.categories,
+                  [category]: nextChecked,
+                },
+              });
+            }}
+          />
+          ${checked ? 'On' : 'Off'}
+        </label>
+      </div>
+    `;
   }
 
   private renderContent() {
