@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import type { NativeSessionInfo, NativeSessionLivenessSummary } from '@farmslot/protocol';
 import type { NativeContextFillMetrics, NativeWork } from '@farmslot/protocol/client-cache';
 
 import { triggerSelectionHaptic } from '../../../lib/haptics';
@@ -11,6 +11,7 @@ import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
 import { NativeContextFillPill } from './NativeContextMeterSheet';
+import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
 
 export interface NativeConversationHeaderProps {
@@ -18,6 +19,7 @@ export interface NativeConversationHeaderProps {
   transparentBackground: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
+  livenessSummary?: NativeSessionLivenessSummary | null;
   workerLabel: string | undefined;
   work: NativeWork | undefined;
   error: string;
@@ -39,6 +41,9 @@ export interface NativeConversationHeaderProps {
 }
 
 interface SelectedHeaderControlsProps {
+  connected: boolean;
+  sessionState: NativeSessionInfo['state'];
+  livenessSummary: NativeSessionLivenessSummary | null;
   displayMode: NativeDisplayMode;
   artifactCount: number;
   contextFill: NativeContextFillMetrics | null;
@@ -48,6 +53,9 @@ interface SelectedHeaderControlsProps {
 }
 
 function SelectedHeaderControls({
+  connected,
+  sessionState,
+  livenessSummary,
   displayMode,
   artifactCount,
   contextFill,
@@ -57,6 +65,9 @@ function SelectedHeaderControls({
 }: SelectedHeaderControlsProps) {
   return (
     <View style={styles.headerControlsRow}>
+      {connected && livenessSummary ? (
+        <NativeSessionLivenessPill state={sessionState} summary={livenessSummary} />
+      ) : null}
       <Pressable
         testID="companion-native-display-mode-toggle"
         accessibilityRole="button"
@@ -99,6 +110,7 @@ interface SelectedConversationHeaderProps {
   transparentBackground: boolean;
   connected: boolean;
   session: NativeSessionInfo | undefined;
+  livenessSummary?: NativeSessionLivenessSummary | null;
   workerLabel: string | undefined;
   work: NativeWork | undefined;
   error: string;
@@ -120,6 +132,7 @@ function SelectedConversationHeader({
   transparentBackground,
   connected,
   session,
+  livenessSummary,
   workerLabel,
   work,
   error,
@@ -203,6 +216,9 @@ function SelectedConversationHeader({
       </View>
       {session ? (
         <SelectedHeaderControls
+          connected={connected}
+          sessionState={session.state}
+          livenessSummary={livenessSummary ?? null}
           displayMode={displayMode}
           artifactCount={artifactCount}
           contextFill={contextFill}
@@ -242,6 +258,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   transparentBackground,
   connected,
   session,
+  livenessSummary,
   workerLabel,
   work,
   error,
@@ -283,6 +300,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           transparentBackground={transparentBackground}
           connected={connected}
           session={session}
+          livenessSummary={livenessSummary}
           workerLabel={workerLabel}
           work={work}
           error={error}

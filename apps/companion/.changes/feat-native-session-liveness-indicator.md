@@ -1,0 +1,1 @@
+- Render a live session liveness & staleness indicator pill (`native-conversation-liveness`) in Companion's native conversation header using `@farmslot/protocol`'s `summarizeNativeSessionLiveness` / `deriveNativeSessionLivenessFromSummary` and the shared `useSharedClock` 10-second cadence.

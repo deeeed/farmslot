@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  type NativeSessionLivenessSummary,
+  summarizeNativeSessionLiveness,
+} from '@farmslot/protocol';
+import {
   type NativeContextFillMetrics,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
@@ -25,6 +29,7 @@ export interface ConversationScreenMeta {
   artifactCount: number;
   artifacts: ConversationArtifactItem[];
   contextFill: NativeContextFillMetrics | null;
+  livenessSummary: NativeSessionLivenessSummary | null;
   readObservations: LabelledReadObservation[];
   openArtifacts: () => void;
   closeArtifacts: () => void;
@@ -85,6 +90,28 @@ export function useConversationScreenMeta(params: {
     return resolved;
   }, [vm.session, vm.events, cardSessionScope]);
 
+  const retainedLivenessRef = useRef<NativeSessionLivenessSummary | null>(null);
+  const lastEventAt = vm.historyObservation.data?.lastEventAt;
+  const livenessSummary = useMemo(() => {
+    const next = summarizeNativeSessionLiveness({
+      events: vm.events,
+      lastEventAt,
+    });
+    const prev = retainedLivenessRef.current;
+    if (
+      prev &&
+      next &&
+      Math.floor(prev.lastEventAtMs / 1000) === Math.floor(next.lastEventAtMs / 1000) &&
+      prev.lastEventSummary === next.lastEventSummary &&
+      prev.hasActiveTool === next.hasActiveTool &&
+      prev.activeToolName === next.activeToolName
+    ) {
+      return prev;
+    }
+    retainedLivenessRef.current = next;
+    return next;
+  }, [vm.events, lastEventAt]);
+
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -123,6 +150,7 @@ export function useConversationScreenMeta(params: {
     artifactCount,
     artifacts,
     contextFill,
+    livenessSummary,
     readObservations,
     openArtifacts,
     closeArtifacts,

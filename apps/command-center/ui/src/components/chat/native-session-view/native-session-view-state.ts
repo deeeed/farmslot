@@ -15,6 +15,7 @@ import type {
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionListResult,
+  NativeSessionLivenessSummary,
   NativeSessionReadResult,
   NativeSessionResponse,
   NativeSessionSendResult,
@@ -151,6 +152,11 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() invalidDelivery = false;
   revision = 0;
   timer?: ReturnType<typeof setTimeout>;
+  livenessSummaryCache?: {
+    events: readonly NativeSessionEvent[];
+    lastEventAt?: string;
+    summary: NativeSessionLivenessSummary | null;
+  };
   readUnavailableSince?: number;
   savedHistoryBoundary?: ReturnType<typeof setTimeout>;
   inventoryCurrent = false;

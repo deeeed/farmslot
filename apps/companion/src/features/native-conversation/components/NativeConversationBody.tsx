@@ -122,6 +122,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         transparentBackground={transparentBackground}
         connected={vm.connected}
         session={vm.session}
+        livenessSummary={meta.livenessSummary}
         workerLabel={vm.workerLabel}
         work={vm.work}
         error={vm.error}
