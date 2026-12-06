@@ -1,5 +1,6 @@
 import type { SlotHealth } from '@farmslot/protocol';
 
+import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 import type { PrepareProfileOption } from '../dispatch/dispatch-wizard-draft.js';
 
 export interface SlotPrepareOptionsState {
@@ -31,7 +32,7 @@ const PREFS_KEY_PREFIX = 'farmslot:slot-prepare-options:';
 export function loadSlotPreparePrefs(project: string): Partial<SlotPrepareOptionsState> {
   if (!project) return {};
   try {
-    const raw = localStorage.getItem(`${PREFS_KEY_PREFIX}${project}`);
+    const raw = safeLsGet(`${PREFS_KEY_PREFIX}${project}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Partial<SlotPrepareOptionsState>;
     return {
@@ -48,11 +49,7 @@ export function loadSlotPreparePrefs(project: string): Partial<SlotPrepareOption
 
 export function saveSlotPreparePrefs(project: string, state: SlotPrepareOptionsState): void {
   if (!project) return;
-  try {
-    localStorage.setItem(`${PREFS_KEY_PREFIX}${project}`, JSON.stringify(state));
-  } catch {
-    // Preference persistence is best-effort.
-  }
+  safeLsSet(`${PREFS_KEY_PREFIX}${project}`, JSON.stringify(state));
 }
 
 export function reconcilePrepareProfile(

@@ -50,6 +50,14 @@ import {
   listPinnedSlots,
   listPinnedWorkspaces,
 } from '../../utils/pinned-slots.js';
+import {
+  loadTerminalSplitPreferences,
+  saveTerminalNativePanes,
+  saveTerminalSplitPreferences,
+  saveTerminalTransportFilter,
+  saveTerminalWatchlist,
+  saveTerminalWorkerFilter,
+} from '../../utils/terminal-split-storage.js';
 import { hashParams, parseHashRoute } from '../../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -65,20 +73,13 @@ import {
   isFarmslotWatchEntry,
   isFarmslotWorker,
   isSessionsRoute,
-  isSessionTransportFilter,
-  isWorkerPaneFilter,
-  LAYOUT_KEY,
   layoutCapacity,
   type LayoutMode,
   NATIVE_PANES_FIELD,
-  NATIVE_PANES_KEY,
   nativeSessionHref,
   type NativeSessionPaneRef,
   nativeSessionSearchText,
   nativeSessionTitle,
-  parseNativeSessionPanes,
-  parseWatchItems,
-  parseWorkerRefs,
   parseWorkerRouteParam,
   partitionStandaloneNativeSessions,
   reconcileNativePanesFromUrl,
@@ -86,26 +87,20 @@ import {
   removeNativeSessionPane,
   resolveLocalGatewayMachine,
   resolveNativePaneHeaderInfo,
-  RUN_PANES_KEY,
   sameNativeSessionPane,
   selectActiveRunSlotIds,
   selectPinnedNativeSessionPanes,
   selectPinnedSlotIds,
   selectWatchlistTerminalRefs,
   selectWorkspaceRuns,
-  SESSION_TRANSPORT_FILTER_KEY,
   sessionsEmptyMessage,
   type SessionTransportFilter,
   shouldRenderWorkerTerminal,
   SHOW_CLOSED_NATIVE_FIELD,
-  STORAGE_KEY,
   type TerminalPane,
   toggleNativeSessionPane,
   watchEntryDescription,
   watchEntryTitle,
-  WORKER_FILTER_KEY,
-  WORKER_PANES_KEY,
-  WORKER_WATCHLIST_KEY,
   workerDescription,
   type WorkerPaneFilter,
   workerTitle,
@@ -175,7 +170,7 @@ export class TerminalSplitView extends LitElement {
           }
           if (changed) {
             this._selectedNativeSessions = next;
-            localStorage.setItem(NATIVE_PANES_KEY, JSON.stringify(next));
+            saveTerminalNativePanes(next);
             if (this.isConnected) this._syncNativeAndCopilotQueries();
           }
           return changed;
@@ -275,7 +270,7 @@ export class TerminalSplitView extends LitElement {
           this._workerWatchItems,
           state.data.workers,
         ).map((entry) => entry.item);
-        localStorage.setItem(WORKER_WATCHLIST_KEY, JSON.stringify(this._workerWatchItems));
+        saveTerminalWatchlist(this._workerWatchItems);
       }
       if (state.data && state.status !== 'ready' && !this._workerAgeTimer)
         this._workerAgeTimer = setInterval(() => this.requestUpdate(), 60_000);
@@ -802,59 +797,33 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _loadSaved() {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) this._selectedSlots = parsed;
-      }
-      const savedRuns: unknown = JSON.parse(localStorage.getItem(RUN_PANES_KEY) ?? '[]');
-      this._selectedRuns = Array.isArray(savedRuns)
-        ? savedRuns.filter((id): id is string => typeof id === 'string' && id.length > 0)
-        : [];
-      this._selectedWorkers = parseWorkerRefs(localStorage.getItem(WORKER_PANES_KEY));
-      if (!this._nativePanesRestoredFromUrl) {
-        this._selectedNativeSessions = parseNativeSessionPanes(
-          localStorage.getItem(NATIVE_PANES_KEY),
+    const loaded = loadTerminalSplitPreferences({
+      includeNativePanes: !this._nativePanesRestoredFromUrl,
+    });
+    if (loaded.selectedSlots !== undefined) this._selectedSlots = loaded.selectedSlots;
+    this._selectedRuns = loaded.selectedRuns;
+    this._selectedWorkers = loaded.selectedWorkers;
+    if (loaded.selectedNativeSessions !== undefined) {
+      this._selectedNativeSessions = loaded.selectedNativeSessions;
+      if (
+        !loaded.reset &&
+        !this._nativePanesRestoredFromUrl &&
+        this._selectedNativeSessions.length > 0 &&
+        this._isOnSessionsRoute()
+      ) {
+        browserViewState.set(
+          NATIVE_PANES_FIELD,
+          this._selectedNativeSessions.map(encodeNativePaneUrlEntry),
+          'replace',
         );
-        if (this._selectedNativeSessions.length > 0 && this._isOnSessionsRoute()) {
-          browserViewState.set(
-            NATIVE_PANES_FIELD,
-            this._selectedNativeSessions.map(encodeNativePaneUrlEntry),
-            'replace',
-          );
-        }
       }
-      this._workerWatchItems = parseWatchItems(localStorage.getItem(WORKER_WATCHLIST_KEY));
-      const workerFilter = localStorage.getItem(WORKER_FILTER_KEY);
-      if (isWorkerPaneFilter(workerFilter)) this._workerPaneFilter = workerFilter;
-      const transportFilter = localStorage.getItem(SESSION_TRANSPORT_FILTER_KEY);
-      if (isSessionTransportFilter(transportFilter)) this._transportFilter = transportFilter;
-      const layout = localStorage.getItem(LAYOUT_KEY);
-      const validLayouts: LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
-      if (validLayouts.includes(layout as LayoutMode)) {
-        this._layout = layout as LayoutMode;
-      }
-      if (this._selectedNativeSessions.length > 0) {
-        this._layout = ensureLayoutFitsPanes(this._layout, this._selectedNativeSessions.length);
-      }
-    } catch (err) {
-      // Local terminal layout preferences are recoverable. Clear only the
-      // terminal preferences so a corrupt browser cache cannot break the page.
-      console.warn('[terminal-split-view] resetting corrupt local terminal preferences', err);
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(RUN_PANES_KEY);
-      this._selectedRuns = [];
-      localStorage.removeItem(WORKER_PANES_KEY);
-      localStorage.removeItem(NATIVE_PANES_KEY);
-      localStorage.removeItem(WORKER_WATCHLIST_KEY);
-      localStorage.removeItem(WORKER_FILTER_KEY);
-      localStorage.removeItem(SESSION_TRANSPORT_FILTER_KEY);
-      this._selectedSlots = [];
-      this._selectedWorkers = [];
-      this._selectedNativeSessions = [];
-      this._workerWatchItems = [];
-      this._transportFilter = 'all';
+    }
+    this._workerWatchItems = loaded.workerWatchItems;
+    if (loaded.workerPaneFilter !== undefined) this._workerPaneFilter = loaded.workerPaneFilter;
+    if (loaded.transportFilter !== undefined) this._transportFilter = loaded.transportFilter;
+    if (loaded.layout !== undefined) this._layout = loaded.layout;
+    if (!loaded.reset && this._selectedNativeSessions.length > 0) {
+      this._layout = ensureLayoutFitsPanes(this._layout, this._selectedNativeSessions.length);
     }
   }
 
@@ -879,18 +848,20 @@ export class TerminalSplitView extends LitElement {
   }
 
   private _save() {
-    localStorage.setItem(RUN_PANES_KEY, JSON.stringify(this._selectedRuns));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this._selectedSlots));
-    localStorage.setItem(WORKER_PANES_KEY, JSON.stringify(this._selectedWorkers));
-    localStorage.setItem(NATIVE_PANES_KEY, JSON.stringify(this._selectedNativeSessions));
-    localStorage.setItem(LAYOUT_KEY, this._layout);
-    localStorage.setItem(WORKER_FILTER_KEY, this._workerPaneFilter);
-    localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, this._transportFilter);
+    saveTerminalSplitPreferences({
+      selectedRuns: this._selectedRuns,
+      selectedSlots: this._selectedSlots,
+      selectedWorkers: this._selectedWorkers,
+      selectedNativeSessions: this._selectedNativeSessions,
+      layout: this._layout,
+      workerPaneFilter: this._workerPaneFilter,
+      transportFilter: this._transportFilter,
+    });
   }
 
   private _saveWatchItems(items: TmuxWorkerWatchItem[]) {
     this._workerWatchItems = items;
-    localStorage.setItem(WORKER_WATCHLIST_KEY, JSON.stringify(items));
+    saveTerminalWatchlist(items);
   }
 
   private _syncRuns(state: AppState): void {
@@ -1201,12 +1172,12 @@ export class TerminalSplitView extends LitElement {
 
   private _setWorkerPaneFilter(filter: WorkerPaneFilter) {
     this._workerPaneFilter = filter;
-    localStorage.setItem(WORKER_FILTER_KEY, filter);
+    saveTerminalWorkerFilter(filter);
   }
 
   private _setTransportFilter(filter: SessionTransportFilter) {
     this._transportFilter = filter;
-    localStorage.setItem(SESSION_TRANSPORT_FILTER_KEY, filter);
+    saveTerminalTransportFilter(filter);
     this._syncNativeAndCopilotQueries();
   }
 

@@ -1,3 +1,5 @@
+import { safeLsGet, safeLsRemove, safeLsSet } from '../../utils/storage.js';
+
 const LEGACY_LAYOUT_KEY = 'farmslot:slot-view-layout';
 const LAYOUT_PREFS_KEY = 'farmslot:slot-view-prefs:v2';
 
@@ -16,11 +18,10 @@ export interface LayoutPrefs {
 }
 
 export function loadLayout(): Partial<LayoutPrefs> {
-  if (typeof localStorage === 'undefined') return {};
   try {
-    const current = localStorage.getItem(LAYOUT_PREFS_KEY);
+    const current = safeLsGet(LAYOUT_PREFS_KEY);
     if (current) return JSON.parse(current);
-    const legacyRaw = localStorage.getItem(LEGACY_LAYOUT_KEY);
+    const legacyRaw = safeLsGet(LEGACY_LAYOUT_KEY);
     if (!legacyRaw) return {};
     const legacy = JSON.parse(legacyRaw) as Partial<LayoutPrefs> & Record<string, unknown>;
     const migrated: Partial<LayoutPrefs> = {
@@ -46,8 +47,9 @@ export function loadLayout(): Partial<LayoutPrefs> {
         ? { selectedAgentContextIds: legacy.selectedAgentContextIds as Record<string, string> }
         : {}),
     };
-    localStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(migrated));
-    localStorage.removeItem(LEGACY_LAYOUT_KEY);
+    if (safeLsSet(LAYOUT_PREFS_KEY, JSON.stringify(migrated))) {
+      safeLsRemove(LEGACY_LAYOUT_KEY);
+    }
     return migrated;
   } catch (err) {
     // Layout preferences are user-local cache data; malformed legacy values should not block the slot view.
@@ -60,5 +62,5 @@ export function loadLayout(): Partial<LayoutPrefs> {
 }
 
 export function saveLayout(prefs: LayoutPrefs) {
-  localStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(prefs));
+  safeLsSet(LAYOUT_PREFS_KEY, JSON.stringify(prefs));
 }

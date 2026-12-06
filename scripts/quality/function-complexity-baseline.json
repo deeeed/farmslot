@@ -902,7 +902,7 @@
       "complexity": 27
     },
     "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen": {
-      "lines": 650,
+      "lines": 641,
       "complexity": 17
     },
     "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen.cb:useCallback#17": {

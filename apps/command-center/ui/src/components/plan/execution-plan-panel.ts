@@ -35,6 +35,7 @@ import {
   subscribe,
 } from '../../state.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 import { navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -53,19 +54,11 @@ import {
 } from './execution-plan-model.js';
 
 function readStoredAfkMode(): boolean {
-  try {
-    return parseAfkModePreference(localStorage.getItem(AFK_MODE_STORAGE_KEY));
-  } catch {
-    return false;
-  }
+  return parseAfkModePreference(safeLsGet(AFK_MODE_STORAGE_KEY));
 }
 
 function writeStoredAfkMode(enabled: boolean): void {
-  try {
-    localStorage.setItem(AFK_MODE_STORAGE_KEY, serializeAfkModePreference(enabled));
-  } catch {
-    // Ignore storage unavailability in private browsing or test sandboxes.
-  }
+  safeLsSet(AFK_MODE_STORAGE_KEY, serializeAfkModePreference(enabled));
 }
 
 @customElement('execution-plan-panel')

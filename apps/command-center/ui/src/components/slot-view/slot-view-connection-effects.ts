@@ -3,12 +3,12 @@ import { Events } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
 import { getState, subscribe } from '../../state.js';
+import { readPreferredEditor } from '../../utils/ui-preferences-storage.js';
 import { activeSlotPrepare, subscribeSlotPrepareTracker } from '../shared/slot-prepare-tracker.js';
 
 import type { SlotView } from './slot-view.js';
 import { refreshSlotViewDrafts } from './slot-view-edit-effects.js';
 import { loadLayout } from './slot-view-layout.js';
-import { EDITOR_PREF_KEY, type EditorId, EDITORS } from './slot-view-model.js';
 import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-effects.js';
 import {
   connectSlotViewLayoutObserver,
@@ -26,8 +26,8 @@ export function connectSlotView(view: SlotView): void {
   // _syncUrlState call (run-refresh, recipe-runs refresh, etc.) sees the
   // correct internal state and doesn't need a URL fallback to survive.
   view._restoreHistoryFromUrl();
-  const saved = localStorage.getItem(EDITOR_PREF_KEY);
-  if (saved && EDITORS.some((editor) => editor.id === saved)) view._editor = saved as EditorId;
+  const saved = readPreferredEditor();
+  if (saved) view._editor = saved;
 
   restoreSlotViewLayout(view);
   // A pinned run's drawer is already known before any run/recipe read finishes.

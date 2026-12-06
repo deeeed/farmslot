@@ -1,6 +1,40 @@
-// Safe localStorage accessors. Sandboxed/private-mode browsers can expose
-// the global but throw on access — call sites need to degrade to defaults
-// rather than crash app bootstrap or lifecycle hooks.
+// Browser localStorage accessors. Sandboxed/private-mode browsers can expose
+// the global (or even throw on property access) — call sites that want
+// best-effort persistence use safeLs* helpers, while callers that explicitly
+// report or recover from storage failures use browserLocalStorage.
+
+export interface BrowserStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function requireLocalStorage(): Storage {
+  if (typeof localStorage === 'undefined') {
+    throw new Error('Browser localStorage is unavailable.');
+  }
+  return localStorage;
+}
+
+export function getBrowserLocalStorage(): BrowserStorageLike | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export const browserLocalStorage: BrowserStorageLike = {
+  getItem(key: string): string | null {
+    return requireLocalStorage().getItem(key);
+  },
+  setItem(key: string, value: string): void {
+    requireLocalStorage().setItem(key, value);
+  },
+  removeItem(key: string): void {
+    requireLocalStorage().removeItem(key);
+  },
+};
 
 export function safeLsGet(key: string): string | null {
   try {
@@ -21,11 +55,12 @@ export function safeLsSet(key: string, value: string): boolean {
   }
 }
 
-export function safeLsRemove(key: string): void {
+export function safeLsRemove(key: string): boolean {
   try {
-    if (typeof localStorage === 'undefined') return;
+    if (typeof localStorage === 'undefined') return false;
     localStorage.removeItem(key);
+    return true;
   } catch {
-    /* sandboxed — already lost, nothing to clean up */
+    return false;
   }
 }

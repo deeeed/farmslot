@@ -1,0 +1,1 @@
+- Route all remaining direct `localStorage` accesses across 11 UI components through typed `utils/storage.ts`, `utils/ui-preferences-storage.ts`, and `utils/terminal-split-storage.ts` helpers, driving `cc-component-no-direct-browser-globals` layer-boundary violations from 50 to 0 and removing 3 empty-catch swallowed-exception entries.

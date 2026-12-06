@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FlashListRef } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -57,6 +56,7 @@ import {
   shouldObserveNativeSessions,
   type WorkerPaneFilter,
 } from '../../lib/sessions-screen';
+import { loadTerminalWatchlist, saveTerminalWatchlist } from '../../lib/terminal-watchlist-storage';
 import { colors, fonts, radii, spacing, tabularNums } from '../../lib/theme';
 import {
   buildTmuxWorkerRows,
@@ -85,24 +85,7 @@ import {
   type WatchlistDestinationHref,
 } from '../../store/watchlist-model';
 
-const TERMINAL_WATCHLIST_STORAGE_KEY = 'farmslot:terminal-watchlist:v1';
 const EMPTY_NATIVE_SESSIONS: readonly NativeSessionInfo[] = [];
-
-function parseWatchItems(raw: string | null): TmuxWorkerWatchItem[] {
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
-    (item): item is TmuxWorkerWatchItem =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof (item as TmuxWorkerWatchItem).id === 'string' &&
-      typeof (item as TmuxWorkerWatchItem).nodeId === 'string' &&
-      typeof (item as TmuxWorkerWatchItem).target === 'string' &&
-      typeof (item as TmuxWorkerWatchItem).ref?.nodeId === 'string' &&
-      typeof (item as TmuxWorkerWatchItem).ref?.target === 'string',
-  );
-}
 
 function isFarmslotWorker(worker: TmuxWorkerSummary): boolean {
   return Boolean(worker.linkedSlotId || worker.linkedRunId || worker.linkedFamilyId);
@@ -564,7 +547,7 @@ function WorkersScreen() {
   const watchItemsRef = useRef<TmuxWorkerWatchItem[]>([]);
 
   const saveWatchItems = useCallback((next: TmuxWorkerWatchItem[]) => {
-    void AsyncStorage.setItem(TERMINAL_WATCHLIST_STORAGE_KEY, JSON.stringify(next)).catch((err) => {
+    void saveTerminalWatchlist(next).catch((err) => {
       setError(
         `Failed to save terminal watchlist: ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -581,16 +564,7 @@ function WorkersScreen() {
   );
 
   const loadWatchItems = useCallback(async (): Promise<TmuxWorkerWatchItem[]> => {
-    try {
-      const loaded = parseWatchItems(await AsyncStorage.getItem(TERMINAL_WATCHLIST_STORAGE_KEY));
-      return loaded;
-    } catch (err) {
-      // A corrupt local watchlist is recoverable: reset only this local cache so
-      // the terminal page can still load and the operator can rebuild the list.
-      console.warn('[terminals] resetting corrupt local watchlist', err);
-      await AsyncStorage.removeItem(TERMINAL_WATCHLIST_STORAGE_KEY);
-      return [];
-    }
+    return loadTerminalWatchlist();
   }, []);
 
   const toggleSession = useCallback((sessionKey: string) => {

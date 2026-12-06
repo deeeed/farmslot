@@ -1,5 +1,7 @@
 import type { PRProjectCatalog, PRTeamConfig, PRTriggerRuleConfig } from '@farmslot/protocol';
 
+import { browserLocalStorage } from '../../utils/storage.js';
+
 export interface PRTeamEditorDraft {
   config: PRTeamConfig;
   sections: string[];
@@ -77,6 +79,18 @@ export function writePRDraft(
 }
 export function removePRDraft(storage: Pick<Storage, 'removeItem'>, scope: string, id: string) {
   storage.removeItem(key(scope, id));
+}
+
+export function readBrowserPRDraft(scope: string, id: string): PRStoredDraft | null {
+  return readPRDraft(browserLocalStorage, scope, id);
+}
+
+export function writeBrowserPRDraft(scope: string, id: string, value: PRStoredDraft) {
+  writePRDraft(browserLocalStorage, scope, id, value);
+}
+
+export function removeBrowserPRDraft(scope: string, id: string) {
+  removePRDraft(browserLocalStorage, scope, id);
 }
 
 export function createPRDraftId(): string {
