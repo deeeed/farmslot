@@ -1,0 +1,1 @@
+- Keep `resolveAdbBinary` and `androidPlatformToolsDirs` aligned with `@farmslot/gateway` (handling Windows `adb.exe` / `LOCALAPPDATA`, blank `ANDROID_HOME`/`ANDROID_SDK_ROOT` values, platform-specific default system bin directories, and optional `systemBinDirs` override).
