@@ -3025,34 +3025,6 @@
       "lines": 155,
       "complexity": 30
     },
-    "packages/run-bundle/src/retained.ts::archiveRunBundleMediaLockedUntimed": {
-      "lines": 176,
-      "complexity": 43
-    },
-    "packages/run-bundle/src/retained.ts::completeRetainedPayloadsUntimed": {
-      "lines": 189,
-      "complexity": 20
-    },
-    "packages/run-bundle/src/retained.ts::materializeRunBundle": {
-      "lines": 424,
-      "complexity": 7
-    },
-    "packages/run-bundle/src/retained.ts::materializeRunBundle.cb:withBundleLock#2": {
-      "lines": 341,
-      "complexity": 67
-    },
-    "packages/run-bundle/src/retained.ts::openRunBundleStore": {
-      "lines": 95,
-      "complexity": 33
-    },
-    "packages/run-bundle/src/retained.ts::readRetainedRunBundle.resolveEntry": {
-      "lines": 71,
-      "complexity": 26
-    },
-    "packages/run-bundle/src/retained.ts::runBundleHousekeepingInventoryUntimed": {
-      "lines": 143,
-      "complexity": 62
-    },
     "packages/slot-config/src/config.ts::loadSlotVars": {
       "lines": 96,
       "complexity": 31

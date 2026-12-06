@@ -380,7 +380,6 @@
     "packages/review-dispatch/src/review-history.ts": 1222,
     "packages/review-dispatch/src/run-cost.ts": 598,
     "packages/review-dispatch/src/view-model.ts": 614,
-    "packages/run-bundle/src/retained.ts": 3836,
     "packages/skills/bin/farmslot-skills.mjs": 970,
     "packages/skills/scripts/run-cooking-lane.cjs": 1123,
     "packages/slot-config/src/config.ts": 2879,
