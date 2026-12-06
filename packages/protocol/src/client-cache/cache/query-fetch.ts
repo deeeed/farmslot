@@ -1,0 +1,326 @@
+import type {
+  NativeSessionReadResult,
+  NativeSessionTargetParams,
+} from '../../rpc/native-session.js';
+import { Methods } from '../../rpc/registry.js';
+import { readNativeHistory } from '../native-history.js';
+import type { ResourceStore } from '../store.js';
+import type { ResourceQueryPlacement } from '../types.js';
+
+import type { EntityViewsController } from './entity-views.js';
+import type { CacheMetricsController } from './metrics.js';
+import type { CacheNotifier } from './notifications.js';
+import {
+  checkCapabilitySupport,
+  computeRereadWait,
+  handleQueryReadError,
+  isPendingStale,
+  joinPendingRead,
+  validateSourceObservation,
+} from './query-fetch-errors.js';
+import { persistQueryResult, prepareQueryPersistence } from './query-persistence.js';
+import type { ResidentContentCache } from './resident-content.js';
+import type { RunListController } from './run-list.js';
+import type { StoreLifecycleController } from './store-lifecycle.js';
+import {
+  type CacheState,
+  isRunListView,
+  type PendingRead,
+  type QueryEntry,
+  type ReadReply,
+  stampCovers,
+} from './types.js';
+
+export interface QueryFetchController {
+  schedule(entry: QueryEntry): void;
+  fetchEntry(
+    entry: QueryEntry,
+    observedOnly?: boolean,
+    placement?: ResourceQueryPlacement,
+    signal?: AbortSignal,
+  ): Promise<void>;
+}
+
+interface QueryFetchContext {
+  state: CacheState;
+  metrics: CacheMetricsController;
+  resident: ResidentContentCache;
+  notifier: CacheNotifier;
+  lifecycle: StoreLifecycleController;
+  entityViews: EntityViewsController;
+  runList: RunListController;
+  schedule(entry: QueryEntry): void;
+}
+
+function executeRead(
+  ctx: QueryFetchContext,
+  entry: QueryEntry,
+  signal: AbortSignal,
+): Promise<ReadReply> {
+  const { state, metrics, entityViews, runList } = ctx;
+  const fromRunList =
+    isRunListView(entry.query) &&
+    state.connection.capabilities?.resourceChanges?.versionLists === true;
+  const entityView = entityViews.entityViewFor(entry.query);
+  if (entityView) return entityViews.readEntityView(entry, entityView, signal);
+  if (fromRunList) return runList.readRunListView(entry, signal);
+  if (entry.query.method === Methods.NATIVE_SESSION_READ) {
+    return readNativeHistory(
+      entry.query.params as NativeSessionTargetParams,
+      entry.state.data as NativeSessionReadResult | undefined,
+      (params, readSignal) =>
+        metrics.request<NativeSessionReadResult>(Methods.NATIVE_SESSION_READ, params, readSignal),
+      signal,
+    );
+  }
+  return metrics.request(entry.query.method, entry.query.params, signal);
+}
+
+async function acceptReadReply(
+  ctx: QueryFetchContext,
+  entry: QueryEntry,
+  reply: ReadReply,
+  pending: PendingRead,
+  unknownGeneration: number,
+  writingStore: ResourceStore,
+  writingIncarnation: number,
+): Promise<void> {
+  const { state, resident, notifier, lifecycle, runList } = ctx;
+  const caps = state.connection.capabilities?.resourceChanges;
+  const supported = entry.query.live && caps?.version === 1;
+  const covered =
+    supported &&
+    stampCovers(entry, reply.resourceState, caps?.epoch, state.revisions) &&
+    (!entry.query.collector || state.collectors.has(entry.query)) &&
+    entry.unknownGeneration === unknownGeneration &&
+    // A view is current only once every listed run is held at its listed version.
+    !reply.incomplete;
+  const observedAt = reply.observedAt ?? Date.now();
+  const sourceObservation = validateSourceObservation(entry, reply.data);
+  entry.metricSource = 'network';
+  const previousData = entry.state.data;
+  entry.state = {
+    status: covered
+      ? sourceObservation && sourceObservation.status !== 'ready'
+        ? 'stale'
+        : 'ready'
+      : supported
+        ? 'stale'
+        : 'unsupported',
+    data: reply.data,
+    observedAt,
+    resourceState: reply.resourceState,
+    ...(sourceObservation ? { sourceObservation, error: sourceObservation.error } : {}),
+    ...(!reply.resourceState && supported
+      ? {
+          error: {
+            code: 'RESOURCE_STATE_MISSING',
+            message: 'The gateway read supplied no resource revision stamp.',
+          },
+        }
+      : {}),
+  };
+  // Only a real intervening invalidation needs a follow-up; missing metadata is not a retry loop.
+  entry.dirty = supported && !covered && entry.dirty;
+  entry.failures = 0;
+  entry.retryAt = undefined;
+  entry.lastUsed = ++state.lastUsed;
+  const { persistResult, saved } = prepareQueryPersistence(
+    state,
+    entry,
+    reply,
+    observedAt,
+    previousData,
+    pending,
+  );
+  const acceptedData = entry.state.data;
+  notifier.notify(entry);
+  // A snapshot someone observes is opened, whoever started the read.
+  const prefetched = entry.listeners.size ? undefined : pending.prefetch;
+  if (persistResult) {
+    await persistQueryResult(state, resident, lifecycle, {
+      entry,
+      saved,
+      observedAt,
+      acceptedData,
+      writingStore,
+      writingIncarnation,
+      prefetched,
+    });
+  }
+  if (state.store.persistent && entry.query.method === Methods.RUN_LIST) {
+    runList.recordFallbackTargets(reply.data);
+  }
+}
+
+function startPendingRead(
+  ctx: QueryFetchContext,
+  entry: QueryEntry,
+  observedOnly: boolean,
+  prefetch: ResourceQueryPlacement | undefined,
+): PendingRead {
+  const { state, metrics, notifier, lifecycle } = ctx;
+  notifier.cancelScheduledRead(entry);
+  const pending: PendingRead = {
+    version: state.version,
+    serial: ++entry.serial,
+    controller: new AbortController(),
+    promise: Promise.resolve(),
+    prefetch,
+  };
+  entry.pending = pending;
+  const refreshStarted = metrics.recorder?.clock();
+  const refreshEpoch = metrics.recorder?.epoch;
+  const blocking = entry.state.data === undefined;
+  metrics.setReadContext(pending.controller.signal, { identity: entry, blocking });
+  entry.dirty = false;
+  entry.rereadFloor = undefined;
+  const unknownGeneration = entry.unknownGeneration;
+  const nextStatus = entry.state.data === undefined ? 'loading' : entry.state.status;
+  const nextError = entry.state.data === undefined ? undefined : entry.state.error;
+  if (
+    entry.state.data === undefined ||
+    entry.state.status !== nextStatus ||
+    entry.state.error !== nextError
+  ) {
+    entry.state = {
+      ...entry.state,
+      status: nextStatus,
+      // A cold connected retry can show loading; saved data keeps its last
+      // failure visible until a successful read replaces that observation.
+      error: nextError,
+    };
+    notifier.notify(entry);
+  }
+  pending.promise = (async () => {
+    try {
+      if (
+        state.disposed ||
+        pending.version !== state.version ||
+        pending.controller.signal.aborted
+      ) {
+        return;
+      }
+      if (entry.query.collector) {
+        await state.collectors.require(entry.query, !observedOnly);
+        if (
+          state.disposed ||
+          pending.version !== state.version ||
+          pending.controller.signal.aborted
+        ) {
+          return;
+        }
+      }
+      entry.lastRequestedAt = performance.now();
+      const reply = await executeRead(ctx, entry, pending.controller.signal);
+      if (isPendingStale(state, pending, entry, true)) return;
+      await acceptReadReply(
+        ctx,
+        entry,
+        reply,
+        pending,
+        unknownGeneration,
+        state.store,
+        state.storeVersion,
+      );
+    } catch (error) {
+      await handleQueryReadError(state, notifier, lifecycle, entry, error, pending);
+    } finally {
+      metrics.recordRefreshDuration(entry, blocking, refreshStarted, refreshEpoch);
+      if (entry.pending === pending) {
+        entry.pending = undefined;
+        if (entry.dirty && entry.listeners.size && state.usable) ctx.schedule(entry);
+        notifier.prune((error, failed) => lifecycle.recoverStore(error, failed));
+      }
+    }
+  })();
+  return pending;
+}
+
+async function fetchEntryImpl(
+  ctx: QueryFetchContext,
+  entry: QueryEntry,
+  observedOnly = false,
+  placement?: ResourceQueryPlacement,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { state, notifier } = ctx;
+  const prefetch = placement?.origin === 'prefetch' ? placement : undefined;
+  await state.barrier;
+  if (signal?.aborted) return;
+  await entry.hydration;
+  if (
+    signal?.aborted ||
+    state.disposed ||
+    !state.usable ||
+    state.entries.get(entry.query.id) !== entry ||
+    (observedOnly && !entry.listeners.size)
+  ) {
+    return;
+  }
+  if (!checkCapabilitySupport(state, entry, notifier)) return;
+  if (entry.pending?.version === state.version) {
+    joinPendingRead(entry.pending, prefetch);
+    return entry.pending.promise;
+  }
+  const wait = computeRereadWait(entry);
+  if (observedOnly && wait > 0) {
+    // A slow read's follow-up can finish just before the next producer notice.
+    // Coalesce that automatic read too, rather than exceeding the family's bound.
+    // The wait only shortens until the next read, so the timer follows the latest one.
+    notifier.cancelScheduledRead(entry);
+    entry.readTimer = setTimeout(() => {
+      entry.readTimer = undefined;
+      if (entry.dirty || entry.state.status !== 'ready') ctx.schedule(entry);
+    }, wait);
+    return;
+  }
+  const pending = startPendingRead(ctx, entry, observedOnly, prefetch);
+  if (signal) {
+    // A read only this caller wants stops with it: no response is written after the abort.
+    const cancel = () => {
+      if (entry.pending === pending && !pending.shared && !entry.listeners.size) {
+        notifier.invalidate(entry);
+      }
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    void pending.promise.finally(() => signal.removeEventListener('abort', cancel));
+  }
+  return pending.promise;
+}
+
+export function createQueryFetcher(
+  state: CacheState,
+  metrics: CacheMetricsController,
+  resident: ResidentContentCache,
+  notifier: CacheNotifier,
+  lifecycle: StoreLifecycleController,
+  entityViews: EntityViewsController,
+  runList: RunListController,
+): QueryFetchController {
+  const ctx: QueryFetchContext = {
+    state,
+    metrics,
+    resident,
+    notifier,
+    lifecycle,
+    entityViews,
+    runList,
+    schedule(entry) {
+      if (entry.queued || state.disposed) return;
+      entry.queued = true;
+      queueMicrotask(() => {
+        entry.queued = false;
+        if (entry.listeners.size && state.usable && !state.disposed) {
+          void fetchEntryImpl(ctx, entry, true);
+        }
+      });
+    },
+  };
+
+  return {
+    schedule: ctx.schedule,
+    fetchEntry: (entry, observedOnly, placement, signal) =>
+      fetchEntryImpl(ctx, entry, observedOnly, placement, signal),
+  };
+}
