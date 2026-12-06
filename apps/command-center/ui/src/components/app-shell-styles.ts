@@ -1176,6 +1176,200 @@ export function renderAppShellStyles(
         padding: 16px;
         text-align: center;
       }
+      farm-app .fa-copilot-fab {
+        position: fixed;
+        right: 20px;
+        bottom: 22px;
+        z-index: 42;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 14px;
+        border-radius: 999px;
+        border: 1px solid ${colors.accent}88;
+        background: ${colors.bgSurface};
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: ${fonts.sizeSm};
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow:
+          0 10px 30px rgba(0, 0, 0, 0.45),
+          0 0 0 1px ${colors.accent}33;
+        transition:
+          transform 0.14s ease,
+          border-color 0.14s ease,
+          background 0.14s ease,
+          box-shadow 0.14s ease;
+      }
+      farm-app .fa-copilot-fab:hover {
+        transform: translateY(-1px);
+        border-color: ${colors.accent};
+        background: ${colors.bgCard};
+        box-shadow:
+          0 14px 36px rgba(0, 0, 0, 0.55),
+          0 0 14px ${colors.accent}44;
+      }
+      farm-app .fa-copilot-fab-glyph {
+        color: ${colors.accent};
+        font-size: 14px;
+        line-height: 1;
+      }
+      farm-app .fa-copilot-fab-kbd {
+        font-family: ${fonts.mono};
+        font-size: 10px;
+        font-weight: 600;
+        color: ${colors.textSecondary};
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid ${colors.bgCardHover};
+        background: ${colors.bgBase};
+      }
+      farm-app .fa-copilot-overlay-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 45;
+        background: rgba(0, 0, 0, 0.32);
+        display: flex;
+        justify-content: flex-end;
+      }
+      farm-app .fa-copilot-overlay-drawer {
+        width: min(520px, 92vw);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        background: ${colors.bgBase};
+        border-left: 1px solid ${colors.bgCardHover};
+        box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+      farm-app .fa-copilot-overlay-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        background: ${colors.bgSurface};
+        border-bottom: 1px solid ${colors.bgCard};
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-title-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+      farm-app .fa-copilot-overlay-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: ${fonts.sizeMd};
+        font-weight: 800;
+        color: ${colors.textPrimary};
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-title-glyph {
+        color: ${colors.accent};
+      }
+      farm-app .fa-copilot-overlay-context {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 200px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid ${colors.accent}66;
+        background: ${colors.accent}1a;
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-context.detached {
+        border-color: ${colors.bgCardHover};
+        background: ${colors.bgCard};
+        color: ${colors.textSecondary};
+      }
+      farm-app .fa-copilot-overlay-context-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      farm-app .fa-copilot-overlay-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid ${colors.bgCardHover};
+        background: ${colors.bgCard};
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-btn:hover {
+        border-color: ${colors.accent};
+        background: ${colors.bgCardHover};
+      }
+      farm-app .fa-copilot-overlay-btn.copied {
+        border-color: ${colors.statusOk}88;
+        color: ${colors.statusOk};
+      }
+      farm-app .fa-copilot-overlay-close {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        justify-content: center;
+        font-size: 16px;
+        line-height: 1;
+      }
+      farm-app .fa-copilot-overlay-quick-asks {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 7px 12px;
+        background: ${colors.bgBase};
+        border-bottom: 1px solid ${colors.bgCard};
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        border: 1px solid ${colors.accent}55;
+        background: ${colors.accent}14;
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      farm-app .fa-copilot-overlay-chip:hover {
+        border-color: ${colors.accent};
+        background: ${colors.accent}28;
+      }
+      farm-app .fa-copilot-overlay-body {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 0;
+        overflow: hidden;
+      }
     </style>
   `;
 }

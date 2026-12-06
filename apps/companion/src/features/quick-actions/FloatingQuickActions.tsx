@@ -2,8 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Platform, Pressable, Share, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, Modal, Platform, Pressable, Share, View } from 'react-native';
 
 import { mergeViewStateParams } from '@farmslot/protocol';
 import {
@@ -13,6 +12,10 @@ import {
 
 import { GatewayConnectionIndicator } from '../../components/GatewayConnectionIndicator';
 import { getCompanionEnvironment } from '../../lib/app-environment';
+import {
+  buildCompanionCopilotScreenContext,
+  isFullCopilotRoute,
+} from '../../lib/copilot-screen-context';
 import { quickVoiceLocation } from '../../lib/quick-actions';
 import { colors } from '../../lib/theme';
 import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot';
@@ -20,6 +23,7 @@ import { useConnectionStore } from '../../store/connection';
 import { useFilterStore } from '../../store/filters';
 import { useRunFilterStore } from '../../store/run-filters';
 
+import { CopilotOverlaySheet } from './CopilotOverlaySheet';
 import { quickActionsStyles as styles } from './quick-actions.styles';
 import { useQuickActions } from './QuickActionsProvider';
 import { useFloatingActionPosition } from './use-floating-action-position';
@@ -54,7 +58,6 @@ export function FloatingQuickActions({
   const actions = useQuickActions();
   const { pathname, params } = actions.currentRoute;
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const composerHeight =
     actions.composerInset?.scope === actions.scope &&
     actions.composerInset.routeKey === actions.routeKey
@@ -69,6 +72,7 @@ export function FloatingQuickActions({
   const base = profiles.find((profile) => profile.id === profileId)?.commandCenterUrl;
   const appScheme = getCompanionEnvironment().appScheme;
   const [open, setOpen] = useState(false);
+  const [autoStartVoice, setAutoStartVoice] = useState(false);
   const [feedback, setFeedback] = useState('');
   const longPressed = useRef(false);
   const lastResetContextRef = useRef<{
@@ -104,6 +108,26 @@ export function FloatingQuickActions({
     () => resolveSharedViewLink({ companion: selected }, base, appScheme),
     [selected, base, appScheme],
   );
+  const screenContext = useMemo(
+    () =>
+      buildCompanionCopilotScreenContext({
+        pathname: voiceSource.pathname,
+        params: voiceSource.params,
+        filters,
+        runFilters,
+        sharedViewUrl: link.status === 'available' ? link.url : undefined,
+      }),
+    [filters, link, runFilters, voiceSource.params, voiceSource.pathname],
+  );
+
+  const hasRegisteredVoiceTarget = Boolean(
+    actions.voiceTarget &&
+    actions.voiceTarget.scope === actions.scope &&
+    actions.voiceTarget.routeKey === actions.routeKey,
+  );
+  const hasScreenVoiceOverride = hasRegisteredVoiceTarget || /terminal/.test(pathname);
+  const onFullCopilotScreen = isFullCopilotRoute(pathname) && !selection;
+
   useEffect(() => {
     const prev = lastResetContextRef.current;
     const next = {
@@ -131,6 +155,7 @@ export function FloatingQuickActions({
       return;
     }
     setOpen(false);
+    setAutoStartVoice(false);
     setFeedback('');
   }, [
     actions.routeKey,
@@ -142,8 +167,20 @@ export function FloatingQuickActions({
     selection?.params,
     selection?.pathname,
   ]);
-  const voice = useCallback(() => {
+
+  const closeOverlay = useCallback(() => {
     setOpen(false);
+    setAutoStartVoice(false);
+  }, []);
+
+  const openOverlay = useCallback((withVoice: boolean) => {
+    setFeedback('');
+    setAutoStartVoice(withVoice);
+    setOpen(true);
+  }, []);
+
+  const fallbackVoice = useCallback(() => {
+    closeOverlay();
     beforeVoice?.();
     const target = actions.voiceTarget;
     if (target?.scope === actions.scope && target.routeKey === actions.routeKey) {
@@ -163,8 +200,28 @@ export function FloatingQuickActions({
       return;
     }
     actions.beginCopilotVoice(context);
-  }, [access, actions, beforeVoice, pathname, voiceSource]);
-  const copy = async () => {
+  }, [access, actions, beforeVoice, closeOverlay, pathname, voiceSource]);
+
+  const handleLongPress = useCallback(() => {
+    const target = actions.voiceTarget;
+    if (target?.scope === actions.scope && target.routeKey === actions.routeKey) {
+      closeOverlay();
+      beforeVoice?.();
+      target.invoke();
+      return;
+    }
+    if (/terminal/.test(pathname)) {
+      Alert.alert('Voice unavailable', 'Open a connected terminal to use voice.');
+      return;
+    }
+    if (access !== 'farm') {
+      fallbackVoice();
+      return;
+    }
+    openOverlay(true);
+  }, [access, actions, beforeVoice, closeOverlay, fallbackVoice, openOverlay, pathname]);
+
+  const copy = useCallback(async () => {
     if (link.status !== 'available') return;
     try {
       await Clipboard.setStringAsync(link.url);
@@ -172,16 +229,31 @@ export function FloatingQuickActions({
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Unable to copy this link.');
     }
-  };
-  const share = async () => {
+  }, [link]);
+
+  const share = useCallback(async () => {
     if (link.status !== 'available') return;
     try {
       await Share.share(Platform.OS === 'ios' ? { url: link.url } : { message: link.url });
     } catch (error) {
       setFeedback(error instanceof Error ? error.message : 'Unable to share this link.');
     }
-  };
-  const available = link.status === 'available';
+  }, [link]);
+
+  const expandToFullCopilot = useCallback(() => {
+    closeOverlay();
+    beforeVoice?.();
+    router.push('/(tabs)/copilot');
+  }, [beforeVoice, closeOverlay, router]);
+
+  const openSettings = useCallback(() => {
+    closeOverlay();
+    router.push('/settings');
+  }, [closeOverlay, router]);
+
+  // Never stack the Co-Pilot overlay button on top of the standalone full-screen Co-Pilot tab.
+  if (onFullCopilotScreen) return null;
+
   return (
     <>
       <View
@@ -194,106 +266,50 @@ export function FloatingQuickActions({
         <Pressable
           testID="companion-quick-actions"
           accessibilityRole="button"
-          accessibilityLabel="Quick actions"
-          accessibilityHint="Copy link, share, or use voice. Hold for voice."
+          accessibilityLabel="Co-Pilot & quick actions"
+          accessibilityHint="Open Co-Pilot overlay for this screen. Hold for voice."
           accessibilityActions={[
-            { name: 'activate', label: 'Open quick actions' },
+            { name: 'activate', label: 'Open Co-Pilot overlay' },
             { name: 'longpress', label: 'Voice' },
           ]}
           onAccessibilityAction={(event) =>
-            event.nativeEvent.actionName === 'longpress' ? voice() : setOpen(true)
+            event.nativeEvent.actionName === 'longpress' ? handleLongPress() : openOverlay(false)
           }
           onPressIn={() => {
             longPressed.current = false;
           }}
           onPress={() => {
             if (!longPressed.current) {
-              setFeedback('');
-              setOpen(true);
+              openOverlay(false);
             }
           }}
           onLongPress={() => {
             longPressed.current = true;
-            voice();
+            handleLongPress();
           }}
           disabled={actions.handoffPending || !pathname}
           style={styles.button}
         >
-          <Ionicons name="ellipsis-horizontal" size={24} color={colors.bgBase} />
+          <Ionicons name="sparkles" size={22} color={colors.bgBase} />
         </Pressable>
       </View>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => setOpen(false)}
-          accessibilityLabel="Close quick actions"
-        >
-          <Pressable
-            style={[styles.menu, { paddingBottom: Math.max(20, insets.bottom) }]}
-            onPress={() => undefined}
-          >
-            <Text style={styles.title}>Quick actions</Text>
-            <Pressable
-              testID="companion-copy-view-link"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !available }}
-              disabled={!available}
-              onPress={() => void copy()}
-              style={[styles.row, !available && styles.disabled]}
-            >
-              <Ionicons name="copy-outline" size={22} color={colors.textPrimary} />
-              <Text style={styles.label}>Copy link</Text>
-            </Pressable>
-            <Pressable
-              testID="companion-share-view-link"
-              accessibilityRole="button"
-              accessibilityState={{ disabled: !available }}
-              disabled={!available}
-              onPress={() => void share()}
-              style={[styles.row, !available && styles.disabled]}
-            >
-              <Ionicons name="share-outline" size={22} color={colors.textPrimary} />
-              <Text style={styles.label}>Share</Text>
-            </Pressable>
-            <Pressable
-              testID="companion-quick-voice"
-              accessibilityRole="button"
-              onPress={voice}
-              style={styles.row}
-            >
-              <Ionicons name="mic-outline" size={22} color={colors.textPrimary} />
-              <Text style={styles.label}>Voice</Text>
-            </Pressable>
-            {link.status === 'unavailable' ? (
-              <Text testID="companion-share-unavailable" style={styles.reason}>
-                {link.message}
-              </Text>
-            ) : null}
-            {link.status === 'unavailable' &&
-            (link.reason === 'web-url-unset' || link.reason === 'invalid-web-url') ? (
-              <Pressable
-                testID="companion-share-settings"
-                accessibilityRole="button"
-                style={styles.row}
-                onPress={() => {
-                  setOpen(false);
-                  router.push('/settings');
-                }}
-              >
-                <Text style={styles.label}>Set Command Center URL</Text>
-              </Pressable>
-            ) : null}
-            {feedback ? (
-              <Text
-                testID="companion-share-feedback"
-                accessibilityLiveRegion="polite"
-                style={styles.feedback}
-              >
-                {feedback}
-              </Text>
-            ) : null}
-          </Pressable>
-        </Pressable>
+      <Modal visible={open} transparent animationType="slide" onRequestClose={closeOverlay}>
+        {open ? (
+          <CopilotOverlaySheet
+            access={access}
+            screenContext={screenContext}
+            link={link}
+            feedback={feedback}
+            autoStartVoice={autoStartVoice}
+            hasScreenVoiceOverride={hasScreenVoiceOverride}
+            onClose={closeOverlay}
+            onExpandFullView={expandToFullCopilot}
+            onCopyLink={() => void copy()}
+            onShareLink={() => void share()}
+            onOpenSettings={openSettings}
+            onFallbackVoice={fallbackVoice}
+          />
+        ) : null}
         {Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null}
       </Modal>
     </>

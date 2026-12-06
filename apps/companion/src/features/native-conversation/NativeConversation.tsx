@@ -1,5 +1,5 @@
 import { Stack, useIsFocused, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
 import {
@@ -16,6 +16,7 @@ import { MediaViewer } from '../../components/MediaViewer';
 import { OfflineShown } from '../../components/offline-shown';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
+import { mergeIncomingConversationDraft } from '../../lib/native-conversation';
 import { getResourceCache } from '../../lib/resource-cache';
 import {
   isCopilotNativeSession,
@@ -105,10 +106,16 @@ function openCompanionCardTarget(
 
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
 
+export interface NativeQuickSendRequest {
+  text: string;
+  seq: number;
+}
+
 export function NativeConversation({
   params,
   embedded = false,
   bottomSafeArea,
+  keyboardVerticalOffset,
   hideRunProgressStrip = false,
   hideWatchToggle = false,
   suppressSharedViewSelection = false,
@@ -116,10 +123,15 @@ export function NativeConversation({
   liveSlotCapture,
   recentRecipeFrames: providedRecipeFrames,
   onOpenSlotEvidence,
+  onBeforeNavigateCard,
+  formatOutgoingMessage,
+  voiceTriggerSeq,
+  quickSendRequest,
 }: {
   params: NativeConversationParams;
   embedded?: boolean;
   bottomSafeArea?: boolean;
+  keyboardVerticalOffset?: number;
   hideRunProgressStrip?: boolean;
   hideWatchToggle?: boolean;
   suppressSharedViewSelection?: boolean;
@@ -127,6 +139,10 @@ export function NativeConversation({
   liveSlotCapture?: SlotLiveScreenshotBridge;
   recentRecipeFrames?: readonly RecentRecipeFrame[];
   onOpenSlotEvidence?: () => void;
+  onBeforeNavigateCard?: () => void;
+  formatOutgoingMessage?: (text: string) => string;
+  voiceTriggerSeq?: number;
+  quickSendRequest?: NativeQuickSendRequest;
 }) {
   const router = useRouter();
   const focused = useIsFocused();
@@ -211,8 +227,11 @@ export function NativeConversation({
       });
   }, [onOpenSlotEvidence, resolvedRunId, router]);
   const handleNavigateCard = useCallback(
-    (target: InteractiveCardTarget) => openCompanionCardTarget(router, target),
-    [router],
+    (target: InteractiveCardTarget) => {
+      onBeforeNavigateCard?.();
+      openCompanionCardTarget(router, target);
+    },
+    [onBeforeNavigateCard, router],
   );
   const handleOpenMediaItem = useCallback(
     (item: InteractiveMediaItem) => {
@@ -300,6 +319,56 @@ export function NativeConversation({
       ],
     ),
   );
+  const latestSendContextRef = useRef({
+    send: screen.actions.send,
+    formatOutgoingMessage,
+  });
+  latestSendContextRef.current = {
+    send: screen.actions.send,
+    formatOutgoingMessage,
+  };
+  const effectiveActions = useMemo(
+    () =>
+      formatOutgoingMessage
+        ? {
+            ...screen.actions,
+            send: (
+              delivery?: 'steer',
+              overrideText?: string,
+              formatText?: (text: string) => string,
+            ) => {
+              const { send, formatOutgoingMessage: format } = latestSendContextRef.current;
+              return send(delivery, overrideText, formatText ?? format);
+            },
+          }
+        : screen.actions,
+    [formatOutgoingMessage, screen.actions],
+  );
+  const handledQuickSendSeqRef = useRef(0);
+  useEffect(() => {
+    if (!quickSendRequest || quickSendRequest.seq <= handledQuickSendSeqRef.current) return;
+    if (!screen.viewModel.session || !screen.viewModel.connected) return;
+    if (screen.viewModel.canSendInput && !screen.viewModel.busy && !screen.viewModel.pending) {
+      handledQuickSendSeqRef.current = quickSendRequest.seq;
+      void effectiveActions.send(undefined, quickSendRequest.text);
+    } else if (screen.viewModel.writable) {
+      handledQuickSendSeqRef.current = quickSendRequest.seq;
+      screen.actions.setDraft(
+        mergeIncomingConversationDraft(screen.viewModel.draft, quickSendRequest.text, true),
+      );
+    }
+  }, [
+    effectiveActions,
+    quickSendRequest,
+    screen.actions,
+    screen.viewModel.busy,
+    screen.viewModel.canSendInput,
+    screen.viewModel.connected,
+    screen.viewModel.draft,
+    screen.viewModel.pending,
+    screen.viewModel.session,
+    screen.viewModel.writable,
+  ]);
   const effectiveViewModel = useMemo(
     () =>
       forceReadOnly
@@ -368,9 +437,12 @@ export function NativeConversation({
       <OfflineShown.Provider value={true}>
         <NativeConversationScreen
           {...screen}
+          actions={effectiveActions}
           viewModel={effectiveViewModel}
           embedded={embedded}
           bottomSafeArea={bottomSafeArea}
+          keyboardVerticalOffset={keyboardVerticalOffset}
+          voiceTriggerSeq={voiceTriggerSeq}
           hideRunProgressStrip={hideRunProgressStrip}
           selected={!!params.sessionId}
           copilotNativeSession={copilotRuntime?.nativeSession}

@@ -135,6 +135,8 @@ export function NativeConversationScreen({
   selected,
   embedded = false,
   bottomSafeArea,
+  keyboardVerticalOffset,
+  voiceTriggerSeq,
   hideRunProgressStrip = false,
   copilotNativeSession,
   copilotIdentityPending = false,
@@ -155,6 +157,8 @@ export function NativeConversationScreen({
   selected: boolean;
   embedded?: boolean;
   bottomSafeArea?: boolean;
+  keyboardVerticalOffset?: number;
+  voiceTriggerSeq?: number;
   hideRunProgressStrip?: boolean;
   copilotNativeSession?: NativeSessionTargetParams;
   copilotIdentityPending?: boolean;
@@ -713,7 +717,7 @@ export function NativeConversationScreen({
         }
         if (slash.kind === 'send-prompt') {
           setSlashNotice('');
-          void actions.send(delivery, slash.prompt);
+          void actions.send(delivery, slash.prompt, (text) => text);
           return;
         }
       }
@@ -889,6 +893,19 @@ export function NativeConversationScreen({
     triggerImpactLight();
     voiceDictation.toggleDictation();
   }, [voiceDictation]);
+  const handledVoiceTriggerSeqRef = useRef(0);
+  useEffect(() => {
+    if (!voiceTriggerSeq || voiceTriggerSeq <= handledVoiceTriggerSeqRef.current) return;
+    if (!selected || !composerVisible || !composerEditable) return;
+    if (voiceDictation.active) {
+      handledVoiceTriggerSeqRef.current = voiceTriggerSeq;
+      return;
+    }
+    if (voiceDictation.micButton.disabled) return;
+    handledVoiceTriggerSeqRef.current = voiceTriggerSeq;
+    triggerImpactLight();
+    voiceDictation.toggleDictation();
+  }, [composerEditable, composerVisible, selected, voiceDictation, voiceTriggerSeq]);
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
     if (selected) {
@@ -943,7 +960,7 @@ export function NativeConversationScreen({
       testID="companion-screen-native"
       style={[styles.container, { paddingBottom: applyBottomSafeArea ? insets.bottom : 0 }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={embedded ? 90 : 100}
+      keyboardVerticalOffset={keyboardVerticalOffset ?? (embedded ? 90 : 100)}
     >
       <Modal
         transparent

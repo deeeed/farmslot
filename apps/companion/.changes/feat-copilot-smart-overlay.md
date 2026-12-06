@@ -1,0 +1,1 @@
+- Upgrade the floating quick-actions button into a Smart Co-Pilot Overlay sheet (`CopilotOverlaySheet`) with automatic live screen context attachment, screen-aware quick-ask chips, embedded live Co-Pilot conversation with interactive cards, 1-tap full-screen expansion, and long-press voice-listening mode.

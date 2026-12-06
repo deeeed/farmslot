@@ -224,3 +224,46 @@ test('chat-panel and chat components use sleek pickers with zero raw <select> el
     );
   }
 });
+
+test('chat-panel overlay mode stays compact, hides redundant nav links, and forwards screenContextPrefix', () => {
+  const panel = new ChatPanel();
+  panel.open = true;
+  panel.overlay = true;
+  panel.screenContextPrefix = '[Current screen: Slot macpro-mm-4]';
+  Reflect.set(panel, 'runtime', {
+    status: 'running',
+    runner: 'codex',
+    model: 'gpt-6-astra',
+    nativeSession: { sessionId: 'sess-1', executionNodeId: 'local' },
+  });
+
+  const rendered = panel.render();
+  const text = litText(rendered);
+  assert.doesNotMatch(text, /Launch an agent/);
+  assert.doesNotMatch(text, /data-testid="copilot-target"/);
+  assert.doesNotMatch(text, /data-testid="copilot-settings"/);
+  assert.match(text, /chat-panel\[overlay\] native-session-view/);
+
+  // The live native-session-view is wrapped in Lit's keyed('copilot', template) directive.
+  const renderedValues =
+    typeof rendered === 'object' && rendered !== null && 'values' in rendered
+      ? (rendered.values as readonly unknown[])
+      : [];
+  const keyedChild = renderedValues.find(
+    (entry): entry is { values: readonly unknown[] } =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      'values' in entry &&
+      Array.isArray(entry.values) &&
+      entry.values[0] === 'copilot',
+  );
+  assert.ok(keyedChild, 'overlay chat-panel should render keyed copilot native-session-view');
+  const nativeViewTemplate = keyedChild.values[1];
+  assert.equal(
+    litBindings(nativeViewTemplate, '.messageContextPrefix=').includes(
+      '[Current screen: Slot macpro-mm-4]',
+    ),
+    true,
+  );
+  assert.equal(litBindings(nativeViewTemplate, '?compact=').includes(true), true);
+});

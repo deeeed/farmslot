@@ -75,6 +75,8 @@ const targetField = viewChoiceField('copilotTarget', 'copilot', ['copilot', 'age
 @customElement('chat-panel')
 export class ChatPanel extends LitElement {
   @property({ type: Boolean }) open = true;
+  @property({ type: Boolean, reflect: true }) overlay = false;
+  @property({ attribute: false }) screenContextPrefix?: string;
   @property({ attribute: false }) globalFilters?: CopilotOpsDockFilters;
   @state() private runtime?: CopilotRuntimeSession;
   @state() private busy = false;
@@ -136,23 +138,23 @@ export class ChatPanel extends LitElement {
   private readonly display = new ViewStateBindings(this, [
     viewBinding(
       targetField,
-      () => this.targetChoice,
+      () => (this.overlay ? 'copilot' : this.targetChoice),
       (value) => {
-        this.targetChoice = value;
+        if (!this.overlay) this.targetChoice = value;
       },
     ),
     viewBinding(
       settingsField,
-      () => this.settings,
+      () => (this.overlay ? false : this.settings),
       (value) => {
-        this.settings = value;
+        if (!this.overlay) this.settings = value;
       },
     ),
     viewBinding(
       archiveField,
-      () => this.archiveId,
+      () => (this.overlay ? '' : this.archiveId),
       (value) => {
-        this.archiveId = value;
+        if (!this.overlay) this.archiveId = value;
       },
     ),
   ]);
@@ -659,6 +661,17 @@ export class ChatPanel extends LitElement {
           flex: 1 1 0;
           min-height: 560px;
         }
+        chat-panel[overlay] native-session-view {
+          min-height: 360px;
+        }
+        chat-panel[overlay] .copilot-bar {
+          padding: 6px 12px;
+          min-height: 38px;
+          gap: 6px;
+        }
+        chat-panel[overlay] .copilot-notice {
+          padding: 4px 12px;
+        }
         chat-panel .copilot-notice {
           min-height: 26px;
           padding: 5px 16px;
@@ -777,43 +790,45 @@ export class ChatPanel extends LitElement {
         }
       </style>
       <div class="copilot-bar">
-        <label class="copilot-bar-field"
-          >Conversation<sleek-select
-            compact
-            mode="modal"
-            heading="Switch conversation"
-            description="Choose Co-Pilot, launch a new native session, or open runs and terminals."
-            data-testid="copilot-target"
-            .value=${this.targetChoice}
-            ?disabled=${this.busy}
-            @change=${(event: Event) => {
-              void this.chooseTarget((event.target as HTMLElement & { value: string }).value);
-            }}
-          >
-            <option
-              value="copilot"
-              data-subtitle="Always-on fleet orchestrator and operations assistant"
-              data-badge="Co-Pilot"
-              data-badge-tone="accent"
-            >
-              Farm Co-Pilot
-            </option>
-            <option
-              value="agent"
-              data-subtitle="Pick any workspace, slot, or custom folder on a node"
-              data-badge="Native"
-              data-badge-tone="ok"
-            >
-              New native session
-            </option>
-            <option value="run" data-subtitle="Open the native dispatch workflow">
-              Start a run…
-            </option>
-            <option value="terminal" data-subtitle="Open a tmux terminal session">
-              Regular terminal…
-            </option>
-          </sleek-select></label
-        ><span class="copilot-bar-status"
+        ${!this.overlay
+          ? html`<label class="copilot-bar-field"
+              >Conversation<sleek-select
+                compact
+                mode="modal"
+                heading="Switch conversation"
+                description="Choose Co-Pilot, launch a new native session, or open runs and terminals."
+                data-testid="copilot-target"
+                .value=${this.targetChoice}
+                ?disabled=${this.busy}
+                @change=${(event: Event) => {
+                  void this.chooseTarget((event.target as HTMLElement & { value: string }).value);
+                }}
+              >
+                <option
+                  value="copilot"
+                  data-subtitle="Always-on fleet orchestrator and operations assistant"
+                  data-badge="Co-Pilot"
+                  data-badge-tone="accent"
+                >
+                  Farm Co-Pilot
+                </option>
+                <option
+                  value="agent"
+                  data-subtitle="Pick any workspace, slot, or custom folder on a node"
+                  data-badge="Native"
+                  data-badge-tone="ok"
+                >
+                  New native session
+                </option>
+                <option value="run" data-subtitle="Open the native dispatch workflow">
+                  Start a run…
+                </option>
+                <option value="terminal" data-subtitle="Open a tmux terminal session">
+                  Regular terminal…
+                </option>
+              </sleek-select></label
+            >`
+          : nothing}<span class="copilot-bar-status"
           >${this.targetChoice === 'agent'
             ? 'Choose a target'
             : (runtime?.status ?? 'Connecting')}</span
@@ -826,12 +841,14 @@ export class ChatPanel extends LitElement {
               >${statusBadge.text}</span
             >`
           : nothing}
-        <nav class="copilot-bar-links" aria-label="Quick navigation">
-          <a href="#runs">Runs</a>
-          <a href="#fleet">Fleet</a>
-          <a href="#native">Launch an agent</a>
-          <a href="#terminal">Sessions</a>
-        </nav>
+        ${!this.overlay
+          ? html`<nav class="copilot-bar-links" aria-label="Quick navigation">
+              <a href="#runs">Runs</a>
+              <a href="#fleet">Fleet</a>
+              <a href="#native">Launch an agent</a>
+              <a href="#terminal">Sessions</a>
+            </nav>`
+          : nothing}
         ${this.targetChoice === 'copilot'
           ? html`<button
                 type="button"
@@ -844,16 +861,18 @@ export class ChatPanel extends LitElement {
               >
                 Soul &amp; Memory
               </button>
-              <button
-                type="button"
-                class=${this.settings ? 'copilot-btn--active' : ''}
-                data-testid="copilot-settings"
-                @click=${() => {
-                  this.settings = !this.settings;
-                }}
-              >
-                Settings
-              </button>`
+              ${!this.overlay
+                ? html`<button
+                    type="button"
+                    class=${this.settings ? 'copilot-btn--active' : ''}
+                    data-testid="copilot-settings"
+                    @click=${() => {
+                      this.settings = !this.settings;
+                    }}
+                  >
+                    Settings
+                  </button>`
+                : nothing}`
           : nothing}
         ${!active && runtime?.nativeSession
           ? html`<button
@@ -1181,6 +1200,8 @@ export class ChatPanel extends LitElement {
                 'copilot',
                 html`<native-session-view
                   fixedTarget
+                  ?compact=${this.overlay}
+                  .messageContextPrefix=${this.screenContextPrefix}
                   @native-command-readiness=${() => this.deliverHandoff()}
                   navigationRoute="copilot"
                   .ensureSession=${this.ensureSession}
