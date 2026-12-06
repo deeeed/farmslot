@@ -186,7 +186,6 @@
     "apps/companion/src/features/gate-review/components/gate-review-panels.tsx": 537,
     "apps/companion/src/features/gate-review/use-gate-review-controller.ts": 505,
     "apps/companion/src/features/native-conversation/NativeConversation.tsx": 531,
-    "apps/companion/src/features/native-conversation/NativeConversationScreen.tsx": 1838,
     "apps/companion/src/features/native-conversation/components/NativeAttachmentBar.tsx": 1003,
     "apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx": 2090,
     "apps/companion/src/features/native-conversation/components/NativeTimelineCard.tsx": 720,

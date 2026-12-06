@@ -1,0 +1,44 @@
+import type {
+  InteractiveCardTarget,
+  InteractiveMediaItem,
+  NativeSessionInfo,
+  NativeSessionTargetParams,
+  QuickAskContext,
+} from '@farmslot/protocol';
+
+import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
+import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
+
+import type { RecentRecipeFrame } from './live-capture-sources-model';
+import type { useNativeConversationController } from './use-native-conversation-controller';
+
+export type NativeConversationController = ReturnType<typeof useNativeConversationController>;
+
+export type NativeConversationScreenProps = NativeConversationController & {
+  selected: boolean;
+  embedded?: boolean;
+  transparentBackground?: boolean;
+  disableKeyboardAvoiding?: boolean;
+  bottomSafeArea?: boolean;
+  keyboardVerticalOffset?: number;
+  voiceTriggerSeq?: number;
+  hideRunProgressStrip?: boolean;
+  copilotNativeSession?: NativeSessionTargetParams;
+  copilotIdentityPending?: boolean;
+  onOpenCopilot?: () => void;
+  onSelect: (session: NativeSessionInfo) => void;
+  onNavigateCard?: (target: InteractiveCardTarget) => void;
+  onOpenMediaItem?: (item: InteractiveMediaItem) => void;
+  gatewayUrl?: string;
+  artifactAuthHeaders?: ArtifactHttpHeaders;
+  onOpenVoiceSettings?: () => void;
+  quickAskContext?: QuickAskContext;
+  hideQuickAsks?: boolean;
+  onOpenQuickAsksSettings?: () => void;
+  onNewSessionHere?: () => void;
+  liveSlotCapture?: SlotLiveScreenshotBridge;
+  recentRecipeFrames?: readonly RecentRecipeFrame[];
+  onOpenSlotEvidence?: () => void;
+  watched?: boolean;
+  onToggleWatch?: () => void;
+};

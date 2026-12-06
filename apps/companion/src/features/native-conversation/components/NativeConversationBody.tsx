@@ -1,0 +1,207 @@
+import { View } from 'react-native';
+
+import { NATIVE_ATTACHMENT_MAX_COUNT } from '@farmslot/protocol';
+
+import { ResourceReadStatus } from '../../../components/ResourceReadStatus';
+import type { ConversationArtifactItem } from '../../../lib/native-artifacts';
+import type { NativeDisplayMode } from '../../../lib/native-display-mode';
+import type { RecentRecipeFrame } from '../live-capture-sources-model';
+import type { NativeConversationScreenProps } from '../native-conversation-screen.types';
+import { nativeStyles as styles } from '../styles/native-conversation.styles';
+import type { NativeConversationCaptureModel } from '../use-native-conversation-capture';
+import type { NativeConversationComposerModel } from '../use-native-conversation-composer';
+import type { ConversationScreenMeta } from '../use-native-conversation-screen-meta';
+import type { NativeConversationTranscriptModel } from '../use-native-conversation-transcript';
+
+import { NativeConversationComposer } from './NativeConversationComposer';
+import { NativeConversationHeader } from './NativeConversationHeader';
+import { NativeConversationModals } from './NativeConversationModals';
+import { NativeConversationResumeFooter } from './NativeConversationResumeFooter';
+import { NativeConversationTranscript } from './NativeConversationTranscript';
+import { NativeRunProgressStrip } from './NativeRunProgressStrip';
+import { NativeSessionLauncher } from './NativeSessionLauncher';
+
+export interface NativeConversationBodyProps {
+  screenProps: NativeConversationScreenProps;
+  displayMode: NativeDisplayMode;
+  onCycleDisplayMode: () => void;
+  meta: ConversationScreenMeta;
+  transcript: NativeConversationTranscriptModel;
+  capture: NativeConversationCaptureModel;
+  composerState: NativeConversationComposerModel;
+  recentRecipeFrames: readonly RecentRecipeFrame[];
+  onSelectArtifact: (item: ConversationArtifactItem) => void;
+  onReadSaved: () => void;
+  onRefresh: () => void;
+  onRetryRun: () => void;
+}
+
+function renderScreenModals(body: NativeConversationBodyProps, liveCaptureBaseDisabled: boolean) {
+  const { screenProps, meta, capture, composerState, recentRecipeFrames, onSelectArtifact } = body;
+  return (
+    <NativeConversationModals
+      vm={screenProps.viewModel}
+      actions={screenProps.actions}
+      artifactsOpen={meta.artifactsOpen}
+      artifacts={meta.artifacts}
+      onCloseArtifacts={meta.closeArtifacts}
+      onSelectArtifact={onSelectArtifact}
+      contextMeterOpen={meta.contextMeterOpen}
+      contextFill={meta.contextFill}
+      onCloseContextMeter={meta.closeContextMeter}
+      onCompactContext={meta.handleCompactContext}
+      onNewSessionFromContext={meta.handleNewSessionFromContext}
+      showComposerModals={Boolean(screenProps.selected && !screenProps.viewModel.resume.available)}
+      attachOpen={capture.attachOpen}
+      onCloseAttach={capture.closeAttach}
+      onCaptureLiveScreen={
+        capture.captureTriggerAction !== 'unavailable' && !liveCaptureBaseDisabled
+          ? capture.handleTriggerScreenCapture
+          : undefined
+      }
+      captureSheetOpen={capture.captureSheetOpen}
+      liveSlotCapture={screenProps.liveSlotCapture}
+      recentRecipeFrames={recentRecipeFrames}
+      artifactAuthHeaders={screenProps.artifactAuthHeaders}
+      onCaptureLiveFromSheet={capture.handleCaptureLiveFromSheet}
+      onSelectRecipeFrameFromSheet={capture.handleSelectRecipeFrameFromSheet}
+      onCloseCaptureSheet={capture.handleCloseCaptureSheet}
+      onDismissCaptureSheet={capture.handleCaptureSheetDismiss}
+      effectiveAnnotatorTarget={capture.effectiveAnnotatorTarget}
+      activeLiveCapture={Boolean(capture.activeLiveCapture)}
+      annotatingRecipeFrame={Boolean(capture.annotatingRecipeFrame)}
+      supportsImageAttachments={capture.supportsImageAttachments}
+      composerEditable={composerState.composerEditable}
+      attachmentSlotsFull={capture.attachmentSlotsFull}
+      liveCaptureSendDisabledReason={capture.liveCaptureSendDisabledReason}
+      recipeFrameSendDisabledReason={capture.recipeFrameSendDisabledReason}
+      onSendLiveCapture={capture.handleSendLiveCapture}
+      onSendRecipeFrameFeedback={capture.handleSendRecipeFrameFeedback}
+      onApplyVisualFeedback={capture.handleApplyVisualFeedback}
+      onAddLiveCaptureToDraft={capture.handleAddLiveCaptureToDraft}
+      onCloseAnnotator={capture.handleCloseAnnotator}
+    />
+  );
+}
+
+function computeCaptureFlags(body: NativeConversationBodyProps) {
+  const { screenProps, capture, composerState } = body;
+  const vm = screenProps.viewModel;
+  const attachDisabled =
+    !composerState.composerEditable ||
+    composerState.voiceDictation.active ||
+    Boolean(screenProps.liveSlotCapture?.capturing) ||
+    !vm.multimodal?.supported ||
+    (vm.attachments?.length ?? 0) >= NATIVE_ATTACHMENT_MAX_COUNT;
+  const liveCaptureBaseDisabled = Boolean(
+    capture.captureTriggerAction === 'unavailable' ||
+    !vm.writable ||
+    screenProps.liveSlotCapture?.capturing ||
+    !vm.connected ||
+    composerState.voiceDictation.active,
+  );
+  return { attachDisabled, liveCaptureBaseDisabled };
+}
+
+/**
+ * Composes the NativeConversationScreen layout sections: modals, compact/launcher header,
+ * read observations, run progress strip, launcher/transcript timeline, and resume/composer footer.
+ */
+export function NativeConversationBody(body: NativeConversationBodyProps) {
+  const { screenProps, displayMode, onCycleDisplayMode, meta, transcript, capture, composerState } =
+    body;
+  const { viewModel: vm, actions, selected, onSelect } = screenProps;
+  const transparentBackground = screenProps.transparentBackground ?? false;
+  const { attachDisabled, liveCaptureBaseDisabled } = computeCaptureFlags(body);
+
+  return (
+    <>
+      {renderScreenModals(body, liveCaptureBaseDisabled)}
+      <NativeConversationHeader
+        selected={selected}
+        transparentBackground={transparentBackground}
+        connected={vm.connected}
+        session={vm.session}
+        workerLabel={vm.workerLabel}
+        work={vm.work}
+        error={vm.error}
+        historyNotice={vm.historyNotice}
+        hasRefreshError={Boolean(vm.historyObservation.error || vm.inventoryObservation.error)}
+        hasInventoryError={Boolean(vm.inventoryObservation.error)}
+        hasRunError={Boolean(vm.runObservation?.error)}
+        displayMode={displayMode}
+        artifactCount={meta.artifactCount}
+        contextFill={meta.contextFill}
+        watched={screenProps.watched ?? false}
+        onToggleWatch={screenProps.onToggleWatch}
+        onCycleDisplayMode={onCycleDisplayMode}
+        onOpenArtifacts={meta.openArtifacts}
+        onOpenContextMeter={meta.openContextMeter}
+        onReadSaved={body.onReadSaved}
+        onRefresh={body.onRefresh}
+        onRetryRun={body.onRetryRun}
+      />
+      {meta.readObservations.length > 0 ? (
+        <ResourceReadStatus observations={meta.readObservations} collapseWhenIdle />
+      ) : null}
+      {selected && vm.runProgress && !(screenProps.hideRunProgressStrip ?? false) ? (
+        <NativeRunProgressStrip
+          progress={vm.runProgress}
+          error={vm.runProgressError}
+          stale={vm.runProgressStale}
+          onRetry={vm.connected && vm.runProgressError ? body.onRetryRun : undefined}
+        />
+      ) : null}
+      <View style={styles.timeline}>
+        {!selected ? (
+          <NativeSessionLauncher
+            creationViewModel={vm.creation}
+            creationActions={actions.creation}
+            sessions={vm.sessions}
+            unavailable={vm.unavailable}
+            ready={vm.ready}
+            copilotNativeSession={screenProps.copilotNativeSession}
+            copilotIdentityPending={screenProps.copilotIdentityPending ?? false}
+            onOpenCopilot={screenProps.onOpenCopilot}
+            onSelect={onSelect}
+          />
+        ) : (
+          <NativeConversationTranscript transcript={transcript} profileId={vm.session?.profileId} />
+        )}
+      </View>
+      {selected && vm.resume.available ? (
+        <NativeConversationResumeFooter
+          resumeViewModel={vm.resume}
+          resumeActions={actions.resume}
+          readOnly={!vm.writable && vm.connected}
+          transparentBackground={transparentBackground}
+          onSelect={onSelect}
+        />
+      ) : selected ? (
+        <NativeConversationComposer
+          vm={vm}
+          composerState={composerState}
+          transparentBackground={transparentBackground}
+          displayMode={displayMode}
+          awayFromLatest={!transcript.follow.following}
+          slashNotice={meta.slashNotice}
+          hideQuickAsks={screenProps.hideQuickAsks ?? false}
+          attachDisabled={attachDisabled}
+          captureTriggerAction={capture.captureTriggerAction}
+          liveCaptureDisabled={liveCaptureBaseDisabled || capture.attachOpen}
+          liveSlotCapture={screenProps.liveSlotCapture}
+          recentRecipeFrames={body.recentRecipeFrames}
+          onOpenAttach={capture.openAttach}
+          onTriggerScreenCapture={capture.handleTriggerScreenCapture}
+          onRemoveAttachment={actions.removeAttachment}
+          onRetryAttachment={actions.retryAttachment}
+          onAnnotateAttachment={capture.annotateAttachment}
+          onJumpLatest={transcript.handleJumpToLatest}
+          onOpenVoiceSettings={screenProps.onOpenVoiceSettings}
+          onOpenQuickAsksSettings={screenProps.onOpenQuickAsksSettings}
+          onOpenSlotEvidence={screenProps.onOpenSlotEvidence}
+        />
+      ) : null}
+    </>
+  );
+}

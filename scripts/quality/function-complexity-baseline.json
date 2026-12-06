@@ -1145,10 +1145,6 @@
       "lines": 416,
       "complexity": 43
     },
-    "apps/companion/src/features/native-conversation/NativeConversationScreen.tsx::NativeConversationScreen": {
-      "lines": 1710,
-      "complexity": 150
-    },
     "apps/companion/src/features/native-conversation/components/LiveScreenCaptureSheet.tsx::LiveScreenCaptureSheet": {
       "lines": 126,
       "complexity": 7
