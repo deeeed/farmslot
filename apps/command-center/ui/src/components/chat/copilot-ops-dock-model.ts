@@ -2,13 +2,17 @@ import {
   type DecisionAction,
   type DecisionListResult,
   type FleetStatusResult,
+  formatDecisionTypeLabel,
   isActiveListRun,
+  MAX_OPS_DOCK_RUNS,
   Methods,
+  type OpsDockActiveRunSummary,
   type PendingDecision,
+  readDecisionRecordKind,
   type RunListResult,
   type RunListRow,
-  type RunStatus,
-  type RunStep,
+  selectOpsDockActiveRuns,
+  sortOpsDockDecisions,
 } from '@farmslot/protocol';
 import {
   type ResourceQuery,
@@ -17,7 +21,7 @@ import {
 } from '@farmslot/protocol/client-cache';
 import { evidenceOnlyDecisionIds, isResultDecision } from '@farmslot/review-dispatch';
 
-export const MAX_COPILOT_OPS_DOCK_RUNS = 5;
+export const MAX_COPILOT_OPS_DOCK_RUNS = MAX_OPS_DOCK_RUNS;
 
 const SAFE_QUICK_ACTION_IDS = new Set(['approve', 'reject', 'continue', 'retry']);
 
@@ -37,14 +41,6 @@ const COMPLEX_PAYLOAD_KINDS = new Set([
   'learnings-draft',
   'roadmap-promotion',
 ]);
-
-const ATTENTION_RUN_STATUS_RANK: Partial<Record<RunStatus, number>> = {
-  'needs-decision': 0,
-  'human-gating': 1,
-  blocked: 2,
-  'review-failed': 3,
-  failed: 4,
-};
 
 export interface CopilotOpsDockFilters {
   projects: readonly string[];
@@ -72,15 +68,7 @@ export interface CopilotOpsDockDecisionItem {
   askPrompt: string;
 }
 
-export interface CopilotOpsDockRunItem {
-  id: string;
-  shortId: string;
-  project: string;
-  ticketOrPr: string;
-  status: RunStatus;
-  needsAttention: boolean;
-  slotId: string | null;
-  activeStep?: string;
+export interface CopilotOpsDockRunItem extends OpsDockActiveRunSummary {
   runHref: string;
   askPrompt: string;
 }
@@ -145,74 +133,14 @@ function slotMachine(slotId: string): string {
   return slotId.split('-')[0] ?? '';
 }
 
-function humanizeTypeSuffix(value: string): string {
-  return value
-    .split('_')
-    .filter(Boolean)
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join(' ');
-}
-
-export function copilotOpsDecisionTypeLabel(type: string): string {
-  switch (type) {
-    case 'collision_check':
-      return 'Collision check';
-    case 'plan_confirmation':
-      return 'Plan confirmation';
-    case 'retrospective':
-      return 'Retrospective';
-    case 'review_posting':
-      return 'Review posting';
-    case 'blocked_alert':
-      return 'Blocked alert';
-    case 'review_comments':
-      return 'Review comments';
-    case 'ci_ci_timeout':
-      return 'CI timeout';
-    case 'ci_ci_failed':
-      return 'CI failed';
-    case 'ci_merge_conflict':
-      return 'Merge conflict';
-    case 'ci_review_comments':
-      return 'Review comments';
-    case 'ci_review_comments_early':
-      return 'Early review comments';
-    case 'improvement':
-      return 'Improvement';
-    case 'recipe_strategy':
-      return 'Recipe strategy';
-    default:
-      if (type.startsWith('engine_'))
-        return `Engine ${humanizeTypeSuffix(type.slice('engine_'.length))}`;
-      if (type.startsWith('monitor_'))
-        return `Monitor ${humanizeTypeSuffix(type.slice('monitor_'.length))}`;
-      if (type.startsWith('ci_')) return `CI ${humanizeTypeSuffix(type.slice('ci_'.length))}`;
-      return humanizeTypeSuffix(type);
-  }
-}
-
-function payloadKind(decision: PendingDecision): string | undefined {
-  if (decision.payload && typeof decision.payload === 'object') {
-    const kind = Reflect.get(decision.payload, 'kind');
-    if (typeof kind === 'string') return kind;
-  }
-  return undefined;
-}
-
-function contextKind(decision: PendingDecision): string | undefined {
-  if (decision.context && typeof decision.context === 'object') {
-    const kind = Reflect.get(decision.context, 'kind');
-    if (typeof kind === 'string') return kind;
-  }
-  return undefined;
-}
+export const copilotOpsDecisionTypeLabel = formatDecisionTypeLabel;
 
 function extractQuickActions(decision: PendingDecision): CopilotOpsDockQuickAction[] {
   if (isResultDecision(decision)) return [];
   if (COMPLEX_DECISION_TYPES.has(decision.type)) return [];
-  const pKind = payloadKind(decision);
+  const pKind = readDecisionRecordKind(decision.payload);
   if (pKind && COMPLEX_PAYLOAD_KINDS.has(pKind)) return [];
-  if (contextKind(decision) === 'roadmap-promotion') return [];
+  if (readDecisionRecordKind(decision.context) === 'roadmap-promotion') return [];
   return decision.actions
     .filter((action) => SAFE_QUICK_ACTION_IDS.has(action.id.trim().toLowerCase()))
     .map((action) => ({
@@ -244,23 +172,6 @@ export function buildCopilotRunAskPrompt(
   if (activeStep) parts.push(`step: ${activeStep}`);
   if (run.slotId) parts.push(`slot: ${run.slotId}`);
   return `Inspect ${parts.join(' · ')}. Give me a concise status update, any blockers or failures, and recommended next steps.`;
-}
-
-function activeStepForRun(steps: readonly RunStep[] | undefined): string | undefined {
-  if (!steps?.length) return undefined;
-  const running = steps.find((step) => step.status === 'running');
-  if (running) return running.name;
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
-    const step = steps[index];
-    if (step?.status === 'failed') return step.name;
-  }
-  return undefined;
-}
-
-function timestampMs(iso: string | undefined): number {
-  if (!iso) return 0;
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 function pluralize(count: number, singular: string, plural: string): string {
@@ -308,22 +219,21 @@ export function buildCopilotOpsDockState({
   });
   const filteredOutDecisionCount = actionableDecisions.length - matchingDecisions.length;
 
-  const pendingDecisions: CopilotOpsDockDecisionItem[] = matchingDecisions
-    .slice()
-    .sort((a, b) => timestampMs(b.createdAt) - timestampMs(a.createdAt))
-    .map((decision) => ({
-      id: decision.id,
-      ...(decision.runMeta?.runId ? { runId: decision.runMeta.runId } : {}),
-      type: decision.type,
-      typeLabel: copilotOpsDecisionTypeLabel(decision.type),
-      title: decision.title,
-      ...(decision.runMeta?.ticketOrPr ? { ticketOrPr: decision.runMeta.ticketOrPr } : {}),
-      slotId: decision.slotId,
-      createdAt: decision.createdAt,
-      quickActions: extractQuickActions(decision),
-      inspectHref: `#decisions?gate=${encodeURIComponent(decision.id)}`,
-      askPrompt: buildCopilotDecisionAskPrompt(decision),
-    }));
+  const pendingDecisions: CopilotOpsDockDecisionItem[] = sortOpsDockDecisions(
+    matchingDecisions,
+  ).map((decision) => ({
+    id: decision.id,
+    ...(decision.runMeta?.runId ? { runId: decision.runMeta.runId } : {}),
+    type: decision.type,
+    typeLabel: copilotOpsDecisionTypeLabel(decision.type),
+    title: decision.title,
+    ...(decision.runMeta?.ticketOrPr ? { ticketOrPr: decision.runMeta.ticketOrPr } : {}),
+    slotId: decision.slotId,
+    createdAt: decision.createdAt,
+    quickActions: extractQuickActions(decision),
+    inspectHref: `#decisions?gate=${encodeURIComponent(decision.id)}`,
+    askPrompt: buildCopilotDecisionAskPrompt(decision),
+  }));
 
   const allActiveRuns = runs.filter((run) => isActiveListRun(run));
   const matchingActiveRuns = allActiveRuns.filter((run) => {
@@ -335,32 +245,16 @@ export function buildCopilotOpsDockState({
   });
   const filteredOutRunCount = allActiveRuns.length - matchingActiveRuns.length;
 
-  const sortedActiveRuns = matchingActiveRuns.slice().sort((a, b) => {
-    const rankA = ATTENTION_RUN_STATUS_RANK[a.status] ?? 99;
-    const rankB = ATTENTION_RUN_STATUS_RANK[b.status] ?? 99;
-    if (rankA !== rankB) return rankA - rankB;
-    return timestampMs(b.updatedAt || b.createdAt) - timestampMs(a.updatedAt || a.createdAt);
-  });
-
-  const totalActiveRuns = sortedActiveRuns.length;
-  const overflowRunCount = Math.max(0, totalActiveRuns - MAX_COPILOT_OPS_DOCK_RUNS);
-  const activeRuns: CopilotOpsDockRunItem[] = sortedActiveRuns
-    .slice(0, MAX_COPILOT_OPS_DOCK_RUNS)
-    .map((run) => {
-      const activeStep = activeStepForRun(run.steps);
-      return {
-        id: run.id,
-        shortId: run.id.slice(0, 8),
-        project: run.project,
-        ticketOrPr: run.ticketOrPr,
-        status: run.status,
-        needsAttention: ATTENTION_RUN_STATUS_RANK[run.status] !== undefined,
-        slotId: run.slotId,
-        ...(activeStep ? { activeStep } : {}),
-        runHref: `#runs?run=${encodeURIComponent(run.id)}`,
-        askPrompt: buildCopilotRunAskPrompt(run, activeStep),
-      };
-    });
+  const {
+    activeRuns: selectedActiveRuns,
+    totalActiveRuns,
+    overflowRunCount,
+  } = selectOpsDockActiveRuns(matchingActiveRuns, MAX_COPILOT_OPS_DOCK_RUNS);
+  const activeRuns: CopilotOpsDockRunItem[] = selectedActiveRuns.map((run) => ({
+    ...run,
+    runHref: `#runs?run=${encodeURIComponent(run.id)}`,
+    askPrompt: buildCopilotRunAskPrompt(run, run.activeStep),
+  }));
 
   const runsUnavailable =
     (runsStatus === 'error' || runsStatus === 'unsupported' || runsError) && !runsHasData;

@@ -1,40 +1,33 @@
-import type {
-  ParkedRunCategory,
-  QueueItem,
-  QueueRestoreTrigger,
-  RunListRow,
-  SlotStatus,
+import {
+  EXECUTION_PLAN_TABS,
+  type ExecutionPlanTab,
+  type ExecutionPlanTabOption,
+  type FilteredPlanMultiplexerInputs,
+  filterPlanMultiplexerInputs,
+  formatParkedRunCategoryLabel,
+  formatPlanSpendUsd,
+  formatQueueRestoreTriggerLabel,
+  isExecutionPlanTab,
+  parseAfkModePreference,
+  type QueueItem,
+  type RunListRow,
+  serializeAfkModePreference,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
 import type { GlobalFilters } from '../../state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
 
-export type ExecutionPlanTab = 'queue' | 'graph' | 'ideas';
-
-export interface ExecutionPlanTabItem {
-  id: ExecutionPlanTab;
-  label: string;
-}
-
-export const EXECUTION_PLAN_TABS: readonly ExecutionPlanTabItem[] = [
-  { id: 'queue', label: 'Queue' },
-  { id: 'graph', label: 'Graph' },
-  { id: 'ideas', label: 'Ideas' },
-];
+export type { ExecutionPlanTab };
+export type ExecutionPlanTabItem = ExecutionPlanTabOption;
+export {
+  EXECUTION_PLAN_TABS,
+  isExecutionPlanTab,
+  parseAfkModePreference,
+  serializeAfkModePreference,
+};
 
 export const AFK_MODE_STORAGE_KEY = 'farmslot:plan-afk-mode';
-
-export function isExecutionPlanTab(value: string | null | undefined): value is ExecutionPlanTab {
-  return value === 'queue' || value === 'graph' || value === 'ideas';
-}
-
-export function parseAfkModePreference(raw: string | null | undefined): boolean {
-  return raw === '1' || raw === 'true';
-}
-
-export function serializeAfkModePreference(enabled: boolean): string {
-  return enabled ? '1' : '0';
-}
 
 export function resolveExecutionPlanTabFromRoute(
   route: ShellRoute,
@@ -48,11 +41,7 @@ export function resolveExecutionPlanTabFromRoute(
   return isExecutionPlanTab(requested) ? requested : 'queue';
 }
 
-export interface FilteredMultiplexerInputs {
-  slots: SlotStatus[];
-  runs: RunListRow[];
-  queueItems: QueueItem[];
-}
+export type FilteredMultiplexerInputs = FilteredPlanMultiplexerInputs;
 
 export function filterMultiplexerInputs(params: {
   slots: readonly SlotStatus[];
@@ -60,46 +49,13 @@ export function filterMultiplexerInputs(params: {
   queueItems: readonly QueueItem[];
   globalFilters: GlobalFilters;
 }): FilteredMultiplexerInputs {
-  const { projects, machines } = params.globalFilters;
-  const projectSet = projects.length > 0 ? new Set(projects) : null;
-  const machineSet = machines.length > 0 ? new Set(machines) : null;
-
-  const slotMachineById = new Map<string, string>();
-  for (const slot of params.slots) {
-    slotMachineById.set(slot.slot, slot.machine);
-  }
-
-  const slots = params.slots.filter((slot) => {
-    if (projectSet && !projectSet.has(slot.project)) return false;
-    if (machineSet && !machineSet.has(slot.machine)) return false;
-    return true;
+  return filterPlanMultiplexerInputs({
+    slots: params.slots,
+    runs: params.runs,
+    queueItems: params.queueItems,
+    projects: params.globalFilters.projects,
+    machines: params.globalFilters.machines,
   });
-
-  const runs = params.runs.filter((run) => {
-    if (projectSet && !projectSet.has(run.project)) return false;
-    if (machineSet) {
-      const machine =
-        run.park?.machine ??
-        run.reviewWorkspace?.machine ??
-        (run.slotId ? slotMachineById.get(run.slotId) : undefined);
-      if (machine && !machineSet.has(machine)) return false;
-    }
-    return true;
-  });
-
-  const queueItems = params.queueItems.filter((item) => {
-    if (projectSet && !projectSet.has(item.project)) return false;
-    if (machineSet) {
-      const machine =
-        item.restoreMachineId ??
-        item.reviewWorkspaceTarget?.machine ??
-        (item.slotId ? slotMachineById.get(item.slotId) : undefined);
-      if (machine && !machineSet.has(machine)) return false;
-    }
-    return true;
-  });
-
-  return { slots, runs, queueItems };
 }
 
 export function formatElapsedCompact(elapsedMs: number | null): string {
@@ -112,35 +68,8 @@ export function formatElapsedCompact(elapsedMs: number | null): string {
   return `${hours}h ${String(minutes).padStart(2, '0')}m`;
 }
 
-export function formatSpendUsd(amount: number): string {
-  if (!Number.isFinite(amount) || amount <= 0) return '$0.00';
-  return `$${amount.toFixed(2)}`;
-}
+export const formatSpendUsd = formatPlanSpendUsd;
 
-export function restoreTriggerLabel(trigger: QueueRestoreTrigger | null | undefined): string {
-  switch (trigger) {
-    case 'ci-failed':
-      return 'CI failed';
-    case 'decision-resolved':
-      return 'Decision resolved';
-    case 'review-feedback':
-      return 'Review feedback';
-    case 'upstream-unblocked':
-      return 'Upstream unblocked';
-    case 'manual':
-      return 'Manual';
-    default:
-      return 'Restore';
-  }
-}
+export const restoreTriggerLabel = formatQueueRestoreTriggerLabel;
 
-export function parkedCategoryLabel(category: ParkedRunCategory): string {
-  switch (category) {
-    case 'detachedCiWatch':
-      return 'Detached CI';
-    case 'needsDecision':
-      return 'Needs Decision';
-    case 'paused':
-      return 'Paused';
-  }
-}
+export const parkedCategoryLabel = formatParkedRunCategoryLabel;
