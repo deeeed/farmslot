@@ -18,12 +18,20 @@ import {
   readDropArtifactBytes,
 } from '../methods/clip.js';
 import { authorizeHttpRequest, type GatewayAuthRuntime } from '../security/auth.js';
+import { allowedGatewayFrameAncestors } from '../security/origin.js';
 
 const GRANT_LIFETIME_MS = 15 * 60 * 1000;
 const GRANT_TOKEN_RE = /^(\d{1,16})\.([a-f0-9]{64})\.([\w-]{43})$/u;
 
-export const DROP_ARTIFACT_CONTENT_CSP =
-  "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; script-src 'unsafe-inline'; frame-ancestors 'self'";
+const DROP_ARTIFACT_CONTENT_CSP_BASE =
+  "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; script-src 'unsafe-inline'";
+
+export function dropArtifactContentCsp(): string {
+  return `${DROP_ARTIFACT_CONTENT_CSP_BASE}; frame-ancestors ${allowedGatewayFrameAncestors().join(' ')}`;
+}
+export const clipArtifactContentCsp = dropArtifactContentCsp;
+
+export const DROP_ARTIFACT_CONTENT_CSP = dropArtifactContentCsp();
 export const CLIP_ARTIFACT_CONTENT_CSP = DROP_ARTIFACT_CONTENT_CSP;
 
 export const DROP_ARTIFACT_VIEWER_CSP =
@@ -338,7 +346,7 @@ export async function serveDropHttpRequest(
     res.writeHead(200, {
       'Content-Type': responseContentType(drop.artifact.contentType),
       'Content-Length': String(bytes.byteLength),
-      'Content-Security-Policy': DROP_ARTIFACT_CONTENT_CSP,
+      'Content-Security-Policy': dropArtifactContentCsp(),
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
       'Referrer-Policy': 'no-referrer',

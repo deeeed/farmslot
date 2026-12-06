@@ -100,3 +100,23 @@ export function resolveDropShareViewerUrl(
     : dropViewerPath(drop);
   return `${origin.replace(/\/+$/u, '')}${viewerPath}`;
 }
+
+/**
+ * Match a browser `securitypolicyviolation` event's `blockedURI` against the active drop
+ * iframe URL so older Desktop builds (`frame-src 'self'`) degrade to an explicit fallback.
+ */
+export function isBlockedDropFrameViolation(
+  effectiveDirective: string,
+  blockedUri: string,
+  contentUrl: string | undefined,
+  baseHref: string,
+): boolean {
+  if (effectiveDirective !== 'frame-src' || !blockedUri || !contentUrl) return false;
+  try {
+    const blocked = new URL(blockedUri, baseHref);
+    const target = new URL(contentUrl, baseHref);
+    return blocked.origin === target.origin;
+  } catch {
+    return false;
+  }
+}

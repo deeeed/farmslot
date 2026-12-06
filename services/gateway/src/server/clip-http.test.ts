@@ -12,11 +12,10 @@ import { clearClipsForTests, clipPush, dropPush, setClipsDirForTests } from '../
 import { createGatewayAuthRuntime, initializeGatewayIdentity } from '../security/auth.js';
 
 import {
-  CLIP_ARTIFACT_CONTENT_CSP,
   CLIP_ARTIFACT_VIEWER_CSP,
   createClipArtifactGrants,
-  DROP_ARTIFACT_CONTENT_CSP,
   DROP_ARTIFACT_VIEWER_CSP,
+  dropArtifactContentCsp,
   isClipHttpRoute,
   isDropHttpRoute,
   serveClipHttpRequest,
@@ -141,7 +140,7 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   });
   assert.equal(contentRes.status, 200);
   assert.equal(contentRes.headers.get('content-type'), 'text/html; charset=utf-8');
-  assert.equal(contentRes.headers.get('content-security-policy'), CLIP_ARTIFACT_CONTENT_CSP);
+  assert.equal(contentRes.headers.get('content-security-policy'), dropArtifactContentCsp());
   assert.equal(contentRes.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(contentRes.headers.get('cache-control'), 'private, no-store');
   assert.equal(contentRes.headers.get('referrer-policy'), 'no-referrer');
@@ -164,7 +163,7 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   assert.ok(srcMatch, 'expected signed iframe src');
   const iframeRes = await fetch(`${baseUrl}${srcMatch[1]!.replaceAll('&amp;', '&')}`);
   assert.equal(iframeRes.status, 200);
-  assert.equal(iframeRes.headers.get('content-security-policy'), CLIP_ARTIFACT_CONTENT_CSP);
+  assert.equal(iframeRes.headers.get('content-security-policy'), dropArtifactContentCsp());
   assert.equal(await iframeRes.text(), htmlPayload);
 
   // POST /api/clips/:id/grant issues short-lived signed contentUrl + viewerUrl.
@@ -270,7 +269,7 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
     headers: { Authorization: `Bearer ${adminToken}` },
   });
   assert.equal(contentRes.status, 200);
-  assert.equal(contentRes.headers.get('content-security-policy'), DROP_ARTIFACT_CONTENT_CSP);
+  assert.equal(contentRes.headers.get('content-security-policy'), dropArtifactContentCsp());
   assert.equal(await contentRes.text(), htmlPayload);
 
   const viewerRes = await fetch(`${baseUrl}/drops/live-drop-board`, {
@@ -310,4 +309,36 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
   // Expiry rejects granted URLs cleanly.
   advanceMs(16 * 60 * 1000);
   assert.equal((await fetch(`${baseUrl}${grant.contentUrl}`)).status, 401);
+});
+
+test('drop artifact content CSP allows framing from trusted Command Center origins (Desktop, Hosted CC, configured)', async (t) => {
+  const { server, adminToken } = setupAuthenticatedGateway(t);
+  const baseUrl = await listen(server);
+  const previousOrigins = process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
+  t.after(() => {
+    if (previousOrigins === undefined) delete process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
+    else process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = previousOrigins;
+  });
+  process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = 'https://cc.internal.example';
+
+  const { drop } = dropPush(adminPrincipal, {
+    label: 'Cross-origin Framed Board',
+    slug: 'framed-board',
+    artifact: {
+      contentBase64: Buffer.from('<!doctype html><h1>Board</h1>', 'utf8').toString('base64'),
+      contentType: 'text/html',
+      fileName: 'board.html',
+    },
+  });
+
+  const res = await fetch(`${baseUrl}/api/drops/${drop.id}/content`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal(res.status, 200);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  assert.match(csp, /frame-ancestors 'self'/);
+  assert.match(csp, /https:\/\/farmslot\.io/);
+  assert.match(csp, /http:\/\/127\.0\.0\.1:\*/);
+  assert.match(csp, /http:\/\/localhost:\*/);
+  assert.match(csp, /https:\/\/cc\.internal\.example/);
 });

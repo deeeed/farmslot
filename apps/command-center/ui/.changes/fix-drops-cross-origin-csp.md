@@ -1,0 +1,1 @@
+- Harden `<clipboard-panel>` layout (`flex: 1` host and `minmax(0, 1fr)` grid row), move Drop artifact grant loading out of `render()` into `willUpdate()`/`updated()`, clear `grantKey` on disconnect, and surface an explicit fallback with "Open in new tab" when an older Desktop binary's `frame-src` CSP blocks inline framing.

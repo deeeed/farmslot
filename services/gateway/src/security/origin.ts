@@ -26,6 +26,41 @@ export function isGatewayOriginAllowed(
   return configuredOrigins().has(parsed.origin);
 }
 
+const SAFE_CSP_HOSTNAME_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/iu;
+
+/**
+ * CSP `frame-ancestors` source list matching the gateway's allowlisted Command Center
+ * origins (same-origin, hosted farmslot.io, loopback Desktop/dev, and explicit env origins).
+ */
+export function allowedGatewayFrameAncestors(): string[] {
+  const sources = new Set<string>([
+    "'self'",
+    ...HOSTED_ORIGINS,
+    'http://127.0.0.1:*',
+    'https://127.0.0.1:*',
+    'http://localhost:*',
+    'https://localhost:*',
+    'http://[::1]:*',
+    'https://[::1]:*',
+  ]);
+  for (const raw of configuredOrigins()) {
+    try {
+      const parsed = new URL(raw);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username &&
+        !parsed.password &&
+        SAFE_CSP_HOSTNAME_RE.test(parsed.hostname)
+      ) {
+        sources.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed configured origins; never inject raw text into CSP headers.
+    }
+  }
+  return [...sources];
+}
+
 export function applyGatewayCors(req: IncomingMessage, res: ServerResponse): boolean {
   const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
   if (!isGatewayOriginAllowed(origin, req.headers.host)) return false;

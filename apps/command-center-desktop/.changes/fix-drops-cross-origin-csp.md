@@ -1,0 +1,1 @@
+- Scope Farmslot Desktop's `frame-src` CSP directive dynamically to `'self'` plus the exact configured gateway HTTP origin so sandboxed Drop artifact iframes render inline without widening frame sources to arbitrary origins.

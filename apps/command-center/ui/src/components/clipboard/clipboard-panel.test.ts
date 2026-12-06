@@ -12,6 +12,7 @@ import {
   filterDropItems,
   formatClipBytes,
   formatDropBytes,
+  isBlockedDropFrameViolation,
   isImageArtifact,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
@@ -141,5 +142,35 @@ test('resolveDropShareViewerUrl strips grant tokens and respects gateway/path na
   assert.equal(
     resolveDropShareViewerUrl('https://gw.example', sampleDrops[1]!),
     'https://gw.example/clips/art-png',
+  );
+});
+
+test('isBlockedDropFrameViolation matches frame-src CSP blocks on the active drop content origin', () => {
+  assert.equal(
+    isBlockedDropFrameViolation(
+      'frame-src',
+      'https://macpro.tail.ts.net',
+      'https://macpro.tail.ts.net/api/drops/art-html/content?_fs_drop=tok',
+      'http://127.0.0.1:49152/cc/#drops',
+    ),
+    true,
+  );
+  assert.equal(
+    isBlockedDropFrameViolation(
+      'script-src',
+      'https://macpro.tail.ts.net',
+      'https://macpro.tail.ts.net/api/drops/art-html/content?_fs_drop=tok',
+      'http://127.0.0.1:49152/cc/#drops',
+    ),
+    false,
+  );
+  assert.equal(
+    isBlockedDropFrameViolation(
+      'frame-src',
+      'https://other.example',
+      'https://macpro.tail.ts.net/api/drops/art-html/content?_fs_drop=tok',
+      'http://127.0.0.1:49152/cc/#drops',
+    ),
+    false,
   );
 });

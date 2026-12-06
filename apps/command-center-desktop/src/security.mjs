@@ -1,7 +1,39 @@
 import { uiUrl } from './ui-source.mjs';
 
-export const CONTENT_SECURITY_POLICY =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const SAFE_CSP_HOSTNAME_RE = /^(?:[a-z0-9.-]+|\[[0-9a-f:]+\])$/iu;
+
+function gatewayFrameOrigin(connection) {
+  const raw = connection?.url;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw);
+    if (!['ws:', 'wss:', 'http:', 'https:'].includes(parsed.protocol)) return null;
+    if (parsed.username || parsed.password) return null;
+    if (!SAFE_CSP_HOSTNAME_RE.test(parsed.hostname)) return null;
+    parsed.protocol =
+      parsed.protocol === 'wss:' || parsed.protocol === 'https:' ? 'https:' : 'http:';
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function contentSecurityPolicyForConnection(connection = null) {
+  const gatewayOrigin = gatewayFrameOrigin(connection);
+  const frameSrc = gatewayOrigin ? `'self' ${gatewayOrigin}` : "'self'";
+  return `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; worker-src 'self' blob:; frame-src ${frameSrc}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+}
+
+/**
+ * Reload the loaded UI document once a non-pending connection save changes the effective CSP
+ * (e.g. pairing or switching gateways on the baked UI or dev UI), because `frame-src` is bound
+ * to the document response headers.
+ */
+export function shouldReloadUiForCspChange({ isPending, previousCsp, nextCsp, isOnUiPage }) {
+  return !isPending && isOnUiPage && Boolean(previousCsp) && previousCsp !== nextCsp;
+}
+
+export const CONTENT_SECURITY_POLICY = contentSecurityPolicyForConnection();
 
 export function isUiPage(value, origin, developmentUrl = null) {
   try {
