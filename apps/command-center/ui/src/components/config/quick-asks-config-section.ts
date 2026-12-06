@@ -26,7 +26,7 @@ import {
   toggleBuiltInQuickAsk,
   updateQuickAsk,
 } from '../../utils/quick-asks.js';
-import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../utils/url-state.js';
+import { hashParams } from '../../utils/url-state.js';
 
 type QuickAskFilterId =
   | 'all'
@@ -55,16 +55,6 @@ const FILTER_TABS: readonly QuickAskFilterTab[] = [
   { id: 'global', label: 'Global', contexts: ['global'] },
 ];
 
-const FILTER_IDS = new Set<string>(FILTER_TABS.map((tab) => tab.id));
-
-function readFilterFromHash(): QuickAskFilterId {
-  const raw = hashParams().get('qaFilter');
-  if (raw && FILTER_IDS.has(raw)) {
-    return raw as QuickAskFilterId;
-  }
-  return 'all';
-}
-
 const CONTEXT_LABELS: Readonly<Record<QuickAskContext, string>> = {
   copilot: 'Co-Pilot',
   session: 'Sessions',
@@ -82,7 +72,7 @@ const CONTEXT_LABELS: Readonly<Record<QuickAskContext, string>> = {
 export class QuickAsksConfigSection extends LitElement {
   @state() private _config: QuickAskConfig = getQuickAskConfig();
   @state() private _storageError: string | null = getQuickAsksStorageError();
-  @state() private _filter: QuickAskFilterId = readFilterFromHash();
+  @state() private _filter: QuickAskFilterId = 'all';
   @state() private _adding = false;
   @state() private _newLabel = '';
   @state() private _newPrompt = '';
@@ -103,7 +93,6 @@ export class QuickAsksConfigSection extends LitElement {
   };
 
   private _onHashChange = () => {
-    this._filter = readFilterFromHash();
     this._maybeScrollIntoView();
   };
 
@@ -117,7 +106,6 @@ export class QuickAsksConfigSection extends LitElement {
     super.connectedCallback();
     this._config = getQuickAskConfig();
     this._storageError = getQuickAsksStorageError();
-    this._filter = readFilterFromHash();
     if (typeof window !== 'undefined') {
       window.addEventListener(QUICK_ASKS_CHANGED, this._onQuickAsksChanged as EventListener);
       window.addEventListener('hashchange', this._onHashChange);
@@ -138,11 +126,6 @@ export class QuickAsksConfigSection extends LitElement {
 
   private _selectFilter(id: QuickAskFilterId) {
     this._filter = id;
-    const { route, params } = parseHashRoute();
-    const nextParams = new URLSearchParams(params);
-    if (id === 'all') nextParams.delete('qaFilter');
-    else nextParams.set('qaFilter', id);
-    navigateHash(buildHash(route || 'config/settings', nextParams), 'replace');
   }
 
   private _filteredPresets(): ListedQuickAskPreset[] {
