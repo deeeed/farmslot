@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "maxJsonBytes": 204800,
+  "media": ["docs/examples/assets/work-graph-epic-demo.png"],
+  "largeJson": {}
+}

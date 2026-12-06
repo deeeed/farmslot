@@ -1,21 +1,29 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../apps/companion/src');
+import { isMainModule } from './lib/step-timing.mjs';
+import {
+  countLines,
+  DEFAULT_BASELINE_RELATIVE_PATH,
+  DEFAULT_CODE_THRESHOLD,
+  parseBaseline,
+} from './check-large-files.mjs';
 
-const THRESHOLDS = {
+const REPO_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../..');
+const DEFAULT_COMPANION_SRC = path.join(REPO_ROOT, 'apps/companion/src');
+const DEFAULT_BASELINE_PATH = path.join(REPO_ROOT, DEFAULT_BASELINE_RELATIVE_PATH);
+
+export const THRESHOLDS = {
   appRoute: 200,
+  tabRoute: DEFAULT_CODE_THRESHOLD,
   screen: 2100,
   controller: 1500,
-  component: 500,
+  component: DEFAULT_CODE_THRESHOLD,
   sharedModule: 300,
 };
-
-const args = new Set(process.argv.slice(2));
-const strict = args.has('--strict');
-const scope = args.has('--scope') ? process.argv[process.argv.indexOf('--scope') + 1] : 'all';
 
 /** Legacy workspace-only gate (PR 1); `all` is canonical after full refactor. */
 const WORKSPACE_PREFIXES = [
@@ -46,10 +54,6 @@ function walk(dir, files = []) {
   return files;
 }
 
-function lineCount(file) {
-  return readFileSync(file, 'utf8').split('\n').length;
-}
-
 function inWorkspaceScope(rel) {
   return WORKSPACE_PREFIXES.some((prefix) => rel.startsWith(prefix));
 }
@@ -61,9 +65,27 @@ function isMigratedThinRoute(rel) {
   return true;
 }
 
-function thresholdFor(rel) {
+function isTabRoute(rel) {
+  if (!rel.startsWith('app/(tabs)/') || !rel.endsWith('.tsx')) return false;
+  if (THIN_ROUTE_SKIP.has(rel)) return false;
+  return true;
+}
+
+function isPanelFile(rel) {
+  return rel.includes('/components/') && rel.endsWith('-panels.tsx');
+}
+
+function thresholdFor(rel, scope, frozenCap) {
   if (scope === 'all' && isMigratedThinRoute(rel)) {
     return { limit: THRESHOLDS.appRoute, kind: 'route', blocking: true };
+  }
+  if (scope === 'all' && isTabRoute(rel)) {
+    return {
+      limit: THRESHOLDS.tabRoute,
+      frozenCap,
+      kind: 'tab-route',
+      blocking: true,
+    };
   }
   if (scope === 'workspace' && (rel.startsWith('app/slot/') || rel.startsWith('app/family/'))) {
     return { limit: THRESHOLDS.appRoute, kind: 'route', blocking: true };
@@ -74,9 +96,15 @@ function thresholdFor(rel) {
   if (rel.includes('/use-') && rel.endsWith('-controller.ts')) {
     return { limit: THRESHOLDS.controller, kind: 'controller', blocking: true };
   }
-  if (rel.includes('/components/') && rel.endsWith('-panels.tsx')) {
-    // Mechanical extraction debt — warn until panels are split further.
-    return scope === 'all' ? { limit: THRESHOLDS.component, kind: 'panel', blocking: false } : null;
+  if (isPanelFile(rel)) {
+    return scope === 'all'
+      ? {
+          limit: THRESHOLDS.component,
+          frozenCap,
+          kind: 'panel',
+          blocking: true,
+        }
+      : null;
   }
   if (rel.startsWith('features/workspace-shared/')) {
     return { limit: THRESHOLDS.sharedModule, kind: 'shared', blocking: true };
@@ -84,36 +112,99 @@ function thresholdFor(rel) {
   return null;
 }
 
-const violations = [];
-const warnings = [];
-for (const file of walk(ROOT)) {
-  const rel = path.relative(ROOT, file);
-  if (scope === 'workspace' && !inWorkspaceScope(rel)) continue;
+export function loadFrozenCaps(baselinePath = DEFAULT_BASELINE_PATH) {
+  if (!existsSync(baselinePath)) return new Map();
+  return parseBaseline(readFileSync(baselinePath, 'utf8'), baselinePath);
+}
 
-  const rule = thresholdFor(rel);
-  if (!rule) continue;
+export function evaluateCompanionStructure({
+  companionSrcDir = DEFAULT_COMPANION_SRC,
+  scope = 'all',
+  frozenCaps = new Map(),
+  repoPrefix = 'apps/companion/src',
+} = {}) {
+  const violations = [];
+  const warnings = [];
+  for (const file of walk(companionSrcDir)) {
+    const rel = path.relative(companionSrcDir, file).split(path.sep).join('/');
+    if (scope === 'workspace' && !inWorkspaceScope(rel)) continue;
 
-  const lines = lineCount(file);
-  if (lines > rule.limit) {
-    const entry = { file: rel, lines, limit: rule.limit, kind: rule.kind };
-    if (rule.blocking) violations.push(entry);
-    else warnings.push(entry);
+    const repoRel = `${repoPrefix}/${rel}`;
+    const frozenCap = frozenCaps.get(repoRel);
+    const rule = thresholdFor(rel, scope, frozenCap);
+    if (!rule) continue;
+
+    const lines = countLines(readFileSync(file, 'utf8'));
+    const effectiveBlockingLimit =
+      typeof rule.frozenCap === 'number' && rule.frozenCap > rule.limit
+        ? rule.frozenCap
+        : rule.limit;
+
+    if (lines > effectiveBlockingLimit) {
+      const entry = {
+        file: rel,
+        lines,
+        limit: effectiveBlockingLimit,
+        targetLimit: rule.limit,
+        kind: rule.kind,
+        frozen: effectiveBlockingLimit !== rule.limit,
+      };
+      if (rule.blocking) violations.push(entry);
+      else warnings.push(entry);
+    } else if (lines > rule.limit) {
+      warnings.push({
+        file: rel,
+        lines,
+        limit: rule.limit,
+        frozenCap: effectiveBlockingLimit,
+        kind: rule.kind,
+      });
+    }
   }
+  return { violations, warnings };
 }
 
-for (const w of warnings) {
-  console.log(`WARN [${w.kind}] ${w.file}: ${w.lines} lines (limit ${w.limit})`);
+function stringArg(argv, name) {
+  const idx = argv.indexOf(`--${name}`);
+  return idx >= 0 ? argv[idx + 1] : undefined;
 }
 
-if (violations.length === 0) {
-  console.log(`companion structure (${scope}${strict ? ', strict' : ''}): ok`);
-  process.exit(0);
+export function runCli(argv = process.argv.slice(2)) {
+  const args = new Set(argv);
+  const strict = args.has('--strict');
+  const scope = stringArg(argv, 'scope') ?? 'all';
+  const companionSrcDir = path.resolve(stringArg(argv, 'root') ?? DEFAULT_COMPANION_SRC);
+  const baselinePath = path.resolve(stringArg(argv, 'baseline') ?? DEFAULT_BASELINE_PATH);
+  const frozenCaps = loadFrozenCaps(baselinePath);
+
+  const { violations, warnings } = evaluateCompanionStructure({
+    companionSrcDir,
+    scope,
+    frozenCaps,
+  });
+
+  for (const w of warnings) {
+    const suffix = w.frozenCap
+      ? ` (target ${w.limit}, frozen cap ${w.frozenCap})`
+      : ` (limit ${w.limit})`;
+    console.log(`WARN [${w.kind}] ${w.file}: ${w.lines} lines${suffix}`);
+  }
+
+  if (violations.length === 0) {
+    console.log(`companion structure (${scope}${strict ? ', strict' : ''}): ok`);
+    return 0;
+  }
+
+  for (const v of violations) {
+    const suffix = v.frozen
+      ? ` (frozen legacy cap ${v.limit}, target ${v.targetLimit})`
+      : ` (limit ${v.limit})`;
+    console.log(`FAIL [${v.kind}] ${v.file}: ${v.lines} lines${suffix}`);
+  }
+
+  return strict ? 1 : 0;
 }
 
-for (const v of violations) {
-  console.log(`FAIL [${v.kind}] ${v.file}: ${v.lines} lines (limit ${v.limit})`);
-}
-
-if (strict) {
-  process.exit(1);
+if (isMainModule(import.meta.url)) {
+  process.exit(runCli());
 }

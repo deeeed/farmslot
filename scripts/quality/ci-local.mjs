@@ -50,6 +50,8 @@ export const CI_PARITY_STEPS = [
     ],
   ],
   ['large files', ['yarn', 'quality:large-files']],
+  ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
+  ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
   ['project hook conformance', ['yarn', 'test:project-hooks']],
 ];
 
