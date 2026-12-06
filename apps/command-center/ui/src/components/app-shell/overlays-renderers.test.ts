@@ -45,7 +45,7 @@ test('pairing overlay retries failed chunk load and invokes openPairingPanel onl
     },
   });
 
-  const host = { pairingOpen: false } as unknown as AppShellHost;
+  const host: AppShellHost = Object.assign(Object.create(null), { pairingOpen: false });
   openLazyPairingPanel(host, registry);
   assert.equal(host.pairingOpen, true);
   await new Promise((resolve) => setTimeout(resolve, 0));

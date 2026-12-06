@@ -7,13 +7,6 @@ import type { ActivityItem, TrayItem } from '../../utils/notification-tray-model
 import { NotificationTray, notificationTrayPopoverLazy } from './notification-tray.js';
 import { NotificationTrayPopover } from './notification-tray-popover.js';
 
-interface NotificationTrayInternals {
-  open: boolean;
-  now: number;
-  refresh: () => void;
-  render: () => unknown;
-}
-
 test('NotificationTrayPopover updates observation and activity ages when now advances with unchanged item references', () => {
   const baseMs = 1_700_000_000_000;
   const items: TrayItem[] = [
@@ -69,14 +62,14 @@ test('NotificationTray refresh updates the .now prop passed to lazy popover so l
   let fakeNow = 1_700_000_000_000;
   Date.now = () => fakeNow;
   try {
-    const tray = new NotificationTray() as unknown as NotificationTrayInternals;
-    tray.open = true;
-    tray.now = fakeNow;
+    const tray = new NotificationTray();
+    tray['open'] = true;
+    tray['now'] = fakeNow;
 
     assert.equal(litBinding(tray.render(), '.now='), 1_700_000_000_000);
 
     fakeNow += 5_000;
-    tray.refresh();
+    tray['refresh']();
     assert.equal(litBinding(tray.render(), '.now='), 1_700_000_005_000);
   } finally {
     Date.now = originalNow;
