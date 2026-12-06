@@ -1,0 +1,1 @@
+- refactor(companion): decompose `NativeConversationScreen.tsx` (1,838 → 125 LOC) into cohesive, memoized header, session launcher, FlashList transcript, composer/controls, resume footer, and focused transcript/capture/composer/meta hook modules under `apps/companion/src/features/native-conversation/` while preserving full UX and test parity.

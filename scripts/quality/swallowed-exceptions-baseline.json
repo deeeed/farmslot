@@ -24,7 +24,6 @@
     "apps/command-center/ui/src/state.ts:empty-catch-block": 2,
     "apps/command-center/ui/src/utils/gateway-origin.ts:empty-catch-block": 1,
     "apps/companion/src/components/ShareIntakeCoordinator.tsx:bare-catch-empty": 1,
-    "apps/companion/src/features/native-conversation/NativeConversationScreen.tsx:empty-catch-block": 1,
     "apps/companion/src/features/native-conversation/components/NativeAttachmentBar.tsx:empty-catch-block": 3,
     "apps/companion/src/features/native-conversation/gateway-voice-dictation.ts:empty-catch-block": 1,
     "apps/companion/src/features/native-conversation/use-native-session-resume.ts:empty-catch-block": 1,
