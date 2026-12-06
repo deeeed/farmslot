@@ -1,0 +1,1 @@
+- Decompose `services/gateway/src/machine-parking/service.ts` (5,321 LOC -> 247 LOC) into 20 cohesive `<= 450 LOC` modules under `services/gateway/src/machine-parking/`, breaking static upward `../methods/*` imports via lazy dependency wiring and removing its legacy swallowed-exception entries while preserving 100% of public exports and parking/restore invariants.
