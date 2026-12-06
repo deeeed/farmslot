@@ -37,6 +37,7 @@ export interface CopilotOverlayVisibilityInput {
   workspaceAccess: 'farm' | 'native' | 'none';
   route: ShellRoute;
   devCaptureMode?: boolean;
+  copilotOverlayEnabled?: boolean;
 }
 
 const CONTEXT_HEADER_PREFIX = '[Current screen:';
@@ -47,6 +48,7 @@ export function isCopilotOverlayShortcutKey(event: PaletteShortcutEvent): boolea
 }
 
 export function shouldShowCopilotOverlayTrigger(input: CopilotOverlayVisibilityInput): boolean {
+  if (input.copilotOverlayEnabled === false) return false;
   if (input.workspaceAccess !== 'farm') return false;
   if (input.devCaptureMode) return false;
   if (input.route === 'copilot' || input.route === 'onboarding') return false;

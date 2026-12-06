@@ -1,16 +1,15 @@
-import { safeLsGet, safeLsSet } from './storage.js';
+import {
+  isDevLaunch,
+  isFeatureEnabled,
+  LEGACY_ALPHA_FEATURES_CHANGED,
+  LEGACY_ALPHA_FEATURES_STORAGE_KEY,
+  setFeatureFlagOverride,
+} from './feature-flags.js';
 
-// Stopgap until real feature-flagging exists: alpha-tagged nav items
-// (NAV_ITEMS `maturity: 'alpha'` in app-shell.ts, e.g. Intelligence and
-// Evals) are gated behind this single flag. Default: shown on a dev launch
-// (Vite dev server), hidden otherwise — overridable any time via the
-// Config > Settings toggle, which persists the explicit choice here.
-export const ALPHA_FEATURES_STORAGE_KEY = 'farmslot:alpha-features';
-export const ALPHA_FEATURES_CHANGED = 'farmslot-alpha-features-changed';
-
-export function isDevLaunch(): boolean {
-  return Boolean((import.meta as { env?: Record<string, unknown> }).env?.DEV);
-}
+// Backwards-compatible shim backed by centralized feature flags (`alphaFeatures`).
+export const ALPHA_FEATURES_STORAGE_KEY = LEGACY_ALPHA_FEATURES_STORAGE_KEY;
+export const ALPHA_FEATURES_CHANGED = LEGACY_ALPHA_FEATURES_CHANGED;
+export { isDevLaunch };
 
 export function resolveAlphaFeaturesEnabled(
   storedValue: string | null,
@@ -22,10 +21,9 @@ export function resolveAlphaFeaturesEnabled(
 }
 
 export function getAlphaFeaturesEnabled(): boolean {
-  return resolveAlphaFeaturesEnabled(safeLsGet(ALPHA_FEATURES_STORAGE_KEY), isDevLaunch());
+  return isFeatureEnabled('alphaFeatures');
 }
 
 export function setAlphaFeaturesEnabled(enabled: boolean): void {
-  safeLsSet(ALPHA_FEATURES_STORAGE_KEY, String(enabled));
-  window.dispatchEvent(new CustomEvent(ALPHA_FEATURES_CHANGED, { detail: { enabled } }));
+  setFeatureFlagOverride('alphaFeatures', enabled);
 }

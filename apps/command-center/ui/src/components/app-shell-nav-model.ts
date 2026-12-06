@@ -1,5 +1,6 @@
 import type {
   CopilotRuntimeSession,
+  FeatureFlagsMap,
   NativeSessionInfo,
   Run,
   RunListRow,
@@ -85,6 +86,19 @@ export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
   { route: 'config', icon: '~', label: 'Config' },
   { route: 'doctor', icon: '+', label: 'Doctor' },
 ];
+
+export const SHELL_ALPHA_ROUTES: ReadonlySet<string> = new Set(
+  SHELL_NAV_ITEMS.filter((item) => item.maturity === 'alpha').map((item) => item.route),
+);
+
+/** Whether a shell route (or legacy route alias) is enabled under the active feature flags. */
+export function isShellRouteEnabled(route: string, flags: Readonly<FeatureFlagsMap>): boolean {
+  if (route === 'copilot') return flags.copilot;
+  if (route === 'devices') return flags.devices;
+  if (route === 'drops' || route === 'clipboard') return flags.drops;
+  if (route === 'violations' || SHELL_ALPHA_ROUTES.has(route)) return flags.alphaFeatures;
+  return true;
+}
 
 export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): string {
   return item.shortcut ? `${item.label} (${item.shortcut})` : item.label;

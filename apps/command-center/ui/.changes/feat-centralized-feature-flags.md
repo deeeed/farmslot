@@ -1,0 +1,1 @@
+- Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Devices`, `Drops`, `Alpha & experimental screens`) into Command Center navigation, hash route guards, Command Palette, `⌘J` Co-Pilot Overlay, and a new Config > Settings Features panel with dependency hints, reset-to-defaults, remote override hooks, and seamless `farmslot:alpha-features` migration.

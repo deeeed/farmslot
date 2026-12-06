@@ -135,6 +135,70 @@ test('buildCommandPaletteItems includes alpha navigation routes when alphaEnable
   assert.ok(items.some((i) => i.id === 'nav:roadmap'));
 });
 
+test('buildCommandPaletteItems hides disabled feature flag quick actions and nav items', () => {
+  const items = buildCommandPaletteItems({
+    route: 'fleet',
+    featureFlags: {
+      copilot: false,
+      copilotOverlay: false,
+      devices: false,
+      drops: false,
+      alphaFeatures: false,
+    },
+    runs: [],
+    slots: [],
+  });
+  assert.equal(
+    items.some((i) => i.actionId === 'open-copilot'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.actionId === 'toggle-copilot-overlay'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.actionId === 'open-drops'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:copilot'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:devices'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:drops'),
+    false,
+  );
+  assert.equal(
+    items.some((i) => i.id === 'nav:fleet'),
+    true,
+  );
+
+  const overlayOnlyOff = buildCommandPaletteItems({
+    route: 'fleet',
+    featureFlags: {
+      copilot: true,
+      copilotOverlay: false,
+      devices: true,
+      drops: true,
+      alphaFeatures: false,
+    },
+    runs: [],
+    slots: [],
+  });
+  assert.equal(
+    overlayOnlyOff.some((i) => i.actionId === 'open-copilot'),
+    true,
+  );
+  assert.equal(
+    overlayOnlyOff.some((i) => i.actionId === 'toggle-copilot-overlay'),
+    false,
+  );
+});
+
 test('filterCommandPaletteItems ranks prefix > word-boundary > substring and supports multi-token queries', () => {
   const sample: CommandPaletteItem[] = [
     {

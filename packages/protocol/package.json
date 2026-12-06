@@ -39,6 +39,11 @@
       "import": "./dist/explicit-dev-host.js",
       "default": "./dist/explicit-dev-host.js"
     },
+    "./feature-flags": {
+      "types": "./dist/feature-flags.d.ts",
+      "import": "./dist/feature-flags.js",
+      "default": "./dist/feature-flags.js"
+    },
     "./interactive-cards": {
       "types": "./dist/interactive-cards.d.ts",
       "import": "./dist/interactive-cards.js",

@@ -17,6 +17,7 @@ import { colors, tabularNums } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { workspaceHome } from '../../lib/workspace-access';
 import { resolveSettingsTabBadge } from '../../store/app-updates-model';
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
@@ -39,6 +40,7 @@ export default function TabLayout() {
   const runs = useRunStore((s) => s.runs);
   const slots = useFleetStore((s) => s.fleet?.slots) ?? EMPTY_SLOTS;
   const filters = useFilterStore((s) => s.filters);
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const { status: updateStatus } = useAppUpdates();
   const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
@@ -192,7 +194,7 @@ export default function TabLayout() {
             name="copilot"
             options={{
               title: 'Co-Pilot',
-              ...linkOnlyTab(farmTabs),
+              ...linkOnlyTab(farmTabs && copilotEnabled),
               tabBarIcon: ({ color, size }) => (
                 <Ionicons
                   name="chatbubble-ellipses-outline"

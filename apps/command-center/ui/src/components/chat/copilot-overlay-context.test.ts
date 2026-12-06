@@ -41,6 +41,14 @@ test('shouldShowCopilotOverlayTrigger shows only on farm routes outside full cop
     false,
   );
   assert.equal(shouldShowCopilotOverlayTrigger({ workspaceAccess: 'none', route: 'fleet' }), false);
+  assert.equal(
+    shouldShowCopilotOverlayTrigger({
+      workspaceAccess: 'farm',
+      route: 'fleet',
+      copilotOverlayEnabled: false,
+    }),
+    false,
+  );
 });
 
 test('buildCommandCenterOverlayContext derives badges, context headers, links, and quick asks across routes', () => {

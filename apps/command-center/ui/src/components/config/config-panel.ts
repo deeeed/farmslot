@@ -9,13 +9,19 @@ import type {
   ConfigProjectAutoRecoveryUpdateResult,
   ConfigProjectResult,
   ConfigProjectsResult,
+  FeatureFlagOverrides,
+  FeatureFlagsMap,
   PoolConfig,
   ProjectConfig,
   ProjectLearningsDocument,
   ProviderAccountsSnapshotResult,
   SlotStatus,
 } from '@farmslot/protocol';
-import { Methods } from '@farmslot/protocol';
+import {
+  isFeatureFlagBlockedByDependency,
+  listFeatureFlagsForSurface,
+  Methods,
+} from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './farm-integration-maturity.js';
@@ -29,7 +35,13 @@ import '../shared/source-status-panel.js';
 import { gateway } from '../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState, type GlobalFilters, subscribe } from '../../state.js';
-import { getAlphaFeaturesEnabled, setAlphaFeaturesEnabled } from '../../utils/alpha-features.js';
+import {
+  FEATURE_FLAGS_CHANGED,
+  getFeatureFlagOverrides,
+  getFeatureFlags,
+  resetFeatureFlagOverrides,
+  setFeatureFlagOverride,
+} from '../../utils/feature-flags.js';
 import { renderMarkdown } from '../../utils/markdown.js';
 import {
   type AttentionAlertPreferences,
@@ -99,7 +111,8 @@ export class ConfigPanel extends LitElement {
   @state() private _projectLearnings = new Map<string, ProjectLearningsDocument>();
   @state() private _projectLearningsLoading = false;
   @state() private _projectLearningsError = '';
-  @state() private _alphaFeaturesEnabled = getAlphaFeaturesEnabled();
+  @state() private _featureFlags: FeatureFlagsMap = getFeatureFlags();
+  @state() private _featureFlagOverrides: FeatureFlagOverrides = getFeatureFlagOverrides();
   @state() private _attentionAlerts = getAttentionAlertPreferences();
   @state() private _sidebarQuery = '';
 
@@ -185,8 +198,16 @@ export class ConfigPanel extends LitElement {
   }
   private _stateUnsub?: () => void;
 
+  private _onFeatureFlagsChanged = () => {
+    this._featureFlags = getFeatureFlags();
+    this._featureFlagOverrides = getFeatureFlagOverrides();
+  };
+
   connectedCallback() {
     super.connectedCallback();
+    this._featureFlags = getFeatureFlags();
+    this._featureFlagOverrides = getFeatureFlagOverrides();
+    window.addEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
     const s = getState();
     this._filters = s.globalFilters;
     this._fleetSlots = s.fleet?.slots ?? [];
@@ -201,6 +222,7 @@ export class ConfigPanel extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener(FEATURE_FLAGS_CHANGED, this._onFeatureFlagsChanged);
     this._stateUnsub?.();
   }
 
@@ -1289,31 +1311,65 @@ export class ConfigPanel extends LitElement {
           </div>
         </div>
       </div>
-      <div class="cp-section">
-        <div class="cp-section-title">Alpha Features</div>
+      <div class="cp-section" data-testid="cc-settings-features">
+        <div class="cp-section-title cp-section-title--row">
+          <span>Features</span>
+          <button
+            type="button"
+            class="cp-reset-link"
+            data-testid="cc-feature-flags-reset"
+            ?disabled=${Object.keys(this._featureFlagOverrides).length === 0}
+            @click=${() => {
+              this._featureFlags = resetFeatureFlagOverrides();
+              this._featureFlagOverrides = getFeatureFlagOverrides();
+            }}
+          >
+            Reset to defaults
+          </button>
+        </div>
         <div class="cp-auto-card">
-          <div class="cp-auto-card-head">
-            <div>
-              <div class="cp-auto-title">Show alpha features</div>
-              <div class="cp-auto-subtitle">
-                Gateway Intelligence and Evals are alpha — early, under-tested, and subject to
-                change. They're hidden from the nav and their routes redirect to Fleet by default;
-                flip this on to reveal and use them.
+          ${listFeatureFlagsForSurface('command-center').map((def) => {
+            const blocker = isFeatureFlagBlockedByDependency(this._featureFlags, def.id);
+            const checked = this._featureFlags[def.id];
+            return html`
+              <div
+                class="cp-auto-card-head cp-feature-row ${blocker ? 'is-blocked' : ''}"
+                data-testid=${`cc-feature-flag-row-${def.id}`}
+              >
+                <div>
+                  <div class="cp-auto-title cp-feature-title">
+                    <span>${def.label}</span>
+                    ${def.category === 'experimental'
+                      ? html`<span class="cp-feature-badge">Experimental</span>`
+                      : nothing}
+                  </div>
+                  <div class="cp-auto-subtitle">${def.description}</div>
+                  ${blocker
+                    ? html`<div
+                        class="cp-feature-dep"
+                        data-testid=${`cc-feature-flag-dep-${def.id}`}
+                      >
+                        Requires ${blocker.label}
+                      </div>`
+                    : nothing}
+                </div>
+                <label class="cp-switch-row ${blocker ? 'is-disabled' : ''}">
+                  <input
+                    type="checkbox"
+                    data-testid=${`cc-feature-flag-${def.id}`}
+                    .checked=${checked}
+                    ?disabled=${Boolean(blocker)}
+                    @change=${(e: Event) => {
+                      const enabled = (e.target as HTMLInputElement).checked;
+                      this._featureFlags = setFeatureFlagOverride(def.id, enabled);
+                      this._featureFlagOverrides = getFeatureFlagOverrides();
+                    }}
+                  />
+                  ${checked ? 'Enabled' : 'Disabled'}
+                </label>
               </div>
-            </div>
-            <label class="cp-switch-row">
-              <input
-                type="checkbox"
-                .checked=${this._alphaFeaturesEnabled}
-                @change=${(e: Event) => {
-                  const enabled = (e.target as HTMLInputElement).checked;
-                  this._alphaFeaturesEnabled = enabled;
-                  setAlphaFeaturesEnabled(enabled);
-                }}
-              />
-              Enabled
-            </label>
-          </div>
+            `;
+          })}
         </div>
       </div>
     `;

@@ -21,9 +21,11 @@ import { quickVoiceLocation } from '../../lib/quick-actions';
 import { colors } from '../../lib/theme';
 import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot';
 import { useConnectionStore } from '../../store/connection';
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
 import { useRunFilterStore } from '../../store/run-filters';
 
+import { CompactQuickActionsSheet } from './CompactQuickActionsSheet';
 import { CopilotOverlaySheet } from './CopilotOverlaySheet';
 import { quickActionsStyles as styles } from './quick-actions.styles';
 import { useQuickActions } from './QuickActionsProvider';
@@ -68,6 +70,8 @@ export function FloatingQuickActions({
   const profileId = useConnectionStore((state) => state.activeProfileId);
   const profiles = useConnectionStore((state) => state.profiles);
   const access = useConnectionStore((state) => state.workspaceAccess);
+  const copilotEnabled = useFeatureFlagsStore((state) => state.flags.copilot);
+  const copilotOverlayEnabled = useFeatureFlagsStore((state) => state.flags.copilotOverlay);
   const filters = useFilterStore((state) => state.filters);
   const runFilters = useRunFilterStore((state) => state.filters);
   const base = profiles.find((profile) => profile.id === profileId)?.commandCenterUrl;
@@ -215,12 +219,30 @@ export function FloatingQuickActions({
       Alert.alert('Voice unavailable', 'Open a connected terminal to use voice.');
       return;
     }
+    if (!copilotOverlayEnabled) {
+      if (copilotEnabled && access === 'farm') {
+        fallbackVoice();
+        return;
+      }
+      openOverlay(false);
+      return;
+    }
     if (access !== 'farm') {
       fallbackVoice();
       return;
     }
     openOverlay(true);
-  }, [access, actions, beforeVoice, closeOverlay, fallbackVoice, openOverlay, pathname]);
+  }, [
+    access,
+    actions,
+    beforeVoice,
+    closeOverlay,
+    copilotEnabled,
+    copilotOverlayEnabled,
+    fallbackVoice,
+    openOverlay,
+    pathname,
+  ]);
 
   const copy = useCallback(async () => {
     if (link.status !== 'available') return;
@@ -244,8 +266,9 @@ export function FloatingQuickActions({
   const expandToFullCopilot = useCallback(() => {
     closeOverlay();
     beforeVoice?.();
+    if (!copilotEnabled) return;
     router.push('/(tabs)/copilot');
-  }, [beforeVoice, closeOverlay, router]);
+  }, [beforeVoice, closeOverlay, copilotEnabled, router]);
 
   const openSettings = useCallback(() => {
     closeOverlay();
@@ -254,6 +277,15 @@ export function FloatingQuickActions({
 
   // Never stack the Co-Pilot overlay button on top of the standalone full-screen Co-Pilot tab.
   if (onFullCopilotScreen) return null;
+
+  const fabAccessibilityLabel = copilotOverlayEnabled
+    ? 'Co-Pilot & quick actions'
+    : 'Quick actions';
+  const fabAccessibilityHint = copilotOverlayEnabled
+    ? 'Open Co-Pilot overlay for this screen. Hold for voice.'
+    : hasRegisteredVoiceTarget
+      ? 'Open quick actions for this screen. Hold for voice.'
+      : 'Open quick actions for this screen.';
 
   return (
     <>
@@ -267,11 +299,16 @@ export function FloatingQuickActions({
         <Pressable
           testID="companion-quick-actions"
           accessibilityRole="button"
-          accessibilityLabel="Co-Pilot & quick actions"
-          accessibilityHint="Open Co-Pilot overlay for this screen. Hold for voice."
+          accessibilityLabel={fabAccessibilityLabel}
+          accessibilityHint={fabAccessibilityHint}
           accessibilityActions={[
-            { name: 'activate', label: 'Open Co-Pilot overlay' },
-            { name: 'longpress', label: 'Voice' },
+            {
+              name: 'activate',
+              label: copilotOverlayEnabled ? 'Open Co-Pilot overlay' : 'Open quick actions',
+            },
+            ...(copilotOverlayEnabled || hasRegisteredVoiceTarget || copilotEnabled
+              ? [{ name: 'longpress', label: 'Voice' }]
+              : []),
           ]}
           onAccessibilityAction={(event) =>
             event.nativeEvent.actionName === 'longpress' ? handleLongPress() : openOverlay(false)
@@ -291,26 +328,45 @@ export function FloatingQuickActions({
           disabled={actions.handoffPending || !pathname}
           style={styles.button}
         >
-          <Ionicons name="sparkles" size={22} color={colors.bgBase} />
+          <Ionicons
+            name={copilotOverlayEnabled ? 'sparkles' : 'ellipsis-horizontal'}
+            size={22}
+            color={colors.bgBase}
+          />
         </Pressable>
       </View>
       <Modal visible={open} transparent animationType="fade" onRequestClose={closeOverlay}>
         <GestureHandlerRootView style={styles.modalRoot}>
           {open ? (
-            <CopilotOverlaySheet
-              access={access}
-              screenContext={screenContext}
-              link={link}
-              feedback={feedback}
-              autoStartVoice={autoStartVoice}
-              hasScreenVoiceOverride={hasScreenVoiceOverride}
-              onClose={closeOverlay}
-              onExpandFullView={expandToFullCopilot}
-              onCopyLink={() => void copy()}
-              onShareLink={() => void share()}
-              onOpenSettings={openSettings}
-              onFallbackVoice={fallbackVoice}
-            />
+            copilotOverlayEnabled ? (
+              <CopilotOverlaySheet
+                access={access}
+                screenContext={screenContext}
+                link={link}
+                feedback={feedback}
+                autoStartVoice={autoStartVoice}
+                hasScreenVoiceOverride={hasScreenVoiceOverride}
+                onClose={closeOverlay}
+                onExpandFullView={expandToFullCopilot}
+                onCopyLink={() => void copy()}
+                onShareLink={() => void share()}
+                onOpenSettings={openSettings}
+                onFallbackVoice={fallbackVoice}
+              />
+            ) : (
+              <CompactQuickActionsSheet
+                screenLabel={screenContext.chipLabel}
+                link={link}
+                feedback={feedback}
+                hasVoiceTarget={hasRegisteredVoiceTarget}
+                copilotEnabled={copilotEnabled}
+                onClose={closeOverlay}
+                onCopyLink={() => void copy()}
+                onShareLink={() => void share()}
+                onVoice={fallbackVoice}
+                onOpenCopilot={expandToFullCopilot}
+              />
+            )
           ) : null}
           {Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null}
         </GestureHandlerRootView>

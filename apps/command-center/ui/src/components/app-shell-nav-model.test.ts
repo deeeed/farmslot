@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Run, RunStep } from '@farmslot/protocol';
+import { defaultFeatureFlags, type Run, type RunStep } from '@farmslot/protocol';
 
 import { filterRunList } from './runs/run-list-model.js';
 import {
   activeSidebarRuns,
   clampSidebarWidth,
+  isShellRouteEnabled,
   navItemTitle,
   normalizeShellHashPath,
   parseStoredSidebarWidth,
@@ -165,4 +166,22 @@ test('Plan route is graduated out of Alpha immediately after Dispatch', () => {
   const planItem = SHELL_NAV_ITEMS[planIndex]!;
   assert.equal(planItem.label, 'Plan');
   assert.equal(planItem.maturity, undefined);
+});
+
+test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha routes on feature flags', () => {
+  const defaults = defaultFeatureFlags();
+  assert.equal(isShellRouteEnabled('copilot', defaults), true);
+  assert.equal(isShellRouteEnabled('devices', defaults), true);
+  assert.equal(isShellRouteEnabled('drops', defaults), true);
+  assert.equal(isShellRouteEnabled('clipboard', defaults), true);
+  assert.equal(isShellRouteEnabled('fleet', defaults), true);
+  assert.equal(isShellRouteEnabled('evals', defaults), false);
+  assert.equal(isShellRouteEnabled('violations', defaults), false);
+
+  assert.equal(isShellRouteEnabled('copilot', { ...defaults, copilot: false }), false);
+  assert.equal(isShellRouteEnabled('devices', { ...defaults, devices: false }), false);
+  assert.equal(isShellRouteEnabled('drops', { ...defaults, drops: false }), false);
+  assert.equal(isShellRouteEnabled('clipboard', { ...defaults, drops: false }), false);
+  assert.equal(isShellRouteEnabled('evals', { ...defaults, alphaFeatures: true }), true);
+  assert.equal(isShellRouteEnabled('violations', { ...defaults, alphaFeatures: true }), true);
 });

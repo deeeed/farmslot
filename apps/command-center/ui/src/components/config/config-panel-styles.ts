@@ -300,6 +300,80 @@ export function renderConfigPanelStyles() {
       border-bottom: 1px solid ${colors.bgCard};
     }
 
+    config-panel .cp-section-title--row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: ${spacing.sm};
+    }
+
+    config-panel .cp-reset-link {
+      border: 1px solid ${colors.bgCard};
+      border-radius: ${radii.sm};
+      background: transparent;
+      color: ${colors.textSecondary};
+      font-family: ${fonts.mono};
+      font-size: 11px;
+      padding: 3px 9px;
+      cursor: pointer;
+      text-transform: none;
+      letter-spacing: normal;
+    }
+
+    config-panel .cp-reset-link:hover:not(:disabled) {
+      border-color: ${colors.accent}77;
+      color: ${colors.textPrimary};
+    }
+
+    config-panel .cp-reset-link:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    config-panel .cp-feature-row {
+      padding-bottom: ${spacing.md};
+      border-bottom: 1px solid ${colors.bgCard};
+    }
+
+    config-panel .cp-feature-row:last-child {
+      margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    config-panel .cp-feature-row.is-blocked {
+      opacity: 0.72;
+    }
+
+    config-panel .cp-feature-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    config-panel .cp-feature-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid ${colors.statusWarn}55;
+      background: ${colors.statusWarn}18;
+      color: ${colors.statusWarn};
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    config-panel .cp-feature-dep {
+      color: ${colors.statusWarn};
+      font-size: 11px;
+      margin-top: 4px;
+    }
+
+    config-panel .cp-switch-row.is-disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
     /* CI checks */
     config-panel .cp-ci-checks {
       display: flex;

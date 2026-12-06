@@ -8,6 +8,7 @@ import { GestureProofSurface } from '../../components/GestureProofSurface';
 import { withViewState } from '../../components/view-state';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 
 type AdvancedRoute = {
   testID: string;
@@ -59,6 +60,13 @@ function AdvancedScreen() {
   useShownMarker('companion-screen-advanced');
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const dropsEnabled = useFeatureFlagsStore((s) => s.flags.drops);
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
+  const visibleRoutes = ADVANCED_ROUTES.filter((route) => {
+    if (route.pathname === '/drops') return dropsEnabled;
+    if (route.pathname === '/(tabs)/copilot') return copilotEnabled;
+    return true;
+  });
   return (
     <ScrollView
       testID="companion-screen-advanced"
@@ -106,7 +114,7 @@ function AdvancedScreen() {
       </View>
 
       <View style={styles.routeList}>
-        {ADVANCED_ROUTES.map((route) => (
+        {visibleRoutes.map((route) => (
           <Pressable
             key={route.pathname}
             testID={route.testID}

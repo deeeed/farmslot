@@ -39,6 +39,7 @@ import { StartupRunDestinationProvider } from '../lib/use-startup-run-destinatio
 import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { useAttentionPrefsStore } from '../store/attention-prefs';
 import { useConnectionStore } from '../store/connection';
+import { useFeatureFlagsStore } from '../store/feature-flags';
 import { useTerminalPrefsStore } from '../store/terminal-prefs';
 import { useWatchlistStore } from '../store/watchlist';
 
@@ -65,6 +66,9 @@ function CompanionRootLayout() {
   const initTerminalPrefs = useTerminalPrefsStore((s) => s.init);
   const initAttentionPrefs = useAttentionPrefsStore((s) => s.init);
   const hydrateWatchlist = useWatchlistStore((s) => s.hydrate);
+  const hydrateFeatureFlags = useFeatureFlagsStore((s) => s.hydrate);
+  const featureFlagsHydrated = useFeatureFlagsStore((s) => s.hydrated);
+  const dropsEnabled = useFeatureFlagsStore((s) => s.flags.drops);
 
   useEffect(() => {
     const stopResourceCache = isStoreScreenshotMode ? () => {} : initializeNativeResourceCache();
@@ -77,11 +81,12 @@ function CompanionRootLayout() {
     void initTerminalPrefs();
     void initAttentionPrefs();
     void hydrateWatchlist();
+    void hydrateFeatureFlags();
     return () => {
       stopRunCollections();
       stopResourceCache();
     };
-  }, [hydrateWatchlist, init, initAttentionPrefs, initTerminalPrefs]);
+  }, [hydrateFeatureFlags, hydrateWatchlist, init, initAttentionPrefs, initTerminalPrefs]);
 
   useEffect(() => {
     if (
@@ -109,7 +114,7 @@ function CompanionRootLayout() {
             <>
               <PRPushRegistration />
               <WhatsNewMonitor />
-              <ClipBanner />
+              {featureFlagsHydrated && dropsEnabled ? <ClipBanner /> : null}
               <ShareIntakeCoordinator />
             </>
           ) : null}
@@ -135,7 +140,7 @@ function CompanionRootLayout() {
               <Stack.Screen name="native" options={{ title: 'Conversations' }} />
               <Stack.Screen name="native-file" options={{ title: 'File' }} />
             </Stack.Protected>
-            <Stack.Protected guard={farm}>
+            <Stack.Protected guard={farm && dropsEnabled}>
               <Stack.Screen
                 name="drops"
                 options={{
@@ -150,6 +155,8 @@ function CompanionRootLayout() {
                   headerLeft: () => <FallbackHeaderBack fallbackHref="/(tabs)/advanced" />,
                 }}
               />
+            </Stack.Protected>
+            <Stack.Protected guard={farm}>
               <Stack.Screen
                 name="pr-automation"
                 options={{
