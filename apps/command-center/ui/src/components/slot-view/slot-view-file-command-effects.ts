@@ -1,6 +1,7 @@
 import { Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../gateway-client.js';
+import { writePreferredEditor } from '../../utils/ui-preferences-storage.js';
 
 import type { SlotView } from './slot-view.js';
 import {
@@ -11,7 +12,6 @@ import {
 } from './slot-view-edit-effects.js';
 import { canSaveSlotViewFile } from './slot-view-file-command-model.js';
 import type { CodeViewerElement, EditorId } from './slot-view-model.js';
-import { EDITOR_PREF_KEY } from './slot-view-model.js';
 
 export async function openSlotViewEditor(view: SlotView): Promise<void> {
   try {
@@ -44,7 +44,7 @@ export type SlotViewGitActionMethod =
 
 export function setSlotViewEditor(view: SlotView, id: EditorId): void {
   view._editor = id;
-  localStorage.setItem(EDITOR_PREF_KEY, id);
+  writePreferredEditor(id);
 }
 
 export async function runSlotViewGitAction(

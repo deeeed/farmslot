@@ -16,6 +16,11 @@ import './media-lightbox.js';
 import './proof-step-details.js';
 
 import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import {
+  clampReviewNavWidth,
+  readReviewNavWidth,
+  writeReviewNavWidth,
+} from '../../utils/ui-preferences-storage.js';
 import type { AcceptanceClaimListActions } from '../progress-tracker/acceptance-claim-list.js';
 import {
   renderVisualClaimJudgment,
@@ -72,15 +77,9 @@ export interface EvidenceReviewerJudgments extends Pick<
   rows: readonly AcceptanceClaimRow[];
 }
 
-const NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
-const DEFAULT_NAV_WIDTH = 340;
-const TIMELINE_PAGE_SIZE = 25;
+export { clampReviewNavWidth };
 
-/** The criteria pane's width: 240-720px; CSS also keeps it under 60% of the review. */
-export function clampReviewNavWidth(width: number): number {
-  if (!Number.isFinite(width) || width <= 0) return DEFAULT_NAV_WIDTH;
-  return Math.max(240, Math.min(720, Math.round(width)));
-}
+const TIMELINE_PAGE_SIZE = 25;
 
 /**
  * Full-screen review of a run's evidence against its acceptance criteria: the
@@ -95,7 +94,7 @@ export class EvidenceReviewer extends LitElement {
   @state() private activeStep: number | null = null;
   /** The step whose check the dialog shows. */
   @state() private checkStep: number | null = null;
-  @state() private navWidth = clampReviewNavWidth(Number(localStorage.getItem(NAV_WIDTH_KEY)));
+  @state() private navWidth = readReviewNavWidth();
   /** List criteria in the order the recording reaches them, or by id. */
   @state() private order: 'video' | 'criteria' = 'video';
   /** The screenshot in the main view instead of the recording. */
@@ -827,7 +826,7 @@ export class EvidenceReviewer extends LitElement {
   private endResize() {
     if (!this.dragFrom) return;
     this.dragFrom = null;
-    localStorage.setItem(NAV_WIDTH_KEY, String(this.navWidth));
+    writeReviewNavWidth(this.navWidth);
   }
 
   /** Arrow keys on the pane edge resize it; the player must not take them. */
@@ -837,7 +836,7 @@ export class EvidenceReviewer extends LitElement {
     event.preventDefault();
     event.stopPropagation();
     this.navWidth = clampReviewNavWidth((this.nav?.offsetWidth ?? this.navWidth) + delta);
-    localStorage.setItem(NAV_WIDTH_KEY, String(this.navWidth));
+    writeReviewNavWidth(this.navWidth);
   }
 
   private showStill(item: LightboxItem) {

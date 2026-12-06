@@ -1,18 +1,6 @@
 {
   "version": 1,
   "entries": {
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/chat/native-display-mode.ts:localStorage": 2,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/plan/execution-plan-panel.ts:localStorage": 2,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts:localStorage": 3,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/shared/evidence-reviewer.ts:localStorage": 3,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/shared/slot-prepare-options-model.ts:localStorage": 2,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/slot-detail/slot-detail.ts:localStorage": 2,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/slot-view/slot-view-connection-effects.ts:localStorage": 1,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/slot-view/slot-view-file-command-effects.ts:localStorage": 1,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/slot-view/slot-view-layout.ts:localStorage": 5,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/terminal/split-view.ts:localStorage": 27,
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/workspace/ready-workspace-state.ts:localStorage": 2,
-    "companion-route-no-async-storage:apps/companion/src/app/(tabs)/workers.tsx:@react-native-async-storage/async-storage": 1,
     "gateway-domain-no-methods-import:services/gateway/src/machine-parking/default-deps.ts:../methods/dispatch/pressure-admission.js": 1,
     "gateway-domain-no-methods-import:services/gateway/src/machine-parking/default-deps.ts:../methods/dispatch/slot-scoring.js": 2,
     "gateway-domain-no-methods-import:services/gateway/src/machine-parking/default-deps.ts:../methods/fleet.js": 1,
