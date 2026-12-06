@@ -140,7 +140,6 @@
     "services/gateway/src/methods/gateway-doctor.ts:bare-catch-noop": 1,
     "services/gateway/src/methods/git.ts:bare-catch-noop": 1,
     "services/gateway/src/methods/pr/raw-cache.ts:empty-catch-block": 1,
-    "services/gateway/src/methods/run.ts:bare-catch-noop": 3,
     "services/gateway/src/methods/slot/capture-screenshot.ts:empty-catch-block": 2,
     "services/gateway/src/methods/slot/helpers.ts:empty-catch-block": 1,
     "services/gateway/src/methods/slot/prepare-command.ts:bare-catch-noop": 6,

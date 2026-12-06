@@ -214,7 +214,7 @@ const controls = {
     'throw new Error("Busy queue is disabled by the control"); const queued = {',
   ],
   'task-path-gateway': [
-    'services/gateway/src/methods/run.ts',
+    'services/gateway/src/methods/run/create-plan.ts',
     /params\.taskFile\s*!==\s*(?:void 0|undefined)\s*&&\s*!path\.isAbsolute\(params\.taskFile\)/,
     'false',
   ],

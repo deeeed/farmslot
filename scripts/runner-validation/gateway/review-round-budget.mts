@@ -497,7 +497,7 @@ registerHooks({load(url, context, nextLoad) {
   if (control === 'scope' && url.endsWith('/services/gateway/src/review/review-round-budget.ts')) {
     after = before.replace(/requirePRContext:\\s*true/g, 'requirePRContext: false');
     assert.notEqual(after, before, 'scope control must change its target');
-  } else if (url.endsWith('/services/gateway/src/methods/run.ts')) {
+  } else if (url.endsWith('/services/gateway/src/methods/run/resolve-decision.ts')) {
     if (control === 'rpc') after = after.replace(/await assertReviewRoundAvailable\\(getRun\\(params\\.runId\\)!?\\);/, 'void params.runId;');
     if (control === 'rpc' || control === 'consumption') after = after.replace(/assertReviewBudgetAtConsumption\\?\\.\\(\\);/, 'void params.runId;');
     if (control && control !== 'scope') assert.notEqual(after, before, 'RPC control must change its target');
@@ -962,22 +962,22 @@ registerHooks({load(url, context, nextLoad) {
       }, 'Companion round count');
       await bridge('hud', { status: 'pass' });
     }
+    const sha = (f: string) =>
+      createHash('sha256')
+        .update(readFileSync(path.join(source, f)))
+        .digest('hex');
     const hashes = Object.fromEntries(
       [
         'services/gateway/src/review/review-round-budget.ts',
         'services/gateway/src/review/session-mode.ts',
         'services/gateway/src/review/native-review-agent.ts',
-        'services/gateway/src/methods/run.ts',
+        'services/gateway/src/methods/run/decision-consume-helpers.ts',
+        'services/gateway/src/methods/run/resolve-decision.ts',
         'services/gateway/src/run-engine/engine-decisions.ts',
         'apps/command-center/ui/src/components/workspace/ready-workspace-shell-renderers.ts',
         'apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx',
         'scripts/runner-validation/gateway/review-round-budget.mts',
-      ].map((file) => [
-        file,
-        createHash('sha256')
-          .update(readFileSync(path.join(source, file)))
-          .digest('hex'),
-      ]),
+      ].map((file) => [file, sha(file)]),
     );
     writeJson(path.join(out, 'receipt.json'), {
       runId,

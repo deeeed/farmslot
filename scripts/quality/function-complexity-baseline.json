@@ -3893,42 +3893,6 @@
       "lines": 284,
       "complexity": 41
     },
-    "services/gateway/src/methods/run.ts::continueResolvedRunDecision": {
-      "lines": 242,
-      "complexity": 4
-    },
-    "services/gateway/src/methods/run.ts::continueResolvedRunDecision.cb:setTimeout": {
-      "lines": 206,
-      "complexity": 1
-    },
-    "services/gateway/src/methods/run.ts::continueResolvedRunDecision.cb:setTimeout.<anon:1>": {
-      "lines": 200,
-      "complexity": 37
-    },
-    "services/gateway/src/methods/run.ts::planRunCreation": {
-      "lines": 484,
-      "complexity": 137
-    },
-    "services/gateway/src/methods/run.ts::resolveRunDecision": {
-      "lines": 741,
-      "complexity": 112
-    },
-    "services/gateway/src/methods/run.ts::resolveRunDecision.consume": {
-      "lines": 375,
-      "complexity": 94
-    },
-    "services/gateway/src/methods/run.ts::runCreateWithSources": {
-      "lines": 143,
-      "complexity": 23
-    },
-    "services/gateway/src/methods/run.ts::runInteractiveDevResolve": {
-      "lines": 142,
-      "complexity": 33
-    },
-    "services/gateway/src/methods/run.ts::runRehydratePrNumber": {
-      "lines": 154,
-      "complexity": 30
-    },
     "services/gateway/src/methods/run/adopt-published-pr.ts::runAdoptPublishedPr": {
       "lines": 371,
       "complexity": 56
