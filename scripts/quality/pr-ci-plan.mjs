@@ -10,6 +10,7 @@ import { GIT_LOCATION_ENV } from './run-tsx-tests.mjs';
 import {
   affectedWorkspaceNames,
   isCiControlFile,
+  partitionScriptTestFiles,
   runtimeImpactFiles,
   workspaceSuiteFiles,
   workspaceTestCatalog,
@@ -396,10 +397,7 @@ export function createPrPlan({
   }
   for (const task of tasks)
     for (const arg of task.args) if (selected.includes(arg)) assigned.add(arg);
-  const remaining = selected.filter((file) => !assigned.has(file));
-  const native = [];
-  const typed = [];
-  for (const file of remaining) (/\.[cm]?js$/.test(file) ? native : typed).push(file);
+  const { native, typed } = partitionScriptTestFiles(selected.filter((f) => !assigned.has(f)));
   const scriptGroups = [
     [native, ['node', '--experimental-test-module-mocks', '--test']],
     [
