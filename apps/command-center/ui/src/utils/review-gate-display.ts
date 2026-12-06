@@ -1,3 +1,4 @@
+import { formatPreciseDuration } from '@farmslot/protocol/format';
 import { formatUsageCost } from '@farmslot/review-dispatch';
 
 export { formatUsageCost } from '@farmslot/review-dispatch';
@@ -227,11 +228,7 @@ export interface GateSummaryChecklistStepRow extends GateSummaryChecklistRow {
 
 /** Compact human duration: 1500 → "1.5s", 65000 → "1.1m". */
 export function formatDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '—';
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)}m`;
-  return `${(ms / 3_600_000).toFixed(1)}h`;
+  return formatPreciseDuration(ms);
 }
 
 export interface GateSummaryReviewRow {

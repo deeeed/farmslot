@@ -1,12 +1,11 @@
 import { html, nothing } from 'lit';
 
+import { formatBytes as formatBytesShared } from '@farmslot/protocol/format';
+
 import type { EvalCaseCatalogItem } from './eval-suite-helpers.js';
 
 function formatBytes(bytes: number | undefined): string {
-  if (!bytes) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatBytesShared(bytes, { maxUnit: 'MB' });
 }
 
 export function renderEvalPreviewLinks(preview: EvalCaseCatalogItem) {

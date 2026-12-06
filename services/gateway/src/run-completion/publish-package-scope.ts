@@ -25,6 +25,7 @@
 import path from 'node:path';
 
 import { isRecord, type Run } from '@farmslot/protocol';
+import { formatBytes } from '@farmslot/protocol/format';
 
 import {
   ARTIFACT_COPY_EXCLUDED_DIR_NAMES,
@@ -324,13 +325,6 @@ export async function promotedSnapshotLinkEntries(
     }
   }
   return added;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
 }
 
 /**

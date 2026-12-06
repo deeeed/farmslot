@@ -8,6 +8,7 @@ import {
   type RecipeRunArtifactGroup,
   withArtifactBundleDigest,
 } from '@farmslot/protocol';
+import { formatBytes as formatBytesShared } from '@farmslot/protocol/format';
 
 import type { EvidenceMediaLookup } from './evidence-media';
 import { type GatewayHttpAuthHeaders, gatewayResourceSource } from './gateway-http-auth';
@@ -293,8 +294,5 @@ export function formatVisualArtifactPairLabel(
 }
 
 export function formatBytes(bytes: number | undefined): string {
-  if (bytes == null || bytes === 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatBytesShared(bytes, { maxUnit: 'MB', invalidFallback: '', zeroFallback: '' });
 }

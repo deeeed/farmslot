@@ -14,6 +14,7 @@ import {
   TaskProgressStructured,
   viewIntegerField,
 } from '@farmslot/protocol';
+import { formatBytes as formatBytesShared } from '@farmslot/protocol/format';
 import { taskProgressPercent } from '@farmslot/review-dispatch';
 
 import { ArtifactCard, ComparisonCard } from '../../../components/ArtifactCard';
@@ -2579,14 +2580,9 @@ export function formatDateTime(value: string): string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const digits = value >= 10 || unitIndex === 0 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unitIndex]}`;
+  return formatBytesShared(bytes, {
+    maxUnit: 'GB',
+    invalidFallback: '0 B',
+    compactPrecision: true,
+  });
 }

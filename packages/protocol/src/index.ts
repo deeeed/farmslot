@@ -3,6 +3,7 @@ export * from './agents/roles.js';
 export * from './artifact-tree.js';
 export * from './checklist-target.js';
 export * from './client-cache/execution-plan.js';
+export * from './configuration-resources.js';
 export * from './contracts/index.js';
 export * from './contracts/run-artifact-media.js';
 export * from './contracts/runner-reasoning.js';
