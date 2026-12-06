@@ -145,6 +145,7 @@ projects/farmslot-farm/.task/
 .worktrees/
 .claude/
 .omx/
+.omc/
 **/.omx/
 **/.omc/
 
@@ -178,7 +179,8 @@ pool/*.bak.*
 # Vendored skills CLI clone (ensure-skills-local.sh); regenerable, never ours to commit.
 .skills-cache/
 
-# atomic-write temp files from the gateway state writers
+# atomic-write temp files from the gateway state writers and local scratch files
+/*.tmp
 .farm-status.json.*.tmp
 .dispatch-queue.json.tmp.*
 
@@ -192,6 +194,14 @@ pool/*.bak.*
 
 # Development desktop bundle
 apps/command-center-desktop/release-dev/
+
+# Transient operational validation dumps; keep only README and ADR-032 schema-test fixtures tracked
+docs/operations/evidence/*
+!docs/operations/evidence/README.md
+!docs/operations/evidence/adr032/
+docs/operations/evidence/adr032/*
+!docs/operations/evidence/adr032/pr81-CROSS-REVIEW-LOOP.json
+!docs/operations/evidence/adr032/invalid-paths-guard-CROSS-REVIEW-LOOP.json
 
 # Native capture-helper build outputs (compiled locally, never committed)
 packages/capture-helper/.build/

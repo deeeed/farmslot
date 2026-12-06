@@ -260,36 +260,40 @@ function resolveBrowserGatewayConnection(): BrowserGatewayConnection {
   };
 }
 
-function syncBrowserHttpAuthCookie(auth: GatewayAuthCredentials, gatewayUrl: string): void {
+/**
+ * Sync the browser HTTP auth cookie for same-origin non-person (`service`/`node`) tokens only.
+ * Plaintext passwords are never written to `document.cookie`, and person sessions (`fsa_*`)
+ * authenticate HTTP and media requests via `Authorization` headers and short-lived signed grants.
+ * When a non-person token is synced on the same HTTP origin, the cookie is strictly session-scoped
+ * (no `Max-Age` persistence) with `SameSite=Strict` and `Secure` over HTTPS.
+ */
+export function syncBrowserHttpAuthCookie(auth: GatewayAuthCredentials, gatewayUrl: string): void {
   if (isDesktopClient()) return;
   const token = auth.token?.trim();
-  const password = auth.password?.trim();
   const secure = location.protocol === 'https:' ? '; Secure' : '';
   const clearCookies = (): void => {
     for (const name of [HTTP_AUTH_COOKIE, HTTP_PASSWORD_COOKIE]) {
-      document.cookie = `${name}=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
+      document.cookie = `${name}=; Path=/; SameSite=Strict; Max-Age=0${secure}`;
     }
   };
-  if ((!token && !password) || (token && parsePersonSessionToken(token, 'fsa'))) {
+  if (!token || parsePersonSessionToken(token, 'fsa')) {
     clearCookies();
     return;
   }
-  const maxAge = 30 * 24 * 60 * 60;
   try {
     if (gatewayWebSocketToHttpOrigin(gatewayUrl) !== location.origin) {
       clearCookies();
       return;
     }
   } catch {
+    // Unparseable gateway URL cannot match location.origin; clear any stale cookies.
     clearCookies();
     return;
   }
   clearCookies();
-  const name = token ? HTTP_AUTH_COOKIE : HTTP_PASSWORD_COOKIE;
-  const credential = token ?? password;
-  document.cookie = `${name}=${encodeURIComponent(
-    credential!,
-  )}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+  document.cookie = `${HTTP_AUTH_COOKIE}=${encodeURIComponent(
+    token,
+  )}; Path=/; SameSite=Strict${secure}`;
 }
 
 function revokeUncommittedBrowserGrant(url: string, grant: PersonSessionGrant): Promise<void> {

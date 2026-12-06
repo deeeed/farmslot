@@ -1,7 +1,5 @@
-import DOMPurify from 'dompurify';
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import {
   EVAL_BENCH_COMPARE,
@@ -15,6 +13,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import { renderSafeHtml } from '../../utils/safe-html.js';
 import { ViewStateController } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -206,7 +205,7 @@ export class EvalBenchComparisonView extends LitElement {
           >`
         : nothing}
       ${data
-        ? unsafeHTML(DOMPurify.sanitize(renderEvalComparisonBody(data, tab, selectedFile)))
+        ? renderSafeHtml(renderEvalComparisonBody(data, tab, selectedFile))
         : html`<p role="status">
             ${ids.length > 2
               ? 'Choose at most two trials.'

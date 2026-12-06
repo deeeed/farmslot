@@ -15,7 +15,9 @@ import {
   buildUiBundleManifest,
   computeUiBundleHash,
   isUiBundleRoute,
+  serveStaticUi,
   serveUiBundleRoute,
+  STATIC_UI_CSP,
   UI_BUNDLE_FILES_PREFIX,
   UI_BUNDLE_MANIFEST_PATH,
 } from './static-ui.js';
@@ -162,4 +164,47 @@ test('UI bundle manifest returns 404 when absent and retryable 503 on filesystem
   assert.equal(updated.status, 200);
   const secondManifest = (await updated.json()) as { hash: string };
   assert.notEqual(secondManifest.hash, firstManifest.hash);
+});
+
+test('serveStaticUi sends baseline CSP and hardening headers on index.html and assets', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'farmslot-static-ui-csp-'));
+  const uiDist = join(dir, 'dist');
+  const assets = join(uiDist, 'assets');
+  await mkdir(assets, { recursive: true });
+  await writeFile(join(uiDist, 'index.html'), '<!doctype html><title>Command Center</title>');
+  await writeFile(join(assets, 'app.js'), 'console.log("ok");');
+
+  const server = await startTestServer((req, res) => {
+    if (!serveStaticUi(req, res, { uiDistDir: uiDist })) {
+      res.writeHead(404);
+      res.end('not found');
+    }
+  });
+  t.after(async () => {
+    await server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const docRes = await fetch(`${server.origin}/`);
+  assert.equal(docRes.status, 200);
+  assert.equal(docRes.headers.get('content-security-policy'), STATIC_UI_CSP);
+  assert.match(STATIC_UI_CSP, /object-src 'none'/);
+  assert.match(STATIC_UI_CSP, /base-uri 'none'/);
+  assert.match(STATIC_UI_CSP, /form-action 'self'/);
+  assert.match(STATIC_UI_CSP, /frame-ancestors 'none'/);
+  assert.doesNotMatch(
+    STATIC_UI_CSP,
+    /\bscript-src\b/,
+    'document CSP must not block client-generated srcdoc visual card nonce scripts',
+  );
+  assert.equal(docRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(docRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(docRes.headers.get('cache-control'), 'no-cache');
+
+  const assetRes = await fetch(`${server.origin}/assets/app.js`);
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get('content-security-policy'), null);
+  assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(assetRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(assetRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 });

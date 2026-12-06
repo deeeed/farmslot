@@ -6,7 +6,6 @@ import { html, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 import { ref } from 'lit/directives/ref.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import {
   type EvidenceReviewModel,
@@ -24,6 +23,7 @@ import { type ArtifactKind, artifactKind } from '../../utils/artifact-kind.js';
 import { rewriteMarkdownArtifactUrls } from '../../utils/artifact-markdown.js';
 import { gatewayHttpFetch } from '../../utils/gateway-origin.js';
 import { putCapped } from '../../utils/markdown.js';
+import { renderSafeHtml } from '../../utils/safe-html.js';
 import {
   clampSidebarWidth,
   SIDEBAR_PANEL_FIELD,
@@ -1803,7 +1803,7 @@ export class MediaLightbox extends MediaLightboxState {
                     );
                   }}
                 >
-                  ${unsafeHTML(entry.data)}
+                  ${renderSafeHtml(entry.data, { allowBlobUrls: true, allowTargetAttr: true })}
                 </div>`}
         </div>
       </div>
