@@ -27,6 +27,7 @@ export * from './notification-prefs.js';
 export * from './pairing/index.js';
 export * from './peer-versions.js';
 export * from './person-session-client.js';
+export * from './quick-asks.js';
 export * from './recipe/index.js';
 export * from './recipes/step-io.js';
 export * from './roadmap/delivery-view.js';

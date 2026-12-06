@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { resolveQuickAsksForContext } from '@farmslot/protocol';
+
 import {
   buildNativeSessionSteerChips,
   isSplitDrawerShortcutKey,
@@ -104,4 +106,21 @@ test('buildNativeSessionSteerChips returns idle chips and prepends Compact at >=
     ['Compact', 'Summarize diff', 'Run checks'],
   );
   assert.equal(idleHigh[0]?.tone, 'warn');
+});
+
+test('buildNativeSessionSteerChips integrates resolved Quick Asks with Compact when provided', () => {
+  const sessionAsks = resolveQuickAsksForContext('session');
+  const chips = buildNativeSessionSteerChips({
+    busy: false,
+    hasDraft: false,
+    contextFillPercent: 80,
+    disabled: false,
+    quickAsks: sessionAsks,
+  });
+  assert.equal(chips[0]?.id, 'compact');
+  assert.equal(chips[0]?.submit, undefined);
+  assert.equal(chips[1]?.id, sessionAsks[0]?.id);
+  assert.equal(chips[1]?.submit, true);
+  assert.equal(chips[1]?.quickAsk, true);
+  assert.equal(chips.length, sessionAsks.length + 1);
 });

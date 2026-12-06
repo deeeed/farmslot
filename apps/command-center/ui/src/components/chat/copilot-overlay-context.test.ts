@@ -2,9 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  addCustomQuickAsk,
+  defaultQuickAskConfig,
+  toggleBuiltInQuickAskHidden,
+} from '@farmslot/protocol';
+
+import {
   buildCommandCenterOverlayContext,
   formatOverlayPromptWithContext,
   isCopilotOverlayShortcutKey,
+  quickAskContextForShellRoute,
   shouldShowCopilotOverlayTrigger,
 } from './copilot-overlay-context.js';
 
@@ -51,64 +58,106 @@ test('shouldShowCopilotOverlayTrigger shows only on farm routes outside full cop
   );
 });
 
-test('buildCommandCenterOverlayContext derives badges, context headers, links, and quick asks across routes', () => {
+test('buildCommandCenterOverlayContext derives badges, context headers, links, and configurable quick asks across routes', () => {
   const runCtx = buildCommandCenterOverlayContext({
     route: 'run',
     runParam: 'f1dcbcd4-aaaa-bbbb',
     locationHash: '#run/f1dcbcd4-aaaa-bbbb',
     locationHref: 'http://localhost:5174/#run/f1dcbcd4-aaaa-bbbb',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(runCtx.badgeLabel, 'Run f1dcbcd4');
+  assert.equal(runCtx.quickAskContext, 'run');
   assert.equal(runCtx.linkHref, 'http://localhost:5174/#run/f1dcbcd4-aaaa-bbbb');
   assert.equal(
     runCtx.contextHeader,
     '[Current screen: Run f1dcbcd4-aaaa-bbbb | Link: http://localhost:5174/#run/f1dcbcd4-aaaa-bbbb]',
   );
-  assert.ok(runCtx.quickAsks.length >= 2 && runCtx.quickAsks.length <= 3);
+  assert.ok(runCtx.quickAsks.length >= 2);
+  assert.equal(runCtx.quickAsks[0]?.label, 'Summarize status');
 
   const slotCtx = buildCommandCenterOverlayContext({
     route: 'slot',
     slotParam: 'macpro-mm-4',
     locationHash: '#slot/macpro-mm-4',
     locationHref: 'http://localhost:5174/#slot/macpro-mm-4',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(slotCtx.badgeLabel, 'Slot macpro-mm-4');
+  assert.equal(slotCtx.quickAskContext, 'slot');
+  assert.equal(slotCtx.quickAsks[0]?.label, 'Check slot health');
 
   const fleetCtx = buildCommandCenterOverlayContext({
     route: 'fleet',
     globalFilters: { machines: ['macpro'], projects: [] },
     locationHash: '#fleet',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(fleetCtx.badgeLabel, 'Fleet · macpro');
-  assert.equal(fleetCtx.quickAsks[0]?.label, 'What needs attention?');
+  assert.equal(fleetCtx.quickAskContext, 'fleet');
+  assert.equal(fleetCtx.quickAsks[0]?.label, "What's blocked?");
 
   const dropsCtx = buildCommandCenterOverlayContext({
     route: 'drops',
     locationHash: '#drops',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(dropsCtx.badgeLabel, 'Drops');
+  assert.equal(dropsCtx.quickAskContext, 'drops');
   assert.equal(dropsCtx.quickAsks[0]?.label, 'Explain this drop');
 
   const prsCtx = buildCommandCenterOverlayContext({
     route: 'prs',
     locationHash: '#prs?pr=48322',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(prsCtx.badgeLabel, 'PR #48322');
+  assert.equal(prsCtx.quickAskContext, 'pr');
+  assert.equal(prsCtx.quickAsks[0]?.label, 'Check CI & blockers');
 
   const decisionsCtx = buildCommandCenterOverlayContext({
     route: 'decisions',
     decisionGateParam: 'gate-abcdef1234',
     locationHash: '#decisions?gate=gate-abcdef1234',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(decisionsCtx.badgeLabel, 'Decision gate-abc');
+  assert.equal(decisionsCtx.quickAskContext, 'decision');
   assert.equal(decisionsCtx.quickAsks[0]?.label, 'Review risk & recommend');
 
   const configCtx = buildCommandCenterOverlayContext({
     route: 'config',
     configParam: 'machines',
     locationHash: '#config/machines',
+    quickAskConfig: defaultQuickAskConfig(),
   });
   assert.equal(configCtx.badgeLabel, 'Config · machines');
+  assert.equal(configCtx.quickAskContext, 'copilot');
+});
+
+test('buildCommandCenterOverlayContext reflects custom and hidden Quick Asks', () => {
+  let config = defaultQuickAskConfig();
+  config = toggleBuiltInQuickAskHidden(config, 'drops-explain', true);
+  config = addCustomQuickAsk(config, {
+    label: 'Extract action items',
+    prompt: 'Extract concise action items from this drop.',
+    contexts: ['drops'],
+  });
+  const dropsCtx = buildCommandCenterOverlayContext({
+    route: 'drops',
+    locationHash: '#drops',
+    quickAskConfig: config,
+  });
+  assert.equal(
+    dropsCtx.quickAsks.some((item) => item.id === 'drops-explain'),
+    false,
+  );
+  assert.equal(
+    dropsCtx.quickAsks.some((item) => item.label === 'Extract action items'),
+    true,
+  );
+  assert.equal(quickAskContextForShellRoute('terminal'), 'terminal');
+  assert.equal(quickAskContextForShellRoute('native'), 'session');
 });
 
 test('formatOverlayPromptWithContext prepends context once and respects exclude toggle', () => {
@@ -116,6 +165,7 @@ test('formatOverlayPromptWithContext prepends context once and respects exclude 
     route: 'slot',
     slotParam: 'macpro-mm-4',
     locationHref: 'http://localhost:5174/#slot/macpro-mm-4',
+    quickAskConfig: defaultQuickAskConfig(),
   });
 
   const formatted = formatOverlayPromptWithContext('Summarize status', ctx, true);

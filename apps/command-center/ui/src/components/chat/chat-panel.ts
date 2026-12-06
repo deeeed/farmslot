@@ -1208,6 +1208,8 @@ export class ChatPanel extends LitElement {
                 html`<native-session-view
                   fixedTarget
                   ?compact=${this.overlay}
+                  .quickAskContext=${'copilot'}
+                  ?hideQuickAsks=${this.overlay}
                   .messageContextPrefix=${this.screenContextPrefix}
                   @native-command-readiness=${() => this.deliverHandoff()}
                   navigationRoute="copilot"

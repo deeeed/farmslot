@@ -23,6 +23,7 @@ import { buildWorkspaceCopilotDraftForRoute } from '../../lib/workspace-copilot'
 import { useConnectionStore } from '../../store/connection';
 import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
+import { useQuickAsksStore } from '../../store/quick-asks';
 import { useRunFilterStore } from '../../store/run-filters';
 
 import { CompactQuickActionsSheet } from './CompactQuickActionsSheet';
@@ -72,6 +73,7 @@ export function FloatingQuickActions({
   const access = useConnectionStore((state) => state.workspaceAccess);
   const copilotEnabled = useFeatureFlagsStore((state) => state.flags.copilot);
   const copilotOverlayEnabled = useFeatureFlagsStore((state) => state.flags.copilotOverlay);
+  const quickAskConfig = useQuickAsksStore((state) => state.config);
   const filters = useFilterStore((state) => state.filters);
   const runFilters = useRunFilterStore((state) => state.filters);
   const base = profiles.find((profile) => profile.id === profileId)?.commandCenterUrl;
@@ -121,8 +123,9 @@ export function FloatingQuickActions({
         filters,
         runFilters,
         sharedViewUrl: link.status === 'available' ? link.url : undefined,
+        quickAskConfig,
       }),
-    [filters, link, runFilters, voiceSource.params, voiceSource.pathname],
+    [filters, link, quickAskConfig, runFilters, voiceSource.params, voiceSource.pathname],
   );
 
   const hasRegisteredVoiceTarget = Boolean(
@@ -275,6 +278,11 @@ export function FloatingQuickActions({
     router.push('/settings');
   }, [closeOverlay, router]);
 
+  const openQuickAsksSettings = useCallback(() => {
+    closeOverlay();
+    router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } });
+  }, [closeOverlay, router]);
+
   // Never stack the Co-Pilot overlay button on top of the standalone full-screen Co-Pilot tab.
   if (onFullCopilotScreen) return null;
 
@@ -351,6 +359,7 @@ export function FloatingQuickActions({
                 onCopyLink={() => void copy()}
                 onShareLink={() => void share()}
                 onOpenSettings={openSettings}
+                onOpenQuickAsksSettings={openQuickAsksSettings}
                 onFallbackVoice={fallbackVoice}
               />
             ) : (

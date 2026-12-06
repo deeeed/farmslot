@@ -33,7 +33,10 @@ import {
   type NativeTurnUsage,
   type NativeWorkerHistoryScope,
   parseInteractiveCards,
+  type QuickAskConfig,
+  type QuickAskContext,
   reconcileQueuedCardReceipt,
+  resolveQuickAsksForContext,
   type RunCreateParams,
   type RunCreateResult,
   type RunGetResult,
@@ -121,6 +124,11 @@ import {
 } from '../../resource-cache.js';
 import { getState, subscribe } from '../../state.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
+import {
+  getQuickAskConfig,
+  QUICK_ASKS_CHANGED,
+  type QuickAsksChangedDetail,
+} from '../../utils/quick-asks.js';
 import { safeLsGet, safeLsRemove, safeLsSet } from '../../utils/storage.js';
 import { resolvePathLinkTarget, splitFilePathPosition } from '../../utils/t3/fileLinks.js';
 import { isAbsolutePath, workspaceRelativeFilePath } from '../../utils/t3/path.js';
@@ -472,7 +480,10 @@ export class NativeSessionView extends LitElement {
   @property({ attribute: false }) ensureSession?: () => Promise<NativeSessionInfo>;
   @property({ type: Boolean }) fixedTarget = false;
   @property({ type: Boolean, reflect: true }) compact = false;
+  @property({ attribute: false }) quickAskContext?: QuickAskContext;
+  @property({ type: Boolean }) hideQuickAsks = false;
   @property({ attribute: false }) messageContextPrefix?: string;
+  @state() private quickAskConfig: QuickAskConfig = getQuickAskConfig();
   @property({ attribute: false }) copilotTarget?: NativeSessionCopilotTarget;
   @property() initialSessionId = '';
   @property() navigationRoute: 'native' | 'terminal' | 'copilot' = 'native';
@@ -2157,6 +2168,7 @@ ${JSON.stringify(
     document.addEventListener('fullscreenchange', this.fullscreenChanged);
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', this.onWindowKeyDown);
+      window.addEventListener(QUICK_ASKS_CHANGED, this.onQuickAsksChanged as EventListener);
     }
     this.connected = Boolean(this.fixture) || gateway.connectionState === 'connected';
     if (!this.fixture) {
@@ -2193,6 +2205,7 @@ ${JSON.stringify(
     document.removeEventListener('fullscreenchange', this.fullscreenChanged);
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onWindowKeyDown);
+      window.removeEventListener(QUICK_ASKS_CHANGED, this.onQuickAsksChanged as EventListener);
     }
     this.revision++;
     clearTimeout(this.timer);
@@ -2250,7 +2263,31 @@ ${JSON.stringify(
     }
   };
 
+  private onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
+    this.quickAskConfig = event.detail?.config ?? getQuickAskConfig();
+  };
+
+  private resolveEffectiveQuickAskContext(): QuickAskContext {
+    if (this.quickAskContext) return this.quickAskContext;
+    if (this.worker?.runId || this.linkedRun?.id) return 'run';
+    if (this.navigationRoute === 'terminal' && hashParams().get('slot')) return 'slot';
+    return 'session';
+  }
+
+  private openQuickAsksSettings() {
+    navigateHash('#config/settings?section=quick-asks');
+  }
+
   private applyQuickSteerChip(chip: NativeSessionSteerChip) {
+    if (chip.submit && this.canSubmitPrompt && !this.busy && this.session?.state !== 'running') {
+      this.slashActiveIndex = 0;
+      this.slashDismissedDraft = '';
+      if (this.slashNotice) this.slashNotice = '';
+      void this.submitPrompt(chip.prompt).catch((err: unknown) => {
+        this.error = err instanceof Error ? err.message : String(err);
+      });
+      return;
+    }
     this.draft = chip.prompt;
     this.slashActiveIndex = 0;
     this.slashDismissedDraft = '';
@@ -4163,6 +4200,49 @@ ${JSON.stringify(
                 controller: this.voiceDictation,
                 target: 'new-prompt',
               })}
+              ${this.fixedTarget && !this.hideQuickAsks && !this.prompt.trim() && !this.busy
+                ? (() => {
+                    const asks = resolveQuickAsksForContext(
+                      this.resolveEffectiveQuickAskContext(),
+                      this.quickAskConfig,
+                    );
+                    return html`<div
+                      class="quick-steer-bar"
+                      role="toolbar"
+                      aria-label="Quick Asks"
+                      data-testid="native-launch-quick-asks"
+                    >
+                      ${asks.map(
+                        (ask) =>
+                          html`<button
+                            type="button"
+                            class="quick-steer-chip"
+                            data-quick-ask="true"
+                            data-testid=${`native-quick-ask-chip-${ask.id}`}
+                            title=${ask.prompt}
+                            @click=${() => {
+                              void this.submitPrompt(ask.prompt).catch((err: unknown) => {
+                                this.error = err instanceof Error ? err.message : String(err);
+                              });
+                            }}
+                          >
+                            <span class="quick-steer-chip-glyph" aria-hidden="true">✦</span>
+                            <span>${ask.label}</span>
+                          </button>`,
+                      )}
+                      <button
+                        type="button"
+                        class="quick-steer-chip quick-steer-chip--config"
+                        data-testid="native-quick-asks-config"
+                        aria-label="Configure Quick Asks"
+                        title="Configure Quick Asks in Settings"
+                        @click=${() => this.openQuickAsksSettings()}
+                      >
+                        <span aria-hidden="true">⚙</span>
+                      </button>
+                    </div>`;
+                  })()
+                : nothing}
               <textarea
                 data-testid="native-prompt"
                 rows="7"
@@ -4609,18 +4689,31 @@ ${JSON.stringify(
                       target: 'draft',
                     })}
                     ${(() => {
+                      if (this.hideQuickAsks) return nothing;
+                      const resolvedQuickAsks = resolveQuickAsksForContext(
+                        this.resolveEffectiveQuickAskContext(),
+                        this.quickAskConfig,
+                      );
                       const steerChips = buildNativeSessionSteerChips({
                         busy: session.state === 'running',
                         hasDraft: this.draft.trim().length > 0,
                         contextFillPercent: contextFill?.fillPercent ?? null,
                         disabled: !this.inputAllowed || !this.connected || this.busy,
                         voiceActive: this.voiceDictation.active,
+                        quickAsks: resolvedQuickAsks,
                       });
-                      if (!steerChips.length) return nothing;
+                      const showBar =
+                        steerChips.length > 0 ||
+                        (!this.draft.trim() &&
+                          !this.voiceDictation.active &&
+                          this.inputAllowed &&
+                          this.connected &&
+                          !this.busy);
+                      if (!showBar) return nothing;
                       return html`<div
                         class="quick-steer-bar"
                         role="toolbar"
-                        aria-label="Quick-steer prompts"
+                        aria-label="Quick Asks and steer prompts"
                         data-testid="native-quick-steer-bar"
                       >
                         ${steerChips.map(
@@ -4629,13 +4722,30 @@ ${JSON.stringify(
                               type="button"
                               class="quick-steer-chip"
                               data-tone=${chip.tone}
+                              data-quick-ask=${chip.quickAsk ? 'true' : 'false'}
                               data-testid=${`native-quick-steer-chip-${chip.id}`}
                               aria-label=${chip.ariaLabel}
+                              title=${chip.prompt}
                               @click=${() => this.applyQuickSteerChip(chip)}
                             >
-                              ${chip.label}
+                              ${chip.quickAsk
+                                ? html`<span class="quick-steer-chip-glyph" aria-hidden="true"
+                                    >✦</span
+                                  >`
+                                : nothing}
+                              <span>${chip.label}</span>
                             </button>`,
                         )}
+                        <button
+                          type="button"
+                          class="quick-steer-chip quick-steer-chip--config"
+                          data-testid="native-quick-asks-config"
+                          aria-label="Configure Quick Asks"
+                          title="Configure Quick Asks in Settings"
+                          @click=${() => this.openQuickAsksSettings()}
+                        >
+                          <span aria-hidden="true">⚙</span>
+                        </button>
                       </div>`;
                     })()}
                     <label

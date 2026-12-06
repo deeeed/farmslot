@@ -145,6 +145,11 @@ import {
   type PinnedWorkspacePreference,
   unpinWorkspace,
 } from '../utils/pinned-slots.js';
+import {
+  getQuickAskConfig,
+  QUICK_ASKS_CHANGED,
+  type QuickAsksChangedDetail,
+} from '../utils/quick-asks.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
 import {
   createUiUpdatePoller,
@@ -302,6 +307,7 @@ export class FarmApp extends LitElement {
   @state() private uiUpdateDismissedAsset: string | null = null;
   private uiUpdatePoller?: UiUpdatePoller;
   @state() private featureFlags: FeatureFlagsMap = getFeatureFlags();
+  @state() private quickAskConfig = getQuickAskConfig();
   @state() private decisionCount = 0;
   @state() private violationCount = 0;
   @state() private runs: RunListRow[] = [];
@@ -468,6 +474,7 @@ export class FarmApp extends LitElement {
     window.addEventListener(OPEN_COPILOT_OVERLAY_EVENT, this.onOpenCopilotOverlayEvent);
     window.addEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
     window.addEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
+    window.addEventListener(QUICK_ASKS_CHANGED, this.onQuickAsksChanged as EventListener);
     this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
     this.bindWorkerInventory();
     this.bindPinnedNativeInventory();
@@ -514,6 +521,7 @@ export class FarmApp extends LitElement {
     window.removeEventListener(OPEN_COPILOT_OVERLAY_EVENT, this.onOpenCopilotOverlayEvent);
     window.removeEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
     window.removeEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
+    window.removeEventListener(QUICK_ASKS_CHANGED, this.onQuickAsksChanged as EventListener);
     this.stopCopilotAlertSubscription();
     clearInterval(this.workerAgeTimer);
     this.workerAgeTimer = undefined;
@@ -610,6 +618,10 @@ export class FarmApp extends LitElement {
       }
     });
   }
+
+  private onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
+    this.quickAskConfig = event.detail?.config ?? getQuickAskConfig();
+  };
 
   private bindWorkerInventory(): void {
     const hasSlotOrRunPins = this.pinnedSlots.some((pin) => !('nativeSessionId' in pin));
@@ -1105,6 +1117,12 @@ export class FarmApp extends LitElement {
     void panel.submitPrompt(chip.prompt, undefined, 'general');
   }
 
+  private openQuickAsksSettings() {
+    this.copilotOverlayOpen = false;
+    navigateHash('#config/settings?section=quick-asks');
+    this.parseHash();
+  }
+
   private renderCopilotOverlay() {
     const canShowTrigger = shouldShowCopilotOverlayTrigger({
       workspaceAccess: this.shownWorkspaceAccess,
@@ -1143,6 +1161,7 @@ export class FarmApp extends LitElement {
       globalFilters: this.globalFilters,
       locationHash: location.hash,
       locationHref: location.href,
+      quickAskConfig: this.quickAskConfig,
     });
 
     return html`
@@ -1234,28 +1253,32 @@ export class FarmApp extends LitElement {
               </button>
             </div>
           </header>
-          ${overlayContext.quickAsks.length > 0
-            ? html`
-                <div
-                  class="fa-copilot-overlay-quick-asks"
-                  aria-label="Quick prompts for this screen"
+          <div class="fa-copilot-overlay-quick-asks" aria-label="Quick prompts for this screen">
+            ${overlayContext.quickAsks.map(
+              (chip) => html`
+                <button
+                  type="button"
+                  class="fa-copilot-overlay-chip"
+                  data-testid="cc-copilot-overlay-quick-ask-${chip.id}"
+                  title=${chip.prompt}
+                  @click=${() => this.sendCopilotOverlayQuickAsk(chip, overlayContext)}
                 >
-                  ${overlayContext.quickAsks.map(
-                    (chip) => html`
-                      <button
-                        type="button"
-                        class="fa-copilot-overlay-chip"
-                        data-testid="cc-copilot-overlay-quick-ask-${chip.id}"
-                        @click=${() => this.sendCopilotOverlayQuickAsk(chip, overlayContext)}
-                      >
-                        <span aria-hidden="true">✦</span>
-                        <span>${chip.label}</span>
-                      </button>
-                    `,
-                  )}
-                </div>
-              `
-            : nothing}
+                  <span aria-hidden="true">✦</span>
+                  <span>${chip.label}</span>
+                </button>
+              `,
+            )}
+            <button
+              type="button"
+              class="fa-copilot-overlay-chip fa-copilot-overlay-chip--config"
+              data-testid="cc-copilot-overlay-quick-asks-config"
+              aria-label="Configure Quick Asks"
+              title="Configure Quick Asks in Settings"
+              @click=${() => this.openQuickAsksSettings()}
+            >
+              <span aria-hidden="true">⚙</span>
+            </button>
+          </div>
           <div class="fa-copilot-overlay-body">
             <chat-panel
               open

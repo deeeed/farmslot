@@ -146,6 +146,7 @@ function buildProps() {
     onCopyLink: () => undefined,
     onShareLink: () => undefined,
     onOpenSettings: () => undefined,
+    onOpenQuickAsksSettings: () => undefined,
     onFallbackVoice: () => undefined,
   };
 }
@@ -183,6 +184,8 @@ test('CopilotOverlaySheet renders cleanly with NO NavigationContext and NO ViewS
   const latestNativeProps = capturedNativeProps.at(-1);
   assert.equal(latestNativeProps?.transparentBackground, true);
   assert.equal(latestNativeProps?.disableKeyboardAvoiding, true);
+  assert.equal(latestNativeProps?.hideQuickAsks, true);
+  assert.match(html, /data-testid="companion-copilot-quick-asks-settings"/);
 });
 
 test('CopilotOverlayErrorBoundary renders interactive Retry, Full view, and Close fallback on error', async () => {

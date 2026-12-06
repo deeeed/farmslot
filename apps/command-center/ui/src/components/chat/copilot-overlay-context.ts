@@ -1,4 +1,11 @@
+import {
+  type QuickAskConfig,
+  type QuickAskContext,
+  resolveQuickAsksForContext,
+} from '@farmslot/protocol';
+
 import type { GlobalFilters } from '../../state.js';
+import { getQuickAskConfig } from '../../utils/quick-asks.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
 import type { PaletteShortcutEvent } from '../shared/command-palette-model.js';
 
@@ -18,6 +25,7 @@ export interface CommandCenterOverlayContextInput {
   globalFilters?: GlobalFilters;
   locationHash?: string;
   locationHref?: string;
+  quickAskConfig?: QuickAskConfig;
 }
 
 export interface CommandCenterOverlayContext {
@@ -29,7 +37,9 @@ export interface CommandCenterOverlayContext {
   contextHeader: string;
   /** Shareable link for the current Command Center view. */
   linkHref: string;
-  /** 2-3 concise screen-aware quick-ask chips. */
+  /** Canonical QuickAskContext mapped from the active Command Center route. */
+  quickAskContext: QuickAskContext;
+  /** Screen-aware user-configurable quick-ask chips. */
   quickAsks: readonly CopilotOverlayQuickAsk[];
 }
 
@@ -55,6 +65,30 @@ export function shouldShowCopilotOverlayTrigger(input: CopilotOverlayVisibilityI
   return true;
 }
 
+export function quickAskContextForShellRoute(route: ShellRoute): QuickAskContext {
+  switch (route) {
+    case 'run':
+    case 'family':
+      return 'run';
+    case 'slot':
+      return 'slot';
+    case 'fleet':
+      return 'fleet';
+    case 'decisions':
+      return 'decision';
+    case 'prs':
+      return 'pr';
+    case 'drops':
+      return 'drops';
+    case 'terminal':
+      return 'terminal';
+    case 'native':
+      return 'session';
+    default:
+      return 'copilot';
+  }
+}
+
 export function buildCommandCenterOverlayContext(
   input: CommandCenterOverlayContextInput,
 ): CommandCenterOverlayContext {
@@ -62,6 +96,15 @@ export function buildCommandCenterOverlayContext(
   const linkHref = input.locationHref?.trim() || hash;
   const filterTags = collectFilterTags(input.globalFilters);
   const resolved = resolveRouteIdentity(input, hash, filterTags);
+  const quickAskContext = quickAskContextForShellRoute(input.route);
+  const quickAsks = resolveQuickAsksForContext(
+    quickAskContext,
+    input.quickAskConfig ?? getQuickAskConfig(),
+  ).map((preset) => ({
+    id: preset.id,
+    label: preset.label,
+    prompt: preset.prompt,
+  }));
 
   const headerParts: string[] = [resolved.screenSummary];
   if (filterTags.length > 0 && !resolved.includesFilters) {
@@ -76,7 +119,8 @@ export function buildCommandCenterOverlayContext(
     screenSummary: resolved.screenSummary,
     contextHeader: `${CONTEXT_HEADER_PREFIX} ${headerParts.join(' | ')}]`,
     linkHref,
-    quickAsks: resolved.quickAsks,
+    quickAskContext,
+    quickAsks,
   };
 }
 
@@ -96,7 +140,6 @@ interface ResolvedRouteIdentity {
   badgeLabel: string;
   screenSummary: string;
   includesFilters?: boolean;
-  quickAsks: readonly CopilotOverlayQuickAsk[];
 }
 
 function resolveRouteIdentity(
@@ -114,24 +157,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel: label,
         screenSummary: id ? `Run ${id}` : 'Run detail',
-        quickAsks: [
-          {
-            id: 'run-status',
-            label: 'Summarize status',
-            prompt: 'Summarize the current status, recent steps, and latest output for this run.',
-          },
-          {
-            id: 'run-blocking',
-            label: "What's blocking this?",
-            prompt:
-              'Inspect this run for any failures, blockers, or pending decisions and propose the safest next action.',
-          },
-          {
-            id: 'run-next',
-            label: 'Next step',
-            prompt: 'Recommend the best next step for this run based on its current evidence.',
-          },
-        ],
       };
     }
 
@@ -141,24 +166,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel: label,
         screenSummary: label,
-        quickAsks: [
-          {
-            id: 'slot-status',
-            label: 'Summarize status',
-            prompt: 'Summarize this slot status, branch, active run, and recent worker activity.',
-          },
-          {
-            id: 'slot-blocking',
-            label: "What's blocking this?",
-            prompt:
-              'Inspect this slot for failing health checks, blockers, or stuck work and suggest remediation.',
-          },
-          {
-            id: 'slot-health',
-            label: 'Check health',
-            prompt: 'Review slot health probes and confirm if this slot is healthy and ready.',
-          },
-        ],
       };
     }
 
@@ -168,18 +175,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel: label,
         screenSummary: familyId ? `Run family ${familyId}` : 'Run family observability',
-        quickAsks: [
-          {
-            id: 'family-summary',
-            label: 'Summarize family',
-            prompt: 'Summarize all attempts in this run family and highlight the latest state.',
-          },
-          {
-            id: 'family-diff',
-            label: 'Compare attempts',
-            prompt: 'Compare the attempts in this run family and explain what changed.',
-          },
-        ],
       };
     }
 
@@ -192,19 +187,6 @@ function resolveRouteIdentity(
         badgeLabel,
         screenSummary,
         includesFilters: filterTags.length > 0,
-        quickAsks: [
-          {
-            id: 'fleet-attention',
-            label: 'What needs attention?',
-            prompt:
-              'Inspect the current fleet and summarize unhealthy slots, blocked runs, or machine pressure.',
-          },
-          {
-            id: 'fleet-capacity',
-            label: 'Free slots?',
-            prompt: 'Which fleet slots are idle and ready to accept new work right now?',
-          },
-        ],
       };
     }
 
@@ -214,19 +196,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel,
         screenSummary: gateId ? `Decision gate ${gateId}` : 'Decision inbox',
-        quickAsks: [
-          {
-            id: 'decisions-risk',
-            label: 'Review risk & recommend',
-            prompt:
-              'Review the pending decision gate(s) and evidence, assess risk, and recommend the safest action (read-only advice).',
-          },
-          {
-            id: 'decisions-triage',
-            label: 'Prioritize inbox',
-            prompt: 'Prioritize the pending decisions in the inbox by urgency and risk.',
-          },
-        ],
       };
     }
 
@@ -238,19 +207,6 @@ function resolveRouteIdentity(
         badgeLabel,
         screenSummary,
         includesFilters: filterTags.length > 0,
-        quickAsks: [
-          {
-            id: 'prs-attention',
-            label: 'What needs attention?',
-            prompt:
-              'Summarize open pull requests with failing CI, merge conflicts, or pending reviews.',
-          },
-          {
-            id: 'prs-ready',
-            label: 'Ready to merge?',
-            prompt: 'Identify PRs that appear ready to merge and call out any remaining blockers.',
-          },
-        ],
       };
     }
 
@@ -260,18 +216,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel,
         screenSummary: dropId ? `Drop ${dropId}` : 'Drops hub',
-        quickAsks: [
-          {
-            id: 'drops-explain',
-            label: 'Explain this drop',
-            prompt: 'Explain the current shared drop or live board and highlight key takeaways.',
-          },
-          {
-            id: 'drops-recent',
-            label: 'Summarize drops',
-            prompt: 'Summarize the latest drops and artifacts shared in this workspace.',
-          },
-        ],
       };
     }
 
@@ -285,18 +229,6 @@ function resolveRouteIdentity(
         badgeLabel,
         screenSummary,
         includesFilters: filterTags.length > 0,
-        quickAsks: [
-          {
-            id: 'runs-blocked',
-            label: "What's blocked?",
-            prompt: 'Summarize any blocked, failing, or waiting runs in this view.',
-          },
-          {
-            id: 'runs-active',
-            label: 'Summarize active runs',
-            prompt: 'Give a concise progress summary of the currently active runs.',
-          },
-        ],
       };
     }
 
@@ -307,18 +239,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel,
         screenSummary: badgeLabel,
-        quickAsks: [
-          {
-            id: 'sessions-attention',
-            label: 'What needs attention?',
-            prompt: 'Check active agent and terminal sessions for any waiting on input or stuck.',
-          },
-          {
-            id: 'sessions-summary',
-            label: 'Summarize sessions',
-            prompt: 'Give a concise summary of active sessions across the farm.',
-          },
-        ],
       };
     }
 
@@ -328,18 +248,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel,
         screenSummary: badgeLabel,
-        quickAsks: [
-          {
-            id: 'config-review',
-            label: 'Check config health',
-            prompt: 'Review current farm configuration and flag any misconfigurations or warnings.',
-          },
-          {
-            id: 'config-explain',
-            label: 'Explain this section',
-            prompt: 'Explain the settings in this config section and recommended defaults.',
-          },
-        ],
       };
     }
 
@@ -357,18 +265,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel,
         screenSummary: badgeLabel,
-        quickAsks: [
-          {
-            id: 'plan-next',
-            label: "What's next?",
-            prompt: 'Summarize the highest-priority ready items and suggest what to dispatch next.',
-          },
-          {
-            id: 'plan-blockers',
-            label: 'Any blockers?',
-            prompt: 'Highlight blocked items or dependency bottlenecks in the execution plan.',
-          },
-        ],
       };
     }
 
@@ -376,55 +272,18 @@ function resolveRouteIdentity(
       return {
         badgeLabel: 'Devices',
         screenSummary: 'Connected devices & simulators',
-        quickAsks: [
-          {
-            id: 'devices-health',
-            label: 'Device health?',
-            prompt:
-              'Check connected phones, simulators, and emulators and flag any offline issues.',
-          },
-          {
-            id: 'devices-free',
-            label: 'Available devices?',
-            prompt: 'Which devices or simulators are available right now?',
-          },
-        ],
       };
 
     case 'dispatch':
       return {
         badgeLabel: 'Dispatch',
         screenSummary: 'Dispatch wizard',
-        quickAsks: [
-          {
-            id: 'dispatch-recommend',
-            label: 'Recommend slot & flow',
-            prompt: 'Recommend the best available slot and flow setup for dispatching a new run.',
-          },
-          {
-            id: 'dispatch-ready',
-            label: 'Check readiness',
-            prompt: 'Verify fleet readiness before dispatching a new run.',
-          },
-        ],
       };
 
     case 'doctor':
       return {
         badgeLabel: 'Doctor',
         screenSummary: 'Gateway diagnostics & Doctor',
-        quickAsks: [
-          {
-            id: 'doctor-diagnose',
-            label: 'Diagnose issues',
-            prompt: 'Inspect gateway, nodes, and system diagnostics and explain any warnings.',
-          },
-          {
-            id: 'doctor-summary',
-            label: 'Health summary',
-            prompt: 'Give a concise health summary of the gateway and connected nodes.',
-          },
-        ],
       };
 
     default: {
@@ -432,18 +291,6 @@ function resolveRouteIdentity(
       return {
         badgeLabel: label,
         screenSummary: label,
-        quickAsks: [
-          {
-            id: 'default-attention',
-            label: 'What needs attention?',
-            prompt: 'Inspect the current view and summarize what needs attention right now.',
-          },
-          {
-            id: 'default-summary',
-            label: 'Summarize status',
-            prompt: 'Summarize the current status and suggest the safest next step.',
-          },
-        ],
       };
     }
   }

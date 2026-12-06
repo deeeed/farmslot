@@ -31,6 +31,7 @@ import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import './farm-integration-maturity.js';
 import './llm-config.js';
+import './quick-asks-config-section.js';
 import './template-viewer.js';
 import './slot-toggle.js';
 import './slot-overrides-editor.js';
@@ -1554,6 +1555,7 @@ export class ConfigPanel extends LitElement {
           })}
         </div>
       </div>
+      <quick-asks-config-section></quick-asks-config-section>
     `;
   }
 

@@ -470,4 +470,85 @@ export const terminalViewStyles = css`
     background: ${unsafeCSS(colors.textMuted)};
     border-radius: 3px;
   }
+
+  .quick-asks-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: ${unsafeCSS(colors.bgSurface)};
+    border-top: 1px solid #22223a;
+    flex-shrink: 0;
+    min-height: 28px;
+  }
+
+  .quick-asks-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid #2e2e4d;
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-family: ${unsafeCSS(fonts.mono)};
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .quick-asks-toggle:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: ${unsafeCSS(colors.accent)};
+  }
+
+  .quick-asks-list {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .quick-ask-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(99, 102, 241, 0.36);
+    background: rgba(99, 102, 241, 0.1);
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-family: ${unsafeCSS(fonts.mono)};
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .quick-ask-chip:hover:not(:disabled) {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: rgba(99, 102, 241, 0.22);
+  }
+
+  .quick-ask-chip:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .quick-ask-chip--config {
+    margin-left: auto;
+    padding: 2px 7px;
+    border-color: #2e2e4d;
+    background: transparent;
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+
+  .quick-ask-chip--config:hover {
+    color: ${unsafeCSS(colors.textPrimary)};
+    border-color: ${unsafeCSS(colors.accent)};
+    background: rgba(99, 102, 241, 0.12);
+  }
 `;

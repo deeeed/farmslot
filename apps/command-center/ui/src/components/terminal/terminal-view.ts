@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 
 import type {
+  QuickAskConfig,
   TaskProgressResult,
   TerminalData,
   TerminalExitedPayload,
@@ -11,7 +12,12 @@ import type {
   TmuxListResult,
   TmuxWorkerRef,
 } from '@farmslot/protocol';
-import { Events, Methods } from '@farmslot/protocol';
+import {
+  Events,
+  formatTerminalQuickAskPrompt,
+  Methods,
+  resolveQuickAsksForContext,
+} from '@farmslot/protocol';
 import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/client-cache';
 import {
   listSlotTmuxWindows,
@@ -28,6 +34,12 @@ import '../chat/native-session-view.js';
 import { gateway } from '../../gateway-client.js';
 import { getState, subscribe } from '../../state.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
+import {
+  getQuickAskConfig,
+  QUICK_ASKS_CHANGED,
+  type QuickAsksChangedDetail,
+} from '../../utils/quick-asks.js';
+import { navigateHash } from '../../utils/url-state.js';
 import { queueNativeChatContext, terminalChatContext } from '../chat/native-chat-context.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
@@ -157,12 +169,23 @@ export class TerminalView extends TerminalViewState {
     ></progress-read-status>`;
   }
 
+  @state() private _quickAskConfig: QuickAskConfig = getQuickAskConfig();
+  @state() private _quickAsksOpen = true;
+
+  private _onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
+    this._quickAskConfig = event.detail?.config ?? getQuickAskConfig();
+  };
+
   connectedCallback() {
     super.connectedCallback();
     if (this.canAttachWorker) {
       if (this._workerParent === this.parentNode && this._unsubConn) return;
       if (this._unsubConn) this._disconnectTerminal();
       this._workerParent = this.parentNode;
+    }
+    this._quickAskConfig = getQuickAskConfig();
+    if (typeof window !== 'undefined') {
+      window.addEventListener(QUICK_ASKS_CHANGED, this._onQuickAsksChanged as EventListener);
     }
     // Bound here, not in firstUpdated(): _dispose() unbinds on every disconnect, and
     // firstUpdated cannot fire a second time, so a DOM move that re-connects this element
@@ -191,6 +214,9 @@ export class TerminalView extends TerminalViewState {
 
   private _disconnectTerminal() {
     this._workerParent = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(QUICK_ASKS_CHANGED, this._onQuickAsksChanged as EventListener);
+    }
     this._log('disconnectedCallback');
     // Paired with connectedCallback's bind. Deliberately not in _dispose(): the HMR recovery
     // path in updated() disposes the terminal while the element stays connected, and unbinding
@@ -1144,6 +1170,29 @@ export class TerminalView extends TerminalViewState {
     this._inputText = '';
   }
 
+  private _sendQuickAsk(prompt: string) {
+    const singleLine = formatTerminalQuickAskPrompt(prompt);
+    if (
+      !singleLine ||
+      !this._hasTarget() ||
+      this._retiredTarget ||
+      this._exited ||
+      !this._connected
+    ) {
+      return;
+    }
+    if (!this._workerRef() && this._mode !== 'none') {
+      const message = operatorMessageInput(singleLine);
+      gateway
+        .request(Methods.TERMINAL_SEND, { ...this._targetParams(), ...message })
+        .catch((err) => this._warn('quick ask send', err));
+      return;
+    }
+    if (this._mode === 'pty' && this._ptyReady) {
+      this._sendRawKeys(`${singleLine}\r`);
+    }
+  }
+
   private _handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1501,13 +1550,37 @@ export class TerminalView extends TerminalViewState {
         ? getState().runs.find((run) => run.id === this.runId)
         : undefined;
 
+    const showInputBar =
+      !worker &&
+      !this.nativeWorker &&
+      !this._retiredTarget &&
+      !this.compact &&
+      this._mode !== 'pty';
+    const isAgentPane =
+      Boolean(worker) || Boolean(this.runId) || (Boolean(this._agent) && this._agent !== 'idle');
+    const quickAsksInteractive =
+      isAgentPane &&
+      !this._retiredTarget &&
+      !this._exited &&
+      this._connected &&
+      this._hasTarget() &&
+      !this.nativeWorker &&
+      ((this._mode === 'pty' && this._ptyReady) || (!worker && this._mode !== 'none'));
+    const terminalQuickAsks = resolveQuickAsksForContext('terminal', this._quickAskConfig);
+
     const terminal = renderTerminalChrome({
-      showInputBar:
-        !worker &&
-        !this.nativeWorker &&
-        !this._retiredTarget &&
-        !this.compact &&
-        this._mode !== 'pty',
+      showInputBar,
+      showQuickAsksBar: !this.nativeWorker && !this.compact && this._hasTarget() && isAgentPane,
+      quickAsksOpen: this._quickAsksOpen,
+      quickAsksInteractive,
+      quickAsks: terminalQuickAsks,
+      onToggleQuickAsks: () => {
+        this._quickAsksOpen = !this._quickAsksOpen;
+      },
+      onSendQuickAsk: (prompt) => this._sendQuickAsk(prompt),
+      onConfigureQuickAsks: () => {
+        navigateHash('#config/settings?section=quick-asks');
+      },
       retiredTarget: this._retiredTarget,
       retryAvailable:
         !this._retiredTarget &&

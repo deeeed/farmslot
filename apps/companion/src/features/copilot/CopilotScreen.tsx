@@ -146,6 +146,7 @@ export function CopilotScreen({
         <NativeConversation
           embedded
           hideWatchToggle
+          quickAskContext="copilot"
           params={{
             sessionId: native.sessionId,
             executionNodeId: native.executionNodeId,
