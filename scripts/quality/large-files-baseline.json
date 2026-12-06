@@ -628,7 +628,6 @@
     "services/gateway/src/runners/session-reactivation.ts": 1004,
     "services/gateway/src/runners/status-provider.ts": 950,
     "services/gateway/src/runs/analytics.ts": 586,
-    "services/gateway/src/runs/store.ts": 2961,
     "services/gateway/src/runtime-capabilities/posture.ts": 1954,
     "services/gateway/src/runtime/pty-stream.ts": 534,
     "services/gateway/src/runtime/screen-session.ts": 746,

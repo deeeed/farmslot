@@ -96,14 +96,14 @@
     "count": 1
   },
   {
-    "file": "services/gateway/src/runs/store.ts",
-    "literal": " to production .runs/",
+    "file": "services/gateway/src/runs/store/build-validation.ts",
+    "literal": "Refusing to create gateway test fixture run in production .runs/ — run tests via run-tsx-tests.mjs or set NODE_TEST_CONTEXT=1",
     "reason": "Diagnostic text names the legacy persistence directory; it does not select a path.",
     "count": 1
   },
   {
-    "file": "services/gateway/src/runs/store.ts",
-    "literal": "Refusing to create gateway test fixture run in production .runs/ — run tests via run-tsx-tests.mjs or set NODE_TEST_CONTEXT=1",
+    "file": "services/gateway/src/runs/store/persistence.ts",
+    "literal": " to production .runs/",
     "reason": "Diagnostic text names the legacy persistence directory; it does not select a path.",
     "count": 1
   },
