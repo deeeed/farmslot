@@ -41,14 +41,21 @@ export async function resolveSlot(
 ): Promise<ResolvedSlot> {
   const availableSlotIds: string[] = [];
   for (const { file: poolFile, pool } of pools) {
-    if (!pool || !Array.isArray(pool.slots)) continue;
+    if (!Array.isArray(pool.slots)) continue;
+    let poolInvalid = false;
     for (const s of pool.slots) {
-      if (!s || typeof s !== 'object') continue;
+      if (s == null) {
+        // Match original try/catch tolerance: a nullish slot entry invalidates
+        // this pool file so it is skipped without contributing availableSlotIds.
+        poolInvalid = true;
+        break;
+      }
       if (s.id === slotId) {
         return { pool, slot: s, poolFile };
       }
-      availableSlotIds.push(s.id);
     }
+    if (poolInvalid) continue;
+    for (const s of pool.slots) availableSlotIds.push(s.id);
   }
 
   throw new SlotConfigError(
@@ -128,12 +135,14 @@ async function readMachinePoolEntryFile(file: string): Promise<PoolFileEntry<Raw
   try {
     content = await readFile(path.join(currentPoolDir(), file), 'utf-8');
   } catch {
+    // Skip unreadable pool files — matches resolveSlot / readPoolFiles tolerance.
     return null;
   }
   let pool: unknown;
   try {
     pool = JSON.parse(content);
   } catch {
+    // Skip malformed JSON pool files — matches resolveSlot / readPoolFiles tolerance.
     return null;
   }
   if (!pool || typeof pool !== 'object' || Array.isArray(pool)) return null;

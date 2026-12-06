@@ -148,6 +148,8 @@ async function resolveSlotTaskDirName(projectName: string): Promise<string> {
     const pv = await loadProjectVars(projectName);
     return resolveProjectTaskDirName(pv.projectJson);
   } catch {
+    // Fall back to DEFAULT_TASK_DIR when project config is missing or unreadable,
+    // so slot task-path resolution remains usable without a loaded project pack.
     return DEFAULT_TASK_DIR;
   }
 }

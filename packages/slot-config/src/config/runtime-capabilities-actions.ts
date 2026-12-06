@@ -157,8 +157,9 @@ function validateCapabilityAffectedResource(
     );
   }
   // A claim states what machine parking will do, so the resource has to be able
-  // to do it. `stop` shuts it down and restore boots it back; `retain` touches
-  // neither but restore must prove it stayed running via a health hook.
+  // to do it. `stop` means the park shuts it down and the restore boots it back,
+  // which needs both hooks; `retain` touches neither but restore must still be
+  // able to prove it stayed running.
   const claimed = projectJson.resources[claim.resource_id];
   const effect = claim.release_effect ?? 'stop';
   if (effect === 'stop' && !(claimed.hooks?.boot && claimed.hooks?.shutdown)) {
@@ -166,6 +167,9 @@ function validateCapabilityAffectedResource(
       `${projectConfig}: ${claimField} declares release_effect "stop" but resource '${claim.resource_id}' lacks boot and shutdown hooks`,
     );
   }
+  // A watch does not substitute here: resource polling reports a resource
+  // with no health hook as `unknown` whatever its watch says, so restore
+  // could never prove a watch-only resource stayed running.
   if (effect === 'retain' && !claimed.hooks?.health) {
     throw new Error(
       `${projectConfig}: ${claimField} declares release_effect "retain" but resource '${claim.resource_id}' has no health hook to prove it stayed running`,
