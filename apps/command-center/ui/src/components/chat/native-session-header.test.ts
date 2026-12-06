@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import {
+  deriveNativeSessionLivenessFromSummary,
+  type NativeSessionInfo,
+  summarizeNativeSessionLiveness,
+} from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litBinding, litText } from '../../testing/lit-text.js';
@@ -13,6 +17,7 @@ import {
   nativeSessionFilterPills,
   renderNativeSessionHeader,
 } from './native-session-header.js';
+import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
   const context = {
@@ -357,4 +362,81 @@ test('header renders context fill pill only when real context metrics are availa
   assert.match(withMetrics, /data-testid="native-context-meter-toggle"/);
   assert.match(withMetrics, /data-tone=warn/);
   assert.match(withMetrics, /75%/);
+});
+
+test('header mounts isolated liveness pill only when connected, caught up, and summary is present', () => {
+  const session = makeNativeSession('sess-live', { state: 'running' });
+  const baseContext = {
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
+  };
+
+  assert.doesNotMatch(
+    litText(renderNativeSessionHeader({ ...baseContext, livenessSummary: null })),
+    /<native-session-liveness-pill/,
+  );
+
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  const summary = summarizeNativeSessionLiveness({
+    events: [
+      {
+        sessionId: session.id,
+        sequence: 1,
+        generation: session.generation,
+        at: new Date(baseMs).toISOString(),
+        type: 'tool.started',
+        nativeId: 'call-1',
+        tool: { name: 'bash' },
+      },
+    ],
+  });
+
+  // Hidden while reconnecting / not yet caught up.
+  assert.doesNotMatch(
+    litText(
+      renderNativeSessionHeader({ ...baseContext, caughtUp: false, livenessSummary: summary }),
+    ),
+    /<native-session-liveness-pill/,
+  );
+  assert.doesNotMatch(
+    litText(
+      renderNativeSessionHeader({ ...baseContext, connected: false, livenessSummary: summary }),
+    ),
+    /<native-session-liveness-pill/,
+  );
+
+  const headerTemplate = renderNativeSessionHeader({ ...baseContext, livenessSummary: summary });
+  assert.match(litText(headerTemplate), /<native-session-liveness-pill/);
+  assert.equal(litBinding(headerTemplate, '.sessionState='), 'running');
+  assert.deepEqual(litBinding(headerTemplate, '.summary='), summary);
+  assert.equal(litBinding(headerTemplate, '.active='), true);
+
+  const pillMarkup = litText(
+    renderSessionLivenessPill(
+      deriveNativeSessionLivenessFromSummary({
+        state: 'running',
+        summary,
+        nowMs: baseMs + 4 * 60_000,
+      }),
+    ),
+  );
+  assert.match(pillMarkup, /data-testid="native-session-liveness"/);
+  assert.match(pillMarkup, /data-tone=tool/);
+  assert.match(pillMarkup, /Running bash · 4m ago/);
+  assert.match(pillMarkup, /title=Running bash · last event: tool\.started \(bash\) 4m ago/);
 });

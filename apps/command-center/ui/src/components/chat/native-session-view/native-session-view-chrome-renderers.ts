@@ -1,6 +1,10 @@
 import { html, nothing } from 'lit';
 
-import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
+import {
+  Methods,
+  type NativeSessionInfo,
+  summarizeNativeSessionLiveness,
+} from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
   nativeObservationQuery,
@@ -147,6 +151,22 @@ export function renderRunStripIfLinked(host: NativeSessionViewState) {
   });
 }
 
+function resolveCachedLivenessSummary(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+) {
+  if (!session || !host.connected || !host.caughtUp) return null;
+  const events = host.transcript.events;
+  const lastEventAt = host.historyObservation.data?.lastEventAt;
+  const cached = host.livenessSummaryCache;
+  if (cached && cached.events === events && cached.lastEventAt === lastEventAt) {
+    return cached.summary;
+  }
+  const summary = summarizeNativeSessionLiveness({ events, lastEventAt });
+  host.livenessSummaryCache = { events, lastEventAt, summary };
+  return summary;
+}
+
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -154,6 +174,7 @@ export function buildHeaderContext(
   contextFill: NativeContextFillMetrics | null,
   readError: string,
 ) {
+  const livenessSummary = resolveCachedLivenessSummary(host, session);
   return {
     worker: host.worker,
     fixedTarget: host.fixedTarget,
@@ -228,5 +249,6 @@ export function buildHeaderContext(
       host.contextPopoverOpen = !host.contextPopoverOpen;
       if (host.contextPopoverOpen) host.artifactsDrawerOpen = false;
     },
+    livenessSummary,
   };
 }

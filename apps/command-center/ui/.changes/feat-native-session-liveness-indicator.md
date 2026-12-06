@@ -1,0 +1,1 @@
+- Render an isolated `<native-session-liveness-pill>` indicator (`Live`, `Running <tool>`, `Quiet`, `Waiting`, `Stale?`, `Last`) in the Command Center native session header backed by `@farmslot/protocol`'s `summarizeNativeSessionLiveness` / `deriveNativeSessionLivenessFromSummary` with a self-contained 10-second clock so the transcript view never re-renders on timer ticks.

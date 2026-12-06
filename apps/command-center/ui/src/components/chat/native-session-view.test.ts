@@ -2471,3 +2471,143 @@ test('Cmd+Shift+D toggles split drawer only on active visible non-compact Native
   Reflect.get(secondView, 'onWindowKeyDown').call(secondView, activeEvt);
   assert.equal(Reflect.get(secondView, 'workspace'), false);
 });
+
+test('NativeSessionView binds isolated liveness pill from transcript + lastEventAt and pill manages its own 10s timer', async (t) => {
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  let fakeNow = baseMs + 12_000;
+  t.mock.method(Date, 'now', () => fakeNow);
+
+  const session: NativeSessionInfo = {
+    id: 'liveness-session-1',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'claude',
+    nativeSessionId: 'native-liveness-1',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'local',
+    accountContextId: 'acct-1',
+    cwd: '/dev/farmslot',
+    executable: '/usr/local/bin/claude',
+    version: '1.0.0',
+    model: 'sonnet',
+    mode: 'default',
+    accountMode: 'native',
+    capabilities: {
+      modes: ['default', 'plan'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+    state: 'running',
+  };
+
+  const view = new NativeSessionView();
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  Reflect.set(view, 'session', session);
+  Reflect.set(view, 'sessions', [session]);
+  Reflect.set(view, 'transcript', {
+    cursor: 1,
+    events: [
+      {
+        sessionId: session.id,
+        sequence: 1,
+        generation: session.generation,
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Checking build',
+      },
+    ],
+  });
+
+  const { NativeSessionLivenessPillView } = await import('./native-session-liveness-ui.js');
+  const pill = new NativeSessionLivenessPillView();
+
+  const initialRender = view.render();
+  assert.match(litText(initialRender), /<native-session-liveness-pill/);
+  const initialSummary = litBinding(initialRender, '.summary=');
+  pill.sessionState = session.state;
+  pill.summary = initialSummary as typeof pill.summary;
+  pill.active = true;
+  Reflect.set(pill, 'now', fakeNow);
+  const liveMarkup = litText(pill.render());
+  assert.match(liveMarkup, /data-testid="native-session-liveness"/);
+  assert.match(liveMarkup, /data-tone=live/);
+  assert.match(liveMarkup, /Live · 12s ago/);
+
+  // Merged streaming delta advances historyObservation.data.lastEventAt past the first chunk's at.
+  fakeNow = baseMs + 5 * 60_000 + 5_000;
+  Reflect.set(view, 'historyObservation', {
+    status: 'ready',
+    data: {
+      session,
+      events: Reflect.get(view, 'transcript').events,
+      cursor: 1,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      historyBefore: 0,
+      truncated: false,
+      retainedBytes: 128,
+      historyRead: { pageReadCount: 0, pageAfters: [] },
+      lastEventAt: new Date(baseMs + 5 * 60_000).toISOString(),
+    },
+  });
+  const streamedSummary = litBinding(view.render(), '.summary=');
+  pill.summary = streamedSummary as typeof pill.summary;
+  Reflect.set(pill, 'now', fakeNow);
+  const streamedMarkup = litText(pill.render());
+  assert.match(streamedMarkup, /data-tone=live/);
+  assert.match(streamedMarkup, /Live · just now/);
+  assert.match(streamedMarkup, /title=Last event: text\.delta just now/);
+
+  fakeNow = baseMs + 17 * 60_000;
+  Reflect.set(pill, 'now', fakeNow);
+  const staleMarkup = litText(pill.render());
+  assert.match(staleMarkup, /data-tone=stale/);
+  assert.match(staleMarkup, /Stale\? · 12m ago/);
+
+  // Offline or reconnecting before catch-up hides the liveness pill.
+  Reflect.set(view, 'caughtUp', false);
+  assert.doesNotMatch(litText(view.render()), /<native-session-liveness-pill/);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'connected', false);
+  assert.doesNotMatch(litText(view.render()), /<native-session-liveness-pill/);
+
+  // Isolated 10s timer lifecycle lives on <native-session-liveness-pill>, never on NativeSessionView.
+  let intervalCallback: (() => void) | undefined;
+  let clearedCount = 0;
+  const fakeHandle = setTimeout(() => {}, 0);
+  clearTimeout(fakeHandle);
+  t.mock.method(globalThis, 'setInterval', (cb: () => void, ms?: number) => {
+    assert.equal(ms, 10_000);
+    intervalCallback = cb;
+    return fakeHandle;
+  });
+  t.mock.method(globalThis, 'clearInterval', (handle?: ReturnType<typeof setInterval>) => {
+    if (handle === fakeHandle) clearedCount += 1;
+  });
+
+  // Not mounted yet -> no interval.
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), undefined);
+
+  // Mounted & active with summary -> starts 10s interval and updates pill's local clock.
+  Object.defineProperty(pill, 'isConnected', { configurable: true, value: true });
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), fakeHandle);
+  fakeNow = baseMs + 18 * 60_000;
+  intervalCallback?.();
+  assert.equal(Reflect.get(pill, 'now'), fakeNow);
+
+  // Deactivating cleans up the interval.
+  pill.active = false;
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), undefined);
+  assert.equal(clearedCount, 1);
+});

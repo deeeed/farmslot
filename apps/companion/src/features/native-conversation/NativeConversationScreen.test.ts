@@ -1187,3 +1187,89 @@ test('header renders compact watch pin button when onToggleWatch is provided and
   );
   assert.match(watchedMarkup, /data-icon="star"/);
 });
+
+test('header renders session liveness pill across live, tool, stale, and idle states', async (t) => {
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  let fakeNow = baseMs + 15_000;
+  t.mock.method(Date, 'now', () => fakeNow);
+
+  const withoutEvents = await renderConversation('running', { events: [] });
+  assert.doesNotMatch(withoutEvents, /data-testid="native-conversation-liveness"/);
+
+  const liveMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Working',
+      },
+    ],
+  });
+  assert.match(liveMarkup, /data-testid="native-conversation-liveness"/);
+  assert.match(liveMarkup, /Live · 15s ago/);
+
+  fakeNow = baseMs + 4 * 60_000;
+  const toolMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'tool.started',
+        nativeId: 'call-1',
+        tool: { name: 'bash' },
+      },
+    ],
+  });
+  assert.match(toolMarkup, /data-testid="native-conversation-liveness"/);
+  assert.match(toolMarkup, /Running bash · 4m ago/);
+
+  fakeNow = baseMs + 12 * 60_000;
+  const staleMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Silent',
+      },
+    ],
+  });
+  assert.match(staleMarkup, /Stale\? · 12m ago/);
+
+  // Disconnected hides the liveness pill so offline connections never masquerade as stalled sessions.
+  const offlineMarkup = await renderConversation('running', {
+    connected: false,
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Silent',
+      },
+    ],
+  });
+  assert.doesNotMatch(offlineMarkup, /data-testid="native-conversation-liveness"/);
+
+  fakeNow = baseMs + 5 * 60_000;
+  const idleMarkup = await renderConversation('idle', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'turn.completed',
+      },
+    ],
+  });
+  assert.match(idleMarkup, /Last · 5m ago/);
+});
