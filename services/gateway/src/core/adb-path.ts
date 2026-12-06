@@ -2,19 +2,45 @@ import { accessSync, constants as fsConstants, existsSync, statSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 
+export interface ResolveAdbBinaryOptions {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  platform?: NodeJS.Platform;
+  systemBinDirs?: readonly string[];
+}
+
+function defaultSystemBinDirs(platform: NodeJS.Platform): readonly string[] {
+  if (platform === 'win32') return [];
+  if (platform === 'darwin') return ['/opt/homebrew/bin', '/usr/local/bin'];
+  return ['/usr/local/bin'];
+}
+
+function standardAndroidSdkRoots(
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+  platform: NodeJS.Platform,
+): string[] {
+  const roots: Array<string | undefined> = [env.ANDROID_HOME, env.ANDROID_SDK_ROOT];
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA?.trim() || path.join(homeDir, 'AppData', 'Local');
+    roots.push(path.join(localAppData, 'Android', 'Sdk'), path.join(homeDir, 'Android', 'Sdk'));
+  } else {
+    roots.push(
+      path.join(homeDir, 'Library', 'Android', 'sdk'),
+      path.join(homeDir, 'Android', 'Sdk'),
+    );
+  }
+  return roots.map((root) => root?.trim()).filter((root): root is string => Boolean(root));
+}
+
 export function androidPlatformToolsDirs(
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = os.homedir(),
+  platform: NodeJS.Platform = process.platform,
 ): string[] {
   const dirs: string[] = [];
   const seen = new Set<string>();
-  for (const sdkRoot of [
-    env.ANDROID_HOME,
-    env.ANDROID_SDK_ROOT,
-    path.join(homeDir, 'Library', 'Android', 'sdk'),
-    path.join(homeDir, 'Android', 'Sdk'),
-  ]) {
-    if (!sdkRoot) continue;
+  for (const sdkRoot of standardAndroidSdkRoots(env, homeDir, platform)) {
     const platformTools = path.join(sdkRoot, 'platform-tools');
     if (seen.has(platformTools)) continue;
     seen.add(platformTools);
@@ -32,9 +58,14 @@ function isExecutableFile(candidate: string): boolean {
   }
 }
 
-export function resolveAdbBinary(options?: { env?: NodeJS.ProcessEnv; homeDir?: string }): string {
+export function resolveAdbBinary(options?: ResolveAdbBinaryOptions): string {
   const env = options?.env ?? process.env;
   const homeDir = options?.homeDir ?? os.homedir();
+  const platform = options?.platform ?? process.platform;
+  const binaryName = platform === 'win32' ? 'adb.exe' : 'adb';
+  const pathDelimiter = platform === 'win32' ? ';' : ':';
+  const systemBinDirs = options?.systemBinDirs ?? defaultSystemBinDirs(platform);
+
   const candidates: string[] = [];
   const seen = new Set<string>();
   const add = (candidate: string | undefined) => {
@@ -43,22 +74,18 @@ export function resolveAdbBinary(options?: { env?: NodeJS.ProcessEnv; homeDir?: 
     candidates.push(candidate);
   };
 
-  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
-    if (dir) add(path.join(dir, 'adb'));
+  for (const dir of (env.PATH ?? env.Path ?? '').split(pathDelimiter)) {
+    if (dir) add(path.join(dir, binaryName));
   }
-  for (const sdkRoot of [
-    env.ANDROID_HOME,
-    env.ANDROID_SDK_ROOT,
-    path.join(homeDir, 'Library', 'Android', 'sdk'),
-    path.join(homeDir, 'Android', 'Sdk'),
-  ]) {
-    if (sdkRoot) add(path.join(sdkRoot, 'platform-tools', 'adb'));
+  for (const sdkRoot of standardAndroidSdkRoots(env, homeDir, platform)) {
+    add(path.join(sdkRoot, 'platform-tools', binaryName));
   }
-  add('/opt/homebrew/bin/adb');
-  add('/usr/local/bin/adb');
+  for (const binDir of systemBinDirs) {
+    if (binDir) add(path.join(binDir, binaryName));
+  }
 
   for (const candidate of candidates) {
     if (isExecutableFile(candidate)) return candidate;
   }
-  return 'adb';
+  return binaryName;
 }

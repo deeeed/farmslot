@@ -43,6 +43,7 @@ import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
 
 import { passiveWorkspaceVersions } from './slot/workspace-metadata.js';
+import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.js';
 import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
@@ -86,12 +87,6 @@ const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
   },
 ];
 
-interface CommandResult {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-}
-
 type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
@@ -101,7 +96,7 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   capture: captureHelperSection,
   browser: browserSection,
   simulator: simulatorSection,
-  android: androidSection,
+  android: () => androidSection({ runCommand: runDoctorCommand }),
 };
 
 export async function gatewayDoctor(
@@ -533,7 +528,7 @@ export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorC
 
 async function captureHelperSection(): Promise<GatewayDoctorSection> {
   const helper = captureHelperPath();
-  const command = await runCommand(helper, ['doctor', '--json']);
+  const command = await runDoctorCommand(helper, ['doctor', '--json']);
   const ok = command.ok && captureDoctorPassed(command.stdout);
   return {
     id: 'capture',
@@ -588,7 +583,7 @@ async function browserSection(): Promise<GatewayDoctorSection> {
 
 async function simulatorSection(): Promise<GatewayDoctorSection> {
   const mac = os.platform() === 'darwin';
-  const simctl = mac ? await runCommand('xcrun', ['simctl', 'list', 'devices', '-j']) : null;
+  const simctl = mac ? await runDoctorCommand('xcrun', ['simctl', 'list', 'devices', '-j']) : null;
   return {
     id: 'simulator',
     label: 'iOS simulator',
@@ -609,34 +604,14 @@ async function simulatorSection(): Promise<GatewayDoctorSection> {
   };
 }
 
-async function androidSection(): Promise<GatewayDoctorSection> {
-  const adb = await runCommand('adb', ['devices']);
-  return {
-    id: 'android',
-    label: 'Android',
-    checks: [
-      {
-        id: 'adb',
-        label: 'ADB',
-        ok: adb.ok,
-        warn:
-          adb.ok &&
-          !adb.stdout
-            .split('\n')
-            .slice(1)
-            .some((line) => line.trim().endsWith('\tdevice')),
-        detail: adb.ok ? adbSummary(adb.stdout) : adb.stderr || 'adb not found',
-        hint: adb.ok ? undefined : 'Install Android platform-tools and ensure `adb` is on PATH.',
-      },
-    ],
-  };
+async function runShell(script: string): Promise<DoctorCommandResult> {
+  return runDoctorCommand('bash', ['-lc', script]);
 }
 
-async function runShell(script: string): Promise<CommandResult> {
-  return runCommand('bash', ['-lc', script]);
-}
-
-async function runCommand(command: string, args: string[]): Promise<CommandResult> {
+export async function runDoctorCommand(
+  command: string,
+  args: string[],
+): Promise<DoctorCommandResult> {
   try {
     const result = await execFile(command, args, {
       timeout: CHECK_TIMEOUT_MS,
@@ -644,8 +619,21 @@ async function runCommand(command: string, args: string[]): Promise<CommandResul
     });
     return { ok: true, stdout: result.stdout, stderr: result.stderr };
   } catch (error) {
-    const err = error as { stdout?: string; stderr?: string; message?: string };
-    return { ok: false, stdout: err.stdout ?? '', stderr: err.stderr ?? err.message ?? '' };
+    const err = error as {
+      stdout?: string;
+      stderr?: string;
+      message?: string;
+      code?: string;
+      killed?: boolean;
+    };
+    return {
+      ok: false,
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? err.message ?? '',
+      ...(typeof err.message === 'string' && err.message ? { message: err.message } : {}),
+      ...(typeof err.code === 'string' ? { code: err.code } : {}),
+      ...(err.killed ? { killed: true } : {}),
+    };
   }
 }
 
@@ -658,14 +646,4 @@ function captureDoctorPassed(stdout: string): boolean {
     // Older or broken capture-helper builds can print non-JSON; treat that as a failed doctor check.
     return false;
   }
-}
-
-function adbSummary(stdout: string): string {
-  const devices = stdout
-    .split('\n')
-    .slice(1)
-    .filter((line) => line.trim().endsWith('\tdevice')).length;
-  return devices > 0
-    ? `${devices} Android device(s) connected`
-    : 'adb available; no Android devices connected';
 }
