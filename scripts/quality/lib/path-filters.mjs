@@ -168,7 +168,9 @@ export const FAST_REPO_STEPS = [
   ['workspace structure', ['yarn', 'quality:structure']],
   ['workspace changelogs', ['yarn', 'quality:changelogs']],
   ['import boundaries', ['yarn', 'quality:imports']],
-  ['large-file warning', ['yarn', 'quality:large-files']],
+  ['large-file ratchet', ['yarn', 'quality:large-files']],
+  ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
+  ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
   ['loc advisory', ['yarn', 'quality:loc:advisory']],
 ];
 
@@ -179,7 +181,9 @@ export const TARGET_STEPS = {
     ['workspace structure', ['yarn', 'quality:structure']],
     ['workspace changelogs', ['yarn', 'quality:changelogs']],
     ['import boundaries', ['yarn', 'quality:imports']],
-    ['large-file warning', ['yarn', 'quality:large-files']],
+    ['large-file ratchet', ['yarn', 'quality:large-files']],
+    ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
+    ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
     ['loc advisory', ['yarn', 'quality:loc:advisory']],
   ],
   command_center: [

@@ -14,16 +14,24 @@
       "count": 1
     },
     {
-      "key": "apps/command-center/ui/src/dev/dev-harness.ts:as-any:as any",
+      "key": "apps/companion/src/components/RunTitle.tsx:as-unknown:as unknown",
       "count": 1
     },
     {
-      "key": "apps/command-center/ui/src/dev/dev-harness.ts:as-unknown:as unknown",
+      "key": "apps/companion/src/lib/gateway-pairing.ts:type-any:: any",
       "count": 1
     },
     {
-      "key": "apps/command-center/ui/src/dev/improvement-dev.ts:as-any:as any",
-      "count": 3
+      "key": "apps/companion/src/lib/gateway-profile-storage.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/terminal-controls.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/src/native/worker-launch.ts:as-unknown:as unknown",
+      "count": 1
     },
     {
       "key": "packages/cli/src/commands/config.ts:type-any:: any",
@@ -54,6 +62,90 @@
       "count": 1
     },
     {
+      "key": "packages/credential-store/src/gateway-presence.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/debrief/index.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/index.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/learning-package/assemble.ts:as-unknown:as unknown",
+      "count": 3
+    },
+    {
+      "key": "packages/handoff/src/learning-package/assemble.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/handoff/src/learning-package/write.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/local-store/src/sqlite-store.ts:as-unknown:as unknown",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/artifact-files.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/commands/transcript.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/context.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/harness-cli.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/overlay.ts:as-any:as any",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/recipe-validation.ts:as-unknown:as unknown",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/run-diagnostics.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/run-engine.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/runtime-proof.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/src/harness/task-view.ts:as-unknown:as unknown",
+      "count": 2
+    },
+    {
+      "key": "packages/run-bundle/src/import.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/config.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/fixtures.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/session-usage.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/chat/chat-actions.ts:as-unknown:as unknown",
       "count": 4
     },
@@ -67,11 +159,11 @@
     },
     {
       "key": "services/gateway/src/evals/package-store.ts:as-unknown:as unknown",
-      "count": 4
+      "count": 3
     },
     {
       "key": "services/gateway/src/external/jira.ts:type-any:: any",
-      "count": 3
+      "count": 2
     },
     {
       "key": "services/gateway/src/fleet/state.ts:type-any:: any",
@@ -131,7 +223,7 @@
     },
     {
       "key": "services/gateway/src/tasks/writer.ts:as-any:as any",
-      "count": 4
+      "count": 3
     },
     {
       "key": "services/node/src/index.ts:as-unknown:as unknown",
