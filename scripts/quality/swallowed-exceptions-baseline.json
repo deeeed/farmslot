@@ -180,7 +180,6 @@
     "services/gateway/src/runs/store.ts:bare-catch-noop": 1,
     "services/gateway/src/runs/store.ts:empty-catch-block": 1,
     "services/gateway/src/runs/task-pins.cjs:empty-catch-block": 1,
-    "services/gateway/src/runtime-capabilities/registry.ts:bare-catch-noop": 1,
     "services/gateway/src/runtime/agent-session-usage.ts:bare-catch-empty": 2,
     "services/gateway/src/runtime/screen-session.ts:empty-catch-block": 3,
     "services/gateway/src/runtime/session-usage.ts:bare-catch-noop": 1,

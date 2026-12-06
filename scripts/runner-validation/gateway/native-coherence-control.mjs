@@ -37,7 +37,7 @@ const controls = {
     'pidBeforeBoot !== undefined',
   ],
   'provider-rollback': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/rollback.ts',
     /const stillRequired = snapshot.leases.some\(([\s\S]*?)\(!selectedIds.has\(candidate.id\) \|\| stillHolding.has\(candidate.id\)\)/,
     'const stillRequired = snapshot.leases.some($1!selectedIds.has(candidate.id)',
   ],
@@ -47,12 +47,12 @@ const controls = {
     '',
   ],
   'provider-instance': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/warm-sweep.ts',
     /if \(!holdsClaim\(lease\) && !selectedIds.has\(lease.id\)\) continue;/,
     'void lease;',
   ],
   'provider-capture': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/acquire-boot.ts',
     /(catch \(error\) \{\s*)(const reason = `Provider identity capture failed:)/,
     '$1 throw error; $2',
   ],
@@ -94,12 +94,12 @@ const controls = {
     'currentRunIdForSlot(slotId)',
   ],
   'provider-metadata': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/acquire-boot.ts',
     /if \(acquired.providerProcesses\) lease.providerProcesses = acquired.providerProcesses;/,
     'void acquired;',
   ],
   'provider-retry': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/warm-sweep.ts',
     /\(lease.state === 'released' \|\|\s*\(lease.state === 'error' && Boolean\(lease.cleanupFailure\)\)\)/,
     "lease.state === 'released'",
   ],
@@ -139,7 +139,7 @@ const controls = {
     'false',
   ],
   'provider-group': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/core.ts',
     /await this.options.checkProviderCleanup\?\.\([\s\S]*?\);/,
     'null;',
   ],
@@ -159,22 +159,22 @@ const controls = {
     'continue',
   ],
   'owned-provider': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/acquire-boot.ts',
     /lease\.state = 'acquired';\s*lease\.acquiredAt/,
     "lease.providerProcesses = undefined; lease.state = 'acquired'; lease.acquiredAt",
   ],
   'provider-expiry': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/release.ts',
     /\(blocksAcquisition\(lease\) \|\| runsProvider\(lease\)\)/,
     'blocksAcquisition(lease)',
   ],
   'provider-claims': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/lease-predicates.ts',
     /return blocksAcquisition\(lease\) \|\| lease\.providerCleanupDeferred !== undefined/,
     'return blocksAcquisition(lease)',
   ],
   'provider-cleanup': [
-    'services/gateway/src/runtime-capabilities/registry.ts',
+    'services/gateway/src/runtime-capabilities/registry/warm-sweep.ts',
     /lease\.slotId,\s*lease\.capabilityId,\s*lease\.provenance\.digest,\s*lease\.parameters/,
     'lease.id, lease.slotId, lease.capabilityId, lease.provenance.digest, lease.parameters',
   ],

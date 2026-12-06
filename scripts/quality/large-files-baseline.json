@@ -633,7 +633,6 @@
     "services/gateway/src/runs/analytics.ts": 586,
     "services/gateway/src/runs/store.ts": 2961,
     "services/gateway/src/runtime-capabilities/posture.ts": 1954,
-    "services/gateway/src/runtime-capabilities/registry.ts": 4086,
     "services/gateway/src/runtime/pty-stream.ts": 534,
     "services/gateway/src/runtime/screen-session.ts": 746,
     "services/gateway/src/runtime/session-usage.ts": 644,
