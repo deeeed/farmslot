@@ -472,6 +472,7 @@ export class NativeSessionView extends LitElement {
   @property({ attribute: false }) ensureSession?: () => Promise<NativeSessionInfo>;
   @property({ type: Boolean }) fixedTarget = false;
   @property({ type: Boolean, reflect: true }) compact = false;
+  @property({ attribute: false }) messageContextPrefix?: string;
   @property({ attribute: false }) copilotTarget?: NativeSessionCopilotTarget;
   @property() initialSessionId = '';
   @property() navigationRoute: 'native' | 'terminal' | 'copilot' = 'native';
@@ -3073,9 +3074,17 @@ ${JSON.stringify(
         : nothing}`;
   }
 
+  private applyMessageContextPrefix(text: string): string {
+    const trimmed = text.trim();
+    if (!trimmed) return '';
+    const prefix = this.messageContextPrefix?.trim();
+    if (!prefix || trimmed.startsWith('[Current screen:')) return trimmed;
+    return `${prefix}\n\n${trimmed}`;
+  }
+
   private async create(resume?: NativeSessionInfo) {
     if (this.busy) return;
-    const firstPrompt = resume ? '' : this.prompt.trim();
+    const firstPrompt = resume ? '' : this.applyMessageContextPrefix(this.prompt);
     const pendingNewAttachments = resume ? [] : [...(this.newSessionAttachments ?? [])];
     if (this.fixedTarget && resume) return;
     if (
@@ -3326,6 +3335,7 @@ ${JSON.stringify(
     const currentAttachments = this.draftAttachments ?? [];
     const hasAttachments = currentAttachments.length > 0;
     let promptText = this.draft.trim();
+    let skipContextPrefix = false;
     if (hasDraft) {
       const slash = dispatchSlashCommand(this.draft);
       if (slash.kind === 'set-display-mode') {
@@ -3346,6 +3356,7 @@ ${JSON.stringify(
       }
       if (slash.kind === 'send-prompt') {
         promptText = slash.prompt;
+        skipContextPrefix = true;
         this.slashNotice = '';
       }
     }
@@ -3371,7 +3382,7 @@ ${JSON.stringify(
       executionNodeId: this.session.executionNodeId,
       generation: this.session.generation,
       commandId: crypto.randomUUID(),
-      text: promptText,
+      text: skipContextPrefix ? promptText : this.applyMessageContextPrefix(promptText),
       ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
     };
     if (!safeLsSet(this.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {

@@ -27,7 +27,7 @@ export interface CommandPaletteItem {
   shortcut?: string;
   keywords: readonly string[];
   href: string;
-  actionId?: 'open-copilot' | 'open-afk' | 'open-drops' | 'open-config';
+  actionId?: 'open-copilot' | 'toggle-copilot-overlay' | 'open-afk' | 'open-drops' | 'open-config';
 }
 
 export interface CommandPaletteBuildInput {
@@ -155,6 +155,21 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       href: '#copilot?copilotTarget=copilot',
       actionId: 'open-copilot',
     },
+    ...(input.route !== 'copilot' && input.route !== 'onboarding'
+      ? [
+          {
+            id: 'action:toggle-copilot-overlay',
+            category: 'Quick Actions' as const,
+            title: 'Toggle Co-Pilot Overlay',
+            subtitle: 'Open or close the slide-over Co-Pilot drawer for this screen',
+            icon: '✦',
+            shortcut: '⌘J',
+            keywords: ['copilot', 'co-pilot', 'overlay', 'drawer', 'sidebar', 'ask', 'quick'],
+            href: '#copilot?copilotTarget=copilot',
+            actionId: 'toggle-copilot-overlay' as const,
+          },
+        ]
+      : []),
     {
       id: 'action:open-afk',
       category: 'Quick Actions',

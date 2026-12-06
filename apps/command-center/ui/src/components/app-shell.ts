@@ -124,6 +124,7 @@ import {
   subscribe,
 } from '../state.js';
 import { ALPHA_FEATURES_CHANGED, getAlphaFeaturesEnabled } from '../utils/alpha-features.js';
+import { copyTextToClipboard } from '../utils/clipboard.js';
 import {
   isUpdateNoticeOpen,
   publishUpdateNotice,
@@ -151,11 +152,20 @@ import {
 } from '../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../utils/view-state.js';
 
+import { buildChatClientContext } from './chat/chat-client-context.js';
 import type { ChatPanel } from './chat/chat-panel.js';
 import {
   type CopilotPromptRequestDetail,
   deliverCopilotPromptToPanel,
 } from './chat/copilot-handoff-prompts.js';
+import {
+  buildCommandCenterOverlayContext,
+  type CommandCenterOverlayContext,
+  type CopilotOverlayQuickAsk,
+  formatOverlayPromptWithContext,
+  isCopilotOverlayShortcutKey,
+  shouldShowCopilotOverlayTrigger,
+} from './chat/copilot-overlay-context.js';
 import { runStatusColor } from './runs/run-utils.js';
 import {
   buildCommandPaletteItems,
@@ -279,6 +289,10 @@ export class FarmApp extends LitElement {
   @state() private versionDetailsCopied = false;
   @state() private whatsNewOpen = false;
   @state() private commandPaletteOpen = false;
+  @state() private copilotOverlayOpen = false;
+  @state() private copilotOverlayIncludeContext = true;
+  @state() private copilotOverlayCopyState: 'idle' | 'copied' | 'failed' = 'idle';
+  private copilotOverlayCopyTimer?: ReturnType<typeof setTimeout>;
   @state() private updateDismissedSha: string | null = localStorage.getItem(UPDATE_DISMISS_KEY);
   @state() private uiUpdateNextAsset: string | null = null;
   @state() private uiUpdateDismissedAsset: string | null = null;
@@ -489,6 +503,8 @@ export class FarmApp extends LitElement {
     this.workerReadDelay.clear();
     clearInterval(this.updateAgeTimer);
     this.updateAgeTimer = undefined;
+    clearTimeout(this.copilotOverlayCopyTimer);
+    this.copilotOverlayCopyTimer = undefined;
     this.unsub?.();
     this.unsubResourceCache?.();
   }
@@ -863,9 +879,34 @@ export class FarmApp extends LitElement {
       this.versionDetailsOpen = false;
       return;
     }
+    if (e.key === 'Escape' && this.copilotOverlayOpen) {
+      if (
+        e.defaultPrevented ||
+        this.querySelector(
+          '.fa-copilot-overlay-drawer copilot-soul-modal[open], .fa-copilot-overlay-drawer .ss-modal-backdrop',
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      this.setCopilotOverlayOpen(false);
+      return;
+    }
     if (isCommandPaletteShortcutKey(e)) {
       e.preventDefault();
       this.commandPaletteOpen = !this.commandPaletteOpen;
+      return;
+    }
+    if (
+      isCopilotOverlayShortcutKey(e) &&
+      shouldShowCopilotOverlayTrigger({
+        workspaceAccess: this.shownWorkspaceAccess,
+        route: this.route,
+        devCaptureMode: this.devCaptureMode,
+      })
+    ) {
+      e.preventDefault();
+      this.setCopilotOverlayOpen(!this.copilotOverlayOpen);
     }
   };
 
@@ -873,6 +914,19 @@ export class FarmApp extends LitElement {
     this.commandPaletteOpen = false;
     if (item.actionId === 'open-copilot') {
       this.openCopilot();
+      return;
+    }
+    if (item.actionId === 'toggle-copilot-overlay') {
+      if (
+        !shouldShowCopilotOverlayTrigger({
+          workspaceAccess: this.shownWorkspaceAccess,
+          route: this.route,
+          devCaptureMode: this.devCaptureMode,
+        })
+      ) {
+        return;
+      }
+      this.setCopilotOverlayOpen(!this.copilotOverlayOpen);
       return;
     }
     navigateHash(item.href);
@@ -904,9 +958,217 @@ export class FarmApp extends LitElement {
     `;
   }
 
+  private setCopilotOverlayOpen(open: boolean) {
+    if (this.copilotOverlayOpen === open) return;
+    this.copilotOverlayOpen = open;
+    void this.updateComplete.then(() => {
+      if (open) {
+        const focusTarget =
+          this.querySelector<HTMLElement>('.fa-copilot-overlay-drawer textarea') ??
+          this.querySelector<HTMLElement>('[data-testid="cc-copilot-overlay-close"]');
+        focusTarget?.focus();
+      } else {
+        this.querySelector<HTMLElement>('[data-testid="cc-copilot-overlay-trigger"]')?.focus();
+      }
+    });
+  }
+
   private openCopilot() {
+    this.copilotOverlayOpen = false;
     navigateHash('#copilot?copilotTarget=copilot');
     this.parseHash();
+  }
+
+  private async copyCopilotOverlayLink(href: string): Promise<void> {
+    if (!href) return;
+    try {
+      await copyTextToClipboard(href);
+      this.copilotOverlayCopyState = 'copied';
+    } catch {
+      // Surface the failure state on the button so the user knows the link was not copied.
+      this.copilotOverlayCopyState = 'failed';
+    }
+    clearTimeout(this.copilotOverlayCopyTimer);
+    this.copilotOverlayCopyTimer = setTimeout(() => {
+      this.copilotOverlayCopyState = 'idle';
+    }, 1800);
+  }
+
+  private sendCopilotOverlayQuickAsk(
+    chip: CopilotOverlayQuickAsk,
+    overlayContext: CommandCenterOverlayContext,
+  ): void {
+    const panel = this.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
+    if (!panel) return;
+    if (this.copilotOverlayIncludeContext) {
+      const prompt = formatOverlayPromptWithContext(chip.prompt, overlayContext, true);
+      deliverCopilotPromptToPanel(panel, { prompt, submit: true }, buildChatClientContext());
+      return;
+    }
+    void panel.submitPrompt(chip.prompt, undefined, 'general');
+  }
+
+  private renderCopilotOverlay() {
+    const canShowTrigger = shouldShowCopilotOverlayTrigger({
+      workspaceAccess: this.shownWorkspaceAccess,
+      route: this.route,
+      devCaptureMode: this.devCaptureMode,
+    });
+    if (!canShowTrigger) return nothing;
+
+    if (!this.copilotOverlayOpen) {
+      return html`
+        <button
+          type="button"
+          class="fa-copilot-fab"
+          data-testid="cc-copilot-overlay-trigger"
+          aria-label="Open Co-Pilot Overlay (Cmd+J)"
+          title="Co-Pilot Overlay (⌘J)"
+          @click=${() => {
+            this.setCopilotOverlayOpen(true);
+          }}
+        >
+          <span class="fa-copilot-fab-glyph" aria-hidden="true">✦</span>
+          <span>Co-Pilot</span>
+          <kbd class="fa-copilot-fab-kbd">⌘J</kbd>
+        </button>
+      `;
+    }
+
+    const overlayContext = buildCommandCenterOverlayContext({
+      route: this.route,
+      slotParam: this.slotParam,
+      runParam: this.runParam,
+      familyParam: this.familyParam,
+      decisionGateParam: this.decisionGateParam,
+      configParam: this.configParam,
+      globalFilters: this.globalFilters,
+      locationHash: location.hash,
+      locationHref: location.href,
+    });
+
+    return html`
+      <div
+        class="fa-copilot-overlay-backdrop"
+        data-testid="cc-copilot-overlay-backdrop"
+        @click=${() => {
+          this.setCopilotOverlayOpen(false);
+        }}
+      >
+        <aside
+          class="fa-copilot-overlay-drawer"
+          data-testid="cc-copilot-overlay-drawer"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Co-Pilot Overlay"
+          @click=${(event: Event) => event.stopPropagation()}
+        >
+          <header class="fa-copilot-overlay-header">
+            <div class="fa-copilot-overlay-title-group">
+              <span class="fa-copilot-overlay-title">
+                <span class="fa-copilot-overlay-title-glyph" aria-hidden="true">✦</span>
+                Co-Pilot
+              </span>
+              <button
+                type="button"
+                class="fa-copilot-overlay-context ${this.copilotOverlayIncludeContext
+                  ? ''
+                  : 'detached'}"
+                data-testid="cc-copilot-overlay-context-toggle"
+                aria-pressed=${this.copilotOverlayIncludeContext ? 'true' : 'false'}
+                title=${this.copilotOverlayIncludeContext
+                  ? `Screen context attached (${overlayContext.screenSummary}). Click to exclude.`
+                  : `Screen context excluded. Click to attach ${overlayContext.screenSummary}.`}
+                @click=${() => {
+                  this.copilotOverlayIncludeContext = !this.copilotOverlayIncludeContext;
+                }}
+              >
+                <span aria-hidden="true">${this.copilotOverlayIncludeContext ? '📍' : '+'}</span>
+                <span
+                  class="fa-copilot-overlay-context-text"
+                  data-testid="cc-copilot-overlay-context-badge"
+                >
+                  ${this.copilotOverlayIncludeContext ? overlayContext.badgeLabel : 'Attach screen'}
+                </span>
+                ${this.copilotOverlayIncludeContext
+                  ? html`<span aria-hidden="true">×</span>`
+                  : nothing}
+              </button>
+            </div>
+            <div class="fa-copilot-overlay-actions">
+              <button
+                type="button"
+                class="fa-copilot-overlay-btn ${this.copilotOverlayCopyState === 'copied'
+                  ? 'copied'
+                  : ''}"
+                data-testid="cc-copilot-overlay-copy-link"
+                title="Copy link to current screen"
+                @click=${() => void this.copyCopilotOverlayLink(overlayContext.linkHref)}
+              >
+                ${this.copilotOverlayCopyState === 'copied'
+                  ? 'Copied'
+                  : this.copilotOverlayCopyState === 'failed'
+                    ? 'Copy failed'
+                    : 'Copy link'}
+              </button>
+              <button
+                type="button"
+                class="fa-copilot-overlay-btn"
+                data-testid="cc-copilot-overlay-expand"
+                title="Expand to full-screen Co-Pilot"
+                @click=${() => this.openCopilot()}
+              >
+                Full view ↗
+              </button>
+              <button
+                type="button"
+                class="fa-copilot-overlay-btn fa-copilot-overlay-close"
+                data-testid="cc-copilot-overlay-close"
+                aria-label="Close Co-Pilot Overlay"
+                title="Close (Esc)"
+                @click=${() => {
+                  this.setCopilotOverlayOpen(false);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </header>
+          ${overlayContext.quickAsks.length > 0
+            ? html`
+                <div
+                  class="fa-copilot-overlay-quick-asks"
+                  aria-label="Quick prompts for this screen"
+                >
+                  ${overlayContext.quickAsks.map(
+                    (chip) => html`
+                      <button
+                        type="button"
+                        class="fa-copilot-overlay-chip"
+                        data-testid="cc-copilot-overlay-quick-ask-${chip.id}"
+                        @click=${() => this.sendCopilotOverlayQuickAsk(chip, overlayContext)}
+                      >
+                        <span aria-hidden="true">✦</span>
+                        <span>${chip.label}</span>
+                      </button>
+                    `,
+                  )}
+                </div>
+              `
+            : nothing}
+          <div class="fa-copilot-overlay-body">
+            <chat-panel
+              open
+              overlay
+              .globalFilters=${this.globalFilters}
+              .screenContextPrefix=${this.copilotOverlayIncludeContext
+                ? overlayContext.contextHeader
+                : ''}
+            ></chat-panel>
+          </div>
+        </aside>
+      </div>
+    `;
   }
 
   private onCopilotPromptRequest = (event: CustomEvent<CopilotPromptRequestDetail>) => {
@@ -988,6 +1250,7 @@ export class FarmApp extends LitElement {
     const access = this.shownWorkspaceAccess;
     if (access !== 'farm') {
       if (this.commandPaletteOpen) this.commandPaletteOpen = false;
+      if (this.copilotOverlayOpen) this.copilotOverlayOpen = false;
       if (access === 'native') {
         this.route = 'native';
         if (!location.hash || location.hash === '#' || location.hash.startsWith('#?'))
@@ -1007,6 +1270,9 @@ export class FarmApp extends LitElement {
     this.terminalLaunchParam =
       hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '';
     this.devCaptureMode = this.isDevCaptureHash(raw);
+    if (this.devCaptureMode && this.copilotOverlayOpen) {
+      this.copilotOverlayOpen = false;
+    }
     // Deep links to a hidden alpha route (including its 'violations' alias)
     // bounce to fleet instead — hiding the nav entry alone isn't enough.
     if (!this.alphaEnabled && (hash === 'violations' || ALPHA_ROUTES.has(hash as Route))) {
@@ -1090,6 +1356,16 @@ export class FarmApp extends LitElement {
       'doctor',
     ];
     this.route = valid.includes(hash as Route) ? (hash as Route) : 'fleet';
+    if (
+      this.copilotOverlayOpen &&
+      !shouldShowCopilotOverlayTrigger({
+        workspaceAccess: access,
+        route: this.route,
+        devCaptureMode: this.devCaptureMode,
+      })
+    ) {
+      this.copilotOverlayOpen = false;
+    }
     // Deep links to Setup while a gateway is connected land on the fleet
     // instead — the page's job is already done.
     if (this.route === 'onboarding' && this.connection === 'connected') {
@@ -1140,8 +1416,9 @@ export class FarmApp extends LitElement {
   }
 
   private syncState(s: AppState) {
-    if (this.shownWorkspaceAccess !== 'farm' && this.commandPaletteOpen) {
-      this.commandPaletteOpen = false;
+    if (this.shownWorkspaceAccess !== 'farm') {
+      if (this.commandPaletteOpen) this.commandPaletteOpen = false;
+      if (this.copilotOverlayOpen) this.copilotOverlayOpen = false;
     }
     const principalId = gateway.authenticatedPrincipalId;
     if (principalId !== this.devicesPrincipalId) {
@@ -3001,7 +3278,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
       </div>
 
       ${this.renderPairingPanel()} ${this.renderVersionDetailsModal()} ${this.renderWhatsNewModal()}
-      ${this.renderCommandPalette()}
+      ${this.renderCommandPalette()} ${this.renderCopilotOverlay()}
     `;
   }
 }

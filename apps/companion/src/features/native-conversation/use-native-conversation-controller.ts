@@ -937,12 +937,14 @@ export function useNativeConversationController(params: NativeConversationParams
       }
     }
   };
-  const send = async (delivery?: 'steer', overrideText?: string) => {
+  const send = async (
+    delivery?: 'steer',
+    overrideText?: string,
+    format?: (t: string) => string,
+  ) => {
     const hasOverride = overrideText !== undefined && overrideText.trim().length > 0;
     if (!client || !writable || mutation.current) {
-      if (hasOverride) {
-        await restoreOverrideDraft(overrideText);
-      }
+      if (hasOverride) await restoreOverrideDraft(overrideText);
       return;
     }
     let overrideResolved = false;
@@ -958,38 +960,33 @@ export function useNativeConversationController(params: NativeConversationParams
         if (hasOverride) {
           overrideResolved = true;
           draftRef.current = overrideText;
-          if (alive.current && currentStorageKey.current === storageKey) {
-            setDraft(overrideText);
-          }
+          if (alive.current && currentStorageKey.current === storageKey) setDraft(overrideText);
           await persist(overrideText, pendingRef.current, responsesRef.current);
         }
         return;
       }
-      if (currentAttachments.some((item) => item.status === 'uploading')) {
+      if (currentAttachments.some((item) => item.status === 'uploading'))
         throw new Error('Wait for attachments to finish uploading before sending.');
-      }
       const uploadedRefs: NativeChatAttachmentRef[] = [];
       for (const item of currentAttachments) {
         const ref =
           item.status === 'uploaded' && item.ref
             ? item.ref
             : await uploadOneAttachment(item.attachmentId);
-        if (!ref) {
+        if (!ref)
           throw new Error(`Attachment "${item.filename}" failed to upload. Retry or remove it.`);
-        }
         uploadedRefs.push(ref);
       }
-      const command = newCommand(target, session.generation, trimmed, uploadedRefs);
+      const outbound = trimmed && format ? format(trimmed) : trimmed;
+      const command = newCommand(target, session.generation, outbound, uploadedRefs);
       pendingRef.current = command;
       setPending(command);
       draftRef.current = '';
       setDraft('');
       const previewPatch: Record<string, string> = {};
-      for (const item of currentAttachments) {
-        if (item.previewUri && !item.previewUri.startsWith('data:')) {
+      for (const item of currentAttachments)
+        if (item.previewUri && !item.previewUri.startsWith('data:'))
           previewPatch[item.attachmentId] = item.previewUri;
-        }
-      }
       if (Object.keys(previewPatch).length) {
         setSentAttachmentPreviews((prev) => {
           const next = pruneSentAttachmentPreviews(prev, previewPatch);
@@ -1017,15 +1014,15 @@ export function useNativeConversationController(params: NativeConversationParams
         if (!issued) {
           overrideResolved = true;
           pendingRef.current = undefined;
-          draftRef.current = command.text;
+          draftRef.current = trimmed;
           attachmentsRef.current = currentAttachments;
           if (alive.current) {
             setPending(undefined);
-            setDraft(command.text);
+            setDraft(trimmed);
             setAttachments(currentAttachments);
           }
           try {
-            await persist(command.text, undefined, responsesRef.current);
+            await persist(trimmed, undefined, responsesRef.current);
           } catch (storageFailure) {
             throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent message.');
           }
