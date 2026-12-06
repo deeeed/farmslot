@@ -110,3 +110,79 @@ test('agents recorded as finished need no evidence', async () => {
     [],
   );
 });
+
+test('an unlaunched or released native worker context has no running process to leave behind', async () => {
+  const unlaunched: AgentContext = { ...agent('launching'), runner: 'claude' };
+  const released: AgentContext = {
+    ...agent('working'),
+    runner: 'claude',
+    nativeSession: {
+      sessionId: 'sess-1',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      ownerPrincipalId: 'farm-automation',
+      executionNodeId: 'macwork',
+      stateDirectory: '/tmp/sess-1',
+      launchDigest: 'digest-1',
+      effort: 'high',
+      safetyTier: 'dangerous',
+      launchRequestedAt: '2026-12-06T13:00:00.000Z',
+      releasedAt: '2026-12-06T13:05:00.000Z',
+    },
+  };
+  let probed = false;
+  assert.deepEqual(
+    await agentsWithoutExitEvidence(
+      {
+        ...makeRun({ slotId: 'macwork-mmedev-4' }),
+        transport: 'native',
+        agentContexts: [unlaunched, released],
+      },
+      {
+        signal: async () => {
+          probed = true;
+          return running;
+        },
+        liveness: async () => {
+          probed = true;
+          return 'unknown';
+        },
+      },
+    ),
+    [],
+  );
+  assert.equal(probed, false);
+});
+
+test('a native worker context with a launch-requested session binding is still probed', async () => {
+  const bound: AgentContext = {
+    ...agent('launching'),
+    runner: 'claude',
+    nativeSession: {
+      sessionId: 'sess-2',
+      leaseId: 'lease-2',
+      commandId: 'cmd-2',
+      ownerPrincipalId: 'farm-automation',
+      executionNodeId: 'macwork',
+      stateDirectory: '/tmp/sess-2',
+      launchDigest: 'digest-2',
+      effort: 'high',
+      safetyTier: 'dangerous',
+      launchRequestedAt: '2026-12-06T13:00:00.000Z',
+    },
+  };
+  assert.deepEqual(
+    await agentsWithoutExitEvidence(
+      {
+        ...makeRun({ slotId: 'macwork-mmedev-4' }),
+        transport: 'native',
+        agentContexts: [bound],
+      },
+      {
+        signal: async () => running,
+        liveness: async () => 'unknown',
+      },
+    ),
+    ['fix-bug'],
+  );
+});

@@ -22,6 +22,7 @@ import { commandIncludesFarmPath, farmPathsForSlot } from '../../fleet/farm-path
 import { withoutNodeReconnectWait } from '../../fleet/node-rpc.js';
 import { resolveWorkspaceRoot } from '../../projects/repo-root.js';
 
+import { recoverPrepareSentinel } from './prepare-sentinel-recovery.js';
 import { DEFAULT_GATEWAY_PORT, sanitizePhaseName } from './shared.js';
 
 const PREPARE_POLL_WARNING_THROTTLE_MS = 30_000;
@@ -1063,30 +1064,21 @@ export async function runPrepareCommand(
 
   // When the tmux window disappears WITHOUT a sentinel yet, a `kill-window`
   // SIGHUPs the wrapper, whose HUP trap runs __farmslot_cleanup_descendants
-  // (sleep 2) + sleep 1 BEFORE writing 129. So the sentinel lands ~3s after the
-  // window is already gone. Poll a few more seconds to recover the REAL signal
-  // code (129 SIGHUP / 143 SIGTERM) instead of masking every external kill as a
-  // generic "exit 1" preflight failure.
-  const SENTINEL_RECOVERY_TIMEOUT_MS = 6_000;
-  // Short per-read timeout so the recovery stays within its ~6s wall-clock
-  // bound: the sentinel is a tiny local file, so a read that hasn't returned in
-  // 2s is a stuck exec, not a slow one — let the loop retry instead of letting a
-  // single read consume the whole budget.
-  const SENTINEL_RECOVERY_POLL_TIMEOUT_MS = 2_000;
-  const recoverSentinelAfterWindowGone = async (): Promise<number> => {
-    const deadline = Date.now() + SENTINEL_RECOVERY_TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      const r = await pollExec(
-        'sentinel-recovery',
-        `test -f ${shellQuote(sentinelPath)} && cat ${shellQuote(sentinelPath)}`,
-        SENTINEL_RECOVERY_POLL_TIMEOUT_MS,
-      );
-      const recovered = r && r.exitCode === 0 ? parsePrepareSentinel(r.stdout, attemptNonce) : null;
-      if (recovered !== null) return recovered;
-      await new Promise((res) => setTimeout(res, 500));
-    }
-    return 1;
-  };
+  // (sleep 2) + sleep 1 BEFORE writing 129. Under host congestion, sentinel
+  // reads can also transiently fail admission; `recoverPrepareSentinel` keeps
+  // the 6 s missing-file window for readable polls while giving transient poll
+  // failures a bounded retry window so a succeeded command is not masked as 1.
+  const recoverSentinelAfterWindowGone = (): Promise<number> =>
+    recoverPrepareSentinel({
+      signal: opts?.signal,
+      readSentinel: (timeoutMs) =>
+        pollExec(
+          'sentinel-recovery',
+          `test -f ${shellQuote(sentinelPath)} && cat ${shellQuote(sentinelPath)}`,
+          timeoutMs,
+        ),
+      parseSentinel: (stdout) => parsePrepareSentinel(stdout, attemptNonce),
+    });
 
   // Poll for the sentinel file (cmd exit code). Honour timeout + abort signal.
   const startTime = Date.now();

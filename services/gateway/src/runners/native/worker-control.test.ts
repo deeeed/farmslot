@@ -257,3 +257,29 @@ test('optional reasoning read failure preserves liveness and cannot mask a runne
   assert.equal(reads, 1);
   assert.equal(warnings.length, 1);
 });
+
+test('checkAgentLive returns idle without warning when a native worker has no session binding yet', async (t) => {
+  const previousOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'fixture-service';
+  t.after(() => {
+    if (previousOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = previousOwner;
+  });
+  const run = createRun(
+    {
+      project: 'fixture',
+      flowType: 'fix-bug',
+      mode: 'autonomous',
+      ticketOrPr: 'UNBOUND-1',
+      transport: 'native',
+      runner: 'claude',
+    },
+    { nativeOwnerPrincipalId: 'fixture-service' },
+  );
+  t.after(() => deleteTestRunIfPresent(run.id));
+  const warnings: unknown[][] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args));
+  const live = await checkAgentLive('fixture-slot', 'claude', run.id, 'fix-bug', 'fix-bug');
+  assert.equal(live, 'idle');
+  assert.equal(warnings.length, 0);
+});
