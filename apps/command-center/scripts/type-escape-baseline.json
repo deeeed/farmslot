@@ -214,10 +214,6 @@
       "count": 2
     },
     {
-      "key": "services/gateway/src/runs/store.ts:as-any:as any",
-      "count": 2
-    },
-    {
       "key": "services/gateway/src/tasks/writer.ts:as-any:as any",
       "count": 3
     },

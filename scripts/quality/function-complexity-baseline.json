@@ -4953,18 +4953,6 @@
       "lines": 125,
       "complexity": 34
     },
-    "services/gateway/src/runs/store.ts::buildRunRecord": {
-      "lines": 401,
-      "complexity": 195
-    },
-    "services/gateway/src/runs/store.ts::normalizePersistedRun": {
-      "lines": 105,
-      "complexity": 32
-    },
-    "services/gateway/src/runs/store.ts::updateRun": {
-      "lines": 243,
-      "complexity": 108
-    },
     "services/gateway/src/runtime-capabilities/posture.ts::RunResourcePostureReconciler.applyInternal": {
       "lines": 459,
       "complexity": 62
