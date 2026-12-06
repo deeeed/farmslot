@@ -69,6 +69,16 @@
       "import": "./dist/native-session-models/display-mode.js",
       "default": "./dist/native-session-models/display-mode.js"
     },
+    "./native-session-models/interactive-card-summaries": {
+      "types": "./dist/native-session-models/interactive-card-summaries.d.ts",
+      "import": "./dist/native-session-models/interactive-card-summaries.js",
+      "default": "./dist/native-session-models/interactive-card-summaries.js"
+    },
+    "./native-session-models/ops-dock": {
+      "types": "./dist/native-session-models/ops-dock.d.ts",
+      "import": "./dist/native-session-models/ops-dock.js",
+      "default": "./dist/native-session-models/ops-dock.js"
+    },
     "./native-session-models/slash-commands": {
       "types": "./dist/native-session-models/slash-commands.d.ts",
       "import": "./dist/native-session-models/slash-commands.js",

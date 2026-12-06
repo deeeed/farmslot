@@ -62,7 +62,7 @@
       "complexity": 31
     },
     "apps/command-center/ui/src/components/chat/copilot-ops-dock-model.ts::buildCopilotOpsDockState": {
-      "lines": 141,
+      "lines": 124,
       "complexity": 28
     },
     "apps/command-center/ui/src/components/chat/copilot-overlay-context.ts::resolveRouteIdentity": {
@@ -92,10 +92,6 @@
     "apps/command-center/ui/src/components/chat/native-read-status.ts::nativeReadStatus": {
       "lines": 49,
       "complexity": 35
-    },
-    "apps/command-center/ui/src/components/chat/native-run-progress-model.ts::buildNativeRunStripModel": {
-      "lines": 105,
-      "complexity": 28
     },
     "apps/command-center/ui/src/components/chat/native-session-header.ts::renderNativeSessionHeader": {
       "lines": 190,
@@ -1567,10 +1563,6 @@
     },
     "apps/companion/src/lib/native-conversation-storage.ts::isPersistedCardReceipt": {
       "lines": 38,
-      "complexity": 28
-    },
-    "apps/companion/src/lib/native-run-progress.ts::buildCompanionNativeRunProgress": {
-      "lines": 106,
       "complexity": 28
     },
     "apps/companion/src/lib/offline-client-store-baseline.ts::createOfflineClientStoreBaseline": {

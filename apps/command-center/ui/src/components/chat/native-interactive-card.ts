@@ -30,11 +30,14 @@ import {
   resolveCommandCenterCardTarget,
   resolveConfirmCardLabels,
   type RunCreateParams,
+  summarizeChoiceAnswers,
+  summarizeDispatchSelection,
 } from '@farmslot/protocol';
 import {
+  createSeededDispatchPicker,
   defaultModelForRunner,
   type ReviewDispatchCatalog,
-  ReviewDispatchViewModel,
+  type ReviewDispatchViewModel,
 } from '@farmslot/review-dispatch';
 
 import '../shared/review-dispatch-picker.js';
@@ -198,74 +201,6 @@ export function buildDispatchCardRunCreateParams(
 ): RunCreateParams | null {
   const evaluated = evaluateDispatchCardRunCreate(selection);
   return evaluated.ok ? evaluated.params : null;
-}
-
-function summarizeChoiceAnswers(
-  card: InteractiveChoiceCard,
-  answers: ReadonlyMap<string, readonly string[]>,
-): string {
-  const parts: string[] = [];
-  for (const question of card.questions) {
-    const picked = (answers.get(question.id) ?? []).map((item) => item.trim()).filter(Boolean);
-    if (picked.length > 0) parts.push(picked.join(', '));
-  }
-  return parts.join(' · ') || 'Submitted';
-}
-
-function summarizeDispatchSelection(selection: InteractiveDispatchSelection): string {
-  const parts = [
-    selection.project?.trim(),
-    selection.task?.trim(),
-    selection.flow?.trim(),
-    [selection.runner?.trim(), selection.model?.trim(), selection.effort?.trim()]
-      .filter(Boolean)
-      .join(' / '),
-    selection.slot?.trim() || selection.machine?.trim(),
-  ].filter(Boolean);
-  return parts.join(' · ') || 'Confirmed defaults';
-}
-
-function createSeededDispatchPicker(
-  card: InteractiveDispatchCard,
-  catalog?: ReviewDispatchCatalog,
-): ReviewDispatchViewModel {
-  const picker = new ReviewDispatchViewModel({
-    context: { allowedActions: ['chat'] },
-    ...(catalog ? { catalog } : {}),
-  });
-  const row = picker.rows[0];
-  if (!row) return picker;
-
-  const requestedRunner = card.runner?.trim();
-  if (requestedRunner && picker.catalog.runners.some((entry) => entry.id === requestedRunner)) {
-    try {
-      picker.setRunner(row.id, requestedRunner);
-    } catch {
-      // Fall back to default runner if catalog refuses the hint.
-    }
-  }
-
-  const requestedModel = card.model?.trim();
-  if (requestedModel) {
-    try {
-      picker.setModel(row.id, requestedModel);
-    } catch {
-      // Leave runner default if rejected.
-    }
-  }
-
-  const requestedEffort = card.effort?.trim();
-  if (
-    requestedEffort &&
-    picker.effortChoices(row.id).some((choice) => choice.value === requestedEffort)
-  ) {
-    try {
-      picker.setEffort(row.id, requestedEffort);
-    } catch {
-      // Leave supported default if rejected.
-    }
-  }
-  return picker;
 }
 
 @customElement('native-interactive-card')

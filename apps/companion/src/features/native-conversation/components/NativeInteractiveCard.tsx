@@ -11,21 +11,21 @@ import {
   type InteractiveCardLink,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
-  type InteractiveChoiceCard,
   type InteractiveChoiceQuestion,
   type InteractiveDiffFile,
-  type InteractiveDispatchCard,
   type InteractiveDispatchSelection,
   type InteractiveMediaItem,
   type InteractiveReviewClaimVerdict,
   type NativeInteractiveCard,
   resolveCompanionCardTarget,
   resolveConfirmCardLabels,
+  summarizeChoiceAnswers,
+  summarizeDispatchSelection,
 } from '@farmslot/protocol';
 import {
+  createSeededDispatchPicker,
   defaultModelForRunner,
   type ReviewDispatchCatalog,
-  ReviewDispatchViewModel,
 } from '@farmslot/review-dispatch';
 
 import { ArtifactImage } from '../../../components/ArtifactImage';
@@ -47,72 +47,6 @@ const FLOW_TYPES: readonly FlowType[] = [
   'pr-complete',
   'update-branch',
 ];
-
-function summarizeChoiceAnswers(
-  card: InteractiveChoiceCard,
-  answers: ReadonlyMap<string, readonly string[]>,
-): string {
-  const parts: string[] = [];
-  for (const question of card.questions) {
-    const picked = (answers.get(question.id) ?? []).map((item) => item.trim()).filter(Boolean);
-    if (picked.length > 0) parts.push(picked.join(', '));
-  }
-  return parts.join(' · ') || 'Submitted';
-}
-
-function summarizeDispatchSelection(selection: InteractiveDispatchSelection): string {
-  const parts = [
-    selection.project?.trim(),
-    selection.task?.trim(),
-    selection.flow?.trim(),
-    [selection.runner?.trim(), selection.model?.trim(), selection.effort?.trim()]
-      .filter(Boolean)
-      .join(' / '),
-    selection.slot?.trim() || selection.machine?.trim(),
-  ].filter(Boolean);
-  return parts.join(' · ') || 'Confirmed defaults';
-}
-
-function createSeededDispatchPicker(
-  card: InteractiveDispatchCard,
-  catalog?: ReviewDispatchCatalog,
-): ReviewDispatchViewModel {
-  const picker = new ReviewDispatchViewModel({
-    context: { allowedActions: ['chat'] },
-    ...(catalog ? { catalog } : {}),
-  });
-  const row = picker.rows[0];
-  if (!row) return picker;
-
-  const requestedRunner = card.runner?.trim();
-  if (requestedRunner && picker.catalog.runners.some((entry) => entry.id === requestedRunner)) {
-    try {
-      picker.setRunner(row.id, requestedRunner);
-    } catch {
-      // Keep default runner when catalog rejects the hint.
-    }
-  }
-  const requestedModel = card.model?.trim();
-  if (requestedModel) {
-    try {
-      picker.setModel(row.id, requestedModel);
-    } catch {
-      // Keep runner default model.
-    }
-  }
-  const requestedEffort = card.effort?.trim();
-  if (
-    requestedEffort &&
-    picker.effortChoices(row.id).some((choice) => choice.value === requestedEffort)
-  ) {
-    try {
-      picker.setEffort(row.id, requestedEffort);
-    } catch {
-      // Keep default effort.
-    }
-  }
-  return picker;
-}
 
 export type CompanionCardSubmitOutcome =
   | boolean

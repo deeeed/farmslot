@@ -1,17 +1,24 @@
-import type {
-  BacklogItem,
-  ParkedRunCategory,
-  ParkedRunSummary,
-  QueueItem,
-  QueueRestoreTrigger,
-  RoadmapItem,
-  RunListRow,
-  SlotMultiplexerSummary,
-  SlotStatus,
-  WorkGraphProjection,
+import {
+  type BacklogItem,
+  EXECUTION_PLAN_TABS,
+  type ExecutionPlanTab,
+  type ExecutionPlanTabOption,
+  filterPlanMultiplexerInputs,
+  formatParkedRunCategoryLabel,
+  formatPlanSpendUsd,
+  formatQueueRestoreTriggerLabel,
+  type ParkedRunSummary,
+  parseAfkModePreference,
+  type QueueItem,
+  type RoadmapItem,
+  type RunListRow,
+  serializeAfkModePreference,
+  type SlotMultiplexerSummary,
+  type SlotStatus,
+  type WorkGraphProjection,
 } from '@farmslot/protocol';
 
-export type PlanSegment = 'queue' | 'graph' | 'ideas';
+export type PlanSegment = ExecutionPlanTab;
 
 export type PlanListItem =
   | { kind: 'segment-bar' }
@@ -32,26 +39,15 @@ export type PlanListItem =
   | { kind: 'loading'; id: string }
   | { kind: 'empty'; id: string; message: string };
 
-export interface PlanSegmentOption {
-  id: PlanSegment;
-  label: string;
-}
+export type PlanSegmentOption = ExecutionPlanTabOption;
 
-export const PLAN_SEGMENTS: readonly PlanSegmentOption[] = [
-  { id: 'queue', label: 'Queue' },
-  { id: 'graph', label: 'Graph' },
-  { id: 'ideas', label: 'Ideas' },
-];
+export const PLAN_SEGMENTS: readonly PlanSegmentOption[] = EXECUTION_PLAN_TABS;
 
 export const COMPANION_AFK_MODE_KEY = '@farmslot:planAfkMode';
 
-export function parseCompanionAfkMode(raw: string | null | undefined): boolean {
-  return raw === '1' || raw === 'true';
-}
+export const parseCompanionAfkMode = parseAfkModePreference;
 
-export function serializeCompanionAfkMode(enabled: boolean): string {
-  return enabled ? '1' : '0';
-}
+export const serializeCompanionAfkMode = serializeAfkModePreference;
 
 export function filterCompanionPlanInputs(params: {
   slots: readonly SlotStatus[];
@@ -64,81 +60,20 @@ export function filterCompanionPlanInputs(params: {
   runs: RunListRow[];
   queueItems: QueueItem[];
 } {
-  const projectSet = params.selectedProjects.length > 0 ? new Set(params.selectedProjects) : null;
-  const machineSet = params.selectedMachines.length > 0 ? new Set(params.selectedMachines) : null;
-
-  const slotMachineById = new Map<string, string>();
-  for (const slot of params.slots) {
-    slotMachineById.set(slot.slot, slot.machine);
-  }
-
-  const slots = params.slots.filter((slot) => {
-    if (projectSet && !projectSet.has(slot.project)) return false;
-    if (machineSet && !machineSet.has(slot.machine)) return false;
-    return true;
+  return filterPlanMultiplexerInputs({
+    slots: params.slots,
+    runs: params.runs,
+    queueItems: params.queueItems,
+    projects: params.selectedProjects,
+    machines: params.selectedMachines,
   });
-
-  const runs = params.runs.filter((run) => {
-    if (projectSet && !projectSet.has(run.project)) return false;
-    if (machineSet) {
-      const machine =
-        run.park?.machine ??
-        run.reviewWorkspace?.machine ??
-        (run.slotId ? slotMachineById.get(run.slotId) : undefined);
-      if (machine && !machineSet.has(machine)) return false;
-    }
-    return true;
-  });
-
-  const queueItems = params.queueItems.filter((item) => {
-    if (projectSet && !projectSet.has(item.project)) return false;
-    if (machineSet) {
-      const machine =
-        item.restoreMachineId ??
-        item.reviewWorkspaceTarget?.machine ??
-        (item.slotId ? slotMachineById.get(item.slotId) : undefined);
-      if (machine && !machineSet.has(machine)) return false;
-    }
-    return true;
-  });
-
-  return { slots, runs, queueItems };
 }
 
-export function formatCompanionSpend(amount: number): string {
-  if (!Number.isFinite(amount) || amount <= 0) return '$0.00';
-  return `$${amount.toFixed(2)}`;
-}
+export const formatCompanionSpend = formatPlanSpendUsd;
 
-export function companionRestoreTriggerLabel(
-  trigger: QueueRestoreTrigger | null | undefined,
-): string {
-  switch (trigger) {
-    case 'ci-failed':
-      return 'CI failed';
-    case 'decision-resolved':
-      return 'Decision resolved';
-    case 'review-feedback':
-      return 'Review feedback';
-    case 'upstream-unblocked':
-      return 'Upstream unblocked';
-    case 'manual':
-      return 'Manual';
-    default:
-      return 'Restore';
-  }
-}
+export const companionRestoreTriggerLabel = formatQueueRestoreTriggerLabel;
 
-export function companionParkedCategoryLabel(category: ParkedRunCategory): string {
-  switch (category) {
-    case 'detachedCiWatch':
-      return 'Detached CI';
-    case 'needsDecision':
-      return 'Needs Decision';
-    case 'paused':
-      return 'Paused';
-  }
-}
+export const companionParkedCategoryLabel = formatParkedRunCategoryLabel;
 
 export function buildPlanListItems(params: {
   segment: PlanSegment;
