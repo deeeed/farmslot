@@ -190,7 +190,13 @@ test('serveStaticUi sends baseline CSP and hardening headers on index.html and a
   assert.equal(docRes.headers.get('content-security-policy'), STATIC_UI_CSP);
   assert.match(STATIC_UI_CSP, /object-src 'none'/);
   assert.match(STATIC_UI_CSP, /base-uri 'none'/);
+  assert.match(STATIC_UI_CSP, /form-action 'self'/);
   assert.match(STATIC_UI_CSP, /frame-ancestors 'none'/);
+  assert.doesNotMatch(
+    STATIC_UI_CSP,
+    /\bscript-src\b/,
+    'document CSP must not block client-generated srcdoc visual card nonce scripts',
+  );
   assert.equal(docRes.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(docRes.headers.get('referrer-policy'), 'no-referrer');
   assert.equal(docRes.headers.get('cache-control'), 'no-cache');

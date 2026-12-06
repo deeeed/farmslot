@@ -4,7 +4,12 @@ import { test } from 'node:test';
 import DOMPurify, { type Config as DOMPurifyConfig } from 'dompurify';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
-import { renderSafeHtml, SAFE_MEDIA_URI_REGEXP, sanitizeHtml } from './safe-html.js';
+import {
+  renderSafeHtml,
+  renderSanitizedHtml,
+  SAFE_MEDIA_URI_REGEXP,
+  sanitizeHtml,
+} from './safe-html.js';
 
 test('sanitizeHtml forwards options and forces string output when DOMPurify.sanitize is available', (t) => {
   const original = Reflect.get(DOMPurify, 'sanitize');
@@ -54,7 +59,33 @@ test('sanitizeHtml blocks blob: URLs by default and allows them only when opted 
   );
   assert.equal(SAFE_MEDIA_URI_REGEXP.test('blob:https://example.test/123'), true);
   assert.equal(SAFE_MEDIA_URI_REGEXP.test('https://example.test/img.png'), true);
-  assert.equal(SAFE_MEDIA_URI_REGEXP.test('javascript:alert(1)'), false);
+  // Relative paths containing slashes and digits must remain allowed (regression for character-class hyphen range).
+  for (const relativeUrl of [
+    'screenshots/after.png',
+    'report2.png',
+    'foo/bar.md',
+    'v1',
+    './a/b.png',
+    '../c.png',
+    '/api/run-artifact?path=a.png',
+  ]) {
+    assert.equal(
+      SAFE_MEDIA_URI_REGEXP.test(relativeUrl),
+      true,
+      `expected relative URL to match SAFE_MEDIA_URI_REGEXP: ${relativeUrl}`,
+    );
+  }
+  for (const dangerousUrl of [
+    'javascript:alert(1)',
+    'vbscript:msgbox(1)',
+    'data:text/html,<script>alert(1)</script>',
+  ]) {
+    assert.equal(
+      SAFE_MEDIA_URI_REGEXP.test(dangerousUrl),
+      false,
+      `expected dangerous URL to be rejected by SAFE_MEDIA_URI_REGEXP: ${dangerousUrl}`,
+    );
+  }
 });
 
 test('sanitizeHtml fails closed by escaping markup when document exists without DOMPurify.sanitize', (t) => {
@@ -76,8 +107,12 @@ test('sanitizeHtml fails closed by escaping markup when document exists without 
   assert.equal(escaped, '&lt;img src=x onerror=alert(1)&gt;');
 });
 
-test('renderSafeHtml wraps sanitized HTML in Lit unsafeHTML directive', () => {
+test('renderSafeHtml and renderSanitizedHtml wrap sanitized HTML in Lit unsafeHTML directive', () => {
   const safeMarkup = '<p>Proof</p><img src="blob:proof">';
   assert.deepEqual(renderSafeHtml(safeMarkup, { allowBlobUrls: true }), unsafeHTML(safeMarkup));
   assert.deepEqual(renderSafeHtml('<p>ok</p><script>bad()</script>'), unsafeHTML('<p>ok</p>'));
+  assert.deepEqual(
+    renderSanitizedHtml(sanitizeHtml('<p>memoized</p>')),
+    unsafeHTML('<p>memoized</p>'),
+  );
 });

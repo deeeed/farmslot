@@ -426,11 +426,13 @@ export async function serveUiBundleRoute(
 
 /**
  * Baseline CSP for the gateway-served Command Center SPA.
- * Matches Desktop's script/style/worker/media posture while allowing Drops iframes
- * and WebSocket/HTTP gateway connections without blocking Monaco workers or Vite assets.
+ * Enforces clickjacking, plugin, base-URL, and form-action hardening without setting a
+ * document-level `script-src` that would block client-generated `srcdoc` visual cards
+ * (`packages/protocol/src/visual-card-document.ts`), which inherit parent CSP and execute
+ * per-card inline scripts gated by their own cryptographic nonces.
  */
 export const STATIC_UI_CSP =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 /**
  * Serve a GET request from the built UI bundle. Returns false (caller 404s) when

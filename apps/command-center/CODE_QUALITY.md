@@ -7,7 +7,7 @@ This document tracks Command Center-specific UI and gateway conventions.
 ## UI Review Checklist
 
 - **Layout stability:** A visible layout jump during load, polling, error, reconnect, or notice changes is a blocking finding in Command Center and Companion. Reserve final-size slots or use overlays.
-- **Strict HTML boundary (`SafeHtml`):** Never import `unsafeHTML` directly in UI components or assign raw template strings to `.innerHTML`. Route rendered HTML through [`ui/src/utils/safe-html.ts`](ui/src/utils/safe-html.ts) (`sanitizeHtml` / `renderSafeHtml`), or build DOM elements via Lit templates / `textContent`.
+- **Strict HTML boundary (`SafeHtml`):** Never import `unsafeHTML` directly in UI components or assign hand-assembled template strings to `.innerHTML`. Route `unsafeHTML` rendering through [`ui/src/utils/safe-html.ts`](ui/src/utils/safe-html.ts) (`sanitizeHtml` / `renderSafeHtml`), keep any Lit `.innerHTML` markdown binding strictly on DOMPurify-sanitized `renderChatMarkdown()` output, or build DOM elements via Lit templates / `textContent`.
 - **Credential hygiene:** Plaintext passwords must never be written to `document.cookie`. Person sessions (`fsa_*`) use `Authorization` headers and short-lived signed grants for media and Drops; `syncBrowserHttpAuthCookie` is restricted to session-scoped `SameSite=Strict` cookies for same-origin non-person (`service`/`node`) tokens.
 - **Browser validation:** Verify UI changes in Chrome via CDP (`apps/command-center/scripts/cdp.mjs`), not just TypeScript compilation.
 

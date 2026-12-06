@@ -9,17 +9,16 @@ export type SafeHtml = string & { readonly [SAFE_HTML_BRAND]: true };
 /**
  * DOMPurify's default safe URI allowlist extended with `blob:` strictly for callers
  * (such as authenticated gateway media documents) that rewrite verified media to local object URLs.
+ * Note: `-` is placed at the end of character classes so it matches a literal hyphen, not a range.
  */
 export const SAFE_MEDIA_URI_REGEXP =
-  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;
+  /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|blob):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i;
 
 export interface SafeHtmlOptions {
   /** Allow `blob:` URIs (for authenticated inline media object URLs). Defaults to `false`. */
   allowBlobUrls?: boolean;
   /** Preserve `target` attribute on links (e.g. `target="_blank"`). Defaults to `false`. */
   allowTargetAttr?: boolean;
-  /** Additional DOMPurify configuration overrides. */
-  config?: DOMPurifyConfig;
 }
 
 function escapeHtmlFallback(raw: string): string {
@@ -69,16 +68,14 @@ function sanitizeWithoutDom(raw: string, allowBlobUrls: boolean): string {
 
 function buildDomPurifyConfig(options?: SafeHtmlOptions): DOMPurifyConfig {
   const base: DOMPurifyConfig = {
-    ...(options?.config ?? {}),
     RETURN_DOM: false,
     RETURN_DOM_FRAGMENT: false,
   };
-  if (options?.allowBlobUrls && !base.ALLOWED_URI_REGEXP) {
+  if (options?.allowBlobUrls) {
     base.ALLOWED_URI_REGEXP = SAFE_MEDIA_URI_REGEXP;
   }
   if (options?.allowTargetAttr) {
-    const existing = Array.isArray(base.ADD_ATTR) ? base.ADD_ATTR : [];
-    base.ADD_ATTR = existing.includes('target') ? existing : [...existing, 'target'];
+    base.ADD_ATTR = ['target'];
   }
   return base;
 }
@@ -100,9 +97,17 @@ export function sanitizeHtml(raw: string, options?: SafeHtmlOptions): SafeHtml {
 }
 
 /**
+ * Render an already-sanitized branded `SafeHtml` string via Lit's `unsafeHTML` directive.
+ * Useful when callers memoize `sanitizeHtml()` across renders.
+ */
+export function renderSanitizedHtml(html: SafeHtml) {
+  return unsafeHTML(html);
+}
+
+/**
  * Sanitize HTML via `sanitizeHtml()` and wrap it in Lit's `unsafeHTML` directive.
  * Prefer this helper over importing `unsafeHTML` directly in UI components.
  */
 export function renderSafeHtml(raw: string, options?: SafeHtmlOptions) {
-  return unsafeHTML(sanitizeHtml(raw, options));
+  return renderSanitizedHtml(sanitizeHtml(raw, options));
 }

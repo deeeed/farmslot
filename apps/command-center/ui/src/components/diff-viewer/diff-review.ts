@@ -8,7 +8,7 @@ import { viewChoiceField } from '@farmslot/protocol';
 import 'diff2html/bundles/css/diff2html.min.css';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { renderSafeHtml } from '../../utils/safe-html.js';
+import { renderSanitizedHtml, type SafeHtml, sanitizeHtml } from '../../utils/safe-html.js';
 import { adoptDocumentCss } from '../../utils/shadow-css.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 
@@ -267,17 +267,38 @@ export class DiffReview extends LitElement {
     this._commentDraft = null;
   }
 
-  private _renderDiff(): string {
-    if (!this.diff) return '<div class="dr-empty">No diff to display</div>';
-    const diff = this.newFile
-      ? parse(this.diff).map((file) => ({ ...file, isNew: true }))
-      : this.diff;
-    return diff2html(diff, {
-      outputFormat: this._viewMode === 'side-by-side' ? 'side-by-side' : 'line-by-line',
-      drawFileList: false,
-      matching: 'lines',
-      colorScheme: ColorSchemeType.DARK,
-    });
+  private _cachedDiffInput: { diff: string; newFile: boolean; viewMode: ViewMode } | null = null;
+  private _cachedDiffHtml: SafeHtml | null = null;
+
+  private _renderDiff(): SafeHtml {
+    if (
+      this._cachedDiffInput &&
+      this._cachedDiffHtml !== null &&
+      this._cachedDiffInput.diff === this.diff &&
+      this._cachedDiffInput.newFile === this.newFile &&
+      this._cachedDiffInput.viewMode === this._viewMode
+    ) {
+      return this._cachedDiffHtml;
+    }
+    const rawHtml = !this.diff
+      ? '<div class="dr-empty">No diff to display</div>'
+      : diff2html(
+          this.newFile ? parse(this.diff).map((file) => ({ ...file, isNew: true })) : this.diff,
+          {
+            outputFormat: this._viewMode === 'side-by-side' ? 'side-by-side' : 'line-by-line',
+            drawFileList: false,
+            matching: 'lines',
+            colorScheme: ColorSchemeType.DARK,
+          },
+        );
+    const sanitized = sanitizeHtml(rawHtml);
+    this._cachedDiffInput = {
+      diff: this.diff,
+      newFile: this.newFile,
+      viewMode: this._viewMode,
+    };
+    this._cachedDiffHtml = sanitized;
+    return sanitized;
   }
 
   override render() {
@@ -727,7 +748,7 @@ export class DiffReview extends LitElement {
         class="dr-body ${this.allowComments ? 'dr-commentable' : ''}"
         @click=${this._onDiffBodyClick}
       >
-        ${renderSafeHtml(diffHtml)}
+        ${renderSanitizedHtml(diffHtml)}
       </div>
     `;
   }

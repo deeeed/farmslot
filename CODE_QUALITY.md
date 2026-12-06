@@ -48,7 +48,7 @@ Static checks prove structural invariants; behavior and design quality are enfor
 
 - **Zero new type escapes:** Do not add `any`, `as any`, `as unknown`, `@ts-ignore`, or broad ESLint disables in production code. Narrow untyped bags with explicit readers near the boundary.
 - **Zero swallowed exceptions:** Never write empty `catch {}` blocks or bare `.catch(() => {})`. Recover only from expected errors with an explicit comment explaining why recovery is safe; otherwise let failures propagate.
-- **Strict HTML sanitization (`SafeHtml`):** All rendered HTML in Command Center UI must flow through `apps/command-center/ui/src/utils/safe-html.ts` (`sanitizeHtml` / `renderSafeHtml`), never raw `unsafeHTML()` or hand-assembled `.innerHTML` strings.
+- **Strict HTML sanitization (`SafeHtml`):** Never import `unsafeHTML` directly in UI components or assign hand-assembled strings to `.innerHTML`. Route `unsafeHTML` rendering through `apps/command-center/ui/src/utils/safe-html.ts` (`sanitizeHtml` / `renderSafeHtml`), and ensure any Lit `.innerHTML` markdown binding receives DOMPurify-sanitized output (`renderChatMarkdown`).
 - **No plaintext credential cookies:** Plaintext passwords are never written to `document.cookie`. Person sessions (`fsa_*`) authenticate HTTP and media requests via `Authorization` headers and short-lived signed grants; gateway-served static UI enforces baseline CSP, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`.
 - **Keep generated evidence out of Git:** Transient validation dumps, probe JSONs, and PR screenshots belong in CI artifacts or PR descriptions, not tracked directories.
 

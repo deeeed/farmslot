@@ -2496,6 +2496,7 @@ test('desktop pending no-credential handoff completes cleanly against a solo gat
 });
 
 test('syncBrowserHttpAuthCookie never writes plaintext passwords or person session tokens to document.cookie', async (t) => {
+  // installFakeGateway(t) captures and restores globalThis.location and globalThis.document in t.after.
   installFakeGateway(t);
   Object.defineProperty(globalThis, 'location', {
     configurable: true,
