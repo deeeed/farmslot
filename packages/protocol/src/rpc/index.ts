@@ -21,6 +21,7 @@ export * from './machine-pause.js';
 export * from './native-attachment.js';
 export * from './native-profile.js';
 export * from './native-session.js';
+export * from './native-session-commands.js';
 export * from './nodes.js';
 export * from './performance.js';
 export * from './pr.js';

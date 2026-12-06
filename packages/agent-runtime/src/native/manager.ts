@@ -26,6 +26,7 @@ import {
   type NativeContextCompactionRequest,
   nativeMultimodalCapabilities,
   type NativeProfileInfo,
+  type NativeSessionAdvertisedCommand,
   type NativeSessionArchiveReceipt,
   type NativeSessionAttachmentUploadResult,
   type NativeSessionCreateParams,
@@ -64,6 +65,12 @@ import {
   RUNNER_AUTH_REQUIRED_CODE,
 } from './auth-error.js';
 import { NATIVE_CHECKPOINT_WAIT_MS, NativeCheckpoints, withinMs } from './checkpoint.js';
+import {
+  applySessionCommandsUpdate,
+  applySessionStartedEvent,
+  discoverAdapterSkills,
+  extractErrorStringArray,
+} from './commands.js';
 import { NativeConversationJournal, splitNativeText } from './conversation.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { effectiveModelQuestions } from './model-questions.js';
@@ -364,6 +371,7 @@ interface SessionRecord {
   /** Commands steered into the running turn; they settle with it. */
   steering?: Set<string>;
   context: Record<string, string>;
+  discoveredSkills?: NativeSessionAdvertisedCommand[];
   sending: boolean;
   configuring?: boolean;
   compacting?: string;
@@ -1055,6 +1063,12 @@ export class NativeSessionManager {
         ? previous.info.name
         : undefined;
     const sessionName = requestedName ?? inheritedName;
+    const discoveredSkills = discoverAdapterSkills(
+      transport.adapter.skillDiscovery,
+      Boolean(filesystemPolicy),
+      params.cwd,
+      runnerEnvironment,
+    );
     const info: NativeSessionInfo = {
       ...(previous?.info.contextCompactions &&
       previous.info.nativeSessionId === params.resumeSessionId
@@ -1108,6 +1122,7 @@ export class NativeSessionManager {
           }
         : {}),
       state: 'starting',
+      ...(discoveredSkills.length ? { availableCommands: discoveredSkills } : {}),
       capabilities: {
         ...transport.adapter.capabilities,
         resumeAcrossWorkspaces:
@@ -1126,6 +1141,7 @@ export class NativeSessionManager {
       commands: previous?.commands ?? new NativeCommandReceipts(),
       pendingRequests: new Map(),
       context: executionContext(workerLaunch, params.runner, profile),
+      discoveredSkills,
       sending: false,
     };
     this.sessions.set(info.id, record);
@@ -1182,6 +1198,9 @@ export class NativeSessionManager {
               this.persist(record);
             }
           },
+          onCommands: (commands) => {
+            if (applySessionCommandsUpdate(info, discoveredSkills, commands)) this.persist(record);
+          },
           executable: resolved.executable,
           env: runnerEnvironment,
           processSandbox: hostProtection?.sandbox,
@@ -1202,6 +1221,8 @@ export class NativeSessionManager {
       info.nativeSessionId = record.adapter.nativeSessionId;
       // Preserve info.model as the original requested configuration so idempotent retries match.
       if (record.adapter.model) info.observedModel = record.adapter.model;
+      if (record.adapter.availableCommands?.length)
+        applySessionCommandsUpdate(info, discoveredSkills, record.adapter.availableCommands);
       if (record.adapter.capabilities)
         info.capabilities = {
           ...record.adapter.capabilities,
@@ -1215,24 +1236,8 @@ export class NativeSessionManager {
       this.scheduleQueuedInput(record);
       return this.snapshot(record);
     } catch (error) {
-      const errorStdoutLines =
-        error &&
-        typeof error === 'object' &&
-        'stdoutLines' in error &&
-        Array.isArray((error as { stdoutLines?: unknown }).stdoutLines)
-          ? ((error as { stdoutLines: unknown[] }).stdoutLines.filter(
-              (line): line is string => typeof line === 'string',
-            ) as string[])
-          : undefined;
-      const errorStderrTail =
-        error &&
-        typeof error === 'object' &&
-        'stderrTail' in error &&
-        Array.isArray((error as { stderrTail?: unknown }).stderrTail)
-          ? ((error as { stderrTail: unknown[] }).stderrTail.filter(
-              (line): line is string => typeof line === 'string',
-            ) as string[])
-          : undefined;
+      const errorStdoutLines = extractErrorStringArray(error, 'stdoutLines');
+      const errorStderrTail = extractErrorStringArray(error, 'stderrTail');
       const terminalDiagnostic = formatTerminalDiagnostics(
         record.info.stderrTail?.length ? record.info.stderrTail : errorStderrTail,
         errorStdoutLines,
@@ -1719,14 +1724,8 @@ export class NativeSessionManager {
     if (event.type === 'command.submitted' || event.type === 'turn.started')
       record.info.nativeSessionHasInput = true;
     record.events.push(enriched);
-    if (event.type === 'session.started' && event.nativeId) {
-      record.info.nativeSessionId = event.nativeId;
-      delete record.info.error;
-      delete record.info.errorCode;
-      delete record.info.errorUserAction;
-    }
-    if (event.type === 'session.started' && typeof event.data?.sessionPath === 'string')
-      record.info.nativeSessionPath = event.data.sessionPath;
+    if (event.type === 'session.started')
+      applySessionStartedEvent(record.info, event, record.discoveredSkills);
     if (event.type === 'turn.started' && record.info.state !== 'closing') {
       record.info.state = 'running';
       delete record.info.error;

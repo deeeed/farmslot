@@ -113,3 +113,82 @@ export function cursorRequest(method: string, params: AcpObject): AcpPendingRequ
     },
   };
 }
+
+export interface AcpToolPartialState {
+  text?: string;
+  stdout?: string;
+  stderr?: string;
+}
+
+function isAcpRecord(value: unknown): value is AcpObject {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function acpIncrementalDelta(previous: string, next: string): string {
+  if (!next || next === previous) return '';
+  if (!previous) return next;
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  return next;
+}
+
+function acpToolOutputText(output: unknown): string | undefined {
+  if (typeof output === 'string') return output;
+  if (!Array.isArray(output)) return undefined;
+  const texts: string[] = [];
+  for (const item of output) {
+    if (!isAcpRecord(item)) continue;
+    const nested = isAcpRecord(item.content) ? item.content : undefined;
+    const text =
+      typeof item.text === 'string'
+        ? item.text
+        : typeof nested?.text === 'string'
+          ? nested.text
+          : undefined;
+    if (text !== undefined) texts.push(text);
+  }
+  return texts.length ? texts.join('\n') : undefined;
+}
+
+export function seedAcpToolPartialState(output: unknown): AcpToolPartialState | undefined {
+  if (
+    isAcpRecord(output) &&
+    (typeof output.stdout === 'string' || typeof output.stderr === 'string')
+  ) {
+    return {
+      ...(typeof output.stdout === 'string' ? { stdout: output.stdout } : {}),
+      ...(typeof output.stderr === 'string' ? { stderr: output.stderr } : {}),
+    };
+  }
+  const text = acpToolOutputText(output);
+  return text !== undefined ? { text } : undefined;
+}
+
+export function emitAcpToolOutputDelta(
+  toolPartialState: Map<string, AcpToolPartialState>,
+  id: string,
+  output: unknown,
+  publish: (event: NativeEventInput) => void,
+): void {
+  const state = toolPartialState.get(id) ?? {};
+  if (
+    isAcpRecord(output) &&
+    (typeof output.stdout === 'string' || typeof output.stderr === 'string')
+  ) {
+    for (const stream of ['stdout', 'stderr'] as const) {
+      const value = output[stream];
+      if (typeof value !== 'string') continue;
+      const chunk = acpIncrementalDelta(state[stream] ?? '', value);
+      state[stream] = value;
+      if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream });
+    }
+    toolPartialState.set(id, state);
+    return;
+  }
+  const partial = acpToolOutputText(output);
+  if (partial !== undefined) {
+    const chunk = acpIncrementalDelta(state.text ?? '', partial);
+    state.text = partial;
+    toolPartialState.set(id, state);
+    if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
+  }
+}

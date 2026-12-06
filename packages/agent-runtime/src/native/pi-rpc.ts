@@ -1,9 +1,38 @@
-import type { NativeProcessExitEvidence } from '@farmslot/protocol';
+import type { NativeAttachmentKind, NativeProcessExitEvidence } from '@farmslot/protocol';
 
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
 import type { NativeAdapterOptions } from './types.js';
 
 export type PiRecord = Record<string, unknown>;
+
+/**
+ * Derive Pi's declared attachment kinds strictly from Pi's reported model metadata.
+ * Fails closed on vision/audio when `state.model.input` does not explicitly include them
+ * (e.g. local text-only models or older Pi builds that omit `input`).
+ */
+export function piDeclaredAttachments(stateModel: PiRecord): NativeAttachmentKind[] {
+  const inputs = Array.isArray(stateModel.input)
+    ? stateModel.input.filter((item): item is string => typeof item === 'string')
+    : [];
+  const kinds: NativeAttachmentKind[] = [];
+  if (inputs.includes('image')) kinds.push('image');
+  if (inputs.includes('audio')) kinds.push('audio');
+  kinds.push('document');
+  return kinds;
+}
+
+export function validatePiRequestedModel(
+  requestedModel: string | undefined,
+  stateModel: PiRecord,
+  thinkingPattern: RegExp,
+): void {
+  if (!requestedModel) return;
+  const requested = requestedModel.replace(thinkingPattern, '');
+  const selected = requested.includes('/')
+    ? `${String(stateModel.provider)}/${String(stateModel.id)}`
+    : stateModel.id;
+  if (selected !== requested) throw new Error(`Pi model is unavailable: ${requestedModel}`);
+}
 
 /**
  * Pi's JSONL RPC (`pi --mode rpc`): a command carries a string `id`, and Pi answers it with one

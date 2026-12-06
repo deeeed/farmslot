@@ -6,6 +6,7 @@ import { litText } from '../../testing/lit-text.js';
 import {
   dispatchSlashCommand,
   matchSlashCommandQuery,
+  mergeSlashCommandCatalog,
   NATIVE_SLASH_COMMANDS,
   renderSlashCommandMenu,
   selectSlashCommandItem,
@@ -112,4 +113,44 @@ test('selectSlashCommandItem and renderSlashCommandMenu handle all commands clea
   assert.match(markup, /native-slash-item-quiet/);
   assert.match(markup, /Active/);
   assert.match(markup, /\/visual <prompt>/);
+});
+
+test('dynamic skills and runner commands render with Skill/Runner badges and native /compact routing', () => {
+  const catalog = mergeSlashCommandCatalog(
+    [
+      { name: 'codex-review', description: 'Run Codex review', source: 'skill' },
+      { name: 'review-pr', description: 'Review PR', argumentHint: '<number>', source: 'runner' },
+    ],
+    { supportsNativeCompaction: true },
+  );
+  const matches = matchSlashCommandQuery('/review', catalog);
+  assert.deepEqual(
+    matches.map((item) => item.id),
+    ['review-pr', 'codex-review'],
+  );
+  const markup = litText(
+    renderSlashCommandMenu({
+      matches,
+      activeIndex: 0,
+      currentMode: 'standard',
+      onSelect: () => {},
+    }),
+  );
+  assert.match(markup, /native-slash-item-codex-review/);
+  assert.match(markup, /\/review-pr <number>/);
+  assert.match(markup, /Skill/);
+  assert.match(markup, /Runner/);
+
+  assert.deepEqual(dispatchSlashCommand('/compact auth bug', { supportsNativeCompaction: true }), {
+    kind: 'send-prompt',
+    command: 'compact',
+    prompt: '/compact auth bug',
+    native: true,
+  });
+  const pickedSkill = selectSlashCommandItem(matches[1]!);
+  assert.deepEqual(pickedSkill, {
+    kind: 'update-draft',
+    draft: '/codex-review ',
+    notice: 'Inserted /codex-review. Add arguments or send.',
+  });
 });

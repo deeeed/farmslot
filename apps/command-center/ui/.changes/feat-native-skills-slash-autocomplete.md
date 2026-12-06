@@ -1,0 +1,1 @@
+- Surface discovered skills and runner-advertised slash commands in the native chat composer autocomplete menu and route `/compact` natively when supported by the active runner.

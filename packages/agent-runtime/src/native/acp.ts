@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  type NativeSessionAdvertisedCommand,
   type NativeSessionCapabilities,
   type NativeSessionTool,
   type NativeToolDiff,
@@ -10,7 +11,13 @@ import {
   type NativeTurnUsage,
 } from '@farmslot/protocol';
 
-import { type AcpPendingRequest, acpPermission } from './acp-requests.js';
+import {
+  type AcpPendingRequest,
+  acpPermission,
+  type AcpToolPartialState,
+  emitAcpToolOutputDelta,
+  seedAcpToolPartialState,
+} from './acp-requests.js';
 import {
   type AcpAuthMethod,
   acpConfigChoices,
@@ -24,6 +31,7 @@ import {
   setAcpConfigOption,
 } from './acp-rpc.js';
 import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-delivery.js';
+import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
 
@@ -98,52 +106,6 @@ function acpCount(value: unknown): number | undefined {
 
 function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** Extract plain text from non-stream ACP tool_call_update content or rawOutput. */
-function acpToolOutputText(output: unknown): string | undefined {
-  if (typeof output === 'string') return output;
-  if (!Array.isArray(output)) return undefined;
-  const texts: string[] = [];
-  for (const item of output) {
-    if (!isAcpObject(item)) continue;
-    const nested = isAcpObject(item.content) ? item.content : undefined;
-    const text =
-      typeof item.text === 'string'
-        ? item.text
-        : typeof nested?.text === 'string'
-          ? nested.text
-          : undefined;
-    if (text !== undefined) texts.push(text);
-  }
-  return texts.length ? texts.join('\n') : undefined;
-}
-
-interface AcpToolPartialState {
-  text?: string;
-  stdout?: string;
-  stderr?: string;
-}
-
-function acpIncrementalDelta(previous: string, next: string): string {
-  if (!next || next === previous) return '';
-  if (!previous) return next;
-  if (next.startsWith(previous)) return next.slice(previous.length);
-  return next;
-}
-
-function seedAcpToolPartialState(output: unknown): AcpToolPartialState | undefined {
-  if (
-    isAcpObject(output) &&
-    (typeof output.stdout === 'string' || typeof output.stderr === 'string')
-  ) {
-    return {
-      ...(typeof output.stdout === 'string' ? { stdout: output.stdout } : {}),
-      ...(typeof output.stderr === 'string' ? { stderr: output.stderr } : {}),
-    };
-  }
-  const text = acpToolOutputText(output);
-  return text !== undefined ? { text } : undefined;
 }
 
 /** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
@@ -236,6 +198,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       const requests = new Map<string, { id: string | number; request: AcpPendingRequest }>();
       const tools = new Map<string, NonNullable<NativeEventInput['tool']>>();
       const toolPartialState = new Map<string, AcpToolPartialState>();
+      let availableCommands: NativeSessionAdvertisedCommand[] = [];
       const publish = (event: NativeEventInput) =>
         emit({ commandId: command?.id, turnId: command?.turnId, ...event });
       const accept = (started = true) => {
@@ -317,10 +280,16 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             });
             return;
           }
-          if (method !== 'session/update' || params.sessionId !== nativeSessionId || !command)
-            return;
+          if (method !== 'session/update') return;
           const update = acpObject(params.update);
           const kind = update.sessionUpdate;
+          if (kind === 'available_commands_update') {
+            if (nativeSessionId && params.sessionId !== nativeSessionId) return;
+            availableCommands = extractAcpCommands(update);
+            options.onCommands?.(availableCommands);
+            return;
+          }
+          if (params.sessionId !== nativeSessionId || !command) return;
           if (kind === 'usage_update') {
             // A context reading is not native acceptance: Antigravity sends one on receipt.
             command.usage = acpUsageUpdate(command.usage, update);
@@ -413,28 +382,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               tool.status !== 'failed' &&
               output !== undefined
             ) {
-              const state = toolPartialState.get(id) ?? {};
-              if (
-                isAcpObject(output) &&
-                (typeof output.stdout === 'string' || typeof output.stderr === 'string')
-              ) {
-                for (const stream of ['stdout', 'stderr'] as const) {
-                  const value = output[stream];
-                  if (typeof value !== 'string') continue;
-                  const chunk = acpIncrementalDelta(state[stream] ?? '', value);
-                  state[stream] = value;
-                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream });
-                }
-                toolPartialState.set(id, state);
-              } else {
-                const partial = acpToolOutputText(output);
-                if (partial !== undefined) {
-                  const chunk = acpIncrementalDelta(state.text ?? '', partial);
-                  state.text = partial;
-                  toolPartialState.set(id, state);
-                  if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
-                }
-              }
+              emitAcpToolOutputDelta(toolPartialState, id, output, publish);
             }
           }
         },
@@ -582,6 +530,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
         publish({
           type: 'session.started',
           nativeId: nativeSessionId,
+          ...optionalCommandsField(availableCommands),
           data: {
             identityConfirmed: true,
             ...(confirmedModel ? { model: confirmedModel } : {}),
@@ -595,6 +544,9 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       return {
         nativeSessionId,
         ...(confirmedModel ? { model: confirmedModel } : {}),
+        get availableCommands() {
+          return availableCommands;
+        },
         capabilities: sessionCapabilities,
         async setApprovalMode(mode) {
           if (command) throw new Error('Wait for the current turn before changing approvals');

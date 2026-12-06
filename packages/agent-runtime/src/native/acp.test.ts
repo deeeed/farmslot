@@ -102,3 +102,51 @@ test('ACP preserves structured JSON-RPC error code and data on failed prompt eve
     f.cleanup();
   }
 });
+
+test('ACP captures available_commands_update notifications without an active turn', async () => {
+  const [, adapter] = acpAdapters[0];
+  const f = setup();
+  const events: NativeEventInput[] = [];
+  const updates: unknown[] = [];
+  const session = await adapter.start(
+    {
+      ...f,
+      env: {
+        ...process.env,
+        ACP_FIXTURE_COMMANDS: JSON.stringify([
+          { name: 'explain', description: 'Explain code', input: { hint: '<file>' } },
+          { name: 'review', description: 'Review diff' },
+        ]),
+      },
+      onCommands: (commands) => updates.push(commands),
+    },
+    (event) => events.push(event),
+  );
+  try {
+    assert.deepEqual(session.availableCommands, [
+      { name: 'explain', source: 'runner', description: 'Explain code', argumentHint: '<file>' },
+      { name: 'review', source: 'runner', description: 'Review diff' },
+    ]);
+    assert.equal(updates.length, 1);
+    assert.deepEqual(
+      events.find((event) => event.type === 'session.started')?.availableCommands,
+      session.availableCommands,
+    );
+
+    // Foreign or sessionId-less command updates after binding must not overwrite our catalog.
+    await session.send('foreign-commands', 'c-foreign-cmd');
+    await until(() =>
+      events.some(
+        (event) => event.commandId === 'c-foreign-cmd' && event.type === 'turn.completed',
+      ),
+    );
+    assert.deepEqual(session.availableCommands, [
+      { name: 'explain', source: 'runner', description: 'Explain code', argumentHint: '<file>' },
+      { name: 'review', source: 'runner', description: 'Review diff' },
+    ]);
+    assert.equal(updates.length, 1);
+  } finally {
+    await session.close();
+    f.cleanup();
+  }
+});

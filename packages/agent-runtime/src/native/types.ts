@@ -4,6 +4,7 @@ import type {
   NativeAttachmentMime,
   NativeContextCompactionEvidence,
   NativeResultSchema,
+  NativeSessionAdvertisedCommand,
   NativeSessionCapabilities,
   NativeSessionEvent,
   NativeSessionResponse,
@@ -32,6 +33,7 @@ export interface NativeAdapterOptions {
   cwd: string;
   onSpawn?: (pid: number, identity: string) => void;
   onProcessSnapshot?: (snapshot: ProcessIdentity[]) => void;
+  onCommands?: (commands: NativeSessionAdvertisedCommand[]) => void;
   signal?: AbortSignal;
   executable: string;
   model?: string;
@@ -58,6 +60,8 @@ export interface NativeAdapterSession {
   /** Effective model ID confirmed by the native protocol, when reported. */
   model?: string;
   capabilities?: NativeSessionCapabilities;
+  /** Slash commands and skills advertised by the native runner during startup or live updates. */
+  availableCommands?: NativeSessionAdvertisedCommand[];
   send(text: string, commandId: string, attachments?: NativeAdapterAttachment[]): Promise<void>;
   /** No ordinary turn, task signal or source inspection is permitted during maintenance. */
   compact?(focus: string): Promise<NativeContextCompactionEvidence>;
@@ -71,8 +75,15 @@ export interface NativeAdapterSession {
   /** Recheck the process owner's final tree after exit without sending signals. */
   verifyStoppedProcessTree?(): Promise<boolean>;
 }
+export interface NativeAdapterSkillDiscovery {
+  roots: ReadonlyArray<'.agents/skills' | '.claude/skills'>;
+  commandPrefix?: string;
+}
+
 export interface NativeAdapter {
   capabilities: NativeSessionCapabilities;
+  /** Local skill directories this runner can invoke as slash commands (omitted when runner-only). */
+  skillDiscovery?: NativeAdapterSkillDiscovery;
   /** A missing capability is unsupported, never a request for advisory prompt restrictions. */
   filesystemPolicyUnavailableReason?: (version: string) => string | undefined;
   /** Compatibility policy based on the native executable's version metadata. */
