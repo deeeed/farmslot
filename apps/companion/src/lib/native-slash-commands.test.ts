@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildSessionCompactPrompt,
+  dispatchSessionSlashCommand,
   dispatchSlashCommand,
+  matchSessionSlashCommands,
   matchSlashCommandQuery,
   NATIVE_SLASH_COMMANDS,
+  resolveCompanionSlashSend,
+  selectSessionSlashCommand,
   selectSlashCommandItem,
 } from './native-slash-commands';
 
@@ -63,4 +68,55 @@ test('Companion slash command dispatcher handles mode toggles locally and expand
   const compactSpec = NATIVE_SLASH_COMMANDS.find((item) => item.id === 'compact')!;
   const picked = selectSlashCommandItem(compactSpec);
   assert.equal(picked.kind, 'update-draft');
+});
+
+test('Companion session-aware slash helpers surface dynamic skills and route native /compact', () => {
+  const claudeSession = {
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      contextCompaction: true,
+    },
+    availableCommands: [
+      { name: 'brainstorm', description: 'Refine an idea', source: 'skill' as const },
+      { name: 'skill:codex-review', description: 'Second-model review', source: 'skill' as const },
+    ],
+  };
+
+  const matches = matchSessionSlashCommands('/bra', claudeSession);
+  assert.deepEqual(
+    matches.map((item) => item.id),
+    ['brainstorm'],
+  );
+  assert.deepEqual(selectSessionSlashCommand(matches[0]!, claudeSession), {
+    kind: 'update-draft',
+    draft: '/brainstorm ',
+    notice: 'Inserted /brainstorm. Add arguments or send.',
+  });
+
+  assert.deepEqual(dispatchSessionSlashCommand('/compact keep diff', claudeSession), {
+    kind: 'send-prompt',
+    command: 'compact',
+    prompt: '/compact keep diff',
+    native: true,
+  });
+  assert.equal(buildSessionCompactPrompt(claudeSession), '/compact');
+  assert.match(
+    buildSessionCompactPrompt({
+      capabilities: { ...claudeSession.capabilities, contextCompaction: false },
+    }),
+    /compact handoff/i,
+  );
+  assert.deepEqual(resolveCompanionSlashSend('/brainstorm new flow', claudeSession), {
+    kind: 'send-raw',
+    text: '/brainstorm new flow',
+  });
+  assert.deepEqual(resolveCompanionSlashSend('/Users/example/path', claudeSession), {
+    kind: 'passthrough',
+  });
 });

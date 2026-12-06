@@ -9,6 +9,16 @@ import type {
   NativeChatAttachmentInput,
   NativeChatAttachmentRef,
 } from './native-attachment.js';
+import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
+
+export type {
+  NativeSessionAdvertisedCommand,
+  NativeSessionCommandSource,
+} from './native-session-commands.js';
+export {
+  NATIVE_SESSION_NAME_MAX_LENGTH,
+  normalizeNativeSessionName,
+} from './native-session-name.js';
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -94,49 +104,6 @@ export interface NativeSessionCreateParams {
   resumeSessionId?: string;
   /** Optional operator-assigned friendly alias for this standalone session. */
   name?: string;
-}
-
-/** Maximum length for an operator-assigned friendly native session name. */
-export const NATIVE_SESSION_NAME_MAX_LENGTH = 80;
-
-// Rejects C0/C1 control characters including CR, LF, TAB, and DEL.
-const NATIVE_SESSION_NAME_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
-
-/**
- * Validate and normalize an operator-assigned native session name.
- * - `null` or exact empty string `''` clears the name (`undefined`).
- * - Rejects non-strings, control characters (newlines/tabs), whitespace-only strings,
- *   and names exceeding {@link NATIVE_SESSION_NAME_MAX_LENGTH} characters.
- */
-export function normalizeNativeSessionName(
-  value: unknown,
-): { ok: true; name: string | undefined } | { ok: false; error: string } {
-  if (value === null || value === '') {
-    return { ok: true, name: undefined };
-  }
-  if (typeof value !== 'string') {
-    return { ok: false, error: 'Session name must be a string or null' };
-  }
-  if (NATIVE_SESSION_NAME_CONTROL_RE.test(value)) {
-    return {
-      ok: false,
-      error: 'Session name must be single-line and must not contain control characters',
-    };
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return {
-      ok: false,
-      error: 'Session name must not be whitespace-only (pass null or empty string to clear)',
-    };
-  }
-  if (trimmed.length > NATIVE_SESSION_NAME_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Session name must be at most ${NATIVE_SESSION_NAME_MAX_LENGTH} characters`,
-    };
-  }
-  return { ok: true, name: trimmed };
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {
@@ -369,6 +336,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   /** Effective question-tool setting of this worker process; absent on older hosts. */
   workerModelQuestions?: 'on' | 'off';
   capabilities: NativeSessionCapabilities;
+  /** Slash commands and skills advertised by the runner or discovered in the session workspace. */
+  availableCommands?: NativeSessionAdvertisedCommand[];
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {
@@ -552,6 +521,8 @@ export interface NativeSessionEvent {
   usage?: NativeTurnUsage;
   /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
   attachments?: NativeChatAttachmentRef[];
+  /** On `session.started`: advertised slash commands and skills when known at startup. */
+  availableCommands?: NativeSessionAdvertisedCommand[];
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;
 }

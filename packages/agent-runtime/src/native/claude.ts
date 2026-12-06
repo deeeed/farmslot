@@ -4,8 +4,8 @@ import { createRequire } from 'node:module';
 import type {
   NativeApprovalMode,
   NativeContextCompactionEvidence,
+  NativeSessionAdvertisedCommand,
   NativeSessionResponse,
-  NativeSessionTool,
   NativeStructuredResult,
 } from '@farmslot/protocol';
 import {
@@ -16,7 +16,19 @@ import {
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import { buildClaudeUserContent } from './attachment-delivery.js';
-import { claudeHeadlessDisallowedTools, claudeHeadlessEnvironment } from './claude-headless.js';
+import {
+  claudeHeadlessDisallowedTools,
+  claudeHeadlessEnvironment,
+  claudeToolKind,
+  extractClaudeResultError,
+} from './claude-headless.js';
+import {
+  extractClaudeCommands,
+  formatClaudeCompactionNotice,
+  isInteractiveCompactCommand,
+  mergeAdvertisedCommands,
+  optionalCommandsField,
+} from './commands.js';
 import { JsonLineProcess } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
@@ -50,40 +62,6 @@ export function claudeResumeUnavailableReason(version: string): string | undefin
 
 function record(value: unknown): JsonRecord {
   return value !== null && typeof value === 'object' ? (value as JsonRecord) : {};
-}
-
-/** What a Claude Code tool call does: its kind, command line and files. */
-function claudeToolKind(
-  name: string,
-  input: unknown,
-): Pick<NativeSessionTool, 'kind' | 'command' | 'paths'> {
-  const value = record(input);
-  const path = [value.file_path, value.notebook_path, value.path].find(
-    (item): item is string => typeof item === 'string',
-  );
-  const paths = path ? { paths: [path] } : {};
-  switch (name) {
-    case 'Bash':
-      return {
-        kind: 'command',
-        ...(typeof value.command === 'string' ? { command: value.command } : {}),
-      };
-    case 'Read':
-      return { kind: 'file-read', ...paths };
-    case 'Edit':
-    case 'MultiEdit':
-    case 'Write':
-    case 'NotebookEdit':
-      return { kind: 'file-edit', ...paths };
-    case 'Grep':
-    case 'Glob':
-      return { kind: 'search', ...paths };
-    case 'WebFetch':
-    case 'WebSearch':
-      return { kind: 'web' };
-    default:
-      return { kind: 'other' };
-  }
 }
 
 function textContent(content: unknown): string | undefined {
@@ -124,6 +102,7 @@ function toolResultBlocks(content: unknown): JsonRecord[] {
  */
 export const claudeNativeAdapter: NativeAdapter = {
   resumeUnavailableReason: claudeResumeUnavailableReason,
+  skillDiscovery: { roots: ['.claude/skills'] },
   capabilities: {
     modes: ['default'],
     approvalModes: ['ask', 'bypass'],
@@ -151,6 +130,7 @@ export const claudeNativeAdapter: NativeAdapter = {
     const nativeSessionId = options.resumeSessionId ?? randomUUID();
     let identityConfirmed = false;
     let commandId: string | undefined;
+    let activeCommandText: string | undefined;
     let turnId: string | undefined;
     let turnStarted = false;
     let closed = false;
@@ -175,6 +155,12 @@ export const claudeNativeAdapter: NativeAdapter = {
     const pendingCommands = new Map<string, string>();
     const pendingRequests = new Map<string, JsonRecord>();
     const activeTools = new Set<string>();
+    let availableCommands: NativeSessionAdvertisedCommand[] = [];
+    const recordCommands = (incoming: NativeSessionAdvertisedCommand[]) => {
+      if (!incoming.length) return;
+      availableCommands = mergeAdvertisedCommands(availableCommands, incoming);
+      options.onCommands?.(availableCommands);
+    };
     const publish = (event: NativeEventInput) => emit({ commandId, turnId, ...event });
     let turnAssistantError: unknown;
     const finishTurn = (data: JsonRecord = {}, structuredResult?: NativeStructuredResult) => {
@@ -197,6 +183,7 @@ export const claudeNativeAdapter: NativeAdapter = {
       turnStarted = false;
       turnAssistantError = undefined;
       commandId = undefined;
+      activeCommandText = undefined;
       activeTools.clear();
     };
     const startTurn = (nativeId?: string) => {
@@ -233,11 +220,15 @@ export const claudeNativeAdapter: NativeAdapter = {
           process.child.kill();
           return;
         }
+        if (message.type === 'system' && message.subtype === 'init') {
+          recordCommands(extractClaudeCommands(message));
+        }
         if (!identityConfirmed) {
           identityConfirmed = true;
           publish({
             type: 'session.started',
             nativeId: nativeSessionId,
+            ...optionalCommandsField(availableCommands),
             data: { identityConfirmed: true },
           });
         }
@@ -263,6 +254,28 @@ export const claudeNativeAdapter: NativeAdapter = {
         }
         // Maintenance replay, summaries and result frames cannot accept a task command
         // or finish a reviewer turn. Provider history remains available for usage accounting.
+        return;
+      }
+
+      if (message.type === 'system') {
+        if (message.subtype === 'init' && !sessionId) {
+          recordCommands(extractClaudeCommands(message));
+        } else if (
+          message.subtype === 'compact_boundary' &&
+          commandId &&
+          isInteractiveCompactCommand(activeCommandText)
+        ) {
+          const evidence = claudeCompactionBoundary(message, nativeSessionId);
+          if (!evidence) return;
+          for (const [text, pendingId] of pendingCommands) {
+            if (pendingId !== commandId) continue;
+            pendingCommands.delete(text);
+            publish({ type: 'command.accepted', commandId, text });
+            break;
+          }
+          startTurn();
+          publish({ type: 'text.delta', text: formatClaudeCompactionNotice(evidence) });
+        }
         return;
       }
 
@@ -292,6 +305,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         }
         if (response.request_id === 'farmslot-initialize') {
           if (response.subtype === 'success') {
+            recordCommands(extractClaudeCommands(response.response));
             initialized = true;
             resolveInitialized?.();
           } else {
@@ -462,54 +476,9 @@ export const claudeNativeAdapter: NativeAdapter = {
       if (message.type === 'result') {
         let errorMetadata: JsonRecord | undefined;
         if (message.is_error === true) {
-          const errors = Array.isArray(message.errors)
-            ? message.errors.filter((error): error is string => typeof error === 'string')
-            : [];
-          const structuredErrors = Array.isArray(message.errors)
-            ? message.errors.filter((entry) => entry && typeof entry === 'object')
-            : [];
-          const rawError = message.error ?? turnAssistantError;
-          const statusCode =
-            typeof message.http_status_code === 'number'
-              ? message.http_status_code
-              : typeof message.httpStatusCode === 'number'
-                ? message.httpStatusCode
-                : typeof message.status_code === 'number'
-                  ? message.status_code
-                  : typeof message.statusCode === 'number'
-                    ? message.statusCode
-                    : typeof message.status === 'number'
-                      ? message.status
-                      : undefined;
-          const code =
-            typeof message.error_code === 'string'
-              ? message.error_code
-              : typeof message.errorCode === 'string'
-                ? message.errorCode
-                : typeof message.code === 'string' || typeof message.code === 'number'
-                  ? message.code
-                  : typeof message.error_type === 'string'
-                    ? message.error_type
-                    : typeof message.errorType === 'string'
-                      ? message.errorType
-                      : typeof rawError === 'string'
-                        ? rawError
-                        : undefined;
-          errorMetadata = {
-            subtype: message.subtype,
-            ...(statusCode !== undefined ? { httpStatusCode: statusCode } : {}),
-            ...(code !== undefined ? { code } : {}),
-            ...(rawError !== undefined ? { error: rawError } : {}),
-            ...(structuredErrors.length ? { errors: structuredErrors } : {}),
-          };
-          publish({
-            type: 'error',
-            text:
-              (typeof message.result === 'string' && message.result) ||
-              errors.join('\n') ||
-              'Native runner reported a failed turn',
-            data: errorMetadata,
-          });
+          const failed = extractClaudeResultError(message, turnAssistantError);
+          errorMetadata = failed.metadata;
+          publish({ type: 'error', text: failed.text, data: errorMetadata });
         }
         const result =
           options.resultSchema && message.is_error !== true
@@ -662,6 +631,7 @@ export const claudeNativeAdapter: NativeAdapter = {
         publish({
           type: 'session.started',
           nativeId: nativeSessionId,
+          ...optionalCommandsField(availableCommands),
           data: { identityConfirmed: false },
         });
     } catch (error) {
@@ -671,6 +641,9 @@ export const claudeNativeAdapter: NativeAdapter = {
 
     return {
       nativeSessionId,
+      get availableCommands() {
+        return availableCommands;
+      },
       setApprovalMode: changeApprovalMode,
       async compact(focus) {
         if (
@@ -703,12 +676,14 @@ export const claudeNativeAdapter: NativeAdapter = {
         // Correlation is assigned before writing. Native replay may arrive after
         // tool requests and streamed output, so send must not wait for that replay.
         commandId = id;
+        activeCommandText = text;
         pendingCommands.set(payload.correlationText, id);
         try {
           process.write({ type: 'user', message: { role: 'user', content: payload.content } });
         } catch (error) {
           pendingCommands.delete(payload.correlationText);
           commandId = undefined;
+          activeCommandText = undefined;
           throw error;
         }
       },

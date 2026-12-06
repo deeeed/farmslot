@@ -64,11 +64,12 @@ import {
   resolveThinkingOpenForMode,
 } from '../../lib/native-display-mode';
 import {
-  buildCompactSlashPrompt,
-  dispatchSlashCommand,
-  matchSlashCommandQuery,
+  buildSessionCompactPrompt,
+  isLocalSessionSlashReady,
+  matchSessionSlashCommands,
   type NativeSlashCommandSpec,
-  selectSlashCommandItem,
+  resolveCompanionSlashSend,
+  selectSessionSlashCommand,
 } from '../../lib/native-slash-commands';
 import {
   resolveLiveToolKeys,
@@ -271,8 +272,8 @@ export function NativeConversationScreen({
   }, [vm.session, vm.events, cardSessionScope]);
   const handleCompactContext = useCallback(() => {
     setContextMeterOpen(false);
-    void actions.sendText(buildCompactSlashPrompt(''));
-  }, [actions]);
+    void actions.sendText(buildSessionCompactPrompt(vm.session));
+  }, [actions, vm.session]);
   const handleNewSessionFromContext = useMemo(
     () =>
       onNewSessionHere
@@ -784,16 +785,14 @@ export function NativeConversationScreen({
   const composerVisible = selected && !vm.resume.available;
   const composerEditable = vm.writable && !vm.busy && !vm.pending;
   const slashMatches = useMemo(
-    () => (composerVisible && composerEditable ? matchSlashCommandQuery(vm.draft) : []),
-    [composerVisible, composerEditable, vm.draft],
+    () =>
+      composerVisible && composerEditable ? matchSessionSlashCommands(vm.draft, vm.session) : [],
+    [composerVisible, composerEditable, vm.draft, vm.session],
   );
-  const localSlashReady = useMemo(
-    () => Boolean(vm.draft.trim()) && dispatchSlashCommand(vm.draft).kind === 'set-display-mode',
-    [vm.draft],
-  );
+  const localSlashReady = isLocalSessionSlashReady(vm.draft, vm.session);
   const handleSelectSlashCommand = useCallback(
     (spec: NativeSlashCommandSpec) => {
-      const action = selectSlashCommandItem(spec);
+      const action = selectSessionSlashCommand(spec, vm.session);
       if (action.kind === 'set-display-mode') {
         displayModeController.setMode(action.mode);
         actions.setDraft('');
@@ -803,33 +802,34 @@ export function NativeConversationScreen({
         setSlashNotice(action.notice ?? '');
       }
     },
-    [displayModeController, actions],
+    [displayModeController, actions, vm.session],
   );
   const handleSend = useCallback(
     (delivery?: 'steer') => {
-      if (vm.draft.trim()) {
-        const slash = dispatchSlashCommand(vm.draft);
-        if (slash.kind === 'set-display-mode') {
-          displayModeController.setMode(slash.mode);
-          actions.setDraft('');
-          setSlashNotice(slash.notice);
-          return;
-        }
-        if (slash.kind === 'update-draft') {
-          actions.setDraft(slash.draft);
-          setSlashNotice(slash.notice ?? '');
-          return;
-        }
-        if (slash.kind === 'send-prompt') {
-          setSlashNotice('');
-          void actions.send(delivery, slash.prompt, (text) => text);
-          return;
-        }
+      const resolved = resolveCompanionSlashSend(vm.draft, vm.session);
+      if (resolved.kind === 'set-display-mode') {
+        displayModeController.setMode(resolved.mode);
+        actions.setDraft('');
+        setSlashNotice(resolved.notice);
+        return;
+      }
+      if (resolved.kind === 'update-draft') {
+        actions.setDraft(resolved.draft);
+        setSlashNotice(resolved.notice ?? '');
+        return;
+      }
+      if (resolved.kind === 'send-prompt' || resolved.kind === 'send-raw') {
+        setSlashNotice(
+          resolved.kind === 'send-prompt' && resolved.native ? 'Compacting context natively…' : '',
+        );
+        const text = resolved.kind === 'send-prompt' ? resolved.prompt : resolved.text;
+        void actions.send(delivery, text, (raw) => raw);
+        return;
       }
       setSlashNotice('');
       void actions.send(delivery);
     },
-    [vm.draft, displayModeController, actions],
+    [vm.draft, vm.session, displayModeController, actions],
   );
   const handleSelectArtifact = useCallback(
     (item: ConversationArtifactItem) => {
