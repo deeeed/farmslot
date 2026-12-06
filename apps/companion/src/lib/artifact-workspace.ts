@@ -1,4 +1,5 @@
 import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
+import { artifactTreeQueryTerms } from '@farmslot/protocol/artifact-tree';
 
 import {
   type ArtifactManifestEntry,
@@ -164,16 +165,14 @@ export function filterArtifactWorkspace(
   query: string,
   model?: EvidenceReviewModel | null,
 ): ArtifactManifestEntry[] {
-  const normalizedQuery = query.trim().toLowerCase();
+  const terms = artifactTreeQueryTerms(query);
   return artifacts.filter((artifact) => {
     if (!matchesArtifactWorkspaceFilter(artifact, filter, model)) return false;
-    if (!normalizedQuery) return true;
-    return (
-      artifact.path.toLowerCase().includes(normalizedQuery) ||
-      artifact.purpose.toLowerCase().includes(normalizedQuery) ||
-      artifact.label?.toLowerCase().includes(normalizedQuery) === true ||
-      artifact.sourceLabel?.toLowerCase().includes(normalizedQuery) === true
-    );
+    if (!terms.length) return true;
+    const haystack = `${artifact.path} ${artifact.purpose} ${artifact.label ?? ''} ${
+      artifact.sourceLabel ?? ''
+    }`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
   });
 }
 

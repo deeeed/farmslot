@@ -231,3 +231,38 @@ test('person-session preview transport keeps Authorization across separate UI an
   assert.equal(requests[0].auth, `Bearer ${token}`);
   assert.equal(new URL(requests[0].url, location.origin).searchParams.has('token'), false);
 });
+
+test('treeOnly and alwaysShowToolbar render search, expand/collapse controls, and emit artifact-open', () => {
+  const { element } = fixture(1000);
+  element.treeOnly = true;
+  element.alwaysShowToolbar = true;
+  element.artifacts = [
+    { path: 'artifacts/report.md', purpose: 'report' },
+    { path: 'artifacts/screenshots/after.png', purpose: 'screenshot' },
+  ];
+  const initialText = litText(element.render());
+  assert.match(initialText, /placeholder="Filter files"/);
+  assert.match(initialText, /Expand all/);
+  assert.match(initialText, /Collapse all/);
+  assert.match(initialText, /screenshots\//);
+  assert.doesNotMatch(initialText, /after\.png/);
+
+  // Click "Expand all" to reveal nested files
+  const expandBtn = litBindings(element.render(), '@click=').find((fn) => {
+    const src = String(fn);
+    return src.includes('setAllExpanded') && src.includes('true');
+  });
+  assert.ok(typeof expandBtn === 'function');
+  expandBtn();
+  const expandedText = litText(element.render());
+  assert.match(expandedText, /after\.png/);
+  assert.match(expandedText, /IMAGE/);
+
+  // Clicking a file in treeOnly mode dispatches artifact-open instead of opening a split preview
+  const opened: number[] = [];
+  element.addEventListener('artifact-open', (event) => {
+    opened.push((event as CustomEvent<{ index: number }>).detail.index);
+  });
+  clickLastFile(element);
+  assert.deepEqual(opened, [0]);
+});

@@ -1,4 +1,5 @@
-import { type LayoutChangeEvent, Pressable, ScrollView, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { type LayoutChangeEvent, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { type RecipeRunArtifactGroup, type Run } from '@farmslot/protocol';
 
@@ -26,6 +27,7 @@ export function ArtifactStickyFilter({
   visualPairCount,
   filters,
   onFilterChange,
+  onQueryChange,
 }: {
   compact?: boolean;
   filter: ArtifactWorkspaceFilter;
@@ -35,6 +37,7 @@ export function ArtifactStickyFilter({
   visualPairCount: number;
   filters: Array<{ id: ArtifactWorkspaceFilter; label: string }>;
   onFilterChange: (filter: ArtifactWorkspaceFilter) => void;
+  onQueryChange?: (query: string) => void;
 }) {
   const header = artifactWorkspaceHeaderPresentation({
     activeFilter: filter,
@@ -85,9 +88,16 @@ export function ArtifactStickyFilter({
           <Text style={styles.stickyFilterCompactCount}>{header.countLabel}</Text>
         </View>
         {query.trim() ? (
-          <Text style={styles.stickyFilterCompactQuery} numberOfLines={1}>
-            Focus: {query.trim()}
-          </Text>
+          <View style={styles.focusedFilterPill}>
+            <Text style={styles.stickyFilterCompactQuery} numberOfLines={1}>
+              Filter: {query.trim()}
+            </Text>
+            {onQueryChange ? (
+              <Pressable onPress={() => onQueryChange('')}>
+                <Text style={styles.focusedFilterClear}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : null}
       </View>
     );
@@ -120,7 +130,34 @@ export function ArtifactStickyFilter({
           );
         })}
       </ScrollView>
-      {query.trim() ? (
+      {onQueryChange ? (
+        <View style={styles.searchBar}>
+          <Ionicons name="search-outline" size={15} color={colors.textMuted} />
+          <TextInput
+            testID="companion-artifacts-search"
+            accessibilityLabel="Filter files"
+            placeholder="Filter files by name, folder, or purpose…"
+            placeholderTextColor={colors.textMuted}
+            value={query}
+            onChangeText={onQueryChange}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            style={styles.searchInput}
+          />
+          {query.length > 0 ? (
+            <Pressable
+              testID="companion-artifacts-search-clear"
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              hitSlop={8}
+              onPress={() => onQueryChange('')}
+            >
+              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : query.trim() ? (
         <Pressable style={styles.focusedFilterPill} onPress={() => onFilterChange(filter)}>
           <Text style={styles.focusedFilterText} numberOfLines={1}>
             Focus: {query.trim()}
@@ -150,12 +187,15 @@ export function ArtifactHeader({
   commandsReady,
   onRefreshArtifactMirror,
   onFilterChange,
+  onQueryChange,
   onSelectRecipeRun,
   onOpenVisual,
   onOpenDocument,
   onOpenDiff,
   onFilterLayout,
   onClearFocusedArtifact,
+  viewMode = 'tree',
+  onViewModeChange,
 }: {
   run: Run;
   gatewayUrl: string;
@@ -175,12 +215,15 @@ export function ArtifactHeader({
   commandsReady: boolean;
   onRefreshArtifactMirror: () => void;
   onFilterChange: (filter: ArtifactWorkspaceFilter) => void;
+  onQueryChange?: (query: string) => void;
   onSelectRecipeRun: (id: string | null) => void;
   onOpenVisual: (uri: string) => void;
   onOpenDocument: (artifact: ArtifactManifestEntry) => void;
   onOpenDiff: (path?: string) => void;
   onFilterLayout: (event: LayoutChangeEvent) => void;
   onClearFocusedArtifact: () => void;
+  viewMode?: 'tree' | 'grid';
+  onViewModeChange?: (mode: 'tree' | 'grid') => void;
 }) {
   const normalizedFocusedArtifactQuery = focusedArtifactQuery.trim();
   const focusedArtifactPath = manifest.some(
@@ -228,6 +271,7 @@ export function ArtifactHeader({
           visualPairCount={visualPairCount}
           filters={availableFilters}
           onFilterChange={onFilterChange}
+          onQueryChange={onQueryChange}
         />
       </View>
       {focusedArtifact ? (
@@ -249,8 +293,51 @@ export function ArtifactHeader({
           onSelect={onSelectRecipeRun}
         />
       )}
-      {/* Section title for individual artifacts */}
-      {artifactCount > 0 && <Text style={styles.sectionTitle}>All Artifacts</Text>}
+      {artifactCount > 0 ? (
+        <View style={styles.viewHeaderRow}>
+          <Text style={styles.sectionTitle}>All Artifacts</Text>
+          {onViewModeChange ? (
+            <View style={styles.viewModeToggle} accessibilityRole="tablist">
+              <Pressable
+                testID="companion-artifacts-mode-tree"
+                accessibilityRole="tab"
+                accessibilityState={{ selected: viewMode === 'tree' }}
+                style={[styles.viewModePill, viewMode === 'tree' && styles.viewModePillActive]}
+                onPress={() => onViewModeChange('tree')}
+              >
+                <Ionicons
+                  name="folder-outline"
+                  size={12}
+                  color={viewMode === 'tree' ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  style={[styles.viewModeText, viewMode === 'tree' && styles.viewModeTextActive]}
+                >
+                  Tree
+                </Text>
+              </Pressable>
+              <Pressable
+                testID="companion-artifacts-mode-grid"
+                accessibilityRole="tab"
+                accessibilityState={{ selected: viewMode === 'grid' }}
+                style={[styles.viewModePill, viewMode === 'grid' && styles.viewModePillActive]}
+                onPress={() => onViewModeChange('grid')}
+              >
+                <Ionicons
+                  name="grid-outline"
+                  size={12}
+                  color={viewMode === 'grid' ? colors.accent : colors.textMuted}
+                />
+                <Text
+                  style={[styles.viewModeText, viewMode === 'grid' && styles.viewModeTextActive]}
+                >
+                  Grid
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }

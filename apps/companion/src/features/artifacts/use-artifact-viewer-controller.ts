@@ -765,6 +765,7 @@ export function useArtifactViewerController() {
       openDocument,
       artifactUrlFor,
       selectFilter,
+      setArtifactQuery,
       clearArtifactFocus,
       recordVisualReview,
       openEvidence,
