@@ -193,6 +193,23 @@ function changedFiles(repoRoot) {
   return result.stdout.split('\0').filter(Boolean);
 }
 
+/**
+ * Partition non-workspace script test files into plain-Node (`native`) vs tsx-loaded (`typed`).
+ * `.agents/skills/tmux-model-driver/tests/*.test.mjs` import TypeScript sources from
+ * `services/gateway/src/runners/` and therefore require `--import tsx` whenever selected
+ * outside the dedicated `model-transport` job.
+ */
+export function partitionScriptTestFiles(files) {
+  const native = [];
+  const typed = [];
+  for (const file of files) {
+    const needsTsx =
+      !/\.[cm]?js$/.test(file) || file.startsWith('.agents/skills/tmux-model-driver/tests/');
+    (needsTsx ? typed : native).push(file);
+  }
+  return { native, typed };
+}
+
 if (isMainModule(import.meta.url)) {
   const repoRoot = process.cwd();
   const filters = JSON.parse(process.env.QUALITY_FILTER_OUTPUTS);

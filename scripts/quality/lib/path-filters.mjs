@@ -169,8 +169,11 @@ export const FAST_REPO_STEPS = [
   ['workspace changelogs', ['yarn', 'quality:changelogs']],
   ['import boundaries', ['yarn', 'quality:imports']],
   ['large-file ratchet', ['yarn', 'quality:large-files']],
-  ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
-  ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
+  ['swallowed exceptions', ['yarn', 'quality:swallowed-exceptions']],
+  ['docs hygiene', ['yarn', 'quality:docs-hygiene']],
+  ['layer boundaries', ['yarn', 'quality:boundaries']],
+  ['function complexity', ['yarn', 'quality:complexity']],
+  ['cross-app clones', ['yarn', 'quality:clones']],
   ['loc advisory', ['yarn', 'quality:loc:advisory']],
 ];
 
@@ -182,8 +185,11 @@ export const TARGET_STEPS = {
     ['workspace changelogs', ['yarn', 'quality:changelogs']],
     ['import boundaries', ['yarn', 'quality:imports']],
     ['large-file ratchet', ['yarn', 'quality:large-files']],
-    ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
-    ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
+    ['swallowed exceptions', ['yarn', 'quality:swallowed-exceptions']],
+    ['docs hygiene', ['yarn', 'quality:docs-hygiene']],
+    ['layer boundaries', ['yarn', 'quality:boundaries']],
+    ['function complexity', ['yarn', 'quality:complexity']],
+    ['cross-app clones', ['yarn', 'quality:clones']],
     ['loc advisory', ['yarn', 'quality:loc:advisory']],
   ],
   command_center: [

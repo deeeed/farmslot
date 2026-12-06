@@ -39,8 +39,11 @@ export const STEPS = [
   ['large-file ratchet', ['yarn', 'quality:large-files']],
   ['type-escape lint', ['yarn', 'lint:type-escapes']],
   ['companion structure', ['yarn', '--cwd', 'apps/companion', 'quality:structure:ci']],
-  ['swallowed exceptions', ['node', 'scripts/quality/check-swallowed-exceptions.mjs']],
-  ['docs hygiene', ['node', 'scripts/quality/check-docs-hygiene.mjs']],
+  ['swallowed exceptions', ['yarn', 'quality:swallowed-exceptions']],
+  ['docs hygiene', ['yarn', 'quality:docs-hygiene']],
+  ['layer boundaries', ['yarn', 'quality:boundaries']],
+  ['function complexity', ['yarn', 'quality:complexity']],
+  ['cross-app clones', ['yarn', 'quality:clones']],
   [
     'deterministic ratchet tests',
     [
@@ -51,6 +54,9 @@ export const STEPS = [
       'scripts/quality/check-companion-structure.test.mjs',
       'scripts/quality/check-swallowed-exceptions.test.mjs',
       'scripts/quality/check-docs-hygiene.test.mjs',
+      'scripts/quality/check-layer-boundaries.test.mjs',
+      'scripts/quality/check-function-complexity.test.mjs',
+      'scripts/quality/check-cross-app-clones.test.mjs',
     ],
   ],
   ['review-loop validation contract', ['yarn', 'quality:review-loop']],

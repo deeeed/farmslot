@@ -52,6 +52,7 @@ test('classifyFile applies 500 LOC cap to production code, 1000 LOC to docs/data
   assert.equal(classifyFile('packages/cli/dist/index.js'), null);
   assert.equal(classifyFile('packages/protocol/generated/schema.ts'), null);
   assert.equal(classifyFile('scripts/quality/large-files-baseline.json'), null);
+  assert.equal(classifyFile('scripts/quality/function-complexity-baseline.json'), null);
   assert.equal(classifyFile('docs/reference/api.generated.md'), null);
 });
 
