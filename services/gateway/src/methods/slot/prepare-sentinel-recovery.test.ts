@@ -107,6 +107,30 @@ test('recoverPrepareSentinel treats executor timeout exit 124 as unavailable rat
   assert.equal(calls, 3);
 });
 
+test('recoverPrepareSentinel clamps per-poll timeout to remaining unreachable budget', async () => {
+  let clock = 0;
+  const seenTimeouts: number[] = [];
+  const code = await recoverPrepareSentinel({
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    pollTimeoutMs: 5_000,
+    missingTimeoutMs: 6_000,
+    unreachableTimeoutMs: 8_000,
+    retryIntervalMs: 500,
+    readSentinel: async (timeoutMs) => {
+      seenTimeouts.push(timeoutMs);
+      clock += timeoutMs;
+      return null;
+    },
+    parseSentinel: (stdout) => parsePrepareSentinel(stdout, NONCE),
+  });
+
+  assert.equal(code, 1);
+  assert.deepEqual(seenTimeouts, [5_000, 2_500]);
+});
+
 test('recoverPrepareSentinel returns 130 when aborted', async () => {
   const controller = new AbortController();
   controller.abort();

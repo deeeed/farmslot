@@ -45,7 +45,10 @@ export async function recoverPrepareSentinel(opts: RecoverPrepareSentinelOptions
 
   while (true) {
     if (opts.signal?.aborted) return 130;
-    const r = await opts.readSentinel(pollTimeoutMs);
+    const remainingBudgetMs = unreachableDeadline - now();
+    if (remainingBudgetMs <= 0) return 1;
+    const boundedTimeoutMs = Math.min(pollTimeoutMs, Math.max(1, remainingBudgetMs));
+    const r = await opts.readSentinel(boundedTimeoutMs);
     if (opts.signal?.aborted) return 130;
     if (r && (r.exitCode === 0 || r.exitCode === 1)) {
       const recovered = r.exitCode === 0 ? opts.parseSentinel(r.stdout) : null;
@@ -55,7 +58,8 @@ export async function recoverPrepareSentinel(opts: RecoverPrepareSentinelOptions
     } else if (now() >= unreachableDeadline) {
       return 1;
     }
-    if (now() >= unreachableDeadline) return 1;
-    await sleep(retryIntervalMs);
+    const remainingAfterPollMs = unreachableDeadline - now();
+    if (remainingAfterPollMs <= 0) return 1;
+    await sleep(Math.min(retryIntervalMs, remainingAfterPollMs));
   }
 }

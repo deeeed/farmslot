@@ -717,6 +717,24 @@ export function buildDevServerPortCleanup(
  * Output: tmux `pipe-pane` streams the prepare window's content to logPath, and
  * a parallel tail polls logPath for fresh bytes to forward to opts.onOutput.
  */
+async function reapAbortedPrepareScope(
+  vars: SlotVars,
+  prepareScope: { token: string; identityPath: string } | undefined,
+  useLocal: boolean,
+): Promise<void> {
+  if (!prepareScope || useLocal) return;
+  await withoutNodeReconnectWait(() =>
+    reapSlotPrepareScope(vars, {
+      identityPath: prepareScope.identityPath,
+      expectedScope: prepareScope.token,
+    }),
+  ).catch((error: unknown) =>
+    console.warn(
+      `[prepare] aborted prepare scope cleanup failed: ${preparePollErrorMessage(error)}`,
+    ),
+  );
+}
+
 export async function runPrepareCommand(
   vars: SlotVars,
   logPath: string,
@@ -1062,20 +1080,18 @@ export async function runPrepareCommand(
   // `kill-window -t session:name` return "can't find window" and leave orphans.
   const killWindow = () => killPrepareWindowsByName();
 
-  // When the tmux window disappears WITHOUT a sentinel yet, a `kill-window`
-  // SIGHUPs the wrapper, whose HUP trap runs __farmslot_cleanup_descendants
-  // (sleep 2) + sleep 1 BEFORE writing 129. Under host congestion, sentinel
-  // reads can also transiently fail admission; `recoverPrepareSentinel` keeps
-  // the 6 s missing-file window for readable polls while giving transient poll
-  // failures a bounded retry window so a succeeded command is not masked as 1.
+  // Recover sentinel exit code after the window disappears (HUP trap writes
+  // 129 after ~3 s; remote congestion gets a bounded retry window).
   const recoverSentinelAfterWindowGone = (): Promise<number> =>
     recoverPrepareSentinel({
       signal: opts?.signal,
       readSentinel: (timeoutMs) =>
-        pollExec(
-          'sentinel-recovery',
-          `test -f ${shellQuote(sentinelPath)} && cat ${shellQuote(sentinelPath)}`,
-          timeoutMs,
+        withoutNodeReconnectWait(() =>
+          pollExec(
+            'sentinel-recovery',
+            `test -f ${shellQuote(sentinelPath)} && cat ${shellQuote(sentinelPath)}`,
+            timeoutMs,
+          ),
         ),
       parseSentinel: (stdout) => parsePrepareSentinel(stdout, attemptNonce),
     });
@@ -1094,19 +1110,7 @@ export async function runPrepareCommand(
       }
       // Closing the window leaves the nohup'd holder (and anything else in the
       // group that ignores SIGHUP) running in the slot repository.
-      if (opts.prepareScope && !useLocal) {
-        const prepareScope = opts.prepareScope;
-        await withoutNodeReconnectWait(() =>
-          reapSlotPrepareScope(vars, {
-            identityPath: prepareScope.identityPath,
-            expectedScope: prepareScope.token,
-          }),
-        ).catch((error: unknown) =>
-          console.warn(
-            `[prepare] aborted prepare scope cleanup failed: ${preparePollErrorMessage(error)}`,
-          ),
-        );
-      }
+      await reapAbortedPrepareScope(vars, opts.prepareScope, useLocal);
       return { stdout: '', stderr: 'aborted', exitCode: 130 };
     }
     if (opts?.timeout && Date.now() - startTime > opts.timeout) {
@@ -1147,6 +1151,7 @@ export async function runPrepareCommand(
     const windowAlive = windowAliveR.exitCode === 0;
     if (!windowAlive) {
       exitCode = await recoverSentinelAfterWindowGone();
+      if (opts?.signal?.aborted) continue;
       break;
     }
     await new Promise((r) => setTimeout(r, pollInterval));
