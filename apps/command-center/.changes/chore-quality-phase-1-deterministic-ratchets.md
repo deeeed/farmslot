@@ -1,0 +1,1 @@
+- Expand the production type-escape ratchet to discover all workspace `src/` roots (including `apps/companion/src` and all `packages/*/src`) and fix the `apps/command-center/ui/src/dev/` ignore prefix.
