@@ -60,48 +60,127 @@ function isProbeFailure(raw: string): boolean {
   return upper.includes('FAIL') || upper.includes('ERR') || upper.includes('STALE');
 }
 
-export function isSlotProbeUnhealthy(slot: CopilotSlotPromptInput): boolean {
+function isFailingSlotProbe(key: string, trimmed: string, expectActiveProbes: boolean): boolean {
+  if (!trimmed || trimmed === '-' || trimmed === 'OK' || trimmed === 'LOCAL') return false;
+  if (trimmed === 'Wallet') return false;
+  if (isProbeFailure(trimmed)) return true;
+  if (key === 'fixtures' && isIncompleteFixtureRatio(trimmed)) return true;
+  return isOffProbe(trimmed) && (key === 'ssh' || expectActiveProbes);
+}
+
+function collectSlotProbeFailures(
+  health: Partial<SlotHealth>,
+  expectActiveProbes: boolean,
+): string[] {
+  const checks: string[] = [];
+  const entries: Array<[string, string | undefined]> = [
+    ['ssh', health.ssh],
+    ['device', health.device],
+    ['devserver', health.devserver],
+    ['cdp', health.cdp],
+    ['fixtures', health.fixtures],
+  ];
+  for (const [key, raw] of entries) {
+    if (!raw) continue;
+    const trimmed = raw.trim();
+    if (isFailingSlotProbe(key, trimmed, expectActiveProbes)) {
+      checks.push(`${key}=${trimmed}`);
+    }
+  }
+  return checks;
+}
+
+function collectSlotStateBlockers(slot: CopilotSlotPromptInput): string[] {
+  const checks: string[] = [];
+  if (slot.repoBlocker) checks.push('repoBlocker present');
+  if (slot.configError) checks.push('configError present');
+  if (slot.workspaceError) checks.push('workspaceError present');
+  if (slot.missingFromPool) checks.push('missingFromPool');
+  if (slot.resourceRollup === 'stale' || slot.resourceRollup === 'partial') {
+    checks.push(`resources=${slot.resourceRollup}`);
+  }
+  if (slot.prHealth?.conflict) checks.push(`PR #${slot.prHealth.pr} merge conflict`);
+  if (slot.prHealth && slot.prHealth.ciFailed > 0) {
+    checks.push(`PR #${slot.prHealth.pr} CI failed (${slot.prHealth.ciFailed})`);
+  }
+  return checks;
+}
+
+/**
+ * Single source of truth for slot health classification shared between the
+ * fleet card/row "Ask Co-Pilot" trigger and the Co-Pilot diagnostic prompt builder.
+ */
+export function collectRawSlotFailingHealthChecks(
+  slot: CopilotSlotPromptInput,
+  formatCheck: (raw: string) => string | null = (raw) => raw.trim() || null,
+): string[] {
+  const checks: string[] = [];
+  if (slot.failingChecks?.length) {
+    for (const check of slot.failingChecks) {
+      const cleaned = formatCheck(check);
+      if (cleaned) checks.push(cleaned);
+    }
+  }
   const phase = String(slot.phase ?? '');
   const expectActiveProbes =
     (slot.lifecycle === 'busy' || slot.warm === true) &&
     phase !== 'releasing' &&
     phase !== 'cleanup';
-  if (!slot.health) return false;
-  const entries: Array<[string, string | undefined]> = [
-    ['ssh', slot.health.ssh],
-    ['device', slot.health.device],
-    ['devserver', slot.health.devserver],
-    ['cdp', slot.health.cdp],
-    ['fixtures', slot.health.fixtures],
-  ];
-  for (const [key, raw] of entries) {
-    if (!raw) continue;
-    const trimmed = raw.trim();
-    if (
-      !trimmed ||
-      trimmed === '-' ||
-      trimmed === 'OK' ||
-      trimmed === 'LOCAL' ||
-      trimmed === 'Wallet'
-    ) {
-      continue;
-    }
-    if (isProbeFailure(trimmed)) return true;
-    if (key === 'fixtures' && isIncompleteFixtureRatio(trimmed)) return true;
-    if (isOffProbe(trimmed) && (key === 'ssh' || expectActiveProbes)) return true;
+  if (slot.health) {
+    checks.push(...collectSlotProbeFailures(slot.health, expectActiveProbes));
   }
-  return false;
+  checks.push(...collectSlotStateBlockers(slot));
+  return checks;
 }
 
 export function isSlotUnhealthy(slot: CopilotSlotPromptInput | undefined): boolean {
   if (!slot) return false;
-  if (slot.failingChecks?.some((check) => check.trim().length > 0)) return true;
-  if (isSlotProbeUnhealthy(slot)) return true;
-  if (slot.repoBlocker || slot.configError || slot.workspaceError || slot.missingFromPool) {
-    return true;
+  return collectRawSlotFailingHealthChecks(slot).length > 0;
+}
+
+export async function dispatchLazySlotCopilotHandoff(
+  target: EventTarget,
+  slot: SlotStatus,
+): Promise<void> {
+  try {
+    const { buildSlotCopilotPrompt, dispatchCopilotPromptRequest } =
+      await import('./copilot-handoff-prompts.js');
+    const runId = slot.currentRunId ?? undefined;
+    dispatchCopilotPromptRequest(target, {
+      prompt: buildSlotCopilotPrompt(slot),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      ...(runId ? { runId } : {}),
+      contextOverride: {
+        surfaceId: 'fleet',
+        ...(runId ? { selectedRunId: runId } : {}),
+        affordances: ['fleet-slot-diagnosis', 'remediation-proposal'],
+      },
+    });
+  } catch (error: unknown) {
+    // Recoverable lazy chunk load failure on button click; keep the fleet card responsive.
+    console.warn('[copilot-handoff] failed to load slot diagnostic prompt:', error);
   }
-  if (slot.resourceRollup === 'stale' || slot.resourceRollup === 'partial') return true;
-  if (slot.prHealth?.conflict) return true;
-  if (slot.prHealth && slot.prHealth.ciFailed > 0) return true;
-  return false;
+}
+
+export async function dispatchLazyMachineCopilotHandoff(
+  target: EventTarget,
+  health: MachineHealth,
+): Promise<void> {
+  try {
+    const { buildMachineCopilotPrompt, dispatchCopilotPromptRequest } =
+      await import('./copilot-handoff-prompts.js');
+    dispatchCopilotPromptRequest(target, {
+      prompt: buildMachineCopilotPrompt(health),
+      intent: 'diagnostic-readonly',
+      sourceSurface: 'fleet',
+      contextOverride: {
+        surfaceId: 'fleet',
+        affordances: ['fleet-machine-diagnosis', 'remediation-proposal'],
+      },
+    });
+  } catch (error: unknown) {
+    // Recoverable lazy chunk load failure on button click; keep the fleet group responsive.
+    console.warn('[copilot-handoff] failed to load machine diagnostic prompt:', error);
+  }
 }

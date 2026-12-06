@@ -305,9 +305,11 @@ function renderCopilotOverlayQuickAsks(
   `;
 }
 
+let fallbackQuickAskConfig: ReturnType<typeof getQuickAskConfig> | null = null;
+
 export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
   const loc = currentLocationSnapshot();
-  const quickAskConfig = host.quickAskConfig ?? getQuickAskConfig();
+  const quickAskConfig = host.quickAskConfig ?? (fallbackQuickAskConfig ??= getQuickAskConfig());
   const overlayContext = buildCommandCenterOverlayContext({
     route: host.route,
     slotParam: host.slotParam,

@@ -24,7 +24,7 @@ import {
   spacing,
 } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
-import { isSlotUnhealthy } from '../chat/copilot-handoff-health.js';
+import { dispatchLazySlotCopilotHandoff, isSlotUnhealthy } from '../chat/copilot-handoff-health.js';
 import { runStatusColor } from '../runs/run-display-primitives.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
@@ -611,22 +611,9 @@ export class SlotCard extends LitElement {
     `;
   }
 
-  private async _askCopilot(slot: SlotStatus) {
+  private _askCopilot(slot: SlotStatus) {
     if (gateway.workspaceAccess !== 'farm') return;
-    const { buildSlotCopilotPrompt, dispatchCopilotPromptRequest } =
-      await import('../chat/copilot-handoff-prompts.js');
-    const runId = slot.currentRunId ?? undefined;
-    dispatchCopilotPromptRequest(this, {
-      prompt: buildSlotCopilotPrompt(slot),
-      intent: 'diagnostic-readonly',
-      sourceSurface: 'fleet',
-      ...(runId ? { runId } : {}),
-      contextOverride: {
-        surfaceId: 'fleet',
-        ...(runId ? { selectedRunId: runId } : {}),
-        affordances: ['fleet-slot-diagnosis', 'remediation-proposal'],
-      },
-    });
+    void dispatchLazySlotCopilotHandoff(this, slot);
   }
 
   private _formatTaskId(taskId: string): string {

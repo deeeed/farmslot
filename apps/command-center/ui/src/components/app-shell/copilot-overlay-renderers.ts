@@ -3,7 +3,7 @@ import { html, nothing } from 'lit';
 import { shouldShowCopilotOverlayTrigger } from '../chat/copilot-overlay-trigger.js';
 import { renderLazyOverlay } from '../shared/lazy-view-renderer.js';
 
-import { setCopilotOverlayOpen } from './copilot-controller.js';
+import { focusCopilotOverlayTarget, setCopilotOverlayOpen } from './copilot-controller.js';
 import { getLoadedCopilotOverlayDrawerModule } from './lazy-modal-bridges.js';
 import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
@@ -46,6 +46,11 @@ export function renderCopilotOverlay(host: AppShellHost) {
     },
     {
       onClose: () => setCopilotOverlayOpen(host, false),
+      onRetrySuccess: () => {
+        void shellLazyPanels.load('copilot').then((loaded) => {
+          if (loaded) void focusCopilotOverlayTarget(host);
+        });
+      },
     },
   );
 }

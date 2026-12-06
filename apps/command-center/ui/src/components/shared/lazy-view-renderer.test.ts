@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { html, nothing } from 'lit';
 
-import { litText } from '../../testing/lit-text.js';
+import { litBinding, litBindings, litText } from '../../testing/lit-text.js';
 import { createLazyViewRegistry } from '../../utils/lazy-views.js';
 
 import { renderLazyOverlay, renderLazyView } from './lazy-view-renderer.js';
@@ -113,4 +113,98 @@ test('renderLazyOverlay returns nothing while loading, surfaces dismissible erro
     { host, onClose: () => undefined },
   );
   assert.match(litText(loadedTemplate), /Ready Modal/);
+});
+
+test('renderLazyOverlay fires onRetrySuccess only after retry succeeds and closes on Escape', async () => {
+  let attempt = 0;
+  let pending = createDeferred();
+  const registry = createLazyViewRegistry({
+    modal: {
+      label: 'Gateway Connection',
+      load: () => {
+        attempt += 1;
+        return pending.promise;
+      },
+    },
+  });
+
+  let closed = 0;
+  let retrySuccesses = 0;
+  const host = { requestUpdate: () => undefined };
+
+  renderLazyOverlay(registry, 'modal', () => html`<div>Loaded</div>`, {
+    host,
+    onClose: () => {
+      closed += 1;
+    },
+    onRetrySuccess: () => {
+      retrySuccesses += 1;
+    },
+  });
+
+  pending.reject(new Error('first failure'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const errorTemplate = renderLazyOverlay(registry, 'modal', () => html`<div>Loaded</div>`, {
+    host,
+    onClose: () => {
+      closed += 1;
+    },
+    onRetrySuccess: () => {
+      retrySuccesses += 1;
+    },
+  });
+
+  const keydown = litBinding(errorTemplate, '@keydown=');
+  assert.equal(typeof keydown, 'function');
+  let stopped = 0;
+  (keydown as (event: { key: string; stopPropagation: () => void }) => void)({
+    key: 'Enter',
+    stopPropagation: () => {
+      stopped += 1;
+    },
+  });
+  assert.equal(closed, 0);
+  assert.equal(stopped, 0);
+
+  (keydown as (event: { key: string; stopPropagation: () => void }) => void)({
+    key: 'Escape',
+    stopPropagation: () => {
+      stopped += 1;
+    },
+  });
+  assert.equal(closed, 1);
+  assert.equal(stopped, 1);
+
+  const clickHandlers = litBindings(errorTemplate, '@click=');
+  // Backdrop click, dialog stopPropagation, close button, Retry button, Reload button
+  const retryClick = clickHandlers[3];
+  assert.equal(typeof retryClick, 'function');
+
+  // Second attempt fails -> onRetrySuccess must NOT fire.
+  pending = createDeferred();
+  (retryClick as () => void)();
+  pending.reject(new Error('second failure'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(attempt, 2);
+  assert.equal(retrySuccesses, 0);
+
+  // Third attempt succeeds -> onRetrySuccess fires once.
+  const secondErrorTemplate = renderLazyOverlay(registry, 'modal', () => html`<div>Loaded</div>`, {
+    host,
+    onClose: () => {
+      closed += 1;
+    },
+    onRetrySuccess: () => {
+      retrySuccesses += 1;
+    },
+  });
+  const secondRetryClick = litBindings(secondErrorTemplate, '@click=')[3];
+  assert.equal(typeof secondRetryClick, 'function');
+  pending = createDeferred();
+  (secondRetryClick as () => void)();
+  pending.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(attempt, 3);
+  assert.equal(retrySuccesses, 1);
 });

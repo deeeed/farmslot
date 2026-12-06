@@ -140,6 +140,7 @@ export function createOwnerContentPrefetch(
           prefetcher.setTargets(targets);
         })
         .catch((error: unknown) => {
+          // Background prefetch is strictly an optimization; foreground review views fetch directly on demand.
           console.warn('[content-prefetch] failed to load review-history prefetcher:', error);
         });
     },

@@ -5,7 +5,11 @@ import { sourceObservationAge } from '@farmslot/protocol';
 import { COMMAND_CENTER_RELEASE_NOTES } from '../../build-info.js';
 import { isUpdateNoticeOpen } from '../../utils/notification-tray.js';
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
-import { renderLazyOverlay, renderLazyView } from '../shared/lazy-view-renderer.js';
+import {
+  type LazyViewLoader,
+  renderLazyOverlay,
+  renderLazyView,
+} from '../shared/lazy-view-renderer.js';
 import { heldDataIsSaved } from '../shared/resource-query-controller.js';
 
 import {
@@ -55,23 +59,33 @@ export function renderWhatsNewModal(host: AppShellHost) {
   );
 }
 
-export function openLazyPairingPanel(host: AppShellHost): void {
+function initializePairingIfOpen(host: AppShellHost): void {
+  if (!host.pairingOpen) return;
+  getLoadedPairingModule()?.openPairingPanel(host);
+}
+
+export function openLazyPairingPanel(
+  host: AppShellHost,
+  registry: LazyViewLoader<'pairing'> = shellLazyPanels,
+): void {
   const loaded = getLoadedPairingModule();
   if (loaded) {
     loaded.openPairingPanel(host);
     return;
   }
   host.pairingOpen = true;
-  void shellLazyPanels.load('pairing').then((ok) => {
-    if (!ok || !host.pairingOpen) return;
-    getLoadedPairingModule()?.openPairingPanel(host);
+  void registry.load('pairing').then((ok) => {
+    if (ok) initializePairingIfOpen(host);
   });
 }
 
-export function renderLazyPairingPanel(host: AppShellHost) {
+export function renderLazyPairingPanel(
+  host: AppShellHost,
+  registry: LazyViewLoader<'pairing'> = shellLazyPanels,
+) {
   if (!host.pairingOpen) return nothing;
   return renderLazyOverlay(
-    shellLazyPanels,
+    registry,
     'pairing',
     () => {
       const loaded = getLoadedPairingModule();
@@ -81,6 +95,7 @@ export function renderLazyPairingPanel(host: AppShellHost) {
       onClose: () => {
         host.pairingOpen = false;
       },
+      onRetrySuccess: () => initializePairingIfOpen(host),
     },
   );
 }

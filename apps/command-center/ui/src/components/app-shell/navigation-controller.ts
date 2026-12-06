@@ -93,6 +93,14 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     host.versionDetailsOpen = false;
     return;
   }
+  if (e.key === 'Escape' && host.pairingOpen) {
+    host.pairingOpen = false;
+    return;
+  }
+  if (e.key === 'Escape' && host.whatsNewOpen) {
+    host.whatsNewOpen = false;
+    return;
+  }
   if (e.key === 'Escape' && host.copilotOverlayOpen) {
     if (
       e.defaultPrevented ||

@@ -382,7 +382,6 @@ export class NotificationTrayPopover extends LitElement {
     return html`
       <section
         class="panel"
-        id="notification-panel"
         aria-label="Notifications"
         @keydown=${(event: KeyboardEvent) => {
           if (event.key === 'Escape') {

@@ -292,6 +292,25 @@ test('collectSlotFailingHealthChecks distinguishes active and keep-warm failures
     'device=sim:OFF',
     'devserver=OFF',
   ]);
+
+  // Verify unhealthy classification stays in lockstep with collectSlotFailingHealthChecks across non-probe blockers.
+  const repoBlocked = sampleSlot({ repoBlocker: 'dirty worktree' });
+  assert.equal(isSlotUnhealthy(repoBlocked), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(repoBlocked), ['repoBlocker present']);
+
+  const prConflicted = sampleSlot({
+    prHealth: {
+      pr: 77,
+      conflict: true,
+      ciPassed: 1,
+      ciFailed: 0,
+      ciPending: 0,
+      ciTotal: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  });
+  assert.equal(isSlotUnhealthy(prConflicted), true);
+  assert.deepEqual(collectSlotFailingHealthChecks(prConflicted), ['PR #77 merge conflict']);
 });
 
 test('buildSlotCopilotPrompt includes slot identity, repo/branch, and structured failing health checks', () => {

@@ -40,7 +40,10 @@ import {
 } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
-import { isMachineUnhealthy } from '../chat/copilot-handoff-health.js';
+import {
+  dispatchLazyMachineCopilotHandoff,
+  isMachineUnhealthy,
+} from '../chat/copilot-handoff-health.js';
 import {
   flowColor,
   flowLabel,
@@ -1008,19 +1011,9 @@ ${deployHint}"
     return targets;
   }
 
-  private async askCopilotAboutMachine(health: MachineHealth) {
+  private askCopilotAboutMachine(health: MachineHealth) {
     if (gateway.workspaceAccess !== 'farm') return;
-    const { buildMachineCopilotPrompt, dispatchCopilotPromptRequest } =
-      await import('../chat/copilot-handoff-prompts.js');
-    dispatchCopilotPromptRequest(this, {
-      prompt: buildMachineCopilotPrompt(health),
-      intent: 'diagnostic-readonly',
-      sourceSurface: 'fleet',
-      contextOverride: {
-        surfaceId: 'fleet',
-        affordances: ['fleet-machine-diagnosis', 'remediation-proposal'],
-      },
-    });
+    void dispatchLazyMachineCopilotHandoff(this, health);
   }
 
   private renderAskCopilotControls() {

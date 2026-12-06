@@ -108,6 +108,15 @@ export class NotificationTray extends LitElement {
     this.syncClock();
     if (focus) this.renderRoot.querySelector<HTMLButtonElement>('.bell')?.focus();
   };
+  private async focusPopoverClose(): Promise<void> {
+    if (!this.open) return;
+    await this.updateComplete;
+    const popover = this.renderRoot.querySelector<NotificationTrayPopover>(
+      'farm-notification-tray-popover',
+    );
+    await popover?.updateComplete;
+    popover?.focusCloseButton();
+  }
   private async toggle() {
     if (this.open) {
       this.close();
@@ -117,12 +126,7 @@ export class NotificationTray extends LitElement {
     this.syncClock();
     const loaded = await notificationTrayPopoverLazy.load('popover');
     if (!loaded || !this.open) return;
-    await this.updateComplete;
-    const popover = this.renderRoot.querySelector<NotificationTrayPopover>(
-      'farm-notification-tray-popover',
-    );
-    await popover?.updateComplete;
-    popover?.focusCloseButton();
+    await this.focusPopoverClose();
   }
   static styles = css`
     :host {
@@ -290,6 +294,7 @@ export class NotificationTray extends LitElement {
             'popover',
             () => html`
               <farm-notification-tray-popover
+                id="notification-panel"
                 .items=${this.items}
                 .activity=${this.activity}
                 .unreadCount=${this.unreadCount}
@@ -304,7 +309,11 @@ export class NotificationTray extends LitElement {
                 <slot name="update" slot="update"></slot>
               </farm-notification-tray-popover>
             `,
-            { host: this, onClose: () => this.close() },
+            {
+              host: this,
+              onClose: () => this.close(),
+              onRetrySuccess: () => void this.focusPopoverClose(),
+            },
           )
         : nothing}
     `;
