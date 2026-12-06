@@ -1,5 +1,5 @@
 ---
-# GENERATED from packages/protocol/src/contracts/runs.ts; run generate:contracts, do not edit.
+# GENERATED from packages/protocol/src/contracts/runs/status.ts; run generate:contracts, do not edit.
 title: Run states and the gate
 ---
 

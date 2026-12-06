@@ -325,7 +325,6 @@
     "packages/protocol/src/contracts/evals.ts": 1147,
     "packages/protocol/src/contracts/gate-park.ts": 620,
     "packages/protocol/src/contracts/resource-posture.ts": 597,
-    "packages/protocol/src/contracts/runs.ts": 4383,
     "packages/protocol/src/contracts/runtime-capabilities.ts": 525,
     "packages/protocol/src/interactive-cards.ts": 1950,
     "packages/protocol/src/node/farm-paths.ts": 737,
