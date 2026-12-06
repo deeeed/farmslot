@@ -2,7 +2,6 @@ import { html as diff2html } from 'diff2html';
 import { ColorSchemeType } from 'diff2html/lib-esm/types';
 import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import type { ImprovementFileChange, LLMConfigGetResult } from '@farmslot/protocol';
 import { Methods } from '@farmslot/protocol';
@@ -13,6 +12,7 @@ import 'diff2html/bundles/css/diff2html.min.css';
 import { ResourceQueryController } from '../components/shared/resource-query-controller.js';
 import { gateway } from '../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../styles/theme-tokens.js';
+import { renderSafeHtml } from '../utils/safe-html.js';
 import { adoptDocumentCss } from '../utils/shadow-css.js';
 
 // ─── Mock data for standalone testing ───
@@ -496,7 +496,7 @@ Respond with JSON:
           (c) => html`
             <div class="imp-diff-file">
               <div class="imp-diff-file-header">${c.filePath}</div>
-              ${unsafeHTML(this._renderDiff(c))}
+              ${renderSafeHtml(this._renderDiff(c))}
             </div>
           `,
         )}

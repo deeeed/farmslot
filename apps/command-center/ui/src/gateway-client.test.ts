@@ -2494,3 +2494,98 @@ test('desktop pending no-credential handoff completes cleanly against a solo gat
   );
   assert.equal(savedPayloads[0].token, undefined);
 });
+
+test('syncBrowserHttpAuthCookie never writes plaintext passwords or person session tokens to document.cookie', async (t) => {
+  installFakeGateway(t);
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: {
+      protocol: 'http:',
+      host: 'localhost:7777',
+      hostname: 'localhost',
+      origin: 'http://localhost:7777',
+      hash: '',
+    },
+  });
+  const { syncBrowserHttpAuthCookie } = await import('./gateway-client.js');
+
+  const writes: string[] = [];
+  Object.defineProperty(document, 'cookie', {
+    configurable: true,
+    get: () => writes.join('; '),
+    set: (value: string) => {
+      writes.push(value);
+    },
+  });
+
+  // Plaintext password must never be written; legacy password and auth cookies are actively cleared.
+  syncBrowserHttpAuthCookie({ password: 'my-secret-password' }, 'ws://localhost:7777/ws');
+  assert.equal(
+    writes.some((entry) => entry.includes('my-secret-password')),
+    false,
+    'plaintext password must never be written to document.cookie',
+  );
+  assert.ok(
+    writes.some((entry) =>
+      entry.startsWith('farmslot_gateway_password=; Path=/; SameSite=Strict; Max-Age=0'),
+    ),
+  );
+  assert.ok(
+    writes.some((entry) =>
+      entry.startsWith('farmslot_gateway_credential=; Path=/; SameSite=Strict; Max-Age=0'),
+    ),
+  );
+
+  // Person session access tokens (`fsa_*`) must never be written to cookies.
+  writes.length = 0;
+  const fsaToken = `fsa_${'a'.repeat(32)}_${'b'.repeat(43)}`;
+  syncBrowserHttpAuthCookie({ token: fsaToken }, 'ws://localhost:7777/ws');
+  assert.equal(
+    writes.some((entry) => entry.includes(fsaToken)),
+    false,
+    'person session access token must never be written to document.cookie',
+  );
+
+  // Cross-origin gateway URL must not write cookies.
+  writes.length = 0;
+  syncBrowserHttpAuthCookie({ token: 'service-token-123' }, 'ws://other-host.local:7777/ws');
+  assert.equal(
+    writes.some((entry) => entry.includes('service-token-123')),
+    false,
+    'cross-origin gateway must not write credential cookie',
+  );
+
+  // Non-person service token on same origin writes a session-scoped SameSite=Strict cookie (no 30-day Max-Age).
+  writes.length = 0;
+  syncBrowserHttpAuthCookie({ token: 'service-token-123' }, 'ws://localhost:7777/ws');
+  const setCookie = writes.find((entry) =>
+    entry.startsWith('farmslot_gateway_credential=service-token-123'),
+  );
+  assert.ok(setCookie, 'expected session-scoped cookie for same-origin service token');
+  assert.match(setCookie, /SameSite=Strict/);
+  assert.doesNotMatch(
+    setCookie,
+    /Max-Age=/i,
+    'credential cookie must be session-scoped without Max-Age',
+  );
+
+  // Over HTTPS, same-origin service token cookie includes the Secure flag.
+  writes.length = 0;
+  Object.defineProperty(globalThis, 'location', {
+    configurable: true,
+    value: {
+      protocol: 'https:',
+      host: 'gateway.example',
+      hostname: 'gateway.example',
+      origin: 'https://gateway.example',
+      hash: '',
+    },
+  });
+  syncBrowserHttpAuthCookie({ token: 'service-token-tls' }, 'wss://gateway.example/ws');
+  const secureCookie = writes.find((entry) =>
+    entry.startsWith('farmslot_gateway_credential=service-token-tls'),
+  );
+  assert.ok(secureCookie, 'expected session-scoped cookie for same-origin HTTPS service token');
+  assert.match(secureCookie, /SameSite=Strict; Secure$/);
+  assert.doesNotMatch(secureCookie, /Max-Age=/i);
+});

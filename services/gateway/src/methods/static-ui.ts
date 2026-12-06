@@ -18,7 +18,6 @@ import { farmslotRoot } from '../core/index.js';
 import { mimeForPath } from './filesystem/range-serving.js';
 
 const UI_DIST = resolve(farmslotRoot(), 'apps', 'command-center', 'ui', 'dist');
-const INDEX_HTML = join(UI_DIST, 'index.html');
 
 export const UI_BUNDLE_MANIFEST_PATH = '/api/ui-bundle/manifest';
 export const UI_BUNDLE_FILES_PREFIX = '/api/ui-bundle/files/';
@@ -426,12 +425,26 @@ export async function serveUiBundleRoute(
 }
 
 /**
+ * Baseline CSP for the gateway-served Command Center SPA.
+ * Matches Desktop's script/style/worker/media posture while allowing Drops iframes
+ * and WebSocket/HTTP gateway connections without blocking Monaco workers or Vite assets.
+ */
+export const STATIC_UI_CSP =
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http: https:; img-src 'self' data: blob: http: https:; media-src 'self' blob: http: https:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' http: https:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+/**
  * Serve a GET request from the built UI bundle. Returns false (caller 404s) when
  * no bundle exists. With a bundle present, real files are served directly and any
  * other path falls back to index.html so the SPA's client-side routes resolve.
  */
-export function serveStaticUi(req: IncomingMessage, res: ServerResponse): boolean {
-  if (!existsSync(INDEX_HTML)) return false;
+export function serveStaticUi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  options?: { uiDistDir?: string },
+): boolean {
+  const uiDistDir = options?.uiDistDir ?? UI_DIST;
+  const indexHtml = join(uiDistDir, 'index.html');
+  if (!existsSync(indexHtml)) return false;
 
   let requestPath: string;
   try {
@@ -441,17 +454,21 @@ export function serveStaticUi(req: IncomingMessage, res: ServerResponse): boolea
     return false;
   }
 
-  const candidate = normalize(join(UI_DIST, requestPath));
-  // Reject path traversal: the resolved file must stay inside UI_DIST.
-  const inside = candidate === UI_DIST || candidate.startsWith(UI_DIST + sep);
+  const candidate = normalize(join(uiDistDir, requestPath));
+  // Reject path traversal: the resolved file must stay inside uiDistDir.
+  const inside = candidate === uiDistDir || candidate.startsWith(uiDistDir + sep);
   const isFile = inside && existsSync(candidate) && statSync(candidate).isFile();
-  const target = isFile ? candidate : INDEX_HTML;
+  const target = isFile ? candidate : indexHtml;
 
   // Vite fingerprints asset filenames (immutable); index.html must revalidate so
   // a fresh build is picked up on the next load.
+  const isDocument = target === indexHtml;
   res.writeHead(200, {
     'Content-Type': mimeForPath(target),
-    'Cache-Control': target === INDEX_HTML ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'Cache-Control': isDocument ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...(isDocument ? { 'Content-Security-Policy': STATIC_UI_CSP } : {}),
   });
   const stream = createReadStream(target);
   stream.on('error', (err) => {

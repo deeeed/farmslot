@@ -22,7 +22,7 @@ Checks prerequisites, sets up `~/farmslot/`, and ends with a green `farmslot doc
 
 ## What it does
 
-Manages a pool of machines (local or remote), each with one or more **slots** — isolated environments where an AI coding agent runs a task autonomously. Handles the full lifecycle: prepare, dispatch, monitor, recycle.
+Manages a pool of machines (local or remote), each with one or more **slots** — isolated environments where an AI coding agent runs a task autonomously. Handles the full lifecycle: prepare, dispatch, monitor, recycle. See [ARCHITECTURE.md](ARCHITECTURE.md) for the system topology and layer boundaries, and [CODE_QUALITY.md](CODE_QUALITY.md) for the deterministic quality gates.
 
 ```
 farmslot/
@@ -73,6 +73,8 @@ farmslot up            # detects the cert, serves wss:// on :7778, and hands the
 
 ## Learn more
 
+- [Architecture overview](ARCHITECTURE.md) — system topology, monorepo layer DAG, and core invariants
+- [Code quality standard](CODE_QUALITY.md) — 2-layer deterministic quality gates, workflows, and engineering rules
 - [Documentation website](https://farmslot.io)
 - [What is Farmslot?](https://farmslot.io/docs/intro)
 - [Adoption path](https://farmslot.io/docs/guides/adoption-path)

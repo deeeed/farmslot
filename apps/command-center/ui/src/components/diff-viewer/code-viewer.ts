@@ -576,15 +576,19 @@ export class CodeViewer extends LitElement {
     // Header — always visible, acts as collapse/expand toggle
     const header = document.createElement('div');
     header.className = 'cv-tw-header';
-    header.innerHTML = `
-      <span class="cv-tw-toggle">${collapsed ? '\u25B8' : '\u25BE'}</span>
-      <span class="cv-tw-author">${this._esc(first.author)}</span>
-      ${thread.resolved ? '<span class="cv-tw-badge resolved">resolved</span>' : ''}
-      ${thread.outdated ? '<span class="cv-tw-badge outdated">outdated</span>' : ''}
-      ${collapsed && replyCount > 0 ? `<span class="cv-tw-reply-count">${replyCount + 1} comments</span>` : ''}
-      ${collapsed ? `<span class="cv-tw-collapsed-preview">${this._esc(this._truncate(first.body, 60))}</span>` : ''}
-      <span class="cv-tw-time">${this._timeAgo(first.createdAt)}</span>
-    `;
+    header.append(
+      this._createSpan('cv-tw-toggle', collapsed ? '\u25B8' : '\u25BE'),
+      this._createSpan('cv-tw-author', first.author),
+    );
+    if (thread.resolved) header.append(this._createSpan('cv-tw-badge resolved', 'resolved'));
+    if (thread.outdated) header.append(this._createSpan('cv-tw-badge outdated', 'outdated'));
+    if (collapsed && replyCount > 0) {
+      header.append(this._createSpan('cv-tw-reply-count', `${replyCount + 1} comments`));
+    }
+    if (collapsed) {
+      header.append(this._createSpan('cv-tw-collapsed-preview', this._truncate(first.body, 60)));
+    }
+    header.append(this._createSpan('cv-tw-time', this._timeAgo(first.createdAt)));
     header.style.cursor = 'pointer';
     header.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -607,18 +611,26 @@ export class CodeViewer extends LitElement {
       for (const c of thread.comments.slice(1)) {
         const commentEl = document.createElement('div');
         commentEl.className = 'cv-tw-comment';
-        commentEl.innerHTML = `
-          <div class="cv-tw-header">
-            <span class="cv-tw-author">${this._esc(c.author)}</span>
-            <span class="cv-tw-time">${this._timeAgo(c.createdAt)}</span>
-          </div>
-        `;
+        const replyHeader = document.createElement('div');
+        replyHeader.className = 'cv-tw-header';
+        replyHeader.append(
+          this._createSpan('cv-tw-author', c.author),
+          this._createSpan('cv-tw-time', this._timeAgo(c.createdAt)),
+        );
+        commentEl.appendChild(replyHeader);
         commentEl.appendChild(this._createCommentBody(c.body));
         widget.appendChild(commentEl);
       }
     }
 
     return widget;
+  }
+
+  private _createSpan(className: string, text: string): HTMLSpanElement {
+    const span = document.createElement('span');
+    span.className = className;
+    span.textContent = text;
+    return span;
   }
 
   private _createCommentBody(markdown: string): HTMLElement {
@@ -631,10 +643,6 @@ export class CodeViewer extends LitElement {
   private _disposeCommentBodies(): void {
     for (const body of this._commentBodies) body.setConnected(false);
     this._commentBodies = [];
-  }
-
-  private _esc(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
   private _truncate(s: string, max: number): string {

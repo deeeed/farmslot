@@ -1,21 +1,16 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import type { TaskSchema, TaskSchemaPhase } from '@farmslot/protocol';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 
-function escapeHtml(text: string): string {
+function renderHighlightedPlaceholders(text: string) {
   return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function highlightPlaceholders(text: string): string {
-  return escapeHtml(text).replace(/\{\{(\w+)\}\}/g, '<span class="placeholder">{{$1}}</span>');
+    .split(/(\{\{\w+\}\})/g)
+    .map((part) =>
+      /^\{\{\w+\}\}$/.test(part) ? html`<span class="placeholder">${part}</span>` : part,
+    );
 }
 
 @customElement('template-schema')
@@ -165,7 +160,7 @@ export class TemplateSchema extends LitElement {
                     <div class="step">
                       <span class="step-index">${step.index}</span>
                       <span class="step-icon">○</span>
-                      <span class="step-name">${unsafeHTML(highlightPlaceholders(step.name))}</span>
+                      <span class="step-name">${renderHighlightedPlaceholders(step.name)}</span>
                     </div>
                   `,
                 )}

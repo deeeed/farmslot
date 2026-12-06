@@ -1,7 +1,6 @@
 import { noChange, nothing } from 'lit';
 import { AsyncDirective } from 'lit/async-directive.js';
 import { directive, type Part, PartType } from 'lit/directive.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 
 import {
   CLIP_GRANT_PARAM,
@@ -22,6 +21,7 @@ import {
   gatewayHttpOrigin,
   sameOriginGatewayHttpUrl,
 } from '../../utils/gateway-origin.js';
+import { renderSafeHtml } from '../../utils/safe-html.js';
 
 const MAX_HELD_MEDIA_URLS = 2000;
 const heldMediaIds = new Map<string, string>();
@@ -286,7 +286,7 @@ export class GatewayMedia extends AsyncDirective {
   private abort: AbortController | undefined;
   private media: LoadedGatewayMedia | undefined;
   private video?: HTMLVideoElement;
-  private initial: ReturnType<typeof unsafeHTML> | typeof nothing = nothing;
+  private initial: ReturnType<typeof renderSafeHtml> | typeof nothing = nothing;
 
   override update(part: Part, [url, format, onError]: Parameters<GatewayMedia['render']>) {
     this.video =
@@ -474,7 +474,9 @@ export class GatewayMedia extends AsyncDirective {
   }
 
   private value(content: string, format: GatewayMediaFormat) {
-    return format === 'html' ? unsafeHTML(content) : content;
+    return format === 'html'
+      ? renderSafeHtml(content, { allowBlobUrls: true, allowTargetAttr: true })
+      : content;
   }
 
   private async loadDocument(html: string) {
@@ -483,7 +485,12 @@ export class GatewayMedia extends AsyncDirective {
     // Own partially loaded blobs before awaiting the rest of the document.
     this.media = media;
     const loaded = document.html(html);
-    if (document.initialHtml) this.initial = unsafeHTML(document.initialHtml);
+    if (document.initialHtml) {
+      this.initial = renderSafeHtml(document.initialHtml, {
+        allowBlobUrls: true,
+        allowTargetAttr: true,
+      });
+    }
     media.url = await loaded;
     return media;
   }
