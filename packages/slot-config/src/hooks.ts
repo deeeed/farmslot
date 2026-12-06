@@ -16,12 +16,9 @@ import { literalReplacement } from '@farmslot/protocol/scripts/literal-replaceme
 // same rule; re-exported here for the gateway's existing imports.
 export { assertNoUnknownPlaceholders, collectPlaceholderTokens };
 
-import {
-  type ProjectVars,
-  type RawProjectJson,
-  reportedFarmPaths,
-  type SlotVars,
-} from './config.js';
+import { reportedFarmPaths } from './config/paths.js';
+import type { SlotVars } from './config/pool-types.js';
+import type { ProjectVars, RawProjectJson } from './config/project-types.js';
 import { currentProjectSources, expandSourceBindings } from './source-binding.js';
 
 const localHostname = os.hostname().replace(/\.local$/, '');
