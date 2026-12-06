@@ -624,7 +624,6 @@
     "services/gateway/src/runners/native/worker-recovery.ts": 671,
     "services/gateway/src/runners/native/worker.ts": 1310,
     "services/gateway/src/runners/observability-files.ts": 600,
-    "services/gateway/src/runners/registry.ts": 4878,
     "services/gateway/src/runners/review-tmux.ts": 564,
     "services/gateway/src/runners/session-archive.ts": 616,
     "services/gateway/src/runners/session-lifecycle.ts": 1329,

@@ -174,7 +174,6 @@
     "services/gateway/src/run-engine/worker-exit-evidence.ts:empty-catch-block": 1,
     "services/gateway/src/runners/observability-files.ts:empty-catch-block": 1,
     "services/gateway/src/runners/provider-accounts.ts:empty-catch-block": 1,
-    "services/gateway/src/runners/registry.ts:empty-catch-block": 1,
     "services/gateway/src/runners/runner-auth.ts:empty-catch-block": 1,
     "services/gateway/src/runners/session-archive.ts:bare-catch-noop": 1,
     "services/gateway/src/runs/analytics.ts:bare-catch-noop": 1,
