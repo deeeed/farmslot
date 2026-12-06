@@ -526,12 +526,12 @@
       "complexity": 31
     },
     "apps/command-center/ui/src/components/runs/run-detail-posture-gate-renderers.ts::renderRunPostureGateChoices": {
-      "lines": 153,
+      "lines": 150,
       "complexity": 16
     },
     "apps/command-center/ui/src/components/runs/run-detail-posture-renderers.ts::renderRunPostureSummary": {
-      "lines": 190,
-      "complexity": 25
+      "lines": 174,
+      "complexity": 22
     },
     "apps/command-center/ui/src/components/runs/run-detail-renderers.ts::renderRunDetailHeader": {
       "lines": 226,
@@ -1138,20 +1138,44 @@
       "complexity": 11
     },
     "apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx::DecisionDetailScreen": {
-      "lines": 1889,
-      "complexity": 174
+      "lines": 268,
+      "complexity": 31
     },
-    "apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx::DecisionDetailScreen.cb:useCallback#5": {
-      "lines": 181,
+    "apps/companion/src/features/decision-workspace/components/DecisionActionsSection.tsx::DecisionActionsSection": {
+      "lines": 211,
+      "complexity": 22
+    },
+    "apps/companion/src/features/decision-workspace/components/DecisionWorkspaceCockpit.tsx::DecisionWorkspaceCockpit": {
+      "lines": 348,
+      "complexity": 39
+    },
+    "apps/companion/src/features/decision-workspace/use-decision-actions.ts::useDecisionActions": {
+      "lines": 356,
+      "complexity": 1
+    },
+    "apps/companion/src/features/decision-workspace/use-decision-actions.ts::useDecisionActions.cb:useCallback#5": {
+      "lines": 153,
       "complexity": 28
     },
-    "apps/companion/src/features/decision-workspace/components/decision-workspace-panels.tsx::DecisionFocusedArtifactCard": {
-      "lines": 127,
-      "complexity": 18
+    "apps/companion/src/features/decision-workspace/use-decision-media-viewers.ts::useDecisionMediaViewers": {
+      "lines": 190,
+      "complexity": 2
     },
-    "apps/companion/src/features/decision-workspace/components/decision-workspace-panels.tsx::DecisionWorkspaceCockpit": {
-      "lines": 449,
-      "complexity": 45
+    "apps/companion/src/features/decision-workspace/use-decision-navigation.ts::useDecisionNavigation": {
+      "lines": 302,
+      "complexity": 1
+    },
+    "apps/companion/src/features/decision-workspace/use-decision-panel-navigation.ts::useDecisionPanelNavigation": {
+      "lines": 282,
+      "complexity": 1
+    },
+    "apps/companion/src/features/decision-workspace/use-decision-posture-gate.ts::useDecisionPostureGate": {
+      "lines": 140,
+      "complexity": 1
+    },
+    "apps/companion/src/features/decision-workspace/use-decision-workspace-controller.ts::useDecisionWorkspaceController": {
+      "lines": 364,
+      "complexity": 37
     },
     "apps/companion/src/features/diff/RunDiffScreen.tsx::DiffViewerScreen": {
       "lines": 465,

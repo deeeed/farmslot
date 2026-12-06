@@ -31,26 +31,6 @@
       "blocks": 1,
       "maxLines": 31,
       "totalLines": 31
-    },
-    "apps/companion/src/lib/run-posture-gate.ts::apps/command-center/ui/src/components/runs/run-detail-posture-gate-renderers.ts": {
-      "blocks": 1,
-      "maxLines": 26,
-      "totalLines": 26
-    },
-    "apps/companion/src/t3/shared/fileLinks.ts::apps/command-center/ui/src/utils/t3/fileLinks.ts": {
-      "blocks": 1,
-      "maxLines": 105,
-      "totalLines": 105
-    },
-    "apps/companion/src/t3/shared/markdownLinks.ts::apps/command-center/ui/src/utils/t3/markdownLinks.ts": {
-      "blocks": 2,
-      "maxLines": 167,
-      "totalLines": 244
-    },
-    "apps/companion/src/t3/shared/path.ts::apps/command-center/ui/src/utils/t3/path.ts": {
-      "blocks": 1,
-      "maxLines": 36,
-      "totalLines": 36
     }
   }
 }
