@@ -30,7 +30,6 @@ import {
   resourceQuery,
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
-import { nativeWorkerTabs } from '@farmslot/review-dispatch';
 
 import './terminal-view.js';
 import '../chat/native-session-view.js';
@@ -55,6 +54,7 @@ import { hashParams, parseHashRoute } from '../../utils/url-state.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import { resolveSplitViewContextSelection } from './split-view-context-model.js';
 import {
   encodeNativePaneKey,
   encodeNativePaneUrlEntry,
@@ -1724,22 +1724,22 @@ export class TerminalSplitView extends LitElement {
 
   private _renderContextTerminal(runId: string, slotId = '') {
     const key = `${slotId}/${runId}`;
-    const run = this._runs.find((candidate) => candidate.id === runId);
-    const contexts = run?.agentContexts ?? [];
-    const contextId =
-      this._selectedContexts[key] ??
-      (hashParams().get('run') === runId ? (hashParams().get('contextId') ?? '') : '');
-    const tabs = nativeWorkerTabs(contexts, slotId || undefined);
-    const nativeWorker = tabs.find((tab) => tab.target.contextId === contextId)?.target;
-    const context = contexts.find((candidate) => candidate.id === contextId);
+    const sel = resolveSplitViewContextSelection({
+      contexts: this._runs.find((c) => c.id === runId)?.agentContexts ?? [],
+      slots: getState().fleet?.slots,
+      runId,
+      slotId: slotId || undefined,
+      selectedContextId: this._selectedContexts[key],
+      hashContextId: hashParams().get('run') === runId ? (hashParams().get('contextId') ?? '') : '',
+    });
     return html`<terminal-view
       .slotId=${slotId}
       .runId=${runId}
-      .contextId=${nativeWorker ? '' : contextId}
-      .role=${nativeWorker ? '' : (context?.role ?? '')}
-      .nativeWorkers=${tabs}
-      .nativeWorker=${nativeWorker}
-      .bareSession=${this._selectedContexts[key] === ''}
+      .contextId=${sel.contextId}
+      .role=${sel.role}
+      .nativeWorkers=${sel.tabs}
+      .nativeWorker=${sel.nativeWorker}
+      .bareSession=${sel.bareSession}
       @native-context-selected=${(event: CustomEvent<{ contextId: string | null }>) => {
         this._selectedContexts = { ...this._selectedContexts, [key]: event.detail.contextId ?? '' };
       }}
