@@ -73,6 +73,7 @@ import {
   tmuxWorkerWatchEntryTitle,
 } from '../../lib/tmux-workers';
 import { useConnectionStore } from '../../store/connection';
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
@@ -701,27 +702,28 @@ function WorkersScreen() {
       }),
     [fleetSlots, orchestratorWatchlistItems, rawNativeSessions, runs],
   );
-  const items = useMemo(
-    (): SessionListItem[] =>
-      buildSessionListItems({
-        transportFilter,
-        copilotCard,
-        nativeSessions,
-        closedNativeCount: closedNativeSessions.length,
-        orchestratorWatchItems: resolvedOrchestratorWatchItems,
-        watchEntries,
-        workerRows,
-      }),
-    [
-      closedNativeSessions.length,
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
+  const items = useMemo((): SessionListItem[] => {
+    const built = buildSessionListItems({
+      transportFilter,
       copilotCard,
       nativeSessions,
-      resolvedOrchestratorWatchItems,
-      transportFilter,
+      closedNativeCount: closedNativeSessions.length,
+      orchestratorWatchItems: resolvedOrchestratorWatchItems,
       watchEntries,
       workerRows,
-    ],
-  );
+    });
+    return copilotEnabled ? built : built.filter((item) => item.type !== 'copilot-pinned');
+  }, [
+    closedNativeSessions.length,
+    copilotCard,
+    copilotEnabled,
+    nativeSessions,
+    resolvedOrchestratorWatchItems,
+    transportFilter,
+    watchEntries,
+    workerRows,
+  ]);
 
   const openCopilot = useCallback(() => {
     router.push(copilotCard.pathname);

@@ -43,6 +43,7 @@ import {
   VOICE_DICTATION_ENGINE_STORAGE_KEY,
   type VoiceDictationEngine,
 } from '../../features/native-conversation/gateway-voice-dictation';
+import { FeaturesSettingsSection } from '../../features/settings/components/FeaturesSettingsSection';
 import { GatewayPairingScanner } from '../../features/settings/components/GatewayPairingScanner';
 import { GatewaySettingsSheetBody } from '../../features/settings/components/GatewaySettingsSheetBody';
 import { SystemSettingsSheetBody } from '../../features/settings/components/SystemSettingsSheetBody';
@@ -1122,6 +1123,8 @@ function SettingsScreen() {
             />
           </SettingsInlineBlock>
         </SettingsRowGroup>
+
+        <FeaturesSettingsSection />
 
         <SettingsRowGroup title="Workspace & System">
           <SettingsActionRow

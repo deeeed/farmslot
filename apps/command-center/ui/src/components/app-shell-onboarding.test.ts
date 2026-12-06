@@ -85,10 +85,16 @@ mock.module('../state.js', {
     subscribe: () => () => undefined,
   },
 });
-mock.module('../utils/alpha-features.js', {
+mock.module('../utils/feature-flags.js', {
   namedExports: {
-    ALPHA_FEATURES_CHANGED: 'alpha-features-changed',
-    getAlphaFeaturesEnabled: () => false,
+    FEATURE_FLAGS_CHANGED: 'farmslot-feature-flags-changed',
+    getFeatureFlags: () => ({
+      copilot: true,
+      copilotOverlay: true,
+      devices: true,
+      drops: true,
+      alphaFeatures: false,
+    }),
   },
 });
 mock.module('../utils/pinned-slots.js', {

@@ -1,4 +1,6 @@
 import {
+  defaultFeatureFlags,
+  type FeatureFlagsMap,
   isTerminalRunStatus,
   type RunListRow,
   type SlotStatus,
@@ -6,6 +8,7 @@ import {
 } from '@farmslot/protocol';
 
 import {
+  isShellRouteEnabled,
   SHELL_NAV_ITEMS,
   type ShellRoute,
   sidebarRunRoute,
@@ -32,7 +35,8 @@ export interface CommandPaletteItem {
 
 export interface CommandPaletteBuildInput {
   route: ShellRoute;
-  alphaEnabled: boolean;
+  alphaEnabled?: boolean;
+  featureFlags?: Readonly<FeatureFlagsMap>;
   runs: readonly Pick<
     RunListRow,
     'id' | 'status' | 'project' | 'ticketOrPr' | 'summary' | 'branch' | 'slotId' | 'steps'
@@ -142,20 +146,27 @@ function runPriority(status: string): number {
  */
 export function buildCommandPaletteItems(input: CommandPaletteBuildInput): CommandPaletteItem[] {
   const items: CommandPaletteItem[] = [];
+  const flags: FeatureFlagsMap = input.featureFlags
+    ? { ...input.featureFlags }
+    : { ...defaultFeatureFlags(), alphaFeatures: Boolean(input.alphaEnabled) };
 
   // 1. Quick Actions
   items.push(
-    {
-      id: 'action:open-copilot',
-      category: 'Quick Actions',
-      title: 'Open Co-Pilot',
-      subtitle: 'Jump directly to the farm Co-Pilot conversation',
-      icon: '✦',
-      keywords: ['copilot', 'co-pilot', 'chat', 'assistant', 'agent', 'quick'],
-      href: '#copilot?copilotTarget=copilot',
-      actionId: 'open-copilot',
-    },
-    ...(input.route !== 'copilot' && input.route !== 'onboarding'
+    ...(flags.copilot
+      ? [
+          {
+            id: 'action:open-copilot',
+            category: 'Quick Actions' as const,
+            title: 'Open Co-Pilot',
+            subtitle: 'Jump directly to the farm Co-Pilot conversation',
+            icon: '✦',
+            keywords: ['copilot', 'co-pilot', 'chat', 'assistant', 'agent', 'quick'],
+            href: '#copilot?copilotTarget=copilot',
+            actionId: 'open-copilot' as const,
+          },
+        ]
+      : []),
+    ...(flags.copilotOverlay && input.route !== 'copilot' && input.route !== 'onboarding'
       ? [
           {
             id: 'action:toggle-copilot-overlay',
@@ -180,26 +191,30 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
       href: '#plan',
       actionId: 'open-afk',
     },
-    {
-      id: 'action:open-drops',
-      category: 'Quick Actions',
-      title: 'Go to Drops',
-      subtitle: 'Browse shared drops, live HTML boards, links, and snippets',
-      icon: '[]',
-      keywords: [
-        'drops',
-        'drop',
-        'clipboard',
-        'clip',
-        'artifacts',
-        'boards',
-        'paste',
-        'notes',
-        'quick',
-      ],
-      href: '#drops',
-      actionId: 'open-drops',
-    },
+    ...(flags.drops
+      ? [
+          {
+            id: 'action:open-drops',
+            category: 'Quick Actions' as const,
+            title: 'Go to Drops',
+            subtitle: 'Browse shared drops, live HTML boards, links, and snippets',
+            icon: '[]',
+            keywords: [
+              'drops',
+              'drop',
+              'clipboard',
+              'clip',
+              'artifacts',
+              'boards',
+              'paste',
+              'notes',
+              'quick',
+            ],
+            href: '#drops',
+            actionId: 'open-drops' as const,
+          },
+        ]
+      : []),
     {
       id: 'action:open-config',
       category: 'Quick Actions',
@@ -215,7 +230,7 @@ export function buildCommandPaletteItems(input: CommandPaletteBuildInput): Comma
   // 2. Navigation
   for (const nav of SHELL_NAV_ITEMS) {
     if (nav.route === 'onboarding' && input.connection === 'connected') continue;
-    if (nav.maturity === 'alpha' && !input.alphaEnabled) continue;
+    if (!isShellRouteEnabled(nav.route, flags)) continue;
 
     let badge: string | undefined;
     let badgeTone: CommandPaletteBadgeTone | undefined;

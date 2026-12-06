@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { withViewState } from '../../components/view-state';
 import { CopilotScreen } from '../../features/copilot/CopilotScreen';
@@ -6,8 +6,9 @@ import { useCopilotController } from '../../features/copilot/use-copilot-control
 import { useCopilotHandoffDraft } from '../../features/copilot/use-copilot-handoff';
 import { firstRouteParam } from '../../lib/tmux-workers';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 
-function CopilotRoute() {
+function CopilotRouteContent() {
   const router = useRouter();
   const { draft, handoffId } = useLocalSearchParams<{
     draft?: string | string[];
@@ -40,6 +41,14 @@ function CopilotRoute() {
       openRun={(run) => router.push({ pathname: '/run/[id]', params: { id: run.id } })}
     />
   );
+}
+
+function CopilotRoute() {
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
+  if (!copilotEnabled) {
+    return <Redirect href="/(tabs)/runs" />;
+  }
+  return <CopilotRouteContent />;
 }
 
 export default withViewState(CopilotRoute);

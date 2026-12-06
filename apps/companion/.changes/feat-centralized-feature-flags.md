@@ -1,0 +1,1 @@
+- Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Drops`) into Companion via a persisted Zustand store (`farmslot:feature-flags:v1`) with Settings switches and reset-to-defaults, hiding disabled tabs/surfaces and falling back to a lightweight Compact Quick Actions sheet when Co-Pilot Overlay is disabled.

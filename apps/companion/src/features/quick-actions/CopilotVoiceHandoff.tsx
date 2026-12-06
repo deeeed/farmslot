@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
+import { useFeatureFlagsStore } from '../../store/feature-flags';
 import { useCopilotController } from '../copilot/use-copilot-controller';
 
 import { useQuickActions } from './quick-actions-context';
@@ -15,13 +16,14 @@ export function CopilotVoiceHandoff({
   scope: string;
   done(): void;
 }) {
+  const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const { viewModel } = useCopilotController();
   const actions = useQuickActions();
   const router = useRouter();
   const handled = useRef(false);
   useEffect(() => {
     if (handled.current) return;
-    if (actions.scope !== scope) {
+    if (!copilotEnabled || actions.scope !== scope) {
       handled.current = true;
       done();
       return;
@@ -46,6 +48,6 @@ export function CopilotVoiceHandoff({
         : { pathname: '/(tabs)/copilot', params: { draft: context } },
     );
     done();
-  }, [actions, context, done, router, scope, viewModel]);
+  }, [actions, context, copilotEnabled, done, router, scope, viewModel]);
   return null;
 }

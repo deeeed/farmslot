@@ -34,6 +34,7 @@ let mockBadgeCounts: TabBadgeCounts = { reviewBadgeCount: 0, planBadgeCount: 0 }
 let access: WorkspaceAccess = 'farm';
 let mockFilters = { projects: [] as string[], machines: [] as string[] };
 let mockUpdateStatus: AppUpdateStatus = 'idle';
+let mockCopilotEnabled = true;
 
 function Tabs({ children }: { children?: ReactNode }) {
   return React.createElement(React.Fragment, null, children);
@@ -109,6 +110,30 @@ mock.module('../store/filters', {
     ) => selector({ filters: mockFilters }),
   },
 });
+mock.module('../store/feature-flags', {
+  namedExports: {
+    useFeatureFlagsStore: <T>(
+      selector: (state: {
+        flags: {
+          copilot: boolean;
+          copilotOverlay: boolean;
+          devices: boolean;
+          drops: boolean;
+          alphaFeatures: boolean;
+        };
+      }) => T,
+    ) =>
+      selector({
+        flags: {
+          copilot: mockCopilotEnabled,
+          copilotOverlay: mockCopilotEnabled,
+          devices: true,
+          drops: true,
+          alphaFeatures: false,
+        },
+      }),
+  },
+});
 
 async function layoutScreens(
   nextAccess: WorkspaceAccess,
@@ -116,12 +141,14 @@ async function layoutScreens(
     counts?: TabBadgeCounts;
     filters?: { projects: string[]; machines: string[] };
     updateStatus?: AppUpdateStatus;
+    copilotEnabled?: boolean;
   },
 ) {
   access = nextAccess;
   mockBadgeCounts = options?.counts ?? { reviewBadgeCount: 0, planBadgeCount: 0 };
   mockFilters = options?.filters ?? { projects: [], machines: [] };
   mockUpdateStatus = options?.updateStatus ?? 'idle';
+  mockCopilotEnabled = options?.copilotEnabled ?? true;
   capturedScreens = new Map();
   lastBadgeInput = null;
   const { default: TabLayout } = await import('../app/(tabs)/_layout');
@@ -206,4 +233,10 @@ test('Settings tab displays OTA update badge when an update is ready or errored'
 
   const errored = await layoutScreens('farm', { updateStatus: 'error' });
   assert.equal(errored.get('settings')?.tabBarBadge, '!');
+});
+
+test('when Co-Pilot feature flag is disabled, the copilot tab is hidden with href: null', async () => {
+  const disabled = await layoutScreens('farm', { copilotEnabled: false });
+  assert.equal(disabled.get('copilot')?.href, null);
+  assert.notEqual(disabled.get('fleet')?.href, null);
 });

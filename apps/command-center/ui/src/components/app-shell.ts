@@ -14,6 +14,7 @@ import {
   type CopilotRuntimeSession,
   type CopilotStatusResult,
   type CredentialListResult,
+  type FeatureFlagsMap,
   type FleetSummary,
   type GatewayListenInfo,
   type GatewayPairingQrPayload,
@@ -123,8 +124,12 @@ import {
   isFullyHydrated,
   subscribe,
 } from '../state.js';
-import { ALPHA_FEATURES_CHANGED, getAlphaFeaturesEnabled } from '../utils/alpha-features.js';
 import { copyTextToClipboard } from '../utils/clipboard.js';
+import {
+  FEATURE_FLAGS_CHANGED,
+  type FeatureFlagsChangedDetail,
+  getFeatureFlags,
+} from '../utils/feature-flags.js';
 import {
   isUpdateNoticeOpen,
   publishUpdateNotice,
@@ -183,6 +188,7 @@ import {
   DEFAULT_SIDEBAR_WIDTH,
   indexNativeSessions,
   isPinnedNativeSessionVisible,
+  isShellRouteEnabled,
   navItemTitle,
   normalizeShellHashPath,
   pinnedWorkerReadError,
@@ -215,12 +221,6 @@ interface ImportMetaWithEnv extends ImportMeta {
 }
 
 const NAV_ITEMS = SHELL_NAV_ITEMS;
-
-// Alpha routes are hidden from the nav and blocked from direct hash
-// navigation unless the operator has opted in (see ALPHA_FEATURES_STORAGE_KEY).
-const ALPHA_ROUTES = new Set<Route>(
-  NAV_ITEMS.filter((item) => item.maturity === 'alpha').map((item) => item.route),
-);
 
 // Remembers which remote SHA the operator dismissed, so a newer update re-shows.
 const UPDATE_DISMISS_KEY = 'farmslot:update-banner-dismissed-sha';
@@ -297,7 +297,7 @@ export class FarmApp extends LitElement {
   @state() private uiUpdateNextAsset: string | null = null;
   @state() private uiUpdateDismissedAsset: string | null = null;
   private uiUpdatePoller?: UiUpdatePoller;
-  @state() private alphaEnabled = getAlphaFeaturesEnabled();
+  @state() private featureFlags: FeatureFlagsMap = getFeatureFlags();
   @state() private decisionCount = 0;
   @state() private violationCount = 0;
   @state() private runs: RunListRow[] = [];
@@ -451,7 +451,7 @@ export class FarmApp extends LitElement {
     window.addEventListener('pointerup', this.onSidebarResizeEnd);
     window.addEventListener('copilot-prompt-request', this.onCopilotPromptRequest as EventListener);
     window.addEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
-    window.addEventListener(ALPHA_FEATURES_CHANGED, this.onAlphaFeaturesChanged as EventListener);
+    window.addEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
     this.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
     this.bindWorkerInventory();
     this.bindPinnedNativeInventory();
@@ -494,10 +494,7 @@ export class FarmApp extends LitElement {
       this.onCopilotPromptRequest as EventListener,
     );
     window.removeEventListener(PINNED_SLOTS_CHANGED, this.onPinnedSlotsChanged as EventListener);
-    window.removeEventListener(
-      ALPHA_FEATURES_CHANGED,
-      this.onAlphaFeaturesChanged as EventListener,
-    );
+    window.removeEventListener(FEATURE_FLAGS_CHANGED, this.onFeatureFlagsChanged as EventListener);
     clearInterval(this.workerAgeTimer);
     this.workerAgeTimer = undefined;
     this.workerReadDelay.clear();
@@ -515,10 +512,13 @@ export class FarmApp extends LitElement {
     this.bindPinnedNativeInventory();
   };
 
-  private onAlphaFeaturesChanged = (event: CustomEvent<{ enabled: boolean }>) => {
-    this.alphaEnabled = event.detail.enabled;
-    // Re-run the route guard: if the operator just hid alpha while sitting
-    // on an alpha route, bounce them to fleet immediately, not on next nav.
+  private onFeatureFlagsChanged = (event: CustomEvent<FeatureFlagsChangedDetail>) => {
+    this.featureFlags = event.detail?.flags ?? getFeatureFlags();
+    if (!this.featureFlags.copilotOverlay && this.copilotOverlayOpen) {
+      this.copilotOverlayOpen = false;
+    }
+    // Re-run the route guard: if the operator just disabled a surface while sitting
+    // on its route, bounce them to fleet immediately, not on next nav.
     this.parseHash();
   };
 
@@ -903,6 +903,7 @@ export class FarmApp extends LitElement {
         workspaceAccess: this.shownWorkspaceAccess,
         route: this.route,
         devCaptureMode: this.devCaptureMode,
+        copilotOverlayEnabled: this.featureFlags.copilotOverlay,
       })
     ) {
       e.preventDefault();
@@ -913,6 +914,7 @@ export class FarmApp extends LitElement {
   private handleCommandPaletteSelect(item: CommandPaletteItem) {
     this.commandPaletteOpen = false;
     if (item.actionId === 'open-copilot') {
+      if (!this.featureFlags.copilot) return;
       this.openCopilot();
       return;
     }
@@ -922,6 +924,7 @@ export class FarmApp extends LitElement {
           workspaceAccess: this.shownWorkspaceAccess,
           route: this.route,
           devCaptureMode: this.devCaptureMode,
+          copilotOverlayEnabled: this.featureFlags.copilotOverlay,
         })
       ) {
         return;
@@ -937,7 +940,7 @@ export class FarmApp extends LitElement {
     const items = this.commandPaletteOpen
       ? buildCommandPaletteItems({
           route: this.route,
-          alphaEnabled: this.alphaEnabled,
+          featureFlags: this.featureFlags,
           runs: this.runs,
           slots: this.fleetSlots,
           decisionCount: this.decisionCount,
@@ -979,6 +982,7 @@ export class FarmApp extends LitElement {
 
   private openCopilot() {
     this.copilotOverlayOpen = false;
+    if (!this.featureFlags.copilot) return;
     navigateHash('#copilot?copilotTarget=copilot');
     this.parseHash();
   }
@@ -1017,6 +1021,7 @@ export class FarmApp extends LitElement {
       workspaceAccess: this.shownWorkspaceAccess,
       route: this.route,
       devCaptureMode: this.devCaptureMode,
+      copilotOverlayEnabled: this.featureFlags.copilotOverlay,
     });
     if (!canShowTrigger) return nothing;
 
@@ -1178,7 +1183,7 @@ export class FarmApp extends LitElement {
   }
 
   private onCopilotPromptRequest = (event: CustomEvent<CopilotPromptRequestDetail>) => {
-    if (gateway.workspaceAccess !== 'farm') return;
+    if (gateway.workspaceAccess !== 'farm' || !this.featureFlags.copilot) return;
     const detail = event.detail;
     if (!detail?.prompt) return;
     const expectedWorkspaceKey = getResourceWorkspaceKey();
@@ -1279,10 +1284,12 @@ export class FarmApp extends LitElement {
     if (this.devCaptureMode && this.copilotOverlayOpen) {
       this.copilotOverlayOpen = false;
     }
-    // Deep links to a hidden alpha route (including its 'violations' alias)
-    // bounce to fleet instead — hiding the nav entry alone isn't enough.
-    if (!this.alphaEnabled && (hash === 'violations' || ALPHA_ROUTES.has(hash as Route))) {
+    // Deep links to disabled feature routes (copilot, devices, drops/clipboard,
+    // alpha routes, and their legacy aliases) bounce to fleet instead.
+    if (!isShellRouteEnabled(hash, this.featureFlags)) {
       this.route = 'fleet';
+      this.slotParam = '';
+      this.configParam = '';
       navigateHash('#fleet', 'replace');
       return;
     }
@@ -1368,6 +1375,7 @@ export class FarmApp extends LitElement {
         workspaceAccess: access,
         route: this.route,
         devCaptureMode: this.devCaptureMode,
+        copilotOverlayEnabled: this.featureFlags.copilotOverlay,
       })
     ) {
       this.copilotOverlayOpen = false;
@@ -1387,7 +1395,7 @@ export class FarmApp extends LitElement {
       gateway.isGlobalAdmin ||
       (gateway.connectionState !== 'connected' && getResourceIsGlobalAdmin())
     )
-      return 'copilot';
+      return this.featureFlags.copilot ? 'copilot' : 'fleet';
     if (isDesktopClient()) return 'fleet';
     const env = (import.meta as ImportMetaWithEnv).env;
     const devGatewayPort = env.DEV ? env.VITE_FARMSLOT_DEV_GATEWAY_PORT : undefined;
@@ -3204,7 +3212,7 @@ curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | b
         ${NAV_ITEMS.filter(
           (item) =>
             (item.route !== 'onboarding' || this.connection !== 'connected') &&
-            (item.maturity !== 'alpha' || this.alphaEnabled),
+            isShellRouteEnabled(item.route, this.featureFlags),
         ).map(
           (item) => html`
             <a
