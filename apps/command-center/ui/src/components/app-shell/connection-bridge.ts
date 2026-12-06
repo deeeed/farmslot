@@ -199,7 +199,10 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   const unsub = subscribe((state) => syncShellState(host, state));
   const unsubLazyPanels = shellLazyPanels.subscribe(() => host.requestUpdate());
   const syncTransferBanner = () => {
-    if (getGlobalFileTransfers().length > 0) {
+    if (
+      getGlobalFileTransfers().length > 0 &&
+      shellLazyPanels.getState('file-transfer-banner').status === 'idle'
+    ) {
       void shellLazyPanels.load('file-transfer-banner');
     }
   };

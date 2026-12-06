@@ -26,8 +26,8 @@ function formatSnoozeUntil(untilMs: number): string {
   return new Date(untilMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function formatRelativeAge(createdAt: number): string {
-  const deltaSec = Math.max(0, Math.floor((Date.now() - createdAt) / 1000));
+function formatRelativeAge(createdAt: number, now = Date.now()): string {
+  const deltaSec = Math.max(0, Math.floor((now - createdAt) / 1000));
   if (deltaSec < 60) return `${deltaSec}s ago`;
   const deltaMin = Math.floor(deltaSec / 60);
   if (deltaMin < 60) return `${deltaMin}m ago`;
@@ -60,6 +60,7 @@ export class NotificationTrayPopover extends LitElement {
   @property({ type: Boolean }) snoozed = false;
   @property({ attribute: false }) snoozedUntilMs: number | null = null;
   @property({ type: Boolean }) updateOpen = false;
+  @property({ type: Number }) now = Date.now();
   @property({ attribute: false }) onClose: (focus?: boolean) => void = () => undefined;
   @property({ attribute: false }) onRefresh: () => void = () => undefined;
   @property({ attribute: false }) onOpenItem: (event: MouseEvent, item: TrayItem) => void = () =>
@@ -313,7 +314,7 @@ export class NotificationTrayPopover extends LitElement {
                   <strong>${item.title}</strong>
                   <p>
                     ${item.observedAt !== undefined
-                      ? `${sourceObservationAge(item.observedAt)} · `
+                      ? `${sourceObservationAge(item.observedAt, this.now)} · `
                       : ''}${item.body}
                   </p>
                 </a>
@@ -366,7 +367,7 @@ export class NotificationTrayPopover extends LitElement {
                     <span class=${`cat-pill ${categoryTone(item.category)}`}
                       >${CATEGORY_LABELS[item.category]}</span
                     >
-                    <span>${formatRelativeAge(item.createdAt)}</span>
+                    <span>${formatRelativeAge(item.createdAt, this.now)}</span>
                   </div>
                   <strong>${item.title}</strong>
                   ${item.body ? html`<p>${item.body}</p>` : nothing}

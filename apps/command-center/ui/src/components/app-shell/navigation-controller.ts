@@ -17,6 +17,7 @@ import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.
 
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
+import { dismissWhatsNew } from './modals-controller.js';
 import type { AppShellHost } from './types.js';
 
 export function navigateShellRoute(route: ShellRoute): void {
@@ -98,7 +99,7 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
     return;
   }
   if (e.key === 'Escape' && host.whatsNewOpen) {
-    host.whatsNewOpen = false;
+    dismissWhatsNew(host);
     return;
   }
   if (e.key === 'Escape' && host.copilotOverlayOpen) {

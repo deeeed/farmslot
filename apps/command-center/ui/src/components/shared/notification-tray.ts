@@ -32,10 +32,12 @@ export class NotificationTray extends LitElement {
   @state() private unreadCount = 0;
   @state() private open = false;
   @state() private updateOpen = false;
+  @state() private now = Date.now();
   private stop?: () => void;
   private ageTimer?: ReturnType<typeof setInterval>;
   private snoozeTimer?: ReturnType<typeof setTimeout>;
   private readonly refresh = () => {
+    this.now = Date.now();
     this.syncSnoozeTimer();
     this.requestUpdate();
   };
@@ -123,6 +125,7 @@ export class NotificationTray extends LitElement {
       return;
     }
     this.open = true;
+    this.now = Date.now();
     this.syncClock();
     const loaded = await notificationTrayPopoverLazy.load('popover');
     if (!loaded || !this.open) return;
@@ -301,6 +304,7 @@ export class NotificationTray extends LitElement {
                 .snoozed=${snoozed}
                 .snoozedUntilMs=${prefs.snoozedUntilMs}
                 .updateOpen=${this.updateOpen}
+                .now=${this.now}
                 .onClose=${this.close}
                 .onRefresh=${this.refresh}
                 .onOpenItem=${this.openItem}
