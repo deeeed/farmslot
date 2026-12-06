@@ -88,6 +88,7 @@ export async function createNativeSqliteResourceStore(
     database: opened.driver,
     scope: options.scope,
     schemaVersion: options.schemaVersion,
+    exclusive: true,
     deleteFiles: options.deleteFiles,
   });
 }

@@ -144,27 +144,27 @@ export function createFilterStore(storage: FilterPersistenceStorage = AsyncStora
     setAvailable: (sources) => {
       const current = get();
       const normalizedSources = normalizeFilterSources(sources);
-      const next = reconcileFiltersWithSources(current.filters, normalizedSources);
-      const filtersChanged = !sameFilters(current.filters, next.filters);
+      const normalizedFilters = normalizeFilters(current.filters);
+      const available = deriveAvailableFiltersNormalized(normalizedSources, normalizedFilters);
+      const sourcesUnchanged = sameFilterSources(current.availableSources, normalizedSources);
+      const projectsUnchanged = sameStringArray(current.availableProjects, available.projects);
+      const machinesUnchanged = sameStringArray(current.availableMachines, available.machines);
+      const filtersUnchanged =
+        sameStringArray(current.filters.projects, normalizedFilters.projects) &&
+        sameStringArray(current.filters.machines, normalizedFilters.machines);
+      if (sourcesUnchanged && projectsUnchanged && machinesUnchanged && filtersUnchanged) {
+        return;
+      }
       // Every fleet, run and decision update recomputes the sources; values that come out equal
       // keep their identity so filtered screens do not re-render for them.
       set({
-        availableSources: sameFilterSources(current.availableSources, normalizedSources)
-          ? current.availableSources
-          : normalizedSources,
-        availableProjects: sameStringArray(current.availableProjects, next.available.projects)
-          ? current.availableProjects
-          : next.available.projects,
-        availableMachines: sameStringArray(current.availableMachines, next.available.machines)
-          ? current.availableMachines
-          : next.available.machines,
-        filters:
-          sameStringArray(current.filters.projects, next.filters.projects) &&
-          sameStringArray(current.filters.machines, next.filters.machines)
-            ? current.filters
-            : next.filters,
+        availableSources: sourcesUnchanged ? current.availableSources : normalizedSources,
+        availableProjects: projectsUnchanged ? current.availableProjects : available.projects,
+        availableMachines: machinesUnchanged ? current.availableMachines : available.machines,
+        filters: filtersUnchanged ? current.filters : normalizedFilters,
       });
-      if (get().initialized && filtersChanged) void persistFilters(next.filters, set, storage);
+      if (get().initialized && !filtersUnchanged)
+        void persistFilters(normalizedFilters, set, storage);
     },
   }));
 }
@@ -212,11 +212,10 @@ export function filterDecisions(
   });
 }
 
-export function deriveAvailableFilters(
+function deriveAvailableFiltersNormalized(
   sources: FilterSource[],
-  filters: GlobalFilters,
+  normalized: GlobalFilters,
 ): GlobalFilters {
-  const normalized = normalizeFilters(filters);
   const projectSources =
     normalized.machines.length > 0
       ? sources.filter((source) => source.machine && normalized.machines.includes(source.machine))
@@ -237,6 +236,13 @@ export function deriveAvailableFilters(
   };
 }
 
+export function deriveAvailableFilters(
+  sources: FilterSource[],
+  filters: GlobalFilters,
+): GlobalFilters {
+  return deriveAvailableFiltersNormalized(sources, normalizeFilters(filters));
+}
+
 export function pruneFilters(filters: GlobalFilters, _sources: FilterSource[]): GlobalFilters {
   // Global filters are an explicit operator preference and must survive transient fleet
   // source changes, profile switches, and disconnected startup. Keep selected values even
@@ -253,7 +259,7 @@ export function reconcileFiltersWithSources(
   const prunedFilters = pruneFilters(filters, normalizedSources);
   return {
     filters: prunedFilters,
-    available: deriveAvailableFilters(normalizedSources, prunedFilters),
+    available: deriveAvailableFiltersNormalized(normalizedSources, prunedFilters),
   };
 }
 

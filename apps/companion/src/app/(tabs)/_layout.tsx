@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
-import React, { useMemo } from 'react';
+import React, { useCallback, useRef, useSyncExternalStore } from 'react';
 import { type ColorValue, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { SlotStatus } from '@farmslot/protocol';
+import type { RunListRow, SlotStatus } from '@farmslot/protocol';
 
 import { ConnectionBanner } from '../../components/ConnectionBanner';
 import { FilterBar } from '../../components/FilterBar';
@@ -22,7 +22,97 @@ import { useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
+const EMPTY_RUNS: readonly RunListRow[] = [];
 const EMPTY_SLOTS: readonly SlotStatus[] = [];
+const EMPTY_STRINGS: readonly string[] = [];
+
+interface TabBadgeSnapshot {
+  reviewBadge: number | string | undefined;
+  planBadge: number | string | undefined;
+}
+
+const EMPTY_TAB_BADGES: TabBadgeSnapshot = {
+  reviewBadge: undefined,
+  planBadge: undefined,
+};
+
+function useTabBadges(farmTabs: boolean): TabBadgeSnapshot {
+  const cacheRef = useRef<{
+    farmTabs: boolean;
+    runs: readonly RunListRow[];
+    slots: readonly SlotStatus[];
+    projects: readonly string[];
+    machines: readonly string[];
+    snapshot: TabBadgeSnapshot;
+  }>({
+    farmTabs: false,
+    runs: EMPTY_RUNS,
+    slots: EMPTY_SLOTS,
+    projects: EMPTY_STRINGS,
+    machines: EMPTY_STRINGS,
+    snapshot: EMPTY_TAB_BADGES,
+  });
+
+  const getSnapshot = useCallback((): TabBadgeSnapshot => {
+    if (!farmTabs) return EMPTY_TAB_BADGES;
+    const runs = useRunStore.getState().runs;
+    const slots = useFleetStore.getState().fleet?.slots ?? EMPTY_SLOTS;
+    const filters = useFilterStore.getState().filters;
+    const cached = cacheRef.current;
+    if (
+      cached.farmTabs &&
+      cached.runs === runs &&
+      cached.slots === slots &&
+      cached.projects === filters.projects &&
+      cached.machines === filters.machines
+    ) {
+      return cached.snapshot;
+    }
+    const counts = computeTabBadgeCounts({
+      runs,
+      slots,
+      selectedProjects: filters.projects,
+      selectedMachines: filters.machines,
+    });
+    const reviewBadge = formatTabBadge(counts.reviewBadgeCount);
+    const planBadge = formatTabBadge(counts.planBadgeCount);
+    const nextSnapshot =
+      cached.snapshot.reviewBadge === reviewBadge && cached.snapshot.planBadge === planBadge
+        ? cached.snapshot
+        : { reviewBadge, planBadge };
+    cacheRef.current = {
+      farmTabs: true,
+      runs,
+      slots,
+      projects: filters.projects,
+      machines: filters.machines,
+      snapshot: nextSnapshot,
+    };
+    return nextSnapshot;
+  }, [farmTabs]);
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!farmTabs) return () => {};
+      const check = () => {
+        const previous = cacheRef.current.snapshot;
+        const next = getSnapshot();
+        if (next !== previous) onStoreChange();
+      };
+      const stopRuns = useRunStore.subscribe(check);
+      const stopFleet = useFleetStore.subscribe(check);
+      const stopFilters = useFilterStore.subscribe(check);
+      return () => {
+        stopRuns();
+        stopFleet();
+        stopFilters();
+      };
+    },
+    [farmTabs, getSnapshot],
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 // React Navigation passes tab icons a string; RN 0.88 widened ColorValue to null and numbers.
 const tabIconColor = (color: ColorValue) => (typeof color === 'string' ? color : undefined);
@@ -37,26 +127,11 @@ const linkOnlyTab = (farmTabs: boolean) =>
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const access = useWorkspaceRenderAccess();
-  const runs = useRunStore((s) => s.runs);
-  const slots = useFleetStore((s) => s.fleet?.slots) ?? EMPTY_SLOTS;
-  const filters = useFilterStore((s) => s.filters);
   const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const { status: updateStatus } = useAppUpdates();
   const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
-  const { reviewBadge, planBadge } = useMemo(() => {
-    if (!farmTabs) return { reviewBadge: undefined, planBadge: undefined };
-    const counts = computeTabBadgeCounts({
-      runs,
-      slots,
-      selectedProjects: filters.projects,
-      selectedMachines: filters.machines,
-    });
-    return {
-      reviewBadge: formatTabBadge(counts.reviewBadgeCount),
-      planBadge: formatTabBadge(counts.planBadgeCount),
-    };
-  }, [farmTabs, filters.machines, filters.projects, runs, slots]);
+  const { reviewBadge, planBadge } = useTabBadges(farmTabs);
   if (!isStoreScreenshotMode && access === 'native') {
     return <Redirect href={workspaceHome(access)} />;
   }
@@ -83,6 +158,7 @@ export default function TabLayout() {
             },
           }}
           screenOptions={{
+            freezeOnBlur: true,
             tabBarActiveTintColor: colors.accent,
             tabBarInactiveTintColor: colors.textMuted,
             tabBarLabelStyle: {

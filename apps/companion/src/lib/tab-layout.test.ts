@@ -29,6 +29,7 @@ type ScreenOptions = {
 };
 
 let capturedScreens = new Map<string, ScreenOptions>();
+let capturedNavigatorScreenOptions: Record<string, unknown> | undefined;
 let lastBadgeInput: TabBadgeInput | null = null;
 let mockBadgeCounts: TabBadgeCounts = { reviewBadgeCount: 0, planBadgeCount: 0 };
 let access: WorkspaceAccess = 'farm';
@@ -36,7 +37,14 @@ let mockFilters = { projects: [] as string[], machines: [] as string[] };
 let mockUpdateStatus: AppUpdateStatus = 'idle';
 let mockCopilotEnabled = true;
 
-function Tabs({ children }: { children?: ReactNode }) {
+function Tabs({
+  children,
+  screenOptions,
+}: {
+  children?: ReactNode;
+  screenOptions?: Record<string, unknown>;
+}) {
+  capturedNavigatorScreenOptions = screenOptions;
   return React.createElement(React.Fragment, null, children);
 }
 function TabsScreen({ name, options }: { name: string; options: ScreenOptions }) {
@@ -91,23 +99,31 @@ mock.module('./tab-badges', {
     formatTabBadge: (count: number) => (count > 99 ? '99+' : count > 0 ? count : undefined),
   },
 });
+const noopSubscribe = () => () => undefined;
 mock.module('../store/runs', {
   namedExports: {
-    useRunStore: <T>(selector: (state: { runs: readonly unknown[] }) => T) =>
-      selector({ runs: [] }),
+    useRunStore: Object.assign(
+      <T>(selector: (state: { runs: readonly unknown[] }) => T) => selector({ runs: [] }),
+      { getState: () => ({ runs: [] }), subscribe: noopSubscribe },
+    ),
   },
 });
 mock.module('../store/fleet', {
   namedExports: {
-    useFleetStore: <T>(selector: (state: { fleet: { slots: readonly unknown[] } | null }) => T) =>
-      selector({ fleet: { slots: [] } }),
+    useFleetStore: Object.assign(
+      <T>(selector: (state: { fleet: { slots: readonly unknown[] } | null }) => T) =>
+        selector({ fleet: { slots: [] } }),
+      { getState: () => ({ fleet: { slots: [] } }), subscribe: noopSubscribe },
+    ),
   },
 });
 mock.module('../store/filters', {
   namedExports: {
-    useFilterStore: <T>(
-      selector: (state: { filters: { projects: string[]; machines: string[] } }) => T,
-    ) => selector({ filters: mockFilters }),
+    useFilterStore: Object.assign(
+      <T>(selector: (state: { filters: { projects: string[]; machines: string[] } }) => T) =>
+        selector({ filters: mockFilters }),
+      { getState: () => ({ filters: mockFilters }), subscribe: noopSubscribe },
+    ),
   },
 });
 mock.module('../store/feature-flags', {
@@ -176,6 +192,7 @@ test('with farm access, link-only screens stay reachable and out of the tab bar'
   assert.equal(declared.get('plan')?.title, 'Plan');
   assert.equal(declared.get('plan')?.tabBarButtonTestID, 'companion-tab-plan');
   assert.equal(declared.get('copilot')?.title, 'Co-Pilot');
+  assert.equal(capturedNavigatorScreenOptions?.freezeOnBlur, true);
 });
 
 test('visible tabs use filled active icons and outline inactive icons', async () => {

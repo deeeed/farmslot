@@ -44,6 +44,39 @@ export interface StoredResourceQueryInfo extends ResourceContentPlacement {
 
 export interface StoredResourceQuery<T = unknown> extends StoredResourceQueryInfo {
   data: T;
+  /** Optional pre-serialized JSON for `data`; SQLite stores write it directly without re-stringifying. */
+  serializedData?: string;
+}
+
+/**
+ * Exact UTF-8 byte length of a JS string matching `TextEncoder.encode(value).byteLength`,
+ * without allocating an intermediate `Uint8Array`.
+ */
+export function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  const length = value.length;
+  for (let i = 0; i < length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < length) {
+        const next = value.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          bytes += 4;
+          i++;
+          continue;
+        }
+      }
+      // Lone high surrogate encodes as U+FFFD (3 UTF-8 bytes) in TextEncoder.
+      bytes += 3;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 export interface ResourceStoreByteTotals {
@@ -261,7 +294,11 @@ export function createMemoryResourceStore(): ResourceStore {
       );
     },
     async putQuery(entry) {
-      if (available()) entries.set(entry.id, copy(entry));
+      if (!available()) return;
+      const { data, serializedData, ...meta } = entry;
+      const parsed: unknown =
+        serializedData !== undefined ? JSON.parse(serializedData) : copy(data);
+      entries.set(entry.id, { ...copy(meta), data: parsed });
     },
     async touchQuery(id, accessedAt, origin) {
       if (available()) {

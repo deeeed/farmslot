@@ -609,6 +609,11 @@ function WorkersScreen() {
       watchItemsRef.current,
       flattenTmuxWorkers(observation.data.nodes),
     ).map((entry) => entry.item);
+    if (
+      watchItemsRef.current.length === next.length &&
+      JSON.stringify(watchItemsRef.current) === JSON.stringify(next)
+    )
+      return;
     persistWatchItems(next);
   }, [observation, persistWatchItems, watchItemsLoaded]);
   useFocusEffect(

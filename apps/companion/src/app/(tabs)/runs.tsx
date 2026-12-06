@@ -1,7 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { FlashListRef, ListRenderItemInfo } from '@shopify/flash-list';
 import { useIsFocused, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +19,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type ViewStyle,
 } from 'react-native';
 import ReanimatedSwipeable, {
   type SwipeableMethods,
@@ -114,9 +123,13 @@ import { useRunStore } from '../../store/runs';
 import { useWatchlistStore } from '../../store/watchlist';
 import {
   isRunInWatchlist,
+  type ResolvedWatchlistItem,
   resolveWatchlistItems,
   type WatchlistDestinationHref,
+  type WatchlistItem,
 } from '../../store/watchlist-model';
+
+const EMPTY_RESOLVED_WATCHLIST: ResolvedWatchlistItem[] = [];
 
 const DIFF_ROUTE_CONTEXT = targetWorkspaceRouteContextParams('diff');
 const RUNS_TAB_FIELD = viewChoiceField<'active' | 'all'>('runsTab', 'active', ['active', 'all']);
@@ -225,6 +238,7 @@ const RunCard = React.memo(function RunCard({
   onArchive: (run: RunListRow) => void;
 }) {
   const router = useRouter();
+  const liveFocused = useContext(RunPipelineLiveContext);
   const swipeableRef = useRef<SwipeableMethods>(null);
   const statusColor = companionRunStatusColor(run);
   const statusLabel = companionRunStatusLabel(run);
@@ -360,7 +374,9 @@ const RunCard = React.memo(function RunCard({
             </Pressable>
           ) : null}
           <View style={[styles.statusBadge, { backgroundColor: statusColor + '28' }]}>
-            {isWorkingRun ? <LivePulseDot color={statusColor} active size={6} /> : null}
+            {isWorkingRun ? (
+              <LivePulseDot color={statusColor} active={liveFocused} size={6} />
+            ) : null}
             <Text style={[styles.badgeText, { color: statusColor }]}>{statusLabel}</Text>
           </View>
         </View>
@@ -862,6 +878,47 @@ function NoActiveRunsWorkspace({
   );
 }
 
+/** Isolates fleet-slot watchlist subscriptions so slot churn never re-renders RunsScreen. */
+const RunsWatchlistRail = React.memo(function RunsWatchlistRail({
+  runs,
+  watchlistItems,
+  storageError,
+  onPressItem,
+  onRemoveItem,
+  style,
+}: {
+  runs: readonly RunListRow[];
+  watchlistItems: readonly WatchlistItem[];
+  storageError: string | null;
+  onPressItem: (href: WatchlistDestinationHref) => void;
+  onRemoveItem: (id: string) => void;
+  style: ViewStyle;
+}) {
+  const hasWatchlist = watchlistItems.length > 0;
+  const fleetSlots = useFleetStore((s) => (hasWatchlist ? s.fleet?.slots : undefined));
+  const resolvedWatchlist = useMemo(
+    () =>
+      hasWatchlist
+        ? resolveWatchlistItems(watchlistItems, {
+            runs,
+            slots: fleetSlots,
+          })
+        : EMPTY_RESOLVED_WATCHLIST,
+    [fleetSlots, hasWatchlist, runs, watchlistItems],
+  );
+  if (!hasWatchlist && !storageError) return null;
+  return (
+    <View style={style}>
+      <WatchlistQuickRail
+        items={resolvedWatchlist}
+        storageError={storageError}
+        onPressItem={onPressItem}
+        onRemoveItem={onRemoveItem}
+      />
+    </View>
+  );
+});
+
 /** The read status re-renders on every refresh; the list above it only when its rows change. */
 function RunsReadStatus() {
   const observation = useRunStore((s) => s.observation);
@@ -874,24 +931,26 @@ function RunsScreen() {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const runs = useRunStore((s) => s.runs);
-  const runObservation = useRunStore((s) => s.observation);
   const activeLoading = useRunStore((s) => s.activeLoading);
   const hasRunData = useRunStore((s) => Boolean(s.observation.data));
   const historyLoading = useRunStore((s) => s.historyLoading);
   const client = useConnectionStore((s) => s.client);
   const status = useConnectionStore((s) => s.status);
+  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const lastSyncError = useConnectionStore((s) => s.lastSyncError);
   const [archivingRunId, setArchivingRunId] = useState<string | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const runsActionable = canActOn(runObservation, status === 'connected') && Boolean(client);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const connected = status === 'connected';
+  const runsCanAct = useRunStore((s) => canActOn(s.observation, connected));
+  const runsActionable = runsCanAct && Boolean(client);
   const syncRunHistory = openNativeRunHistory;
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
   const filters = useFilterStore((s) => s.filters);
   const clearFilters = useFilterStore((s) => s.clearAll);
   // Slot status changes many times a minute; the list only needs which machine holds each slot.
-  const fleetSlots = useFleetStore((s) => s.fleet?.slots);
   const slotMachines = useFleetStore(useShallow((s) => slotMachineMap(s.fleet?.slots ?? [])));
   const watchlistItems = useWatchlistStore((s) => s.items);
   const watchlistStorageError = useWatchlistStore((s) => s.storageError);
@@ -940,15 +999,46 @@ function RunsScreen() {
       ? 'Downloading active runs…'
       : null;
 
+  // Latch list inputs while blurred so background store churn skips filter/sort/group work;
+  // reset on authorityEpoch changes so switching accounts while blurred never retains stale runs.
+  const focusedInputsRef = useRef({
+    epoch: authorityEpoch,
+    runs,
+    filters,
+    runFilters,
+    slotMachines,
+    showAllRuns,
+    deferredSearchQuery,
+  });
+  if (focused || focusedInputsRef.current.epoch !== authorityEpoch) {
+    focusedInputsRef.current = {
+      epoch: authorityEpoch,
+      runs,
+      filters,
+      runFilters,
+      slotMachines,
+      showAllRuns,
+      deferredSearchQuery,
+    };
+  }
+  const {
+    runs: listRuns,
+    filters: listFilters,
+    runFilters: listRunFilters,
+    slotMachines: listSlotMachines,
+    showAllRuns: listShowAllRuns,
+    deferredSearchQuery: listSearchQuery,
+  } = focusedInputsRef.current;
+
   const filteredRuns = useMemo(
     () =>
-      selectRunList(runs, {
+      selectRunList(listRuns, {
         scope: 'all',
-        projects: filters.projects,
-        machines: filters.machines,
-        slotMachines,
+        projects: listFilters.projects,
+        machines: listFilters.machines,
+        slotMachines: listSlotMachines,
       }),
-    [filters, runs, slotMachines],
+    [listFilters, listRuns, listSlotMachines],
   );
   const activeRuns = useMemo(
     () => selectRunList(filteredRuns, { scope: 'active' }),
@@ -956,30 +1046,30 @@ function RunsScreen() {
   );
   const scopedVisibleRuns = useMemo(
     () =>
-      selectCompanionRunList(runs, {
-        ...runFilters,
-        scope: showAllRuns ? 'all' : 'active',
-        projects: filters.projects,
-        machines: filters.machines,
-        slotMachines,
+      selectCompanionRunList(listRuns, {
+        ...listRunFilters,
+        scope: listShowAllRuns ? 'all' : 'active',
+        projects: listFilters.projects,
+        machines: listFilters.machines,
+        slotMachines: listSlotMachines,
       }),
-    [filters, runFilters, runs, showAllRuns, slotMachines],
+    [listFilters, listRunFilters, listRuns, listShowAllRuns, listSlotMachines],
   );
-  const hasSearchQuery = searchQuery.trim().length > 0;
+  const hasSearchQuery = listSearchQuery.trim().length > 0;
   const visibleRuns = useMemo(
-    () => filterRunsByQuery(scopedVisibleRuns, searchQuery),
-    [scopedVisibleRuns, searchQuery],
+    () => filterRunsByQuery(scopedVisibleRuns, listSearchQuery),
+    [scopedVisibleRuns, listSearchQuery],
   );
   // Shortcuts follow the list: product families first, and no eval families under Hide evals.
   const recentFamilyShortcuts = useMemo(
     () =>
       selectRecentRunFamilyGroups(
-        runFilters.lane === 'product'
+        listRunFilters.lane === 'product'
           ? selectRunList(filteredRuns, { scope: 'all', lane: 'product' })
           : filteredRuns,
         3,
       ),
-    [filteredRuns, runFilters.lane],
+    [filteredRuns, listRunFilters.lane],
   );
 
   const runRows = useMemo<RunsListRow[]>(() => {
@@ -1009,11 +1099,7 @@ function RunsScreen() {
       })),
     ]);
   }, [visibleRuns]);
-  // Hidden, the list keeps the rows it showed: run updates don't re-render cards nobody sees,
-  // and showing the tab again renders the current rows.
-  const lastFocusedRows = useRef(runRows);
-  if (focused) lastFocusedRows.current = runRows;
-  const shownRows = focused ? runRows : lastFocusedRows.current;
+  const shownRows = runRows;
 
   const showScopeBar = status === 'connected' || hasRunData;
   const listRef = useRef<FlashListRef<RunsListRow>>(null);
@@ -1060,14 +1146,7 @@ function RunsScreen() {
     visibleRuns.length,
   ]);
 
-  const resolvedWatchlist = useMemo(
-    () =>
-      resolveWatchlistItems(watchlistItems, {
-        runs,
-        slots: fleetSlots,
-      }),
-    [fleetSlots, runs, watchlistItems],
-  );
+  const showWatchlistRail = watchlistItems.length > 0 || Boolean(watchlistStorageError);
   const watchlistExtraKey = useMemo(
     () => watchlistItems.map((item) => item.id).join(','),
     [watchlistItems],
@@ -1213,15 +1292,15 @@ function RunsScreen() {
     () => (
       <View>
         {showScopeBar ? <View style={{ height: measuredSubBarHeight }} /> : null}
-        {resolvedWatchlist.length > 0 || watchlistStorageError ? (
-          <View style={styles.watchlistHeaderRail}>
-            <WatchlistQuickRail
-              items={resolvedWatchlist}
-              storageError={watchlistStorageError}
-              onPressItem={handleOpenWatchlistItem}
-              onRemoveItem={removeWatchItem}
-            />
-          </View>
+        {showWatchlistRail ? (
+          <RunsWatchlistRail
+            runs={listRuns}
+            watchlistItems={watchlistItems}
+            storageError={watchlistStorageError}
+            onPressItem={handleOpenWatchlistItem}
+            onRemoveItem={removeWatchItem}
+            style={styles.watchlistHeaderRail}
+          />
         ) : null}
         <CollapsibleLargeTitle
           title={showAllRuns ? 'Review history' : 'Review'}
@@ -1232,13 +1311,15 @@ function RunsScreen() {
     ),
     [
       handleOpenWatchlistItem,
+      listRuns,
       measuredSubBarHeight,
       removeWatchItem,
-      resolvedWatchlist,
       scopeSummary,
       scrollY,
       showAllRuns,
       showScopeBar,
+      showWatchlistRail,
+      watchlistItems,
       watchlistStorageError,
     ],
   );
@@ -1276,15 +1357,15 @@ function RunsScreen() {
             {runScopeControls}
           </CollapsibleSubBar>
         ) : null}
-        {runRows.length === 0 && (resolvedWatchlist.length > 0 || watchlistStorageError) ? (
-          <View style={styles.watchlistEmptyRail}>
-            <WatchlistQuickRail
-              items={resolvedWatchlist}
-              storageError={watchlistStorageError}
-              onPressItem={handleOpenWatchlistItem}
-              onRemoveItem={removeWatchItem}
-            />
-          </View>
+        {runRows.length === 0 && showWatchlistRail ? (
+          <RunsWatchlistRail
+            runs={listRuns}
+            watchlistItems={watchlistItems}
+            storageError={watchlistStorageError}
+            onPressItem={handleOpenWatchlistItem}
+            onRemoveItem={removeWatchItem}
+            style={styles.watchlistEmptyRail}
+          />
         ) : null}
         {runRows.length === 0 ? (
           status === 'connected' && runsSyncMessage ? (

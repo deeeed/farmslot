@@ -24,7 +24,10 @@ import {
 
 import {
   HISTORY_RUN_LIST_LIMIT,
+  nativeActiveRunsQuery,
   nativeCollectionReadTimeout,
+  nativeDecisionsQuery,
+  nativeFleetQuery,
   NativeRunCollections,
   type NativeRunCollectionSnapshot,
   nativeRunHistoryQuery,
@@ -215,18 +218,29 @@ test('a history request before owner hydration stays requested and native read d
 /** A cache that records each observed query and answers reads from what the test stores. */
 function recordingCache() {
   const observing = new Map<string, number>();
+  const listeners = new Map<string, Set<(state: ResourceQueryState<unknown>) => void>>();
   const states = new Map<string, ResourceQueryState<unknown>>();
   const cache = {
-    observe(query: ResourceQuery<unknown>) {
+    observe(query: ResourceQuery<unknown>, listener: (state: ResourceQueryState<unknown>) => void) {
       observing.set(query.id, (observing.get(query.id) ?? 0) + 1);
-      return () => observing.set(query.id, (observing.get(query.id) ?? 1) - 1);
+      const set = listeners.get(query.id) ?? new Set();
+      listeners.set(query.id, set);
+      set.add(listener);
+      return () => {
+        observing.set(query.id, (observing.get(query.id) ?? 1) - 1);
+        set.delete(listener);
+      };
     },
     read(query: ResourceQuery<unknown>) {
       return states.get(query.id) ?? { status: 'loading' };
     },
   } as unknown as GatewayResourceCache;
   const observed = (query: ResourceQuery<unknown>) => (observing.get(query.id) ?? 0) > 0;
-  return { cache, states, observed };
+  const emit = (query: ResourceQuery<unknown>, state: ResourceQueryState<unknown>) => {
+    states.set(query.id, state);
+    for (const listener of listeners.get(query.id) ?? []) listener(state);
+  };
+  return { cache, states, observed, emit };
 }
 
 test('a gateway with version lists observes the whole history; an older one keeps the 80-row read', async () => {
@@ -365,5 +379,65 @@ test("with version lists, every completed run reaches history, past the open lis
   } finally {
     collections.dispose();
     await cache.dispose();
+  }
+});
+
+test('split collection sink isolates fleet, run, and decision updates with reference bailout', () => {
+  const { cache, emit: emitQuery } = recordingCache();
+
+  let fleetCount = 0;
+  let runsCount = 0;
+  let decisionsCount = 0;
+  const collections = new NativeRunCollections({
+    onFleet: () => {
+      fleetCount++;
+    },
+    onRuns: () => {
+      runsCount++;
+    },
+    onDecisions: () => {
+      decisionsCount++;
+    },
+  });
+
+  try {
+    collections.bind(cache, 'owner');
+    fleetCount = 0;
+    runsCount = 0;
+    decisionsCount = 0;
+
+    // A fleet update must only invoke onFleet, never onRuns or onDecisions.
+    const fleetState: ResourceQueryState<unknown> = {
+      status: 'ready',
+      data: { fleet: { checkedAt: '2026-01-01T00:00:00Z', slots: [], summary: {} } },
+    };
+    emitQuery(nativeFleetQuery, fleetState);
+    assert.equal(fleetCount, 1);
+    assert.equal(runsCount, 0);
+    assert.equal(decisionsCount, 0);
+
+    // Re-emitting the identical reference is a no-op.
+    emitQuery(nativeFleetQuery, fleetState);
+    assert.equal(fleetCount, 1);
+
+    // A run update only invokes onRuns.
+    emitQuery(nativeActiveRunsQuery, {
+      status: 'ready',
+      data: { runs: [run('r1', 'monitoring')], totalCount: 1 },
+    });
+    assert.equal(fleetCount, 1);
+    assert.equal(runsCount, 1);
+    assert.equal(decisionsCount, 0);
+
+    // A decision update only invokes onDecisions.
+    emitQuery(nativeDecisionsQuery, {
+      status: 'ready',
+      data: { decisions: [] },
+    });
+    assert.equal(fleetCount, 1);
+    assert.equal(runsCount, 1);
+    assert.equal(decisionsCount, 1);
+  } finally {
+    collections.dispose();
   }
 });

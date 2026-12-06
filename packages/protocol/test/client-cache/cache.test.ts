@@ -10,6 +10,7 @@ import {
   type ResourceReadResult,
   type ResourceStoreScope,
   resourceStoreScopeId,
+  utf8ByteLength,
 } from '../../src/client-cache/index.js';
 import type { ResourceKey } from '../../src/client-cache/keys.js';
 
@@ -292,4 +293,22 @@ test('task progress shares run/context observations and keeps slot-only reads sc
     { family: 'progress', runId: 'workspace' },
   );
   assert.throws(() => resourceQuery('task.progress'), /requires slotId/);
+});
+
+test('utf8ByteLength matches TextEncoder across ASCII, BMP, astral, and lone surrogates', () => {
+  const encoder = new TextEncoder();
+  const samples = [
+    '',
+    'plain ascii JSON {"ok":true}',
+    'café naïve résumé',
+    '日本語テスト 中文测试 한국어',
+    '🚀🎉👨‍👩‍👧‍👦',
+    'lone high \ud800 end',
+    'lone low \udc00 end',
+    'trailing high \ud83d',
+    'reversed \udc00\ud800 pair',
+  ];
+  for (const sample of samples) {
+    assert.equal(utf8ByteLength(sample), encoder.encode(sample).byteLength, sample);
+  }
 });

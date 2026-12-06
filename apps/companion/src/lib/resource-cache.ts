@@ -152,8 +152,63 @@ function connectionInputs(): ResourceConnectionInputs {
   };
 }
 
+interface SyncConnectionSnapshot {
+  client: unknown;
+  status: unknown;
+  signedOut: unknown;
+  gatewayUrl: unknown;
+  activeProfileId: unknown;
+  workspaceAccess: unknown;
+  authorityEpoch: unknown;
+  connectionState: unknown;
+  connectionGeneration: unknown;
+  authenticatedConnection: unknown;
+  resourceConnectionReason: unknown;
+}
+
+let lastSyncSnapshot: SyncConnectionSnapshot | undefined;
+
+function readSyncSnapshot(): SyncConnectionSnapshot {
+  const state = useConnectionStore.getState();
+  const client = state.client;
+  return {
+    client,
+    status: state.status,
+    signedOut: state.signedOut,
+    gatewayUrl: state.gatewayUrl,
+    activeProfileId: state.activeProfileId,
+    workspaceAccess: state.workspaceAccess,
+    authorityEpoch: state.authorityEpoch,
+    connectionState: client?.connectionState,
+    connectionGeneration: client?.connectionGeneration,
+    authenticatedConnection: client?.authenticatedConnection,
+    resourceConnectionReason: client?.resourceConnectionReason,
+  };
+}
+
+function sameSyncSnapshot(
+  a: SyncConnectionSnapshot | undefined,
+  b: SyncConnectionSnapshot,
+): boolean {
+  return (
+    a !== undefined &&
+    a.client === b.client &&
+    a.status === b.status &&
+    a.signedOut === b.signedOut &&
+    a.gatewayUrl === b.gatewayUrl &&
+    a.activeProfileId === b.activeProfileId &&
+    a.workspaceAccess === b.workspaceAccess &&
+    a.authorityEpoch === b.authorityEpoch &&
+    a.connectionState === b.connectionState &&
+    a.connectionGeneration === b.connectionGeneration &&
+    a.authenticatedConnection === b.authenticatedConnection &&
+    a.resourceConnectionReason === b.resourceConnectionReason
+  );
+}
+
 function sync(): void {
   const state = useConnectionStore.getState();
+  lastSyncSnapshot = readSyncSnapshot();
   owner.update({
     client: state.client,
     signedOut: state.signedOut,
@@ -162,6 +217,12 @@ function sync(): void {
   bindMedia();
   // Authentication can change farm access without a new cache.
   bindPrefetch();
+}
+
+function onConnectionStoreChange(): void {
+  const next = readSyncSnapshot();
+  if (sameSyncSnapshot(lastSyncSnapshot, next)) return;
+  sync();
 }
 
 /**
@@ -207,7 +268,7 @@ function bindPrefetch(): void {
 
 /** Each mounted app root holds the cache; it closes only after the last root releases it. */
 export const initializeNativeResourceCache = sharedLifetime(() => {
-  const stopStore = useConnectionStore.subscribe(sync);
+  const stopStore = useConnectionStore.subscribe(onConnectionStoreChange);
   const appState = AppState.addEventListener('change', sync);
   const networkEvents = networkInformationEvents();
   networkEvents?.addEventListener('change', sync);
@@ -216,6 +277,7 @@ export const initializeNativeResourceCache = sharedLifetime(() => {
     stopStore();
     appState.remove();
     networkEvents?.removeEventListener('change', sync);
+    lastSyncSnapshot = undefined;
     void owner.dispose().catch((error: unknown) => {
       notice = `Offline storage could not close: ${error instanceof Error ? error.message : String(error)}`;
       notify();

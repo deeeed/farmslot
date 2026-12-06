@@ -313,9 +313,16 @@ export function useNativeConversationController(params: NativeConversationParams
   );
 
   const persist = useCallback(
-    async (text: string, command: PendingCommand | undefined, answered: string[]) => {
+    async (
+      text: string,
+      command: PendingCommand | undefined,
+      answered: string[],
+      debounced = false,
+    ) => {
       const content = JSON.stringify({ draft: text, pending: command, responses: answered });
-      await conversationStorage.write(storageKey, content);
+      await (debounced
+        ? conversationStorage.writeDebounced(storageKey, content)
+        : conversationStorage.write(storageKey, content));
     },
     [storageKey],
   );
@@ -375,6 +382,11 @@ export function useNativeConversationController(params: NativeConversationParams
     return () => {
       restoring = false;
       alive.current = false;
+      // Flush any debounced draft on unmount/scope change; no mounted UI remains to render an
+      // error here, and a subsequent remount's `read()` still waits on and surfaces write failures.
+      void conversationStorage.flush(storageKey).catch((cause) => {
+        console.warn('[native-conversation] draft flush on unmount failed', cause);
+      });
       for (const item of attachmentsRef.current) {
         if (isManagedSharedCacheUri(item.previewUri)) void deleteLocalTempFile(item.previewUri!);
       }
@@ -945,6 +957,11 @@ export function useNativeConversationController(params: NativeConversationParams
     const hasOverride = overrideText !== undefined && overrideText.trim().length > 0;
     if (!client || !writable || mutation.current) {
       if (hasOverride) await restoreOverrideDraft(overrideText);
+      else
+        await conversationStorage.flush(storageKey).catch((cause) => {
+          if (alive.current && currentStorageKey.current === storageKey)
+            setError(`Cannot save draft: ${message(cause)}`);
+        });
       return;
     }
     let overrideResolved = false;
@@ -1241,33 +1258,7 @@ export function useNativeConversationController(params: NativeConversationParams
   const canSendInput = writable && !!sendLabel && !pending && !busy;
   const canSend =
     canSendInput && !uploadingAttachments && (!!draft.trim() || attachments.length > 0);
-  const proof = useRef({
-    focused,
-    observation: runObservation,
-    selection,
-    worker,
-    session,
-    timeline: entries,
-    cursor: transcript.cursor,
-    eventCount: transcript.events.length,
-    pageReadCount: snapshot?.historyRead?.pageReadCount ?? 0,
-    pageAfters: snapshot?.historyRead?.pageAfters ?? [],
-    historyObservation,
-    historyQuery,
-    commands: snapshot?.commands ?? [],
-    draft,
-    pendingCommandId: pending?.commandId,
-    pendingText,
-    responses,
-    ready,
-    caughtUp,
-    writable,
-    canSend,
-    resumeAvailable: resume.viewModel.available,
-    resumeReady: resume.viewModel.ready,
-    busy,
-  });
-  proof.current = {
+  const proofSnapshot = {
     focused,
     observation: runObservation,
     selection,
@@ -1293,6 +1284,8 @@ export function useNativeConversationController(params: NativeConversationParams
     resumeReady: resume.viewModel.ready,
     busy,
   };
+  const proof = useRef(proofSnapshot);
+  proof.current = proofSnapshot;
   useEffect(() => {
     if (__DEV__ && (params.runId || params.sessionId))
       return observeNativeConversationProof((params.runId || params.sessionId)!, () => ({
@@ -1478,7 +1471,7 @@ export function useNativeConversationController(params: NativeConversationParams
       setDraft: (value: string) => {
         draftRef.current = value;
         setDraft(value);
-        void persist(value, pendingRef.current, responsesRef.current).catch((cause) => {
+        void persist(value, pendingRef.current, responsesRef.current, true).catch((cause) => {
           if (alive.current) setError(`Cannot save draft: ${message(cause)}`);
         });
       },

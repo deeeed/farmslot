@@ -330,19 +330,32 @@ test('filter store restores persisted filters with current source options', asyn
 
 test('filter store keeps its values when a refresh brings the same sources', () => {
   const store = createFilterStore(new MemoryFilterStorage({}));
-  store.getState().setAvailable(sources);
-  const before = store.getState();
-  // Fleet, run and decision refreshes recompute the sources; equal ones re-render nothing.
-  store.getState().setAvailable(sources.map((source) => ({ ...source })));
-  const after = store.getState();
-  assert.equal(after.filters, before.filters);
-  assert.equal(after.availableSources, before.availableSources);
-  assert.equal(after.availableProjects, before.availableProjects);
-  assert.equal(after.availableMachines, before.availableMachines);
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => {
+    notifications++;
+  });
+  try {
+    store.getState().setAvailable(sources);
+    assert.equal(notifications, 1);
+    const before = store.getState();
+    // Fleet, run and decision refreshes recompute the sources; equal ones skip set() completely.
+    store.getState().setAvailable(sources.map((source) => ({ ...source })));
+    const after = store.getState();
+    assert.equal(notifications, 1, 'unchanged sources must not notify store subscribers');
+    assert.equal(after.filters, before.filters);
+    assert.equal(after.availableSources, before.availableSources);
+    assert.equal(after.availableProjects, before.availableProjects);
+    assert.equal(after.availableMachines, before.availableMachines);
 
-  store.getState().setAvailable([...sources, { project: 'example-web-farm', machine: 'runner-b' }]);
-  assert.notEqual(store.getState().availableProjects, before.availableProjects);
-  assert.ok(store.getState().availableProjects.includes('example-web-farm'));
+    store
+      .getState()
+      .setAvailable([...sources, { project: 'example-web-farm', machine: 'runner-b' }]);
+    assert.equal(notifications, 2);
+    assert.notEqual(store.getState().availableProjects, before.availableProjects);
+    assert.ok(store.getState().availableProjects.includes('example-web-farm'));
+  } finally {
+    unsubscribe();
+  }
 });
 
 test('filter store hydration does not overwrite user changes made while storage is loading', async () => {
