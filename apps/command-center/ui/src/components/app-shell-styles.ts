@@ -1229,18 +1229,27 @@ export function renderAppShellStyles(
         position: fixed;
         inset: 0;
         z-index: 45;
-        background: rgba(0, 0, 0, 0.32);
+        background: rgba(4, 6, 12, 0.22);
         display: flex;
         justify-content: flex-end;
+        align-items: stretch;
       }
       farm-app .fa-copilot-overlay-drawer {
-        width: min(520px, 92vw);
-        height: 100vh;
+        width: min(520px, calc(100vw - 24px));
+        height: calc(100vh - 24px);
+        height: calc(100dvh - 24px);
+        margin: 12px;
+        box-sizing: border-box;
         display: flex;
         flex-direction: column;
-        background: ${colors.bgBase};
-        border-left: 1px solid ${colors.bgCardHover};
-        box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+        background: rgba(13, 16, 24, 0.82);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 16px;
+        box-shadow:
+          0 24px 64px rgba(0, 0, 0, 0.5),
+          0 0 0 1px ${colors.accent}24;
         overflow: hidden;
       }
       farm-app .fa-copilot-overlay-header {
@@ -1249,8 +1258,8 @@ export function renderAppShellStyles(
         justify-content: space-between;
         gap: 8px;
         padding: 10px 12px;
-        background: ${colors.bgSurface};
-        border-bottom: 1px solid ${colors.bgCard};
+        background: rgba(18, 22, 34, 0.56);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         flex: none;
       }
       farm-app .fa-copilot-overlay-title-group {
@@ -1341,8 +1350,8 @@ export function renderAppShellStyles(
         gap: 6px;
         flex-wrap: wrap;
         padding: 7px 12px;
-        background: ${colors.bgBase};
-        border-bottom: 1px solid ${colors.bgCard};
+        background: rgba(13, 16, 24, 0.34);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         flex: none;
       }
       farm-app .fa-copilot-overlay-chip {
@@ -1369,6 +1378,7 @@ export function renderAppShellStyles(
         flex: 1 1 0;
         min-height: 0;
         overflow: hidden;
+        background: transparent;
       }
     </style>
   `;

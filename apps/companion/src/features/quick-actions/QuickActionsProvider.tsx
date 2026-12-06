@@ -1,9 +1,10 @@
-import { useFocusEffect, useGlobalSearchParams, usePathname } from 'expo-router';
+import { useGlobalSearchParams, usePathname } from 'expo-router';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { CompanionViewLocation } from '@farmslot/protocol/surfaces/view-links';
 
 import { quickVoiceMayStart, quickVoiceWorkerKey } from '../../lib/quick-actions';
+import { useSafeFocusEffect } from '../../lib/safe-navigation-focus';
 import { tmuxWorkerRefFromRouteParams } from '../../lib/tmux-workers';
 import { useConnectionStore } from '../../store/connection';
 
@@ -201,7 +202,7 @@ export function useQuickActionVoiceTarget(
   const register = useQuickActionsField('registerVoice');
   const scope = useQuickActionsField('scope');
   const routeKey = useQuickActionsField('routeKey');
-  useFocusEffect(
+  useSafeFocusEffect(
     useCallback(() => {
       if (!register || !scope || !routeKey || !enabled) return;
       return register({ key, invoke: invokeCurrent, ready, scope, routeKey });
@@ -218,7 +219,7 @@ export function useSharedViewSelection(location: CompanionViewLocation | null) {
   const ownerPath = usePathname();
   const register = useQuickActionsField('registerView');
   const scope = useQuickActionsField('scope');
-  useFocusEffect(
+  useSafeFocusEffect(
     useCallback(() => {
       if (!register || !scope || !latestLocation.current) return;
       return register(latestLocation.current, scope, ownerPath);

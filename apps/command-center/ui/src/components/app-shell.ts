@@ -963,7 +963,11 @@ export class FarmApp extends LitElement {
     this.copilotOverlayOpen = open;
     void this.updateComplete.then(() => {
       if (open) {
+        const nativeView = this.querySelector<HTMLElement>(
+          '.fa-copilot-overlay-drawer native-session-view',
+        );
         const focusTarget =
+          nativeView?.shadowRoot?.querySelector<HTMLElement>('textarea') ??
           this.querySelector<HTMLElement>('.fa-copilot-overlay-drawer textarea') ??
           this.querySelector<HTMLElement>('[data-testid="cc-copilot-overlay-close"]');
         focusTarget?.focus();
@@ -1051,8 +1055,10 @@ export class FarmApp extends LitElement {
       <div
         class="fa-copilot-overlay-backdrop"
         data-testid="cc-copilot-overlay-backdrop"
-        @click=${() => {
-          this.setCopilotOverlayOpen(false);
+        @click=${(event: Event) => {
+          if (event.target === event.currentTarget) {
+            this.setCopilotOverlayOpen(false);
+          }
         }}
       >
         <aside

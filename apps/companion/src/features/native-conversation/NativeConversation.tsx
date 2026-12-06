@@ -1,4 +1,4 @@
-import { Stack, useIsFocused, useRouter } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 
@@ -18,6 +18,7 @@ import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
 import { mergeIncomingConversationDraft } from '../../lib/native-conversation';
 import { getResourceCache } from '../../lib/resource-cache';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import {
   isCopilotNativeSession,
   nativeSessionTitle,
@@ -114,6 +115,8 @@ export interface NativeQuickSendRequest {
 export function NativeConversation({
   params,
   embedded = false,
+  transparentBackground = false,
+  disableKeyboardAvoiding = false,
   bottomSafeArea,
   keyboardVerticalOffset,
   hideRunProgressStrip = false,
@@ -130,6 +133,8 @@ export function NativeConversation({
 }: {
   params: NativeConversationParams;
   embedded?: boolean;
+  transparentBackground?: boolean;
+  disableKeyboardAvoiding?: boolean;
   bottomSafeArea?: boolean;
   keyboardVerticalOffset?: number;
   hideRunProgressStrip?: boolean;
@@ -145,7 +150,7 @@ export function NativeConversation({
   quickSendRequest?: NativeQuickSendRequest;
 }) {
   const router = useRouter();
-  const focused = useIsFocused();
+  const focused = useSafeIsFocused();
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
@@ -440,6 +445,8 @@ export function NativeConversation({
           actions={effectiveActions}
           viewModel={effectiveViewModel}
           embedded={embedded}
+          transparentBackground={transparentBackground}
+          disableKeyboardAvoiding={disableKeyboardAvoiding}
           bottomSafeArea={bottomSafeArea}
           keyboardVerticalOffset={keyboardVerticalOffset}
           voiceTriggerSeq={voiceTriggerSeq}

@@ -661,16 +661,23 @@ export class ChatPanel extends LitElement {
           flex: 1 1 0;
           min-height: 560px;
         }
+        chat-panel[overlay] {
+          background: transparent;
+        }
         chat-panel[overlay] native-session-view {
-          min-height: 360px;
+          min-height: 0;
         }
         chat-panel[overlay] .copilot-bar {
           padding: 6px 12px;
           min-height: 38px;
           gap: 6px;
+          background: rgba(18, 22, 34, 0.48);
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         }
         chat-panel[overlay] .copilot-notice {
           padding: 4px 12px;
+          background: transparent;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         }
         chat-panel .copilot-notice {
           min-height: 26px;

@@ -91,6 +91,31 @@ export function ViewStateProvider({ children }: PropsWithChildren) {
   return <ViewState.Provider value={state}>{children}</ViewState.Provider>;
 }
 
+/**
+ * In-memory ViewStateProvider for root-level overlays/modals rendered outside a route screen
+ * (no navigator params or global filter bindings).
+ */
+export function LocalViewStateProvider({ children }: PropsWithChildren) {
+  const current = useRef(new URLSearchParams());
+  const listeners = useRef(new Set<() => void>());
+  const state = useMemo(
+    () =>
+      createViewStateContext({
+        read: () => new URLSearchParams(current.current),
+        write(next) {
+          current.current = next;
+          for (const listener of listeners.current) listener();
+        },
+        subscribe(listener) {
+          listeners.current.add(listener);
+          return () => listeners.current.delete(listener);
+        },
+      }),
+    [],
+  );
+  return <ViewState.Provider value={state}>{children}</ViewState.Provider>;
+}
+
 export function useViewState(): ViewStateContext {
   const state = useContext(ViewState);
   if (!state) throw new Error('Display choices need their screen ViewStateProvider');

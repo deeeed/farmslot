@@ -1,6 +1,7 @@
-import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import type { LayoutChangeEvent } from 'react-native';
+
+import { useSafeFocusEffect } from '../../lib/safe-navigation-focus';
 
 import { useQuickActions } from './quick-actions-context';
 
@@ -11,7 +12,7 @@ export function useQuickActionComposerInset(active: boolean) {
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     setHeight(event.nativeEvent.layout.height);
   }, []);
-  useFocusEffect(
+  useSafeFocusEffect(
     useCallback(() => {
       if (!active || !Number.isFinite(height) || height <= 0) return;
       return registerComposerInset({ scope, routeKey, height });

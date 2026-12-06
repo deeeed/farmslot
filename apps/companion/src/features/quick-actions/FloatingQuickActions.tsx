@@ -3,6 +3,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Modal, Platform, Pressable, Share, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { mergeViewStateParams } from '@farmslot/protocol';
 import {
@@ -293,24 +294,26 @@ export function FloatingQuickActions({
           <Ionicons name="sparkles" size={22} color={colors.bgBase} />
         </Pressable>
       </View>
-      <Modal visible={open} transparent animationType="slide" onRequestClose={closeOverlay}>
-        {open ? (
-          <CopilotOverlaySheet
-            access={access}
-            screenContext={screenContext}
-            link={link}
-            feedback={feedback}
-            autoStartVoice={autoStartVoice}
-            hasScreenVoiceOverride={hasScreenVoiceOverride}
-            onClose={closeOverlay}
-            onExpandFullView={expandToFullCopilot}
-            onCopyLink={() => void copy()}
-            onShareLink={() => void share()}
-            onOpenSettings={openSettings}
-            onFallbackVoice={fallbackVoice}
-          />
-        ) : null}
-        {Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null}
+      <Modal visible={open} transparent animationType="fade" onRequestClose={closeOverlay}>
+        <GestureHandlerRootView style={styles.modalRoot}>
+          {open ? (
+            <CopilotOverlaySheet
+              access={access}
+              screenContext={screenContext}
+              link={link}
+              feedback={feedback}
+              autoStartVoice={autoStartVoice}
+              hasScreenVoiceOverride={hasScreenVoiceOverride}
+              onClose={closeOverlay}
+              onExpandFullView={expandToFullCopilot}
+              onCopyLink={() => void copy()}
+              onShareLink={() => void share()}
+              onOpenSettings={openSettings}
+              onFallbackVoice={fallbackVoice}
+            />
+          ) : null}
+          {Platform.OS === 'android' ? <GatewayConnectionIndicator inModal /> : null}
+        </GestureHandlerRootView>
       </Modal>
     </>
   );

@@ -242,7 +242,8 @@ test('chat-panel overlay mode stays compact, hides redundant nav links, and forw
   assert.doesNotMatch(text, /Launch an agent/);
   assert.doesNotMatch(text, /data-testid="copilot-target"/);
   assert.doesNotMatch(text, /data-testid="copilot-settings"/);
-  assert.match(text, /chat-panel\[overlay\] native-session-view/);
+  assert.match(text, /chat-panel\[overlay\] \{\s*background: transparent;\s*\}/);
+  assert.match(text, /chat-panel\[overlay\] native-session-view \{\s*min-height: 0;\s*\}/);
 
   // The live native-session-view is wrapped in Lit's keyed('copilot', template) directive.
   const renderedValues =
