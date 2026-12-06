@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   type CopilotFormatInstructionResult,
+  formatTerminalQuickAskPrompt,
   Methods,
   type SlotAgentTargetParams,
   type TerminalData,
@@ -109,6 +110,7 @@ import {
   TerminalViewSurface,
   type XtermTerminalViewHandle,
 } from './components/terminal-history-viewer';
+import { TerminalQuickAsksBar } from './components/TerminalQuickAsksBar';
 import { WindowPickerModal, WorkerTmuxShortcutPanel } from './components/worker-terminal-panels';
 import { workerTerminalStyles as styles } from './styles/worker-terminal.styles';
 import { useWorkerTerminalInput } from './use-worker-terminal-input';
@@ -480,6 +482,47 @@ export function TerminalPane({
     },
     [sendInput],
   );
+
+  const sendQuickAsk = useCallback(
+    (prompt: string) => {
+      const singleLine = formatTerminalQuickAskPrompt(prompt);
+      if (!singleLine || !client || !worker) return;
+      try {
+        requireWorkerInventory();
+      } catch (err) {
+        setError(getErrorMessage(err));
+        return;
+      }
+      if (slotTarget) {
+        const message = operatorMessageInput(singleLine);
+        const request = terminalTextRequest(slotTarget, message);
+        client
+          .request(request.method, request.params, undefined, {
+            onSent: () => inputLineRef.current?.reset(),
+          })
+          .then(
+            () => {
+              proof?.current.sends.push('terminal.send');
+              setError(withoutKeysRetryingNotice);
+            },
+            (err: unknown) => {
+              if (!(err instanceof TerminalInputCancelledError)) {
+                setError(getErrorMessage(err));
+              }
+            },
+          );
+        return;
+      }
+      const data = workerVoiceInstructionInput(singleLine);
+      if (!data) return;
+      sendKey(data);
+    },
+    [client, proof, requireWorkerInventory, sendKey, slotTarget, worker],
+  );
+
+  const openQuickAsksSettings = useCallback(() => {
+    router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } });
+  }, [router]);
 
   const openWindowPicker = useCallback(async () => {
     if (!client || !worker) return;
@@ -1168,6 +1211,13 @@ export function TerminalPane({
           onSelect={selectWindow}
         />
         <View style={styles.keyBar}>
+          {terminalFullscreen || showVoiceComposer ? null : (
+            <TerminalQuickAsksBar
+              disabled={!workerReady}
+              onSend={sendQuickAsk}
+              onConfigure={openQuickAsksSettings}
+            />
+          )}
           {terminalDirectInput ? null : (
             <TerminalInputLine ref={inputLineRef} disabled={!workerReady} onSend={sendInput} />
           )}

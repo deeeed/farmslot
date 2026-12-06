@@ -36,9 +36,10 @@ export interface ConfigPanelRouteState {
 }
 
 export function parseConfigPanelRoute(path: string): ConfigPanelRouteState | null {
-  if (!path) return null;
-  if (path === 'flows' || path.startsWith('flows/')) {
-    const parts = path.split('/');
+  const cleanPath = path.split('?')[0] ?? '';
+  if (!cleanPath) return null;
+  if (cleanPath === 'flows' || cleanPath.startsWith('flows/')) {
+    const parts = cleanPath.split('/');
     return {
       selection: { kind: 'flows' },
       flowsState:
@@ -52,8 +53,8 @@ export function parseConfigPanelRoute(path: string): ConfigPanelRouteState | nul
           : undefined,
     };
   }
-  if (path.startsWith('project/')) {
-    const rest = path.slice(8);
+  if (cleanPath.startsWith('project/')) {
+    const rest = cleanPath.slice(8);
     const slash = rest.indexOf('/');
     if (slash === -1) return { selection: { kind: 'project', name: rest } };
     const name = rest.slice(0, slash);
@@ -68,11 +69,12 @@ export function parseConfigPanelRoute(path: string): ConfigPanelRouteState | nul
       },
     };
   }
-  if (path.startsWith('pool/')) return { selection: { kind: 'pool', machine: path.slice(5) } };
-  if (path === 'maturity') return { selection: { kind: 'maturity' } };
-  if (path === 'llm') return { selection: { kind: 'llm' } };
-  if (path === 'settings') return { selection: { kind: 'settings' } };
-  return { selection: { kind: 'pool', machine: path } }; // backward compat: bare machine name
+  if (cleanPath.startsWith('pool/'))
+    return { selection: { kind: 'pool', machine: cleanPath.slice(5) } };
+  if (cleanPath === 'maturity') return { selection: { kind: 'maturity' } };
+  if (cleanPath === 'llm') return { selection: { kind: 'llm' } };
+  if (cleanPath === 'settings') return { selection: { kind: 'settings' } };
+  return { selection: { kind: 'pool', machine: cleanPath } }; // backward compat: bare machine name
 }
 
 export function formatConfigPanelRoute(

@@ -1,6 +1,6 @@
 import { html } from 'lit';
 
-import { Methods } from '@farmslot/protocol';
+import { Methods, type ResolvedQuickAsk } from '@farmslot/protocol';
 import { type nativeWorkerTabs, nativeWorkerTargetLive } from '@farmslot/review-dispatch';
 
 import '../shared/workspace-pin.js';
@@ -312,6 +312,13 @@ export interface TerminalChromeContext {
   onDragOver: (event: DragEvent) => void;
   onDragLeave: (event: DragEvent) => void;
   onDrop: (event: DragEvent) => void;
+  showQuickAsksBar?: boolean;
+  quickAsksOpen?: boolean;
+  quickAsksInteractive?: boolean;
+  quickAsks?: readonly ResolvedQuickAsk[];
+  onToggleQuickAsks?: () => void;
+  onSendQuickAsk?: (prompt: string) => void;
+  onConfigureQuickAsks?: () => void;
 }
 
 export function renderTerminalChrome(ctx: TerminalChromeContext) {
@@ -431,6 +438,63 @@ export function renderTerminalChrome(ctx: TerminalChromeContext) {
                   ? 'Reconnecting...'
                   : 'Reconnect'}
             </button>
+          </div>
+        `
+      : ''}
+    ${ctx.showQuickAsksBar
+      ? html`
+          <div
+            class="quick-asks-bar ${ctx.quickAsksOpen === false ? 'collapsed' : ''}"
+            role="toolbar"
+            aria-label="Terminal Quick Asks"
+            data-testid="terminal-quick-asks-bar"
+          >
+            <button
+              type="button"
+              class="quick-asks-toggle"
+              data-testid="terminal-quick-asks-toggle"
+              aria-expanded=${ctx.quickAsksOpen === false ? 'false' : 'true'}
+              title=${ctx.quickAsksOpen === false
+                ? 'Show Terminal Quick Asks'
+                : 'Hide Terminal Quick Asks'}
+              @click=${() => ctx.onToggleQuickAsks?.()}
+            >
+              <span aria-hidden="true">✦</span>
+              <span>Asks</span>
+              <span aria-hidden="true">${ctx.quickAsksOpen === false ? '▸' : '▾'}</span>
+            </button>
+            ${ctx.quickAsksOpen === false
+              ? ''
+              : html`
+                  <div class="quick-asks-list">
+                    ${(ctx.quickAsks ?? []).map(
+                      (chip) => html`
+                        <button
+                          type="button"
+                          class="quick-ask-chip"
+                          data-testid=${`terminal-quick-ask-${chip.id}`}
+                          ?disabled=${!ctx.quickAsksInteractive}
+                          title=${ctx.quickAsksInteractive
+                            ? `Send to terminal: ${chip.prompt}`
+                            : 'Terminal is read-only or disconnected'}
+                          @click=${() => ctx.onSendQuickAsk?.(chip.prompt)}
+                        >
+                          ${chip.label}
+                        </button>
+                      `,
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    class="quick-ask-chip quick-ask-chip--config"
+                    data-testid="terminal-quick-asks-config"
+                    aria-label="Configure Quick Asks"
+                    title="Configure Quick Asks in Settings"
+                    @click=${() => ctx.onConfigureQuickAsks?.()}
+                  >
+                    ⚙
+                  </button>
+                `}
           </div>
         `
       : ''}

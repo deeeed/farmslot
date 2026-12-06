@@ -1,0 +1,1 @@
+- Add configurable contextual Quick Asks across Co-Pilot (overlay and full view), Native Sessions, and Terminal Workers, backed by a persisted Zustand store (`farmslot:quick-asks:v1`) and a Quick Asks manager in Settings.

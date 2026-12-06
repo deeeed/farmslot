@@ -1,7 +1,10 @@
+import type { ResolvedQuickAsk } from '@farmslot/protocol';
+
 export type QuickSteerChipTone = 'default' | 'accent' | 'warn';
 
 export type QuickSteerChipAction =
   | { kind: 'prefill'; text: string; focus?: boolean }
+  | { kind: 'send'; text: string }
   | { kind: 'stop' };
 
 export interface QuickSteerChip {
@@ -10,6 +13,7 @@ export interface QuickSteerChip {
   accessibilityLabel: string;
   tone: QuickSteerChipTone;
   action: QuickSteerChipAction;
+  quickAsk?: boolean;
 }
 
 export interface QuickSteerInput {
@@ -20,13 +24,15 @@ export interface QuickSteerInput {
   canStop: boolean;
   voiceActive: boolean;
   disabled: boolean;
+  /** Resolved user-configured Quick Asks for the active conversation context. */
+  quickAsks?: readonly ResolvedQuickAsk[];
 }
 
 export const QUICK_STEER_COMPACT_THRESHOLD_PERCENT = 75;
 export const MAX_QUICK_STEER_CHIPS = 4;
 
 /**
- * Derive up to 4 one-thumb contextual quick-steer chips for the active native conversation.
+ * Derive contextual quick-steer & Quick-Ask chips for the active native conversation.
  * Returns an empty array whenever the composer is disabled, voice dictation is active,
  * or the user already has a draft so zero vertical space is wasted while typing or speaking.
  */
@@ -94,6 +100,23 @@ export function buildQuickSteerChips(input: QuickSteerInput): QuickSteerChip[] {
 
   if (needsCompact) {
     chips.push(compactChip);
+  }
+
+  if (input.quickAsks !== undefined) {
+    for (const preset of input.quickAsks) {
+      chips.push({
+        id: preset.id,
+        label: preset.label,
+        accessibilityLabel: `Quick Ask: ${preset.label}`,
+        tone: 'default',
+        quickAsk: true,
+        action: {
+          kind: 'send',
+          text: preset.prompt,
+        },
+      });
+    }
+    return chips;
   }
 
   chips.push({

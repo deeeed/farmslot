@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { resolveQuickAsksForContext } from '@farmslot/protocol';
+
 import {
   buildQuickSteerChips,
   MAX_QUICK_STEER_CHIPS,
@@ -118,4 +120,18 @@ test('buildQuickSteerChips returns streaming chips with conditional Stop and Com
     ],
   );
   assert.deepEqual(streamingWithStopAndCompact[3]?.action, { kind: 'stop' });
+});
+
+test('buildQuickSteerChips renders resolved user Quick Asks alongside Compact / Handoff', () => {
+  const sessionAsks = resolveQuickAsksForContext('session');
+  const chips = buildQuickSteerChips({
+    ...BASE_IDLE,
+    contextFillPercent: 82,
+    quickAsks: sessionAsks,
+  });
+  assert.equal(chips[0]?.id, 'compact');
+  assert.equal(chips[1]?.id, sessionAsks[0]?.id);
+  assert.equal(chips[1]?.quickAsk, true);
+  assert.deepEqual(chips[1]?.action, { kind: 'send', text: sessionAsks[0]?.prompt });
+  assert.equal(chips.length, sessionAsks.length + 1);
 });

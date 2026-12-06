@@ -189,6 +189,17 @@ export const quickActionsStyles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  quickAskConfigChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
   overlayBody: {
     flex: 1,
     minHeight: 0,

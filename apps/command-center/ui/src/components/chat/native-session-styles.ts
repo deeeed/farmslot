@@ -1615,6 +1615,7 @@ export const nativeSessionStyles = css`
   .quick-steer-chip {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     flex-shrink: 0;
     padding: 3px 10px;
     border-radius: 999px;
@@ -1625,11 +1626,31 @@ export const nativeSessionStyles = css`
     font-weight: 600;
     line-height: 1.4;
     white-space: nowrap;
+    cursor: pointer;
   }
   .quick-steer-chip:hover:not(:disabled) {
     color: ${unsafeCSS(colors.textPrimary)};
     border-color: ${unsafeCSS(colors.accent)};
     background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .quick-steer-chip[data-quick-ask='true'] {
+    border-color: rgba(99, 102, 241, 0.34);
+    background: rgba(99, 102, 241, 0.08);
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+  .quick-steer-chip[data-quick-ask='true']:hover:not(:disabled) {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: rgba(99, 102, 241, 0.18);
+  }
+  .quick-steer-chip-glyph {
+    color: ${unsafeCSS(colors.accentHover)};
+    font-size: 10px;
+    line-height: 1;
+  }
+  .quick-steer-chip--config {
+    margin-left: auto;
+    padding: 3px 8px;
+    color: ${unsafeCSS(colors.textMuted)};
   }
   .quick-steer-chip[data-tone='accent'] {
     border-color: rgba(99, 102, 241, 0.5);

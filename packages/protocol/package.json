@@ -49,6 +49,11 @@
       "import": "./dist/notification-prefs.js",
       "default": "./dist/notification-prefs.js"
     },
+    "./quick-asks": {
+      "types": "./dist/quick-asks.d.ts",
+      "import": "./dist/quick-asks.js",
+      "default": "./dist/quick-asks.js"
+    },
     "./interactive-cards": {
       "types": "./dist/interactive-cards.d.ts",
       "import": "./dist/interactive-cards.js",

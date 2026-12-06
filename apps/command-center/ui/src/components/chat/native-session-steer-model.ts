@@ -1,3 +1,5 @@
+import type { ResolvedQuickAsk } from '@farmslot/protocol';
+
 export type NativeSessionSteerChipTone = 'default' | 'accent' | 'warn';
 
 export interface NativeSessionSteerChip {
@@ -6,6 +8,10 @@ export interface NativeSessionSteerChip {
   prompt: string;
   tone: NativeSessionSteerChipTone;
   ariaLabel: string;
+  /** When true, clicking delivers the prompt immediately if the session is ready. */
+  submit?: boolean;
+  /** Distinguishes user-configured Quick Ask chips from built-in runtime steer actions. */
+  quickAsk?: boolean;
 }
 
 export interface NativeSessionSteerInput {
@@ -14,6 +20,8 @@ export interface NativeSessionSteerInput {
   contextFillPercent: number | null;
   disabled: boolean;
   voiceActive?: boolean;
+  /** Resolved user-configured Quick Asks for the active session/copilot/run/slot context. */
+  quickAsks?: readonly ResolvedQuickAsk[];
 }
 
 export interface SplitDrawerShortcutEvent {
@@ -36,7 +44,7 @@ export function isSplitDrawerShortcutKey(event: SplitDrawerShortcutEvent): boole
 }
 
 /**
- * Derive compact contextual quick-steer chips rendered above the Command Center
+ * Derive compact contextual quick-steer & Quick-Ask chips rendered above the Command Center
  * native session composer. Hidden while the operator is typing, recording voice,
  * or when input is disabled.
  */
@@ -87,6 +95,22 @@ export function buildNativeSessionSteerChips(
   if (needsCompact) {
     chips.push(compactChip);
   }
+
+  if (input.quickAsks !== undefined) {
+    for (const preset of input.quickAsks) {
+      chips.push({
+        id: preset.id,
+        label: preset.label,
+        prompt: preset.prompt,
+        tone: 'default',
+        ariaLabel: `Quick Ask: ${preset.label}`,
+        submit: true,
+        quickAsk: true,
+      });
+    }
+    return chips;
+  }
+
   chips.push(
     {
       id: 'summarize-diff',

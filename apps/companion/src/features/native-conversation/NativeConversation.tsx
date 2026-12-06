@@ -8,6 +8,7 @@ import {
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   Methods,
+  type QuickAskContext,
   resolveCompanionCardTarget,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
@@ -121,6 +122,8 @@ export function NativeConversation({
   keyboardVerticalOffset,
   hideRunProgressStrip = false,
   hideWatchToggle = false,
+  hideQuickAsks = false,
+  quickAskContext,
   suppressSharedViewSelection = false,
   forceReadOnly = false,
   liveSlotCapture,
@@ -139,6 +142,8 @@ export function NativeConversation({
   keyboardVerticalOffset?: number;
   hideRunProgressStrip?: boolean;
   hideWatchToggle?: boolean;
+  hideQuickAsks?: boolean;
+  quickAskContext?: QuickAskContext;
   suppressSharedViewSelection?: boolean;
   forceReadOnly?: boolean;
   liveSlotCapture?: SlotLiveScreenshotBridge;
@@ -276,6 +281,15 @@ export function NativeConversation({
     () => (access === 'farm' ? () => router.push('/(tabs)/settings') : undefined),
     [access, router],
   );
+  const handleOpenQuickAsksSettings = useMemo(
+    () =>
+      access === 'farm'
+        ? () => router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } })
+        : undefined,
+    [access, router],
+  );
+  const effectiveQuickAskContext: QuickAskContext =
+    quickAskContext ?? (resolvedRunId ? 'run' : resolvedSlotId ? 'slot' : 'session');
   const handleNewSessionHere = useMemo(() => {
     if (params.runId || !selected || selected.workerManaged) return undefined;
     const prefillModel = selected.observedModel ?? selected.model;
@@ -468,6 +482,9 @@ export function NativeConversation({
           gatewayUrl={gatewayUrl}
           artifactAuthHeaders={artifactAuthHeaders}
           onOpenVoiceSettings={handleOpenVoiceSettings}
+          quickAskContext={effectiveQuickAskContext}
+          hideQuickAsks={hideQuickAsks}
+          onOpenQuickAsksSettings={handleOpenQuickAsksSettings}
           onNewSessionHere={handleNewSessionHere}
           liveSlotCapture={effectiveLiveSlotCapture}
           recentRecipeFrames={recentRecipeFrames}

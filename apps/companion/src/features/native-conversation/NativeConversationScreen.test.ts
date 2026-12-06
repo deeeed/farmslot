@@ -1088,26 +1088,44 @@ test('composer renders 1-tap live slot capture button, sends annotated screensho
 });
 
 test('composer renders quick-steer chips and live activity pill contextually and hides chips when typing', async () => {
+  const sentPrompts: string[] = [];
   const drafts: string[] = [];
   let stopCalls = 0;
 
   const idleMarkup = await renderConversation(
     'idle',
-    { draft: '' },
+    { draft: '', canSendInput: true },
+    {
+      actions: {
+        send: async (_delivery, overrideText) => {
+          if (overrideText) sentPrompts.push(overrideText);
+        },
+        setDraft: (value) => drafts.push(value),
+      },
+    },
+  );
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-bar"/);
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-session-progress"/);
+  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-session-verify"/);
+  assert.doesNotMatch(idleMarkup, /data-testid="companion-native-live-activity-pill"/);
+
+  pressHandlers.get('companion-native-quick-steer-chip-session-progress')?.();
+  assert.equal(sentPrompts.length, 1);
+  assert.match(sentPrompts[0]!, /Summarize what you have completed/);
+
+  // Falls back to prefilling draft when canSendInput is false
+  await renderConversation(
+    'idle',
+    { draft: '', canSendInput: false },
     {
       actions: {
         setDraft: (value) => drafts.push(value),
       },
     },
   );
-  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-bar"/);
-  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-summarize-diff"/);
-  assert.match(idleMarkup, /data-testid="companion-native-quick-steer-chip-run-checks"/);
-  assert.doesNotMatch(idleMarkup, /data-testid="companion-native-live-activity-pill"/);
-
-  pressHandlers.get('companion-native-quick-steer-chip-summarize-diff')?.();
+  pressHandlers.get('companion-native-quick-steer-chip-session-verify')?.();
   assert.equal(drafts.length, 1);
-  assert.match(drafts[0]!, /Summarize the current diff/);
+  assert.match(drafts[0]!, /typecheck, lint, and tests/);
 
   const typingMarkup = await renderConversation('idle', { draft: 'Working on a message' });
   assert.doesNotMatch(typingMarkup, /data-testid="companion-native-quick-steer-bar"/);

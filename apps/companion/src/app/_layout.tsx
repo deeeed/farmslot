@@ -41,6 +41,7 @@ import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import { useAttentionPrefsStore } from '../store/attention-prefs';
 import { useConnectionStore } from '../store/connection';
 import { useFeatureFlagsStore } from '../store/feature-flags';
+import { useQuickAsksStore } from '../store/quick-asks';
 import { useTerminalPrefsStore } from '../store/terminal-prefs';
 import { useWatchlistStore } from '../store/watchlist';
 
@@ -68,6 +69,7 @@ function CompanionRootLayout() {
   const initAttentionPrefs = useAttentionPrefsStore((s) => s.init);
   const hydrateWatchlist = useWatchlistStore((s) => s.hydrate);
   const hydrateFeatureFlags = useFeatureFlagsStore((s) => s.hydrate);
+  const hydrateQuickAsks = useQuickAsksStore((s) => s.hydrate);
   const featureFlagsHydrated = useFeatureFlagsStore((s) => s.hydrated);
   const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
   const dropsEnabled = useFeatureFlagsStore((s) => s.flags.drops);
@@ -84,11 +86,19 @@ function CompanionRootLayout() {
     void initAttentionPrefs();
     void hydrateWatchlist();
     void hydrateFeatureFlags();
+    void hydrateQuickAsks();
     return () => {
       stopRunCollections();
       stopResourceCache();
     };
-  }, [hydrateFeatureFlags, hydrateWatchlist, init, initAttentionPrefs, initTerminalPrefs]);
+  }, [
+    hydrateFeatureFlags,
+    hydrateQuickAsks,
+    hydrateWatchlist,
+    init,
+    initAttentionPrefs,
+    initTerminalPrefs,
+  ]);
 
   useEffect(() => {
     if (

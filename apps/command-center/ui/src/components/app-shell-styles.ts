@@ -1372,6 +1372,17 @@ export function renderAppShellStyles(
         border-color: ${colors.accent};
         background: ${colors.accent}28;
       }
+      farm-app .fa-copilot-overlay-chip--config {
+        margin-left: auto;
+        padding: 4px 7px;
+        border-color: rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.05);
+        color: ${colors.textSecondary};
+      }
+      farm-app .fa-copilot-overlay-chip--config:hover {
+        border-color: ${colors.accent}99;
+        color: ${colors.textPrimary};
+      }
       farm-app .fa-copilot-overlay-body {
         display: flex;
         flex-direction: column;

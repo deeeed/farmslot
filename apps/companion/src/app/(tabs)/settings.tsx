@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Asset } from 'expo-asset';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -47,6 +48,7 @@ import { FeaturesSettingsSection } from '../../features/settings/components/Feat
 import { GatewayPairingScanner } from '../../features/settings/components/GatewayPairingScanner';
 import { GatewaySettingsSheetBody } from '../../features/settings/components/GatewaySettingsSheetBody';
 import { NotificationsSettingsSection } from '../../features/settings/components/NotificationsSettingsSection';
+import { QuickAsksSettingsSection } from '../../features/settings/components/QuickAsksSettingsSection';
 import { SystemSettingsSheetBody } from '../../features/settings/components/SystemSettingsSheetBody';
 import { VoiceSettingsSheetBody } from '../../features/settings/components/VoiceSettingsSheetBody';
 import {
@@ -114,7 +116,7 @@ import { formatUpdateBannerSubtitle } from '../../store/app-updates-model';
 import { useConnectionStore } from '../../store/connection';
 import { type TmuxPrefixOption, useTerminalPrefsStore } from '../../store/terminal-prefs';
 
-type SettingsSheetKind = 'gateway' | 'voice' | 'system' | null;
+type SettingsSheetKind = 'gateway' | 'voice' | 'system' | 'quick-asks' | null;
 
 const TMUX_PREFIX_OPTIONS: readonly SegmentedControlOption<TmuxPrefixOption>[] = [
   { value: 'C-a', label: 'C-a' },
@@ -150,6 +152,8 @@ async function smokeTestVoiceModel(modelId: string): Promise<string> {
 
 function SettingsScreen() {
   useShownMarker('companion-screen-settings');
+  const router = useRouter();
+  const { sheet: requestedSheet } = useLocalSearchParams<{ sheet?: string | string[] }>();
   const insets = useSafeAreaInsets();
   const { scrollY, scrollHandler } = useCollapsibleHeaderScroll();
   const appEnvironment = useMemo(() => getCompanionEnvironment(), []);
@@ -163,6 +167,14 @@ function SettingsScreen() {
   const [whatsNewVisible, setWhatsNewVisible] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SettingsSheetKind>(null);
   const pendingScannerOpenRef = useRef(false);
+
+  useEffect(() => {
+    const value = typeof requestedSheet === 'string' ? requestedSheet : requestedSheet?.[0];
+    if (value === 'quick-asks') {
+      setActiveSheet('quick-asks');
+      router.setParams({ sheet: undefined });
+    }
+  }, [requestedSheet, router]);
 
   const connectionStatus = useConnectionStore((s) => s.status);
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
@@ -1077,6 +1089,12 @@ function SettingsScreen() {
         </SettingsRowGroup>
 
         <FeaturesSettingsSection />
+
+        <QuickAsksSettingsSection
+          sheetOpen={activeSheet === 'quick-asks'}
+          onOpenSheet={() => openSettingsSheet('quick-asks')}
+          onCloseSheet={() => setActiveSheet(null)}
+        />
 
         <SettingsRowGroup title="Workspace & System">
           <SettingsActionRow

@@ -23,6 +23,8 @@ import {
   nativeMultimodalSummary,
   type NativeSessionInfo,
   type NativeSessionTargetParams,
+  type QuickAskContext,
+  resolveQuickAsksForContext,
   resolveSupersededCardEntryKeys,
   viewToggleMapField,
 } from '@farmslot/protocol';
@@ -87,6 +89,7 @@ import {
   resolveAttachmentImageUri,
   type UniversalImageTarget,
 } from '../../lib/universal-visual-feedback';
+import { useQuickAsksStore } from '../../store/quick-asks';
 import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
 import {
   ImageAnnotatorModal,
@@ -149,6 +152,9 @@ export function NativeConversationScreen({
   gatewayUrl,
   artifactAuthHeaders,
   onOpenVoiceSettings,
+  quickAskContext = 'session',
+  hideQuickAsks = false,
+  onOpenQuickAsksSettings,
   onNewSessionHere,
   liveSlotCapture,
   recentRecipeFrames = [],
@@ -173,6 +179,9 @@ export function NativeConversationScreen({
   gatewayUrl?: string;
   artifactAuthHeaders?: ArtifactHttpHeaders;
   onOpenVoiceSettings?: () => void;
+  quickAskContext?: QuickAskContext;
+  hideQuickAsks?: boolean;
+  onOpenQuickAsksSettings?: () => void;
   onNewSessionHere?: () => void;
   liveSlotCapture?: SlotLiveScreenshotBridge;
   recentRecipeFrames?: readonly RecentRecipeFrame[];
@@ -848,18 +857,27 @@ export function NativeConversationScreen({
   ]);
   const transcribingDictation = voiceDictation.phase === 'transcribing';
   const streaming = vm.session?.state === 'running';
+  const quickAskConfig = useQuickAsksStore((s) => s.config);
+  const resolvedQuickAsks = useMemo(
+    () => (hideQuickAsks ? [] : resolveQuickAsksForContext(quickAskContext, quickAskConfig)),
+    [hideQuickAsks, quickAskConfig, quickAskContext],
+  );
   const quickSteerChips = useMemo(
     () =>
-      buildQuickSteerChips({
-        streaming,
-        hasDraft: vm.draft.trim().length > 0,
-        contextFillPercent: contextFill?.fillPercent ?? null,
-        hasActiveRun: Boolean(vm.runProgress),
-        canStop: vm.canStop,
-        voiceActive: voiceDictation.active,
-        disabled: !composerEditable || !vm.connected,
-      }),
+      hideQuickAsks
+        ? []
+        : buildQuickSteerChips({
+            streaming,
+            hasDraft: vm.draft.trim().length > 0,
+            contextFillPercent: contextFill?.fillPercent ?? null,
+            hasActiveRun: Boolean(vm.runProgress),
+            canStop: vm.canStop,
+            voiceActive: voiceDictation.active,
+            disabled: !composerEditable || !vm.connected,
+            quickAsks: resolvedQuickAsks,
+          }),
     [
+      hideQuickAsks,
       streaming,
       vm.draft,
       contextFill?.fillPercent,
@@ -868,6 +886,7 @@ export function NativeConversationScreen({
       voiceDictation.active,
       composerEditable,
       vm.connected,
+      resolvedQuickAsks,
     ],
   );
   const handleSelectQuickSteerChip = useCallback(
@@ -877,12 +896,21 @@ export function NativeConversationScreen({
         return;
       }
       if (slashNotice) setSlashNotice('');
+      if (chip.action.kind === 'send') {
+        if (vm.canSendInput && !vm.busy && !vm.pending && !streaming) {
+          void actions.send(undefined, chip.action.text);
+          return;
+        }
+        actions.setDraft(chip.action.text);
+        draftInputRef.current?.focus();
+        return;
+      }
       actions.setDraft(chip.action.text);
       if (chip.action.focus) {
         draftInputRef.current?.focus();
       }
     },
-    [actions, slashNotice],
+    [actions, slashNotice, streaming, vm.busy, vm.canSendInput, vm.pending],
   );
   const handleVoiceMicPress = useCallback(() => {
     if (voiceDictation.active) {
@@ -1602,7 +1630,18 @@ export function NativeConversationScreen({
             awayFromLatest={!follow.following}
             onJumpLatest={handleJumpToLatest}
           />
-          <NativeQuickSteerBar chips={quickSteerChips} onSelect={handleSelectQuickSteerChip} />
+          <NativeQuickSteerBar
+            chips={quickSteerChips}
+            onSelect={handleSelectQuickSteerChip}
+            onConfigureQuickAsks={hideQuickAsks ? undefined : onOpenQuickAsksSettings}
+            showConfigureWhenEmpty={
+              !hideQuickAsks &&
+              composerEditable &&
+              vm.connected &&
+              !vm.draft.trim() &&
+              !voiceDictation.active
+            }
+          />
           {voiceDictation.showBar ? (
             <NativeVoiceDictationBar
               phase={voiceDictation.phase}

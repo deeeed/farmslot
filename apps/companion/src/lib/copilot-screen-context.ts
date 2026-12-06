@@ -1,3 +1,10 @@
+import {
+  defaultQuickAskConfig,
+  type QuickAskConfig,
+  type QuickAskContext,
+  resolveQuickAsksForContext,
+} from '@farmslot/protocol';
+
 import type { GlobalFilters } from '../store/filters';
 import type { RunFilters } from '../store/run-filters';
 
@@ -19,6 +26,7 @@ export interface CompanionCopilotScreenContextInput {
   filters?: Partial<GlobalFilters>;
   runFilters?: Partial<RunFilters>;
   sharedViewUrl?: string | null;
+  quickAskConfig?: QuickAskConfig;
 }
 
 export interface CompanionCopilotScreenContext {
@@ -30,7 +38,9 @@ export interface CompanionCopilotScreenContext {
   linkUrl?: string;
   /** Structured context header automatically attached to outgoing messages when enabled. */
   contextHeader: string;
-  /** 2-3 concise screen-aware quick-ask chips. */
+  /** Canonical QuickAskContext mapped from the active Companion route. */
+  quickAskContext: QuickAskContext;
+  /** Screen-aware user-configurable quick-ask chips. */
   quickAsks: readonly CompanionCopilotQuickAskChip[];
 }
 
@@ -46,6 +56,49 @@ export function isFullCopilotRoute(pathname: string): boolean {
   );
 }
 
+export function quickAskContextForCompanionPath(pathname: string): QuickAskContext {
+  const path = stripTabGroup(pathname.trim());
+  if (path.startsWith('/decision/') || path === '/inbox' || path.startsWith('/gate-review')) {
+    return 'decision';
+  }
+  if (
+    path.startsWith('/run/') ||
+    path.startsWith('/workspace/run/') ||
+    path.startsWith('/evidence/') ||
+    path.startsWith('/artifacts/') ||
+    path.startsWith('/family/')
+  ) {
+    return 'run';
+  }
+  if (
+    path.endsWith('/terminal') ||
+    path.startsWith('/terminal') ||
+    path.startsWith('/run-terminal')
+  ) {
+    return 'terminal';
+  }
+  if (
+    path.startsWith('/slot/') ||
+    path.startsWith('/workspace/slot/') ||
+    path.startsWith('/diff/')
+  ) {
+    return 'slot';
+  }
+  if (path === '/prs' || path.startsWith('/prs/') || path.startsWith('/pr-automation')) {
+    return 'pr';
+  }
+  if (path === '/fleet' || path.startsWith('/fleet/')) {
+    return 'fleet';
+  }
+  if (path === '/drops' || path.startsWith('/drops/') || path === '/clipboard') {
+    return 'drops';
+  }
+  if (path === '/native' || path.startsWith('/native/') || path === '/workers') {
+    return 'session';
+  }
+  return 'copilot';
+}
+
 export function buildCompanionCopilotScreenContext(
   input: CompanionCopilotScreenContextInput,
 ): CompanionCopilotScreenContext {
@@ -56,6 +109,16 @@ export function buildCompanionCopilotScreenContext(
   const filterTags = collectFilterTags(input.filters, input.runFilters);
 
   const resolved = resolveScreenIdentity(pathname, params, workspace, filterTags);
+  const quickAskContext = quickAskContextForCompanionPath(pathname);
+  const quickAsks = resolveQuickAsksForContext(
+    quickAskContext,
+    input.quickAskConfig ?? defaultQuickAskConfig(),
+  ).map((preset) => ({
+    id: preset.id,
+    label: preset.label,
+    prompt: preset.prompt,
+  }));
+
   const details: string[] = [resolved.screenSummary];
   if (filterTags.length > 0 && !resolved.includesFilters) {
     details.push(`Filters: ${filterTags.join(', ')}`);
@@ -69,7 +132,8 @@ export function buildCompanionCopilotScreenContext(
     screenSummary: resolved.screenSummary,
     ...(linkUrl ? { linkUrl } : {}),
     contextHeader: `${CONTEXT_HEADER_PREFIX} ${details.join(' | ')}]`,
-    quickAsks: resolved.quickAsks,
+    quickAskContext,
+    quickAsks,
   };
 }
 
@@ -89,7 +153,6 @@ interface ResolvedScreenIdentity {
   chipLabel: string;
   screenSummary: string;
   includesFilters?: boolean;
-  quickAsks: readonly CompanionCopilotQuickAskChip[];
 }
 
 function resolveScreenIdentity(
@@ -115,24 +178,6 @@ function resolveScreenIdentity(
     return {
       chipLabel: shortDecision ? `Decision Gate (${shortDecision})` : 'Decision Gate',
       screenSummary: summaryParts.join(', '),
-      quickAsks: [
-        {
-          id: 'decision-risk',
-          label: 'Review risk & recommend',
-          prompt:
-            'Inspect this decision gate and its evidence, assess the risk, and recommend the safest action (read-only advice).',
-        },
-        {
-          id: 'decision-summary',
-          label: 'Summarize evidence',
-          prompt: 'Summarize the key findings and evidence attached to this decision.',
-        },
-        {
-          id: 'decision-blockers',
-          label: 'What could go wrong?',
-          prompt: 'Call out any edge cases, regressions, or missing verification before approving.',
-        },
-      ],
     };
   }
 
@@ -154,24 +199,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: summaryParts.join(', '),
-      quickAsks: [
-        {
-          id: 'run-status',
-          label: 'Summarize status',
-          prompt: 'Summarize the current status, completed steps, and latest output for this run.',
-        },
-        {
-          id: 'run-blockers',
-          label: "What's blocking this?",
-          prompt:
-            'Check if anything is blocking or failing in this run and propose the safest next action.',
-        },
-        {
-          id: 'run-next',
-          label: 'Propose next step',
-          prompt: 'Recommend the best next step for this run based on its current state.',
-        },
-      ],
     };
   }
 
@@ -196,24 +223,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: summaryParts.join(', '),
-      quickAsks: [
-        {
-          id: 'slot-status',
-          label: 'Summarize status',
-          prompt: 'Summarize the current state, active work, and health of this slot.',
-        },
-        {
-          id: 'slot-blockers',
-          label: "What's blocking this?",
-          prompt:
-            'Inspect this slot for any blockers, failing health checks, or stuck work and suggest next steps.',
-        },
-        {
-          id: 'slot-health',
-          label: 'Check health',
-          prompt: 'Verify slot health, branch status, and whether it is ready for the next step.',
-        },
-      ],
     };
   }
 
@@ -222,18 +231,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: chipLabel,
-      quickAsks: [
-        {
-          id: 'family-summary',
-          label: 'Summarize family',
-          prompt: 'Summarize the attempts and current status across this run family.',
-        },
-        {
-          id: 'family-blockers',
-          label: "What's blocking this?",
-          prompt: 'Identify why runs in this family are blocked or failing and suggest next steps.',
-        },
-      ],
     };
   }
 
@@ -244,18 +241,6 @@ function resolveScreenIdentity(
       chipLabel,
       screenSummary: summary,
       includesFilters: filterTags.length > 0,
-      quickAsks: [
-        {
-          id: 'prs-attention',
-          label: 'What needs attention?',
-          prompt: 'Summarize which PRs need review, have failing CI, or have merge conflicts.',
-        },
-        {
-          id: 'prs-ready',
-          label: 'Ready to merge?',
-          prompt: 'List any PRs that look ready to merge and call out remaining blockers.',
-        },
-      ],
     };
   }
 
@@ -267,19 +252,6 @@ function resolveScreenIdentity(
       chipLabel,
       screenSummary: summary,
       includesFilters: filterTags.length > 0,
-      quickAsks: [
-        {
-          id: 'fleet-attention',
-          label: 'What needs attention?',
-          prompt:
-            'Inspect the current fleet view and summarize unhealthy slots, blocked runs, or machine pressure.',
-        },
-        {
-          id: 'fleet-capacity',
-          label: 'Available slots?',
-          prompt: 'Which slots are idle and ready for new work right now?',
-        },
-      ],
     };
   }
 
@@ -289,25 +261,13 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: dropId ? `Drop ${shortId(dropId)}` : 'Drops hub',
-      quickAsks: [
-        {
-          id: 'drops-explain',
-          label: 'Explain this drop',
-          prompt: 'Explain the latest shared drop or board and summarize the key takeaways.',
-        },
-        {
-          id: 'drops-recent',
-          label: 'Summarize recent drops',
-          prompt: 'Summarize the most recent drops shared across the farm.',
-        },
-      ],
     };
   }
 
   if (
     path.startsWith('/terminal') ||
     path === '/native' ||
-    path.startsWith('/native') ||
+    path.startsWith('/native/') ||
     path === '/workers' ||
     path.startsWith('/run-terminal')
   ) {
@@ -321,18 +281,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: chipLabel,
-      quickAsks: [
-        {
-          id: 'sessions-attention',
-          label: 'What needs attention?',
-          prompt: 'Check active sessions and highlight any waiting for input or stuck.',
-        },
-        {
-          id: 'sessions-summary',
-          label: 'Summarize sessions',
-          prompt: 'Give a concise overview of what active agent sessions are working on.',
-        },
-      ],
     };
   }
 
@@ -344,18 +292,6 @@ function resolveScreenIdentity(
       chipLabel,
       screenSummary: summary,
       includesFilters: filterTags.length > 0,
-      quickAsks: [
-        {
-          id: 'runs-attention',
-          label: "What's blocked?",
-          prompt: 'Summarize any blocked, failing, or waiting runs in this view.',
-        },
-        {
-          id: 'runs-summary',
-          label: 'Summarize active runs',
-          prompt: 'Give a concise progress summary of the currently active runs.',
-        },
-      ],
     };
   }
 
@@ -378,18 +314,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: chipLabel,
-      quickAsks: [
-        {
-          id: 'plan-next',
-          label: "What's next?",
-          prompt: 'Summarize the highest-priority ready items in the plan and suggest what to run.',
-        },
-        {
-          id: 'plan-blockers',
-          label: 'Any blockers?',
-          prompt: 'Check for blocked items or dependencies holding up the execution queue.',
-        },
-      ],
     };
   }
 
@@ -398,18 +322,6 @@ function resolveScreenIdentity(
     return {
       chipLabel,
       screenSummary: chipLabel,
-      quickAsks: [
-        {
-          id: 'settings-health',
-          label: 'Check farm health',
-          prompt: 'Check gateway, nodes, and fleet health and report any issues.',
-        },
-        {
-          id: 'settings-summary',
-          label: 'Summarize status',
-          prompt: 'Give a brief status overview of the farm right now.',
-        },
-      ],
     };
   }
 
@@ -419,18 +331,6 @@ function resolveScreenIdentity(
   return {
     chipLabel: fallbackLabel,
     screenSummary: fallbackLabel,
-    quickAsks: [
-      {
-        id: 'default-attention',
-        label: 'What needs attention?',
-        prompt: 'Inspect the current view and summarize what needs attention right now.',
-      },
-      {
-        id: 'default-summary',
-        label: 'Summarize status',
-        prompt: 'Summarize the current status and suggest the safest next step.',
-      },
-    ],
   };
 }
 

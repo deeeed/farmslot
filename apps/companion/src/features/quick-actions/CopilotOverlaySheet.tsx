@@ -110,6 +110,7 @@ export interface CopilotOverlaySheetProps {
   onCopyLink: () => void;
   onShareLink: () => void;
   onOpenSettings: () => void;
+  onOpenQuickAsksSettings?: () => void;
   onFallbackVoice: () => void;
 }
 
@@ -129,6 +130,7 @@ export function CopilotOverlaySheet({
   onCopyLink,
   onShareLink,
   onOpenSettings,
+  onOpenQuickAsksSettings,
   onFallbackVoice,
 }: CopilotOverlaySheetProps) {
   const insets = useSafeAreaInsets();
@@ -321,7 +323,7 @@ export function CopilotOverlaySheet({
           ) : null}
 
           {/* Screen-aware quick-ask chips when live Co-Pilot session is available */}
-          {isFarm && native && screenContext.quickAsks.length > 0 ? (
+          {isFarm && native ? (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -340,6 +342,15 @@ export function CopilotOverlaySheet({
                   <Text style={styles.quickAskChipText}>{chip.label}</Text>
                 </Pressable>
               ))}
+              <Pressable
+                testID="companion-copilot-quick-asks-settings"
+                accessibilityRole="button"
+                accessibilityLabel="Configure Quick Asks"
+                onPress={onOpenQuickAsksSettings ?? onOpenSettings}
+                style={styles.quickAskConfigChip}
+              >
+                <Ionicons name="settings-outline" size={13} color={colors.textSecondary} />
+              </Pressable>
             </ScrollView>
           ) : null}
 
@@ -362,6 +373,7 @@ export function CopilotOverlaySheet({
                     transparentBackground
                     disableKeyboardAvoiding
                     hideWatchToggle
+                    hideQuickAsks
                     suppressSharedViewSelection
                     bottomSafeArea={false}
                     onBeforeNavigateCard={onClose}
