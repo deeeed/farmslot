@@ -29,6 +29,7 @@
     "quality:large-files": "node scripts/quality/check-large-files.mjs",
     "quality:swallowed-exceptions": "node scripts/quality/check-swallowed-exceptions.mjs",
     "quality:docs-hygiene": "node scripts/quality/check-docs-hygiene.mjs",
+    "quality:orphan-probes": "node scripts/quality/check-orphan-probes.mjs",
     "quality:boundaries": "node scripts/quality/check-layer-boundaries.mjs",
     "quality:complexity": "node scripts/quality/check-function-complexity.mjs",
     "quality:clones": "node scripts/quality/check-cross-app-clones.mjs",

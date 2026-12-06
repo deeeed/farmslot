@@ -326,6 +326,7 @@ export function createPrPlan({
           'node',
           '--test',
           'scripts/quality/affected-tests.test.mjs',
+          'scripts/quality/ci-local.test.mjs',
           'scripts/quality/pr-ci-plan.test.mjs',
           'scripts/quality/workspace-test-targets.test.mjs',
           'scripts/quality/gateway-ci-shards.test.mjs',
