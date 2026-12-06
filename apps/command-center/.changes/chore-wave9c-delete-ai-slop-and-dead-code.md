@@ -1,0 +1,1 @@
+- Remove 52 unreferenced ad-hoc probe files (`probes/` and `scripts/probes/`) and 16 dead one-off proof/fixture/backfill scripts under `scripts/`, backed by a new `quality:orphan-probes` CI guard.

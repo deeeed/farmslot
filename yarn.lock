@@ -4988,7 +4988,6 @@ __metadata:
     "@pierre/diffs": "npm:1.6.2"
     "@types/qrcode": "npm:^1.5.6"
     "@xterm/addon-fit": "npm:^0.11.0"
-    "@xterm/addon-web-links": "npm:^0.12.0"
     "@xterm/xterm": "npm:^6.0.0"
     diff2html: "npm:^3.4.56"
     dompurify: "npm:3.4.7"
@@ -5147,7 +5146,6 @@ __metadata:
     "@farmslot/recipe-runner": "workspace:*"
     "@farmslot/review-dispatch": "workspace:*"
     "@farmslot/theme": "workspace:*"
-    "@gorhom/bottom-sheet": "npm:^5.2.14"
     "@react-native-async-storage/async-storage": "npm:2.2.0"
     "@react-native/metro-config": "npm:0.88.1"
     "@shopify/flash-list": "npm:2.3.2"
@@ -5159,7 +5157,6 @@ __metadata:
     "@t3tools/mobile-review-diff-native": "link:./modules/t3-review-diff"
     "@t3tools/mobile-source-text": "link:./modules/t3-source-text"
     "@types/babel__core": "npm:^7"
-    "@types/mdast": "npm:4.0.4"
     "@types/node": "npm:^25.9.1"
     "@types/react": "npm:~19.3.0"
     "@types/react-dom": "npm:~19.3.0"
@@ -5386,40 +5383,6 @@ __metadata:
     "@modelcontextprotocol/sdk":
       optional: true
   checksum: 10c0/2d22f6bd4baa915a402289dae4797410acbd5c5add1ed0c8d1bedef3ac7871fe1f04640d0612aa793fe7055f086719487491f55474a5b21597addfdea8631fa6
-  languageName: node
-  linkType: hard
-
-"@gorhom/bottom-sheet@npm:^5.2.14":
-  version: 5.2.14
-  resolution: "@gorhom/bottom-sheet@npm:5.2.14"
-  dependencies:
-    "@gorhom/portal": "npm:1.0.14"
-    invariant: "npm:^2.2.4"
-  peerDependencies:
-    "@types/react": "*"
-    "@types/react-native": "*"
-    react: "*"
-    react-native: "*"
-    react-native-gesture-handler: ">=2.16.1"
-    react-native-reanimated: "*"
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-    "@types/react-native":
-      optional: true
-  checksum: 10c0/744c718aaa4e66989043378932ea31d8ff510cff289b5561115530ff49218af080d28dbe409191b33ab7d87b1cfab4e7c16cfb0015cf2b6917b26c61f033bc05
-  languageName: node
-  linkType: hard
-
-"@gorhom/portal@npm:1.0.14":
-  version: 1.0.14
-  resolution: "@gorhom/portal@npm:1.0.14"
-  dependencies:
-    nanoid: "npm:^3.3.1"
-  peerDependencies:
-    react: "*"
-    react-native: "*"
-  checksum: 10c0/86f33afc2ac2656a86a6f3fd1e41565419839576ede2c38333434a93a0a2fe4fb6fc18ab3360579427f2a1fc3b4564b933cc5ae1793a7e2825c93860a00b215f
   languageName: node
   linkType: hard
 
@@ -8258,7 +8221,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/mdast@npm:4.0.4, @types/mdast@npm:^4.0.0, @types/mdast@npm:^4.0.2":
+"@types/mdast@npm:^4.0.0, @types/mdast@npm:^4.0.2":
   version: 4.0.4
   resolution: "@types/mdast@npm:4.0.4"
   dependencies:
@@ -8953,13 +8916,6 @@ __metadata:
   version: 0.11.0
   resolution: "@xterm/addon-fit@npm:0.11.0"
   checksum: 10c0/c0ce94f7e877d07e7197d15d041cc629ce2e853016400aadddc9810838ea8a26e836f87f325eba36df88c03feb72d9f13cd8c3bb41ee31e701f1058edb8553c3
-  languageName: node
-  linkType: hard
-
-"@xterm/addon-web-links@npm:^0.12.0":
-  version: 0.12.0
-  resolution: "@xterm/addon-web-links@npm:0.12.0"
-  checksum: 10c0/1c4847f43948483a6a0f59994090b8b9d9f6006a1e4a8deed7d9c28fcb47422d77eb418fb8fc63fbfb0c486c49e4646b73188ff2efac5290b680db34f298f334
   languageName: node
   linkType: hard
 
@@ -18124,7 +18080,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"nanoid@npm:^3.3.1, nanoid@npm:^3.3.12":
+"nanoid@npm:^3.3.12":
   version: 3.3.12
   resolution: "nanoid@npm:3.3.12"
   bin:
