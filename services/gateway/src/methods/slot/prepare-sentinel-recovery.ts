@@ -23,12 +23,13 @@ export interface RecoverPrepareSentinelOptions {
 /**
  * Recover the real prepare exit code after the tmux window disappears.
  *
- * Separates readable polls that confirm the sentinel file has not landed yet
- * (bounded by `missingTimeoutMs`, default 6 s so SIGHUP trap cleanup can write
- * 129) from transient node-link/admission poll failures (`readSentinel` returns
- * `null`), which get a wider bounded retry window (`unreachableTimeoutMs`,
- * default 30 s) so congestion on a remote host does not turn an already
- * succeeded exit-0 prepare into exit 1.
+ * Separates confirmed missing-sentinel polls (`test -f ... && cat ...` returning
+ * exit 1, or exit 0 with an unrecognized/foreign nonce — bounded by
+ * `missingTimeoutMs`, default 6 s so SIGHUP trap cleanup can write 129) from
+ * unavailable reads (`readSentinel` returning `null` or a non-0/non-1 failure
+ * such as executor timeout exit 124), which get a wider bounded retry window
+ * (`unreachableTimeoutMs`, default 30 s) so host congestion does not turn an
+ * already succeeded exit-0 prepare into exit 1.
  */
 export async function recoverPrepareSentinel(opts: RecoverPrepareSentinelOptions): Promise<number> {
   const now = opts.now ?? Date.now;
@@ -46,7 +47,7 @@ export async function recoverPrepareSentinel(opts: RecoverPrepareSentinelOptions
     if (opts.signal?.aborted) return 130;
     const r = await opts.readSentinel(pollTimeoutMs);
     if (opts.signal?.aborted) return 130;
-    if (r) {
+    if (r && (r.exitCode === 0 || r.exitCode === 1)) {
       const recovered = r.exitCode === 0 ? opts.parseSentinel(r.stdout) : null;
       if (recovered !== null) return recovered;
       if (firstReadableMissAt === null) firstReadableMissAt = now();

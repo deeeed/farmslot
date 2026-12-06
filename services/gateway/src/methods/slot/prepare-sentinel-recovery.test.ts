@@ -80,6 +80,33 @@ test('recoverPrepareSentinel bounds unreachable poll failures at unreachableTime
   assert.ok(clock >= 15_000 && clock <= 20_000, `expected bounded unreachable cap, got ${clock}ms`);
 });
 
+test('recoverPrepareSentinel treats executor timeout exit 124 as unavailable rather than a missing file', async () => {
+  let clock = 0;
+  let calls = 0;
+  const code = await recoverPrepareSentinel({
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    pollTimeoutMs: 5_000,
+    missingTimeoutMs: 6_000,
+    unreachableTimeoutMs: 30_000,
+    retryIntervalMs: 500,
+    readSentinel: async () => {
+      calls += 1;
+      if (calls <= 2) {
+        clock += 5_000;
+        return { stdout: '', stderr: 'timed out', exitCode: 124 };
+      }
+      return { stdout: `0 ${NONCE}\n`, stderr: '', exitCode: 0 };
+    },
+    parseSentinel: (stdout) => parsePrepareSentinel(stdout, NONCE),
+  });
+
+  assert.equal(code, 0);
+  assert.equal(calls, 3);
+});
+
 test('recoverPrepareSentinel returns 130 when aborted', async () => {
   const controller = new AbortController();
   controller.abort();
