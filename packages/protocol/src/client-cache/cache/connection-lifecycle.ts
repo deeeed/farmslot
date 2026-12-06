@@ -104,12 +104,12 @@ function classifyStoreRetirement(
   revoke: boolean,
 ): { retire: boolean; deleteData: boolean } {
   const meta = state.metadata;
-  const storedScopeChanged =
-    meta !== undefined && resourceStoreScopeId(meta.scope) !== resourceStoreScopeId(next.scope);
-  const storedAuthorityChanged =
-    meta !== undefined &&
-    next.authority !== undefined &&
-    !sameResourceAuthority(meta.authority, next.authority);
+  const storedScopeChanged = Boolean(
+    meta && resourceStoreScopeId(meta.scope) !== resourceStoreScopeId(next.scope),
+  );
+  const storedAuthorityChanged = Boolean(
+    meta && next.authority && !sameResourceAuthority(meta.authority, next.authority),
+  );
   const previousProfile = meta
     ? resourceStoreScopeId({ gatewayUrl: meta.scope.gatewayUrl, profileId: meta.scope.profileId })
     : undefined;

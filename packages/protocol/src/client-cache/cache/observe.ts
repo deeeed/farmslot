@@ -30,19 +30,12 @@ export interface CacheFacadeDeps {
   conversations: NativeConversationsController;
   hydration: QueryHydrationController;
   fetcher: QueryFetchController;
+  retryQuery: <T>(
+    query: ResourceQuery<T>,
+    placement?: ResourceQueryPlacement,
+    signal?: AbortSignal,
+  ) => Promise<ResourceQueryState<T>>;
   unsubscribeTransport: () => void;
-}
-
-async function retryQueryImpl<T>(
-  deps: CacheFacadeDeps,
-  query: ResourceQuery<T>,
-  placement?: ResourceQueryPlacement,
-  signal?: AbortSignal,
-): Promise<ResourceQueryState<T>> {
-  if (deps.state.disposed) throw new Error('Resource cache is disposed');
-  const entry = deps.hydration.entryFor(query);
-  await deps.fetcher.fetchEntry(entry, false, placement, signal);
-  return entry.state as ResourceQueryState<T>;
 }
 
 function observeQueryImpl<T>(
@@ -190,11 +183,13 @@ export function createGatewayResourceCacheApi(deps: CacheFacadeDeps): GatewayRes
       if (refresh && entry.state.data !== undefined) void fetcher.fetchEntry(entry);
       return entry.state as ResourceQueryState<T>;
     },
-    retry: (query, placement, signal) => retryQueryImpl(deps, query, placement, signal),
+    retry: deps.retryQuery,
     async retryAfterPending<T>(query: ResourceQuery<T>) {
       if (state.disposed) throw new Error('Resource cache is disposed');
       const entry = hydration.entryFor(query);
-      if (entry.pending) await Promise.allSettled([entry.pending.promise]);
+      // Pending reads catch and record their own errors; wait for settlement (preserving one
+      // microtask tick when idle) before issuing the follow-up fetch.
+      await (entry.pending ? Promise.allSettled([entry.pending.promise]) : undefined);
       await fetcher.fetchEntry(entry, false);
       return entry.state as ResourceQueryState<T>;
     },

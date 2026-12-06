@@ -35,8 +35,10 @@ interface RuntimeBindings {
 
 function buildLifecycleHooks(bindings: RuntimeBindings): StoreLifecycleHooks {
   return {
-    onStoreDeleted() {
+    onStoreDeletedNotifyConversations() {
       bindings.conversations?.connectionChanged(true, false);
+    },
+    onStoreDeletedForgetCollections() {
       bindings.runList?.forgetRunList();
       bindings.entityViews?.forgetEntityViews();
     },
@@ -129,6 +131,7 @@ export function createGatewayResourceCache(
     fetcher,
   );
 
+  // All runtime bindings above must be populated before attaching store/transport listeners.
   // Listen before any metadata hydration or query read can start.
   lifecycle.attach();
   const unsubscribeChanges = options.transport.onResourceChanged(changedResources);
@@ -147,6 +150,7 @@ export function createGatewayResourceCache(
     conversations,
     hydration,
     fetcher,
+    retryQuery,
     unsubscribeTransport() {
       unsubscribeChanges();
       unsubscribeConnection();

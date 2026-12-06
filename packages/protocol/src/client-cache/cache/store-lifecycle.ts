@@ -21,7 +21,8 @@ import {
 } from './types.js';
 
 export interface StoreLifecycleHooks {
-  onStoreDeleted(): void;
+  onStoreDeletedNotifyConversations(): void;
+  onStoreDeletedForgetCollections(): void;
   onStoreReplaced(): void;
   onStoreRecovered(): void;
   hydrateEntry(entry: QueryEntry): void;
@@ -238,11 +239,12 @@ export function createStoreLifecycle(
   function storeDeleted(): void {
     if (state.disposed || state.retiringStore) return;
     state.usable = false;
-    hooks.onStoreDeleted();
+    hooks.onStoreDeletedNotifyConversations();
     updateCollectors(state);
     resident.clear();
     state.hydrationOwnerVersion++;
     state.version++;
+    hooks.onStoreDeletedForgetCollections();
     for (const entry of state.entries.values()) notifier.invalidate(entry, true);
     state.options.transport.resynchronize();
   }
