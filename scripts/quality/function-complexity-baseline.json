@@ -385,14 +385,6 @@
       "lines": 373,
       "complexity": 23
     },
-    "apps/command-center/ui/src/components/roadmap/roadmap-panel.ts::RoadmapPanel._renderEditor": {
-      "lines": 132,
-      "complexity": 9
-    },
-    "apps/command-center/ui/src/components/roadmap/roadmap-panel.ts::RoadmapPanel.render": {
-      "lines": 136,
-      "complexity": 13
-    },
     "apps/command-center/ui/src/components/runs/blocked-run-recovery.ts::BlockedRunRecovery.render": {
       "lines": 106,
       "complexity": 32
