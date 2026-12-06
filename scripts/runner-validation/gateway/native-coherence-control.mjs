@@ -184,9 +184,9 @@ const controls = {
     'stderrTail: []',
   ],
   attestation: [
-    'packages/agent-runtime/src/native/manager.ts',
+    'packages/agent-runtime/src/native/manager/worker-lifecycle.ts',
     /(confirmWorkerStopped\([^)]*\)\s*(?::[^\{]+)?\{)/,
-    '$1 return this.snapshot(this.owned(owner,id));',
+    '$1 return snapshotSession(ownedRecord(state, owner, id));',
   ],
   resume: [
     'services/gateway/src/methods/run/lifecycle-control.ts',
@@ -209,7 +209,7 @@ const controls = {
     '$1 return null;',
   ],
   queue: [
-    'packages/agent-runtime/src/native/manager.ts',
+    'packages/agent-runtime/src/native/manager/input-queue.ts',
     /const queued(?:\s*:\s*StoredCommand)?\s*=\s*\{/,
     'throw new Error("Busy queue is disabled by the control"); const queued = {',
   ],

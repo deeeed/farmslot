@@ -1,0 +1,119 @@
+import type {
+  NativeChatAttachmentInput,
+  NativeCommandReceipt,
+  NativeSessionAdvertisedCommand,
+  NativeSessionEvent,
+  NativeSessionInfo,
+  NativeSessionResponse,
+} from '@farmslot/protocol';
+
+import type { NativeAttachmentStore } from '../attachments.js';
+import type { NativeCheckpoints } from '../checkpoint.js';
+import type { NativeConversationJournal } from '../conversation.js';
+import type { ProcessIdentity } from '../process-tree.js';
+import type { ProcessMetadataCache } from '../storage.js';
+import type { NativeAdapterSession } from '../types.js';
+import type { NativeWorkerHistory } from '../worker-history.js';
+
+export const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** How long an idle-runner upgrade fence holds without the stop that should follow it. */
+export const IDLE_RUNNER_FENCE_MS = Number(process.env.FARMSLOT_NATIVE_IDLE_FENCE_MS) || 60_000;
+
+export interface StoredCommand extends NativeCommandReceipt {
+  text: string;
+  attachments?: NativeChatAttachmentInput[];
+  leaseId?: string;
+}
+
+/** Keep idempotency for the full journal and bound the receipt window returned by reads. */
+export class NativeCommandReceipts extends Map<string, StoredCommand> {
+  private readonly recent = new Map<string, StoredCommand>();
+
+  override set(id: string, command: StoredCommand): this {
+    // Updates keep their original insertion order, even after a receipt ages out.
+    if (!this.has(id) || this.recent.has(id)) {
+      this.recent.set(id, command);
+      if (this.recent.size > 100) {
+        const oldest = this.recent.keys().next();
+        if (!oldest.done) this.recent.delete(oldest.value);
+      }
+    }
+    return super.set(id, command);
+  }
+
+  recentValues(): IterableIterator<StoredCommand> {
+    return this.recent.values();
+  }
+}
+
+export interface JournalEntry {
+  processes?: ProcessIdentity[];
+  processesAdded?: ProcessIdentity[];
+  info?: NativeSessionInfo;
+  context?: Record<string, string>;
+  commands?: StoredCommand[];
+  pending?: NativeSessionEvent[];
+  event?: NativeSessionEvent;
+}
+
+export interface SessionRecord {
+  processes?: ProcessIdentity[];
+  workerHistory: NativeWorkerHistory;
+  conversations: Map<string, NativeConversationJournal>;
+  info: NativeSessionInfo;
+  events: NativeSessionEvent[];
+  adapter?: NativeAdapterSession;
+  startup?: Promise<NativeAdapterSession>;
+  startupAbort?: AbortController;
+  /** An uncertain initial journal write cannot become a successful retry in this host. */
+  reservationError?: Error;
+  workerLeaseError?: Error;
+  // Retain receipts for the session lifetime so old command IDs stay idempotent.
+  commands: NativeCommandReceipts;
+  pendingRequests: Map<string, NativeSessionEvent>;
+  /** Commands steered into the running turn; they settle with it. */
+  steering?: Set<string>;
+  context: Record<string, string>;
+  discoveredSkills?: NativeSessionAdvertisedCommand[];
+  sending: boolean;
+  configuring?: boolean;
+  compacting?: string;
+  /** A read-only checkout: no checkpoints. */
+  readOnlyCheckout?: boolean;
+  /** Git checkpoints around each turn, or none (no Git working tree); opened when first needed. */
+  checkpoints?: Promise<NativeCheckpoints | undefined>;
+  /** The running turn's checkpoint before it, or why there is none. */
+  turnStart?: { commandId: string; from?: string; unavailable?: string };
+  /** The last turn's checkpoint after it while it is taken; `abandon` reports it unavailable now. */
+  turnEnd?: { done: Promise<void>; abandon(reason: string): void };
+}
+
+export interface PersistedSessionState {
+  info?: string;
+  context?: string;
+  pending?: string;
+  processes?: ProcessIdentity[];
+  commands: Map<string, string>;
+}
+
+export interface ManagerState {
+  readonly root: string;
+  readonly executionNodeId: string;
+  readonly sessions: Map<string, SessionRecord>;
+  readonly attachments: NativeAttachmentStore;
+  readonly conversationGeneration: string;
+  readonly processObservations: ProcessMetadataCache;
+  /** Responses being delivered, by request ID. A resolution outside delivery has no known decision. */
+  readonly delivering: Map<string, NativeSessionResponse>;
+  readonly persisted: WeakMap<SessionRecord, PersistedSessionState>;
+  /** Records whose journal run retention archived; nothing writes their journal again. */
+  readonly archived: WeakSet<SessionRecord>;
+  /** Journals of settled sessions not yet replayed in this host, by record. */
+  readonly dormant: WeakMap<SessionRecord, string>;
+  upgradePrepared: boolean;
+  /** Lifts the idle-runner fence; cleared when another fence replaces it, so it lifts only its own. */
+  idleRunnerFence?: ReturnType<typeof setTimeout>;
+  pendingAdmissions: number;
+  scheduleQueuedInput: (record: SessionRecord) => void;
+}

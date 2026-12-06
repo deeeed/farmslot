@@ -1,0 +1,240 @@
+import type {
+  NativeProfileInfo,
+  NativeSessionAdvertisedCommand,
+  NativeSessionCreateParams,
+  NativeSessionInfo,
+} from '@farmslot/protocol';
+
+import { AcpRpcError } from '../acp-rpc.js';
+import {
+  ACP_AUTH_REQUIRED_CODE,
+  detectNativeAuthFailureDetail,
+  formatTerminalDiagnostics,
+  NativeRunnerAuthError,
+  RUNNER_AUTH_REQUIRED_CODE,
+} from '../auth-error.js';
+import { applySessionCommandsUpdate, extractErrorStringArray } from '../commands.js';
+import type { ProcessIdentity } from '../process-tree.js';
+import type { NativeWorkerLaunch } from '../worker-launch.js';
+
+import { snapshotSession } from './conversation-view.js';
+import { appendSessionEvent } from './events.js';
+import { scheduleQueuedInput } from './input-queue.js';
+import { persistRecord } from './journal.js';
+import type { NativeRunnerTransport, resolveFilesystemProtection } from './startup-validation.js';
+import type { ManagerState, SessionRecord } from './types.js';
+
+function recordProcessSnapshot(
+  state: ManagerState,
+  record: SessionRecord,
+  snapshot: ProcessIdentity[],
+): void {
+  const known = new Map(
+    (record.processes ?? []).map((process) => [`${process.pid}:${process.identity}`, process]),
+  );
+  const count = known.size;
+  for (const process of snapshot) known.set(`${process.pid}:${process.identity}`, process);
+  if (record.processes === undefined || known.size !== count) {
+    record.processes = [...known.values()];
+    persistRecord(state, record);
+  }
+}
+
+async function observeSignedOutAuthDetail(
+  observe: NonNullable<NativeRunnerTransport['account']['observe']>,
+  options: { cwd: string; executable: string; env: NodeJS.ProcessEnv },
+  terminalDiagnostic: string | undefined,
+): Promise<string | undefined> {
+  try {
+    const observed = await observe(options);
+    if (observed.login === 'signed-out') {
+      return terminalDiagnostic ?? 'CLI is not signed in';
+    }
+    return undefined;
+  } catch {
+    // Account observation failure must never mask the original startup error.
+    return undefined;
+  }
+}
+
+function hasStructuredNonAuthErrorCode(error: unknown): boolean {
+  if (!(error instanceof Error) || !('code' in error)) return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' && code.length > 0 && code !== RUNNER_AUTH_REQUIRED_CODE;
+}
+
+async function handleStartupError(options: {
+  state: ManagerState;
+  record: SessionRecord;
+  params: NativeSessionCreateParams;
+  transport: NativeRunnerTransport;
+  resolved: { executable: string; version: string };
+  runnerEnvironment: NodeJS.ProcessEnv;
+  profile?: NativeProfileInfo;
+  workerLaunch?: NativeWorkerLaunch;
+  error: unknown;
+}): Promise<never> {
+  const {
+    state,
+    record,
+    params,
+    transport,
+    resolved,
+    runnerEnvironment,
+    profile,
+    workerLaunch,
+    error,
+  } = options;
+  const info = record.info;
+  const errorStdoutLines = extractErrorStringArray(error, 'stdoutLines');
+  const errorStderrTail = extractErrorStringArray(error, 'stderrTail');
+  const terminalDiagnostic = formatTerminalDiagnostics(
+    info.stderrTail?.length ? info.stderrTail : errorStderrTail,
+    errorStdoutLines,
+  );
+  let authDetail = detectNativeAuthFailureDetail({ error });
+  const isNonAuthAcpError = error instanceof AcpRpcError && error.code !== ACP_AUTH_REQUIRED_CODE;
+  const hasStructuredNonAuthCode = hasStructuredNonAuthErrorCode(error);
+  if (!authDetail && !isNonAuthAcpError && !hasStructuredNonAuthCode && transport.account.observe) {
+    authDetail = await observeSignedOutAuthDetail(
+      transport.account.observe,
+      { cwd: params.cwd, executable: resolved.executable, env: runnerEnvironment },
+      terminalDiagnostic,
+    );
+  }
+  const baseError = error instanceof Error ? error : new Error(String(error));
+  const finalError = authDetail
+    ? new NativeRunnerAuthError({
+        runner: params.runner,
+        node: state.executionNodeId,
+        profileId: profile?.id,
+        accountLabel: workerLaunch?.accountLabel,
+        login: {
+          binary: transport.binary,
+          loginArgs: transport.account.loginArgs,
+        },
+        detail: authDetail,
+        cause: error,
+      })
+    : terminalDiagnostic &&
+        !hasStructuredNonAuthCode &&
+        !(baseError instanceof AcpRpcError) &&
+        !baseError.message.includes(terminalDiagnostic)
+      ? new Error(`${baseError.message} (${terminalDiagnostic})`, { cause: error })
+      : baseError;
+  info.state = 'failed';
+  info.error = finalError.message;
+  if (finalError instanceof NativeRunnerAuthError) {
+    info.errorCode = finalError.code;
+    info.errorUserAction = finalError.userAction;
+  } else {
+    delete info.errorCode;
+    delete info.errorUserAction;
+  }
+  appendSessionEvent(state, record, { type: 'error', text: finalError.message });
+  throw finalError;
+}
+
+export async function launchAdapter(options: {
+  state: ManagerState;
+  record: SessionRecord;
+  params: NativeSessionCreateParams;
+  transport: NativeRunnerTransport;
+  resolved: { executable: string; version: string };
+  mode: NativeSessionInfo['mode'];
+  effort: string | undefined;
+  discoveredSkills: NativeSessionAdvertisedCommand[];
+  runnerEnvironment: NodeJS.ProcessEnv;
+  filesystemPolicy: NativeWorkerLaunch['filesystemPolicy'];
+  hostProtection: Awaited<ReturnType<typeof resolveFilesystemProtection>>['hostProtection'];
+  profile?: NativeProfileInfo;
+  workerLaunch?: NativeWorkerLaunch;
+}): Promise<NativeSessionInfo> {
+  const {
+    state,
+    record,
+    params,
+    transport,
+    resolved,
+    mode,
+    effort,
+    discoveredSkills,
+    runnerEnvironment,
+    filesystemPolicy,
+    hostProtection,
+    profile,
+    workerLaunch,
+  } = options;
+  const info = record.info;
+  try {
+    // A read-only checkout is never written, so its turns change nothing to checkpoint.
+    record.readOnlyCheckout = !!filesystemPolicy;
+    record.startupAbort = new AbortController();
+    record.startup = transport.adapter.start(
+      {
+        ...params,
+        resultSchema: info.resultSchema,
+        signal: record.startupAbort.signal,
+        mode,
+        model: info.model,
+        effort,
+        approvalMode: info.approvalMode,
+        onSpawn: (pid, identity) => {
+          info.processPid = pid;
+          info.processIdentity = identity;
+          info.processStopped = false;
+          persistRecord(state, record);
+        },
+        onProcessSnapshot: (snapshot) => recordProcessSnapshot(state, record, snapshot),
+        onCommands: (commands) => {
+          if (applySessionCommandsUpdate(info, discoveredSkills, commands))
+            persistRecord(state, record);
+        },
+        executable: resolved.executable,
+        env: runnerEnvironment,
+        processSandbox: hostProtection?.sandbox,
+        ...(workerLaunch
+          ? {
+              effort: workerLaunch.effort,
+              safetyTier: workerLaunch.safetyTier,
+              approvalPolicy: workerLaunch.approvalPolicy,
+              modelQuestions: workerLaunch.modelQuestions,
+              harnessProfileId: workerLaunch.harnessProfileId,
+              filesystemPolicy,
+            }
+          : {}),
+      },
+      (event) => appendSessionEvent(state, record, event),
+    );
+    record.adapter = await record.startup;
+    info.nativeSessionId = record.adapter.nativeSessionId;
+    // Preserve info.model as the original requested configuration so idempotent retries match.
+    if (record.adapter.model) info.observedModel = record.adapter.model;
+    if (record.adapter.availableCommands?.length)
+      applySessionCommandsUpdate(info, discoveredSkills, record.adapter.availableCommands);
+    if (record.adapter.capabilities)
+      info.capabilities = {
+        ...record.adapter.capabilities,
+        resumeAcrossWorkspaces: info.capabilities.resumeAcrossWorkspaces,
+      };
+    if (info.state === 'starting') info.state = 'idle';
+    delete info.error;
+    delete info.errorCode;
+    delete info.errorUserAction;
+    persistRecord(state, record);
+    scheduleQueuedInput(state, record);
+    return snapshotSession(record);
+  } catch (error) {
+    return handleStartupError({
+      state,
+      record,
+      params,
+      transport,
+      resolved,
+      runnerEnvironment,
+      profile,
+      workerLaunch,
+      error,
+    });
+  }
+}

@@ -1817,26 +1817,6 @@
       "lines": 287,
       "complexity": 102
     },
-    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.append": {
-      "lines": 134,
-      "complexity": 65
-    },
-    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.cancelWorker": {
-      "lines": 106,
-      "complexity": 38
-    },
-    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.existingCreation": {
-      "lines": 63,
-      "complexity": 27
-    },
-    "packages/agent-runtime/src/native/manager.ts::NativeSessionManager.start": {
-      "lines": 496,
-      "complexity": 164
-    },
-    "packages/agent-runtime/src/native/manager.ts::compactEventDiagnostics": {
-      "lines": 72,
-      "complexity": 26
-    },
     "packages/agent-runtime/src/native/msp-stream.ts::MspTextStream.accept": {
       "lines": 46,
       "complexity": 30

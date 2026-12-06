@@ -69,9 +69,9 @@ const controls = [
   {
     id: 'startup-cancellation',
     scenario: 'cancel-launch',
-    file: 'packages/agent-runtime/src/native/manager.ts',
-    before: '      record.startupAbort?.abort();',
-    after: '      // Negative control: initialization cannot be interrupted.',
+    file: 'packages/agent-runtime/src/native/manager/close.ts',
+    before: '    record.startupAbort?.abort();',
+    after: '    // Negative control: initialization cannot be interrupted.',
     expected: 'Native launch cancellation must not wait for initialization',
   },
   {
