@@ -134,6 +134,8 @@ export function NativeConversationScreen({
   actions,
   selected,
   embedded = false,
+  transparentBackground = false,
+  disableKeyboardAvoiding = false,
   bottomSafeArea,
   keyboardVerticalOffset,
   voiceTriggerSeq,
@@ -156,6 +158,8 @@ export function NativeConversationScreen({
 }: Screen & {
   selected: boolean;
   embedded?: boolean;
+  transparentBackground?: boolean;
+  disableKeyboardAvoiding?: boolean;
   bottomSafeArea?: boolean;
   keyboardVerticalOffset?: number;
   voiceTriggerSeq?: number;
@@ -958,8 +962,13 @@ export function NativeConversationScreen({
   return (
     <KeyboardAvoidingView
       testID="companion-screen-native"
-      style={[styles.container, { paddingBottom: applyBottomSafeArea ? insets.bottom : 0 }]}
+      style={[
+        styles.container,
+        transparentBackground && styles.containerTransparent,
+        { paddingBottom: applyBottomSafeArea ? insets.bottom : 0 },
+      ]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      enabled={!disableKeyboardAvoiding}
       keyboardVerticalOffset={keyboardVerticalOffset ?? (embedded ? 90 : 100)}
     >
       <Modal
@@ -1036,7 +1045,10 @@ export function NativeConversationScreen({
         </View>
       ) : null}
       {selected ? (
-        <View testID="companion-native-header" style={styles.compactHeader}>
+        <View
+          testID="companion-native-header"
+          style={[styles.compactHeader, transparentBackground && styles.compactHeaderTransparent]}
+        >
           <View style={styles.compactHeaderTop}>
             <Text numberOfLines={1} style={styles.compactTitle}>
               {vm.workerLabel ??
@@ -1358,7 +1370,10 @@ export function NativeConversationScreen({
         />
       </View>
       {selected && vm.resume.available ? (
-        <View testID="companion-native-resume-footer" style={styles.composer}>
+        <View
+          testID="companion-native-resume-footer"
+          style={[styles.composer, transparentBackground && styles.composerTransparent]}
+        >
           {readOnlyNotice}
           <NativeProfilePicker
             viewModel={vm.resume.profiles}
@@ -1384,7 +1399,7 @@ export function NativeConversationScreen({
           </Pressable>
         </View>
       ) : selected ? (
-        <View style={styles.composer}>
+        <View style={[styles.composer, transparentBackground && styles.composerTransparent]}>
           {readOnlyNotice}
           {vm.pending ? (
             <View style={styles.pendingRow}>

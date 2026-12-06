@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useIsFocused } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -89,6 +88,7 @@ import {
 import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
 import { getResourceCache, getResourceNativeOwnerId } from '../../lib/resource-cache';
 import { savedForDisplay, visibleReadError } from '../../lib/resource-read-status';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import {
   isManagedSharedCacheUri,
   peekCopilotShares,
@@ -149,7 +149,7 @@ const conversationStorage = createNativeConversationStorage(AsyncStorage);
 const cardReceiptStore = createInteractiveCardReceiptStore(AsyncStorage);
 
 export function useNativeConversationController(params: NativeConversationParams) {
-  const focused = useIsFocused();
+  const focused = useSafeIsFocused();
   const client = useConnectionStore((state) => state.client);
   const connection = useConnectionStore((state) => state.status);
   // Connected, or within a short reconnect: the composer stays editable and quiet.

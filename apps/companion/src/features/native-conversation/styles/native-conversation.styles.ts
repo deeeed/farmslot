@@ -8,6 +8,7 @@ import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 
 export const nativeStyles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgBase },
+  containerTransparent: { backgroundColor: 'transparent' },
   historyNotice: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -26,6 +27,10 @@ export const nativeStyles = StyleSheet.create({
     backgroundColor: colors.bgSurface,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.borderSubtle,
+  },
+  compactHeaderTransparent: {
+    backgroundColor: 'rgba(18, 22, 34, 0.42)',
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
   },
   launcherHeader: {
     paddingHorizontal: spacing.lg,
@@ -267,6 +272,10 @@ export const nativeStyles = StyleSheet.create({
     borderTopWidth: 1,
     borderColor: colors.bgCardHover,
     backgroundColor: colors.bgSurface,
+  },
+  composerTransparent: {
+    backgroundColor: 'rgba(16, 20, 32, 0.62)',
+    borderColor: 'rgba(255, 255, 255, 0.09)',
   },
   composerRow: {
     flexDirection: 'row',
