@@ -1,0 +1,1 @@
+- refactor(companion): Wave 9B-2 decompose `family-workspace-panels.tsx` (2,588 → 37 LOC compatibility barrel) into focused `<= 290 LOC` acyclic panel modules with `React.memo` on leaf cards/rows/primitives under `apps/companion/src/features/family-workspace/components/` and all functions `<= 120 LOC` / `CC <= 25`.
