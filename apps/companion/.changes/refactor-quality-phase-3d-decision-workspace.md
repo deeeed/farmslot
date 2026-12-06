@@ -1,0 +1,1 @@
+- refactor(companion): decompose `DecisionWorkspaceScreen.tsx` (2,088 → 298 LOC) and `decision-workspace-panels.tsx` (1,027 → 14 LOC) into pure model/route helpers, focused controller hooks, and dedicated UI section/modal components under `apps/companion/src/features/decision-workspace/` with behavioral parity and unit tests.

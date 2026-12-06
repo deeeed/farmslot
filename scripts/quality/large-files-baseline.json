@@ -186,8 +186,6 @@
     "apps/companion/src/features/artifacts/styles/artifact-viewer.styles.ts": 608,
     "apps/companion/src/features/artifacts/use-artifact-viewer-controller.ts": 779,
     "apps/companion/src/features/clipboard/ClipboardScreen.tsx": 632,
-    "apps/companion/src/features/decision-workspace/DecisionWorkspaceScreen.tsx": 2088,
-    "apps/companion/src/features/decision-workspace/components/decision-workspace-panels.tsx": 1027,
     "apps/companion/src/features/diff/RunDiffScreen.tsx": 523,
     "apps/companion/src/features/family-workspace/FamilyWorkspaceScreen.tsx": 1263,
     "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx": 2588,
