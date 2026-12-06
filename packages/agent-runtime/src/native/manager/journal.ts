@@ -349,3 +349,16 @@ export function archiveSessions(
     return { sessionId, outcome: 'archived' };
   });
 }
+
+export {
+  DEFAULT_JOURNAL_TAIL_CHUNK_BYTES,
+  forEachJournalLineReverse,
+  forEachJournalLineReverseSync,
+  type JournalTailLineMeta,
+  type JournalTailLineOptions,
+  type JournalTailReadOptions,
+  readJournalTailEntries,
+  readJournalTailEvents,
+  readLastJournalInfoSync,
+  type ReverseLineVisitor,
+} from '../journal-tail.js';

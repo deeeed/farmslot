@@ -2941,42 +2941,6 @@
       "lines": 155,
       "complexity": 30
     },
-    "packages/slot-config/src/config.ts::loadSlotVars": {
-      "lines": 96,
-      "complexity": 31
-    },
-    "packages/slot-config/src/config.ts::normalizeRawProjectPrepare": {
-      "lines": 72,
-      "complexity": 26
-    },
-    "packages/slot-config/src/config.ts::normalizeRawProjectRoadmap": {
-      "lines": 41,
-      "complexity": 28
-    },
-    "packages/slot-config/src/config.ts::normalizeRawStaticReview": {
-      "lines": 101,
-      "complexity": 40
-    },
-    "packages/slot-config/src/config.ts::validateExecutionTemplatesConfig": {
-      "lines": 112,
-      "complexity": 56
-    },
-    "packages/slot-config/src/config.ts::validatePrepareConfig": {
-      "lines": 144,
-      "complexity": 22
-    },
-    "packages/slot-config/src/config.ts::validatePrepareConfig.validateProfile": {
-      "lines": 84,
-      "complexity": 36
-    },
-    "packages/slot-config/src/config.ts::validateRuntimeCapabilitiesConfig": {
-      "lines": 264,
-      "complexity": 85
-    },
-    "packages/slot-config/src/config.ts::validateStaticReviewSupport": {
-      "lines": 110,
-      "complexity": 37
-    },
     "packages/slot-config/src/fixtures.ts::computeFixturePlan": {
       "lines": 135,
       "complexity": 47
