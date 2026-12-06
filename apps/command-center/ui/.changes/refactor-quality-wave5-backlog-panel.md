@@ -1,0 +1,1 @@
+- Decompose `backlog-panel.ts` (3,769 LOC -> 321 LOC) into focused, single-responsibility controllers, selectors, renderers, and style modules under `components/backlog/backlog-panel/`, preserving `<backlog-panel>` custom element registration, reactive state, CSS styling, and runtime behavior while clearing its large-file and complexity baseline entries.
