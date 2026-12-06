@@ -1,0 +1,257 @@
+import { StyleSheet } from 'react-native';
+
+import { colors, fonts, radii, spacing } from '../../../lib/theme';
+
+export const runCardStyles = StyleSheet.create({
+  familyRunRow: {
+    backgroundColor: colors.accent + '08',
+    borderColor: colors.accent + '22',
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    marginBottom: spacing.sm,
+    paddingRight: spacing.sm,
+  },
+  singletonRunRow: {
+    backgroundColor: 'transparent',
+    borderTopWidth: 0,
+    paddingLeft: spacing.sm,
+  },
+  familyRunRowLast: {
+    borderBottomColor: colors.accent + '22',
+    borderBottomLeftRadius: radii.lg,
+    borderBottomRightRadius: radii.lg,
+    borderBottomWidth: 1,
+    marginBottom: spacing.xl,
+  },
+  familyRunRail: {
+    alignItems: 'center',
+    width: 24,
+  },
+  familyRunDot: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.accent + '88',
+    borderRadius: 999,
+    borderWidth: 2,
+    height: 12,
+    marginTop: spacing.xl,
+    width: 12,
+  },
+  familyRunDotRoot: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  familyRunLine: {
+    backgroundColor: colors.accent + '44',
+    flex: 1,
+    marginTop: spacing.xs,
+    width: 2,
+  },
+  familyRunLineLast: {
+    backgroundColor: 'transparent',
+  },
+  swipeableContainer: {
+    flex: 1,
+  },
+  swipeArchiveWrap: {
+    justifyContent: 'center',
+    paddingLeft: spacing.sm,
+  },
+  swipeArchiveButton: {
+    alignItems: 'center',
+    backgroundColor: colors.statusFail,
+    borderRadius: radii.md,
+    flex: 1,
+    gap: spacing.xs,
+    justifyContent: 'center',
+    minWidth: 82,
+    paddingHorizontal: spacing.md,
+  },
+  swipeArchiveText: {
+    color: '#ffffff',
+    fontSize: fonts.sizeXs,
+    fontWeight: '800',
+  },
+  runCard: {
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderSubtle,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    flex: 1,
+    padding: spacing.lg,
+  },
+  rootRunCard: {
+    borderColor: colors.accent + '55',
+  },
+  // Eval runs stay in the list but read as evals at a glance, as in Command Center.
+  evalRunCard: {
+    borderLeftColor: colors.accent,
+    borderLeftWidth: 3,
+  },
+  evalBadge: {
+    borderColor: colors.accent,
+    borderRadius: 4,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  evalBadgeText: { color: colors.accent },
+  runComparePreview: {
+    backgroundColor: colors.bgInput,
+    borderColor: colors.accent + '24',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    marginTop: spacing.md,
+    padding: spacing.xs,
+  },
+  evidenceSignalRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  evidenceSignalRowCompact: {
+    marginTop: spacing.sm,
+  },
+  evidenceSignalEyebrow: {
+    color: colors.textMuted,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+    textTransform: 'uppercase',
+  },
+  evidenceSignalChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  videoSignalChip: {
+    backgroundColor: colors.statusWarn + '18',
+    borderColor: colors.statusWarn + '66',
+  },
+  compareSignalChip: {
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '66',
+  },
+  evidenceSignalText: {
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+  },
+  videoSignalText: {
+    color: colors.statusWarn,
+  },
+  compareSignalText: {
+    color: colors.accent,
+  },
+  runBadgeRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  familyRunPositionBadge: {
+    backgroundColor: colors.bgInput,
+    borderColor: colors.accent + '55',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  familyRunPositionText: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+    textTransform: 'uppercase',
+  },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  statusCluster: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: spacing.xs + 2,
+  },
+  runWatchButton: {
+    alignItems: 'center',
+    backgroundColor: colors.bgSurface,
+    borderColor: colors.borderSubtle,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    height: 24,
+    justifyContent: 'center',
+    width: 24,
+  },
+  runWatchButtonActive: {
+    backgroundColor: colors.statusWarn + '20',
+    borderColor: colors.statusWarn + '88',
+  },
+  runWatchText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 15,
+  },
+  runWatchTextActive: {
+    color: colors.statusWarn,
+  },
+  flowBadge: { paddingHorizontal: spacing.md, paddingVertical: spacing.xs, borderRadius: radii.sm },
+  statusBadge: {
+    alignItems: 'center',
+    borderRadius: radii.sm,
+    flexDirection: 'row',
+    gap: spacing.xs + 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  badgeText: { fontSize: fonts.sizeXs, fontWeight: '600' },
+  runSummary: {
+    color: colors.textSecondary,
+    fontSize: fonts.sizeSm,
+    lineHeight: 18,
+    marginTop: spacing.xs,
+  },
+  tagRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  tagChip: {
+    backgroundColor: colors.accent + '18',
+    borderColor: colors.accent + '55',
+    borderRadius: 999,
+    borderWidth: 1,
+    color: colors.accent,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: spacing.sm,
+  },
+  runCardActionRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: spacing.sm,
+  },
+  runCardArchiveButton: {
+    backgroundColor: colors.statusWarn + '18',
+    borderColor: colors.statusWarn + '66',
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  runCardArchiveButtonDisabled: {
+    opacity: 0.45,
+  },
+  runCardArchiveText: {
+    color: colors.statusWarn,
+    fontSize: fonts.sizeXs,
+    fontWeight: '900',
+  },
+});
