@@ -433,6 +433,9 @@ export async function proveDeclaredCapabilityAcquisition(
     'services/gateway/src/run-engine/resource-posture.ts',
     'services/gateway/src/run-engine/dispatch-lifecycle-steps.ts',
     'services/gateway/src/review/orchestrator.ts',
+    'services/gateway/src/review/orchestrator/fix-feedback.ts',
+    'services/gateway/src/review/orchestrator/fix-prompt-recovery.ts',
+    'services/gateway/src/review/orchestrator/worker-relaunch.ts',
     'scripts/runner-validation/gateway/native-run-coherence.mjs',
     'scripts/e2e-declared-capabilities.mts',
   ];

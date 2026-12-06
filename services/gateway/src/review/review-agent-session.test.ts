@@ -239,9 +239,9 @@ test('the review-fix relaunch records the primary sibling before transcript crea
     ...makeRun({ slotId: vars.slotId, flowType: 'dev' }),
     agentContexts: [worker, { ...worker, id: 'review-fix', role: 'review-fix' }],
   };
-  const { recordReviewFixRunnerSession }: typeof import('./orchestrator.js') = await import(
-    new URL('./orchestrator.ts?session-regression', import.meta.url).href
-  );
+  const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+  const { recordReviewFixRunnerSession } =
+    await reloadReviewOrchestratorForTest('session-regression');
   await recordReviewFixRunnerSession(vars, run.id, 'claude', 'slot-session:dev');
   for (const id of ['dev', 'review-fix']) {
     const recorded = run.agentContexts!.find((entry) => entry.id === id);
@@ -301,9 +301,9 @@ test('a review fix that respawned the runner binds the new session, not the reta
   captureAttempts = 0;
   captured = { runnerSessionId: 'fix-session', runnerSessionPath: '/fix.jsonl' };
   run = replacedWorkerRun('review-fix');
-  const { recordReviewFixRunnerSession }: typeof import('./orchestrator.js') = await import(
-    new URL('./orchestrator.ts?session-regression', import.meta.url).href
-  );
+  const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+  const { recordReviewFixRunnerSession } =
+    await reloadReviewOrchestratorForTest('session-regression');
   await recordReviewFixRunnerSession(vars, run.id, 'pi', 'slot-session:dev', {
     runnerReplaced: true,
   });
@@ -322,9 +322,9 @@ test('a respawned review fix with no transcript yet leaves no role on the replac
   captureAttempts = 0;
   captured = { runnerSessionId: null, runnerSessionPath: null };
   run = replacedWorkerRun('review-fix');
-  const { recordReviewFixRunnerSession }: typeof import('./orchestrator.js') = await import(
-    new URL('./orchestrator.ts?session-regression', import.meta.url).href
-  );
+  const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+  const { recordReviewFixRunnerSession } =
+    await reloadReviewOrchestratorForTest('session-regression');
   await recordReviewFixRunnerSession(vars, run.id, 'pi', 'slot-session:dev', {
     runnerReplaced: true,
   });
@@ -340,9 +340,9 @@ test('a review fix delivered into the retained session keeps adopting it', async
   captureAttempts = 0;
   captured = { runnerSessionId: 'fix-session', runnerSessionPath: '/fix.jsonl' };
   run = replacedWorkerRun('review-fix');
-  const { recordReviewFixRunnerSession }: typeof import('./orchestrator.js') = await import(
-    new URL('./orchestrator.ts?session-regression', import.meta.url).href
-  );
+  const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+  const { recordReviewFixRunnerSession } =
+    await reloadReviewOrchestratorForTest('session-regression');
   await recordReviewFixRunnerSession(vars, run.id, 'claude', 'slot-session:dev');
   assert.equal(captureAttempts, 0);
   const fix = run.agentContexts!.find((entry) => entry.id === 'review-fix');
