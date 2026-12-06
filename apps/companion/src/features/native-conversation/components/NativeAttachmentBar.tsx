@@ -584,6 +584,7 @@ export function NativeAttachmentPickerModal({
     onCaptureLiveScreen?.();
   }, [onCaptureLiveScreen]);
 
+  // Keep <Modal> mounted for iOS onDismiss while skipping inner subtree reconciliation when closed.
   return (
     <Modal
       transparent
@@ -592,221 +593,223 @@ export function NativeAttachmentPickerModal({
       onRequestClose={closeAll}
       onDismiss={handleModalDismiss}
     >
-      <View style={styles.backdrop}>
-        <View testID="companion-native-attach-modal" style={styles.sheet}>
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>Attach to message</Text>
-            <Pressable accessibilityRole="button" onPress={closeAll} style={styles.closeBtn}>
-              <Text style={styles.closeText}>Close</Text>
-            </Pressable>
-          </View>
-          <Text testID="companion-native-attach-summary" style={styles.summary}>
-            {nativeMultimodalSummary(capabilities)}
-          </Text>
-          {statusError ? (
-            <Text testID="companion-native-attach-error" style={styles.errorText}>
-              {statusError}
+      {visible ? (
+        <View style={styles.backdrop}>
+          <View testID="companion-native-attach-modal" style={styles.sheet}>
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Attach to message</Text>
+              <Pressable accessibilityRole="button" onPress={closeAll} style={styles.closeBtn}>
+                <Text style={styles.closeText}>Close</Text>
+              </Pressable>
+            </View>
+            <Text testID="companion-native-attach-summary" style={styles.summary}>
+              {nativeMultimodalSummary(capabilities)}
             </Text>
-          ) : null}
+            {statusError ? (
+              <Text testID="companion-native-attach-error" style={styles.errorText}>
+                {statusError}
+              </Text>
+            ) : null}
 
-          {cameraOpen ? (
-            <View style={styles.cameraBox}>
-              <CameraView ref={cameraRef} style={styles.cameraPreview} facing="back" />
-              <View style={styles.sheetRow}>
-                <Pressable style={styles.actionBtn} onPress={() => setCameraOpen(false)}>
-                  <Text style={styles.actionText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  testID="companion-native-camera-capture"
-                  style={[styles.actionBtn, styles.primaryBtn]}
-                  onPress={() => void handleCapturePhoto()}
-                >
-                  <Text style={styles.primaryBtnText}>Capture photo</Text>
-                </Pressable>
+            {cameraOpen ? (
+              <View style={styles.cameraBox}>
+                <CameraView ref={cameraRef} style={styles.cameraPreview} facing="back" />
+                <View style={styles.sheetRow}>
+                  <Pressable style={styles.actionBtn} onPress={() => setCameraOpen(false)}>
+                    <Text style={styles.actionText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="companion-native-camera-capture"
+                    style={[styles.actionBtn, styles.primaryBtn]}
+                    onPress={() => void handleCapturePhoto()}
+                  >
+                    <Text style={styles.primaryBtnText}>Capture photo</Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-          ) : noteOpen ? (
-            <View style={styles.noteBox}>
-              <TextInput
-                testID="companion-native-note-filename"
-                style={styles.noteInput}
-                value={noteFilename}
-                onChangeText={setNoteFilename}
-                placeholder="note.md"
-                placeholderTextColor={colors.textMuted}
-              />
-              <TextInput
-                testID="companion-native-note-body"
-                style={[styles.noteInput, styles.noteBody]}
-                multiline
-                textAlignVertical="top"
-                value={noteBody}
-                onChangeText={setNoteBody}
-                placeholder="Paste logs, JSON, markdown, or notes…"
-                placeholderTextColor={colors.textMuted}
-              />
-              <View style={styles.sheetRow}>
-                <Pressable style={styles.actionBtn} onPress={() => setNoteOpen(false)}>
-                  <Text style={styles.actionText}>Back</Text>
-                </Pressable>
-                <Pressable
-                  testID="companion-native-note-attach"
-                  style={[styles.actionBtn, styles.primaryBtn]}
-                  onPress={handleSubmitNote}
-                >
-                  <Text style={styles.primaryBtnText}>Attach document</Text>
-                </Pressable>
+            ) : noteOpen ? (
+              <View style={styles.noteBox}>
+                <TextInput
+                  testID="companion-native-note-filename"
+                  style={styles.noteInput}
+                  value={noteFilename}
+                  onChangeText={setNoteFilename}
+                  placeholder="note.md"
+                  placeholderTextColor={colors.textMuted}
+                />
+                <TextInput
+                  testID="companion-native-note-body"
+                  style={[styles.noteInput, styles.noteBody]}
+                  multiline
+                  textAlignVertical="top"
+                  value={noteBody}
+                  onChangeText={setNoteBody}
+                  placeholder="Paste logs, JSON, markdown, or notes…"
+                  placeholderTextColor={colors.textMuted}
+                />
+                <View style={styles.sheetRow}>
+                  <Pressable style={styles.actionBtn} onPress={() => setNoteOpen(false)}>
+                    <Text style={styles.actionText}>Back</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="companion-native-note-attach"
+                    style={[styles.actionBtn, styles.primaryBtn]}
+                    onPress={handleSubmitNote}
+                  >
+                    <Text style={styles.primaryBtnText}>Attach document</Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-          ) : (
-            <ScrollView
-              bounces={false}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.options}
-            >
-              {onCaptureLiveScreen ? (
-                <Pressable
-                  testID="companion-native-attach-live-screen"
-                  accessibilityRole="button"
-                  disabled={picking}
-                  style={[styles.optionBtn, styles.featuredOptionBtn, picking && styles.disabled]}
-                  onPress={() => {
-                    if (Platform.OS === 'ios') {
-                      pendingLiveCaptureRef.current = true;
+            ) : (
+              <ScrollView
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.options}
+              >
+                {onCaptureLiveScreen ? (
+                  <Pressable
+                    testID="companion-native-attach-live-screen"
+                    accessibilityRole="button"
+                    disabled={picking}
+                    style={[styles.optionBtn, styles.featuredOptionBtn, picking && styles.disabled]}
+                    onPress={() => {
+                      if (Platform.OS === 'ios') {
+                        pendingLiveCaptureRef.current = true;
+                        closeAll();
+                        return;
+                      }
                       closeAll();
-                      return;
-                    }
-                    closeAll();
-                    onCaptureLiveScreen();
-                  }}
+                      onCaptureLiveScreen();
+                    }}
+                  >
+                    <Text style={styles.optionTitle}>Capture live app screen</Text>
+                    <Text style={styles.optionHint}>
+                      Grab the live Simulator, Android, or Extension frame and annotate directly
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  testID="companion-native-attach-photo-library"
+                  accessibilityRole="button"
+                  disabled={!canImage || !imagePickerAvailable || picking || remainingSlots <= 0}
+                  style={[
+                    styles.optionBtn,
+                    !onCaptureLiveScreen && styles.featuredOptionBtn,
+                    (!canImage || !imagePickerAvailable || picking || remainingSlots <= 0) &&
+                      styles.disabled,
+                  ]}
+                  onPress={() => void handleChoosePhotoLibrary()}
                 >
-                  <Text style={styles.optionTitle}>Capture live app screen</Text>
+                  <Text style={styles.optionTitle}>Choose photo or screenshot</Text>
                   <Text style={styles.optionHint}>
-                    Grab the live Simulator, Android, or Extension frame and annotate directly
+                    {!canImage
+                      ? 'Images unavailable for this model'
+                      : !imagePickerAvailable
+                        ? 'Requires an updated Farmslot Companion app build'
+                        : 'Pick one or more photos or screenshots from your library'}
                   </Text>
                 </Pressable>
-              ) : null}
-              <Pressable
-                testID="companion-native-attach-photo-library"
-                accessibilityRole="button"
-                disabled={!canImage || !imagePickerAvailable || picking || remainingSlots <= 0}
-                style={[
-                  styles.optionBtn,
-                  !onCaptureLiveScreen && styles.featuredOptionBtn,
-                  (!canImage || !imagePickerAvailable || picking || remainingSlots <= 0) &&
-                    styles.disabled,
-                ]}
-                onPress={() => void handleChoosePhotoLibrary()}
-              >
-                <Text style={styles.optionTitle}>Choose photo or screenshot</Text>
-                <Text style={styles.optionHint}>
-                  {!canImage
-                    ? 'Images unavailable for this model'
-                    : !imagePickerAvailable
-                      ? 'Requires an updated Farmslot Companion app build'
-                      : 'Pick one or more photos or screenshots from your library'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-document"
-                accessibilityRole="button"
-                disabled={
-                  !canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0
-                }
-                style={[
-                  styles.optionBtn,
-                  (!canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0) &&
-                    styles.disabled,
-                ]}
-                onPress={() => void handleChooseDeviceFile()}
-              >
-                <Text style={styles.optionTitle}>Choose file from device</Text>
-                <Text style={styles.optionHint}>
-                  {!canPickFile
-                    ? 'Attachments unavailable for this model'
-                    : !documentPickerAvailable
-                      ? 'Requires an updated Farmslot Companion app build'
-                      : 'Attach PDFs, logs, JSON, markdown, images, or audio files'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-paste-image"
-                accessibilityRole="button"
-                disabled={!canImage || picking}
-                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
-                onPress={() => void handlePasteImage()}
-              >
-                <Text style={styles.optionTitle}>Paste image from clipboard</Text>
-                <Text style={styles.optionHint}>
-                  {canImage
-                    ? 'Attach a copied screenshot or photo (PNG)'
-                    : 'Images unavailable for this model'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-audio"
-                accessibilityRole="button"
-                disabled={!canAudio || picking}
-                style={[styles.optionBtn, (!canAudio || picking) && styles.disabled]}
-                onPress={() => void handleToggleAudioRecord()}
-              >
-                <Text style={styles.optionTitle}>
-                  {recording ? 'Stop & attach audio clip' : 'Record audio clip'}
-                </Text>
-                <Text style={styles.optionHint}>
-                  {canAudio
-                    ? recording
-                      ? 'Recording WAV audio… tap again to attach'
-                      : 'Record voice/audio clip directly (WAV)'
-                    : 'Audio input is not supported by this runner/model'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-paste-doc"
-                accessibilityRole="button"
-                disabled={!canDocument || picking}
-                style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
-                onPress={() => void handlePasteClipboardDoc()}
-              >
-                <Text style={styles.optionTitle}>Paste clipboard as text document</Text>
-                <Text style={styles.optionHint}>
-                  {canDocument
-                    ? 'Attach clipboard text cleanly as .txt'
-                    : 'Documents unavailable for this model'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-note"
-                accessibilityRole="button"
-                disabled={!canDocument || picking}
-                style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
-                onPress={() => setNoteOpen(true)}
-              >
-                <Text style={styles.optionTitle}>Attach markdown / JSON note</Text>
-                <Text style={styles.optionHint}>
-                  {canDocument
-                    ? 'Compose or paste a named .md / .txt / .json file'
-                    : 'Documents unavailable for this model'}
-                </Text>
-              </Pressable>
-              <Pressable
-                testID="companion-native-attach-camera"
-                accessibilityRole="button"
-                disabled={!canImage || picking}
-                style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
-                onPress={() => void handleOpenCamera()}
-              >
-                <Text style={styles.optionTitle}>Phone camera photo</Text>
-                <Text style={styles.optionHint}>
-                  {canImage
-                    ? 'Capture with your phone camera (JPEG)'
-                    : 'Images unavailable for this model'}
-                </Text>
-              </Pressable>
-            </ScrollView>
-          )}
+                <Pressable
+                  testID="companion-native-attach-document"
+                  accessibilityRole="button"
+                  disabled={
+                    !canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0
+                  }
+                  style={[
+                    styles.optionBtn,
+                    (!canPickFile || !documentPickerAvailable || picking || remainingSlots <= 0) &&
+                      styles.disabled,
+                  ]}
+                  onPress={() => void handleChooseDeviceFile()}
+                >
+                  <Text style={styles.optionTitle}>Choose file from device</Text>
+                  <Text style={styles.optionHint}>
+                    {!canPickFile
+                      ? 'Attachments unavailable for this model'
+                      : !documentPickerAvailable
+                        ? 'Requires an updated Farmslot Companion app build'
+                        : 'Attach PDFs, logs, JSON, markdown, images, or audio files'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="companion-native-attach-paste-image"
+                  accessibilityRole="button"
+                  disabled={!canImage || picking}
+                  style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
+                  onPress={() => void handlePasteImage()}
+                >
+                  <Text style={styles.optionTitle}>Paste image from clipboard</Text>
+                  <Text style={styles.optionHint}>
+                    {canImage
+                      ? 'Attach a copied screenshot or photo (PNG)'
+                      : 'Images unavailable for this model'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="companion-native-attach-audio"
+                  accessibilityRole="button"
+                  disabled={!canAudio || picking}
+                  style={[styles.optionBtn, (!canAudio || picking) && styles.disabled]}
+                  onPress={() => void handleToggleAudioRecord()}
+                >
+                  <Text style={styles.optionTitle}>
+                    {recording ? 'Stop & attach audio clip' : 'Record audio clip'}
+                  </Text>
+                  <Text style={styles.optionHint}>
+                    {canAudio
+                      ? recording
+                        ? 'Recording WAV audio… tap again to attach'
+                        : 'Record voice/audio clip directly (WAV)'
+                      : 'Audio input is not supported by this runner/model'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="companion-native-attach-paste-doc"
+                  accessibilityRole="button"
+                  disabled={!canDocument || picking}
+                  style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
+                  onPress={() => void handlePasteClipboardDoc()}
+                >
+                  <Text style={styles.optionTitle}>Paste clipboard as text document</Text>
+                  <Text style={styles.optionHint}>
+                    {canDocument
+                      ? 'Attach clipboard text cleanly as .txt'
+                      : 'Documents unavailable for this model'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="companion-native-attach-note"
+                  accessibilityRole="button"
+                  disabled={!canDocument || picking}
+                  style={[styles.optionBtn, (!canDocument || picking) && styles.disabled]}
+                  onPress={() => setNoteOpen(true)}
+                >
+                  <Text style={styles.optionTitle}>Attach markdown / JSON note</Text>
+                  <Text style={styles.optionHint}>
+                    {canDocument
+                      ? 'Compose or paste a named .md / .txt / .json file'
+                      : 'Documents unavailable for this model'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="companion-native-attach-camera"
+                  accessibilityRole="button"
+                  disabled={!canImage || picking}
+                  style={[styles.optionBtn, (!canImage || picking) && styles.disabled]}
+                  onPress={() => void handleOpenCamera()}
+                >
+                  <Text style={styles.optionTitle}>Phone camera photo</Text>
+                  <Text style={styles.optionHint}>
+                    {canImage
+                      ? 'Capture with your phone camera (JPEG)'
+                      : 'Images unavailable for this model'}
+                  </Text>
+                </Pressable>
+              </ScrollView>
+            )}
+          </View>
         </View>
-      </View>
+      ) : null}
     </Modal>
   );
 }
@@ -955,20 +958,10 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     fontSize: fonts.sizeXs,
   },
-  disabled: {
-    opacity: 0.45,
-  },
-  cameraBox: {
-    gap: spacing.sm,
-  },
-  cameraPreview: {
-    height: 260,
-    borderRadius: radii.md,
-    overflow: 'hidden',
-  },
-  noteBox: {
-    gap: spacing.sm,
-  },
+  disabled: { opacity: 0.45 },
+  cameraBox: { gap: spacing.sm },
+  cameraPreview: { height: 260, borderRadius: radii.md, overflow: 'hidden' },
+  noteBox: { gap: spacing.sm },
   noteInput: {
     backgroundColor: colors.bgCard,
     borderColor: colors.bgCardHover,

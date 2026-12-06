@@ -116,6 +116,10 @@ export interface GatewayResourceCacheOptions {
   maxInactiveEntries?: number;
   /** Shared workspace/content budget supplied once by the platform owner. */
   contentBudgetBytes?: number;
+  /** Coalescing window in ms for high-frequency native conversation delta notifications. */
+  deltaNotifyCoalesceMs?: number;
+  /** Trailing debounce window in ms for pushed entity-view persistence. Defaults to 1000ms. */
+  entityPersistDebounceMs?: number;
 }
 
 /** Opaque: the connection, owner and store incarnation a content read started under. */
@@ -155,6 +159,11 @@ export interface GatewayResourceCache {
   ): () => void;
   readonly conversations?: NativeConversationCache;
   observe<T>(query: ResourceQuery<T>, listener: (state: ResourceQueryState<T>) => void): () => void;
+  /**
+   * Pure, side-effect-free snapshot lookup for `useSyncExternalStore`. Never creates an entry,
+   * triggers hydration, mutates recency, or records read metrics. Optional for test doubles.
+   */
+  peek?<T>(query: ResourceQuery<T>): ResourceQueryState<T> | undefined;
   read<T>(query: ResourceQuery<T>): ResourceQueryState<T>;
   /** Waits only for local hydration, then refreshes in the background. Optional for test doubles. */
   readStored?<T>(query: ResourceQuery<T>, refresh?: boolean): Promise<ResourceQueryState<T>>;

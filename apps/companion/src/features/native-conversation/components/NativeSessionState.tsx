@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { type NativeWork, nativeWorkLabel } from '@farmslot/protocol/client-cache';
 
 import { LivePulseDot } from '../../../components/ui/LivePulseDot';
+import { useSharedClock } from '../../../hooks/useSharedClock';
 import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
@@ -21,14 +21,8 @@ export function NativeSessionState({
 }) {
   const running = state === 'running';
   const working = running ? work : undefined;
-  const [now, setNow] = useState(Date.now);
   const ticking = working !== undefined;
-  useEffect(() => {
-    if (!ticking) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [ticking]);
+  const now = useSharedClock(1_000, ticking);
   return (
     <View style={styles.sessionStateRow}>
       {running ? (

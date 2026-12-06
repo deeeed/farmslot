@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Modal, type ModalProps, Platform, View } from 'react-native';
+import { Modal, type ModalProps, Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import type { CompanionViewLocation } from '@farmslot/protocol/surfaces/view-links';
 
@@ -44,10 +45,10 @@ export function QuickActionsModal({
 }: QuickActionsModalProps) {
   return (
     <Modal {...props} onRequestClose={onRequestClose}>
-      <View style={{ flex: 1 }}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
         {children}
         <ModalOutlet sharedView={sharedView} close={onRequestClose} />
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

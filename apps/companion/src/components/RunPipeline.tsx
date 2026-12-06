@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -26,6 +26,7 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { useRunChecklistProgress } from '../hooks/useRunChecklistProgress';
+import { useSharedClock } from '../hooks/useSharedClock';
 import {
   companionPipelineStepColor,
   resolveRunPipelineSummaryDisplay,
@@ -49,23 +50,14 @@ function formatStepDuration(ms: number): string {
   return `${Math.floor(mins / 60)}h${mins % 60}m`;
 }
 
-function stepDuration(step: RunStep): string | null {
+function stepDuration(step: RunStep, nowMs: number): string | null {
   if (step.durationMs != null && step.durationMs > 0) {
     return formatStepDuration(step.durationMs);
   }
   if (step.status !== 'running' || !step.startedAt) return null;
   const startedAt = Date.parse(step.startedAt);
   if (!Number.isFinite(startedAt)) return null;
-  return formatStepDuration(Math.max(0, Date.now() - startedAt));
-}
-
-function usePipelineClock(running: boolean, intervalMs = 1000) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => tick((value) => value + 1), intervalMs);
-    return () => clearInterval(timer);
-  }, [running, intervalMs]);
+  return formatStepDuration(Math.max(0, nowMs - startedAt));
 }
 
 function RunCIWatchStatus({ run }: { run: RunListRow }) {
@@ -83,7 +75,7 @@ function RunCIWatchStatus({ run }: { run: RunListRow }) {
 
 export function RunElapsedTime({ run }: { run: RunListRow }) {
   const timing = runElapsedTimeView({ ...run, steps: runActivityView(run)?.steps ?? run.steps });
-  usePipelineClock(timing.live, 60000);
+  useSharedClock(60_000, timing.live);
   return (
     <Text
       testID="run-elapsed-time"
@@ -156,8 +148,8 @@ function RunPipelineMiniSummary({ view }: { view: RunPipelineMiniView }) {
   const { run, activity, isCancelled, active, activeStatus, remaining, allDone, blocked, detail } =
     view;
   const live = useContext(RunPipelineLiveContext);
-  usePipelineClock(Boolean(activity) && live);
-  const duration = active ? stepDuration(active) : null;
+  const nowMs = useSharedClock(1_000, Boolean(activity) && live);
+  const duration = active ? stepDuration(active, nowMs) : null;
   const activeStepLabel =
     active && activeStatus !== 'failed'
       ? `${shortName(active.name)}${duration ? ` · ${duration}` : ''}${remaining > 0 ? ` · +${remaining}` : ''}`
@@ -249,7 +241,7 @@ export function RunPipelineFull({
 }) {
   const { steps } = run;
   const activity = runActivityView(run);
-  usePipelineClock(Boolean(activity));
+  const nowMs = useSharedClock(1_000, Boolean(activity));
   const visible = (activity?.steps ?? steps).filter((s) => s.status !== 'skipped');
   if (visible.length === 0) return null;
 
@@ -319,9 +311,9 @@ export function RunPipelineFull({
                 >
                   {step.name === activity?.nodeId ? activity.nodeLabel : shortName(step.name)}
                 </Text>
-                {stepDuration(step) ? (
+                {stepDuration(step, nowMs) ? (
                   <Text style={[fullStyles.duration, vis === 'running' && { color: '#3b82f6' }]}>
-                    {stepDuration(step)}
+                    {stepDuration(step, nowMs)}
                   </Text>
                 ) : null}
               </Pressable>

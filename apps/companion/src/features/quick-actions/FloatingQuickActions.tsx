@@ -2,8 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Platform, Pressable, Share, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { Alert, Modal, Platform, Pressable, Share } from 'react-native';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 
 import { mergeViewStateParams } from '@farmslot/protocol';
 import {
@@ -295,15 +296,14 @@ export function FloatingQuickActions({
       ? 'Open quick actions for this screen. Hold for voice.'
       : 'Open quick actions for this screen.';
 
-  return (
-    <>
-      <View
-        {...position.panHandlers}
-        pointerEvents={open ? 'none' : 'auto'}
-        accessibilityElementsHidden={open}
-        importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
-        style={[styles.floating, position.style, open && { opacity: 0 }]}
-      >
+  const floatingFab = (
+    <Animated.View
+      pointerEvents={open ? 'none' : 'auto'}
+      accessibilityElementsHidden={open}
+      importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}
+      style={[styles.floating, position.animatedStyle, open && { opacity: 0 }]}
+    >
+      <GestureDetector gesture={position.panGesture}>
         <Pressable
           testID="companion-quick-actions"
           accessibilityRole="button"
@@ -342,7 +342,23 @@ export function FloatingQuickActions({
             color={colors.bgBase}
           />
         </Pressable>
-      </View>
+      </GestureDetector>
+    </Animated.View>
+  );
+
+  // On iOS, QuickActionsRoot renders inside FullWindowOverlay (a separate UIWindow outside the
+  // app root GestureHandlerRootView), so only that top-level overlay needs its own gesture root.
+  const needsOverlayGestureRoot = Platform.OS === 'ios' && !selection;
+
+  return (
+    <>
+      {needsOverlayGestureRoot ? (
+        <GestureHandlerRootView pointerEvents="box-none" style={styles.floatingOverlayRoot}>
+          {floatingFab}
+        </GestureHandlerRootView>
+      ) : (
+        floatingFab
+      )}
       <Modal visible={open} transparent animationType="fade" onRequestClose={closeOverlay}>
         <GestureHandlerRootView style={styles.modalRoot}>
           {open ? (

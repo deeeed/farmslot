@@ -1144,8 +1144,8 @@ test('C: stored rows that arrive after a gateway change do not refill the discar
   }
 });
 
-test('G: pushed slots write their rows, and the whole view at most once per pace', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+test('G: pushed slots debounce row writes, and the whole view at most once per pace', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 });
   const gateway = new EntityGateway();
   for (const row of manySlots('main')) gateway.slots.set(row.slot, row);
   const memory = createMemoryResourceStore();
@@ -1179,8 +1179,16 @@ test('G: pushed slots write their rows, and the whole view at most once per pace
       await flush();
     }
     assert.equal(slotsOf(client.read(fleetQuery))[3], 's03:push-4');
-    assert.equal(rows, 5, 'each pushed row is stored');
+    assert.equal(
+      rows,
+      0,
+      'burst of pushed rows waits for trailing debounce instead of writing every microtask',
+    );
     assert.equal(views, 1, 'the whole view is not stored again for each push');
+
+    t.mock.timers.tick(1_000);
+    await flush();
+    assert.equal(rows, 1, 'coalesced burst persists the latest row once after debounce window');
 
     // After the pace the next push stores the view once, so an offline start stays recent.
     t.mock.timers.tick(10_000);
@@ -1189,6 +1197,77 @@ test('G: pushed slots write their rows, and the whole view at most once per pace
     assert.equal(views, 2);
     const stored = await memory.getQuery<FleetStatusResult>(fleetQuery.id);
     assert.equal(stored?.data.fleet.slots[3].branch, 'later');
+
+    // Pending debounced row writes flush synchronously on dispose before store close.
+    assert.equal(rows, 1);
+  } finally {
+    await client.close();
+  }
+  assert.equal(rows, 2, 'dispose flushes pending debounced entity row writes');
+});
+
+test('debounced entity persistence flushes immediately when transitioning to background', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 2_000_000 });
+  const gateway = new EntityGateway();
+  gateway.slots.set('a', slot('a'));
+  const memory = createMemoryResourceStore();
+  let mergeCalls = 0;
+  const store: ResourceStore = {
+    ...memory,
+    persistent: true,
+    mergeRows: async (id, merge) => {
+      mergeCalls++;
+      return memory.mergeRows!(id, merge);
+    },
+  };
+  const client = setup(gateway, store);
+  try {
+    client.watch(fleetQuery);
+    await flush();
+    mergeCalls = 0;
+
+    gateway.writeSlot(slot('a', { branch: 'bg-flush' }));
+    await flush();
+    assert.equal(mergeCalls, 0, 'push is debounced while foregrounded');
+
+    gateway.setConnection({ foreground: false }, 'background');
+    await flush();
+    assert.equal(mergeCalls, 1, 'background transition flushes pending entity rows immediately');
+    const stored = await memory.getRows!(FLEET_ROWS_ID);
+    assert.equal((stored.rows[0]?.body as SlotEntity | undefined)?.branch, 'bg-flush');
+  } finally {
+    await client.close();
+  }
+});
+
+test('debounced entity persistence flushes at maxWait even under continuous sub-second pushes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 3_000_000 });
+  const gateway = new EntityGateway();
+  gateway.slots.set('a', slot('a'));
+  const memory = createMemoryResourceStore();
+  let mergeCalls = 0;
+  const store: ResourceStore = {
+    ...memory,
+    persistent: true,
+    mergeRows: async (id, merge) => {
+      mergeCalls++;
+      return memory.mergeRows!(id, merge);
+    },
+  };
+  const client = setup(gateway, store);
+  try {
+    client.watch(fleetQuery);
+    await flush();
+    mergeCalls = 0;
+
+    // Push every 600ms (faster than the 1000ms debounce) for 5.4s: maxWait (5s) must flush!
+    for (let i = 0; i < 9; i++) {
+      gateway.writeSlot(slot('a', { branch: `steady-${i}` }));
+      await flush();
+      t.mock.timers.tick(600);
+      await flush();
+    }
+    assert.ok(mergeCalls >= 1, `expected maxWait flush during steady pushes (got ${mergeCalls})`);
   } finally {
     await client.close();
   }

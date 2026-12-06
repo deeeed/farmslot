@@ -6,6 +6,7 @@ import type { NativeWork } from '@farmslot/protocol/client-cache';
 
 import { LivePulseDot } from '../../../components/ui/LivePulseDot';
 import { ScalePressable } from '../../../components/ui/ScalePressable';
+import { useSharedClock } from '../../../hooks/useSharedClock';
 import { colors, fonts, radii, spacing, tabularNums } from '../../../lib/theme';
 import { resolveLiveActivityPillModel } from '../native-live-activity-model';
 
@@ -33,7 +34,7 @@ export const NativeLiveActivityPill = memo(function NativeLiveActivityPill({
 }: NativeLiveActivityPillProps) {
   const active = streaming && connected;
   const fallbackStartRef = useRef<number | null>(null);
-  const [nowMs, setNowMs] = useState(Date.now);
+  const nowMs = useSharedClock(1_000, active);
   const [expanded, setExpanded] = useState(false);
 
   if (active && fallbackStartRef.current === null) {
@@ -45,15 +46,7 @@ export const NativeLiveActivityPill = memo(function NativeLiveActivityPill({
   useEffect(() => {
     if (!active) {
       setExpanded(false);
-      return;
     }
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      clearInterval(timer);
-    };
   }, [active]);
 
   const model = resolveLiveActivityPillModel({

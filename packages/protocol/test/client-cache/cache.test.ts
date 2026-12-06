@@ -312,3 +312,95 @@ test('utf8ByteLength matches TextEncoder across ASCII, BMP, astral, and lone sur
     assert.equal(utf8ByteLength(sample), encoder.encode(sample).byteLength, sample);
   }
 });
+
+test('changedResources batches notifications across multiple changes and fetchEntry skips redundant start notify', async () => {
+  const transport = new ResourceCacheConformanceTransport(scope);
+  transport.setConnection({ connected: true, id: 1 });
+  const cache = createGatewayResourceCache({ transport });
+  const deliveries: string[] = [];
+  let syncDeliveries = 0;
+  const stop = cache.observe(query, (state) => deliveries.push(state.status));
+  const stopSync = cache.observeSync!(() => {
+    syncDeliveries += 1;
+  });
+  try {
+    (await transport.nextRead()).resolve({ value: 'v1' });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(cache.peek!(query)?.status, 'ready');
+
+    deliveries.length = 0;
+    syncDeliveries = 0;
+
+    // Publish 3 advancing changes in one payload that all match the observed query.
+    transport.publish({
+      version: 1,
+      epoch: 'conformance-epoch',
+      changes: [
+        { key: { family: 'sources', scope: 'farm' }, revision: 1, kind: 'updated' },
+        { key: { family: 'sources', scope: 'farm' }, revision: 2, kind: 'updated' },
+        { key: { family: 'sources', scope: 'farm' }, revision: 3, kind: 'updated' },
+      ],
+    });
+    assert.deepEqual(
+      deliveries,
+      ['stale'],
+      'observer is notified once per payload instead of once per matching change',
+    );
+    assert.equal(syncDeliveries, 1, 'sync observers are notified once per payload batch');
+
+    // When fetchEntry starts with existing cached data and unchanged status/error, skip redundant notify.
+    const next = await transport.nextRead();
+    assert.deepEqual(
+      deliveries,
+      ['stale'],
+      'fetchEntry start skips redundant notify when cached data status/error are unchanged',
+    );
+    next.resolve({ value: 'v2' }, 3);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(deliveries, ['stale', 'ready']);
+  } finally {
+    stopSync();
+    stop();
+    await cache.dispose();
+  }
+});
+
+test('cache.peek() is pure and side-effect-free without creating entries or recording read metrics', async () => {
+  const { PerformanceRecorder } = await import('../../src/performance/recorder.js');
+  const metrics = new PerformanceRecorder('companion');
+  const transport = new ResourceCacheConformanceTransport(scope);
+  transport.setConnection({ connected: true, id: 1 });
+  const cache = createGatewayResourceCache({ transport, performance: metrics });
+  try {
+    assert.equal(cache.peek!(query), undefined, 'unobserved query peeks as undefined');
+    assert.equal(
+      metrics.snapshot().counters.filter((c) => c.name === 'farmslot_client_cache_reads_total')
+        .length,
+      0,
+      'peek() records zero read metrics',
+    );
+
+    const stop = cache.observe(query, () => {});
+    try {
+      (await transport.nextRead()).resolve({ value: 'sources' });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const beforeReads =
+        metrics.snapshot().counters.find((c) => c.name === 'farmslot_client_cache_reads_total')
+          ?.value ?? 0;
+      assert.ok(beforeReads > 0, 'observe() still records read metrics');
+
+      // Repeated peek() calls return the exact current state with zero additional metrics.
+      for (let i = 0; i < 10; i++) {
+        assert.equal(cache.peek!(query)?.status, 'ready');
+      }
+      const afterReads =
+        metrics.snapshot().counters.find((c) => c.name === 'farmslot_client_cache_reads_total')
+          ?.value ?? 0;
+      assert.equal(afterReads, beforeReads, 'peek() never increments read counters');
+    } finally {
+      stop();
+    }
+  } finally {
+    await cache.dispose();
+  }
+});

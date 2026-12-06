@@ -3,7 +3,14 @@ import { StyleSheet } from 'react-native';
 import { colors } from '../../lib/theme';
 
 export const quickActionsStyles = StyleSheet.create({
-  floating: { position: 'absolute', zIndex: 50, elevation: 8 },
+  floatingOverlayRoot: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  floating: { position: 'absolute', left: 0, top: 0, zIndex: 50, elevation: 8 },
   modalRoot: { flex: 1 },
   overlayContainer: { flex: 1 },
   overlayAvoiding: { flex: 1, justifyContent: 'flex-end' },

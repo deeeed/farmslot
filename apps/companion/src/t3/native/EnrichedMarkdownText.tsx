@@ -3,7 +3,7 @@
 // clipboard, skill and model links, Mermaid and math fences, images, and task-list toggles.
 // Android shows the link menu as an Alert, since Companion has no native menu module.
 import * as Clipboard from 'expo-clipboard';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Platform, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import {
   EnrichedMarkdownText,
@@ -156,6 +156,7 @@ const DEFAULT_LINK_MENU = (url: string): MarkdownFileContextMenu => ({
 
 /** Companion's markdown is drawn on its dark surfaces. */
 const DARK = true;
+const CONTAINER_STYLE = { flexShrink: 1, minWidth: 0 } as const;
 
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const markdown = useMemo(
@@ -164,58 +165,87 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   );
   const [linkUrls, setLinkUrls] = useState<ReadonlyArray<string>>([]);
   const codeBlocks = useRef(new Map<string, MarkdownCodeBlockSeen>());
-  const { onRendered } = props;
-  const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
+  const { onRendered, fileContextMenu, onFileContextMenuAction, onLinkPress } = props;
+  const latestCallbacks = useRef({
+    markdown,
+    onRendered,
+    onLinkPress,
+    onFileContextMenuAction,
+  });
+  latestCallbacks.current = {
+    markdown,
+    onRendered,
+    onLinkPress,
+    onFileContextMenuAction,
+  };
+  const onLinksChange = useCallback((links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
     setLinkUrls((previous) =>
       previous.length === urls.length && previous.every((url, index) => url === urls[index])
         ? previous
         : urls,
     );
-    onRendered?.({ links: urls, codeBlocks: [...codeBlocks.current.values()], markdown });
-  };
+    latestCallbacks.current.onRendered?.({
+      links: urls,
+      codeBlocks: [...codeBlocks.current.values()],
+      markdown: latestCallbacks.current.markdown,
+    });
+  }, []);
   const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props);
-  const { fileContextMenu, onFileContextMenuAction, onLinkPress } = props;
-  const performMenuAction = (url: string, actionId: string) => {
-    if (actionId === 'enriched-open-link') onLinkPress?.(url);
+  const performMenuAction = useCallback((url: string, actionId: string) => {
+    if (actionId === 'enriched-open-link') latestCallbacks.current.onLinkPress?.(url);
     else if (actionId === 'enriched-copy-link')
       Clipboard.setStringAsync(url).catch((error: Error) =>
         Alert.alert('Could not copy link', error.message),
       );
     else if (actionId === 'enriched-share-link') void Share.share({ message: url });
-    else onFileContextMenuAction?.(url, actionId);
-  };
-  const linkContextMenuItems =
-    Platform.OS === 'ios' && (fileContextMenu || onLinkPress)
-      ? Object.fromEntries(
-          linkUrls.map((url) => {
-            const menu = fileContextMenu?.(url) ?? DEFAULT_LINK_MENU(url);
-            return [
-              enrichedLinkVariantPattern(url),
-              menu.actions.map((action) => ({
-                text: action.title,
-                disabled: action.disabled === true,
-                onPress: () => performMenuAction(url, action.id),
-              })),
-            ];
-          }),
-        )
-      : undefined;
-  const onLinkLongPress =
-    Platform.OS === 'android' && fileContextMenu
-      ? ({ url }: { url: string }) => {
-          const menu = fileContextMenu(url) ?? DEFAULT_LINK_MENU(url);
-          Alert.alert(menu.title ?? url, undefined, [
-            ...menu.actions
-              .filter((action) => !action.disabled)
-              .map((action) => ({
-                text: action.title,
-                onPress: () => performMenuAction(url, action.id),
-              })),
-            { text: 'Cancel', style: 'cancel' as const },
-          ]);
-        }
-      : undefined;
+    else latestCallbacks.current.onFileContextMenuAction?.(url, actionId);
+  }, []);
+  const hasOnLinkPress = Boolean(onLinkPress);
+  const handleLinkPress = useMemo(
+    () =>
+      hasOnLinkPress
+        ? ({ url }: { url: string }) => latestCallbacks.current.onLinkPress?.(url)
+        : undefined,
+    [hasOnLinkPress],
+  );
+  const linkContextMenuItems = useMemo(
+    () =>
+      Platform.OS === 'ios' && (fileContextMenu || hasOnLinkPress)
+        ? Object.fromEntries(
+            linkUrls.map((url) => {
+              const menu = fileContextMenu?.(url) ?? DEFAULT_LINK_MENU(url);
+              return [
+                enrichedLinkVariantPattern(url),
+                menu.actions.map((action) => ({
+                  text: action.title,
+                  disabled: action.disabled === true,
+                  onPress: () => performMenuAction(url, action.id),
+                })),
+              ];
+            }),
+          )
+        : undefined,
+    [fileContextMenu, hasOnLinkPress, linkUrls, performMenuAction],
+  );
+  const onLinkLongPress = useMemo(
+    () =>
+      Platform.OS === 'android' && fileContextMenu
+        ? ({ url }: { url: string }) => {
+            const menu = fileContextMenu(url) ?? DEFAULT_LINK_MENU(url);
+            Alert.alert(menu.title ?? url, undefined, [
+              ...menu.actions
+                .filter((action) => !action.disabled)
+                .map((action) => ({
+                  text: action.title,
+                  onPress: () => performMenuAction(url, action.id),
+                })),
+              { text: 'Cancel', style: 'cancel' as const },
+            ]);
+          }
+        : undefined,
+    [fileContextMenu, performMenuAction],
+  );
   const { fontScale } = useWindowDimensions();
   const baseMarkdownStyle = useMemo(() => {
     const style = enrichedStyle(props.textStyle, DARK, fontScale);
@@ -232,47 +262,55 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => ({ ...baseMarkdownStyle, linkVariants }),
     [baseMarkdownStyle, linkVariants],
   );
-  const renderers = {
-    // Companion draws every fence natively; this records the complete ones for proofs.
-    code: (block: MarkdownCodeBlock) => {
-      if (block.isComplete)
-        codeBlocks.current.set(`${block.language}\n${block.code}`, {
-          language: block.language,
-          lines: block.code.split('\n').length,
-        });
-      return undefined;
-    },
-  };
+  const renderers = useMemo(
+    () => ({
+      // Companion draws every fence natively; this records the complete ones for proofs.
+      code: (block: MarkdownCodeBlock) => {
+        if (block.isComplete)
+          codeBlocks.current.set(`${block.language}\n${block.code}`, {
+            language: block.language,
+            lines: block.code.split('\n').length,
+          });
+        return undefined;
+      },
+    }),
+    [],
+  );
+  const md4cFlags = useMemo(
+    () => ({
+      hardSoftBreaks: props.preserveSoftBreaks ?? false,
+      admonitions: true,
+      preserveWindowsPaths: true,
+    }),
+    [props.preserveSoftBreaks],
+  );
+  const wrapperStyle = useMemo(
+    () => ({
+      flexShrink: 1,
+      minWidth: 0,
+      marginTop: props.marginTop,
+      marginBottom: props.marginBottom,
+    }),
+    [props.marginTop, props.marginBottom],
+  );
 
   return (
-    <View
-      testID={props.testID}
-      style={{
-        flexShrink: 1,
-        minWidth: 0,
-        marginTop: props.marginTop,
-        marginBottom: props.marginBottom,
-      }}
-    >
+    <View testID={props.testID} style={wrapperStyle}>
       <EnrichedMarkdownText
         markdown={markdown}
         markdownStyle={markdownStyle}
         writingDirection={props.writingDirection}
         onLinksChange={onLinksChange}
         renderers={renderers}
-        containerStyle={{ flexShrink: 1, minWidth: 0 }}
+        containerStyle={CONTAINER_STYLE}
         flavor="github"
         selectable
         selectionColor={props.textStyle.selectionColor}
         selectionHandleColor={props.textStyle.selectionHandleColor}
-        md4cFlags={{
-          hardSoftBreaks: props.preserveSoftBreaks ?? false,
-          admonitions: true,
-          preserveWindowsPaths: true,
-        }}
+        md4cFlags={md4cFlags}
         enableCodeBlockWrapToggle
         spoilerOverlay="solid"
-        onLinkPress={onLinkPress ? ({ url }) => onLinkPress(url) : undefined}
+        onLinkPress={handleLinkPress}
         onLinkLongPress={onLinkLongPress}
         linkContextMenuItems={linkContextMenuItems}
         linkPillContent={linkPillContent}

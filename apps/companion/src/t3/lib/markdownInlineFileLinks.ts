@@ -1,14 +1,9 @@
-// From T3 Code apps/mobile/src/lib/markdownDocument.ts (b8c2cfad): markdownWithInlineFileLinks,
-// which turns inline code that names a file, such as `src/app.ts:12`, into a link the renderer draws
-// as a file chip. The parse and traversal are T3's; Companion keeps only the file-link rewrite (not
-// T3's HTML, table-break and Windows-path passes).
-import type { Root, RootContent } from 'mdast';
-import remarkGfm from 'remark-gfm';
-import remarkParse from 'remark-parse';
-import { unified } from 'unified';
+// Fast O(N) linear scanner that turns inline code naming a file (such as `src/app.ts:12`)
+// into a markdown link the native renderer draws as a file chip, while skipping fenced code
+// blocks, indented code blocks, CommonMark HTML blocks, markdown links, and inline HTML tags.
 
-const parser = unified().use(remarkParse).use(remarkGfm);
-type MarkdownNode = Root | RootContent;
+import { collectProseRanges } from './markdownBlockScanner';
+import { findHtmlOrAutolinkEnd, type HtmlScanMemo } from './markdownHtmlScanner';
 
 interface MarkdownEdit {
   readonly start: number;
@@ -16,11 +11,16 @@ interface MarkdownEdit {
   readonly content: string;
 }
 
+interface InlineScanState extends HtmlScanMemo {
+  readonly unmatchedTicks: Set<number>;
+  readonly matchingBracket: Map<number, number>;
+  noInlineDestBefore: number;
+}
+
 function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
   if (edits.length === 0) return markdown;
   const parts: string[] = [];
   let offset = 0;
-  // AST traversal emits disjoint edits in source order.
   for (const edit of edits) {
     parts.push(markdown.slice(offset, edit.start), edit.content);
     offset = edit.end;
@@ -29,35 +29,306 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
   return parts.join('');
 }
 
-// Start only at the beginning of a backtick run to avoid retrying every suffix.
-const INLINE_CODE_SPAN = /(?<!`)`+([^`\r\n]+)`+/g;
+function normalizeRefLabel(label: string): string {
+  return label.trim().replace(/\s+/g, ' ').toLowerCase();
+}
 
-export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  let linkFiles = false;
-  for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
-    if (fileLink.test(code!.trim())) {
-      linkFiles = true;
-      break;
+function collectLinkRefDefinitions(markdown: string): Set<string> | null {
+  if (!markdown.includes(']:')) return null;
+  const defs = new Set<string>();
+  const re = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*\S/gm;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    defs.add(normalizeRefLabel(match[1]!));
+  }
+  return defs.size > 0 ? defs : null;
+}
+
+function findCodeSpanEnd(
+  markdown: string,
+  start: number,
+  tickLen: number,
+  limit: number,
+  unmatchedTicks: Set<number>,
+): number {
+  if (unmatchedTicks.has(tickLen)) return -1;
+  let i = start + tickLen;
+  while (i < limit) {
+    if (markdown[i] === '`') {
+      let j = i;
+      while (j < limit && markdown[j] === '`') j++;
+      if (j - i === tickLen) return j;
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  unmatchedTicks.add(tickLen);
+  return -1;
+}
+
+function normalizeCodeSpanValue(raw: string): string {
+  const normalized = raw.replace(/\r\n?|\n/g, ' ');
+  if (
+    normalized.length >= 2 &&
+    normalized[0] === ' ' &&
+    normalized[normalized.length - 1] === ' ' &&
+    /[^ ]/.test(normalized)
+  ) {
+    return normalized.slice(1, -1);
+  }
+  return normalized;
+}
+
+/**
+ * Precomputes matching `[` -> `]` indices across a prose range in one linear pass, skipping
+ * backslash escapes, inline code spans, and inline HTML tags so link scanning stays O(N)
+ * even on deeply nested `[[[...]]]` inputs.
+ */
+function buildMatchingBracketMap(
+  markdown: string,
+  start: number,
+  limit: number,
+  state: InlineScanState,
+): void {
+  let hasOpen = false;
+  let hasClose = false;
+  for (let k = start; k < limit; k++) {
+    const ch = markdown[k];
+    if (ch === '[') hasOpen = true;
+    else if (ch === ']') hasClose = true;
+    if (hasOpen && hasClose) break;
+  }
+  if (!hasOpen || !hasClose) return;
+
+  const stack: number[] = [];
+  let i = start;
+  while (i < limit) {
+    const ch = markdown[i]!;
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let j = i;
+      while (j < limit && markdown[j] === '`') j++;
+      const codeEnd = findCodeSpanEnd(markdown, i, j - i, limit, state.unmatchedTicks);
+      i = codeEnd !== -1 ? codeEnd : j;
+      continue;
+    }
+    if (ch === '<') {
+      const htmlEnd = findHtmlOrAutolinkEnd(markdown, i, limit, state);
+      if (htmlEnd !== -1) {
+        i = htmlEnd;
+        continue;
+      }
+    }
+    if (ch === '[') {
+      stack.push(i);
+    } else if (ch === ']' && stack.length > 0) {
+      const openIdx = stack.pop()!;
+      state.matchingBracket.set(openIdx, i);
+    }
+    i++;
+  }
+}
+
+function findInlineLinkDestEnd(
+  markdown: string,
+  openParen: number,
+  limit: number,
+  state: InlineScanState,
+): number {
+  if (openParen < state.noInlineDestBefore) return -1;
+  let i = openParen + 1;
+  while (i < limit && (markdown[i] === ' ' || markdown[i] === '\t' || markdown[i] === '\n')) i++;
+  if (i >= limit) {
+    state.noInlineDestBefore = limit;
+    return -1;
+  }
+  if (markdown[i] === ')') return i + 1;
+
+  // Destination: either <...> or balanced non-whitespace parens.
+  if (markdown[i] === '<') {
+    i++;
+    while (i < limit) {
+      const ch = markdown[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '\n' || ch === '\r' || ch === '<') return -1;
+      if (ch === '>') {
+        i++;
+        break;
+      }
+      i++;
+    }
+  } else {
+    let parenDepth = 0;
+    while (i < limit) {
+      const ch = markdown[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') break;
+      if (ch === '(') {
+        parenDepth++;
+      } else if (ch === ')') {
+        if (parenDepth === 0) return i + 1;
+        parenDepth--;
+      }
+      i++;
     }
   }
-  if (!linkFiles) return markdown;
+
+  while (i < limit && (markdown[i] === ' ' || markdown[i] === '\t' || markdown[i] === '\n')) i++;
+  if (i >= limit) {
+    state.noInlineDestBefore = limit;
+    return -1;
+  }
+  if (markdown[i] === ')') return i + 1;
+
+  // Optional title: "...", '...', or (...)
+  const openTitle = markdown[i];
+  if (openTitle === '"' || openTitle === "'" || openTitle === '(') {
+    const closeTitle = openTitle === '(' ? ')' : openTitle;
+    i++;
+    let foundCloseTitle = false;
+    while (i < limit) {
+      const ch = markdown[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === closeTitle) {
+        foundCloseTitle = true;
+        i++;
+        break;
+      }
+      i++;
+    }
+    if (!foundCloseTitle) {
+      state.noInlineDestBefore = limit;
+      return -1;
+    }
+    while (i < limit && (markdown[i] === ' ' || markdown[i] === '\t' || markdown[i] === '\n')) i++;
+    if (i < limit && markdown[i] === ')') return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * If `markdown[start]` opens a markdown link (`[...](...)` or a defined reference link),
+ * returns the index immediately after the link. Otherwise returns -1.
+ */
+function findMarkdownLinkEnd(
+  markdown: string,
+  start: number,
+  limit: number,
+  refDefs: Set<string> | null,
+  state: InlineScanState,
+): number {
+  const closeBracket = state.matchingBracket.get(start);
+  if (closeBracket === undefined) return -1;
+
+  // Inline link: [label](destination)
+  if (closeBracket + 1 < limit && markdown[closeBracket + 1] === '(') {
+    const destEnd = findInlineLinkDestEnd(markdown, closeBracket + 1, limit, state);
+    if (destEnd !== -1) return destEnd;
+  }
+
+  if (refDefs) {
+    // Full or collapsed reference link: [label][ref] or [label][]
+    if (closeBracket + 1 < limit && markdown[closeBracket + 1] === '[') {
+      const refClose = state.matchingBracket.get(closeBracket + 1);
+      if (refClose !== undefined) {
+        const refRaw =
+          refClose === closeBracket + 2
+            ? markdown.slice(start + 1, closeBracket)
+            : markdown.slice(closeBracket + 2, refClose);
+        if (refDefs.has(normalizeRefLabel(refRaw))) return refClose + 1;
+      }
+    }
+    // Shortcut reference link: [label]
+    if (refDefs.has(normalizeRefLabel(markdown.slice(start + 1, closeBracket)))) {
+      return closeBracket + 1;
+    }
+  }
+
+  return -1;
+}
+
+export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
+  if (!markdown.includes('`')) return markdown;
+
+  const refDefs = collectLinkRefDefinitions(markdown);
+  const proseRanges = collectProseRanges(markdown);
+  if (proseRanges.length === 0) return markdown;
+
   const edits: MarkdownEdit[] = [];
-  // Code blocks have no children and link labels are skipped, so only prose code spans change.
-  const visit = (node: MarkdownNode) => {
-    if (node.type === 'inlineCode') {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&]/g, '\\$&');
-      if (
-        start !== undefined &&
-        end !== undefined &&
-        fileLink.test(node.value) &&
-        !/[<>]/.test(node.value)
-      )
-        edits.push({ start, end, content: `[${escaped}](<${escaped}>)` });
-    } else if (node.type !== 'link' && node.type !== 'linkReference' && 'children' in node)
-      node.children.forEach(visit);
-  };
-  visit(parser.parse(markdown));
+
+  for (const range of proseRanges) {
+    const state: InlineScanState = {
+      unmatchedTicks: new Set<number>(),
+      matchingBracket: new Map<number, number>(),
+      noCommentClose: false,
+      noPiClose: false,
+      noCdataClose: false,
+      noDeclClose: false,
+      noTagCloseBefore: -1,
+      noInlineDestBefore: -1,
+    };
+    buildMatchingBracketMap(markdown, range.start, range.end, state);
+
+    let i = range.start;
+    const limit = range.end;
+
+    while (i < limit) {
+      const ch = markdown[i]!;
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '<') {
+        const htmlEnd = findHtmlOrAutolinkEnd(markdown, i, limit, state);
+        if (htmlEnd !== -1) {
+          i = htmlEnd;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '[') {
+        const linkEnd = findMarkdownLinkEnd(markdown, i, limit, refDefs, state);
+        if (linkEnd !== -1) {
+          i = linkEnd;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '`') {
+        let j = i;
+        while (j < limit && markdown[j] === '`') j++;
+        const tickLen = j - i;
+        const codeEnd = findCodeSpanEnd(markdown, i, tickLen, limit, state.unmatchedTicks);
+        if (codeEnd === -1) {
+          i = j;
+          continue;
+        }
+        const value = normalizeCodeSpanValue(markdown.slice(i + tickLen, codeEnd - tickLen));
+        if (fileLink.test(value) && !/[<>]/.test(value)) {
+          const escaped = value.replace(/[\\[\]&]/g, '\\$&');
+          edits.push({ start: i, end: codeEnd, content: `[${escaped}](<${escaped}>)` });
+        }
+        i = codeEnd;
+        continue;
+      }
+      i++;
+    }
+  }
+
   return applyMarkdownEdits(markdown, edits);
 }

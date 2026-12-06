@@ -42,7 +42,8 @@ export function LiveScreenCaptureSheet({
 }: LiveScreenCaptureSheetProps) {
   const insets = useSafeAreaInsets();
 
-  // Keep <Modal> mounted so iOS UIKit fires `onDismiss` cleanly before a follow-up modal opens.
+  // Keep <Modal> mounted so iOS UIKit fires `onDismiss` cleanly before a follow-up modal opens,
+  // but skip reconciling the inner sheet subtree while closed.
   return (
     <Modal
       transparent
@@ -51,102 +52,106 @@ export function LiveScreenCaptureSheet({
       onRequestClose={onClose}
       onDismiss={onDismiss}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          testID="companion-live-capture-sheet"
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) },
-          ]}
-          onPress={(event) => event.stopPropagation()}
-        >
-          <View style={styles.header}>
-            <View style={styles.headerCopy}>
-              <Text style={styles.title}>Capture &amp; Annotate Screen</Text>
-              <Text style={styles.subtitle}>
-                Grab the live app screen or pick a recent recipe frame to pin visual feedback.
-              </Text>
-            </View>
-            <Pressable
-              testID="companion-live-capture-sheet-close"
-              accessibilityRole="button"
-              accessibilityLabel="Close screen capture sheet"
-              style={styles.closeBtn}
-              onPress={onClose}
-            >
-              <Ionicons name="close" size={18} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          {hasLiveSlot ? (
-            <ScalePressable
-              testID="companion-live-capture-sheet-live"
-              accessibilityRole="button"
-              accessibilityLabel="Capture Live App Screen"
-              haptic="light"
-              disabled={capturingLive}
-              style={[styles.liveCard, capturingLive && styles.disabled]}
-              onPress={onCaptureLive}
-            >
-              <View style={styles.liveIconWrap}>
-                {capturingLive ? (
-                  <ActivityIndicator size="small" color={colors.bgBase} />
-                ) : (
-                  <Ionicons name="scan-outline" size={22} color={colors.bgBase} />
-                )}
-              </View>
-              <View style={styles.liveCardText}>
-                <Text style={styles.liveCardTitle}>
-                  {capturingLive ? 'Capturing live screen…' : 'Capture Live App Screen'}
-                </Text>
-                <Text style={styles.liveCardHint}>
-                  Grab current Simulator, Android, or Chrome Extension frame right now
+      {visible ? (
+        <Pressable style={styles.backdrop} onPress={onClose}>
+          <Pressable
+            testID="companion-live-capture-sheet"
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(spacing.xl, insets.bottom + spacing.md) },
+            ]}
+            onPress={(event) => event.stopPropagation()}
+          >
+            <View style={styles.header}>
+              <View style={styles.headerCopy}>
+                <Text style={styles.title}>Capture &amp; Annotate Screen</Text>
+                <Text style={styles.subtitle}>
+                  Grab the live app screen or pick a recent recipe frame to pin visual feedback.
                 </Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.accent} />
-            </ScalePressable>
-          ) : null}
-
-          {recentFrames.length > 0 ? (
-            <View style={styles.framesSection}>
-              <Text style={styles.sectionLabel}>Latest Recipe Frames ({recentFrames.length})</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                testID="companion-live-capture-sheet-frames"
-                contentContainerStyle={styles.framesStrip}
+              <Pressable
+                testID="companion-live-capture-sheet-close"
+                accessibilityRole="button"
+                accessibilityLabel="Close screen capture sheet"
+                style={styles.closeBtn}
+                onPress={onClose}
               >
-                {recentFrames.map((frame, index) => (
-                  <ScalePressable
-                    key={frame.key}
-                    testID={`companion-live-capture-frame-${index}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Annotate ${frame.label}`}
-                    haptic="selection"
-                    scaleTo={0.96}
-                    style={styles.frameCard}
-                    onPress={() => onSelectFrame(frame)}
-                  >
-                    <Image
-                      source={artifactSource(frame.uri, artifactAuthHeaders)}
-                      style={styles.frameThumb}
-                      resizeMode="cover"
-                    />
-                    <Text style={styles.frameLabel} numberOfLines={1}>
-                      {frame.label}
-                    </Text>
-                    {frame.sourceLabel ? (
-                      <Text style={styles.frameMeta} numberOfLines={1}>
-                        {frame.sourceLabel}
-                      </Text>
-                    ) : null}
-                  </ScalePressable>
-                ))}
-              </ScrollView>
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </Pressable>
             </View>
-          ) : null}
+
+            {hasLiveSlot ? (
+              <ScalePressable
+                testID="companion-live-capture-sheet-live"
+                accessibilityRole="button"
+                accessibilityLabel="Capture Live App Screen"
+                haptic="light"
+                disabled={capturingLive}
+                style={[styles.liveCard, capturingLive && styles.disabled]}
+                onPress={onCaptureLive}
+              >
+                <View style={styles.liveIconWrap}>
+                  {capturingLive ? (
+                    <ActivityIndicator size="small" color={colors.bgBase} />
+                  ) : (
+                    <Ionicons name="scan-outline" size={22} color={colors.bgBase} />
+                  )}
+                </View>
+                <View style={styles.liveCardText}>
+                  <Text style={styles.liveCardTitle}>
+                    {capturingLive ? 'Capturing live screen…' : 'Capture Live App Screen'}
+                  </Text>
+                  <Text style={styles.liveCardHint}>
+                    Grab current Simulator, Android, or Chrome Extension frame right now
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={colors.accent} />
+              </ScalePressable>
+            ) : null}
+
+            {recentFrames.length > 0 ? (
+              <View style={styles.framesSection}>
+                <Text style={styles.sectionLabel}>
+                  Latest Recipe Frames ({recentFrames.length})
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  testID="companion-live-capture-sheet-frames"
+                  contentContainerStyle={styles.framesStrip}
+                >
+                  {recentFrames.map((frame, index) => (
+                    <ScalePressable
+                      key={frame.key}
+                      testID={`companion-live-capture-frame-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Annotate ${frame.label}`}
+                      haptic="selection"
+                      scaleTo={0.96}
+                      style={styles.frameCard}
+                      onPress={() => onSelectFrame(frame)}
+                    >
+                      <Image
+                        source={artifactSource(frame.uri, artifactAuthHeaders)}
+                        style={styles.frameThumb}
+                        resizeMode="cover"
+                      />
+                      <Text style={styles.frameLabel} numberOfLines={1}>
+                        {frame.label}
+                      </Text>
+                      {frame.sourceLabel ? (
+                        <Text style={styles.frameMeta} numberOfLines={1}>
+                          {frame.sourceLabel}
+                        </Text>
+                      ) : null}
+                    </ScalePressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+          </Pressable>
         </Pressable>
-      </Pressable>
+      ) : null}
     </Modal>
   );
 }

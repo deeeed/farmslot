@@ -42,6 +42,7 @@ function renderer(platform: 'ios' | 'android', modal = false) {
       Modal: 'Modal',
       StyleSheet: { create: (value: unknown) => value },
     },
+    'react-native-gesture-handler': { GestureHandlerRootView: 'GestureHandlerRootView' },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20 }) },
     'react-native-screens': { FullWindowOverlay: 'FullWindowOverlay' },
     '@farmslot/protocol': { gatewayOfflineLabel },
