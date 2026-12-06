@@ -42,7 +42,7 @@ test('web and native checklist renderers use the same phase and row view-model',
 test('native task surfaces keep one panel for structured and waiting progress', () => {
   for (const path of [
     'features/run-detail/RunDetailScreen.tsx',
-    'features/decision-workspace/DecisionWorkspaceScreen.tsx',
+    'features/decision-workspace/components/DecisionSignalsAndCriteriaSection.tsx',
     'features/family-workspace/components/family-workspace-panels.tsx',
     'features/slot-workspace/components/slot-workspace-panels.tsx',
   ]) {
