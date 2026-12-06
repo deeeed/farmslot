@@ -1,0 +1,203 @@
+import type { NativeSessionInfo } from '@farmslot/protocol';
+import { catalogForNativeRunners, nativeLaunchContextKey } from '@farmslot/review-dispatch';
+
+import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/fileLinks.js';
+import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
+import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
+import type { ChatOpenFileDetail } from '../chat-message.js';
+import { isSplitDrawerShortcutKey } from '../native-session-steer-model.js';
+
+import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+
+export function chooseLaunch(host: NativeSessionViewState, value: string): void {
+  const previousNode = host.executionNodeId;
+  const choice = resolveLaunchChoices(host).find((entry) => entry.key === value);
+  if (!choice || choice.unavailableReason) return;
+  host.customCwd = choice.kind === 'custom';
+  host.executionNodeId = choice.executionNodeId;
+  host.cwd = choice.cwd;
+  host.error = '';
+  if (previousNode !== host.executionNodeId) {
+    host.profile = undefined;
+    host.profileReady = true;
+    host.profileNodeId = host.executionNodeId;
+  }
+  host.syncLaunchUrl();
+}
+
+export function chooseCustomLaunch(
+  host: NativeSessionViewState,
+  executionNodeId: string,
+  cwd: string,
+): void {
+  const previousNode = host.executionNodeId;
+  const choice = resolveLaunchChoices(host).find(
+    (entry) => entry.kind === 'custom' && entry.executionNodeId === executionNodeId,
+  );
+  if (!choice || choice.unavailableReason) return;
+  host.customCwd = true;
+  host.executionNodeId = choice.executionNodeId;
+  host.cwd = cwd.trim() || choice.cwd;
+  host.error = '';
+  if (previousNode !== host.executionNodeId) {
+    host.profile = undefined;
+    host.profileReady = true;
+    host.profileNodeId = host.executionNodeId;
+  }
+  host.syncLaunchUrl();
+}
+
+export function syncLaunchUrl(host: NativeSessionViewState): void {
+  if (
+    host.worker ||
+    host.compact ||
+    host.selectedId ||
+    host.fixture ||
+    parseHashRoute().route !== host.navigationRoute
+  ) {
+    return;
+  }
+  const params = hashParams();
+  params.set('cwd', host.cwd);
+  params.set('executionNodeId', host.executionNodeId);
+  params.set('custom', String(host.customCwd));
+  params.set('runner', host.runner);
+  params.set('model', host.model);
+  params.set('mode', host.mode);
+  if (host.approvalMode === 'bypass') params.set('approvalMode', 'bypass');
+  else params.delete('approvalMode');
+  const effort = host.executionPicker.toSelection().effort;
+  if (effort) params.set('effort', effort);
+  else params.delete('effort');
+  navigateHash(buildHash(host.navigationRoute, params), 'replace');
+}
+
+export function startNewSessionHere(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+): void {
+  const targetNode = session.executionNodeId || 'local';
+  const targetCwd = session.cwd;
+  const targetRunner = session.runner;
+  const targetModel = session.observedModel ?? session.model ?? '';
+  const targetMode = session.mode;
+
+  host.contextPopoverOpen = false;
+  host.selectRouted('');
+
+  const choices = resolveLaunchChoices(host);
+  const exactKey = nativeLaunchContextKey({ cwd: targetCwd, executionNodeId: targetNode });
+  const exactMatch = choices.find(
+    (choice) => choice.kind === 'workspace' && choice.key === exactKey && !choice.unavailableReason,
+  );
+  if (exactMatch) {
+    chooseLaunch(host, exactMatch.key);
+  } else {
+    const customChoice = choices.find(
+      (choice) =>
+        choice.kind === 'custom' &&
+        choice.executionNodeId === targetNode &&
+        !choice.unavailableReason,
+    );
+    if (customChoice) {
+      chooseCustomLaunch(host, targetNode, targetCwd);
+    } else {
+      host.executionNodeId = targetNode;
+      host.cwd = targetCwd;
+      host.customCwd = true;
+    }
+  }
+
+  if (host.catalog) {
+    host.executionPicker.setCatalog(
+      catalogForNativeRunners(host.catalog.runners, undefined, host.executionNodeId),
+    );
+  }
+  if (targetRunner) host.runner = targetRunner;
+  if (targetModel) {
+    host.model = targetModel;
+    host.preservedLaunchModel = {
+      executionNodeId: host.executionNodeId,
+      runner: host.runner,
+      model: targetModel,
+    };
+  } else {
+    host.preservedLaunchModel = undefined;
+  }
+  host.mode = targetMode;
+  // Per ADR-057, standalone launches always default to Ask; bypass requires a fresh opt-in.
+  host.approvalMode = 'ask';
+  host.syncLaunchUrl();
+}
+
+export async function toggleFullscreen(host: NativeSessionViewState): Promise<void> {
+  try {
+    if (host.matches(':fullscreen')) await document.exitFullscreen();
+    else await host.requestFullscreen();
+  } catch (error) {
+    host.error = error instanceof Error ? error.message : String(error);
+  }
+}
+
+export function handleOpenFile(
+  host: NativeSessionViewState,
+  event: CustomEvent<ChatOpenFileDetail>,
+): void {
+  const cwd = host.session?.cwd;
+  if (!cwd || !host.workspaceAllowed) return;
+  const { path, line } = event.detail;
+  const relative = isAbsolutePath(path)
+    ? workspaceRelativeFilePath(path, cwd)
+    : path.startsWith('~/')
+      ? workspaceRelativeFilePath(splitFilePathPosition(resolvePathLinkTarget(path, cwd)).path, cwd)
+      : path.replace(/^(?:\.\/)+/, '');
+  if (!relative || relative === '.' || relative.split('/').includes('..')) {
+    host.error = `${path} is outside this conversation's workspace (${cwd}).`;
+    return;
+  }
+  host.workspace = true;
+  void host.updateComplete.then(() =>
+    host.renderRoot.querySelector('native-workspace')?.openPath(relative, line ?? 0),
+  );
+}
+
+function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEvent): boolean {
+  if (!host.isConnected || host.hidden || host.compact) return false;
+  const composedTarget =
+    typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
+  if (typeof Node !== 'undefined' && composedTarget instanceof Node) {
+    if (host.contains(composedTarget) || host.renderRoot?.contains(composedTarget)) return true;
+    if (
+      typeof Element !== 'undefined' &&
+      composedTarget instanceof Element &&
+      composedTarget.closest('native-session-view:not([compact])')
+    ) {
+      return false;
+    }
+  }
+  if (host.offsetParent !== null) return true;
+  const rect = host.getBoundingClientRect?.();
+  return Boolean(rect && (rect.width > 0 || rect.height > 0));
+}
+
+export function handleWindowKeyDown(host: NativeSessionViewState, event: KeyboardEvent): void {
+  if (event.defaultPrevented || !isSplitDrawerShortcutKey(event)) return;
+  if (!isActiveShortcutTarget(host, event)) return;
+  const session = host.session;
+  if (!session) return;
+  if (host.workspaceAllowed) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    host.workspace = !host.workspace;
+    return;
+  }
+  const sessionScope = `${session.executionNodeId}:${session.id}`;
+  const artifacts = getCachedArtifacts(host, host.timeline(), sessionScope);
+  if (artifacts.length > 0 || host.artifactsDrawerOpen) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    host.artifactsDrawerOpen = !host.artifactsDrawerOpen;
+    if (host.artifactsDrawerOpen) host.contextPopoverOpen = false;
+  }
+}

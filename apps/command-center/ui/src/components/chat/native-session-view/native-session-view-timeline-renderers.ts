@@ -1,0 +1,431 @@
+import { html, nothing } from 'lit';
+import { keyed } from 'lit/directives/keyed.js';
+import { repeat } from 'lit/directives/repeat.js';
+
+import type { NativeCommandReceipt, NativeSessionInfo, NativeTurnUsage } from '@farmslot/protocol';
+import {
+  NATIVE_FOLLOW_LATEST,
+  type NativeContextFillMetrics,
+  nativeConversationOmissionNotice,
+  nativeDeliveryLabel,
+  nativeFollowLabel,
+  nativeFollowScrolled,
+  nativeImplementableKey,
+  nativeMessageCancelable,
+  nativeMessagePreview,
+  nativeMessageShown,
+  nativePlanOpen,
+  nativeSendLabel,
+  nativeSteerAvailable,
+  type NativeTimelineRow,
+  resolveNativeSessionContextFill,
+} from '@farmslot/protocol/client-cache';
+
+import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
+import { renderMessageAttachments } from '../native-attachments.js';
+import {
+  resolveCommandCenterComposerState,
+  resolveNativeQueuedFollowUps,
+} from '../native-composer-actions.js';
+import { renderContextFillPopover } from '../native-context-meter-ui.js';
+import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
+import { renderNativeSessionHeader } from '../native-session-header.js';
+import {
+  isThinkingRowStreaming,
+  isToolRowLive,
+  resolveTurnUsageByEntryKey,
+} from '../native-session-streaming.js';
+import { dispatchSlashCommand, matchSlashCommandQuery } from '../native-slash-commands.js';
+
+import {
+  buildHeaderContext,
+  renderRunStripIfLinked,
+  renderSavedPageDialog,
+  renderSessionIdentityBar,
+  renderWorkspacePane,
+  SAVED_PAGE_STYLE,
+} from './native-session-view-chrome-renderers.js';
+import { toggleQuietTurn } from './native-session-view-composer-effects.js';
+import { renderSessionComposer } from './native-session-view-composer-renderers.js';
+import { renderMessageBody } from './native-session-view-entry-renderers.js';
+import { readSavedPage } from './native-session-view-history-effects.js';
+import { renderNewSessionView } from './native-session-view-launch-renderers.js';
+import {
+  computeCanResume,
+  computeCanStop,
+  getCachedArtifacts,
+} from './native-session-view-model.js';
+import { scrollTimelineToEnd, scrollToArtifact } from './native-session-view-run-effects.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+import { timelineDistance } from './native-session-view-types.js';
+
+type DisplayRowItem = ReturnType<typeof buildNativeDisplayRowsForMode>[number];
+
+function renderTimelineRow(
+  host: NativeSessionViewState,
+  item: DisplayRowItem,
+  rows: readonly NativeTimelineRow[],
+  session: NativeSessionInfo,
+  turnUsageByEntryKey: ReadonlyMap<number, NativeTurnUsage>,
+  supersededCardKeys: ReadonlySet<number>,
+) {
+  if (item.kind === 'quiet-turn') {
+    return renderQuietTurnPill({
+      item,
+      expanded: host.expandedQuietTurns.has(item.turnKey),
+      onToggle: (turnKey) => toggleQuietTurn(host, turnKey),
+      renderHiddenEntry: ({ row, rowIndex }) =>
+        host.renderEntry(row.entry, session, false, nativePlanOpen(row, host.watchedTools), {
+          thinkingStreaming: isThinkingRowStreaming(rows, rowIndex),
+          toolLive: isToolRowLive(rows, rowIndex, session.state),
+          turnUsage: turnUsageByEntryKey.get(row.key),
+          supersededCard: supersededCardKeys.has(row.key),
+        }),
+    });
+  }
+  if (item.kind === 'work') {
+    return html`<article class="work">
+      <button
+        class="work-toggle"
+        data-testid="native-work-fold"
+        aria-expanded=${host.foldIsOpen(item.key) ? 'true' : 'false'}
+        @click=${(event: Event) => {
+          const open = host.foldIsOpen(item.key);
+          const toggle = () => {
+            host.foldOpen = new Map(host.foldOpen).set(item.key, !open);
+          };
+          void host.toggleInPlace(event.currentTarget, open, toggle);
+        }}
+      >
+        ${item.label}
+      </button>
+    </article>`;
+  }
+  if (item.kind === 'activity-group') {
+    return html`<article
+      class="activity-group-row"
+      data-sequence=${item.key}
+      ?hidden=${item.fold !== undefined && !host.foldIsOpen(item.fold)}
+    >
+      <details
+        class="activity-group"
+        data-testid="native-activity-group"
+        .open=${host.expandedActivityGroups.has(item.key)}
+        @toggle=${(event: Event) => {
+          const details = event.currentTarget as HTMLDetailsElement;
+          if (details.open === host.expandedActivityGroups.has(item.key)) return;
+          const next = new Set(host.expandedActivityGroups);
+          if (details.open) next.add(item.key);
+          else next.delete(item.key);
+          host.expandedActivityGroups = next;
+        }}
+      >
+        <summary>${item.summary}</summary>
+        <div class="activity-group-items">
+          ${host.expandedActivityGroups.has(item.key)
+            ? item.entries.map(({ row }) =>
+                host.renderEntry(row.entry, session, false, nativePlanOpen(row, host.watchedTools)),
+              )
+            : nothing}
+        </div>
+      </details>
+    </article>`;
+  }
+  return host.renderEntry(
+    item.row.entry,
+    session,
+    item.row.fold !== undefined && !host.foldIsOpen(item.row.fold),
+    nativePlanOpen(item.row, host.watchedTools),
+    {
+      thinkingStreaming: isThinkingRowStreaming(rows, item.rowIndex),
+      toolLive: isToolRowLive(rows, item.rowIndex, session.state),
+      turnUsage: turnUsageByEntryKey.get(item.row.key),
+      supersededCard: supersededCardKeys.has(item.row.key),
+    },
+  );
+}
+
+function renderPendingLocalCommand(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  lastReceipt: NativeCommandReceipt | undefined,
+) {
+  if (!host.localCommand || nativeMessageShown(host.transcript.events, host.localCommand.commandId))
+    return nothing;
+  return html`<article class="user">
+    <span class="meta">You · ${nativeDeliveryLabel(lastReceipt)}</span>
+    <div class="text">
+      ${renderMessageAttachments(host.localCommand.attachments, host.sentAttachmentPreviews)}
+      ${host.localCommand.text
+        ? renderMessageBody(
+            host,
+            host.localCommand.text,
+            nativeMessagePreview(host.localCommand.text),
+            host.localCommand.commandId,
+          )
+        : nothing}
+    </div>
+    ${nativeMessageCancelable(session, lastReceipt)
+      ? html`<button
+          class="message-toggle"
+          data-testid="native-edit"
+          ?disabled=${!host.connected || !host.inputAllowed || host.busy}
+          @click=${() => host.editQueued()}
+        >
+          Edit
+        </button>`
+      : nothing}
+  </article>`;
+}
+
+function renderJumpLatestButton(host: NativeSessionViewState) {
+  const label = nativeFollowLabel(host.follow);
+  return label
+    ? html`<button
+        class="jump-latest"
+        data-testid="native-jump-latest"
+        @click=${() => {
+          host.follow = NATIVE_FOLLOW_LATEST;
+          scrollTimelineToEnd(host);
+        }}
+      >
+        ${label}
+      </button>`
+    : nothing;
+}
+
+function renderActiveSessionBody(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  rows: readonly NativeTimelineRow[],
+  contextFill: NativeContextFillMetrics | null,
+) {
+  const displayRows = buildNativeDisplayRowsForMode(rows, {
+    mode: host.displayMode,
+    expandedMessages: host.expandedMessages,
+    sessionState: session.state,
+    inspectVerb: 'Click',
+  });
+  const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
+  const supersededCardKeys = host.resolveSupersededCards(host.timeline());
+  const slashMatches =
+    host.draft && host.draft !== host.slashDismissedDraft ? matchSlashCommandQuery(host.draft) : [];
+  const localSlashReady =
+    Boolean(host.draft.trim()) && dispatchSlashCommand(host.draft).kind === 'set-display-mode';
+  const uploadingAttachments = (host.draftAttachments ?? []).some(
+    (item) => item.status === 'uploading',
+  );
+  const canStop = computeCanStop(host, session);
+  const composerState = resolveCommandCenterComposerState({
+    session,
+    draft: host.draft,
+    hasAttachments: (host.draftAttachments?.length ?? 0) > 0,
+    uploadingAttachments,
+    canSend: host.canSend,
+    canStop,
+    steerAvailable: nativeSteerAvailable(session, host.requests),
+    localSlashReady,
+    sendLabel: nativeSendLabel(session.state),
+  });
+  const queuedFollowUps = resolveNativeQueuedFollowUps({
+    session,
+    localCommand: host.localCommand,
+    receipts: host.receipts,
+    events: host.transcript.events,
+  });
+  const lastReceipt = host.localCommand
+    ? host.receipts.find((receipt) => receipt.commandId === host.localCommand?.commandId)
+    : host.receipts.at(-1);
+  return html`
+    ${renderSessionIdentityBar(host, session)}
+    <div
+      class="layout ${host.workspace && host.workspaceAllowed
+        ? 'workspace-visible'
+        : 'conversation-only'}"
+    >
+      <section class="conversation">
+        <div
+          class="timeline"
+          aria-label="Agent conversation"
+          @scroll=${(event: Event) => {
+            host.follow = nativeFollowScrolled(
+              host.follow,
+              timelineDistance(event.currentTarget as Element),
+            );
+          }}
+        >
+          ${keyed(
+            `${host.selectedNodeId}:${host.selectedId}`,
+            repeat(
+              displayRows,
+              (item) =>
+                item.kind === 'work'
+                  ? `work:${item.key}`
+                  : item.kind === 'activity-group'
+                    ? `activity:${item.key}`
+                    : item.kind === 'quiet-turn'
+                      ? item.turnKey
+                      : item.key,
+              (item) =>
+                renderTimelineRow(
+                  host,
+                  item,
+                  rows,
+                  session,
+                  turnUsageByEntryKey,
+                  supersededCardKeys,
+                ),
+            ),
+          )}
+          ${renderPendingLocalCommand(host, session, lastReceipt)}
+          ${!host.transcript.events.length
+            ? html`<p class="empty">
+                ${host.caughtUp ? 'Send a task to begin.' : 'Loading conversation…'}
+              </p>`
+            : nothing}
+          <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
+        </div>
+        ${renderSessionComposer(host, {
+          session,
+          composerState,
+          queuedFollowUps,
+          canStop,
+          slashMatches,
+          contextFill,
+          lastReceipt,
+          canResume: computeCanResume(host, session),
+        })}
+      </section>
+      ${renderWorkspacePane(host, session)}
+    </div>
+  `;
+}
+
+function resolveSessionContextFill(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+  sessionScope: string,
+): NativeContextFillMetrics | null {
+  if (!session) return null;
+  const retained =
+    host.retainedContextFill?.scope === sessionScope ? host.retainedContextFill.metrics : null;
+  const contextFill = resolveNativeSessionContextFill(session, host.transcript.events, retained);
+  if (contextFill) host.retainedContextFill = { scope: sessionScope, metrics: contextFill };
+  return contextFill;
+}
+
+function renderHistoryNotice(host: NativeSessionViewState) {
+  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
+  if (host.compact && !omissionNotice) return nothing;
+  return html`<div class="native-history-notice" role="status">
+    ${omissionNotice}
+    ${omissionNotice
+      ? html`<button @click=${() => readSavedPage(host)}>Read saved output</button>`
+      : nothing}
+  </div>`;
+}
+
+function renderHeaderOrCompactStatus(
+  host: NativeSessionViewState,
+  headerContext: ReturnType<typeof buildHeaderContext>,
+  session: NativeSessionInfo | undefined,
+  readError: string,
+) {
+  if (!host.compact) return renderNativeSessionHeader(headerContext);
+  const showCompactStatus =
+    !host.connected ||
+    Boolean(readError) ||
+    !host.caughtUp ||
+    Boolean(host.readUnavailableSince) ||
+    host.historyObservation.status === 'stale' ||
+    headerContext.unsupported;
+  if (!showCompactStatus) return nothing;
+  return html`<native-read-status
+    .context=${{
+      ...headerContext,
+      selected: Boolean(host.selectedId),
+      sessionState: session?.state,
+    }}
+  ></native-read-status>`;
+}
+
+function renderStatusBanners(host: NativeSessionViewState) {
+  const showWorkerReadOnly =
+    host.worker && (host.taskHistory || (host.session && !host.workerControl));
+  return html`${!host.compact || host.error
+    ? html`<div
+        class="error launch-error"
+        role=${host.error ? 'alert' : 'status'}
+        aria-live="polite"
+      >
+        ${host.error || nothing}
+      </div>`
+    : nothing}${showWorkerReadOnly
+    ? html`<p class="meta" data-testid="native-worker-read-only">
+        ${host.taskHistory
+          ? 'This task history is read-only. Slot files reflect the current workspace.'
+          : 'Input unavailable for this task. Use its task controls for recovery, or select the current worker.'}
+      </p>`
+    : nothing}`;
+}
+
+function renderMainContent(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+  rows: readonly NativeTimelineRow[],
+  contextFill: NativeContextFillMetrics | null,
+) {
+  if (host.creating) return renderNewSessionView(host);
+  if (session) return renderActiveSessionBody(host, session, rows, contextFill);
+  return html`<p class="empty">
+    ${host.selectedId ? 'Loading saved session…' : 'Connect to the gateway to choose a runner.'}
+  </p>`;
+}
+
+export function renderNativeSessionView(host: NativeSessionViewState) {
+  const session = host.session;
+  const implementable = Boolean(
+    session && !host.worker && !host.compact && host.historyCurrent && host.inputAllowed,
+  );
+  // Rows once per render: they feed both Implement and the timeline.
+  const rows = implementable || (session && !host.creating) ? host.timelineRows() : [];
+  const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
+  const artifacts = session ? getCachedArtifacts(host, host.timeline(), sessionScope) : [];
+  const contextFill = resolveSessionContextFill(host, session, sessionScope);
+  host.implementKey =
+    session && implementable
+      ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))
+      : undefined;
+  const readError = host.pollError || host.inventoryError || host.catalogError;
+  const headerContext = buildHeaderContext(host, session, artifacts.length, contextFill, readError);
+  return html`
+    ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
+    ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
+    ${renderConversationArtifactsDrawer({
+      open: host.artifactsDrawerOpen,
+      items: artifacts,
+      onClose: () => {
+        host.artifactsDrawerOpen = false;
+      },
+      onSelect: (item) => scrollToArtifact(host, item),
+    })}
+    ${renderContextFillPopover({
+      open: host.contextPopoverOpen,
+      metrics: contextFill,
+      canCompact: Boolean(session && host.canSend),
+      compactPending: host.busy,
+      canNewSessionHere: Boolean(session && !host.worker && !host.fixedTarget && !host.compact),
+      onClose: () => {
+        host.contextPopoverOpen = false;
+      },
+      onCompact: () => {
+        void host.dispatchCompact();
+      },
+      onNewSessionHere: () => {
+        if (session) host.startNewSessionHere(session);
+      },
+    })}
+    ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
+    ${renderMainContent(host, session, rows, contextFill)}
+  `;
+}

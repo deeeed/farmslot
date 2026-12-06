@@ -1120,7 +1120,7 @@ test('a delayed approval confirmation cannot expose Send under an older policy',
       ),
       '?disabled=',
     );
-  const visiblePolicy = () => Reflect.get(proof.view, 'session').approvalMode;
+  const visiblePolicy = () => Reflect.get(proof.view, 'session')?.approvalMode;
   Reflect.set(proof.view, 'draft', 'A message ready to send');
   try {
     const first = proof.change('ask');
@@ -1212,7 +1212,7 @@ test('fresh history restores the composer when it skips an acknowledged approval
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(proof.composerDisabled(), false, 'fresh history restores the composer');
     assert.equal(sendDisabled(), false, 'Send uses the superseding policy');
-    assert.equal(Reflect.get(proof.view, 'session').approvalMode, 'bypass');
+    assert.equal(Reflect.get(proof.view, 'session')?.approvalMode, 'bypass');
 
     const next = proof.change('ask');
     assert.equal(proof.requestedMode(), 'ask', 'fresh history unlocks approval changes');
@@ -1257,7 +1257,7 @@ test('a skipped approval confirmation refreshes the conflicting subscription onc
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(proof.composerDisabled(), false);
     assert.equal(sendDisabled(), false, 'the fresh snapshot authorizes Send');
-    assert.equal(Reflect.get(proof.view, 'session').approvalMode, 'bypass');
+    assert.equal(Reflect.get(proof.view, 'session')?.approvalMode, 'bypass');
   } finally {
     proof.disconnect();
   }
@@ -1315,7 +1315,7 @@ test('a replacement viewer on a shared stream cannot enable Send using a lagging
 
     proof.publish({ ...bypass }, 'replacement-viewer');
     assert.equal(sendDisabled(), false, 'the stream now matches the acknowledged policy');
-    assert.equal(Reflect.get(proof.view, 'session').approvalMode, 'bypass');
+    assert.equal(Reflect.get(proof.view, 'session')?.approvalMode, 'bypass');
   } finally {
     proof.disconnect();
   }
@@ -1614,7 +1614,14 @@ test('interactive card segment cache preserves object identity, card drop preser
   const first = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
   const second = Reflect.get(view, 'cachedAssistantSegments').call(view, entry);
   assert.equal(first, second);
-  assert.equal(first.segments[1]?.card, second.segments[1]?.card);
+  const firstCardSegment = first.segments[1];
+  const secondCardSegment = second.segments[1];
+  assert.equal(firstCardSegment?.type, 'card');
+  assert.equal(secondCardSegment?.type, 'card');
+  if (firstCardSegment?.type !== 'card' || secondCardSegment?.type !== 'card') {
+    throw new Error('Expected card segment');
+  }
+  assert.equal(firstCardSegment.card, secondCardSegment.card);
 
   // 2. Memoized supersession is O(1) across repeated renders with the same entries array reference.
   const entries = [entry];
@@ -1686,7 +1693,7 @@ test('interactive card segment cache preserves object identity, card drop preser
     view,
     'local:session-a:10:0',
     {
-      card: first.segments[1].card,
+      card: firstCardSegment.card,
       replyText: 'Selection — Strategy\n- Pick: Canary',
       summary: 'Canary',
     },
@@ -1902,7 +1909,7 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
       params,
     );
     assert.equal(createCalls, 1);
-    assert.equal(dup.status, 'uncertain');
+    assert.equal('status' in dup ? dup.status : undefined, 'uncertain');
 
     // When `run.create` resolves, receipt upgrades to `dispatched` in memory and storage.
     resolveRunCreate({ run: { id: 'run-777' } });
@@ -1942,7 +1949,10 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
       methodErrorKey,
       params,
     );
-    assert.equal(methodErrorOutcome.status, 'uncertain');
+    assert.equal(
+      'status' in methodErrorOutcome ? methodErrorOutcome.status : undefined,
+      'uncertain',
+    );
     assert.equal(
       Reflect.get(new NativeSessionView(), 'cardReceipts').get(methodErrorKey)?.phase,
       'dispatch-uncertain',
@@ -1982,7 +1992,7 @@ test('direct dispatch persists pending receipt before run.create, clears on gate
       uncertainKey,
       params,
     );
-    assert.equal(uncertainOutcome.status, 'uncertain');
+    assert.equal('status' in uncertainOutcome ? uncertainOutcome.status : undefined, 'uncertain');
     assert.equal(
       Reflect.get(new NativeSessionView(), 'cardReceipts').get(uncertainKey)?.phase,
       'dispatch-uncertain',

@@ -1,0 +1,337 @@
+import {
+  Methods,
+  type NativeChatAttachmentRef,
+  type NativeSessionCreateParams,
+  type NativeSessionInfo,
+} from '@farmslot/protocol';
+import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protocol/client-cache';
+
+import { gateway } from '../../../gateway-client.js';
+import { GatewayRequestTimeoutError } from '../../../gateway-request-timeout.js';
+import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
+import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-attachments.js';
+
+import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+import type { LocalCommand } from './native-session-view-types.js';
+
+function canStartCreate(
+  host: NativeSessionViewState,
+  resume: NativeSessionInfo | undefined,
+  firstPrompt: string,
+  pendingNewAttachments: readonly DraftNativeAttachment[],
+): boolean {
+  if (host.busy || (host.fixedTarget && resume)) return false;
+  if (
+    !resume &&
+    ((!firstPrompt && !pendingNewAttachments.length) ||
+      (!host.ensureSession && !isLaunchReady(host)))
+  ) {
+    return false;
+  }
+  if (
+    host.worker ||
+    !host.connected ||
+    (resume && !host.historyCurrent) ||
+    (!resume && !host.ensureSession && !host.fixture && !host.catalogCurrent)
+  ) {
+    return false;
+  }
+  if (
+    !resume &&
+    !host.ensureSession &&
+    (!host.profileReady || (host.profile && host.profileNodeId !== host.executionNodeId))
+  ) {
+    host.error = 'Select a ready account profile for this node';
+    return false;
+  }
+  const target = host.catalog?.executionNodes?.find(
+    (node) => node.executionNodeId === host.executionNodeId,
+  );
+  if (!resume && target?.unavailableReason) {
+    host.error = target.unavailableReason;
+    return false;
+  }
+  return true;
+}
+
+function buildCreateSessionParams(
+  host: NativeSessionViewState,
+  resume?: NativeSessionInfo,
+): NativeSessionCreateParams {
+  if (resume) {
+    return {
+      executionNodeId: resume.executionNodeId,
+      runner: resume.runner,
+      model: resume.model,
+      mode: resume.mode,
+      approvalMode: resume.approvalMode ?? 'ask',
+      cwd: resume.cwd,
+      resumeSessionId: resume.nativeSessionId,
+      ...(resume.profileId
+        ? { profileId: resume.profileId, accountContextId: resume.accountContextId }
+        : {}),
+    };
+  }
+  return {
+    executionNodeId: host.executionNodeId,
+    runner: host.runner,
+    model: host.model || undefined,
+    effort: host.executionPicker.toSelection().effort ?? undefined,
+    mode: host.mode,
+    approvalMode: host.approvalMode,
+    cwd: host.cwd,
+    ...(host.profile
+      ? { profileId: host.profile.id, accountContextId: host.profile.accountContextId }
+      : {}),
+  };
+}
+
+async function uploadFirstPromptAttachments(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  firstPrompt: string,
+  pendingNewAttachments: readonly DraftNativeAttachment[],
+): Promise<{
+  ok: boolean;
+  uploadedRefs: NativeChatAttachmentRef[];
+  migratedDrafts: DraftNativeAttachment[];
+}> {
+  const uploadedRefs: NativeChatAttachmentRef[] = [];
+  const migratedDrafts: DraftNativeAttachment[] = pendingNewAttachments.map((item) => ({
+    ...item,
+  }));
+  for (let i = 0; i < migratedDrafts.length; i += 1) {
+    const item = migratedDrafts[i]!;
+    try {
+      const ref = await uploadNativeAttachment(
+        host.api,
+        { sessionId: session.id, executionNodeId: session.executionNodeId },
+        item,
+      );
+      migratedDrafts[i] = { ...item, status: 'uploaded', progress: 1, error: undefined, ref };
+      uploadedRefs.push(ref);
+    } catch (uploadError) {
+      const uploadMessage =
+        uploadError instanceof Error ? uploadError.message : String(uploadError);
+      migratedDrafts[i] = { ...item, status: 'error', error: uploadMessage };
+      // Session is already selected: migrate prompt + attachments into the active composer
+      // so Retry / Send work cleanly instead of stranding them in the hidden creation form.
+      host.draft = firstPrompt;
+      if (firstPrompt) safeLsSet(host.sessionKey(`draft:${session.id}`), firstPrompt);
+      host.draftAttachments = migratedDrafts;
+      host.newSessionAttachments = [];
+      host.prompt = '';
+      safeLsRemove(host.key('new-prompt'));
+      host.error = `The session started, but uploading "${item.filename}" failed: ${uploadMessage}`;
+      await host.refreshSessions();
+      return { ok: false, uploadedRefs, migratedDrafts };
+    }
+  }
+  return { ok: true, uploadedRefs, migratedDrafts };
+}
+
+async function deliverCreatedFirstPrompt(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  firstPrompt: string,
+  pendingNewAttachments: readonly DraftNativeAttachment[],
+): Promise<boolean> {
+  const uploaded = await uploadFirstPromptAttachments(
+    host,
+    session,
+    firstPrompt,
+    pendingNewAttachments,
+  );
+  if (!uploaded.ok) return false;
+  const command: LocalCommand = {
+    sessionId: session.id,
+    executionNodeId: session.executionNodeId,
+    generation: session.generation,
+    commandId: crypto.randomUUID(),
+    text: firstPrompt,
+    ...(uploaded.uploadedRefs.length ? { attachments: uploaded.uploadedRefs } : {}),
+  };
+  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
+    host.draft = firstPrompt;
+    if (uploaded.migratedDrafts.length) {
+      host.draftAttachments = uploaded.migratedDrafts;
+      host.newSessionAttachments = [];
+    }
+    host.prompt = '';
+    safeLsRemove(host.key('new-prompt'));
+    host.error =
+      'The session started. Browser storage is unavailable; send the prompt from this conversation.';
+    return false;
+  }
+  for (const item of uploaded.migratedDrafts) {
+    if (item.previewUrl) {
+      (host.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
+    }
+  }
+  host.localCommand = command;
+  host.newSessionAttachments = [];
+  const recovered = host.recoveredFirstPrompt;
+  if (
+    recovered?.sessionId === command.sessionId &&
+    recovered.text === firstPrompt &&
+    host.draft === recovered.visible
+  ) {
+    host.draft = recovered.previous;
+    if (host.draft) safeLsSet(host.sessionKey(`draft:${command.sessionId}`), host.draft);
+    else safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
+    host.recoveredFirstPrompt = undefined;
+  }
+  host.prompt = '';
+  safeLsRemove(host.key('new-prompt'));
+  await host.deliver(command);
+  return true;
+}
+
+function isCreateContinuationValid(
+  host: NativeSessionViewState,
+  creatingScope: string,
+  creatingConnection: number | undefined,
+  revision: number,
+  created: NativeSessionInfo,
+): boolean {
+  if (!host.isConnected || creatingScope !== host.storageScope) return false;
+  if (!host.fixture && creatingConnection !== gateway.resourceConnectionId) return false;
+  // The singleton's status may bind this exact target before ensure's continuation.
+  // That is the same creation, not permission to replay into another view or account.
+  if (revision === host.revision) return true;
+  return (
+    host.fixedTarget &&
+    host.selectedId === created.id &&
+    host.selectedNodeId === created.executionNodeId
+  );
+}
+
+function shouldReportCreateError(
+  host: NativeSessionViewState,
+  attempt: { token: symbol; target?: string },
+  creatingScope: string,
+  creatingConnection: number | undefined,
+): boolean {
+  return (
+    host.creatingAttempt === attempt &&
+    host.isConnected &&
+    creatingScope === host.storageScope &&
+    (Boolean(host.fixture) || creatingConnection === gateway.resourceConnectionId)
+  );
+}
+
+export async function createNativeSession(
+  host: NativeSessionViewState,
+  resume?: NativeSessionInfo,
+): Promise<void> {
+  const firstPrompt = resume ? '' : applyMessageContextPrefix(host, host.prompt);
+  const pendingNewAttachments = resume ? [] : [...(host.newSessionAttachments ?? [])];
+  if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
+  const attempt = { token: Symbol('native first-message intent') };
+  host.creatingAttempt = attempt;
+  host.busy = true;
+  host.error = '';
+  let revision = host.revision;
+  const creatingScope = host.storageScope;
+  const creatingConnection = host.fixture ? undefined : gateway.resourceConnectionId;
+  const params = buildCreateSessionParams(host, resume);
+  try {
+    const result = host.ensureSession
+      ? { session: await host.ensureSession() }
+      : await host.api.request<{ session: NativeSessionInfo }>(
+          Methods.NATIVE_SESSION_CREATE,
+          params,
+        );
+    if (
+      !isCreateContinuationValid(host, creatingScope, creatingConnection, revision, result.session)
+    ) {
+      return;
+    }
+    if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
+    else host.selectRouted(result.session.id, result.session.executionNodeId);
+    revision = host.revision;
+    host.session = result.session;
+    host.busy = true;
+    if (firstPrompt || pendingNewAttachments.length) {
+      const delivered = await deliverCreatedFirstPrompt(
+        host,
+        result.session,
+        firstPrompt,
+        pendingNewAttachments,
+      );
+      if (!delivered) return;
+    }
+    await host.refreshSessions();
+  } catch (cause) {
+    if (shouldReportCreateError(host, attempt, creatingScope, creatingConnection)) {
+      revision = host.revision;
+      host.error =
+        cause instanceof GatewayRequestTimeoutError || !(cause instanceof Error)
+          ? 'Session start was not confirmed. Check Sessions before trying again.'
+          : cause.message;
+    }
+  } finally {
+    if (host.creatingAttempt === attempt) {
+      host.creatingAttempt = undefined;
+      if (revision === host.revision) host.busy = false;
+    }
+  }
+}
+
+/**
+ * Implement: a new default-mode session like this one, whose first message is the plan. Its
+ * delivery is kept like a typed message's, so it shows, and survives a refresh, in the new
+ * session.
+ */
+export async function implementPlan(host: NativeSessionViewState, plan: string): Promise<void> {
+  const source = host.session;
+  if (
+    !source ||
+    host.worker ||
+    host.compact ||
+    host.busy ||
+    !host.connected ||
+    !host.historyCurrent ||
+    !host.inputAllowed ||
+    host.localCommand
+  ) {
+    return;
+  }
+  const revision = host.revision;
+  host.busy = true;
+  host.error = '';
+  let created: NativeSessionInfo;
+  try {
+    ({ session: created } = await host.api.request<{ session: NativeSessionInfo }>(
+      Methods.NATIVE_SESSION_CREATE,
+      nativeImplementSession(source),
+    ));
+  } catch (error) {
+    if (revision === host.revision) {
+      host.error = `${(error as Error).message}. Check Sessions before implementing again.`;
+      host.busy = false;
+    }
+    return;
+  }
+  if (revision !== host.revision || !host.isConnected) return;
+  const command: LocalCommand = {
+    sessionId: created.id,
+    executionNodeId: created.executionNodeId,
+    generation: created.generation,
+    commandId: crypto.randomUUID(),
+    text: nativeImplementPrompt(plan),
+  };
+  const stored = safeLsSet(host.sessionKey(`command:${created.id}`), JSON.stringify(command));
+  host.selectRouted(created.id, created.executionNodeId);
+  host.session = created;
+  void host.refreshSessions();
+  if (!stored) {
+    // Nothing can track its delivery: leave the message for the reader to send.
+    host.draft = command.text;
+    host.error =
+      'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
+    return;
+  }
+  await host.deliver(command);
+}

@@ -22,11 +22,6 @@
       "maxLines": 30,
       "totalLines": 30
     },
-    "apps/companion/src/lib/native-conversation-storage.ts::apps/command-center/ui/src/components/chat/native-session-view.ts": {
-      "blocks": 1,
-      "maxLines": 30,
-      "totalLines": 30
-    },
     "apps/companion/src/lib/native-run-progress.ts::apps/command-center/ui/src/components/chat/native-run-progress-model.ts": {
       "blocks": 1,
       "maxLines": 31,
