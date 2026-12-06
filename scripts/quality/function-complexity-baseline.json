@@ -4981,22 +4981,6 @@
       "lines": 127,
       "complexity": 35
     },
-    "services/gateway/src/runners/registry.ts::runnerHasDurablePromptHandoff": {
-      "lines": 114,
-      "complexity": 29
-    },
-    "services/gateway/src/runners/registry.ts::sendRunnerInstructionHookOnly": {
-      "lines": 200,
-      "complexity": 29
-    },
-    "services/gateway/src/runners/registry.ts::sendRunnerInstructionSafely": {
-      "lines": 274,
-      "complexity": 54
-    },
-    "services/gateway/src/runners/registry.ts::sendRunnerPostLaunchPrompt": {
-      "lines": 706,
-      "complexity": 114
-    },
     "services/gateway/src/runners/review-tmux.ts::reviewTmuxOperation": {
       "lines": 169,
       "complexity": 40

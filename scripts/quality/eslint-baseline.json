@@ -502,10 +502,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/runners/registry.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/runners/retained-worker-progress.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
