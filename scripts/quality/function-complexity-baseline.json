@@ -5065,38 +5065,6 @@
       "lines": 161,
       "complexity": 32
     },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.acquireInternal": {
-      "lines": 998,
-      "complexity": 124
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.findHeldClaimConflict": {
-      "lines": 69,
-      "complexity": 30
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.recover": {
-      "lines": 320,
-      "complexity": 1
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.recover.cb:mutate": {
-      "lines": 309,
-      "complexity": 34
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.releaseSelected": {
-      "lines": 219,
-      "complexity": 1
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.releaseSelected.cb:mutate": {
-      "lines": 194,
-      "complexity": 22
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.sweepWarmProviders": {
-      "lines": 154,
-      "complexity": 1
-    },
-    "services/gateway/src/runtime-capabilities/registry.ts::RuntimeCapabilityRegistry.sweepWarmProviders.cb:mutate": {
-      "lines": 150,
-      "complexity": 17
-    },
     "services/gateway/src/runtime/agent-session-rows.ts::contextSessionReceipt": {
       "lines": 96,
       "complexity": 61
