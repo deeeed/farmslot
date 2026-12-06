@@ -100,8 +100,6 @@
     "packages/recipe-runner/src/recording/timeline.ts:bare-catch-noop": 1,
     "packages/recipe-runner/src/runtime/cdp-trace.ts:bare-catch-noop": 4,
     "packages/recipe-runner/src/runtime/deps-readiness.ts:empty-catch-block": 1,
-    "packages/run-bundle/src/retained.ts:bare-catch-noop": 1,
-    "packages/run-bundle/src/retained.ts:empty-catch-block": 1,
     "packages/slot-config/src/config.ts:empty-catch-block": 3,
     "packages/slot-config/src/session-usage.ts:empty-catch-block": 8,
     "services/gateway/src/agents/contexts.ts:bare-catch-noop": 1,

@@ -1,0 +1,1 @@
+- Decomposed `packages/run-bundle/src/retained.ts` into cohesive single-responsibility modules under `packages/run-bundle/src/retained/` with a thin re-export facade, preserving all public exports and runtime behavior while eliminating all large-file, function-complexity, and swallowed-exception baseline entries for `retained.ts`.
