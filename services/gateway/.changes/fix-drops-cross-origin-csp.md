@@ -1,0 +1,1 @@
+- Allow framing sandboxed Drop artifact content (`GET /api/drops/:id/content` and `/api/clips/:id/content`) from the gateway's allowlisted Command Center origins (hosted `farmslot.io`, loopback Desktop/dev, and configured `FARMSLOT_GATEWAY_ALLOWED_ORIGINS` / dev LAN UI origins) instead of hardcoding `frame-ancestors 'self'`.

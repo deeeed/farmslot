@@ -22,6 +22,7 @@ import {
   type DropKindFilter,
   filterDropItems,
   formatDropBytes,
+  isBlockedDropFrameViolation,
   isImageArtifact,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
@@ -36,6 +37,7 @@ export class ClipboardPanel extends LitElement {
     :host {
       display: flex;
       flex-direction: column;
+      flex: 1;
       height: 100%;
       min-height: 0;
       color: ${unsafeCSS(colors.textPrimary)};
@@ -44,6 +46,7 @@ export class ClipboardPanel extends LitElement {
     .shell {
       display: grid;
       grid-template-columns: minmax(300px, 380px) 1fr;
+      grid-template-rows: minmax(0, 1fr);
       gap: 0;
       flex: 1;
       min-height: 0;
@@ -294,6 +297,16 @@ export class ClipboardPanel extends LitElement {
       color: ${unsafeCSS(colors.statusFail)};
       font-size: 12px;
     }
+    .frame-blocked {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 28px 24px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      font-size: 13px;
+      line-height: 1.5;
+    }
   `;
 
   private readonly dropsController = new ResourceQueryController<ClipListResult>(this);
@@ -307,16 +320,68 @@ export class ClipboardPanel extends LitElement {
   @state() private copiedId = '';
   @state() private artifactGrant: DropArtifactGrant | null = null;
   @state() private artifactError = '';
+  @state() private frameBlockedByCsp = false;
+
+  private readonly onSecurityPolicyViolation = (event: SecurityPolicyViolationEvent): void => {
+    if (!this.renderRoot.querySelector('iframe.frame')) return;
+    if (
+      isBlockedDropFrameViolation(
+        event.effectiveDirective || event.violatedDirective,
+        event.blockedURI,
+        this.artifactGrant?.contentUrl,
+        window.location.href,
+      )
+    ) {
+      this.frameBlockedByCsp = true;
+    }
+  };
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.dropsController.setQuery(dropsQuery);
+    document.addEventListener('securitypolicyviolation', this.onSecurityPolicyViolation);
   }
 
   override disconnectedCallback(): void {
+    document.removeEventListener('securitypolicyviolation', this.onSecurityPolicyViolation);
     this.grantAbort?.abort();
     this.grantAbort = undefined;
+    this.grantKey = '';
     super.disconnectedCallback();
+  }
+
+  protected override willUpdate(): void {
+    const selected = this.resolveViewState().selected;
+    const nextKey = selected?.artifact ? `${selected.id}:${selected.artifact.sha256}` : '';
+    if (nextKey !== this.grantKey) {
+      this.artifactGrant = null;
+      this.artifactError = '';
+      this.frameBlockedByCsp = false;
+    }
+  }
+
+  protected override updated(): void {
+    this.ensureGrantLoaded(this.resolveViewState().selected);
+  }
+
+  private resolveViewState(): {
+    drops: DropItem[];
+    sources: string[];
+    activeSource: string;
+    filtered: DropItem[];
+    selected: DropItem | undefined;
+  } {
+    const drops = this.dropsController.state.data?.clips ?? [];
+    const sources = deriveDropSources(drops);
+    const activeSource =
+      this.sourceFilter && sources.includes(this.sourceFilter) ? this.sourceFilter : '';
+    const filtered = filterDropItems(drops, {
+      kind: this.kindFilter,
+      source: activeSource,
+      search: this.searchQuery,
+    });
+    const selected = filtered.find((drop) => drop.id === this.selectedId) ?? filtered[0];
+    return { drops, sources, activeSource, filtered, selected };
   }
 
   private ensureGrantLoaded(drop: DropItem | undefined): void {
@@ -324,16 +389,18 @@ export class ClipboardPanel extends LitElement {
       this.grantAbort?.abort();
       this.grantAbort = undefined;
       this.grantKey = '';
-      this.artifactGrant = null;
-      this.artifactError = '';
+      if (this.artifactGrant !== null) this.artifactGrant = null;
+      if (this.artifactError !== '') this.artifactError = '';
+      if (this.frameBlockedByCsp) this.frameBlockedByCsp = false;
       return;
     }
     const nextKey = `${drop.id}:${drop.artifact.sha256}`;
     if (this.grantKey === nextKey) return;
     this.grantAbort?.abort();
     this.grantKey = nextKey;
-    this.artifactGrant = null;
-    this.artifactError = '';
+    if (this.artifactGrant !== null) this.artifactGrant = null;
+    if (this.artifactError !== '') this.artifactError = '';
+    if (this.frameBlockedByCsp) this.frameBlockedByCsp = false;
     const abort = new AbortController();
     this.grantAbort = abort;
     void loadDropArtifactGrant(drop, abort.signal)
@@ -436,12 +503,28 @@ export class ClipboardPanel extends LitElement {
               ? html`<div class="img-preview">
                   <img src=${this.artifactGrant.contentUrl} alt=${title} />
                 </div>`
-              : html`<iframe
-                  class="frame"
-                  sandbox="allow-scripts"
-                  src=${this.artifactGrant.contentUrl}
-                  title=${title}
-                ></iframe>`
+              : this.frameBlockedByCsp
+                ? html`<div class="frame-blocked">
+                    <div>
+                      Inline preview was blocked by this host's Content Security Policy
+                      (<code>frame-src</code>). Update Farmslot Desktop or open the drop in your
+                      browser.
+                    </div>
+                    <a
+                      class="btn primary"
+                      href=${this.artifactGrant.viewerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open in new tab
+                    </a>
+                  </div>`
+                : html`<iframe
+                    class="frame"
+                    sandbox="allow-scripts"
+                    src=${this.artifactGrant.contentUrl}
+                    title=${title}
+                  ></iframe>`
         : html`<div class="text-preview">
             <pre class="text-pre">${drop.text}</pre>
           </div>`}
@@ -450,17 +533,7 @@ export class ClipboardPanel extends LitElement {
 
   override render() {
     const queryState = this.dropsController.state;
-    const drops = queryState.data?.clips ?? [];
-    const sources = deriveDropSources(drops);
-    const activeSource =
-      this.sourceFilter && sources.includes(this.sourceFilter) ? this.sourceFilter : '';
-    const filtered = filterDropItems(drops, {
-      kind: this.kindFilter,
-      source: activeSource,
-      search: this.searchQuery,
-    });
-    const selected = filtered.find((drop) => drop.id === this.selectedId) ?? filtered[0];
-    this.ensureGrantLoaded(selected);
+    const { drops, sources, activeSource, filtered, selected } = this.resolveViewState();
 
     return html`
       <div class="shell" data-testid="drops-panel">

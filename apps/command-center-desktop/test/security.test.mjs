@@ -4,8 +4,10 @@ import { test } from 'node:test';
 import {
   assertTrustedSender,
   CONTENT_SECURITY_POLICY,
+  contentSecurityPolicyForConnection,
   isAppPage,
   linkAction,
+  shouldReloadUiForCspChange,
 } from '../src/security.mjs';
 
 const origin = 'http://127.0.0.1:49152';
@@ -22,6 +24,89 @@ test('SQLite WebAssembly is allowed without granting JavaScript eval or widening
   assert.deepEqual(directives.get('default-src'), ["'self'"]);
   for (const name of ['object-src', 'base-uri', 'form-action', 'frame-ancestors'])
     assert.deepEqual(directives.get(name), ["'none'"]);
+  assert.deepEqual(directives.get('frame-src'), ["'self'"]);
+});
+
+test('contentSecurityPolicyForConnection scopes frame-src strictly to self and the configured gateway origin', () => {
+  const parseFrameSrc = (csp) =>
+    csp
+      .split(';')
+      .map((entry) => entry.trim().split(/\s+/))
+      .find(([name]) => name === 'frame-src')
+      ?.slice(1);
+
+  assert.deepEqual(parseFrameSrc(contentSecurityPolicyForConnection(null)), ["'self'"]);
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'wss://macpro.tail.ts.net/ws' })),
+    ["'self'", 'https://macpro.tail.ts.net'],
+  );
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'ws://macpro.local:7801/ws' })),
+    ["'self'", 'http://macpro.local:7801'],
+  );
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'https://user:pass@evil.example/ws' })),
+    ["'self'"],
+  );
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'javascript:alert(1)' })),
+    ["'self'"],
+  );
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'https://a;sandbox/ws' })),
+    ["'self'"],
+  );
+  assert.deepEqual(parseFrameSrc(contentSecurityPolicyForConnection({ url: "https://a'b/ws" })), [
+    "'self'",
+  ]);
+  assert.deepEqual(
+    parseFrameSrc(contentSecurityPolicyForConnection({ url: 'ws://[::1]:7801/ws' })),
+    ["'self'", 'http://[::1]:7801'],
+  );
+});
+
+test('shouldReloadUiForCspChange reloads only settled UI pages whose effective CSP changed', () => {
+  const baseCsp = contentSecurityPolicyForConnection(null);
+  const remoteCsp = contentSecurityPolicyForConnection({ url: 'wss://macpro.tail.ts.net/ws' });
+  assert.equal(
+    shouldReloadUiForCspChange({
+      isPending: false,
+      previousCsp: baseCsp,
+      nextCsp: remoteCsp,
+      isOnUiPage: true,
+    }),
+    true,
+  );
+  // Never interrupt an in-flight password/pairing sign-in exchange.
+  assert.equal(
+    shouldReloadUiForCspChange({
+      isPending: true,
+      previousCsp: baseCsp,
+      nextCsp: remoteCsp,
+      isOnUiPage: true,
+    }),
+    false,
+  );
+  // Settings page will load /cc/ fresh when opening UI.
+  assert.equal(
+    shouldReloadUiForCspChange({
+      isPending: false,
+      previousCsp: baseCsp,
+      nextCsp: remoteCsp,
+      isOnUiPage: false,
+    }),
+    false,
+  );
+  // Unchanged CSP needs no reload.
+  assert.equal(
+    shouldReloadUiForCspChange({
+      isPending: false,
+      previousCsp: remoteCsp,
+      nextCsp: remoteCsp,
+      isOnUiPage: true,
+    }),
+    false,
+  );
 });
 
 test('IPC requires the app window main frame and exact app origin', () => {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { contentSecurityPolicyForConnection } from '../src/security.mjs';
 import { startUiServer } from '../src/server.mjs';
 
 function get(origin, path, headers = {}, method = 'GET') {
@@ -111,3 +112,31 @@ test(
     await closed;
   },
 );
+
+test('asset server reflects dynamic connection CSP so gateway drop frames are allowed', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'farmslot-dynamic-csp-'));
+  const ui = join(directory, 'ui');
+  const settings = join(directory, 'settings');
+  await mkdir(ui);
+  await mkdir(settings);
+  await writeFile(join(ui, 'index.html'), '<h1>CC</h1>');
+  let activeConnection = { url: 'wss://macpro.tail.ts.net/ws' };
+  const server = await startUiServer(ui, settings, undefined, () =>
+    contentSecurityPolicyForConnection(activeConnection),
+  );
+  t.after(async () => {
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const first = await get(server.origin, '/cc/');
+  assert.match(
+    first.headers['content-security-policy'],
+    /frame-src 'self' https:\/\/macpro\.tail\.ts\.net;/,
+  );
+  activeConnection = { url: 'ws://127.0.0.1:7801/ws' };
+  const second = await get(server.origin, '/cc/');
+  assert.match(
+    second.headers['content-security-policy'],
+    /frame-src 'self' http:\/\/127\.0\.0\.1:7801;/,
+  );
+});

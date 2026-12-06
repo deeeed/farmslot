@@ -36,7 +36,12 @@ async function validateUiRoot(directory) {
   return resolvedRoot;
 }
 
-export async function startUiServer(uiDirectory, settingsDirectory, userDataDirectory) {
+export async function startUiServer(
+  uiDirectory,
+  settingsDirectory,
+  userDataDirectory,
+  getContentSecurityPolicy = () => CONTENT_SECURITY_POLICY,
+) {
   const portFile = userDataDirectory ? join(userDataDirectory, 'ui-port.json') : null;
   let port = 0;
   if (portFile) {
@@ -94,7 +99,8 @@ export async function startUiServer(uiDirectory, settingsDirectory, userDataDire
   }
 
   const server = createServer(async (request, response) => {
-    response.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    const requestPath = (request.url ?? '').split('?')[0];
+    response.setHeader('Content-Security-Policy', getContentSecurityPolicy(requestPath));
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Cache-Control', 'no-store');

@@ -39,10 +39,11 @@ import { createQuitController } from './quit-controller.mjs';
 import {
   allowsPermission,
   assertTrustedSender,
-  CONTENT_SECURITY_POLICY,
+  contentSecurityPolicyForConnection,
   isAppPage,
   isUiPage,
   linkAction,
+  shouldReloadUiForCspChange,
 } from './security.mjs';
 import { startUiServer } from './server.mjs';
 import { uiUrl, validateDevelopmentSource } from './ui-source.mjs';
@@ -320,8 +321,10 @@ async function resetUiToBaked({ reload = false } = {}) {
     const currentUrl = window.webContents.getURL();
     if (isUiPage(currentUrl, server.origin, null)) {
       window.webContents.reloadIgnoringCache();
+      return true;
     }
   }
+  return false;
 }
 
 function reloadUiDocumentIgnoringCache(contents) {
@@ -952,7 +955,20 @@ if (!app.requestSingleInstanceLock()) {
       clientSession = session.fromPartition('persist:command-center', { cache: false });
       await clientSession.clearCache();
       const bakedUiDir = join(root, 'ui-dist');
-      server = await startUiServer(bakedUiDir, join(root, 'settings'), app.getPath('userData'));
+      let lastServedUiCsp = null;
+      const resolveUiDocumentCsp = (requestPath) => {
+        const csp = contentSecurityPolicyForConnection(connection);
+        if (requestPath === '/cc/' || requestPath === '/cc/index.html') {
+          lastServedUiCsp = csp;
+        }
+        return csp;
+      };
+      server = await startUiServer(
+        bakedUiDir,
+        join(root, 'settings'),
+        app.getPath('userData'),
+        resolveUiDocumentCsp,
+      );
       preferencesStore = createPreferencesStore(app.getPath('userData'), profile.development);
       try {
         preferences = preferencesStore.load();
@@ -1013,13 +1029,28 @@ if (!app.requestSingleInstanceLock()) {
           throw new Error('Sign out this device before switching accounts.');
         const previousUrl = connection?.url ?? null;
         connection = candidate.pending ? candidate : await store.save(candidate);
+        let reloaded = false;
         if (candidate.pending) {
           // Keep the renderer alive so an in-progress password/pairing sign-in exchange can complete.
           await resetUiToBaked({ reload: false });
         } else if (candidate.personSession === null || previousUrl !== connection.url) {
-          await resetUiToBaked({ reload: true });
+          reloaded = await resetUiToBaked({ reload: true });
         } else {
           updateTray();
+        }
+        const nextCsp = contentSecurityPolicyForConnection(connection);
+        if (
+          !reloaded &&
+          window &&
+          !window.isDestroyed() &&
+          shouldReloadUiForCspChange({
+            isPending: connection.pending === true,
+            previousCsp: lastServedUiCsp,
+            nextCsp,
+            isOnUiPage: isUiPage(window.webContents.getURL(), server.origin, developmentUrl()),
+          })
+        ) {
+          window.webContents.reloadIgnoringCache();
         }
         if (!connection.pending && !developmentUrl()) {
           void checkUiUpdate({ notify: true });
@@ -1105,7 +1136,9 @@ if (!app.requestSingleInstanceLock()) {
         for (const key of Object.keys(headers)) {
           if (key.toLowerCase() === 'content-security-policy') delete headers[key];
         }
-        headers['Content-Security-Policy'] = [CONTENT_SECURITY_POLICY];
+        const csp = contentSecurityPolicyForConnection(connection);
+        lastServedUiCsp = csp;
+        headers['Content-Security-Policy'] = [csp];
         callback({ responseHeaders: headers });
       });
       clientSession.setPermissionRequestHandler((contents, permission, callback, details) =>

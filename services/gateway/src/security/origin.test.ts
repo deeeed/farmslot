@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { isGatewayOriginAllowed } from './origin.js';
+import { allowedGatewayFrameAncestors, isGatewayOriginAllowed } from './origin.js';
 
 assert.equal(isGatewayOriginAllowed(undefined, 'localhost:7777'), true);
 assert.equal(isGatewayOriginAllowed('https://farmslot.io', 'localhost:7777'), true);
@@ -12,8 +12,23 @@ assert.equal(isGatewayOriginAllowed('not an origin', 'localhost:7777'), false);
 
 const previous = process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
 try {
-  process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = 'https://lab.example';
+  process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS =
+    "https://lab.example, https://a;sandbox, https://a'b, not a valid; origin";
   assert.equal(isGatewayOriginAllowed('https://lab.example', 'localhost:7777'), true);
+  const ancestors = allowedGatewayFrameAncestors();
+  assert.ok(ancestors.includes("'self'"));
+  assert.ok(ancestors.includes('https://farmslot.io'));
+  assert.ok(ancestors.includes('https://www.farmslot.io'));
+  assert.ok(ancestors.includes('http://127.0.0.1:*'));
+  assert.ok(ancestors.includes('http://localhost:*'));
+  assert.ok(ancestors.includes('http://[::1]:*'));
+  assert.ok(ancestors.includes('https://lab.example'));
+  assert.equal(
+    ancestors.some(
+      (entry) => entry.includes(';') || entry.includes('a;sandbox') || entry.includes("a'b"),
+    ),
+    false,
+  );
 } finally {
   if (previous === undefined) delete process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS;
   else process.env.FARMSLOT_GATEWAY_ALLOWED_ORIGINS = previous;
