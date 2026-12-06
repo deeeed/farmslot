@@ -10,6 +10,7 @@ import '../../shared/evidence-reviewer.js';
 import '../../shared/media-lightbox.js';
 import '../composed-evidence-view.js';
 import '../../shared/step-artifacts.js';
+import '../../shared/file-transfer-progress-banner.js';
 import '../../workspace/review-workspace.js';
 import '../../workspace/ready-workspace.js';
 import '../../terminal/terminal-view.js';

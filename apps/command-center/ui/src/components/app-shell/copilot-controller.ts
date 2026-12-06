@@ -11,16 +11,11 @@ import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { copyTextToClipboard } from '../../utils/clipboard.js';
 import { publishActivityNotice } from '../../utils/notification-tray.js';
 import { navigateHash } from '../../utils/url-state.js';
-import { buildChatClientContext } from '../chat/chat-client-context.js';
 import type { ChatPanel } from '../chat/chat-panel.js';
-import {
-  type CopilotPromptRequestDetail,
-  deliverCopilotPromptToPanel,
-} from '../chat/copilot-handoff-prompts.js';
-import {
-  type CommandCenterOverlayContext,
-  type CopilotOverlayQuickAsk,
-  formatOverlayPromptWithContext,
+import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
+import type {
+  CommandCenterOverlayContext,
+  CopilotOverlayQuickAsk,
 } from '../chat/copilot-overlay-context.js';
 import { observeNativeConversationResource } from '../chat/native-session-observation.js';
 
@@ -32,7 +27,7 @@ export function stopCopilotAlertSubscription(host: AppShellHost): void {
   host.stopCopilotAlertStream?.();
   host.stopCopilotAlertStream = undefined;
   host.copilotAlertTargetKey = '';
-  host.copilotAlertTracker.reset();
+  host.copilotAlertTracker?.reset();
 }
 
 export function bindCopilotAlertStatus(host: AppShellHost): void {
@@ -66,9 +61,23 @@ export function syncCopilotAlertSubscription(
   }
   stopCopilotAlertSubscription(host);
   host.copilotAlertTargetKey = key;
-  host.stopCopilotAlertStream = observeNativeConversationResource(target, (convState) => {
-    if (!convState.data) return;
-    const alerts = host.copilotAlertTracker.observe(convState.data, convState.status === 'ready');
+  const loadTracker = (): Promise<NonNullable<AppShellHost['copilotAlertTracker']>> => {
+    if (host.copilotAlertTracker) return Promise.resolve(host.copilotAlertTracker);
+    return import('../../utils/copilot-notification-monitor.js').then(
+      ({ CopilotConversationAlertTracker }) => {
+        host.copilotAlertTracker ??= new CopilotConversationAlertTracker();
+        return host.copilotAlertTracker;
+      },
+    );
+  };
+  let observationChain: Promise<void> = Promise.resolve();
+  const processSnapshot = (
+    tracker: NonNullable<AppShellHost['copilotAlertTracker']>,
+    data: Parameters<NonNullable<AppShellHost['copilotAlertTracker']>['observe']>[0],
+    ready: boolean,
+  ): void => {
+    if (host.copilotAlertTargetKey !== key) return;
+    const alerts = tracker.observe(data, ready);
     if (alerts.length === 0) return;
     const viewingCopilot =
       typeof document !== 'undefined' &&
@@ -86,6 +95,21 @@ export function syncCopilotAlertSubscription(
         openCopilotOverlay: true,
       });
     }
+  };
+  host.stopCopilotAlertStream = observeNativeConversationResource(target, (convState) => {
+    if (!convState.data) return;
+    const data = convState.data;
+    const ready = convState.status === 'ready';
+    if (host.copilotAlertTracker) {
+      processSnapshot(host.copilotAlertTracker, data, ready);
+      return;
+    }
+    observationChain = observationChain
+      .then(() => loadTracker())
+      .then((tracker) => processSnapshot(tracker, data, ready))
+      .catch((error: unknown) => {
+        console.warn('[copilot-alerts] failed to load alert monitor:', error);
+      });
   });
 }
 
@@ -93,7 +117,12 @@ export function setCopilotOverlayOpen(host: AppShellHost, open: boolean): void {
   if (host.copilotOverlayOpen === open) return;
   host.copilotOverlayOpen = open;
   const ready = open
-    ? shellLazyPanels.load('copilot').then((loaded) => (loaded ? host.updateComplete : false))
+    ? Promise.all([
+        shellLazyPanels.load('copilot-overlay-drawer'),
+        shellLazyPanels.load('copilot'),
+      ]).then(([drawerLoaded, copilotLoaded]) =>
+        drawerLoaded && copilotLoaded ? host.updateComplete : false,
+      )
     : host.updateComplete;
   void ready.then((ok) => {
     if (open) {
@@ -149,11 +178,21 @@ export function sendCopilotOverlayQuickAsk(
   chip: CopilotOverlayQuickAsk,
   overlayContext: CommandCenterOverlayContext,
 ): void {
-  const deliver = () => {
+  const deliver = async () => {
     if (!host.copilotOverlayOpen) return;
     const panel = host.querySelector<ChatPanel>('.fa-copilot-overlay-drawer chat-panel');
     if (!panel) return;
     if (host.copilotOverlayIncludeContext) {
+      const [
+        { deliverCopilotPromptToPanel },
+        { buildChatClientContext },
+        { formatOverlayPromptWithContext },
+      ] = await Promise.all([
+        import('../chat/copilot-handoff-prompts.js'),
+        import('../chat/chat-client-context.js'),
+        import('../chat/copilot-overlay-context.js'),
+      ]);
+      if (!host.copilotOverlayOpen) return;
       const prompt = formatOverlayPromptWithContext(chip.prompt, overlayContext, true);
       deliverCopilotPromptToPanel(panel, { prompt, submit: true }, buildChatClientContext());
       return;
@@ -161,13 +200,13 @@ export function sendCopilotOverlayQuickAsk(
     void panel.submitPrompt(chip.prompt, undefined, 'general');
   };
   if (shellLazyPanels.getState('copilot').status === 'loaded') {
-    deliver();
+    void deliver();
     return;
   }
   void shellLazyPanels.load('copilot').then(async (loaded) => {
     if (!loaded) return;
     await host.updateComplete;
-    deliver();
+    await deliver();
   });
 }
 
@@ -187,7 +226,10 @@ export function handleCopilotPromptRequest(
   const expectedWorkspaceKey = getResourceWorkspaceKey();
   navigateHash('#copilot?copilotTarget=copilot');
   applyShellHash(host);
-  void shellLazyPanels.load('copilot').then(async (loaded) => {
+  void Promise.all([
+    shellLazyPanels.load('copilot'),
+    import('../chat/copilot-handoff-prompts.js'),
+  ]).then(async ([loaded, { deliverCopilotPromptToPanel }]) => {
     if (!loaded) return;
     await host.updateComplete;
     if (getResourceWorkspaceKey() !== expectedWorkspaceKey) return;

@@ -17,15 +17,11 @@ import {
   type UpdateQuickAskPresetPatch,
 } from '@farmslot/protocol';
 
+import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from './quick-asks-events.js';
 import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
 
+export { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail };
 export const QUICK_ASKS_STORAGE_KEY = 'farmslot.quickAsks.v1';
-export const QUICK_ASKS_CHANGED = 'farmslot-quick-asks-changed';
-
-export interface QuickAsksChangedDetail {
-  readonly config: QuickAskConfig;
-  readonly storageError: string | null;
-}
 
 let lastStorageError: string | null = null;
 let storageBridgeBound = false;

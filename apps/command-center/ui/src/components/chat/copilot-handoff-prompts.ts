@@ -4,9 +4,15 @@ import type {
   MachineHealth,
   PendingDecision,
   ProviderCliHealth,
-  SlotHealth,
-  SlotStatus,
 } from '@farmslot/protocol';
+
+import {
+  type CopilotSlotPromptInput,
+  failingProviderCliEntries,
+  isMachineUnhealthy,
+  isSlotUnhealthy,
+} from './copilot-handoff-health.js';
+export { type CopilotSlotPromptInput, isMachineUnhealthy, isSlotUnhealthy };
 
 export const MAX_COPILOT_PROMPT_LENGTH = 1600;
 
@@ -34,28 +40,6 @@ export type CopilotDecisionPromptInput = Pick<
 export interface MachineCopilotPromptOptions {
   pressureSeverity?: string | null;
   pressureConcerns?: readonly string[];
-}
-
-export interface CopilotSlotPromptInput {
-  slot: string;
-  project?: string | null;
-  machine?: string | null;
-  repo?: string | null;
-  branch?: string | null;
-  lifecycle?: SlotStatus['lifecycle'];
-  phase?: SlotStatus['phase'];
-  warm?: boolean;
-  dispatchable?: boolean;
-  health?: Partial<SlotHealth> | null;
-  repoBlocker?: string | null;
-  configError?: string | null;
-  workspaceError?: string | null;
-  missingFromPool?: boolean;
-  heldReason?: string | null;
-  resourceRollup?: SlotStatus['resourceRollup'];
-  prHealth?: SlotStatus['prHealth'];
-  currentRunId?: string | null;
-  failingChecks?: readonly string[];
 }
 
 export interface CopilotPanelHost {
@@ -134,13 +118,6 @@ function summarizeField(value: string | null | undefined, maxLength: number): st
   return capCopilotPrompt(sanitized, maxLength);
 }
 
-function failingProviderCliEntries(entries: ProviderCliHealth[] | undefined): ProviderCliHealth[] {
-  if (!entries?.length) return [];
-  return entries.filter(
-    (entry) => !entry.ok || (entry.status !== undefined && entry.status !== 'verified'),
-  );
-}
-
 function formatProviderCliIssue(entry: ProviderCliHealth): string {
   const name = summarizeField(entry.packageName || entry.root, 80) ?? 'provider-cli';
   const status = entry.status ?? (entry.ok ? 'verified' : 'mismatch');
@@ -165,17 +142,6 @@ function formatTcpWarning(machine: MachineHealth): string | null {
     })
     .join(', ');
   return `${tcp.severity}: ${tcp.total} connections (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT), ephemeral capacity ${tcp.ephemeralCapacity}${topOwners ? `; top owners: ${topOwners}` : ''}`;
-}
-
-export function isMachineUnhealthy(machine: MachineHealth | undefined): boolean {
-  if (!machine) return false;
-  if (!machine.online) return true;
-  if (machine.headroom !== 'green') return true;
-  if (failingProviderCliEntries(machine.providerCliHealth).length > 0) return true;
-  if (machine.workerCliHealth && !machine.workerCliHealth.ok) return true;
-  const tcpSeverity = machine.system?.tcp?.severity;
-  if (tcpSeverity === 'warning' || tcpSeverity === 'critical') return true;
-  return false;
 }
 
 function isIncompleteFixtureRatio(raw: string): boolean {
@@ -247,11 +213,6 @@ export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): st
     checks.push(`PR #${slot.prHealth.pr} CI failed (${slot.prHealth.ciFailed})`);
   }
   return checks;
-}
-
-export function isSlotUnhealthy(slot: CopilotSlotPromptInput | undefined): boolean {
-  if (!slot) return false;
-  return collectSlotFailingHealthChecks(slot).length > 0;
 }
 
 export function buildDecisionCopilotPrompt(decision: CopilotDecisionPromptInput): string {

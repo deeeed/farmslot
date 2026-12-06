@@ -3,7 +3,6 @@ import {
   isBlockedAtOpenHumanGate,
   isTerminalRunStatus,
   type Run,
-  type RunListRow,
   type RunStep,
   type TaskProgressStructured,
 } from '@farmslot/protocol';
@@ -14,11 +13,15 @@ import {
   runUsesPublicationReviewNodes,
 } from '@farmslot/review-dispatch';
 
-import { isInteractiveCompletionAwaitingOperator } from './run-detail-model.js';
 import {
   computePackageRefreshStatus,
   publicationReviewVerdictStatus,
 } from './run-pipeline-status.js';
+import {
+  isInteractiveCompletionAwaitingOperator,
+  pipelineDisplayStep,
+} from './run-pipeline-step-display.js';
+export { pipelineDisplayStep };
 
 type UnknownRecord = Record<string, unknown>;
 type PublishGate = NonNullable<NonNullable<Run['engineState']>['publishGate']>;
@@ -529,30 +532,6 @@ export function publicationReviewStepForName(run: Run, stepName: string): RunSte
     ...publicationReviewPlanNodes(run, 'post-gate'),
   ].find((candidate) => candidate.step.name === stepName || candidate.id === stepName);
   return node?.step ?? null;
-}
-
-export function pipelineDisplayStep(
-  step: RunStep,
-  waitingForPreGateReviews: boolean,
-  run: RunListRow | undefined,
-): RunStep {
-  if (isInteractiveCompletionAwaitingOperator(run) && step.name === 'monitor') {
-    return {
-      ...step,
-      status: 'done',
-      detail: 'Worker finished; waiting for operator action',
-    };
-  }
-  if (!waitingForPreGateReviews) return step;
-  if (step.name !== 'complete' && step.name !== 'human-gate') return step;
-  return {
-    ...step,
-    status: 'pending',
-    detail: step.name === 'complete' ? 'waiting for reviews' : 'waiting for package',
-    startedAt: undefined,
-    completedAt: undefined,
-    durationMs: undefined,
-  };
 }
 
 function adjustedStepPos(

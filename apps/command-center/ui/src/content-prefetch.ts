@@ -13,7 +13,6 @@ import {
   createContentPrefetcher,
   type GatewayResourceCache,
 } from '@farmslot/protocol/client-cache';
-import { createReviewHistoryPrefetch } from '@farmslot/review-dispatch';
 
 import { gatewayHttpFetch } from './utils/gateway-origin.js';
 
@@ -106,37 +105,47 @@ export interface OwnerContentPrefetch {
 export function createOwnerContentPrefetch(
   options: Omit<ContentPrefetchOptions, 'cache'>,
 ): OwnerContentPrefetch {
-  let current: { cache: GatewayResourceCache; prefetcher: ContentPrefetcher } | undefined;
+  let current: { cache: GatewayResourceCache; prefetcher?: ContentPrefetcher } | undefined;
   let targets: readonly ContentPrefetchTarget[] = [];
+  let syncGeneration = 0;
   return {
     sync(cache, persistent) {
       const next = persistent ? cache : undefined;
       if (current?.cache === next) return;
-      current?.prefetcher.dispose();
-      current = undefined;
+      syncGeneration += 1;
+      const generation = syncGeneration;
+      current?.prefetcher?.dispose();
+      current = next ? { cache: next } : undefined;
       if (!next) return;
-      const history = createReviewHistoryPrefetch({ ...options, cache: next });
-      const prefetcher = createContentPrefetcher({
-        ...options,
-        cache: next,
-        reviewHistory: {
-          ...history,
-          async prefetch(run, write) {
-            await history.prefetch(run, write);
-            if (write.signal.aborted || current?.cache !== next) return;
-            const listeners = reviewHistoryListeners.get(run.id);
-            if (!listeners?.size) return;
-            const identity = history.identity(run);
-            for (const listener of listeners) listener(next, identity);
-          },
-        },
-      });
-      current = { cache: next, prefetcher };
-      prefetcher.setTargets(targets);
+      void import('./review-history-prefetch-loader.js')
+        .then(({ createReviewHistoryPrefetch }) => {
+          if (generation !== syncGeneration || current?.cache !== next) return;
+          const history = createReviewHistoryPrefetch({ ...options, cache: next });
+          const prefetcher = createContentPrefetcher({
+            ...options,
+            cache: next,
+            reviewHistory: {
+              ...history,
+              async prefetch(run, write) {
+                await history.prefetch(run, write);
+                if (write.signal.aborted || current?.cache !== next) return;
+                const listeners = reviewHistoryListeners.get(run.id);
+                if (!listeners?.size) return;
+                const identity = history.identity(run);
+                for (const listener of listeners) listener(next, identity);
+              },
+            },
+          });
+          current = { cache: next, prefetcher };
+          prefetcher.setTargets(targets);
+        })
+        .catch((error: unknown) => {
+          console.warn('[content-prefetch] failed to load review-history prefetcher:', error);
+        });
     },
     setTargets(next) {
       targets = next;
-      current?.prefetcher.setTargets(next);
+      current?.prefetcher?.setTargets(next);
     },
   };
 }

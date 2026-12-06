@@ -102,8 +102,8 @@ import './machine-health-dev.js';
 import './machine-pause-dev.js';
 import './config-dev.js';
 import '../components/recipe-graph/recipe-graph.js';
-import '../components/slot-actions/slot-actions-panel.js';
 import '../components/slot-actions/slot-actions-modal.js';
+import '../components/slot-actions/fleet-refresh-modal.js';
 import '../components/shared/update-banner.js';
 
 import { buildCaseCatalog, catalogItemFromManual } from '../components/evals/eval-suite-helpers.js';

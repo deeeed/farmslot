@@ -16,6 +16,7 @@ import {
   revokePairingCredential,
   setPairingTargetSelected,
 } from './pairing-controller.js';
+import { renderPairingPanelStyles } from './pairing-styles.js';
 import { type AppShellHost, COMPANION_BUILD_LABELS } from './types.js';
 
 function renderPairingDetectedTargets(host: AppShellHost) {
@@ -375,6 +376,7 @@ function renderPairingQrSection(host: AppShellHost) {
 export function renderPairingPanel(host: AppShellHost) {
   if (!host.pairingOpen) return '';
   return html`
+    ${renderPairingPanelStyles()}
     <div class="pairing-overlay" @click=${() => closePairingPanel(host)}>
       <form
         class="pairing-card"

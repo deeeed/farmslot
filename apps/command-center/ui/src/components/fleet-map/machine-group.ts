@@ -40,12 +40,13 @@ import {
 } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { isMachineUnhealthy } from '../chat/copilot-handoff-health.js';
 import {
-  buildMachineCopilotPrompt,
-  dispatchCopilotPromptRequest,
-  isMachineUnhealthy,
-} from '../chat/copilot-handoff-prompts.js';
-import { flowColor, flowLabel, formatElapsed, runStatusColor } from '../runs/run-utils.js';
+  flowColor,
+  flowLabel,
+  formatElapsed,
+  runStatusColor,
+} from '../runs/run-display-primitives.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
@@ -1007,8 +1008,10 @@ ${deployHint}"
     return targets;
   }
 
-  private askCopilotAboutMachine(health: MachineHealth) {
+  private async askCopilotAboutMachine(health: MachineHealth) {
     if (gateway.workspaceAccess !== 'farm') return;
+    const { buildMachineCopilotPrompt, dispatchCopilotPromptRequest } =
+      await import('../chat/copilot-handoff-prompts.js');
     dispatchCopilotPromptRequest(this, {
       prompt: buildMachineCopilotPrompt(health),
       intent: 'diagnostic-readonly',

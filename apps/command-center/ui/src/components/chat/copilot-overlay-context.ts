@@ -7,7 +7,12 @@ import {
 import type { GlobalFilters } from '../../state.js';
 import { getQuickAskConfig } from '../../utils/quick-asks.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
-import type { PaletteShortcutEvent } from '../shared/command-palette-model.js';
+
+export {
+  type CopilotOverlayVisibilityInput,
+  isCopilotOverlayShortcutKey,
+  shouldShowCopilotOverlayTrigger,
+} from './copilot-overlay-trigger.js';
 
 export interface CopilotOverlayQuickAsk {
   id: string;
@@ -43,27 +48,7 @@ export interface CommandCenterOverlayContext {
   quickAsks: readonly CopilotOverlayQuickAsk[];
 }
 
-export interface CopilotOverlayVisibilityInput {
-  workspaceAccess: 'farm' | 'native' | 'none';
-  route: ShellRoute;
-  devCaptureMode?: boolean;
-  copilotOverlayEnabled?: boolean;
-}
-
 const CONTEXT_HEADER_PREFIX = '[Current screen:';
-
-export function isCopilotOverlayShortcutKey(event: PaletteShortcutEvent): boolean {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
-  return event.key.toLowerCase() === 'j';
-}
-
-export function shouldShowCopilotOverlayTrigger(input: CopilotOverlayVisibilityInput): boolean {
-  if (input.copilotOverlayEnabled === false) return false;
-  if (input.workspaceAccess !== 'farm') return false;
-  if (input.devCaptureMode) return false;
-  if (input.route === 'copilot' || input.route === 'onboarding') return false;
-  return true;
-}
 
 export function quickAskContextForShellRoute(route: ShellRoute): QuickAskContext {
   switch (route) {

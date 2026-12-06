@@ -27,14 +27,14 @@ import {
   listPinnedWorkspaces as listPinnedSlotPreferences,
   PINNED_SLOTS_CHANGED,
 } from '../../utils/pinned-slots.js';
-import {
-  getQuickAskConfig,
-  QUICK_ASKS_CHANGED,
-  type QuickAsksChangedDetail,
-} from '../../utils/quick-asks.js';
+import { QUICK_ASKS_CHANGED, type QuickAsksChangedDetail } from '../../utils/quick-asks-events.js';
 import { createUiUpdatePoller, getCurrentLoadedEntryAsset } from '../../utils/ui-update-check.js';
 import { nextSignInSecret } from '../app-shell-sign-in.js';
 import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
+import {
+  getGlobalFileTransfers,
+  subscribeFileTransferStore,
+} from '../shared/file-transfer-progress-store.js';
 
 import {
   bindCopilotAlertStatus,
@@ -172,7 +172,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
   };
   const onQuickAsksChanged = (event: Event) => {
     const detail = (event as CustomEvent<QuickAsksChangedDetail>).detail;
-    host.quickAskConfig = detail?.config ?? getQuickAskConfig();
+    host.quickAskConfig = detail?.config;
   };
 
   applyShellHash(host);
@@ -198,6 +198,13 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
 
   const unsub = subscribe((state) => syncShellState(host, state));
   const unsubLazyPanels = shellLazyPanels.subscribe(() => host.requestUpdate());
+  const syncTransferBanner = () => {
+    if (getGlobalFileTransfers().length > 0) {
+      void shellLazyPanels.load('file-transfer-banner');
+    }
+  };
+  const unsubTransfers = subscribeFileTransferStore(syncTransferBanner);
+  syncTransferBanner();
   const unsubResourceCache = subscribeResourceCache(() => {
     applyShellHash(host);
     host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
@@ -244,6 +251,7 @@ export function connectShellSubscriptions(host: AppShellHost): () => void {
     host.copilotOverlayCopyTimer = undefined;
     unsub();
     unsubLazyPanels();
+    unsubTransfers();
     unsubResourceCache();
   };
 }

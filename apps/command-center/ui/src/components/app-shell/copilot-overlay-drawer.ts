@@ -1,0 +1,363 @@
+import { html, nothing, type TemplateResult } from 'lit';
+
+import { colors, fonts } from '../../styles/theme-tokens.js';
+import { currentLocationSnapshot } from '../../utils/app-shell-routing.js';
+import { getQuickAskConfig } from '../../utils/quick-asks.js';
+import {
+  buildCommandCenterOverlayContext,
+  type CommandCenterOverlayContext,
+} from '../chat/copilot-overlay-context.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
+
+import {
+  copyCopilotOverlayLink,
+  openFullCopilot,
+  openQuickAsksSettings,
+  sendCopilotOverlayQuickAsk,
+  setCopilotOverlayOpen,
+} from './copilot-controller.js';
+import { shellLazyPanels } from './lazy-panels.js';
+import type { AppShellHost } from './types.js';
+
+const COPILOT_OVERLAY_DRAWER_CSS = `
+      farm-app .fa-copilot-overlay-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 45;
+        background: rgba(4, 6, 12, 0.22);
+        display: flex;
+        justify-content: flex-end;
+        align-items: stretch;
+      }
+      farm-app .fa-copilot-overlay-drawer {
+        width: min(520px, calc(100vw - 24px));
+        height: calc(100vh - 24px);
+        height: calc(100dvh - 24px);
+        margin: 12px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        background: rgba(13, 16, 24, 0.82);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 16px;
+        box-shadow:
+          0 24px 64px rgba(0, 0, 0, 0.5),
+          0 0 0 1px ${colors.accent}24;
+        overflow: hidden;
+      }
+      farm-app .fa-copilot-overlay-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        background: rgba(18, 22, 34, 0.56);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-title-group {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+      }
+      farm-app .fa-copilot-overlay-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: ${fonts.sizeMd};
+        font-weight: 800;
+        color: ${colors.textPrimary};
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-title-glyph {
+        color: ${colors.accent};
+      }
+      farm-app .fa-copilot-overlay-context {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 200px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid ${colors.accent}66;
+        background: ${colors.accent}1a;
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-context.detached {
+        border-color: ${colors.bgCardHover};
+        background: ${colors.bgCard};
+        color: ${colors.textSecondary};
+      }
+      farm-app .fa-copilot-overlay-context-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      farm-app .fa-copilot-overlay-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        border: 1px solid ${colors.bgCardHover};
+        background: ${colors.bgCard};
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      farm-app .fa-copilot-overlay-btn:hover {
+        border-color: ${colors.accent};
+        background: ${colors.bgCardHover};
+      }
+      farm-app .fa-copilot-overlay-btn.copied {
+        border-color: ${colors.statusOk}88;
+        color: ${colors.statusOk};
+      }
+      farm-app .fa-copilot-overlay-close {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        justify-content: center;
+        font-size: 16px;
+        line-height: 1;
+      }
+      farm-app .fa-copilot-overlay-quick-asks {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 7px 12px;
+        background: rgba(13, 16, 24, 0.34);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        flex: none;
+      }
+      farm-app .fa-copilot-overlay-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        border: 1px solid ${colors.accent}55;
+        background: ${colors.accent}14;
+        color: ${colors.textPrimary};
+        font-family: ${fonts.mono};
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      farm-app .fa-copilot-overlay-chip:hover {
+        border-color: ${colors.accent};
+        background: ${colors.accent}28;
+      }
+      farm-app .fa-copilot-overlay-chip--config {
+        margin-left: auto;
+        padding: 4px 7px;
+        border-color: rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.05);
+        color: ${colors.textSecondary};
+      }
+      farm-app .fa-copilot-overlay-chip--config:hover {
+        border-color: ${colors.accent}99;
+        color: ${colors.textPrimary};
+      }
+      farm-app .fa-copilot-overlay-body {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 0;
+        overflow: hidden;
+        background: transparent;
+      }
+`;
+
+function renderCopilotOverlayDrawerStyles() {
+  return html`<style>
+    ${COPILOT_OVERLAY_DRAWER_CSS}
+  </style>`;
+}
+
+function renderCopilotOverlayHeader(
+  host: AppShellHost,
+  overlayContext: CommandCenterOverlayContext,
+) {
+  const copyLabel =
+    host.copilotOverlayCopyState === 'copied'
+      ? 'Copied'
+      : host.copilotOverlayCopyState === 'failed'
+        ? 'Copy failed'
+        : 'Copy link';
+  return html`
+    <header class="fa-copilot-overlay-header">
+      <div class="fa-copilot-overlay-title-group">
+        <span class="fa-copilot-overlay-title">
+          <span class="fa-copilot-overlay-title-glyph" aria-hidden="true">✦</span>
+          Co-Pilot
+        </span>
+        <button
+          type="button"
+          class="fa-copilot-overlay-context ${host.copilotOverlayIncludeContext ? '' : 'detached'}"
+          data-testid="cc-copilot-overlay-context-toggle"
+          aria-pressed=${host.copilotOverlayIncludeContext ? 'true' : 'false'}
+          title=${host.copilotOverlayIncludeContext
+            ? `Screen context attached (${overlayContext.screenSummary}). Click to exclude.`
+            : `Screen context excluded. Click to attach ${overlayContext.screenSummary}.`}
+          @click=${() => {
+            host.copilotOverlayIncludeContext = !host.copilotOverlayIncludeContext;
+          }}
+        >
+          <span aria-hidden="true">${host.copilotOverlayIncludeContext ? '📍' : '+'}</span>
+          <span
+            class="fa-copilot-overlay-context-text"
+            data-testid="cc-copilot-overlay-context-badge"
+          >
+            ${host.copilotOverlayIncludeContext ? overlayContext.badgeLabel : 'Attach screen'}
+          </span>
+          ${host.copilotOverlayIncludeContext ? html`<span aria-hidden="true">×</span>` : nothing}
+        </button>
+      </div>
+      <div class="fa-copilot-overlay-actions">
+        <button
+          type="button"
+          class="fa-copilot-overlay-btn ${host.copilotOverlayCopyState === 'copied'
+            ? 'copied'
+            : ''}"
+          data-testid="cc-copilot-overlay-copy-link"
+          title="Copy link to current screen"
+          @click=${() => void copyCopilotOverlayLink(host, overlayContext.linkHref)}
+        >
+          ${copyLabel}
+        </button>
+        <button
+          type="button"
+          class="fa-copilot-overlay-btn"
+          data-testid="cc-copilot-overlay-expand"
+          title="Expand to full-screen Co-Pilot"
+          @click=${() => openFullCopilot(host)}
+        >
+          Full view ↗
+        </button>
+        <button
+          type="button"
+          class="fa-copilot-overlay-btn fa-copilot-overlay-close"
+          data-testid="cc-copilot-overlay-close"
+          aria-label="Close Co-Pilot Overlay"
+          title="Close (Esc)"
+          @click=${() => {
+            setCopilotOverlayOpen(host, false);
+          }}
+        >
+          ×
+        </button>
+      </div>
+    </header>
+  `;
+}
+
+function renderCopilotOverlayQuickAsks(
+  host: AppShellHost,
+  overlayContext: CommandCenterOverlayContext,
+) {
+  return html`
+    <div class="fa-copilot-overlay-quick-asks" aria-label="Quick prompts for this screen">
+      ${overlayContext.quickAsks.map(
+        (chip) => html`
+          <button
+            type="button"
+            class="fa-copilot-overlay-chip"
+            data-testid="cc-copilot-overlay-quick-ask-${chip.id}"
+            title=${chip.prompt}
+            @click=${() => sendCopilotOverlayQuickAsk(host, chip, overlayContext)}
+          >
+            <span aria-hidden="true">✦</span>
+            <span>${chip.label}</span>
+          </button>
+        `,
+      )}
+      <button
+        type="button"
+        class="fa-copilot-overlay-chip fa-copilot-overlay-chip--config"
+        data-testid="cc-copilot-overlay-quick-asks-config"
+        aria-label="Configure Quick Asks"
+        title="Configure Quick Asks in Settings"
+        @click=${() => openQuickAsksSettings(host)}
+      >
+        <span aria-hidden="true">⚙</span>
+      </button>
+    </div>
+  `;
+}
+
+export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
+  const loc = currentLocationSnapshot();
+  const quickAskConfig = host.quickAskConfig ?? getQuickAskConfig();
+  const overlayContext = buildCommandCenterOverlayContext({
+    route: host.route,
+    slotParam: host.slotParam,
+    runParam: host.runParam,
+    familyParam: host.familyParam,
+    decisionGateParam: host.decisionGateParam,
+    configParam: host.configParam,
+    globalFilters: host.globalFilters,
+    locationHash: loc.hash,
+    locationHref: loc.href,
+    quickAskConfig,
+  });
+
+  return html`
+    ${renderCopilotOverlayDrawerStyles()}
+    <div
+      class="fa-copilot-overlay-backdrop"
+      data-testid="cc-copilot-overlay-backdrop"
+      @click=${(event: Event) => {
+        if (event.target === event.currentTarget) {
+          setCopilotOverlayOpen(host, false);
+        }
+      }}
+    >
+      <aside
+        class="fa-copilot-overlay-drawer"
+        data-testid="cc-copilot-overlay-drawer"
+        role="dialog"
+        aria-modal="false"
+        aria-label="Co-Pilot Overlay"
+        @click=${(event: Event) => event.stopPropagation()}
+      >
+        ${renderCopilotOverlayHeader(host, overlayContext)}
+        ${renderCopilotOverlayQuickAsks(host, overlayContext)}
+        <div class="fa-copilot-overlay-body">
+          ${renderLazyView(
+            shellLazyPanels,
+            'copilot',
+            () =>
+              html`<chat-panel
+                open
+                overlay
+                .globalFilters=${host.globalFilters}
+                .screenContextPrefix=${host.copilotOverlayIncludeContext
+                  ? overlayContext.contextHeader
+                  : ''}
+              ></chat-panel>`,
+          )}
+        </div>
+      </aside>
+    </div>
+  `;
+}

@@ -26,7 +26,7 @@ export {
   SIDEBAR_PANEL_FIELD,
 } from '../utils/sidebar-view-state.js';
 
-import { activeRunsForGlobalFilters } from './runs/run-list-model.js';
+import { activeRunsForGlobalFilters } from './runs/active-runs-filter.js';
 
 export type ShellRoute =
   | 'onboarding'

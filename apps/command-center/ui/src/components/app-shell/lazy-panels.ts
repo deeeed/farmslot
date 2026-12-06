@@ -4,6 +4,12 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 import { executionPlanLazyTabs } from '../plan/execution-plan-lazy-tabs.js';
 import { isExecutionPlanTab } from '../plan/execution-plan-model.js';
 
+import {
+  setLoadedCommandPaletteBuilder,
+  setLoadedCopilotOverlayDrawerModule,
+  setLoadedPairingModule,
+  setLoadedVersionDetailsModule,
+} from './lazy-modal-bridges.js';
 import type { AppShellHost } from './types.js';
 
 export type ShellLazyPanelKey =
@@ -29,7 +35,12 @@ export type ShellLazyPanelKey =
   | 'drops'
   | 'doctor'
   | 'command-palette'
-  | 'whats-new';
+  | 'whats-new'
+  | 'pairing'
+  | 'version-details'
+  | 'copilot-overlay-drawer'
+  | 'update-banner'
+  | 'file-transfer-banner';
 
 export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
   'terminal-split': {
@@ -139,13 +150,59 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
   },
   'command-palette': {
     label: 'Command Palette',
-    tagName: 'command-palette',
-    load: () => import('../shared/command-palette.js'),
+    load: async () => {
+      const [, model] = await Promise.all([
+        import('../shared/command-palette.js'),
+        import('../shared/command-palette-model.js'),
+      ]);
+      setLoadedCommandPaletteBuilder(model.buildCommandPaletteItems);
+    },
   },
   'whats-new': {
     label: "What's New",
     tagName: 'whats-new-modal',
     load: () => import('../shared/whats-new-modal.js'),
+  },
+  pairing: {
+    label: 'Gateway Connection',
+    load: async () => {
+      const [controller, renderers] = await Promise.all([
+        import('./pairing-controller.js'),
+        import('./pairing-renderers.js'),
+      ]);
+      setLoadedPairingModule({
+        openPairingPanel: controller.openPairingPanel,
+        renderPairingPanel: renderers.renderPairingPanel,
+      });
+    },
+  },
+  'version-details': {
+    label: 'Version Details',
+    load: async () => {
+      const mod = await import('./version-details-modal.js');
+      setLoadedVersionDetailsModule({
+        renderVersionDetailsModalContent: mod.renderVersionDetailsModalContent,
+      });
+    },
+  },
+  'copilot-overlay-drawer': {
+    label: 'Co-Pilot Overlay',
+    load: async () => {
+      const mod = await import('./copilot-overlay-drawer.js');
+      setLoadedCopilotOverlayDrawerModule({
+        renderCopilotOverlayDrawer: mod.renderCopilotOverlayDrawer,
+      });
+    },
+  },
+  'update-banner': {
+    label: 'Update Banner',
+    tagName: 'update-banner',
+    load: () => import('../shared/update-banner.js'),
+  },
+  'file-transfer-banner': {
+    label: 'File Transfers',
+    tagName: 'file-transfer-progress-banner',
+    load: () => import('../shared/file-transfer-progress-banner.js'),
   },
 });
 

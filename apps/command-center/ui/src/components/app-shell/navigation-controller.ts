@@ -11,11 +11,9 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 import {
   isCopilotOverlayShortcutKey,
   shouldShowCopilotOverlayTrigger,
-} from '../chat/copilot-overlay-context.js';
-import {
-  type CommandPaletteItem,
-  isCommandPaletteShortcutKey,
-} from '../shared/command-palette-model.js';
+} from '../chat/copilot-overlay-trigger.js';
+import type { CommandPaletteItem } from '../shared/command-palette-model.js';
+import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.js';
 
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';

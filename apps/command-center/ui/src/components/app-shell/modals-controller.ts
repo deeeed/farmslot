@@ -21,6 +21,7 @@ import {
 } from '../../utils/app-shell-storage.js';
 import { publishUpdateNotice, updateNoticeKey } from '../../utils/notification-tray.js';
 
+import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export function resolveReleaseState(update: GatewayUpdateStatus | null | undefined): string {
@@ -76,6 +77,7 @@ export function dismissUpdateBanner(host: AppShellHost): void {
 export function openVersionDetails(host: AppShellHost): void {
   host.versionDetailsOpen = true;
   host.versionDetailsError = '';
+  void shellLazyPanels.load('version-details');
   host.nodeQuery.setQuery(resourceQuery<NodesListResult>(Methods.NODES_LIST));
 }
 

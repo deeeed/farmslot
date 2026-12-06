@@ -21,7 +21,7 @@ import {
   activePublicationReviewLabel,
   compactHumanGateLabel,
   reviewSegmentLabel,
-} from '../../utils/review-gate-display.js';
+} from '../../utils/review-gate-labels.js';
 import type { FileTransferUiEntry } from '../shared/file-transfer-progress-model.js';
 import {
   formatPipelineTransferMeta,
@@ -33,15 +33,17 @@ import {
   subscribeFileTransferStore,
 } from '../shared/file-transfer-progress-store.js';
 
-import { isInteractiveCompletionAwaitingOperator } from './run-detail-model.js';
-import { pipelineDisplayStep } from './run-pipeline-model.js';
+import { formatDuration } from './run-display-primitives.js';
 import {
   computePackageRefreshStatus,
   pipelineStepTone,
   pipelineToneColor,
   publicationReviewVerdictStatus,
 } from './run-pipeline-status.js';
-import { formatDuration } from './run-utils.js';
+import {
+  isInteractiveCompletionAwaitingOperator,
+  pipelineDisplayStep,
+} from './run-pipeline-step-display.js';
 
 interface MiniSegment {
   name: string;
