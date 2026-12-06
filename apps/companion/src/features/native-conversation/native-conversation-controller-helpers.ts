@@ -1,0 +1,295 @@
+import {
+  type InteractiveCardReceipt,
+  Methods,
+  type NativeChatAttachmentRef,
+  type NativeCommandReceipt,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  type NativeSessionTargetParams,
+  reconcileQueuedCardReceipt,
+} from '@farmslot/protocol';
+import {
+  type NativeConversationState,
+  nativeHistoryCanAct,
+  nativeHistoryCanSend,
+  nativeHistoryQuery,
+} from '@farmslot/protocol/client-cache';
+
+import type { CompanionDraftAttachment } from '../../lib/native-attachments';
+import type { NativeSessionPrefill } from '../../lib/native-session-prefill';
+import {
+  nativeWorkerViewControl,
+  type NativeWorkerViewSelection,
+  type NativeWorkerViewTarget,
+  sameNativeWorkerViewBinding,
+} from '../../lib/native-worker-target';
+import type { NativeWorkspaceTarget } from '../../lib/native-workspace-target';
+import { type WorkspaceAccess, workspaceAllowsMethod } from '../../lib/workspace-access';
+
+import type {
+  ConnectionState,
+  ConversationConnectionContext,
+  NativeConversationParams,
+  PendingCommand,
+} from './native-conversation-controller.types';
+import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
+
+export function buildSetupPrefill(
+  params: NativeConversationParams,
+): NativeSessionPrefill | undefined {
+  if (!params.prefillCwd && !params.prefillRunner && !params.prefillModel) return undefined;
+  return {
+    executionNodeId: params.executionNodeId,
+    cwd: params.prefillCwd,
+    runner: params.prefillRunner,
+    model: params.prefillModel,
+  };
+}
+
+export function resolveConversationNode(executionNodeId?: string): {
+  storedNode: string;
+  node: string;
+} {
+  // Keep existing draft and delivery-record keys while normalizing the execution target.
+  const storedNode = executionNodeId ?? 'local';
+  const node = storedNode || 'local';
+  return { storedNode, node };
+}
+
+export function buildWorkerSelection(
+  params: NativeConversationParams,
+  node: string,
+): NativeWorkerViewSelection {
+  return {
+    runId: params.runId ?? '',
+    contextId: params.contextId,
+    sessionId: params.sessionId,
+    executionNodeId: node,
+    leaseId: params.leaseId,
+    generation: params.generation,
+  };
+}
+
+export function buildHistoryQuery(
+  sessionId: string | undefined,
+  runId: string | undefined,
+  node: string,
+  worker: NativeWorkerViewTarget | undefined,
+  historyOwner: string | undefined,
+) {
+  if (!sessionId || !historyOwner || (runId && !worker)) return undefined;
+  return nativeHistoryQuery(
+    {
+      sessionId,
+      executionNodeId: node,
+      ...(worker
+        ? {
+            worker: {
+              runId: worker.runId,
+              contextId: worker.contextId,
+              generation: worker.binding.generation ?? '',
+              leaseId: worker.binding.leaseId,
+            },
+          }
+        : {}),
+    },
+    historyOwner,
+  );
+}
+
+export function buildWorkspaceTargets(
+  sessionId: string | undefined,
+  node: string,
+  cwd: string | undefined,
+  worker: NativeWorkerViewTarget | undefined,
+  access: WorkspaceAccess,
+): { workspace?: NativeWorkspaceTarget; turnDiffs?: NativeWorkspaceTarget } {
+  if (!sessionId || !cwd) return {};
+  const candidate: NativeWorkspaceTarget = {
+    sessionId,
+    executionNodeId: node,
+    cwd,
+    ...(worker
+      ? {
+          worker: {
+            runId: worker.runId,
+            contextId: worker.contextId,
+            generation: worker.binding.generation ?? '',
+            leaseId: worker.binding.leaseId,
+          },
+        }
+      : {}),
+  };
+  const workspace = workspaceAllowsMethod(access, Methods.NATIVE_SESSION_WORKSPACE_READ, candidate)
+    ? candidate
+    : undefined;
+  const turnDiffs =
+    workspace && workspaceAllowsMethod(access, Methods.NATIVE_SESSION_TURN_DIFF, workspace)
+      ? workspace
+      : undefined;
+  return { workspace, turnDiffs };
+}
+
+export interface ScopedReceiptReconciliation {
+  next: Record<string, InteractiveCardReceipt>;
+  changed: boolean;
+  promoted: Array<[string, InteractiveCardReceipt]>;
+  removed: string[];
+}
+
+export function reconcileScopedQueuedReceipts(
+  source: Record<string, InteractiveCardReceipt>,
+  activeScope: string,
+  commands: readonly NativeCommandReceipt[],
+  events: readonly NativeSessionEvent[],
+): ScopedReceiptReconciliation {
+  if (!activeScope || activeScope === ':') {
+    return { next: source, changed: false, promoted: [], removed: [] };
+  }
+  const prefix = `${activeScope}:`;
+  let changed = false;
+  const next: Record<string, InteractiveCardReceipt> = {};
+  const promoted: Array<[string, InteractiveCardReceipt]> = [];
+  const removed: string[] = [];
+  for (const [key, item] of Object.entries(source)) {
+    if (item.phase !== 'queued' || !key.startsWith(prefix)) {
+      next[key] = item;
+      continue;
+    }
+    const reconciled = reconcileQueuedCardReceipt(item, commands, events);
+    if (reconciled !== item) changed = true;
+    if (reconciled) {
+      next[key] = reconciled;
+      if (reconciled.phase === 'submitted') {
+        promoted.push([key, reconciled]);
+      }
+    } else {
+      removed.push(key);
+    }
+  }
+  return { next: changed ? next : source, changed, promoted, removed };
+}
+
+/** A message for a session: its target, generation and a new command ID. */
+export function createPendingCommand(
+  to: NativeSessionTargetParams,
+  generation: string,
+  text: string,
+  attachmentRefs?: NativeChatAttachmentRef[],
+  origin: 'composer' | 'card' = 'composer',
+): PendingCommand {
+  return {
+    ...to,
+    generation,
+    commandId: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    text,
+    ...(origin === 'card' ? { origin: 'card' } : {}),
+    ...(attachmentRefs?.length
+      ? {
+          attachments: attachmentRefs.map((ref) => ({ attachmentId: ref.attachmentId })),
+          attachmentRefs,
+        }
+      : {}),
+  };
+}
+
+export function collectSentAttachmentPreviewPatch(
+  attachments: readonly CompanionDraftAttachment[],
+): Record<string, string> {
+  const previewPatch: Record<string, string> = {};
+  for (const item of attachments) {
+    if (item.previewUri && !item.previewUri.startsWith('data:')) {
+      previewPatch[item.attachmentId] = item.previewUri;
+    }
+  }
+  return previewPatch;
+}
+
+export function computeReadSavedStart(
+  snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'],
+  after?: number,
+): number {
+  return (
+    after ??
+    snapshot?.omissions?.[0]?.after ??
+    Math.max(snapshot?.scope?.startAfter ?? 0, (snapshot?.historyBefore ?? 200) - 200)
+  );
+}
+
+export function formatWorkerLabel(
+  worker: NativeWorkerViewTarget | undefined,
+  snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'],
+): string | undefined {
+  if (!worker) return undefined;
+  const suffix = snapshot?.scope?.released || worker.readOnly ? ' · Task history' : '';
+  return `${worker.label}${suffix}`;
+}
+
+export function canStopSession(
+  writable: boolean,
+  session: NativeSessionInfo | undefined,
+  busy: boolean,
+): boolean {
+  return (
+    writable &&
+    !!session?.capabilities.interrupt &&
+    ['running', 'waiting'].includes(session.state) &&
+    !busy
+  );
+}
+
+export interface AssertConversationControlsInput {
+  conn: ConversationConnectionContext;
+  live: Pick<
+    ConnectionState,
+    'client' | 'status' | 'activeProfileId' | 'principalId' | 'authorityEpoch'
+  >;
+  observation: NativeConversationState | undefined;
+  alive: boolean;
+  runId: string | undefined;
+  streaming: Pick<
+    ReturnType<typeof useNativeConversationStreaming>,
+    'historyQuery' | 'snapshot' | 'farmConnection' | 'currentWorker' | 'worker' | 'session'
+  >;
+}
+
+/** `history`: "exact" for actions on the snapshot on screen; "current" for a new message. */
+export function assertCurrentConversationControls(
+  input: AssertConversationControlsInput,
+  history: 'exact' | 'current' = 'exact',
+): void {
+  const { conn, live, observation, alive, runId, streaming } = input;
+  const connectionChanged =
+    !conn.client ||
+    !alive ||
+    live.client !== conn.client ||
+    live.status !== 'connected' ||
+    conn.client.connectionState !== 'connected' ||
+    conn.client.connectionGeneration !== conn.generation ||
+    live.activeProfileId !== conn.profile ||
+    live.principalId !== conn.principalId ||
+    live.authorityEpoch !== conn.authorityEpoch;
+  if (connectionChanged) {
+    throw new Error('The conversation connection changed. Reopen it before acting.');
+  }
+  if (
+    !streaming.historyQuery ||
+    !(history === 'exact'
+      ? nativeHistoryCanAct(observation, streaming.snapshot, live.status === 'connected')
+      : nativeHistoryCanSend(observation, streaming.snapshot, live.status === 'connected'))
+  ) {
+    throw new Error('Wait for current conversation history before acting.');
+  }
+  if (!runId) return;
+  if (!streaming.farmConnection?.()) {
+    throw new Error('The worker conversation connection changed.');
+  }
+  const current = streaming.currentWorker();
+  if (
+    !current ||
+    !sameNativeWorkerViewBinding(streaming.worker, current) ||
+    !nativeWorkerViewControl(current, streaming.session)
+  ) {
+    throw new Error('Wait for the current worker conversation before acting.');
+  }
+}

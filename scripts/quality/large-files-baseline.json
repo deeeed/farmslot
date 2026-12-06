@@ -197,7 +197,6 @@
     "apps/companion/src/features/native-conversation/components/NativeVisualCard.tsx": 538,
     "apps/companion/src/features/native-conversation/local-voice-dictation-session.ts": 799,
     "apps/companion/src/features/native-conversation/styles/native-conversation.styles.ts": 1030,
-    "apps/companion/src/features/native-conversation/use-native-conversation-controller.ts": 1489,
     "apps/companion/src/features/planning/PlanScreen.tsx": 895,
     "apps/companion/src/features/pr-automation/use-pr-automation-controller.ts": 666,
     "apps/companion/src/features/run-detail/RunDetailScreen.tsx": 1380,
