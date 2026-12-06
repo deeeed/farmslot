@@ -123,14 +123,15 @@ export const RetrospectiveCard = React.memo(function RetrospectiveCard(
   const { run, decision, recipeEvidence, gatewayUrl, artifactAuthHeaders } = props;
   const recipePairCount = recipeEvidence?.pairCount ?? 0;
   const retro = resolveRetroEvidenceState(run, decision, gatewayUrl, recipePairCount);
-  const openEvidence = retro.primaryArtifactPath
-    ? () => props.onOpenArtifact(retro.primaryArtifactPath!)
+  const { primaryArtifactPath, primaryVisualPair } = retro;
+  const openEvidence = primaryArtifactPath
+    ? () => props.onOpenArtifact(primaryArtifactPath)
     : props.onOpenArtifacts;
   const statusTone = decision.resolvedAt ? colors.statusOk : colors.statusWarn;
   const recipePrimaryVisualPair =
     retro.visualPairCount === 0 ? (recipeEvidence?.primaryPair ?? null) : null;
-  const openRetroCompare = retro.primaryVisualPair
-    ? () => props.onOpenArtifact(retro.primaryVisualPair!.after.path)
+  const openRetroCompare = primaryVisualPair
+    ? () => props.onOpenArtifact(primaryVisualPair.after.path)
     : recipePairCount > 0
       ? () => props.onOpenRecipeCompare()
       : props.onOpenArtifacts;

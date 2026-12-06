@@ -3,7 +3,7 @@ import { Image, Pressable, Text, View } from 'react-native';
 
 import { type FamilyObservabilityArtifact } from '@farmslot/protocol';
 
-import { classifyArtifact } from '../../../lib/artifact-url';
+import { type ArtifactManifestEntry, classifyArtifact } from '../../../lib/artifact-url';
 import { diffArtifactCandidate } from '../../../lib/diff';
 import { familyWorkspaceStyles as styles } from '../styles/family-workspace.styles';
 
@@ -12,6 +12,7 @@ export interface PreviewStripItem {
   url: string;
   path: string;
   artifact: FamilyObservabilityArtifact;
+  classifyTarget?: ArtifactManifestEntry;
 }
 
 const ArtifactPreviewTile = React.memo(function ArtifactPreviewTile({
@@ -29,8 +30,9 @@ const ArtifactPreviewTile = React.memo(function ArtifactPreviewTile({
   onOpenDiffArtifact: (artifact: FamilyObservabilityArtifact) => void;
   onOpenArtifact: (artifactPath: string) => void;
 }) {
-  const mediaType = classifyArtifact(item.artifact);
-  const isDiffArtifact = diffArtifactCandidate([item.artifact])?.path === item.path;
+  const sourceEntry = item.classifyTarget ?? item.artifact;
+  const mediaType = classifyArtifact(sourceEntry);
+  const isDiffArtifact = diffArtifactCandidate([sourceEntry])?.path === item.path;
   const handlePress = () => {
     if (mediaType === 'image' || mediaType === 'video') {
       onOpenVisual(item.url);

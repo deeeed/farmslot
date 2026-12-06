@@ -57,6 +57,7 @@ export const RetroEvidencePreview = React.memo(function RetroEvidencePreview({
     url: artifactUrl(gatewayUrl, run.runId, artifact.path),
     path: artifact.path,
     artifact: familyArtifactFromManifest(run, artifact),
+    classifyTarget: artifact,
   }));
 
   return (

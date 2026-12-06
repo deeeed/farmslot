@@ -1,3 +1,4 @@
+import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { viewIntegerField } from '@farmslot/protocol';
@@ -22,7 +23,7 @@ export interface FamilyComparePanelProps {
   onOpenArtifacts: () => void;
 }
 
-export function FamilyComparePanel({
+export const FamilyComparePanel = React.memo(function FamilyComparePanel({
   pairs,
   recipeFallback,
   artifactAuthHeaders,
@@ -84,4 +85,4 @@ export function FamilyComparePanel({
       </View>
     </View>
   );
-}
+});

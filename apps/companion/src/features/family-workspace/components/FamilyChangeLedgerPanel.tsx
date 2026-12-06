@@ -4,6 +4,7 @@ import { Pressable, Text, View } from 'react-native';
 import {
   buildFamilyIterationLedgerPresentation,
   type FamilyChangeLedgerEntry,
+  type FamilyChangeLedgerSummary,
   type FamilyObservabilitySnapshot,
 } from '@farmslot/protocol';
 
@@ -18,19 +19,20 @@ import {
 import { Metric } from './FamilyWorkspacePrimitives';
 
 const LedgerMetricGrid = React.memo(function LedgerMetricGrid({
-  snapshot,
+  diffStat,
+  summary,
   iteration,
   entryCount,
   missingCount,
 }: {
-  snapshot: FamilyObservabilitySnapshot;
+  diffStat: FamilyObservabilitySnapshot['diffStat'];
+  summary: FamilyChangeLedgerSummary;
   iteration: IterationPresentation;
   entryCount: number;
   missingCount: number;
 }) {
-  const summary = snapshot.familyChangeLedger!.summary;
-  const contributionDelta = snapshot.diffStat.available
-    ? `${snapshot.diffStat.files} files · +${snapshot.diffStat.additions} -${snapshot.diffStat.deletions}`
+  const contributionDelta = diffStat.available
+    ? `${diffStat.files} files · +${diffStat.additions} -${diffStat.deletions}`
     : `${summary.totalContributionFiles} files · +${summary.totalContributionAdditions} -${summary.totalContributionDeletions}`;
 
   return (
@@ -90,7 +92,12 @@ export const FamilyChangeLedgerPanel = React.memo(function FamilyChangeLedgerPan
   const visibleEntries = ledger.entries.slice(0, 5);
   const iteration = buildFamilyIterationLedgerPresentation(snapshot);
   const runById = new Map(snapshot.runs.map((run) => [run.runId, run]));
-  const entryById = new Map(ledger.entries.map((entry) => [entry.runId, entry]));
+  const entryById = new Map<string, FamilyChangeLedgerEntry>();
+  for (const entry of ledger.entries) {
+    if (!entryById.has(entry.runId)) {
+      entryById.set(entry.runId, entry);
+    }
+  }
 
   return (
     <View style={styles.section}>
@@ -106,7 +113,8 @@ export const FamilyChangeLedgerPanel = React.memo(function FamilyChangeLedgerPan
         </Pressable>
       </View>
       <LedgerMetricGrid
-        snapshot={snapshot}
+        diffStat={snapshot.diffStat}
+        summary={ledger.summary}
         iteration={iteration}
         entryCount={ledger.entries.length}
         missingCount={missingEntries.length}

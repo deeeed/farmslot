@@ -56,9 +56,10 @@ export const FocusedRunRetroBox = React.memo(function FocusedRunRetroBox(
 ) {
   const { run, retrospective, gatewayUrl, artifactAuthHeaders, recipeRuns } = props;
   const retro = resolveRetroEvidenceState(run, retrospective, gatewayUrl, props.recipePairCount);
+  const { primaryArtifactPath, primaryVisualPair } = retro;
   const retroTone = retrospective.resolvedAt ? colors.statusOk : colors.statusWarn;
-  const openRetroEvidence = retro.primaryArtifactPath
-    ? () => props.onOpenArtifact(retro.primaryArtifactPath!)
+  const openRetroEvidence = primaryArtifactPath
+    ? () => props.onOpenArtifact(primaryArtifactPath)
     : props.onOpenArtifacts;
   const fallbackSummary =
     retro.payload?.deltaLearnings ??
@@ -136,7 +137,7 @@ export const FocusedRunRetroBox = React.memo(function FocusedRunRetroBox(
         onOpenDecision={() => props.onOpenDecision(retrospective.id)}
         onOpenEvidence={openRetroEvidence}
         onOpenCompare={() => {
-          if (retro.primaryVisualPair) props.onOpenArtifact(retro.primaryVisualPair.after.path);
+          if (primaryVisualPair) props.onOpenArtifact(primaryVisualPair.after.path);
           else props.onOpenRecipeCompare();
         }}
         onOpenRecipe={props.onOpenRecipe}

@@ -15,11 +15,26 @@ import type {
 interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
+  onPress?: () => void;
+  disabled?: boolean;
 }
 
+const capturedPressables: Array<{ onPress?: () => void; disabled?: boolean }> = [];
+
 function primitive(tag: string) {
-  return ({ children, testID }: PrimitiveProps) =>
-    React.createElement(tag, testID ? { 'data-testid': testID } : null, children);
+  return ({ children, testID, onPress, disabled }: PrimitiveProps) => {
+    if (tag === 'button') {
+      capturedPressables.push({ onPress, disabled });
+    }
+    return React.createElement(
+      tag,
+      {
+        ...(testID ? { 'data-testid': testID } : null),
+        ...(disabled ? { disabled: true } : null),
+      },
+      children,
+    );
+  };
 }
 
 mock.module('react-native', {
@@ -352,4 +367,68 @@ test('pure helpers retain classification, formatting, and tone behavior', async 
     panels.familyArtifactUrl('http://127.0.0.1:4100', run.artifacts[0]),
     /changes\.diff/,
   );
+});
+
+test('RetroEvidencePreview preserves raw manifest classification and press routing', async () => {
+  const panels = await loadPanels();
+  const run = makeRunSummary();
+  const openedVisuals: string[] = [];
+  const openedDocs: string[] = [];
+  const openedDiffs: string[] = [];
+  const openedArtifacts: string[] = [];
+
+  capturedPressables.length = 0;
+  const visualHtml = renderToStaticMarkup(
+    React.createElement(panels.RetroEvidencePreview, {
+      run,
+      artifacts: [
+        { path: 'evidence/step-1', purpose: 'evidence', type: 'screenshot' },
+        { path: 'evidence/capture-2', purpose: 'evidence', mimeType: 'image/png' },
+      ],
+      gatewayUrl: 'http://127.0.0.1:4100',
+      artifactAuthHeaders: {},
+      onOpenVisual: (uri) => openedVisuals.push(uri),
+      onOpenDocument: (artifact) => openedDocs.push(artifact.path),
+      onOpenDiffArtifact: (artifact) => openedDiffs.push(artifact.path),
+      onOpenArtifact: (path) => openedArtifacts.push(path),
+      onOpenArtifacts: noop,
+    }),
+  );
+  assert.match(visualHtml, /<img/);
+  assert.doesNotMatch(visualHtml, />OTHER</);
+  // Pressables: [0] "Open files", [1] step-1 tile, [2] capture-2 tile
+  capturedPressables[1]?.onPress?.();
+  capturedPressables[2]?.onPress?.();
+  assert.equal(openedVisuals.length, 2);
+  assert.match(openedVisuals[0], /step-1/);
+  assert.match(openedVisuals[1], /capture-2/);
+  assert.equal(openedArtifacts.length, 0);
+
+  capturedPressables.length = 0;
+  const nonVisualHtml = renderToStaticMarkup(
+    React.createElement(panels.RetroEvidencePreview, {
+      run,
+      artifacts: [
+        { path: 'changes.diff', purpose: 'diff' },
+        { path: 'report.md', purpose: 'report' },
+        { path: 'raw.bin', purpose: 'artifact' },
+      ],
+      gatewayUrl: 'http://127.0.0.1:4100',
+      artifactAuthHeaders: {},
+      onOpenVisual: (uri) => openedVisuals.push(uri),
+      onOpenDocument: (artifact) => openedDocs.push(artifact.path),
+      onOpenDiffArtifact: (artifact) => openedDiffs.push(artifact.path),
+      onOpenArtifact: (path) => openedArtifacts.push(path),
+      onOpenArtifacts: noop,
+    }),
+  );
+  assert.match(nonVisualHtml, />DIFF</);
+  assert.match(nonVisualHtml, />DOCUMENT</);
+  assert.match(nonVisualHtml, />OTHER</);
+  capturedPressables[1]?.onPress?.();
+  capturedPressables[2]?.onPress?.();
+  capturedPressables[3]?.onPress?.();
+  assert.deepEqual(openedDiffs, ['changes.diff']);
+  assert.deepEqual(openedDocs, ['report.md']);
+  assert.deepEqual(openedArtifacts, ['raw.bin']);
 });
