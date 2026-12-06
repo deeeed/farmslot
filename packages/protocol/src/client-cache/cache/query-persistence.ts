@@ -166,7 +166,7 @@ async function applyCohortRetention(
   return true;
 }
 
-export async function persistQueryResult(
+export function persistQueryResult(
   state: CacheState,
   resident: ResidentContentCache,
   lifecycle: StoreLifecycleController,
@@ -179,7 +179,7 @@ export async function persistQueryResult(
     writingIncarnation: number;
     prefetched: ResourceQueryPlacement | undefined;
   },
-): Promise<void> {
+): Promise<void> | undefined {
   const { entry, saved, observedAt, acceptedData, writingStore, writingIncarnation, prefetched } =
     params;
   // This reply is already accepted. A transport pause may make it stale
@@ -193,9 +193,9 @@ export async function persistQueryResult(
     writingIncarnation === state.storeVersion &&
     writingStore === state.store &&
     !writingStore.deleted;
-  if (!current()) return;
+  if (!current()) return undefined;
   const retention = entry.query.retention;
-  await lifecycle.updateStore(
+  return lifecycle.updateStore(
     writingStore,
     current,
     async () => {

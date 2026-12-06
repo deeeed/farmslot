@@ -1,1 +1,1 @@
-- refactor(protocol): decompose `client-cache/cache.ts` (2,311 → 155 LOC) into cohesive, acyclic submodules under `client-cache/cache/` while preserving 100% of public exports and runtime cache semantics.
+- refactor(protocol): decompose `client-cache/cache.ts` into cohesive, acyclic submodules under `client-cache/cache/` while preserving 100% of public exports and runtime cache semantics.

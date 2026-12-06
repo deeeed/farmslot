@@ -123,14 +123,13 @@ export function validateSourceObservation(entry: QueryEntry, data: unknown) {
   return sourceObservation;
 }
 
-async function evictRefusedEntry(
+function startRefusedEntryEviction(
   state: CacheState,
   notifier: CacheNotifier,
   lifecycle: StoreLifecycleController,
   entry: QueryEntry,
   failure: ResourceQueryError,
-  pending: PendingRead,
-): Promise<void> {
+): Promise<void> | undefined {
   const evictingStore = state.store;
   const evictingIncarnation = state.storeVersion;
   entry.acceptedJson = undefined;
@@ -153,21 +152,23 @@ async function evictRefusedEntry(
   notifier.notify(entry);
   // An authorization refusal settles its callers in the reply's own task, so a prefetch
   // stops before a store callback can release another read. The eviction is queued.
-  if (failure.code === 'AUTH_FORBIDDEN' || failure.code === 'AUTH_REQUIRED') return;
-  await eviction;
-  if (isPendingStale(state, pending, entry)) return;
-  notifier.notify(entry);
+  if (failure.code === 'AUTH_FORBIDDEN' || failure.code === 'AUTH_REQUIRED') return undefined;
+  return eviction;
 }
 
-export async function handleQueryReadError(
+/**
+ * Handles a failed read synchronously and returns the pending eviction promise only when the
+ * caller must await store eviction before notifying again and releasing `entry.pending`.
+ */
+export function handleQueryReadError(
   state: CacheState,
   notifier: CacheNotifier,
   lifecycle: StoreLifecycleController,
   entry: QueryEntry,
   error: unknown,
   pending: PendingRead,
-): Promise<void> {
-  if (isPendingStale(state, pending, entry)) return;
+): Promise<void> | undefined {
+  if (isPendingStale(state, pending, entry)) return undefined;
   const failure = queryError(error);
   // A gateway too slow to answer may still be working on the read, so asking again at once
   // piles the same work up there. The wait starts at the failed read's length and doubles.
@@ -188,8 +189,7 @@ export async function handleQueryReadError(
     entry.query.method === Methods.NATIVE_SESSION_READ &&
     failure.code === 'RESOURCE_OBSERVATION_CHANGED';
   if (EVICTION_CODES.has(failure.code)) {
-    await evictRefusedEntry(state, notifier, lifecycle, entry, failure, pending);
-    return;
+    return startRefusedEntryEviction(state, notifier, lifecycle, entry, failure);
   }
   entry.state = {
     ...entry.state,
@@ -202,4 +202,5 @@ export async function handleQueryReadError(
     error: failure,
   };
   notifier.notify(entry);
+  return undefined;
 }

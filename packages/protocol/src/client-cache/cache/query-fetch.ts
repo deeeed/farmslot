@@ -76,7 +76,7 @@ function executeRead(
   return metrics.request(entry.query.method, entry.query.params, signal);
 }
 
-async function acceptReadReply(
+function acceptReadReply(
   ctx: QueryFetchContext,
   entry: QueryEntry,
   reply: ReadReply,
@@ -84,8 +84,8 @@ async function acceptReadReply(
   unknownGeneration: number,
   writingStore: ResourceStore,
   writingIncarnation: number,
-): Promise<void> {
-  const { state, resident, notifier, lifecycle, runList } = ctx;
+): Promise<void> | undefined {
+  const { state, resident, notifier, lifecycle } = ctx;
   const caps = state.connection.capabilities?.resourceChanges;
   const supported = entry.query.live && caps?.version === 1;
   const covered =
@@ -137,20 +137,17 @@ async function acceptReadReply(
   notifier.notify(entry);
   // A snapshot someone observes is opened, whoever started the read.
   const prefetched = entry.listeners.size ? undefined : pending.prefetch;
-  if (persistResult) {
-    await persistQueryResult(state, resident, lifecycle, {
-      entry,
-      saved,
-      observedAt,
-      acceptedData,
-      writingStore,
-      writingIncarnation,
-      prefetched,
-    });
-  }
-  if (state.store.persistent && entry.query.method === Methods.RUN_LIST) {
-    runList.recordFallbackTargets(reply.data);
-  }
+  return persistResult
+    ? persistQueryResult(state, resident, lifecycle, {
+        entry,
+        saved,
+        observedAt,
+        acceptedData,
+        writingStore,
+        writingIncarnation,
+        prefetched,
+      })
+    : undefined;
 }
 
 function startPendingRead(
@@ -214,7 +211,7 @@ function startPendingRead(
       entry.lastRequestedAt = performance.now();
       const reply = await executeRead(ctx, entry, pending.controller.signal);
       if (isPendingStale(state, pending, entry, true)) return;
-      await acceptReadReply(
+      const persistPromise = acceptReadReply(
         ctx,
         entry,
         reply,
@@ -223,8 +220,16 @@ function startPendingRead(
         state.store,
         state.storeVersion,
       );
+      if (persistPromise) await persistPromise;
+      if (state.store.persistent && entry.query.method === Methods.RUN_LIST) {
+        ctx.runList.recordFallbackTargets(reply.data);
+      }
     } catch (error) {
-      await handleQueryReadError(state, notifier, lifecycle, entry, error, pending);
+      const eviction = handleQueryReadError(state, notifier, lifecycle, entry, error, pending);
+      if (eviction) {
+        await eviction;
+        if (!isPendingStale(state, pending, entry)) notifier.notify(entry);
+      }
     } finally {
       metrics.recordRefreshDuration(entry, blocking, refreshStarted, refreshEpoch);
       if (entry.pending === pending) {
