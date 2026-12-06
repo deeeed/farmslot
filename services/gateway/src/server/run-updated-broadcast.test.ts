@@ -52,6 +52,7 @@ mock.module('../methods/slot.js', {
   },
 });
 const { createGatewayAuthRuntime } = await import('../security/auth.js');
+const { gatewayPerformance } = await import('../observability/performance.js');
 const { createWebSocketServer } = await import('../server.js');
 await loadAllRuns();
 
@@ -158,5 +159,62 @@ test('a run write reaches the client as a run.updated notice, not the whole run'
     ]);
     assert.equal(callerUpdate.payload.run.id, run.id);
     assert.ok(callerUpdate.bytes < 1000, `the notice is small (${callerUpdate.bytes} B)`);
+  });
+
+  await t.test('broadcast telemetry counts outbound frames and bytes per recipient', async () => {
+    const ws2 = new WebSocket(`ws://127.0.0.1:${(server.address() as { port: number }).port}/ws`);
+    t.after(() => ws2.terminate());
+    await new Promise<void>((resolve, reject) => {
+      ws2.once('open', resolve);
+      ws2.once('error', reject);
+    });
+    const updates2: Array<{ bytes: number }> = [];
+    ws2.on('message', (data) => {
+      const frame: EventFrame = JSON.parse(data.toString());
+      if (frame.type === 'event' && frame.event === Events.RUN_UPDATED)
+        updates2.push({ bytes: Buffer.byteLength(data.toString()) });
+    });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('ws2 auth.connect timed out')), 5000);
+      const onMsg = (data: WebSocket.RawData) => {
+        const frame: ResponseFrame = JSON.parse(data.toString());
+        if (frame.type !== 'res' || frame.id !== 'ws2-auth') return;
+        clearTimeout(timer);
+        ws2.off('message', onMsg);
+        if (frame.ok) resolve();
+        else reject(new Error(JSON.stringify(frame.error)));
+      };
+      ws2.on('message', onMsg);
+      ws2.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'ws2-auth',
+          method: 'auth.connect',
+          params: { clientKind: 'ui', token: credential.secret },
+        }),
+      );
+    });
+
+    const readCounter = (name: string) =>
+      gatewayPerformance
+        .snapshot()
+        .counters.find((row) => row.name === name && row.labels.event === Events.RUN_UPDATED)
+        ?.value ?? 0;
+    const framesBefore = readCounter('farmslot_ws_broadcast_frames_total');
+    const bytesBefore = readCounter('farmslot_ws_broadcast_bytes_total');
+
+    updates.length = 0;
+    updates2.length = 0;
+    await request(Methods.RUN_TAGS_SET, { runId: run.id, tags: ['notice', 'multi'] });
+    for (let waited = 0; (!updates.length || !updates2.length) && waited < 2000; waited += 10)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(updates.length, 1);
+    assert.equal(updates2.length, 1);
+    assert.equal(readCounter('farmslot_ws_broadcast_frames_total') - framesBefore, 2);
+    assert.equal(
+      readCounter('farmslot_ws_broadcast_bytes_total') - bytesBefore,
+      updates[0]!.bytes + updates2[0]!.bytes,
+    );
   });
 });

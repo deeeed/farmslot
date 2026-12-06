@@ -367,3 +367,37 @@ test('broadcast counters track frames and bytes per event with bounded event lab
   );
   assert.doesNotMatch(text, /unregistered\.secret\.event/);
 });
+
+test('client report validation rejects gateway-only runtime gauges and broadcast counters', () => {
+  const client = new PerformanceRecorder('command-center', { methods: registered });
+  client.observe('farmslot_rpc_duration_seconds', { method }, 0.01);
+  const report = client.beginReport();
+  assert.ok(report);
+  assert.equal(isClientPerformanceReport(report), true);
+
+  for (const name of [
+    'farmslot_process_rss_bytes',
+    'farmslot_process_heap_used_bytes',
+    'farmslot_ws_clients_active',
+  ] as const) {
+    assert.equal(
+      isClientPerformanceReport({
+        ...report,
+        gauges: [{ name, labels: { side: 'command-center' }, value: 42 }],
+      }),
+      false,
+    );
+  }
+  for (const name of [
+    'farmslot_ws_broadcast_frames_total',
+    'farmslot_ws_broadcast_bytes_total',
+  ] as const) {
+    assert.equal(
+      isClientPerformanceReport({
+        ...report,
+        counters: [{ name, labels: { side: 'command-center', event: 'fleet.updated' }, value: 1 }],
+      }),
+      false,
+    );
+  }
+});

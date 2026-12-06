@@ -1233,7 +1233,7 @@ async function deliverResourceChanges(
   }>,
 ): Promise<void> {
   if (!activeAuthRuntime) return;
-  let delivered = false;
+  let deliveredFrames = 0;
   let totalBytes = 0;
   for (const { ws, state, authentication, clientKind } of recipients) {
     if (
@@ -1275,7 +1275,7 @@ async function deliverResourceChanges(
         seq: ++eventSeq,
       };
       const serialized = JSON.stringify(frame);
-      delivered = true;
+      deliveredFrames++;
       totalBytes += Buffer.byteLength(serialized);
       ws.send(serialized, (error) => {
         // A failed notice cannot leave a live socket silently out of sync.
@@ -1288,7 +1288,8 @@ async function deliverResourceChanges(
       ws.close(1011, 'Resource synchronization requires reconnect');
     }
   }
-  if (delivered) recordGatewayBroadcast(Events.RESOURCE_CHANGED, totalBytes);
+  if (deliveredFrames > 0)
+    recordGatewayBroadcast(Events.RESOURCE_CHANGED, totalBytes, deliveredFrames);
 }
 
 export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?: number): void {
@@ -1300,7 +1301,11 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
   const sent: EventFrame = { ...frame, payload: wirePayload(frame.event, frame.payload) };
   // Each variant is serialized once, and only when a connection receives it.
   let whole: string | undefined;
+  let wholeBytes = 0;
+  let wholeCount = 0;
   let notice: string | undefined;
+  let noticeBytes = 0;
+  let noticeCount = 0;
   const withoutList = withoutHeldList(sent);
   let authorizationFaultLogged = false;
   for (const [ws, state] of clients) {
@@ -1328,14 +1333,29 @@ export function broadcast(frame: EventFrame, ownerId?: string, ownerGeneration?:
       continue;
     }
     if (!canReceive) continue;
-    if (withoutList && state.entitySync) ws.send((notice ??= JSON.stringify(withoutList)));
-    else ws.send((whole ??= JSON.stringify(sent)));
+    if (withoutList && state.entitySync) {
+      if (notice === undefined) {
+        notice = JSON.stringify(withoutList);
+        noticeBytes = Buffer.byteLength(notice);
+      }
+      ws.send(notice);
+      noticeCount++;
+    } else {
+      if (whole === undefined) {
+        whole = JSON.stringify(sent);
+        wholeBytes = Buffer.byteLength(whole);
+      }
+      ws.send(whole);
+      wholeCount++;
+    }
   }
-  if (whole !== undefined || notice !== undefined) {
-    const bytes =
-      (whole !== undefined ? Buffer.byteLength(whole) : 0) +
-      (notice !== undefined ? Buffer.byteLength(notice) : 0);
-    recordGatewayBroadcast(frame.event, bytes);
+  const totalFrames = wholeCount + noticeCount;
+  if (totalFrames > 0) {
+    recordGatewayBroadcast(
+      frame.event,
+      wholeCount * wholeBytes + noticeCount * noticeBytes,
+      totalFrames,
+    );
   }
 }
 

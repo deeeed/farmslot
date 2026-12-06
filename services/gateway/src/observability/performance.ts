@@ -248,10 +248,12 @@ export function recordGatewayResponse(bytes: number, ok: boolean, nowMs = Date.n
 export function recordGatewayBroadcast(
   event: string,
   bytes: number,
+  frames = 1,
   metrics: PerformanceRecorder = gatewayPerformance,
 ): void {
+  if (frames <= 0) return;
   const labels = { event };
-  metrics.increment('farmslot_ws_broadcast_frames_total', labels, 1);
+  metrics.increment('farmslot_ws_broadcast_frames_total', labels, frames);
   metrics.increment('farmslot_ws_broadcast_bytes_total', labels, bytes);
 }
 export function executionKind(executable: string, argv: readonly string[] = []): ExecutionKind {

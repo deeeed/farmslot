@@ -336,9 +336,10 @@ test('recordGatewayResponse emits rate-limited structured warning above 512 KiB'
 
 test('recordGatewayBroadcast tracks outbound frame counts and bytes per event', () => {
   const metrics = new PerformanceRecorder('gateway');
-  recordGatewayBroadcast('fleet.updated', 4096, metrics);
-  recordGatewayBroadcast('fleet.updated', 1024, metrics);
-  recordGatewayBroadcast('custom.unregistered.event', 512, metrics);
+  recordGatewayBroadcast('fleet.updated', 4096, 1, metrics);
+  recordGatewayBroadcast('fleet.updated', 3072, 3, metrics);
+  recordGatewayBroadcast('fleet.updated', 999, 0, metrics);
+  recordGatewayBroadcast('custom.unregistered.event', 512, 1, metrics);
 
   const counters = metrics.snapshot().counters;
   assert.equal(
@@ -346,14 +347,14 @@ test('recordGatewayBroadcast tracks outbound frame counts and bytes per event', 
       (row) =>
         row.name === 'farmslot_ws_broadcast_frames_total' && row.labels.event === 'fleet.updated',
     )?.value,
-    2,
+    4,
   );
   assert.equal(
     counters.find(
       (row) =>
         row.name === 'farmslot_ws_broadcast_bytes_total' && row.labels.event === 'fleet.updated',
     )?.value,
-    5120,
+    7168,
   );
   assert.equal(
     counters.find(
