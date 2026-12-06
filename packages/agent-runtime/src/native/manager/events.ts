@@ -1,0 +1,183 @@
+import { randomUUID } from 'node:crypto';
+
+import type { NativeSessionEvent } from '@farmslot/protocol';
+import { appendToolOutputTail, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import { nativeStructuredResult } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
+
+import { applySessionStartedEvent } from '../commands.js';
+import { splitNativeText } from '../conversation.js';
+import type { NativeEventInput } from '../types.js';
+
+import { checkpointAfter } from './checkpoints.js';
+import { compactEventDiagnostics } from './diagnostics.js';
+import { persistRecord } from './journal.js';
+import type { ManagerState, SessionRecord, StoredCommand } from './types.js';
+
+function applyTurnCompleted(
+  record: SessionRecord,
+  event: NativeEventInput,
+  structuredResult: NativeSessionEvent['structuredResult'],
+): void {
+  if (record.info.state !== 'closing') record.info.state = 'idle';
+  record.pendingRequests.clear();
+  const settle = (command: StoredCommand) => {
+    command.state = event.status === 'completed' ? 'completed' : 'failed';
+    command.outcome = event.status;
+  };
+  const command = event.commandId && record.commands.get(event.commandId);
+  if (command) {
+    settle(command);
+    command.structuredResult = structuredResult;
+  }
+  // Messages added to this turn end with it, so they never hold up queued input.
+  for (const id of record.steering ?? []) {
+    const steered = record.commands.get(id);
+    if (steered && ['unknown', 'accepted'].includes(steered.state)) settle(steered);
+  }
+  record.steering?.clear();
+}
+
+function applySessionClosed(
+  state: ManagerState,
+  record: SessionRecord,
+  event: NativeEventInput,
+): void {
+  if (event.data?.processStopped === true) record.info.processStopped = true;
+  if (event.data?.exitCode === null || typeof event.data?.exitCode === 'number')
+    record.info.exitCode = event.data.exitCode;
+  if (event.data?.signal === null || typeof event.data?.signal === 'string')
+    record.info.signal = event.data.signal;
+  if (Array.isArray(event.data?.stderrTail))
+    record.info.stderrTail = event.data.stderrTail
+      .filter((line): line is string => typeof line === 'string')
+      .slice(-50);
+  if (record.info.processStopped)
+    record.info.processStopReason =
+      event.data?.processStopReason === 'process-missing-attested'
+        ? 'process-missing-attested'
+        : event.data?.processStopReason === 'process-missing'
+          ? 'process-missing'
+          : 'process-exit';
+  record.info.state = event.status === 'failed' ? 'failed' : 'closed';
+  if (event.status === 'failed') {
+    const closedError = typeof event.data?.error === 'string' ? event.data.error : event.text;
+    if (closedError) record.info.error ??= closedError;
+    record.info.recovery ??= record.info.nativeSessionId
+      ? 'Native runner stopped. Explicitly resume the saved identity after verifying its process group is stopped.'
+      : 'Native runner stopped before its conversation identity was known. Automatic recovery is unavailable.';
+  }
+  for (const command of record.commands.values())
+    if (command.state === 'pending' && !command.queued) command.state = 'unknown';
+  record.pendingRequests.clear();
+  state.attachments.cleanupSession(record.info.id);
+}
+
+function applyApprovalResolved(
+  state: ManagerState,
+  record: SessionRecord,
+  event: NativeEventInput,
+  enriched: NativeSessionEvent,
+): void {
+  if (!event.nativeId) return;
+  for (const [id, pending] of record.pendingRequests) {
+    if (pending.nativeId !== event.nativeId) continue;
+    enriched.request = pending.request;
+    const response = state.delivering.get(id);
+    if (response) enriched.response = response;
+    record.pendingRequests.delete(id);
+  }
+}
+
+function applyCommandAccepted(record: SessionRecord, event: NativeEventInput): void {
+  if (!event.commandId) return;
+  const command = record.commands.get(event.commandId);
+  if (!command) return;
+  command.accepted = true;
+  if (!['completed', 'failed'].includes(command.state)) command.state = 'accepted';
+}
+
+function applyEventTransition(
+  state: ManagerState,
+  record: SessionRecord,
+  event: NativeEventInput,
+  enriched: NativeSessionEvent,
+  structuredResult: NativeSessionEvent['structuredResult'],
+): void {
+  if (event.type === 'session.started')
+    applySessionStartedEvent(record.info, event, record.discoveredSkills);
+  else if (event.type === 'turn.started' && record.info.state !== 'closing') {
+    record.info.state = 'running';
+    delete record.info.error;
+    delete record.info.errorCode;
+    delete record.info.errorUserAction;
+  } else if (event.type === 'error' && event.status === 'failed') record.info.state = 'closing';
+  else if (event.type === 'turn.completed') applyTurnCompleted(record, event, structuredResult);
+  else if (event.type === 'session.closed') applySessionClosed(state, record, event);
+  else if (
+    (event.type === 'approval.requested' || event.type === 'question.requested') &&
+    event.nativeId
+  )
+    record.pendingRequests.set(enriched.request!.id, enriched);
+  else if (event.type === 'approval.resolved')
+    applyApprovalResolved(state, record, event, enriched);
+  else if (event.type === 'command.accepted') applyCommandAccepted(record, event);
+}
+
+export function appendSessionEvent(
+  state: ManagerState,
+  record: SessionRecord,
+  event: NativeEventInput,
+): void {
+  if (
+    (event.type === 'text.delta' || event.type === 'thinking.delta') &&
+    event.text &&
+    Buffer.byteLength(JSON.stringify(event.text)) > 60 * 1024
+  ) {
+    for (const text of splitNativeText(event.text))
+      appendSessionEvent(state, record, { ...event, text });
+    return;
+  }
+  if (event.type === 'tool.output.delta') {
+    if (!event.chunk) return;
+    if (Buffer.byteLength(event.chunk) > MAX_TOOL_OUTPUT_DELTA_BYTES) {
+      event = {
+        ...event,
+        chunk: appendToolOutputTail('', event.chunk, MAX_TOOL_OUTPUT_DELTA_BYTES),
+      };
+    }
+  }
+  event = compactEventDiagnostics(event);
+  const structuredResult =
+    event.type === 'turn.completed' &&
+    event.status === 'completed' &&
+    event.structuredResult &&
+    event.structuredResult.schema === record.info.resultSchema
+      ? nativeStructuredResult(event.structuredResult.schema, event.structuredResult.value)
+      : undefined;
+  const enriched: NativeSessionEvent = {
+    ...event,
+    structuredResult,
+    sessionId: record.info.id,
+    generation: record.info.generation,
+    sequence: record.events.length + 1,
+    at: new Date().toISOString(),
+    ...(event.request
+      ? { request: { ...event.request, id: `${record.info.generation}:${randomUUID()}` } }
+      : {}),
+  };
+  if (event.type === 'command.submitted' || event.type === 'turn.started')
+    record.info.nativeSessionHasInput = true;
+  record.events.push(enriched);
+  applyEventTransition(state, record, event, enriched, structuredResult);
+  persistRecord(state, record, enriched);
+  if (event.type === 'turn.completed') {
+    const start = record.turnStart;
+    record.turnStart = undefined;
+    // Only once turn.completed is durable: its changes follow it in the journal.
+    if (start)
+      checkpointAfter(state, record, start, (target, next) =>
+        appendSessionEvent(state, target, next),
+      );
+    state.scheduleQueuedInput(record);
+  }
+}

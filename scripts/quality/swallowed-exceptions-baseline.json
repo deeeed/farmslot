@@ -64,7 +64,6 @@
     "packages/agent-runtime/src/execution-template/frontmatter.ts:empty-catch-block": 1,
     "packages/agent-runtime/src/native/checkpoint.ts:bare-catch-noop": 5,
     "packages/agent-runtime/src/native/client.ts:bare-catch-noop": 3,
-    "packages/agent-runtime/src/native/manager.ts:empty-catch-block": 1,
     "packages/cli/src/commands/chat.ts:bare-catch-noop": 1,
     "packages/cli/src/commands/chat.ts:empty-catch-block": 2,
     "packages/cli/src/commands/init.ts:empty-catch-block": 1,
