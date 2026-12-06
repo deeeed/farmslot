@@ -538,7 +538,10 @@ test('Prepare plans on TypeScript alone only when the install is cached, and the
   const planner = at(/id: planner-typescript/);
   const setup = at(/uses: \.\/\.github\/actions\/ci-setup/);
   const plan = at(/name: Plan dependency-affected tests and checks/);
-  assert.deepEqual([keys, lookup, planner, setup, plan], [0, 1, 2, 3, 4].map((i) => i + keys));
+  assert.deepEqual(
+    [keys, lookup, planner, setup, plan],
+    [0, 1, 2, 3, 4].map((i) => i + keys),
+  );
   // The install lookup uses the same paths and key ci-setup restores, without downloading it.
   assert.match(prepare[lookup], /path: \$\{\{ steps\.cache-keys\.outputs\.install-paths \}\}/);
   assert.match(prepare[lookup], /key: \$\{\{ steps\.cache-keys\.outputs\.install-key \}\}/);
@@ -559,4 +562,28 @@ test('Prepare plans on TypeScript alone only when the install is cached, and the
   const quality = job('quality');
   assert.match(quality, /if: always\(\)\n\s+needs: \[prepare, install, checks\]/);
   assert.match(quality, /CI_INSTALL_RESULT: \$\{\{ needs\.install\.result \}\}/);
+});
+
+test('Command Center UI changes schedule the bundle-budget gate in PR plans', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { createPrPlan } = await import('./pr-ci-plan.mjs');
+  const root = mkdtempSync(path.join(tmpdir(), 'pr-cc-bundle-budget-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = 'apps/command-center/ui';
+  mkdirSync(path.join(root, dir, 'src'), { recursive: true });
+  writeFileSync(
+    path.join(root, dir, 'package.json'),
+    JSON.stringify({ name: '@farmslot/command-center-ui', scripts: { typecheck: 'tsc --noEmit' } }),
+  );
+  const workspaces = [{ dir, name: '@farmslot/command-center-ui', dependencies: [] }];
+  const plan = createPrPlan({
+    root,
+    workspaces,
+    selected: [],
+    changed: [`${dir}/src/components/app-shell.ts`],
+  });
+  const taskIds = plan.jobs.flatMap(({ tasks }) => tasks.map(({ id }) => id));
+  assert.ok(taskIds.includes('command-center-ui-bundle-budget'));
 });

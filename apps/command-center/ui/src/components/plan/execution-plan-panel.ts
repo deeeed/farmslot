@@ -20,10 +20,6 @@ import {
   Methods,
 } from '@farmslot/protocol';
 
-import '../backlog/backlog-panel.js';
-import '../roadmap/roadmap-panel.js';
-import '../work-graph/work-graph-panel.js';
-
 import { gateway } from '../../gateway-client.js';
 import {
   type AppState,
@@ -39,6 +35,10 @@ import { safeLsGet, safeLsSet } from '../../utils/storage.js';
 import { navigateHash, parseHashRoute } from '../../utils/url-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import {
+  executionPlanLazyTabs,
+  renderExecutionPlanTabContent,
+} from './execution-plan-lazy-tabs.js';
 import {
   AFK_MODE_STORAGE_KEY,
   EXECUTION_PLAN_TABS,
@@ -87,6 +87,7 @@ export class ExecutionPlanPanel extends LitElement {
     this._syncState(getState()),
   );
   private _unsub?: () => void;
+  private _unsubLazyTabs?: () => void;
   private readonly _onHashChange = () => this._syncTabFromHash();
 
   static styles = css`
@@ -435,6 +436,8 @@ export class ExecutionPlanPanel extends LitElement {
     this._runsQuery.setQuery(runHistoryQuery);
     this._syncState(getState());
     this._unsub = subscribe((state) => this._syncState(state));
+    this._unsubLazyTabs = executionPlanLazyTabs.subscribe(() => this.requestUpdate());
+    void executionPlanLazyTabs.load(this._activeTab);
     window.addEventListener('hashchange', this._onHashChange);
   }
 
@@ -442,6 +445,8 @@ export class ExecutionPlanPanel extends LitElement {
     super.disconnectedCallback();
     this._unsub?.();
     this._unsub = undefined;
+    this._unsubLazyTabs?.();
+    this._unsubLazyTabs = undefined;
     window.removeEventListener('hashchange', this._onHashChange);
   }
 
@@ -956,18 +961,11 @@ export class ExecutionPlanPanel extends LitElement {
             : nothing}
         </div>
 
-        ${this._activeTab === 'queue'
-          ? html`
-              <div class="queue-section">
-                ${this._renderQueueMultiplexer(summary)}
-                <backlog-panel
-                  .defaultWaitPolicy=${this._afkMode ? AFK_MODE_DEFAULTS.waitPolicy : ''}
-                ></backlog-panel>
-              </div>
-            `
-          : this._activeTab === 'graph'
-            ? html`<work-graph-panel></work-graph-panel>`
-            : html`<roadmap-panel></roadmap-panel>`}
+        ${renderExecutionPlanTabContent(
+          this._activeTab,
+          this._afkMode,
+          this._renderQueueMultiplexer(summary),
+        )}
       </div>
     `;
   }

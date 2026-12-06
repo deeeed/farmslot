@@ -65,11 +65,9 @@ import { progressReadNotice } from '../../utils/progress-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { readStored } from '../shared/read-current.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
-import {
-  buildSlotPendingWork,
-  type SlotPendingWork,
-} from '../work-graph/work-graph-execution-overlay.js';
+import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
+import { EMPTY_FLEET_SLOTS, FleetCanvasSyncCache } from './fleet-canvas-sync-cache.js';
 import {
   type FleetCanvasGroupBy,
   fleetCanvasUrlStateFromHash,
@@ -159,6 +157,7 @@ export class FleetCanvas extends LitElement {
   @state() private providerAccountsRefreshError = '';
   private _slotsByIdSource?: SlotStatus[];
   private _slotsByIdCache: Map<string, SlotStatus> = new Map();
+  private readonly _syncCache = new FleetCanvasSyncCache();
   private _resourceFetched = false;
   private _resourcePressureFetchEpoch = 0;
   private _machinePauseFetchEpoch = 0;
@@ -485,6 +484,7 @@ export class FleetCanvas extends LitElement {
       this.removeController(query);
     }
     this.progressQueries.clear();
+    this.slots = EMPTY_FLEET_SLOTS;
     this.slotProgress = new Map();
     this.progressObservations = new Map();
     this._unsubNodeHealth?.();
@@ -527,7 +527,7 @@ export class FleetCanvas extends LitElement {
   private syncState(s: AppState) {
     const prev = this.slots;
     const previousPressureFilter = JSON.stringify([this.filterProjects, this.filterMachines]);
-    this.slots = s.fleet?.slots ?? [];
+    this.slots = s.fleet?.slots ?? EMPTY_FLEET_SLOTS;
     // Only a current read says a slot left: a reconnect's interim reads keep the selection.
     if (s.fleet && s.fleetObservation.status === 'ready')
       this.selectedSlotIds = pruneFleetSelection(this.selectedSlotIds, this.slots);
@@ -552,40 +552,25 @@ export class FleetCanvas extends LitElement {
       this.resourceCleanupPreview = undefined;
       void this.fetchResourceData();
     }
-    // Populate machineHealthMap from fleet.machines
-    this.machineHealthMap = new Map(
-      (s.fleet?.machines ?? []).map((health) => [health.machine, health]),
-    );
-    this.syncProgressQueries();
+    if (this.slots !== prev) this.syncProgressQueries();
     // Fetch resource data when slots arrive and we're in resource view
     if (this.groupBy === 'resource' && this.slots.length > 0 && prev.length === 0) {
       this.fetchResourceData();
     }
-    // Build slotRuns map for working slots
-    this.buildSlotRuns();
-    // Build per-slot pending decision counts
-    const decMap = new Map<string, number>();
-    for (const d of s.decisions) {
-      if (d.slotId) decMap.set(d.slotId, (decMap.get(d.slotId) ?? 0) + 1);
-    }
-    this.slotDecisions = decMap;
-    this.slotPendingWork = buildSlotPendingWork({
+    const derived = this._syncCache.derive({
       slots: this.slots,
-      queueItems: s.queueItems,
+      machines: s.fleet?.machines,
       runs: s.runs,
+      decisions: s.decisions,
+      queueItems: s.queueItems,
       backlogItems: s.backlogItems,
       workGraphs: s.workGraphs,
-      includeSchedulerReady: true,
+      resolveSlotRun: getRunForSlot,
     });
-  }
-
-  private buildSlotRuns() {
-    const next = new Map<string, RunListRow>();
-    for (const s of this.slots) {
-      const run = getRunForSlot(s.slot);
-      if (run) next.set(s.slot, run);
-    }
-    this.slotRuns = next;
+    this.machineHealthMap = derived.machineHealthMap;
+    this.slotRuns = derived.slotRuns;
+    this.slotDecisions = derived.slotDecisions;
+    this.slotPendingWork = derived.slotPendingWork;
   }
 
   private syncProgressQueries(): void {

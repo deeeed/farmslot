@@ -1,0 +1,60 @@
+import { html, type TemplateResult } from 'lit';
+
+import { AFK_MODE_DEFAULTS } from '@farmslot/protocol';
+
+import { createLazyViewRegistry } from '../../utils/lazy-views.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
+
+import type { ExecutionPlanTab } from './execution-plan-model.js';
+
+export const executionPlanLazyTabs = createLazyViewRegistry<ExecutionPlanTab>({
+  queue: {
+    label: 'Backlog & Queue',
+    tagName: 'backlog-panel',
+    load: () => import('../backlog/backlog-panel.js'),
+  },
+  graph: {
+    label: 'Work Graphs',
+    tagName: 'work-graph-panel',
+    load: () => import('../work-graph/work-graph-panel.js'),
+  },
+  ideas: {
+    label: 'Roadmap',
+    tagName: 'roadmap-panel',
+    load: () => import('../roadmap/roadmap-panel.js'),
+  },
+});
+
+export function renderExecutionPlanTabContent(
+  activeTab: ExecutionPlanTab,
+  afkMode: boolean,
+  queueMultiplexer: TemplateResult,
+): TemplateResult {
+  if (activeTab === 'queue') {
+    return html`
+      <div class="queue-section">
+        ${queueMultiplexer}
+        ${renderLazyView(
+          executionPlanLazyTabs,
+          'queue',
+          () =>
+            html`<backlog-panel
+              .defaultWaitPolicy=${afkMode ? AFK_MODE_DEFAULTS.waitPolicy : ''}
+            ></backlog-panel>`,
+        )}
+      </div>
+    `;
+  }
+  if (activeTab === 'graph') {
+    return renderLazyView(
+      executionPlanLazyTabs,
+      'graph',
+      () => html`<work-graph-panel></work-graph-panel>`,
+    );
+  }
+  return renderLazyView(
+    executionPlanLazyTabs,
+    'ideas',
+    () => html`<roadmap-panel></roadmap-panel>`,
+  );
+}

@@ -18,6 +18,7 @@ import {
 } from '../shared/command-palette-model.js';
 
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
+import { preloadShellRoutePanel } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 export function navigateShellRoute(route: ShellRoute): void {
@@ -68,6 +69,7 @@ export function applyShellHash(host: AppShellHost): void {
   if (result.compareIdB !== undefined) host.compareIdB = result.compareIdB;
   if (result.replaceHash) navigateHash(result.replaceHash, 'replace');
   if (result.shouldLoadDevHarness) void loadShellDevHarness(host);
+  preloadShellRoutePanel(host);
 }
 
 export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: MouseEvent): void {

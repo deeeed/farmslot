@@ -6,6 +6,7 @@ import {
   type CommandCenterOverlayContext,
   shouldShowCopilotOverlayTrigger,
 } from '../chat/copilot-overlay-context.js';
+import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import {
   copyCopilotOverlayLink,
@@ -14,6 +15,7 @@ import {
   sendCopilotOverlayQuickAsk,
   setCopilotOverlayOpen,
 } from './copilot-controller.js';
+import { shellLazyPanels } from './lazy-panels.js';
 import type { AppShellHost } from './types.js';
 
 function renderCopilotFab(host: AppShellHost) {
@@ -191,14 +193,19 @@ export function renderCopilotOverlay(host: AppShellHost) {
         ${renderCopilotOverlayHeader(host, overlayContext)}
         ${renderCopilotOverlayQuickAsks(host, overlayContext)}
         <div class="fa-copilot-overlay-body">
-          <chat-panel
-            open
-            overlay
-            .globalFilters=${host.globalFilters}
-            .screenContextPrefix=${host.copilotOverlayIncludeContext
-              ? overlayContext.contextHeader
-              : ''}
-          ></chat-panel>
+          ${renderLazyView(
+            shellLazyPanels,
+            'copilot',
+            () =>
+              html`<chat-panel
+                open
+                overlay
+                .globalFilters=${host.globalFilters}
+                .screenContextPrefix=${host.copilotOverlayIncludeContext
+                  ? overlayContext.contextHeader
+                  : ''}
+              ></chat-panel>`,
+          )}
         </div>
       </aside>
     </div>

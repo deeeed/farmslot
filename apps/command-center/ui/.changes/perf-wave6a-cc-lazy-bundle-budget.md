@@ -1,0 +1,1 @@
+- Lazy-load non-default Command Center routes, modal overlays, Execution Plan tabs, expanded run pipelines, and pairing QR generation via a cached `lazy-views` registry, cutting cold-start JS (`index` + `start`) from 5,562 kB (1,398 kB gzip) to 1,216 kB (349 kB gzip), memoize `fleet-canvas` derived sync maps, and enforce a blocking `quality:bundle-budget` CI gate.

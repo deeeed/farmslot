@@ -1,5 +1,3 @@
-import QRCode from 'qrcode';
-
 import {
   buildGatewayPairingQrPayload,
   type CredentialListResult,
@@ -298,6 +296,7 @@ export async function createCompanionPairing(host: AppShellHost, event?: Event):
       authority,
     });
     const payload = buildGatewayPairingQrPayload(pairing, targets);
+    const { default: QRCode } = await import('qrcode');
     host.pairingQrDataUrl = await QRCode.toDataURL(JSON.stringify(payload), {
       errorCorrectionLevel: 'M',
       margin: 2,
