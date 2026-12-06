@@ -1,0 +1,1 @@
+- refactor(companion): decompose `apps/companion/src/app/(tabs)/runs.tsx` (2,031 → 10 LOC) into a thin route entry and modular hooks, components, and styles under `apps/companion/src/features/runs/` with behavioral parity.

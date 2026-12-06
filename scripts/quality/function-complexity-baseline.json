@@ -849,18 +849,6 @@
       "lines": 171,
       "complexity": 12
     },
-    "apps/companion/src/app/(tabs)/runs.tsx::RecentFamilyShortcut": {
-      "lines": 197,
-      "complexity": 14
-    },
-    "apps/companion/src/app/(tabs)/runs.tsx::RunCard": {
-      "lines": 271,
-      "complexity": 37
-    },
-    "apps/companion/src/app/(tabs)/runs.tsx::RunsScreen": {
-      "lines": 537,
-      "complexity": 39
-    },
     "apps/companion/src/app/(tabs)/workers.tsx::WorkerRowCard": {
       "lines": 108,
       "complexity": 27
