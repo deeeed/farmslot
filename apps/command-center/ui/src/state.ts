@@ -38,7 +38,13 @@ import {
   type ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
 
-import { notificationTray, publishReadNotice } from './utils/notification-tray.js';
+import {
+  notificationTray,
+  publishActivityNotice,
+  publishReadNotice,
+} from './utils/notification-tray.js';
+import { isSlotPinned, isWorkspacePinned } from './utils/pinned-slots.js';
+import { RunOutcomeTracker } from './utils/run-outcome-notifications.js';
 import { contentPrefetchTargets } from './content-prefetch.js';
 import { type ConnectionState, gateway } from './gateway-client.js';
 import {
@@ -446,6 +452,11 @@ let collectionCache: GatewayResourceCache | undefined;
 let collectionWorkspaceKey: string | undefined;
 let collectionFarm = false;
 let collectionObservers: Array<() => void> = [];
+const runOutcomeTracker = new RunOutcomeTracker();
+
+function isRunOrSlotWatched(runId: string, slotId?: string): boolean {
+  return isWorkspacePinned({ runId }) || (slotId ? isSlotPinned(slotId) : false);
+}
 
 /** These arrays are view projections; notifications and persistence belong to the shared cache. */
 function bindFarmCollections(): void {
@@ -466,6 +477,7 @@ function bindFarmCollections(): void {
   collectionWorkspaceKey = workspaceKey;
   collectionFarm = farm;
   notificationTray.setOwner(farm ? workspaceKey : undefined);
+  runOutcomeTracker.setOwner(farm ? workspaceKey : undefined);
   state.runsObservation = { status: 'loading' };
   state.decisionsObservation = { status: 'loading' };
   state.fleetObservation = { status: 'loading' };
@@ -585,6 +597,23 @@ function bindFarmCollections(): void {
       },
     });
     state.runs = result.data?.runs ?? [];
+    for (const transition of runOutcomeTracker.observe(
+      workspaceKey,
+      state.runs,
+      result.status === 'ready',
+    )) {
+      publishActivityNotice(
+        workspaceKey,
+        {
+          id: transition.id,
+          category: transition.category,
+          title: transition.title,
+          body: transition.body,
+          route: transition.route,
+        },
+        { isWatched: isRunOrSlotWatched(transition.runId, transition.slotId) },
+      );
+    }
     state.runSummaryMeta = result.data?.summaryMeta ?? null;
     state.runFamilySummaries = result.data?.familySummaries ?? [];
     state.runProjectAnalytics = result.data?.projectAnalytics ?? [];
@@ -878,7 +907,39 @@ export function initState(): void {
   gateway.subscribe<MonitorViolationPayload>(Events.MONITOR_VIOLATION, (p) => {
     if (p.violation) {
       recordMonitorViolation(p.violation);
+      if (collectionFarm && collectionWorkspaceKey) {
+        const violation = p.violation;
+        publishActivityNotice(
+          collectionWorkspaceKey,
+          {
+            id: `violation:${violation.slotId}:${violation.type}:${violation.timestamp || Date.now()}`,
+            category: 'violations',
+            title: `Monitor alert · ${violation.slotId}`,
+            body: violation.message,
+            route: `#slot/${encodeURIComponent(violation.slotId)}`,
+          },
+          { isWatched: isSlotPinned(violation.slotId) },
+        );
+      }
     }
+  });
+
+  // Live run completions (deduplicated against observeRuns transitions)
+  gateway.subscribe<{ run?: Run }>(Events.RUN_COMPLETED, (p) => {
+    if (!collectionFarm || !collectionWorkspaceKey || !p.run) return;
+    const transition = runOutcomeTracker.recordLiveCompletedEvent(collectionWorkspaceKey, p.run);
+    if (!transition) return;
+    publishActivityNotice(
+      collectionWorkspaceKey,
+      {
+        id: transition.id,
+        category: transition.category,
+        title: transition.title,
+        body: transition.body,
+        route: transition.route,
+      },
+      { isWatched: isRunOrSlotWatched(transition.runId, transition.slotId) },
+    );
   });
 }
 

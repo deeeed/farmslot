@@ -1,4 +1,6 @@
-import type { PendingDecision } from '@farmslot/protocol';
+import type { NotificationCategory, PendingDecision } from '@farmslot/protocol';
+
+export const MAX_RECENT_ACTIVITY = 25;
 
 export interface TrayItem {
   id: string;
@@ -11,17 +13,41 @@ export interface TrayItem {
   view?: 'update';
   retry?: () => void;
 }
+
+export interface ActivityItem {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  route: string;
+  createdAt: number;
+  read: boolean;
+  openCopilotOverlay?: boolean;
+}
+
+export interface ActivityEventInput {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  route: string;
+  createdAt?: number;
+  read?: boolean;
+  openCopilotOverlay?: boolean;
+}
+
 type DecisionNotice = Pick<
   PendingDecision,
   'id' | 'type' | 'title' | 'description' | 'slotId' | 'runMeta'
 >;
 
-/** Current conditions only. No persistence, timers or command dispatch. */
+/** Current conditions plus a bounded Recent Activity ring buffer. No persistence or timers. */
 export class NotificationTrayModel {
   private owner?: string;
   private sources = new Map<object | string, TrayItem[]>();
   private decisionKeys = new Set<string>();
   private decisionsReady = false;
+  private activityBuffer: ActivityItem[] = [];
   private listeners = new Set<() => void>();
   constructor(private readonly alert: (item: TrayItem) => void) {}
   subscribe = (listener: () => void): (() => void) => {
@@ -34,6 +60,7 @@ export class NotificationTrayModel {
     this.sources.clear();
     this.decisionKeys.clear();
     this.decisionsReady = false;
+    this.activityBuffer = [];
     this.changed();
   }
   set(source: object | string, owner: string | undefined, items: TrayItem[]): void {
@@ -80,6 +107,54 @@ export class NotificationTrayModel {
       this.decisionKeys = new Set(grouped.keys());
     }
     this.set('decisions', owner, [...grouped.values()]);
+  }
+  pushActivity(owner: string | undefined, event: ActivityEventInput): boolean {
+    if (!owner || owner !== this.owner) return false;
+    if (this.activityBuffer.some((item) => item.id === event.id)) return false;
+    const item: ActivityItem = {
+      id: event.id,
+      category: event.category,
+      title: event.title,
+      body: event.body,
+      route: event.route,
+      createdAt: event.createdAt ?? Date.now(),
+      read: event.read ?? false,
+      ...(event.openCopilotOverlay ? { openCopilotOverlay: true } : {}),
+    };
+    this.activityBuffer = [item, ...this.activityBuffer].slice(0, MAX_RECENT_ACTIVITY);
+    this.changed();
+    return true;
+  }
+  markActivityRead(id: string): void {
+    let updated = false;
+    this.activityBuffer = this.activityBuffer.map((item) => {
+      if (item.id !== id || item.read) return item;
+      updated = true;
+      return { ...item, read: true };
+    });
+    if (updated) this.changed();
+  }
+  markAllRead(): void {
+    if (!this.activityBuffer.some((item) => !item.read)) return;
+    this.activityBuffer = this.activityBuffer.map((item) =>
+      item.read ? item : { ...item, read: true },
+    );
+    this.changed();
+  }
+  clearActivity(): void {
+    if (this.activityBuffer.length === 0) return;
+    this.activityBuffer = [];
+    this.changed();
+  }
+  get activity(): readonly ActivityItem[] {
+    return [...this.activityBuffer];
+  }
+  get unreadCount(): number {
+    let count = 0;
+    for (const item of this.activityBuffer) {
+      if (!item.read) count += 1;
+    }
+    return count;
   }
   get items(): TrayItem[] {
     const items = new Map<string, TrayItem>();

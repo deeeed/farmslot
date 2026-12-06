@@ -23,6 +23,7 @@ export * from './integrations/pr-rule-predicates.js';
 export * from './integrations/pr-workflow-defaults.js';
 export * from './interactive-cards.js';
 export * from './markdown-fence.js';
+export * from './notification-prefs.js';
 export * from './pairing/index.js';
 export * from './peer-versions.js';
 export * from './person-session-client.js';

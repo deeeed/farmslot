@@ -46,6 +46,7 @@ import {
 import { FeaturesSettingsSection } from '../../features/settings/components/FeaturesSettingsSection';
 import { GatewayPairingScanner } from '../../features/settings/components/GatewayPairingScanner';
 import { GatewaySettingsSheetBody } from '../../features/settings/components/GatewaySettingsSheetBody';
+import { NotificationsSettingsSection } from '../../features/settings/components/NotificationsSettingsSection';
 import { SystemSettingsSheetBody } from '../../features/settings/components/SystemSettingsSheetBody';
 import { VoiceSettingsSheetBody } from '../../features/settings/components/VoiceSettingsSheetBody';
 import {
@@ -90,7 +91,6 @@ import {
   profilesSharingPersonLogin,
   readGatewayProfilePersonSession,
 } from '../../lib/gateway-profiles';
-import { triggerSelectionHaptic } from '../../lib/haptics';
 import { buildManualWhatsNewPayload } from '../../lib/release-notes';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
@@ -111,7 +111,6 @@ import {
   type VoiceCopilotRuntimeState,
 } from '../../lib/voice-copilot';
 import { formatUpdateBannerSubtitle } from '../../store/app-updates-model';
-import { useAttentionPrefsStore } from '../../store/attention-prefs';
 import { useConnectionStore } from '../../store/connection';
 import { type TmuxPrefixOption, useTerminalPrefsStore } from '../../store/terminal-prefs';
 
@@ -180,12 +179,6 @@ function SettingsScreen() {
 
   const tmuxPrefix = useTerminalPrefsStore((s) => s.tmuxPrefix);
   const setTmuxPrefix = useTerminalPrefsStore((s) => s.setTmuxPrefix);
-  const attentionEnabled = useAttentionPrefsStore((s) => s.enabled);
-  const attentionSound = useAttentionPrefsStore((s) => s.sound);
-  const attentionHaptics = useAttentionPrefsStore((s) => s.haptics);
-  const setAttentionEnabled = useAttentionPrefsStore((s) => s.setEnabled);
-  const setAttentionSound = useAttentionPrefsStore((s) => s.setSound);
-  const setAttentionHaptics = useAttentionPrefsStore((s) => s.setHaptics);
 
   const activeProfile = useMemo(
     () => profiles.find((profile) => profile.id === activeProfileId),
@@ -1025,50 +1018,9 @@ function SettingsScreen() {
           }}
         />
 
-        <SettingsRowGroup title="Daily Preferences">
-          <SettingsInlineBlock
-            icon="notifications-outline"
-            iconColor={colors.statusWarn}
-            title="Attention Alerts"
-            subtitle="Alert when a decision or monitor needs operator action"
-          >
-            <View style={styles.chipRow}>
-              {[
-                { label: 'Enabled', active: attentionEnabled, toggle: setAttentionEnabled },
-                { label: 'Sound', active: attentionSound, toggle: setAttentionSound },
-                { label: 'Haptics', active: attentionHaptics, toggle: setAttentionHaptics },
-              ].map((preference) => {
-                const disabled = preference.label !== 'Enabled' && !attentionEnabled;
-                return (
-                  <Pressable
-                    key={preference.label}
-                    style={[
-                      styles.prefChip,
-                      preference.active && styles.prefChipActive,
-                      disabled && styles.disabledButton,
-                    ]}
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      preference.toggle(!preference.active);
-                    }}
-                    disabled={disabled}
-                    accessibilityRole="switch"
-                    accessibilityState={{
-                      checked: preference.active,
-                      disabled,
-                    }}
-                  >
-                    <Text
-                      style={[styles.prefChipText, preference.active && styles.prefChipTextActive]}
-                    >
-                      {preference.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </SettingsInlineBlock>
+        <NotificationsSettingsSection />
 
+        <SettingsRowGroup title="Daily Preferences">
           {!isStoreScreenshotMode ? (
             <SettingsInlineBlock
               icon="mic-outline"
@@ -1451,32 +1403,6 @@ const styles = StyleSheet.create({
   requiredSetupButtonText: {
     color: colors.bgBase,
     fontSize: fonts.sizeSm,
-    fontWeight: '800',
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  prefChip: {
-    backgroundColor: colors.bgSurface,
-    borderColor: colors.borderSubtle,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md + 2,
-    paddingVertical: spacing.sm,
-  },
-  prefChipActive: {
-    backgroundColor: colors.accent + '24',
-    borderColor: colors.accent,
-  },
-  prefChipText: {
-    color: colors.textSecondary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '700',
-  },
-  prefChipTextActive: {
-    color: colors.accent,
     fontWeight: '800',
   },
   miniBadge: {

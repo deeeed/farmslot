@@ -677,5 +677,71 @@ export function renderConfigPanelStyles() {
       padding: ${spacing.sm} 0;
       margin-bottom: ${spacing.sm};
     }
+
+    config-panel .cp-notif-actions {
+      display: flex;
+      align-items: center;
+      gap: ${spacing.sm};
+      flex-wrap: wrap;
+    }
+
+    config-panel .cp-notif-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: ${fonts.sizeXs};
+      font-weight: 600;
+    }
+
+    config-panel .cp-notif-pill--ok {
+      color: ${colors.statusOk};
+      background: ${colors.statusOk}1f;
+      border: 1px solid ${colors.statusOk}55;
+    }
+
+    config-panel .cp-notif-pill--warn {
+      color: ${colors.statusWarn};
+      background: ${colors.statusWarn}1f;
+      border: 1px solid ${colors.statusWarn}55;
+    }
+
+    config-panel .cp-notif-pill--fail {
+      color: ${colors.statusFail};
+      background: ${colors.statusFail}1f;
+      border: 1px solid ${colors.statusFail}55;
+    }
+
+    config-panel .cp-btn-sm {
+      padding: 4px 10px;
+      border-radius: ${radii.sm};
+      border: 1px solid ${colors.bgCardHover};
+      background: ${colors.bgInput};
+      color: ${colors.textPrimary};
+      font-family: ${fonts.mono};
+      font-size: ${fonts.sizeXs};
+      cursor: pointer;
+    }
+
+    config-panel .cp-btn-sm:hover {
+      border-color: ${colors.accent};
+      color: ${colors.accent};
+    }
+
+    config-panel .cp-btn-sm--accent {
+      border-color: ${colors.accent};
+      background: ${colors.accent}22;
+      color: ${colors.accent};
+    }
+
+    config-panel .cp-notif-group-label {
+      margin-top: ${spacing.sm};
+      padding-top: ${spacing.sm};
+      border-top: 1px solid ${colors.bgCardHover};
+      font-size: ${fonts.sizeXs};
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: ${colors.textMuted};
+    }
   </style>`;
 }
