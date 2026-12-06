@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { test } from 'node:test';
 
 import { PipelineSteps } from '@farmslot/protocol';
 
+import { registerRunEngineMethodPorts } from './method-ports.js';
+
 const killed: string[] = [];
 
-mock.module('../methods/slot/release.js', {
-  namedExports: {
-    killSlotAgents: async (slotId: string) => {
-      killed.push(slotId);
-    },
+registerRunEngineMethodPorts({
+  killSlotAgents: async (slotId: string) => {
+    killed.push(slotId);
   },
 });
 

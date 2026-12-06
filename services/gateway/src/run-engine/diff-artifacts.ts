@@ -42,7 +42,7 @@ import {
   fetchPRDiffFiles,
   type GitHubPrDiffOptions,
 } from '../external/github.js';
-import { remoteBranchRefspec } from '../methods/slot/slot-tracking.js';
+import { remoteBranchRefspec } from '../prepare/slot-tracking.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
 import { getRunWithArchived } from '../runs/store.js';
 

@@ -16,9 +16,9 @@ import {
 } from '@farmslot/protocol';
 
 import { loadProjectVars, loadSlotVars, type ProjectVars, type SlotVars } from '../core/config.js';
-import { getRuntimeCapabilityRegistry } from '../methods/runtime-capabilities.js';
 import { getRun } from '../runs/store.js';
 import { sameCapabilityParameters } from '../runtime-capabilities/parameters.js';
+import { getRuntimeCapabilityRegistry } from '../runtime-capabilities/registry-handle.js';
 import {
   projectUsesExecutionTemplateCatalog,
   readConfiguredExecutionTemplateSnapshot,

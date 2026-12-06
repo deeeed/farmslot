@@ -122,10 +122,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/methods/dispatch/branch-checkout.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/methods/dispatch/worktree-baseline.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
@@ -187,10 +183,6 @@
     },
     {
       "key": "services/gateway/src/methods/slot/prepare-command.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
-      "key": "services/gateway/src/methods/slot/slot-tracking.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },
     {

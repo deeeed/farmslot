@@ -52,7 +52,7 @@ const state = await import('../core/state.js');
 const execution = await import('../core/exec.js');
 const runtimeScript = await import('../tasks/agent-runtime-script.js');
 const store = await import('../runs/store.js');
-const capabilities = await import('../methods/runtime-capabilities.js');
+const capabilities = await import('../runtime-capabilities/registry-handle.js');
 const preflight = await import('./worker-preflight.js');
 const { RUNNER_OBSERVABILITY_BUNDLE_HASH } = await import('../runners/runner-observability.js');
 let legacySourceReceipt = false;
@@ -135,7 +135,7 @@ mock.module('../runs/store.js', {
     },
   },
 });
-mock.module('../methods/runtime-capabilities.js', {
+mock.module('../runtime-capabilities/registry-handle.js', {
   namedExports: { ...capabilities, runtimeCapabilityStatus: async () => ({ leases: [] }) },
 });
 mock.module('./worker-preflight.js', {

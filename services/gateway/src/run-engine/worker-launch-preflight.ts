@@ -26,12 +26,12 @@ import { applyProjectCommandEnv, withMachineEnv } from '../core/project-env.js';
 import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { runtimeCapabilityStatus } from '../methods/runtime-capabilities.js';
 import { wrapWorkerShellCommand } from '../runners/launch-command.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { getRunnerDefinition } from '../runners/registry.js';
 import { RUNNER_OBSERVABILITY_BUNDLE_HASH } from '../runners/runner-observability.js';
 import { getRun, updateRunStep } from '../runs/store.js';
+import { runtimeCapabilityStatus } from '../runtime-capabilities/registry-handle.js';
 import { verifyExecutionSources } from '../sources/runtime.js';
 import { agentRuntimeScriptForSlot } from '../tasks/agent-runtime-script.js';
 

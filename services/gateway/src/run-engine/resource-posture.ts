@@ -16,7 +16,6 @@ import {
   type RuntimePostureApplyResult,
 } from '@farmslot/protocol';
 
-import { getRunResourcePostureReconciler } from '../methods/runtime-posture.js';
 import { getRun, updateRun } from '../runs/store.js';
 import {
   CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,
@@ -29,6 +28,7 @@ import {
   shouldRetainWarmInfraForSameProject,
   type WarmInfraAffinityInput,
 } from '../runtime-capabilities/posture.js';
+import { getRunResourcePostureReconciler } from '../runtime-capabilities/posture-runtime.js';
 
 export {
   CONSTRAINED_MACHINE_MAX_ACTIVE_SLOTS,

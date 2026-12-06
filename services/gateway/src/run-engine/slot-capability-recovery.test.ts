@@ -55,9 +55,9 @@ mock.module('../sources/runtime.js', {
     },
   },
 });
-const capabilities = await import('../methods/runtime-capabilities.js');
+const capabilities = await import('../runtime-capabilities/registry-handle.js');
 let readError: Error | undefined;
-mock.module('../methods/runtime-capabilities.js', {
+mock.module('../runtime-capabilities/registry-handle.js', {
   namedExports: {
     ...capabilities,
     runtimeCapabilityList: async ({ slotId }: { slotId: string }) => {

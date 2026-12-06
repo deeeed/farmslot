@@ -6,9 +6,9 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { killSlotAgents } from '../methods/slot/release.js';
 import { listRuns } from '../runs/store.js';
 
+import { getRunEngineMethodPort } from './method-ports.js';
 import { requiresPublicationApproval } from './publication-policy.js';
 
 export { isGateParkInFlightOrFreed, isSlotFreedByPark };
@@ -105,5 +105,5 @@ export async function teardownGateHeldAgentsIfNeeded(run: Run): Promise<void> {
   if (!shouldTeardownGateHeldAgents(run)) return;
   const slotId = run.slotId;
   if (!slotId) return;
-  await killSlotAgents(slotId, run.id);
+  await getRunEngineMethodPort('killSlotAgents')(slotId, run.id);
 }

@@ -143,6 +143,7 @@ import {
 import { initRuntimePosture } from './methods/runtime-posture.js';
 import { reconcileStalePrepareLocks } from './methods/slot.js';
 import { isUiBundleRoute, serveStaticUi, serveUiBundleRoute } from './methods/static-ui.js';
+import { wireGatewayDomainPorts } from './methods/wire-domain-ports.js';
 import { startMonitor } from './observability/fleet-monitor.js';
 import { measureGatewayHttpRequest, recordGatewayHttpRoute } from './observability/performance.js';
 import { servePerformanceMetrics } from './observability/performance-http.js';
@@ -572,12 +573,11 @@ async function main(): Promise<void> {
     missingFile || !cached || cached.slots.length === 0 || staleFile || dueFile;
 
   // Initialize the engine and monitor after run ownership has been restored.
+  wireGatewayDomainPorts();
   initRunEngine(observedBroadcast, settledBroadcast);
   initRunMonitor(observedBroadcast);
-  {
-    const { setFileTransferBroadcast } = await import('./core/file-transfer.js');
-    setFileTransferBroadcast(observedBroadcast);
-  }
+  const { setFileTransferBroadcast } = await import('./core/file-transfer.js');
+  setFileTransferBroadcast(observedBroadcast);
   initRunCompletion(observedBroadcast);
   initImprovementEngine(observedBroadcast);
   initPrLinkage(observedBroadcast);

@@ -756,8 +756,7 @@ export async function handleCollisionDecision(
       status: 'cancelled',
       completedAt: new Date().toISOString(),
     });
-    // Lazy import breaks the run-engine ↔ methods/run circular dep.
-    const { runCreate } = await import('../methods/run.js');
+    const { runCreate } = await import('./method-ports.js');
     // Omit branch so applyComparisonBranchPolicy derives one for the collision-suffixed
     // variant. Carrying current.branch breaks when the variant gains a -collision- suffix.
     let successor;

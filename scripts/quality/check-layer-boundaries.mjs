@@ -26,8 +26,11 @@ export const RULES = {
 
 const HARD_FAIL_RULES = new Set([RULES.PROTOCOL_PURE]);
 const SCOPE_DIRS = [
+  'services/gateway/src/dispatch',
   'services/gateway/src/machine-parking',
+  'services/gateway/src/prepare',
   'services/gateway/src/run-engine',
+  'services/gateway/src/runtime-capabilities',
   'apps/companion/src/app',
   'apps/command-center/ui/src/components',
   'packages/protocol/src',
@@ -178,8 +181,11 @@ function isStandaloneValueIdentifier(node) {
 
 export function scanFileForBoundaryViolations(file, source) {
   const isGatewayDomain =
+    file.startsWith('services/gateway/src/dispatch/') ||
     file.startsWith('services/gateway/src/machine-parking/') ||
-    file.startsWith('services/gateway/src/run-engine/');
+    file.startsWith('services/gateway/src/prepare/') ||
+    file.startsWith('services/gateway/src/run-engine/') ||
+    file.startsWith('services/gateway/src/runtime-capabilities/');
   const isCompanionRoute = file.startsWith('apps/companion/src/app/');
   const isCcComponent = file.startsWith('apps/command-center/ui/src/components/');
   const isProtocol = file.startsWith('packages/protocol/src/');

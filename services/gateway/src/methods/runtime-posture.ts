@@ -1,12 +1,10 @@
 /**
- * Production wiring for the ADR-054 posture reconciler and its three RPCs.
+ * RPC handlers and wire validation for the ADR-054 posture reconciler.
  *
- * The reconciler itself is dependency-injected and project-agnostic; this module
- * is the only place that binds it to the live registry, run store, fleet, and
- * machine parking service.
+ * The reconciler singleton lives in `runtime-capabilities/posture-runtime.ts`
+ * so domain layers never import `methods/runtime-posture.ts`.
  */
 import {
-  Events,
   isGateParkInFlightOrFreed,
   isResourcePosture,
   isResourcePostureGateChoice,
@@ -22,74 +20,14 @@ import {
   type RuntimePostureStatusResult,
 } from '@farmslot/protocol';
 
-import {
-  countProjectActiveSlotsOnMachine,
-  hasQueuedSameProjectWork,
-} from '../backlog/dispatch-queue.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { assertTargetInInventory } from '../fleet/device-inventory.js';
-import { readMachinePressure } from '../fleet/pressure-read.js';
-import { loadFleetStatus } from '../fleet/state.js';
-import { machineParkingService } from '../machine-parking/service.js';
-import { getRun, updateRun } from '../runs/store.js';
-import { RunResourcePostureReconciler } from '../runtime-capabilities/posture.js';
+import { getRun } from '../runs/store.js';
+import {
+  getRunResourcePostureReconciler,
+  initRuntimePosture,
+} from '../runtime-capabilities/posture-runtime.js';
 
-import { getRuntimeCapabilityRegistry } from './runtime-capabilities.js';
-
-type BroadcastFn = (event: string, payload: unknown) => void;
-
-let broadcastFn: BroadcastFn | null = null;
-
-export function initRuntimePosture(broadcast: BroadcastFn): void {
-  broadcastFn = broadcast;
-}
-
-const reconciler = new RunResourcePostureReconciler({
-  getRun,
-  updateRun,
-  capabilityStatus: (slotId) => getRuntimeCapabilityRegistry().status({ slotId }),
-  acquireCapabilities: (params) => getRuntimeCapabilityRegistry().acquireBatch(params),
-  enqueueScopedClaimWaiter: (params) =>
-    getRuntimeCapabilityRegistry().enqueueScopedClaimWaiter(params),
-  assertTargetInInventory: (slotId, parameters) =>
-    assertTargetInInventory(slotId, parameters, {
-      onUnreadable: (reason) =>
-        console.warn(`[runtime-posture] re-target for ${slotId} not pre-checked: ${reason}`),
-    }),
-  releaseForPosture: (slotId, dispositions) =>
-    getRuntimeCapabilityRegistry().releaseForPosture(slotId, dispositions),
-  stopWarmProviders: (slotId, capabilityIds, ownerRunId) =>
-    getRuntimeCapabilityRegistry().stopWarmProviders(slotId, capabilityIds, ownerRunId),
-  releaseRunTerminal: (slotId, ownerRunId, familyId) =>
-    getRuntimeCapabilityRegistry().releaseRunTerminal(slotId, ownerRunId, familyId),
-  machineForSlot: async (slotId) => {
-    const fleet = await loadFleetStatus();
-    return fleet.slots.find((candidate) => candidate.slot === slotId)?.machine ?? null;
-  },
-  projectActiveSlotCountForSlot: async (slotId, project) => {
-    const fleet = await loadFleetStatus();
-    const slot = fleet.slots.find((candidate) => candidate.slot === slotId);
-    if (!slot) return undefined;
-    const count = countProjectActiveSlotsOnMachine(fleet.slots, project, slot.machine);
-    return count > 0 ? count : undefined;
-  },
-  hasQueuedSameProjectWork: (project, machine, excludeRunId) =>
-    hasQueuedSameProjectWork(project, machine, excludeRunId),
-  pressureForMachine: async (machine) => {
-    try {
-      return await readMachinePressure(machine);
-    } catch {
-      return undefined;
-    }
-  },
-  parkPreview: (params) => machineParkingService.preview(params),
-  parkExecute: (params) => machineParkingService.execute(params),
-  onRunUpdated: (run) => broadcastFn?.(Events.RUN_UPDATED, { run }),
-});
-
-export function getRunResourcePostureReconciler(): RunResourcePostureReconciler {
-  return reconciler;
-}
+export { getRunResourcePostureReconciler, initRuntimePosture };
 
 /**
  * Wire-level guard. The reconciler already turns an unknown run into a typed
@@ -148,14 +86,14 @@ function assertPostureRequest(params: RuntimePosturePreviewParams): void {
 export async function runtimePostureStatus(
   params: RuntimePostureStatusParams,
 ): Promise<RuntimePostureStatusResult> {
-  return reconciler.status(requireRunId(params.runId));
+  return getRunResourcePostureReconciler().status(requireRunId(params.runId));
 }
 
 export async function runtimePosturePreview(
   params: RuntimePosturePreviewParams,
 ): Promise<RuntimePosturePreviewResult> {
   assertPostureRequest(params);
-  return reconciler.preview(params);
+  return getRunResourcePostureReconciler().preview(params);
 }
 
 export async function runtimePostureApply(
@@ -172,7 +110,7 @@ export async function runtimePostureApply(
   // `parked` request would otherwise pass this check before parking and execute
   // after it.
   assertPostureApplyNotGateParked(params);
-  return reconciler.apply({
+  return getRunResourcePostureReconciler().apply({
     ...params,
     assertAdmissible: () => assertPostureApplyNotGateParked(params),
   });

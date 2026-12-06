@@ -42,7 +42,7 @@ globalThis.__coherenceGenerationFault = (run) => {
 };
 const faults = [
   [
-    'machine-parking/service.ts',
+    'machine-parking/default-deps.ts',
     /claimSlotOwnership: async \(run, slotId\) => \{/,
     '$& globalThis.__coherenceParkOccupancy(run, slotId);',
   ],

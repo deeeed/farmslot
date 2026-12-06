@@ -15,9 +15,6 @@ import {
   normalizeFlowType,
   PipelineSteps,
   pipelineStepsForRun,
-  type PressureAdmissionDecision,
-  type PressureAdmissionReference,
-  type PressureAdmissionRejected,
   type PressureOverrideAudit,
   primaryRoleForFlow,
   type ReviewSessionTrace,
@@ -65,6 +62,11 @@ import {
   resolveRemoteLaunchCommand,
   writeTmuxLaunchScript,
 } from '../../core/tmux-launch-script.js';
+import {
+  consumedPressureAdmissionRef,
+  type ExecutePressureOutcome,
+  resolveExecutePressureOutcome,
+} from '../../dispatch/execute-pressure.js';
 import { auditBlindTrialTask, verifyBlindTrialForDispatch } from '../../evals/blind-trial.js';
 import { usesNodeLink } from '../../fleet/node-link-policy.js';
 import { ensureRunRuntimeReady } from '../../fleet/runtime-ready.js';
@@ -843,176 +845,7 @@ async function optionalFirstWindowTarget(
   return firstIdx ? `${session}:${firstIdx}` : null;
 }
 
-export interface ExecutePressureOutcome {
-  /** Set when the dispatch must fail with this backend-owned decision. */
-  rejection: PressureAdmissionRejected | null;
-  /** Set when a valid current one-shot override admits exactly this dispatch. */
-  acceptedOverride: PressureOverrideAudit | null;
-}
-
-/**
- * Pure execute-boundary composition of the freshly recomputed admission
- * decision with the run's stored override audit and preview identity:
- *  - a rejected decision fails the dispatch (an override bound to a different
- *    machine reports PRESSURE_OVERRIDE_MISMATCH);
- *  - an admitted non-override decision whose machine/generation no longer
- *    matches the client-forwarded preview identity fails with
- *    PRESSURE_PREVIEW_STALE, embedding the FRESH evidence to refresh against;
- *  - an accepted override (already validated against the current generation
- *    by the policy) is surfaced for audit persistence.
- */
-export function resolveExecutePressureOutcome(input: {
-  machine: string;
-  decision: PressureAdmissionDecision | undefined;
-  storedOverride?: PressureOverrideAudit;
-  admissionRef?: PressureAdmissionReference;
-  /**
-   * Identity of the current DISPATCH engine attempt. A stored override that
-   * was already consumed by a DIFFERENT attempt rejects with
-   * PRESSURE_OVERRIDE_CONSUMED; the same attempt stays idempotent so a
-   * provider retry inside one attempt does not double-spend the override.
-   * Callers without an attempt context (engine pre-claim binds) omit it, so a
-   * consumed override always rejects there.
-   */
-  attemptKey?: string;
-}): ExecutePressureOutcome {
-  const { machine, storedOverride, admissionRef } = input;
-  let decision = input.decision;
-  // Last guard before launch: a missing decision is never an admission. The
-  // capture helper always returns an entry per requested machine, but this
-  // pure boundary must fail closed on its own.
-  if (!decision) {
-    return {
-      rejection: {
-        outcome: 'rejected',
-        machine,
-        state: 'unavailable',
-        code: 'PRESSURE_EVIDENCE_UNAVAILABLE',
-        reason: `No pressure admission decision was produced for machine ${machine}; dispatch fails closed.`,
-        causes: [],
-        evidence: {
-          machine,
-          generation: null,
-          evaluatedAt: new Date().toISOString(),
-          samples: [],
-          consecutiveCriticalSamples: 0,
-          requiredConsecutiveCriticalSamples: 0,
-          staleAfterMs: 0,
-          latestSampleAt: null,
-        },
-        overridable: false,
-      },
-      acceptedOverride: null,
-    };
-  }
-  if (
-    decision?.outcome === 'rejected' &&
-    decision.overridable &&
-    storedOverride &&
-    storedOverride.machine !== machine
-  ) {
-    decision = {
-      ...decision,
-      code: 'PRESSURE_OVERRIDE_MISMATCH',
-      reason: `Override is bound to machine ${storedOverride.machine} but the dispatch targets ${machine}; submit a fresh override for this machine. ${decision.reason}`,
-    };
-  }
-  if (decision?.outcome === 'rejected') {
-    return { rejection: decision, acceptedOverride: null };
-  }
-  // Guard enabled: an override bound to a DIFFERENT machine rejects even when
-  // the selected machine's own decision is green. A misdirected override is
-  // operator intent that must not silently evaporate. The disabled kill
-  // switch (the deliberate global bypass) ignores it.
-  if (
-    decision?.outcome === 'admitted' &&
-    decision.state !== 'disabled' &&
-    storedOverride &&
-    storedOverride.machine !== machine
-  ) {
-    return {
-      rejection: {
-        outcome: 'rejected',
-        machine,
-        state: 'stale',
-        code: 'PRESSURE_OVERRIDE_MISMATCH',
-        reason: `Override is bound to machine ${storedOverride.machine} but the dispatch targets ${machine}; drop the override or submit one for this machine.`,
-        causes: [],
-        evidence: decision.evidence,
-        overridable: false,
-      },
-      acceptedOverride: null,
-    };
-  }
-  // One-shot consumption: while the pressure guard is enabled, an override
-  // spent by another DISPATCH attempt can never admit again, even if pressure
-  // has receded or the generation happens to still match. Keep this before the
-  // decision-state branch so replay cannot become green and silently bypass
-  // the authorization record. The global disabled state remains the explicit
-  // bypass for every pressure-only rejection.
-  if (
-    decision?.outcome === 'admitted' &&
-    decision.state !== 'disabled' &&
-    storedOverride?.consumed &&
-    storedOverride.consumed.attemptKey !== input.attemptKey
-  ) {
-    return {
-      rejection: {
-        outcome: 'rejected',
-        machine,
-        state: 'sustained-critical',
-        code: 'PRESSURE_OVERRIDE_CONSUMED',
-        reason: `Override for ${machine} was already consumed at ${storedOverride.consumed.consumedAt} by dispatch attempt ${storedOverride.consumed.attemptKey}; submit a fresh override for this dispatch.`,
-        causes: [],
-        evidence: decision.evidence,
-        overridable: true,
-      },
-      acceptedOverride: null,
-    };
-  }
-  if (
-    decision?.outcome === 'admitted' &&
-    decision.state !== 'override' &&
-    // Kill switch off: no preview identity to enforce. A ref recorded while
-    // admission was enabled must not turn into a stale rejection.
-    decision.state !== 'disabled' &&
-    admissionRef &&
-    // FIND_SLOT validated and consumed the ref before claiming the slot; a
-    // long PREPARE afterwards must not fail green-to-green here. Only an
-    // UNconsumed ref (a path that skipped FIND_SLOT validation) is enforced
-    // The fresh recompute above still rejects genuinely unsafe pressure.
-    !admissionRef.consumedAt &&
-    (admissionRef.machine !== machine ||
-      admissionRef.pressureGeneration !== decision.evidence.generation)
-  ) {
-    return {
-      rejection: {
-        outcome: 'rejected',
-        machine,
-        state: 'stale',
-        code: 'PRESSURE_PREVIEW_STALE',
-        reason: `Dispatch was previewed against pressure generation ${admissionRef.pressureGeneration} on ${admissionRef.machine}, but ${machine} is now at ${decision.evidence.generation ?? 'none'}; refresh the preview and dispatch against the fresh decision.`,
-        causes: [],
-        evidence: decision.evidence,
-        overridable: false,
-      },
-      acceptedOverride: null,
-    };
-  }
-  if (decision?.outcome === 'admitted' && decision.state === 'override' && decision.override) {
-    return { rejection: null, acceptedOverride: decision.override };
-  }
-  return { rejection: null, acceptedOverride: null };
-}
-
-/** Gateway-side consumption stamp for a validated preview identity. FIND_SLOT
- * applies this after its pre-claim admission passes; already-consumed refs
- * pass through unchanged so a retry cannot re-stamp a newer time. */
-export function consumedPressureAdmissionRef(
-  ref: PressureAdmissionReference,
-): PressureAdmissionReference {
-  return ref.consumedAt ? ref : { ...ref, consumedAt: new Date().toISOString() };
-}
+export { consumedPressureAdmissionRef, type ExecutePressureOutcome, resolveExecutePressureOutcome };
 
 export interface DispatchPressureGateDeps {
   /** In-memory lightweight capture; injectable so integration tests can prove

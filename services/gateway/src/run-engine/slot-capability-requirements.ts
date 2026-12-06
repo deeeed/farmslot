@@ -16,7 +16,7 @@ import type { SourceSlotPlans } from '../sources/slot-planning.js';
 export type SlotCapabilityCatalogs = ReadonlyMap<string, readonly RuntimeCapabilityCatalogEntry[]>;
 
 async function listSlotCapabilities(slotId: string): Promise<RuntimeCapabilityListResult> {
-  const { runtimeCapabilityList } = await import('../methods/runtime-capabilities.js');
+  const { runtimeCapabilityList } = await import('../runtime-capabilities/registry-handle.js');
   return runtimeCapabilityList({ slotId });
 }
 

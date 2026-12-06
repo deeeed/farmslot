@@ -12,17 +12,15 @@ import { loadSlotVars, resolveProjectRuntimeDir, type SlotVars } from '../core/c
 import { execArgvOnSlot, execOnSlot, isLocal } from '../core/exec.js';
 import { claimSlotStatusIf, nextSlotEpoch, readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
-import { prepareBlindTrialGit } from '../evals/blind-trial.js';
-import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
-import { toPortableSkillsSourceOverride } from '../host-services/skills-source-override.js';
-import { dispatchExecute, nudgeDispatch, warmSessionHandoffDispatch } from '../methods/dispatch.js';
 import {
   PARENT_HOLD_CLAIM_FIELDS,
   parentHoldForWarmChild,
   slotClaimBlockedByRelease,
-} from '../methods/dispatch/slot-scoring.js';
-import { slotPrepare } from '../methods/slot.js';
-import { parseJsonObject } from '../methods/slot/pinned-prepare.js';
+} from '../dispatch/slot-scoring.js';
+import { prepareBlindTrialGit } from '../evals/blind-trial.js';
+import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
+import { toPortableSkillsSourceOverride } from '../host-services/skills-source-override.js';
+import { parseJsonObject } from '../prepare/pinned-prepare.js';
 import { PINNED_SKIP_PREPARE_REFUSAL } from '../projects/pinned-prepare-policy.js';
 import { ensureFrozenQaSource } from '../qa/frozen-source.js';
 import {
@@ -62,6 +60,7 @@ import { prepareConfiguredRunCapabilities } from './declared-capabilities.js';
 import { RETAINED_SESSION_HANDOFF_HOLD } from './errors.js';
 import { executeEvalHarnessLifecycle } from './eval-harness-lifecycle.js';
 import { foreignTaskDirRefusal } from './foreign-task-dir.js';
+import * as methodPorts from './method-ports.js';
 import {
   isObservedBuildRun,
   observedBuildFiles,
@@ -553,11 +552,11 @@ export async function executePrepareStep(
     );
   }
   activeMonitors.set(runId, prepareController);
-  let selectedPrepareProfile: import('../methods/slot/shared.js').SlotPrepareResult['profile'];
+  let selectedPrepareProfile: import('../prepare/shared.js').SlotPrepareResult['profile'];
   let lockfilesRewritten: string[] | undefined;
   let keptBranches: string[] | undefined;
   try {
-    const prepareResult = await slotPrepare(
+    const prepareResult = await methodPorts.slotPrepare(
       {
         slotId: current.slotId,
         branch: current.branch || undefined,
@@ -919,7 +918,7 @@ export async function executeDispatchStep(
     } else {
       const collector = createSubStepCollector();
       const dispatchStart = Date.now();
-      const result = await warmSessionHandoffDispatch(
+      const result = await methodPorts.warmSessionHandoffDispatch(
         {
           slotId: current.slotId,
           taskFile: current.taskFile,
@@ -1025,7 +1024,7 @@ export async function executeDispatchStep(
         },
       };
     }
-    const result = await nudgeDispatch(
+    const result = await methodPorts.nudgeDispatch(
       {
         slotId: current.slotId,
         taskFile: current.taskFile,
@@ -1109,7 +1108,7 @@ export async function executeDispatchStep(
   const triedLabels: string[] = [];
   let rebindDone = false;
   let forcedLabel: string | undefined;
-  let dispatchResult: Awaited<ReturnType<typeof dispatchExecute>>;
+  let dispatchResult: Awaited<ReturnType<typeof methodPorts.dispatchExecute>>;
   const slotVars = supportsBind ? await loadSlotVars(current.slotId) : null;
 
   if (supportsBind && slotVars) {
@@ -1142,7 +1141,7 @@ export async function executeDispatchStep(
   for (;;) {
     if (forcedLabel && !triedLabels.includes(forcedLabel)) triedLabels.push(forcedLabel);
     try {
-      dispatchResult = await dispatchExecute(
+      dispatchResult = await methodPorts.dispatchExecute(
         {
           slotId: current.slotId,
           taskFile: current.taskFile,

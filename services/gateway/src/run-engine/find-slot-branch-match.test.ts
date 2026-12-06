@@ -24,8 +24,9 @@ const store = await import('../runs/store.js');
 const { activePrepareSlots } = await import('../core/native-worker-exclusion.js');
 const fleet = await import('../fleet/state.js');
 const core = await import('../core/index.js');
-const branches = await import('../methods/dispatch/branch-checkout.js');
-const raw = await import('../methods/pr/raw-cache.js');
+const branches = await import('../dispatch/branch-checkout.js');
+const { registerDispatchPrRawReader } = await import('../dispatch/pr-raw-port.js');
+const { registerRunEngineMethodPorts } = await import('./method-ports.js');
 
 // Pool `app` per slot and the project's default app, for the app binding check (F306).
 // The project default is served by the core/index mock below.
@@ -266,54 +267,30 @@ mock.module('../core/index.js', {
     },
   },
 });
-mock.module('../methods/dispatch/branch-checkout.js', {
+mock.module('../dispatch/branch-checkout.js', {
   namedExports: {
     ...branches,
     inspectReleasableBranchHolders: async () => new Set(),
     releaseBranchHolderForSelection: async () => {},
   },
 });
-mock.module('../methods/pr/raw-cache.js', {
-  namedExports: {
-    ...raw,
-    getPRRawData: async (repo: string, number: number) => {
-      assert.equal(repo, 'example-org/terminal');
-      assert.equal(number, 210);
-      return {
-        checksStdout: '',
-        prStateStdout: `OPEN\tfalse\tfalse\tfalse\t${prHead}`,
-        commentsStdout: '',
-        reviewCommentsStdout: '',
-        latestCommitStdout: '',
-        reviewMetaStdout: '',
-        fetchedAt: Date.now(),
-      };
-    },
-  },
+registerDispatchPrRawReader(async (repo: string, number: number) => {
+  assert.equal(repo, 'example-org/terminal');
+  assert.equal(number, 210);
+  return {
+    prStateStdout: `OPEN\tfalse\tfalse\tfalse\t${prHead}`,
+  };
 });
-const scoring = await import('../methods/dispatch/slot-scoring.js');
+const dispatchDomain = await import('../dispatch/index.js');
+const scoring = await import('../dispatch/slot-scoring.js');
 const { automaticSlotLoads, isPinnedSlotSelection } =
-  await import('../methods/dispatch/pressure-admission.js');
+  await import('../dispatch/pressure-admission.js');
 let freshPreview = false;
-mock.module('../methods/dispatch.js', {
+mock.module('../dispatch/index.js', {
   namedExports: {
-    ...scoring,
-    dispatchExecute: () => {
-      throw new Error('unexpected worker dispatch');
-    },
-    nudgeDispatch: () => {
-      throw new Error('unexpected nudge dispatch');
-    },
-    warmSessionHandoffDispatch: () => {
-      throw new Error('unexpected warm dispatch');
-    },
-    resolveDispatchPreviewFromFleet: () => {
-      throw new Error('unexpected dispatch queue');
-    },
-    refreshBranches: async (rows: SlotStatus[]) => {
-      refreshedSlots.push(...rows.map((row) => row.slot));
-    },
-    collectBranchAffinityNudgeCandidates: async () => nudgeCandidates,
+    ...dispatchDomain,
+    inspectReleasableBranchHolders: async () => new Set(),
+    releaseBranchHolderForSelection: async () => {},
     findAffinitySlot: () => affinitySlot ?? null,
     selectBranchAffinityRefreshSlots: () => [],
     capturePressureAdmissionDecisionsLightweight: () => pressureDecisions,
@@ -325,60 +302,72 @@ mock.module('../methods/dispatch.js', {
     },
     resolveExecutePressureOutcome: ({ decision }: { decision?: PressureAdmissionDecision }) => {
       assert.equal(decision?.state, 'disabled');
-      return {};
-    },
-    prepareSlotForFreshReuse: async (id: string) => {
-      assert.equal(run.engineState?.flags?.freshReuse, true);
-      freshTeardowns.push(id);
-    },
-    verifyBranchAffinityNudgeStillEligible: () => {
-      throw new Error('unexpected worker reuse');
+      return { rejection: null, acceptedOverride: null };
     },
     PressureAdmissionRejectedError: class extends Error {},
-    dispatchPreview: async (
-      params: import('@farmslot/protocol').DispatchPreviewParams,
-      options: Parameters<typeof import('../methods/dispatch/preview.js').dispatchPreview>[1],
-    ) => {
-      assert.deepEqual(
-        options?.candidateTemplate,
-        run.engineState?.evalExperiment?.candidateTemplate,
+  },
+});
+registerRunEngineMethodPorts({
+  dispatchExecute: () => {
+    throw new Error('unexpected worker dispatch');
+  },
+  nudgeDispatch: () => {
+    throw new Error('unexpected nudge dispatch');
+  },
+  warmSessionHandoffDispatch: () => {
+    throw new Error('unexpected warm dispatch');
+  },
+  refreshBranches: async (rows: SlotStatus[]) => {
+    refreshedSlots.push(...rows.map((row) => row.slot));
+  },
+  collectBranchAffinityNudgeCandidates: async () => nudgeCandidates,
+  prepareSlotForFreshReuse: async (id: string) => {
+    assert.equal(run.engineState?.flags?.freshReuse, true);
+    freshTeardowns.push(id);
+  },
+  verifyBranchAffinityNudgeStillEligible: () => {
+    throw new Error('unexpected worker reuse');
+  },
+  dispatchPreview: async (params, options) => {
+    assert.deepEqual(
+      options?.candidateTemplate,
+      run.engineState?.evalExperiment?.candidateTemplate,
+    );
+    if (!run.slotId) assert.equal(params.targetBranch, expectedTarget);
+    beforePreview?.();
+    previewPins.push(options?.automaticLoadPinned);
+    if (freshPreview)
+      return resolveDispatchPreviewFromFleet(
+        { ...params, runner: 'codex', model: 'gpt-6.1-sol' },
+        slots,
+        undefined,
+        { pressureDecisions, automaticLoadPinned: options?.automaticLoadPinned },
       );
-      if (!run.slotId) assert.equal(params.targetBranch, expectedTarget);
-      beforePreview?.();
-      previewPins.push(options?.automaticLoadPinned);
-      if (freshPreview)
-        return resolveDispatchPreviewFromFleet(
-          { ...params, runner: 'codex', model: 'gpt-6.1-sol' },
-          slots,
-          undefined,
-          { pressureDecisions, automaticLoadPinned: options?.automaticLoadPinned },
-        );
-      const selected = run.slotId
-        ? slots.find((slot) => slot.slot === run.slotId)
-        : scoring.findBestSlot(slots, project, {
-            ...params,
-            automaticLoads: automaticSlotLoads(
-              pressureDecisions,
-              undefined,
-              options?.automaticLoadPinned ?? isPinnedSlotSelection(params),
-            ),
-          });
-      if (run.slotId && selected) {
-        const blocker = scoring.validateSlotForDispatch(selected, slots, params);
-        if (blocker) throw new Error(`Slot ${selected.slot}: ${blocker}`);
-      }
-      assert.equal(selected?.slot, expectedSlot);
-      return {
-        preview: { slotId: selected!.slot, runner: 'codex', model: 'gpt-6.1-sol' },
-        pressureAdmission: pressureDecisions.get(selected!.machine),
-      };
-    },
+    const selected = run.slotId
+      ? slots.find((slot) => slot.slot === run.slotId)
+      : scoring.findBestSlot(slots, project, {
+          ...params,
+          automaticLoads: automaticSlotLoads(
+            pressureDecisions,
+            undefined,
+            options?.automaticLoadPinned ?? isPinnedSlotSelection(params),
+          ),
+        });
+    if (run.slotId && selected) {
+      const blocker = scoring.validateSlotForDispatch(selected, slots, params);
+      if (blocker) throw new Error(`Slot ${selected.slot}: ${blocker}`);
+    }
+    assert.equal(selected?.slot, expectedSlot);
+    return {
+      preview: { slotId: selected!.slot, runner: 'codex', model: 'gpt-6.1-sol' },
+      pressureAdmission: pressureDecisions.get(selected!.machine),
+    } as import('@farmslot/protocol').DispatchPreviewResult;
   },
 });
 const policy = await import('./dispatch-policy.js');
-const tracking = await import('../methods/slot/slot-tracking.js');
+const tracking = await import('../prepare/slot-tracking.js');
 const { updateSlotStatus: recordSlotStatus } = await import('../core/index.js');
-mock.module('../methods/slot/slot-tracking.js', {
+mock.module('../prepare/slot-tracking.js', {
   namedExports: {
     ...tracking,
     // The re-probe reads the default branch and saves the fresh verdict.
@@ -469,14 +458,16 @@ mock.module('./slot-capability-requirements.js', {
 });
 // The previous run's cleanup, as the held-slot pass retries it.
 let releaseCompleted: ((leaver: Run) => Promise<{ released: boolean }>) | undefined;
+const releaseCompletedMock = async (leaver: Run) => {
+  assert.ok(releaseCompleted, 'unexpected slot release');
+  return releaseCompleted(leaver);
+};
+registerRunEngineMethodPorts({ releaseCompletedRunSlot: releaseCompletedMock });
 const lifecycle = await import('../methods/run/lifecycle-control.js');
 mock.module('../methods/run/lifecycle-control.js', {
   namedExports: {
     ...lifecycle,
-    releaseCompletedRunSlot: async (leaver: Run) => {
-      assert.ok(releaseCompleted, 'unexpected slot release');
-      return releaseCompleted(leaver);
-    },
+    releaseCompletedRunSlot: releaseCompletedMock,
   },
 });
 const { resolveDispatchPreviewFromFleet } = await import('../methods/dispatch/preview.js');

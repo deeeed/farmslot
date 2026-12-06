@@ -5,8 +5,8 @@ import {
   type RunTicketData,
 } from '@farmslot/protocol';
 
+import { normalizeTicketRef } from '../dispatch/ticket-ref.js';
 import { loadProjectConfigs } from '../fleet/state.js';
-import { normalizeTicketRef } from '../methods/dispatch/ticket-ref.js';
 
 type ProjectMismatchCandidate = {
   name: string;

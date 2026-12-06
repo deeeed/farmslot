@@ -45,12 +45,12 @@ import { getProjectField, loadSlotVars } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
+import { writeTextFileOnSlot } from '../dispatch/slot-file-write.js';
 import { findPRNumber, persistRunPrNumber } from '../integrations/pr-linkage.js';
 import {
   invalidateArtifactTextCache,
   invalidateLiveRecipeContextMemo,
 } from '../live-recipe/context.js';
-import { writeTextFileOnSlot } from '../methods/dispatch/slot-file-write.js';
 import { loadRecipeQualityEvaluation } from '../quality/recipe-quality.js';
 import { formatReviewMarkdown } from '../quality/review-artifacts.js';
 import {
