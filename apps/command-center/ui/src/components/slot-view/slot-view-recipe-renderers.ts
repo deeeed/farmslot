@@ -3,6 +3,8 @@ import { html, nothing } from 'lit';
 import type { ArtifactRef, RecipeRunArtifactGroup } from '@farmslot/protocol';
 import { isTerminalRunStatus } from '@farmslot/protocol';
 
+import '../shared/artifact-browser.js';
+
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { artifactKind } from '../../utils/artifact-kind.js';
 import { renderMarkdown } from '../../utils/markdown.js';
@@ -29,10 +31,7 @@ import {
   slotViewPendingReviewDecision,
   slotViewReviewDrawerKey,
 } from './slot-view-model.js';
-import {
-  recipeArtifactPurposeLabel,
-  renderGeneratedVisualArtifacts,
-} from './slot-view-recipe-artifact-renderers.js';
+import { renderGeneratedVisualArtifacts } from './slot-view-recipe-artifact-renderers.js';
 import {
   canShowRecipeExecutionControls,
   isVisualRecipeArtifact,
@@ -388,68 +387,25 @@ export function renderRecipeEvidenceSection(
                 >
                   No artifacts match the <strong>${kind}</strong> filter.
                 </div>`
-              : nothing}
-            <div
-              style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:${spacing.sm};"
-            >
-              ${filteredArtifacts.slice(0, 12).map(
-                (artifact: ArtifactRef) => html`
-                  <button
-                    data-testid=${`slot-recipe-artifact-${artifact.path.replace(/^artifacts\//, '').replace(/[^a-zA-Z0-9_-]+/g, '-')}`}
-                    style="text-align:left; border:1px solid ${view._selectedRecipeArtifact(
-                      recipeHost,
-                    )?.path === artifact.path
-                      ? colors.accent
-                      : colors.bgCardHover}; border-radius:${radii.md}; background:${view._selectedRecipeArtifact(
-                      recipeHost,
-                    )?.path === artifact.path
-                      ? `${colors.accent}16`
-                      : colors.bgSurface}; box-shadow:${view._selectedRecipeArtifact(recipeHost)
-                      ?.path === artifact.path
-                      ? `inset 0 0 0 1px ${colors.accent}22`
-                      : 'none'}; color:${colors.textPrimary}; padding:${spacing.sm}; cursor:pointer;"
-                    @click=${() => {
-                      view._selectedRecipeArtifactPath =
-                        view._selectedRecipeArtifactPath === artifact.path ? null : artifact.path;
-                      view._syncUrlState();
-                      void view._loadSelectedRecipeArtifactPreview(recipeHost);
-                    }}
-                  >
-                    <div
-                      style="font-size:${fonts.sizeXs}; color:${colors.textMuted}; margin-bottom:4px;"
-                    >
-                      ${recipeArtifactPurposeLabel(artifact)}
-                    </div>
-                    ${artifact.label
-                      ? html`<div
-                          style="font-size:${fonts.sizeXs}; color:${colors.textPrimary}; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:4px;"
-                        >
-                          ${artifact.label}
-                        </div>`
-                      : nothing}
-                    ${artifact.nodeId
-                      ? html`<div
-                          style="font-family:${fonts.mono}; font-size:${fonts.sizeXs}; color:${colors.accent}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:4px;"
-                        >
-                          ${artifact.nodeId}
-                        </div>`
-                      : nothing}
-                    <div
-                      style="font-family:${fonts.mono}; font-size:${fonts.sizeXs}; color:${colors.textSecondary}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-                    >
-                      ${artifact.path}
-                    </div>
-                  </button>
-                `,
-              )}
-            </div>
-            ${filteredArtifacts.length > 12
-              ? html`<div
-                  style="font-size:${fonts.sizeXs}; color:${colors.textMuted}; margin-top:${spacing.xs};"
-                >
-                  +${filteredArtifacts.length - 12} more artifact(s)
-                </div>`
-              : nothing}
+              : html`<artifact-browser
+                  data-testid="slot-recipe-artifact-browser"
+                  .artifacts=${filteredArtifacts}
+                  .treeOnly=${true}
+                  .alwaysShowToolbar=${true}
+                  .selectedPath=${view._selectedRecipeArtifact(recipeHost)?.path ?? ''}
+                  .artifactHref=${(index: number) => {
+                    const artifact = filteredArtifacts[index];
+                    return artifact ? view._artifactUrl(recipeHost, artifact.path) : '#';
+                  }}
+                  @artifact-open=${(event: CustomEvent<{ index: number }>) => {
+                    const artifact = filteredArtifacts[event.detail.index];
+                    if (!artifact) return;
+                    view._selectedRecipeArtifactPath =
+                      view._selectedRecipeArtifactPath === artifact.path ? null : artifact.path;
+                    view._syncUrlState();
+                    void view._loadSelectedRecipeArtifactPreview(recipeHost);
+                  }}
+                ></artifact-browser>`}
           `}
     </div>
   `;

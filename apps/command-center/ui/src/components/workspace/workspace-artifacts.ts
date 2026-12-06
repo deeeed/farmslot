@@ -2,11 +2,16 @@ import type { EvidenceReviewModel } from '@farmslot/adapter-sdk/evidence';
 import {
   type ArtifactRef,
   isPublishEvidenceArtifact,
-  isRunArtifactImagePath,
   isRunArtifactMediaPath,
   type RecipeRunArtifactGroup,
   withArtifactBundleDigest,
 } from '@farmslot/protocol';
+import {
+  ARTIFACT_TREE_DIFF_EXTS,
+  classifyArtifactTreeFileType,
+  countArtifactTreeFileTypes,
+  isArtifactTreeDiffFile,
+} from '@farmslot/protocol/artifact-tree';
 
 import { artifactKind } from '../../utils/artifact-kind.js';
 import { gatewayResourceUrl } from '../../utils/gateway-origin.js';
@@ -36,17 +41,16 @@ export const ARTIFACT_TYPES: readonly ArtifactType[] = [
 ];
 
 export const VIDEO_EXTS = /\.(mp4|mov|webm)$/i;
-export const DIFF_EXTS = /(?:^|\/)(?:diff\.txt|.*\.diff)$/i;
+export const DIFF_EXTS = ARTIFACT_TREE_DIFF_EXTS;
 export const MARKDOWN_EXTS = /\.(md|markdown)$/i;
 export const JSON_EXTS = /\.json$/i;
-export const LOG_EXTS = /\.(log|txt)$/i;
 
 export function workspaceArtifactBasename(path: string, fallback = path): string {
   return path.split('/').pop() ?? fallback;
 }
 
 export function isWorkspaceDiffArtifact(artifact: Pick<ArtifactRef, 'path' | 'purpose'>): boolean {
-  return DIFF_EXTS.test(artifact.path) || artifact.purpose.includes('diff');
+  return isArtifactTreeDiffFile(artifact);
 }
 
 /** Internal path template — always pair with gatewayAuthenticatedUrl or gatewayProxiedFetchUrl. */
@@ -139,33 +143,16 @@ export function workspaceArtifactGroupLabel(group: ArtifactGroup): string {
 }
 
 export function workspaceArtifactType(
-  artifact: Pick<ArtifactRef, 'path' | 'purpose'>,
+  artifact: Pick<ArtifactRef, 'path' | 'purpose'> & { mimeType?: string },
 ): ArtifactType {
-  if (isRunArtifactImagePath(artifact.path)) return 'image';
-  if (VIDEO_EXTS.test(artifact.path)) return 'video';
-  if (MARKDOWN_EXTS.test(artifact.path)) return 'markdown';
-  if (JSON_EXTS.test(artifact.path)) return 'json';
-  if (isWorkspaceDiffArtifact(artifact)) return 'diff';
-  if (LOG_EXTS.test(artifact.path)) return 'log';
-  return 'other';
+  return classifyArtifactTreeFileType(artifact);
 }
 
 /** How many artifacts fall under each type filter, `all` included. */
 export function workspaceArtifactTypeCounts(
-  artifacts: readonly Pick<ArtifactRef, 'path' | 'purpose'>[],
+  artifacts: readonly (Pick<ArtifactRef, 'path' | 'purpose'> & { mimeType?: string })[],
 ): Record<ArtifactTypeFilter, number> {
-  const counts: Record<ArtifactTypeFilter, number> = {
-    all: artifacts.length,
-    image: 0,
-    video: 0,
-    markdown: 0,
-    json: 0,
-    diff: 0,
-    log: 0,
-    other: 0,
-  };
-  for (const artifact of artifacts) counts[workspaceArtifactType(artifact)] += 1;
-  return counts;
+  return countArtifactTreeFileTypes(artifacts);
 }
 
 export function workspaceArtifactTypeLabel(type: ArtifactTypeFilter): string {

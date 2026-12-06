@@ -1,0 +1,1 @@
+- Add `@farmslot/protocol/artifact-tree` shared directory tree, multi-term search, file-type classification, attempt grouping, key-file selection, ancestor path reveal, and match highlighting used consistently across Command Center and Companion.

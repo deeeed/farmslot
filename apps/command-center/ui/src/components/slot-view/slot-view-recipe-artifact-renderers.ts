@@ -16,19 +16,6 @@ import {
 import { isImageRecipeArtifact, isVideoRecipeArtifact } from './slot-view-recipe-helpers.js';
 import type { SlotViewRecipePresenter } from './slot-view-recipe-presenter.js';
 
-export function recipeArtifactPurposeLabel(artifact: ArtifactRef): string {
-  if (
-    artifact.type === 'video' &&
-    (artifact.purpose === 'video-before' || artifact.purpose === 'video-after')
-  ) {
-    return artifact.purpose;
-  }
-  if (artifact.type) return artifact.type;
-  if (artifact.purpose === 'debug-screenshot') return 'screenshot';
-  if (artifact.purpose === 'video-before' || artifact.purpose === 'video-after') return 'video';
-  return artifact.purpose;
-}
-
 export function renderGeneratedVisualArtifacts(
   view: SlotViewRecipePresenter,
   recipeHost: ReturnType<typeof createSlotViewRecipeHostEntry>,

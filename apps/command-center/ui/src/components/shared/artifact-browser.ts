@@ -1,6 +1,8 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
+import { artifactTreeFileTypeBadge } from '@farmslot/protocol/artifact-tree';
+
 import './media-lightbox.js';
 import './artifact-content-search.js';
 import './artifact-content-preview.js';
@@ -16,13 +18,16 @@ import {
 } from '../workspace/workspace-artifacts.js';
 
 import {
+  artifactBrowserAncestorKeys,
+  artifactBrowserExpandableKeys,
+  artifactBrowserFolderCount,
+  artifactBrowserHighlightSegments,
   type ArtifactBrowserItem,
   artifactBrowserKeyAction,
   type ArtifactBrowserKeyFile,
   artifactBrowserKeyFiles,
   artifactBrowserMatches,
   artifactBrowserNodeKey,
-  artifactBrowserQueryTerms,
   type ArtifactBrowserRow,
   artifactBrowserRows,
   artifactBrowserTree,
@@ -49,6 +54,12 @@ export class ArtifactBrowser extends LitElement {
   @property({ attribute: false }) artifactHref?: (index: number) => string;
   /** Hosts may bind the same view to their route; other browsers keep local state. */
   @property({ attribute: false }) viewState?: ArtifactBrowserView;
+  /** When true, clicking a file always delegates previewing to the host via `artifact-open`. */
+  @property({ type: Boolean }) treeOnly = false;
+  /** When true, always show search & filter toolbar even for small artifact lists. */
+  @property({ type: Boolean }) alwaysShowToolbar = false;
+  /** Optional path highlighted as selected in `treeOnly` hosts without binding full `viewState`. */
+  @property() selectedPath = '';
   @state() private localView = emptyArtifactBrowserView();
   /** Uncontrolled hosts may list the same path from several runs. */
   @state() private localSelected: number | null = null;
@@ -184,6 +195,34 @@ export class ArtifactBrowser extends LitElement {
     .match-count {
       color: ${unsafeCSS(colors.textMuted)};
     }
+    .tree-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textMuted)};
+    }
+    .tree-control-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tree-action-btn {
+      padding: 2px 8px;
+      font: inherit;
+      font-size: 11px;
+      color: ${unsafeCSS(colors.textSecondary)};
+      background: transparent;
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .tree-action-btn:hover {
+      color: ${unsafeCSS(colors.textPrimary)};
+      border-color: ${unsafeCSS(colors.accent)};
+    }
     .tree {
       list-style: none;
       margin: 0;
@@ -192,10 +231,15 @@ export class ArtifactBrowser extends LitElement {
     .row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       min-height: 28px;
-      padding-right: 4px;
-      border-radius: 3px;
+      padding-right: 6px;
+      border-radius: 4px;
+      position: relative;
+    }
+    .row.folder-row {
+      background: ${unsafeCSS(colors.bgSurface)}66;
+      margin-top: 2px;
     }
     .row:hover {
       background: ${unsafeCSS(colors.bgCardHover)};
@@ -207,22 +251,74 @@ export class ArtifactBrowser extends LitElement {
     .toggle {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex: 1;
       min-width: 0;
       min-height: inherit;
       padding: 0;
       font: inherit;
-      color: ${unsafeCSS(colors.textSecondary)};
+      color: ${unsafeCSS(colors.textPrimary)};
+      font-weight: 600;
       text-align: left;
       background: transparent;
       border: 0;
       cursor: pointer;
     }
     .chevron {
-      width: 10px;
+      width: 12px;
       flex: none;
+      text-align: center;
       color: ${unsafeCSS(colors.textMuted)};
+    }
+    .folder-icon {
+      flex: none;
+      color: ${unsafeCSS(colors.statusWarn)};
+      font-size: 11px;
+    }
+    .attempts-icon {
+      flex: none;
+      color: ${unsafeCSS(colors.accent)};
+      font-size: 11px;
+    }
+    .folder-count {
+      margin-left: auto;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      color: ${unsafeCSS(colors.textMuted)};
+      background: ${unsafeCSS(colors.bgCardHover)};
+    }
+    .file-badge {
+      flex: none;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: ${unsafeCSS(colors.textSecondary)};
+      background: ${unsafeCSS(colors.bgSurface)};
+      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    }
+    .file-badge.type-image,
+    .file-badge.type-video {
+      color: ${unsafeCSS(colors.accent)};
+      border-color: ${unsafeCSS(colors.accent)}44;
+    }
+    .file-badge.type-diff {
+      color: ${unsafeCSS(colors.statusWarn)};
+      border-color: ${unsafeCSS(colors.statusWarn)}44;
+    }
+    .file-badge.type-markdown {
+      color: ${unsafeCSS(colors.statusOk)};
+      border-color: ${unsafeCSS(colors.statusOk)}44;
+    }
+    .depth-guide {
+      width: 12px;
+      align-self: stretch;
+      flex: none;
+      border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      margin-left: 4px;
     }
     .file {
       flex: 1;
@@ -347,6 +443,16 @@ export class ArtifactBrowser extends LitElement {
     this.toggled = new Map(this.toggled).set(key, !open);
   }
 
+  private setAllExpanded(keys: readonly string[], open: boolean) {
+    const next = new Map(this.toggled);
+    for (const key of keys) next.set(key, open);
+    this.toggled = next;
+  }
+
+  private clearFilters() {
+    this.updateView({ query: '', types: new Set<ArtifactType>() }, true);
+  }
+
   private toggleType(type: ArtifactType) {
     const types = new Set(this.types);
     if (!types.delete(type)) types.add(type);
@@ -355,6 +461,17 @@ export class ArtifactBrowser extends LitElement {
 
   private open(index: number, event?: Event) {
     event?.preventDefault();
+    if (this.treeOnly) {
+      if (!this.viewState) this.localSelected = index;
+      this.dispatchEvent(
+        new CustomEvent('artifact-open', {
+          detail: { index },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      return;
+    }
     this.selectFile(index, this.viewState ? true : !this.wide);
   }
 
@@ -370,9 +487,37 @@ export class ArtifactBrowser extends LitElement {
     this.renderRoot.querySelector<HTMLElement>('.overlay')?.focus();
   }
 
+  private lastRevealedPath: string | null = null;
+
   protected updated(): void {
     if (this.overlay && !this.overlayWasOpen) void this.showOverlay();
     this.overlayWasOpen = this.overlay;
+    const activePath = this.treeOnly ? this.selectedPath : (this.viewState?.path ?? '');
+    if (!activePath) {
+      this.lastRevealedPath = null;
+      return;
+    }
+    if (activePath !== this.lastRevealedPath && this.artifacts.length > 0) {
+      const tree = artifactBrowserTree(this.artifacts, { query: this.query, types: this.types });
+      const ancestors = artifactBrowserAncestorKeys(tree, activePath);
+      const presentAtRoot = tree.children.some(
+        (child) => child.kind === 'file' && child.artifact.path === activePath,
+      );
+      if (ancestors.length > 0 || presentAtRoot) {
+        this.lastRevealedPath = activePath;
+        if (ancestors.length > 0) {
+          const next = new Map(this.toggled);
+          let changed = false;
+          for (const key of ancestors) {
+            if (next.get(key) !== true) {
+              next.set(key, true);
+              changed = true;
+            }
+          }
+          if (changed) this.toggled = next;
+        }
+      }
+    }
   }
 
   private renderPreview(selected: number) {
@@ -485,16 +630,9 @@ export class ArtifactBrowser extends LitElement {
   }
 
   private highlight(name: string) {
-    const lower = name.toLowerCase();
-    const term = artifactBrowserQueryTerms(this.query).find((candidate) =>
-      lower.includes(candidate),
-    );
-    if (!term) return name;
-    const start = lower.indexOf(term);
-    return html`${name.slice(0, start)}<mark>${name.slice(
-      start,
-      start + term.length,
-    )}</mark>${name.slice(start + term.length)}`;
+    const segments = artifactBrowserHighlightSegments(name, this.query);
+    if (segments.length === 1 && !segments[0]?.match) return name;
+    return html`${segments.map((seg) => (seg.match ? html`<mark>${seg.text}</mark>` : seg.text))}`;
   }
 
   private renderContentSearchToggle() {
@@ -530,7 +668,7 @@ export class ArtifactBrowser extends LitElement {
           this.updateView({ query: (event.target as HTMLInputElement).value }, true)}
         @keydown=${(event: KeyboardEvent) => this.onSearchKey(event)}
       />
-      ${this.renderContentSearchToggle()}
+      ${this.treeOnly ? nothing : this.renderContentSearchToggle()}
       <div class="chips" role="group" aria-label="File types">
         ${ARTIFACT_TYPES.filter((type) => counts[type] > 0 || this.types.has(type)).map(
           (type) =>
@@ -544,8 +682,45 @@ export class ArtifactBrowser extends LitElement {
         )}
       </div>
       ${this.filtering
-        ? html`<span class="match-count">${shown} of ${this.artifacts.length}</span>`
+        ? html`<span class="match-count">${shown} of ${this.artifacts.length}</span>
+            <button class="tree-action-btn" type="button" @click=${() => this.clearFilters()}>
+              Reset
+            </button>`
         : nothing}
+    </div>`;
+  }
+
+  private renderTreeControls(
+    folderCount: number,
+    fileCount: number,
+    expandableKeys: readonly string[],
+  ) {
+    if (!expandableKeys.length) return nothing;
+    return html`<div class="tree-controls">
+      <span>
+        ${folderCount > 0
+          ? `${folderCount} folder${folderCount === 1 ? '' : 's'} · `
+          : ''}${fileCount}
+        file${fileCount === 1 ? '' : 's'}
+      </span>
+      <div class="tree-control-actions">
+        <button
+          class="tree-action-btn"
+          type="button"
+          data-testid="artifact-tree-expand-all"
+          @click=${() => this.setAllExpanded(expandableKeys, true)}
+        >
+          Expand all
+        </button>
+        <button
+          class="tree-action-btn"
+          type="button"
+          data-testid="artifact-tree-collapse-all"
+          @click=${() => this.setAllExpanded(expandableKeys, false)}
+        >
+          Collapse all
+        </button>
+      </div>
     </div>`;
   }
 
@@ -613,12 +788,16 @@ export class ArtifactBrowser extends LitElement {
     { node, depth, open }: ArtifactBrowserRow<ArtifactBrowserItem>,
     focused: boolean,
   ) {
-    const indent = `padding-left:${depth * 16}px`;
+    const indent = `padding-left:${depth * 14 + 4}px`;
     const key = artifactBrowserNodeKey(node);
     if (node.kind === 'file') {
       const { artifact } = node;
       const url = this.artifactHref?.(node.index) ?? '#';
-      const selected = this.wide && node.index === this.currentSelection();
+      const selected = this.treeOnly
+        ? this.selectedPath
+          ? artifact.path === this.selectedPath
+          : node.index === this.localSelected
+        : this.wide && node.index === this.currentSelection();
       return html`<li
         class="row ${selected ? 'selected' : ''}"
         role="treeitem"
@@ -629,6 +808,7 @@ export class ArtifactBrowser extends LitElement {
         @click=${() => (this.focusedKey = key)}
       >
         <span class="chevron"></span>
+        <span class="file-badge type-${node.type}">${artifactTreeFileTypeBadge(node.type)}</span>
         <a
           class="file"
           tabindex="-1"
@@ -646,7 +826,7 @@ export class ArtifactBrowser extends LitElement {
     }
     const count = node.kind === 'folder' ? node.fileCount : node.files.length;
     return html`<li
-      class="row"
+      class="row ${node.kind === 'folder' ? 'folder-row' : ''}"
       role="treeitem"
       aria-expanded=${open}
       tabindex=${focused ? 0 : -1}
@@ -656,8 +836,15 @@ export class ArtifactBrowser extends LitElement {
     >
       <button class="toggle" tabindex="-1" @click=${() => this.toggle(key, open)}>
         <span class="chevron">${open ? '▾' : '▸'}</span>
-        <span>${node.kind === 'folder' ? `${node.name}/` : node.name}</span>
-        <span class="meta">${node.kind === 'folder' ? count : `${count} attempts`}</span>
+        <span class=${node.kind === 'folder' ? 'folder-icon' : 'attempts-icon'} aria-hidden="true"
+          >${node.kind === 'folder' ? (open ? '📂' : '📁') : '⧉'}</span
+        >
+        <span>
+          ${node.kind === 'folder'
+            ? html`${this.highlight(node.name)}/`
+            : this.highlight(node.name)}
+        </span>
+        <span class="folder-count">${node.kind === 'folder' ? count : `${count} attempts`}</span>
       </button>
     </li>`;
   }
@@ -665,16 +852,24 @@ export class ArtifactBrowser extends LitElement {
   render() {
     const tree = artifactBrowserTree(this.artifacts, { query: this.query, types: this.types });
     const rows = artifactBrowserRows(tree, this.isOpen);
+    const expandableKeys = artifactBrowserExpandableKeys(tree);
+    const folderCount = artifactBrowserFolderCount(tree);
     const focusedRow = this.focusedRow(rows);
+    const showToolbar =
+      this.alwaysShowToolbar ||
+      this.artifacts.length >= TOOLBAR_MIN_FILES ||
+      this.filtering ||
+      this.view.contentQuery !== undefined;
     const browse = html`
       ${this.view.contentQuery === undefined ? this.renderKeyFiles() : nothing}
-      ${this.artifacts.length >= TOOLBAR_MIN_FILES ||
-      this.filtering ||
-      this.view.contentQuery !== undefined
+      ${showToolbar
         ? this.renderToolbar(tree.fileCount)
-        : this.artifacts.length
+        : this.artifacts.length && !this.treeOnly
           ? this.renderContentSearchToggle()
           : nothing}
+      ${this.view.contentQuery === undefined
+        ? this.renderTreeControls(folderCount, tree.fileCount, expandableKeys)
+        : nothing}
       ${this.view.contentQuery !== undefined
         ? html`<artifact-content-search
             .links=${this.artifacts.flatMap((file, index) =>
@@ -695,8 +890,10 @@ export class ArtifactBrowser extends LitElement {
             ) => {
               const hit = event.detail;
               const index = this.artifacts.findIndex((file) => file.path === hit.path);
-              if (index >= 0)
-                this.selectFile(index, true, false, hit.line, hit.bundleDigest, hit.sha256);
+              if (index >= 0) {
+                if (this.treeOnly) this.open(index);
+                else this.selectFile(index, true, false, hit.line, hit.bundleDigest, hit.sha256);
+              }
             }}
           ></artifact-content-search>`
         : rows.length
@@ -710,6 +907,7 @@ export class ArtifactBrowser extends LitElement {
             </ul>`
           : html`<div class="empty">No files match.</div>`}
     `;
+    if (this.treeOnly) return html`<div class="frame">${browse}</div>`;
     const selected = this.currentSelection();
     if (this.wide)
       return html`<div class="frame">

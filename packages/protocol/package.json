@@ -54,6 +54,11 @@
       "import": "./dist/quick-asks.js",
       "default": "./dist/quick-asks.js"
     },
+    "./artifact-tree": {
+      "types": "./dist/artifact-tree.d.ts",
+      "import": "./dist/artifact-tree.js",
+      "default": "./dist/artifact-tree.js"
+    },
     "./interactive-cards": {
       "types": "./dist/interactive-cards.d.ts",
       "import": "./dist/interactive-cards.js",

@@ -25,6 +25,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import { ArtifactDirectoryBrowser } from '../../../components/ArtifactDirectoryBrowser';
 import { DocumentViewer } from '../../../components/DocumentViewer';
 import { EvidenceReviewWorkspace } from '../../../components/EvidenceReviewWorkspace';
 import { MediaViewer, type MediaViewerItem } from '../../../components/MediaViewer';
@@ -41,7 +42,6 @@ import {
   artifactUrlForEntry,
   classifyArtifact,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-  formatBytes,
   groupVisualArtifactPairs,
 } from '../../../lib/artifact-url';
 import { gateReviewHref, HUMAN_GATE_DECISION_TYPE } from '../../../lib/gate-review';
@@ -661,98 +661,68 @@ export function SlotInspectorSheet({
           ) : null}
 
           {activeTab === 'files' ? (
-            <ScrollView contentContainerStyle={styles.panelScroll}>
-              {currentRun ? (
-                <View style={styles.subHeaderRow}>
-                  <Text style={styles.subHeaderLabel}>
-                    {combinedArtifacts.length} file{combinedArtifacts.length === 1 ? '' : 's'}
-                  </Text>
-                  <Pressable
-                    testID="companion-slot-inspector-open-all-files"
-                    accessibilityRole="button"
-                    style={styles.inlineLinkButton}
-                    onPress={() => {
-                      onClose();
-                      router.push({
-                        pathname: '/workspace/run/[runId]/files',
-                        params: {
-                          runId: currentRun.id,
-                          recipeRun: selectedRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                        },
-                      });
-                    }}
-                  >
-                    <Text style={styles.inlineLinkText}>All Files →</Text>
-                  </Pressable>
-                </View>
-              ) : null}
-              {combinedArtifacts.length > 0 && currentRun ? (
-                combinedArtifacts.map((artifact) => {
+            currentRun ? (
+              <ArtifactDirectoryBrowser
+                key={currentRun.id}
+                artifacts={combinedArtifacts}
+                selectedPath={requestedArtifactPath || null}
+                testIDPrefix="companion-slot-inspector"
+                headerAccessory={
+                  <View style={styles.subHeaderRow}>
+                    <Text style={styles.subHeaderLabel}>
+                      {combinedArtifacts.length} file{combinedArtifacts.length === 1 ? '' : 's'}
+                    </Text>
+                    <Pressable
+                      testID="companion-slot-inspector-open-all-files"
+                      accessibilityRole="button"
+                      style={styles.inlineLinkButton}
+                      onPress={() => {
+                        onClose();
+                        router.push({
+                          pathname: '/workspace/run/[runId]/files',
+                          params: {
+                            runId: currentRun.id,
+                            recipeRun: selectedRecipeRunId ?? DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+                          },
+                        });
+                      }}
+                    >
+                      <Text style={styles.inlineLinkText}>All Files →</Text>
+                    </Pressable>
+                  </View>
+                }
+                onOpenFile={(artifact) => {
                   const kind = classifyArtifact(artifact);
                   const url = artifactUrlForEntry(gatewayUrl, currentRun.id, artifact);
-                  return (
-                    <View key={artifact.path} style={styles.fileRow}>
-                      <Pressable
-                        testID={`companion-slot-inspector-file-${artifact.path}`}
-                        accessibilityRole="button"
-                        style={styles.fileMain}
-                        onPress={() => {
-                          if (kind === 'image' || kind === 'video') {
-                            openVisualUri(url);
-                          } else {
-                            openDocumentArtifact(artifact);
-                          }
-                        }}
-                      >
-                        <Text style={styles.fileKind}>{kind.toUpperCase()}</Text>
-                        <View style={styles.fileTextBlock}>
-                          <Text numberOfLines={1} style={styles.filePath}>
-                            {artifact.label?.trim() || artifact.path}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.fileMeta}>
-                            {artifact.path}
-                            {artifact.sizeBytes != null
-                              ? ` · ${formatBytes(artifact.sizeBytes)}`
-                              : ''}
-                          </Text>
-                        </View>
-                      </Pressable>
-                      {kind === 'image' ? (
-                        <Pressable
-                          testID={`companion-slot-inspector-file-annotate-${artifact.path}`}
-                          accessibilityRole="button"
-                          style={styles.annotatePill}
-                          onPress={() =>
-                            annotator.openAnnotator({
-                              uri: url,
-                              label:
-                                artifact.label?.trim() ||
-                                artifact.path.split('/').pop() ||
-                                artifact.path,
-                              artifactPath: artifact.path,
-                              runId: currentRun.id,
-                              recipeRunId: artifact.recipeRunId,
-                              bundleDigest: artifact.bundleDigest,
-                              headers: artifactAuthHeaders,
-                              sha256: artifact.sha256,
-                            })
-                          }
-                        >
-                          <Text style={styles.annotatePillText}>Annotate</Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  );
-                })
-              ) : (
-                <View style={styles.emptyPanel}>
-                  <Text style={styles.emptyTitle}>No artifacts yet</Text>
-                  <Text style={baseStyles.textMuted}>
-                    Captured screenshots, logs, and reports will appear here.
-                  </Text>
-                </View>
-              )}
-            </ScrollView>
+                  if (kind === 'image' || kind === 'video') {
+                    openVisualUri(url);
+                  } else {
+                    openDocumentArtifact(artifact);
+                  }
+                }}
+                onAnnotateImage={(artifact) => {
+                  const url = artifactUrlForEntry(gatewayUrl, currentRun.id, artifact);
+                  annotator.openAnnotator({
+                    uri: url,
+                    label:
+                      artifact.label?.trim() || artifact.path.split('/').pop() || artifact.path,
+                    artifactPath: artifact.path,
+                    runId: currentRun.id,
+                    recipeRunId: artifact.recipeRunId,
+                    bundleDigest: artifact.bundleDigest,
+                    headers: artifactAuthHeaders,
+                    sha256: artifact.sha256,
+                  });
+                }}
+              />
+            ) : (
+              <View style={styles.emptyPanel}>
+                <Text style={styles.emptyTitle}>No artifacts yet</Text>
+                <Text style={baseStyles.textMuted}>
+                  Captured screenshots, logs, and reports will appear here.
+                </Text>
+              </View>
+            )
           ) : null}
 
           {activeTab === 'timeline' ? (
@@ -1124,62 +1094,6 @@ const styles = StyleSheet.create({
   secondaryButtonText: {
     color: colors.accent,
     fontSize: fonts.sizeSm,
-    fontWeight: '800',
-  },
-  fileRow: {
-    alignItems: 'center',
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCardHover,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: spacing.sm,
-    padding: spacing.md,
-  },
-  fileMain: {
-    alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    gap: spacing.md,
-    minWidth: 0,
-  },
-  fileKind: {
-    backgroundColor: colors.bgInput,
-    borderRadius: radii.sm,
-    color: colors.accent,
-    fontFamily: fonts.mono,
-    fontSize: 9,
-    fontWeight: '900',
-    overflow: 'hidden',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-  },
-  fileTextBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  filePath: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeSm,
-    fontWeight: '700',
-  },
-  fileMeta: {
-    color: colors.textMuted,
-    fontFamily: fonts.mono,
-    fontSize: fonts.sizeXs,
-    marginTop: 2,
-  },
-  annotatePill: {
-    backgroundColor: colors.accent + '22',
-    borderColor: colors.accent + '66',
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 1,
-  },
-  annotatePillText: {
-    color: colors.accent,
-    fontSize: fonts.sizeXs,
     fontWeight: '800',
   },
   captureActionRow: {
