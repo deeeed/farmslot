@@ -1,0 +1,1 @@
+- Decompose `packages/slot-config/src/config.ts` (2,879 → 92 LOC) into 20 cohesive, strictly acyclic submodules under `packages/slot-config/src/config/` with 100% export parity, eliminating all 9 legacy complex functions, all 3 empty catch blocks, and the legacy `as unknown` type escape.
