@@ -97,6 +97,18 @@ test('artifact scan filters skip hidden files and allow referenced files under e
     shouldVisitArtifactDirectory('screenshots/debug', excludedTopLevel, includedRelativePaths),
     false,
   );
+  assert.equal(
+    shouldVisitArtifactDirectory('calls', excludedTopLevel, includedRelativePaths),
+    false,
+  );
+  assert.equal(
+    shouldIncludeArtifactFile(
+      'calls/tap-1234/summary.json',
+      excludedTopLevel,
+      includedRelativePaths,
+    ),
+    false,
+  );
 });
 
 test('internal artifact roots cannot be re-included by evidence manifest refs', () => {

@@ -17,6 +17,18 @@ export {
 export { NativeSessionClient, observeExistingNativeHost } from './client.js';
 export { cursorNativeAdapter } from './cursor.js';
 export { grokNativeAdapter } from './grok.js';
+export {
+  DEFAULT_JOURNAL_TAIL_CHUNK_BYTES,
+  forEachJournalLineReverse,
+  forEachJournalLineReverseSync,
+  type JournalTailLineMeta,
+  type JournalTailLineOptions,
+  type JournalTailReadOptions,
+  readJournalTailEntries,
+  readJournalTailEvents,
+  readLastJournalInfoSync,
+  type ReverseLineVisitor,
+} from './journal-tail.js';
 export { NativeSessionManager, resolveNativeExecutable } from './manager.js';
 export { opencodeNativeAdapter } from './opencode.js';
 export { piNativeAdapter } from './pi.js';

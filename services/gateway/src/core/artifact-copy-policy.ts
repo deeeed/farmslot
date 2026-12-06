@@ -22,13 +22,32 @@ export const GATEWAY_OWNED_EVAL_ARTIFACTS = [
 // snapshots are useful while a run is executing, but are not publishable review
 // evidence and can add thousands of irrelevant files to package previews.
 export const INTERNAL_ARTIFACT_COPY_EXCLUDES = INTERNAL_RUN_ARTIFACT_TOP_LEVELS;
+// Ad-hoc `recipe-runner call` debug output directories (`artifacts/calls/<tool>-<uuid>/`).
+// Long runs can invoke hundreds of ad-hoc tool calls, each writing ~14 files including
+// summary.json + trace.json markers that would otherwise bloat artifactManifest payloads
+// and package previews. Files remain on disk if browsed directly via filesystem.
+export const EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS = ['calls'] as const;
+export const SCAN_ARTIFACT_TOP_LEVEL_EXCLUDES = [
+  ...INTERNAL_ARTIFACT_COPY_EXCLUDES,
+  ...EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS,
+] as const;
+
+const INTERNAL_ARTIFACT_EXCLUDE_SET = new Set<string>(INTERNAL_ARTIFACT_COPY_EXCLUDES);
+const SCAN_ARTIFACT_EXCLUDE_SET = new Set<string>(SCAN_ARTIFACT_TOP_LEVEL_EXCLUDES);
+
+export function shouldScanArtifactPath(relativePath: string, includeCalls = false): boolean {
+  const normalized = relativePath.replaceAll('\\', '/');
+  const [topLevel] = normalized.split('/');
+  if (!topLevel) return false;
+  return includeCalls
+    ? !INTERNAL_ARTIFACT_EXCLUDE_SET.has(topLevel)
+    : !SCAN_ARTIFACT_EXCLUDE_SET.has(topLevel);
+}
+
 export const WORKER_ARTIFACT_COPY_EXCLUDES = [
   ...INTERNAL_ARTIFACT_COPY_EXCLUDES,
   'recipe-runs',
-  // Ad-hoc `recipe-runner call` debug output directories (`artifacts/calls/<tool>-<uuid>/`).
-  // Long runs can invoke hundreds of ad-hoc tool calls, each writing ~14 files including
-  // summary.json + trace.json markers that package detection would otherwise mirror.
-  'calls',
+  ...EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS,
   // Raw recipe-runner screenshot spool. Curated screenshots are promoted to
   // top-level evidence files and described by evidence-manifest.json; copying
   // the spool bloats publication mirrors and makes ready/publish surfaces look
@@ -41,7 +60,7 @@ export const WORKER_ARTIFACT_COPY_EXCLUDES = [
 export const REVIEW_GATE_ARTIFACT_COPY_EXCLUDES = [
   ...INTERNAL_ARTIFACT_COPY_EXCLUDES,
   'recipe-runs',
-  'calls',
+  ...EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS,
   // Unlike publication copyback, review gates must keep the review recipe's
   // generated screenshots available for visual inspection beside review.md.
   ...GATEWAY_OWNED_DIFF_ARTIFACTS,
