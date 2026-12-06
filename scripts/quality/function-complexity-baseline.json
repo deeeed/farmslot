@@ -1273,10 +1273,6 @@
       "lines": 303,
       "complexity": 4
     },
-    "apps/companion/src/features/native-conversation/use-native-conversation-controller.ts::useNativeConversationController": {
-      "lines": 1339,
-      "complexity": 65
-    },
     "apps/companion/src/features/native-conversation/use-native-profile-selection.ts::useNativeProfileSelection": {
       "lines": 187,
       "complexity": 18

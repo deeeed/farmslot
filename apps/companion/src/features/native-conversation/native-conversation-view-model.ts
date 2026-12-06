@@ -1,0 +1,180 @@
+import type {
+  NativeCommandReceipt,
+  NativeSessionEvent,
+  NativeSessionInfo,
+} from '@farmslot/protocol';
+import {
+  nativeConversationOmissionNotice,
+  nativeImplementableKey,
+  nativeMessageCancelable,
+  nativeMessageShown,
+  nativeSendLabel,
+  nativeSessionSupportsSteer,
+  nativeSteerAvailable,
+} from '@farmslot/protocol/client-cache';
+
+import type { CompanionDraftAttachment } from '../../lib/native-attachments';
+import { nativeQueuedSteerAvailable } from '../../lib/native-composer';
+import { nativeRetryAvailable } from '../../lib/native-conversation';
+
+import {
+  type NativeConversationParams,
+  NO_COMMANDS,
+  NO_REQUESTS,
+  type PendingCommand,
+} from './native-conversation-controller.types';
+import { canStopSession, formatWorkerLabel } from './native-conversation-controller-helpers';
+import { nativeConversationError } from './native-conversation-error';
+import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
+import type { useNativeConversationCards } from './use-native-conversation-cards';
+import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
+import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
+import type { useNativeSessionResume } from './use-native-session-resume';
+import type { useNativeSessionSetup } from './use-native-session-setup';
+
+export interface BuildViewModelInput {
+  params: NativeConversationParams;
+  focused: boolean;
+  heldConnected: boolean;
+  creation: ReturnType<typeof useNativeSessionSetup>;
+  resume: ReturnType<typeof useNativeSessionResume>;
+  streaming: ReturnType<typeof useNativeConversationStreaming>;
+  drafts: Pick<
+    ReturnType<typeof useNativeConversationDrafts>,
+    'draft' | 'pending' | 'responses' | 'ready'
+  >;
+  attachments: Pick<
+    ReturnType<typeof useNativeConversationAttachments>,
+    'attachments' | 'sentAttachmentPreviews'
+  >;
+  cards: Pick<ReturnType<typeof useNativeConversationCards>, 'cardReceipts'>;
+  error: string;
+  busy: boolean;
+  implementing: boolean;
+  writable: boolean;
+  composerStatus: {
+    sendLabel: string | undefined;
+    receipt: NativeCommandReceipt | undefined;
+    pendingText: string | undefined;
+    canSendInput: boolean;
+    canSend: boolean;
+  };
+}
+
+export function buildConversationViewModel(input: BuildViewModelInput) {
+  const {
+    params,
+    focused,
+    heldConnected,
+    creation,
+    resume,
+    streaming,
+    drafts,
+    attachments,
+    cards,
+    error,
+    busy,
+    implementing,
+    writable,
+    composerStatus,
+  } = input;
+  const { draft, pending, responses, ready } = drafts;
+  const { sendLabel, receipt, pendingText, canSendInput, canSend } = composerStatus;
+  const { session, snapshot, entries, rows, transcript, work } = streaming;
+  const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
+  return {
+    sessions: streaming.sessions,
+    unavailable: streaming.unavailable,
+    creation: creation.viewModel,
+    resume: resume.viewModel,
+    session,
+    entries,
+    rows,
+    events: transcript.events,
+    commands: snapshot?.commands ?? NO_COMMANDS,
+    work,
+    workspace: streaming.workspace,
+    turnDiffs: streaming.turnDiffs,
+    requests: snapshot?.pendingRequests ?? NO_REQUESTS,
+    responses,
+    cardReceipts: cards.cardReceipts,
+    draft,
+    attachments: attachments.attachments,
+    multimodal: streaming.multimodal,
+    sentAttachmentPreviews: attachments.sentAttachmentPreviews,
+    pending,
+    pendingText,
+    pendingAttachments: pending?.attachmentRefs,
+    receipt,
+    canRetry: nativeRetryAvailable(receipt),
+    canEdit: nativeMessageCancelable(session, receipt),
+    canSteerQueued: nativeQueuedSteerAvailable(
+      session,
+      receipt,
+      writable,
+      busy,
+      snapshot?.commands,
+    ),
+    error: nativeConversationError(
+      {
+        action: error,
+        read: streaming.pollError,
+        creation: creation.viewModel.error,
+        resume: resume.viewModel.error,
+      },
+      heldConnected,
+      streaming.allowed,
+    ),
+    busy,
+    focused,
+    ready,
+    connected: heldConnected,
+    writable,
+    canSendInput,
+    canSend,
+    canSteer: canSend && nativeSteerAvailable(session, snapshot?.pendingRequests),
+    /** The proposal Implement is offered on, while a new session can start. */
+    implementKey: implementReady
+      ? nativeImplementableKey(session, rows, snapshot?.pendingRequests, Boolean(pending))
+      : undefined,
+    implementing,
+    steerable: nativeSessionSupportsSteer(session),
+    sendLabel: sendLabel ?? 'Send',
+    canStop: canStopSession(writable, session, busy),
+    workerLabel: formatWorkerLabel(streaming.worker, snapshot),
+    historyObservation: streaming.historyObservation,
+    history: streaming.historyObservation.history,
+    historyNotice: nativeConversationOmissionNotice(snapshot),
+    inventoryObservation: streaming.inventoryObservation,
+    runObservation: params.runId ? streaming.runObservation : undefined,
+    runProgress: streaming.runProgress,
+    runProgressError: streaming.runProgressError,
+    runProgressStale: streaming.runProgressStale,
+  };
+}
+
+export function deriveComposerStatus(input: {
+  session: NativeSessionInfo | undefined;
+  snapshot: ReturnType<typeof useNativeConversationStreaming>['snapshot'];
+  events: NativeSessionEvent[];
+  pending: PendingCommand | undefined;
+  attachments: readonly CompanionDraftAttachment[];
+  draft: string;
+  writable: boolean;
+  busy: boolean;
+}) {
+  const sendLabel = nativeSendLabel(input.session?.state);
+  const receipt = input.snapshot?.commands.find(
+    (item) => item.commandId === input.pending?.commandId,
+  );
+  /** The pending message, until the conversation shows it. */
+  const pendingText =
+    input.pending && !nativeMessageShown(input.events, input.pending.commandId)
+      ? input.pending.text
+      : undefined;
+  const uploadingAttachments = input.attachments.some((item) => item.status === 'uploading');
+  const canSendInput = input.writable && !!sendLabel && !input.pending && !input.busy;
+  const canSend =
+    canSendInput && !uploadingAttachments && (!!input.draft.trim() || input.attachments.length > 0);
+  return { sendLabel, receipt, pendingText, canSendInput, canSend };
+}

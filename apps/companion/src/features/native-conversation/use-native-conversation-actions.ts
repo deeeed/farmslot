@@ -1,0 +1,378 @@
+import { useRef } from 'react';
+
+import {
+  Methods,
+  type NativeChatAttachmentRef,
+  type NativeSessionResponse,
+  type NativeSessionTargetParams,
+} from '@farmslot/protocol';
+import { nativeMessageCancelable, nativeSendLabel } from '@farmslot/protocol/client-cache';
+
+import type { CompanionDraftAttachment } from '../../lib/native-attachments';
+
+import {
+  type AssertControlsFn,
+  type ConversationConnectionContext,
+  type ConversationSharedRefs,
+  conversationStorage,
+  errorMessage,
+  type MutateFn,
+  type NativeCardSendOutcome,
+} from './native-conversation-controller.types';
+import { createPendingCommand } from './native-conversation-controller-helpers';
+import type { useNativeConversationAttachments } from './use-native-conversation-attachments';
+import type { useNativeConversationDrafts } from './use-native-conversation-drafts';
+import {
+  deliverCommand,
+  useNativeConversationLifecycle,
+} from './use-native-conversation-lifecycle';
+import type { useNativeConversationStreaming } from './use-native-conversation-streaming';
+import type { useNativeSessionResume } from './use-native-session-resume';
+import type { useNativeSessionSetup } from './use-native-session-setup';
+
+async function uploadAttachmentsForSend(
+  currentAttachments: readonly CompanionDraftAttachment[],
+  uploadOneAttachment: (attachmentId: string) => Promise<NativeChatAttachmentRef | undefined>,
+): Promise<NativeChatAttachmentRef[]> {
+  if (currentAttachments.some((item) => item.status === 'uploading')) {
+    throw new Error('Wait for attachments to finish uploading before sending.');
+  }
+  const uploadedRefs: NativeChatAttachmentRef[] = [];
+  for (const item of currentAttachments) {
+    const ref =
+      item.status === 'uploaded' && item.ref
+        ? item.ref
+        : await uploadOneAttachment(item.attachmentId);
+    if (!ref) {
+      throw new Error(`Attachment "${item.filename}" failed to upload. Retry or remove it.`);
+    }
+    uploadedRefs.push(ref);
+  }
+  return uploadedRefs;
+}
+
+interface ActionExecutionContext {
+  conn: ConversationConnectionContext;
+  storageKey: string;
+  target: NativeSessionTargetParams;
+  writable: boolean;
+  streaming: ReturnType<typeof useNativeConversationStreaming>;
+  drafts: ReturnType<typeof useNativeConversationDrafts>;
+  attachments: ReturnType<typeof useNativeConversationAttachments>;
+  refs: ConversationSharedRefs;
+  assertCurrentControls: AssertControlsFn;
+  mutate: MutateFn;
+  setError: (value: string) => void;
+}
+
+async function runComposerSend(
+  ctx: ActionExecutionContext,
+  delivery?: 'steer',
+  overrideText?: string,
+  format?: (t: string) => string,
+): Promise<void> {
+  const { conn, storageKey, target, writable, streaming, drafts, attachments, refs, setError } =
+    ctx;
+  const hasOverride = overrideText !== undefined && overrideText.trim().length > 0;
+  if (!conn.client || !writable || refs.mutation.current) {
+    if (hasOverride) {
+      await drafts.restoreOverrideDraft(overrideText);
+    } else {
+      await conversationStorage.flush(storageKey).catch((cause) => {
+        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+          setError(`Cannot save draft: ${errorMessage(cause)}`);
+        }
+      });
+    }
+    return;
+  }
+  let overrideResolved = false;
+  await ctx.mutate(async () => {
+    const trimmed = (overrideText !== undefined ? overrideText : drafts.draftRef.current).trim();
+    const currentAttachments = attachments.attachmentsRef.current;
+    const session = streaming.session;
+    if (
+      !session ||
+      !nativeSendLabel(session.state) ||
+      drafts.pendingRef.current ||
+      (!trimmed && !currentAttachments.length)
+    ) {
+      if (hasOverride) {
+        overrideResolved = true;
+        drafts.draftRef.current = overrideText;
+        if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+          drafts.setDraft(overrideText);
+        }
+        await drafts.persist(overrideText, drafts.pendingRef.current, drafts.responsesRef.current);
+      }
+      return;
+    }
+    const uploadedRefs = await uploadAttachmentsForSend(
+      currentAttachments,
+      attachments.uploadOneAttachment,
+    );
+    const outbound = trimmed && format ? format(trimmed) : trimmed;
+    const command = createPendingCommand(target, session.generation, outbound, uploadedRefs);
+    drafts.pendingRef.current = command;
+    drafts.setPending(command);
+    drafts.draftRef.current = '';
+    drafts.setDraft('');
+    attachments.recordSentAttachmentPreviews(currentAttachments);
+    attachments.attachmentsRef.current = [];
+    attachments.setAttachments([]);
+    let issued = false;
+    try {
+      await drafts.persist('', command, drafts.responsesRef.current);
+      ctx.assertCurrentControls('current');
+      issued = true;
+      overrideResolved = true;
+      await deliverCommand(conn.client!, command, delivery);
+    } catch (cause) {
+      // Never sent: the message goes back to the composer instead of waiting on a delivery.
+      if (!issued) {
+        overrideResolved = true;
+        drafts.pendingRef.current = undefined;
+        drafts.draftRef.current = trimmed;
+        attachments.attachmentsRef.current = currentAttachments;
+        if (refs.alive.current) {
+          drafts.setPending(undefined);
+          drafts.setDraft(trimmed);
+          attachments.setAttachments(currentAttachments);
+        }
+        try {
+          await drafts.persist(trimmed, undefined, drafts.responsesRef.current);
+        } catch (storageFailure) {
+          throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent message.');
+        }
+      }
+      throw cause;
+    }
+  }, 'current');
+  if (hasOverride && !overrideResolved) {
+    await drafts.restoreOverrideDraft(overrideText);
+  }
+}
+
+async function runCardSend(
+  ctx: ActionExecutionContext,
+  text: string,
+): Promise<NativeCardSendOutcome> {
+  const { conn, target, streaming, drafts, refs } = ctx;
+  let outcome: NativeCardSendOutcome = { status: 'failed' };
+  await ctx.mutate(async () => {
+    const trimmed = text.trim();
+    const session = streaming.session;
+    if (!session || !nativeSendLabel(session.state) || drafts.pendingRef.current || !trimmed) {
+      return;
+    }
+    const command = createPendingCommand(target, session.generation, trimmed, undefined, 'card');
+    drafts.pendingRef.current = command;
+    drafts.setPending(command);
+    let issued = false;
+    try {
+      await drafts.persist(drafts.draftRef.current, command, drafts.responsesRef.current);
+      ctx.assertCurrentControls('current');
+      issued = true;
+      const result = await deliverCommand(conn.client!, command);
+      outcome =
+        result?.queued && !result.submitted
+          ? { status: 'queued', commandId: result.commandId || command.commandId }
+          : { status: 'submitted' };
+    } catch (cause) {
+      if (!issued) {
+        drafts.pendingRef.current = undefined;
+        if (refs.alive.current) drafts.setPending(undefined);
+        try {
+          await drafts.persist(drafts.draftRef.current, undefined, drafts.responsesRef.current);
+        } catch (storageFailure) {
+          throw new AggregateError([cause, storageFailure], 'Cannot restore pending state.');
+        }
+      }
+      throw cause;
+    }
+  }, 'current');
+  return outcome;
+}
+
+function runSessionRespond(
+  ctx: ActionExecutionContext,
+  requestId: string,
+  response: NativeSessionResponse,
+): Promise<void> {
+  const { conn, target, streaming, drafts, refs } = ctx;
+  return ctx.mutate(async () => {
+    const { snapshot, session } = streaming;
+    const request = snapshot?.pendingRequests.find((item) => item.request?.id === requestId);
+    if (
+      !request ||
+      request.generation !== session?.generation ||
+      drafts.responsesRef.current.includes(requestId) ||
+      request.responseState === 'unknown'
+    ) {
+      return;
+    }
+    const supported =
+      request.type === 'question.requested'
+        ? session?.capabilities.questions
+        : session?.capabilities.approvals;
+    if (!supported) return;
+    const answered = [...drafts.responsesRef.current, requestId];
+    drafts.responsesRef.current = answered;
+    drafts.setResponses(answered);
+    let issued = false;
+    try {
+      await drafts.persist(drafts.draftRef.current, drafts.pendingRef.current, answered);
+      ctx.assertCurrentControls();
+      issued = true;
+      await conn.client!.request(
+        Methods.NATIVE_SESSION_RESPOND,
+        { ...target, requestId, ...response },
+        30_000,
+      );
+    } catch (cause) {
+      if (!issued) {
+        const unsent = drafts.responsesRef.current.filter((id) => id !== requestId);
+        drafts.responsesRef.current = unsent;
+        if (refs.alive.current) drafts.setResponses(unsent);
+        try {
+          await drafts.persist(drafts.draftRef.current, drafts.pendingRef.current, unsent);
+        } catch (storageFailure) {
+          throw new AggregateError([cause, storageFailure], 'Cannot restore the unsent answer.');
+        }
+      }
+      throw cause;
+    }
+  });
+}
+
+export interface UseNativeConversationActionsInput {
+  conn: ConversationConnectionContext;
+  storageKey: string;
+  writable: boolean;
+  streaming: ReturnType<typeof useNativeConversationStreaming>;
+  drafts: ReturnType<typeof useNativeConversationDrafts>;
+  attachments: ReturnType<typeof useNativeConversationAttachments>;
+  creation: ReturnType<typeof useNativeSessionSetup>;
+  resume: ReturnType<typeof useNativeSessionResume>;
+  refs: ConversationSharedRefs;
+  assertCurrentControls: AssertControlsFn;
+  setBusy: (value: boolean) => void;
+  setError: (value: string) => void;
+}
+
+export function useNativeConversationActions(input: UseNativeConversationActionsInput) {
+  const {
+    conn,
+    storageKey,
+    writable,
+    streaming,
+    drafts,
+    attachments,
+    creation,
+    resume,
+    refs,
+    assertCurrentControls,
+    setBusy,
+    setError,
+  } = input;
+
+  const mutate: MutateFn = async (action, history = 'exact') => {
+    if (!conn.client || !writable || refs.mutation.current) return;
+    refs.mutation.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await conversationStorage.transition(storageKey, async () => {
+        assertCurrentControls(history);
+        await action();
+      });
+    } catch (cause) {
+      if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+        setError(errorMessage(cause));
+      }
+    } finally {
+      refs.mutation.current = false;
+      if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+        setBusy(false);
+        await refs.refreshRef.current();
+      }
+    }
+  };
+
+  const ctx: ActionExecutionContext = {
+    conn,
+    storageKey,
+    target: streaming.target,
+    writable,
+    streaming,
+    drafts,
+    attachments,
+    refs,
+    assertCurrentControls,
+    mutate,
+    setError,
+  };
+
+  /** `steer`: the message joins the running turn when the host can take it there. */
+  const send = (delivery?: 'steer', overrideText?: string, format?: (t: string) => string) =>
+    runComposerSend(ctx, delivery, overrideText, format);
+  const sendText = (text: string) => runCardSend(ctx, text);
+  const sendTextRef = useRef(sendText);
+  sendTextRef.current = sendText;
+
+  const retry = () =>
+    mutate(async () => {
+      const command = drafts.pendingRef.current;
+      const session = streaming.session;
+      if (!command || !session || command.generation !== session.generation) return;
+      await drafts.persist(drafts.draftRef.current, command, drafts.responsesRef.current);
+      assertCurrentControls('current');
+      await deliverCommand(conn.client!, command);
+    }, 'current');
+
+  const respond = (requestId: string, response: NativeSessionResponse) =>
+    runSessionRespond(ctx, requestId, response);
+
+  /** Edit: the host removes the queued message, and reconciling its receipt restores the text. */
+  const edit = () =>
+    mutate(async () => {
+      const command = drafts.pendingRef.current;
+      const queued = streaming.snapshot?.commands.find(
+        (item) => item.commandId === command?.commandId,
+      );
+      if (command && nativeMessageCancelable(streaming.session, queued)) {
+        await conn.client!.request(
+          Methods.NATIVE_SESSION_CANCEL,
+          { ...streaming.target, commandId: command.commandId },
+          30_000,
+        );
+      }
+    });
+
+  const stop = () =>
+    mutate(async () => {
+      if (streaming.session?.capabilities.interrupt) {
+        await conn.client!.request(Methods.NATIVE_SESSION_INTERRUPT, streaming.target, 30_000);
+      }
+    });
+
+  const lifecycle = useNativeConversationLifecycle({
+    conn,
+    creation,
+    resume,
+    draftRef: drafts.draftRef,
+    refs,
+    setError,
+  });
+
+  return {
+    ...lifecycle,
+    send,
+    sendText,
+    sendTextRef,
+    retry,
+    edit,
+    respond,
+    stop,
+  };
+}
