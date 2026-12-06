@@ -51,3 +51,8 @@ test('artifact copy policies reject internal runtime directories', () => {
     assert.equal((REVIEW_GATE_ARTIFACT_COPY_EXCLUDES as readonly string[]).includes(name), true);
   }
 });
+
+test('artifact copy policies exclude ad-hoc recipe-runner calls directories', () => {
+  assert.equal((WORKER_ARTIFACT_COPY_EXCLUDES as readonly string[]).includes('calls'), true);
+  assert.equal((REVIEW_GATE_ARTIFACT_COPY_EXCLUDES as readonly string[]).includes('calls'), true);
+});

@@ -1191,7 +1191,7 @@ test('refreshArtifactMirror fails fast on an oversized package, listing the five
     () => refreshArtifactMirror(run),
     (error: Error) => {
       assert.match(error.message, /publish package would mirror 7 file\(s\), 2\.1 GB from /);
-      assert.match(error.message, /over the cap of 20000 files \/ 1\.0 GB/);
+      assert.match(error.message, /over the cap of 2000 files \/ 1\.0 GB/);
       assert.match(
         error.message,
         /Largest directories: artifacts\/recipe-library\/scratch-6\/ 600\.0 MB in 1 file\(s\); artifacts\/recipe-library\/scratch-5\/ 500\.0 MB/,
@@ -1347,4 +1347,38 @@ test('publication still refuses when the selected attempt itself spans two diges
     refreshArtifactMirror({ ...run, recordedEvidenceContractVersion: 1 }, { forPublication: true }),
     /library digest does not match the recorded recipe/,
   );
+});
+
+test('refreshArtifactMirror excludes artifacts/calls/* while mirroring recipe packages concurrently', async (t) => {
+  const { taskDir, put, run } = await publishPackageFixture(t, 'mirror-excludes-calls');
+  // Simulate ad-hoc `recipe-runner call` debug output that contains package markers.
+  for (let i = 0; i < 6; i++) {
+    await put(`calls/tool-${i}-uuid/summary.json`, '{"ok":true}');
+    await put(`calls/tool-${i}-uuid/trace.json`, '[]');
+    await put(`calls/tool-${i}-uuid/artifact-manifest.json`, '{"version":1,"artifacts":[]}');
+    await put(`calls/tool-${i}-uuid/step.log`, `call ${i}`);
+  }
+  // Genuine recipe packages under recipes/ and runs/ must still be mirrored completely.
+  await put('recipes/flow/artifact-manifest.json', '{"version":1,"artifacts":[]}');
+  for (let i = 0; i < 12; i++) {
+    await put(`recipes/flow/evidence-${i}.txt`, `payload-${i}`);
+  }
+  await put('runs/smoke-1/summary.json', '{"ok":true}');
+  await put('runs/smoke-1/trace.json', '[]');
+
+  const copied = await refreshArtifactMirror(run);
+  assert.equal(copied, 15);
+  assert.equal(existsSync(path.join(taskDir, 'artifacts', 'calls')), false);
+  assert.equal(
+    existsSync(path.join(taskDir, 'artifacts', 'recipes/flow/artifact-manifest.json')),
+    true,
+  );
+  for (let i = 0; i < 12; i++) {
+    assert.equal(
+      await readFile(path.join(taskDir, 'artifacts', `recipes/flow/evidence-${i}.txt`), 'utf8'),
+      `payload-${i}`,
+    );
+  }
+  assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/summary.json')), true);
+  assert.equal(existsSync(path.join(taskDir, 'artifacts', 'runs/smoke-1/trace.json')), true);
 });

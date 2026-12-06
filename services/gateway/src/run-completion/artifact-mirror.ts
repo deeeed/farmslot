@@ -175,6 +175,39 @@ export function shouldClearLocalRecipeRunCache(
   return !workerPointerExists && !promotedPointer;
 }
 
+export const ARTIFACT_MIRROR_COPY_CONCURRENCY = 8;
+
+async function runWithBoundedConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  let hasError = false;
+  let firstError: unknown;
+  const workerCount = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (!hasError) {
+        const index = nextIndex;
+        if (index >= items.length) return;
+        nextIndex += 1;
+        try {
+          await worker(items[index]!);
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+          }
+          return;
+        }
+      }
+    }),
+  );
+  if (hasError) throw firstError;
+}
+
 // ─── Artifact copy ───
 
 async function pruneWorkerOwnedArtifactMirror(
@@ -631,27 +664,43 @@ export async function refreshArtifactMirror(
     const transferMeta = { runId: run.id, slotId: run.slotId ?? vars.slotId };
     const manifestNamed = new Set(manifestPaths);
     let copied = 0;
-    for (const entry of packaged.entries) {
-      // Manifest-named files are copied (and checked) by the manifest step below.
-      if (manifestNamed.has(entry.path)) continue;
-      const localPath = path.join(localArtifactsDir, entry.path);
-      await mkdir(path.dirname(localPath), { recursive: true });
-      if (
-        await slotCopyFile(
-          vars,
-          entry.sourcePath ?? path.join(workerArtifactsDir, entry.path),
-          localPath,
-          {
-            skipUnchanged: true,
-            phase: 'mirror',
-            ...transferMeta,
-            label: `artifacts/${entry.path}`,
-            beforeCopy,
-          },
+    // Manifest-named files are copied (and checked) by the manifest step below.
+    // Every entry in `entriesToCopy` has a distinct path (deduplicated by scan),
+    // so concurrent `slotCopyFile` and `beforeCopy` calls touch disjoint paths;
+    // on failure, in-flight workers settle before the first error is rethrown.
+    const entriesToCopy = packaged.entries.filter((entry) => !manifestNamed.has(entry.path));
+    const uniqueDirs = new Set(
+      entriesToCopy.map((entry) => path.dirname(path.join(localArtifactsDir, entry.path))),
+    );
+    await runWithBoundedConcurrency(
+      [...uniqueDirs],
+      ARTIFACT_MIRROR_COPY_CONCURRENCY,
+      async (dir) => {
+        await mkdir(dir, { recursive: true });
+      },
+    );
+    await runWithBoundedConcurrency(
+      entriesToCopy,
+      ARTIFACT_MIRROR_COPY_CONCURRENCY,
+      async (entry) => {
+        const localPath = path.join(localArtifactsDir, entry.path);
+        if (
+          await slotCopyFile(
+            vars,
+            entry.sourcePath ?? path.join(workerArtifactsDir, entry.path),
+            localPath,
+            {
+              skipUnchanged: true,
+              phase: 'mirror',
+              ...transferMeta,
+              label: `artifacts/${entry.path}`,
+              beforeCopy,
+            },
+          )
         )
-      )
-        copied += 1;
-    }
+          copied += 1;
+      },
+    );
     // Defensive cleanup for stale local mirrors created before screenshots/ was excluded.
     // Pruning above retains only explicitly selected raw files, not the spool.
     if (promotedPointer) {

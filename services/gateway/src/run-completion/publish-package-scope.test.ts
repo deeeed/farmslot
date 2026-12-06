@@ -12,6 +12,7 @@ import {
   parsePublishPackageScan,
   prBodyCitedArtifactPaths,
   promotedSnapshotLinkEntries,
+  PUBLISH_PACKAGE_MAX_FILES,
   selectPublishPackageEntries,
 } from './publish-package-scope.js';
 
@@ -26,7 +27,8 @@ test('buildPublishPackageScanCommand lists the scope in one worker-side command'
     "-name 'node_modules' -o -name '.git' -o -path './experiment-manifest.json' -o -path './packages/reference.result-package.json' -o -path './packages/candidate.result-package.json' -o -path './recipe-harness/source'";
   const lines = command.split('\n');
   assert.equal(lines[0], `cd '/w/it'\\''s/artifacts' || exit 3`);
-  assert.equal(lines.at(-1), '} | head -n 40000');
+  assert.equal(PUBLISH_PACKAGE_MAX_FILES, 2_000);
+  assert.equal(lines.at(-1), `} | head -n ${PUBLISH_PACKAGE_MAX_FILES * 2}`);
   assert.ok(lines.includes(`find . -mindepth 1 -maxdepth 1 ${list} ${keep}`));
   assert.ok(
     lines.includes(
@@ -39,7 +41,9 @@ test('buildPublishPackageScanCommand lists the scope in one worker-side command'
   assert.ok(
     markerFind.includes(String.raw`\( -path './review-[0-9]*' ! -path './review-*[!0-9]*' \)`),
   );
-  assert.ok(markerFind.includes(`-path './recipe-runs' -o -path './screenshots'`));
+  assert.ok(
+    markerFind.includes(`-path './recipe-runs' -o -path './calls' -o -path './screenshots'`),
+  );
   assert.ok(
     markerFind.endsWith(
       String.raw`-prune -o -type f -path './*/*' \( -name artifact-manifest.json -o -name summary.json \) -exec printf 'M %s\n' {} + || echo "E:$?"`,
@@ -103,6 +107,14 @@ test('the scan command finds recipe packages by marker within the depth bound, p
   await put('notes/summary.json', '{}');
   await put('goal/node_modules/pkg/artifact-manifest.json', '{}');
   await put('screenshots/run/artifact-manifest.json', '{}');
+  await put('calls/tap-12345678-aaaa/summary.json', '{}');
+  await put('calls/tap-12345678-aaaa/trace.json', '[]');
+  await put('calls/tap-12345678-aaaa/artifact-manifest.json', '{}');
+  await put('calls/tap-12345678-aaaa/debug.log', 'noise');
+  await put('recipes/checkout/artifact-manifest.json', '{}');
+  await put('recipes/checkout/proof.png', 'img');
+  await put('runs/verify-1/summary.json', '{}');
+  await put('runs/verify-1/trace.json', '[]');
   await put('review-loop-1/run/artifact-manifest.json', '{}');
   // A top-level marker does not make artifacts/ itself a package.
   await put('artifact-manifest.json', '{}');
@@ -149,10 +161,14 @@ test('the scan command finds recipe packages by marker within the depth bound, p
         { path: 'recipe-run/summary.json', bytes: 2 },
         { path: 'recipe-run/trace.json', bytes: 2 },
         { path: 'recipe-runs/r1/summary.json', bytes: 7 },
+        { path: 'recipes/checkout/artifact-manifest.json', bytes: 2 },
+        { path: 'recipes/checkout/proof.png', bytes: 3 },
         { path: 'report.md', bytes: 5 },
         { path: 'repro/before.json', bytes: 2 },
         { path: 'review-fix-20261009/after-flag-off/artifact-manifest.json', bytes: 2 },
         { path: 'review-fix-20261009/after-flag-off/trace.json', bytes: 2 },
+        { path: 'runs/verify-1/summary.json', bytes: 2 },
+        { path: 'runs/verify-1/trace.json', bytes: 2 },
       ],
       shell,
     );

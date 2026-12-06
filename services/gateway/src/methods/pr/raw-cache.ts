@@ -294,11 +294,22 @@ function formatLatestCommit(commits: unknown): string {
   return `${typeof date === 'string' ? date : ''}\n`;
 }
 
+const PR_STATUS_CHECKS_PAGE_QUERY =
+  'query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { statusCheckRollup { contexts(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name conclusion status startedAt completedAt detailsUrl } ... on StatusContext { context state createdAt targetUrl } } } } } } }';
+
 const PR_REVIEW_THREADS_QUERY =
   'query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { isResolved isOutdated comments(first: 50) { nodes { databaseId author { login __typename } body path line createdAt url replyTo { databaseId } } } } } } } }';
 
 const PR_REVIEW_META_QUERY =
   'query($owner: String!, $name: String!, $pr: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) { latestOpinionatedReviews(first: 20) { nodes { author { login } state submittedAt } } reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { slug } } } } } } }';
+
+interface StatusChecksPageData {
+  repository?: {
+    pullRequest?: {
+      statusCheckRollup?: { contexts?: GitHubPage<GqlCheckNode> } | null;
+    } | null;
+  } | null;
+}
 
 interface ReviewThreadsData {
   repository?: { pullRequest?: { reviewThreads?: GitHubPage<GqlReviewThread> } | null } | null;
@@ -602,7 +613,7 @@ export function buildBatchQuery(prCount: number): string {
       `    pr_${i}: pullRequest(number: $pr_${i}) {\n` +
         `      state mergeable mergeStateStatus reviewDecision headRefName headRefOid createdAt updatedAt closedAt mergedAt title author { login }\n` +
         `      statusCheckRollup { contexts(first: 100) {\n` +
-        `        pageInfo { hasNextPage }\n` +
+        `        pageInfo { hasNextPage endCursor }\n` +
         `        nodes {\n` +
         `          __typename\n` +
         `          ... on CheckRun { name conclusion status startedAt completedAt detailsUrl }\n` +
@@ -612,7 +623,7 @@ export function buildBatchQuery(prCount: number): string {
         `        databaseId author { login __typename } body createdAt url\n` +
         `      } }\n` +
         `      reviewThreads(first: 100) {\n` +
-        `        pageInfo { hasNextPage }\n` +
+        `        pageInfo { hasNextPage endCursor }\n` +
         `        nodes {\n` +
         `          isResolved isOutdated\n` +
         `          comments(first: 50) { nodes {\n` +
@@ -832,6 +843,138 @@ export function synthesizeRawSnapshotFromGraphQL(
   };
 }
 
+const MAX_BATCH_CONTINUATION_PAGES = 20;
+
+async function collectRemainingConnectionPages<T>(
+  initialCursor: string,
+  fetchPage: (cursor: string) => Promise<GitHubPage<T>>,
+): Promise<T[]> {
+  const items: T[] = [];
+  const seen = new Set<string>([initialCursor]);
+  let cursor = initialCursor;
+  for (let pageIndex = 0; pageIndex < MAX_BATCH_CONTINUATION_PAGES; pageIndex++) {
+    const page = await fetchPage(cursor);
+    if (
+      !page ||
+      !Array.isArray(page.nodes) ||
+      typeof page.pageInfo?.hasNextPage !== 'boolean' ||
+      page.nodes.some((node) => !node)
+    ) {
+      throw new Error('GitHub returned an incomplete connection');
+    }
+    items.push(...page.nodes);
+    if (!page.pageInfo.hasNextPage) return items;
+    if (!page.pageInfo.endCursor || seen.has(page.pageInfo.endCursor)) {
+      throw new Error('GitHub pagination did not advance');
+    }
+    cursor = page.pageInfo.endCursor;
+    seen.add(cursor);
+  }
+  throw new Error('GitHub continuation exceeded page cap');
+}
+
+/**
+ * Paginate ONLY the truncated connection(s) (`statusCheckRollup.contexts` and/or
+ * `reviewThreads`) starting from their `endCursor`, preserving every non-truncated
+ * field already fetched by `pr.batch` instead of discarding the whole snapshot and
+ * falling back to 4+ per-PR queries.
+ */
+async function completeTruncatedBatchPRNode(
+  chunk: BatchedRepoChunk,
+  prNum: number,
+  prNode: GqlPullRequestNode,
+): Promise<GqlPullRequestNode> {
+  const checksPageInfo = prNode.statusCheckRollup?.contexts?.pageInfo;
+  const threadsPageInfo = prNode.reviewThreads?.pageInfo;
+  const needsChecks = checksPageInfo?.hasNextPage === true;
+  const needsThreads = threadsPageInfo?.hasNextPage === true;
+  if (!needsChecks && !needsThreads) return prNode;
+
+  let nextStatusCheckRollup = prNode.statusCheckRollup;
+  let nextReviewThreads = prNode.reviewThreads;
+  const tasks: Array<Promise<void>> = [];
+
+  if (needsChecks && checksPageInfo.endCursor) {
+    const startCursor = checksPageInfo.endCursor;
+    tasks.push(
+      (async () => {
+        const extraChecks = await collectRemainingConnectionPages<GqlCheckNode>(
+          startCursor,
+          async (cursor) => {
+            const data = await githubAmbientGraphQL<StatusChecksPageData>(
+              PR_STATUS_CHECKS_PAGE_QUERY,
+              { owner: chunk.owner, name: chunk.name, pr: prNum, endCursor: cursor },
+              'pr.list:prefetch:checks',
+            );
+            const page = data.repository?.pullRequest?.statusCheckRollup?.contexts;
+            if (!page) {
+              throw new Error(
+                `GitHub returned no status check contexts for ${chunk.repo}#${prNum}`,
+              );
+            }
+            return page;
+          },
+        );
+        nextStatusCheckRollup = {
+          contexts: {
+            nodes: [...(prNode.statusCheckRollup?.contexts?.nodes ?? []), ...extraChecks],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        };
+      })(),
+    );
+  }
+
+  if (needsThreads && threadsPageInfo.endCursor) {
+    const startCursor = threadsPageInfo.endCursor;
+    tasks.push(
+      (async () => {
+        const extraThreads = await collectRemainingConnectionPages<GqlReviewThread>(
+          startCursor,
+          async (cursor) => {
+            const data = await githubAmbientGraphQL<ReviewThreadsData>(
+              PR_REVIEW_THREADS_QUERY,
+              { owner: chunk.owner, name: chunk.name, pr: prNum, endCursor: cursor },
+              'pr.list:prefetch:threads',
+            );
+            const page = data.repository?.pullRequest?.reviewThreads;
+            if (!page) {
+              throw new Error(`GitHub returned no review threads for ${chunk.repo}#${prNum}`);
+            }
+            return page;
+          },
+        );
+        nextReviewThreads = {
+          nodes: [...(prNode.reviewThreads?.nodes ?? []), ...extraThreads],
+          pageInfo: { hasNextPage: false, endCursor: null },
+        };
+      })(),
+    );
+  }
+
+  if (tasks.length > 0) {
+    const results = await Promise.allSettled(tasks);
+    for (const result of results) {
+      if (result.status === 'rejected' && result.reason instanceof GitHubQueryBudgetError) {
+        throw result.reason;
+      }
+    }
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.warn(
+          `[pr.batch] continuation_failed repo=${chunk.repo} pr=${prNum} err=${fmtBatchErr(result.reason)}`,
+        );
+      }
+    }
+  }
+
+  return {
+    ...prNode,
+    statusCheckRollup: nextStatusCheckRollup,
+    reviewThreads: nextReviewThreads,
+  };
+}
+
 // One GraphQL request per repo chunk. Quota holds fail the refresh; other failures log and continue —
 // `prList` falls through to the per-PR REST path for whichever PRs aren't in cache.
 // A response carrying GraphQL errors is rejected whole, partial data included, as the
@@ -859,20 +1002,58 @@ async function runBatchChunk(chunk: BatchedRepoChunk, seeded: Set<string>): Prom
   const repoNode = parsed.repository;
   if (!repoNode) return;
 
+  const truncatedPRs: Array<{ prNum: number; prNode: GqlPullRequestNode }> = [];
   for (let i = 0; i < chunk.prs.length; i++) {
     const prNum = chunk.prs[i];
     const prNode = repoNode[`pr_${i}`];
     if (!prNode) continue; // partial GraphQL error → REST fallback for this PR
-    const truncated = isPRBatchTruncated(prNode);
-    if (truncated) {
+    if (isPRBatchTruncated(prNode)) {
+      truncatedPRs.push({ prNum, prNode });
+      continue;
+    }
+    const snap = synthesizeRawSnapshotFromGraphQL(prNode);
+    recordPRRawData(chunk.repo, prNum, snap);
+    seeded.add(`${chunk.repo}#${prNum}`);
+  }
+
+  if (truncatedPRs.length === 0) return;
+
+  const completed = await Promise.allSettled(
+    truncatedPRs.map(async ({ prNum, prNode }) => ({
+      prNum,
+      prNode: await completeTruncatedBatchPRNode(chunk, prNum, prNode),
+    })),
+  );
+
+  let budgetError: GitHubQueryBudgetError | undefined;
+  for (let i = 0; i < completed.length; i++) {
+    const result = completed[i]!;
+    if (result.status === 'rejected') {
+      if (result.reason instanceof GitHubQueryBudgetError) {
+        budgetError ??= result.reason;
+        continue;
+      }
+      const { prNum, prNode } = truncatedPRs[i]!;
+      console.warn(
+        `[pr.batch] continuation_unexpected_error repo=${chunk.repo} pr=${prNum} err=${fmtBatchErr(result.reason)}`,
+      );
+      const snap = synthesizeRawSnapshotFromGraphQL(prNode);
+      snap.partial = true;
+      recordPRRawData(chunk.repo, prNum, snap);
+      continue;
+    }
+    const { prNum, prNode } = result.value;
+    const stillTruncated = isPRBatchTruncated(prNode);
+    if (stillTruncated) {
       console.warn(`[pr.batch] truncated repo=${chunk.repo} pr=${prNum} — seeding first page`);
     }
     const snap = synthesizeRawSnapshotFromGraphQL(prNode);
-    if (truncated) snap.partial = true;
+    if (stillTruncated) snap.partial = true;
     recordPRRawData(chunk.repo, prNum, snap);
     // Complete pages can satisfy force/pr.status. Partial pages are list-only.
-    if (!truncated) seeded.add(`${chunk.repo}#${prNum}`);
+    if (!stillTruncated) seeded.add(`${chunk.repo}#${prNum}`);
   }
+  if (budgetError) throw budgetError;
 }
 
 export function isPRBatchTruncated(node: GqlPullRequestNode | null | undefined): boolean {

@@ -31,8 +31,8 @@ export function withGitHubQueryCaller<T>(caller: string, run: () => T): T {
   return label ? githubQueryCaller.run(label, run) : run();
 }
 
-export function resolveGitHubQueryCaller(explicit?: string): string {
-  const label = explicit?.trim() || githubQueryCaller.getStore()?.trim();
+export function resolveGitHubQueryCaller(explicit?: string, fallback = 'graphql'): string {
+  const label = explicit?.trim() || githubQueryCaller.getStore()?.trim() || fallback.trim();
   return label || 'graphql';
 }
 

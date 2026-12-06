@@ -580,20 +580,23 @@ test('isPRBatchTruncated returns true when GraphQL connections capped at 100', (
   assert.equal(isPRBatchTruncated({}), false);
 });
 
-test('buildBatchQuery includes pageInfo on both connection caps so truncation is detectable', () => {
-  // Without pageInfo on the connections, `runBatchChunk` cannot tell whether
-  // the first-100 slice was complete — and would silently seed truncated data.
+test('buildBatchQuery includes pageInfo with endCursor on both connection caps for continuation pagination', () => {
+  // Without pageInfo.hasNextPage + endCursor on the connections, `runBatchChunk`
+  // cannot detect truncation or paginate only the remaining pages.
   const q = buildBatchQuery(1);
-  // statusCheckRollup.contexts MUST request pageInfo.
+  // statusCheckRollup.contexts MUST request pageInfo { hasNextPage endCursor }.
   const checksMatch = q.match(
-    /statusCheckRollup\s*\{\s*contexts\(first:\s*100\)\s*\{[^}]*pageInfo\s*\{\s*hasNextPage\s*\}/,
+    /statusCheckRollup\s*\{\s*contexts\(first:\s*100\)\s*\{[^}]*pageInfo\s*\{\s*hasNextPage\s+endCursor\s*\}/,
   );
-  assert.ok(checksMatch, 'statusCheckRollup.contexts must request pageInfo.hasNextPage');
-  // reviewThreads MUST request pageInfo.
+  assert.ok(
+    checksMatch,
+    'statusCheckRollup.contexts must request pageInfo { hasNextPage endCursor }',
+  );
+  // reviewThreads MUST request pageInfo { hasNextPage endCursor }.
   const threadsMatch = q.match(
-    /reviewThreads\(first:\s*100\)\s*\{[^}]*pageInfo\s*\{\s*hasNextPage\s*\}/,
+    /reviewThreads\(first:\s*100\)\s*\{[^}]*pageInfo\s*\{\s*hasNextPage\s+endCursor\s*\}/,
   );
-  assert.ok(threadsMatch, 'reviewThreads must request pageInfo.hasNextPage');
+  assert.ok(threadsMatch, 'reviewThreads must request pageInfo { hasNextPage endCursor }');
 });
 
 test('retained upstream values remain available past the network TTL without changing their age', () => {
