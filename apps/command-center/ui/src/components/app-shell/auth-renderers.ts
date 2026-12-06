@@ -1,0 +1,247 @@
+import { html, nothing } from 'lit';
+
+import { SIGN_IN_FIELD_PLACEHOLDER } from '@farmslot/protocol';
+
+import { isDesktopClient } from '../../desktop-connection.js';
+import { gateway } from '../../gateway-client.js';
+import { reloadWindow } from '../../utils/app-shell-routing.js';
+import { showSignInUsername, visibleSignInError } from '../app-shell-sign-in.js';
+import {
+  renderAppShellAuthStyles,
+  renderAppShellNoAccessStyles,
+  renderAppShellOnboardingStyles,
+} from '../app-shell-styles.js';
+
+import { renderAccountControl } from './account-renderers.js';
+import { applyOnboardingConnection, submitGatewayAuth } from './auth-controller.js';
+import type { AppShellHost } from './types.js';
+
+export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
+  if (isDesktopClient()) {
+    return html`
+      ${renderAppShellOnboardingStyles(embedded)}
+      <section class="onboarding-shell">
+        <div class="onboarding-inner">
+          <div class="onboarding-actions">
+            <a href="/settings">Open connection settings</a>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+  return html`
+    ${renderAppShellOnboardingStyles(embedded)}
+    <section class="onboarding-shell">
+      <div class="onboarding-inner">
+        <div class="onboarding-hero">
+          <div class="onboarding-kicker">First connection</div>
+          <h1>Connect Command Center to a Farmslot gateway</h1>
+          <p>
+            No saved gateway connection was found in this browser. Start a local gateway, paste a
+            generated connect URL, or continue manually if you already know where your gateway runs.
+          </p>
+        </div>
+
+        <div class="onboarding-grid">
+          <article class="onboarding-card">
+            <h2>1. Install Farmslot</h2>
+            <p>Use the one-line installer on the machine that should run the gateway.</p>
+            <pre>
+curl -fsSL https://raw.githubusercontent.com/deeeed/farmslot/main/install.sh | bash</pre
+            >
+          </article>
+
+          <article class="onboarding-card">
+            <h2>2. Start the gateway</h2>
+            <p>From your checkout or workspace, start the local Command Center gateway.</p>
+            <pre>farmslot up</pre>
+            <p>For a repo checkout, the developer shortcut is:</p>
+            <pre>bash scripts/dev.sh</pre>
+          </article>
+
+          <article class="onboarding-card onboarding-card-wide">
+            <h2>3. Connect this browser</h2>
+            <p>Paste the connect URL from <code>farmslot up</code>, or paste a gateway URL.</p>
+            <form
+              class="onboarding-connect"
+              @submit=${(event: Event) => applyOnboardingConnection(host, event)}
+            >
+              <input
+                placeholder="https://farmslot.io/cc#connect=... or ws://localhost:7777"
+                .value=${host.onboardingConnectInput}
+                @input=${(event: InputEvent) => {
+                  host.onboardingConnectInput = (event.target as HTMLInputElement).value;
+                  host.onboardingError = '';
+                }}
+              />
+              <button type="submit">Connect</button>
+            </form>
+            ${host.onboardingError
+              ? html`<div class="onboarding-error">${host.onboardingError}</div>`
+              : nothing}
+            <div class="onboarding-actions">
+              <a href="#doctor">Open doctor</a>
+              <a href="#fleet">Continue to fleet</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+export function renderAuthScreen(host: AppShellHost) {
+  const gatewayError = gateway.authError;
+  const authError = visibleSignInError({
+    attempted: host.authAttempted,
+    presentedCredential: gateway.presentedSignInProof,
+    localError: host.authSaveError,
+    gatewayError,
+  });
+  const showUsername = showSignInUsername(
+    gateway.signInMethods,
+    host.authUsernameRequested,
+    gatewayError?.code,
+  );
+  return html`
+    ${renderAppShellAuthStyles(host.connection === 'connected')}
+    <form
+      class="${host.connection === 'connected' ? 'connection-card' : 'auth-card'}"
+      @submit=${(event: Event) => void submitGatewayAuth(host, event)}
+    >
+      <div class="auth-title">
+        ${host.connection === 'connected'
+          ? 'Change gateway credentials'
+          : 'Gateway authentication required'}
+      </div>
+      <div class="auth-copy">
+        Sign in with your password, a pairing code, or a gateway token.
+        ${isDesktopClient()
+          ? 'Remembered credentials are encrypted using macOS Keychain.'
+          : 'Passwords and pairing codes start an expiring device session; the password itself is never saved.'}
+      </div>
+      ${authError ? html`<div class="auth-error">${authError}</div>` : nothing}
+      ${showUsername
+        ? html`<input
+            class="auth-username"
+            type="text"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            .value=${host.authUsername}
+            placeholder="Username"
+            aria-label="Username"
+            @input=${(event: InputEvent) => {
+              host.authDraftGatewayUrl = gateway.gatewayUrl;
+              host.authUsername = (event.target as HTMLInputElement).value;
+            }}
+          />`
+        : nothing}
+      <input
+        class="auth-input auth-secret"
+        type="password"
+        autocomplete="current-password"
+        .value=${host.authSecret}
+        placeholder=${SIGN_IN_FIELD_PLACEHOLDER}
+        aria-label=${SIGN_IN_FIELD_PLACEHOLDER}
+        @input=${(event: InputEvent) => {
+          host.authDraftGatewayUrl = gateway.gatewayUrl;
+          host.authSecret = (event.target as HTMLInputElement).value;
+        }}
+      />
+      ${showUsername
+        ? nothing
+        : html`<button
+            class="auth-switch-user"
+            type="button"
+            @click=${() => {
+              host.authUsernameRequested = true;
+            }}
+          >
+            Sign in as another user
+          </button>`}
+      ${isDesktopClient()
+        ? html`<label class="auth-remember">
+              <input
+                type="checkbox"
+                .checked=${host.authRememberMe}
+                @change=${(event: Event) => {
+                  host.authRememberMe = (event.target as HTMLInputElement).checked;
+                }}
+              />
+              Remember me
+            </label>
+            <div class="auth-copy">Uncheck to keep credentials only until you quit.</div>`
+        : nothing}
+      <button
+        class="auth-submit"
+        type="submit"
+        ?disabled=${!host.authSecret.trim() || host.authSaving}
+      >
+        Connect
+      </button>
+    </form>
+  `;
+}
+
+export function renderNoAccessShell(host: AppShellHost) {
+  return html`
+    ${renderAppShellNoAccessStyles()}
+    <section class="no-access-shell">
+      <div class="no-access-inner">
+        <p class="no-access-copy">
+          This account has no workspace access. Ask your farm administrator to enroll it.
+        </p>
+        ${renderAuthScreen(host)} ${renderAccountControl(host)}
+      </div>
+    </section>
+  `;
+}
+
+export function renderNativeWorkspace(host: AppShellHost) {
+  return html`
+    <style>
+      farm-app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      .native-header-bar {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--color-border, #292933);
+      }
+      .native-connection {
+        flex: 1;
+        min-width: 0;
+      }
+      .native-connection summary {
+        cursor: pointer;
+      }
+      native-session-view {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+      }
+    </style>
+    <div class="native-header-bar">
+      <details class="native-connection">
+        <summary>Farmslot · Gateway connection</summary>
+        <p>${gateway.gatewayUrl}</p>
+        ${renderAuthScreen(host)} ${renderAccountControl(host)}
+      </details>
+      <ui-update-pill
+        .nextAsset=${host.uiUpdateNextAsset}
+        .dismissedAsset=${host.uiUpdateDismissedAsset}
+        @reload=${() => reloadWindow()}
+        @dismiss=${() => {
+          host.uiUpdateDismissedAsset = host.uiUpdateNextAsset;
+        }}
+      ></ui-update-pill>
+    </div>
+    <native-session-view></native-session-view>
+  `;
+}

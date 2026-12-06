@@ -85,12 +85,19 @@ test('cdp login helper targets the unified .auth-secret input without clicking r
   assert.match(cdpSource, /assertPasswordSignInCompleted/);
 
   // Keep .auth-input exclusive to the credential field so no caller ever fills the username box.
-  const shellSource = readFileSync(new URL('./app-shell.ts', import.meta.url), 'utf8');
+  const shellSource = [
+    './app-shell.ts',
+    './app-shell/auth-renderers.ts',
+    './app-shell/auth-controller.ts',
+    './app-shell/connection-bridge.ts',
+  ]
+    .map((rel) => readFileSync(new URL(rel, import.meta.url), 'utf8'))
+    .join('\n');
   assert.doesNotMatch(shellSource, /class="auth-input auth-username"/);
   assert.match(shellSource, /class="auth-username"/);
   assert.match(shellSource, /class="auth-input auth-secret"/);
   assert.match(shellSource, /presentedCredential:\s*gateway\.presentedSignInProof/);
-  assert.match(shellSource, /this\.authSecret\s*=\s*nextSignInSecret\(/);
+  assert.match(shellSource, /(?:this|host)\.authSecret\s*=\s*nextSignInSecret\(/);
   assert.match(shellSource, /authDraftGatewayUrl\s*!==\s*gateway\.gatewayUrl/);
 });
 

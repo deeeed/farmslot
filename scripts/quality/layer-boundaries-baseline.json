@@ -1,7 +1,6 @@
 {
   "version": 1,
   "entries": {
-    "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/app-shell.ts:localStorage": 10,
     "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/chat/native-display-mode.ts:localStorage": 2,
     "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/plan/execution-plan-panel.ts:localStorage": 2,
     "cc-component-no-direct-browser-globals:apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.ts:localStorage": 3,

@@ -1,0 +1,242 @@
+import {
+  type CopilotStatusResult,
+  type GatewayStatusResult,
+  Methods,
+  type NativeSessionListResult,
+  type TmuxWorkerListResult,
+} from '@farmslot/protocol';
+import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
+import { evidenceOnlyDecisionIds } from '@farmslot/review-dispatch';
+
+import { gateway } from '../../gateway-client.js';
+import {
+  getResourceNativeOwnerId,
+  getResourceWorkspaceAccess,
+  getResourceWorkspaceKey,
+  subscribeResourceCache,
+} from '../../resource-cache.js';
+import { type AppState, getState, isFullyHydrated, subscribe } from '../../state.js';
+import {
+  FEATURE_FLAGS_CHANGED,
+  type FeatureFlagsChangedDetail,
+  getFeatureFlags,
+} from '../../utils/feature-flags.js';
+import { OPEN_COPILOT_OVERLAY_EVENT } from '../../utils/notifications.js';
+import {
+  listPinnedWorkspaces as listPinnedSlotPreferences,
+  PINNED_SLOTS_CHANGED,
+} from '../../utils/pinned-slots.js';
+import {
+  getQuickAskConfig,
+  QUICK_ASKS_CHANGED,
+  type QuickAsksChangedDetail,
+} from '../../utils/quick-asks.js';
+import { createUiUpdatePoller, getCurrentLoadedEntryAsset } from '../../utils/ui-update-check.js';
+import { nextSignInSecret } from '../app-shell-sign-in.js';
+import type { CopilotPromptRequestDetail } from '../chat/copilot-handoff-prompts.js';
+
+import {
+  bindCopilotAlertStatus,
+  handleCopilotPromptRequest,
+  handleOpenCopilotOverlayEvent,
+  stopCopilotAlertSubscription,
+} from './copilot-controller.js';
+import { maybeOpenWhatsNew } from './modals-controller.js';
+import {
+  applyShellHash,
+  handleGlobalShellKeyDown,
+  handleWorkspaceAnchorNavigation,
+  navigateShellRoute,
+} from './navigation-controller.js';
+import type { AppShellHost } from './types.js';
+
+/** The live access level, or the kept workspace's while it reconnects. */
+export function resolveShownWorkspaceAccess(): 'farm' | 'native' | 'none' {
+  const s = getState();
+  if (s.connection === 'connected') return gateway.workspaceAccess;
+  if (s.connection === 'auth_required') return 'none';
+  const remembered = getResourceWorkspaceAccess();
+  return remembered === 'none' ? s.workspaceAccess : remembered;
+}
+
+export function bindWorkerInventory(host: AppShellHost): void {
+  const hasSlotOrRunPins = host.pinnedSlots.some((pin) => !('nativeSessionId' in pin));
+  host.workerQuery.setQuery(
+    hasSlotOrRunPins
+      ? resourceQuery<TmuxWorkerListResult>(Methods.TMUX_WORKER_LIST, {
+          includeDisconnected: true,
+        })
+      : undefined,
+  );
+  host.tmuxWorkers = host.workerQuery.belongsToWorkspace
+    ? (host.workerQuery.state.data?.workers ?? [])
+    : [];
+}
+
+export function bindPinnedNativeInventory(host: AppShellHost): void {
+  const hasNativePins = host.pinnedSlots.some((pin) => 'nativeSessionId' in pin);
+  if (!hasNativePins) {
+    host.pinnedNativeSessionsQuery.setQuery(undefined);
+    host.pinnedCopilotQuery.setQuery(undefined);
+    host.pinnedNativeSessionsByKey = new Map();
+    host.pinnedCopilotSession = null;
+    return;
+  }
+  const owner = getResourceNativeOwnerId();
+  host.pinnedNativeSessionsQuery.setQuery(
+    owner
+      ? nativeObservationQuery<NativeSessionListResult>(Methods.NATIVE_SESSION_LIST, {}, owner)
+      : undefined,
+  );
+  host.pinnedCopilotQuery.setQuery(
+    host.shownWorkspaceAccess === 'farm'
+      ? resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {})
+      : undefined,
+  );
+}
+
+export function syncShellState(host: AppShellHost, s: AppState): void {
+  if (host.shownWorkspaceAccess !== 'farm') {
+    if (host.commandPaletteOpen) host.commandPaletteOpen = false;
+    if (host.copilotOverlayOpen) host.copilotOverlayOpen = false;
+  }
+  const principalId = gateway.authenticatedPrincipalId;
+  if (principalId !== host.devicesPrincipalId) {
+    host.devicesPrincipalId = principalId;
+    host.personDevices = null;
+    host.devicesError = '';
+  }
+  host.summary = s.fleet?.summary ?? null;
+  host.fleetSlots = s.fleet?.slots ?? [];
+  const currentGatewayUrl = gateway.gatewayUrl;
+  const gatewayUrlChanged = currentGatewayUrl !== host.authDraftGatewayUrl;
+  host.authSecret = nextSignInSecret(
+    host.authSecret,
+    host.connection,
+    s.connection,
+    gateway.authError?.code,
+    host.authDraftGatewayUrl,
+    currentGatewayUrl,
+  );
+  if (gatewayUrlChanged) {
+    host.authUsername = '';
+    host.authUsernameRequested = false;
+    host.authDraftGatewayUrl = currentGatewayUrl;
+  }
+  // The Setup page exists to establish a connection — once one is live,
+  // showing it again only confuses; move the operator to the fleet.
+  if (s.connection === 'connected' && host.connection !== 'connected') {
+    host.authSaveError = '';
+    host.authAttempted = false;
+    if (host.route === 'onboarding') navigateShellRoute('fleet');
+  }
+  host.connection = s.connection;
+  host.hydrated = isFullyHydrated(s.hydrated);
+  host.githubQuota = s.githubQuota;
+  const evidenceOnly = evidenceOnlyDecisionIds(s.decisions);
+  host.decisionCount = s.decisions.filter((decision) => !evidenceOnly.has(decision.id)).length;
+  host.violationCount = s.violations.length;
+  host.runs = s.runs;
+  host.globalFilters = s.globalFilters;
+}
+
+export function connectShellSubscriptions(host: AppShellHost): () => void {
+  const onHashChange = () => applyShellHash(host);
+  const onWorkspaceNavigation = (event: Event) => {
+    if (event instanceof MouseEvent) handleWorkspaceAnchorNavigation(host, event);
+  };
+  const onGlobalKeyDown = (event: KeyboardEvent) => handleGlobalShellKeyDown(host, event);
+  const onCopilotPrompt = (event: Event) =>
+    handleCopilotPromptRequest(host, event as CustomEvent<CopilotPromptRequestDetail>);
+  const onOpenCopilotOverlay = () => handleOpenCopilotOverlayEvent(host);
+  const onPinnedSlotsChanged = () => {
+    host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+    bindWorkerInventory(host);
+    bindPinnedNativeInventory(host);
+  };
+  const onFeatureFlagsChanged = (event: Event) => {
+    const detail = (event as CustomEvent<FeatureFlagsChangedDetail>).detail;
+    host.featureFlags = detail?.flags ?? getFeatureFlags();
+    if (!host.featureFlags.copilotOverlay && host.copilotOverlayOpen) {
+      host.copilotOverlayOpen = false;
+    }
+    bindCopilotAlertStatus(host);
+    // Re-run the route guard: if the operator just disabled a surface while sitting
+    // on its route, bounce them to fleet immediately, not on next nav.
+    applyShellHash(host);
+  };
+  const onQuickAsksChanged = (event: Event) => {
+    const detail = (event as CustomEvent<QuickAsksChangedDetail>).detail;
+    host.quickAskConfig = detail?.config ?? getQuickAskConfig();
+  };
+
+  applyShellHash(host);
+  window.addEventListener('hashchange', onHashChange);
+  host.addEventListener('click', onWorkspaceNavigation, true);
+  host.addEventListener('auxclick', onWorkspaceNavigation, true);
+  host.addEventListener('contextmenu', onWorkspaceNavigation, true);
+  window.addEventListener('keydown', onGlobalKeyDown);
+  window.addEventListener('pointermove', host.onSidebarResizeMove);
+  window.addEventListener('pointerup', host.onSidebarResizeEnd);
+  window.addEventListener('copilot-prompt-request', onCopilotPrompt);
+  window.addEventListener(OPEN_COPILOT_OVERLAY_EVENT, onOpenCopilotOverlay);
+  window.addEventListener(PINNED_SLOTS_CHANGED, onPinnedSlotsChanged);
+  window.addEventListener(FEATURE_FLAGS_CHANGED, onFeatureFlagsChanged);
+  window.addEventListener(QUICK_ASKS_CHANGED, onQuickAsksChanged);
+
+  host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+  bindWorkerInventory(host);
+  bindPinnedNativeInventory(host);
+  bindCopilotAlertStatus(host);
+  host.updateQuery.setQuery(resourceQuery<GatewayStatusResult>(Methods.GATEWAY_STATUS));
+  syncShellState(host, getState());
+
+  const unsub = subscribe((state) => syncShellState(host, state));
+  const unsubResourceCache = subscribeResourceCache(() => {
+    applyShellHash(host);
+    host.pinnedSlots = listPinnedSlotPreferences(getResourceWorkspaceKey());
+    bindWorkerInventory(host);
+    bindPinnedNativeInventory(host);
+    bindCopilotAlertStatus(host);
+    host.requestUpdate();
+  });
+
+  maybeOpenWhatsNew(host);
+  host.uiUpdatePoller = createUiUpdatePoller({
+    currentAsset: getCurrentLoadedEntryAsset(),
+    onUpdateAvailable: (nextAsset) => {
+      host.uiUpdateNextAsset = nextAsset;
+    },
+    // Background index.html checks are best-effort; log recoverable network/parse failures without disrupting the shell.
+    onError: (error) => {
+      console.warn('[ui-update-check]', error);
+    },
+  });
+
+  return () => {
+    host.uiUpdatePoller?.dispose();
+    host.uiUpdatePoller = undefined;
+    window.removeEventListener('hashchange', onHashChange);
+    host.removeEventListener('click', onWorkspaceNavigation, true);
+    host.removeEventListener('auxclick', onWorkspaceNavigation, true);
+    host.removeEventListener('contextmenu', onWorkspaceNavigation, true);
+    window.removeEventListener('keydown', onGlobalKeyDown);
+    window.removeEventListener('pointermove', host.onSidebarResizeMove);
+    window.removeEventListener('pointerup', host.onSidebarResizeEnd);
+    window.removeEventListener('copilot-prompt-request', onCopilotPrompt);
+    window.removeEventListener(OPEN_COPILOT_OVERLAY_EVENT, onOpenCopilotOverlay);
+    window.removeEventListener(PINNED_SLOTS_CHANGED, onPinnedSlotsChanged);
+    window.removeEventListener(FEATURE_FLAGS_CHANGED, onFeatureFlagsChanged);
+    window.removeEventListener(QUICK_ASKS_CHANGED, onQuickAsksChanged);
+    stopCopilotAlertSubscription(host);
+    clearInterval(host.workerAgeTimer);
+    host.workerAgeTimer = undefined;
+    host.workerReadDelay.clear();
+    clearInterval(host.updateAgeTimer);
+    host.updateAgeTimer = undefined;
+    clearTimeout(host.copilotOverlayCopyTimer);
+    host.copilotOverlayCopyTimer = undefined;
+    unsub();
+    unsubResourceCache();
+  };
+}

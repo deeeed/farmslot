@@ -1,0 +1,310 @@
+import type { FeatureFlagsMap } from '@farmslot/protocol';
+
+import {
+  isShellRouteEnabled,
+  normalizeShellHashPath,
+  type ShellRoute,
+} from '../components/app-shell-nav-model.js';
+import { shouldShowCopilotOverlayTrigger } from '../components/chat/copilot-overlay-context.js';
+import type { ConnectionState } from '../gateway-client.js';
+import { normalizeGatewayWebSocketUrl, resolveGatewayConnectionSource } from '../gateway-url.js';
+
+import {
+  readStoredGatewayConnectionHints,
+  storeOnboardingGatewayUrl,
+} from './app-shell-storage.js';
+import { buildHash, hashParams, navigateHash } from './url-state.js';
+
+interface ImportMetaWithEnv extends ImportMeta {
+  env?: Record<string, string | undefined>;
+}
+
+export const VALID_SHELL_ROUTES: ReadonlySet<ShellRoute> = new Set<ShellRoute>([
+  'onboarding',
+  'native',
+  'copilot',
+  'fleet',
+  'terminal',
+  'devices',
+  'dispatch',
+  'plan',
+  'roadmap',
+  'backlog',
+  'work-graphs',
+  'prs',
+  'decisions',
+  'runs',
+  'drops',
+  'evals',
+  'finetune',
+  'intelligence',
+  'analytics',
+  'config',
+  'doctor',
+]);
+
+export interface ParsedShellHashResult {
+  decisionGateParam: string;
+  nativeSessionParam: string;
+  nativeNodeParam: string;
+  route?: ShellRoute;
+  slotParam?: string;
+  runParam?: string;
+  familyParam?: string;
+  familyRunParam?: string;
+  configParam?: string;
+  compareIdA?: string;
+  compareIdB?: string;
+  terminalRunParam?: string;
+  terminalLaunchParam?: string;
+  devCaptureMode?: boolean;
+  replaceHash?: string;
+  shouldLoadDevHarness?: boolean;
+  closeCommandPalette?: boolean;
+  closeCopilotOverlay?: boolean;
+}
+
+export interface ResolveShellHashInput {
+  currentHash: string;
+  access: 'farm' | 'native' | 'none';
+  connection: ConnectionState;
+  featureFlags: FeatureFlagsMap;
+  defaultRoute: ShellRoute;
+}
+
+export function isDevCaptureHash(raw: string): boolean {
+  const hash = raw.split('?')[0];
+  if (hash !== 'dev' && !hash.startsWith('dev/')) return false;
+  const query = raw.includes('?') ? raw.slice(raw.indexOf('?') + 1) : '';
+  const params = new URLSearchParams(query);
+  return params.get('capture') === '1' || params.get('demo') === '1' || params.get('focus') === '1';
+}
+
+export function isDevRouteHash(
+  hash = typeof location !== 'undefined' ? location.hash : '',
+): boolean {
+  return hash.startsWith('#dev/');
+}
+
+export function isLocalhostOrigin(): boolean {
+  return typeof location !== 'undefined' && location.hostname === 'localhost';
+}
+
+export function currentLocationSnapshot(): { hash: string; href: string } {
+  if (typeof location === 'undefined') return { hash: '', href: '' };
+  return { hash: location.hash, href: location.href };
+}
+
+export function reloadWindow(): void {
+  if (typeof window !== 'undefined') window.location.reload();
+}
+
+export interface DefaultRouteInput {
+  featureFlags: FeatureFlagsMap;
+  isGlobalAdmin: boolean;
+  isDesktop: boolean;
+}
+
+export function resolveDefaultRouteForEmptyHash(input: DefaultRouteInput): ShellRoute {
+  if (input.isGlobalAdmin) {
+    return input.featureFlags.copilot ? 'copilot' : 'fleet';
+  }
+  if (input.isDesktop) return 'fleet';
+  const env = (import.meta as ImportMetaWithEnv).env ?? {};
+  const devGatewayPort = env.DEV ? env.VITE_FARMSLOT_DEV_GATEWAY_PORT : undefined;
+  const stored = readStoredGatewayConnectionHints();
+  const source = resolveGatewayConnectionSource(
+    env.VITE_FARMSLOT_GATEWAY_URL,
+    location,
+    stored.candidates,
+    stored.url,
+    stored.source,
+    devGatewayPort,
+  );
+  return source === 'implicit' ? 'onboarding' : 'fleet';
+}
+
+function isEmptyHash(hash: string): boolean {
+  return !hash || hash === '#' || hash.startsWith('#?');
+}
+
+function parsePrefixedShellRoute(
+  hash: string,
+  raw: string,
+  selection: URLSearchParams,
+): Partial<ParsedShellHashResult> | null {
+  if (hash === 'dev' || hash.startsWith('dev/')) {
+    return { route: 'dev', shouldLoadDevHarness: true };
+  }
+  if (hash === 'runs/compare') {
+    const params = new URLSearchParams(raw.includes('?') ? raw.split('?')[1] : '');
+    return {
+      route: 'run-compare',
+      compareIdA: params.get('a') ?? '',
+      compareIdB: params.get('b') ?? '',
+    };
+  }
+  if (hash.startsWith('run/')) return { route: 'run', runParam: hash.slice(4) };
+  if (hash.startsWith('family/')) {
+    const params = new URLSearchParams(raw.includes('?') ? raw.split('?')[1] : '');
+    return {
+      route: 'family',
+      familyParam: hash.slice(7),
+      familyRunParam: params.get('run') ?? '',
+    };
+  }
+  if (hash.startsWith('slot/')) {
+    const rest = hash.slice(5);
+    return {
+      route: 'slot',
+      slotParam: rest.endsWith('/workspace') ? rest.slice(0, -'/workspace'.length) : rest,
+    };
+  }
+  if (hash.startsWith('terminal/')) return { route: 'terminal', slotParam: hash.slice(9) };
+  if (hash.startsWith('config/')) return { route: 'config', configParam: hash.slice(7) };
+  if (hash === 'violations') return { route: 'intelligence', replaceHash: '#intelligence' };
+  if (hash === 'clipboard') {
+    return { route: 'drops', replaceHash: buildHash('drops', selection) };
+  }
+  return null;
+}
+
+function resolveNonFarmHashState(
+  base: ParsedShellHashResult,
+  currentHash: string,
+  access: 'native' | 'none',
+  selection: URLSearchParams,
+): ParsedShellHashResult {
+  const replaceHash =
+    access === 'native' && isEmptyHash(currentHash) ? buildHash('native', selection) : undefined;
+  return {
+    ...base,
+    closeCommandPalette: true,
+    closeCopilotOverlay: true,
+    ...(access === 'native' ? { route: 'native' as ShellRoute } : {}),
+    ...(replaceHash ? { replaceHash } : {}),
+  };
+}
+
+function resolveDirectFarmRoute(
+  hash: string,
+  connection: ConnectionState,
+  featureFlags: FeatureFlagsMap,
+  devCaptureMode: boolean,
+  initialReplaceHash: string | undefined,
+): Partial<ParsedShellHashResult> {
+  let route: ShellRoute = VALID_SHELL_ROUTES.has(hash as ShellRoute)
+    ? (hash as ShellRoute)
+    : 'fleet';
+  let replaceHash = initialReplaceHash;
+  const closeCopilotOverlay =
+    devCaptureMode ||
+    !shouldShowCopilotOverlayTrigger({
+      workspaceAccess: 'farm',
+      route,
+      devCaptureMode,
+      copilotOverlayEnabled: featureFlags.copilotOverlay,
+    });
+
+  // Deep links to Setup while a gateway is connected land on the fleet instead.
+  if (route === 'onboarding' && connection === 'connected') {
+    route = 'fleet';
+    replaceHash = '#fleet';
+  }
+
+  return {
+    route,
+    slotParam: '',
+    configParam: '',
+    ...(closeCopilotOverlay ? { closeCopilotOverlay: true } : {}),
+    ...(replaceHash ? { replaceHash } : {}),
+  };
+}
+
+export function resolveShellHashState(input: ResolveShellHashInput): ParsedShellHashResult {
+  const { currentHash, access, connection, featureFlags } = input;
+  const selection = hashParams(currentHash);
+  const base: ParsedShellHashResult = {
+    decisionGateParam: selection.get('gate') ?? '',
+    nativeSessionParam: selection.get('sessionId') ?? '',
+    nativeNodeParam: selection.get('executionNodeId') ?? '',
+  };
+
+  if (access !== 'farm') {
+    return resolveNonFarmHashState(base, currentHash, access, selection);
+  }
+
+  const defaultRoute = input.defaultRoute;
+  const replaceHash =
+    isEmptyHash(currentHash) && defaultRoute === 'copilot'
+      ? buildHash('copilot', selection)
+      : undefined;
+  const raw = (replaceHash ?? currentHash).replace('#', '') || defaultRoute;
+  const hash = normalizeShellHashPath(raw.split('?')[0] ?? '');
+  const devCaptureMode = isDevCaptureHash(raw);
+  const terminalFields: Partial<ParsedShellHashResult> = {
+    terminalRunParam: hash === 'terminal' ? (selection.get('run') ?? '') : '',
+    terminalLaunchParam:
+      hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '',
+    devCaptureMode,
+    ...(devCaptureMode ? { closeCopilotOverlay: true } : {}),
+    ...(replaceHash ? { replaceHash } : {}),
+  };
+
+  if (!isShellRouteEnabled(hash, featureFlags)) {
+    return {
+      ...base,
+      ...terminalFields,
+      route: 'fleet',
+      slotParam: '',
+      configParam: '',
+      replaceHash: '#fleet',
+    };
+  }
+
+  const prefixed = parsePrefixedShellRoute(hash, raw, selection);
+  if (prefixed) {
+    return { ...base, ...terminalFields, ...prefixed };
+  }
+
+  return {
+    ...base,
+    ...terminalFields,
+    ...resolveDirectFarmRoute(hash, connection, featureFlags, devCaptureMode, replaceHash),
+  };
+}
+
+export function applyOnboardingConnectionInput(
+  rawInput: string,
+): { ok: true } | { ok: false; error: string } {
+  const raw = rawInput.trim();
+  if (!raw) {
+    return { ok: false, error: 'Paste a connect URL or gateway URL first.' };
+  }
+
+  const hashIndex = raw.indexOf('#');
+  if (raw.startsWith('#') || hashIndex >= 0) {
+    const hash = raw.startsWith('#') ? raw : raw.slice(hashIndex);
+    if (!hash.includes('connect=')) {
+      return {
+        ok: false,
+        error: 'Connect URLs must include a #connect= or #doctor?connect= fragment.',
+      };
+    }
+    navigateHash(hash.startsWith('#doctor') ? hash : `#doctor?${hash.slice(1)}`);
+    reloadWindow();
+    return { ok: true };
+  }
+
+  try {
+    const normalized = normalizeGatewayWebSocketUrl(raw);
+    if (!storeOnboardingGatewayUrl(normalized)) {
+      return { ok: false, error: 'Unable to save gateway URL in browser storage.' };
+    }
+    navigateHash('doctor');
+    reloadWindow();
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid gateway URL.' };
+  }
+}

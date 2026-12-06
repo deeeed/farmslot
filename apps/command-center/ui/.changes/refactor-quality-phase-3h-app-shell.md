@@ -1,0 +1,1 @@
+- Decompose `components/app-shell.ts` (3,457 -> 418 LOC) into focused `<= 450 LOC` controllers, renderers, and `utils/app-shell-{storage,routing}.ts` helpers while removing `app-shell.ts` from the large-files, function-complexity, and layer-boundaries baselines.
