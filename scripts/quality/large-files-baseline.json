@@ -519,7 +519,6 @@
     "services/gateway/src/live-recipe/context.ts": 1247,
     "services/gateway/src/llm/index.ts": 1210,
     "services/gateway/src/machine-parking/journal.ts": 545,
-    "services/gateway/src/machine-parking/service.ts": 5321,
     "services/gateway/src/methods/acceptance-evidence.ts": 596,
     "services/gateway/src/methods/clip.ts": 566,
     "services/gateway/src/methods/config.ts": 671,

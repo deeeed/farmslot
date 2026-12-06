@@ -139,8 +139,6 @@
     "services/gateway/src/llm/config.ts:empty-catch-block": 1,
     "services/gateway/src/llm/index.ts:empty-catch-block": 1,
     "services/gateway/src/machine-parking/cold-continuation.ts:bare-catch-noop": 3,
-    "services/gateway/src/machine-parking/service.ts:bare-catch-noop": 1,
-    "services/gateway/src/machine-parking/service.ts:empty-catch-block": 1,
     "services/gateway/src/methods/clip.ts:empty-catch-block": 2,
     "services/gateway/src/methods/dispatch/preview.ts:empty-catch-block": 1,
     "services/gateway/src/methods/filesystem.ts:empty-catch-block": 1,
