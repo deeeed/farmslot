@@ -563,3 +563,37 @@ for (const parent of ['sha256', 'staging', 'reservations']) {
     );
   });
 }
+
+test('a single missing or corrupt bundle manifest logs a warning and does not abort media archival', async (t) => {
+  const f = await fixture(t);
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  });
+  const missingManifest = await f.capture('missing-manifest', 10_000);
+  const corruptManifest = await f.capture('corrupt-manifest', 10_000);
+  const healthy = await f.capture('healthy', 10_000);
+
+  await rm(path.join(missingManifest.bundle.directory, 'manifest.json'));
+  const corruptManifestPath = path.join(corruptManifest.bundle.directory, 'manifest.json');
+  await chmod(corruptManifestPath, 0o600);
+  await writeFile(corruptManifestPath, '{not-json');
+
+  const future = Date.now() + 31 * 86_400_000;
+  const result = await f.archive(bundles.DEFAULT_RUN_BUNDLE_RETENTION, future);
+  assert.deepEqual(result.archivedPaths, [`tasks/${healthy.run.id}/artifacts/proof.png`]);
+  assert.ok(result.reclaimedBytes >= 10_000);
+  assert.ok(
+    warnings.some((line) => line.includes(missingManifest.result.ref.bundleDigest)),
+    'warning should identify the digest missing manifest.json',
+  );
+  assert.ok(
+    warnings.some((line) => line.includes(corruptManifest.result.ref.bundleDigest)),
+    'warning should identify the digest with corrupt manifest.json',
+  );
+  assert.ok(
+    (await healthy.bundle.resolveEntry('artifacts/proof.png')).path.startsWith(
+      f.archiveRoot + path.sep,
+    ),
+  );
+});

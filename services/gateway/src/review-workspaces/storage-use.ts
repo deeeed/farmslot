@@ -59,6 +59,10 @@ export function hasReviewWorkspaceRetirements(): boolean {
   return retiringPRs.size > 0;
 }
 
+export function reviewWorkspaceRetirementRunIds(): Iterable<string> {
+  return retiringPRs.keys();
+}
+
 export function reviewWorkspaceRetirementPending(pr: MonitoredPRIdentity): boolean {
   return [...retiringPRs.values()].some((retiring) => !retiring || prKey(retiring) === prKey(pr));
 }

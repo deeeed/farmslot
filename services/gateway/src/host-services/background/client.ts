@@ -147,6 +147,9 @@ export class ForkedBackgroundHost implements BackgroundHost {
   private readonly pending = new Map<number, PendingRequest>();
   private readonly completedAttribution = new Map<number, (tally: ExecTally) => void>();
   private nextId = 1;
+  private dispatchSeq = 0;
+  private lastMissDispatchSeq = 0;
+  private readonly killingChildren = new WeakSet<ChildProcess>();
   private state: BackgroundHostState = 'stopped';
   private since = new Date().toISOString();
   private restarts = 0;
@@ -241,6 +244,7 @@ export class ForkedBackgroundHost implements BackgroundHost {
       void this.readyGate.then(() => {
         if (!this.pending.has(id) || this.child !== child || !child.connected) return;
         clearTimeout(pending.timer);
+        const dispatchedSeq = ++this.dispatchSeq;
         if (deadlineMs !== null) {
           pending.timer = setTimeout(() => {
             const error = new BackgroundTimeoutError(
@@ -248,7 +252,7 @@ export class ForkedBackgroundHost implements BackgroundHost {
             );
             this.recordFailure(operation, error.message);
             this.settle(id, error);
-            this.deadlineMissed(child);
+            this.deadlineMissed(child, dispatchedSeq);
           }, deadlineMs);
           pending.timer.unref();
         }
@@ -339,6 +343,7 @@ export class ForkedBackgroundHost implements BackgroundHost {
     this.completedAttribution.delete(message.id);
     if (!this.pending.has(message.id)) return; // the caller's deadline already passed
     this.missedDeadlines = 0;
+    this.lastMissDispatchSeq = 0;
     if (message.ok) this.settle(message.id, undefined, message.value);
     else {
       this.recordFailure(message.operation, message.error.message);
@@ -361,11 +366,17 @@ export class ForkedBackgroundHost implements BackgroundHost {
     else pending.resolve(value);
   }
 
-  private deadlineMissed(child: ChildProcess): void {
-    if (child !== this.child) return;
+  private deadlineMissed(child: ChildProcess, dispatchedSeq: number): void {
+    if (child !== this.child || this.killingChildren.has(child)) return;
+    // Concurrent requests dispatched before an earlier miss belong to the same stall/burst
+    // window; only a request dispatched after the previous miss counts as a consecutive miss.
+    if (this.missedDeadlines > 0 && dispatchedSeq <= this.lastMissDispatchSeq) return;
+    this.lastMissDispatchSeq = this.dispatchSeq;
     this.missedDeadlines++;
     if (this.missedDeadlines < WEDGED_AFTER_MISSES) return;
+    this.killingChildren.add(child);
     this.missedDeadlines = 0;
+    this.lastMissDispatchSeq = 0;
     console.error(
       `[background] pid ${child.pid} missed ${WEDGED_AFTER_MISSES} deadlines in a row; restarting it`,
     );
@@ -377,6 +388,7 @@ export class ForkedBackgroundHost implements BackgroundHost {
     this.completedAttribution.clear();
     this.child = undefined;
     this.missedDeadlines = 0;
+    this.lastMissDispatchSeq = 0;
     this.lastExit = { code, signal, at: new Date().toISOString() };
     for (const [id, pending] of [...this.pending]) {
       const error = new BackgroundUnavailableError(

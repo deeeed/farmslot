@@ -48,11 +48,15 @@ mock.module('../../core/index.js', {
 });
 const realExec = await import('../../core/exec.js');
 mock.module('../../core/exec.js', { namedExports: { ...realExec, execOnSlot: onSlot } });
+let retainedTaskDirOverride: ((run: Run) => Promise<string>) | undefined;
 const realRetained = await import('../../run-completion/retained-artifacts.js');
 mock.module('../../run-completion/retained-artifacts.js', {
   namedExports: {
     ...realRetained,
-    retainedRunTaskDirectory: async (run: Run) => path.join(root, 'bundles', run.id, 'tasks/t'),
+    retainedRunTaskDirectory: async (run: Run) =>
+      retainedTaskDirOverride
+        ? retainedTaskDirOverride(run)
+        : path.join(root, 'bundles', run.id, 'tasks/t'),
   },
 });
 
@@ -330,6 +334,49 @@ test('a bundle confirms a task only for this task, with TASK.md and every artifa
   assert.equal((await taskBundleCheck(runs.getRun(run.id)!)).confirmed, true);
   runs.updateRun(run.id, { output: { ...captured, retentionMissingData: ['media'] } });
   assert.equal((await taskBundleCheck(runs.getRun(run.id)!)).confirmed, false);
+});
+
+test('taskBundleCheck handles ENOENT and corrupt manifests cleanly without throwing', async (t) => {
+  t.after(() => {
+    retainedTaskDirOverride = undefined;
+  });
+  const missing = slotRun('TAT-5010', 'feat', 'tat-5010', { status: 'done', output: captured });
+  retainedTaskDirOverride = async () => {
+    const err = new Error('ENOENT: no such file or directory') as NodeJS.ErrnoException;
+    err.code = 'ENOENT';
+    throw err;
+  };
+  assert.deepEqual(await taskBundleCheck(runs.getRun(missing.id)!), {
+    confirmed: false,
+    reason: 'retained bundle missing',
+  });
+
+  runs.updateRun(missing.id, {
+    links: [{ label: 'Storage archive', url: 'file:///archive/run.json' }],
+  });
+  assert.deepEqual(await taskBundleCheck(runs.getRun(missing.id)!), {
+    confirmed: false,
+    reason: 'retained bundle already archived',
+  });
+
+  // Non-ENOENT errors (e.g. permission or I/O errors) still propagate.
+  retainedTaskDirOverride = async () => {
+    const err = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
+    err.code = 'EACCES';
+    throw err;
+  };
+  await assert.rejects(taskBundleCheck(runs.getRun(missing.id)!), /EACCES/);
+
+  // Corrupt manifest JSON returns a structured non-throwing refusal.
+  retainedTaskDirOverride = undefined;
+  const corrupt = slotRun('TAT-5011', 'feat', 'tat-5011', { status: 'done', output: captured });
+  const dir = path.join(root, 'bundles', corrupt.id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'manifest.json'), '{broken');
+  assert.deepEqual(await taskBundleCheck(runs.getRun(corrupt.id)!), {
+    confirmed: false,
+    reason: 'bundle manifest unreadable',
+  });
 });
 
 test('a warm handoff, a replay or a resumed task keeps temp/; a failed handoff does not', () => {

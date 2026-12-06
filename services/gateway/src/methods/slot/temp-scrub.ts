@@ -77,11 +77,37 @@ export async function taskBundleCheck(run: Run): Promise<BundleCheck> {
   if (run.output?.captureError) return { confirmed: false, reason: 'capture failed' };
   if (run.output?.retentionMissingData?.length)
     return { confirmed: false, reason: 'capture incomplete' };
-  const taskDir = await retainedRunTaskDirectory(run, ref);
+  let taskDir: string;
+  try {
+    taskDir = await retainedRunTaskDirectory(run, ref);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      const archived = run.links?.some((link) => link.label === 'Storage archive');
+      return {
+        confirmed: false,
+        reason: archived ? 'retained bundle already archived' : 'retained bundle missing',
+      };
+    }
+    throw error;
+  }
   const manifest = path.join(path.dirname(path.dirname(taskDir)), 'manifest.json');
-  const recorded: unknown = existsSync(manifest)
-    ? JSON.parse(readFileSync(manifest, 'utf8'))
-    : null;
+  let recorded: unknown = null;
+  if (existsSync(manifest)) {
+    try {
+      recorded = JSON.parse(readFileSync(manifest, 'utf8'));
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        const archived = run.links?.some((link) => link.label === 'Storage archive');
+        return {
+          confirmed: false,
+          reason: archived ? 'retained bundle already archived' : 'retained bundle missing',
+        };
+      }
+      if (error instanceof SyntaxError)
+        return { confirmed: false, reason: 'bundle manifest unreadable' };
+      throw error;
+    }
+  }
   const folder = path.posix.join(
     path.basename(path.dirname(path.dirname(run.taskFile))),
     path.basename(path.dirname(run.taskFile)),

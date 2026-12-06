@@ -532,8 +532,33 @@ function finishCleanup() {
   const previousPath = claim();
   await recover(previousPath);
   const identityPath = path.join(workspace,'identity.json');
-  if (fs.existsSync(workspace) && !fs.existsSync(identityPath) && fs.readdirSync(workspace).length) throw new Error('Workspace directory has no ownership marker');
-  directory(workspace);
+  let workspaceStat;
+  try { workspaceStat = fs.lstatSync(workspace); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (workspaceStat && (!workspaceStat.isDirectory() || workspaceStat.isSymbolicLink()))
+    throw new Error('Workspace directory is not owned: ' + workspace);
+  if (workspaceStat && !fs.existsSync(identityPath) && fs.readdirSync(workspace).length)
+    throw new Error('Workspace directory has no ownership marker');
+  if (purge && (!workspaceStat || (!fs.existsSync(identityPath) && fs.readdirSync(workspace).length === 0))) {
+    // Fail closed unless this root already holds the verified owned repository cache marker;
+    // an unmounted or wrong root must never mark a workspace purged.
+    const ownedCacheMarker = path.join(root, 'repositories', cacheKey + '.json');
+    marker(ownedCacheMarker, cacheIdentity, false);
+    const approved = validateCleanupSession();
+    if (fs.existsSync(cache)) {
+      directory(cache);
+      await git(['--git-dir', cache, 'worktree', 'prune'], 'prune-worktrees');
+    }
+    for (const file of approved.files) fs.unlinkSync(file);
+    for (const dir of approved.directories) fs.rmSync(dir, {recursive:true});
+    directory(path.join(root,'retired'));
+    write(path.join(root,'retired',identity.workspaceId+'.json'),{version:1,identity,dev:workspaceStat ? workspaceStat.dev : null,ino:workspaceStat ? workspaceStat.ino : null});
+    if (workspaceStat) fs.rmdirSync(workspace);
+    write(path.join(operationPath,'state.json'),{state:'complete'});
+    process.stdout.write(JSON.stringify({state:'purged'}));
+    return;
+  }
+  if (input.action === 'allocate') directory(workspace);
   const previousIdentity = input.previousIdentity;
   const transferPath = path.join(workspace,'transfer.json');
   const recordedIdentity = read(identityPath);

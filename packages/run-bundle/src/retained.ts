@@ -2366,6 +2366,13 @@ export async function readRunBundleAvailability(
   return raw ? JSON.parse(raw) : { revision: 0, prunedPaths: [] };
 }
 
+class CorruptRetainedManifestError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'CorruptRetainedManifestError';
+  }
+}
+
 /** Reuse digest-checked metadata while the published manifest keeps its verified identity. */
 async function readRetainedManifestUntimed(store: RunBundleStore, digest: string) {
   const directory = bundleDirectory(store, digest);
@@ -2376,18 +2383,27 @@ async function readRetainedManifestUntimed(store: RunBundleStore, digest: string
   const cached = manifestCache.get(cacheKey);
   if (!stamp.racy && cached?.stamp === stamp.key) return { directory, ...cached };
   const raw = await readFile(file, 'utf8');
-  if (sha256Text(raw) !== digest) throw new Error('Retained bundle manifest digest mismatch.');
+  if (sha256Text(raw) !== digest)
+    throw new CorruptRetainedManifestError('Retained bundle manifest digest mismatch.');
   const manifest: unknown = JSON.parse(raw);
-  if (!isRunBundleManifest(manifest)) throw new Error('Invalid retained bundle manifest.');
+  if (!isRunBundleManifest(manifest))
+    throw new CorruptRetainedManifestError('Invalid retained bundle manifest.');
   for (const [key, meta] of Object.entries(manifest.entries)) {
-    assertSafeBundleRelativePath(key);
+    try {
+      assertSafeBundleRelativePath(key);
+    } catch (error) {
+      throw new CorruptRetainedManifestError(
+        error instanceof Error ? error.message : String(error),
+        { cause: error },
+      );
+    }
     if (
       meta.path !== key ||
       !/^[a-f0-9]{64}$/u.test(meta.sha256) ||
       !Number.isSafeInteger(meta.bytes) ||
       meta.bytes < 0
     )
-      throw new Error('Invalid retained bundle manifest entry.');
+      throw new CorruptRetainedManifestError('Invalid retained bundle manifest entry.');
   }
   const owners = new Map<string, Set<string | undefined>>();
   for (const entry of manifest.runs) {
@@ -2804,6 +2820,13 @@ async function runBundleHousekeepingInventoryUntimed(store: RunBundleStore, now:
   return { cleanup, archivable, referenced, pinned, committedIntents };
 }
 
+/** Per-digest manifest faults that should skip one broken bundle instead of aborting retention. */
+function isUnreadableRetainedManifestError(error: unknown): boolean {
+  if (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR') || hasCode(error, 'EISDIR'))
+    return true;
+  return error instanceof SyntaxError || error instanceof CorruptRetainedManifestError;
+}
+
 /** Store lock held throughout selection, verified copy, location journal and source removal. */
 async function archiveRunBundleMediaLockedUntimed(
   input: RunBundleMediaArchiveRequest,
@@ -2849,7 +2872,20 @@ async function archiveRunBundleMediaLockedUntimed(
   const candidates = [];
   for (const digest of await readdir(path.join(store.root, 'sha256'))) {
     if (!BUNDLE_DIGEST.test(digest) || pinned.has(digest) || !referenced.has(digest)) continue;
-    const { directory, manifest } = await readRetainedManifest(store, digest);
+    let retained: Awaited<ReturnType<typeof readRetainedManifest>>;
+    try {
+      retained = await readRetainedManifest(store, digest);
+    } catch (error) {
+      if (isUnreadableRetainedManifestError(error)) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[run-bundle] skipping unreadable retained bundle ${digest} during media archival: ${message}`,
+        );
+        continue;
+      }
+      throw error;
+    }
+    const { directory, manifest } = retained;
     if (
       capturing &&
       (manifest.runs.some(({ originalRunId }) => originalRunId === capturing.run.id) ||
