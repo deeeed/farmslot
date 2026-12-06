@@ -131,6 +131,39 @@ test('recoverPrepareSentinel clamps per-poll timeout to remaining unreachable bu
   assert.deepEqual(seenTimeouts, [5_000, 2_500]);
 });
 
+test('recoverPrepareSentinel cuts off a stalled in-flight read at unreachableTimeoutMs', async () => {
+  const startedAt = Date.now();
+  const code = await recoverPrepareSentinel({
+    pollTimeoutMs: 500,
+    missingTimeoutMs: 500,
+    unreachableTimeoutMs: 60,
+    retryIntervalMs: 20,
+    readSentinel: () => new Promise(() => undefined),
+    parseSentinel: (stdout) => parsePrepareSentinel(stdout, NONCE),
+  });
+
+  assert.equal(code, 1);
+  assert.ok(Date.now() - startedAt < 1_000, 'stalled read must not hang past deadline');
+});
+
+test('recoverPrepareSentinel cancels an in-flight read immediately on AbortSignal', async () => {
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  const pending = recoverPrepareSentinel({
+    signal: controller.signal,
+    pollTimeoutMs: 5_000,
+    missingTimeoutMs: 5_000,
+    unreachableTimeoutMs: 5_000,
+    readSentinel: () => new Promise(() => undefined),
+    parseSentinel: (stdout) => parsePrepareSentinel(stdout, NONCE),
+  });
+  setTimeout(() => controller.abort(), 25);
+  const code = await pending;
+
+  assert.equal(code, 130);
+  assert.ok(Date.now() - startedAt < 1_000, 'abort must interrupt an in-flight read');
+});
+
 test('recoverPrepareSentinel returns 130 when aborted', async () => {
   const controller = new AbortController();
   controller.abort();

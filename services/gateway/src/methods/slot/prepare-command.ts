@@ -699,24 +699,6 @@ export function buildDevServerPortCleanup(
   };
 }
 
-/**
- * Run a prepare command inside a window of the slot's long-running tmux session.
- *
- * The slot's tmux session (e.g. `mm-2`) is the operator-facing surface for that
- * slot — workers already attach windows there during dispatch. Prepare gets its
- * own `prepare-<label>` window inside the same session so operators who
- * `tmux attach -t mm-2` see the prepare run alongside any worker windows from
- * prior flows. One session per slot, one prepare window per flow invocation.
- *
- * Why tmux at all (not raw spawn): provides a real PTY, so TTY-detection tools
- * like Listr2 / execa-wrapped pod install behave the same as in an interactive
- * shell. The companion FORCE_COLOR strip in core/exec.ts is what fixes the
- * VisionCamera worklets-core spec failure; tmux is what gives operators a live
- * attach point and a stable PTY for any future TTY-only tooling.
- *
- * Output: tmux `pipe-pane` streams the prepare window's content to logPath, and
- * a parallel tail polls logPath for fresh bytes to forward to opts.onOutput.
- */
 async function reapAbortedPrepareScope(
   vars: SlotVars,
   prepareScope: { token: string; identityPath: string } | undefined,
@@ -735,6 +717,24 @@ async function reapAbortedPrepareScope(
   );
 }
 
+/**
+ * Run a prepare command inside a window of the slot's long-running tmux session.
+ *
+ * The slot's tmux session (e.g. `mm-2`) is the operator-facing surface for that
+ * slot — workers already attach windows there during dispatch. Prepare gets its
+ * own `prepare-<label>` window inside the same session so operators who
+ * `tmux attach -t mm-2` see the prepare run alongside any worker windows from
+ * prior flows. One session per slot, one prepare window per flow invocation.
+ *
+ * Why tmux at all (not raw spawn): provides a real PTY, so TTY-detection tools
+ * like Listr2 / execa-wrapped pod install behave the same as in an interactive
+ * shell. The companion FORCE_COLOR strip in core/exec.ts is what fixes the
+ * VisionCamera worklets-core spec failure; tmux is what gives operators a live
+ * attach point and a stable PTY for any future TTY-only tooling.
+ *
+ * Output: tmux `pipe-pane` streams the prepare window's content to logPath, and
+ * a parallel tail polls logPath for fresh bytes to forward to opts.onOutput.
+ */
 export async function runPrepareCommand(
   vars: SlotVars,
   logPath: string,
@@ -1080,8 +1080,8 @@ export async function runPrepareCommand(
   // `kill-window -t session:name` return "can't find window" and leave orphans.
   const killWindow = () => killPrepareWindowsByName();
 
-  // Recover sentinel exit code after the window disappears (HUP trap writes
-  // 129 after ~3 s; remote congestion gets a bounded retry window).
+  // Recover sentinel exit code once after the window disappears (bounded to
+  // 6 s for readable misses and <=30 s overrun for unreachable polls).
   const recoverSentinelAfterWindowGone = (): Promise<number> =>
     recoverPrepareSentinel({
       signal: opts?.signal,

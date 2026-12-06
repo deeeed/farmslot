@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+
+import { TMUX_FIELD_SEPARATOR } from '../../core/tmux-fields.js';
 
 import { buildPrepareWindowGroupReapCommand } from './prepare-window-reap.js';
 
@@ -11,7 +15,7 @@ function hasLiveGroupMember(pgid: number): boolean {
     encoding: 'utf-8',
     timeout: 5_000,
   });
-  if (result.status !== 0) return false;
+  assert.equal(result.status, 0, result.stderr);
   return result.stdout.split('\n').some((line) => {
     const [group, stat] = line.trim().split(/\s+/);
     return Number(group) === pgid && Boolean(stat) && !stat.startsWith('Z');
@@ -43,26 +47,24 @@ const INVOKERS: Array<{ label: string; bin: string; args: string[] }> = [
 ].filter((invoker) => existsSync(invoker.bin));
 
 for (const invoker of INVOKERS) {
-  test(`reaps kept-alive preflight and detached scoped service groups (${invoker.label})`, (t) => {
+  test(`reaps a kept-alive preflight pane group with its farmslot-prepare-scope sentinel (${invoker.label})`, (t) => {
     const scope = '2c5a81bd516945679c66bae5c0e634dd';
-    // Model a kept-alive preflight window leader carrying the farmslot-prepare-scope
-    // sentinel alongside a separate detached service group in the same prepare scope.
     const panePgid = ownGroup(
       t,
       spawn(
         '/bin/sh',
         [
           '-c',
-          `nohup /bin/sh -c 'while :; do sleep 60; done' farmslot-prepare-scope ${scope} >/dev/null 2>&1 & exec /bin/sh -c 'while :; do sleep 86400; done'`,
+          `nohup /bin/sh -c 'while :; do sleep 86400; done' farmslot-prepare-scope ${scope} >/dev/null 2>&1 & exec /bin/sh -c 'while :; do sleep 86400; done'`,
         ],
         {
           detached: true,
           stdio: 'ignore',
-          env: { ...process.env, FARMSLOT_PREPARE_SCOPE: scope },
         },
       ),
     );
-    const servicePgid = ownGroup(
+    // An unrelated process outside this pane's PGID must never be touched.
+    const bystanderPgid = ownGroup(
       t,
       spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], {
         detached: true,
@@ -80,145 +82,86 @@ for (const invoker of INVOKERS) {
     assert.match(result.stdout, /killed verified preflight window group/);
     assert.equal(hasLiveGroupMember(panePgid), false, 'preflight pane group must be reaped');
     assert.equal(
-      hasLiveGroupMember(servicePgid),
-      false,
-      'detached scoped service group must also be reaped',
+      hasLiveGroupMember(bystanderPgid),
+      true,
+      'fallback must not signal process groups outside the verified pane PGID',
     );
   });
 }
 
-test('retains recovered scope to SIGKILL a detached service group that ignores SIGTERM', (t) => {
-  const scope = '7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d';
-  const panePgid = ownGroup(
-    t,
-    spawn(
-      '/bin/sh',
-      [
-        '-c',
-        `nohup /bin/sh -c 'while :; do sleep 60; done' farmslot-prepare-scope ${scope} >/dev/null 2>&1 & exec /bin/sh -c 'while :; do sleep 86400; done'`,
-      ],
-      {
-        detached: true,
-        stdio: 'ignore',
-        env: { ...process.env, FARMSLOT_PREPARE_SCOPE: scope },
-      },
-    ),
-  );
-  // Detached service ignores SIGTERM so pane + sentinel exit first and SIGKILL
-  // escalation must rely on the scope token captured before SIGTERM.
-  const stubbornPgid = ownGroup(
-    t,
-    spawn(
-      process.execPath,
-      ['-e', 'process.on("SIGTERM", () => {}); setInterval(() => {}, 60000)'],
-      {
-        detached: true,
-        stdio: 'ignore',
-        env: { ...process.env, FARMSLOT_PREPARE_SCOPE: scope },
-      },
-    ),
-  );
-  spawnSync('/bin/sh', ['-c', 'sleep 0.15']);
-  const result = spawnSync(
-    '/bin/sh',
-    ['-c', buildPrepareWindowGroupReapCommand([String(panePgid)], { termGraceSeconds: 1 })],
-    { encoding: 'utf-8', timeout: 15_000 },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /killed verified preflight window group/);
-  assert.equal(hasLiveGroupMember(panePgid), false, 'preflight pane group must be reaped');
-  assert.equal(
-    hasLiveGroupMember(stubbornPgid),
-    false,
-    'SIGTERM-ignoring detached service must be stopped by SIGKILL escalation',
-  );
-});
-
-test('re-sweeps a replacement detached scoped group spawned in response to SIGTERM', (t) => {
-  const scope = '9f8e7d6c5b4a39281716253443526170';
-  const panePgid = ownGroup(
-    t,
-    spawn(
-      '/bin/sh',
-      [
-        '-c',
-        `nohup /bin/sh -c 'while :; do sleep 60; done' farmslot-prepare-scope ${scope} >/dev/null 2>&1 & exec /bin/sh -c 'while :; do sleep 86400; done'`,
-      ],
-      {
-        detached: true,
-        stdio: 'ignore',
-        env: { ...process.env, FARMSLOT_PREPARE_SCOPE: scope },
-      },
-    ),
-  );
-  // On SIGTERM, spawn a new detached replacement process in the same prepare scope,
-  // print its PID to stdout (for cleanup registration if needed), and exit.
-  const spawner = spawn(
-    process.execPath,
-    [
-      '-e',
-      `const { spawn } = require('node:child_process');
-       process.on('SIGTERM', () => {
-         const rep = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], {
-           detached: true,
-           stdio: 'ignore',
-           env: process.env,
-         });
-         rep.unref();
-         process.stdout.write(String(rep.pid) + '\\n');
-         process.exit(0);
-       });
-       setInterval(() => {}, 60000);`,
-    ],
-    {
-      detached: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...process.env, FARMSLOT_PREPARE_SCOPE: scope },
-    },
-  );
-  const spawnerPgid = ownGroup(t, spawner);
-  let replacementPid: number | undefined;
-  spawner.stdout?.on('data', (chunk: Buffer) => {
-    const parsed = Number.parseInt(chunk.toString('utf-8').trim(), 10);
-    if (Number.isFinite(parsed) && parsed > 1) replacementPid = parsed;
-  });
-  t.after(() => forceKillGroup(replacementPid));
-
-  spawnSync('/bin/sh', ['-c', 'sleep 0.15']);
-  const result = spawnSync(
-    '/bin/sh',
-    ['-c', buildPrepareWindowGroupReapCommand([String(panePgid)], { termGraceSeconds: 1 })],
-    { encoding: 'utf-8', timeout: 15_000 },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /killed verified preflight window group started during cleanup/);
-  assert.equal(hasLiveGroupMember(panePgid), false);
-  assert.equal(hasLiveGroupMember(spawnerPgid), false);
-  if (replacementPid) {
-    assert.equal(
-      hasLiveGroupMember(replacementPid),
-      false,
-      'replacement scoped group spawned on SIGTERM must be re-swept',
-    );
-  }
-});
-
-test('reaps a bare preflight keepalive holder with only sleep children', (t) => {
-  const pgid = ownGroup(
+test('re-verifies tmux pane ownership on the node and skips stale or mismatched PIDs', (t) => {
+  const binDir = mkdtempSync(path.join(os.tmpdir(), 'prepare-window-tmux-'));
+  t.after(() => rmSync(binDir, { recursive: true, force: true }));
+  const livePgid = ownGroup(
     t,
     spawn('/bin/sh', ['-c', 'while :; do sleep 86400; done'], {
       detached: true,
       stdio: 'ignore',
     }),
   );
+  const stalePgid = ownGroup(
+    t,
+    spawn('/bin/sh', ['-c', 'while :; do sleep 86400; done'], {
+      detached: true,
+      stdio: 'ignore',
+    }),
+  );
+  const fakeTmux = path.join(binDir, 'tmux');
+  const expectedRow = ['prepare-b9ed7475-preflight', '%1716', String(livePgid)].join(
+    TMUX_FIELD_SEPARATOR,
+  );
+  writeFileSync(fakeTmux, `#!/bin/sh\nprintf '%s\\n' '${expectedRow}'\n`);
+  chmodSync(fakeTmux, 0o755);
+
   spawnSync('/bin/sh', ['-c', 'sleep 0.1']);
-  const result = spawnSync('/bin/sh', ['-c', buildPrepareWindowGroupReapCommand([String(pgid)])], {
+  const cmd = buildPrepareWindowGroupReapCommand([String(livePgid), String(stalePgid)], {
+    tmuxOwnership: {
+      session: 'mme-5',
+      windowName: 'prepare-b9ed7475-preflight',
+      panes: [
+        { paneId: '%1716', panePid: String(livePgid) },
+        { paneId: '%9999', panePid: String(stalePgid) },
+      ],
+    },
+  });
+  const result = spawnSync('/bin/sh', ['-c', cmd], {
     encoding: 'utf-8',
     timeout: 15_000,
+    env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}` },
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /killed verified preflight window group/);
-  assert.equal(hasLiveGroupMember(pgid), false, 'bare keepalive holder must be reaped');
+  assert.equal(hasLiveGroupMember(livePgid), false, 'tmux-verified pane group must be reaped');
+  assert.equal(hasLiveGroupMember(stalePgid), true, 'unmatched pane PID must not be signalled');
+});
+
+test('refuses to signal a pane group containing any non-holder process', (t) => {
+  const pgid = ownGroup(
+    t,
+    spawn(
+      '/bin/sh',
+      [
+        '-c',
+        `${process.execPath} -e 'setInterval(() => {}, 60000)' & exec /bin/sh -c 'while :; do sleep 86400; done'`,
+      ],
+      {
+        detached: true,
+        stdio: 'ignore',
+      },
+    ),
+  );
+  spawnSync('/bin/sh', ['-c', 'sleep 0.15']);
+  const result = spawnSync('/bin/sh', ['-c', buildPrepareWindowGroupReapCommand([String(pgid)])], {
+    encoding: 'utf-8',
+    timeout: 10_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), '');
+  assert.equal(
+    hasLiveGroupMember(pgid),
+    true,
+    'pane group with non-holder process must not be signalled',
+  );
 });
 
 test('refuses to signal an unrelated process group', (t) => {
