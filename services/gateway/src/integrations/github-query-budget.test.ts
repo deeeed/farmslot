@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GitHubQueryBudget } from './github-query-budget.js';
+import {
+  GitHubQueryBudget,
+  resolveGitHubQueryCaller,
+  withGitHubQueryCaller,
+} from './github-query-budget.js';
 
 test('exhausted query budgets pause one credential until reset without blocking another', () => {
   const budget = new GitHubQueryBudget();
@@ -97,5 +101,29 @@ test('spend snapshot attributes GraphQL cost to callers inside a rolling hour', 
       ['pr.list:prefetch', 20, 2],
       ['pr.raw:threads', 0, 3],
     ],
+  );
+});
+
+test('resolveGitHubQueryCaller prioritizes explicit caller over AsyncLocalStorage and uses fallback last', () => {
+  assert.equal(resolveGitHubQueryCaller(undefined, 'github.graphql'), 'github.graphql');
+  assert.equal(resolveGitHubQueryCaller('  ', 'github.graphql'), 'github.graphql');
+  assert.equal(resolveGitHubQueryCaller(undefined, ''), 'graphql');
+  assert.equal(
+    withGitHubQueryCaller('pr-rules:sources', () =>
+      resolveGitHubQueryCaller(undefined, 'github.graphql'),
+    ),
+    'pr-rules:sources',
+  );
+  assert.equal(
+    withGitHubQueryCaller('pr-monitor:observe', () =>
+      resolveGitHubQueryCaller('  ', 'github.graphql'),
+    ),
+    'pr-monitor:observe',
+  );
+  assert.equal(
+    withGitHubQueryCaller('pr-monitor:observe', () =>
+      resolveGitHubQueryCaller('pr.raw:threads', 'github.graphql'),
+    ),
+    'pr.raw:threads',
   );
 });

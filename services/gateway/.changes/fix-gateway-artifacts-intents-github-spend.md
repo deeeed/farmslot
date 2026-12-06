@@ -1,0 +1,3 @@
+- Exclude ad-hoc `artifacts/calls/` debug directories from worker/review artifact mirroring, lower `PUBLISH_PACKAGE_MAX_FILES` to `2_000`, and parallelize package file mirroring with bounded concurrency (`8`).
+- Add a lazy per-directory in-memory index for `node-link-intents` so hot-path commands avoid per-command `readdir()` scans and periodic prune sweeps skip re-reading unexpired intent files while preserving cold-start crash recovery.
+- Fix GitHub GraphQL caller attribution so `withGitHubQueryCaller` (`AsyncLocalStorage`) is not shadowed by the operation name fallback, and paginate only truncated `statusCheckRollup.contexts` / `reviewThreads` connections in `pr.batch` instead of discarding the batch snapshot and falling back to per-PR queries.

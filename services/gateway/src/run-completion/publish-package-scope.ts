@@ -99,7 +99,7 @@ export const PUBLISH_PACKAGE_STEP_DIRS = [
 /** Deepest package root detected, in directory levels under artifacts/. */
 export const PUBLISH_PACKAGE_MAX_DEPTH = 3;
 export const PUBLISH_PACKAGE_MAX_BYTES = 1024 ** 3;
-export const PUBLISH_PACKAGE_MAX_FILES = 20_000;
+export const PUBLISH_PACKAGE_MAX_FILES = 2_000;
 /**
  * The scan stops listing after this many lines, so its output stays well under
  * the exec buffer. A listing cut short is over the file cap by construction.

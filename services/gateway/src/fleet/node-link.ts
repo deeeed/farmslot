@@ -92,6 +92,7 @@ async function writeIntent(file: string, value: NodeLinkIntent): Promise<void> {
   } finally {
     await directory.close();
   }
+  recordIntentInIndex(file, value);
 }
 
 function normalizeNodeLinkRpcError(error: unknown, defaultDetails?: { admitted: false }): unknown {
@@ -247,15 +248,16 @@ async function invokeUnqueued(
         'Stored invocation key has different input or authority.',
       );
   } else {
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const retained = (await readdir(path.dirname(file))).filter((name) =>
-      /^[a-f0-9]{64}\.json$/.test(name),
-    );
-    await pruneSettledIntents(path.dirname(file), file, retained.length >= 4096);
-    if (
-      (await readdir(path.dirname(file))).filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
-        .length >= 4096
-    )
+    const directory = path.dirname(file);
+    const index = await ensureIntentIndex(directory);
+    await pruneSettledIntents(directory, file, index.entries.size >= INTENT_CAPACITY_LIMIT);
+    if (index.entries.size >= INTENT_CAPACITY_LIMIT) {
+      await syncIntentIndexFromDisk(directory, index);
+      if (index.entries.size >= INTENT_CAPACITY_LIMIT) {
+        await pruneSettledIntents(directory, file, true);
+      }
+    }
+    if (index.entries.size >= INTENT_CAPACITY_LIMIT)
       throw new NodeLinkFailure(
         'CAPACITY',
         'Gateway intent capacity reached; uncertain outcomes are retained.',
@@ -523,27 +525,189 @@ async function invokeUnqueued(
   return receipt;
 }
 
-const intentPrunes = new Map<string, number>();
+const INTENT_FILE_PATTERN = /^[a-f0-9]{64}\.json$/;
+const INTENT_CAPACITY_LIMIT = 4096;
+const INTENT_PRUNE_INTERVAL_MS = 30_000;
 /** Intents read and pruned at once; a full directory holds 4096. */
 const INTENT_PRUNE_BATCH = 32;
 
-async function pruneSettledIntent(file: string, now: number): Promise<void> {
-  const value: unknown = JSON.parse(await readFile(file, 'utf8'));
+interface IntentIndexEntry {
+  /**
+   * Earliest timestamp (`ms`) after which this intent is eligible to be pruned
+   * (`now > pruneAfter`), `null` while ineligible (sent without confirmed closeout or
+   * non-deadline expiry), or `undefined` when seeded from disk on cold start and not
+   * yet parsed in this process.
+   */
+  pruneAfter?: number | null;
+}
+
+interface IntentDirectoryIndex {
+  entries: Map<string, IntentIndexEntry>;
+  lastPruneAt: number;
+  readdirCount: number;
+  pruneReadCount: number;
+}
+
+const intentIndexes = new Map<string, IntentDirectoryIndex>();
+const intentIndexInit = new Map<string, Promise<IntentDirectoryIndex>>();
+const pendingIntentIndexUpdates = new Map<string, Map<string, IntentIndexEntry>>();
+
+/**
+ * Compute when an intent becomes eligible for pruning (`null` while ineligible).
+ * Invariant: every in-process mutation to an intent file persists through `writeIntent`,
+ * which calls `recordIntentInIndex`, so `pruneAfter: null` entries always transition to a
+ * finite deadline once closeout confirms or the command is released.
+ */
+function computeIntentPruneAfter(intent: NodeLinkIntent): number | null {
+  const receipt = intent.receipt;
+  if (
+    nodeLinkCommandDeadline(intent.command.commandId) !== intent.command.expiresAt ||
+    (intent.sent && !receipt?.closeoutConfirmed)
+  ) {
+    return null;
+  }
+  return (
+    Math.max(intent.command.expiresAt, receipt?.settledAt ?? intent.command.expiresAt) +
+    NODE_LINK_RECEIPT_RETENTION_MS
+  );
+}
+
+function recordIntentInIndex(file: string, intent: NodeLinkIntent): void {
+  const directory = path.dirname(file);
+  const entry: IntentIndexEntry = { pruneAfter: computeIntentPruneAfter(intent) };
+  const index = intentIndexes.get(directory);
+  if (index) {
+    index.entries.set(file, entry);
+    return;
+  }
+  // If cold-start readdir is currently in flight for this directory, buffer the update
+  // so it is merged atomically before publishing the index (no undercount race).
+  if (intentIndexInit.has(directory)) {
+    let buffered = pendingIntentIndexUpdates.get(directory);
+    if (!buffered) {
+      buffered = new Map();
+      pendingIntentIndexUpdates.set(directory, buffered);
+    }
+    buffered.set(file, entry);
+  }
+}
+
+async function ensureIntentIndex(directory: string): Promise<IntentDirectoryIndex> {
+  const existing = intentIndexes.get(directory);
+  if (existing) return existing;
+  const inflight = intentIndexInit.get(directory);
+  if (inflight) return inflight;
+  const load = (async (): Promise<IntentDirectoryIndex> => {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const names = await readdir(directory);
+    const entries = new Map<string, IntentIndexEntry>();
+    for (const name of names) {
+      if (INTENT_FILE_PATTERN.test(name)) {
+        entries.set(path.join(directory, name), { pruneAfter: undefined });
+      }
+    }
+    const buffered = pendingIntentIndexUpdates.get(directory);
+    if (buffered) {
+      for (const [file, entry] of buffered) {
+        entries.set(file, entry);
+      }
+      pendingIntentIndexUpdates.delete(directory);
+    }
+    const index: IntentDirectoryIndex = {
+      entries,
+      lastPruneAt: 0,
+      readdirCount: 1,
+      pruneReadCount: 0,
+    };
+    intentIndexes.set(directory, index);
+    return index;
+  })();
+  intentIndexInit.set(directory, load);
+  try {
+    return await load;
+  } finally {
+    intentIndexInit.delete(directory);
+    pendingIntentIndexUpdates.delete(directory);
+  }
+}
+
+async function syncIntentIndexFromDisk(
+  directory: string,
+  index: IntentDirectoryIndex,
+): Promise<void> {
+  const names = await readdir(directory);
+  index.readdirCount += 1;
+  const onDisk = new Set<string>();
+  for (const name of names) {
+    if (INTENT_FILE_PATTERN.test(name)) {
+      const fullPath = path.join(directory, name);
+      onDisk.add(fullPath);
+      if (!index.entries.has(fullPath)) {
+        index.entries.set(fullPath, { pruneAfter: undefined });
+      }
+    }
+  }
+  for (const tracked of index.entries.keys()) {
+    if (!onDisk.has(tracked)) index.entries.delete(tracked);
+  }
+}
+
+export function getNodeLinkIntentIndexStatsForTests(directory: string): {
+  indexedCount: number;
+  readdirCount: number;
+  pruneReadCount: number;
+} | null {
+  const index = intentIndexes.get(directory);
+  if (!index) return null;
+  return {
+    indexedCount: index.entries.size,
+    readdirCount: index.readdirCount,
+    pruneReadCount: index.pruneReadCount,
+  };
+}
+
+async function pruneSettledIntent(
+  file: string,
+  now: number,
+  index: IntentDirectoryIndex,
+): Promise<void> {
+  let raw: string;
+  try {
+    index.pruneReadCount += 1;
+    raw = await readFile(file, 'utf8');
+  } catch (error) {
+    // A concurrent prune sweep may already have unlinked this intent file.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      index.entries.delete(file);
+      return;
+    }
+    throw error;
+  }
+  const value: unknown = JSON.parse(raw);
   if (!isIntent(value))
     throw new NodeLinkFailure('INTENT_CORRUPT', 'Cannot prune an invalid intent.');
-  const receipt = value.receipt;
+  const pruneAfter = computeIntentPruneAfter(value);
   if (
-    nodeLinkCommandDeadline(value.command.commandId) !== value.command.expiresAt ||
-    (value.sent && !receipt?.closeoutConfirmed) ||
-    Math.max(value.command.expiresAt, receipt?.settledAt ?? value.command.expiresAt) +
-      NODE_LINK_RECEIPT_RETENTION_MS >=
-      now ||
+    pruneAfter === null ||
+    pruneAfter >= now ||
     pendingInvocations.has(
       invocationKey({ commandId: value.command.commandId, target: value.command.target }),
     )
-  )
+  ) {
+    index.entries.set(file, { pruneAfter });
     return;
-  await unlink(file);
+  }
+  try {
+    await unlink(file);
+  } catch (error) {
+    // Another concurrent prune sweep may have unlinked this file after our read.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      index.entries.delete(file);
+      return;
+    }
+    throw error;
+  }
+  index.entries.delete(file);
 }
 
 async function pruneSettledIntents(
@@ -551,18 +715,24 @@ async function pruneSettledIntents(
   currentFile: string,
   force = false,
 ): Promise<void> {
+  const index = await ensureIntentIndex(directory);
   const now = Date.now();
-  if (!force && now - (intentPrunes.get(directory) ?? 0) < 30_000) return;
-  intentPrunes.set(directory, now);
-  const files = (await readdir(directory))
-    .filter((entry) => /^[a-f0-9]{64}\.json$/.test(entry))
-    .map((entry) => path.join(directory, entry))
-    .filter((file) => file !== currentFile);
+  if (!force && now - index.lastPruneAt < INTENT_PRUNE_INTERVAL_MS) return;
+  index.lastPruneAt = now;
+  const files: string[] = [];
+  for (const [file, entry] of index.entries) {
+    if (file === currentFile) continue;
+    if (entry.pruneAfter === undefined || (entry.pruneAfter !== null && entry.pruneAfter < now)) {
+      files.push(file);
+    }
+  }
   // Each batch settles completely before its first failure in file order is thrown, so no read
   // or unlink is still running when the caller sees it, and no later batch starts.
   for (let start = 0; start < files.length; start += INTENT_PRUNE_BATCH) {
     const results = await Promise.allSettled(
-      files.slice(start, start + INTENT_PRUNE_BATCH).map((file) => pruneSettledIntent(file, now)),
+      files
+        .slice(start, start + INTENT_PRUNE_BATCH)
+        .map((file) => pruneSettledIntent(file, now, index)),
     );
     const failed = results.find(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
@@ -998,6 +1168,7 @@ async function loadRetainedIntent(intentFile: string): Promise<NodeLinkIntent | 
   }
   if (!isIntent(value))
     throw new NodeLinkFailure('INTENT_CORRUPT', 'Stored node command requires reconciliation.');
+  recordIntentInIndex(intentFile, value);
   return value;
 }
 

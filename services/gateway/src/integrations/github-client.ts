@@ -299,7 +299,7 @@ async function runTypedOp<T>(
 ): Promise<T> {
   const force = opts?.force === true || isWrite;
   const signal = opts?.signal;
-  const caller = resolveGitHubQueryCaller(opts?.caller ?? opName);
+  const caller = resolveGitHubQueryCaller(opts?.caller, opName);
 
   if (!force) {
     const neg = negativeCache.get(cacheKey);

@@ -3028,3 +3028,114 @@ test('writeSnapshotFileThroughNodeLink persists durable node-link fences for sma
     await clearSnapshotWriteFence('slot-nl-snap', fenceKey);
   }
 });
+
+test('in-memory intent index avoids per-command readdir and skips re-reading unexpired intents', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-intent-index-')));
+  const previousHome = process.env.FARMSLOT_HOME;
+  process.env.FARMSLOT_HOME = root;
+  const machine = 'node-link-intent-index';
+  const { principal } = await linkedNode(t, root, machine);
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+    else process.env.FARMSLOT_HOME = previousHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { createHash } = await import('node:crypto');
+  const { createNodeLinkCommandId, getNodeLinkIntentIndexStatsForTests } =
+    await import('./node-link.js');
+  const directory = path.join(root, 'node-link-intents', machine);
+  await mkdir(directory, { recursive: true });
+  const target = { nodeId: machine, resourceId: 'workspace' };
+  const authority = {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: principal,
+    grantId: 'intent-index',
+    approvalId: 'intent-index',
+    approval: 'framework' as const,
+  };
+  // Seed one cold-start unexpired intent and one cold-start expired intent on disk before first command.
+  const coldUnexpiredExpiresAt = Date.now() + 60_000;
+  const coldUnexpiredId = `nl1:${coldUnexpiredExpiresAt}:cold-live`;
+  const coldExpiredExpiresAt = Date.now() - 10 * 60_000;
+  const coldExpiredId = `nl1:${coldExpiredExpiresAt}:cold-expired`;
+  for (const [commandId, expiresAt] of [
+    [coldUnexpiredId, coldUnexpiredExpiresAt],
+    [coldExpiredId, coldExpiredExpiresAt],
+  ] as const) {
+    await writeFile(
+      path.join(directory, `${createHash('sha256').update(commandId).digest('hex')}.json`),
+      JSON.stringify({
+        command: {
+          commandId,
+          operation: 'file.write',
+          input: { root, relPath: 'cold.txt', content: 'cold' },
+          target,
+          authority,
+          expiresAt,
+        },
+        grant: { target, authority, expiresAt, operations: ['file.write'], root },
+        sent: false,
+      }),
+    );
+  }
+
+  const runWrite = (relPath: string, timeoutMs = 60_000) =>
+    invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath, content: relPath, expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(timeoutMs),
+        target,
+        authority,
+        root,
+        assertCurrent: () => undefined,
+      },
+    );
+
+  // Command 1 seeds index from disk (1 readdir), inspects the 2 cold-start files once, prunes the expired one.
+  await runWrite('cmd-1.txt');
+  const afterFirst = getNodeLinkIntentIndexStatsForTests(directory);
+  assert.ok(afterFirst);
+  assert.equal(afterFirst.readdirCount, 1, 'only cold-start initialization scans the directory');
+  assert.equal(afterFirst.pruneReadCount, 2, 'each cold-start file is read once');
+  assert.equal(afterFirst.indexedCount, 2, 'cold unexpired + cmd-1 remain indexed');
+  await assert.rejects(
+    readFile(
+      path.join(directory, `${createHash('sha256').update(coldExpiredId).digest('hex')}.json`),
+    ),
+    { code: 'ENOENT' },
+  );
+
+  // Commands 2..6 + a 35s periodic prune sweep must perform zero extra readdirs and zero re-reads of unexpired files.
+  for (let i = 2; i <= 5; i++) {
+    await runWrite(`cmd-${i}.txt`);
+  }
+  t.mock.timers.tick(35_000);
+  await runWrite('cmd-6.txt');
+  const afterWarm = getNodeLinkIntentIndexStatsForTests(directory);
+  assert.ok(afterWarm);
+  assert.equal(afterWarm.readdirCount, 1, 'warm commands and 30s prune sweeps do not call readdir');
+  assert.equal(
+    afterWarm.pruneReadCount,
+    2,
+    '30s prune sweep does not re-read unexpired intent files',
+  );
+  assert.equal(afterWarm.indexedCount, 7, 'cold unexpired + 6 warm commands tracked');
+
+  // Advancing past retention prunes all previously tracked expired intents cleanly.
+  t.mock.timers.tick(10 * 60_000);
+  await runWrite('cmd-7.txt');
+  const afterExpire = getNodeLinkIntentIndexStatsForTests(directory);
+  assert.ok(afterExpire);
+  assert.equal(afterExpire.readdirCount, 1);
+  assert.equal(afterExpire.indexedCount, 1, 'only cmd-7 remains after expired intents are pruned');
+  await assert.rejects(
+    readFile(
+      path.join(directory, `${createHash('sha256').update(coldUnexpiredId).digest('hex')}.json`),
+    ),
+    { code: 'ENOENT' },
+  );
+});

@@ -25,6 +25,10 @@ export const INTERNAL_ARTIFACT_COPY_EXCLUDES = INTERNAL_RUN_ARTIFACT_TOP_LEVELS;
 export const WORKER_ARTIFACT_COPY_EXCLUDES = [
   ...INTERNAL_ARTIFACT_COPY_EXCLUDES,
   'recipe-runs',
+  // Ad-hoc `recipe-runner call` debug output directories (`artifacts/calls/<tool>-<uuid>/`).
+  // Long runs can invoke hundreds of ad-hoc tool calls, each writing ~14 files including
+  // summary.json + trace.json markers that package detection would otherwise mirror.
+  'calls',
   // Raw recipe-runner screenshot spool. Curated screenshots are promoted to
   // top-level evidence files and described by evidence-manifest.json; copying
   // the spool bloats publication mirrors and makes ready/publish surfaces look
@@ -37,6 +41,7 @@ export const WORKER_ARTIFACT_COPY_EXCLUDES = [
 export const REVIEW_GATE_ARTIFACT_COPY_EXCLUDES = [
   ...INTERNAL_ARTIFACT_COPY_EXCLUDES,
   'recipe-runs',
+  'calls',
   // Unlike publication copyback, review gates must keep the review recipe's
   // generated screenshots available for visual inspection beside review.md.
   ...GATEWAY_OWNED_DIFF_ARTIFACTS,
