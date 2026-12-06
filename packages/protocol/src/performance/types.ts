@@ -38,6 +38,8 @@ export const COUNTER_METRICS = [
   'farmslot_node_calls_total',
   'farmslot_node_seconds_total',
   'farmslot_node_wait_seconds_total',
+  'farmslot_ws_broadcast_frames_total',
+  'farmslot_ws_broadcast_bytes_total',
   'farmslot_client_cache_reads_total',
   'farmslot_client_stale_reads_total',
   'farmslot_client_blocking_reads_total',
@@ -45,12 +47,18 @@ export const COUNTER_METRICS = [
   'farmslot_client_unmeasured_paints_total',
   'farmslot_client_report_failures_total',
 ] as const;
-export const GAUGE_METRICS = ['farmslot_client_rereads_per_minute'] as const;
+export const GAUGE_METRICS = [
+  'farmslot_client_rereads_per_minute',
+  'farmslot_process_rss_bytes',
+  'farmslot_process_heap_used_bytes',
+  'farmslot_ws_clients_active',
+] as const;
 export type PerformanceHistogramName = keyof typeof HISTOGRAM_METRICS;
 export type PerformanceCounterName = (typeof COUNTER_METRICS)[number];
 export type PerformanceGaugeName = (typeof GAUGE_METRICS)[number];
 export interface PerformanceLabels {
   method?: string;
+  event?: string;
   status_class?: HttpStatusClass;
   side?: PerformanceSide;
   action_class?: PerformanceActionClass;

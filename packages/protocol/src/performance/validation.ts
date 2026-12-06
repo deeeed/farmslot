@@ -18,6 +18,7 @@ function labels(v: unknown): boolean {
       (k) =>
         ![
           'method',
+          'event',
           'side',
           'action_class',
           'kind',

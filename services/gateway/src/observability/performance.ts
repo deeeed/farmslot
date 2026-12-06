@@ -66,15 +66,33 @@ const current = new AsyncLocalStorage<RequestCost>();
 const active = new Set<RequestCost>();
 const loop = monitorEventLoopDelay({ resolution: 20 });
 let sampling: ReturnType<typeof setInterval> | undefined;
+export const LARGE_RPC_RESPONSE_BYTES_THRESHOLD = 512 * 1024;
+export const LARGE_RPC_RESPONSE_WARN_INTERVAL_MS = 60_000;
+const lastLargeResponseWarnAt = new Map<string, number>();
+
+/** Test-only: reset per-method rate limiting for oversized RPC response warnings. */
+export function resetLargeResponseWarningStateForTests(): void {
+  lastLargeResponseWarnAt.clear();
+}
+
 /** The server owns sampling; closing a fixture server must release its timer. */
-export function startPerformanceSampling(): () => void {
+export function startPerformanceSampling(
+  getActiveClients?: () => number,
+  metrics: PerformanceRecorder = gatewayPerformance,
+): () => void {
   if (sampling) return () => {};
   loop.enable();
   sampling = setInterval(() => {
     const lag = Number.isFinite(loop.max) ? loop.max / 1e9 : 0;
-    gatewayPerformance.observe('farmslot_event_loop_lag_seconds', {}, lag);
+    metrics.observe('farmslot_event_loop_lag_seconds', {}, lag);
     for (const cost of active) cost.lag = Math.max(cost.lag, lag);
     loop.reset();
+    const { rss, heapUsed } = process.memoryUsage();
+    metrics.setGauge('farmslot_process_rss_bytes', {}, rss);
+    metrics.setGauge('farmslot_process_heap_used_bytes', {}, heapUsed);
+    if (getActiveClients) {
+      metrics.setGauge('farmslot_ws_clients_active', {}, Math.max(0, getActiveClients()));
+    }
   }, 1000);
   sampling.unref();
   return () => {
@@ -204,11 +222,37 @@ export function measureGatewayHttpRequest(
 export function outsideGatewayRequest<T>(operation: () => T): T {
   return current.exit(operation);
 }
-export function recordGatewayResponse(bytes: number, ok: boolean): void {
+export function recordGatewayResponse(bytes: number, ok: boolean, nowMs = Date.now()): void {
   const cost = current.getStore();
   if (!cost?.active) return;
   cost.bytes = bytes;
   cost.failed = !ok;
+  if (bytes > LARGE_RPC_RESPONSE_BYTES_THRESHOLD) {
+    const safeMethod = knownMethods.has(cost.method) ? cost.method : '_unknown';
+    const lastWarnedAt = lastLargeResponseWarnAt.get(safeMethod);
+    if (lastWarnedAt === undefined || nowMs - lastWarnedAt >= LARGE_RPC_RESPONSE_WARN_INTERVAL_MS) {
+      lastLargeResponseWarnAt.set(safeMethod, nowMs);
+      console.warn(
+        '[performance] large RPC response',
+        JSON.stringify({
+          method: safeMethod,
+          responseBytes: bytes,
+          ok,
+          thresholdBytes: LARGE_RPC_RESPONSE_BYTES_THRESHOLD,
+        }),
+      );
+    }
+  }
+}
+
+export function recordGatewayBroadcast(
+  event: string,
+  bytes: number,
+  metrics: PerformanceRecorder = gatewayPerformance,
+): void {
+  const labels = { event };
+  metrics.increment('farmslot_ws_broadcast_frames_total', labels, 1);
+  metrics.increment('farmslot_ws_broadcast_bytes_total', labels, bytes);
 }
 export function executionKind(executable: string, argv: readonly string[] = []): ExecutionKind {
   const name = path.basename(executable);

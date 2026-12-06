@@ -1,0 +1,203 @@
+// planning.ts — Dispatch, backlog, work-graph, roadmap, and analytics routes
+
+import {
+  type AnalyticsQueryParams,
+  type BacklogArchiveParams,
+  type BacklogAutoDispatchTickParams,
+  type BacklogCloseShippedParams,
+  type BacklogCreateParams,
+  type BacklogDeleteParams,
+  type BacklogDequeueParams,
+  type BacklogEnqueueParams,
+  type BacklogMarkReadyParams,
+  type BacklogReconcileRunParams,
+  type BacklogRefinementSessionGetParams,
+  type BacklogRefineParams,
+  type BacklogSpecGetParams,
+  type BacklogUpcomingParams,
+  type BacklogUpdateParams,
+  type DispatchCandidatesParams,
+  type DispatchMatchProjectParams,
+  type DispatchPreviewParams,
+  type DispatchQueueAddParams,
+  type DispatchQueueRemoveOrphanParams,
+  type DispatchQueueRemoveParams,
+  type DispatchQueueReorderParams,
+  type DispatchQueueUpdateParams,
+  Methods,
+  type PressureAdmissionSetEnabledParams,
+  type RoadmapDeleteParams,
+  type RoadmapGetParams,
+  type RoadmapListParams,
+  type RoadmapPromoteParams,
+  type RoadmapPromotionDraftGetParams,
+  type RoadmapPromotionDraftListParams,
+  type RoadmapPromotionDraftSaveParams,
+  type RoadmapPromptGetParams,
+  type RoadmapRefinementSessionGetParams,
+  type RoadmapRefineParams,
+  type RoadmapSaveParams,
+  type WorkGraphActivateParams,
+  type WorkGraphAddEdgeParams,
+  type WorkGraphAddNodeParams,
+  type WorkGraphAttachRunParams,
+  type WorkGraphCreateParams,
+  type WorkGraphGateResolveParams,
+  type WorkGraphPauseParams,
+  type WorkGraphRemoveEdgeParams,
+  type WorkGraphRemoveNodeParams,
+  type WorkGraphRetryParams,
+  type WorkGraphSchedulerTickParams,
+  type WorkGraphUpdateNodeParams,
+} from '@farmslot/protocol';
+
+import { analyticsBackfill, analyticsQuery } from '../../methods/analytics.js';
+import {
+  backlogArchive,
+  backlogAutoDispatchTick,
+  backlogCloseShipped,
+  backlogCreate,
+  backlogDelete,
+  backlogDequeue,
+  backlogEnqueue,
+  backlogMarkReady,
+  backlogReconcileRun,
+  backlogRefine,
+  backlogRefinementSessionGet,
+  backlogSpecGet,
+  backlogUpcoming,
+  backlogUpdate,
+} from '../../methods/backlog.js';
+import {
+  dispatchCandidates,
+  dispatchMatchProject,
+  dispatchPreview,
+  dispatchQueueAdd,
+  dispatchQueueRemove,
+  dispatchQueueRemoveOrphan,
+  dispatchQueueReorder,
+  dispatchQueueUpdate,
+  getPressureAdmissionControl,
+  setPressureAdmissionEnabled,
+} from '../../methods/dispatch.js';
+import {
+  roadmapDelete,
+  roadmapGet,
+  roadmapList,
+  roadmapPromote,
+  roadmapPromotionDraftGet,
+  roadmapPromotionDraftList,
+  roadmapPromotionDraftSave,
+  roadmapPromptGet,
+  roadmapRefine,
+  roadmapRefinementSessionGet,
+  roadmapSave,
+} from '../../methods/roadmap.js';
+import {
+  workGraphActivate,
+  workGraphAddEdge,
+  workGraphAddNode,
+  workGraphAttachRun,
+  workGraphCreate,
+  workGraphGateResolve,
+  workGraphPause,
+  workGraphRemoveEdge,
+  workGraphRemoveNode,
+  workGraphRetry,
+  workGraphSchedulerTick,
+  workGraphUpdateNode,
+} from '../../methods/work-graph.js';
+
+import { type DomainRouteTable, sourceRpcCaller } from './types.js';
+
+export const planningRoutes: DomainRouteTable = {
+  // Dispatch (dispatch.queue.list stays directly in route-method.ts for static operator allowlist)
+  [Methods.DISPATCH_PREVIEW]: (p) => dispatchPreview(p as DispatchPreviewParams),
+  [Methods.DISPATCH_PRESSURE_ADMISSION_GET]: () => getPressureAdmissionControl(),
+  [Methods.DISPATCH_PRESSURE_ADMISSION_SET_ENABLED]: (p) =>
+    setPressureAdmissionEnabled(p as PressureAdmissionSetEnabledParams),
+  [Methods.DISPATCH_MATCH_PROJECT]: (p) => dispatchMatchProject(p as DispatchMatchProjectParams),
+  [Methods.DISPATCH_CANDIDATES]: (p) => dispatchCandidates(p as DispatchCandidatesParams),
+  [Methods.DISPATCH_QUEUE_ADD]: (p, { authRuntime, state }) =>
+    dispatchQueueAdd(
+      p as DispatchQueueAddParams,
+      false,
+      (p as DispatchQueueAddParams).sourceSelections?.length
+        ? sourceRpcCaller(authRuntime, state, Methods.SOURCES_PIN).authorize
+        : undefined,
+    ),
+  [Methods.DISPATCH_QUEUE_REMOVE]: (p) => dispatchQueueRemove(p as DispatchQueueRemoveParams),
+  [Methods.DISPATCH_QUEUE_REMOVE_ORPHAN]: (p) =>
+    dispatchQueueRemoveOrphan(p as DispatchQueueRemoveOrphanParams),
+  [Methods.DISPATCH_QUEUE_UPDATE]: (p, { authRuntime, state }) =>
+    dispatchQueueUpdate(
+      p as DispatchQueueUpdateParams,
+      (p as DispatchQueueUpdateParams).sourceSelections?.length
+        ? sourceRpcCaller(authRuntime, state, Methods.SOURCES_PIN).authorize
+        : undefined,
+    ),
+  [Methods.DISPATCH_QUEUE_REORDER]: (p) => dispatchQueueReorder(p as DispatchQueueReorderParams),
+
+  // Backlog (backlog.list stays directly in route-method.ts for static operator allowlist)
+  [Methods.BACKLOG_CREATE]: (p) => backlogCreate(p as BacklogCreateParams),
+  [Methods.BACKLOG_UPDATE]: (p) => backlogUpdate(p as BacklogUpdateParams),
+  [Methods.BACKLOG_DELETE]: (p) => backlogDelete(p as BacklogDeleteParams),
+  [Methods.BACKLOG_MARK_READY]: (p) => backlogMarkReady(p as BacklogMarkReadyParams),
+  [Methods.BACKLOG_ARCHIVE]: (p) => backlogArchive(p as BacklogArchiveParams),
+  [Methods.BACKLOG_ENQUEUE]: (p, { broadcast, nextEventSeq }) =>
+    backlogEnqueue(p as BacklogEnqueueParams, (event, payload) => {
+      broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
+    }),
+  [Methods.BACKLOG_DEQUEUE]: (p) => backlogDequeue(p as BacklogDequeueParams),
+  [Methods.BACKLOG_AUTO_DISPATCH_TICK]: (p) =>
+    backlogAutoDispatchTick((p ?? {}) as BacklogAutoDispatchTickParams),
+  [Methods.BACKLOG_UPCOMING]: (p) => backlogUpcoming((p ?? {}) as BacklogUpcomingParams),
+  [Methods.BACKLOG_SPEC_GET]: (p) => backlogSpecGet(p as BacklogSpecGetParams),
+  [Methods.BACKLOG_RECONCILE_RUN]: (p, { broadcast, nextEventSeq }) =>
+    backlogReconcileRun(p as BacklogReconcileRunParams, (event, payload) => {
+      broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
+    }),
+  [Methods.BACKLOG_CLOSE_SHIPPED]: (p, { broadcast, nextEventSeq }) =>
+    backlogCloseShipped(p as BacklogCloseShippedParams, (event, payload) => {
+      broadcast({ type: 'event', event, payload, seq: nextEventSeq() });
+    }),
+  [Methods.BACKLOG_REFINE]: (p) => backlogRefine(p as BacklogRefineParams),
+  [Methods.BACKLOG_REFINEMENT_SESSION_GET]: (p) =>
+    backlogRefinementSessionGet(p as BacklogRefinementSessionGetParams),
+
+  // Work Graph (workGraph.get and workGraph.list stay directly in route-method.ts)
+  [Methods.WORK_GRAPH_CREATE]: (p) => workGraphCreate(p as WorkGraphCreateParams),
+  [Methods.WORK_GRAPH_ADD_NODE]: (p) => workGraphAddNode(p as WorkGraphAddNodeParams),
+  [Methods.WORK_GRAPH_ADD_EDGE]: (p) => workGraphAddEdge(p as WorkGraphAddEdgeParams),
+  [Methods.WORK_GRAPH_REMOVE_NODE]: (p) => workGraphRemoveNode(p as WorkGraphRemoveNodeParams),
+  [Methods.WORK_GRAPH_REMOVE_EDGE]: (p) => workGraphRemoveEdge(p as WorkGraphRemoveEdgeParams),
+  [Methods.WORK_GRAPH_UPDATE_NODE]: (p) => workGraphUpdateNode(p as WorkGraphUpdateNodeParams),
+  [Methods.WORK_GRAPH_ACTIVATE]: (p) => workGraphActivate(p as WorkGraphActivateParams),
+  [Methods.WORK_GRAPH_PAUSE]: (p) => workGraphPause(p as WorkGraphPauseParams),
+  [Methods.WORK_GRAPH_ATTACH_RUN]: (p) => workGraphAttachRun(p as WorkGraphAttachRunParams),
+  [Methods.WORK_GRAPH_RETRY]: (p) => workGraphRetry(p as WorkGraphRetryParams),
+  [Methods.WORK_GRAPH_GATE_RESOLVE]: (p) => workGraphGateResolve(p as WorkGraphGateResolveParams),
+  [Methods.WORK_GRAPH_SCHEDULER_TICK]: (p) =>
+    workGraphSchedulerTick((p ?? {}) as WorkGraphSchedulerTickParams),
+
+  // Roadmap
+  [Methods.ROADMAP_LIST]: (p) => roadmapList((p ?? {}) as RoadmapListParams),
+  [Methods.ROADMAP_GET]: (p) => roadmapGet(p as RoadmapGetParams),
+  [Methods.ROADMAP_SAVE]: (p) => roadmapSave(p as RoadmapSaveParams),
+  [Methods.ROADMAP_DELETE]: (p) => roadmapDelete(p as RoadmapDeleteParams),
+  [Methods.ROADMAP_REFINE]: (p) => roadmapRefine(p as RoadmapRefineParams),
+  [Methods.ROADMAP_REFINEMENT_SESSION_GET]: (p) =>
+    roadmapRefinementSessionGet(p as RoadmapRefinementSessionGetParams),
+  [Methods.ROADMAP_PROMPT_GET]: (p) => roadmapPromptGet(p as RoadmapPromptGetParams),
+  [Methods.ROADMAP_PROMOTION_DRAFT_LIST]: (p) =>
+    roadmapPromotionDraftList(p as RoadmapPromotionDraftListParams),
+  [Methods.ROADMAP_PROMOTION_DRAFT_GET]: (p) =>
+    roadmapPromotionDraftGet(p as RoadmapPromotionDraftGetParams),
+  [Methods.ROADMAP_PROMOTION_DRAFT_SAVE]: (p) =>
+    roadmapPromotionDraftSave(p as RoadmapPromotionDraftSaveParams),
+  [Methods.ROADMAP_PROMOTE]: (p) => roadmapPromote(p as RoadmapPromoteParams),
+
+  // Pipeline-ops analytics
+  [Methods.ANALYTICS_QUERY]: (p) => analyticsQuery((p ?? {}) as AnalyticsQueryParams),
+  [Methods.ANALYTICS_BACKFILL]: () => analyticsBackfill(),
+};

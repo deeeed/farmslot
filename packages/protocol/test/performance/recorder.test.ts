@@ -293,3 +293,77 @@ test('HTTP status classes keep independent request counters', () => {
     false,
   );
 });
+
+test('setGauge updates runtime gauges in place and renders Prometheus output', () => {
+  const metrics = new PerformanceRecorder('gateway');
+  metrics.setGauge('farmslot_process_rss_bytes', {}, 128_000_000);
+  metrics.setGauge('farmslot_process_heap_used_bytes', {}, 64_000_000);
+  metrics.setGauge('farmslot_ws_clients_active', {}, 4);
+  metrics.setGauge('farmslot_ws_clients_active', {}, 7);
+  metrics.setGauge('farmslot_ws_clients_active', {}, -1);
+  metrics.setGauge('farmslot_ws_clients_active', {}, Number.NaN);
+
+  const snapshot = metrics.snapshot();
+  assert.equal(snapshot.dropped, 2);
+  assert.equal(
+    snapshot.gauges.find((row) => row.name === 'farmslot_process_rss_bytes')?.value,
+    128_000_000,
+  );
+  assert.equal(
+    snapshot.gauges.find((row) => row.name === 'farmslot_process_heap_used_bytes')?.value,
+    64_000_000,
+  );
+  const wsGauges = snapshot.gauges.filter((row) => row.name === 'farmslot_ws_clients_active');
+  assert.equal(wsGauges.length, 1);
+  assert.equal(wsGauges[0]?.value, 7);
+
+  const text = renderPrometheus(snapshot);
+  assert.match(text, /# TYPE farmslot_process_rss_bytes gauge/);
+  assert.match(text, /farmslot_process_rss_bytes\{side="gateway"\} 128000000/);
+  assert.match(text, /# TYPE farmslot_process_heap_used_bytes gauge/);
+  assert.match(text, /farmslot_process_heap_used_bytes\{side="gateway"\} 64000000/);
+  assert.match(text, /# TYPE farmslot_ws_clients_active gauge/);
+  assert.match(text, /farmslot_ws_clients_active\{side="gateway"\} 7/);
+});
+
+test('broadcast counters track frames and bytes per event with bounded event labels', () => {
+  const metrics = new PerformanceRecorder('gateway');
+  metrics.increment('farmslot_ws_broadcast_frames_total', { event: 'fleet.updated' }, 1);
+  metrics.increment('farmslot_ws_broadcast_bytes_total', { event: 'fleet.updated' }, 2048);
+  metrics.increment('farmslot_ws_broadcast_frames_total', { event: 'fleet.updated' }, 1);
+  metrics.increment('farmslot_ws_broadcast_bytes_total', { event: 'fleet.updated' }, 1024);
+  metrics.increment(
+    'farmslot_ws_broadcast_frames_total',
+    { event: 'unregistered.secret.event' },
+    1,
+  );
+
+  const snapshot = metrics.snapshot();
+  const fleetFrames = snapshot.counters.find(
+    (row) =>
+      row.name === 'farmslot_ws_broadcast_frames_total' && row.labels.event === 'fleet.updated',
+  );
+  const fleetBytes = snapshot.counters.find(
+    (row) =>
+      row.name === 'farmslot_ws_broadcast_bytes_total' && row.labels.event === 'fleet.updated',
+  );
+  const unknownFrames = snapshot.counters.find(
+    (row) => row.name === 'farmslot_ws_broadcast_frames_total' && row.labels.event === '_unknown',
+  );
+  assert.equal(fleetFrames?.value, 2);
+  assert.equal(fleetBytes?.value, 3072);
+  assert.equal(unknownFrames?.value, 1);
+
+  const text = renderPrometheus(snapshot);
+  assert.match(text, /# TYPE farmslot_ws_broadcast_frames_total counter/);
+  assert.match(
+    text,
+    /farmslot_ws_broadcast_frames_total\{event="fleet\.updated",side="gateway"\} 2/,
+  );
+  assert.match(text, /# TYPE farmslot_ws_broadcast_bytes_total counter/);
+  assert.match(
+    text,
+    /farmslot_ws_broadcast_bytes_total\{event="fleet\.updated",side="gateway"\} 3072/,
+  );
+  assert.doesNotMatch(text, /unregistered\.secret\.event/);
+});
