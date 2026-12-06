@@ -132,3 +132,58 @@ test('a live explicit resume process protects its conversation file', async (t) 
     await exit;
   }
 });
+
+test('purging an already-absent workspace completes cleanly and idempotently without recreating it', (t) => {
+  const f = fixture(t);
+  fs.rmSync(f.workspace, { recursive: true, force: true });
+  assert.deepEqual(f.execute(), { state: 'purged' });
+  assert.equal(fs.existsSync(f.workspace), false);
+  assert.equal(fs.existsSync(f.transcript), false);
+  assert.deepEqual(f.execute(), { state: 'purged' });
+});
+
+test('purging an empty workspace directory without identity.json removes it cleanly', (t) => {
+  const f = fixture(t);
+  fs.rmSync(f.workspace, { recursive: true, force: true });
+  fs.mkdirSync(f.workspace, { recursive: true });
+  assert.deepEqual(f.execute(), { state: 'purged' });
+  assert.equal(fs.existsSync(f.workspace), false);
+  assert.equal(fs.existsSync(f.transcript), false);
+  assert.deepEqual(f.execute(), { state: 'purged' });
+});
+
+test('purging a non-empty workspace missing identity.json fails closed and preserves unexpected files', (t) => {
+  const f = fixture(t);
+  fs.rmSync(path.join(f.workspace, 'identity.json'));
+  const unexpected = path.join(f.workspace, 'unexpected.txt');
+  fs.writeFileSync(unexpected, 'keep me\n');
+  assert.throws(() => f.execute(), /Workspace directory has no ownership marker/);
+  assert.equal(fs.readFileSync(unexpected, 'utf8'), 'keep me\n');
+  assert.equal(fs.existsSync(f.transcript), true);
+});
+
+test('purging an absent workspace against an unmounted or wrong root fails closed', (t) => {
+  const f = fixture(t);
+  const wrongRoot = path.join(f.dir, 'wrong-root');
+  assert.throws(() => f.execute({ root: wrongRoot }), /Missing workspace ownership marker/);
+  assert.equal(fs.existsSync(f.transcript), true);
+  assert.equal(
+    fs.existsSync(path.join(wrongRoot, 'retired', f.identity.workspaceId + '.json')),
+    false,
+  );
+});
+
+test('purging an absent allocated workspace prunes its stale worktree entry from the bare cache', (t) => {
+  const f = fixture(t, true);
+  const cacheIdentity = {
+    owner: f.identity.owner,
+    project: f.identity.project,
+    repositoryUrl: f.identity.repositoryUrl,
+  };
+  const key = createHash('sha256').update(JSON.stringify(cacheIdentity)).digest('hex');
+  const worktreesDir = path.join(f.root, 'repositories', key, 'worktrees');
+  assert.ok(fs.readdirSync(worktreesDir).length > 0);
+  fs.rmSync(f.workspace, { recursive: true, force: true });
+  assert.deepEqual(f.execute(), { state: 'purged' });
+  assert.equal(fs.existsSync(worktreesDir) ? fs.readdirSync(worktreesDir).length : 0, 0);
+});

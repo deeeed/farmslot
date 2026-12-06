@@ -351,11 +351,19 @@ export async function ensureNodeSupportBundle(
     );
   progress.totalBytes = nodeSupportBundleBytes(files);
   progress.phase = 'resolving the support directory';
+  // Run support-directory probes from a guaranteed-present cwd ('/') rather than
+  // vars.remoteRepo: if the slot checkout is absent, spawning in vars.remoteRepo
+  // fails with a misleading `spawn /bin/zsh ENOENT`.
+  const supportExecOpts = (opts?: ExecOnSlotOptions): ExecOnSlotOptions => ({
+    ...opts,
+    cwd: '/',
+  });
   // Resolve on the execution node: quoting a literal ~/ path in a hook
   // suppresses shell expansion, and the gateway's home belongs to another host.
   const resolved = await io.exec(
     vars,
     `printf '%s\\n' ${shellExpressionForRemotePath(nodeSupportDir(vars, manifest.hash))}`,
+    supportExecOpts(),
   );
   const supportDir = resolved.stdout.trim();
   if (resolved.exitCode !== 0 || !path.posix.isAbsolute(supportDir)) {
@@ -368,9 +376,13 @@ export async function ensureNodeSupportBundle(
   // The retention inventory and full checksum script grow with the farm. Send
   // large commands as files, rather than exceeding the shell's argv limit.
   const execSupport = async (command: string, opts?: ExecOnSlotOptions) => {
-    if (Buffer.byteLength(command) < 32_768) return io.exec(vars, command, opts);
+    if (Buffer.byteLength(command) < 32_768) return io.exec(vars, command, supportExecOpts(opts));
     const prefix = path.posix.join(path.posix.dirname(supportDir), '.command.');
-    const staged = await io.exec(vars, `mktemp ${shellExpressionForRemotePath(`${prefix}XXXXXX`)}`);
+    const staged = await io.exec(
+      vars,
+      `mktemp ${shellExpressionForRemotePath(`${prefix}XXXXXX`)}`,
+      supportExecOpts(),
+    );
     const scriptPath = staged.stdout.trim();
     if (staged.exitCode !== 0 || !scriptPath.startsWith(prefix))
       throw new Error(`Node support command staging failed: ${staged.stderr}`);
@@ -379,15 +391,21 @@ export async function ensureNodeSupportBundle(
       await io.writeFile(vars, scriptPath, command);
       execution = {
         status: 'fulfilled',
-        value: await io.exec(vars, `/bin/sh ${shellExpressionForRemotePath(scriptPath)}`, opts),
+        value: await io.exec(
+          vars,
+          `/bin/sh ${shellExpressionForRemotePath(scriptPath)}`,
+          supportExecOpts(opts),
+        ),
       };
     } catch (reason) {
       execution = { status: 'rejected', reason };
     }
     try {
-      const cleaned = await io.exec(vars, `rm -f ${shellExpressionForRemotePath(scriptPath)}`, {
-        timeout: 10_000,
-      });
+      const cleaned = await io.exec(
+        vars,
+        `rm -f ${shellExpressionForRemotePath(scriptPath)}`,
+        supportExecOpts({ timeout: 10_000 }),
+      );
       if (cleaned.exitCode !== 0)
         throw new Error(`Node support command cleanup failed: ${cleaned.stderr}`);
     } catch (cleanupError) {
@@ -472,7 +490,7 @@ export async function ensureNodeSupportBundle(
     return required.map((file) => `[ -f ${shellExpressionForRemotePath(file)} ]`).join(' && ');
   };
   const verifyPresence = async (dir: string, manifestFile: string): Promise<boolean> => {
-    const result = await io.exec(vars, presenceCommand(dir, manifestFile));
+    const result = await io.exec(vars, presenceCommand(dir, manifestFile), supportExecOpts());
     return result.exitCode === 0;
   };
   const verifyCurrent = (dir: string, manifestFile: string) =>
@@ -507,6 +525,7 @@ export async function ensureNodeSupportBundle(
         ),
       )}`,
     ].join(' && '),
+    supportExecOpts(),
   );
   if (incomingResult.exitCode !== 0) {
     throw new Error(`Node support temp dir creation failed: ${incomingResult.stderr}`);
@@ -514,7 +533,7 @@ export async function ensureNodeSupportBundle(
   const incomingDir = incomingResult.stdout.trim().split(/\r?\n/).at(-1);
   if (!incomingDir) throw new Error('Node support temp dir creation produced no path');
   const discardIncoming = () =>
-    io.exec(vars, `rm -rf ${shellExpressionForRemotePath(incomingDir)}`);
+    io.exec(vars, `rm -rf ${shellExpressionForRemotePath(incomingDir)}`, supportExecOpts());
 
   try {
     progress.phase = 'uploading';
@@ -602,7 +621,7 @@ export async function selectedNodeSupportDir(
   const result = await io.exec(
     vars,
     nodeSupportSelectionCommand(vars.remoteRepo, runtimeDir, farmPathsForSlot(vars).code.support),
-    timeout ? { timeout } : undefined,
+    { cwd: '/', ...(timeout ? { timeout } : {}) },
   );
   const directory = result.stdout.trim();
   return result.exitCode === 0 && path.posix.isAbsolute(directory) ? directory : undefined;

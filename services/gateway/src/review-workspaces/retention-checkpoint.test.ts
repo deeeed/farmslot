@@ -66,17 +66,25 @@ mock.module('./workspace.js', {
     },
   },
 });
-const { cleanupExpiredReviewWorkspaces } = await import('./retention.js');
+const { cleanupExpiredReviewWorkspaces, REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS } =
+  await import('./retention.js');
 
 test('every purge attempt requires a durable retirement checkpoint, including retries after write failure', async () => {
   const now = Date.parse('2026-11-06T00:00:00Z');
   try {
     await assert.rejects(cleanupExpiredReviewWorkspaces(now), /checkpoint write failed/);
     assert.equal(purges, 0);
-    assert.deepEqual(await cleanupExpiredReviewWorkspaces(now), []);
+    // Retrying immediately within the backoff window must not spin.
+    assert.deepEqual(await cleanupExpiredReviewWorkspaces(now + 2_500), []);
+    assert.equal(purges, 0);
+    const secondAttempt = now + REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS[0];
+    assert.deepEqual(await cleanupExpiredReviewWorkspaces(secondAttempt), []);
     assert.equal(purges, 0, 'an in-memory retirement is not proof the fence reached disk');
     writable = true;
-    assert.deepEqual(await cleanupExpiredReviewWorkspaces(now), ['/owned/runs/workspace/source']);
+    const thirdAttempt = secondAttempt + REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS[1];
+    assert.deepEqual(await cleanupExpiredReviewWorkspaces(thirdAttempt), [
+      '/owned/runs/workspace/source',
+    ]);
     assert.equal(purges, 1);
   } finally {
     run.reviewWorkspace = { ...run.reviewWorkspace!, cleanedAt: new Date(now).toISOString() };
@@ -107,9 +115,13 @@ test('failed final closeout writes keep admission fenced and retry metadata with
       () => assertReviewWorkspaceAdmissionOpen({ ticketOrPr: run.ticketOrPr }),
       /cleanup is running/,
     );
-    assert.deepEqual(await cleanupExpiredReviewWorkspaces(now + 1), [
-      '/owned/runs/workspace/source',
-    ]);
+    // Failed closeout writes back off instead of spinning every 2.5s tick.
+    assert.deepEqual(await cleanupExpiredReviewWorkspaces(now + 2_500), []);
+    assert.equal(purges, 1);
+    assert.deepEqual(
+      await cleanupExpiredReviewWorkspaces(now + REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS[0]),
+      ['/owned/runs/workspace/source'],
+    );
     assert.equal(purges, 1, 'confirmed node deletion is not repeated for a metadata-only retry');
     assert.doesNotThrow(() => assertReviewWorkspaceAdmissionOpen({ ticketOrPr: run.ticketOrPr }));
   } finally {

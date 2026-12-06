@@ -1,0 +1,1 @@
+- Skip unreadable or missing per-digest manifests during retained media archival with a warning instead of aborting the entire retention pass.

@@ -23,36 +23,93 @@ import {
 } from './retention-policy.js';
 import {
   hasReviewWorkspaceRetirement,
-  hasReviewWorkspaceRetirements,
   noteReviewWorkspaceRetirement,
   reclaimReviewWorkspaceStorage,
+  reviewWorkspaceRetirementRunIds,
 } from './storage-use.js';
 import { purgeReviewWorkspace, type ReviewWorkspaceSessionCleanup } from './workspace.js';
 
+const SWEEP_INTERVAL_MS = 5 * 60_000;
+/** Per-run exponential backoff schedule for failed review-workspace cleanups: 5m -> 15m -> 60m max. */
+export const REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
+
+interface CleanupRetryBackoff {
+  attempts: number;
+  nextAttemptAt: number;
+}
+
 let nextSweep = 0;
+const cleanupBackoff = new Map<string, CleanupRetryBackoff>();
+
+/** Reset sweep cooldown and per-run backoff state (for isolated unit tests). */
+export function resetReviewWorkspaceRetentionState(): void {
+  nextSweep = 0;
+  cleanupBackoff.clear();
+}
+
+function recordCleanupFailure(runId: string, now: number): void {
+  const attempts = (cleanupBackoff.get(runId)?.attempts ?? 0) + 1;
+  const delay =
+    REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS[
+      Math.min(attempts - 1, REVIEW_WORKSPACE_CLEANUP_BACKOFF_MS.length - 1)
+    ]!;
+  cleanupBackoff.set(runId, { attempts, nextAttemptAt: now + delay });
+}
+
+function hasDueReviewWorkspaceRetirement(now: number): boolean {
+  for (const runId of reviewWorkspaceRetirementRunIds()) {
+    const backoff = cleanupBackoff.get(runId);
+    if (backoff && now < backoff.nextAttemptAt) continue;
+    const run = getRun(runId);
+    const nodeId = run?.reviewWorkspace?.executionNodeId;
+    if (nodeId && nodeId !== 'local' && !getNode(nodeId)) continue;
+    return true;
+  }
+  return false;
+}
 
 /** Existing recovery maintenance invokes this; run history is never deleted. */
 export async function cleanupExpiredReviewWorkspaces(now = Date.now()): Promise<string[]> {
-  if (now < nextSweep && !hasReviewWorkspaceRetirements()) return [];
+  if (now < nextSweep && !hasDueReviewWorkspaceRetirement(now)) return [];
   const intents = reviewWorkspacePendingPRs();
   if (!intents) return [];
   return reclaimReviewWorkspaceStorage(async () => {
     const removed: string[] = [];
     const history = await getAllRunsWithArchived();
-    for (const snapshot of getAllRuns()) {
+    const allRuns = getAllRuns();
+    const activeRunIds = new Set(allRuns.map((run) => run.id));
+    for (const runId of cleanupBackoff.keys()) {
+      if (!activeRunIds.has(runId)) cleanupBackoff.delete(runId);
+    }
+    for (const snapshot of allRuns) {
       const workspace = snapshot.reviewWorkspace;
-      if (workspace?.transferredTo) continue;
+      if (workspace?.transferredTo) {
+        cleanupBackoff.delete(snapshot.id);
+        continue;
+      }
       const expiry = reviewWorkspaceExpiry(snapshot);
       if (workspace?.cleanedAt) {
         if (hasReviewWorkspaceRetirement(snapshot.id)) {
-          await persistRunNow(snapshot, 'retry durable review workspace closeout');
-          noteReviewWorkspaceRetirement(snapshot, true);
-          removed.push(workspace.checkoutPath);
+          const backoff = cleanupBackoff.get(snapshot.id);
+          if (backoff && now < backoff.nextAttemptAt) continue;
+          try {
+            await persistRunNow(snapshot, 'retry durable review workspace closeout');
+            noteReviewWorkspaceRetirement(snapshot, true);
+            cleanupBackoff.delete(snapshot.id);
+            removed.push(workspace.checkoutPath);
+          } catch (error) {
+            recordCleanupFailure(snapshot.id, now);
+            throw error;
+          }
+        } else {
+          cleanupBackoff.delete(snapshot.id);
         }
         continue;
       }
       if (!workspace?.retainedAt || !expiry || now < Date.parse(expiry)) continue;
       if (workspace.executionNodeId !== 'local' && !getNode(workspace.executionNodeId)) continue;
+      const backoff = cleanupBackoff.get(snapshot.id);
+      if (backoff && now < backoff.nextAttemptAt) continue;
       const pending = () => {
         const requests = reviewWorkspacePendingPRs();
         if (!requests) throw new Error('Review intake state is not available for cleanup');
@@ -172,6 +229,7 @@ export async function cleanupExpiredReviewWorkspaces(now = Date.now()): Promise<
           'expired review workspace reclaimed',
         );
         noteReviewWorkspaceRetirement(getRun(current.id)!, true);
+        cleanupBackoff.delete(current.id);
         removed.push(workspace.checkoutPath);
       } catch (error) {
         // The files stay owned and visible until a later maintenance pass can confirm closure/deletion.
@@ -179,14 +237,21 @@ export async function cleanupExpiredReviewWorkspaces(now = Date.now()): Promise<
         const current = getRun(snapshot.id);
         if (current?.reviewWorkspace?.cleanedAt && hasReviewWorkspaceRetirement(current.id)) {
           // Node deletion is confirmed. Keep admission fenced until its metadata reaches disk.
-          await persistRunNow(
-            current,
-            'retry durable review workspace closeout after node deletion',
-          );
-          noteReviewWorkspaceRetirement(current, true);
-          removed.push(workspace.checkoutPath);
-          continue;
+          try {
+            await persistRunNow(
+              current,
+              'retry durable review workspace closeout after node deletion',
+            );
+            noteReviewWorkspaceRetirement(current, true);
+            cleanupBackoff.delete(current.id);
+            removed.push(workspace.checkoutPath);
+            continue;
+          } catch (retryError) {
+            recordCleanupFailure(snapshot.id, now);
+            throw retryError;
+          }
         }
+        recordCleanupFailure(snapshot.id, now);
         if (current && current.reviewWorkspaceCleanupError !== message)
           await persistRunNow(
             updateRun(current.id, { reviewWorkspaceCleanupError: message }),
@@ -194,7 +259,7 @@ export async function cleanupExpiredReviewWorkspaces(now = Date.now()): Promise<
           );
       }
     }
-    nextSweep = now + 300000;
+    nextSweep = now + SWEEP_INTERVAL_MS;
     return removed;
   });
 }

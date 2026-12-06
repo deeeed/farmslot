@@ -493,12 +493,14 @@ export async function watchSlot(
         signalWatcher.on('change', () => handleSignalChange(key));
         sw.signalWatcher = signalWatcher;
 
-        // Acceptance ledger (ADR-060 phase 5). The DIRECTORY is the watch subject
-        // for the same reason as `subtasks/` below: the ledger does not exist
-        // until the first selected engine projection, and a per-file watch on a missing path works
-        // on macOS but not on Linux. `artifacts/` is part of the task directory
-        // contract, so it is created first and nothing is written into it.
-        await ensureArtifactsDir(sw, contextTaskPath);
+        // Acceptance ledger (ADR-060 phase 5) and child units (ADR-060). Both
+        // watch primitives observe a file through its parent directory, so the
+        // directories the contract defines are created first. Nothing is written
+        // into them: the gateway never authors a ledger or child.
+        await Promise.all([
+          ensureArtifactsDir(sw, contextTaskPath),
+          ensureSubtasksDir(sw, contextTaskPath),
+        ]);
         const artifactsDir = path.dirname(sw.acceptanceStatusFilePath);
         const acceptanceWatcher = watch(artifactsDir, {
           persistent: false,
@@ -522,16 +524,7 @@ export async function watchSlot(
         acceptanceWatcher.on('change', onArtifactsEntry);
         acceptanceWatcher.on('unlink', onArtifactsEntry);
         sw.acceptanceStatusWatcher = acceptanceWatcher;
-        // Same readiness wait as the child directory: until the initial scan
-        // finishes the OS watch is not armed, and a verdict recorded in that gap
-        // would produce no event at all.
-        await watcherReady(acceptanceWatcher, artifactsDir);
 
-        // Child units (ADR-060). `subtasks/` appears only with the first
-        // `mark sub start`, and both watch primitives observe a file through its
-        // parent directory, so the directory the contract defines is created
-        // first. Nothing is written into it: the gateway never authors a child.
-        await ensureSubtasksDir(sw, contextTaskPath);
         const subtasksDir = subtasksDirFor(path.dirname(contextTaskPath));
         // The DIRECTORY is the watch subject, not the files inside it. Watching a
         // path that does not exist yet works on macOS (fsevents replays the
@@ -564,11 +557,14 @@ export async function watchSlot(
         sw.subtasksDirWatcher = subtasksDirWatcher;
 
         activeWatches.set(key, sw);
-        // Wait for the initial scan to finish before returning. Until chokidar is
+        // Wait for the initial scans to finish before returning. Until chokidar is
         // ready its OS watch is not armed, and a file created in that gap produces
-        // no event at all — so without this a child registered immediately after
-        // dispatch could go unobserved for the rest of the run.
-        await watcherReady(subtasksDirWatcher, subtasksDir);
+        // no event at all — so without this a verdict or child registered
+        // immediately after dispatch could go unobserved for the rest of the run.
+        await Promise.all([
+          watcherReady(acceptanceWatcher, artifactsDir),
+          watcherReady(subtasksDirWatcher, subtasksDir),
+        ]);
         console.log(
           `[task-watcher] watching local ${key}: ${contextTaskPath} + ${contextSignalPath} + ` +
             `${artifactsDir}/ + ${subtasksDir}/`,
@@ -767,9 +763,11 @@ export async function unwatchSlot(
       slotIdFromWatchKey(key) === slotId &&
       (!opts?.expectedRunId || sw.runId === opts.expectedRunId),
   );
-  for (const [key, sw] of targets) {
-    await unwatchKey(key, { expected: sw, expectedRunId: opts?.expectedRunId });
-  }
+  await Promise.all(
+    targets.map(([key, sw]) =>
+      unwatchKey(key, { expected: sw, expectedRunId: opts?.expectedRunId }),
+    ),
+  );
   // Overlay decision from a POST-teardown recheck — a pre-teardown snapshot
   // would miss watches registered while the closes above were awaited.
   const anyRemaining = [...activeWatches.keys()].some((key) => slotIdFromWatchKey(key) === slotId);
@@ -873,19 +871,25 @@ async function closeWatchEntry(key: string, opts?: UnwatchGuardOpts): Promise<vo
     return;
   }
 
-  if (sw.watcher) {
-    await sw.watcher.close();
+  const localWatchers = [
+    sw.watcher,
+    sw.signalWatcher,
+    sw.acceptanceStatusWatcher,
+    sw.subtasksDirWatcher,
+  ].filter((watcher): watcher is FSWatcher => watcher !== undefined);
+  const closeResults = await Promise.allSettled([
+    ...localWatchers.map((watcher) => watcher.close()),
+    closeSubtaskUnitWatchers(sw),
+  ]);
+  const closeErrors = closeResults
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => result.reason);
+  if (closeErrors.length > 0) {
+    throw new AggregateError(
+      closeErrors,
+      `[task-watcher] failed to close ${closeErrors.length} watcher(s) for ${key}`,
+    );
   }
-  if (sw.signalWatcher) {
-    await sw.signalWatcher.close();
-  }
-  if (sw.acceptanceStatusWatcher) {
-    await sw.acceptanceStatusWatcher.close();
-  }
-  if (sw.subtasksDirWatcher) {
-    await sw.subtasksDirWatcher.close();
-  }
-  await closeSubtaskUnitWatchers(sw);
 
   if (!sw.isLocal && sw.agentRequestIds?.length) {
     for (const entry of sw.agentRequestIds) forgetNodeFileObservation(entry.requestId);
@@ -1681,7 +1685,5 @@ export async function startWatchingActiveSlots(options: { machine?: string } = {
 
 export async function stopAllWatches(): Promise<void> {
   const slotIds = new Set(Array.from(activeWatches.keys(), slotIdFromWatchKey));
-  for (const slotId of slotIds) {
-    await unwatchSlot(slotId);
-  }
+  await Promise.all(Array.from(slotIds, (slotId) => unwatchSlot(slotId)));
 }

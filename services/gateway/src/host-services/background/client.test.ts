@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,10 @@ process.on('message', (message) => {
   if (message.type === 'cancel') return;
   const base = { type: 'result', id: message.id, operation: message.operation, rssBytes: 1_048_576 };
   if (mode === 'hang') return;
+  if (mode === 'hang-burst-then-ok') {
+    if (message.params?.command === 'hang') return;
+    return post({ ...base, ok: true, value: { exitCode: 0, stdout: 'ok', stderr: '' }, exec: {} });
+  }
   if (mode === 'crash') process.exit(3);
   if (mode === 'fail')
     return post({ ...base, ok: false, error: { name: 'Error', message: 'probe broke' }, exec: {} });
@@ -165,4 +170,88 @@ test('FARMSLOT_GATEWAY_BACKGROUND=0 keeps every operation in-process', () => {
   disabled.start();
   assert.equal(disabled.active(), false);
   assert.equal(disabled.status().state, 'disabled');
+});
+
+test('concurrent timeouts in one burst count as a single miss and do not falsely SIGKILL a healthy child', async () => {
+  const background = host('hang-burst-then-ok');
+  background.start();
+  await until(() => background.status().state === 'ready', 'ready');
+  const pid = background.status().pid;
+
+  // Dispatch 5 concurrent requests that all time out together in the same burst window.
+  const burst = Array.from({ length: 5 }, () =>
+    assert.rejects(
+      background.request(
+        'commands.read',
+        { command: 'hang', cwd: '/', timeout: 50 },
+        { deadlineMs: 50 },
+      ),
+      BackgroundTimeoutError,
+    ),
+  );
+  await Promise.all(burst);
+
+  // Wait briefly to confirm no SIGKILL or restart occurred.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(background.status().restarts, 0);
+  assert.equal(background.status().pid, pid);
+  assert.equal(background.status().state, 'ready');
+
+  // A subsequent healthy request succeeds on the exact same child and resets miss tracking.
+  assert.deepEqual(
+    await background.request(
+      'commands.read',
+      { command: 'ok', cwd: '/', timeout: 1_000 },
+      { deadlineMs: 1_000 },
+    ),
+    { exitCode: 0, stdout: 'ok', stderr: '' },
+  );
+  assert.equal(background.status().restarts, 0);
+  assert.equal(background.status().pid, pid);
+});
+
+test('a child already sent SIGKILL is never killed or logged twice before exit arrives', async (t) => {
+  const errorLogs: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => {
+    errorLogs.push(args.map(String).join(' '));
+  });
+  const background = host('hang');
+  background.start();
+  await until(() => background.status().state === 'ready', 'first ready');
+  const pid = background.status().pid!;
+
+  // Hold SIGKILL without exiting the child so subsequent timeouts arrive before 'exit'.
+  const realKill = ChildProcess.prototype.kill;
+  const sigkills: Array<{ pid: number | undefined; signal: unknown }> = [];
+  const releaseHeldChild = () => {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
+  };
+  t.mock.method(ChildProcess.prototype, 'kill', function (this: ChildProcess, signal?: unknown) {
+    if (this.pid === pid && signal === 'SIGKILL') {
+      sigkills.push({ pid: this.pid, signal });
+      return true;
+    }
+    return realKill.call(this, signal as NodeJS.Signals | number | undefined);
+  });
+  t.after(releaseHeldChild);
+
+  // 4 sequential timeouts: misses #1 and #2 trigger SIGKILL once; misses #3 and #4 arrive before
+  // exit and must be ignored by the killingChildren guard instead of killing/logging a second time.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await assert.rejects(
+      background.request('decisions.scan', {}, { deadlineMs: 40 }),
+      BackgroundTimeoutError,
+    );
+  }
+  const wedgeLogs = errorLogs.filter((line) => line.includes(`pid ${pid} missed`));
+  assert.equal(sigkills.length, 1, 'SIGKILL must be sent at most once per child');
+  assert.equal(wedgeLogs.length, 1, 'wedge restart must be logged at most once per child');
+
+  // Release the real kill so teardown restarts/stops cleanly.
+  releaseHeldChild();
+  await until(() => background.status().restarts === 1, 'single wedge restart');
 });

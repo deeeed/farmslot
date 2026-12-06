@@ -495,3 +495,38 @@ test('default node-support upload chunk stays within FILE_TRANSFER_CHUNK_MAX_BYT
     `base64 payload (${base64Bytes} B) must stay comfortably under NODE_LINK_LIMITS.frameBytes (${NODE_LINK_LIMITS.frameBytes} B)`,
   );
 });
+
+test('node support probes run from a safe cwd instead of vars.remoteRepo when the checkout is absent', async (t) => {
+  const homeRoot = await mkdtemp(path.join(os.tmpdir(), 'node-support-safe-cwd-'));
+  t.after(() => rm(homeRoot, { recursive: true, force: true }));
+  const seenCwds: Array<string | undefined> = [];
+  const { io } = fakeIo({ remoteManifestHash: null });
+  const baseExec = io.exec;
+  io.exec = async (vars, cmd, opts) => {
+    const cwd = typeof opts === 'string' ? opts : opts?.cwd;
+    seenCwds.push(cwd);
+    if (isSupportHomeCommand(cmd)) {
+      // Run a real shell in opts.cwd (defaulting to vars.remoteRepo as execOnSlot does):
+      // without safe cwd '/', spawning against a missing remoteRepo throws ENOENT.
+      const stdout = execFileSync('sh', ['-c', cmd.replaceAll('${HOME}', '${TEST_NODE_HOME}')], {
+        cwd: cwd ?? vars.remoteRepo,
+        env: { ...process.env, TEST_NODE_HOME: homeRoot },
+        encoding: 'utf8',
+      });
+      return { exitCode: 0, stdout, stderr: '' };
+    }
+    return baseExec(vars, cmd, opts);
+  };
+  const missingRepoVars = {
+    ...remoteVars(),
+    remoteRepo: path.join(homeRoot, 'nonexistent-slot-checkout'),
+  };
+  const state = await ensureNodeSupportBundle(missingRepoVars, '.agent', { projectVars, io });
+  assert.ok(state?.hash);
+  assert.equal(state.supportDir, path.join(homeRoot, 'farmslot-node/support', state.hash));
+  assert.ok(seenCwds.length > 0);
+  assert.ok(
+    seenCwds.every((cwd) => cwd === '/'),
+    `expected every node-support exec to use safe cwd '/', got ${JSON.stringify(seenCwds)}`,
+  );
+});
