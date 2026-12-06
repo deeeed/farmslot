@@ -1,0 +1,272 @@
+export type FlowType = 'fix-bug' | 'review-pr' | 'qa' | 'dev' | 'pr-complete' | 'update-branch';
+export type RunLane = 'production' | 'validation' | 'comparison';
+
+/**
+ * Explicit branch-update strategy for the `update-branch` follow-up flow.
+ * Kept off the flow name (the flow is "update this PR branch against its base";
+ * how we do it is policy). Chained update-branch runs default to `rebase`;
+ * `project-default` defers to the project's `merge_main_strategy` (ADR-042).
+ * The worker resolves rebase-vs-merge against project force-push policy at
+ * runtime and uses `--force-with-lease` for rebase pushes.
+ */
+export type BranchUpdateStrategy = 'rebase' | 'merge' | 'project-default';
+
+export const BRANCH_UPDATE_STRATEGIES: readonly BranchUpdateStrategy[] = [
+  'rebase',
+  'merge',
+  'project-default',
+];
+
+export function isBranchUpdateStrategy(value: unknown): value is BranchUpdateStrategy {
+  return (
+    typeof value === 'string' && (BRANCH_UPDATE_STRATEGIES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Map legacy/persisted flow-type strings onto the current public {@link FlowType}
+ * union. Applied at every load/migration boundary so pre-rename records (and any
+ * legacy `feature` runs) never surface the old name in the UI:
+ *   - `merge-main` → `update-branch` (branch-maintenance flow rename)
+ *   - `feature`    → `dev`
+ * Unknown values pass through unchanged so a genuinely new flow is not silently
+ * rewritten.
+ */
+export function normalizeFlowType(value: string | null | undefined): FlowType {
+  switch (value) {
+    case 'merge-main':
+      return 'update-branch';
+    case 'feature':
+      return 'dev';
+    default:
+      return (value ?? 'fix-bug') as FlowType;
+  }
+}
+
+/**
+ * Normalize a persisted CI-watch decision action id so pre-rename records
+ * resolve to the current action without ever rendering the old label.
+ * `dispatch-merge-main` → `dispatch-update-branch`; all other ids pass through.
+ */
+export function normalizeCiActionId(actionId: string): string {
+  return actionId === 'dispatch-merge-main' ? 'dispatch-update-branch' : actionId;
+}
+
+export type DevInteractiveProfile = 'lightweight' | 'reviewed';
+
+export const DEFAULT_DEV_INTERACTIVE_PROFILE: DevInteractiveProfile = 'lightweight';
+
+export type DevInteractiveCompletionAction =
+  | 'done-no-pr'
+  | 'detect-pr-and-ci-watch'
+  | 'link-pr-and-ci-watch'
+  | 'link-pr-and-pr-complete'
+  | 'run-review'
+  | 'blocked'
+  | 'failed'
+  | 'abort';
+
+export interface DevInteractiveActionRecord {
+  action: DevInteractiveCompletionAction;
+  source: 'operator';
+  timestamp: string;
+  reason?: string;
+  prRef?: string;
+}
+
+/** Pipeline step names — single source of truth. Use these instead of string literals. */
+export const PipelineSteps = {
+  GRADE: 'grade',
+  FIND_SLOT: 'find-slot',
+  WRITE_TASK: 'write-task',
+  PREPARE: 'prepare',
+  DISPATCH: 'dispatch',
+  MONITOR: 'monitor',
+  REVIEW: 'review',
+  COMPLETE: 'complete',
+  HUMAN_GATE: 'human-gate',
+  FINALIZE: 'finalize',
+  CI_WATCH: 'ci-watch',
+} as const;
+
+export type PipelineStep = (typeof PipelineSteps)[keyof typeof PipelineSteps];
+
+const S = PipelineSteps;
+
+export const FLOW_STEPS: Record<FlowType, PipelineStep[]> = {
+  qa: [S.FIND_SLOT, S.WRITE_TASK, S.PREPARE, S.DISPATCH, S.MONITOR, S.HUMAN_GATE, S.COMPLETE],
+  'fix-bug': [
+    S.FIND_SLOT,
+    S.GRADE,
+    S.WRITE_TASK,
+    S.PREPARE,
+    S.DISPATCH,
+    S.MONITOR,
+    S.REVIEW,
+    S.COMPLETE,
+    S.HUMAN_GATE,
+    S.FINALIZE,
+    S.CI_WATCH,
+  ],
+  'review-pr': [
+    S.FIND_SLOT,
+    S.WRITE_TASK,
+    S.PREPARE,
+    S.DISPATCH,
+    S.MONITOR,
+    S.HUMAN_GATE,
+    S.COMPLETE,
+  ],
+  dev: [
+    S.FIND_SLOT,
+    S.WRITE_TASK,
+    S.PREPARE,
+    S.DISPATCH,
+    S.MONITOR,
+    S.REVIEW,
+    S.COMPLETE,
+    S.HUMAN_GATE,
+    S.FINALIZE,
+    S.CI_WATCH,
+  ],
+  'pr-complete': [
+    S.FIND_SLOT,
+    S.WRITE_TASK,
+    S.PREPARE,
+    S.DISPATCH,
+    S.MONITOR,
+    S.COMPLETE,
+    S.FINALIZE,
+    S.CI_WATCH,
+  ],
+  'update-branch': [
+    S.WRITE_TASK,
+    S.DISPATCH,
+    S.MONITOR,
+    S.REVIEW,
+    S.COMPLETE,
+    S.FINALIZE,
+    S.CI_WATCH,
+  ],
+};
+
+/**
+ * Worker report artifact filename(s) per flow type, ordered by preference.
+ * The retrospective decision reads the first non-empty match.
+ *
+ * - `fix-bug` / `dev` workers write `pr-description.md` (PR body + run summary)
+ * - `pr-complete` worker writes `comments-report.md` (triage table, replies, fix commit)
+ * - `review-pr` worker writes `review.md` (verdict + line comments)
+ *
+ * Adding a new flow = add an entry. Adding a new artifact = prepend to the list.
+ * Falls back to `report.md` for any flow not listed.
+ */
+export const FLOW_WORKER_REPORT_ARTIFACTS: Record<FlowType, string[]> = {
+  qa: ['report.html', 'qa-report.md', 'report.md'],
+  'fix-bug': ['pr-description.md', 'report.md'],
+  'review-pr': ['review.md', 'report.md'],
+  dev: ['pr-description.md', 'report.md'],
+  'pr-complete': ['comments-report.md', 'report.md'],
+  'update-branch': ['report.md'],
+};
+
+/** Default branch fallback. Projects should set `default_branch` in project.json. */
+export const DEFAULT_BRANCH = 'main';
+
+/** Default worker task directory (relative to repo root). Projects can override via `task_dir` in project.json. */
+export const DEFAULT_TASK_DIR = '.task';
+
+export type RunCompletionPolicy = 'default' | 'artifact-only';
+
+export function isRunCompletionPolicy(value: unknown): value is RunCompletionPolicy {
+  return value === 'default' || value === 'artifact-only';
+}
+
+/** `none`: the REVIEW step's pipeline code review does not run. Only for artifact-only dev runs. */
+export type RunPipelineReviewPolicy = 'default' | 'none';
+
+export function isRunPipelineReviewPolicy(value: unknown): value is RunPipelineReviewPolicy {
+  return value === 'default' || value === 'none';
+}
+
+/** Flows whose artifact-only run closes on its retained output and never pushes. */
+const PIPELINE_REVIEW_OFF_FLOWS: readonly FlowType[] = ['dev', 'fix-bug'];
+
+/**
+ * Why a run's pipeline review is off, or null when it runs. Only an artifact-only dev or fix-bug
+ * run may turn it off: it closes on its retained output and never pushes or publishes.
+ */
+export function pipelineReviewOffReason(run: {
+  pipelineReview?: RunPipelineReviewPolicy;
+  completionPolicy?: RunCompletionPolicy;
+  flowType?: FlowType;
+}): string | null {
+  return run.pipelineReview === 'none' &&
+    run.completionPolicy === 'artifact-only' &&
+    !!run.flowType &&
+    PIPELINE_REVIEW_OFF_FLOWS.includes(run.flowType)
+    ? 'Pipeline review is off for this artifact-only run (pipelineReview none).'
+    : null;
+}
+
+/** The refusal for a create or preview request whose `pipelineReview` would not be honored as asked. */
+export function pipelineReviewPolicyError(params: {
+  pipelineReview?: unknown;
+  completionPolicy?: RunCompletionPolicy;
+  flowType?: FlowType;
+  reviewSequence?: readonly unknown[];
+  reviewPolicy?: unknown;
+  engineState?: { evalExperiment?: unknown };
+}): string | null {
+  const policy = params.pipelineReview;
+  if (policy === undefined || policy === 'default') return null;
+  if (!isRunPipelineReviewPolicy(policy))
+    return `pipelineReview must be 'default' or 'none', not ${JSON.stringify(policy)}.`;
+  if (params.completionPolicy !== 'artifact-only')
+    return 'pipelineReview none is only for artifact-only runs: set completionPolicy artifact-only.';
+  if (!params.flowType || !PIPELINE_REVIEW_OFF_FLOWS.includes(params.flowType))
+    return `pipelineReview none is only for dev and fix-bug runs; ${params.flowType ?? 'flowless'} runs push or publish, so they keep their review.`;
+  if (params.reviewSequence?.length || params.reviewPolicy !== undefined)
+    return 'pipelineReview none turns the review off; drop reviewSequence and reviewPolicy.';
+  if (params.engineState?.evalExperiment)
+    return 'pipelineReview none would skip the eval judge; an eval run keeps its review.';
+  return null;
+}
+
+export const RUN_TAG_MAX_COUNT = 20;
+export const RUN_TAG_MAX_LENGTH = 40;
+
+export function normalizeRunTag(value: string): string {
+  return value
+    .trim()
+    .replace(/^#+/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, RUN_TAG_MAX_LENGTH);
+}
+
+export function normalizeRunTags(values: readonly string[] | undefined | null): string[] {
+  if (!values?.length) return [];
+  const tags = new Set<string>();
+  for (const raw of values) {
+    const tag = normalizeRunTag(String(raw));
+    if (tag) tags.add(tag);
+    if (tags.size >= RUN_TAG_MAX_COUNT) break;
+  }
+  return [...tags].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The single contract for domain overlay names. A domain name lands in
+ * fixture paths, sed replacement text (sync-fixtures.sh, which enforces the
+ * same rule shell-side), and worker-template variant file names — so it is a
+ * lowercase slug with no separators, no sed metacharacters, and no
+ * leading/trailing punctuation. Validate at the entry point with
+ * isValidDomainName; reject, never sanitize.
+ */
+export const DOMAIN_NAME_RE = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+
+export function isValidDomainName(value: string): boolean {
+  return DOMAIN_NAME_RE.test(value);
+}

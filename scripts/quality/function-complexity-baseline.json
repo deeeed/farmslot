@@ -2437,10 +2437,6 @@
       "lines": 96,
       "complexity": 27
     },
-    "packages/protocol/src/contracts/runs.ts::isFamilyDiffProvenance": {
-      "lines": 46,
-      "complexity": 40
-    },
     "packages/protocol/src/contracts/slot-recovery.ts::slotRecoveryEligibility": {
       "lines": 65,
       "complexity": 38
