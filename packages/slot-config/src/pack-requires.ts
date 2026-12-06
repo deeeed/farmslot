@@ -19,6 +19,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { readJsonFile } from './json-file-cache.js';
+import { memoizeRequiresToolProbe } from './pack-requires-cache.js';
 
 export type RequiresScope = 'gateway' | 'node' | 'both';
 
@@ -437,43 +438,40 @@ export interface ReadinessProject {
   error?: string;
 }
 
+async function evaluateSelectionEntry(
+  { name, dir, error }: ReadinessProject,
+  probe: RequiresProbe,
+): Promise<ProjectReadiness | null> {
+  let parsed: { requires: ProjectRequires | null; errors: string[] };
+  try {
+    parsed = error ? { requires: null, errors: [error] } : await readProjectRequires(dir);
+  } catch (err) {
+    // An unreadable project.json is a readiness finding for that project, not a failed report.
+    parsed = { requires: null, errors: [err instanceof Error ? err.message : String(err)] };
+  }
+  if (parsed.errors.length === 0) {
+    return parsed.requires ? evaluateProjectRequires(name, dir, parsed.requires, probe) : null;
+  }
+  const check: ReadinessCheck = {
+    id: `${name}:requires`,
+    kind: 'requires',
+    name: 'requires',
+    status: 'red',
+    detail: parsed.errors.join('; '),
+    hint: `fix ${path.join(dir, 'project.json')} against schemas/project.schema.json`,
+  };
+  return { project: name, status: 'red', checks: [check] };
+}
+
 /** Readiness of an explicit project selection, e.g. the gateway's source-aware project list. */
 export async function evaluateProjectDirsReadiness(
   projectsDir: string,
   selection: readonly ReadinessProject[],
   probe: RequiresProbe,
 ): Promise<ReadinessReport> {
-  const projects: ProjectReadiness[] = [];
-  for (const { name, dir: projectDir, error: selectionError } of selection) {
-    let parsed: { requires: ProjectRequires | null; errors: string[] };
-    try {
-      parsed = selectionError
-        ? { requires: null, errors: [selectionError] }
-        : await readProjectRequires(projectDir);
-    } catch (error) {
-      // An unreadable project.json is a readiness finding for that project, not a failed report.
-      parsed = { requires: null, errors: [error instanceof Error ? error.message : String(error)] };
-    }
-    if (parsed.errors.length > 0) {
-      projects.push({
-        project: name,
-        status: 'red',
-        checks: [
-          {
-            id: `${name}:requires`,
-            kind: 'requires',
-            name: 'requires',
-            status: 'red',
-            detail: parsed.errors.join('; '),
-            hint: `fix ${path.join(projectDir, 'project.json')} against schemas/project.schema.json`,
-          },
-        ],
-      });
-      continue;
-    }
-    if (parsed.requires)
-      projects.push(await evaluateProjectRequires(name, projectDir, parsed.requires, probe));
-  }
+  const cached = memoizeRequiresToolProbe(probe);
+  const evaluated = await Promise.all(selection.map((p) => evaluateSelectionEntry(p, cached)));
+  const projects = evaluated.filter((entry): entry is ProjectReadiness => entry !== null);
   const checks = projects.flatMap((project) => project.checks);
   return {
     status: worstStatus(projects.map((project) => project.status)),

@@ -8,6 +8,7 @@ import { RUNTIME_VERSION } from '../version.js';
 
 import { recoverStoppedNativeHost } from './host-cleanup-recovery.js';
 import { socketDirectory } from './ipc.js';
+import { readLastJournalInfoSync } from './journal-tail.js';
 import { NativeProcessTree } from './process-tree.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
 import {
@@ -17,7 +18,6 @@ import {
   matchesProcess,
   privateDirectory,
   processStartIdentity,
-  readJournal,
   readJson,
   type RecordedProcess,
   recordedProcessAlive,
@@ -253,16 +253,9 @@ async function cleanup(): Promise<void> {
     for (const name of readdirSync(sessions).filter((name) => name.endsWith('.journal'))) {
       attempt(() => {
         const path = join(sessions, name);
-        for (const line of readJournal(path).reverse()) {
-          const entry = JSON.parse(line) as {
-            info?: import('@farmslot/protocol').NativeSessionInfo;
-          };
-          if (!entry.info) continue;
-          const info = entry.info;
-          if (info.hostPid === child.pid && info.processPid && !info.processStopped) {
-            records.push({ path, info });
-          }
-          break;
+        const info = readLastJournalInfoSync(path);
+        if (info && info.hostPid === child.pid && info.processPid && !info.processStopped) {
+          records.push({ path, info });
         }
       });
     }

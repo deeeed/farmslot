@@ -1,0 +1,1 @@
+- Parallelize per-project readiness evaluation in `evaluateProjectDirsReadiness` and deduplicate identical `(command, args)` tool version probes across projects within each readiness pass.

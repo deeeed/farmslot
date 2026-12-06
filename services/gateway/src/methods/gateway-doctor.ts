@@ -48,6 +48,7 @@ import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
 const CHECK_TIMEOUT_MS = 5_000;
+export const DOCTOR_HOST_CONCURRENCY = 4;
 
 const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
   {
@@ -161,9 +162,26 @@ function identityState(
   return runtime.resolver.isSoloMode() ? 'solo-mode' : 'never-latched-non-loopback';
 }
 
+async function loadGatewayProviderAuthResult(): Promise<ProviderAuthPreflightResult> {
+  const projects = await loadProjectConfigs().catch(() => []);
+  const reviewConfigs = (
+    await Promise.all(
+      projects.map(async (project) => {
+        const cfg = await getReviewConfig(project.name).catch(() => null);
+        if (!cfg?.enabled) return null;
+        return { project: project.name, enabled: true, runner: cfg.runner, model: cfg.model };
+      }),
+    )
+  ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  return checkGatewayProviderAuth({ reviewConfigs });
+}
+
 async function gatewaySection(): Promise<GatewayDoctorSection> {
   const checks: GatewayDoctorCheck[] = [];
-  const status = await gatewayStatus();
+  const [status, providerAuth] = await Promise.all([
+    gatewayStatus(),
+    loadGatewayProviderAuthResult(),
+  ]);
   checks.push({
     id: 'gateway-version',
     label: 'Gateway',
@@ -232,22 +250,7 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
         ? 'Remove orphaned items from Upcoming Work on #runs or restore .backlog.json before re-enqueueing.'
         : undefined,
   });
-  const projects = await loadProjectConfigs().catch(() => []);
-  const reviewConfigs = (
-    await Promise.all(
-      projects.map(async (project) => {
-        const cfg = await getReviewConfig(project.name).catch(() => null);
-        if (!cfg?.enabled) return null;
-        return {
-          project: project.name,
-          enabled: true,
-          runner: cfg.runner,
-          model: cfg.model,
-        };
-      }),
-    )
-  ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  checks.push(providerAuthCheck(await checkGatewayProviderAuth({ reviewConfigs })));
+  checks.push(providerAuthCheck(providerAuth));
   return { id: 'gateway', label: 'Gateway', checks };
 }
 
@@ -424,11 +427,15 @@ export function backgroundHostCheck(status: BackgroundHostStatus): GatewayDoctor
 async function workspaceSection(): Promise<GatewayDoctorSection> {
   const [projects, pools] = await Promise.all([loadProjectConfigs(), loadPoolConfigs()]);
   const slots = pools.flatMap((pool) => pool.slots.map((slot) => ({ pool, slot })));
-  const metadata = await passiveWorkspaceVersions(
-    slots.map(({ slot }) => ({ slot: slot.id })),
-    new Map(),
-    true,
-  );
+  const [metadata, spool] = await Promise.all([
+    passiveWorkspaceVersions(
+      slots.map(({ slot }) => ({ slot: slot.id })),
+      new Map(),
+      true,
+      DOCTOR_HOST_CONCURRENCY,
+    ),
+    import('../run-completion/retained-artifacts.js').then((mod) => mod.runBundleSpoolStatus()),
+  ]);
   const borrowed = [...metadata].flatMap(([slotId, value]) =>
     value.alternatesPath ? [`${slotId}: ${value.alternatesPath}`] : [],
   );
@@ -446,9 +453,6 @@ async function workspaceSection(): Promise<GatewayDoctorSection> {
       return error ? [`${slot.id}: ${error}`] : [];
     }),
   ];
-  const spool = await (
-    await import('../run-completion/retained-artifacts.js')
-  ).runBundleSpoolStatus();
   return {
     id: 'workspace',
     label: 'Workspace',
@@ -550,10 +554,12 @@ async function captureHelperSection(): Promise<GatewayDoctorSection> {
 }
 
 async function browserSection(): Promise<GatewayDoctorSection> {
-  const chrome = await runShell(
-    'command -v google-chrome || command -v chromium || test -d "/Applications/Google Chrome.app" || test -d "/Applications/Chromium.app"',
-  );
-  const cdp = await runShell('pgrep -fl "remote-debugging-port" | head -1');
+  const [chrome, cdp] = await Promise.all([
+    runShell(
+      'command -v google-chrome || command -v chromium || test -d "/Applications/Google Chrome.app" || test -d "/Applications/Chromium.app"',
+    ),
+    runShell('pgrep -fl "remote-debugging-port" | head -1'),
+  ]);
   return {
     id: 'browser',
     label: 'Browser/CDP',

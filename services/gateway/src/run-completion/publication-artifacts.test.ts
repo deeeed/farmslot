@@ -174,6 +174,78 @@ test('collectUploadableMediaFiles excludes internal launch artifact media', asyn
   }
 });
 
+test('scanArtifacts and collectUploadableMediaFiles exclude ephemeral artifacts/calls/* dumps by default while preserving real evidence', async (t) => {
+  const taskDir = await mkdtemp(path.join(os.tmpdir(), 'farmslot-scan-calls-'));
+  t.after(() => rm(taskDir, { recursive: true, force: true }));
+
+  const artifactsDir = path.join(taskDir, 'artifacts');
+  await mkdir(path.join(artifactsDir, 'recipe-runs/attempt-1/screenshots'), { recursive: true });
+  await mkdir(path.join(artifactsDir, 'logs'), { recursive: true });
+  await writeFile(path.join(artifactsDir, 'report.md'), '# Report');
+  await writeFile(path.join(artifactsDir, 'summary.json'), '{"ok":true}');
+  await writeFile(path.join(artifactsDir, 'recipe-runs/attempt-1/screenshots/after.png'), 'png');
+  await writeFile(path.join(artifactsDir, 'recipe-runs/attempt-1/run.mp4'), 'mp4');
+  await writeFile(path.join(artifactsDir, 'logs/run.log'), 'done');
+
+  // Populate hundreds of ephemeral ad-hoc call probe dumps under artifacts/calls/.
+  for (let i = 0; i < 40; i++) {
+    const callDir = path.join(artifactsDir, `calls/probe-${i}-uuid`);
+    await mkdir(callDir, { recursive: true });
+    await writeFile(path.join(callDir, 'summary.json'), `{"call":${i}}`);
+    await writeFile(path.join(callDir, 'trace.json'), '[]');
+    await writeFile(path.join(callDir, 'debug.png'), 'png');
+    await writeFile(path.join(callDir, 'artifact-manifest.json'), '{"version":1,"artifacts":[]}');
+  }
+
+  const defaultManifest = await scanArtifacts(taskDir);
+  assert.deepEqual(defaultManifest.map((artifact) => artifact.path).sort(), [
+    'artifacts/logs/run.log',
+    'artifacts/recipe-runs/attempt-1/run.mp4',
+    'artifacts/recipe-runs/attempt-1/screenshots/after.png',
+    'artifacts/report.md',
+    'artifacts/summary.json',
+  ]);
+  assert.deepEqual(await collectUploadableMediaFiles(artifactsDir), [
+    'recipe-runs/attempt-1/run.mp4',
+    'recipe-runs/attempt-1/screenshots/after.png',
+  ]);
+
+  // Opt-in includeCalls still works when explicitly requested, and files remain intact on disk.
+  const withCalls = await scanArtifacts(taskDir, { includeCalls: true });
+  assert.equal(withCalls.length, defaultManifest.length + 40 * 4);
+  assert.ok(
+    withCalls.some((artifact) => artifact.path === 'artifacts/calls/probe-0-uuid/summary.json'),
+  );
+});
+
+test('scanArtifacts retains files under calls/ explicitly listed in artifact-manifest.json while keeping internal dirs blocked', async (t) => {
+  const taskDir = await mkdtemp(path.join(os.tmpdir(), 'farmslot-scan-calls-declared-'));
+  t.after(() => rm(taskDir, { recursive: true, force: true }));
+
+  const artifactsDir = path.join(taskDir, 'artifacts');
+  await mkdir(path.join(artifactsDir, 'calls/probe-1'), { recursive: true });
+  await mkdir(path.join(artifactsDir, 'harness-launch'), { recursive: true });
+  await writeFile(path.join(artifactsDir, 'calls/probe-1/declared.png'), 'png');
+  await writeFile(path.join(artifactsDir, 'calls/probe-1/unreferenced.json'), '{}');
+  await writeFile(path.join(artifactsDir, 'harness-launch/internal.png'), 'png');
+  await writeFile(
+    path.join(artifactsDir, 'artifact-manifest.json'),
+    JSON.stringify({
+      version: 1,
+      artifacts: [
+        { path: 'calls/probe-1/declared.png', type: 'screenshot' },
+        { path: 'harness-launch/internal.png', type: 'screenshot' },
+      ],
+    }),
+  );
+
+  const scanned = await scanArtifacts(taskDir);
+  assert.deepEqual(scanned.map((artifact) => artifact.path).sort(), [
+    'artifacts/artifact-manifest.json',
+    'artifacts/calls/probe-1/declared.png',
+  ]);
+});
+
 test('completion refusal includes TAT-4259 field issues and preserves mirror fallback', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'invalid-publication-manifest-'));
   t.after(() => rm(root, { recursive: true, force: true }));

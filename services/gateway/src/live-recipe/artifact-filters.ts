@@ -2,6 +2,8 @@
 
 import { INTERNAL_RUN_ARTIFACT_TOP_LEVELS, isInternalRunArtifactPath } from '@farmslot/protocol';
 
+import { EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS } from '../core/artifact-copy-policy.js';
+
 export interface ArtifactScanOptions {
   excludeTopLevel?: string[];
   includeRelativePaths?: string[];
@@ -86,6 +88,7 @@ export function artifactScanFilters(options: ArtifactScanOptions): {
   return {
     excludedTopLevel: new Set([
       ...INTERNAL_RUN_ARTIFACT_TOP_LEVELS,
+      ...EPHEMERAL_CALL_ARTIFACT_TOP_LEVELS,
       ...(options.excludeTopLevel ?? []),
     ]),
     includedRelativePaths: new Set(
