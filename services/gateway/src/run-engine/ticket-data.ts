@@ -10,9 +10,9 @@ import {
 } from '@farmslot/protocol';
 
 import type { RawProjectJson } from '../core/config.js';
+import { JIRA_KEY_RE } from '../dispatch/ticket-ref.js';
 import { fetchGitHubIssue, fetchGitHubPR } from '../external/github.js';
 import { fetchJiraIssue, type JiraConfig, resolveJiraAuth } from '../external/jira.js';
-import { JIRA_KEY_RE } from '../methods/dispatch/ticket-ref.js';
 import { getRun, updateRun } from '../runs/store.js';
 
 import { loadProjectVarsOrNull } from './project-vars.js';

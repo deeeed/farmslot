@@ -28,6 +28,11 @@ import {
   stopRunnerForPark,
 } from '../runners/session-lifecycle.js';
 import { getAllRuns, getRun, persistRunNow, updateRun } from '../runs/store.js';
+import {
+  runtimeCapabilityAcquire,
+  runtimeCapabilityRelease,
+  runtimeCapabilityStatus,
+} from '../runtime-capabilities/registry-handle.js';
 
 import { launchColdContinuationWorker, resolveColdContinuationHost } from './cold-continuation.js';
 import {
@@ -43,6 +48,7 @@ import {
   parkHostOptions,
   rebindDefaultAgentContextTarget,
 } from './default-runner-deps.js';
+import { getMachineParkingMethodPort } from './method-ports.js';
 import { messageOf } from './state-helpers.js';
 import type {
   MachineParkingDependencies,
@@ -55,7 +61,7 @@ let slotScoringPromise: Promise<SlotScoringAdapter> | undefined;
 
 export function loadSlotScoring(): Promise<SlotScoringAdapter> {
   if (!slotScoringPromise) {
-    slotScoringPromise = import('../methods/dispatch/slot-scoring.js').then((mod) => ({
+    slotScoringPromise = import('../dispatch/slot-scoring.js').then((mod) => ({
       activeRunSlotIds: mod.activeRunSlotIds,
       findBestSlot: mod.findBestSlot,
       parkPreservedSlotIds: mod.parkPreservedSlotIds,
@@ -81,14 +87,14 @@ export function createDefaultDependencies(
     sessionPortability: runnerSessionPortability,
     rehomeNativeHandle: rehomeNativeParkHandle,
     projectConfigs: async () => {
-      const { projectConfigsFromProjects } = await import('../methods/dispatch/slot-scoring.js');
+      const { projectConfigsFromProjects } = await import('../dispatch/slot-scoring.js');
       return projectConfigsFromProjects(await loadProjectConfigs());
     },
     resolveSlotSession: async (slotId) =>
       resolveTmuxSession(slotId, await loadSlotVars(slotId), { strict: true }),
     pressureRejectedMachines: async (machines) => {
       const { capturePressureAdmissionDecisionsLightweight } =
-        await import('../methods/dispatch/pressure-admission.js');
+        await import('../dispatch/pressure-admission.js');
       const decisions = await capturePressureAdmissionDecisionsLightweight([...machines]);
       return new Set(
         [...decisions]
@@ -105,24 +111,17 @@ export function createDefaultDependencies(
     emit: broadcast,
     pressure: defaultPressure,
     observeResources: defaultObserveResources,
-    capabilityStatus: async (slotId, runId) => {
-      const { runtimeCapabilityStatus } = await import('../methods/runtime-capabilities.js');
-      return runtimeCapabilityStatus({ slotId, ...(runId ? { ownerRunId: runId } : {}) });
-    },
-    releaseCapability: async ({ slotId, runId, leaseId, capabilityId, keepWarm }) => {
-      const { runtimeCapabilityRelease } = await import('../methods/runtime-capabilities.js');
-      return runtimeCapabilityRelease({
+    capabilityStatus: (slotId, runId) =>
+      runtimeCapabilityStatus({ slotId, ...(runId ? { ownerRunId: runId } : {}) }),
+    releaseCapability: ({ slotId, runId, leaseId, capabilityId, keepWarm }) =>
+      runtimeCapabilityRelease({
         slotId,
         ownerRunId: runId,
         leaseId,
         capabilityId,
         keepWarm: keepWarm ?? false,
-      });
-    },
-    acquireCapability: async (params) => {
-      const { runtimeCapabilityAcquire } = await import('../methods/runtime-capabilities.js');
-      return runtimeCapabilityAcquire(params);
-    },
+      }),
+    acquireCapability: (params) => runtimeCapabilityAcquire(params),
     inspectRunnerReload: defaultInspectRunnerReload,
     inspectParkWorkspace: workspaceOps.inspectParkWorkspace,
     detachParkedWorkspace: workspaceOps.detachParkedWorkspace,
@@ -204,7 +203,7 @@ export function createDefaultDependencies(
     claimSlotOwnership: async (run, slotId) => {
       const [{ slotClaimBlockedByRelease }, { slotOwnershipFieldsForRun }] = await Promise.all([
         loadSlotScoring(),
-        import('../methods/fleet.js'),
+        import('../fleet/slot-ownership.js'),
       ]);
       const { claimed } = await claimSlotStatusIf(
         slotId,
@@ -241,7 +240,8 @@ export function createDefaultDependencies(
     // Lazily imported: the posture reconciler reaches machine parking for the
     // `parked` posture, and a static edge back would close that loop at load.
     recordParkRestoredPosture: async (runId) => {
-      const { getRunResourcePostureReconciler } = await import('../methods/runtime-posture.js');
+      const { getRunResourcePostureReconciler } =
+        await import('../runtime-capabilities/posture-runtime.js');
       await getRunResourcePostureReconciler().recordParkRestored(runId);
     },
     rebindAgentContextTarget: rebindDefaultAgentContextTarget,
@@ -249,13 +249,13 @@ export function createDefaultDependencies(
     inspectRecoveryHandle: defaultInspectRecoveryHandle,
     pauseRun: (runId, emit) =>
       withRunTransitionWhileMachineHeld(runId, async () => {
-        const { runPauseTransitionLocked } = await import('../methods/run/lifecycle-control.js');
-        await runPauseTransitionLocked({ runId }, emit, { machineParkingPause: true });
+        await getMachineParkingMethodPort('runPauseTransitionLocked')({ runId }, emit, {
+          machineParkingPause: true,
+        });
       }),
     resumeRun: (runId, emit, options) =>
       withRunTransitionWhileMachineHeld(runId, async () => {
-        const { runResumeTransitionLocked } = await import('../methods/run/lifecycle-control.js');
-        return runResumeTransitionLocked({ runId }, emit, {
+        return getMachineParkingMethodPort('runResumeTransitionLocked')({ runId }, emit, {
           machineParkingRestore: true,
           suppressMonitorNudge: options.suppressMonitorNudge,
         });

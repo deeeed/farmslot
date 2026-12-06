@@ -16,7 +16,7 @@ import {
   type MergeMainStrategy,
   remoteBranchRefspec,
   resolveMergeMainStrategy,
-} from '../methods/slot/slot-tracking.js';
+} from '../prepare/slot-tracking.js';
 
 /** Soft-gate fields exposed on ready-gate / package-refresh summaries. */
 export interface BranchFreshnessSummary {

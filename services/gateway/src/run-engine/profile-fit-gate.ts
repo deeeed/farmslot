@@ -5,7 +5,7 @@ import type {
   ValidationPlanStep,
 } from '@farmslot/protocol';
 
-import { CORE_PROFILE } from '../methods/slot/prepare-profile.js';
+import { CORE_PROFILE } from '../prepare/prepare-profile-config.js';
 
 export const FARMSLOT_PROJECT = 'farmslot-farm';
 

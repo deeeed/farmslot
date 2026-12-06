@@ -26,6 +26,8 @@ import {
 
 import { getAllRuns, getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 
+import { getMachineParkingMethodPort } from './method-ports.js';
+
 export type DetachedCiStatus =
   | { state: 'pending'; summary?: string }
   | { state: 'passed'; summary?: string; prMerged?: boolean }
@@ -174,8 +176,10 @@ async function defaultFetchDetachedCiStatus(
   if (!target.prNumber || target.prNumber <= 0) {
     return { state: 'pending', summary: 'PR number not yet linked' };
   }
-  const { prStatus } = await import('../methods/pr.js');
-  const { pr } = await prStatus({ pr: target.prNumber, project: target.project });
+  const { pr } = await getMachineParkingMethodPort('prStatus')({
+    pr: target.prNumber,
+    project: target.project,
+  });
   return classifyPrStatusForDetachedWatch(pr);
 }
 

@@ -5,17 +5,10 @@ import {
   isTerminalRunStatus,
   type ResourceSidecarMeta,
   type Run,
-  type RuntimeCapabilityAcquireParams,
-  type RuntimeCapabilityAcquireResult,
   type RuntimeCapabilityCatalogEntry,
   type RuntimeCapabilityLease,
-  type RuntimeCapabilityListParams,
-  type RuntimeCapabilityListResult,
   type RuntimeCapabilityProviderActionRef,
-  type RuntimeCapabilityReleaseParams,
   type RuntimeCapabilityReleaseResult,
-  type RuntimeCapabilityStatusParams,
-  type RuntimeCapabilityStatusResult,
   type RuntimeCapabilityStopWarmParams,
   type RuntimeCapabilityStopWarmResult,
 } from '@farmslot/protocol';
@@ -61,6 +54,14 @@ import {
   RuntimeCapabilityRegistry,
   type WarmSweepSummary,
 } from '../runtime-capabilities/registry.js';
+import {
+  getRuntimeCapabilityRegistry,
+  registerRuntimeCapabilityRegistry,
+  runtimeCapabilityAcquire,
+  runtimeCapabilityList,
+  runtimeCapabilityRelease,
+  runtimeCapabilityStatus,
+} from '../runtime-capabilities/registry-handle.js';
 import { RuntimeCapabilityStore } from '../runtime-capabilities/store.js';
 
 import { resourceHealth, resourceHostPressure } from './resource.js';
@@ -648,6 +649,7 @@ const registry = new RuntimeCapabilityRegistry({
     void completeGrantedClaim(grant);
   },
 });
+registerRuntimeCapabilityRegistry(registry);
 
 /**
  * Complete one granted reservation, off the registry's mutation lock.
@@ -806,9 +808,13 @@ export async function initRuntimeCapabilities(broadcast: BroadcastFn): Promise<v
   }
 }
 
-export function getRuntimeCapabilityRegistry(): RuntimeCapabilityRegistry {
-  return registry;
-}
+export {
+  getRuntimeCapabilityRegistry,
+  runtimeCapabilityAcquire,
+  runtimeCapabilityList,
+  runtimeCapabilityRelease,
+  runtimeCapabilityStatus,
+};
 
 /**
  * A node (re)connected: retry the provider cleanups that failed on its slots
@@ -829,30 +835,6 @@ export async function retryRuntimeCapabilityCleanupOnNode(machine: string): Prom
       `[runtime-capabilities] ${machine} reconnected: '${failure.capabilityId}' cleanup still failing: ${failure.reason}`,
     );
   }
-}
-
-export async function runtimeCapabilityList(
-  params: RuntimeCapabilityListParams,
-): Promise<RuntimeCapabilityListResult> {
-  return registry.list(params.slotId);
-}
-
-export async function runtimeCapabilityAcquire(
-  params: RuntimeCapabilityAcquireParams,
-): Promise<RuntimeCapabilityAcquireResult> {
-  return registry.acquire(params);
-}
-
-export async function runtimeCapabilityRelease(
-  params: RuntimeCapabilityReleaseParams,
-): Promise<RuntimeCapabilityReleaseResult> {
-  return registry.release(params);
-}
-
-export async function runtimeCapabilityStatus(
-  params: RuntimeCapabilityStatusParams,
-): Promise<RuntimeCapabilityStatusResult> {
-  return registry.status(params);
 }
 
 export async function releaseRuntimeCapabilitiesForRunAndFamily(

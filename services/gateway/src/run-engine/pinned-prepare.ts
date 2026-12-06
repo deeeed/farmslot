@@ -10,7 +10,7 @@ import {
 import { selectAgentContext } from '../agents/contexts.js';
 import type { RawProjectJson } from '../core/index.js';
 import { FULL_COMMIT } from '../evals/blind-inputs.js';
-import { resolvePinnedProfile } from '../methods/slot/pinned-prepare.js';
+import { resolvePinnedProfile } from '../prepare/pinned-prepare.js';
 import {
   isPinnedPrepareRun,
   type PinnedRunFields,

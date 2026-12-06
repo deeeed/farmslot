@@ -26,6 +26,10 @@ import {
   updateSlotStatus,
 } from '../../core/index.js';
 import { firstWindowTarget, resolveTmuxSession, shellQuote } from '../../core/tmux.js';
+import {
+  findAffinitySlot,
+  selectBranchAffinityRefreshSlots,
+} from '../../dispatch/branch-affinity.js';
 import { buildFollowUpLineage } from '../../family-observability/context.js';
 import { findFollowUpParentRun } from '../../family-observability/state.js';
 import { getNode } from '../../fleet/machine-registry.js';
@@ -85,7 +89,6 @@ import {
 import {
   activeRunIds,
   activeRunSlotIds,
-  automaticSlotLoadBlocker,
   automaticSlotLoadWait,
   AutomaticSlotLoadWaitError,
   companionResourceBlocker,
@@ -200,59 +203,7 @@ export function resolveDispatchFamilyContext(
 
 // ─── PR Affinity — prefer slot already on this PR's branch ───
 
-export function findAffinitySlot(
-  slots: SlotStatus[],
-  project: string,
-  ticketOrPr: string,
-  options?: SlotSelectionOptions,
-): SlotStatus | null {
-  return (
-    slots
-      .filter((s) => {
-        const selected = slotSelectionOptionsFor(s, options);
-        if (!selected || automaticSlotLoadBlocker(s, selected)) return false;
-        if (
-          selected.pressureRejectedMachines?.has(s.machine) ||
-          validateSlotForDispatch(s, slots, selected)
-        )
-          return false;
-        const plan = options?.plans?.get(s.slot);
-        const ticket = plan && 'params' in plan ? plan.params.ticketOrPr : ticketOrPr;
-        const ticketSlug = ticket.replace(/[#/]/g, '-').toLowerCase();
-        const prMatch = ticket.match(/#(\d+)$/);
-        const prNumber = prMatch ? parseInt(prMatch[1], 10) : null;
-        const strictComparison = selected.lane === 'comparison';
-        const allow = selected.allowedSlots?.length ? new Set(selected.allowedSlots) : null;
-        return (
-          s.project === project &&
-          !s.missingFromPool &&
-          (!allow || allow.has(s.slot)) &&
-          s.lifecycle === 'held' &&
-          s.agent !== 'working' &&
-          (strictComparison
-            ? s.currentFamilyId === selected.familyId &&
-              s.currentLane === selected.lane &&
-              (s.currentVariant ?? null) === (selected.variant ?? null)
-            : !selected.familyId ||
-              !s.currentFamilyId ||
-              s.currentFamilyId === selected.familyId) &&
-          (strictComparison
-            ? true
-            : !selected.lane || !s.currentLane || s.currentLane === selected.lane) &&
-          (strictComparison
-            ? true
-            : !selected.variant || !s.currentVariant || s.currentVariant === selected.variant) &&
-          (s.branch.includes(ticketSlug) || (prNumber != null && s.prHealth?.pr === prNumber))
-        );
-      })
-      .sort(
-        (a, b) =>
-          compareSlotModelAvailability(a, b, options) ||
-          compareDispatchPriority(a, b) ||
-          compareSlotLoads(a, b, options),
-      )[0] ?? null
-  );
-}
+export { findAffinitySlot, selectBranchAffinityRefreshSlots };
 
 // ─── Branch-Affinity Nudge — busy slot on the target PR's branch ───
 //
@@ -584,22 +535,6 @@ export async function findBranchAffinityNudgeCandidate(
 ): Promise<BranchAffinityNudgeCandidate | null> {
   const all = await collectBranchAffinityNudgeCandidates(slots, project, ticketOrPr, options);
   return all[0] ?? null;
-}
-
-/**
- * Busy slots whose live branch should be refreshed before branch-affinity matching.
- *
- * Keep this wider than nudge capability: non-tmux runners still surface as Fresh-only
- * branch-affinity rows, so stale cached branch state would otherwise hide valid reuse options.
- */
-export function selectBranchAffinityRefreshSlots(slots: SlotStatus[]): SlotStatus[] {
-  return slots.filter(
-    (s) =>
-      s.agent === 'working' &&
-      s.lifecycle !== 'manual' &&
-      s.lifecycle !== 'disabled' &&
-      s.lifecycle !== 'held',
-  );
 }
 
 /**

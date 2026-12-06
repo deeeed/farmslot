@@ -24,6 +24,7 @@ import {
 } from '../backlog/spec.js';
 import { getOrchestratorTaskRoot, getProjectField } from '../core/config.js';
 import { updateSlotStatus } from '../core/state.js';
+import { companionResourceBlocker, slotHasCompanionResource } from '../dispatch/slot-scoring.js';
 import { fetchPRDiffFiles } from '../external/github.js';
 import { acceptanceCriteriaFromMarkdown } from '../external/ticket-markdown.js';
 import { loadFleetStatus } from '../fleet/state.js';
@@ -36,13 +37,9 @@ import {
   selectRecipeStrategy,
 } from '../intelligence/engine.js';
 import {
-  companionResourceBlocker,
-  slotHasCompanionResource,
-} from '../methods/dispatch/slot-scoring.js';
-import {
   configuredPrepareProfileNames,
   resolvePrepareProfile,
-} from '../methods/slot/prepare-profile.js';
+} from '../prepare/prepare-profile-config.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
 import { getRun, listRuns, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 import { CHECKLIST_MARKER_INPUT } from '../tasks/sidecars.js';

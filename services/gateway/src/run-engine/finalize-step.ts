@@ -321,7 +321,7 @@ export async function executeFinalizeStep(
   });
   try {
     if (noCodeDisposition) {
-      const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
+      const { releaseCompletedRunSlot } = await import('./method-ports.js');
       await releaseCompletedRunSlot(current);
     } else if (!artifactOnly) {
       // ci-watch never watches an artifact-only run (no PR); its skip defers the release.

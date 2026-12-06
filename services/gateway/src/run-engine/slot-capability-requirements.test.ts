@@ -190,8 +190,8 @@ test('source-scoped plans and allowed slot filters cannot drop the device requir
 
 test('find-slot replay persists the requested device intent before clearing its preferred slot', async (t) => {
   await import('../runtime/mock-pty.test-support.js');
-  const capabilityModule = await import('../methods/runtime-capabilities.js');
-  mock.module('../methods/runtime-capabilities.js', {
+  const capabilityModule = await import('../runtime-capabilities/registry-handle.js');
+  mock.module('../runtime-capabilities/registry-handle.js', {
     namedExports: {
       ...capabilityModule,
       runtimeCapabilityList: async ({ slotId }: { slotId: string }) => ({

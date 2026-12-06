@@ -3414,7 +3414,7 @@
       "complexity": 27
     },
     "services/gateway/src/index.ts::main": {
-      "lines": 996,
+      "lines": 995,
       "complexity": 38
     },
     "services/gateway/src/index.ts::main.cb:initDispatchQueue": {
@@ -3490,7 +3490,7 @@
       "complexity": 50
     },
     "services/gateway/src/machine-parking/default-deps.ts::createDefaultDependencies": {
-      "lines": 219,
+      "lines": 213,
       "complexity": 1
     },
     "services/gateway/src/machine-parking/detached-ci-watch.ts::pollDetachedCiWatchOnce": {
@@ -3593,10 +3593,6 @@
       "lines": 63,
       "complexity": 30
     },
-    "services/gateway/src/methods/dispatch/execute.ts::resolveExecutePressureOutcome": {
-      "lines": 143,
-      "complexity": 26
-    },
     "services/gateway/src/methods/dispatch/execute.ts::resolveRunnerLaunchBlockers": {
       "lines": 88,
       "complexity": 27
@@ -3605,17 +3601,9 @@
       "lines": 377,
       "complexity": 53
     },
-    "services/gateway/src/methods/dispatch/pressure-admission.ts::evaluatePressureAdmission": {
-      "lines": 159,
-      "complexity": 7
-    },
     "services/gateway/src/methods/dispatch/preview.ts::dispatchCandidates": {
       "lines": 164,
       "complexity": 10
-    },
-    "services/gateway/src/methods/dispatch/preview.ts::findAffinitySlot.cb:slots.filter": {
-      "lines": 37,
-      "complexity": 33
     },
     "services/gateway/src/methods/dispatch/preview.ts::previewDispatch": {
       "lines": 368,
@@ -3636,10 +3624,6 @@
     "services/gateway/src/methods/dispatch/queue.ts::dispatchQueueAdd": {
       "lines": 178,
       "complexity": 66
-    },
-    "services/gateway/src/methods/dispatch/slot-scoring.ts::evaluateSlotIdentityPolicy": {
-      "lines": 73,
-      "complexity": 47
     },
     "services/gateway/src/methods/dispatch/warm-session-handoff.ts::warmSessionHandoffDispatch": {
       "lines": 419,
@@ -4506,7 +4490,7 @@
       "complexity": 30
     },
     "services/gateway/src/run-engine/orchestrator.ts::driveRun": {
-      "lines": 622,
+      "lines": 620,
       "complexity": 112
     },
     "services/gateway/src/run-engine/orchestrator.ts::executeSourcedStep": {

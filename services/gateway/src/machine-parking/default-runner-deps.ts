@@ -87,7 +87,7 @@ export async function defaultResolveRecoveryHandle(run: Run): Promise<MachinePau
     );
   }
   const projectVars = await loadProjectVars(run.project);
-  const { resolveDispatchSafetyTier } = await import('../methods/dispatch/safety-tier.js');
+  const { resolveDispatchSafetyTier } = await import('../dispatch/safety-tier.js');
   const safetyTier = resolveDispatchSafetyTier({
     runTier: run.safetyTier,
     projectDefaultRaw: projectVars.projectJson.default_safety_tier,

@@ -43,6 +43,7 @@ import {
   slotReleasingFenceFields,
   updateSlotStatusIf,
 } from '../core/state.js';
+import { failedRunSlotCleanup, isSlotClaimRefusedError } from '../dispatch/slot-scoring.js';
 import { completedRunOutcome } from '../evals/blocked-first-output.js';
 import {
   isNodeConnected,
@@ -51,13 +52,8 @@ import {
   withoutNodeReconnectWait,
 } from '../fleet/node-rpc.js';
 import { loadFleetStatus, setPrHealthOverlay } from '../fleet/state.js';
-import { failedRunSlotCleanup, isSlotClaimRefusedError } from '../methods/dispatch/slot-scoring.js';
-import {
-  clearStalePrepareProcess,
-  prepareIdentityPath,
-  reapSlotPrepareScope,
-} from '../methods/slot.js';
-import type { PrepareCommandError } from '../methods/slot/shared.js';
+import { prepareIdentityPath } from '../prepare/prepare-identity.js';
+import type { PrepareCommandError } from '../prepare/shared.js';
 import {
   findUncertainReviewerOperation,
   isRecoverableReviewInfrastructureError,
@@ -141,6 +137,14 @@ import {
   noChangeDispositionLabel,
   noChangeRejectionMessage,
 } from './gate-policy.js';
+import {
+  clearStalePrepareProcess,
+  reapSlotPrepareScope,
+  releaseCompletedRunSlot,
+  runReplayStep,
+  runResolveDecision,
+  teardownWorkerOnSlot,
+} from './method-ports.js';
 import {
   executeCompleteStep,
   executeHumanGateStep,
@@ -261,7 +265,6 @@ export async function cleanupSlotAfterRunFailure(
     if (ownsRunSlotCleanup(await readSlotRow(slotId), runId)) {
       // Resetting the row alone loses the cleanup authority while detached
       // workers, dev servers and devices remain alive on the slot.
-      const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
       await releaseCompletedRunSlot(failed);
       return;
     }
@@ -303,8 +306,7 @@ export async function cleanupSlotAfterRunFailure(
       // leaves the releasing fence up: non-dispatchable and visible to the
       // operator, instead of a dispatchable row hiding a live worker.
       try {
-        const kill =
-          teardownWorker ?? (await import('../methods/dispatch/nudge.js')).teardownWorkerOnSlot;
+        const kill = teardownWorker ?? teardownWorkerOnSlot;
         await kill(slotId);
       } catch (err) {
         // The fence deliberately stays up and the slot is NOT published ready —
@@ -483,7 +485,6 @@ async function routeAndRecordTerminalTransition(request: TerminalTransitionReque
 async function runDeferredSlotRelease(release: SlotReleaseParams): Promise<void> {
   const run = release.expectedRunId ? getRun(release.expectedRunId) : null;
   if (!run || run.slotId !== release.slotId) return;
-  const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
   await releaseCompletedRunSlot(run);
 }
 
@@ -1508,8 +1509,6 @@ async function driveRun(runId: string, options: StartRunOptions): Promise<void> 
           : async (run) => {
               // A successful CI end without a successor still ends the slot's
               // runtime, even when its final step did not defer a release.
-              const { releaseCompletedRunSlot } =
-                await import('../methods/run/lifecycle-control.js');
               await releaseCompletedRunSlot(run);
             },
       ),
@@ -1632,8 +1631,6 @@ async function replayHumanGateForRecovery(runId: string): Promise<void> {
     await resumeHeldPublicationGate(runId);
     return;
   }
-  // replay-step.ts imports this module (startRun), so import lazily.
-  const { runReplayStep } = await import('../methods/run/replay-step.js');
   await runReplayStep(
     { runId, stepName: S.HUMAN_GATE, triggeredBy: 'auto-recovery' },
     (event, payload) => broadcastFn(event, payload),
@@ -1961,9 +1958,6 @@ function buildRecoveryDeps(): RunRecoveryCollaborators {
     clearSettledWorkerError,
     rearmHandoffAutoRecovery: (run) =>
       rearmInteractiveHandoffAutoRecovery(run, async (runId, decisionId, actionId) => {
-        // methods/run.ts imports this module, so a static import here would
-        // be circular; resolve through the public path lazily instead.
-        const { runResolveDecision } = await import('../methods/run.js');
         await runResolveDecision({ runId, decisionId, actionId }, (event, payload) =>
           broadcastFn(event, payload),
         );

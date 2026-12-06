@@ -1832,7 +1832,7 @@ async function releaseNoChangeCompletion(
   // A restart can land after release. Never run teardown against its successor.
   let released = Boolean(row && !ownsRunSlotCleanup(row, run.id) && row.handoff_run_id !== run.id);
   if (!released) {
-    const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
+    const { releaseCompletedRunSlot } = await import('./method-ports.js');
     released = (await releaseCompletedRunSlot(run)).released;
   }
   return {
@@ -1891,7 +1891,7 @@ async function executeCompleteStepUnmeasured(
   // Record the verified Git result independently of acceptance/publication approval.
   const proofMeasurement = Boolean(current.engineState?.evalExperiment?.blind?.proof);
   if (!proofMeasurement && current.acceptanceRegistration?.units.some(({ result }) => !result)) {
-    const { continuePRCompletionStep } = await import('../methods/run/replay-step.js');
+    const { continuePRCompletionStep } = await import('./method-ports.js');
     const continuation = await continuePRCompletionStep(
       runId,
       'monitor',
@@ -2127,7 +2127,7 @@ async function executeCompleteStepUnmeasured(
       // that has not happened, in the step I/O an operator reads.
       slotDisposition = 'release-deferred';
     } else {
-      const { releaseCompletedRunSlot } = await import('../methods/run/lifecycle-control.js');
+      const { releaseCompletedRunSlot } = await import('./method-ports.js');
       slotDisposition = (await timeCompletePhase('release', () => releaseCompletedRunSlot(current)))
         .released
         ? 'released'

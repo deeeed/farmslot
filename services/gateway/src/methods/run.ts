@@ -1,4 +1,6 @@
 // methods/run.ts — public facade for run creation, interactive dev, PR rehydration, signal probe, and decision resolution
+import './wire-domain-ports.js';
+
 export { runCreate } from './run/create.js';
 export { planRunCreation } from './run/create-plan.js';
 export {
