@@ -37,14 +37,6 @@
       "lines": 1101,
       "complexity": 18
     },
-    "apps/command-center/ui/src/components/backlog/backlog-panel.ts::BacklogPanel._renderItemActionButtons": {
-      "lines": 90,
-      "complexity": 28
-    },
-    "apps/command-center/ui/src/components/backlog/backlog-panel.ts::BacklogPanel._updateCreateDispatchConfig": {
-      "lines": 22,
-      "complexity": 26
-    },
     "apps/command-center/ui/src/components/chat/chat-action-card.ts::ChatActionCard.render": {
       "lines": 143,
       "complexity": 18
