@@ -155,7 +155,6 @@
     "services/gateway/src/node-support/remote-command.ts:bare-catch-noop": 2,
     "services/gateway/src/observability/fleet-monitor.ts:empty-catch-block": 3,
     "services/gateway/src/review/native-review-agent.ts:empty-catch-block": 1,
-    "services/gateway/src/review/orchestrator.ts:bare-catch-noop": 1,
     "services/gateway/src/review/snapshot-write-fence.ts:bare-catch-noop": 1,
     "services/gateway/src/review/snapshot-write-fence.ts:empty-catch-block": 1,
     "services/gateway/src/review/templates.ts:bare-catch-noop": 1,

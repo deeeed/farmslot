@@ -4401,34 +4401,6 @@
       "lines": 217,
       "complexity": 61
     },
-    "services/gateway/src/review/orchestrator.ts::completeReviewFix": {
-      "lines": 104,
-      "complexity": 37
-    },
-    "services/gateway/src/review/orchestrator.ts::executeOwnedReview": {
-      "lines": 371,
-      "complexity": 81
-    },
-    "services/gateway/src/review/orchestrator.ts::recoverReviewFixPass": {
-      "lines": 653,
-      "complexity": 97
-    },
-    "services/gateway/src/review/orchestrator.ts::relaunchWorkerForFix": {
-      "lines": 196,
-      "complexity": 39
-    },
-    "services/gateway/src/review/orchestrator.ts::resumeReviewFixPromptDelivery": {
-      "lines": 173,
-      "complexity": 44
-    },
-    "services/gateway/src/review/orchestrator.ts::runReviewRetryLoop": {
-      "lines": 603,
-      "complexity": 87
-    },
-    "services/gateway/src/review/orchestrator.ts::sendOwnedFeedbackToWorker": {
-      "lines": 338,
-      "complexity": 36
-    },
     "services/gateway/src/review/progress.ts::startProgressWatcher": {
       "lines": 166,
       "complexity": 6

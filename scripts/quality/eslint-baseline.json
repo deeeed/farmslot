@@ -278,10 +278,6 @@
       "count": 1
     },
     {
-      "key": "services/gateway/src/review/orchestrator.ts:@typescript-eslint/no-restricted-imports",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/review/progress.ts:@typescript-eslint/no-restricted-imports",
       "count": 1
     },

@@ -22,10 +22,9 @@ mock.module('../runs/store.js', {
     },
   },
 });
-const modulePath = './orchestrator.js?durable-boundary';
-const { recordReviewFixDeliveryBoundary }: typeof import('./orchestrator.js') = await import(
-  modulePath
-);
+const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+const { recordReviewFixDeliveryBoundary } =
+  await reloadReviewOrchestratorForTest('durable-boundary');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 
