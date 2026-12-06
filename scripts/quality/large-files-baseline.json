@@ -36,7 +36,6 @@
     "apps/command-center/ui/src/components/chat/native-interactive-card.ts": 2687,
     "apps/command-center/ui/src/components/chat/native-profiles.ts": 545,
     "apps/command-center/ui/src/components/chat/native-session-styles.ts": 1665,
-    "apps/command-center/ui/src/components/chat/native-session-view.ts": 4919,
     "apps/command-center/ui/src/components/chat/native-workspace-picker-model.ts": 630,
     "apps/command-center/ui/src/components/chat/native-workspace-picker.ts": 1378,
     "apps/command-center/ui/src/components/chat/native-workspace.ts": 676,

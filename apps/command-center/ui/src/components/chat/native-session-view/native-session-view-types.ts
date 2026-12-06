@@ -1,0 +1,114 @@
+import {
+  type ChatMessage,
+  type InteractiveCardReceipt,
+  type InteractiveCardSegment,
+  type NativeChatAttachmentRef,
+  type NativeSessionCatalogResult,
+  type NativeSessionInfo,
+  type NativeSessionListResult,
+  type NativeSessionReadParams,
+  type NativeSessionReadResult,
+  type RunListRow,
+  type TaskProgressStructured,
+  viewListField,
+  viewToggleMapField,
+} from '@farmslot/protocol';
+import type { NativeConversationCache, NativeTimelineEntry } from '@farmslot/protocol/client-cache';
+
+import type { ConversationArtifactItem } from '../native-artifacts-drawer.js';
+import type { NativeRunStripModel } from '../native-run-progress-model.js';
+
+export type LocalCommand = {
+  sessionId: string;
+  executionNodeId?: string;
+  generation: string;
+  commandId: string;
+  text: string;
+  attachments?: NativeChatAttachmentRef[];
+  origin?: 'composer' | 'card';
+};
+
+export type ApprovalPolicy = Pick<NativeSessionInfo, 'approvalMode' | 'approvalModePending'>;
+
+export function sameApprovalPolicy(left: ApprovalPolicy, right: ApprovalPolicy): boolean {
+  return (
+    left.approvalMode === right.approvalMode &&
+    left.approvalModePending === right.approvalModePending
+  );
+}
+
+export interface ApprovalReplayCheck {
+  subscriptionId: string;
+  session: NativeSessionInfo;
+  error?: string;
+}
+
+export interface ApprovalAcknowledgement {
+  revision: number;
+  subscriptionId?: string;
+  observed?: NativeSessionInfo;
+  confirmed: NativeSessionInfo;
+  refreshRequested?: boolean;
+  checkedReplay?: ApprovalReplayCheck;
+}
+
+/** Static preview reads that dev harnesses inject in place of the shared resource cache. */
+export interface NativeSessionFixture {
+  catalog(): Promise<NativeSessionCatalogResult>;
+  list(): Promise<NativeSessionListResult>;
+  read(params: NativeSessionReadParams): Promise<NativeSessionReadResult>;
+  /** A preview that streams: history then follows this conversation cache instead of `read`. */
+  conversations?: NativeConversationCache;
+}
+
+export interface RecoveredFirstPrompt {
+  sessionId: string;
+  text: string;
+  previous: string;
+  visible: string;
+}
+
+export interface PreservedLaunchModel {
+  executionNodeId: string;
+  runner: string;
+  model: string;
+}
+
+export interface ParsedCardCacheEntry {
+  text: string;
+  segments: InteractiveCardSegment[];
+  messages: Map<number, ChatMessage>;
+}
+
+export interface ArtifactsCacheEntry {
+  entries: readonly NativeTimelineEntry[];
+  receipts: ReadonlyMap<string, InteractiveCardReceipt>;
+  sessionScope: string;
+  items: ConversationArtifactItem[];
+}
+
+export interface RunStripMemoEntry {
+  run: RunListRow | undefined;
+  progress: TaskProgressStructured | null | undefined;
+  expanded: boolean;
+  model: NativeRunStripModel | null;
+}
+
+export function timelineDistance(timeline: Element): number {
+  return timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
+}
+
+export const disclosureFields = {
+  messages: viewListField('messages'),
+  files: viewListField('turnFiles'),
+  folds: viewToggleMapField('folds'),
+};
+
+export function restoredFolds(values: Readonly<Record<string, boolean>>): Map<number, boolean> {
+  return new Map(
+    Object.entries(values).flatMap(([key, open]) => {
+      const value = Number(key);
+      return Number.isSafeInteger(value) && value >= 0 ? [[value, open] as const] : [];
+    }),
+  );
+}

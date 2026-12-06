@@ -129,46 +129,6 @@
       "lines": 190,
       "complexity": 32
     },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.create": {
-      "lines": 192,
-      "complexity": 69
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.loadLocal": {
-      "lines": 72,
-      "complexity": 34
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.observeHistory.changed": {
-      "lines": 58,
-      "complexity": 30
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.poll": {
-      "lines": 86,
-      "complexity": 31
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.refreshSessions": {
-      "lines": 130,
-      "complexity": 27
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.render": {
-      "lines": 999,
-      "complexity": 160
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.renderEntry": {
-      "lines": 151,
-      "complexity": 36
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.setApprovalMode": {
-      "lines": 77,
-      "complexity": 26
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::NativeSessionView.updated": {
-      "lines": 117,
-      "complexity": 58
-    },
-    "apps/command-center/ui/src/components/chat/native-session-view.ts::isPersistedCardReceipt": {
-      "lines": 38,
-      "complexity": 28
-    },
     "apps/command-center/ui/src/components/chat/native-workspace-picker-model.ts::resolveNativeNodeSelectionState": {
       "lines": 132,
       "complexity": 33

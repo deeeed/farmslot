@@ -1,0 +1,232 @@
+import { html, nothing } from 'lit';
+
+import { Methods, type NativeSessionInfo } from '@farmslot/protocol';
+import {
+  type NativeContextFillMetrics,
+  nativeObservationQuery,
+  nativeTimeline,
+} from '@farmslot/protocol/client-cache';
+
+import {
+  getResourceCache,
+  getResourceNativeOwnerId,
+  getResourceWorkspaceKey,
+} from '../../../resource-cache.js';
+import { isSupersededRead } from '../../shared/resource-query-controller.js';
+import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
+import { nativeWorkerViewPin } from '../native-worker-target.js';
+
+import { cycleDisplayMode } from './native-session-view-composer-effects.js';
+import { readSavedPage } from './native-session-view-history-effects.js';
+import { toggleFullscreen } from './native-session-view-launch-effects.js';
+import { resolvedCopilotTarget } from './native-session-view-model.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+
+export const SAVED_PAGE_STYLE = html`<style>
+  .saved-native-page {
+    position: fixed;
+    inset: 24px;
+    z-index: 1000;
+    overflow: auto;
+    max-height: calc(100vh - 48px);
+    max-width: calc(100vw - 48px);
+    background: var(--fs-bg-surface, #181818);
+    color: inherit;
+  }
+  .saved-native-page pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .native-history-notice {
+    min-height: 26px;
+    max-height: 26px;
+    overflow: hidden;
+    font-size: 12px;
+  }
+</style>`;
+
+export function renderSavedPageDialog(host: NativeSessionViewState) {
+  const history = host.historyObservation.history;
+  if (!history) return nothing;
+  return html`<dialog open class="saved-native-page" aria-label="Saved journal page">
+    <button
+      @click=${() =>
+        host.historyTarget && getResourceCache()?.conversations?.dismissHistory(host.historyTarget)}
+    >
+      Close saved output
+    </button>
+    <p>${history.loading ? 'Reading saved page…' : history.error || 'Saved output, read-only'}</p>
+    ${history.page
+      ? nativeTimeline(history.page.events).map(
+          (entry) =>
+            html`<article>
+              <small>${entry.kind}</small>
+              <pre>${entry.text}</pre>
+            </article>`,
+        )
+      : nothing}
+    ${history.page?.hasMore
+      ? html`<button @click=${() => readSavedPage(host, history.page!.cursor)}>
+          Next saved page
+        </button>`
+      : nothing}
+  </dialog>`;
+}
+
+export function renderSessionIdentityBar(host: NativeSessionViewState, session: NativeSessionInfo) {
+  if (host.compact) return nothing;
+  return html`<div class="identity">
+    <strong
+      >${session.name ? `${session.name} · ` : ''}${session.runner} ·
+      ${session.model ?? 'Runner default'} · ${session.mode}</strong
+    ><span class="meta"
+      >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
+    >
+    ${host.renderApprovalMode(session)}
+    <details>
+      <summary>Session details</summary>
+      <div class="meta">
+        Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
+        ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
+      </div>
+    </details>
+  </div>`;
+}
+
+export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
+  if (!host.workspace || !host.workspaceAllowed) return nothing;
+  if (host.compact) {
+    return html`<div class="compact-workspace-pane">
+      <div class="compact-workspace-bar">
+        <span>Files / Changes</span>
+        <button
+          type="button"
+          data-testid="native-compact-workspace-close"
+          @click=${() => {
+            host.workspace = false;
+          }}
+        >
+          Close workspace
+        </button>
+      </div>
+      <native-workspace
+        disableUrlSync
+        .sessionId=${session.id}
+        .executionNodeId=${session.executionNodeId}
+        .api=${host.api}
+        .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
+      ></native-workspace>
+    </div>`;
+  }
+  return html`<native-workspace
+    .sessionId=${session.id}
+    .executionNodeId=${session.executionNodeId}
+    .api=${host.api}
+    .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
+  ></native-workspace>`;
+}
+
+export function renderRunStripIfLinked(host: NativeSessionViewState) {
+  if (!host.linkedRun) return nothing;
+  return renderNativeRunProgressStrip({
+    run: host.linkedRun,
+    model: host.runStripModel(),
+    progress: host.linkedRunProgress,
+    stale: host.linkedRunProgressStale,
+    progressError: host.linkedRunProgressError || undefined,
+    expanded: host.runStripExpanded,
+    onToggle: () => {
+      host.runStripExpanded = !host.runStripExpanded;
+    },
+    onRetryProgress: host.observedProgressQuery
+      ? () => {
+          const cache = getResourceCache();
+          if (cache && host.observedProgressQuery) void cache.retry(host.observedProgressQuery);
+        }
+      : undefined,
+  });
+}
+
+export function buildHeaderContext(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+  artifactCount: number,
+  contextFill: NativeContextFillMetrics | null,
+  readError: string,
+) {
+  return {
+    worker: host.worker,
+    fixedTarget: host.fixedTarget,
+    copilotTarget: resolvedCopilotTarget(host),
+    pinAllowed: host.hasFarmWorkspaceAccess,
+    workspaceScope: host.storageScope || getResourceWorkspaceKey() || '',
+    sessions: host.sessions,
+    selectedId: host.selectedId,
+    selectedNodeId: host.selectedNodeId,
+    session,
+    connected: host.connected,
+    caughtUp: host.caughtUp,
+    refreshingHistory:
+      isSupersededRead(host.historyObservation.error) ||
+      Boolean(host.currentApprovalAcknowledgement),
+    work: host.work(),
+    busy: host.busy,
+    workspace: host.workspace,
+    workspaceAllowed: host.workspaceAllowed,
+    taskHistory: host.taskHistory,
+    fullscreen: host.fullscreen,
+    toggleFullscreen: () => void toggleFullscreen(host),
+    requestCount: host.requests.length,
+    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) =>
+      host.sessionChoice(item),
+    select: (id: string, node = 'local') => host.selectRouted(id, node),
+    readError,
+    readErrorCode: host.pollError
+      ? host.historyObservation.error?.code
+      : host.inventoryError
+        ? host.inventoryErrorCode
+        : host.catalogErrorCode,
+    unavailableSince: host.readUnavailableSince,
+    observedAt: host.historyObservation.observedAt,
+    historyObservation: host.historyObservation,
+    unsupported:
+      host.historyObservation.status === 'unsupported' ||
+      host.inventoryUnsupported ||
+      host.catalogUnsupported,
+    refresh: () => {
+      const cache = getResourceCache();
+      const owner = getResourceNativeOwnerId();
+      if (!cache || !owner) return;
+      if (host.historyTarget) {
+        cache.conversations?.retry(host.historyTarget);
+        return;
+      }
+      const queries = [
+        nativeObservationQuery(Methods.NATIVE_SESSION_LIST, {}, owner),
+        nativeObservationQuery(Methods.NATIVE_SESSION_CATALOG, {}, owner),
+      ];
+      void Promise.all(
+        queries.filter((query) => cache.read(query).error).map((query) => cache.retry(query)),
+      ).catch((cause) => {
+        host.error = cause instanceof Error ? cause.message : String(cause);
+      });
+    },
+    toggleWorkspace: () => {
+      host.workspace = !host.workspace;
+    },
+    displayMode: host.displayMode,
+    onCycleDisplayMode: () => cycleDisplayMode(host),
+    artifactCount,
+    artifactsOpen: host.artifactsDrawerOpen,
+    onToggleArtifacts: () => {
+      host.artifactsDrawerOpen = !host.artifactsDrawerOpen;
+      if (host.artifactsDrawerOpen) host.contextPopoverOpen = false;
+    },
+    contextFill,
+    contextPopoverOpen: host.contextPopoverOpen,
+    onToggleContextPopover: () => {
+      host.contextPopoverOpen = !host.contextPopoverOpen;
+      if (host.contextPopoverOpen) host.artifactsDrawerOpen = false;
+    },
+  };
+}

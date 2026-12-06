@@ -1,0 +1,281 @@
+import { html, nothing } from 'lit';
+
+import type { NativeSessionInfo, NativeTurnUsage, RunCreateParams } from '@farmslot/protocol';
+import {
+  nativeEntryPreview,
+  nativeImplementableKey,
+  type NativeMessagePreview,
+  nativeMessageToggleLabel,
+  nativePlanCopyLabel,
+  nativePlanStepMark,
+  type NativeTimelineEntry,
+} from '@farmslot/protocol/client-cache';
+
+import { copyTextToClipboard } from '../../../utils/clipboard.js';
+import { renderMessageAttachments } from '../native-attachments.js';
+import { resolveThinkingOpenForMode } from '../native-display-mode.js';
+import type { NativeInteractiveCardSubmitDetail } from '../native-interactive-card.js';
+import { renderThinkingDrawer, renderTurnTelemetryPill } from '../native-session-streaming.js';
+
+import type { NativeSessionViewState } from './native-session-view-state.js';
+import {
+  renderToolEntryContent,
+  renderTurnChangesEntry,
+} from './native-session-view-tool-plan-renderers.js';
+
+export function renderMarkdownMessage(
+  host: NativeSessionViewState,
+  entry: NativeTimelineEntry,
+  content: string,
+) {
+  let message = host.chatMessages.get(entry);
+  if (message?.content !== content) {
+    message = {
+      id: `${entry.event.sessionId}:${entry.key}`,
+      role: 'assistant',
+      content,
+      timestamp: entry.event.at,
+    };
+    host.chatMessages.set(entry, message);
+  }
+  return html`<chat-message
+    .message=${message}
+    ?fileLinks=${host.workspaceAllowed}
+  ></chat-message>`;
+}
+
+/** `full` renders the whole text; a collapsed preview is always plain text. */
+export function renderMessageBody(
+  host: NativeSessionViewState,
+  text: string,
+  preview: NativeMessagePreview | undefined,
+  key: string,
+  full: (text: string) => unknown = (body) => html`<span class="body">${body}</span>`,
+) {
+  if (!preview) return full(text);
+  const expanded = host.expandedMessages.has(key);
+  return html`${expanded ? full(text) : html`<span class="body">${preview.text}</span>`}
+    <button
+      class="message-toggle"
+      data-testid="native-message-toggle"
+      aria-expanded=${expanded ? 'true' : 'false'}
+      @click=${(event: Event) => {
+        const toggle = () => {
+          const next = new Set(host.expandedMessages);
+          if (!next.delete(key)) next.add(key);
+          host.expandedMessages = next;
+        };
+        void host.toggleInPlace(event.currentTarget, expanded, toggle);
+      }}
+    >
+      ${nativeMessageToggleLabel(preview, expanded)}
+    </button>`;
+}
+
+/**
+ * A checklist shows its steps while its turn runs, then folds to its progress unless the reader
+ * watched it run. A proposed plan is a card: markdown, collapsed when long, with a copy action.
+ */
+export function renderPlanEntry(
+  host: NativeSessionViewState,
+  entry: NativeTimelineEntry,
+  open: boolean,
+) {
+  const plan = entry.event.plan!;
+  if (plan.kind === 'checklist') {
+    return html`<details ?open=${open}>
+      <summary>Plan · ${entry.text}</summary>
+      ${plan.text ? html`<div class="text"><span class="body">${plan.text}</span></div>` : nothing}
+      <ol class="plan-steps">
+        ${plan.steps.map(
+          (step) =>
+            html`<li class=${step.status} data-mark=${nativePlanStepMark(step.status)}>
+              ${step.text}
+            </li>`,
+        )}
+      </ol>
+    </details>`;
+  }
+  const copied = host.planCopy?.key === entry.key ? host.planCopy.copied : undefined;
+  const compactImplementable =
+    host.compact &&
+    host.session &&
+    nativeImplementableKey(host.session, host.rows, host.requests, Boolean(host.localCommand)) ===
+      entry.key;
+  return html`<span class="meta">Proposed plan</span>
+    <div class="text">
+      ${renderMessageBody(
+        host,
+        entry.text,
+        nativeEntryPreview(entry),
+        `plan:${entry.key}`,
+        (text) => renderMarkdownMessage(host, entry, text),
+      )}
+    </div>
+    <button
+      class="plan-copy"
+      data-testid="native-plan-copy"
+      @click=${() =>
+        copyTextToClipboard(plan.text).then(
+          () => (host.planCopy = { key: entry.key, copied: true }),
+          () => (host.planCopy = { key: entry.key, copied: false }),
+        )}
+    >
+      ${nativePlanCopyLabel(copied)}
+    </button>
+    ${host.implementKey === entry.key
+      ? html`<button
+          class="plan-copy"
+          data-testid="native-plan-implement"
+          ?disabled=${host.busy || !host.connected}
+          @click=${() => void host.implement(plan.text)}
+        >
+          Implement
+        </button>`
+      : compactImplementable
+        ? html`<span class="meta" data-testid="native-plan-open-full-hint"
+            >Open full to implement this plan.</span
+          >`
+        : nothing}`;
+}
+
+function renderAssistantContent(
+  host: NativeSessionViewState,
+  entry: NativeTimelineEntry,
+  supersededCard: boolean,
+) {
+  const cached = host.cachedAssistantSegments(entry);
+  if (!cached.segments.some((segment) => segment.type === 'card')) {
+    return renderMarkdownMessage(host, entry, entry.text);
+  }
+  const disabledReason = !host.connected
+    ? 'Disconnected'
+    : !host.canSend
+      ? 'Session busy or unavailable'
+      : '';
+  const canDirectDispatch = host.connected && !host.worker;
+  const sessionScope = `${host.session?.executionNodeId ?? host.selectedNodeId}:${host.session?.id ?? entry.event.sessionId}`;
+  return cached.segments.map((segment, segIndex) => {
+    if (segment.type === 'markdown') {
+      const message = cached.messages.get(segIndex)!;
+      return html`<chat-message
+        .message=${message}
+        ?fileLinks=${host.workspaceAllowed}
+      ></chat-message>`;
+    }
+    const cardKey = `${sessionScope}:${entry.key}:${segment.index}`;
+    return html`<native-interactive-card
+      data-card-key=${cardKey}
+      .card=${segment.card}
+      .cardKey=${cardKey}
+      .receipt=${host.cardReceipts.get(cardKey)}
+      ?superseded=${supersededCard}
+      ?disabled=${!host.canSend}
+      .disabledReason=${disabledReason}
+      .modelCatalog=${host.executionPicker.catalog}
+      .discoverModels=${!host.fixture}
+      .onSubmitReply=${(detail: NativeInteractiveCardSubmitDetail) =>
+        host.handleInteractiveCardSubmit(cardKey, detail)}
+      .onDispatch=${canDirectDispatch
+        ? (params: RunCreateParams) => host.handleInteractiveCardDispatch(cardKey, params)
+        : undefined}
+      @card-dismiss=${() => {
+        host.recordCardReceipt(cardKey, { phase: 'dismissed' });
+      }}
+    ></native-interactive-card>`;
+  });
+}
+
+function renderMessageEntryContent(
+  host: NativeSessionViewState,
+  entry: NativeTimelineEntry,
+  session: NativeSessionInfo,
+  turnUsage: NativeTurnUsage | undefined,
+  supersededCard: boolean,
+) {
+  const metaLabel =
+    entry.kind === 'user' ? 'You' : entry.kind === 'assistant' ? session.runner : entry.event.at;
+  return html`<span class="meta">${metaLabel}</span>
+    <div class="text">
+      ${entry.kind === 'user'
+        ? renderMessageAttachments(entry.event.attachments, host.sentAttachmentPreviews)
+        : nothing}
+      ${entry.kind === 'assistant'
+        ? renderAssistantContent(host, entry, supersededCard)
+        : entry.text
+          ? renderMessageBody(
+              host,
+              entry.text,
+              nativeEntryPreview(entry),
+              entry.event.commandId ?? String(entry.key),
+            )
+          : nothing}
+    </div>
+    ${entry.event.type === 'error' && entry.event.data
+      ? html`<details>
+          <summary>Error details</summary>
+          <pre>${JSON.stringify(entry.event.data, null, 2)}</pre>
+        </details>`
+      : nothing}
+    ${entry.kind === 'assistant' || entry.kind === 'status'
+      ? renderTurnTelemetryPill(turnUsage)
+      : nothing}`;
+}
+
+export function renderTimelineEntry(
+  host: NativeSessionViewState,
+  entry: NativeTimelineEntry,
+  session: NativeSessionInfo,
+  hidden = false,
+  planOpen = true,
+  options?: {
+    thinkingStreaming?: boolean;
+    toolLive?: boolean;
+    turnUsage?: NativeTurnUsage;
+    supersededCard?: boolean;
+  },
+) {
+  const proposal = entry.event.plan?.kind === 'proposal';
+  const thinkingStreaming = options?.thinkingStreaming ?? false;
+  const turnUsage = options ? options.turnUsage : entry.usage;
+  const highlighted = host.highlightedArtifactEntryKey === entry.key;
+  let body: unknown = nothing;
+  if (!hidden) {
+    if (entry.kind === 'thinking') {
+      body = renderThinkingDrawer({
+        entry,
+        streaming: thinkingStreaming,
+        open: resolveThinkingOpenForMode(
+          entry.key,
+          thinkingStreaming,
+          host.thinkingOpen,
+          host.displayMode,
+        ),
+        onToggle: (key, nextOpen) => {
+          host.thinkingOpen = new Map(host.thinkingOpen).set(key, nextOpen);
+        },
+      });
+    } else if (entry.kind === 'tool') {
+      body = renderToolEntryContent(host, entry, session, options?.toolLive);
+    } else if (entry.kind === 'plan') {
+      body = host.renderPlan(entry, planOpen);
+    } else if (entry.kind === 'changes') {
+      body = renderTurnChangesEntry(host, entry);
+    } else {
+      body = renderMessageEntryContent(
+        host,
+        entry,
+        session,
+        turnUsage,
+        options?.supersededCard ?? false,
+      );
+    }
+  }
+  return html`<article
+    class="${entry.kind}${proposal ? ' proposal' : ''}${highlighted ? ' artifact-highlight' : ''}"
+    data-sequence=${entry.key}
+    ?hidden=${hidden}
+  >
+    ${body}
+  </article>`;
+}

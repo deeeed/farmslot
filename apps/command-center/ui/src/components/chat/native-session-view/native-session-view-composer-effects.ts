@@ -1,0 +1,324 @@
+import {
+  Methods,
+  type NativeChatAttachmentRef,
+  type NativeCommandReceipt,
+  type NativeSessionSendResult,
+} from '@farmslot/protocol';
+import { nativeMessageCancelable, nativeMessageDropped } from '@farmslot/protocol/client-cache';
+
+import { safeLsRemove, safeLsSet } from '../../../utils/storage.js';
+import { navigateHash } from '../../../utils/url-state.js';
+import type { NativeQueuedFollowUp } from '../native-composer-actions.js';
+import {
+  type NativeDisplayMode,
+  nextNativeDisplayMode,
+  writeNativeDisplayMode,
+} from '../native-display-mode.js';
+import type { NativeSessionSteerChip } from '../native-session-steer-model.js';
+import {
+  dispatchSlashCommand,
+  type NativeSlashCommandSpec,
+  selectSlashCommandItem,
+} from '../native-slash-commands.js';
+import { mergeDictatedText } from '../voice-dictation-controller.js';
+
+import { runSessionAction } from './native-session-view-action-effects.js';
+import { uploadDraftAttachment } from './native-session-view-card-attachment-effects.js';
+import {
+  applyMessageContextPrefix,
+  currentVoiceComposerScope,
+  isLaunchReady,
+} from './native-session-view-model.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+import type { LocalCommand } from './native-session-view-types.js';
+
+export function applyDisplayMode(
+  host: NativeSessionViewState,
+  next: NativeDisplayMode,
+  notice = '',
+): void {
+  host.displayMode = next;
+  writeNativeDisplayMode(next);
+  host.collapsedVerboseTools = new Set();
+  host.slashNotice = notice;
+}
+
+export function cycleDisplayMode(host: NativeSessionViewState): void {
+  applyDisplayMode(host, nextNativeDisplayMode(host.displayMode));
+}
+
+export function toggleQuietTurn(host: NativeSessionViewState, turnKey: string): void {
+  const next = new Set(host.expandedQuietTurns);
+  if (!next.delete(turnKey)) next.add(turnKey);
+  host.expandedQuietTurns = next;
+}
+
+export function handleSelectSlashCommand(
+  host: NativeSessionViewState,
+  spec: NativeSlashCommandSpec,
+): void {
+  const action = selectSlashCommandItem(spec);
+  if (action.kind === 'set-display-mode') {
+    applyDisplayMode(host, action.mode, action.notice);
+    host.draft = '';
+    if (host.selectedId) safeLsRemove(host.sessionKey(`draft:${host.selectedId}`));
+  } else if (action.kind === 'update-draft') {
+    host.draft = action.draft;
+    if (host.selectedId) safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+    host.slashNotice = action.notice ?? '';
+  }
+  host.slashActiveIndex = 0;
+  host.slashDismissedDraft = '';
+  const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
+    '[data-testid="native-message"]',
+  );
+  textarea?.focus();
+}
+
+export function startVoiceDictation(
+  host: NativeSessionViewState,
+  target: 'draft' | 'new-prompt',
+): void {
+  const originScope = currentVoiceComposerScope(host);
+  void host.voiceDictation.start(host.voiceSttCapability, target, (text) => {
+    if (currentVoiceComposerScope(host) !== originScope) return;
+    if (target === 'new-prompt') {
+      host.prompt = mergeDictatedText(host.prompt, text);
+      safeLsSet(host.key('new-prompt'), host.prompt);
+      return;
+    }
+    host.draft = mergeDictatedText(host.draft, text);
+    safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+  });
+}
+
+export function openQuickAsksSettings(): void {
+  navigateHash('#config/settings?section=quick-asks');
+}
+
+export function canSubmitPrompt(host: NativeSessionViewState): boolean {
+  return host.selectedId
+    ? Boolean(host.session && host.canSend)
+    : Boolean(host.connected && !host.busy && (host.ensureSession || isLaunchReady(host)));
+}
+
+export function applyQuickSteerChip(
+  host: NativeSessionViewState,
+  chip: NativeSessionSteerChip,
+): void {
+  if (chip.submit && canSubmitPrompt(host) && !host.busy && host.session?.state !== 'running') {
+    host.slashActiveIndex = 0;
+    host.slashDismissedDraft = '';
+    if (host.slashNotice) host.slashNotice = '';
+    void host.submitPrompt(chip.prompt).catch((err: unknown) => {
+      host.error = err instanceof Error ? err.message : String(err);
+    });
+    return;
+  }
+  host.draft = chip.prompt;
+  host.slashActiveIndex = 0;
+  host.slashDismissedDraft = '';
+  if (host.slashNotice) host.slashNotice = '';
+  if (host.selectedId) safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+  void host.updateComplete.then(() => {
+    const textarea = host.renderRoot?.querySelector<HTMLTextAreaElement>(
+      '[data-testid="native-message"]',
+    );
+    if (textarea) {
+      textarea.focus();
+      const end = textarea.value.length;
+      textarea.setSelectionRange(end, end);
+    }
+  });
+}
+
+/** Releases the sent message; one the host failed without submitting goes back to the composer. */
+export function releaseLocalCommand(
+  host: NativeSessionViewState,
+  receipt?: NativeCommandReceipt,
+): void {
+  const command = host.localCommand;
+  const text = command?.text;
+  safeLsRemove(host.sessionKey(`command:${host.selectedId}`));
+  safeLsRemove(host.legacyCopilotSessionKey(`command:${host.selectedId}`));
+  host.localCommand = undefined;
+  host.reconcileQueuedCardReceipts(receipt ? [receipt] : undefined);
+  if (!text || !nativeMessageDropped(receipt) || command?.origin === 'card') return;
+  host.draft = [text, host.draft.trim()].filter(Boolean).join('\n\n');
+  safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+}
+
+/** Move only unsent composer text when the operator changes launch targets. */
+export function takeUnsentDraft(host: NativeSessionViewState): string {
+  const text = host.selectedId ? host.draft : host.prompt;
+  if (host.selectedId) {
+    host.draft = '';
+    safeLsRemove(host.sessionKey(`draft:${host.selectedId}`));
+  } else {
+    host.prompt = '';
+    safeLsRemove(host.key('new-prompt'));
+  }
+  return text;
+}
+
+export function prepareUnsentDraft(host: NativeSessionViewState, text: string): void {
+  if (!text) return;
+  if (host.selectedId) {
+    host.draft = text;
+    safeLsSet(host.sessionKey(`draft:${host.selectedId}`), text);
+  } else {
+    host.prompt = text;
+    safeLsSet(host.key('new-prompt'), text);
+  }
+}
+
+export async function submitPrompt(host: NativeSessionViewState, text: string): Promise<void> {
+  if (!text.trim()) return;
+  if (host.session && host.selectedId) {
+    host.draft = text;
+    safeLsSet(host.sessionKey(`draft:${host.selectedId}`), text);
+    await host.send();
+  } else {
+    host.prompt = text;
+    safeLsSet(host.key('new-prompt'), text);
+    await host.create();
+  }
+}
+
+function handleLocalSlashDispatch(
+  host: NativeSessionViewState,
+): { handled: true } | { handled: false; promptText: string; skipContextPrefix: boolean } {
+  let promptText = host.draft.trim();
+  let skipContextPrefix = false;
+  if (!promptText) return { handled: false, promptText, skipContextPrefix };
+  const slash = dispatchSlashCommand(host.draft);
+  if (slash.kind === 'set-display-mode') {
+    applyDisplayMode(host, slash.mode, slash.notice);
+    host.draft = '';
+    if (host.selectedId) safeLsRemove(host.sessionKey(`draft:${host.selectedId}`));
+    host.slashActiveIndex = 0;
+    host.slashDismissedDraft = '';
+    return { handled: true };
+  }
+  if (slash.kind === 'update-draft') {
+    host.draft = slash.draft;
+    if (host.selectedId) safeLsSet(host.sessionKey(`draft:${host.selectedId}`), host.draft);
+    host.slashNotice = slash.notice ?? '';
+    host.slashActiveIndex = 0;
+    host.slashDismissedDraft = '';
+    return { handled: true };
+  }
+  if (slash.kind === 'send-prompt') {
+    promptText = slash.prompt;
+    skipContextPrefix = true;
+    host.slashNotice = '';
+  }
+  return { handled: false, promptText, skipContextPrefix };
+}
+
+/** `steer`: the message joins the running turn when the host can take it there. */
+export async function sendNativeMessage(
+  host: NativeSessionViewState,
+  delivery?: 'steer',
+): Promise<void> {
+  const hasDraft = Boolean(host.draft.trim());
+  const currentAttachments = host.draftAttachments ?? [];
+  const hasAttachments = currentAttachments.length > 0;
+  const slashResult = handleLocalSlashDispatch(host);
+  if (slashResult.handled) return;
+  if (!host.canSend || (!hasDraft && !hasAttachments) || !host.session) return;
+  if (currentAttachments.some((item) => item.status === 'uploading')) {
+    host.error = 'Wait for attachments to finish uploading before sending.';
+    return;
+  }
+  const uploadedRefs: NativeChatAttachmentRef[] = [];
+  for (const item of currentAttachments) {
+    const ref =
+      item.status === 'uploaded' && item.ref
+        ? item.ref
+        : await uploadDraftAttachment(host, item.attachmentId);
+    if (!ref) {
+      host.error = `Attachment "${item.filename}" failed to upload. Retry or remove it before sending.`;
+      return;
+    }
+    uploadedRefs.push(ref);
+  }
+  const command: LocalCommand = {
+    sessionId: host.session.id,
+    executionNodeId: host.session.executionNodeId,
+    generation: host.session.generation,
+    commandId: crypto.randomUUID(),
+    text: slashResult.skipContextPrefix
+      ? slashResult.promptText
+      : applyMessageContextPrefix(host, slashResult.promptText),
+    ...(uploadedRefs.length ? { attachments: uploadedRefs } : {}),
+  };
+  if (!safeLsSet(host.sessionKey(`command:${command.sessionId}`), JSON.stringify(command))) {
+    host.error =
+      'Browser storage is unavailable. Enable storage to preserve delivery receipts across refresh.';
+    return;
+  }
+  for (const item of currentAttachments) {
+    if (item.previewUrl) {
+      (host.sentAttachmentPreviews ??= new Map()).set(item.attachmentId, item.previewUrl);
+    }
+  }
+  host.draftAttachments = [];
+  host.localCommand = command;
+  host.draft = '';
+  safeLsRemove(host.sessionKey(`draft:${command.sessionId}`));
+  await host.deliver(command, delivery);
+}
+
+/** Sends a command already kept as this session's pending message. */
+export async function deliverLocalCommand(
+  host: NativeSessionViewState,
+  command: LocalCommand,
+  delivery?: 'steer',
+): Promise<NativeSessionSendResult | undefined> {
+  host.error = '';
+  const revision = host.revision;
+  try {
+    return await host.api.request<NativeSessionSendResult>(Methods.NATIVE_SESSION_SEND, {
+      sessionId: command.sessionId,
+      executionNodeId: command.executionNodeId,
+      commandId: command.commandId,
+      text: command.text,
+      ...(command.attachments?.length
+        ? { attachments: command.attachments.map((att) => ({ attachmentId: att.attachmentId })) }
+        : {}),
+      ...(delivery ? { delivery } : {}),
+      ...(host.worker ? { worker: host.workerControl } : {}),
+    });
+  } catch (error) {
+    if (revision === host.revision) {
+      host.error = `${(error as Error).message}. Delivery is unconfirmed; this message will not be resent.`;
+    }
+    return undefined;
+  } finally {
+    host.schedule(0);
+  }
+}
+
+/** Edit: the host removes the queued message, and its release puts the text back here. */
+export async function editQueuedCommand(host: NativeSessionViewState): Promise<void> {
+  const commandId = host.localCommand?.commandId;
+  const receipt = host.receipts.find((item) => item.commandId === commandId);
+  if (commandId && nativeMessageCancelable(host.session, receipt)) {
+    await runSessionAction(host, Methods.NATIVE_SESSION_CANCEL, { commandId });
+  }
+}
+
+export async function cancelQueuedFollowUp(
+  host: NativeSessionViewState,
+  item: NativeQueuedFollowUp,
+): Promise<void> {
+  if (item.isLocal) {
+    await host.editQueued();
+    return;
+  }
+  const receipt = host.receipts.find((entry) => entry.commandId === item.commandId);
+  if (nativeMessageCancelable(host.session, receipt)) {
+    await runSessionAction(host, Methods.NATIVE_SESSION_CANCEL, { commandId: item.commandId });
+  }
+}

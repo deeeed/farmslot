@@ -1,0 +1,297 @@
+import type { PropertyValues } from 'lit';
+
+import type { NativeSessionEvent } from '@farmslot/protocol';
+import { SUPERSEDED_READ_GRACE_MS } from '@farmslot/protocol/client-cache';
+import {
+  catalogForNativeRunners,
+  nativeLaunchModel,
+  nativeLaunchModelSelection,
+} from '@farmslot/review-dispatch';
+
+import { gateway } from '../../../gateway-client.js';
+import { subscribeResourceCache } from '../../../resource-cache.js';
+import { subscribe } from '../../../state.js';
+import {
+  loadPersistedCardReceipts,
+  subscribeCardReceiptListeners,
+} from '../../../utils/native-session-card-receipts.js';
+import {
+  getQuickAskConfig,
+  QUICK_ASKS_CHANGED,
+  type QuickAsksChangedDetail,
+} from '../../../utils/quick-asks.js';
+import { hashParams, parseHashRoute } from '../../../utils/url-state.js';
+import { heldDataIsSaved, isSupersededRead } from '../../shared/resource-query-controller.js';
+import type { ChatOpenFileDetail } from '../chat-message.js';
+import { nativeWorkerViewKey, type NativeWorkerViewTarget } from '../native-worker-target.js';
+
+import {
+  revokeDraftPreviews,
+  revokeSentPreviews,
+} from './native-session-view-card-attachment-effects.js';
+import { currentVoiceComposerScope } from './native-session-view-model.js';
+import { scrollStreamingTails } from './native-session-view-run-effects.js';
+import type { NativeSessionViewState } from './native-session-view-state.js';
+
+export function handleWillUpdate(host: NativeSessionViewState): void {
+  const nextVoiceScope = currentVoiceComposerScope(host);
+  if (
+    host.lastVoiceComposerScope &&
+    host.lastVoiceComposerScope !== nextVoiceScope &&
+    host.voiceDictation.active
+  ) {
+    host.voiceDictation.cancel();
+  }
+  host.lastVoiceComposerScope = nextVoiceScope;
+  if (!host.connected || host.pollError || host.inventoryError || host.catalogError) {
+    host.readUnavailableSince ??= Date.now();
+  } else if (
+    isSupersededRead(host.historyObservation.error) ||
+    (host.worker || host.compact
+      ? host.historyObservation.status === 'ready'
+      : host.inventoryCurrent &&
+        host.catalogCurrent &&
+        (!host.selectedId || host.historyObservation.status === 'ready'))
+  ) {
+    host.readUnavailableSince = undefined;
+  }
+  clearTimeout(host.savedHistoryBoundary);
+  const observation = host.historyObservation;
+  if (
+    host.connected &&
+    observation.status === 'stale' &&
+    observation.data !== undefined &&
+    observation.observedAt !== undefined &&
+    isSupersededRead(observation.error) &&
+    !heldDataIsSaved(observation, host.connected)
+  ) {
+    // Re-evaluate action controls once when held history becomes saved. Age ticks stay in the row.
+    host.savedHistoryBoundary = setTimeout(
+      () => {
+        if (host.isConnected) host.requestUpdate();
+      },
+      observation.observedAt + SUPERSEDED_READ_GRACE_MS - Date.now(),
+    );
+  }
+}
+
+function restoreLaunchUrlFromHash(host: NativeSessionViewState): void {
+  if (
+    host.fixture ||
+    host.compact ||
+    parseHashRoute().route !== host.navigationRoute ||
+    host.worker ||
+    host.selectedId ||
+    !host.catalog ||
+    host.launchUrlRestored
+  ) {
+    return;
+  }
+  host.launchUrlRestored = true;
+  const params = hashParams();
+  const requestedRunner = params.get('runner');
+  if (requestedRunner && host.catalog.runners.some((entry) => entry.runner === requestedRunner)) {
+    host.runner = requestedRunner;
+  }
+  const requestedModel = params.get('model');
+  const runner = host.executionPicker.catalog.runners.find((entry) => entry.id === host.runner);
+  if (requestedModel) host.model = nativeLaunchModel(runner, requestedModel);
+  host.mode = params.get('mode') === 'plan' ? 'plan' : 'default';
+  host.approvalMode = params.get('approvalMode') === 'bypass' ? 'bypass' : 'ask';
+  const effort = params.get('effort');
+  const row = host.executionPicker.rows[0];
+  if (effort && row && runner?.efforts.includes(effort)) {
+    host.executionPicker.setEffort(row.id, effort);
+  }
+}
+
+function syncInitialSessionProps(host: NativeSessionViewState, changed: PropertyValues): void {
+  if (
+    changed.has('initialSessionId') &&
+    changed.get('initialSessionId') &&
+    !host.initialSessionId &&
+    host.connected &&
+    !host.worker
+  ) {
+    host.select('');
+  }
+  if (
+    (changed.has('initialSessionId') || changed.has('initialExecutionNodeId')) &&
+    host.initialSessionId &&
+    (host.initialExecutionNodeId || host.compact) &&
+    host.connected &&
+    !host.worker &&
+    (host.selectedId !== host.initialSessionId ||
+      host.selectedNodeId !== (host.initialExecutionNodeId || 'local'))
+  ) {
+    host.select(host.initialSessionId, host.initialExecutionNodeId || 'local');
+  }
+}
+
+function syncExecutionPickerCatalog(host: NativeSessionViewState, changed: PropertyValues): void {
+  if (
+    !(changed.has('profile') || changed.has('catalog') || changed.has('executionNodeId')) ||
+    !host.catalog
+  ) {
+    return;
+  }
+  host.executionPicker.setCatalog(
+    catalogForNativeRunners(
+      host.catalog.runners.filter(
+        (runner) => !host.profile || runner.runner === host.profile.runner,
+      ),
+      undefined,
+      host.executionNodeId,
+    ),
+  );
+  // Another node may not list the previous model or saved global default.
+  const row = host.executionPicker.rows[0];
+  const preserved = host.preservedLaunchModel;
+  host.preservedLaunchModel = undefined;
+  const keepPrefilledModel =
+    preserved &&
+    preserved.executionNodeId === host.executionNodeId &&
+    preserved.runner === row?.selection.runner &&
+    preserved.model === row?.selection.model;
+  if (!changed.has('executionNodeId') || keepPrefilledModel || !row?.selection.model) return;
+  const runnerOption = host.executionPicker.catalog.runners.find(
+    (option) => option.id === row.selection.runner,
+  );
+  if (!nativeLaunchModelSelection(runnerOption, row.selection.model, true)) {
+    host.executionPicker.setModel(row.id, runnerOption?.defaultModel ?? null);
+  }
+}
+
+function syncWorkerPropChange(host: NativeSessionViewState, changed: PropertyValues): void {
+  if (!changed.has('worker') || !host.isConnected) return;
+  const previous = changed.get('worker') as NativeWorkerViewTarget | undefined;
+  if (
+    host.worker &&
+    (!previous || nativeWorkerViewKey(previous) !== nativeWorkerViewKey(host.worker))
+  ) {
+    host.select(host.worker.binding.sessionId, host.worker.binding.executionNodeId);
+  } else if (host.worker && previous?.binding.generation !== host.worker.binding.generation) {
+    host.schedule(0);
+  } else if (!host.worker && previous) {
+    void host.connect();
+  }
+}
+
+export function handleUpdated(host: NativeSessionViewState, changed: PropertyValues): void {
+  try {
+    host.renderedRevision = host.revision;
+    scrollStreamingTails(host);
+    if (changed.has('requests')) {
+      host.revealNewRequests(changed.get('requests') as NativeSessionEvent[] | undefined);
+    }
+    restoreLaunchUrlFromHash(host);
+    syncInitialSessionProps(host, changed);
+    syncExecutionPickerCatalog(host, changed);
+    if (
+      (changed.has('worker') || changed.has('fixedTarget') || changed.has('compact')) &&
+      host.isConnected
+    ) {
+      host.syncRunProgressObservation();
+      host.syncCopilotObservation();
+    }
+    syncWorkerPropChange(host, changed);
+  } finally {
+    host.dispatchEvent(
+      new CustomEvent('native-command-readiness', { bubbles: true, composed: true }),
+    );
+  }
+}
+
+export interface LifecycleListeners {
+  openFile: (event: CustomEvent<ChatOpenFileDetail>) => void;
+  fullscreenChanged: () => void;
+  onWindowKeyDown: (event: KeyboardEvent) => void;
+  onQuickAsksChanged: (event: CustomEvent<QuickAsksChangedDetail>) => void;
+}
+
+export function connectNativeSessionView(
+  host: NativeSessionViewState,
+  listeners: LifecycleListeners,
+): void {
+  host.cardReceiptStop = subscribeCardReceiptListeners(() => {
+    host.cardReceipts = loadPersistedCardReceipts();
+  });
+  host.cardReceipts = loadPersistedCardReceipts();
+  host.addEventListener('chat-open-file', listeners.openFile);
+  host.syncCopilotObservation();
+  host.globalStop = subscribe(() => {
+    host.syncRunProgressObservation();
+    host.syncCopilotObservation();
+    host.requestUpdate();
+  });
+  const params = hashParams();
+  if (host.initialExecutionNodeId) host.executionNodeId = host.initialExecutionNodeId;
+  if (!host.compact && params.has('cwd')) {
+    host.cwd = params.get('cwd') ?? '';
+    host.executionNodeId = params.get('executionNodeId') ?? 'local';
+    host.customCwd = params.get('custom') === 'true';
+  }
+  document.addEventListener('fullscreenchange', listeners.fullscreenChanged);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', listeners.onWindowKeyDown);
+    window.addEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
+  }
+  host.connected = Boolean(host.fixture) || gateway.connectionState === 'connected';
+  if (host.fixture) {
+    void host.connect();
+    return;
+  }
+  host.ownerStop = subscribeResourceCache(() => {
+    void host.connect();
+  });
+  void host.connect();
+  host.unsubscribe = gateway.onConnectionChange((status) => {
+    host.connected = status === 'connected';
+    if (host.connected) void host.connect();
+    else {
+      host.caughtUp = false;
+      clearTimeout(host.timer);
+      host.inventoryRevision++;
+      if (host.voiceDictation.active) host.voiceDictation.cancel();
+    }
+  });
+  if (host.connected) void host.connect();
+}
+
+export function disconnectNativeSessionView(
+  host: NativeSessionViewState,
+  listeners: LifecycleListeners,
+): void {
+  if (host.artifactHighlightTimer) {
+    clearTimeout(host.artifactHighlightTimer);
+    host.artifactHighlightTimer = undefined;
+  }
+  host.cardReceiptStop?.();
+  host.cardReceiptStop = undefined;
+  host.removeEventListener('chat-open-file', listeners.openFile);
+  clearTimeout(host.savedHistoryBoundary);
+  document.removeEventListener('fullscreenchange', listeners.fullscreenChanged);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', listeners.onWindowKeyDown);
+    window.removeEventListener(QUICK_ASKS_CHANGED, listeners.onQuickAsksChanged as EventListener);
+  }
+  host.revision++;
+  clearTimeout(host.timer);
+  host.globalStop?.();
+  host.unsubscribe?.();
+  host.historyStop?.();
+  host.ownerStop?.();
+  host.stopRunProgressObservation();
+  host.inventoryStops.forEach((stop) => stop());
+  host.inventoryStops = [];
+  revokeDraftPreviews(host, host.draftAttachments);
+  revokeDraftPreviews(host, host.newSessionAttachments);
+  revokeSentPreviews(host);
+}
+
+export function handleQuickAsksChanged(
+  host: NativeSessionViewState,
+  event: CustomEvent<QuickAsksChangedDetail>,
+): void {
+  host.quickAskConfig = event.detail?.config ?? getQuickAskConfig();
+}
