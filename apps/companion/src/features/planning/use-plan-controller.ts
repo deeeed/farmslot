@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -13,12 +13,14 @@ import {
   Methods,
   type QueueItem,
   type RunStatus,
+  type SlotStatus,
   viewChoiceField,
 } from '@farmslot/protocol';
 
 import { useViewChoice } from '../../components/view-state';
 import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { runWorkspacePathnameForStatus } from '../../lib/legacy-run-route';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { spacing } from '../../lib/theme';
 import { useWorkspaceRenderAccess } from '../../lib/use-workspace-render-access';
 import { useConnectionStore } from '../../store/connection';
@@ -41,6 +43,8 @@ import {
   workGraphsPlanningQuery,
 } from './planning-resources';
 
+const EMPTY_SLOTS: SlotStatus[] = [];
+
 const BACKLOG_ORDER: Record<BacklogStatus, number> = {
   ready: 0,
   candidate: 1,
@@ -56,13 +60,15 @@ const BACKLOG_ORDER: Record<BacklogStatus, number> = {
 export function usePlanController() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const focused = useSafeIsFocused();
   const access = useWorkspaceRenderAccess();
+  const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const connected = useConnectionStore(
     (state) => state.status === 'connected' && state.workspaceAccess === 'farm',
   );
   const selectedProjects = useFilterStore((state) => state.filters.projects);
   const selectedMachines = useFilterStore((state) => state.filters.machines);
-  const fleetSlots = useFleetStore((state) => state.fleet?.slots ?? []);
+  const fleetSlots = useFleetStore((state) => state.fleet?.slots) ?? EMPTY_SLOTS;
   const runs = useRunStore((state) => state.runs);
 
   const [segment, setSegment] = useViewChoice(
@@ -75,10 +81,31 @@ export function usePlanController() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const queueQuery = useResourceQuery(access === 'farm' ? dispatchQueuePlanningQuery : undefined);
-  const backlogQuery = useResourceQuery(access === 'farm' ? backlogPlanningQuery : undefined);
-  const graphsQuery = useResourceQuery(access === 'farm' ? workGraphsPlanningQuery : undefined);
-  const roadmapQuery = useResourceQuery(access === 'farm' ? roadmapPlanningQuery : undefined);
+  const observePlanning = focused && access === 'farm';
+  const liveQueueQuery = useResourceQuery(observePlanning ? dispatchQueuePlanningQuery : undefined);
+  const liveBacklogQuery = useResourceQuery(observePlanning ? backlogPlanningQuery : undefined);
+  const liveGraphsQuery = useResourceQuery(observePlanning ? workGraphsPlanningQuery : undefined);
+  const liveRoadmapQuery = useResourceQuery(observePlanning ? roadmapPlanningQuery : undefined);
+  const lastFocusedQueries = useRef({
+    epoch: authorityEpoch,
+    queue: liveQueueQuery,
+    backlog: liveBacklogQuery,
+    graphs: liveGraphsQuery,
+    roadmap: liveRoadmapQuery,
+  });
+  if (observePlanning || lastFocusedQueries.current.epoch !== authorityEpoch) {
+    lastFocusedQueries.current = {
+      epoch: authorityEpoch,
+      queue: liveQueueQuery,
+      backlog: liveBacklogQuery,
+      graphs: liveGraphsQuery,
+      roadmap: liveRoadmapQuery,
+    };
+  }
+  const queueQuery = observePlanning ? liveQueueQuery : lastFocusedQueries.current.queue;
+  const backlogQuery = observePlanning ? liveBacklogQuery : lastFocusedQueries.current.backlog;
+  const graphsQuery = observePlanning ? liveGraphsQuery : lastFocusedQueries.current.graphs;
+  const roadmapQuery = observePlanning ? liveRoadmapQuery : lastFocusedQueries.current.roadmap;
 
   useEffect(() => {
     let active = true;

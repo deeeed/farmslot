@@ -225,3 +225,49 @@ test('interactive card receipt store persists queued and settled receipts with r
     'local:s1:3:0': { phase: 'dismissed' },
   });
 });
+
+test('debounced draft writes coalesce rapid keystrokes and flush on read, unmount, or immediate write', async () => {
+  const writes: Array<{ key: string; value: string }> = [];
+  const values = new Map<string, string>();
+  const storage = createNativeConversationStorage(
+    {
+      getItem: async (key) => values.get(key) ?? null,
+      setItem: async (key, value) => {
+        writes.push({ key, value });
+        values.set(key, value);
+      },
+    },
+    30,
+  );
+
+  // Rapid keystrokes coalesce into a single storage write after the debounce window.
+  const k1 = storage.writeDebounced('session-a', 'h');
+  const k2 = storage.writeDebounced('session-a', 'he');
+  const k3 = storage.writeDebounced('session-a', 'hello');
+  assert.equal(writes.length, 0);
+  await Promise.all([k1, k2, k3]);
+  assert.deepEqual(writes, [{ key: 'session-a', value: 'hello' }]);
+
+  // An immediate write (e.g. send/blur) cancels a pending debounced write so stale text cannot overwrite it.
+  writes.length = 0;
+  const staleDraft = storage.writeDebounced('session-a', 'draft before send', 40);
+  await storage.write('session-a', 'sent-cleared');
+  await staleDraft;
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(writes, [{ key: 'session-a', value: 'sent-cleared' }]);
+
+  // Explicit flush (e.g. unmount) persists pending debounced draft immediately.
+  writes.length = 0;
+  const pendingFlush = storage.writeDebounced('session-b', 'before unmount', 1_000);
+  assert.equal(writes.length, 0);
+  await storage.flush('session-b');
+  await pendingFlush;
+  assert.deepEqual(writes, [{ key: 'session-b', value: 'before unmount' }]);
+
+  // Remount read flushes pending debounced draft before reading from backing storage.
+  writes.length = 0;
+  const pendingRead = storage.writeDebounced('session-c', 'typed before remount', 1_000);
+  assert.equal(await storage.read('session-c'), 'typed before remount');
+  await pendingRead;
+  assert.deepEqual(writes, [{ key: 'session-c', value: 'typed before remount' }]);
+});

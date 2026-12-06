@@ -1,0 +1,1 @@
+- Add allocation-free `utf8ByteLength` helper and optional `StoredResourceQuery.serializedData` pass-through in the client cache so persistent stores avoid redundant JSON parse/stringify round-trips.

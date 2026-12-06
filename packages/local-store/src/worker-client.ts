@@ -151,7 +151,10 @@ export class ResourceStoreWorkerClient {
         return available() ? value : [];
       },
       async putQuery(entry) {
-        if (available()) await request({ operation: 'putQuery', handle, entry });
+        if (!available()) return;
+        const wireEntry =
+          entry.serializedData !== undefined ? { ...entry, data: undefined } : entry;
+        await request({ operation: 'putQuery', handle, entry: wireEntry });
       },
       async touchQuery(key, accessedAt, origin) {
         if (available())

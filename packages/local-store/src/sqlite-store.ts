@@ -25,6 +25,12 @@ export interface SqliteResourceStoreOptions {
   database: ResourceSqliteDatabase;
   scope: ResourceStoreScope;
   schemaVersion?: number;
+  /**
+   * True when this process owns the sole SQLite connection to the database file (for example,
+   * the mobile native store). Incarnation validity is then tracked in memory and invalidated
+   * whenever this owner seals a handle or changes schema version.
+   */
+  exclusive?: boolean;
   /** Platform owner broadcasts deletion to other tabs before accepting another read. */
   onDeleted?: (scopeId: string) => void;
   /**
@@ -36,6 +42,7 @@ export interface SqliteResourceStoreOptions {
 
 export const RESOURCE_STORE_SCHEMA_VERSION = 5;
 export const RESOURCE_STORE_LIMIT = 5;
+export const RESOURCE_STORE_LAST_USED_THROTTLE_MS = 60_000;
 
 export interface ResourceSqliteDiagnostics {
   integrity: string;
@@ -96,9 +103,17 @@ interface StoreHandle {
 class DatabaseOwner {
   private tail: Promise<void> = Promise.resolve();
   private readonly handles = new Map<number, Set<StoreHandle>>();
+  private readonly pendingLastUsed = new Map<number, number>();
+  private readonly lastUsedPersistedAt = new Map<number, number>();
+  private accessSeq = 0;
+  private pragmasApplied = false;
   private schemaVersion?: number;
 
   constructor(readonly database: ResourceSqliteDatabase) {}
+
+  get currentSchemaVersion(): number | undefined {
+    return this.schemaVersion;
+  }
 
   serial<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.tail.then(operation);
@@ -125,13 +140,52 @@ class DatabaseOwner {
   seal(id: number): void {
     const handles = this.handles.get(id);
     this.handles.delete(id);
+    this.pendingLastUsed.delete(id);
+    this.lastUsedPersistedAt.delete(id);
     for (const handle of handles ?? []) handle.seal();
+  }
+
+  noteAccess(id: number): void {
+    this.pendingLastUsed.set(id, ++this.accessSeq);
+  }
+
+  shouldPersistLastUsed(id: number, now: number): boolean {
+    const lastPersisted = this.lastUsedPersistedAt.get(id);
+    return (
+      lastPersisted === undefined || now - lastPersisted >= RESOURCE_STORE_LAST_USED_THROTTLE_MS
+    );
+  }
+
+  markLastUsedPersisted(id: number, now: number): void {
+    this.lastUsedPersistedAt.set(id, now);
+    this.pendingLastUsed.delete(id);
+  }
+
+  async flushPendingLastUsed(): Promise<void> {
+    if (!this.pendingLastUsed.size) return;
+    const ordered = [...this.pendingLastUsed.entries()].sort((a, b) => a[1] - b[1]);
+    this.pendingLastUsed.clear();
+    const now = Date.now();
+    for (const [id] of ordered) {
+      await this.database.run(
+        `UPDATE resource_stores SET last_used =
+        (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
+        [id],
+      );
+      this.lastUsedPersistedAt.set(id, now);
+    }
   }
 
   async initialize(version: number): Promise<void> {
     if (!Number.isSafeInteger(version) || version < 1)
       throw new Error('Invalid resource store schema version');
     const db = this.database;
+    if (!this.pragmasApplied) {
+      await db.run('PRAGMA journal_mode = WAL');
+      await db.run('PRAGMA synchronous = NORMAL');
+      await db.run('PRAGMA temp_store = MEMORY');
+      this.pragmasApplied = true;
+    }
     await db.run('PRAGMA foreign_keys = ON');
     const current = (await db.all<VersionRow>('PRAGMA user_version'))[0]?.user_version ?? 0;
     // Another worker may have rebuilt this file since this owner initialized it.
@@ -139,6 +193,8 @@ class DatabaseOwner {
     await sqliteTransaction(db, async () => {
       if (current !== version) {
         for (const id of this.handles.keys()) this.seal(id);
+        this.pendingLastUsed.clear();
+        this.lastUsedPersistedAt.clear();
         await db.run('DROP TABLE IF EXISTS resource_rows');
         await db.run('DROP TABLE IF EXISTS resource_content_aliases');
         await db.run('DROP TABLE IF EXISTS resource_content');
@@ -281,6 +337,7 @@ export async function createSqliteResourceStore(
   const schemaVersion = options.schemaVersion ?? RESOURCE_STORE_SCHEMA_VERSION;
   const row = await owner.serial(async () => {
     await owner.initialize(schemaVersion);
+    await owner.flushPendingLastUsed();
     await db.run(
       `INSERT INTO resource_stores (scope_id, last_used)
       VALUES (?, (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores))
@@ -293,6 +350,7 @@ export async function createSqliteResourceStore(
       ])
     )[0];
     if (!current) throw new Error('Resource store creation returned no incarnation');
+    owner.markLastUsedPersisted(current.id, Date.now());
     const evicted = await db.all<StoreRow>(
       `SELECT id, scope_id FROM resource_stores
       ORDER BY last_used DESC, id DESC LIMIT -1 OFFSET ?`,
@@ -319,7 +377,7 @@ export async function createSqliteResourceStore(
   owner.attach(row.id, handle);
   const available = () => !closed && !deleted;
 
-  async function sameIncarnation(): Promise<boolean> {
+  async function verifyDbIncarnation(): Promise<boolean> {
     const version = (await db.all<VersionRow>('PRAGMA user_version'))[0]?.user_version;
     const present =
       version === schemaVersion
@@ -333,15 +391,20 @@ export async function createSqliteResourceStore(
     return false;
   }
 
+  async function sameIncarnation(): Promise<boolean> {
+    if (options.exclusive) {
+      if (owner.currentSchemaVersion === schemaVersion && !deleted) return true;
+      owner.seal(row.id);
+      return false;
+    }
+    return verifyDbIncarnation();
+  }
+
   async function read<T>(operation: () => Promise<T>, absent: T): Promise<T> {
     return owner.serial(async () => {
       if (!available()) return absent;
       if (!(await sameIncarnation())) return absent;
-      await db.run(
-        `UPDATE resource_stores SET last_used =
-        (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
-        [row.id],
-      );
+      owner.noteAccess(row.id);
       const result = await operation();
       return available() ? result : absent;
     });
@@ -371,7 +434,7 @@ export async function createSqliteResourceStore(
       [
         row.id,
         entry.id,
-        JSON.stringify(entry.data),
+        entry.serializedData ?? JSON.stringify(entry.data),
         entry.observedAt,
         entry.bytes,
         entry.accessedAt ?? entry.observedAt,
@@ -393,11 +456,16 @@ export async function createSqliteResourceStore(
     return owner.serial(async () => {
       if (available() && (await sameIncarnation())) {
         await db.run(sql, values);
-        await db.run(
-          `UPDATE resource_stores SET last_used =
-          (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
-          [row.id],
-        );
+        owner.noteAccess(row.id);
+        const now = Date.now();
+        if (owner.shouldPersistLastUsed(row.id, now)) {
+          await db.run(
+            `UPDATE resource_stores SET last_used =
+            (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
+            [row.id],
+          );
+          owner.markLastUsedPersisted(row.id, now);
+        }
       }
     });
   }
@@ -483,6 +551,8 @@ export async function createSqliteResourceStore(
         return Promise.reject(new Error('A row merge writes its own entry'));
       return owner.serial(async () => {
         if (!available() || !(await sameIncarnation())) return;
+        const now = Date.now();
+        const persistLastUsed = owner.shouldPersistLastUsed(row.id, now);
         await sqliteTransaction(db, async () => {
           await db.run(...upsertQuery(merge.entry));
           for (const id of merge.deletes)
@@ -506,12 +576,16 @@ export async function createSqliteResourceStore(
                 upsert.bytes,
               ],
             );
-          await db.run(
-            `UPDATE resource_stores SET last_used =
-            (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
-            [row.id],
-          );
+          if (persistLastUsed) {
+            await db.run(
+              `UPDATE resource_stores SET last_used =
+              (SELECT COALESCE(MAX(last_used), 0) + 1 FROM resource_stores) WHERE id = ?`,
+              [row.id],
+            );
+          }
         });
+        owner.noteAccess(row.id);
+        if (persistLastUsed) owner.markLastUsedPersisted(row.id, now);
       });
     },
     touchQuery(id, accessedAt, origin) {
@@ -658,7 +732,7 @@ export async function createSqliteResourceStore(
       handle.seal();
       owner.seal(row.id);
       return owner.serial(async () => {
-        if (!(await sameIncarnation())) return;
+        if (!(await verifyDbIncarnation())) return;
         options.onDeleted?.(scopeId);
         await options.deleteFiles?.(scopeId);
         await db.run('DELETE FROM resource_stores WHERE id = ?', [row.id]);

@@ -1,6 +1,6 @@
 import type { FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -183,7 +183,9 @@ function InboxScreen() {
   const fleet = useFleetStore((s) => s.fleet);
   const hasFilters = filters.projects.length > 0 || filters.machines.length > 0;
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const hasSearchQuery = searchQuery.trim().length > 0;
+  const hasDeferredSearchQuery = deferredSearchQuery.trim().length > 0;
 
   const scopedDecisions = useMemo(() => {
     const slotById = new Map(
@@ -195,8 +197,8 @@ function InboxScreen() {
   }, [decisions, filters, fleet]);
 
   const filteredDecisions = useMemo(
-    () => filterDecisionsByQuery(scopedDecisions, searchQuery),
-    [scopedDecisions, searchQuery],
+    () => filterDecisionsByQuery(scopedDecisions, deferredSearchQuery),
+    [scopedDecisions, deferredSearchQuery],
   );
 
   const showSearchBar = scopedDecisions.length > 0 || hasSearchQuery;
@@ -277,7 +279,7 @@ function InboxScreen() {
           </CollapsibleSubBar>
         ) : null}
         {filteredDecisions.length === 0 ? (
-          hasSearchQuery ? (
+          hasDeferredSearchQuery ? (
             <FilterEmptyState
               message="No pending decisions match the current search."
               onClear={() => setSearchQuery('')}

@@ -84,13 +84,24 @@ export function nativeCollectionReadTimeout(
     : RUN_LIST_HISTORY_TIMEOUT_MS;
 }
 
-export interface NativeRunCollectionSnapshot {
-  fleet: ResourceQueryState<FleetStatusResult>;
+export interface NativeRunCollectionRunsSnapshot {
   runs: ResourceQueryState<RunListResult>;
   active: ResourceQueryState<RunListResult>;
   history?: ResourceQueryState<RunListResult>;
+}
+
+export interface NativeRunCollectionSnapshot extends NativeRunCollectionRunsSnapshot {
+  fleet: ResourceQueryState<FleetStatusResult>;
   decisions: ResourceQueryState<DecisionListResult>;
 }
+
+export interface NativeRunCollectionSink {
+  onFleet?: (fleet: ResourceQueryState<FleetStatusResult>) => void;
+  onRuns?: (runs: NativeRunCollectionRunsSnapshot) => void;
+  onDecisions?: (decisions: ResourceQueryState<DecisionListResult>) => void;
+}
+
+const LOADING_QUERY_STATE: ResourceQueryState<never> = { status: 'loading' };
 
 /** The native stores project these observations; payload events never own the collections. */
 export class NativeRunCollections {
@@ -101,7 +112,19 @@ export class NativeRunCollections {
   private versionLists: boolean | null = false;
   private stops: Array<() => void> = [];
   private historyStops: Array<() => void> = [];
-  constructor(private readonly publish: (snapshot: NativeRunCollectionSnapshot) => void) {}
+  private lastFleet?: ResourceQueryState<FleetStatusResult>;
+  private lastActive?: ResourceQueryState<RunListResult>;
+  private lastHistory?: ResourceQueryState<RunListResult>;
+  private lastDecisions?: ResourceQueryState<DecisionListResult>;
+  private readonly publishAll?: (snapshot: NativeRunCollectionSnapshot) => void;
+  private readonly sink?: NativeRunCollectionSink;
+
+  constructor(
+    publish: ((snapshot: NativeRunCollectionSnapshot) => void) | NativeRunCollectionSink,
+  ) {
+    if (typeof publish === 'function') this.publishAll = publish;
+    else this.sink = publish;
+  }
 
   /** `versionLists` is the gateway's capability, or `null` while it is not yet known. */
   bind(
@@ -113,7 +136,7 @@ export class NativeRunCollections {
       if (versionLists === this.versionLists) return;
       this.versionLists = versionLists;
       this.observeHistory();
-      this.emit();
+      this.emitRuns();
       return;
     }
     const sameOwner = workspaceKey !== undefined && workspaceKey === this.workspaceKey;
@@ -122,15 +145,25 @@ export class NativeRunCollections {
     this.cache = cache;
     this.workspaceKey = workspaceKey;
     this.versionLists = versionLists;
-    this.emit();
+    this.emitAll();
     if (!cache) return;
     const version = this.version;
-    const changed = () => {
-      if (this.version === version && this.cache === cache) this.emit();
-    };
-    this.stops.push(cache.observe(nativeActiveRunsQuery, changed));
-    this.stops.push(cache.observe(nativeDecisionsQuery, changed));
-    this.stops.push(cache.observe(nativeFleetQuery, changed));
+    const current = () => this.version === version && this.cache === cache;
+    this.stops.push(
+      cache.observe(nativeActiveRunsQuery, () => {
+        if (current()) this.emitRuns();
+      }),
+    );
+    this.stops.push(
+      cache.observe(nativeDecisionsQuery, () => {
+        if (current()) this.emitDecisions();
+      }),
+    );
+    this.stops.push(
+      cache.observe(nativeFleetQuery, () => {
+        if (current()) this.emitFleet();
+      }),
+    );
     this.observeHistory();
   }
 
@@ -138,7 +171,7 @@ export class NativeRunCollections {
     this.historyRequested = true;
     if (!this.cache || this.historyStops.length) return;
     this.observeHistory();
-    this.emit();
+    this.emitRuns();
   }
 
   /** The row bound of the history this gateway reads, from its query; none when unlimited. */
@@ -168,7 +201,7 @@ export class NativeRunCollections {
     this.cache = undefined;
     this.workspaceKey = undefined;
     this.historyRequested = false;
-    this.emit();
+    this.emitAll();
   }
 
   private observeHistory(): void {
@@ -178,7 +211,7 @@ export class NativeRunCollections {
     if (!cache || !this.historyRequested) return;
     const version = this.version;
     const changed = () => {
-      if (version === this.version && this.cache === cache) this.emit();
+      if (version === this.version && this.cache === cache) this.emitRuns();
     };
     for (const query of nativeRunHistoryQueries(this.versionLists))
       this.historyStops.push(cache.observe(query, changed));
@@ -202,15 +235,86 @@ export class NativeRunCollections {
     return fallback && shown.data === undefined ? fallback : shown;
   }
 
-  private emit(): void {
-    const active = this.cache?.read(nativeActiveRunsQuery) ?? { status: 'loading' };
+  private readFleet(): ResourceQueryState<FleetStatusResult> {
+    return this.cache?.read(nativeFleetQuery) ?? LOADING_QUERY_STATE;
+  }
+
+  private readActive(): ResourceQueryState<RunListResult> {
+    return this.cache?.read(nativeActiveRunsQuery) ?? LOADING_QUERY_STATE;
+  }
+
+  private readDecisions(): ResourceQueryState<DecisionListResult> {
+    return this.cache?.read(nativeDecisionsQuery) ?? LOADING_QUERY_STATE;
+  }
+
+  private emitFleet(): void {
+    const fleet = this.readFleet();
+    if (this.publishAll) {
+      this.lastFleet = fleet;
+      this.emitLegacySnapshot();
+      return;
+    }
+    if (fleet === this.lastFleet) return;
+    this.lastFleet = fleet;
+    this.sink?.onFleet?.(fleet);
+  }
+
+  private emitRuns(): void {
+    const active = this.readActive();
     const history = this.historyObservation();
-    this.publish({
-      fleet: this.cache?.read(nativeFleetQuery) ?? { status: 'loading' },
+    if (this.publishAll) {
+      this.lastActive = active;
+      this.lastHistory = history;
+      this.emitLegacySnapshot();
+      return;
+    }
+    if (active === this.lastActive && history === this.lastHistory) return;
+    this.lastActive = active;
+    this.lastHistory = history;
+    this.sink?.onRuns?.({
       active,
       ...(history ? { history } : {}),
       runs: mergeRunListObservations(active, history),
-      decisions: this.cache?.read(nativeDecisionsQuery) ?? { status: 'loading' },
+    });
+  }
+
+  private emitDecisions(): void {
+    const decisions = this.readDecisions();
+    if (this.publishAll) {
+      this.lastDecisions = decisions;
+      this.emitLegacySnapshot();
+      return;
+    }
+    if (decisions === this.lastDecisions) return;
+    this.lastDecisions = decisions;
+    this.sink?.onDecisions?.(decisions);
+  }
+
+  private emitAll(): void {
+    if (this.publishAll) {
+      this.emitLegacySnapshot();
+      return;
+    }
+    this.emitFleet();
+    this.emitRuns();
+    this.emitDecisions();
+  }
+
+  private emitLegacySnapshot(): void {
+    const active = this.readActive();
+    const history = this.historyObservation();
+    const fleet = this.readFleet();
+    const decisions = this.readDecisions();
+    this.lastFleet = fleet;
+    this.lastActive = active;
+    this.lastHistory = history;
+    this.lastDecisions = decisions;
+    this.publishAll?.({
+      fleet,
+      active,
+      ...(history ? { history } : {}),
+      runs: mergeRunListObservations(active, history),
+      decisions,
     });
   }
 }

@@ -126,6 +126,28 @@ interface ConversationControlTransition {
   writeFailure?: unknown;
 }
 
+export const CONVERSATION_DRAFT_DEBOUNCE_MS = 400;
+
+interface DebouncedConversationWrite {
+  value: string;
+  timer: ReturnType<typeof setTimeout>;
+  waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }>;
+}
+
+function settleDebouncedWaiters(
+  waiters: ReadonlyArray<{ resolve: () => void; reject: (error: unknown) => void }>,
+  promise: Promise<void>,
+): void {
+  void promise.then(
+    () => {
+      for (const waiter of waiters) waiter.resolve();
+    },
+    (error: unknown) => {
+      for (const waiter of waiters) waiter.reject(error);
+    },
+  );
+}
+
 export function nativeConversationStorageKey(identity: {
   profile: string;
   gatewayUrl: string;
@@ -149,9 +171,44 @@ export function nativeConversationStorageKey(identity: {
 }
 
 /** Share one instance across controllers so reconnects cannot race pending writes. */
-export function createNativeConversationStorage(storage: ConversationStorage) {
+export function createNativeConversationStorage(
+  storage: ConversationStorage,
+  defaultDebounceMs = CONVERSATION_DRAFT_DEBOUNCE_MS,
+) {
   const writes = new Map<string, Promise<void>>();
   const controls = new Map<string, ConversationControlTransition>();
+  const debounced = new Map<string, DebouncedConversationWrite>();
+
+  function enqueueWrite(key: string, value: string): Promise<void> {
+    const write = async () => {
+      try {
+        await storage.setItem(key, value);
+        const control = controls.get(key);
+        if (control) delete control.writeFailure;
+      } catch (error) {
+        const control = controls.get(key);
+        if (control) control.writeFailure = error;
+        throw error;
+      }
+    };
+    // Each caller receives its failure; a later edit can retry a failed write.
+    const pending = (writes.get(key) ?? Promise.resolve()).then(write, write).finally(() => {
+      if (writes.get(key) === pending) writes.delete(key);
+    });
+    writes.set(key, pending);
+    return pending;
+  }
+
+  function flush(key: string): Promise<void> {
+    const pendingDebounce = debounced.get(key);
+    if (!pendingDebounce) return writes.get(key) ?? Promise.resolve();
+    clearTimeout(pendingDebounce.timer);
+    debounced.delete(key);
+    const pending = enqueueWrite(key, pendingDebounce.value);
+    settleDebouncedWaiters(pendingDebounce.waiters, pending);
+    return pending;
+  }
+
   return {
     async read(key: string) {
       for (;;) {
@@ -161,6 +218,10 @@ export function createNativeConversationStorage(storage: ConversationStorage) {
           // journal has retained an uncertain intent or rolled back an unsent one.
           await Promise.allSettled([control.pending]);
           if ('writeFailure' in control) throw control.writeFailure;
+          continue;
+        }
+        if (debounced.has(key)) {
+          await flush(key);
           continue;
         }
         const write = writes.get(key);
@@ -185,23 +246,43 @@ export function createNativeConversationStorage(storage: ConversationStorage) {
       return pending;
     },
     write(key: string, value: string) {
-      const write = async () => {
-        try {
-          await storage.setItem(key, value);
-          const control = controls.get(key);
-          if (control) delete control.writeFailure;
-        } catch (error) {
-          const control = controls.get(key);
-          if (control) control.writeFailure = error;
-          throw error;
-        }
-      };
-      // Each caller receives its failure; a later edit can retry a failed write.
-      const pending = (writes.get(key) ?? Promise.resolve()).then(write, write).finally(() => {
-        if (writes.get(key) === pending) writes.delete(key);
-      });
-      writes.set(key, pending);
+      const pendingDebounce = debounced.get(key);
+      if (pendingDebounce) {
+        clearTimeout(pendingDebounce.timer);
+        debounced.delete(key);
+      }
+      const pending = enqueueWrite(key, value);
+      if (pendingDebounce) settleDebouncedWaiters(pendingDebounce.waiters, pending);
       return pending;
     },
+    writeDebounced(key: string, value: string, delayMs = defaultDebounceMs): Promise<void> {
+      return new Promise<void>((resolve, reject) => {
+        const existing = debounced.get(key);
+        if (existing) {
+          clearTimeout(existing.timer);
+          existing.value = value;
+          existing.waiters.push({ resolve, reject });
+          existing.timer = setTimeout(() => {
+            if (debounced.get(key) !== existing) return;
+            debounced.delete(key);
+            const pending = enqueueWrite(key, existing.value);
+            settleDebouncedWaiters(existing.waiters, pending);
+          }, delayMs);
+          return;
+        }
+        const entry: DebouncedConversationWrite = {
+          value,
+          waiters: [{ resolve, reject }],
+          timer: setTimeout(() => {
+            if (debounced.get(key) !== entry) return;
+            debounced.delete(key);
+            const pending = enqueueWrite(key, entry.value);
+            settleDebouncedWaiters(entry.waiters, pending);
+          }, delayMs),
+        };
+        debounced.set(key, entry);
+      });
+    },
+    flush,
   };
 }

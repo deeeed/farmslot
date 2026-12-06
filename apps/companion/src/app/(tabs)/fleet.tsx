@@ -1,7 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { FlashListRef } from '@shopify/flash-list';
 import { useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { type GestureResponderEvent, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -51,6 +60,7 @@ import { triggerSelectionHaptic } from '../../lib/haptics';
 import { usePersistentFlag } from '../../lib/held-connection';
 import { getResourceCache } from '../../lib/resource-cache';
 import { runDisplayTitle } from '../../lib/run-display';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import {
   baseStyles,
   colors,
@@ -65,6 +75,8 @@ import { filterSlots, useFilterStore } from '../../store/filters';
 import { useFleetStore } from '../../store/fleet';
 import { useRunStore } from '../../store/runs';
 
+const FleetLiveFocusContext = createContext(true);
+
 const SlotCard = React.memo(function SlotCard({
   slot,
   contextRun,
@@ -75,6 +87,7 @@ const SlotCard = React.memo(function SlotCard({
   contextRunId: string | null;
 }) {
   const router = useRouter();
+  const focused = useContext(FleetLiveFocusContext);
   const activeSlotRunId =
     slot.currentRunId ??
     (contextRun && !isTerminalRunStatus(contextRun.status) ? contextRun.id : null);
@@ -180,7 +193,7 @@ const SlotCard = React.memo(function SlotCard({
           >
             <LivePulseDot
               color={lifecycleColor(slot.lifecycle)}
-              active={slot.lifecycle === 'busy'}
+              active={focused && slot.lifecycle === 'busy'}
               size={6}
             />
             <Text style={[styles.lifecycleText, { color: lifecycleColor(slot.lifecycle) }]}>
@@ -275,6 +288,7 @@ function runTimestamp(run: Run | RunListRow): number {
 function FleetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const focused = useSafeIsFocused();
   const fleet = useFleetStore((s) => s.fleet);
   const observation = useFleetStore((s) => s.observation);
   // The gateway marks a snapshot stale after its freshness threshold; a restart or one slow
@@ -287,6 +301,7 @@ function FleetScreen() {
   const hasGlobalFilters = filters.projects.length > 0 || filters.machines.length > 0;
 
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [statusFilter, setStatusFilter] = useState<FleetStatusFilter>('all');
   const [showDisabled, setShowDisabled] = useState(false);
 
@@ -306,19 +321,19 @@ function FleetScreen() {
   const fleetFilterResult = useMemo(
     () =>
       filterFleetSlots(scopedSlots, {
-        query,
+        query: deferredQuery,
         statusFilter,
         latestRunBySlot: runBySlot,
         runById,
         machines: fleet?.machines,
         showDisabled,
       }),
-    [fleet?.machines, query, runById, runBySlot, scopedSlots, showDisabled, statusFilter],
+    [deferredQuery, fleet?.machines, runById, runBySlot, scopedSlots, showDisabled, statusFilter],
   );
 
-  const hasLocalFilter = query.trim().length > 0 || statusFilter !== 'all';
+  const hasLocalFilter = deferredQuery.trim().length > 0 || statusFilter !== 'all';
   const hasAnyFilter = hasGlobalFilters || hasLocalFilter;
-  const hasSearchQuery = query.trim().length > 0;
+  const hasSearchQuery = deferredQuery.trim().length > 0;
 
   // When searching, matching disabled slots appear inline in machine sections; when browsing
   // without a query, disabled slots stay grouped directly under the Disabled toggle at the bottom.
@@ -529,52 +544,54 @@ function FleetScreen() {
             />
           </CollapsibleSubBar>
           {/* FlashList v2 self-measures rows; the current API has no estimatedItemSize prop. */}
-          <AnimatedFleetList
-            ref={listRef}
-            data={listItems}
-            getItemType={(item) => item.type}
-            keyExtractor={(item) =>
-              item.type === 'header'
-                ? `header:${item.title}`
-                : item.type === 'sources'
-                  ? `sources:${item.nodeId}`
-                  : item.type === 'disabled-toggle'
-                    ? 'disabled-toggle'
-                    : `slot:${item.slot.slot}`
-            }
-            renderItem={renderItem}
-            stickyHeaderIndices={stickyHeaderIndices}
-            onScroll={scrollHandler}
-            onContentSizeChange={onContentSizeChange}
-            onLayout={onLayout}
-            scrollEventThrottle={16}
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            ListHeaderComponent={listHeader}
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-            ]}
-            ListEmptyComponent={
-              hasAnyFilter ? (
-                <FilterEmptyState
-                  message="No slots match the current search or filters."
-                  onClear={clearAllFleetFilters}
+          <FleetLiveFocusContext.Provider value={focused}>
+            <AnimatedFleetList
+              ref={listRef}
+              data={listItems}
+              getItemType={(item) => item.type}
+              keyExtractor={(item) =>
+                item.type === 'header'
+                  ? `header:${item.title}`
+                  : item.type === 'sources'
+                    ? `sources:${item.nodeId}`
+                    : item.type === 'disabled-toggle'
+                      ? 'disabled-toggle'
+                      : `slot:${item.slot.slot}`
+              }
+              renderItem={renderItem}
+              stickyHeaderIndices={stickyHeaderIndices}
+              onScroll={scrollHandler}
+              onContentSizeChange={onContentSizeChange}
+              onLayout={onLayout}
+              scrollEventThrottle={16}
+              keyboardDismissMode="on-drag"
+              keyboardShouldPersistTaps="handled"
+              ListHeaderComponent={listHeader}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
+              ]}
+              ListEmptyComponent={
+                hasAnyFilter ? (
+                  <FilterEmptyState
+                    message="No slots match the current search or filters."
+                    onClear={clearAllFleetFilters}
+                  />
+                ) : (
+                  <Text style={baseStyles.textSecondary}>No slots found</Text>
+                )
+              }
+              ListFooterComponent={
+                <View
+                  testID="companion-screen-fleet-end"
+                  accessible
+                  collapsable={false}
+                  accessibilityLabel="End of Fleet"
+                  style={styles.captureEndMarker}
                 />
-              ) : (
-                <Text style={baseStyles.textSecondary}>No slots found</Text>
-              )
-            }
-            ListFooterComponent={
-              <View
-                testID="companion-screen-fleet-end"
-                accessible
-                collapsable={false}
-                accessibilityLabel="End of Fleet"
-                style={styles.captureEndMarker}
-              />
-            }
-          />
+              }
+            />
+          </FleetLiveFocusContext.Provider>
           <ScrollJumpControls
             scrollY={scrollY}
             contentHeight={contentHeight}

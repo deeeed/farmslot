@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useSyncExternalStore } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { enableFreeze } from 'react-native-screens';
 
 import 'expo-dev-client';
 
@@ -44,6 +45,10 @@ import { useFeatureFlagsStore } from '../store/feature-flags';
 import { useQuickAsksStore } from '../store/quick-asks';
 import { useTerminalPrefsStore } from '../store/terminal-prefs';
 import { useWatchlistStore } from '../store/watchlist';
+
+if (typeof enableFreeze === 'function') {
+  enableFreeze(true);
+}
 
 export default function RootLayout() {
   return (
@@ -133,6 +138,7 @@ function CompanionRootLayout() {
           ) : null}
           <Stack
             screenOptions={{
+              freezeOnBlur: true,
               headerStyle: { backgroundColor: colors.bgSurface },
               headerTintColor: colors.textPrimary,
               contentStyle: { backgroundColor: colors.bgBase },

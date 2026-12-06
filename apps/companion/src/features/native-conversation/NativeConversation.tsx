@@ -159,8 +159,6 @@ export function NativeConversation({
   const gatewayUrl = useConnectionStore((state) => state.gatewayUrl);
   const authorityEpoch = useConnectionStore((state) => state.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((state) => state.activeProfileHttpAuthHeaders);
-  const runs = useRunStore((state) => state.runs);
-  const fleetSlots = useFleetStore((state) => state.fleet?.slots);
   const watchlistItems = useWatchlistStore((state) => state.items);
   const toggleNativeWatch = useWatchlistStore((state) => state.toggleNativeWatch);
   const access = useWorkspaceRenderAccess();
@@ -191,17 +189,31 @@ export function NativeConversation({
   const selected = screen.viewModel.session;
   const resolvedRunId = params.runId?.trim() || screen.viewModel.runProgress?.runId || undefined;
   const observedRun = screen.viewModel.runObservation?.data?.run;
-  const storeRunRow = useMemo(
-    () => (resolvedRunId ? (runs.find((item) => item.id === resolvedRunId) ?? null) : null),
-    [resolvedRunId, runs],
+  const storeRunRow = useRunStore((state) =>
+    resolvedRunId ? (state.runs.find((item) => item.id === resolvedRunId) ?? null) : null,
+  );
+  const sourceRun = observedRun ?? storeRunRow;
+  const candidateSlotId = sourceRun?.slotId?.trim() ?? '';
+  const slotCurrentRunId = useFleetStore((state) => {
+    if (!candidateSlotId) return undefined;
+    return (
+      state.fleet?.slots.find((slot) => slot.slot === candidateSlotId)?.currentRunId ?? undefined
+    );
+  });
+  const matchedFleetSlots = useMemo(
+    () =>
+      candidateSlotId && slotCurrentRunId !== undefined
+        ? [{ slot: candidateSlotId, currentRunId: slotCurrentRunId }]
+        : undefined,
+    [candidateSlotId, slotCurrentRunId],
   );
   const resolvedSlotId = useMemo(
     () =>
       resolveActiveLiveCaptureSlotId({
-        run: observedRun ?? storeRunRow,
-        fleetSlots,
+        run: sourceRun,
+        fleetSlots: matchedFleetSlots,
       }),
-    [fleetSlots, observedRun, storeRunRow],
+    [matchedFleetSlots, sourceRun],
   );
   const autoCaptureSessionScope = selected
     ? `${selected.executionNodeId}:${selected.id}:${selected.generation ?? ''}`

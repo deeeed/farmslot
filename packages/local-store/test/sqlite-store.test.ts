@@ -20,6 +20,7 @@ import {
   createSqliteResourceStore,
   deleteSqliteResourceStoreScope,
   readSqliteResourceQueryInfo,
+  RESOURCE_STORE_LAST_USED_THROTTLE_MS,
   RESOURCE_STORE_SCHEMA_VERSION,
   type ResourceSqliteDatabase,
   type SqliteValue,
@@ -855,6 +856,100 @@ test('content metadata exposes all held aliases without loading their bodies', a
     assert.equal(rows[0].accessedAt, 123);
     await store.deleteContent({ kind: 'artifact', id: 'report' });
     assert.deepEqual(await store.listContent(), []);
+  } finally {
+    await store.close();
+    sqlite.close();
+  }
+});
+
+test('file-backed SQLite enables WAL, NORMAL synchronous, and MEMORY temp_store', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'local-store-wal-'));
+  const filename = join(directory, 'resources.sqlite');
+  const { sqlite, adapter } = database(new DatabaseSync(filename));
+  const store = await createSqliteResourceStore({ database: adapter, scope: scope('wal') });
+  try {
+    assert.equal(sqlite.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
+    assert.equal(sqlite.prepare('PRAGMA synchronous').get()?.synchronous, 1);
+    assert.equal(sqlite.prepare('PRAGMA temp_store').get()?.temp_store, 2);
+  } finally {
+    await store.close();
+    sqlite.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('reads execute zero SQL writes and write last_used updates throttle to once per 60s', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { sqlite, adapter } = database();
+  const runCalls: string[] = [];
+  const allCalls: string[] = [];
+  const tracked: ResourceSqliteDatabase = {
+    async run(sql, params) {
+      runCalls.push(sql);
+      return adapter.run(sql, params);
+    },
+    async all<T>(sql: string, params?: readonly SqliteValue[]) {
+      allCalls.push(sql);
+      return adapter.all<T>(sql, params);
+    },
+  };
+  const store = await createSqliteResourceStore({
+    database: tracked,
+    scope: scope('perf'),
+    exclusive: true,
+  });
+  try {
+    await store.putQuery({
+      id: 'q1',
+      data: { v: 1 },
+      serializedData: '{"v":1}',
+      observedAt: Date.now(),
+      bytes: 7,
+    });
+    runCalls.length = 0;
+    allCalls.length = 0;
+
+    // Reads must be pure SELECTs: zero SQL writes and zero incarnation queries in exclusive mode.
+    assert.deepEqual((await store.getQuery<{ v: number }>('q1'))?.data, { v: 1 });
+    await store.getMetadata();
+    await store.listQueries();
+    await store.byteTotals();
+    assert.equal(runCalls.length, 0, 'reads must not write to SQLite');
+    assert.equal(
+      allCalls.some((sql) => sql.includes('PRAGMA user_version')),
+      false,
+      'exclusive mode caches incarnation without PRAGMA user_version per read',
+    );
+
+    // Rapid writes within the 60s throttle window skip UPDATE resource_stores SET last_used.
+    await store.putQuery({ id: 'q2', data: { v: 2 }, observedAt: Date.now(), bytes: 7 });
+    await store.putQuery({ id: 'q3', data: { v: 3 }, observedAt: Date.now(), bytes: 7 });
+    assert.equal(
+      runCalls.filter((sql) => sql.includes('UPDATE resource_stores SET last_used')).length,
+      0,
+      'writes within 60s of store open skip redundant last_used update',
+    );
+
+    // After 60s, the next write refreshes last_used once, then throttles again.
+    t.mock.timers.tick(RESOURCE_STORE_LAST_USED_THROTTLE_MS);
+    await store.putQuery({ id: 'q4', data: { v: 4 }, observedAt: Date.now(), bytes: 7 });
+    await store.putQuery({ id: 'q5', data: { v: 5 }, observedAt: Date.now(), bytes: 7 });
+    assert.equal(
+      runCalls.filter((sql) => sql.includes('UPDATE resource_stores SET last_used')).length,
+      1,
+      'only one last_used update runs after the throttle window elapses',
+    );
+
+    // Schema rebuild on the same exclusive owner still seals the old handle immediately.
+    const rebuilt = await createSqliteResourceStore({
+      database: tracked,
+      scope: scope('perf'),
+      schemaVersion: RESOURCE_STORE_SCHEMA_VERSION + 1,
+      exclusive: true,
+    });
+    assert.equal(store.deleted, true);
+    assert.equal(await store.getQuery('q1'), undefined);
+    await rebuilt.close();
   } finally {
     await store.close();
     sqlite.close();

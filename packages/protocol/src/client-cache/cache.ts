@@ -62,6 +62,7 @@ import {
   sameResourceAuthority,
   type StoredResourceContent,
   type StoredResourceQuery,
+  utf8ByteLength,
 } from './store.js';
 import { type ResourceSyncState, resourceSyncState } from './sync-state.js';
 import type {
@@ -304,7 +305,6 @@ export function createGatewayResourceCache(
     (state: ResourceSyncState) => void,
     ((query: ResourceQuery) => boolean) | undefined
   >();
-  const encoder = new TextEncoder();
   const collectors = new ResourceCollectorAdmission(transport);
   let retiringStore = false;
   let retentionSweptStore: ResourceStore | undefined;
@@ -1022,7 +1022,7 @@ export function createGatewayResourceCache(
               historyBefore: 0,
               truncated: false,
               retainedBytes: previous.data.events.reduce(
-                (total, event) => total + encoder.encode(JSON.stringify(event)).byteLength,
+                (total, event) => total + utf8ByteLength(JSON.stringify(event)),
                 0,
               ),
             },
@@ -1051,7 +1051,7 @@ export function createGatewayResourceCache(
           writingStore === store &&
           !writingStore.deleted;
         const serialized = JSON.stringify(snapshot);
-        const bytes = encoder.encode(serialized).byteLength;
+        const bytes = utf8ByteLength(serialized);
         if (bytes > 1024 * 1024) return;
         await updateStore(writingStore, current, async () => {
           const rows = (await writingStore.listQueries())
@@ -1064,7 +1064,8 @@ export function createGatewayResourceCache(
           if (current())
             await writingStore.putQuery({
               id,
-              data: JSON.parse(serialized),
+              data: snapshot,
+              serializedData: serialized,
               bytes,
               observedAt: observedAt ?? Date.now(),
               accessedAt: Date.now(),
@@ -1685,12 +1686,13 @@ export function createGatewayResourceCache(
           reply.incomplete === undefined &&
           !paced;
         if (persistResult) entry.snapshotStoredAt = Date.now();
-        const serialized = persistResult
-          ? JSON.stringify(
-              entry.query.persistedData ? entry.query.persistedData(reply.data) : reply.data,
-            )
+        const persistedPayload = persistResult
+          ? entry.query.persistedData
+            ? entry.query.persistedData(reply.data)
+            : reply.data
           : undefined;
-        const bytes = serialized === undefined ? 0 : encoder.encode(serialized).byteLength;
+        const serialized = persistResult ? JSON.stringify(persistedPayload) : undefined;
+        const bytes = serialized === undefined ? 0 : utf8ByteLength(serialized);
         if (
           !entry.query.persistedData &&
           serialized !== undefined &&
@@ -1712,7 +1714,8 @@ export function createGatewayResourceCache(
           (!retention || bytes <= retention.maxBytes)
             ? {
                 id: nativeHistoryStorageId(entry.query),
-                data: JSON.parse(serialized),
+                data: persistedPayload,
+                serializedData: serialized,
                 observedAt,
                 accessedAt: Date.now(),
                 bytes,

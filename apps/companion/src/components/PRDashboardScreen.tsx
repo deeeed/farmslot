@@ -32,6 +32,7 @@ import {
   type PRDashboardSortMode,
 } from '../lib/pr-dashboard';
 import { getResourceCache } from '../lib/resource-cache';
+import { useSafeIsFocused } from '../lib/safe-navigation-focus';
 import { baseStyles, colors, fonts, radii, spacing } from '../lib/theme';
 import { useWorkspaceRenderAccess } from '../lib/use-workspace-render-access';
 import {
@@ -339,14 +340,28 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const focused = useSafeIsFocused();
   const client = useConnectionStore((s) => s.client);
   const status = useConnectionStore((s) => s.status);
+  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const globalFilters = useFilterStore((s) => s.filters);
   const clearGlobalFilters = useFilterStore((s) => s.clearAll);
   const access = useWorkspaceRenderAccess();
-  const canonicalObservation = useResourceQuery(
-    !screenshotMode && access === 'farm' ? prListQuery : undefined,
-  );
+  const observePRs = !screenshotMode && access === 'farm' && focused;
+  const liveCanonicalObservation = useResourceQuery(observePRs ? prListQuery : undefined);
+  const lastFocusedObservation = useRef<{
+    epoch: number;
+    observation: ResourceQueryState<PRListResult>;
+  }>({ epoch: authorityEpoch, observation: liveCanonicalObservation });
+  if (observePRs || lastFocusedObservation.current.epoch !== authorityEpoch) {
+    lastFocusedObservation.current = {
+      epoch: authorityEpoch,
+      observation: liveCanonicalObservation,
+    };
+  }
+  const canonicalObservation = observePRs
+    ? liveCanonicalObservation
+    : lastFocusedObservation.current.observation;
   const fixturePRs = usePRStore((state) => (screenshotMode ? state.prs : EMPTY_PRS));
   const fixtureObservation = useMemo<ResourceQueryState<PRListResult>>(
     () => ({ status: 'ready', data: { prs: fixturePRs } }),
@@ -355,7 +370,6 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   const observation = screenshotMode ? fixtureObservation : canonicalObservation;
   const prs = observation.data?.prs ?? EMPTY_PRS;
   const loading = observation.status === 'loading';
-  const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const [filter, setFilter] = useViewChoice(
     viewChoiceField<PRFilter>('prFilter', 'all', ['attention', 'active', 'ready', 'all']),
   );
@@ -372,10 +386,11 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
     setCommandError(null);
   }, [authorityEpoch]);
   useEffect(() => {
-    if (!observation.data) return;
+    if (!focused || !observation.data) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 15000);
     return () => clearInterval(timer);
-  }, [observation.data]);
+  }, [focused, observation.data]);
   const [dispatchingKey, setDispatchingKey] = useState<string | null>(null);
   const [sourceSelections, setSourceSelections] = useState<SourceSelection[]>([]);
   const [sourceSelectionRefusal, setSourceSelectionRefusal] = useState<string | undefined>();
