@@ -1,0 +1,240 @@
+import {
+  hasUnsettledRunExecution,
+  isTerminalRunStatus,
+  type RunListRow,
+  type SlotStatus,
+  type TmuxWorkerSummary,
+} from '@farmslot/protocol';
+
+import type {
+  PinnedRunPreference,
+  PinnedSlotPreference,
+  PinnedWorkspacePreference,
+} from '../../utils/pinned-slots.js';
+import { isPinnedNativeSessionVisible } from '../app-shell-nav-model.js';
+import { runStatusColor } from '../runs/run-utils.js';
+import { resolveLocalGatewayMachine } from '../terminal/split-view-model.js';
+
+import type { AppShellHost } from './types.js';
+
+export function filteredPinnedSlots(host: AppShellHost): PinnedWorkspacePreference[] {
+  const { projects, machines } = host.globalFilters;
+  if (projects.length === 0 && machines.length === 0) return host.pinnedSlots;
+  const localGatewayMachine = resolveLocalGatewayMachine(host.fleetSlots);
+  return host.pinnedSlots.filter((pin) => {
+    if ('nativeSessionId' in pin) {
+      return isPinnedNativeSessionVisible(pin, host.globalFilters, localGatewayMachine);
+    }
+    const workspace =
+      'runId' in pin
+        ? host.runs.find((run) => run.id === pin.runId)
+        : host.fleetSlots.find((slot) => slot.slot === pin.slotId);
+    if (!workspace) return false;
+    const machine = 'machine' in workspace ? workspace.machine : workspace.reviewWorkspace?.machine;
+    if (projects.length > 0 && !projects.includes(workspace.project)) return false;
+    if (machines.length > 0 && (!machine || !machines.includes(machine))) return false;
+    return true;
+  });
+}
+
+export function tmuxWorkerRank(worker: TmuxWorkerSummary): number {
+  const state = worker.status.state;
+  const source = worker.status.source;
+  const isRunnerSignal = source === 'hook' || source === 'statusline' || source === 'task-file';
+  const signalScore = isRunnerSignal && !worker.status.stale ? 1000 : 0;
+  const stateScore =
+    state === 'active'
+      ? 500
+      : state === 'waiting'
+        ? 400
+        : state === 'stale'
+          ? 300
+          : state === 'idle'
+            ? 100
+            : 0;
+  const attentionScore = worker.status.requiresAttention ? 800 : 0;
+  const activePaneScore = worker.active ? 20 : 0;
+  return signalScore + attentionScore + stateScore + activePaneScore;
+}
+
+export function tmuxWorkerForSlot(
+  tmuxWorkers: TmuxWorkerSummary[],
+  slot: SlotStatus | undefined,
+): TmuxWorkerSummary | null {
+  if (!slot) return null;
+  const workers = tmuxWorkers.filter(
+    (worker) =>
+      worker.linkedSlotId === slot.slot ||
+      (worker.ref.nodeId === slot.machine && worker.ref.session === slot.slot),
+  );
+  return (
+    workers.sort(
+      (a, b) =>
+        tmuxWorkerRank(b) - tmuxWorkerRank(a) || (b.lastChangedAt ?? 0) - (a.lastChangedAt ?? 0),
+    )[0] ?? null
+  );
+}
+
+export function pinnedSlotWorkerStatus(worker: TmuxWorkerSummary | null): string {
+  if (!worker) return 'unknown';
+  const source = worker.status.source;
+  const state = worker.status.state;
+  const isRunnerSignal = source === 'hook' || source === 'statusline' || source === 'task-file';
+  if (isRunnerSignal && !worker.status.stale && worker.status.confidence !== 'low') {
+    return state ?? 'unknown';
+  }
+  if (source === 'tmux') {
+    if (state === 'active' || state === 'waiting' || state === 'stale') return state;
+    if (state === 'idle') return 'unknown';
+  }
+  return 'unknown';
+}
+
+export function pinnedSlotWorkerColor(status: string): string {
+  if (status === 'needs attention') return '#ffcc00';
+  if (status === 'active') return '#00ff88';
+  if (status === 'waiting') return '#ffcc00';
+  if (status === 'idle') return '#8888a0';
+  if (status === 'stale') return '#f97316';
+  return '#777';
+}
+
+export function pinnedSlotNeedsAttention(worker: TmuxWorkerSummary | null): boolean {
+  return worker?.status.requiresAttention === true;
+}
+
+export function pinnedSlotWorkerTitle(worker: TmuxWorkerSummary | null): string {
+  if (!worker) return 'No retained structured runner signal for this slot';
+  const signal = `${worker.status.source}/${worker.status.confidence}`;
+  const attention = worker.status.requiresAttention
+    ? ` · needs attention (${worker.status.attentionReason ?? 'runner stopped'})`
+    : '';
+  if (worker.status.source === 'tmux') {
+    return `${worker.status.label} · ${signal} · tmux pane detected; no activity signal${attention}`;
+  }
+  if (worker.status.source === 'inferred') {
+    return `${worker.status.label} · ${signal} · inferred, not a runner signal${attention}`;
+  }
+  return `${worker.status.label} · ${signal}${attention}`;
+}
+
+export function pinnedSlotRun(
+  host: AppShellHost,
+  slotId: string,
+  currentRunId?: string | null,
+  slotBusy = false,
+): RunListRow | null {
+  if (currentRunId) {
+    const current = host.runs.find((candidate) => candidate.id === currentRunId);
+    // During a slot's run transition, current_run_id can still point at the
+    // PREVIOUS (terminal) run while the slot is already busy preparing the
+    // next one. Rendering that done run's "complete" pipeline on a busy slot
+    // is misleading, so skip it and fall through to the active-run match.
+    if (current && !(slotBusy && isTerminalRunStatus(current.status))) return current;
+  }
+  if (host.route === 'run') {
+    const selected = host.runs.find(
+      (candidate) => candidate.id === host.runParam && candidate.slotId === slotId,
+    );
+    if (selected) return selected;
+  }
+  return (
+    host.runs.find(
+      (candidate) => candidate.slotId === slotId && hasUnsettledRunExecution(candidate),
+    ) ?? null
+  );
+}
+
+export interface PinnedSlotShortcutView {
+  slotId?: string;
+  runId?: string;
+  slot?: SlotStatus;
+  run: RunListRow | null;
+  selected: boolean;
+  worker: TmuxWorkerSummary | null;
+  displayLabel: string;
+  needsAttention: boolean;
+  workerStatus: string;
+  statusColor: string;
+  machine?: string;
+  href: string;
+  workerTitle: string;
+}
+
+function resolvePinnedSlotHref(
+  slotId: string | undefined,
+  runId: string | undefined,
+  run: RunListRow | null,
+): string {
+  if (runId) {
+    return !run?.reviewWorkspace || run.reviewWorkspace.cleanedAt
+      ? `#run/${encodeURIComponent(runId)}`
+      : `#terminal?run=${encodeURIComponent(runId)}`;
+  }
+  return `#slot/${slotId}${run ? `?runId=${encodeURIComponent(run.id)}` : ''}`;
+}
+
+function resolvePinnedSlotDisplayStatus(
+  runId: string | undefined,
+  run: RunListRow | null,
+  worker: TmuxWorkerSummary | null,
+): { needsAttention: boolean; workerStatus: string; statusColor: string } {
+  const needsAttention =
+    pinnedSlotNeedsAttention(worker) ||
+    Boolean(runId && run?.decisions?.some((decision) => !decision.resolvedAt));
+  const workerStatus = runId
+    ? (run?.status ?? 'unavailable')
+    : needsAttention
+      ? 'needs attention'
+      : pinnedSlotWorkerStatus(worker);
+  const statusColor = needsAttention
+    ? '#ffcc00'
+    : runId && run
+      ? runStatusColor(run.status)
+      : pinnedSlotWorkerColor(workerStatus);
+  return { needsAttention, workerStatus, statusColor };
+}
+
+function isPinnedSlotSelected(
+  host: AppShellHost,
+  slotId: string | undefined,
+  runId: string | undefined,
+  run: RunListRow | null,
+): boolean {
+  return (
+    (host.route === 'slot' && slotId === host.slotParam) ||
+    (host.route === 'terminal' && runId === host.terminalRunParam) ||
+    (host.route === 'run' && Boolean(run) && run?.id === host.runParam)
+  );
+}
+
+export function resolvePinnedSlotShortcutView(
+  host: AppShellHost,
+  pin: PinnedSlotPreference | PinnedRunPreference,
+): PinnedSlotShortcutView {
+  const slotId = 'slotId' in pin ? pin.slotId : undefined;
+  const runId = 'runId' in pin ? pin.runId : undefined;
+  const slot = host.fleetSlots.find((candidate) => candidate.slot === slotId);
+  const run = runId
+    ? (host.runs.find((candidate) => candidate.id === runId) ?? null)
+    : pinnedSlotRun(host, slotId!, slot?.currentRunId, slot?.lifecycle === 'busy');
+  const worker = runId
+    ? (host.tmuxWorkers.find((candidate) => candidate.linkedRunId === runId) ?? null)
+    : tmuxWorkerForSlot(host.tmuxWorkers, slot);
+  const displayLabel =
+    pin.label?.trim() || (runId ? run?.ticketOrPr || `Review ${runId.slice(0, 8)}` : slotId || '');
+  const status = resolvePinnedSlotDisplayStatus(runId, run, worker);
+  return {
+    slotId,
+    runId,
+    slot,
+    run,
+    selected: isPinnedSlotSelected(host, slotId, runId, run),
+    worker,
+    displayLabel,
+    ...status,
+    machine: slot?.machine ?? run?.reviewWorkspace?.machine,
+    href: resolvePinnedSlotHref(slotId, runId, run),
+    workerTitle: pinnedSlotWorkerTitle(worker),
+  };
+}

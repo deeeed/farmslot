@@ -37,34 +37,6 @@
       "lines": 1101,
       "complexity": 18
     },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.parseHash": {
-      "lines": 136,
-      "complexity": 44
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderAccountControl": {
-      "lines": 159,
-      "complexity": 10
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderContent": {
-      "lines": 81,
-      "complexity": 31
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderCopilotOverlay": {
-      "lines": 170,
-      "complexity": 13
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderPairingPanel": {
-      "lines": 354,
-      "complexity": 19
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderPinnedSlotShortcut": {
-      "lines": 119,
-      "complexity": 30
-    },
-    "apps/command-center/ui/src/components/app-shell.ts::FarmApp.renderWorkspace": {
-      "lines": 149,
-      "complexity": 13
-    },
     "apps/command-center/ui/src/components/backlog/backlog-panel.ts::BacklogPanel._renderItemActionButtons": {
       "lines": 90,
       "complexity": 28

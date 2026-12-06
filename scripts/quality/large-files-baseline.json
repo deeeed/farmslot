@@ -28,7 +28,6 @@
     "apps/command-center/scripts/upstream-collectors-proof-fixture.mjs": 967,
     "apps/command-center/ui/src/components/analytics/analytics-panel.ts": 661,
     "apps/command-center/ui/src/components/app-shell-styles.ts": 1396,
-    "apps/command-center/ui/src/components/app-shell.ts": 3457,
     "apps/command-center/ui/src/components/backlog/backlog-panel.ts": 3769,
     "apps/command-center/ui/src/components/chat/chat-panel.ts": 1228,
     "apps/command-center/ui/src/components/chat/copilot-ops-dock.ts": 528,
