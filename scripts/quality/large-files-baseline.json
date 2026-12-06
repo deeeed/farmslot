@@ -207,7 +207,6 @@
     "apps/companion/src/features/settings/components/QuickAsksSettingsSheetBody.tsx": 766,
     "apps/companion/src/features/slot-workspace/SlotWorkspaceScreen.tsx": 525,
     "apps/companion/src/features/slot-workspace/components/SlotInspectorSheet.tsx": 1138,
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx": 3534,
     "apps/companion/src/features/slot-workspace/styles/slot-workspace.styles.ts": 905,
     "apps/companion/src/features/slot-workspace/unified-slot-hud-model.ts": 885,
     "apps/companion/src/features/slot-workspace/use-slot-workspace-controller.ts": 729,

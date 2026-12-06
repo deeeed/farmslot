@@ -1469,42 +1469,6 @@
       "lines": 211,
       "complexity": 15
     },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::ActiveRunWorkspaceCard": {
-      "lines": 613,
-      "complexity": 78
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::HistoryRunCard": {
-      "lines": 140,
-      "complexity": 25
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotCockpitSummary": {
-      "lines": 169,
-      "complexity": 21
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotFamilyContextPanel": {
-      "lines": 171,
-      "complexity": 3
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotRecipeEvidencePanel": {
-      "lines": 167,
-      "complexity": 10
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotRetroFocusPanel": {
-      "lines": 128,
-      "complexity": 8
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotWorkspaceSection": {
-      "lines": 853,
-      "complexity": 37
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::SlotWorkspaceSection.cb:visibleHistory.map": {
-      "lines": 153,
-      "complexity": 4
-    },
-    "apps/companion/src/features/slot-workspace/components/slot-workspace-panels.tsx::WorkspaceGateCard": {
-      "lines": 238,
-      "complexity": 25
-    },
     "apps/companion/src/features/slot-workspace/unified-slot-hud-model.ts::buildUnifiedSlotHudModel": {
       "lines": 197,
       "complexity": 46

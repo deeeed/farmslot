@@ -44,7 +44,7 @@ test('native task surfaces keep one panel for structured and waiting progress', 
     'features/run-detail/RunDetailScreen.tsx',
     'features/decision-workspace/components/DecisionSignalsAndCriteriaSection.tsx',
     'features/family-workspace/components/family-workspace-panels.tsx',
-    'features/slot-workspace/components/slot-workspace-panels.tsx',
+    'features/slot-workspace/components/ActiveRunWorkspaceCard.tsx',
   ]) {
     const content = source(`apps/companion/src/${path}`);
     assert.ok(/<TaskProgressPanel[\s>]/.test(content), `${path} must use TaskProgressPanel`);
