@@ -111,3 +111,36 @@ for (const code of ['AUTH_FORBIDDEN', 'NOT_FOUND', 'RESOURCE_OBSERVATION_UNSUPPO
     }
   });
 }
+
+for (const code of ['NOT_FOUND', 'RUN_NOT_FOUND', 'RESOURCE_NOT_FOUND']) {
+  test(`an observer calling retry() on ${code} starts a fresh request instead of joining the finished refusal`, async () => {
+    const transport = new ResourceCacheConformanceTransport({
+      gatewayUrl: 'ws://read-failure-refusal-retry.invalid/',
+      principalId: 'owner',
+      principalGeneration: 0,
+    });
+    transport.setConnection({ connected: true, id: 1 });
+    const cache = createGatewayResourceCache({ transport });
+    let retried = false;
+    let retryPromise: Promise<unknown> | undefined;
+    const stop = cache.observe(query, (state) => {
+      if (!retried && state.status === 'error' && state.error?.code === code) {
+        retried = true;
+        retryPromise = cache.retry(query);
+      }
+    });
+    try {
+      const first = await transport.nextRead();
+      first.reject(code);
+      const second = await transport.nextRead();
+      assert.equal(transport.requestCount, 2);
+      second.resolve({ value: 'recovered after refusal' });
+      await retryPromise;
+      assert.equal(cache.read(query).status, 'ready');
+      assert.equal(cache.read(query).data?.value, 'recovered after refusal');
+    } finally {
+      stop();
+      await cache.dispose();
+    }
+  });
+}

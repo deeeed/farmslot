@@ -328,5 +328,59 @@
     "literal": ".farmslot",
     "reason": "Standalone npm package (@farmslot/pi-extension) has zero workspace dependencies; directory segment check for repo-local .farmslot/tasks discovery, not Farmslot machine home.",
     "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config/pool-loader.ts",
+    "literal": "./pool-types.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config/pool-validation.ts",
+    "literal": "./pool-types.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config/slot-vars-loader.ts",
+    "literal": "./pool-loader.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config/slot-vars-loader.ts",
+    "literal": "./pool-types.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config/slot-vars-loader.ts",
+    "literal": "./pool-validation.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config.ts",
+    "literal": "./config/pool-loader.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config.ts",
+    "literal": "./config/pool-types.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/config.ts",
+    "literal": "./config/pool-validation.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
+  },
+  {
+    "file": "packages/slot-config/src/hooks.ts",
+    "literal": "./config/pool-types.js",
+    "reason": "Module or schema import specifier, not a farm storage root.",
+    "count": 1
   }
 ]
