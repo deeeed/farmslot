@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
-import type { ResourceQuery, ResourceQueryState } from '@farmslot/protocol/client-cache';
+import type {
+  GatewayResourceCache,
+  ResourceQuery,
+  ResourceQueryState,
+} from '@farmslot/protocol/client-cache';
 
 import {
   getResourceCache,
@@ -9,6 +13,11 @@ import {
 } from '../lib/resource-cache';
 
 const loading: ResourceQueryState<never> = { status: 'loading' };
+
+function peekQuery<T>(cache: GatewayResourceCache, query: ResourceQuery<T>): ResourceQueryState<T> {
+  if (cache.peek) return cache.peek(query) ?? cache.read(query);
+  return cache.read(query);
+}
 
 /** Observe the current owner's shared query, including its saved offline answer. */
 export function useResourceQuery<T>(query: ResourceQuery<T> | undefined): ResourceQueryState<T> {
@@ -25,7 +34,7 @@ export function useResourceQuery<T>(query: ResourceQuery<T> | undefined): Resour
   const snapshot = useCallback(
     () =>
       cache && query && cache === getResourceCache() && workspaceKey === getResourceWorkspaceKey()
-        ? cache.read(query)
+        ? peekQuery(cache, query)
         : loading,
     [cache, query, workspaceKey],
   );
@@ -46,7 +55,7 @@ export function useResourceQueries<T>(
     const empty = queries.map(() => loading);
     const current = () =>
       cache === getResourceCache() && workspaceKey === getResourceWorkspaceKey();
-    let states = cache && current() ? queries.map((query) => cache.read(query)) : empty;
+    let states = cache && current() ? queries.map((query) => peekQuery(cache, query)) : empty;
     return {
       snapshot: () => (current() ? states : empty),
       subscribe(changed: () => void) {

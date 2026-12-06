@@ -12,6 +12,7 @@ import {
 } from '@farmslot/protocol';
 
 import { useViewToggle } from '../../components/view-state';
+import { useSharedClock } from '../../hooks/useSharedClock';
 import { baseStyles } from '../../lib/theme';
 
 import { sourceStyles as styles } from './styles/source-status.styles';
@@ -120,7 +121,6 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
     `source-details:${props.context.target?.scope ?? 'farm'}:${props.context.target?.targetId ?? ''}`,
   );
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState(Date.now());
   const view = snapshot.view;
   useEffect(() => {
     setOpen(false);
@@ -129,12 +129,7 @@ export function SourceStatusSection(props: SourceStatusSectionProps) {
     if (!visible || snapshot.hidden) setOpen(false);
   }, [visible, snapshot.hidden]);
   const saved = visible && Boolean(view) && snapshot.freshness !== 'ready';
-  useEffect(() => {
-    if (!saved) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [saved]);
+  const now = useSharedClock(1_000, saved);
   if (!visible) return <View style={styles.disclosureSlot} />;
   return (
     <View style={styles.disclosureSlot}>

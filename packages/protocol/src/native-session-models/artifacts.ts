@@ -1,5 +1,6 @@
 import type { NativeTimelineEntry } from '../client-cache/index.js';
 import {
+  INTERACTIVE_CARD_FENCE_TAG,
   type InteractiveCardEnvelope,
   type InteractiveCardReceipt,
   type NativeInteractiveCard,
@@ -117,18 +118,24 @@ export function summarizeArtifactCard(card: ConversationArtifactCard): string {
   }
 }
 
+const EMPTY_PARSED_CARDS: readonly {
+  index: number;
+  card: ConversationArtifactCard;
+}[] = [];
+
 const parsedEntryArtifactsCache = new WeakMap<
   NativeTimelineEntry,
   {
     text: string;
-    cards: Array<{
+    cards: readonly {
       index: number;
       card: ConversationArtifactCard;
-    }>;
+    }[];
   }
 >();
 
 function parseEntryCards(entry: NativeTimelineEntry) {
+  if (!entry.text.includes(INTERACTIVE_CARD_FENCE_TAG)) return EMPTY_PARSED_CARDS;
   const cached = parsedEntryArtifactsCache.get(entry);
   if (cached && cached.text === entry.text) return cached.cards;
   const segments = parseInteractiveCards(entry.text);
@@ -139,6 +146,16 @@ function parseEntryCards(entry: NativeTimelineEntry) {
   }
   parsedEntryArtifactsCache.set(entry, { text: entry.text, cards });
   return cards;
+}
+
+/** Lightweight count of interactive card artifacts for header badges without building sheet items. */
+export function countConversationArtifacts(entries: readonly NativeTimelineEntry[]): number {
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.kind !== 'assistant' || !entry.text) continue;
+    count += parseEntryCards(entry).length;
+  }
+  return count;
 }
 
 function isReceiptMap(

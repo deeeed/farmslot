@@ -21,6 +21,7 @@ import type {
 } from '../rpc/worker-session-history.js';
 import type { ResourceChangedPayload } from '../transport/events.js';
 
+import { createDeltaCoalescer, isCoalesceableStreamingDelta } from './delta-coalescer.js';
 import { canonicalResourceJson } from './keys.js';
 import {
   applyToolOutputDelta,
@@ -65,6 +66,8 @@ interface NativeConversationCacheOptions {
   onEnvelope?: (frame: NativeSessionDeltaPayload) => void;
   performance?: PerformanceRecorder;
   afterPaint?: (paint: () => void) => (() => void) | undefined;
+  /** Coalescing window in ms for high-frequency streaming delta notifications. Defaults to 60ms. */
+  deltaNotifyCoalesceMs?: number;
 }
 interface StoredNativeConversation {
   snapshot: NativeConversationSnapshot;
@@ -288,9 +291,14 @@ export function createNativeConversationCache(
   let early: NativeSessionDeltaPayload[] = [];
   let earlyBytes = 0;
   let overflowVersion = 0;
-  const notify = (entry: Entry) => {
-    for (const listener of entry.listeners) listener(entry.state);
-  };
+  const coalescer = createDeltaCoalescer<Entry, NativeConversationState>({
+    coalesceMs: options.deltaNotifyCoalesceMs,
+    metrics,
+    afterPaint: options.afterPaint,
+    isDisposed: () => disposed,
+    isForeground: () => connection().foreground !== false,
+  });
+  const notify = (entry: Entry) => coalescer.notify(entry);
   const entryFor = (target: NativeSessionTargetParams): Entry => {
     const key = nativeConversationStorageId(target);
     let entry = entries.get(key);
@@ -342,6 +350,7 @@ export function createNativeConversationCache(
           .catch((error) => storageFailed(entry, error))
       : Promise.resolve();
   const detach = (entry: Entry) => {
+    coalescer.cancel(entry, true);
     entry.ticket++;
     entry.opening = false;
     for (const cancel of entry.paints) cancel();
@@ -426,34 +435,20 @@ export function createNativeConversationCache(
       subscriptionId: entry.subscriptionId,
     };
     if (envelope) options.onEnvelope?.(envelope);
-    notify(entry);
     if (
       metrics &&
       received !== undefined &&
+      metricEpoch !== undefined &&
       update.kind === 'delta' &&
       update.page.events.some((event) => event.type === 'text.delta') &&
       connection().foreground !== false
     ) {
-      let cancel: (() => void) | undefined;
-      cancel = (options.afterPaint ?? afterForegroundPaint)(() => {
-        if (cancel) entry.paints.delete(cancel);
-        if (
-          !disposed &&
-          entry.listeners.size &&
-          metrics.epoch === metricEpoch &&
-          connection().foreground !== false
-        )
-          metrics.observe(
-            'farmslot_native_text_render_seconds',
-            {
-              method: Methods.NATIVE_SESSION_SUBSCRIBE,
-              cache_source: 'network',
-              action_class: 'interactive-read',
-            },
-            metrics.clock() - received,
-          );
-      });
-      if (cancel) entry.paints.add(cancel);
+      coalescer.recordTextPaint(entry, received, metricEpoch);
+    }
+    if (isCoalesceableStreamingDelta(update, previousState, data.session.state)) {
+      coalescer.schedule(entry);
+    } else {
+      notify(entry);
     }
     if (update.kind === 'reset' || data.session.state !== previousState) void save(entry);
   }
@@ -538,9 +533,11 @@ export function createNativeConversationCache(
       earlyBytes = early.reduce((total, item) => total + bytes(item), 0);
       apply(entry, result, result);
       if (wasOverflow) apply(entry, { kind: 'terminal', reason: 'resync-required' });
-      else
+      else {
         for (const payload of frames)
           if (entry.subscriptionId === result.subscriptionId) apply(entry, payload, payload);
+        coalescer.flush(entry);
+      }
     } catch (error) {
       if (epoch === openedEpoch && entry.ticket === ticket) failure(entry, error);
     } finally {

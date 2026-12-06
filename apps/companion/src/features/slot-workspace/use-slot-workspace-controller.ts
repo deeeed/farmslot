@@ -1,4 +1,4 @@
-import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 import {
@@ -36,13 +36,11 @@ import {
 
 import { useViewChoice } from '../../components/view-state';
 import { observeNativeSlotFrame } from '../../farmslot/run-collections-proof';
-import { useResourceQueries, useResourceQuery } from '../../hooks/useResourceQuery';
+import { useResourceQuery } from '../../hooks/useResourceQuery';
 import { useRunAcceptance } from '../../hooks/useRunAcceptance';
 import {
   artifactsForRecipeRun,
-  artifactUrlForEntry,
   DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-  groupVisualArtifactPairs,
   resolveRecipeRunSelection,
 } from '../../lib/artifact-url';
 import { companionCopilotWorkspaceKey, copilotHandoffRoute } from '../../lib/copilot-handoff';
@@ -53,11 +51,11 @@ import {
   getResourceWorkspaceKey,
 } from '../../lib/resource-cache';
 import { readErrorMessage } from '../../lib/resource-read-status';
+import { useSafeIsFocused } from '../../lib/safe-navigation-focus';
 import { summarizeSlotFamilyContext } from '../../lib/slot-family-context';
 import {
   hasRunWorkspaceDiff,
   selectSlotCompareTarget,
-  selectSlotRecipeArtifactsForPreviewScope,
   selectSlotWorkspaceRunId,
   summarizeSlotWorkspaceGates,
   summarizeSlotWorkspaceRetro,
@@ -91,10 +89,6 @@ import { useFleetStore } from '../../store/fleet';
 import { heldConnectionCurrent } from '../../store/held-connection';
 import { routeParamString } from '../workspace-shared/route-params';
 
-import type {
-  HistoryRecipeEvidenceSummary,
-  HistoryRunVisualEvidenceSummary,
-} from './slot-workspace-model';
 import {
   buildUnifiedSlotHudModel,
   hasDirectWorkerNativeTarget,
@@ -105,6 +99,7 @@ import {
   type SlotWorkspaceViewModePreference,
   type UnifiedSlotBlockedAlert,
 } from './unified-slot-hud-model';
+import { useFocusedRetainedQuery, useSlotHistoryEvidenceQueries } from './use-slot-history-queries';
 import { useSlotLiveScreenshot } from './use-slot-live-screenshot';
 
 const emptyHistory: SlotRunHistoryEntry[] = [];
@@ -140,13 +135,15 @@ export function useSlotWorkspaceController() {
   const id = routeParamString(routeId ?? routeSlotId).trim();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const focused = useIsFocused();
+  const focused = useSafeIsFocused();
   const slot = useFleetStore((s) => s.fleet?.slots.find((sl) => sl.slot === id));
   const client = useConnectionStore((s) => s.client);
   const gatewayUrl = useConnectionStore((s) => s.gatewayUrl);
   const principalId = useConnectionStore((s) => s.principalId);
   const authorityEpoch = useConnectionStore((s) => s.authorityEpoch);
   const artifactAuthHeaders = useConnectionStore((s) => s.activeProfileHttpAuthHeaders);
+  const workspaceKey = getResourceWorkspaceKey();
+  const authorityScope = `${authorityEpoch}:${workspaceKey}`;
   const nativeOwner = useMemo(() => {
     void principalId;
     return getResourceNativeOwnerId();
@@ -171,7 +168,7 @@ export function useSlotWorkspaceController() {
         : undefined,
     [id],
   );
-  const historyObservation = useResourceQuery(historyQuery);
+  const historyObservation = useFocusedRetainedQuery(historyQuery, focused, authorityScope);
   const slotHistory = historyObservation.data?.runs ?? emptyHistory;
   const boundRunId = historyObservation.data
     ? (slotHistory.find((entry) => entry.currentForSlot)?.runId ?? null)
@@ -188,7 +185,7 @@ export function useSlotWorkspaceController() {
         : undefined,
     [workspaceRunId],
   );
-  const runObservation = useResourceQuery(runQuery);
+  const runObservation = useFocusedRetainedQuery(runQuery, focused, authorityScope);
   const currentRun = runObservation.data?.run ?? null;
   const isPinnedHistorical = Boolean(
     requestedRunId &&
@@ -233,8 +230,6 @@ export function useSlotWorkspaceController() {
   const liveCopilotStatus = useResourceQuery(
     observeStandaloneNative ? copilotStatusQuery : undefined,
   );
-  const workspaceKey = getResourceWorkspaceKey();
-  const authorityScope = `${authorityEpoch}:${workspaceKey}`;
   // Pause observation on blur without discarding the last verified standalone session snapshot
   // for this authority, so pushing Full Run or Gate Review never unmounts Chat underneath.
   const retainedNativeRef = useRef<{
@@ -265,7 +260,7 @@ export function useSlotWorkspaceController() {
     const target = taskProgressRequestForRun(currentRun);
     return target ? resourceQuery<TaskProgressResult>(Methods.TASK_PROGRESS, target) : undefined;
   }, [currentRun?.id, currentRun?.slotId, currentRun?.reviewWorkspace?.workspaceId]);
-  const progressObservation = useResourceQuery(progressQuery);
+  const progressObservation = useFocusedRetainedQuery(progressQuery, focused, authorityScope);
   const taskProgress = progressObservation.data ?? null;
   const progressReadError = readErrorMessage(progressObservation, heldConnectionCurrent());
   const taskProgressError = progressReadError
@@ -280,7 +275,7 @@ export function useSlotWorkspaceController() {
         : undefined,
     [workspaceRunId],
   );
-  const recipeObservation = useResourceQuery(recipeQuery);
+  const recipeObservation = useFocusedRetainedQuery(recipeQuery, focused, authorityScope);
   const currentRecipeRuns = recipeObservation.data?.recipeRuns ?? emptyRecipes;
   const currentRecipeRunsLoaded = Boolean(recipeObservation.data);
   const familyQuery = useMemo(
@@ -293,7 +288,7 @@ export function useSlotWorkspaceController() {
         : undefined,
     [currentRun?.familyId, currentRun?.project],
   );
-  const familyObservation = useResourceQuery(familyQuery);
+  const familyObservation = useFocusedRetainedQuery(familyQuery, focused, authorityScope);
   const familySnapshot = familyObservation.data?.snapshot ?? null;
   const selectionScope = JSON.stringify([workspaceKey, id, workspaceRunId, requestedRecipeRunId]);
   const [recipeSelection, setRecipeSelection] = useState<{ scope: string; id: string | null }>();
@@ -307,102 +302,6 @@ export function useSlotWorkspaceController() {
         );
   const setSelectedRecipeRunId = (next: string | null) =>
     setRecipeSelection({ scope: selectionScope, id: next });
-  const historyRecipeRunIds = useMemo(
-    () =>
-      slotHistory
-        .filter((entry) => entry.runId !== workspaceRunId)
-        .slice(0, 5)
-        .map((entry) => entry.runId),
-    [slotHistory, workspaceRunId],
-  );
-  const historyRecipeQueries = useMemo(
-    () =>
-      historyRecipeRunIds.map((runId) =>
-        resourceQuery<RunRecipeRunsForRunResult>(Methods.RUN_RECIPE_RUNS_FOR_RUN, { runId }),
-      ),
-    [historyRecipeRunIds],
-  );
-  const historyRunQueries = useMemo(
-    () =>
-      historyRecipeRunIds.map((runId) => resourceQuery<RunGetResult>(Methods.RUN_GET, { runId })),
-    [historyRecipeRunIds],
-  );
-  const historyRecipes = useResourceQueries(historyRecipeQueries);
-  const historyRuns = useResourceQueries(historyRunQueries);
-  const historyRecipeEvidence = useMemo(
-    () =>
-      Object.fromEntries(
-        historyRecipeRunIds.flatMap((runId, index) => {
-          const recipeRuns = historyRecipes[index]?.data?.recipeRuns;
-          if (!recipeRuns) return [];
-          const target = selectSlotCompareTarget({
-            runArtifacts: [],
-            recipeRuns,
-            selectedRecipeRunId: null,
-          });
-          const summary: HistoryRecipeEvidenceSummary = {
-            artifactCount: recipeRuns.reduce(
-              (sum, group) => sum + artifactsForRecipeRun(group).length,
-              0,
-            ),
-            pairCount: target?.pairCount ?? 0,
-            recipeRunId: target?.recipeRunId ?? null,
-            artifactPath: target?.artifactPath ?? null,
-            primaryPair:
-              groupVisualArtifactPairs(
-                selectSlotRecipeArtifactsForPreviewScope(recipeRuns, null),
-                (artifact) => artifactUrlForEntry(gatewayUrl, runId, artifact),
-              ).pairs[0] ?? null,
-          };
-          return [[runId, summary]];
-        }),
-      ),
-    [gatewayUrl, historyRecipeRunIds, historyRecipes],
-  );
-  const historyRunVisualEvidence = useMemo(
-    () =>
-      Object.fromEntries(
-        historyRecipeRunIds.flatMap((runId, index) => {
-          const run = historyRuns[index]?.data?.run;
-          if (!run) return [];
-          const pairs = groupVisualArtifactPairs(extractRunArtifactManifest(run), (artifact) =>
-            artifactUrlForEntry(gatewayUrl, runId, artifact),
-          ).pairs;
-          const summary: HistoryRunVisualEvidenceSummary = {
-            pairCount: pairs.length,
-            primaryPair: pairs[0] ?? null,
-          };
-          return [[runId, summary]];
-        }),
-      ),
-    [gatewayUrl, historyRecipeRunIds, historyRuns],
-  );
-  const readObservations = [
-    { observation: historyObservation, label: 'slot history' },
-    { observation: runObservation, label: 'slot run' },
-    { observation: progressObservation, label: 'task progress' },
-    { observation: recipeObservation, label: 'slot recipe inventory' },
-    { observation: familyObservation, label: 'family' },
-    ...historyRecipes.map((observation) => ({ observation, label: 'run history evidence' })),
-    ...historyRuns.map((observation) => ({ observation, label: 'history run' })),
-  ];
-  const retryRead = async () => {
-    const cache = getResourceCache();
-    const queries: Array<ResourceQuery<unknown> | undefined> = [
-      historyQuery,
-      runQuery,
-      progressQuery,
-      recipeQuery,
-      familyQuery,
-      ...historyRecipeQueries,
-      ...historyRunQueries,
-    ];
-    await Promise.all(
-      queries
-        .filter((query) => query && cache?.read(query).error)
-        .map((query) => cache?.retry(query!)),
-    );
-  };
   const slotWorkerProgressActive = isSlotWorkerProgressActive(slot);
   const taskProgressTrackingActive = slotWorkerProgressActive || isWorkerProgressActive(currentRun);
   const activeTaskProgress = effectiveTaskProgressForRun(currentRun, taskProgress?.structured);
@@ -411,40 +310,6 @@ export function useSlotWorkspaceController() {
   const fallbackTaskProgress = taskProgressTrackingActive
     ? fallbackTaskProgressSummary(currentRun, slot)
     : null;
-  const frame = useRef({
-    focused,
-    ac4SlotId: id,
-    ac4Slot: slot,
-    ac4ProgressQuery: progressQuery,
-    ac4Progress: progressObservation,
-    ac4RenderedProgress: shouldShowTaskProgress ? activeTaskProgress : undefined,
-    ac4ProgressShown: shouldShowTaskProgress,
-    run: currentRun,
-    recipes: recipeObservation,
-    history: historyObservation,
-    historyRecipes,
-    historyRuns,
-    historyRunIds: historyRecipeRunIds,
-  });
-  frame.current = {
-    focused,
-    ac4SlotId: id,
-    ac4Slot: slot,
-    ac4ProgressQuery: progressQuery,
-    ac4Progress: progressObservation,
-    ac4RenderedProgress: shouldShowTaskProgress ? activeTaskProgress : undefined,
-    ac4ProgressShown: shouldShowTaskProgress,
-    run: currentRun,
-    recipes: recipeObservation,
-    history: historyObservation,
-    historyRecipes,
-    historyRuns,
-    historyRunIds: historyRecipeRunIds,
-  };
-  useEffect(() => {
-    if (__DEV__ && workspaceRunId)
-      return observeNativeSlotFrame('slot', workspaceRunId, () => frame.current);
-  }, [workspaceRunId]);
   const [navLayout, setNavLayout] = useState<WorkspaceStickyNavLayout | null>(null);
   const [stickyNavVisible, setStickyNavVisibleState] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -642,6 +507,82 @@ export function useSlotWorkspaceController() {
     openedArtifactRef.current = requestedArtifactPath;
     setInspectorState({ open: true, tab: 'slot-controls' });
   }, [requestedArtifactPath]);
+
+  // Defer the 10 historical run/recipe queries until the inspector's Slot tab is actually visible.
+  const {
+    historyRecipeRunIds,
+    historyRecipeQueries,
+    historyRunQueries,
+    historyRecipes,
+    historyRuns,
+    historyRecipeEvidence,
+    historyRunVisualEvidence,
+  } = useSlotHistoryEvidenceQueries({
+    enabled: focused && inspectorState.open && inspectorState.tab === 'slot-controls',
+    slotHistory,
+    workspaceRunId,
+    gatewayUrl,
+  });
+  const readObservations = [
+    { observation: historyObservation, label: 'slot history' },
+    { observation: runObservation, label: 'slot run' },
+    { observation: progressObservation, label: 'task progress' },
+    { observation: recipeObservation, label: 'slot recipe inventory' },
+    { observation: familyObservation, label: 'family' },
+    ...historyRecipes.map((observation) => ({ observation, label: 'run history evidence' })),
+    ...historyRuns.map((observation) => ({ observation, label: 'history run' })),
+  ];
+  const retryRead = async () => {
+    const cache = getResourceCache();
+    const queries: Array<ResourceQuery<unknown> | undefined> = [
+      historyQuery,
+      runQuery,
+      progressQuery,
+      recipeQuery,
+      familyQuery,
+      ...historyRecipeQueries,
+      ...historyRunQueries,
+    ];
+    await Promise.all(
+      queries
+        .filter((query) => query && (cache?.peek ? cache.peek(query) : cache?.read(query))?.error)
+        .map((query) => cache?.retry(query!)),
+    );
+  };
+  const frame = useRef({
+    focused,
+    ac4SlotId: id,
+    ac4Slot: slot,
+    ac4ProgressQuery: progressQuery,
+    ac4Progress: progressObservation,
+    ac4RenderedProgress: shouldShowTaskProgress ? activeTaskProgress : undefined,
+    ac4ProgressShown: shouldShowTaskProgress,
+    run: currentRun,
+    recipes: recipeObservation,
+    history: historyObservation,
+    historyRecipes,
+    historyRuns,
+    historyRunIds: historyRecipeRunIds,
+  });
+  frame.current = {
+    focused,
+    ac4SlotId: id,
+    ac4Slot: slot,
+    ac4ProgressQuery: progressQuery,
+    ac4Progress: progressObservation,
+    ac4RenderedProgress: shouldShowTaskProgress ? activeTaskProgress : undefined,
+    ac4ProgressShown: shouldShowTaskProgress,
+    run: currentRun,
+    recipes: recipeObservation,
+    history: historyObservation,
+    historyRecipes,
+    historyRuns,
+    historyRunIds: historyRecipeRunIds,
+  };
+  useEffect(() => {
+    if (__DEV__ && workspaceRunId)
+      return observeNativeSlotFrame('slot', workspaceRunId, () => frame.current);
+  }, [workspaceRunId]);
 
   const openInspector = useCallback(
     (tab?: SlotInspectorTab) => {

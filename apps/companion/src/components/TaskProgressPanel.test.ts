@@ -49,6 +49,7 @@ function renderer() {
     },
     '@farmslot/protocol': { viewToggleField },
     '@farmslot/review-dispatch': { checklistStepDetailKey },
+    '../hooks/useSharedClock': { useSharedClock: () => Date.now() },
     '../lib/task-progress': {},
     '../lib/task-progress-view': { taskStepStatusColor: () => '#aaa' },
     '../lib/theme': { colors: {}, fonts: {}, radii: {}, spacing: {} },

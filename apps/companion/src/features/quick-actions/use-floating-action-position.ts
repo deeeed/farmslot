@@ -1,17 +1,64 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, PanResponder, useWindowDimensions } from 'react-native';
+import { Keyboard, useWindowDimensions } from 'react-native';
+import { Gesture } from 'react-native-gesture-handler';
+import { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SIZE = 48;
 const MARGIN = 12;
 const POSITION_KEY = '@farmslot:copilotFabPosition';
-interface Point {
+
+export interface FloatingActionPoint {
   x: number;
   y: number;
 }
 
-function storedPosition(raw: string): Point | null {
+export interface FloatingActionBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export function computeFloatingBounds(input: {
+  width: number;
+  height: number;
+  insets: { top: number; right: number; bottom: number; left: number };
+  keyboardTop: number;
+  tabRoute: boolean;
+  composerHeight: number;
+}): FloatingActionBounds {
+  const minX = MARGIN + input.insets.left;
+  const minY = MARGIN + input.insets.top;
+  return {
+    minX,
+    maxX: Math.max(minX, input.width - input.insets.right - MARGIN - SIZE),
+    minY,
+    maxY: Math.max(
+      minY,
+      Math.min(input.height, input.keyboardTop) -
+        input.insets.bottom -
+        MARGIN -
+        (input.tabRoute ? 76 : 96) -
+        input.composerHeight -
+        SIZE,
+    ),
+  };
+}
+
+export function clampFloatingPoint(
+  point: FloatingActionPoint,
+  bounds: FloatingActionBounds,
+): FloatingActionPoint {
+  'worklet';
+  return {
+    x: Math.min(bounds.maxX, Math.max(bounds.minX, point.x)),
+    y: Math.min(bounds.maxY, Math.max(bounds.minY, point.y)),
+  };
+}
+
+function storedPosition(raw: string): FloatingActionPoint | null {
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -35,45 +82,62 @@ export function useFloatingActionPosition(pathname: string, composerHeight = 0) 
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [keyboardTop, setKeyboardTop] = useState(Number.POSITIVE_INFINITY);
-  const [position, setPosition] = useState<Point | null>(null);
-  const positionRef = useRef<Point | null>(null);
-  const dragStart = useRef<Point>({ x: 0, y: 0 });
+  const [position, setPosition] = useState<FloatingActionPoint | null>(null);
   const persistenceError = useRef<string | null>(null);
   const loadedPosition = useRef(false);
   const tabRoute =
     /^\/(runs|fleet|prs|inbox|settings|advanced|backlog|roadmap|copilot|workers)(\/|$)/.test(
       pathname,
     );
-  const clamp = useCallback(
-    (point: Point): Point => {
-      const minX = MARGIN + insets.left;
-      const minY = MARGIN + insets.top;
-      return {
-        x: Math.min(Math.max(minX, width - insets.right - MARGIN - SIZE), Math.max(minX, point.x)),
-        y: Math.min(
-          Math.max(
-            minY,
-            Math.min(height, keyboardTop) -
-              insets.bottom -
-              MARGIN -
-              (tabRoute ? 76 : 96) -
-              composerHeight -
-              SIZE,
-          ),
-          Math.max(minY, point.y),
-        ),
-      };
-    },
+
+  const bounds = useMemo(
+    () =>
+      computeFloatingBounds({
+        width,
+        height,
+        insets,
+        keyboardTop,
+        tabRoute,
+        composerHeight,
+      }),
     [composerHeight, height, insets, keyboardTop, tabRoute, width],
+  );
+  const clamp = useCallback(
+    (point: FloatingActionPoint): FloatingActionPoint => clampFloatingPoint(point, bounds),
+    [bounds],
   );
   const defaultPosition = useMemo(() => clamp({ x: width, y: height }), [clamp, height, width]);
   const current = position ?? defaultPosition;
+
+  const translateX = useSharedValue(current.x);
+  const translateY = useSharedValue(current.y);
+  const startX = useSharedValue(current.x);
+  const startY = useSharedValue(current.y);
+  const dragging = useSharedValue(false);
+  const committed = useSharedValue(false);
+  const minX = useSharedValue(bounds.minX);
+  const maxX = useSharedValue(bounds.maxX);
+  const minY = useSharedValue(bounds.minY);
+  const maxY = useSharedValue(bounds.maxY);
+
   useEffect(() => {
-    positionRef.current = current;
-  }, [current]);
+    minX.value = bounds.minX;
+    maxX.value = bounds.maxX;
+    minY.value = bounds.minY;
+    maxY.value = bounds.maxY;
+  }, [bounds.maxX, bounds.maxY, bounds.minX, bounds.minY, maxX, maxY, minX, minY]);
+
   useEffect(() => {
     setPosition((point) => (point ? clamp(point) : point));
   }, [clamp]);
+
+  useEffect(() => {
+    if (!dragging.value) {
+      translateX.value = current.x;
+      translateY.value = current.y;
+    }
+  }, [current.x, current.y, dragging, translateX, translateY]);
+
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', (event) =>
       setKeyboardTop(event.endCoordinates.screenY),
@@ -86,6 +150,7 @@ export function useFloatingActionPosition(pathname: string, composerHeight = 0) 
       hide.remove();
     };
   }, []);
+
   useEffect(() => {
     if (loadedPosition.current) return;
     loadedPosition.current = true;
@@ -105,7 +170,8 @@ export function useFloatingActionPosition(pathname: string, composerHeight = 0) 
       disposed = true;
     };
   }, [clamp]);
-  const persist = useCallback((point: Point) => {
+
+  const persist = useCallback((point: FloatingActionPoint) => {
     AsyncStorage.setItem(POSITION_KEY, JSON.stringify(point)).then(
       () => {
         persistenceError.current = null;
@@ -116,31 +182,77 @@ export function useFloatingActionPosition(pathname: string, composerHeight = 0) 
       },
     );
   }, []);
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dx) > 5 || Math.abs(gesture.dy) > 5,
-        onPanResponderGrant: () => {
-          dragStart.current = positionRef.current ?? defaultPosition;
-        },
-        onPanResponderMove: (_event, gesture) =>
-          setPosition(
-            clamp({ x: dragStart.current.x + gesture.dx, y: dragStart.current.y + gesture.dy }),
-          ),
-        onPanResponderRelease: () => {
-          const point = clamp(positionRef.current ?? defaultPosition);
-          setPosition(point);
-          persist(point);
-        },
-        onPanResponderTerminate: () => {
-          const point = clamp(positionRef.current ?? defaultPosition);
-          setPosition(point);
-          persist(point);
-        },
-      }),
-    [clamp, defaultPosition, persist],
+
+  const commitPosition = useCallback(
+    (x: number, y: number) => {
+      const point = clamp({ x, y });
+      setPosition(point);
+      persist(point);
+    },
+    [clamp, persist],
   );
-  return { panHandlers: pan.panHandlers, style: { left: current.x, top: current.y } };
+
+  // Drag stays 100% on the UI thread via shared values; JS state & AsyncStorage update only on release.
+  const panGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(6)
+        .onStart(() => {
+          'worklet';
+          dragging.value = true;
+          committed.value = false;
+          startX.value = translateX.value;
+          startY.value = translateY.value;
+        })
+        .onUpdate((event) => {
+          'worklet';
+          translateX.value = Math.min(
+            maxX.value,
+            Math.max(minX.value, startX.value + event.translationX),
+          );
+          translateY.value = Math.min(
+            maxY.value,
+            Math.max(minY.value, startY.value + event.translationY),
+          );
+        })
+        .onEnd(() => {
+          'worklet';
+          const finalX = Math.min(maxX.value, Math.max(minX.value, translateX.value));
+          const finalY = Math.min(maxY.value, Math.max(minY.value, translateY.value));
+          translateX.value = finalX;
+          translateY.value = finalY;
+          committed.value = true;
+          runOnJS(commitPosition)(finalX, finalY);
+        })
+        .onFinalize(() => {
+          'worklet';
+          if (dragging.value && !committed.value) {
+            const finalX = Math.min(maxX.value, Math.max(minX.value, translateX.value));
+            const finalY = Math.min(maxY.value, Math.max(minY.value, translateY.value));
+            translateX.value = finalX;
+            translateY.value = finalY;
+            runOnJS(commitPosition)(finalX, finalY);
+          }
+          dragging.value = false;
+        }),
+    [
+      commitPosition,
+      committed,
+      dragging,
+      maxX,
+      maxY,
+      minX,
+      minY,
+      startX,
+      startY,
+      translateX,
+      translateY,
+    ],
+  );
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }, { translateY: translateY.value }],
+  }));
+
+  return { panGesture, animatedStyle };
 }

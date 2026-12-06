@@ -602,6 +602,7 @@ test('stream paint metrics measure committed text and cancel work when the last 
     () => connection,
     {
       performance: metrics,
+      deltaNotifyCoalesceMs: 0,
       afterPaint(paint) {
         paints.add(paint);
         return () => {
@@ -1255,4 +1256,150 @@ test('reduceNativeConversation preserves structured initial tool output when too
     }),
   );
   assert.equal(snapshot.events[1].tool?.output, 'checking\ndone\n');
+});
+
+test('createNativeConversationCache coalesces streaming delta notifications and flushes immediately on turn/terminal transitions', async (t) => {
+  const { PerformanceRecorder } = await import('../src/performance/recorder.js');
+  t.mock.timers.enable({ apis: ['setTimeout'], now: 1_000 });
+  let clock = 0;
+  const metrics = new PerformanceRecorder('companion', { clock: () => clock });
+  const paints = new Set<() => void>();
+  const connection: ResourceCacheConnection = {
+    id: 1,
+    connected: true,
+    authMode: 'token',
+    scope: { gatewayUrl: 'ws://coalesce-test' },
+    capabilities: {
+      conversationStreaming: 1,
+      httpBearerAuth: true,
+      voiceInstructionFormatting: true,
+    },
+  };
+  let receive!: (payload: NativeSessionDeltaPayload) => void;
+  const controller = createNativeConversationCache(
+    {
+      subscribe: async () => ({ ...initial, subscriptionId: 'subscription' }),
+      unsubscribe: async () => undefined,
+      onDelta(listener) {
+        receive = listener;
+        return () => undefined;
+      },
+    },
+    { load: async () => undefined, save: async () => undefined, forget: async () => undefined },
+    () => connection,
+    {
+      deltaNotifyCoalesceMs: 60,
+      performance: metrics,
+      afterPaint(paint) {
+        paints.add(paint);
+        return () => {
+          paints.delete(paint);
+        };
+      },
+    },
+  );
+
+  const notifications: NativeConversationState[] = [];
+  const stop = controller.api.observe(target, (state) => notifications.push(state));
+  await settle();
+  notifications.length = 0;
+  paints.clear();
+
+  // Burst of text.delta frames reduces synchronously in state, but coalesces listener notifications
+  // and defers arming the paint probe until the coalesced delivery actually reaches observers.
+  clock = 0.01;
+  receive(delta(1, 'Hel'));
+  clock = 0.025;
+  receive(delta(2, 'lo '));
+  clock = 0.04;
+  receive(delta(3, 'world'));
+  assert.equal(notifications.length, 0, 'deltas within coalescing window defer listener notify');
+  assert.equal(paints.size, 0, 'paint probe waits until coalesced notify delivers to observers');
+  assert.equal(
+    controller.api.read(target).data?.events[0]?.text,
+    'Hello world',
+    'read() reflects synchronous reduction immediately',
+  );
+
+  clock = 0.07;
+  t.mock.timers.tick(60);
+  assert.equal(notifications.length, 1, 'trailing timer delivers one coalesced notification');
+  assert.equal(notifications[0]?.data?.events[0]?.text, 'Hello world');
+  assert.equal(paints.size, 1, 'paint probe arms when coalesced delta is delivered');
+  clock = 0.086;
+  for (const paint of [...paints]) {
+    paints.delete(paint);
+    paint();
+  }
+  const renderMetric = metrics
+    .snapshot()
+    .histograms.find((row) => row.name === 'farmslot_native_text_render_seconds');
+  assert.equal(renderMetric?.count, 1);
+  assert.ok(
+    Math.abs((renderMetric?.max ?? 0) - 0.076) < 1e-6,
+    'render metric includes coalescing wait plus paint time from earliest unrendered delta',
+  );
+
+  // Non-delta event (turn.completed) flushes any pending delta immediately without waiting 60ms.
+  receive(delta(4, '!'));
+  assert.equal(notifications.length, 1);
+  receive({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence: 5 },
+    page: {
+      cursor: 5,
+      session: { ...page.session, state: 'idle' },
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 5,
+          at: '2026-11-07T00:00:01Z',
+          type: 'turn.completed',
+          commandId: 'command',
+          status: 'completed',
+        },
+      ],
+    },
+  });
+  assert.equal(notifications.length, 2, 'status/turn completion flushes immediately');
+  assert.equal(notifications[1]?.data?.events[0]?.text, 'Hello world!');
+  assert.equal(notifications[1]?.data?.session.state, 'idle');
+
+  // Advancing timer after immediate flush does not fire a duplicate notification.
+  t.mock.timers.tick(120);
+  assert.equal(notifications.length, 2);
+
+  // Terminal frame cancels any pending delta timer and flushes immediately.
+  receive({
+    subscriptionId: 'subscription',
+    kind: 'delta',
+    cursor: { ...cursor, sequence: 6 },
+    page: {
+      cursor: 6,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 6,
+          at: '2026-11-07T00:00:02Z',
+          type: 'thinking.delta',
+          text: 'pondering',
+          commandId: 'command',
+        },
+      ],
+    },
+  });
+  assert.equal(notifications.length, 2);
+  receive({ kind: 'terminal', reason: 'access-denied', subscriptionId: 'subscription' });
+  assert.ok(notifications.length >= 3, 'terminal frame delivers immediately');
+  assert.equal(notifications.at(-1)?.error?.code, 'AUTH_FORBIDDEN');
+
+  const countAfterTerminal = notifications.length;
+  t.mock.timers.tick(120);
+  assert.equal(notifications.length, countAfterTerminal);
+
+  stop();
+  await controller.dispose(false);
 });

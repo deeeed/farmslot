@@ -4,7 +4,6 @@ import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } 
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
@@ -37,7 +36,6 @@ import {
   nativeFollowLabel,
   nativeFollowScrolled,
   nativePlanOpen,
-  nativeTimeline,
   nativeWatchTools,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
@@ -49,6 +47,7 @@ import type { ArtifactHttpHeaders } from '../../lib/artifact-url';
 import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
 import {
   type ConversationArtifactItem,
+  countConversationArtifacts,
   extractConversationArtifacts,
 } from '../../lib/native-artifacts';
 import { resolveNativeComposerState } from '../../lib/native-composer';
@@ -91,21 +90,11 @@ import {
 } from '../../lib/universal-visual-feedback';
 import { useQuickAsksStore } from '../../store/quick-asks';
 import type { SlotLiveScreenshotBridge } from '../slot-workspace/use-slot-live-screenshot';
-import {
-  ImageAnnotatorModal,
-  type ImageAnnotatorModalResult,
-} from '../visual-review/components/ImageAnnotatorModal';
+import type { ImageAnnotatorModalResult } from '../visual-review/components/ImageAnnotatorModal';
 
-import { LiveScreenCaptureSheet } from './components/LiveScreenCaptureSheet';
-import { NativeArtifactsSheet } from './components/NativeArtifactsSheet';
-import {
-  NativeAttachmentPickerModal,
-  NativeAttachmentPreviewStrip,
-} from './components/NativeAttachmentBar';
-import {
-  NativeContextFillPill,
-  NativeContextMeterSheet,
-} from './components/NativeContextMeterSheet';
+import { NativeAttachmentPreviewStrip } from './components/NativeAttachmentBar';
+import { NativeContextFillPill } from './components/NativeContextMeterSheet';
+import { NativeConversationModals } from './components/NativeConversationModals';
 import { NativeJumpLatestPill } from './components/NativeJumpLatestPill';
 import { NativeLiveActivityPill } from './components/NativeLiveActivityPill';
 import { NativeProfilePicker } from './components/NativeProfilePicker';
@@ -253,13 +242,16 @@ export function NativeConversationScreen({
   // The view state reads a new object each render; its content is what changes the list.
   const foldChoices = JSON.stringify(foldOpen);
   const pendingCommandId = vm.pendingText !== undefined ? vm.pending?.commandId : undefined;
+  const artifactCount = useMemo(() => countConversationArtifacts(vm.entries), [vm.entries]);
   const artifacts = useMemo(
     () =>
-      extractConversationArtifacts(vm.entries, {
-        sessionScope: cardSessionScope,
-        cardReceipts: vm.cardReceipts,
-      }),
-    [vm.entries, cardSessionScope, vm.cardReceipts],
+      artifactsOpen
+        ? extractConversationArtifacts(vm.entries, {
+            sessionScope: cardSessionScope,
+            cardReceipts: vm.cardReceipts,
+          })
+        : [],
+    [artifactsOpen, vm.entries, cardSessionScope, vm.cardReceipts],
   );
   const retainedContextFill = useRef<{ scope: string; metrics: NativeContextFillMetrics } | null>(
     null,
@@ -399,131 +391,79 @@ export function NativeConversationScreen({
   const generation = vm.session?.generation;
   const canAnswer = !!vm.session?.capabilities.questions;
   const canApprove = !!vm.session?.capabilities.approvals;
-  const renderItem = useCallback(
-    ({ item }: ListRenderItemInfo<NativeTranscriptItem>) => {
-      switch (item.kind) {
-        case 'quiet-turn':
-          return (
-            <NativeQuietTurnCard
-              turnKey={item.turnKey}
-              label={item.label}
-              streaming={item.streaming}
-              open={expandedQuietTurns.has(item.turnKey)}
-              onToggle={toggleQuietTurn}
-            />
-          );
-        case 'work':
-          return (
-            <NativeWorkCard
-              foldKey={item.key}
-              label={workFoldLabels.get(item.key) ?? item.label}
-              open={openFolds.has(item.key)}
-              onToggle={toggleFold}
-            />
-          );
-        case 'entry': {
-          const implement = item.key === vm.implementKey;
-          const thinkingStreaming = streamingThinkingKeys.has(item.key);
-          return (
-            <NativeTimelineCard
-              entry={item.entry}
-              onDisclosure={disclose}
-              planOpen={nativePlanOpen(item, watchedTools.current)}
-              thinkingStreaming={thinkingStreaming}
-              thinkingOpen={resolveThinkingOpenForMode(
-                item.key,
-                thinkingStreaming,
-                thinkingOverrides,
-                displayMode,
-              )}
-              onToggleThinking={toggleThinking}
-              toolLive={liveToolKeys.has(item.key)}
-              defaultToolExpanded={displayMode === 'verbose'}
-              turnUsage={turnUsageByEntryKey.get(item.key)}
-              implementing={implement && vm.implementing}
-              onImplement={implement ? implementPlan : undefined}
-              workspace={vm.workspace}
-              turnDiffs={vm.turnDiffs}
-              attachmentPreviewUris={vm.sentAttachmentPreviews}
-              supersededCard={supersededCardKeys.has(item.key)}
-              canSubmitCard={vm.canSendInput}
-              cardSessionScope={cardSessionScope}
-              cardReceipts={vm.cardReceipts}
-              onSubmitCard={submitCard}
-              onDismissCard={dismissCard}
-              onNavigateCard={onNavigateCard}
-              onOpenMediaItem={onOpenMediaItem}
-              gatewayUrl={gatewayUrl}
-              artifactAuthHeaders={artifactAuthHeaders}
-            />
-          );
-        }
-        case 'pending':
-          return (
-            <NativePendingMessageCard
-              // Keyed: a recycled cell never keeps another message's state.
-              key={item.commandId}
-              text={vm.pendingText ?? ''}
-              attachments={vm.pendingAttachments}
-              attachmentPreviewUris={vm.sentAttachmentPreviews}
-              delivery={delivery}
-              onDisclosure={disclose}
-              steer={
-                vm.canSteerQueued
-                  ? {
-                      disabled: !vm.writable || vm.busy,
-                      onPress: () => void latest.current.actions.stop(),
-                    }
-                  : undefined
-              }
-              edit={
-                vm.canEdit
-                  ? {
-                      disabled: !vm.writable || vm.busy,
-                      onPress: () => void latest.current.actions.edit(),
-                    }
-                  : undefined
-              }
-            />
-          );
-        case 'request':
-          return (
-            <NativeRequestCard
-              // Keyed: its answers in progress belong to this request only.
-              key={nativeTranscriptItemKey(item)}
-              event={item.event}
-              attempted={vm.responses.includes(item.event.request?.id ?? '')}
-              disabled={
-                !vm.writable ||
-                vm.busy ||
-                item.event.generation !== generation ||
-                (item.event.type === 'question.requested' ? !canAnswer : !canApprove)
-              }
-              respond={(id, response) => void latest.current.actions.respond(id, response)}
-            />
-          );
-      }
-    },
-    [
-      openFolds,
+  const workFoldLabelsSignature = useMemo(
+    () =>
+      workFoldLabels.size === 0
+        ? ''
+        : [...workFoldLabels].map(([key, label]) => `${key}:${label}`).join('|'),
+    [workFoldLabels],
+  );
+  const streamingThinkingSignature = useMemo(
+    () => (streamingThinkingKeys.size === 0 ? '' : [...streamingThinkingKeys].join(',')),
+    [streamingThinkingKeys],
+  );
+  const liveToolsSignature = useMemo(
+    () => (liveToolKeys.size === 0 ? '' : [...liveToolKeys].join(',')),
+    [liveToolKeys],
+  );
+  const turnUsageSignature = useMemo(
+    () =>
+      turnUsageByEntryKey.size === 0
+        ? ''
+        : [...turnUsageByEntryKey].map(([key, label]) => `${key}:${label}`).join('|'),
+    [turnUsageByEntryKey],
+  );
+  const supersededCardsSignature = useMemo(
+    () => (supersededCardKeys.size === 0 ? '' : [...supersededCardKeys].join(',')),
+    [supersededCardKeys],
+  );
+  const listExtraData = useMemo(
+    () => ({
+      foldChoices,
       expandedQuietTurns,
-      toggleQuietTurn,
       displayMode,
-      workFoldLabels,
-      streamingThinkingKeys,
-      liveToolKeys,
+      workFoldLabelsSignature,
+      streamingThinkingSignature,
+      liveToolsSignature,
       thinkingOverrides,
-      toggleThinking,
-      turnUsageByEntryKey,
-      supersededCardKeys,
+      turnUsageSignature,
+      supersededCardsSignature,
       cardSessionScope,
-      vm.cardReceipts,
-      submitCard,
-      dismissCard,
+      cardReceipts: vm.cardReceipts,
+      canSendInput: vm.canSendInput,
+      implementKey: vm.implementKey,
+      implementing: vm.implementing,
+      workspace: vm.workspace,
+      turnDiffs: vm.turnDiffs,
+      sentAttachmentPreviews: vm.sentAttachmentPreviews,
+      pendingText: vm.pendingText,
+      pendingAttachments: vm.pendingAttachments,
+      delivery,
+      canSteerQueued: vm.canSteerQueued,
+      canEdit: vm.canEdit,
+      writable: vm.writable,
+      busy: vm.busy,
+      responses: vm.responses,
+      generation,
+      canAnswer,
+      canApprove,
       onNavigateCard,
       onOpenMediaItem,
       gatewayUrl,
       artifactAuthHeaders,
+    }),
+    [
+      foldChoices,
+      expandedQuietTurns,
+      displayMode,
+      workFoldLabelsSignature,
+      streamingThinkingSignature,
+      liveToolsSignature,
+      thinkingOverrides,
+      turnUsageSignature,
+      supersededCardsSignature,
+      cardSessionScope,
+      vm.cardReceipts,
       vm.canSendInput,
       vm.implementKey,
       vm.implementing,
@@ -541,7 +481,159 @@ export function NativeConversationScreen({
       generation,
       canAnswer,
       canApprove,
+      onNavigateCard,
+      onOpenMediaItem,
+      gatewayUrl,
+      artifactAuthHeaders,
     ],
+  );
+  // Keep renderItem referentially stable across streaming tokens by reading fast-changing
+  // lookup maps from a ref while signaling genuine cell-level state changes via listExtraData.
+  const renderState = {
+    openFolds,
+    expandedQuietTurns,
+    displayMode,
+    workFoldLabels,
+    streamingThinkingKeys,
+    liveToolKeys,
+    thinkingOverrides,
+    turnUsageByEntryKey,
+    supersededCardKeys,
+    cardSessionScope,
+    cardReceipts: vm.cardReceipts,
+    canSendInput: vm.canSendInput,
+    implementKey: vm.implementKey,
+    implementing: vm.implementing,
+    workspace: vm.workspace,
+    turnDiffs: vm.turnDiffs,
+    sentAttachmentPreviews: vm.sentAttachmentPreviews,
+    pendingText: vm.pendingText,
+    pendingAttachments: vm.pendingAttachments,
+    delivery,
+    canSteerQueued: vm.canSteerQueued,
+    canEdit: vm.canEdit,
+    writable: vm.writable,
+    busy: vm.busy,
+    responses: vm.responses,
+    generation,
+    canAnswer,
+    canApprove,
+    onNavigateCard,
+    onOpenMediaItem,
+    gatewayUrl,
+    artifactAuthHeaders,
+  };
+  const renderStateRef = useRef(renderState);
+  renderStateRef.current = renderState;
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<NativeTranscriptItem>) => {
+      const current = renderStateRef.current;
+      switch (item.kind) {
+        case 'quiet-turn':
+          return (
+            <NativeQuietTurnCard
+              turnKey={item.turnKey}
+              label={item.label}
+              streaming={item.streaming}
+              open={current.expandedQuietTurns.has(item.turnKey)}
+              onToggle={toggleQuietTurn}
+            />
+          );
+        case 'work':
+          return (
+            <NativeWorkCard
+              foldKey={item.key}
+              label={current.workFoldLabels.get(item.key) ?? item.label}
+              open={current.openFolds.has(item.key)}
+              onToggle={toggleFold}
+            />
+          );
+        case 'entry': {
+          const implement = item.key === current.implementKey;
+          const thinkingStreaming = current.streamingThinkingKeys.has(item.key);
+          return (
+            <NativeTimelineCard
+              entry={item.entry}
+              onDisclosure={disclose}
+              planOpen={nativePlanOpen(item, watchedTools.current)}
+              thinkingStreaming={thinkingStreaming}
+              thinkingOpen={resolveThinkingOpenForMode(
+                item.key,
+                thinkingStreaming,
+                current.thinkingOverrides,
+                current.displayMode,
+              )}
+              onToggleThinking={toggleThinking}
+              toolLive={current.liveToolKeys.has(item.key)}
+              defaultToolExpanded={current.displayMode === 'verbose'}
+              turnUsage={current.turnUsageByEntryKey.get(item.key)}
+              implementing={implement && current.implementing}
+              onImplement={implement ? implementPlan : undefined}
+              workspace={current.workspace}
+              turnDiffs={current.turnDiffs}
+              attachmentPreviewUris={current.sentAttachmentPreviews}
+              supersededCard={current.supersededCardKeys.has(item.key)}
+              canSubmitCard={current.canSendInput}
+              cardSessionScope={current.cardSessionScope}
+              cardReceipts={current.cardReceipts}
+              onSubmitCard={submitCard}
+              onDismissCard={dismissCard}
+              onNavigateCard={current.onNavigateCard}
+              onOpenMediaItem={current.onOpenMediaItem}
+              gatewayUrl={current.gatewayUrl}
+              artifactAuthHeaders={current.artifactAuthHeaders}
+            />
+          );
+        }
+        case 'pending':
+          return (
+            <NativePendingMessageCard
+              // Keyed: a recycled cell never keeps another message's state.
+              key={item.commandId}
+              text={current.pendingText ?? ''}
+              attachments={current.pendingAttachments}
+              attachmentPreviewUris={current.sentAttachmentPreviews}
+              delivery={current.delivery}
+              onDisclosure={disclose}
+              steer={
+                current.canSteerQueued
+                  ? {
+                      disabled: !current.writable || current.busy,
+                      onPress: () => void latest.current.actions.stop(),
+                    }
+                  : undefined
+              }
+              edit={
+                current.canEdit
+                  ? {
+                      disabled: !current.writable || current.busy,
+                      onPress: () => void latest.current.actions.edit(),
+                    }
+                  : undefined
+              }
+            />
+          );
+        case 'request':
+          return (
+            <NativeRequestCard
+              // Keyed: its answers in progress belong to this request only.
+              key={nativeTranscriptItemKey(item)}
+              event={item.event}
+              attempted={current.responses.includes(item.event.request?.id ?? '')}
+              disabled={
+                !current.writable ||
+                current.busy ||
+                item.event.generation !== current.generation ||
+                (item.event.type === 'question.requested'
+                  ? !current.canAnswer
+                  : !current.canApprove)
+              }
+              respond={(id, response) => void latest.current.actions.respond(id, response)}
+            />
+          );
+      }
+    },
+    [disclose, dismissCard, implementPlan, submitCard, toggleFold, toggleQuietTurn, toggleThinking],
   );
   const jumpLabel = selected ? nativeFollowLabel(follow) : undefined;
   const [showUnavailable, setShowUnavailable] = useState(false);
@@ -999,63 +1091,62 @@ export function NativeConversationScreen({
       enabled={!disableKeyboardAvoiding}
       keyboardVerticalOffset={keyboardVerticalOffset ?? (embedded ? 90 : 100)}
     >
-      <Modal
-        transparent
-        visible={Boolean(vm.history)}
-        animationType="none"
-        onRequestClose={actions.dismissSaved}
-      >
-        <View style={styles.historyShade}>
-          <View style={styles.historyDialog}>
-            <Pressable
-              testID="companion-native-history-close"
-              accessibilityRole="button"
-              style={styles.button}
-              onPress={actions.dismissSaved}
-            >
-              <Text style={styles.buttonText}>Close saved output</Text>
-            </Pressable>
-            <Text style={styles.muted}>
-              {vm.history?.loading
-                ? 'Reading saved page…'
-                : vm.history?.error || 'Saved output, read-only'}
-            </Text>
-            <ScrollView>
-              {vm.history?.page
-                ? nativeTimeline(vm.history.page.events).map((entry) => (
-                    <View key={entry.key} style={styles.card}>
-                      <Text style={styles.muted}>{entry.kind}</Text>
-                      <Text style={styles.text}>{entry.text}</Text>
-                    </View>
-                  ))
-                : null}
-            </ScrollView>
-            {vm.history?.page?.hasMore ? (
-              <Pressable
-                accessibilityRole="button"
-                style={styles.button}
-                onPress={() => void actions.readSaved(vm.history?.page?.cursor)}
-              >
-                <Text style={styles.buttonText}>Next saved page</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
-      <NativeArtifactsSheet
-        visible={artifactsOpen}
-        items={artifacts}
-        onClose={() => setArtifactsOpen(false)}
-        onSelect={handleSelectArtifact}
-      />
-      <NativeContextMeterSheet
-        visible={contextMeterOpen}
-        metrics={contextFill}
-        canCompact={vm.canSendInput}
-        compactPending={vm.busy}
-        onClose={() => setContextMeterOpen(false)}
-        onCompact={handleCompactContext}
-        onNewSessionHere={handleNewSessionFromContext}
+      <NativeConversationModals
+        vm={vm}
+        actions={actions}
+        artifactsOpen={artifactsOpen}
+        artifacts={artifacts}
+        onCloseArtifacts={() => setArtifactsOpen(false)}
+        onSelectArtifact={handleSelectArtifact}
+        contextMeterOpen={contextMeterOpen}
+        contextFill={contextFill}
+        onCloseContextMeter={() => setContextMeterOpen(false)}
+        onCompactContext={handleCompactContext}
+        onNewSessionFromContext={handleNewSessionFromContext}
+        showComposerModals={Boolean(selected && !vm.resume.available)}
+        attachOpen={attachOpen}
+        onCloseAttach={() => setAttachOpen(false)}
+        onCaptureLiveScreen={
+          captureTriggerAction !== 'unavailable' && !liveCaptureBaseDisabled
+            ? handleTriggerScreenCapture
+            : undefined
+        }
+        captureSheetOpen={captureSheetOpen}
+        liveSlotCapture={liveSlotCapture}
+        recentRecipeFrames={recentRecipeFrames}
+        artifactAuthHeaders={artifactAuthHeaders}
+        onCaptureLiveFromSheet={() => {
+          setCaptureSheetOpen(false);
+          if (Platform.OS === 'ios') pendingCaptureActionRef.current = { kind: 'live' };
+          else void liveSlotCapture?.captureNow();
+        }}
+        onSelectRecipeFrameFromSheet={(frame) => {
+          setCaptureSheetOpen(false);
+          if (Platform.OS === 'ios') pendingCaptureActionRef.current = { kind: 'frame', frame };
+          else setAnnotatingRecipeFrame(frame);
+        }}
+        onCloseCaptureSheet={() => {
+          pendingCaptureActionRef.current = null;
+          setCaptureSheetOpen(false);
+        }}
+        onDismissCaptureSheet={handleCaptureSheetDismiss}
+        effectiveAnnotatorTarget={effectiveAnnotatorTarget}
+        activeLiveCapture={Boolean(activeLiveCapture)}
+        annotatingRecipeFrame={Boolean(annotatingRecipeFrame)}
+        supportsImageAttachments={supportsImageAttachments}
+        composerEditable={composerEditable}
+        attachmentSlotsFull={attachmentSlotsFull}
+        liveCaptureSendDisabledReason={liveCaptureSendDisabledReason}
+        recipeFrameSendDisabledReason={recipeFrameSendDisabledReason}
+        onSendLiveCapture={handleSendLiveCapture}
+        onSendRecipeFrameFeedback={handleSendRecipeFrameFeedback}
+        onApplyVisualFeedback={handleApplyVisualFeedback}
+        onAddLiveCaptureToDraft={handleAddLiveCaptureToDraft}
+        onCloseAnnotator={() => {
+          if (annotatingAttachmentId) setAnnotatingAttachmentId(null);
+          else if (annotatingRecipeFrame) setAnnotatingRecipeFrame(null);
+          else liveSlotCapture?.cancelCapture();
+        }}
       />
       {vm.historyNotice ? (
         <View testID="companion-native-history-notice" style={styles.historyNotice}>
@@ -1158,15 +1249,15 @@ export function NativeConversationScreen({
                   {nativeDisplayModeLabel(displayMode)}
                 </Text>
               </Pressable>
-              {artifacts.length > 0 ? (
+              {artifactCount > 0 ? (
                 <Pressable
                   testID="companion-native-artifacts-toggle"
                   accessibilityRole="button"
-                  accessibilityLabel={`Artifacts (${artifacts.length})`}
+                  accessibilityLabel={`Artifacts (${artifactCount})`}
                   style={styles.artifactsBadge}
                   onPress={() => setArtifactsOpen(true)}
                 >
-                  <Text style={styles.artifactsBadgeText}>Artifacts ({artifacts.length})</Text>
+                  <Text style={styles.artifactsBadgeText}>Artifacts ({artifactCount})</Text>
                 </Pressable>
               ) : null}
               {contextFill ? (
@@ -1344,6 +1435,7 @@ export function NativeConversationScreen({
             ref={list}
             testID="companion-native-transcript"
             data={items}
+            extraData={listExtraData}
             renderItem={renderItem}
             keyExtractor={nativeTranscriptItemKey}
             getItemType={nativeTranscriptItemType}
@@ -1469,103 +1561,6 @@ export function NativeConversationScreen({
               {vm.multimodal.reason ?? 'Attachments unavailable for this model.'}
             </Text>
           ) : null}
-          <NativeAttachmentPickerModal
-            visible={attachOpen}
-            capabilities={vm.multimodal}
-            existingCount={vm.attachments?.length ?? 0}
-            onCaptureLiveScreen={
-              captureTriggerAction !== 'unavailable' && !liveCaptureBaseDisabled
-                ? handleTriggerScreenCapture
-                : undefined
-            }
-            onClose={() => setAttachOpen(false)}
-            onAttach={actions.addAttachment}
-          />
-          <LiveScreenCaptureSheet
-            visible={captureSheetOpen}
-            hasLiveSlot={Boolean(liveSlotCapture)}
-            capturingLive={Boolean(liveSlotCapture?.capturing)}
-            recentFrames={recentRecipeFrames}
-            artifactAuthHeaders={artifactAuthHeaders}
-            onCaptureLive={() => {
-              if (Platform.OS === 'ios') {
-                pendingCaptureActionRef.current = { kind: 'live' };
-                setCaptureSheetOpen(false);
-                return;
-              }
-              setCaptureSheetOpen(false);
-              void liveSlotCapture?.captureNow();
-            }}
-            onSelectFrame={(frame) => {
-              if (Platform.OS === 'ios') {
-                pendingCaptureActionRef.current = { kind: 'frame', frame };
-                setCaptureSheetOpen(false);
-                return;
-              }
-              setCaptureSheetOpen(false);
-              setAnnotatingRecipeFrame(frame);
-            }}
-            onClose={() => {
-              pendingCaptureActionRef.current = null;
-              setCaptureSheetOpen(false);
-            }}
-            onDismiss={handleCaptureSheetDismiss}
-          />
-          <ImageAnnotatorModal
-            visible={Boolean(effectiveAnnotatorTarget) && !attachOpen && !captureSheetOpen}
-            target={effectiveAnnotatorTarget}
-            primaryActionLabel={
-              activeLiveCapture
-                ? supportsImageAttachments
-                  ? 'Send'
-                  : 'Send notes only'
-                : annotatingRecipeFrame
-                  ? supportsImageAttachments
-                    ? 'Send'
-                    : 'Send notes only'
-                  : 'Add to draft'
-            }
-            primaryActionDisabledReason={
-              activeLiveCapture
-                ? liveCaptureSendDisabledReason
-                : annotatingRecipeFrame
-                  ? recipeFrameSendDisabledReason
-                  : undefined
-            }
-            onSubmit={
-              activeLiveCapture
-                ? handleSendLiveCapture
-                : annotatingRecipeFrame
-                  ? handleSendRecipeFrameFeedback
-                  : handleApplyVisualFeedback
-            }
-            secondaryActionLabel={
-              activeLiveCapture && composerEditable && !attachmentSlotsFull
-                ? supportsImageAttachments
-                  ? 'Add to draft'
-                  : 'Add notes to draft'
-                : annotatingRecipeFrame && composerEditable
-                  ? 'Add to draft'
-                  : undefined
-            }
-            onSecondaryAction={
-              activeLiveCapture && composerEditable && !attachmentSlotsFull
-                ? handleAddLiveCaptureToDraft
-                : annotatingRecipeFrame && composerEditable
-                  ? handleApplyVisualFeedback
-                  : undefined
-            }
-            showCopyAction={Boolean(activeLiveCapture || annotatingRecipeFrame)}
-            onClose={() => {
-              if (annotatingAttachmentId) {
-                setAnnotatingAttachmentId(null);
-              } else if (annotatingRecipeFrame) {
-                setAnnotatingRecipeFrame(null);
-              } else {
-                liveSlotCapture?.cancelCapture();
-              }
-            }}
-          />
           {liveSlotCapture?.unavailableReason ? (
             <View testID="companion-native-capture-error" style={styles.composerCaptureErrorBanner}>
               <Text style={styles.composerCaptureErrorText}>

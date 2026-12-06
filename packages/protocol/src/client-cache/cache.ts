@@ -13,6 +13,12 @@ import {
   verifyResourceContentInSlices,
 } from './content.js';
 import {
+  buildAppliedRevisionStamp,
+  createEntityPersistScheduler,
+  deliverNotificationBatch,
+  hydrateEntityViewFromStore,
+} from './entity-persist-scheduler.js';
+import {
   createFleetEntityView,
   createPREntityView,
   type EntityView,
@@ -195,8 +201,8 @@ type ReadReply = ResourceReadResult<unknown> & {
 };
 
 /**
- * A view assembled from pushed entities stores its whole snapshot at most this often; each
- * pushed row is stored at once. It is the floor a full read of the fleet rereads at.
+ * A view assembled from pushed entities stores its whole snapshot at most this often; pushed row
+ * merges are coalesced on a trailing debounce window. It is the floor a full read of the fleet rereads at.
  */
 const ENTITY_SNAPSHOT_INTERVAL_MS = RESOURCE_REREAD_INTERVAL_MS.slots ?? 10_000;
 
@@ -256,6 +262,7 @@ export function createGatewayResourceCache(
   let usable = false;
   let disposed = false;
   let conversationFlush = false;
+  let entityFlush = false;
   let version = 0;
   let storeVersion = 0;
   let hydrationOwnerVersion = 0;
@@ -357,8 +364,18 @@ export function createGatewayResourceCache(
   }
   /** Advances when the views are discarded: stored rows read for an earlier one are dropped. */
   let entityViewGeneration = 0;
+  const entityPersist = createEntityPersistScheduler({
+    debounceMs: options.entityPersistDebounceMs,
+    getStore: () => store,
+    getStoreVersion: () => storeVersion,
+    canPersist: () => canPersist(connection),
+    isDisposed: () => disposed,
+    isFlushing: () => entityFlush,
+    updateStore: (target, current, update) => updateStore(target, current, update),
+  });
   function forgetEntityViews(): void {
     entityViewGeneration++;
+    entityPersist.cancel();
     for (const view of entityViews()) view.clear();
     prViews.clear();
   }
@@ -479,10 +496,18 @@ export function createGatewayResourceCache(
     }
   }
 
-  function notify(entry: QueryEntry): void {
+  function notifyEntryListeners(entry: QueryEntry): void {
     entry.state = { ...entry.state, storageNotice };
     for (const listener of entry.listeners) deliver(entry, listener);
+  }
+
+  function notify(entry: QueryEntry): void {
+    notifyEntryListeners(entry);
     notifySync();
+  }
+
+  function notifyBatch(batch: Iterable<QueryEntry>): void {
+    deliverNotificationBatch(batch, notifyEntryListeners, notifySync);
   }
 
   function cancelScheduledRead(entry: QueryEntry): void {
@@ -792,7 +817,17 @@ export function createGatewayResourceCache(
     // would be older than: the next entity sync starts from what is displayed then.
     if (next.connected && next.capabilities?.resourceChanges?.entitySync !== true)
       forgetEntityViews();
-    else for (const view of entityViews()) view.unverify();
+    else {
+      if (
+        !revoke &&
+        !scopeChanged &&
+        !authorityChanged &&
+        (!next.connected || next.foreground === false || reason === 'background')
+      ) {
+        entityPersist.flush();
+      }
+      for (const view of entityViews()) view.unverify();
+    }
     // Stored facts belong to an owner, not a socket attempt. Fence a revoked
     // owner's pending I/O synchronously, before queued deletion can run.
     if (revoke || scopeChanged || authorityChanged) {
@@ -936,6 +971,7 @@ export function createGatewayResourceCache(
     conversations?.resourcesChanged(payload);
     const entitySync = entitySyncOn();
     const changedViews = new Set<EntityView>();
+    const notifiedEntries = new Set<QueryEntry>();
     for (const change of payload.changes) {
       if (!Number.isSafeInteger(change.revision) || change.revision < 0) {
         usable = false;
@@ -972,10 +1008,11 @@ export function createGatewayResourceCache(
         );
         entry.dirty = true;
         entry.state = { ...entry.state, status: 'stale' };
-        notify(entry);
+        notifiedEntries.add(entry);
         if (!entry.pending) schedule(entry);
       }
     }
+    notifyBatch(notifiedEntries);
     for (const view of changedViews) refreshEntityView(view);
   }
 
@@ -1109,7 +1146,11 @@ export function createGatewayResourceCache(
       },
     },
     () => connection,
-    { performance: metrics, afterPaint: options.afterPaint },
+    {
+      performance: metrics,
+      afterPaint: options.afterPaint,
+      deltaNotifyCoalesceMs: options.deltaNotifyCoalesceMs,
+    },
   );
 
   // Listen before any metadata hydration or query read can start.
@@ -1228,82 +1269,16 @@ export function createGatewayResourceCache(
     })();
   }
 
-  /** The stamp of an entity view: the revisions this client has applied on this connection. */
-  function appliedRevisionStamp(entry: QueryEntry): ResourceReadStamp | undefined {
-    const epoch = connection.capabilities?.resourceChanges?.epoch;
-    // Sound only for a verified collection: its versions reply came after every notification
-    // published before it, and every notification since was applied to the collection.
-    return epoch
-      ? {
-          epoch,
-          dependencies: entry.query.dependencies.map((key) => ({
-            key,
-            revision: revisions.get(resourceKeyId(key)) ?? 0,
-          })),
-        }
-      : undefined;
-  }
-
   /** Rows a previous session stored, loaded once per store before the view's first versions read. */
-  async function hydrateEntityView(view: EntityView): Promise<void> {
-    const readingStore = store;
-    if (view.hydratedFrom === readingStore || !readingStore.getRows) return;
-    view.hydratedFrom = readingStore;
-    const incarnation = storeVersion;
-    const owner = hydrationOwnerVersion;
-    const generation = entityViewGeneration;
-    let stored: Awaited<ReturnType<NonNullable<ResourceStore['getRows']>>>;
-    try {
-      stored = await readingStore.getRows(view.storeId);
-    } catch (error) {
-      // A failed store read falls back to memory, as every other store read does.
-      await recoverStore(error, readingStore);
-      return;
-    }
-    if (
-      disposed ||
-      store !== readingStore ||
-      readingStore.deleted ||
-      incarnation !== storeVersion ||
-      owner !== hydrationOwnerVersion ||
-      // The view was discarded meanwhile (a gateway without entity sync): these rows are older
-      // than the full read that replaced the screen.
-      generation !== entityViewGeneration
-    )
-      return;
-    view.hydrate(stored);
-  }
-
-  /** Writes the rows a view changed since its last write, fenced to the current store. */
-  function persistEntityView(view: EntityView): void {
-    const writingStore = store;
-    const incarnation = storeVersion;
-    const changes = view.takeUnstored();
-    const mergeRows = writingStore.mergeRows?.bind(writingStore);
-    if (!mergeRows || !canPersist(connection) || changes.data === undefined) return;
-    if (!changes.metaChanged && !changes.upserts.length && !changes.deletes.length) return;
-    const current = () =>
-      !disposed && writingStore === store && incarnation === storeVersion && !writingStore.deleted;
-    const now = Date.now();
-    void updateStore(writingStore, current, () =>
-      mergeRows(view.storeId, {
-        entry: {
-          id: view.storeId,
-          data: changes.data,
-          observedAt: now,
-          accessedAt: now,
-          bytes: changes.bytes,
-        },
-        upserts: changes.upserts.map(({ id, version, body, bytes }) => ({
-          id,
-          version,
-          projection: {},
-          body,
-          bytes,
-        })),
-        deletes: changes.deletes,
-      }),
-    );
+  function hydrateEntityView(view: EntityView): Promise<void> {
+    return hydrateEntityViewFromStore(view, {
+      getStore: () => store,
+      getStoreVersion: () => storeVersion,
+      getOwnerVersion: () => hydrationOwnerVersion,
+      getGeneration: () => entityViewGeneration,
+      isDisposed: () => disposed,
+      recoverStore,
+    });
   }
 
   /** An entity view after one sync: pages publish their rows as they land. */
@@ -1339,6 +1314,7 @@ export function createGatewayResourceCache(
     } catch (error) {
       if (evictionCodes.has(queryError(error).code)) {
         const evictingStore = store;
+        entityPersist.cancel(view);
         view.clear();
         void updateStore(
           evictingStore,
@@ -1352,12 +1328,16 @@ export function createGatewayResourceCache(
       if (entry.state.catchUpProgress !== undefined)
         entry.state = { ...entry.state, catchUpProgress: undefined };
     }
-    persistEntityView(view);
+    entityPersist.schedule(view, requested);
     const answer = view.answer();
     if (!answer) return request(entry.query.method, entry.query.params, signal);
     return {
       data: answer.data,
-      resourceState: appliedRevisionStamp(entry),
+      resourceState: buildAppliedRevisionStamp(
+        connection.capabilities?.resourceChanges?.epoch,
+        entry.query.dependencies,
+        revisions,
+      ),
       ...(answer.current ? {} : { incomplete: true }),
       ...(requested ? {} : { assembled: true }),
       observedAt: Date.now(),
@@ -1574,14 +1554,22 @@ export function createGatewayResourceCache(
     entry.dirty = false;
     entry.rereadFloor = undefined;
     const unknownGeneration = entry.unknownGeneration;
-    entry.state = {
-      ...entry.state,
-      status: entry.state.data === undefined ? 'loading' : entry.state.status,
-      // A cold connected retry can show loading; saved data keeps its last
-      // failure visible until a successful read replaces that observation.
-      error: entry.state.data === undefined ? undefined : entry.state.error,
-    };
-    notify(entry);
+    const nextStatus = entry.state.data === undefined ? 'loading' : entry.state.status;
+    const nextError = entry.state.data === undefined ? undefined : entry.state.error;
+    if (
+      entry.state.data === undefined ||
+      entry.state.status !== nextStatus ||
+      entry.state.error !== nextError
+    ) {
+      entry.state = {
+        ...entry.state,
+        status: nextStatus,
+        // A cold connected retry can show loading; saved data keeps its last
+        // failure visible until a successful read replaces that observation.
+        error: nextError,
+      };
+      notify(entry);
+    }
     pending.promise = (async () => {
       try {
         if (disposed || pending.version !== version || pending.controller.signal.aborted) return;
@@ -2225,6 +2213,10 @@ export function createGatewayResourceCache(
         syncListeners.delete(listener);
       };
     },
+    peek<T>(query: ResourceQuery<T>) {
+      if (disposed) return undefined;
+      return entries.get(query.id)?.state as ResourceQueryState<T> | undefined;
+    },
     read<T>(query: ResourceQuery<T>) {
       if (disposed) throw new Error('Resource cache is disposed');
       const entry = entryFor(query);
@@ -2281,6 +2273,12 @@ export function createGatewayResourceCache(
       const flushingConversations = conversations?.dispose(
         Boolean(reason && deletionReasons.has(reason)),
       );
+      if (reason && deletionReasons.has(reason)) {
+        entityPersist.cancel();
+      } else {
+        entityFlush = true;
+        entityPersist.flush();
+      }
       const withdrawing = collectors.close();
       disposed = true;
       residentContent.clear();
@@ -2300,6 +2298,7 @@ export function createGatewayResourceCache(
       await flushingConversations;
       conversationFlush = false;
       await barrier;
+      entityFlush = false;
       await storeOpening;
       try {
         if (reason && deletionReasons.has(reason)) await store.deleteAll();

@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 
 import { type ResourceQueryState } from '@farmslot/protocol/client-cache';
 
+import { useSharedClock } from '../hooks/useSharedClock';
 import {
   type LabelledReadObservation,
   resourceReadMessages,
@@ -38,18 +39,12 @@ export function ResourceReadStatus({
   retryLabel,
   collapseWhenIdle = false,
 }: ResourceReadStatusProps) {
-  const [now, setNow] = useState(Date.now());
   const [details, setDetails] = useState(false);
   const connected = useHeldConnection();
   const offlineShown = useContext(OfflineShown);
   const reads = observations ?? (observation && label ? [{ observation, label }] : []);
   const stale = reads.some((read) => read.observation.status === 'stale' && read.observation.data);
-  useEffect(() => {
-    if (!stale) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [stale]);
+  const now = useSharedClock(1_000, stale);
   const messages = [
     ...resourceReadMessages(reads, now, connected, !offlineShown),
     ...(notice ? [notice] : []),

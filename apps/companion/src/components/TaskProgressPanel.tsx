@@ -14,6 +14,7 @@ import {
   type ChecklistStepDetailScope,
 } from '@farmslot/review-dispatch';
 
+import { useSharedClock } from '../hooks/useSharedClock';
 import { activeTaskProgressStepId } from '../lib/task-progress';
 import { subtaskBlockKey, taskStepStatusColor } from '../lib/task-progress-view';
 import { colors, fonts, radii, spacing } from '../lib/theme';
@@ -155,13 +156,8 @@ export function TaskProgressPanel({
   error?: string | null;
   compact?: boolean;
 }) {
-  const [nowMs, setNowMs] = React.useState(Date.now);
   const live = checklistProgressIsLive(progress, run);
-  React.useEffect(() => {
-    if (!live) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [live]);
+  const nowMs = useSharedClock(1_000, live);
   const view = checklistProgressView(progress, {
     nowMs,
     run,
