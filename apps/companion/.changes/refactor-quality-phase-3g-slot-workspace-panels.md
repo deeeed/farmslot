@@ -1,0 +1,1 @@
+- refactor(companion): decompose `slot-workspace-panels.tsx` (3,534 → 39 LOC compatibility barrel) into focused `<= 450 LOC` panel components and navigation/state helpers under `apps/companion/src/features/slot-workspace/components/` with behavioral parity and all functions `<= 120 LOC` / `CC <= 25`.
