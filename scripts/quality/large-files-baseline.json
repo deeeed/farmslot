@@ -614,7 +614,6 @@
     "services/gateway/src/run-engine/recovery.ts": 1971,
     "services/gateway/src/run-engine/review-gate.ts": 777,
     "services/gateway/src/run-engine/review-plan.ts": 556,
-    "services/gateway/src/run-engine/run-monitor.ts": 3723,
     "services/gateway/src/run-engine/task-steps.ts": 830,
     "services/gateway/src/run-engine/visual-repair.ts": 614,
     "services/gateway/src/run-lifecycle/cancel-transition.ts": 507,

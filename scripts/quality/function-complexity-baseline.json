@@ -4953,34 +4953,6 @@
       "lines": 64,
       "complexity": 26
     },
-    "services/gateway/src/run-engine/run-monitor.ts::armInteractiveHandoffAutoRecovery": {
-      "lines": 125,
-      "complexity": 2
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::detectViolations": {
-      "lines": 135,
-      "complexity": 22
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::monitorRun": {
-      "lines": 1077,
-      "complexity": 128
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::monitorRun.recordOperatorWait": {
-      "lines": 53,
-      "complexity": 29
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::pollBudgetGuardStep": {
-      "lines": 185,
-      "complexity": 33
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::pollRunBudgetGuardState": {
-      "lines": 134,
-      "complexity": 34
-    },
-    "services/gateway/src/run-engine/run-monitor.ts::probeWorkerSignalForRun": {
-      "lines": 171,
-      "complexity": 26
-    },
     "services/gateway/src/run-engine/sub-step-collector.ts::createSubStepCollector.emit": {
       "lines": 59,
       "complexity": 29

@@ -204,13 +204,22 @@ test('review routes argv-relaunch handoffs to cold process replacement', () => {
 });
 
 test('run-monitor stuck path calls production observability evaluator, not pane progress scrape', () => {
-  const source = fs.readFileSync(
-    path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      '../../services/gateway/src/run-engine/run-monitor.ts',
-    ),
-    'utf8',
+  const runEngineDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../services/gateway/src/run-engine',
   );
+  const monitorDir = path.join(runEngineDir, 'run-monitor');
+  const files = [
+    path.join(runEngineDir, 'run-monitor.ts'),
+    ...(fs.existsSync(monitorDir)
+      ? fs
+          .readdirSync(monitorDir)
+          .filter((name) => name.endsWith('.ts'))
+          .sort()
+          .map((name) => path.join(monitorDir, name))
+      : []),
+  ];
+  const source = files.map((file) => fs.readFileSync(file, 'utf8')).join('\n');
   assert.match(source, /evaluateMonitorStuckForRunner/);
   assert.doesNotMatch(source, /runnerPaneShowsCurrentInteractiveProgress/);
 });
