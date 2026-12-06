@@ -825,18 +825,6 @@
       "lines": 171,
       "complexity": 12
     },
-    "apps/companion/src/app/(tabs)/workers.tsx::WorkerRowCard": {
-      "lines": 108,
-      "complexity": 27
-    },
-    "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen": {
-      "lines": 641,
-      "complexity": 17
-    },
-    "apps/companion/src/app/(tabs)/workers.tsx::WorkersScreen.cb:useCallback#17": {
-      "lines": 123,
-      "complexity": 17
-    },
     "apps/companion/src/app/_layout.tsx::CompanionRootLayout": {
       "lines": 253,
       "complexity": 20
