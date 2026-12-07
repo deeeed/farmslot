@@ -1,3 +1,9 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/farmslot-readme-banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/farmslot-readme-banner-light.svg" />
+  <img alt="Farmslot — Project-agnostic orchestration for autonomous coding agent fleets" src="assets/brand/farmslot-readme-banner-dark.svg" width="100%" />
+</picture>
+
 # farmslot
 
 [![GitHub stars](https://img.shields.io/github/stars/deeeed/farmslot?style=flat&color=yellow)](https://github.com/deeeed/farmslot/stargazers)

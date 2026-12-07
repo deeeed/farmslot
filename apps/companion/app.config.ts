@@ -12,6 +12,8 @@ interface VariantConfig {
   identifierSuffix: string;
   schemeSuffix: string;
   icon: string;
+  adaptiveIcon: string;
+  splashBackgroundColor: string;
   accentColor: string;
 }
 
@@ -21,13 +23,17 @@ const VARIANT_CONFIG: Record<AppVariant, VariantConfig> = {
     identifierSuffix: '.development',
     schemeSuffix: '-development',
     icon: './assets/icon-development.png',
-    accentColor: '#DC143C',
+    adaptiveIcon: './assets/adaptive-icon-development.png',
+    splashBackgroundColor: '#18070D',
+    accentColor: '#F43F5E',
   },
   preview: {
     displayName: 'Farmslot Preview',
     identifierSuffix: '.preview',
     schemeSuffix: '-preview',
     icon: './assets/icon-preview.png',
+    adaptiveIcon: './assets/adaptive-icon-preview.png',
+    splashBackgroundColor: '#160F04',
     accentColor: '#F59E0B',
   },
   production: {
@@ -35,6 +41,8 @@ const VARIANT_CONFIG: Record<AppVariant, VariantConfig> = {
     identifierSuffix: '',
     schemeSuffix: '',
     icon: './assets/icon-production.png',
+    adaptiveIcon: './assets/adaptive-icon-production.png',
+    splashBackgroundColor: '#0C0D14',
     accentColor: '#6366F1',
   },
 };
@@ -180,8 +188,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       googleServicesFile: env.GOOGLE_SERVICES_FILE || undefined,
       permissions: ['android.permission.CAMERA'],
       adaptiveIcon: {
-        foregroundImage: variantInfo.icon,
-        backgroundColor: variantInfo.accentColor,
+        foregroundImage: variantInfo.adaptiveIcon,
+        backgroundColor: variantInfo.splashBackgroundColor,
       },
     },
     plugins: [
@@ -192,9 +200,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       [
         'expo-splash-screen',
         {
-          image: variantInfo.icon,
+          image: variantInfo.adaptiveIcon,
           resizeMode: 'contain',
-          backgroundColor: variantInfo.accentColor,
+          backgroundColor: variantInfo.splashBackgroundColor,
         },
       ],
       'expo-status-bar',

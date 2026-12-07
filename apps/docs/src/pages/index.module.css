@@ -56,8 +56,8 @@
 }
 
 [data-theme='dark'] .sectionEyebrow {
-  background: rgb(88 166 255 / 14%);
-  color: #9cc9ff;
+  background: rgb(99 102 241 / 18%);
+  color: #c7d2fe;
 }
 
 .heroTitle {
@@ -590,5 +590,5 @@
 .heroInstallHint code {
   background: rgb(0 0 0 / 28%);
   border: 1px solid rgb(255 255 255 / 24%);
-  color: #d9ffe9;
+  color: #c7d2fe;
 }

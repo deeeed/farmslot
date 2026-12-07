@@ -1,14 +1,165 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Farmslot — Supervised agentic engineering">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#10241f"/>
-      <stop offset="0.55" stop-color="#15372f"/>
-      <stop offset="1" stop-color="#0b1614"/>
+    <linearGradient id="og-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#121420"/>
+      <stop offset="52%" stop-color="#0B0C13"/>
+      <stop offset="100%" stop-color="#06070B"/>
     </linearGradient>
+    <radialGradient id="og-halo-indigo" cx="78%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#6366F1" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="og-halo-mint" cx="84%" cy="54%" r="34%">
+      <stop offset="0%" stop-color="#00FF94" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#00FF94" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="og-clip">
+      <rect width="1024" height="1024" rx="232"/>
+    </clipPath>
+    <linearGradient id="og-icon-bg" x1="0.1" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#1E202C"/>
+      <stop offset="52%" stop-color="#11121A"/>
+      <stop offset="100%" stop-color="#07080C"/>
+    </linearGradient>
+    <radialGradient id="og-icon-glow" cx="62%" cy="54%" r="46%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    
+    <linearGradient id="og-metal" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="32%" stop-color="#E2E8F0"/>
+      <stop offset="76%" stop-color="#94A3B8"/>
+      <stop offset="100%" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="og-cartridge" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+    <linearGradient id="og-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="og-led" cx="38%" cy="34%" r="66%">
+      <stop offset="0%" stop-color="#EAFFF5"/>
+      <stop offset="48%" stop-color="#00FF94"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
+    <filter id="og-shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="22" stdDeviation="22" flood-color="#000000" flood-opacity="0.65"/>
+    </filter>
+    <filter id="og-cart-glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="22" flood-color="#6366F1" flood-opacity="0.68"/>
+    </filter>
+    <filter id="og-led-glow" x="-90%" y="-90%" width="280%" height="280%">
+      <feDropShadow dx="0" dy="0" stdDeviation="16" flood-color="#00FF94" flood-opacity="0.95"/>
+    </filter>
+    <filter id="og-icon-shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="26" stdDeviation="30" flood-color="#000000" flood-opacity="0.72"/>
+    </filter>
   </defs>
-  <rect width="1200" height="630" fill="url(#g)"/>
-  <circle cx="980" cy="80" r="250" fill="#6ee7c8" opacity="0.18"/>
-  <text x="96" y="230" fill="#f6fffc" font-family="Inter, system-ui, sans-serif" font-size="88" font-weight="800">Farmslot</text>
-  <text x="96" y="320" fill="#bdf4e6" font-family="Inter, system-ui, sans-serif" font-size="40">Supervised agentic framework</text>
-  <text x="96" y="410" fill="#f6fffc" opacity="0.85" font-family="Inter, system-ui, sans-serif" font-size="30">Gateway → slots → intelligence → evidence</text>
+
+  <rect width="1200" height="630" fill="url(#og-canvas)"/>
+  <rect width="1200" height="630" fill="url(#og-halo-indigo)"/>
+  <rect width="1200" height="630" fill="url(#og-halo-mint)"/>
+
+  <!-- Subtle architectural grid -->
+  <g stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1">
+    <line x1="0" y1="158" x2="1200" y2="158"/>
+    <line x1="0" y1="315" x2="1200" y2="315"/>
+    <line x1="0" y1="472" x2="1200" y2="472"/>
+    <line x1="300" y1="0" x2="300" y2="630"/>
+    <line x1="600" y1="0" x2="600" y2="630"/>
+    <line x1="900" y1="0" x2="900" y2="630"/>
+  </g>
+
+  <!-- Status kicker pill -->
+  <rect x="86" y="132" width="296" height="36" rx="18" fill="#6366F1" fill-opacity="0.16" stroke="#818CF8" stroke-opacity="0.38" stroke-width="1.2"/>
+  <circle cx="108" cy="150" r="5" fill="#00FF94"/>
+  <text x="124" y="155" fill="#C7D2FE" font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="14" font-weight="600" letter-spacing="1.4">FARMSLOT.IO · FLEET OS</text>
+
+  <!-- Main typography -->
+  <text x="84" y="274" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="96" font-weight="800" letter-spacing="-3.2">Farmslot</text>
+  <text x="88" y="344" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="34" font-weight="500" letter-spacing="-0.4">Supervised agentic engineering</text>
+  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="21" font-weight="400">Dispatch, watch, steer, and prove agents across slots.</text>
+
+  <!-- Pipeline badges -->
+  <g font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="16" font-weight="600">
+    <rect x="88" y="454" width="124" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <text x="150" y="480" text-anchor="middle" fill="#E2E8F0">Gateway</text>
+
+    <text x="232" y="480" text-anchor="middle" fill="#6366F1">→</text>
+
+    <rect x="252" y="454" width="102" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <text x="303" y="480" text-anchor="middle" fill="#E2E8F0">Slots</text>
+
+    <text x="374" y="480" text-anchor="middle" fill="#6366F1">→</text>
+
+    <rect x="394" y="454" width="136" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.05" stroke="#FFFFFF" stroke-opacity="0.14"/>
+    <text x="462" y="480" text-anchor="middle" fill="#E2E8F0">Recipes</text>
+
+    <text x="550" y="480" text-anchor="middle" fill="#00FF94">→</text>
+
+    <rect x="570" y="454" width="132" height="40" rx="10" fill="#00FF94" fill-opacity="0.10" stroke="#00FF94" stroke-opacity="0.34"/>
+    <text x="636" y="480" text-anchor="middle" fill="#6EE7B7">Proof</text>
+  </g>
+
+  <!-- Elevated Monolith F squircle mark -->
+  <g filter="url(#og-icon-shadow)">
+    
+  <g transform="translate(816 165) scale(0.29296875)">
+    <g clip-path="url(#og-clip)">
+      <rect width="1024" height="1024" fill="url(#og-icon-bg)"/>
+      <rect width="1024" height="1024" fill="url(#og-icon-glow)"/>
+      
+  <g filter="url(#og-shadow)">
+    <path d="M 248 256
+             C 248 214, 282 180, 324 180
+             L 724 180
+             C 766 180, 800 214, 800 256
+             L 800 284
+             C 800 326, 766 360, 724 360
+             L 462 360
+             C 442 360, 428 374, 428 394
+             L 428 768
+             C 428 810, 394 844, 352 844
+             L 324 844
+             C 282 844, 248 810, 248 768
+             Z"
+          fill="url(#og-metal)"/>
+    <path d="M 250 256
+             C 250 215, 283 182, 324 182
+             L 724 182
+             C 765 182, 798 215, 798 256
+             L 798 284
+             C 798 325, 765 358, 724 358
+             L 462 358
+             C 441 358, 426 373, 426 394
+             L 426 768
+             C 426 809, 393 842, 352 842
+             L 324 842
+             C 283 842, 250 809, 250 768
+             Z"
+          fill="none" stroke="url(#og-sheen)" stroke-width="3.5"/>
+  </g>
+  <rect x="478" y="424" width="322" height="176" rx="88" fill="#05060A" fill-opacity="0.90" stroke="#FFFFFF" stroke-opacity="0.11" stroke-width="2.5"/>
+  <g filter="url(#og-cart-glow)">
+    <rect x="498" y="444" width="282" height="136" rx="68" fill="url(#og-cartridge)"/>
+    <rect x="500" y="446" width="278" height="132" rx="66" fill="none" stroke="url(#og-sheen)" stroke-width="3.5"/>
+    <rect x="546" y="490" width="14" height="44" rx="7" fill="#FFFFFF" fill-opacity="0.34"/>
+    <rect x="574" y="490" width="14" height="44" rx="7" fill="#FFFFFF" fill-opacity="0.34"/>
+    <rect x="602" y="490" width="14" height="44" rx="7" fill="#FFFFFF" fill-opacity="0.34"/>
+  </g>
+  <g filter="url(#og-led-glow)">
+    <circle cx="708" cy="512" r="28" fill="url(#og-led)"/>
+  </g>
+  <rect x="492" y="692" width="212" height="74" rx="37" fill="#07080D" fill-opacity="0.68" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="3"/>
+  <circle cx="534" cy="729" r="12" fill="#FFFFFF" fill-opacity="0.24"/>
+    </g>
+    <rect x="4" y="4" width="1016" height="1016" rx="228" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="8"/>
+  </g>
+  </g>
 </svg>

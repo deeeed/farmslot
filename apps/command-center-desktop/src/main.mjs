@@ -700,7 +700,7 @@ function updateApplicationMenu() {
 }
 
 function createTray() {
-  const source = nativeImage.createFromPath(join(root, 'build', profile.icon));
+  const source = nativeImage.createFromPath(join(root, 'build', profile.trayIcon));
   const icon = nativeImage.createEmpty();
   for (const scaleFactor of [1, 2]) {
     icon.addRepresentation({
@@ -708,7 +708,7 @@ function createTray() {
       buffer: source.resize({ width: 18 * scaleFactor, height: 18 * scaleFactor }).toPNG(),
     });
   }
-  // Template images lose their profile color when macOS renders the menu bar.
+  // Dedicated transparent Monolith F tray glyph preserves prod vs. dev profile color.
   icon.setTemplateImage(false);
   tray = new Tray(icon);
   updateTray();
