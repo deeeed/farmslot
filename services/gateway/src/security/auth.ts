@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
 import os from 'node:os';
 
@@ -13,11 +13,9 @@ import {
 import { isLoopbackHost } from '@farmslot/protocol/node/loopback-host';
 
 import { isConfiguredTrustedProxyPeer, shouldTrustProxyHeaders } from '../core/listen-address.js';
-import { GatewayMethodError } from '../core/method-error.js';
 
 export { shouldTrustProxyHeaders };
 
-import { authorizeGatewayHttp, type GatewayHttpResource } from './authorization.js';
 import { CredentialStoreRuntime } from './credential-store.js';
 import { CredentialStoreWriter } from './credential-store-writer.js';
 import { PrincipalResolver } from './principal-resolver.js';
@@ -318,56 +316,7 @@ export function requireNodeSession(runtime: GatewayAuthRuntime, session: Gateway
   }
 }
 
-export async function authorizeHttpRequest(params: {
-  runtime: GatewayAuthRuntime;
-  req: IncomingMessage;
-  res: ServerResponse;
-  resource: GatewayHttpResource;
-  headerOnly?: boolean;
-}): Promise<boolean> {
-  try {
-    if (params.runtime.resolver.isSoloMode()) return true;
-    const credential = getHttpCredential(params.req, params.headerOnly);
-    const result = await authenticateGatewayClient({
-      runtime: params.runtime,
-      connectParams: {
-        clientKind: 'companion',
-        ...(credential?.transport === 'token' ? { token: credential.value } : {}),
-      },
-      clientIp: resolveRequestIp(params.req, params.runtime.store.env),
-    });
-    if (result.ok) {
-      authorizeGatewayHttp(
-        params.runtime,
-        {
-          authenticated: true,
-          clientKind: 'companion',
-          authentication: result.authentication,
-        },
-        params.resource,
-      );
-      return true;
-    }
-    sendAuthFailure(params.res, result);
-    return false;
-  } catch (error) {
-    if (error instanceof GatewayMethodError) {
-      params.res.writeHead(403, { 'Content-Type': 'application/json' });
-      params.res.end(
-        JSON.stringify({
-          error: 'Forbidden',
-          message: error.message,
-          ...(error.userAction ? { userAction: error.userAction } : {}),
-        }),
-      );
-      return false;
-    }
-    console.error(`[http/auth] error: ${(error as Error).message}`);
-    params.res.writeHead(500, { 'Content-Type': 'application/json' });
-    params.res.end(JSON.stringify({ error: 'Internal error' }));
-    return false;
-  }
-}
+export { authorizeHttpPrincipal, authorizeHttpRequest } from './http-auth.js';
 
 function isDirectTlsRequest(req: IncomingMessage): boolean {
   return 'encrypted' in req.socket && req.socket.encrypted === true;
@@ -579,21 +528,4 @@ function decodeCookieValue(value: string): string {
     }
     throw error;
   }
-}
-
-function sendAuthFailure(res: ServerResponse, result: GatewayAuthResult): void {
-  const status = result.rateLimited ? 429 : 401;
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'WWW-Authenticate': 'Bearer realm="farmslot-gateway"',
-    ...(result.retryAfterMs
-      ? { 'Retry-After': String(Math.ceil(result.retryAfterMs / 1000)) }
-      : {}),
-  });
-  res.end(
-    JSON.stringify({
-      error: result.rateLimited ? 'Rate limited' : 'Authentication required',
-      reason: sanitizeAuthFailureReason(result.reason),
-    }),
-  );
 }

@@ -3,6 +3,7 @@ import { keyed } from 'lit/directives/keyed.js';
 import { live } from 'lit/directives/live.js';
 
 import {
+  NATIVE_SESSION_NAME_MAX_LENGTH,
   type NativeApprovalMode,
   type NativeSessionInfo,
   resolveQuickAsksForContext,
@@ -290,6 +291,19 @@ function renderLaunchControls(host: NativeSessionViewState) {
           host.requestUpdate();
         }}
       ></review-dispatch-picker>
+      <label class="launch-session-name"
+        >Session name<input
+          type="text"
+          data-testid="native-session-name-input"
+          maxlength=${NATIVE_SESSION_NAME_MAX_LENGTH}
+          placeholder="Optional session name…"
+          .value=${host.sessionName ?? ''}
+          ?disabled=${host.busy}
+          @input=${(event: Event) => {
+            host.sessionName = (event.target as HTMLInputElement).value;
+            host.error = '';
+          }}
+      /></label>
     </div>
 
     ${host.renderApprovalMode()} ${renderLaunchAdvanced(host)}`;

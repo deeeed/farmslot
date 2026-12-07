@@ -598,9 +598,23 @@ export interface NativeSessionTurnDiffResult {
   path: string;
   diff: string;
 }
+export type NativeWorkspaceMediaKind = 'image' | 'svg' | 'audio' | 'video';
+
 export interface NativeWorkspaceReadResult {
   path: string;
   content: string;
+  /** Omitted or `'utf8'` for text/SVG files; `'base64'` for inline raster images. */
+  encoding?: 'utf8' | 'base64';
+  /** MIME type set for previewable media files (images, SVG, audio, video). */
+  mimeType?: string;
+  /** Media classification for previewable binary/vector assets. */
+  mediaKind?: NativeWorkspaceMediaKind;
+  /** Raw byte length on disk when supplied by the host. */
+  sizeBytes?: number;
+  /** Whether `content` was truncated (false for complete reads and media metadata). */
+  truncated?: boolean;
+  /** Line count when known (0 for binary media). */
+  totalLines?: number;
 }
 export interface NativeWorkspaceDiffResult {
   path: string;

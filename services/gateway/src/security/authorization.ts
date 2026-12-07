@@ -44,12 +44,36 @@ export function authorizeGatewayHttp(
   return authorizeGatewayIngress(runtime, session, { kind: 'http', resource });
 }
 
-export type GatewayHttpResource = 'file' | 'run-artifact' | 'metrics' | 'voice-transcribe' | 'clip';
+export type GatewayHttpResource =
+  | 'file'
+  | 'run-artifact'
+  | 'metrics'
+  | 'voice-transcribe'
+  | 'clip'
+  | 'native-workspace-file';
 
 type GatewayIngressRequest =
   | { kind: 'method'; method: string }
   | { kind: 'http'; resource: GatewayHttpResource }
   | { kind: 'node-frame' };
+
+function authorizeHttpIngress(
+  runtime: GatewayAuthRuntime,
+  session: GatewayAuthSession,
+  resource: GatewayHttpResource,
+  principal: Principal,
+): Principal {
+  if (isAdminPrincipal(principal)) return principal;
+  if (resource === 'run-artifact' && hasRole(principal, 'operator')) return principal;
+  const hasNative =
+    principal.subject.type !== 'node' &&
+    hasNativeWorkspaceAccess(principal, runtime.store.snapshot().principals);
+  if (resource === 'voice-transcribe' && (hasNative || (principal.subject.type !== 'node' && hasRole(principal, 'operator')))) {
+    return principal;
+  }
+  if (resource === 'native-workspace-file' && hasNative) return principal;
+  throw denial(runtime, session, `HTTP ${resource} access`, principal);
+}
 
 function authorizeGatewayIngress(
   runtime: GatewayAuthRuntime,
@@ -71,17 +95,7 @@ function authorizeGatewayIngress(
     });
   }
   if (request.kind === 'http') {
-    if (isAdminPrincipal(principal)) return principal;
-    if (request.resource === 'run-artifact' && hasRole(principal, 'operator')) return principal;
-    if (
-      request.resource === 'voice-transcribe' &&
-      principal.subject.type !== 'node' &&
-      (hasRole(principal, 'operator') ||
-        hasNativeWorkspaceAccess(principal, runtime.store.snapshot().principals))
-    ) {
-      return principal;
-    }
-    throw denial(runtime, session, `HTTP ${request.resource} access`, principal);
+    return authorizeHttpIngress(runtime, session, request.resource, principal);
   }
   const { method } = request;
   if (principal.subject.type === 'node') {

@@ -124,6 +124,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() approvalMode: NativeApprovalMode = 'ask';
   @state() cwd = '';
   @state() customCwd = false;
+  @state() sessionName = '';
   @state() prompt = '';
   launchUrlRestored = false;
   globalStop?: () => void;
@@ -213,6 +214,13 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
+  /** Whether the session subagents popover is open. */
+  @state() subagentsPopoverOpen = false;
+  /** Inline header rename editor state for standalone native sessions. */
+  @state() renameOpen = false;
+  @state() renameDraft = '';
+  @state() renameSaving = false;
+  @state() renameError = '';
   /** Whether the pinned opening prompt card is expanded. */
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */

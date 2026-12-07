@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import { type EditorId, EDITORS, getEditorOption } from '../../../utils/editor-links.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
 
+import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
 import {
   changeStatusColor,
   countContentLines,
@@ -295,24 +296,108 @@ export interface PreviewToolbarContext {
   display: 'source' | 'diff';
   line: number;
   markdownView: 'rendered' | 'raw';
+  svgView: WorkspaceSvgView;
   sidebarCollapsed: boolean;
   copiedPath: boolean;
   sourceContent?: string;
+  sourceMediaKind?: 'image' | 'svg' | 'audio' | 'video';
+  sourceMimeType?: string;
+  sourceSizeBytes?: number;
   diffStat?: DiffStat;
   onToggleSidebar: () => void;
   onCopyPath: () => void;
   onSelectDisplay: (display: 'source' | 'diff') => void;
   onSelectMarkdownView: (mode: 'rendered' | 'raw') => void;
+  onSelectSvgView: (mode: WorkspaceSvgView) => void;
+}
+
+function formatPreviewSourceMeta(ctx: PreviewToolbarContext, isBinaryMedia: boolean): string {
+  if (ctx.display !== 'source') return '';
+  if (isBinaryMedia) {
+    return [
+      ctx.sourceMimeType,
+      ctx.sourceSizeBytes !== undefined ? formatByteSize(ctx.sourceSizeBytes) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (ctx.sourceContent === undefined) return '';
+  return `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`;
+}
+
+function renderPreviewModeToggles(ctx: PreviewToolbarContext, isBinaryMedia: boolean) {
+  const showMarkdownToggle =
+    ctx.display === 'source' && isMarkdownPath(ctx.selected) && !(ctx.line > 0);
+  const showSvgToggle =
+    ctx.display === 'source' &&
+    (ctx.sourceMediaKind === 'svg' || isSvgPath(ctx.selected)) &&
+    !(ctx.line > 0);
+  return html`
+    ${!isBinaryMedia
+      ? html`<div class="ws-segmented" role="group" aria-label="File view mode">
+          <button
+            aria-pressed=${ctx.display === 'source'}
+            data-testid="workspace-source"
+            @click=${() => ctx.onSelectDisplay('source')}
+          >
+            Source
+          </button>
+          <button
+            aria-pressed=${ctx.display === 'diff'}
+            data-testid="workspace-diff"
+            @click=${() => ctx.onSelectDisplay('diff')}
+          >
+            Diff
+          </button>
+        </div>`
+      : nothing}
+    ${showMarkdownToggle
+      ? html`<div class="ws-segmented" role="group" aria-label="Markdown view mode">
+          <button
+            aria-pressed=${ctx.markdownView === 'rendered'}
+            data-testid="workspace-markdown-rendered"
+            @click=${() => ctx.onSelectMarkdownView('rendered')}
+          >
+            Rendered
+          </button>
+          <button
+            aria-pressed=${ctx.markdownView === 'raw'}
+            data-testid="workspace-markdown-raw"
+            @click=${() => ctx.onSelectMarkdownView('raw')}
+          >
+            Raw
+          </button>
+        </div>`
+      : nothing}
+    ${showSvgToggle
+      ? html`<div class="ws-segmented" role="group" aria-label="SVG view mode">
+          <button
+            aria-pressed=${ctx.svgView === 'preview'}
+            data-testid="workspace-svg-preview"
+            @click=${() => ctx.onSelectSvgView('preview')}
+          >
+            Preview
+          </button>
+          <button
+            aria-pressed=${ctx.svgView === 'source'}
+            data-testid="workspace-svg-source"
+            @click=${() => ctx.onSelectSvgView('source')}
+          >
+            Source
+          </button>
+        </div>`
+      : nothing}
+  `;
 }
 
 export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
   const { dir, base } = splitFilePath(ctx.selected);
-  const showMarkdownToggle =
-    ctx.display === 'source' && isMarkdownPath(ctx.selected) && ctx.line <= 0;
-  const sourceMeta =
-    ctx.display === 'source' && ctx.sourceContent !== undefined
-      ? `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`
-      : '';
+  const isBinaryMedia =
+    ctx.sourceMediaKind === 'image' ||
+    ctx.sourceMediaKind === 'audio' ||
+    ctx.sourceMediaKind === 'video' ||
+    isBinaryMediaPath(ctx.selected);
+  const sourceMeta = formatPreviewSourceMeta(ctx, isBinaryMedia);
   return html`<div class="preview-bar">
     <button
       class="ws-icon-btn"
@@ -353,40 +438,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
             >
               ${ctx.copiedPath ? 'Copied' : 'Copy'}
             </button>
-            <div class="ws-segmented" role="group" aria-label="File view mode">
-              <button
-                aria-pressed=${ctx.display === 'source'}
-                data-testid="workspace-source"
-                @click=${() => ctx.onSelectDisplay('source')}
-              >
-                Source
-              </button>
-              <button
-                aria-pressed=${ctx.display === 'diff'}
-                data-testid="workspace-diff"
-                @click=${() => ctx.onSelectDisplay('diff')}
-              >
-                Diff
-              </button>
-            </div>
-            ${showMarkdownToggle
-              ? html`<div class="ws-segmented" role="group" aria-label="Markdown view mode">
-                  <button
-                    aria-pressed=${ctx.markdownView === 'rendered'}
-                    data-testid="workspace-markdown-rendered"
-                    @click=${() => ctx.onSelectMarkdownView('rendered')}
-                  >
-                    Rendered
-                  </button>
-                  <button
-                    aria-pressed=${ctx.markdownView === 'raw'}
-                    data-testid="workspace-markdown-raw"
-                    @click=${() => ctx.onSelectMarkdownView('raw')}
-                  >
-                    Raw
-                  </button>
-                </div>`
-              : nothing}
+            ${renderPreviewModeToggles(ctx, isBinaryMedia)}
           </div>
         `
       : html`<span class="preview-meta">Preview</span>`}

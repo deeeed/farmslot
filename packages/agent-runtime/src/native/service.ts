@@ -21,7 +21,7 @@ import {
 } from './host-unavailable.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
 import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
-import { readWorkspaceText } from './workspace-files.js';
+import { readWorkspaceFile } from './workspace-files.js';
 
 export { parseNativeSessionRequester } from './requester.js';
 
@@ -230,7 +230,7 @@ export async function routeNativeSession(
             result = await nativeWorkspaceList(session.cwd, path);
           else if (method === Methods.NATIVE_SESSION_WORKSPACE_DIFF)
             result = { path, diff: await nativeWorkspaceDiff(session.cwd, path) };
-          else result = { path, content: await readWorkspaceText(session.cwd, path) };
+          else result = await readWorkspaceFile(session.cwd, path);
         }
         // File reads await the OS. Refuse their result if a handoff won during that await.
         if (session.workerManaged) await inspect();

@@ -2,7 +2,12 @@ import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
-import type { NativeCommandReceipt, NativeSessionInfo, NativeTurnUsage } from '@farmslot/protocol';
+import type {
+  NativeCommandReceipt,
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeTurnUsage,
+} from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
   type NativeContextFillMetrics,
@@ -20,6 +25,8 @@ import {
   type NativeTimelineRow,
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
+
+import '../native-subagents-ui.js';
 
 import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
 import { renderMessageAttachments } from '../native-attachments.js';
@@ -44,9 +51,11 @@ import {
 
 import {
   buildHeaderContext,
+  renderActiveSubagentsStripIfPresent,
   renderRunStripIfLinked,
   renderSavedPageDialog,
   renderSessionIdentityBar,
+  renderSubagentsPopoverIfPresent,
   renderWorkspacePane,
   resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
@@ -218,6 +227,7 @@ function renderActiveSessionBody(
   session: NativeSessionInfo,
   rows: readonly NativeTimelineRow[],
   contextFill: NativeContextFillMetrics | null,
+  sessionAnalytics: NativeSessionAnalytics | null,
 ) {
   const displayRows = buildNativeDisplayRowsForMode(rows, {
     mode: host.displayMode,
@@ -312,6 +322,7 @@ function renderActiveSessionBody(
             : nothing}
           <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
         </div>
+        ${renderActiveSubagentsStripIfPresent(host, session, sessionAnalytics)}
         ${renderSessionComposer(host, {
           session,
           composerState,
@@ -402,9 +413,10 @@ function renderMainContent(
   session: NativeSessionInfo | undefined,
   rows: readonly NativeTimelineRow[],
   contextFill: NativeContextFillMetrics | null,
+  sessionAnalytics: NativeSessionAnalytics | null,
 ) {
   if (host.creating) return renderNewSessionView(host);
-  if (session) return renderActiveSessionBody(host, session, rows, contextFill);
+  if (session) return renderActiveSessionBody(host, session, rows, contextFill, sessionAnalytics);
   return html`<p class="empty">
     ${host.selectedId ? 'Loading saved session…' : 'Connect to the gateway to choose a runner.'}
   </p>`;
@@ -462,7 +474,8 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
         if (session) host.startNewSessionHere(session);
       },
     })}
+    ${renderSubagentsPopoverIfPresent(host, session, sessionAnalytics)}
     ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
-    ${renderMainContent(host, session, rows, contextFill)}
+    ${renderMainContent(host, session, rows, contextFill, sessionAnalytics)}
   `;
 }

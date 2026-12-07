@@ -1,0 +1,1 @@
+- Extend `NativeWorkspaceReadResult` with optional media metadata (`encoding`, `mimeType`, `mediaKind`, `sizeBytes`, `truncated`, `totalLines`) for raster image, SVG, audio, and video previews, and enrich `NativeSessionSubagentMetric` with optional `model` and `description` extracted from `invoke_subagent` and `Agent`/`Task` tool calls.

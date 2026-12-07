@@ -23,10 +23,16 @@ import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
+import { isCopilotNativeSession } from '../native-session-header.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
+import {
+  cancelSessionRename,
+  saveSessionRename,
+  startSessionRename,
+} from './native-session-view-action-effects.js';
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
 import { readSavedPage } from './native-session-view-history-effects.js';
 import { toggleFullscreen } from './native-session-view-launch-effects.js';
@@ -201,6 +207,39 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
   ></native-workspace>`;
 }
 
+export function renderActiveSubagentsStripIfPresent(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  sessionAnalytics: NativeSessionAnalytics | null,
+) {
+  if (!sessionAnalytics?.subagents?.length) return nothing;
+  return html`<native-active-subagents-strip
+    .subagents=${sessionAnalytics.subagents}
+    .sessionState=${session.state}
+    .onInspect=${() => {
+      host.subagentsPopoverOpen = true;
+      host.contextPopoverOpen = false;
+      host.artifactsDrawerOpen = false;
+    }}
+  ></native-active-subagents-strip>`;
+}
+
+export function renderSubagentsPopoverIfPresent(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+  sessionAnalytics: NativeSessionAnalytics | null,
+) {
+  if (!session || !sessionAnalytics?.subagents?.length) return nothing;
+  return html`<native-subagents-popover
+    .open=${host.subagentsPopoverOpen}
+    .subagents=${sessionAnalytics.subagents}
+    .sessionState=${session.state}
+    .onClose=${() => {
+      host.subagentsPopoverOpen = false;
+    }}
+  ></native-subagents-popover>`;
+}
+
 export function renderRunStripIfLinked(host: NativeSessionViewState) {
   if (host.compact || !host.linkedRun) return nothing;
   return renderNativeRunProgressStrip({
@@ -268,6 +307,32 @@ function resolveCachedLivenessSummary(
   const summary = summarizeNativeSessionLiveness({ events, lastEventAt });
   host.livenessSummaryCache = { events, lastEventAt, summary };
   return summary;
+}
+
+function buildHeaderRenameContext(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+) {
+  return {
+    canRename: Boolean(
+      session &&
+      !host.worker &&
+      !host.fixedTarget &&
+      !session.workerManaged &&
+      !isCopilotNativeSession(session, resolvedCopilotTarget(host)),
+    ),
+    renameOpen: host.renameOpen,
+    renameDraft: host.renameDraft,
+    renameSaving: host.renameSaving,
+    renameError: host.renameError,
+    onStartRename: () => startSessionRename(host),
+    onRenameInput: (value: string) => {
+      host.renameDraft = value;
+      host.renameError = '';
+    },
+    onSaveRename: () => void saveSessionRename(host),
+    onCancelRename: () => cancelSessionRename(host),
+  };
 }
 
 export function buildHeaderContext(
@@ -347,15 +412,30 @@ export function buildHeaderContext(
     artifactsOpen: host.artifactsDrawerOpen,
     onToggleArtifacts: () => {
       host.artifactsDrawerOpen = !host.artifactsDrawerOpen;
-      if (host.artifactsDrawerOpen) host.contextPopoverOpen = false;
+      if (host.artifactsDrawerOpen) {
+        host.contextPopoverOpen = false;
+        host.subagentsPopoverOpen = false;
+      }
     },
     contextFill,
     sessionAnalytics,
     contextPopoverOpen: host.contextPopoverOpen,
     onToggleContextPopover: () => {
       host.contextPopoverOpen = !host.contextPopoverOpen;
-      if (host.contextPopoverOpen) host.artifactsDrawerOpen = false;
+      if (host.contextPopoverOpen) {
+        host.artifactsDrawerOpen = false;
+        host.subagentsPopoverOpen = false;
+      }
     },
+    subagentsPopoverOpen: host.subagentsPopoverOpen,
+    onToggleSubagentsPopover: () => {
+      host.subagentsPopoverOpen = !host.subagentsPopoverOpen;
+      if (host.subagentsPopoverOpen) {
+        host.artifactsDrawerOpen = false;
+        host.contextPopoverOpen = false;
+      }
+    },
+    ...buildHeaderRenameContext(host, session),
     livenessSummary,
     omissionNotice,
     onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,

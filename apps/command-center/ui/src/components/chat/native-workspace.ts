@@ -59,6 +59,19 @@ import {
   type WorkspaceReadHandle,
 } from './native-workspace/workspace-io.js';
 import {
+  buildNativeWorkspaceMediaUrl,
+  isBinaryMediaPath,
+  nativeWorkspaceMediaStyles,
+  renderAudioVideoPreview,
+  renderImageMediaPreview,
+  resolveNativeWorkspacePlaybackUrl,
+  resolveSourceMediaKind,
+  utf8ToBase64,
+  type WorkspaceMediaBg,
+  type WorkspaceMediaZoom,
+  type WorkspaceSvgView,
+} from './native-workspace/workspace-media.js';
+import {
   renderChangesNav,
   renderFilesNav,
   renderPreviewToolbar,
@@ -99,6 +112,14 @@ export class NativeWorkspace extends LitElement {
   @state() display: 'source' | 'diff' = 'diff';
   @state() line = 0;
   @state() markdownView: 'rendered' | 'raw' = 'rendered';
+  @state() svgView: WorkspaceSvgView = 'preview';
+  @state() private mediaBg: WorkspaceMediaBg = 'checker';
+  @state() private mediaZoom: WorkspaceMediaZoom = 'fit';
+  @state() private mediaRate = 1;
+  @state() private mediaDimensions?: { width: number; height: number };
+  @state() private mediaDuration?: number;
+  @state() private mediaUrl = '';
+  @state() private mediaLoadError = '';
   @state() error = '';
   @state() loading = false;
   @state() private filterQuery = '';
@@ -108,6 +129,8 @@ export class NativeWorkspace extends LitElement {
   @state() private editor: EditorId = readPreferredEditor() ?? 'cursor';
   @state() private copiedPath = false;
   private revision = 0;
+  private mediaUrlKey = '';
+  private mediaAbort?: AbortController;
   private cache?: NativeWorkspaceCache;
   private prefetchScheduler?: HoverPrefetchScheduler;
   private resizeSession?: SplitResizeSession;
@@ -149,7 +172,7 @@ export class NativeWorkspace extends LitElement {
     },
   );
 
-  static styles = nativeWorkspaceStyles;
+  static styles = [nativeWorkspaceStyles, nativeWorkspaceMediaStyles];
 
   private getCache(): NativeWorkspaceCache {
     const cache = (this.cache ??= new NativeWorkspaceCache());
@@ -231,6 +254,8 @@ export class NativeWorkspace extends LitElement {
     this.resizeSession = undefined;
     if (this.liveRefreshTimer !== undefined) clearTimeout(this.liveRefreshTimer);
     if (this.copiedTimer !== undefined) clearTimeout(this.copiedTimer);
+    this.mediaAbort?.abort();
+    this.mediaAbort = undefined;
     this.stopHighlightListener?.();
     this.stopHighlightListener = undefined;
   }
@@ -376,7 +401,96 @@ export class NativeWorkspace extends LitElement {
       : review();
   }
 
+  private syncMediaSource(source: NativeWorkspaceReadResult): string {
+    const kind = resolveSourceMediaKind(source);
+    if (!kind) return '';
+    const nextKey = `${this.scopeKey()}\u001f${source.path}\u001f${source.sizeBytes ?? ''}\u001f${source.encoding ?? ''}`;
+    const sourceChanged = this.mediaUrlKey !== nextKey;
+    if (sourceChanged) {
+      this.mediaAbort?.abort();
+      this.mediaAbort = undefined;
+      this.mediaUrlKey = nextKey;
+      this.mediaDimensions = undefined;
+      this.mediaDuration = undefined;
+      this.mediaLoadError = '';
+      this.mediaRate = 1;
+      this.mediaUrl = '';
+    }
+    if (kind === 'svg') return `data:image/svg+xml;base64,${utf8ToBase64(source.content)}`;
+    if (kind === 'image' && source.encoding === 'base64' && source.content) {
+      return `data:${source.mimeType || 'image/png'};base64,${source.content}`;
+    }
+    const baseUrl = buildNativeWorkspaceMediaUrl({
+      sessionId: this.sessionId,
+      executionNodeId: this.executionNodeId,
+      path: source.path,
+      worker: this.worker,
+    });
+    if (sourceChanged) {
+      const controller = new AbortController();
+      this.mediaAbort = controller;
+      void resolveNativeWorkspacePlaybackUrl(baseUrl, controller.signal)
+        .then((resolved) => {
+          if (!controller.signal.aborted && this.mediaUrlKey === nextKey) {
+            this.mediaUrl = resolved;
+          }
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted && this.mediaUrlKey === nextKey) {
+            this.mediaLoadError = error instanceof Error ? error.message : String(error);
+          }
+        });
+    }
+    return this.mediaUrl || baseUrl;
+  }
+
   private renderSource(source: NativeWorkspaceReadResult) {
+    const mediaKind = resolveSourceMediaKind(source);
+    if (
+      mediaKind === 'image' ||
+      (mediaKind === 'svg' && this.svgView !== 'source' && !(this.line > 0))
+    ) {
+      const src = this.syncMediaSource(source);
+      return renderImageMediaPreview({
+        source,
+        kind: mediaKind,
+        src,
+        bg: this.mediaBg ?? 'checker',
+        zoom: this.mediaZoom ?? 'fit',
+        dimensions: this.mediaDimensions,
+        loadError: this.mediaLoadError || undefined,
+        onSelectBg: (bg) => (this.mediaBg = bg),
+        onSelectZoom: (zoom) => (this.mediaZoom = zoom),
+        onDimensions: (width, height) => (this.mediaDimensions = { width, height }),
+        onLoadError: (message) => (this.mediaLoadError = message),
+      });
+    }
+    if (mediaKind === 'audio' || mediaKind === 'video') {
+      const src = this.syncMediaSource(source);
+      return renderAudioVideoPreview({
+        source,
+        kind: mediaKind,
+        src,
+        rate: this.mediaRate ?? 1,
+        duration: this.mediaDuration,
+        dimensions: this.mediaDimensions,
+        loadError: this.mediaLoadError || undefined,
+        onSelectRate: (rate, el) => {
+          this.mediaRate = rate;
+          if (el) el.playbackRate = rate;
+        },
+        onLoadedMetadata: (el) => {
+          if (Number.isFinite(el.duration) && el.duration > 0) this.mediaDuration = el.duration;
+          if (mediaKind === 'video') {
+            const video = el as HTMLVideoElement;
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              this.mediaDimensions = { width: video.videoWidth, height: video.videoHeight };
+            }
+          }
+        },
+        onLoadError: (message) => (this.mediaLoadError = message),
+      });
+    }
     if (!isMarkdownPath(source.path) || this.line > 0) {
       return html`<pierre-file-view
         .path=${source.path}
@@ -436,9 +550,11 @@ export class NativeWorkspace extends LitElement {
         const cached = this.cache?.diffs.peek(path)?.value.diff;
         return cached ? parseDiffStats(cached) : undefined;
       },
-      onSelect: (path) => void this.openFile(path, 'diff'),
-      onHoverStart: (path) => this.schedulePrefetch(path, 'diff'),
-      onHoverEnd: (path) => this.prefetchScheduler?.cancel(`diff:${path}`),
+      onSelect: (path) => void this.openFile(path, isBinaryMediaPath(path) ? 'source' : 'diff'),
+      onHoverStart: (path) =>
+        this.schedulePrefetch(path, isBinaryMediaPath(path) ? 'source' : 'diff'),
+      onHoverEnd: (path) =>
+        this.prefetchScheduler?.cancel(`${isBinaryMediaPath(path) ? 'source' : 'diff'}:${path}`),
     });
   }
 
@@ -458,6 +574,12 @@ export class NativeWorkspace extends LitElement {
         : html`<p class="empty">
             ${this.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
           </p>`;
+    const errorText = this.error || this.reads.error;
+    const statusText =
+      this.reads.status && !this.reads.error && this.reads.status !== errorText
+        ? this.reads.status
+        : '';
+    const sourceMediaKind = resolveSourceMediaKind(this.source);
     return html`
       ${renderWorkspaceHeader({
         tab: this.tab,
@@ -480,10 +602,8 @@ export class NativeWorkspace extends LitElement {
           writePreferredEditor(id);
         },
       })}
-      ${this.reads.status
-        ? html`<p class="ws-scope" role="status">${this.reads.status}</p>`
-        : nothing}
-      ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
+      ${statusText ? html`<p class="ws-scope" role="status">${statusText}</p>` : nothing}
+      ${errorText ? html`<div class="error" role="alert">${errorText}</div>` : nothing}
       ${renderWorkspaceBody({
         tab: this.tab,
         sidebarCollapsed: Boolean(this.sidebarCollapsed),
@@ -496,14 +616,19 @@ export class NativeWorkspace extends LitElement {
           display: this.display,
           line: this.line,
           markdownView: this.markdownView,
+          svgView: this.svgView ?? 'preview',
           sidebarCollapsed: Boolean(this.sidebarCollapsed),
           copiedPath: Boolean(this.copiedPath),
           sourceContent: this.source?.content,
+          sourceMediaKind,
+          sourceMimeType: this.source?.mimeType,
+          sourceSizeBytes: this.source?.sizeBytes,
           diffStat: this.diff?.diff ? parseDiffStats(this.diff.diff) : undefined,
           onToggleSidebar: () => (this.sidebarCollapsed = !this.sidebarCollapsed),
           onCopyPath: () => void this.copyPath(),
           onSelectDisplay: (display) => void this.openFile(this.selected, display),
           onSelectMarkdownView: (mode) => (this.markdownView = mode),
+          onSelectSvgView: (mode) => (this.svgView = mode),
         }),
         previewContent,
         onFilterInput: (value) => (this.filterQuery = value),

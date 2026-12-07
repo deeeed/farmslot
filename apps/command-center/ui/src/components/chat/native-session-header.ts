@@ -23,6 +23,8 @@ import { renderContextFillPill } from './native-context-meter-ui.js';
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
+import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
+import { renderSubagentsPill } from './native-subagents-ui.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 export interface NativeSessionCopilotTarget {
@@ -96,6 +98,17 @@ interface NativeSessionHeaderContext {
   sessionAnalytics?: NativeSessionAnalytics | null;
   contextPopoverOpen?: boolean;
   onToggleContextPopover?: () => void;
+  subagentsPopoverOpen?: boolean;
+  onToggleSubagentsPopover?: () => void;
+  canRename?: boolean;
+  renameOpen?: boolean;
+  renameDraft?: string;
+  renameSaving?: boolean;
+  renameError?: string;
+  onStartRename?: () => void;
+  onRenameInput?: (value: string) => void;
+  onSaveRename?: () => void;
+  onCancelRename?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
   omissionNotice?: string;
   onReadSavedOutput?: () => void;
@@ -223,6 +236,47 @@ function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
   });
 }
 
+function renderHeaderSubagentsPill(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+) {
+  if (!session || !ctx.onToggleSubagentsPopover) return nothing;
+  return renderSubagentsPill({
+    subagents: ctx.sessionAnalytics?.subagents,
+    sessionState: session.state,
+    open: Boolean(ctx.subagentsPopoverOpen),
+    onToggle: ctx.onToggleSubagentsPopover,
+  });
+}
+
+function renderHeaderRenameControl(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+) {
+  if (
+    !session ||
+    !ctx.canRename ||
+    !ctx.onStartRename ||
+    !ctx.onRenameInput ||
+    !ctx.onSaveRename ||
+    !ctx.onCancelRename
+  ) {
+    return nothing;
+  }
+  return renderNativeSessionRenameControl({
+    currentName: session.name,
+    open: Boolean(ctx.renameOpen),
+    draft: ctx.renameDraft ?? '',
+    saving: ctx.renameSaving,
+    error: ctx.renameError,
+    disabled: ctx.busy || !ctx.connected,
+    onStart: ctx.onStartRename,
+    onInput: ctx.onRenameInput,
+    onSave: ctx.onSaveRename,
+    onCancel: ctx.onCancelRename,
+  });
+}
+
 function shouldShowCompactReadStatus(
   ctx: NativeSessionHeaderContext,
   session: NativeSessionInfo | undefined,
@@ -305,7 +359,7 @@ function renderHeaderUtilityButtons(
             : nothing}
         </button>`
       : nothing}
-    ${renderHeaderContextPill(ctx)}
+    ${renderHeaderSubagentsPill(ctx, session)} ${renderHeaderContextPill(ctx)}
     <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
       ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
     </button>`;
@@ -361,7 +415,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       : '';
   return html`
     <div class="bar">
-      ${renderHeaderTargetControls(ctx, session)}
+      ${renderHeaderTargetControls(ctx, session)} ${renderHeaderRenameControl(ctx, session)}
       ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
         ? html`<native-session-liveness-pill
             .sessionState=${session.state}

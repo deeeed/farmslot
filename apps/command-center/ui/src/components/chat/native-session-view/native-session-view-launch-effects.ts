@@ -84,6 +84,8 @@ export function startNewSessionHere(
   const targetMode = session.mode;
 
   host.contextPopoverOpen = false;
+  host.subagentsPopoverOpen = false;
+  host.sessionName = '';
   host.selectRouted('');
 
   const choices = resolveLaunchChoices(host);
