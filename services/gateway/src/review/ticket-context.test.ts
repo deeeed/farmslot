@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { makeRun } from '../methods/run/test-fixtures.js';
+import { materializeReviewWorkspaceTask } from '../review-workspaces/task.js';
+import { withReviewWorkspaceTaskFixture } from '../review-workspaces/task-fixture.test-support.js';
+import { buildReviewExecutionContract } from '../tasks/writer.js';
+
+import {
+  extractLinkedJiraKeys,
+  prefetchReviewTicketContext,
+  sanitizeTicketText,
+  TICKET_CONTEXT_ARTIFACT,
+  writeReviewTicketContextForRun,
+} from './ticket-context.js';
+
+test('extractLinkedJiraKeys extracts from title, branch, and body respecting project prefix and deduping', () => {
+  const keys = extractLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    baseUrl: 'https://jira.example.test',
+    title: '[abc-101] Fix settlement rounding (see XYZ-999)',
+    branch: 'fix/abc-202_abc-101-rounding',
+    body: [
+      'Fixes https://jira.example.test/browse/ABC-303 and ABC-101.',
+      'Ignores XABC-404, ABC-505a, ABC-0, RFC-123, AC-1, and ABC-404 (over bound).',
+    ].join('\n'),
+  });
+
+  assert.deepEqual(keys, ['ABC-101', 'ABC-202', 'ABC-303']);
+});
+
+test('extractLinkedJiraKeys prioritizes explicit keys and respects custom maxTickets bound', () => {
+  const keys = extractLinkedJiraKeys({
+    projectPrefix: 'ABC',
+    explicitKeys: ['abc-900', 'XYZ-12'],
+    title: 'ABC-100 title',
+    branch: 'feat/abc-200',
+    body: 'ABC-300 body',
+    maxTickets: 2,
+  });
+
+  assert.deepEqual(keys, ['ABC-900', 'ABC-100']);
+});
+
+test('extractLinkedJiraKeys falls back to Jira browse URLs when projectPrefix is omitted', () => {
+  const keys = extractLinkedJiraKeys({
+    baseUrl: 'https://jira.example.test/',
+    title: 'Fix bug ABC-111 without prefix config',
+    branch: 'fix/abc-222',
+    body: [
+      'Linked: https://jira.example.test/browse/ABC-333?focusedCommentId=5',
+      'Other host: https://other.example.test/browse/ABC-444',
+      'Bare prose: ABC-555 and AC-1',
+    ].join('\n'),
+  });
+
+  assert.deepEqual(keys, ['ABC-333']);
+});
+
+test('prefetchReviewTicketContext fetches summary, status, description, AC and redacts secrets', async () => {
+  const fakeToken = 'ATATT3xFfGF0secretTokenValue1234567890';
+  const fakeEmail = 'bot@example.test';
+  const basicAuth = Buffer.from(`${fakeEmail}:${fakeToken}`).toString('base64');
+  const calls: Array<{ key: string; includeComments?: boolean; timeoutMs?: number }> = [];
+
+  const result = await prefetchReviewTicketContext(
+    {
+      jira: { project: 'ABC', base_url: 'https://jira.example.test/' },
+      title: 'feat(billing): enforce ABC-123 cap',
+      branch: 'feat/abc-123-billing-cap',
+      body: 'Implements ABC-123.',
+      timeoutMs: 5_000,
+    },
+    {
+      resolveAuth: () => ({
+        email: fakeEmail,
+        token: fakeToken,
+        emailVar: 'JIRA_EMAIL',
+        tokenVar: 'JIRA_API_TOKEN',
+      }),
+      fetchIssue: async (key, _config, opts) => {
+        calls.push({ key, includeComments: opts?.includeComments, timeoutMs: opts?.timeoutMs });
+        return {
+          source: 'jira',
+          jiraKey: key,
+          title: 'Enforce billing cap',
+          status: 'In Progress',
+          issueType: 'Story',
+          affectedArea: 'Billing',
+          labels: ['backend', 'v2'],
+          acceptanceCriteria: [
+            'Cap applies before settlement.',
+            `Never echo Authorization: Basic ${basicAuth}`,
+          ],
+          description: `Details with leaked token ${fakeToken} and API_KEY=SuperSecretValue123456789\u0000.`,
+        };
+      },
+    },
+  );
+
+  assert(result);
+  assert.equal(result.artifactPath, TICKET_CONTEXT_ARTIFACT);
+  assert.deepEqual(result.keys, ['ABC-123']);
+  assert.deepEqual(calls, [{ key: 'ABC-123', includeComments: false, timeoutMs: 5_000 }]);
+
+  assert.match(result.markdown, /# Frozen Ticket Context/);
+  assert.match(result.markdown, /## ABC-123: Enforce billing cap/);
+  assert.match(result.markdown, /- \*\*Status:\*\* In Progress/);
+  assert.match(result.markdown, /- \*\*Type:\*\* Story/);
+  assert.match(result.markdown, /- \*\*Affected Area:\*\* Billing/);
+  assert.match(result.markdown, /- Cap applies before settlement\./);
+  assert.doesNotMatch(result.markdown, new RegExp(fakeToken));
+  assert.doesNotMatch(result.markdown, new RegExp(basicAuth));
+  assert.doesNotMatch(result.markdown, /SuperSecretValue123456789/);
+  assert.doesNotMatch(result.markdown, /\u0000/);
+  assert.match(result.markdown, /\[REDACTED\]/);
+
+  assert.match(
+    result.inlineSummary,
+    /Frozen ticket context \(fetched by gateway\): `artifacts\/ticket-context\.md`/,
+  );
+  assert.match(
+    result.inlineSummary,
+    /\*\*ABC-123\*\* \(In Progress\) — Enforce billing cap \[2 AC\]/,
+  );
+});
+
+test('prefetchReviewTicketContext fails open when jira config or credentials are absent', async () => {
+  let fetchCalls = 0;
+  const warnings: string[] = [];
+
+  const noConfig = await prefetchReviewTicketContext(
+    { jira: undefined, title: 'ABC-123 fix', branch: 'fix/abc-123', body: 'ABC-123' },
+    {
+      fetchIssue: async () => {
+        fetchCalls += 1;
+        return {};
+      },
+    },
+  );
+  assert.equal(noConfig, null);
+  assert.equal(fetchCalls, 0);
+
+  const noCreds = await prefetchReviewTicketContext(
+    { jira: { project: 'ABC', base_url: 'https://jira.example.test' }, title: 'ABC-123 fix' },
+    {
+      resolveAuth: () => ({
+        email: undefined,
+        token: undefined,
+        emailVar: 'JIRA_EMAIL',
+        tokenVar: 'JIRA_API_TOKEN',
+      }),
+      fetchIssue: async () => {
+        fetchCalls += 1;
+        return {};
+      },
+      warn: (msg) => warnings.push(msg),
+    },
+  );
+  assert.equal(noCreds, null);
+  assert.equal(fetchCalls, 0);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /JIRA_EMAIL/);
+});
+
+test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and preserves partial successes', async () => {
+  const warnings: string[] = [];
+  const fakeToken = 'raw-secret-token-value-987654';
+
+  const partial = await prefetchReviewTicketContext(
+    {
+      jira: { project: 'ABC', base_url: 'https://jira.example.test' },
+      title: 'ABC-1 and ABC-2',
+      timeoutMs: 300,
+    },
+    {
+      resolveAuth: () => ({
+        email: 'bot@example.test',
+        token: fakeToken,
+        emailVar: 'JIRA_EMAIL',
+        tokenVar: 'JIRA_API_TOKEN',
+      }),
+      fetchIssue: async (key) => {
+        if (key === 'ABC-1') {
+          throw new Error(`HTTP 503 with leaked ${fakeToken}`);
+        }
+        return {
+          source: 'jira',
+          jiraKey: key,
+          title: 'Second ticket succeeded',
+          status: 'Open',
+          description: 'Full details.',
+          acceptanceCriteria: ['Works offline.'],
+        };
+      },
+      warn: (msg) => warnings.push(msg),
+    },
+  );
+
+  assert(partial);
+  assert.deepEqual(partial.keys, ['ABC-2']);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], new RegExp(fakeToken));
+  assert.match(warnings[0], /\[REDACTED\]/);
+
+  const timedOut = await prefetchReviewTicketContext(
+    {
+      jira: { project: 'ABC', base_url: 'https://jira.example.test' },
+      title: 'ABC-999',
+      timeoutMs: 250,
+    },
+    {
+      resolveAuth: () => ({
+        email: 'bot@example.test',
+        token: fakeToken,
+        emailVar: 'JIRA_EMAIL',
+        tokenVar: 'JIRA_API_TOKEN',
+      }),
+      fetchIssue: () => new Promise(() => {}),
+      warn: (msg) => warnings.push(msg),
+    },
+  );
+
+  assert.equal(timedOut, null);
+  assert.match(warnings.at(-1) ?? '', /timed out/i);
+});
+
+test('sanitizeTicketText strips auth headers and control characters', () => {
+  const cleaned = sanitizeTicketText(
+    'Header Authorization: Bearer secret-bearer-123456\r\nLine\u0007two',
+  );
+  assert.equal(cleaned, 'Header Authorization: Bearer [REDACTED]\nLinetwo');
+});
+
+test('materializeReviewWorkspaceTask freezes artifacts/ticket-context.md and surfaces it in TASK.md and prompt', async () => {
+  await withReviewWorkspaceTaskFixture(async (f) => {
+    f.project.projectJson.jira = {
+      project: 'ABC',
+      base_url: 'https://jira.example.test',
+    };
+    f.subject.title = 'fix(api): handle ABC-456 retry limit';
+    f.subject.branch = 'fix/abc-456-retry-limit';
+    f.subject.body = 'Implements ABC-456.';
+
+    let prefetchCalls = 0;
+    const deps = {
+      ...f.deps,
+      prefetchTicketContext: async (input: Parameters<typeof prefetchReviewTicketContext>[0]) => {
+        prefetchCalls += 1;
+        return prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => ({
+            source: 'jira',
+            jiraKey: key,
+            title: 'Retry limit should cap backoff',
+            status: 'In Review',
+            issueType: 'Bug',
+            description: 'Cap retries at 3 attempts.',
+            acceptanceCriteria: ['Stop after 3 retries.', 'Log final failure reason.'],
+          }),
+        });
+      },
+    };
+
+    const launch = await materializeReviewWorkspaceTask(f.run.id, f.subject, deps);
+    assert.equal(prefetchCalls, 1);
+
+    const taskTicketContext = await readFile(path.join(f.task, TICKET_CONTEXT_ARTIFACT), 'utf8');
+    assert.match(taskTicketContext, /## ABC-456: Retry limit should cap backoff/);
+    assert.match(taskTicketContext, /- \*\*Status:\*\* In Review/);
+    assert.match(taskTicketContext, /- Stop after 3 retries\./);
+
+    const viewerTicketContext = await readFile(
+      path.join(path.dirname(launch.taskFile), TICKET_CONTEXT_ARTIFACT),
+      'utf8',
+    );
+    assert.equal(viewerTicketContext, taskTicketContext);
+
+    const taskMd = await readFile(launch.taskFile, 'utf8');
+    assert.match(
+      taskMd,
+      /Frozen ticket context \(fetched by gateway\): artifacts\/ticket-context\.md/,
+    );
+    assert.match(taskMd, /\*\*ABC-456\*\* \(In Review\) — Retry limit should cap backoff/);
+    assert.match(launch.prompt, /artifacts\/ticket-context\.md/);
+    assert.match(launch.prompt, /do not query the issue tracker directly/);
+
+    // Retrying materialization reuses the frozen snapshot without re-querying Jira.
+    const retry = await materializeReviewWorkspaceTask(f.run.id, f.subject, deps);
+    assert.equal(prefetchCalls, 1);
+    assert.deepEqual(retry, launch);
+  });
+});
+
+test('materializeReviewWorkspaceTask fails open when Jira pre-fetch throws or project has no jira config', async () => {
+  await withReviewWorkspaceTaskFixture(async (f) => {
+    f.project.projectJson.jira = {
+      project: 'ABC',
+      base_url: 'https://jira.example.test',
+    };
+    f.subject.title = 'fix(api): ABC-789 outage test';
+
+    const launch = await materializeReviewWorkspaceTask(f.run.id, f.subject, {
+      ...f.deps,
+      prefetchTicketContext: async () => {
+        throw new Error('simulated gateway Jira failure');
+      },
+    });
+
+    const taskMd = await readFile(launch.taskFile, 'utf8');
+    assert.doesNotMatch(taskMd, /artifacts\/ticket-context\.md/);
+    await assert.rejects(readFile(path.join(f.task, TICKET_CONTEXT_ARTIFACT)), { code: 'ENOENT' });
+  });
+});
+
+test('writeReviewTicketContextForRun writes frozen artifact and buildReviewExecutionContract surfaces it', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'review-ticket-writer-'));
+  try {
+    const run = makeRun({
+      id: 'slot-review-test',
+      flowType: 'review-pr',
+      project: 'example',
+      ticketOrPr: 'example/repo#42',
+      branch: 'fix/abc-321-cache',
+      ticketData: {
+        source: 'github',
+        title: 'fix: ABC-321 invalidate stale cache',
+        description: 'PR body text',
+        acceptanceCriteria: [],
+        affectedArea: '',
+        stepsToReproduce: [],
+        screenshots: [],
+        labels: [],
+      },
+    });
+
+    const context = await writeReviewTicketContextForRun(
+      dir,
+      { project: 'ABC', base_url: 'https://jira.example.test' },
+      run,
+      run.branch,
+      async (input) =>
+        prefetchReviewTicketContext(input, {
+          resolveAuth: () => ({
+            email: 'bot@example.test',
+            token: 'token-value-123456',
+            emailVar: 'JIRA_EMAIL',
+            tokenVar: 'JIRA_API_TOKEN',
+          }),
+          fetchIssue: async (key) => ({
+            source: 'jira',
+            jiraKey: key,
+            title: 'Invalidate stale cache on write',
+            status: 'In Progress',
+            description: 'Cache must expire immediately.',
+            acceptanceCriteria: ['Writes clear matching cache key.'],
+          }),
+        }),
+    );
+
+    assert(context);
+    const written = await readFile(path.join(dir, TICKET_CONTEXT_ARTIFACT), 'utf8');
+    assert.match(written, /## ABC-321: Invalidate stale cache on write/);
+
+    const contract = buildReviewExecutionContract(run, [], [], context);
+    assert.match(contract, /## Frozen ticket context/);
+    assert.match(contract, /artifacts\/ticket-context\.md/);
+    assert.match(contract, /\*\*ABC-321\*\* \(In Progress\)/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
