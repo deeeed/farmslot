@@ -1,6 +1,7 @@
 import {
   buildOpeningPromptFromEvent,
   extractOpeningPromptFromEvents,
+  type NativeCommandReceipt,
   type NativeConversationCursor,
   type NativeConversationDeltaPage,
   type NativeConversationOmission,
@@ -12,6 +13,7 @@ import {
   type NativeSessionReadResult,
 } from '@farmslot/protocol';
 import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 const MAX_FRAME = 1024 * 1024;
@@ -45,22 +47,39 @@ interface ProjectionEntry {
   omission?: NativeConversationOmission;
 }
 
+function stripQueuedReceiptPreview(receipt: NativeCommandReceipt): NativeCommandReceipt {
+  const { text: _text, textTruncated: _textTruncated, ...compact } = receipt;
+  return compact;
+}
+
 /** Keep request/receipt counts explicit when metadata needs an authorized detail read. */
 function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage {
   const base = { ...page, events: [], commands: [], pendingRequests: [] };
   let remaining = 96 * 1024 - encodedBytes(base);
-  const take = <T>(items: T[]): T[] => {
+  const take = <T>(items: T[], fallback?: (item: T) => T | undefined): T[] => {
     const kept: T[] = [];
     for (let i = items.length - 1; i >= 0; i--) {
-      const bytes = encodedBytes(items[i]);
+      let candidate = items[i];
+      let bytes = encodedBytes(candidate);
+      if (bytes > remaining && fallback) {
+        const compact = fallback(candidate);
+        if (compact) {
+          candidate = compact;
+          bytes = encodedBytes(candidate);
+        }
+      }
       if (bytes > remaining) continue;
-      kept.unshift(items[i]);
+      kept.unshift(candidate);
       remaining -= bytes;
     }
     return kept;
   };
   const pendingRequests = take(page.pendingRequests);
-  const commands = take(page.commands);
+  const commands = take(page.commands, (receipt) =>
+    isNativeReceiptActivelyQueued(receipt) && receipt.text !== undefined
+      ? stripQueuedReceiptPreview(receipt)
+      : undefined,
+  );
   const inherited =
     'metadataOmitted' in page ? (page as NativeConversationPage).metadataOmitted : undefined;
   const omitted = {

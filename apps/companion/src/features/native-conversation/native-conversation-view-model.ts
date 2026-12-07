@@ -12,6 +12,7 @@ import {
   nativeSessionSupportsSteer,
   nativeSteerAvailable,
 } from '@farmslot/protocol/client-cache';
+import { resolveNativeQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../lib/native-attachments';
 import { nativeQueuedSteerAvailable } from '../../lib/native-composer';
@@ -82,6 +83,20 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
   const { sendLabel, receipt, pendingText, canSendInput, canSend } = composerStatus;
   const { session, snapshot, entries, rows, transcript, work } = streaming;
   const implementReady = session && (implementing || (resume.viewModel.implementReady && writable));
+  const commands = snapshot?.commands ?? NO_COMMANDS;
+  const queuedFollowUps = resolveNativeQueuedFollowUps({
+    session,
+    localCommand: pending
+      ? {
+          commandId: pending.commandId,
+          generation: pending.generation,
+          text: pending.text,
+          attachments: pending.attachmentRefs,
+        }
+      : undefined,
+    receipts: commands,
+    events: transcript.events,
+  });
   return {
     sessions: streaming.sessions,
     unavailable: streaming.unavailable,
@@ -91,7 +106,8 @@ export function buildConversationViewModel(input: BuildViewModelInput) {
     entries,
     rows,
     events: transcript.events,
-    commands: snapshot?.commands ?? NO_COMMANDS,
+    commands,
+    queuedFollowUps,
     work,
     workspace: streaming.workspace,
     turnDiffs: streaming.turnDiffs,

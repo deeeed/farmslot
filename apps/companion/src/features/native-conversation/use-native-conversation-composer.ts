@@ -2,6 +2,7 @@ import { type ComponentRef, type RefObject, useCallback, useEffect, useMemo, use
 import type { TextInput } from 'react-native';
 
 import { type QuickAskContext, resolveQuickAsksForContext } from '@farmslot/protocol';
+import type { NativeQueuedFollowUp } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { triggerImpactLight, triggerSelectionHaptic } from '../../lib/haptics';
 import { type NativeComposerState, resolveNativeComposerState } from '../../lib/native-composer';
@@ -58,6 +59,7 @@ export interface NativeConversationComposerModel {
   handleChangeDraft: (value: string) => void;
   handleBlurDraft: () => void;
   handleRetryPending: () => void;
+  handleCancelQueued: (item: NativeQueuedFollowUp) => void;
   handleStop: () => void;
 }
 
@@ -288,6 +290,34 @@ function useComposerQuickSteer(params: {
   return { quickSteerChips, handleSelectQuickSteerChip };
 }
 
+function useComposerDraftCallbacks(
+  actions: Controller['actions'],
+  slashNotice: string,
+  setSlashNotice: (notice: string) => void,
+) {
+  const handleChangeDraft = useCallback(
+    (value: string) => {
+      if (slashNotice) setSlashNotice('');
+      actions.setDraft(value);
+    },
+    [actions, setSlashNotice, slashNotice],
+  );
+  const handleBlurDraft = useCallback(() => void actions.saveDraft(), [actions]);
+  const handleRetryPending = useCallback(() => void actions.retry(), [actions]);
+  const handleCancelQueued = useCallback(
+    (item: NativeQueuedFollowUp) => void actions.cancelQueued(item.commandId),
+    [actions],
+  );
+  const handleStop = useCallback(() => void actions.stop(), [actions]);
+  return {
+    handleChangeDraft,
+    handleBlurDraft,
+    handleRetryPending,
+    handleCancelQueued,
+    handleStop,
+  };
+}
+
 /**
  * Owns active composer state: slash command autocomplete/dispatch, local voice dictation
  * lifecycle (always mounted so hidden/resumable transitions cleanly cancel dictation),
@@ -365,16 +395,7 @@ export function useNativeConversationComposer(
     ],
   );
 
-  const handleChangeDraft = useCallback(
-    (value: string) => {
-      if (slashNotice) setSlashNotice('');
-      actions.setDraft(value);
-    },
-    [actions, setSlashNotice, slashNotice],
-  );
-  const handleBlurDraft = useCallback(() => void actions.saveDraft(), [actions]);
-  const handleRetryPending = useCallback(() => void actions.retry(), [actions]);
-  const handleStop = useCallback(() => void actions.stop(), [actions]);
+  const draftCallbacks = useComposerDraftCallbacks(actions, slashNotice, setSlashNotice);
 
   return useMemo(
     () => ({
@@ -386,10 +407,7 @@ export function useNativeConversationComposer(
       ...slash,
       ...quickSteer,
       ...voice,
-      handleChangeDraft,
-      handleBlurDraft,
-      handleRetryPending,
-      handleStop,
+      ...draftCallbacks,
     }),
     [
       composerVisible,
@@ -405,10 +423,11 @@ export function useNativeConversationComposer(
       voice.voiceDictation,
       voice.handleVoiceMicPress,
       voice.handleVoiceMicLongPress,
-      handleChangeDraft,
-      handleBlurDraft,
-      handleRetryPending,
-      handleStop,
+      draftCallbacks.handleChangeDraft,
+      draftCallbacks.handleBlurDraft,
+      draftCallbacks.handleRetryPending,
+      draftCallbacks.handleCancelQueued,
+      draftCallbacks.handleStop,
     ],
   );
 }

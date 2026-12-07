@@ -1,0 +1,1 @@
+- Display the real queued prompt preview (with click-to-expand inline `<details>`, `"Other client"` origin chip, attachment count pill, truncation caption, and non-toggling Steer/Cancel controls) in Native Sessions instead of the opaque `"Queued follow-up from another client"` label, while preserving a graceful fallback with host-upgrade tooltip for older hosts.

@@ -117,6 +117,7 @@ function assembleControllerActions(input: {
     retryAttachment: attachments.retryAttachment,
     retry: actions.retry,
     edit: actions.edit,
+    cancelQueued: actions.cancelQueued,
     respond: actions.respond,
     reportFollow,
     setDraft: drafts.setDraftAction,

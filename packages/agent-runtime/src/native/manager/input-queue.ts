@@ -17,6 +17,7 @@ import type { NativeAdapterAttachment } from '../types.js';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { checkpointBefore, finishTurnChanges } from './checkpoints.js';
+import { toPublicCommandReceipt } from './command-receipts.js';
 import { appendSessionEvent } from './events.js';
 import { persistRecord } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
@@ -242,8 +243,7 @@ export function cancelSessionCommand(
       throw error;
     }
   }
-  const { text: _text, leaseId: _leaseId, attachments: _attachments, ...receipt } = command;
-  return receipt;
+  return toPublicCommandReceipt(command);
 }
 
 export function scheduleQueuedInput(state: ManagerState, record: SessionRecord): void {
