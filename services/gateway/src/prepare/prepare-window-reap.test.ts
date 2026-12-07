@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 
-import { TMUX_FIELD_SEPARATOR } from '../../core/tmux-fields.js';
+import { TMUX_FIELD_SEPARATOR } from '../core/tmux-fields.js';
 
 import { buildPrepareWindowGroupReapCommand } from './prepare-window-reap.js';
 
@@ -116,7 +116,7 @@ test('re-verifies tmux pane ownership on the node and skips stale or mismatched 
   spawnSync('/bin/sh', ['-c', 'sleep 0.1']);
   const cmd = buildPrepareWindowGroupReapCommand([String(livePgid), String(stalePgid)], {
     tmuxOwnership: {
-      session: 'mme-5',
+      session: 'slot-5',
       windowName: 'prepare-b9ed7475-preflight',
       panes: [
         { paneId: '%1716', panePid: String(livePgid) },

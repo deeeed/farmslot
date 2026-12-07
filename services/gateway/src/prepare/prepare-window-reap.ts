@@ -1,11 +1,13 @@
-import { execOnSlot, type SlotVars } from '../../core/index.js';
-import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
-import { splitTmuxFields, TMUX_FIELD_SEPARATOR, tmuxFieldFormat } from '../../core/tmux-fields.js';
+import { execOnSlot, type SlotVars } from '../core/index.js';
+import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../core/tmux.js';
+import { splitTmuxFields, TMUX_FIELD_SEPARATOR, tmuxFieldFormat } from '../core/tmux-fields.js';
 
-import { buildPrepareWindowName, reapSlotPrepareScope } from './prepare-command.js';
-
-const PREPARE_SCOPE_SENTINEL_MARKER = 'farmslot-prepare-scope';
-const PREPARE_KEEPALIVE_SNIPPET = 'while :; do sleep 86400; done';
+import {
+  buildPrepareWindowName,
+  PREPARE_KEEPALIVE_SNIPPET,
+  PREPARE_SCOPE_SENTINEL_MARKER,
+  reapSlotPrepareScope,
+} from './prepare-scope-reap.js';
 
 export interface PrepareWindowPaneTarget {
   paneId: string;

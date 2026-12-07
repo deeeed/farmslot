@@ -121,7 +121,7 @@ test('an unlaunched or released native worker context has no running process to 
       leaseId: 'lease-1',
       commandId: 'cmd-1',
       ownerPrincipalId: 'farm-automation',
-      executionNodeId: 'macwork',
+      executionNodeId: 'node-1',
       stateDirectory: '/tmp/sess-1',
       launchDigest: 'digest-1',
       effort: 'high',
@@ -134,7 +134,7 @@ test('an unlaunched or released native worker context has no running process to 
   assert.deepEqual(
     await agentsWithoutExitEvidence(
       {
-        ...makeRun({ slotId: 'macwork-mmedev-4' }),
+        ...makeRun({ slotId: 'node-1-slot-4' }),
         transport: 'native',
         agentContexts: [unlaunched, released],
       },
@@ -163,7 +163,7 @@ test('a native worker context with a launch-requested session binding is still p
       leaseId: 'lease-2',
       commandId: 'cmd-2',
       ownerPrincipalId: 'farm-automation',
-      executionNodeId: 'macwork',
+      executionNodeId: 'node-1',
       stateDirectory: '/tmp/sess-2',
       launchDigest: 'digest-2',
       effort: 'high',
@@ -174,7 +174,7 @@ test('a native worker context with a launch-requested session binding is still p
   assert.deepEqual(
     await agentsWithoutExitEvidence(
       {
-        ...makeRun({ slotId: 'macwork-mmedev-4' }),
+        ...makeRun({ slotId: 'node-1-slot-4' }),
         transport: 'native',
         agentContexts: [bound],
       },

@@ -40,7 +40,7 @@ import {
   slotPinIsRequestOnly,
 } from '../methods/dispatch/slot-scoring.js';
 import { resolveDevServerLogPath } from '../methods/slot/prepare-devserver-log.js';
-import { reapSlotPrepareScopeOrWindow } from '../methods/slot/prepare-window-reap.js';
+import { reapSlotPrepareScopeOrWindow } from '../prepare/prepare-window-reap.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
