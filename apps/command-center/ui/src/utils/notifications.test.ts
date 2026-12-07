@@ -48,6 +48,7 @@ function withNotificationEnv(
     created: Array<{ title: string; options?: NotificationOptions }>;
     setFocus: (focused: boolean) => void;
     setPermission: (permission: NotificationPermission) => void;
+    setIconHref: (href: string | null) => void;
   }) => Promise<void> | void,
 ) {
   return async () => {
@@ -61,6 +62,7 @@ function withNotificationEnv(
     const created: Array<{ title: string; options?: NotificationOptions }> = [];
     let focused = false;
     let currentPermission: NotificationPermission = 'granted';
+    let iconHref: string | null = null;
 
     class FakeNotification {
       static get permission(): NotificationPermission {
@@ -88,6 +90,7 @@ function withNotificationEnv(
 
     const fakeDocument = {
       hasFocus: () => focused,
+      querySelector: () => (iconHref ? { href: iconHref } : null),
     };
 
     Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
@@ -108,6 +111,9 @@ function withNotificationEnv(
         },
         setPermission: (next) => {
           currentPermission = next;
+        },
+        setIconHref: (href) => {
+          iconHref = href;
         },
       });
     } finally {
@@ -267,5 +273,21 @@ test(
     const fallback = await sendTestNotification();
     assert.equal(fallback.delivered, 'sound-only');
     assert.equal(fallback.permission, 'default');
+  }),
+);
+
+test(
+  'notify resolves the Vite-fingerprinted document icon href when present',
+  withNotificationEnv(({ created, setFocus, setPermission, setIconHref }) => {
+    setFocus(false);
+    setPermission('granted');
+    setIconHref('https://farmslot.local/cc/assets/apple-touch-icon-CXI0Bjgg.png');
+
+    notify('Slot ready', { body: 'Build finished', dedupe: false });
+    assert.equal(created.length, 1);
+    assert.equal(
+      created[0]?.options?.icon,
+      'https://farmslot.local/cc/assets/apple-touch-icon-CXI0Bjgg.png',
+    );
   }),
 );

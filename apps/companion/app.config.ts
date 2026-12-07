@@ -25,7 +25,7 @@ const VARIANT_CONFIG: Record<AppVariant, VariantConfig> = {
     icon: './assets/icon-development.png',
     adaptiveIcon: './assets/adaptive-icon-development.png',
     splashBackgroundColor: '#18070D',
-    accentColor: '#DC143C',
+    accentColor: '#F43F5E',
   },
   preview: {
     displayName: 'Farmslot Preview',

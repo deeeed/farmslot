@@ -192,16 +192,16 @@ export function adaptiveForegroundSvg(variant = 'production') {
 export function trayIconSvg(variant = 'production') {
   const palette = BRAND_VARIANTS[variant];
   // Optical 64x64 glyph designed for razor-sharp 18px/36px macOS menu bar rendering.
-  // Subtle dark stroke halo ensures crisp contrast on both dark and light menu bars.
+  // High-contrast dark outline preserves crisp legibility on both light and dark menu bars.
   return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <path d="M12 13a7 7 0 0 1 7-7h29a7 7 0 0 1 7 7v2a7 7 0 0 1-7 7H29a2 2 0 0 0-2 2v27a7 7 0 0 1-7 7h-1a7 7 0 0 1-7-7V13Z"
-        fill="#F8FAFC" stroke="#090A10" stroke-opacity="0.55" stroke-width="2.5" stroke-linejoin="round"/>
+        fill="#F8FAFC" stroke="#0B0C12" stroke-opacity="0.88" stroke-width="3.8" stroke-linejoin="round"/>
   <rect x="32" y="27" width="24" height="13" rx="6.5"
-        fill="${palette.trayCart}" stroke="#090A10" stroke-opacity="0.5" stroke-width="2"/>
+        fill="${palette.trayCart}" stroke="#0B0C12" stroke-opacity="0.85" stroke-width="2.8"/>
   <circle cx="48.5" cy="33.5" r="3.4" fill="${palette.trayLed}"/>
   <rect x="33" y="47" width="16" height="7" rx="3.5"
-        fill="#CBD5E1" fill-opacity="0.45" stroke="#090A10" stroke-opacity="0.45" stroke-width="1.5"/>
+        fill="#E2E8F0" fill-opacity="0.85" stroke="#0B0C12" stroke-opacity="0.82" stroke-width="2.4"/>
 </svg>
 `;
 }
