@@ -2,7 +2,7 @@
   "version": "0.38.0",
   "date": "2026-12-07",
   "items": [
-    "Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict DOMPurify `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy",
+    "Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict sanitized `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy",
     "Remove orphaned `chat-history-modal.ts` and `run-selector-styles.ts` modules and prune the unused `@xterm/addon-web-links` dependency",
     "Graduate unified `Plan` surface (`Queue` | `Graph` | `Ideas`) out of Alpha with a pinned Slot Multiplexer Strip, AFK Mode toggle, collapsible AFK Digest card, deferred restore/parked run actions, and ADR-075 work-graph multiplex status badges (`Parked · CI watch`, `Restore queued`)",
     "Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Devices`, `Drops`, `Alpha & experimental screens`) into Command Center navigation, hash route guards, Command Palette, `⌘J` Co-Pilot Overlay, and a new Config > Settings Features panel with dependency hints, reset-to-defaults, remote override hooks, and seamless `farmslot:alpha-features` migration",
