@@ -14,9 +14,9 @@ export interface NativeDispatchRestartInput {
  * `freshDispatch: true`) must retire the previous native worker context and
  * start fresh instead of re-entering reconciliation on a finished/closed lease.
  *
- * Keeps reconciliation intact (`false`) when `dispatch` itself failed/uncertain
- * on an open binding (`!closedAt && !releasedAt`), or when a pending native
- * recovery still requires explicit reconciliation.
+ * Strictly requires authoritative host-confirmed stop or lease release
+ * (`closedAt || releasedAt`) and no pending `recovery`: an open/live accepted
+ * native worker is never implicitly torn down by an ordinary dispatch replay.
  */
 export function shouldRestartNativeWorkerOnDispatchReplay(
   input: NativeDispatchRestartInput,
@@ -33,11 +33,7 @@ export function shouldRestartNativeWorkerOnDispatchReplay(
   const primary = selectAgentContext(existing, { role: primaryRoleForFlow(existing.flowType) });
   const binding = primary?.nativeSession;
   if (!binding || binding.recovery) return false;
-  if (binding.closedAt || binding.releasedAt) return true;
-  const dispatchStep = existing.steps[dispatchIdx];
-  const dispatchSettled =
-    dispatchStep?.status === 'done' && !dispatchStep.outputs?.nativeWorkerOperationUncertain;
-  return dispatchSettled && Boolean(binding.acceptedAt);
+  return Boolean(binding.closedAt || binding.releasedAt);
 }
 
 export function isNativeFreshRestartForReplay(

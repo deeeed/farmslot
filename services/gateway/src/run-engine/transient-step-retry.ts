@@ -8,23 +8,20 @@ import {
 } from '@farmslot/protocol';
 
 import { selectAgentContext } from '../agents/contexts.js';
-import { NodeSupportPendingError } from '../node-support/remote-command.js';
+import { NodeSupportPendingError } from '../node-support/delivery-wait.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import { runSupersededSince } from './run-generation.js';
 
 /** Bounded backoff schedule for transient pre-admission capacity / bundle-delivery errors inside a step. */
 export const TRANSIENT_STEP_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000];
+const INTERRUPTIBLE_SLEEP_SLICE_MS = 100;
 
-const RETRYABLE_PRE_WORKER_STEPS: ReadonlySet<string> = new Set([
+const RETRYABLE_PRE_BRANCH_STEPS: ReadonlySet<string> = new Set([
   S.FIND_SLOT,
   S.GRADE,
   S.WRITE_TASK,
-  S.PREPARE,
 ]);
-
-const TRANSIENT_INFRA_MESSAGE_RE =
-  /Node resource grant capacity reached|still being delivered after \d+ms/i;
 
 function errorChain(error: unknown): unknown[] {
   const seen = new Set<unknown>();
@@ -43,8 +40,9 @@ function errorChain(error: unknown): unknown[] {
 }
 
 /**
- * True only for clearly transient, pre-admission node-capacity or support-bundle
- * delivery errors that never admit duplicate worker side effects.
+ * True only for typed transient pre-admission node-capacity (`admitted === false`)
+ * or pending support-bundle delivery (`NodeSupportPendingError`) errors that never
+ * admit duplicate worker side effects.
  */
 export function isRetryableTransientStepError(error: unknown): boolean {
   const chain = errorChain(error);
@@ -59,13 +57,18 @@ export function isRetryableTransientStepError(error: unknown): boolean {
     }
     if (item instanceof NodeSupportPendingError) return true;
   }
-  return error instanceof Error && TRANSIENT_INFRA_MESSAGE_RE.test(error.message);
+  return false;
 }
 
 /**
- * Steps before worker launch (and DISPATCH strictly before any worker launch
- * intent or target exists) can safely retry transient node capacity and
- * support-bundle delivery errors inside the step instead of blocking the run.
+ * Pre-worker steps (and PREPARE strictly before branch setup has started, and
+ * DISPATCH strictly before any worker launch intent or target exists) can safely
+ * retry typed transient capacity / support-bundle delivery errors inside the step.
+ *
+ * Once `prepareBranch.started` is true, PREPARE must not retry the whole step
+ * because re-entering `executePrepareStep` would flip `shouldForceNewPrepareBranch`
+ * from `true` to `false`; per-command pre-admission capacity bursts inside branch
+ * setup are already absorbed by `authorizeNodeLinkGrantWithBackoff`.
  */
 export function canRetryTransientStepFailure(
   run: Run | undefined,
@@ -73,7 +76,8 @@ export function canRetryTransientStepFailure(
   error: unknown,
 ): boolean {
   if (!run || !isRetryableTransientStepError(error)) return false;
-  if (RETRYABLE_PRE_WORKER_STEPS.has(stepName)) return true;
+  if (RETRYABLE_PRE_BRANCH_STEPS.has(stepName)) return true;
+  if (stepName === S.PREPARE) return run.engineState?.prepareBranch?.started !== true;
   if (stepName !== S.DISPATCH) return false;
   const primary = selectAgentContext(run, { role: primaryRoleForFlow(run.flowType) });
   return (
@@ -93,13 +97,22 @@ export interface TransientStepRetryHooks<T> {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+async function interruptibleSleep(ms: number, isStopped: () => boolean): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!isStopped()) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return;
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, Math.min(remaining, INTERRUPTIBLE_SLEEP_SLICE_MS)),
+    );
+  }
+}
 
 export async function executeStepWithTransientRetry<T>(
   hooks: TransientStepRetryHooks<T>,
 ): Promise<T> {
   const delays = hooks.delaysMs ?? TRANSIENT_STEP_RETRY_DELAYS_MS;
-  const sleep = hooks.sleep ?? defaultSleep;
+  const sleep = hooks.sleep ?? ((ms: number) => interruptibleSleep(ms, hooks.isStopped));
   let attempt = 0;
   for (;;) {
     try {

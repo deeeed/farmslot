@@ -10,6 +10,7 @@ import { shouldRestartNativeWorkerOnDispatchReplay } from './native-dispatch-res
 function nativeRun(
   bindingOverrides: Partial<NativeWorkerSessionBinding> = {},
   dispatchStatus: 'done' | 'failed' = 'done',
+  runStatus: Run['status'] = 'blocked',
   dispatchOutputs?: Record<string, unknown>,
 ): { run: Run; dispatchIdx: number } {
   const base = makeRun({
@@ -19,7 +20,7 @@ function nativeRun(
       { name: 'write-task', status: 'done' },
       { name: 'prepare', status: 'done' },
       { name: 'dispatch', status: dispatchStatus },
-      { name: 'monitor', status: 'failed' },
+      { name: 'monitor', status: runStatus === 'monitoring' ? 'running' : 'failed' },
     ],
   });
   const dispatchIdx = base.steps.findIndex((step) => step.name === 'dispatch');
@@ -36,13 +37,13 @@ function nativeRun(
   const run: Run = {
     ...base,
     transport: 'native',
-    status: 'blocked',
+    status: runStatus,
     agentContexts: [
       {
         id: 'dev',
         role: 'dev',
         label: 'Dev',
-        status: 'blocked',
+        status: runStatus === 'monitoring' ? 'working' : 'blocked',
         slotId: 'macpro-mm-1',
         runId: base.id,
         nativeSession: binding,
@@ -63,23 +64,27 @@ function nativeRun(
   return { run, dispatchIdx };
 }
 
-test('restarts native worker on dispatch replay when prior dispatch already settled and run later blocked', () => {
-  const { run, dispatchIdx } = nativeRun();
-  assert.equal(
-    shouldRestartNativeWorkerOnDispatchReplay({
-      existing: run,
-      dispatchIdx,
-      targetIdx: dispatchIdx,
-      adoptedTaskSignal: null,
-    }),
-    true,
-  );
+test('does not implicitly tear down a live accepted native worker on running, paused, or open blocked runs', () => {
+  for (const status of ['monitoring', 'paused', 'blocked'] as const) {
+    const { run, dispatchIdx } = nativeRun({}, 'done', status);
+    assert.equal(
+      shouldRestartNativeWorkerOnDispatchReplay({
+        existing: run,
+        dispatchIdx,
+        targetIdx: dispatchIdx,
+        adoptedTaskSignal: null,
+      }),
+      false,
+      `open accepted native worker on ${status} run must not be restarted implicitly`,
+    );
+  }
 });
 
-test('restarts native worker on dispatch replay when prior native binding is already closed or released', () => {
+test('restarts native worker on dispatch replay only when binding has host-confirmed closedAt or releasedAt', () => {
   const closed = nativeRun(
     { acceptedAt: undefined, closedAt: '2026-12-07T08:10:00.000Z' },
     'failed',
+    'reconciling',
   );
   assert.equal(
     shouldRestartNativeWorkerOnDispatchReplay({
@@ -94,6 +99,7 @@ test('restarts native worker on dispatch replay when prior native binding is alr
   const released = nativeRun(
     { acceptedAt: undefined, releasedAt: '2026-12-07T08:10:00.000Z' },
     'failed',
+    'blocked',
   );
   assert.equal(
     shouldRestartNativeWorkerOnDispatchReplay({
@@ -107,20 +113,7 @@ test('restarts native worker on dispatch replay when prior native binding is alr
 });
 
 test('preserves reconciliation when dispatch failed on an open binding or pending recovery exists', () => {
-  const uncertain = nativeRun({ acceptedAt: undefined }, 'failed', {
-    nativeWorkerOperationUncertain: 'delivery',
-  });
-  assert.equal(
-    shouldRestartNativeWorkerOnDispatchReplay({
-      existing: uncertain.run,
-      dispatchIdx: uncertain.dispatchIdx,
-      targetIdx: uncertain.dispatchIdx,
-      adoptedTaskSignal: null,
-    }),
-    false,
-  );
-
-  const openFailed = nativeRun({ acceptedAt: undefined }, 'failed');
+  const openFailed = nativeRun({ acceptedAt: undefined }, 'failed', 'failed');
   assert.equal(
     shouldRestartNativeWorkerOnDispatchReplay({
       existing: openFailed.run,
@@ -131,34 +124,24 @@ test('preserves reconciliation when dispatch failed on an open binding or pendin
     false,
   );
 
-  const pendingRecovery = nativeRun({
-    recovery: {
-      commandId: 'rec-1',
-      fromGeneration: 'gen-1',
-      requestedAt: '2026-12-07T08:05:00.000Z',
+  const pendingRecovery = nativeRun(
+    {
+      closedAt: '2026-12-07T08:10:00.000Z',
+      recovery: {
+        fromGeneration: 'gen-1',
+        commandId: 'cmd-1',
+        requestedAt: '2026-12-07T08:00:00.000Z',
+      },
     },
-  });
+    'done',
+    'reconciling',
+  );
   assert.equal(
     shouldRestartNativeWorkerOnDispatchReplay({
       existing: pendingRecovery.run,
       dispatchIdx: pendingRecovery.dispatchIdx,
       targetIdx: pendingRecovery.dispatchIdx,
       adoptedTaskSignal: null,
-    }),
-    false,
-  );
-
-  const adopted = nativeRun();
-  assert.equal(
-    shouldRestartNativeWorkerOnDispatchReplay({
-      existing: adopted.run,
-      dispatchIdx: adopted.dispatchIdx,
-      targetIdx: adopted.dispatchIdx,
-      adoptedTaskSignal: {
-        status: 'running',
-        attemptId: 'att-1',
-        timestamp: '2026-12-07T08:01:00.000Z',
-      },
     }),
     false,
   );

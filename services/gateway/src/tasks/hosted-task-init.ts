@@ -50,9 +50,12 @@ import {
   verifyResolvedSkillsSourceOverride,
 } from '../host-services/skills-source-override.js';
 import {
+  NODE_SUPPORT_FINALIZING_GRACE_MS,
   NodeSupportPendingError,
-  resolveRemoteFarmCommand,
-} from '../node-support/remote-command.js';
+  pendingDeliveryErrorOptions,
+  recordPendingDeliveryError,
+} from '../node-support/delivery-wait.js';
+import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { measureManagedOperation } from '../observability/performance.js';
 
 import { farmslotDirectoryForSlot } from './agent-runtime-script.js';
@@ -98,11 +101,15 @@ async function hostedTaskRuntime(
     try {
       supportDir = await resolveRemoteFarmCommand(slot, support, {
         budgetMs: TASK_RUNTIME_TIMEOUT_MS[action],
+        finalizingGraceMs: NODE_SUPPORT_FINALIZING_GRACE_MS,
         supportRoot: true,
       });
     } catch (error) {
       if (!(error instanceof NodeSupportPendingError)) throw error;
-      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: error.message };
+      return recordPendingDeliveryError(
+        { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: error.message },
+        error,
+      );
     }
   }
   // Negotiate before execution. A failed runtime call may already have changed task files.
@@ -251,7 +258,10 @@ export async function initializeHostedTaskOnSlot(
     ]);
     const result = await hostedTaskRuntime(slot, 'init', requestPath, run);
     if (result.exitCode !== 0)
-      throw new Error(`Node task initialization refused: ${result.stdout || result.stderr}`);
+      throw new Error(
+        `Node task initialization refused: ${result.stdout || result.stderr}`,
+        pendingDeliveryErrorOptions(result),
+      );
     const envelope: unknown = JSON.parse(result.stdout);
     if (
       !isRecord(envelope) ||
@@ -292,7 +302,10 @@ export async function initializeHostedTaskOnSlot(
 export async function verifyHostedTaskOnSlot(slot: SlotVars, taskDir: string): Promise<void> {
   const result = await hostedTaskRuntime(slot, 'verify', taskDir);
   if (result.exitCode !== 0)
-    throw new Error(`Retained task verification refused: ${result.stdout || result.stderr}`);
+    throw new Error(
+      `Retained task verification refused: ${result.stdout || result.stderr}`,
+      pendingDeliveryErrorOptions(result),
+    );
 }
 
 /** Initial control-plane sidecars use the existing task transfer implementation. */

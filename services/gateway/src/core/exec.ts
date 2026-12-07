@@ -13,6 +13,7 @@ import { commandIncludesFarmPath, currentFarmPaths } from '../fleet/farm-paths.j
 import { type ConnectedNode, getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { nodeExec, nodeExecArgv } from '../fleet/node-rpc.js';
+import { pendingDeliveryTimeoutResult } from '../node-support/delivery-wait.js';
 import { executionKind, measureManagedOperation } from '../observability/performance.js';
 
 import { androidPlatformToolsDirs, resolveAdbBinary } from './adb-path.js';
@@ -500,10 +501,9 @@ export async function execOnSlot(
         extraRoots: opts.extraFarmRoots,
       });
     } catch (error) {
-      // A bounded probe must not wait out a first bundle delivery: it times
-      // out like any slow command, and the delivery finishes for the next one.
+      // Bounded probes time out instead of waiting out a first bundle delivery.
       if (!(error instanceof NodeSupportPendingError)) throw error;
-      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: error.message };
+      return pendingDeliveryTimeoutResult(EXEC_TIMEOUT_EXIT_CODE, error);
     }
   }
   if (usesNodeLink(slotVars.machine)) {

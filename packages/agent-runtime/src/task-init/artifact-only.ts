@@ -56,7 +56,7 @@ function buildArtifactOnlyPreamble(replay: ArtifactOnlyReplay): string {
       : 'The local `main` branch may already contain the original fix; do not use `main` as the comparison baseline.',
     hasBase
       ? `When inspecting candidate changes, compare against the replay base: \`git diff ${replayBase}\` (or \`git diff ${replayBase} -- <paths>\`).`
-      : 'When inspecting candidate changes, read the working tree itself: `git status --short` and `git diff`.',
+      : 'Before editing, record the starting commit (`git rev-parse HEAD`). Before committing, inspect candidate changes with `git status --short` and `git diff`; after making your local commit, compare against that recorded starting commit (`git diff <starting-head>..HEAD`) so committed changes remain visible.',
     harnessOverlayGuardrail,
     'Avoid every publication action: no remote pushes, no GitHub PR CLI mutations, no ready/merge/publication state changes.',
     'Commit your changes locally on the work branch with a Conventional Commit before final validation and evidence capture so recipe provenance records a clean HEAD (`sourceDirty=false`), and never push. The local commit, validation evidence, and artifacts are the output. Stop after writing `artifacts/report.md` and the completion signal.',

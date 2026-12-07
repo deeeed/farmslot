@@ -120,4 +120,14 @@ test('artifact-only comparison guardrails require a local commit before evidence
   assert.match(rendered, /never push/i);
   assert.doesNotMatch(rendered, /Leave the (?:local )?working-tree diff/i);
   assert.doesNotMatch(rendered, /ends with local artifacts and working-tree diff only/i);
+
+  // Without a recorded base, the prompt must keep candidate diffs inspectable after the required commit.
+  const withoutBase = applyArtifactOnlyTaskPolicy(template, { base: undefined });
+  assert.match(withoutBase, /record the starting commit \(`git rev-parse HEAD`\)/);
+  assert.match(withoutBase, /git diff <starting-head>\.\.HEAD/);
+  assert.match(
+    withoutBase,
+    /Commit your changes locally on the work branch with a Conventional Commit/,
+  );
+  assert.match(withoutBase, /sourceDirty=false/);
 });

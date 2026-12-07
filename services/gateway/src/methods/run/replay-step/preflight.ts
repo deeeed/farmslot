@@ -190,6 +190,8 @@ export async function resolveAndValidateReplayPlan(
       `[run] replay from ${params.stepName} — starting at prepare so eval harness is reinstalled`,
     );
   }
+  // A pinned run restarts from prepare when the replay would re-dispatch, so the
+  // slot gets its build again; an eval experiment already took the branch above.
   const nativeDispatchRestart = shouldRestartNativeWorkerOnDispatchReplay({
     existing,
     dispatchIdx,

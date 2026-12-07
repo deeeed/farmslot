@@ -341,7 +341,21 @@ test('initial thrown ENSURE and replayed failed ENSURE reservation both surface 
   });
 });
 
-test('terminal ENSURE session with confirmed stopped process stamps closedAt before throwing uncertain', async () => {
+test('terminal ENSURE stamps closedAt only on processStopped and preserves uncertain error on save failure', async () => {
+  // 1. Missing processPid alone does NOT confirm stop: closedAt must stay unset.
+  ensureSnapshot = hostInfo({
+    state: 'closed',
+    processStopped: false,
+    processPid: undefined,
+  });
+  await assert.rejects(dispatch(), /Native worker reservation is terminal/);
+  assert.equal(
+    run.agentContexts![0].nativeSession?.closedAt,
+    undefined,
+    'missing processPid without processStopped must not stamp closedAt',
+  );
+
+  // 2. Host-confirmed processStopped stamps closedAt so subsequent dispatch replay can restart cleanly.
   ensureSnapshot = hostInfo({
     state: 'closed',
     processStopped: true,
@@ -351,5 +365,25 @@ test('terminal ENSURE session with confirmed stopped process stamps closedAt bef
   assert.ok(
     run.agentContexts![0].nativeSession?.closedAt,
     'confirmed stopped terminal ENSURE session must stamp closedAt so replay can restart cleanly',
+  );
+
+  // 3. Even if persisting closedAt fails (e.g. binding disappeared), NativeWorkerOperationUncertainError is preserved.
+  const { handleTerminalEnsureSession } = await import('./worker-terminal-ensure.js');
+  const { NativeWorkerOperationUncertainError } = await import('./worker-error.js');
+  const saveFailure = new Error('binding superseded');
+  await assert.rejects(
+    handleTerminalEnsureSession({
+      info: hostInfo({ state: 'closed', processStopped: true }),
+      binding: run.agentContexts![0].nativeSession!,
+      context: { completedAt: undefined },
+      runner: 'claude',
+      save: async () => {
+        throw saveFailure;
+      },
+    }),
+    (error: unknown) =>
+      error instanceof NativeWorkerOperationUncertainError &&
+      error.operation === 'launch' &&
+      error.cause === saveFailure,
   );
 });

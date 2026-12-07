@@ -21,15 +21,16 @@ export interface HandleTerminalEnsureParams {
 
 /**
  * Handles an ENSURE snapshot whose native session is already terminal (`closed` or `failed`).
- * Surfaces structured auth failures when present, stamps `closedAt` when the host confirms
- * the process stopped so subsequent dispatch replays can restart cleanly instead of looping
- * in `reconciling`, and always terminates the launch attempt.
+ * Surfaces structured auth failures when present, stamps `closedAt` strictly when the host
+ * confirms `processStopped` (matching `worker-recovery.ts`) so subsequent dispatch replays can
+ * restart cleanly instead of looping in `reconciling`, and always preserves the
+ * `NativeWorkerOperationUncertainError` marker even if persisting `closedAt` fails.
  */
 export async function handleTerminalEnsureSession(
   params: HandleTerminalEnsureParams,
 ): Promise<never> {
   const { info, binding, context, runner, save } = params;
-  if (info.processStopped || !info.processPid) {
+  if (info.processStopped) {
     const authError = classifyRunnerAuthRequiredError({
       errorCode: info.errorCode,
       errorUserAction: info.errorUserAction,
@@ -41,13 +42,21 @@ export async function handleTerminalEnsureSession(
     });
     if (authError) throw authError;
     const closedAt = new Date().toISOString();
-    await save(
-      { ...binding, closedAt },
-      {
-        status: info.state === 'failed' ? 'failed' : 'idle',
-        completedAt: context.completedAt ?? closedAt,
-      },
-    );
+    try {
+      await save(
+        { ...binding, closedAt },
+        {
+          status: info.state === 'failed' ? 'failed' : 'idle',
+          completedAt: context.completedAt ?? closedAt,
+        },
+      );
+    } catch (saveError) {
+      throw new NativeWorkerOperationUncertainError(
+        'launch',
+        'Native worker reservation is terminal and failed to persist stop state. Explicit recovery is required.',
+        saveError,
+      );
+    }
   }
   throw new NativeWorkerOperationUncertainError(
     'launch',

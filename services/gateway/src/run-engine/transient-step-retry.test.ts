@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { NodeLinkFailure, PipelineSteps as S, type Run } from '@farmslot/protocol';
+import { NodeLinkFailure, PipelineSteps as S } from '@farmslot/protocol';
 
-import { NodeSupportPendingError } from '../node-support/remote-command.js';
+import {
+  NodeSupportPendingError,
+  pendingDeliveryErrorOptions,
+  recordPendingDeliveryError,
+} from '../node-support/delivery-wait.js';
 import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
 
 import { makeRun } from './test-fixtures.js';
@@ -13,32 +17,54 @@ import {
   isRetryableTransientStepError,
 } from './transient-step-retry.js';
 
-test('classifies pre-admission CAPACITY, NodeSupportPendingError, and wrapped causes as retryable', () => {
-  const cap = new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
-    admitted: false,
-  });
-  assert.equal(isRetryableTransientStepError(cap), true);
+test('classifies only typed pre-admission CAPACITY/BACKPRESSURE and NodeSupportPendingError (zero text regex)', () => {
   assert.equal(
-    isRetryableTransientStepError(new Error('resource unavailable', { cause: cap })),
+    isRetryableTransientStepError(
+      new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
+        admitted: false,
+      }),
+    ),
     true,
   );
   assert.equal(
     isRetryableTransientStepError(
       new NodeSupportPendingError(
-        'node support bundle 12345678 still being delivered after 5000ms',
+        'node support bundle abcd1234 for macpro-mm-1 still being delivered after 5000ms (verifying; 0 of 100 bytes left to send, 2 files)',
       ),
     ),
     true,
   );
   assert.equal(
     isRetryableTransientStepError(
-      new Error(
-        'Prepare failed: node support bundle abcd1234 still being delivered after 5000ms (verifying; 0 of 100 bytes left to send)',
+      new NodeSupportPendingError(
+        'node support bundle abcd1234 for macpro-mm-1 was not delivered within its 60000ms deadline',
       ),
     ),
     true,
   );
-  assert.equal(isRetryableTransientStepError(new NodeLinkFailure('CAPACITY', 'ambiguous')), false);
+  const result = recordPendingDeliveryError(
+    { exitCode: 124, stdout: '', stderr: 'still being delivered' },
+    new NodeSupportPendingError('bundle deadline expired'),
+  );
+  assert.equal(
+    isRetryableTransientStepError(
+      new Error('prepare deps setup failed', pendingDeliveryErrorOptions(result)),
+    ),
+    true,
+  );
+  // Plain text / missing admitted:false must NEVER match via regex.
+  assert.equal(
+    isRetryableTransientStepError(
+      new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.'),
+    ),
+    false,
+  );
+  assert.equal(
+    isRetryableTransientStepError(
+      new Error('stderr: node support bundle still being delivered after 5000ms'),
+    ),
+    false,
+  );
   assert.equal(
     isRetryableTransientStepError(
       new NativeWorkerOperationUncertainError(
@@ -49,35 +75,45 @@ test('classifies pre-admission CAPACITY, NodeSupportPendingError, and wrapped ca
     ),
     false,
   );
-  assert.equal(isRetryableTransientStepError(new Error('typecheck failed')), false);
 });
 
-test('allows retry in pre-worker steps and pre-launch dispatch, but never after worker launch', () => {
-  const cap = new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
+test('allows retry in pre-branch PREPARE and pre-launch DISPATCH, but blocks PREPARE after branch setup starts', () => {
+  const err = new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
     admitted: false,
   });
-  const base = makeRun({ flowType: 'dev' });
-  assert.equal(canRetryTransientStepFailure(base, S.PREPARE, cap), true);
-  assert.equal(canRetryTransientStepFailure(base, S.WRITE_TASK, cap), true);
-  assert.equal(canRetryTransientStepFailure(base, S.DISPATCH, cap), true);
-  assert.equal(canRetryTransientStepFailure(base, S.MONITOR, cap), false);
-  assert.equal(canRetryTransientStepFailure(base, S.COMPLETE, cap), false);
+  const freshRun = makeRun({ flowType: 'dev' });
+  assert.equal(canRetryTransientStepFailure(freshRun, S.FIND_SLOT, err), true);
+  assert.equal(canRetryTransientStepFailure(freshRun, S.WRITE_TASK, err), true);
+  assert.equal(canRetryTransientStepFailure(freshRun, S.PREPARE, err), true);
+  assert.equal(canRetryTransientStepFailure(freshRun, S.DISPATCH, err), true);
+  assert.equal(canRetryTransientStepFailure(freshRun, S.MONITOR, err), false);
 
-  const launchedNative: Run = {
-    ...base,
-    transport: 'native',
+  const branchStartedRun = makeRun({
+    flowType: 'dev',
+    engineState: {
+      prepareBranch: { slotId: 'slot-1', branch: 'fix/proj-1', started: true },
+    },
+  });
+  assert.equal(
+    canRetryTransientStepFailure(branchStartedRun, S.PREPARE, err),
+    false,
+    'PREPARE must not retry whole step after prepareBranch.started is persisted',
+  );
+
+  const launchedRun = {
+    ...makeRun({ flowType: 'dev' }),
     agentContexts: [
       {
         id: 'dev',
-        role: 'dev',
+        role: 'dev' as const,
         label: 'Dev',
-        status: 'launching',
-        slotId: 'macpro-1',
-        runId: base.id,
+        status: 'launching' as const,
+        slotId: 'slot-1',
+        runId: 'run-1',
         nativeSession: {
-          sessionId: 's1',
-          leaseId: 'l1',
-          commandId: 'c1',
+          sessionId: 's-1',
+          leaseId: 'l-1',
+          commandId: 'c-1',
           ownerPrincipalId: 'owner',
           executionNodeId: 'macpro',
           launchRequestedAt: '2026-12-07T09:00:00.000Z',
@@ -85,14 +121,14 @@ test('allows retry in pre-worker steps and pre-launch dispatch, but never after 
       },
     ],
   };
-  assert.equal(canRetryTransientStepFailure(launchedNative, S.DISPATCH, cap), false);
+  assert.equal(canRetryTransientStepFailure(launchedRun, S.DISPATCH, err), false);
 });
 
-test('executeStepWithTransientRetry backs off and succeeds after transient failures', async () => {
+test('executeStepWithTransientRetry backs off, succeeds after transient failures, and interrupts sleep on stop', async () => {
   const run = makeRun({ flowType: 'dev' });
-  const retries: Array<{ attempt: number; delayMs: number }> = [];
+  const retries: number[] = [];
   let calls = 0;
-  const result = await executeStepWithTransientRetry({
+  const output = await executeStepWithTransientRetry({
     execute: async () => {
       calls += 1;
       if (calls === 1) {
@@ -102,7 +138,7 @@ test('executeStepWithTransientRetry backs off and succeeds after transient failu
       }
       if (calls === 2) {
         throw new NodeSupportPendingError(
-          'node support bundle deadbeef for mini-1 still being delivered after 5000ms (verifying; 0 of 1024 bytes left to send)',
+          'node support bundle deadbeef for slot-1 still being delivered after 5000ms',
         );
       }
       return { ok: true };
@@ -110,14 +146,32 @@ test('executeStepWithTransientRetry backs off and succeeds after transient failu
     getRun: () => run,
     stepName: S.PREPARE,
     isStopped: () => false,
-    onRetry: (attempt, _max, delayMs) => retries.push({ attempt, delayMs }),
-    delaysMs: [10, 20, 40],
+    onRetry: (attempt) => retries.push(attempt),
+    delaysMs: [5, 10, 20],
     sleep: async () => {},
   });
-  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(output, { ok: true });
   assert.equal(calls, 3);
-  assert.deepEqual(retries, [
-    { attempt: 1, delayMs: 10 },
-    { attempt: 2, delayMs: 20 },
-  ]);
+  assert.deepEqual(retries, [1, 2]);
+
+  // Interruptible default sleep exits promptly when isStopped flips mid-wait.
+  let stopped = false;
+  const started = Date.now();
+  setTimeout(() => {
+    stopped = true;
+  }, 40);
+  await assert.rejects(
+    executeStepWithTransientRetry({
+      execute: async () => {
+        throw new NodeSupportPendingError('still delivering');
+      },
+      getRun: () => run,
+      stepName: S.WRITE_TASK,
+      isStopped: () => stopped,
+      onRetry: () => {},
+      delaysMs: [5_000],
+    }),
+    NodeSupportPendingError,
+  );
+  assert.ok(Date.now() - started < 500, 'default sleep must abort promptly when run stops');
 });

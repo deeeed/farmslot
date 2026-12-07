@@ -10,6 +10,7 @@ import {
 
 import { execLocal, farmslotRoot, isLocal, loadSlotVars, type SlotVars } from '../../core/index.js';
 import { shellQuote } from '../../core/tmux.js';
+import { pendingDeliveryErrorOptions } from '../../node-support/delivery-wait.js';
 import { ensureNodeSupportBundle, loadProjectVarsIfAny } from '../../node-support/ensure.js';
 
 import type { EventEmitter, PrepareCommandError } from './shared.js';
@@ -169,7 +170,7 @@ export async function runFixtureSync(
           prepareProfile: opts.prepareProfile,
         })
       : `Fixture sync failed (exit ${syncResult.exitCode}) — log: ${opts.logPath}`;
-  const err = new Error(message) as PrepareCommandError;
+  const err = new Error(message, pendingDeliveryErrorOptions(syncResult)) as PrepareCommandError;
   err.failedCommand = syncCmd;
   err.failedLogPath = opts.logPath;
   throw err;

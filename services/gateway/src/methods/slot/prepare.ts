@@ -112,7 +112,9 @@ import { bindRunToSlot } from './prepare-bind.js';
 import {
   buildDevServerPortCleanup,
   clearStalePrepareProcess,
+  createPrepareCommandError,
   ensureSlotReachable,
+  preflightRelatedLogs,
   PREPARE_DEPS_TIMEOUT_MS,
   PREPARE_PREFLIGHT_TIMEOUT_MS,
   prepareIdentityPath,
@@ -1951,17 +1953,18 @@ async function slotPrepareInner(
     if (installR.exitCode !== 0) {
       const setupDetail = installR.stderr.trim();
       const setupFailed = /^(tmux |stage prepare)/.test(setupDetail);
-      const err: PrepareCommandError = new Error(
+      const kind = drift && !setupFailed ? ('lockfile-drift' as const) : undefined;
+      throw createPrepareCommandError(
         setupFailed
           ? `prepare deps setup failed: ${setupDetail} — log: ${depsLogPath}`
           : drift
             ? `lockfile drift${driftAllowed ? ' on PR branch' : ''}: ${drift.package ?? 'a dependency'} in package.json does not match the lockfile (${installCmd} failed, exit ${installR.exitCode}); ${driftAllowed ? `commit the updated lockfile on ${branch ?? 'the branch'}` : `a ${params.flowType ?? 'prepare'} run on ${workBranchPublished ? 'a published' : 'a new'} branch may not update it, so fix the lockfile on the branch`} — log: ${depsLogPath}`
             : `${installCmd} failed (exit ${installR.exitCode}) — log: ${depsLogPath}`,
+        installR,
+        installCmd,
+        depsLogPath,
+        kind ? { failureKind: kind } : undefined,
       );
-      err.failedCommand = installCmd;
-      err.failedLogPath = depsLogPath;
-      if (drift && !setupFailed) err.failureKind = 'lockfile-drift';
-      throw err;
     }
     // Record the lockfile hash so deps_current precondition checks can prove
     // the installed tree matches the checked-out lockfiles.
@@ -2223,14 +2226,15 @@ async function slotPrepareInner(
       const setupDetail = preflightR.stderr.trim();
       const setupFailed = /^(tmux |stage prepare)/.test(setupDetail);
       const killHint = setupDetail ? ` — ${setupDetail}` : '';
-      const err: PrepareCommandError = new Error(
+      const err = createPrepareCommandError(
         setupFailed
           ? `prepare preflight setup failed: ${setupDetail} — log: ${preflightLogPath}`
           : `Preflight failed${phaseLabel} (exit ${preflightR.exitCode})${killHint} — log: ${preflightLogPath}`,
+        preflightR,
+        preflightHook,
+        preflightLogPath,
+        currentPreflightPhase ? { failedPhase: currentPreflightPhase } : undefined,
       );
-      err.failedCommand = preflightHook;
-      err.failedLogPath = preflightLogPath;
-      err.failedPhase = currentPreflightPhase || undefined;
       // The preflight failure is the error the operator needs; a record that
       // cannot be read on top of it rides along instead of replacing it.
       try {
@@ -2241,12 +2245,7 @@ async function slotPrepareInner(
           `[prepare] readiness record not persisted after the failed preflight: ${readinessError instanceof Error ? readinessError.message : String(readinessError)}`,
         );
       }
-      err.relatedLogs = [
-        path.join(vars.remoteRepo, runtimeDir, 'metro.log'),
-        ...(vars.platform === 'ios'
-          ? [path.join(vars.remoteRepo, runtimeDir, 'ios-expo-build.log')]
-          : [path.join(vars.remoteRepo, runtimeDir, 'android-build.log')]),
-      ];
+      err.relatedLogs = preflightRelatedLogs(vars, runtimeDir);
       err.relatedLogsOnGateway = slotIsLocal;
       // A pinned preflight that refused the build says why in its receipt; that
       // reason, not the bare exit code, is what the operator needs.

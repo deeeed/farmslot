@@ -3348,7 +3348,7 @@ for (const closed of [false, true]) {
   });
 }
 
-test('a pinned dispatch replay on a blocked native run whose dispatch already settled restarts fresh instead of reconciling', async (t) => {
+test('an open accepted native worker is preserved on ordinary dispatch replay, while a closed session restarts cleanly', async (t) => {
   const previousOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
   process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'pinned-replay-owner';
   const created = createRun(
@@ -3363,7 +3363,7 @@ test('a pinned dispatch replay on a blocked native run whose dispatch already se
   const dispatchIdx = created.steps.findIndex((step) => step.name === 'dispatch');
   const monitorIdx = created.steps.findIndex((step) => step.name === 'monitor');
   updateRun(created.id, {
-    status: 'blocked',
+    status: 'paused',
     lane: 'comparison',
     startRef: {
       requestedRef: '260bd3a5',
@@ -3374,11 +3374,11 @@ test('a pinned dispatch replay on a blocked native run whose dispatch already se
         id: 'dev',
         role: 'dev',
         label: 'Dev',
-        status: 'blocked',
+        status: 'working',
         slotId: null,
         runId: created.id,
         nativeSession: {
-          sessionId: 'settled-session',
+          sessionId: 'live-accepted-session',
           executionNodeId: 'node',
           ownerPrincipalId: 'pinned-replay-owner',
           leaseId: 'lease',
@@ -3392,7 +3392,7 @@ test('a pinned dispatch replay on a blocked native run whose dispatch already se
       index <= dispatchIdx
         ? { ...step, status: 'done' }
         : index === monitorIdx
-          ? { ...step, status: 'failed', detail: 'TASK_ARTIFACT_CONTRACT_FAIL' }
+          ? { ...step, status: 'running' }
           : step,
     ),
   });
@@ -3414,10 +3414,7 @@ test('a pinned dispatch replay on a blocked native run whose dispatch already se
     await evictTestRun(created.id, 'failed');
   });
 
-  // Because dispatch already settled (acceptedAt set, status === 'done'), replay takes the
-  // fresh restart path instead of retaining/reconciling the finished worker. In this node-less
-  // fixture, attempting teardown surfaces the unavailable execution node cleanly and keeps the
-  // run out of 'reconciling' (whereas the retained-worker path needs no node and would keep dispatch).
+  // 1. An open accepted worker on a paused run must NOT be torn down implicitly on plain dispatch replay.
   const openReplay = await runReplayStep(
     { runId: created.id, stepName: 'dispatch', triggeredBy: 'operator' },
     () => {},
@@ -3426,19 +3423,19 @@ test('a pinned dispatch replay on a blocked native run whose dispatch already se
     () => undefined,
     (error: unknown) => error,
   );
-  assert.match(
-    openReplay instanceof Error ? openReplay.message : '',
-    /Native execution node is unavailable/,
-  );
-  assert.equal(getRun(created.id)?.status, 'blocked');
+  assert.equal(openReplay instanceof Error ? openReplay.message : undefined, undefined);
+  assert.equal(getRun(created.id)?.recoveryAttempts?.at(-1)?.stepName, 'dispatch');
+  assert.equal(getRun(created.id)?.steps.find((step) => step.name === 'prepare')?.status, 'done');
 
-  // Once the finished session is marked closed (as confirmed-stopped ENSURE or teardown does),
-  // replaying dispatch completes cleanly and routes to prepare without ever entering reconciling.
+  // 2. Once host-confirmed closedAt is stamped (e.g. by terminal ENSURE), replaying dispatch
+  //    from reconciling completes cleanly and routes to prepare instead of looping in reconciling.
   updateRun(created.id, {
+    status: 'reconciling',
     agentContexts: getRun(created.id)!.agentContexts?.map((context) =>
       context.nativeSession
         ? {
             ...context,
+            status: 'idle',
             nativeSession: { ...context.nativeSession, closedAt: '2026-11-25T10:05:00.000Z' },
           }
         : context,

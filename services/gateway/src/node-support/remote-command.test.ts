@@ -1059,6 +1059,33 @@ test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeed
   const resolved = await pending;
   assert.match(resolved, /\/support\/[0-9a-f]{64}\//);
 
+  // 1b. Without explicit finalizingGraceMs, even a finalizing delivery respects budgetMs (bounded probes do not wait).
+  resetRemoteFarmCommandCache();
+  const baseNoGrace = fakeNode();
+  let releaseNoGrace!: () => void;
+  const noGraceGate = new Promise<void>((resolve) => (releaseNoGrace = resolve));
+  t.after(() => releaseNoGrace());
+  const stagedNoGrace = new Map<string, string>();
+  const noGraceIo: NodeSupportIo = {
+    ...baseNoGrace.io,
+    writeFile: async (v, filePath, data) => {
+      stagedNoGrace.set(`/bin/sh ${shellExpressionForRemotePath(filePath)}`, data);
+      return baseNoGrace.io.writeFile(v, filePath, data);
+    },
+    exec: async (v, command, ...rest) => {
+      const body = stagedNoGrace.get(command) ?? command;
+      if (body.includes('farmslot-node-support-activate')) await noGraceGate;
+      return baseNoGrace.io.exec(v, command, ...rest);
+    },
+  };
+  await assert.rejects(
+    resolveRemoteFarmCommand(vars, cmd, { io: noGraceIo, budgetMs: 60 }),
+    (error: unknown) =>
+      error instanceof NodeSupportPendingError &&
+      /still being delivered after 60ms/.test(error.message),
+  );
+  releaseNoGrace();
+
   // 2. Upload stalled with bytes still left to send -> does NOT extend into finalizingGraceMs.
   //    Use a second slot on the same cached bundle so we time only the delivery wait, not bundle collection.
   const stalled = gatedNode();

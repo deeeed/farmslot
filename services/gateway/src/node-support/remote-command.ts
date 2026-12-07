@@ -31,6 +31,7 @@ import {
   awaitNodeSupportDelivery,
   NODE_SUPPORT_FINALIZING_GRACE_MS,
   NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
 } from './delivery-wait.js';
 import {
   collectNodeSupportBundle,
@@ -227,7 +228,7 @@ const pendingRecords = new Set<Promise<void>>();
  * and a resource command reports itself unavailable, so a pending delivery is
  * never read as a stopped resource.
  */
-export { NODE_SUPPORT_FINALIZING_GRACE_MS, NodeSupportPendingError };
+export { NODE_SUPPORT_FINALIZING_GRACE_MS, NodeSupportPendingError, pendingDeliveryTimeoutResult };
 
 export function hasRemoteFarmRef(
   command: string,

@@ -7,9 +7,42 @@ import type { NodeSupportBundleState, NodeSupportDeliveryProgress } from './ensu
  */
 export class NodeSupportPendingError extends Error {}
 
-/** Extra bounded wait when all bundle bytes are already uploaded (`0 bytes left`) and finalizing on the node. */
+/** Extra bounded wait when a caller opts in and all bundle bytes are already uploaded (`0 bytes left`). */
 export const NODE_SUPPORT_FINALIZING_GRACE_MS = 15_000;
-const NODE_SUPPORT_FINALIZING_MIN_BUDGET_MS = 5_000;
+
+const pendingDeliveryErrors = new WeakMap<object, NodeSupportPendingError>();
+
+/** Attach a typed `NodeSupportPendingError` to an `ExecResult` without altering its wire/JSON shape. */
+export function recordPendingDeliveryError<T extends object>(
+  result: T,
+  error: NodeSupportPendingError,
+): T {
+  pendingDeliveryErrors.set(result, error);
+  return result;
+}
+
+/** Retrieve any `NodeSupportPendingError` attached to a command result. */
+export function pendingDeliveryErrorOf(
+  result: object | undefined,
+): NodeSupportPendingError | undefined {
+  return result ? pendingDeliveryErrors.get(result) : undefined;
+}
+
+/** Return `{ cause }` options for `new Error(...)` when a command result failed due to pending bundle delivery. */
+export function pendingDeliveryErrorOptions(
+  result: object | undefined,
+): { cause: NodeSupportPendingError } | undefined {
+  const error = pendingDeliveryErrorOf(result);
+  return error ? { cause: error } : undefined;
+}
+
+/** Build a timeout `ExecResult` with its typed `NodeSupportPendingError` preserved out-of-band. */
+export function pendingDeliveryTimeoutResult(
+  exitCode: number,
+  error: NodeSupportPendingError,
+): { exitCode: number; stdout: string; stderr: string } {
+  return recordPendingDeliveryError({ exitCode, stdout: '', stderr: error.message }, error);
+}
 
 export interface TrackedNodeSupportDelivery {
   promise: Promise<NodeSupportBundleState | null>;
@@ -34,9 +67,9 @@ function deliveryIsFinalizing(delivery: TrackedNodeSupportDelivery): boolean {
 
 /**
  * Wait for the delivery to finish or fail, at most until the caller's budget or
- * the delivery's own deadline, whichever comes first. When a >=5s budget runs out
- * after all bytes have already been uploaded (`0 bytes left`), extend once by a
- * bounded finalizing grace so node-side hash verification/publish can finish.
+ * the delivery's own deadline, whichever comes first. Callers that opt in via
+ * `explicitFinalizingGraceMs` get one bounded grace extension if the budget
+ * expires after all bytes are already uploaded (`0 bytes left`).
  */
 export async function awaitNodeSupportDelivery<TDelivery extends TrackedNodeSupportDelivery>(
   delivery: TDelivery,
@@ -45,13 +78,10 @@ export async function awaitNodeSupportDelivery<TDelivery extends TrackedNodeSupp
   onExpiredDeadline: (delivery: TDelivery) => void,
   explicitFinalizingGraceMs?: number,
 ): Promise<NodeSupportBundleState | null> {
-  let budgetEndsAt = budgetMs === undefined ? Infinity : Date.now() + budgetMs;
+  const initialBudgetEndsAt = budgetMs === undefined ? Infinity : Date.now() + budgetMs;
+  let budgetEndsAt = initialBudgetEndsAt;
   const finalizingGraceMs =
-    explicitFinalizingGraceMs !== undefined
-      ? Math.max(0, explicitFinalizingGraceMs)
-      : budgetMs !== undefined && budgetMs >= NODE_SUPPORT_FINALIZING_MIN_BUDGET_MS
-        ? NODE_SUPPORT_FINALIZING_GRACE_MS
-        : 0;
+    explicitFinalizingGraceMs !== undefined ? Math.max(0, explicitFinalizingGraceMs) : 0;
   let finalizingGraceApplied = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
@@ -83,10 +113,9 @@ export async function awaitNodeSupportDelivery<TDelivery extends TrackedNodeSupp
             // command starts a fresh one instead of joining a stalled one.
             onExpiredDeadline(delivery);
           }
+          const actualGraceMs = Math.max(0, budgetEndsAt - initialBudgetEndsAt);
           const waitedMs =
-            finalizingGraceApplied && budgetMs !== undefined
-              ? budgetMs + finalizingGraceMs
-              : budgetMs;
+            finalizingGraceApplied && budgetMs !== undefined ? budgetMs + actualGraceMs : budgetMs;
           reject(
             new NodeSupportPendingError(
               byBudget
