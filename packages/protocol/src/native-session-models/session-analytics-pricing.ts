@@ -28,6 +28,9 @@ const CLAUDE_REFERENCE_RATES: Readonly<Record<string, NativeSessionModelRates>> 
   'claude-haiku-4-5': { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1 },
 };
 
+// Mirrors OPENAI_PRICING in packages/agent-runtime/src/tool-usage/prices.ts.
+// Live native usage events (Pi/ACP) report uncached input separately from cacheReadTokens;
+// OpenAI does not charge a separate cache-write premium, so cacheWrite bills at the input rate.
 const OPENAI_REFERENCE_RATES: Readonly<Record<string, NativeSessionModelRates>> = {
   'gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8 },
   'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },

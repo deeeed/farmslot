@@ -74,13 +74,13 @@ export interface NativeSessionSubagentMetric {
  * folding retained events.
  */
 export interface NativeSessionAnalyticsAccumulator {
-  /** Session and generation identity used to guard against stale cross-session snapshots. */
+  /** Session identity used to guard against stale cross-session snapshots. */
   sessionId?: string;
-  generation?: string;
   /** ISO timestamp of the latest folded usage event (used for date-aware reference pricing). */
   lastUsageAt?: string;
   /** Highest event sequence already folded into this accumulator. */
   lastSequence: number;
+  /** Count of usage-bearing LLM steps/turns folded into this accumulator. */
   turnsWithUsage: number;
   inputTokens: number;
   outputTokens: number;

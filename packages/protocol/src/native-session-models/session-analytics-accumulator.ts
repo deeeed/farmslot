@@ -197,7 +197,6 @@ function foldUsageEvent(
   const next: NativeSessionAnalyticsAccumulator = {
     ...base,
     sessionId: event.sessionId || base.sessionId,
-    generation: event.generation || base.generation,
     lastSequence: event.sequence,
     ...(event.at ? { lastUsageAt: event.at } : {}),
   };
@@ -250,7 +249,6 @@ function upsertSubagent(
   return {
     ...base,
     sessionId: event.sessionId || base.sessionId,
-    generation: event.generation || base.generation,
     lastSequence: event.sequence,
     subagentCount,
     subagents: list.slice(-NATIVE_ANALYTICS_MAX_SUBAGENTS),

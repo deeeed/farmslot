@@ -347,6 +347,16 @@ test('bounds stored subagents to 24 and folds deltas onto cumulative accumulator
   assert.equal(otherSession.totalTokens, 1_500);
   assert.equal(otherSession.subagentCount, 0);
 
+  // Resuming the SAME session under a new generation preserves prior cumulative totals.
+  const resumedSession = deriveNativeSessionAnalytics({
+    session: { ...baseSession, id: 'sess-1', generation: 'gen-2' },
+    cumulative: seed,
+    events: [],
+  });
+  assert.equal(resumedSession.totalTokens, 22_000);
+  assert.equal(resumedSession.subagentCount, 30);
+  assert.ok(Math.abs((resumedSession.costUsd ?? 0) - 0.1) < 1e-9);
+
   // Replaying seq 31 alongside new seq 32 only counts seq 32.
   const derived = deriveNativeSessionAnalytics({
     session: baseSession,

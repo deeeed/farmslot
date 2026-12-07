@@ -247,11 +247,10 @@ export function resolveResetAnalytics(
 
 /** Incrementally fold incoming delta/replay events into cumulative session analytics. */
 export function resolveDeltaAnalytics(
-  previous: Pick<NativeConversationReset, 'analytics' | 'events'>,
+  previous: Pick<NativeConversationReset, 'analytics'>,
   incomingEvents: readonly NativeSessionEvent[],
 ): NativeSessionAnalyticsAccumulator | undefined {
-  const seed = previous.analytics ?? accumulateNativeSessionAnalytics(previous.events);
-  const acc = accumulateNativeSessionAnalytics(incomingEvents, seed);
+  const acc = accumulateNativeSessionAnalytics(incomingEvents, previous.analytics);
   return hasNativeSessionAnalyticsAccumulatorData(acc) ? acc : undefined;
 }
 

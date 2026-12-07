@@ -178,18 +178,13 @@ function summarizeSubagentTotals(subagents: readonly NativeSessionSubagentMetric
 }
 
 function matchesSessionAccumulator(
-  session: Partial<Pick<NativeSessionInfo, 'id' | 'generation'>> | undefined,
+  session: Partial<Pick<NativeSessionInfo, 'id'>> | undefined,
   cumulative: NativeSessionAnalyticsAccumulator | undefined,
 ): NativeSessionAnalyticsAccumulator | undefined {
   if (!cumulative) return undefined;
+  // Guard on sessionId only: a resumed session gets a new generation while retaining prior
+  // conversation events and cumulative totals across generations.
   if (cumulative.sessionId && session?.id && cumulative.sessionId !== session.id) return undefined;
-  if (
-    cumulative.generation &&
-    session?.generation &&
-    cumulative.generation !== session.generation
-  ) {
-    return undefined;
-  }
   return cumulative;
 }
 
