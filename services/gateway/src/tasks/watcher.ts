@@ -18,7 +18,6 @@ import {
 } from '@farmslot/protocol';
 
 import { getAgentContexts, summarizeAgentContexts } from '../agents/contexts.js';
-import { type FSWatcher, watchGatewayPath as watch } from '../utils/chokidar-options.js';
 import {
   selectSingleActiveRunForSlot,
   SKIP_ACTIVE_RUN_SELECTION,
@@ -40,7 +39,7 @@ import {
 } from '../resources/node-file-observations.js';
 import { publishProgressResources } from '../resources/run-changes.js';
 import { getRun, listRuns } from '../runs/store.js';
-import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
+import { type FSWatcher, watchGatewayPath as watch } from '../utils/chokidar-options.js';
 
 import { ACCEPTANCE_STATUS_FILENAME, acceptanceStatusPathFor } from './acceptance-status.js';
 import { hashChecklistCheckboxes } from './checklist-hash.js';
