@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  NativeProfileInfo,
-  NativeSessionAdvertisedCommand,
-  NativeSessionCreateParams,
-  NativeSessionInfo,
-  NativeSessionRequester,
+import {
+  type NativeProfileInfo,
+  type NativeSessionAdvertisedCommand,
+  type NativeSessionCreateParams,
+  type NativeSessionInfo,
+  type NativeSessionRequester,
+  normalizeNativeSessionInstructions,
 } from '@farmslot/protocol';
 
 import { effectiveModelQuestions } from '../model-questions.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 import { type NativeWorkerLaunch, nativeWorkerProjectToolsFirst } from '../worker-launch.js';
+import { discoverWorkspaceInstructionSources } from '../workspace-files.js';
 
 import { nativeEnvironment } from './environment.js';
 import { persistRecord } from './journal.js';
@@ -80,6 +82,10 @@ export function buildInitialSessionInfo(options: {
     workerLaunch,
     requester,
   } = options;
+  const instructions = normalizeNativeSessionInstructions({
+    systemPrompt: previous?.info.instructions?.systemPrompt,
+    sources: discoverWorkspaceInstructionSources(params.cwd),
+  });
   return {
     ...(previous?.info.contextCompactions &&
     previous.info.nativeSessionId === params.resumeSessionId
@@ -120,6 +126,7 @@ export function buildInitialSessionInfo(options: {
       : {}),
     state: 'starting',
     ...(discoveredSkills.length ? { availableCommands: discoveredSkills } : {}),
+    ...(instructions ? { instructions } : {}),
     capabilities: {
       ...transport.adapter.capabilities,
       resumeAcrossWorkspaces:

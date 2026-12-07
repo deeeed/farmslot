@@ -84,6 +84,11 @@
       "import": "./dist/native-session-models/session-liveness.js",
       "default": "./dist/native-session-models/session-liveness.js"
     },
+    "./native-session-models/session-origin": {
+      "types": "./dist/native-session-models/session-origin.d.ts",
+      "import": "./dist/native-session-models/session-origin.js",
+      "default": "./dist/native-session-models/session-origin.js"
+    },
     "./native-session-models/slash-commands": {
       "types": "./dist/native-session-models/slash-commands.d.ts",
       "import": "./dist/native-session-models/slash-commands.js",

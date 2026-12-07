@@ -279,6 +279,23 @@ export interface NativeProcessExitEvidence {
   stderrTail: string[];
 }
 
+/** Earliest user/task prompt that started a native session, pinned across projection eviction. */
+export interface NativeSessionOpeningPrompt {
+  commandId: string;
+  sequence: number;
+  text: string;
+  at?: string;
+  truncated?: boolean;
+}
+
+/** Bounded optional instruction metadata (explicit system prompt and/or detected workspace files). */
+export interface NativeSessionInstructions {
+  systemPrompt?: string;
+  /** Relative instruction filenames detected at the session cwd root (e.g. `AGENTS.md`, `CLAUDE.md`). */
+  sources?: string[];
+  truncated?: boolean;
+}
+
 export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   /** Host-journal-confirmed reviewer identity. Absent on legacy hosts or uncertain writes. */
   workerLaunchDigest?: string;
@@ -338,6 +355,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   capabilities: NativeSessionCapabilities;
   /** Slash commands and skills advertised by the runner or discovered in the session workspace. */
   availableCommands?: NativeSessionAdvertisedCommand[];
+  /** Optional bounded system prompt and/or detected workspace instruction files. */
+  instructions?: NativeSessionInstructions;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {
@@ -672,6 +691,8 @@ export interface NativeConversationReset extends NativeConversationPage {
   truncated: boolean;
   /** An oversized active segment continues in authorized journal pages after this sequence. */
   activePrefixAfter?: number;
+  /** Earliest session prompt, pinned when earlier projection rows have been evicted. */
+  openingPrompt?: NativeSessionOpeningPrompt;
 }
 export interface NativeConversationDeltaPage {
   events: NativeSessionEvent[];

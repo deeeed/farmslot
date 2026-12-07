@@ -1,8 +1,49 @@
-import { constants } from 'node:fs';
+import { constants, statSync } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
+import { normalizeNativeSessionInstructions } from '@farmslot/protocol';
+
 export const WORKSPACE_TEXT_LIMIT = 1024 * 1024;
+export const WORKSPACE_INSTRUCTION_FILENAMES = [
+  'AGENTS.md',
+  'CLAUDE.md',
+  'GEMINI.md',
+  '.cursorrules',
+  'SOUL.md',
+] as const;
+
+const EXPECTED_INSTRUCTION_FS_ERRORS = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP']);
+
+function isExpectedInstructionFsError(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  return typeof code === 'string' && EXPECTED_INSTRUCTION_FS_ERRORS.has(code);
+}
+
+/**
+ * Cheap synchronous check of standard root-level workspace instruction files (`cwd` only,
+ * zero recursive walk). Returns normalized relative filenames present as regular files.
+ */
+export function discoverWorkspaceInstructionSources(cwd: string): string[] {
+  if (!cwd) return [];
+  const found: string[] = [];
+  for (const filename of WORKSPACE_INSTRUCTION_FILENAMES) {
+    try {
+      if (statSync(path.join(cwd, filename)).isFile()) {
+        found.push(filename);
+      }
+    } catch (error) {
+      if (!isExpectedInstructionFsError(error)) {
+        // Non-fatal best-effort metadata discovery: ignore unreadable paths without failing startup.
+        continue;
+      }
+    }
+  }
+  return normalizeNativeSessionInstructions({ sources: found })?.sources ?? [];
+}
 
 /** Native workspace readers share lexical and symlink checks. Node lacks openat2;
  * whole-path races against an agent with equivalent local OS access remain possible. */

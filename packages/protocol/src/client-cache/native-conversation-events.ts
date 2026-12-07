@@ -1,11 +1,21 @@
+import { extractOpeningPromptFromEvents } from '../native-session-models/session-origin.js';
 import {
   NATIVE_CONVERSATION_LIMITS,
   type NativeConversationOmission,
+  type NativeConversationReset,
   type NativeConversationUpdate,
   type NativeSessionEvent,
+  type NativeSessionOpeningPrompt,
+  type NativeSessionReadParams,
+  type NativeSessionReadResult,
+  type NativeSessionTargetParams,
 } from '../rpc/native-session.js';
 
-import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from './native-history.js';
+import {
+  applyToolOutputDelta,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  storedNativeHistoryMatches,
+} from './native-history.js';
 
 const encoder = new TextEncoder();
 const MAX_PROJECTION_BYTES = NATIVE_CONVERSATION_LIMITS.projectionBytes;
@@ -176,4 +186,79 @@ export function applyConversationDeltaEvents(
   }
 
   return { cursor, events, omissions, retainedBytes, historyBefore, lastEventAt };
+}
+
+/**
+ * Determine the pinned opening prompt on a conversation reset/initial replay:
+ * prefer server-provided `openingPrompt`, else extract lazily when `historyBefore` starts at
+ * the scope origin, else preserve a previously captured prompt from the same source.
+ */
+export function resolveResetOpeningPrompt(
+  snapshot: Pick<NativeConversationReset, 'openingPrompt' | 'events' | 'historyBefore' | 'scope'>,
+  previousOpeningPrompt: NativeSessionOpeningPrompt | undefined,
+  sameSource: boolean,
+): NativeSessionOpeningPrompt | undefined {
+  if (snapshot.openingPrompt) return snapshot.openingPrompt;
+  const scopeStart = snapshot.scope?.startAfter ?? 0;
+  if (snapshot.historyBefore <= scopeStart) {
+    return extractOpeningPromptFromEvents(snapshot.events);
+  }
+  return sameSource ? previousOpeningPrompt : undefined;
+}
+
+/**
+ * Preserve an already-captured opening prompt across delta/replay updates, or lazily capture
+ * the earliest command while the conversation projection still starts at the scope origin.
+ */
+export function resolveDeltaOpeningPrompt(
+  previous: Pick<NativeConversationReset, 'openingPrompt' | 'events' | 'historyBefore' | 'scope'>,
+  incomingEvents: readonly NativeSessionEvent[],
+): NativeSessionOpeningPrompt | undefined {
+  if (previous.openingPrompt) return previous.openingPrompt;
+  const scopeStart = previous.scope?.startAfter ?? 0;
+  if (previous.historyBefore > scopeStart) return undefined;
+  return (
+    extractOpeningPromptFromEvents(previous.events) ??
+    extractOpeningPromptFromEvents(incomingEvents)
+  );
+}
+
+/**
+ * Backwards-compatible fallback for older gateways/nodes that do not yet send `openingPrompt`
+ * on reset snapshots when `historyBefore > scopeStart`: fetches a single bounded early page.
+ */
+export async function fetchOpeningPromptFallback(options: {
+  target: NativeSessionTargetParams;
+  snapshot: Pick<
+    NativeConversationReset,
+    'openingPrompt' | 'events' | 'historyBefore' | 'scope' | 'session'
+  >;
+  readPage: (params: NativeSessionReadParams) => Promise<NativeSessionReadResult>;
+  isCurrent: () => boolean;
+  onResolved: (prompt: NativeSessionOpeningPrompt) => void;
+}): Promise<NativeSessionOpeningPrompt | undefined> {
+  const { target, snapshot, readPage, isCurrent, onResolved } = options;
+  if (snapshot.openingPrompt) return snapshot.openingPrompt;
+  const scopeStart = snapshot.scope?.startAfter ?? 0;
+  if (snapshot.historyBefore <= scopeStart) {
+    return extractOpeningPromptFromEvents(snapshot.events);
+  }
+  try {
+    const page = await readPage({ ...target, after: scopeStart, limit: 20 });
+    if (!isCurrent()) return undefined;
+    if (
+      !storedNativeHistoryMatches(target, page) ||
+      page.session.ownerPrincipalId !== snapshot.session.ownerPrincipalId ||
+      page.session.generation !== snapshot.session.generation
+    ) {
+      return undefined;
+    }
+    const prompt = extractOpeningPromptFromEvents(page.events);
+    if (prompt) onResolved(prompt);
+    return prompt;
+  } catch (error) {
+    // Fallback read is best-effort against older hosts; callers still have the active window.
+    void error;
+    return undefined;
+  }
 }

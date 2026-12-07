@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type { NativeSessionEvent } from '@farmslot/protocol';
+
+import { litBinding, litText } from '../../testing/lit-text.js';
+
+import {
+  renderOpeningPromptCard,
+  renderSessionInstructionsDisclosure,
+} from './native-session-origin-ui.js';
+
+function makeEvent(
+  sequence: number,
+  type: NativeSessionEvent['type'],
+  overrides: Partial<NativeSessionEvent> = {},
+): NativeSessionEvent {
+  return {
+    sessionId: 'session-1',
+    generation: 'gen-1',
+    sequence,
+    at: '2026-12-07T00:00:00Z',
+    type,
+    ...overrides,
+  };
+}
+
+test('renderOpeningPromptCard hides when opening prompt is still visible in active events', () => {
+  const result = renderOpeningPromptCard({
+    openingPrompt: {
+      commandId: 'cmd-1',
+      sequence: 2,
+      text: 'Start the session',
+      at: '2026-12-07T00:00:00Z',
+    },
+    events: [
+      makeEvent(1, 'session.started'),
+      makeEvent(2, 'command.submitted', { commandId: 'cmd-1', text: 'Start the session' }),
+    ],
+    historyBefore: 0,
+    expanded: false,
+    onToggle() {},
+  });
+  assert.equal(litText(result), '');
+});
+
+test('renderOpeningPromptCard renders collapsed preview and expanded full prompt with truncation action', () => {
+  const openingPrompt = {
+    commandId: 'cmd-1',
+    sequence: 2,
+    text: 'Line one\nLine two with full details',
+    at: '2026-12-07T12:30:00Z',
+    truncated: true,
+  };
+  const evictedEvents = [makeEvent(405, 'text.delta', { commandId: 'cmd-1', text: 'Reply' })];
+
+  let toggled = false;
+  const collapsed = renderOpeningPromptCard({
+    openingPrompt,
+    events: evictedEvents,
+    historyBefore: 404,
+    expanded: false,
+    onToggle: () => {
+      toggled = true;
+    },
+  });
+  const collapsedText = litText(collapsed);
+  assert.match(collapsedText, /Started with/);
+  assert.match(collapsedText, /Line one Line two with full details/);
+  assert.doesNotMatch(collapsedText, /Prompt preview truncated/);
+  const toggleHandler = litBinding(collapsed, '@click=');
+  assert.equal(typeof toggleHandler, 'function');
+  (toggleHandler as () => void)();
+  assert.equal(toggled, true);
+
+  let readEarlierCalled = false;
+  const expanded = renderOpeningPromptCard({
+    openingPrompt,
+    events: evictedEvents,
+    historyBefore: 404,
+    expanded: true,
+    onToggle() {},
+    onReadEarlier: () => {
+      readEarlierCalled = true;
+    },
+  });
+  const expandedText = litText(expanded);
+  assert.match(expandedText, /Line one\nLine two with full details/);
+  assert.match(expandedText, /Prompt preview truncated at 16 KiB/);
+  assert.match(expandedText, /Read earlier journal/);
+  assert.equal(readEarlierCalled, false);
+});
+
+test('renderSessionInstructionsDisclosure hides when absent and renders sources + system prompt when expanded', () => {
+  assert.equal(
+    litText(
+      renderSessionInstructionsDisclosure({
+        instructions: undefined,
+        expanded: false,
+        onToggle() {},
+      }),
+    ),
+    '',
+  );
+
+  const collapsed = renderSessionInstructionsDisclosure({
+    instructions: {
+      sources: ['AGENTS.md', 'CLAUDE.md'],
+      systemPrompt: 'Follow repository guidelines carefully.',
+    },
+    expanded: false,
+    onToggle() {},
+  });
+  const collapsedText = litText(collapsed);
+  assert.match(collapsedText, /Instructions \(2\)/);
+  assert.doesNotMatch(collapsedText, /AGENTS\.md/);
+
+  const expanded = renderSessionInstructionsDisclosure({
+    instructions: {
+      sources: ['AGENTS.md', 'CLAUDE.md'],
+      systemPrompt: 'Follow repository guidelines carefully.',
+      truncated: true,
+    },
+    expanded: true,
+    onToggle() {},
+  });
+  const expandedText = litText(expanded);
+  assert.match(expandedText, /AGENTS\.md/);
+  assert.match(expandedText, /CLAUDE\.md/);
+  assert.match(expandedText, /Follow repository guidelines carefully\./);
+  assert.match(expandedText, /Instructions metadata truncated\./);
+});

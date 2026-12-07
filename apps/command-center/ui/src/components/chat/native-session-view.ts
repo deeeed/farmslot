@@ -115,6 +115,7 @@ import type { LocalCommand } from './native-session-view/native-session-view-typ
 import type { ChatOpenFileDetail } from './chat-message.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
+import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
 
@@ -122,7 +123,7 @@ export type { NativeSessionFixture } from './native-session-view/native-session-
 
 @customElement('native-session-view')
 export class NativeSessionView extends NativeSessionViewState {
-  static styles = [nativeSessionStyles, nativeSessionLivenessStyles];
+  static styles = [nativeSessionStyles, nativeSessionLivenessStyles, nativeSessionOriginStyles];
 
   private readonly fullscreenChanged = () => {
     this.fullscreen = this.matches(':fullscreen');

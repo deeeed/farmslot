@@ -30,6 +30,7 @@ import {
 import { renderContextFillPopover } from '../native-context-meter-ui.js';
 import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
 import { renderNativeSessionHeader } from '../native-session-header.js';
+import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
   isToolRowLive,
@@ -198,6 +199,19 @@ function renderJumpLatestButton(host: NativeSessionViewState) {
     : nothing;
 }
 
+function renderTimelineOpeningPrompt(host: NativeSessionViewState) {
+  return renderOpeningPromptCard({
+    openingPrompt: host.historyObservation.data?.openingPrompt,
+    events: host.transcript.events,
+    historyBefore: host.historyObservation.data?.historyBefore,
+    expanded: host.openingPromptOpen,
+    onToggle: () => {
+      host.openingPromptOpen = !host.openingPromptOpen;
+    },
+    onReadEarlier: () => readSavedPage(host, host.historyScope?.startAfter ?? 0),
+  });
+}
+
 function renderActiveSessionBody(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -265,6 +279,7 @@ function renderActiveSessionBody(
             );
           }}
         >
+          ${renderTimelineOpeningPrompt(host)}
           ${keyed(
             `${host.selectedNodeId}:${host.selectedId}`,
             repeat(

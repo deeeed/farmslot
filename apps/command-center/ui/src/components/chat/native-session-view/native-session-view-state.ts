@@ -213,6 +213,10 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
+  /** Whether the pinned opening prompt card is expanded. */
+  @state() openingPromptOpen = false;
+  /** Whether the optional session instructions disclosure is expanded. */
+  @state() instructionsOpen = false;
   /** Bounded single-entry last-known context occupancy for the active session across projection rollovers. */
   retainedContextFill?: { scope: string; metrics: NativeContextFillMetrics };
   /** Explicit model prefilled by "New session here" so node-change reset in updated() preserves it. */

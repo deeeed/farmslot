@@ -2611,3 +2611,133 @@ test('NativeSessionView binds isolated liveness pill from transcript + lastEvent
   assert.equal(Reflect.get(pill, 'timer'), undefined);
   assert.equal(clearedCount, 1);
 });
+
+test('NativeSessionView renders pinned opening prompt, triggers legacy fallback, and shows optional instructions disclosure', async () => {
+  const session = {
+    id: 'session-origin',
+    executionNodeId: 'local',
+    generation: 'gen-origin',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/origin',
+    nativeSessionId: 'nat-origin',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    instructions: {
+      sources: ['AGENTS.md', 'CLAUDE.md'],
+      systemPrompt: 'Follow repository guidelines.',
+    },
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  let listener:
+    | ((state: import('@farmslot/protocol/client-cache').NativeConversationState) => void)
+    | undefined;
+  let fallbackCalls = 0;
+  const view = new NativeSessionView();
+  Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
+  Object.defineProperty(view, 'renderRoot', {
+    configurable: true,
+    value: { querySelector: () => null },
+  });
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  const fixture: NativeSessionFixture = {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+    conversations: {
+      observe(_target, cb) {
+        listener = cb;
+        return () => {
+          listener = undefined;
+        };
+      },
+      read: () => ({ status: 'loading' as const }),
+      retry() {},
+      readPage: async () => undefined,
+      readSessionFromHost: async () => session,
+      dismissHistory() {},
+      resolveOpeningPrompt: async () => {
+        fallbackCalls += 1;
+        return {
+          commandId: 'cmd-first',
+          sequence: 2,
+          text: 'Investigate slow query from older gateway',
+          at: '2026-12-07T00:00:00Z',
+        };
+      },
+    },
+  };
+  Reflect.set(view, 'fixture', fixture);
+
+  view.observeHistory();
+  assert.ok(listener);
+
+  // Older gateway emits evicted window without openingPrompt -> view triggers lazy fallback.
+  const evictedSnapshot = {
+    session,
+    events: [
+      {
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: 420,
+        at: '2026-12-07T00:05:00Z',
+        type: 'text.delta' as const,
+        commandId: 'cmd-first',
+        text: 'Done investigating.',
+      },
+    ],
+    cursor: 420,
+    hasMore: false,
+    commands: [],
+    pendingRequests: [],
+    historyBefore: 20,
+    truncated: true,
+    retainedBytes: 128,
+    historyRead: { pageReadCount: 0, pageAfters: [] },
+  };
+  listener({ status: 'ready', data: evictedSnapshot });
+  assert.equal(fallbackCalls, 1);
+
+  // Once resolved into snapshot, timeline renders opening prompt banner and identity bar shows instructions pill.
+  listener({
+    status: 'ready',
+    data: {
+      ...evictedSnapshot,
+      openingPrompt: {
+        commandId: 'cmd-first',
+        sequence: 2,
+        text: 'Investigate slow query from older gateway',
+        at: '2026-12-07T00:00:00Z',
+      },
+    },
+  });
+  const rendered = litText(view.render());
+  assert.match(rendered, /data-testid="native-opening-prompt"/);
+  assert.match(rendered, /Started with/);
+  assert.match(rendered, /Investigate slow query from older gateway/);
+  assert.match(rendered, /data-testid="native-session-instructions"/);
+  assert.match(rendered, /Instructions \(2\)/);
+  assert.equal(fallbackCalls, 1, 'must not trigger fallback once openingPrompt is present');
+});

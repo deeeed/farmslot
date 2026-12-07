@@ -123,6 +123,10 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
     if (page && host.caughtUp) {
       clearResolvedApprovalResponses(host, page);
       settleObservedLocalCommand(host, page, false);
+      if (page.historyBefore > (page.scope?.startAfter ?? 0) && !page.openingPrompt) {
+        const cache = conversations ?? getResourceCache()?.conversations;
+        void cache?.resolveOpeningPrompt?.(target);
+      }
     }
     host.followTimeline(before);
     refreshConflictingApprovalHistory(host);

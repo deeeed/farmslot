@@ -1,7 +1,8 @@
-import type {
-  NativeSessionEvent,
-  NativeSessionInfo,
-  NativeSessionReadResult,
+import {
+  extractOpeningPromptFromEvents,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  type NativeSessionReadResult,
 } from '@farmslot/protocol';
 
 import { NativeConversationJournal } from '../conversation.js';
@@ -148,12 +149,19 @@ export function openConversation(
       128,
       generation,
     );
+    const openingPrompt =
+      start > metadata.scope!.startAfter
+        ? extractOpeningPromptFromEvents(
+            record.events.slice(metadata.scope!.startAfter, metadata.scope!.endAt),
+          )
+        : undefined;
     journal = new NativeConversationJournal(state.conversationGeneration);
     journal.reset({
       ...page,
       session: snapshotSession({ info: page.session }),
       historyBefore: start,
       truncated: start > metadata.scope!.startAfter,
+      ...(openingPrompt ? { openingPrompt } : {}),
     });
     record.conversations.set(key, journal);
   }

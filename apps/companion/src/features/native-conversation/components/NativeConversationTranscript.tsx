@@ -2,6 +2,11 @@ import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
 import { memo, useCallback } from 'react';
 import { Text, View } from 'react-native';
 
+import type {
+  NativeSessionEvent,
+  NativeSessionInstructions,
+  NativeSessionOpeningPrompt,
+} from '@farmslot/protocol';
 import { nativePlanOpen } from '@farmslot/protocol/client-cache';
 
 import {
@@ -19,12 +24,19 @@ import type {
 import { NativeJumpLatestPill } from './NativeJumpLatestPill';
 import { NativeQuietTurnCard } from './NativeQuietTurnCard';
 import { NativeRequestCard } from './NativeRequestCard';
+import { NativeSessionOriginCard } from './NativeSessionOriginCard';
 import { NativePendingMessageCard, NativeTimelineCard } from './NativeTimelineCard';
 import { NativeWorkCard } from './NativeWorkCard';
 
 export interface NativeConversationTranscriptProps {
   transcript: NativeConversationTranscriptModel;
   profileId?: string;
+  openingPrompt?: NativeSessionOpeningPrompt;
+  events?: readonly NativeSessionEvent[];
+  historyBefore?: number;
+  instructions?: NativeSessionInstructions;
+  sessionScope?: string;
+  onReadEarlier?: () => void;
 }
 
 type CellActions = Pick<
@@ -219,8 +231,15 @@ function NativeTranscriptGap() {
 export const NativeConversationTranscript = memo(function NativeConversationTranscript({
   transcript,
   profileId,
+  openingPrompt,
+  events,
+  historyBefore,
+  instructions,
+  sessionScope,
+  onReadEarlier,
 }: NativeConversationTranscriptProps) {
   const renderItem = useTranscriptItemRenderer(transcript);
+  const hasOriginHeader = Boolean(openingPrompt || instructions);
 
   return (
     <>
@@ -237,11 +256,23 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
-          profileId ? (
+          profileId || hasOriginHeader ? (
             <View style={styles.listHeader}>
-              <Text testID="companion-native-session-profile" style={styles.muted}>
-                Configuration: {profileId}
-              </Text>
+              {profileId ? (
+                <Text testID="companion-native-session-profile" style={styles.muted}>
+                  Configuration: {profileId}
+                </Text>
+              ) : null}
+              {hasOriginHeader ? (
+                <NativeSessionOriginCard
+                  openingPrompt={openingPrompt}
+                  events={events ?? []}
+                  historyBefore={historyBefore}
+                  instructions={instructions}
+                  sessionScope={sessionScope ?? ''}
+                  onReadEarlier={onReadEarlier}
+                />
+              ) : null}
             </View>
           ) : null
         }

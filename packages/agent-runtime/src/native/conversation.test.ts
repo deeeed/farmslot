@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import type {
@@ -14,6 +17,7 @@ import {
   splitNativeText,
 } from './conversation.js';
 import { compactEventDiagnostics } from './manager.js';
+import { discoverWorkspaceInstructionSources } from './workspace-files.js';
 
 const session: NativeSessionReadResult['session'] = {
   id: 'session',
@@ -472,4 +476,130 @@ test('compactEventDiagnostics bounds oversized inline tool.diffs under the frame
   const reset = journal.resume();
   assert.equal(reset.kind, 'reset');
   assert.ok(Buffer.byteLength(JSON.stringify(reset)) < 1024 * 1024);
+});
+
+test('NativeConversationJournal pins openingPrompt across >400-event eviction and omits it on short sessions', () => {
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      {
+        ...event(1),
+        type: 'session.started',
+        text: undefined,
+        commandId: undefined,
+      },
+      {
+        ...event(2),
+        type: 'command.submitted',
+        commandId: 'cmd-turn-1',
+        text: 'Investigate the entire build pipeline and report back',
+      },
+      {
+        ...event(3),
+        type: 'text.delta',
+        commandId: 'cmd-turn-1',
+        text: 'Starting investigation...',
+      },
+    ]),
+  );
+
+  // Short session: seq 2 is still in the projection, so reset omits openingPrompt (zero wire overhead).
+  const shortReset = journal.resume();
+  assert.equal(shortReset.kind, 'reset');
+  if (shortReset.kind === 'reset') {
+    assert.equal(shortReset.snapshot.historyBefore, 0);
+    assert.equal(shortReset.snapshot.openingPrompt, undefined);
+  }
+
+  // Emit >400 distinct tool events so projection.shift() evicts seq 1 and seq 2.
+  for (let seq = 4; seq <= 430; seq++) {
+    journal.commit(
+      page([
+        {
+          ...event(seq),
+          type: 'tool.started',
+          commandId: 'cmd-turn-1',
+          nativeId: `tool-${seq}`,
+          text: undefined,
+          tool: { name: 'Read', title: `Read file ${seq}` },
+        },
+      ]),
+    );
+  }
+
+  const evictedReset = journal.resume();
+  assert.equal(evictedReset.kind, 'reset');
+  if (evictedReset.kind === 'reset') {
+    assert.ok(evictedReset.snapshot.historyBefore >= 2, 'seq 2 must be evicted');
+    assert.equal(
+      evictedReset.snapshot.events.some((item) => item.sequence === 2),
+      false,
+    );
+    assert.deepEqual(evictedReset.snapshot.openingPrompt, {
+      commandId: 'cmd-turn-1',
+      sequence: 2,
+      text: 'Investigate the entire build pipeline and report back',
+      at: '2026-11-06T00:00:00Z',
+    });
+
+    // Mirror journal initialized via reset(snapshot) preserves openingPrompt too.
+    const mirror = new NativeConversationJournal('mirror-host');
+    mirror.reset(evictedReset.snapshot);
+    const mirrorReset = mirror.resume();
+    assert.equal(mirrorReset.kind, 'reset');
+    if (mirrorReset.kind === 'reset') {
+      assert.deepEqual(mirrorReset.snapshot.openingPrompt, evictedReset.snapshot.openingPrompt);
+    }
+  }
+});
+
+test('NativeConversationJournal bounds oversized openingPrompt to 16 KiB with truncated flag', () => {
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      {
+        ...event(1),
+        type: 'command.submitted',
+        commandId: 'cmd-huge',
+        text: 'A'.repeat(24 * 1024),
+      },
+    ]),
+  );
+  for (let seq = 2; seq <= 410; seq++) {
+    journal.commit(
+      page([
+        {
+          ...event(seq),
+          type: 'tool.started',
+          commandId: 'cmd-huge',
+          nativeId: `tool-${seq}`,
+          text: undefined,
+          tool: { name: 'Bash', title: `cmd ${seq}` },
+        },
+      ]),
+    );
+  }
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    assert.equal(reset.snapshot.openingPrompt?.truncated, true);
+    assert.equal(Buffer.byteLength(reset.snapshot.openingPrompt?.text ?? ''), 16 * 1024);
+  }
+});
+
+test('discoverWorkspaceInstructionSources detects standard root instruction files without recursing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'farmslot-instructions-'));
+  try {
+    writeFileSync(join(root, 'AGENTS.md'), '# Agents\n');
+    symlinkSync(join(root, 'AGENTS.md'), join(root, 'CLAUDE.md'));
+    mkdirSync(join(root, 'nested'));
+    writeFileSync(join(root, 'nested', 'SOUL.md'), '# Nested ignored\n');
+    mkdirSync(join(root, 'GEMINI.md')); // directory, not a file: must be ignored
+    symlinkSync(join(root, 'missing.md'), join(root, '.cursorrules')); // dangling symlink: ignored
+
+    assert.deepEqual(discoverWorkspaceInstructionSources(root), ['AGENTS.md', 'CLAUDE.md']);
+    assert.deepEqual(discoverWorkspaceInstructionSources(join(root, 'does-not-exist')), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

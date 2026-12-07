@@ -167,7 +167,16 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
             onSelect={onSelect}
           />
         ) : (
-          <NativeConversationTranscript transcript={transcript} profileId={vm.session?.profileId} />
+          <NativeConversationTranscript
+            transcript={transcript}
+            profileId={vm.session?.profileId}
+            openingPrompt={vm.historyObservation.data?.openingPrompt}
+            events={vm.events}
+            historyBefore={vm.historyObservation.data?.historyBefore}
+            instructions={vm.session?.instructions}
+            sessionScope={`${vm.session?.executionNodeId ?? ''}:${vm.session?.id ?? ''}`}
+            onReadEarlier={body.onReadSaved}
+          />
         )}
       </View>
       {selected && vm.resume.available ? (
