@@ -25,6 +25,14 @@ import { ensureWorkerContinuationReady } from '../continuation-ready.js';
 import { routeNativeExecution } from './node.js';
 import { nativeWorkerProfileMatches } from './worker-profile.js';
 
+/** Thrown when a native context has never been bound to a session or has already been released. */
+export class NativeWorkerUnboundError extends Error {
+  constructor() {
+    super('Native worker has no current process generation');
+    this.name = 'NativeWorkerUnboundError';
+  }
+}
+
 function workerBinding(
   runId: string,
   role?: AgentRole,
@@ -38,7 +46,8 @@ function workerBinding(
   if (run.transport !== 'native' && context?.role !== 'review')
     throw new Error('Native review control requires its exact review context');
   const binding = resolveNativeContext(run, context)?.binding;
-  if (!binding || (!binding.generation && !allowLaunchIntent) || binding.releasedAt)
+  if (!binding || binding.releasedAt) throw new NativeWorkerUnboundError();
+  if (!binding.generation && !allowLaunchIntent)
     throw new Error('Native worker has no current process generation');
   return { run, context, binding };
 }

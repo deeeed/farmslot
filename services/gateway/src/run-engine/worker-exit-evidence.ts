@@ -1,5 +1,7 @@
 import type { AgentContext, Run } from '@farmslot/protocol';
 
+import { resolveNativeContext } from '../agents/native-context.js';
+
 import { checkAgentLive, probeWorkerSignalForRun } from './run-monitor.js';
 
 export interface WorkerExitReaders {
@@ -44,6 +46,12 @@ async function agentExited(
   context: AgentContext,
   source: WorkerExitReaders,
 ): Promise<boolean> {
+  // A native worker context with no session binding (e.g. prepare failed before
+  // launch) or an already-released binding never has a running worker process.
+  if (run.transport === 'native') {
+    const binding = resolveNativeContext(run, context)?.binding;
+    if (!binding || binding.releasedAt) return true;
+  }
   try {
     const probe = await source.signal(run.id, slotId, context);
     // A terminal signal the artifact contract refuses still says the worker stopped.

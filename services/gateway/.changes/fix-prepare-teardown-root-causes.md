@@ -1,0 +1,3 @@
+- Stop falsely blocking native runs on `engine_worker_left_running` when `prepare` fails before any native worker session is bound.
+- Preserve succeeded `prepare` exit codes in sentinel recovery across transient remote node-link admission timeouts instead of defaulting to exit `1`.
+- Fall back to verified `prepare-<run>-preflight` tmux window/group reaping during terminal slot teardown when `preflight.identity` was removed during the run, preventing repeated teardown loops.

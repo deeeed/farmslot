@@ -11,6 +11,7 @@ import {
 } from '../../host-services/monitor-slot-ops.js';
 import {
   nativeWorkerLiveStatus,
+  NativeWorkerUnboundError,
   readNativeWorkerSnapshot,
 } from '../../runners/native/worker-control.js';
 import { paneOpenQuestion } from '../../runners/pane-state-script.js';
@@ -92,6 +93,9 @@ export async function checkAgentLive(
         : 'unknown';
   } catch (err) {
     if (err instanceof RunnerExecutionError) throw err;
+    // A native context with no session binding yet (e.g. failure during prepare
+    // before launch) or an already-released binding has no live worker process.
+    if (err instanceof NativeWorkerUnboundError) return 'idle';
     console.warn(
       `[run-monitor] live agent check failed for slot=${slotId} run=${runId?.slice(0, 8) ?? '-'} role=${role ?? '-'}: ${(err as Error).message}`,
     );

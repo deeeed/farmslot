@@ -39,8 +39,8 @@ import {
   isActiveSlotHolder,
   slotPinIsRequestOnly,
 } from '../methods/dispatch/slot-scoring.js';
-import { reapSlotPrepareScope } from '../methods/slot/prepare-command.js';
 import { resolveDevServerLogPath } from '../methods/slot/prepare-devserver-log.js';
+import { reapSlotPrepareScopeOrWindow } from '../prepare/prepare-window-reap.js';
 import {
   findActiveGateHeldRunForSlot,
   findGateParkedRunForSlot,
@@ -828,7 +828,7 @@ export async function stopRunOwnedTmuxAndWatches(
       return ownsRunSlotCleanup(row, run.id) && row?.slot_epoch === slot?.slot_epoch;
     };
     try {
-      await reapSlotPrepareScope(vars, { stillOwned });
+      await reapSlotPrepareScopeOrWindow(vars, run.id, { stillOwned });
     } catch (error) {
       // Surfaced as a teardown blocker, so the slot is held with this reason.
       prepareBlocker = error instanceof Error ? error.message : String(error);
