@@ -18,6 +18,7 @@ import {
 import { registerProgressObservation } from '../resources/progress-observations.js';
 import { publishProgressResources } from '../resources/run-changes.js';
 import { getRun, updateRunStep } from '../runs/store.js';
+import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 import { debugReviewLog } from './snapshots.js';
 
@@ -141,7 +142,10 @@ export function startProgressWatcher(
   };
 
   if (local) {
-    const watcher = watch(filePath, { persistent: false, ignoreInitial: true });
+    const watcher = watch(
+      filePath,
+      gatewayChokidarOptions({ persistent: false, ignoreInitial: true }),
+    );
     const onUpdate = async () => {
       try {
         await compute(await readFile(filePath, 'utf-8'));

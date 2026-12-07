@@ -46,6 +46,7 @@ import {
   sendNodeRequest,
   waitForNode,
 } from '../fleet/node-rpc.js';
+import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 import { isLocal } from './exec.js';
 import { sha256File } from './file-hash.js';
@@ -1439,7 +1440,7 @@ export function slotWatchFile(
   cb: (content?: string) => void,
 ): FSWatcher | undefined {
   if (!local(ctx)) return undefined; // remote uses agent fs.watch — handled by caller
-  const w = watch(filePath, { persistent: false, ignoreInitial: true });
+  const w = watch(filePath, gatewayChokidarOptions({ persistent: false, ignoreInitial: true }));
   w.on('change', () => cb());
   w.on('add', () => cb());
   return w;

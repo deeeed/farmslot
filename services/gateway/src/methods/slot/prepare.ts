@@ -83,6 +83,7 @@ import { NativeWorkerOperationUncertainError } from '../../runners/native/worker
 import { getRun, getRunWithArchived } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { withSlotSources } from '../../sources/runtime.js';
+import { gatewayChokidarOptions } from '../../utils/chokidar-options.js';
 
 import { runFixtureSync } from './fixtures.js';
 import {
@@ -2176,7 +2177,10 @@ async function slotPrepareInner(
             }
             reading = false;
           };
-          const w = chokidarWatch(logFilePath, { persistent: false, ignoreInitial: true });
+          const w = chokidarWatch(
+            logFilePath,
+            gatewayChokidarOptions({ persistent: false, ignoreInitial: true }),
+          );
           w.on('add', readNew);
           w.on('change', readNew);
           logWatchers.push(w);
