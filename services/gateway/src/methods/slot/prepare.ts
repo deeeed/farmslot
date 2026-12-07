@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { open as fsOpen, stat as fsStat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { type FSWatcher, watch as chokidarWatch } from 'chokidar';
+import type { FSWatcher } from 'chokidar';
 
 import {
   DEFAULT_BRANCH,
@@ -83,7 +83,7 @@ import { NativeWorkerOperationUncertainError } from '../../runners/native/worker
 import { getRun, getRunWithArchived } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { withSlotSources } from '../../sources/runtime.js';
-import { gatewayChokidarOptions } from '../../utils/chokidar-options.js';
+import { watchGatewayPath as chokidarWatch } from '../../utils/chokidar-options.js';
 
 import { runFixtureSync } from './fixtures.js';
 import {
@@ -2177,10 +2177,7 @@ async function slotPrepareInner(
             }
             reading = false;
           };
-          const w = chokidarWatch(
-            logFilePath,
-            gatewayChokidarOptions({ persistent: false, ignoreInitial: true }),
-          );
+          const w = chokidarWatch(logFilePath, { persistent: false, ignoreInitial: true });
           w.on('add', readNew);
           w.on('change', readNew);
           logWatchers.push(w);

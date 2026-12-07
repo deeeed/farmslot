@@ -1,4 +1,4 @@
-import type { ChokidarOptions } from 'chokidar';
+import { type ChokidarOptions, type FSWatcher, watch } from 'chokidar';
 
 /**
  * Polling interval used on macOS for ephemeral gateway file/directory watchers.
@@ -28,4 +28,12 @@ export function gatewayChokidarOptions(
     usePolling: true,
     interval: options.interval ?? DARWIN_CHOKIDAR_POLL_INTERVAL_MS,
   };
+}
+
+/** Watch one or more bounded gateway paths with darwin-safe Chokidar defaults. */
+export function watchGatewayPath(
+  paths: string | readonly string[],
+  options: ChokidarOptions = {},
+): FSWatcher {
+  return watch(paths as string | string[], gatewayChokidarOptions(options));
 }

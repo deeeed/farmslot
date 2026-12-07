@@ -5,7 +5,8 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { type FSWatcher, watch } from 'chokidar';
+import type { FSWatcher } from 'chokidar';
+import { watchGatewayPath as watch } from '../utils/chokidar-options.js';
 
 import {
   type AgentContext,
@@ -480,10 +481,7 @@ export async function watchSlot(
         };
 
         // Watch task markdown with chokidar
-        const chokidarWatcher = watch(
-          contextTaskPath,
-          gatewayChokidarOptions({ persistent: false, ignoreInitial: true }),
-        );
+        const chokidarWatcher = watch(contextTaskPath, { persistent: false, ignoreInitial: true });
         observeLocal(chokidarWatcher);
         chokidarWatcher.on('add', () => debouncedUpdate(key));
         chokidarWatcher.on('change', () => debouncedUpdate(key));
@@ -491,10 +489,7 @@ export async function watchSlot(
         sw.watcher = chokidarWatcher;
 
         // Watch signal with chokidar (watches for creation + changes)
-        const signalWatcher = watch(
-          contextSignalPath,
-          gatewayChokidarOptions({ persistent: false, ignoreInitial: false }),
-        );
+        const signalWatcher = watch(contextSignalPath, { persistent: false, ignoreInitial: false });
         observeLocal(signalWatcher);
         signalWatcher.on('add', () => handleSignalChange(key));
         signalWatcher.on('change', () => handleSignalChange(key));
@@ -509,14 +504,11 @@ export async function watchSlot(
           ensureSubtasksDir(sw, contextTaskPath),
         ]);
         const artifactsDir = path.dirname(sw.acceptanceStatusFilePath);
-        const acceptanceWatcher = watch(
-          artifactsDir,
-          gatewayChokidarOptions({
-            persistent: false,
-            ignoreInitial: true,
-            depth: 0,
-          }),
-        );
+        const acceptanceWatcher = watch(artifactsDir, {
+          persistent: false,
+          ignoreInitial: true,
+          depth: 0,
+        });
         // Everything else in `artifacts/` is worker output this watch does not
         // report: only the engine ledger and operation notices drive a progress update.
         const onArtifactsEntry = (entryPath: string) => {
@@ -542,14 +534,11 @@ export async function watchSlot(
         // per-file watches here passed locally and timed out in CI. One
         // non-recursive directory watch reports creation AND modification of
         // every entry on both, and needs no rebinding when a unit is registered.
-        const subtasksDirWatcher = watch(
-          subtasksDir,
-          gatewayChokidarOptions({
-            persistent: false,
-            ignoreInitial: true,
-            depth: 0,
-          }),
-        );
+        const subtasksDirWatcher = watch(subtasksDir, {
+          persistent: false,
+          ignoreInitial: true,
+          depth: 0,
+        });
         const onSubtasksEntry = (entryPath: string) => {
           const name = path.basename(entryPath);
           // Orchestrator mirror output a re-dispatch may have copied in; not
