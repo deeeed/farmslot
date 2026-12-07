@@ -18,6 +18,7 @@ import {
 } from '../../../run-lifecycle/archive-fence.js';
 import { getRun } from '../../../runs/store.js';
 
+import type { ConfirmedStoppedNativeBinding } from './native-dispatch-restart.js';
 import type { readAdoptableTaskSignal } from './signal-adoption.js';
 
 export type Emit = (event: string, payload: unknown) => void;
@@ -119,6 +120,7 @@ export interface ReplayPlan extends ResolvedReplayInput {
   blockedAttempt: WorkerSignal | null;
   probeBlockedMonitor: boolean;
   nativeFreshRestart: boolean;
+  nativeDispatchStoppedBinding?: ConfirmedStoppedNativeBinding;
   reselectsSlot: boolean;
   requestedSlotId: string | null;
   priorRelease: PriorSlotReleaseRequest | null;

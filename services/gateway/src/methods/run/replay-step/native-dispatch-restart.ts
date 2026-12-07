@@ -10,12 +10,30 @@ import {
 
 import { selectAgentContext } from '../../../agents/contexts.js';
 import { routeNativeExecution } from '../../../runners/native/node.js';
+import { getRun } from '../../../runs/store.js';
+
+/** Bounded timeout for the replay-planning host stop probe (well within Command Center's 15s replay timeout). */
+export const NATIVE_DISPATCH_STOP_PROBE_TIMEOUT_MS = 4_000;
 
 export interface NativeDispatchRestartInput {
   existing: Run;
   dispatchIdx: number;
   targetIdx: number;
   adoptedTaskSignal: WorkerSignal | null;
+  skipHostProbe?: boolean;
+}
+
+export interface ConfirmedStoppedNativeBinding {
+  sessionId: string;
+  leaseId: string;
+  generation: string;
+  ownerPrincipalId: string;
+  executionNodeId: string;
+}
+
+export interface NativeDispatchRestartResolution {
+  restart: boolean;
+  confirmedStoppedBinding?: ConfirmedStoppedNativeBinding;
 }
 
 export type NativeSessionHostProbe = (
@@ -56,10 +74,10 @@ function hostSessionConfirmsStop(
   binding: NativeWorkerSessionBinding,
   session: NativeSessionInfo | null,
 ): boolean {
-  if (!session) return false;
+  if (!session || !binding.generation) return false;
   if (session.id !== binding.sessionId) return false;
   if (session.workerLeaseId !== binding.leaseId) return false;
-  if (binding.generation && session.generation !== binding.generation) return false;
+  if (session.generation !== binding.generation) return false;
   return (
     (session.state === 'closed' || session.state === 'failed') && session.processStopped === true
   );
@@ -80,30 +98,105 @@ async function defaultProbeNativeSession(
   return result.session ?? null;
 }
 
+async function probeWithTimeout(
+  probe: NativeSessionHostProbe,
+  binding: NativeWorkerSessionBinding,
+  timeoutMs: number,
+): Promise<NativeSessionInfo | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  try {
+    return await Promise.race([probe(binding), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Authoritative replay-planning check: restarts in one replay when the gateway
  * binding already records `closedAt || releasedAt`, OR when an accepted binding
  * without `closedAt` is confirmed stopped (`closed`/`failed` + `processStopped`)
  * by the native host for the exact matching `sessionId`, `leaseId`, and `generation`.
  *
- * Fails closed (`false`, preserving the existing binding) whenever the worker is
- * live, unknown, mismatched, or the host cannot be reached.
+ * Skips the host probe when `skipHostProbe` is true (explicit fresh dispatch or
+ * runner override already forces restart), bounds the probe to
+ * `NATIVE_DISPATCH_STOP_PROBE_TIMEOUT_MS`, and fails closed (`restart: false`)
+ * whenever the worker is live, unknown, missing a generation, mismatched, timed
+ * out, or the host cannot be reached.
  */
 export async function resolveNativeDispatchRestart(
-  input: NativeDispatchRestartInput & { probeSession?: NativeSessionHostProbe },
-): Promise<boolean> {
+  input: NativeDispatchRestartInput & {
+    probeSession?: NativeSessionHostProbe;
+    probeTimeoutMs?: number;
+  },
+): Promise<NativeDispatchRestartResolution> {
   const binding = primaryNativeDispatchBinding(input);
-  if (!binding) return false;
-  if (binding.closedAt || binding.releasedAt) return true;
-  if (!binding.acceptedAt) return false;
+  if (!binding) return { restart: false };
+  if (binding.closedAt || binding.releasedAt) return { restart: true };
+  if (input.skipHostProbe || !binding.acceptedAt || !binding.generation) return { restart: false };
   const probe = input.probeSession ?? defaultProbeNativeSession;
+  const timeoutMs = input.probeTimeoutMs ?? NATIVE_DISPATCH_STOP_PROBE_TIMEOUT_MS;
   try {
-    return hostSessionConfirmsStop(binding, await probe(binding));
+    const session = await probeWithTimeout(probe, binding, timeoutMs);
+    if (!hostSessionConfirmsStop(binding, session)) return { restart: false };
+    return {
+      restart: true,
+      confirmedStoppedBinding: {
+        sessionId: binding.sessionId,
+        leaseId: binding.leaseId,
+        generation: binding.generation,
+        ownerPrincipalId: binding.ownerPrincipalId,
+        executionNodeId: binding.executionNodeId,
+      },
+    };
   } catch {
     // Host read unavailable or refused: fail closed and preserve the existing binding
     // so an ordinary dispatch replay never tears down a potentially live worker.
-    return false;
+    return { restart: false };
   }
+}
+
+/**
+ * Revalidate under the run transition that the primary native worker binding
+ * still matches the exact stopped session/lease/generation proved during replay
+ * planning. Prevents a concurrent resume from having its newly started worker
+ * cancelled by a stale stop proof.
+ */
+export function assertConfirmedStoppedBindingCurrent(
+  runId: string,
+  expected: ConfirmedStoppedNativeBinding | undefined,
+  readRun: (id: string) => Run | undefined = getRun,
+): void {
+  if (!expected) return;
+  const current = readRun(runId);
+  if (!current) throw new Error(`Run ${runId} changed before native worker restart`);
+  const primary = selectAgentContext(current, { role: primaryRoleForFlow(current.flowType) });
+  const binding = primary?.nativeSession;
+  if (
+    !binding ||
+    binding.recovery ||
+    binding.sessionId !== expected.sessionId ||
+    binding.leaseId !== expected.leaseId ||
+    binding.generation !== expected.generation
+  ) {
+    throw new Error(
+      'Native worker session changed while confirming stop; retry replay against current run state',
+    );
+  }
+}
+
+export async function restartNativeWorkersForReplay(
+  runId: string,
+  confirmedStoppedBinding: ConfirmedStoppedNativeBinding | undefined,
+  assertNativeReplayCurrent: () => void,
+  machineTransitionHeld: boolean,
+): Promise<void> {
+  assertConfirmedStoppedBindingCurrent(runId, confirmedStoppedBinding);
+  const { restartNativeWorkerContexts } = await import('../../../runners/native/worker-restart.js');
+  await restartNativeWorkerContexts(runId, assertNativeReplayCurrent, { machineTransitionHeld });
+  assertNativeReplayCurrent();
 }
 
 export function isNativeFreshRestartForReplay(
@@ -111,10 +204,9 @@ export function isNativeFreshRestartForReplay(
   params: { freshDispatch?: boolean },
   nativeDispatchRestart: boolean,
   hasWorkerRunnerOverride: boolean,
-  targetIdx: number,
-  dispatchIdx: number,
-  prepareIdx: number,
+  indices: { targetIdx: number; dispatchIdx: number; prepareIdx: number },
 ): boolean {
+  const { targetIdx, dispatchIdx, prepareIdx } = indices;
   return (
     existing.transport === 'native' &&
     targetIdx >= 0 &&

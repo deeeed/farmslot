@@ -29,6 +29,7 @@ import {
   isLocal,
   localCommandEnvironment,
 } from '../core/exec.js';
+import { isGatewayShuttingDown } from '../core/gateway-shutdown.js';
 import { expandTemplate } from '../core/hooks.js';
 import { machineShellEnv, withMachineEnv } from '../core/project-env.js';
 import { isShellHomePath } from '../core/remote-paths.js';
@@ -39,6 +40,7 @@ import {
   slotReadFile,
   slotWriteFiles,
 } from '../core/slot-io.js';
+import { readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
@@ -59,6 +61,8 @@ import {
 } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { measureManagedOperation } from '../observability/performance.js';
+import { runSupersededSince } from '../run-engine/run-generation.js';
+import { getRun } from '../runs/store.js';
 
 import { farmslotDirectoryForSlot } from './agent-runtime-script.js';
 import { copyPreparedTaskRootSidecars, copyTaskDirSubdirectories } from './sidecars.js';
@@ -236,6 +240,7 @@ export function hostedTaskRequest(slotId: string, input: HostedTaskInput): strin
 }
 
 const HOSTED_TASK_INIT_RETRY_DELAYS_MS: readonly number[] = [200, 500, 1_000, 2_000];
+const HOSTED_TASK_RETRY_SLEEP_SLICE_MS = 50;
 
 function isRetryablePreAdmissionHostedInitError(error: unknown): boolean {
   return (
@@ -246,17 +251,54 @@ function isRetryablePreAdmissionHostedInitError(error: unknown): boolean {
   );
 }
 
+async function isHostedInitRetryStillAdmitted(
+  slot: SlotVars,
+  run: Run | undefined,
+  initialGeneration: number,
+  readRun: (id: string) => Run | undefined,
+): Promise<boolean> {
+  if (isGatewayShuttingDown() || cleanupSignal()?.aborted) return false;
+  if (!run) return true;
+  const latest = readRun(run.id);
+  if (runSupersededSince(latest, initialGeneration)) return false;
+  if (run.slotId && latest?.slotId !== run.slotId) return false;
+  const row = await readSlotRow(slot.slotId);
+  if (row?.current_run_id && row.current_run_id !== run.id) return false;
+  return true;
+}
+
+async function sleepHostedInitRetry(
+  delayMs: number,
+  checkAdmitted: () => Promise<boolean>,
+): Promise<boolean> {
+  const deadline = Date.now() + delayMs;
+  while (Date.now() < deadline) {
+    if (!(await checkAdmitted())) return false;
+    const slice = Math.min(HOSTED_TASK_RETRY_SLEEP_SLICE_MS, deadline - Date.now());
+    if (slice > 0) await new Promise<void>((resolve) => setTimeout(resolve, slice));
+  }
+  return checkAdmitted();
+}
+
 /**
  * Retry `hostedTaskRuntime('init', ...)` in place on confirmed pre-admission
  * capacity or pending bundle-delivery errors so post-branch-setup PREPARE does
- * not have to re-run branch setup.
+ * not have to re-run branch setup. Revalidates run generation and slot claim
+ * before every readmission so cancelled or superseded runs never re-submit.
  */
 async function hostedTaskInitWithRetry(
   slot: SlotVars,
   requestPath: string,
   run: Run | undefined,
-  retryDelaysMs: readonly number[] = HOSTED_TASK_INIT_RETRY_DELAYS_MS,
+  options?: {
+    retryDelaysMs?: readonly number[];
+    readRun?: (id: string) => Run | undefined;
+  },
 ) {
+  const retryDelaysMs = options?.retryDelaysMs ?? HOSTED_TASK_INIT_RETRY_DELAYS_MS;
+  const readRun = options?.readRun ?? getRun;
+  const initialGeneration = run?.engineState?.generation ?? 0;
+  const checkAdmitted = () => isHostedInitRetryStillAdmitted(slot, run, initialGeneration, readRun);
   let attempt = 0;
   for (;;) {
     try {
@@ -267,7 +309,7 @@ async function hostedTaskInitWithRetry(
         attempt < retryDelaysMs.length
       ) {
         const delayMs = retryDelaysMs[attempt++]!;
-        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        if (!(await sleepHostedInitRetry(delayMs, checkAdmitted))) return result;
         continue;
       }
       return result;
@@ -276,7 +318,7 @@ async function hostedTaskInitWithRetry(
         throw error;
       }
       const delayMs = retryDelaysMs[attempt++]!;
-      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      if (!(await sleepHostedInitRetry(delayMs, checkAdmitted))) throw error;
     }
   }
 }
@@ -287,7 +329,11 @@ export async function initializeHostedTaskOnSlot(
   gatewayTaskDir: string,
   input: HostedTaskInput,
   run?: Run,
-  options?: { deferSidecars?: boolean; retryDelaysMs?: readonly number[] },
+  options?: {
+    deferSidecars?: boolean;
+    retryDelaysMs?: readonly number[];
+    readRun?: (id: string) => Run | undefined;
+  },
 ): Promise<ExecutionTemplateReference> {
   const requestPath = path.posix.join(input.task.taskDir, `.task-init-${randomUUID()}.json`);
   const request = hostedTaskRequest(slot.slotId, input);
@@ -304,7 +350,7 @@ export async function initializeHostedTaskOnSlot(
         mode: 0o600,
       },
     ]);
-    const result = await hostedTaskInitWithRetry(slot, requestPath, run, options?.retryDelaysMs);
+    const result = await hostedTaskInitWithRetry(slot, requestPath, run, options);
     if (result.exitCode !== 0)
       throw new Error(
         `Node task initialization refused: ${result.stdout || result.stderr}`,

@@ -6,6 +6,7 @@ import type { NativeSessionInfo, NativeWorkerSessionBinding, Run } from '@farmsl
 import { makeRun } from '../../../run-engine/test-fixtures.js';
 
 import {
+  assertConfirmedStoppedBindingCurrent,
   resolveNativeDispatchRestart,
   shouldRestartNativeWorkerOnDispatchReplay,
 } from './native-dispatch-restart.js';
@@ -182,22 +183,78 @@ function hostSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionI
   };
 }
 
-test('resolveNativeDispatchRestart checks host session identity and restarts in one replay only on confirmed stop', async () => {
+test('resolveNativeDispatchRestart checks host session identity, bounds timeout, skips on explicit restart, and revalidates before restart', async () => {
   const { run, dispatchIdx } = nativeRun({ generation: 'gen-1' }, 'done', 'blocked');
 
-  // Matching sessionId + workerLeaseId + generation + closed/failed + processStopped -> restart in one replay.
-  assert.equal(
-    await resolveNativeDispatchRestart({
-      existing: run,
-      dispatchIdx,
-      targetIdx: dispatchIdx,
-      adoptedTaskSignal: null,
-      probeSession: async () => hostSession({ state: 'closed', processStopped: true }),
-    }),
-    true,
+  // 1. Matching sessionId + workerLeaseId + generation + closed/failed + processStopped -> restart with binding proof.
+  const confirmed = await resolveNativeDispatchRestart({
+    existing: run,
+    dispatchIdx,
+    targetIdx: dispatchIdx,
+    adoptedTaskSignal: null,
+    probeSession: async () => hostSession({ state: 'closed', processStopped: true }),
+  });
+  assert.equal(confirmed.restart, true);
+  assert.equal(confirmed.confirmedStoppedBinding?.generation, 'gen-1');
+
+  // Revalidation passes when the binding is unchanged, and throws if a concurrent resume replaced it.
+  assert.doesNotThrow(() =>
+    assertConfirmedStoppedBindingCurrent(run.id, confirmed.confirmedStoppedBinding, () => run),
+  );
+  const replaced = nativeRun({ generation: 'gen-2' }, 'done', 'monitoring').run;
+  assert.throws(
+    () =>
+      assertConfirmedStoppedBindingCurrent(
+        run.id,
+        confirmed.confirmedStoppedBinding,
+        () => replaced,
+      ),
+    /Native worker session changed while confirming stop/,
   );
 
-  // Live worker, unconfirmed stop, mismatched lease/generation, or unreachable host -> fail closed (false).
+  // 2. Skip probe when explicit freshDispatch / runner override already forces restart.
+  let probed = 0;
+  const skipped = await resolveNativeDispatchRestart({
+    existing: run,
+    dispatchIdx,
+    targetIdx: dispatchIdx,
+    adoptedTaskSignal: null,
+    skipHostProbe: true,
+    probeSession: async () => {
+      probed += 1;
+      return hostSession();
+    },
+  });
+  assert.equal(skipped.restart, false);
+  assert.equal(probed, 0);
+
+  // 3. Missing generation on binding fails closed without probing.
+  const noGen = nativeRun({ generation: undefined }, 'done', 'blocked');
+  assert.equal(
+    (
+      await resolveNativeDispatchRestart({
+        existing: noGen.run,
+        dispatchIdx: noGen.dispatchIdx,
+        targetIdx: noGen.dispatchIdx,
+        adoptedTaskSignal: null,
+        probeSession: async () => hostSession(),
+      })
+    ).restart,
+    false,
+  );
+
+  // 4. Slow host probe times out within probeTimeoutMs and fails closed.
+  const timedOut = await resolveNativeDispatchRestart({
+    existing: run,
+    dispatchIdx,
+    targetIdx: dispatchIdx,
+    adoptedTaskSignal: null,
+    probeTimeoutMs: 25,
+    probeSession: () => new Promise(() => {}),
+  });
+  assert.equal(timedOut.restart, false);
+
+  // 5. Live worker, unconfirmed stop, mismatched lease/generation, or unreachable host -> fail closed (false).
   const nonStopCases: Array<[string, () => Promise<NativeSessionInfo | null>]> = [
     ['live worker', async () => hostSession({ state: 'running', processStopped: false })],
     ['unconfirmed stop', async () => hostSession({ state: 'closed', processStopped: false })],
@@ -213,13 +270,15 @@ test('resolveNativeDispatchRestart checks host session identity and restarts in 
   ];
   for (const [label, probeSession] of nonStopCases) {
     assert.equal(
-      await resolveNativeDispatchRestart({
-        existing: run,
-        dispatchIdx,
-        targetIdx: dispatchIdx,
-        adoptedTaskSignal: null,
-        probeSession,
-      }),
+      (
+        await resolveNativeDispatchRestart({
+          existing: run,
+          dispatchIdx,
+          targetIdx: dispatchIdx,
+          adoptedTaskSignal: null,
+          probeSession,
+        })
+      ).restart,
       false,
       label,
     );

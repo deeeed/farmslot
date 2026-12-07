@@ -190,14 +190,15 @@ export async function resolveAndValidateReplayPlan(
       `[run] replay from ${params.stepName} — starting at prepare so eval harness is reinstalled`,
     );
   }
-  // A pinned run restarts from prepare when the replay would re-dispatch, so the
-  // slot gets its build again; an eval experiment already took the branch above.
-  const nativeDispatchRestart = await resolveNativeDispatchRestart({
+  const nativeRestart = await resolveNativeDispatchRestart({
     existing,
     dispatchIdx,
     targetIdx,
     adoptedTaskSignal,
+    skipHostProbe: params.freshDispatch === true || input.hasWorkerRunnerOverride,
   });
+  // A pinned run restarts from prepare when the replay would re-dispatch, so the
+  // slot gets its build again; an eval experiment already took the branch above.
   const pinnedRun = !existing.engineState?.evalExperiment && (await runPrepareIsPinned(existing));
   if (
     replayStepName !== PS.FIND_SLOT &&
@@ -206,7 +207,7 @@ export async function resolveAndValidateReplayPlan(
       liveNativeWorker:
         pinnedRun &&
         replayResumesNativeWorker(existing, {
-          freshDispatch: params.freshDispatch || nativeDispatchRestart,
+          freshDispatch: params.freshDispatch || nativeRestart.restart,
           workerRunnerOverride: input.hasWorkerRunnerOverride,
         }),
       targetIdx,
@@ -242,11 +243,9 @@ export async function resolveAndValidateReplayPlan(
   const nativeFreshRestart = isNativeFreshRestartForReplay(
     existing,
     params,
-    nativeDispatchRestart,
+    nativeRestart.restart,
     input.hasWorkerRunnerOverride,
-    targetIdx,
-    dispatchIdx,
-    prepareIdx,
+    { targetIdx, dispatchIdx, prepareIdx },
   );
   if (nativeFreshRestart) assertNoPendingNativeRecoveryForRestart(existing);
   const step = existing.steps.find((s) => s.name === replayStepName);
@@ -281,6 +280,7 @@ export async function resolveAndValidateReplayPlan(
     blockedAttempt,
     probeBlockedMonitor,
     nativeFreshRestart,
+    nativeDispatchStoppedBinding: nativeRestart.confirmedStoppedBinding,
     ...guardResult,
   };
 }

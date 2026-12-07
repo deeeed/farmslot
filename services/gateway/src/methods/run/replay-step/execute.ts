@@ -30,6 +30,7 @@ import {
 import { commitReplayState } from './commit-state.js';
 import { refreshGateOrCompleteArtifacts, syncReplaySlotFlags } from './gate-artifacts.js';
 import { releaseGateReentry, supersedeGateDecisionsForReplay } from './gate-reentry.js';
+import { restartNativeWorkersForReplay } from './native-dispatch-restart.js';
 import { resolveAndValidateReplayPlan } from './preflight.js';
 import { resolveReplayInputAndOverrides } from './preflight-input.js';
 import { reconcileReviewStopsBeforeReplay } from './review-stop-reconciliation.js';
@@ -204,12 +205,12 @@ export async function executeReplayRunStep(
     }
 
     if (plan.nativeFreshRestart) {
-      const { restartNativeWorkerContexts } =
-        await import('../../../runners/native/worker-restart.js');
-      await restartNativeWorkerContexts(params.runId, assertNativeReplayCurrent, {
-        machineTransitionHeld: claimState.machineTransitionHeld,
-      });
-      assertNativeReplayCurrent();
+      await restartNativeWorkersForReplay(
+        params.runId,
+        plan.nativeDispatchStoppedBinding,
+        assertNativeReplayCurrent,
+        claimState.machineTransitionHeld,
+      );
     }
 
     const { replayTaskFile, effectiveSlotId } = await settleReplaySlotPlacement({

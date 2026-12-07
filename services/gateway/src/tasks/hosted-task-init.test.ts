@@ -121,6 +121,8 @@ mock.module('../fleet/machine-registry.js', {
 let remoteRequest: TaskRuntimeRequest | undefined;
 let linked = false;
 let linkedRequest: TaskRuntimeRequest | undefined;
+let linkedRuntimeCalls = 0;
+let linkedRuntimeErrorQueue: Error[] = [];
 let supportPending = false;
 let supportBudget: number | undefined;
 let supportRootRequested: boolean | undefined;
@@ -131,7 +133,10 @@ mock.module('../fleet/node-link-process.js', {
   namedExports: {
     ...nodeLinkProcess,
     taskRuntimeThroughNodeLink: async (_slot: SlotVars, request: TaskRuntimeRequest) => {
+      linkedRuntimeCalls += 1;
       linkedRequest = request;
+      const queuedError = linkedRuntimeErrorQueue.shift();
+      if (queuedError) throw queuedError;
       if (runtimeError) throw runtimeError;
       return runtimeResult;
     },
@@ -621,8 +626,9 @@ test('initialization without task.runtime preserves the CLI command, bounds and 
   );
 });
 
-test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without failing PREPARE', async (t) => {
+test('initializeHostedTaskOnSlot retries pre-admission CAPACITY deterministically and stops when run is cancelled', async (t) => {
   const { NodeLinkFailure } = await import('@farmslot/protocol');
+  const { makeRun } = await import('../run-engine/test-fixtures.js');
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'retry-hosted-task-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fixtureFarm = root;
@@ -633,6 +639,7 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without
     linked = previousLinked;
     advertisedOperations = previousOps;
     runtimeError = undefined;
+    linkedRuntimeErrorQueue = [];
     Object.assign(runtimeResult, previousResult);
   });
   linked = true;
@@ -653,7 +660,6 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without
   fs.writeFileSync(path.join(taskDir, 'inputs/worker-terminal-contract.json'), '{}');
   fs.writeFileSync(path.join(taskDir, 'inputs/recipe-binding.json'), '{}');
   fs.writeFileSync(path.join(taskDir, 'artifacts/harness-provenance.json'), '{}');
-  let attempts = 0;
   Object.assign(runtimeResult, {
     exitCode: 0,
     stdout: JSON.stringify({
@@ -673,18 +679,17 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without
     }),
     stderr: '',
   });
-  // First attempt throws pre-admission CAPACITY, second succeeds once runtimeError clears.
-  runtimeError = new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
-    admitted: false,
+  // 1. First runtime call fails with pre-admission CAPACITY, second succeeds -> must observe 2 calls.
+  linkedRuntimeCalls = 0;
+  linkedRuntimeErrorQueue = [
+    new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', { admitted: false }),
+  ];
+  const activeRun = makeRun({
+    id: 'run-hosted-retry',
+    slotId: 'fixture-1',
+    status: 'preparing',
+    engineState: { generation: 1 },
   });
-  const originalTaskRuntime = nodeLinkProcess.taskRuntimeThroughNodeLink;
-  void originalTaskRuntime;
-  let cleared = false;
-  const timer = setTimeout(() => {
-    cleared = true;
-    runtimeError = undefined;
-  }, 15);
-  t.after(() => clearTimeout(timer));
   const ref = await initializeHostedTaskOnSlot(
     fixtureSlot(root),
     path.join(root, 'gateway'),
@@ -699,11 +704,37 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without
         handoff: { surface: 'farmslot', project: 'fixture', attemptId: 'retry-cap' },
       },
     },
-    undefined,
-    { deferSidecars: true, retryDelaysMs: [25, 25, 25] },
+    activeRun,
+    { deferSidecars: true, retryDelaysMs: [5, 5], readRun: () => activeRun },
   );
-  attempts += 1;
-  assert.equal(cleared, true);
-  assert.equal(attempts, 1);
+  assert.equal(linkedRuntimeCalls, 2, 'must retry and issue a second runtime call');
   assert.equal(ref.id, template.entry.id);
+
+  // 2. When the run is cancelled/superseded during backoff, must NOT issue a second runtime call.
+  linkedRuntimeCalls = 0;
+  linkedRuntimeErrorQueue = [
+    new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', { admitted: false }),
+  ];
+  const cancelledRun = { ...activeRun, status: 'cancelled' as const };
+  await assert.rejects(
+    initializeHostedTaskOnSlot(
+      fixtureSlot(root),
+      path.join(root, 'gateway'),
+      {
+        binding: 'static',
+        template,
+        task: {
+          taskDir,
+          flow: 'dev',
+          platform: 'cli',
+          task: { title: 'Retry cancelled', sourceKind: 'text' },
+          handoff: { surface: 'farmslot', project: 'fixture', attemptId: 'retry-cancel' },
+        },
+      },
+      activeRun,
+      { deferSidecars: true, retryDelaysMs: [50, 50], readRun: () => cancelledRun },
+    ),
+    (error: unknown) => error instanceof NodeLinkFailure && error.code === 'CAPACITY',
+  );
+  assert.equal(linkedRuntimeCalls, 1, 'cancelled run must not readmit a second hosted init call');
 });

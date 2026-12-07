@@ -1124,6 +1124,16 @@ test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeed
     Date.now() - uploadStartedAt < 350,
     'stalled upload must not wait for finalizing grace',
   );
+
+  // 3. controlWaitOpts keeps long control boots (e.g. 120s) strictly within their original budget
+  //    so UI/CLI 150s deadlines are never outlasted, while short control commands get finalizing grace.
+  const { controlWaitOpts } = await import('./delivery-wait.js');
+  const longBoot = controlWaitOpts(120_000);
+  assert.equal(longBoot.budgetMs + longBoot.finalizingGraceMs, 120_000);
+  assert.equal(longBoot.finalizingGraceMs, 15_000);
+  const shortControl = controlWaitOpts(5_000);
+  assert.equal(shortControl.budgetMs, 5_000);
+  assert.equal(shortControl.finalizingGraceMs, 15_000);
 });
 
 /** The gated node with its manifest probes counted: a probe means a round trip, not the cache. */
