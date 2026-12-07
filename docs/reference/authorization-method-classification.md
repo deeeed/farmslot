@@ -174,6 +174,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.catalog`                | native-owner         |                                                                                    |
 | `native.session.close`                  | native-owner         |                                                                                    |
 | `native.session.create`                 | native-owner         |                                                                                    |
+| `native.session.editQueued`             | native-owner         |                                                                                    |
 | `native.session.ensure`                 | native-owner         |                                                                                    |
 | `native.session.interrupt`              | native-owner         |                                                                                    |
 | `native.session.list`                   | native-owner         |                                                                                    |
@@ -182,6 +183,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.respond`                | native-owner         |                                                                                    |
 | `native.session.send`                   | native-owner         |                                                                                    |
 | `native.session.setApprovalMode`        | native-owner         |                                                                                    |
+| `native.session.steerAllQueued`         | native-owner         |                                                                                    |
 | `native.session.subscribe`              | native-owner         |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |
 | `native.session.unsubscribe`            | native-owner         |                                                                                    |

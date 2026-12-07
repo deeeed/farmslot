@@ -15,6 +15,7 @@ import type {
   NativeSessionRequester,
   NativeSessionResponse,
   NativeSessionSendResult,
+  NativeSessionSteerAllQueuedResult,
 } from '@farmslot/protocol';
 
 import { prepareIdleRunnerUpgrade, prepareUpgrade } from './manager/admission.js';
@@ -30,6 +31,7 @@ import {
   uploadSessionAttachment,
 } from './manager/input-queue.js';
 import { archiveSessions, loadPersistedSessions, sessionRecord } from './manager/journal.js';
+import { editQueuedCommand, steerAllQueuedCommands } from './manager/queued-controls.js';
 import {
   commandStatus,
   compactWorkerSession,
@@ -319,6 +321,25 @@ export class NativeSessionManager {
    */
   cancelCommand(owner: string, id: string, commandId: string): NativeCommandReceipt {
     return cancelSessionCommand(this.state, owner, id, commandId);
+  }
+
+  /** Updates an actively queued follow-up prompt in place while preserving FIFO order and attachments. */
+  editQueuedCommand(
+    owner: string,
+    id: string,
+    commandId: string,
+    text: string,
+  ): NativeCommandReceipt {
+    return editQueuedCommand(this.state, owner, id, commandId, text);
+  }
+
+  /** Coalesces active queued follow-ups in FIFO order and delivers one combined steer turn. */
+  steerAllQueued(
+    owner: string,
+    id: string,
+    commandIds?: readonly string[],
+  ): Promise<NativeSessionSteerAllQueuedResult> {
+    return steerAllQueuedCommands(this.state, owner, id, commandIds);
   }
 
   respond(

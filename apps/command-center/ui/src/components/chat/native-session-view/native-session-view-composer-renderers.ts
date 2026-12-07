@@ -11,6 +11,7 @@ import {
   type NativeContextFillMetrics,
   nativeDeliveryLabel,
 } from '@farmslot/protocol/client-cache';
+import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import { safeLsSet } from '../../../utils/storage.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
@@ -56,6 +57,16 @@ import {
   currentMultimodalCapabilities,
   resolveEffectiveQuickAskContext,
 } from './native-session-view-model.js';
+import {
+  activeQueuedEdit,
+  cancelQueuedEdit,
+  clearAllQueuedFollowUps,
+  isSteeringAllQueued,
+  saveQueuedEdit,
+  startQueuedEdit,
+  steerAllQueuedFollowUps,
+  updateQueuedEditDraft,
+} from './native-session-view-queued-effects.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 
 type CommandCenterComposerState = ReturnType<typeof resolveCommandCenterComposerState>;
@@ -342,6 +353,8 @@ export function renderSessionComposer(
     ${renderQueuedFollowUpsStrip({
       items: queuedFollowUps,
       disabled: !host.connected || !host.inputAllowed || host.busy,
+      steeringAll: isSteeringAllQueued(host),
+      editState: activeQueuedEdit(host),
       onCancel: (item) => {
         void cancelQueuedFollowUp(host, item);
       },
@@ -350,6 +363,20 @@ export function renderSessionComposer(
             void runSessionAction(host, Methods.NATIVE_SESSION_INTERRUPT);
           }
         : undefined,
+      onEditStart: (item) => startQueuedEdit(host, item),
+      onEditDraftChange: (draft) => updateQueuedEditDraft(host, draft),
+      onEditSave: () => {
+        void saveQueuedEdit(host);
+      },
+      onEditCancel: () => cancelQueuedEdit(host),
+      onSteerAll: canSteerAllQueuedFollowUps(session, queuedFollowUps, host.requests)
+        ? (items) => {
+            void steerAllQueuedFollowUps(host, items);
+          }
+        : undefined,
+      onClearAll: (items) => {
+        void clearAllQueuedFollowUps(host, items);
+      },
     })}
     ${composerState.showInterruptUnavailableNote
       ? html`<p class="composer-note" data-testid="native-interrupt-unavailable">

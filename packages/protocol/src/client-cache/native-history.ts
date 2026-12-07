@@ -1040,7 +1040,7 @@ export function nativeDeliveryLabel(receipt?: NativeCommandReceipt): string {
     return receipt.steered ? 'Interrupting turn to send next' : 'Queued for the next turn';
   }
   if (receipt.outcome === 'interrupted') return 'Interrupted';
-  if (receipt.outcome === 'cancelled') return 'Removed';
+  if (receipt.outcome === 'cancelled') return receipt.mergedIntoCommandId ? 'Merged' : 'Removed';
   if (receipt.steered && receipt.state === 'accepted') return 'Added to the running turn';
   switch (receipt.state) {
     case 'pending':
@@ -1082,7 +1082,7 @@ export function nativeMessageShown(events: NativeSessionEvent[], commandId: stri
  * receipt decides, not the client's events: those may no longer hold a delivered prompt.
  */
 export function nativeMessageDropped(receipt?: NativeCommandReceipt): boolean {
-  return receipt?.state === 'failed' && !receipt.submitted;
+  return receipt?.state === 'failed' && !receipt.submitted && !receipt.mergedIntoCommandId;
 }
 
 /**

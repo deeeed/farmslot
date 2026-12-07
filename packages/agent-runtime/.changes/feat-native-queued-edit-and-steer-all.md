@@ -1,0 +1,1 @@
+- Implement atomic in-place editing (`editQueuedCommand`) and FIFO coalescing steer-all (`steerAllQueuedCommands`) for queued native session follow-ups, preserving staged attachments, broadcasting live conversation receipt deltas, returning `ALREADY_CONSUMED`/`NOT_FOUND` conflict errors when already started or removed, and rolling back queued entries if interrupt fails.

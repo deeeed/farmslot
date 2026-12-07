@@ -301,32 +301,34 @@ CI fails when a registry method is missing from the matrix or this file is stale
 
 ## native.\*
 
-| Method                             | Surface       | CLI command                                    | TUI | Note                                                                                                |
-| ---------------------------------- | ------------- | ---------------------------------------------- | --- | --------------------------------------------------------------------------------------------------- |
-| `native.session.create`            | typed-command | `farmslot chat new`                            |     | Create a standalone native session (optionally named and attached to the Ink TUI).                  |
-| `native.profile.list`              | rpc-only      |                                                |     | List registered native configuration directories on an owned execution node.                        |
-| `native.profile.add`               | rpc-only      |                                                |     | Register a native configuration directory without accepting credentials.                            |
-| `native.profile.status`            | rpc-only      |                                                |     | Read runner-reported login state and the native login command for a configuration.                  |
-| `native.profile.remove`            | rpc-only      |                                                |     | Retire a configuration after session cleanup; native files stay on the execution node.              |
-| `native.session.ensure`            | rpc-only      |                                                |     | Idempotent native session creation under a caller-reserved UUID; authenticated ownership required.  |
-| `native.session.read`              | typed-command | `farmslot chat read <target>`                  |     | Read structured recent turns, tool calls, and pending requests.                                     |
-| `native.session.subscribe`         | typed-command | `farmslot chat wait <target>`                  | yes | Stream live conversation deltas in farmslot chat TUI, farmslot chat wait, or farmslot rpc --follow. |
-| `native.session.unsubscribe`       | rpc-only      |                                                |     | Release a connection-scoped native conversation subscription.                                       |
-| `native.session.setApprovalMode`   | rpc-only      |                                                |     | Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode.  |
-| `native.session.rename`            | typed-command | `farmslot chat rename <target> <name>`         |     | Assign or clear a friendly single-line alias on a standalone native session.                        |
-| `native.session.list`              | typed-command | `farmslot chat list`                           | yes | List active native sessions across execution nodes.                                                 |
-| `native.session.attachment.upload` | rpc-only      |                                                |     | Chunked multimodal attachment staging for an owned native session on its execution node.            |
-| `native.session.send`              | typed-command | `farmslot chat send <target> --message <text>` | yes | Deliver a prompt or mid-turn steer (farmslot chat steer) atomically to a native session.            |
-| `native.session.respond`           | tui           |                                                | yes | Respond inline to approval.requested and question.requested prompts in farmslot chat.               |
-| `native.session.interrupt`         | tui           |                                                | yes | Stop an active native turn via Esc or /stop inside farmslot chat.                                   |
-| `native.session.cancel`            | rpc-only      |                                                |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.         |
-| `native.session.close`             | rpc-only      |                                                |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.         |
-| `native.session.catalog`           | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
-| `native.session.workspace.list`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
-| `native.session.workspace.read`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
-| `native.session.workspace.changes` | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
-| `native.session.workspace.diff`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
-| `native.session.turn.diff`         | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                               |
+| Method                             | Surface       | CLI command                                    | TUI | Note                                                                                                     |
+| ---------------------------------- | ------------- | ---------------------------------------------- | --- | -------------------------------------------------------------------------------------------------------- |
+| `native.session.create`            | typed-command | `farmslot chat new`                            |     | Create a standalone native session (optionally named and attached to the Ink TUI).                       |
+| `native.profile.list`              | rpc-only      |                                                |     | List registered native configuration directories on an owned execution node.                             |
+| `native.profile.add`               | rpc-only      |                                                |     | Register a native configuration directory without accepting credentials.                                 |
+| `native.profile.status`            | rpc-only      |                                                |     | Read runner-reported login state and the native login command for a configuration.                       |
+| `native.profile.remove`            | rpc-only      |                                                |     | Retire a configuration after session cleanup; native files stay on the execution node.                   |
+| `native.session.ensure`            | rpc-only      |                                                |     | Idempotent native session creation under a caller-reserved UUID; authenticated ownership required.       |
+| `native.session.read`              | typed-command | `farmslot chat read <target>`                  |     | Read structured recent turns, tool calls, and pending requests.                                          |
+| `native.session.subscribe`         | typed-command | `farmslot chat wait <target>`                  | yes | Stream live conversation deltas in farmslot chat TUI, farmslot chat wait, or farmslot rpc --follow.      |
+| `native.session.unsubscribe`       | rpc-only      |                                                |     | Release a connection-scoped native conversation subscription.                                            |
+| `native.session.setApprovalMode`   | rpc-only      |                                                |     | Change an idle standalone session tool policy through farmslot rpc native.session.setApprovalMode.       |
+| `native.session.rename`            | typed-command | `farmslot chat rename <target> <name>`         |     | Assign or clear a friendly single-line alias on a standalone native session.                             |
+| `native.session.list`              | typed-command | `farmslot chat list`                           | yes | List active native sessions across execution nodes.                                                      |
+| `native.session.attachment.upload` | rpc-only      |                                                |     | Chunked multimodal attachment staging for an owned native session on its execution node.                 |
+| `native.session.send`              | typed-command | `farmslot chat send <target> --message <text>` | yes | Deliver a prompt or mid-turn steer (farmslot chat steer) atomically to a native session.                 |
+| `native.session.respond`           | tui           |                                                | yes | Respond inline to approval.requested and question.requested prompts in farmslot chat.                    |
+| `native.session.interrupt`         | tui           |                                                | yes | Stop an active native turn via Esc or /stop inside farmslot chat.                                        |
+| `native.session.cancel`            | rpc-only      |                                                |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.              |
+| `native.session.editQueued`        | rpc-only      |                                                |     | Updates an actively queued follow-up prompt in place while preserving FIFO order and staged attachments. |
+| `native.session.steerAllQueued`    | rpc-only      |                                                |     | Coalesces active queued follow-ups in FIFO order and delivers one combined steer turn.                   |
+| `native.session.close`             | rpc-only      |                                                |     | Opt-in native runner session; use farmslot rpc with an owning principal and execution node.              |
+| `native.session.catalog`           | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.workspace.list`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.workspace.read`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.workspace.changes` | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.workspace.diff`    | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
+| `native.session.turn.diff`         | rpc-only      |                                                |     | Owned agent workspace session; available in Copilot and farmslot rpc.                                    |
 
 ## node.\*
 

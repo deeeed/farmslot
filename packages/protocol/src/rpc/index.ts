@@ -20,6 +20,7 @@ export * from './intelligence.js';
 export * from './machine-pause.js';
 export * from './native-attachment.js';
 export * from './native-profile.js';
+export * from './native-queued.js';
 export * from './native-session.js';
 export * from './native-session-analytics.js';
 export * from './native-session-commands.js';

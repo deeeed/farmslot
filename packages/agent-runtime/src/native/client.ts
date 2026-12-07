@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync } from 'node:fs';
-import { open, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,7 @@ import type {
   NativeSessionRequester,
   NativeSessionResponse,
   NativeSessionSendResult,
+  NativeSessionSteerAllQueuedResult,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
@@ -40,6 +41,7 @@ import {
 } from './host-runtime.js';
 import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
+import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import {
   alive,
@@ -170,47 +172,12 @@ const NATIVE_WORK_METHODS: readonly string[] = [
   ...NATIVE_ADMISSION_METHODS,
   'send',
   'steer',
+  'steerAllQueued',
   'setApprovalMode',
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_COMPACT,
 ];
-
-/** A session journal's owner, from its first line (the session's info record). */
-async function journalOwner(file: string): Promise<string | undefined> {
-  let handle;
-  try {
-    handle = await open(file, 'r');
-  } catch (error) {
-    // Removed since the directory was read: nothing to count.
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw error;
-  }
-  try {
-    const lines = handle.readLines({ start: 0 });
-    for await (const line of lines) {
-      lines.close();
-      let record: unknown;
-      try {
-        record = JSON.parse(line);
-      } catch (error) {
-        // A torn first line has no session in it yet, as the host's own reader treats it.
-        if (error instanceof SyntaxError) return undefined;
-        throw error;
-      }
-      if (!record || typeof record !== 'object' || !('info' in record)) return undefined;
-      const info: unknown = record.info;
-      return info && typeof info === 'object' && 'ownerPrincipalId' in info
-        ? typeof info.ownerPrincipalId === 'string'
-          ? info.ownerPrincipalId
-          : undefined
-        : undefined;
-    }
-    return undefined;
-  } finally {
-    await handle.close();
-  }
-}
 
 /** The same client is usable by gateway and execution-node services. */
 export class NativeSessionClient {
@@ -539,7 +506,7 @@ export class NativeSessionClient {
       if (!present.has(name)) this.journalOwners.delete(name);
     for (const name of names)
       if (!this.journalOwners.has(name)) {
-        const owner = await journalOwner(join(directory, name));
+        const owner = await readJournalOwner(join(directory, name));
         if (owner) this.journalOwners.set(name, owner);
       }
     const live: NativeSessionInfo[] = [];
@@ -1056,6 +1023,19 @@ export class NativeSessionClient {
   /** An older host refuses this as an unknown method. */
   cancelCommand(owner: string, id: string, commandId: string) {
     return this.call<NativeCommandReceipt>({ method: 'cancelCommand', owner, id, commandId });
+  }
+  /** An older host refuses this as an unknown method. */
+  editQueued(owner: string, id: string, commandId: string, text: string) {
+    return this.call<NativeCommandReceipt>({ method: 'editQueued', owner, id, commandId, text });
+  }
+  /** An older host refuses this as an unknown method. */
+  steerAllQueued(owner: string, id: string, commandIds?: string[]) {
+    return this.call<NativeSessionSteerAllQueuedResult>({
+      method: 'steerAllQueued',
+      owner,
+      id,
+      ...(commandIds ? { commandIds } : {}),
+    });
   }
   respond(owner: string, id: string, requestId: string, response: NativeSessionResponse) {
     return this.call<void>({ method: 'respond', owner, id, requestId, response });

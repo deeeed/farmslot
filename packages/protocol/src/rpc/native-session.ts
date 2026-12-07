@@ -18,6 +18,13 @@ import type { NativeSessionAdvertisedCommand } from './native-session-commands.j
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export {
+  NATIVE_QUEUED_EDIT_MAX_BYTES,
+  type NativeSessionEditQueuedParams,
+  type NativeSessionEditQueuedResult,
+  type NativeSessionSteerAllQueuedParams,
+  type NativeSessionSteerAllQueuedResult,
+} from './native-queued.js';
+export {
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionSubagentMetric,
   type NativeTurnTokens,
@@ -91,6 +98,10 @@ export interface NativeSessionCapabilities {
   structuredResultSchemas?: NativeResultSchema[];
   /** Set by the host: `native.session.cancel` removes a queued message. Absent on older hosts. */
   cancelQueued?: boolean;
+  /** Set by the host: `native.session.editQueued` updates a queued message in place. Absent on older hosts. */
+  editQueued?: boolean;
+  /** Set by the host: `native.session.steerAllQueued` coalesces and steers all queued messages. Absent on older hosts. */
+  steerAllQueued?: boolean;
   /** Set by the adapter: a send with `delivery: 'steer'` can join the running turn. */
   steer?: boolean;
   /** Set by the adapter/host: attachment kinds accepted on `native.session.send`. */
