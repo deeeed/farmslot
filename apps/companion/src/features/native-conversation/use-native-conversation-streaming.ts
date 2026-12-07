@@ -342,10 +342,11 @@ export function useNativeConversationStreaming(input: UseNativeConversationStrea
     (snapshot?.historyBefore ?? 0) > (snapshot?.scope?.startAfter ?? 0) &&
     !snapshot?.openingPrompt;
   const snapshotGeneration = snapshot?.session.generation;
+  const snapshotHostGeneration = snapshot?.streamCursor?.hostGeneration;
   useEffect(() => {
     if (!needsOpeningPromptFallback || !historyTarget) return;
     void getResourceCache()?.conversations?.resolveOpeningPrompt?.(historyTarget);
-  }, [needsOpeningPromptFallback, historyTarget, snapshotGeneration]);
+  }, [needsOpeningPromptFallback, historyTarget, snapshotGeneration, snapshotHostGeneration]);
   const readActions = createStreamingReadActions({
     historyTarget,
     inventoryQuery,

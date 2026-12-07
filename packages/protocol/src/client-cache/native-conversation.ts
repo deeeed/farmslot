@@ -117,7 +117,7 @@ interface Entry {
   denialVersion: number;
   metricSource?: 'stored' | 'network';
   paints: Set<() => void>;
-  openingPromptAttemptedGeneration?: string;
+  openingPromptAttemptedSource?: string;
 }
 const bytes = conversationJsonBytes;
 const MAX_PENDING_BYTES = 1024 * 1024;
@@ -230,6 +230,15 @@ async function readEntrySessionFromHost(
   return page.session;
 }
 
+function openingPromptSourceKey(snapshot: NativeConversationSnapshot): string {
+  const cursor = snapshot.streamCursor;
+  return canonicalResourceJson({
+    hostGeneration: cursor?.hostGeneration ?? '',
+    generation: snapshot.session.generation,
+    worker: cursor?.worker ?? null,
+  });
+}
+
 function resolveEntryOpeningPrompt(options: {
   entry: Entry;
   target: NativeSessionTargetParams;
@@ -245,9 +254,9 @@ function resolveEntryOpeningPrompt(options: {
     return Promise.resolve(source?.openingPrompt);
   if (source.openingPrompt) return Promise.resolve(source.openingPrompt);
   if (source.historyBefore <= (source.scope?.startAfter ?? 0)) return Promise.resolve(undefined);
-  const generation = source.session.generation;
-  if (entry.openingPromptAttemptedGeneration === generation) return Promise.resolve(undefined);
-  entry.openingPromptAttemptedGeneration = generation;
+  const sourceKey = openingPromptSourceKey(source);
+  if (entry.openingPromptAttemptedSource === sourceKey) return Promise.resolve(undefined);
+  entry.openingPromptAttemptedSource = sourceKey;
   const ticket = entry.ticket;
   const readingEpoch = currentEpoch();
   return fetchOpeningPromptFallback({
@@ -257,7 +266,7 @@ function resolveEntryOpeningPrompt(options: {
     isCurrent: () => !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch,
     onResolved: (openingPrompt) => {
       const current = entry.state.data;
-      if (!current || current.session.generation !== generation) return;
+      if (!current || openingPromptSourceKey(current) !== sourceKey) return;
       entry.state = { ...entry.state, data: { ...current, openingPrompt } };
       notify(entry);
       void save(entry);

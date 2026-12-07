@@ -81,7 +81,12 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
  * Only committed pages enter it. Listeners get a wakeup, never a cumulative transcript.
  */
 export class NativeConversationJournal {
-  constructor(private readonly hostGeneration: string) {}
+  constructor(
+    private readonly hostGeneration: string,
+    seedOpeningPrompt?: NativeSessionOpeningPrompt,
+  ) {
+    this.openingPrompt = seedOpeningPrompt;
+  }
   private page?: NativeConversationPage;
   private recent: NativeSessionEvent[] = [];
   private recentBytes = 0;

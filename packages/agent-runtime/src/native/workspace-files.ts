@@ -13,7 +13,14 @@ export const WORKSPACE_INSTRUCTION_FILENAMES = [
   'SOUL.md',
 ] as const;
 
-const EXPECTED_INSTRUCTION_FS_ERRORS = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP']);
+const EXPECTED_INSTRUCTION_FS_ERRORS = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'EACCES',
+  'EPERM',
+  'ELOOP',
+  'ENAMETOOLONG',
+]);
 
 function isExpectedInstructionFsError(error: unknown): boolean {
   const code =
@@ -36,10 +43,7 @@ export function discoverWorkspaceInstructionSources(cwd: string): string[] {
         found.push(filename);
       }
     } catch (error) {
-      if (!isExpectedInstructionFsError(error)) {
-        // Non-fatal best-effort metadata discovery: ignore unreadable paths without failing startup.
-        continue;
-      }
+      if (!isExpectedInstructionFsError(error)) throw error;
     }
   }
   return normalizeNativeSessionInstructions({ sources: found })?.sources ?? [];

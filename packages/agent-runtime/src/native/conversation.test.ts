@@ -11,12 +11,15 @@ import type {
 } from '@farmslot/protocol';
 import { MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 
+import { updateConversation } from './manager/conversation-view.js';
+import { NativeCommandReceipts } from './manager/types.js';
 import {
   NativeConversationJournal,
   NativeConversationSubscription,
   splitNativeText,
 } from './conversation.js';
 import { compactEventDiagnostics } from './manager.js';
+import { NativeWorkerHistory } from './worker-history.js';
 import { discoverWorkspaceInstructionSources } from './workspace-files.js';
 
 const session: NativeSessionReadResult['session'] = {
@@ -601,5 +604,63 @@ test('discoverWorkspaceInstructionSources detects standard root instruction file
     assert.deepEqual(discoverWorkspaceInstructionSources(join(root, 'does-not-exist')), []);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('updateConversation seeds openingPrompt from pre-populated record.events when journal is created mid-session', () => {
+  const prePopulatedEvents: NativeSessionEvent[] = [
+    { ...event(1), type: 'session.started', text: undefined, commandId: undefined },
+    {
+      ...event(2),
+      type: 'command.submitted',
+      commandId: 'cmd-before-restart',
+      text: 'Original prompt before host restart',
+    },
+  ];
+  for (let seq = 3; seq <= 425; seq++) {
+    prePopulatedEvents.push({
+      ...event(seq),
+      type: 'tool.started',
+      commandId: 'cmd-before-restart',
+      nativeId: `tool-${seq}`,
+      text: undefined,
+      tool: { name: 'Read', title: `Read ${seq}` },
+    });
+  }
+  const latestEvent: NativeSessionEvent = {
+    ...event(426),
+    type: 'text.delta',
+    commandId: 'cmd-before-restart',
+    text: 'Resumed output after restart',
+  };
+  prePopulatedEvents.push(latestEvent);
+
+  const conversations = new Map<string, NativeConversationJournal>();
+  updateConversation(
+    { conversationGeneration: 'host-after-restart' },
+    {
+      info: session,
+      events: prePopulatedEvents,
+      commands: new NativeCommandReceipts(),
+      pendingRequests: new Map(),
+      workerHistory: new NativeWorkerHistory(),
+      conversations,
+    },
+    latestEvent,
+    true,
+  );
+
+  const journal = conversations.get('');
+  assert.ok(journal);
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    assert.equal(reset.snapshot.historyBefore, 425);
+    assert.deepEqual(reset.snapshot.openingPrompt, {
+      commandId: 'cmd-before-restart',
+      sequence: 2,
+      text: 'Original prompt before host restart',
+      at: '2026-11-06T00:00:00Z',
+    });
   }
 });

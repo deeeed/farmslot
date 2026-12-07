@@ -224,6 +224,12 @@ export function resolveDeltaOpeningPrompt(
 }
 
 /**
+ * Maximum number of early journal events fetched in the single best-effort fallback probe
+ * against older gateways/nodes that do not yet send `openingPrompt` on reset snapshots.
+ */
+export const OPENING_PROMPT_FALLBACK_PAGE_LIMIT = 20;
+
+/**
  * Backwards-compatible fallback for older gateways/nodes that do not yet send `openingPrompt`
  * on reset snapshots when `historyBefore > scopeStart`: fetches a single bounded early page.
  */
@@ -244,7 +250,11 @@ export async function fetchOpeningPromptFallback(options: {
     return extractOpeningPromptFromEvents(snapshot.events);
   }
   try {
-    const page = await readPage({ ...target, after: scopeStart, limit: 20 });
+    const page = await readPage({
+      ...target,
+      after: scopeStart,
+      limit: OPENING_PROMPT_FALLBACK_PAGE_LIMIT,
+    });
     if (!isCurrent()) return undefined;
     if (
       !storedNativeHistoryMatches(target, page) ||

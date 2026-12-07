@@ -83,7 +83,7 @@ export function buildInitialSessionInfo(options: {
     requester,
   } = options;
   const instructions = normalizeNativeSessionInstructions({
-    systemPrompt: previous?.info.instructions?.systemPrompt,
+    systemPrompt: params.systemPrompt ?? previous?.info.instructions?.systemPrompt,
     sources: discoverWorkspaceInstructionSources(params.cwd),
   });
   return {

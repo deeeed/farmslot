@@ -1558,6 +1558,85 @@ test('resolveOpeningPrompt fetches early page at most once per generation agains
   assert.equal(second?.text, 'Legacy gateway opening prompt');
   assert.equal(states.at(-1)?.data?.openingPrompt?.commandId, 'cmd-legacy');
 
+  // Reconnecting to a new hostGeneration resets openingPrompt on older gateways and permits one refetch.
+  let hostGen = 'host-2';
+  let reconnectReadCalls = 0;
+  let subscribeCount = 0;
+  const reconnectController = createNativeConversationCache(
+    {
+      async readPage() {
+        reconnectReadCalls += 1;
+        return {
+          ...page,
+          cursor: 2,
+          hasMore: true,
+          events: [
+            {
+              sessionId: target.sessionId,
+              generation: 'process',
+              sequence: 2,
+              at: '2026-11-07T00:00:01Z',
+              type: 'command.submitted',
+              commandId: 'cmd-legacy',
+              text: `Prompt from ${hostGen}`,
+            },
+          ],
+        };
+      },
+      async subscribe() {
+        subscribeCount += 1;
+        hostGen = subscribeCount === 1 ? 'host-1' : 'host-2';
+        return {
+          subscriptionId: `sub-${subscribeCount}`,
+          kind: 'reset',
+          cursor: { ...cursor, hostGeneration: hostGen, sequence: 450 },
+          snapshot: {
+            ...page,
+            cursor: 450,
+            historyBefore: 50,
+            truncated: true,
+            events: [
+              {
+                sessionId: target.sessionId,
+                generation: 'process',
+                sequence: 450,
+                at: '2026-11-07T00:05:00Z',
+                type: 'text.delta',
+                commandId: 'cmd-legacy',
+                text: 'Final response',
+              },
+            ],
+          },
+        };
+      },
+      async unsubscribe() {},
+      onDelta() {
+        return () => {};
+      },
+    },
+    {
+      load: async () => undefined,
+      save: async () => undefined,
+      forget: async () => undefined,
+    },
+    () => connected,
+  );
+  const stopReconnect = reconnectController.api.observe(target, () => undefined);
+  await settle();
+  assert.equal(
+    (await reconnectController.api.resolveOpeningPrompt?.(target))?.text,
+    'Prompt from host-1',
+  );
+  reconnectController.api.retry(target);
+  await settle();
+  assert.equal(
+    (await reconnectController.api.resolveOpeningPrompt?.(target))?.text,
+    'Prompt from host-2',
+  );
+  assert.equal(reconnectReadCalls, 2);
+  stopReconnect();
+  await reconnectController.dispose(false);
+
   stop();
   await controller.dispose(false);
 
