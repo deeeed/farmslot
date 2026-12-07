@@ -1403,3 +1403,292 @@ test('createNativeConversationCache coalesces streaming delta notifications and 
   stop();
   await controller.dispose(false);
 });
+
+test('reduceNativeConversation captures and retains openingPrompt past 400-row projection eviction', () => {
+  let snapshot = reduceNativeConversation(undefined, initial);
+  snapshot = reduceNativeConversation(snapshot, {
+    ...delta(1),
+    page: {
+      cursor: 1,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 1,
+          at: '2026-11-07T00:00:00Z',
+          type: 'session.started',
+        },
+      ],
+    },
+  });
+  snapshot = reduceNativeConversation(snapshot, {
+    ...delta(2),
+    page: {
+      cursor: 2,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 2,
+          at: '2026-11-07T00:00:01Z',
+          type: 'command.submitted',
+          commandId: 'cmd-open',
+          text: 'Pin this opening prompt across 400+ tool events',
+        },
+      ],
+    },
+  });
+  assert.equal(snapshot.openingPrompt?.commandId, 'cmd-open');
+  assert.equal(snapshot.openingPrompt?.text, 'Pin this opening prompt across 400+ tool events');
+
+  for (let seq = 3; seq <= 425; seq++) {
+    snapshot = reduceNativeConversation(snapshot, {
+      ...delta(seq),
+      page: {
+        cursor: seq,
+        events: [
+          {
+            sessionId: target.sessionId,
+            generation: 'process',
+            sequence: seq,
+            at: '2026-11-07T00:00:02Z',
+            type: 'tool.started',
+            commandId: 'cmd-open',
+            nativeId: `tool-${seq}`,
+            tool: { name: 'Read', title: `Read file ${seq}` },
+          },
+        ],
+      },
+    });
+  }
+  assert.ok(snapshot.historyBefore >= 2, 'seq 2 must have been evicted by 400-row cap');
+  assert.equal(
+    snapshot.events.some((event) => event.sequence === 2),
+    false,
+  );
+  assert.equal(snapshot.openingPrompt?.commandId, 'cmd-open');
+  assert.equal(snapshot.openingPrompt?.sequence, 2);
+  assert.equal(snapshot.openingPrompt?.text, 'Pin this opening prompt across 400+ tool events');
+});
+
+test('resolveOpeningPrompt fetches early page at most once per generation against older gateways and handles errors cleanly', async () => {
+  const connected: ResourceCacheConnection = {
+    id: 1,
+    connected: true,
+    authMode: 'token',
+    scope: { gatewayUrl: 'ws://test' },
+    capabilities: { conversationStreaming: 1 },
+  };
+  const readCalls: Array<{ after?: number; limit?: number }> = [];
+  const controller = createNativeConversationCache(
+    {
+      async readPage(params) {
+        readCalls.push({ after: params.after, limit: params.limit });
+        return {
+          ...page,
+          cursor: 3,
+          hasMore: true,
+          events: [
+            {
+              sessionId: target.sessionId,
+              generation: 'process',
+              sequence: 1,
+              at: '2026-11-07T00:00:00Z',
+              type: 'session.started',
+            },
+            {
+              sessionId: target.sessionId,
+              generation: 'process',
+              sequence: 2,
+              at: '2026-11-07T00:00:01Z',
+              type: 'command.submitted',
+              commandId: 'cmd-legacy',
+              text: 'Legacy gateway opening prompt',
+            },
+          ],
+        };
+      },
+      async subscribe() {
+        return {
+          subscriptionId: 'sub-legacy',
+          kind: 'reset',
+          cursor: { ...cursor, sequence: 450 },
+          snapshot: {
+            ...page,
+            cursor: 450,
+            historyBefore: 50,
+            truncated: true,
+            events: [
+              {
+                sessionId: target.sessionId,
+                generation: 'process',
+                sequence: 450,
+                at: '2026-11-07T00:05:00Z',
+                type: 'text.delta',
+                commandId: 'cmd-legacy',
+                text: 'Final response',
+              },
+            ],
+          },
+        };
+      },
+      async unsubscribe() {},
+      onDelta() {
+        return () => {};
+      },
+    },
+    {
+      load: async () => undefined,
+      save: async () => undefined,
+      forget: async () => undefined,
+    },
+    () => connected,
+  );
+
+  const states: NativeConversationState[] = [];
+  const stop = controller.api.observe(target, (state) => states.push(state));
+  await settle();
+  assert.equal(states.at(-1)?.data?.openingPrompt, undefined);
+
+  const first = await controller.api.resolveOpeningPrompt?.(target);
+  const second = await controller.api.resolveOpeningPrompt?.(target);
+  assert.equal(readCalls.length, 1);
+  assert.deepEqual(readCalls[0], { after: 0, limit: 20 });
+  assert.equal(first?.text, 'Legacy gateway opening prompt');
+  assert.equal(second?.text, 'Legacy gateway opening prompt');
+  assert.equal(states.at(-1)?.data?.openingPrompt?.commandId, 'cmd-legacy');
+
+  // Reconnecting to a new hostGeneration resets openingPrompt on older gateways and permits one refetch.
+  let hostGen = 'host-2';
+  let reconnectReadCalls = 0;
+  let subscribeCount = 0;
+  const reconnectController = createNativeConversationCache(
+    {
+      async readPage() {
+        reconnectReadCalls += 1;
+        return {
+          ...page,
+          cursor: 2,
+          hasMore: true,
+          events: [
+            {
+              sessionId: target.sessionId,
+              generation: 'process',
+              sequence: 2,
+              at: '2026-11-07T00:00:01Z',
+              type: 'command.submitted',
+              commandId: 'cmd-legacy',
+              text: `Prompt from ${hostGen}`,
+            },
+          ],
+        };
+      },
+      async subscribe() {
+        subscribeCount += 1;
+        hostGen = subscribeCount === 1 ? 'host-1' : 'host-2';
+        return {
+          subscriptionId: `sub-${subscribeCount}`,
+          kind: 'reset',
+          cursor: { ...cursor, hostGeneration: hostGen, sequence: 450 },
+          snapshot: {
+            ...page,
+            cursor: 450,
+            historyBefore: 50,
+            truncated: true,
+            events: [
+              {
+                sessionId: target.sessionId,
+                generation: 'process',
+                sequence: 450,
+                at: '2026-11-07T00:05:00Z',
+                type: 'text.delta',
+                commandId: 'cmd-legacy',
+                text: 'Final response',
+              },
+            ],
+          },
+        };
+      },
+      async unsubscribe() {},
+      onDelta() {
+        return () => {};
+      },
+    },
+    {
+      load: async () => undefined,
+      save: async () => undefined,
+      forget: async () => undefined,
+    },
+    () => connected,
+  );
+  const stopReconnect = reconnectController.api.observe(target, () => undefined);
+  await settle();
+  assert.equal(
+    (await reconnectController.api.resolveOpeningPrompt?.(target))?.text,
+    'Prompt from host-1',
+  );
+  reconnectController.api.retry(target);
+  await settle();
+  assert.equal(
+    (await reconnectController.api.resolveOpeningPrompt?.(target))?.text,
+    'Prompt from host-2',
+  );
+  assert.equal(reconnectReadCalls, 2);
+  stopReconnect();
+  await reconnectController.dispose(false);
+
+  stop();
+  await controller.dispose(false);
+
+  // Error handling: a failing legacy read resolves to undefined and does not retry in the same generation.
+  let failedCalls = 0;
+  const failingController = createNativeConversationCache(
+    {
+      async readPage() {
+        failedCalls += 1;
+        throw new Error('legacy host unavailable');
+      },
+      async subscribe() {
+        return {
+          subscriptionId: 'sub-fail',
+          kind: 'reset',
+          cursor: { ...cursor, sequence: 450 },
+          snapshot: {
+            ...page,
+            cursor: 450,
+            historyBefore: 50,
+            truncated: true,
+            events: [
+              {
+                sessionId: target.sessionId,
+                generation: 'process',
+                sequence: 450,
+                at: '2026-11-07T00:05:00Z',
+                type: 'text.delta',
+                commandId: 'cmd-legacy',
+                text: 'Final response',
+              },
+            ],
+          },
+        };
+      },
+      async unsubscribe() {},
+      onDelta() {
+        return () => {};
+      },
+    },
+    {
+      load: async () => undefined,
+      save: async () => undefined,
+      forget: async () => undefined,
+    },
+    () => connected,
+  );
+  const stopFail = failingController.api.observe(target, () => undefined);
+  await settle();
+  assert.equal(await failingController.api.resolveOpeningPrompt?.(target), undefined);
+  assert.equal(await failingController.api.resolveOpeningPrompt?.(target), undefined);
+  assert.equal(failedCalls, 1);
+  stopFail();
+  await failingController.dispose(false);
+});

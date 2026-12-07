@@ -1,12 +1,15 @@
-import type {
-  NativeConversationCursor,
-  NativeConversationDeltaPage,
-  NativeConversationOmission,
-  NativeConversationPage,
-  NativeConversationReset,
-  NativeConversationUpdate,
-  NativeSessionEvent,
-  NativeSessionReadResult,
+import {
+  buildOpeningPromptFromEvent,
+  extractOpeningPromptFromEvents,
+  type NativeConversationCursor,
+  type NativeConversationDeltaPage,
+  type NativeConversationOmission,
+  type NativeConversationPage,
+  type NativeConversationReset,
+  type NativeConversationUpdate,
+  type NativeSessionEvent,
+  type NativeSessionOpeningPrompt,
+  type NativeSessionReadResult,
 } from '@farmslot/protocol';
 import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
 import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
@@ -78,14 +81,65 @@ function boundedMetadata(page: NativeSessionReadResult): NativeConversationPage 
  * Only committed pages enter it. Listeners get a wakeup, never a cumulative transcript.
  */
 export class NativeConversationJournal {
-  constructor(private readonly hostGeneration: string) {}
+  constructor(
+    private readonly hostGeneration: string,
+    seedOpeningPrompt?: NativeSessionOpeningPrompt,
+  ) {
+    this.openingPrompt = seedOpeningPrompt;
+  }
   private page?: NativeConversationPage;
   private recent: NativeSessionEvent[] = [];
   private recentBytes = 0;
   private projection: ProjectionEntry[] = [];
   private projectionBytes = 0;
   private historyBefore = 0;
+  private openingPrompt?: NativeSessionOpeningPrompt;
   private readonly listeners = new Set<(page: NativeSessionReadResult) => void>();
+
+  private initHistoryBefore(page: NativeSessionReadResult, scopeStart: number): void {
+    if (this.page) return;
+    const firstSequence = page.events[0]?.sequence;
+    if (firstSequence !== undefined && firstSequence > scopeStart + 1) {
+      this.historyBefore = firstSequence - 1;
+    } else if (firstSequence === undefined && page.cursor > scopeStart) {
+      this.historyBefore = page.cursor;
+    }
+  }
+
+  private captureOpeningPrompt(event: NativeSessionEvent, scopeStart: number): void {
+    if (this.openingPrompt || this.historyBefore > scopeStart) return;
+    const candidate = buildOpeningPromptFromEvent(event);
+    if (candidate) this.openingPrompt = candidate;
+  }
+
+  private applyToolOutputDeltaEvent(event: NativeSessionEvent): void {
+    if (!event.nativeId || !event.chunk) return;
+    for (let idx = this.projection.length - 1; idx >= 0; idx--) {
+      const candidate = this.projection[idx];
+      if (
+        candidate.event.nativeId !== event.nativeId ||
+        candidate.event.commandId !== event.commandId ||
+        candidate.event.generation !== event.generation
+      )
+        continue;
+      if (candidate.event.type === 'tool.completed') break;
+      if (candidate.event.type !== 'tool.started') continue;
+      const updatedTool = applyToolOutputDelta(
+        candidate.event.tool,
+        event.chunk,
+        MAX_TOOL_OUTPUT_DELTA_BYTES,
+      );
+      if (updatedTool) {
+        const updated: NativeSessionEvent = { ...candidate.event, tool: updatedTool };
+        const nextBytes = encodedBytes(updated);
+        this.projectionBytes += nextBytes - candidate.bytes;
+        candidate.event = updated;
+        candidate.bytes = nextBytes;
+        if (idx === this.projection.length - 1) candidate.lastSequence = event.sequence;
+      }
+      break;
+    }
+  }
 
   get listenerCount(): number {
     return this.listeners.size;
@@ -106,10 +160,11 @@ export class NativeConversationJournal {
   }
 
   commit(page: NativeSessionReadResult): void {
-    if (!this.page && page.events[0] && page.events[0].sequence > (page.scope?.startAfter ?? 0) + 1)
-      this.historyBefore = page.events[0].sequence - 1;
+    const scopeStart = page.scope?.startAfter ?? 0;
+    this.initHistoryBefore(page, scopeStart);
     for (const event of page.events) {
       if (event.sequence <= this.sequence) continue;
+      this.captureOpeningPrompt(event, scopeStart);
       this.recent.push(event);
       this.recentBytes += encodedBytes(event);
       while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
@@ -150,33 +205,7 @@ export class NativeConversationJournal {
           this.projectionBytes += added;
         }
       } else if (event.type === 'tool.output.delta') {
-        if (event.nativeId && event.chunk) {
-          for (let idx = this.projection.length - 1; idx >= 0; idx--) {
-            const candidate = this.projection[idx];
-            if (
-              candidate.event.nativeId !== event.nativeId ||
-              candidate.event.commandId !== event.commandId ||
-              candidate.event.generation !== event.generation
-            )
-              continue;
-            if (candidate.event.type === 'tool.completed') break;
-            if (candidate.event.type !== 'tool.started') continue;
-            const updatedTool = applyToolOutputDelta(
-              candidate.event.tool,
-              event.chunk,
-              MAX_TOOL_OUTPUT_DELTA_BYTES,
-            );
-            if (updatedTool) {
-              const updated: NativeSessionEvent = { ...candidate.event, tool: updatedTool };
-              const nextBytes = encodedBytes(updated);
-              this.projectionBytes += nextBytes - candidate.bytes;
-              candidate.event = updated;
-              candidate.bytes = nextBytes;
-              if (idx === this.projection.length - 1) candidate.lastSequence = event.sequence;
-            }
-            break;
-          }
-        }
+        this.applyToolOutputDeltaEvent(event);
       } else {
         const bytes = encodedBytes(event);
         this.projection.push({ event, bytes, lastSequence: event.sequence });
@@ -206,6 +235,12 @@ export class NativeConversationJournal {
   reset(snapshot: NativeConversationReset): void {
     this.page = boundedMetadata(snapshot);
     this.historyBefore = snapshot.historyBefore;
+    const scopeStart = snapshot.scope?.startAfter ?? 0;
+    this.openingPrompt =
+      snapshot.openingPrompt ??
+      (snapshot.historyBefore <= scopeStart
+        ? extractOpeningPromptFromEvents(snapshot.events)
+        : undefined);
     this.recent = [];
     this.recentBytes = 0;
     this.projection = snapshot.events.map((event, index) => {
@@ -259,6 +294,9 @@ export class NativeConversationJournal {
       historyBefore: this.historyBefore,
       truncated: this.historyBefore > (page.scope?.startAfter ?? 0) || omissions.length > 0,
       ...(omissions.length ? { omissions } : {}),
+      ...(this.historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
+        ? { openingPrompt: this.openingPrompt }
+        : {}),
       ...((active?.event.type === 'text.delta' || active?.event.type === 'thinking.delta') &&
       active.omission
         ? { activePrefixAfter: active.omission.after }

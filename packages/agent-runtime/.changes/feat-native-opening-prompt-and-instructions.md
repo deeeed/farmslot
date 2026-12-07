@@ -1,0 +1,1 @@
+- Pin the session opening prompt in `NativeConversationJournal` so reset snapshots retain `openingPrompt` after >400-event projection eviction (with zero wire overhead on short sessions), and discover root-level workspace instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `SOUL.md`) into `NativeSessionInfo.instructions.sources` at session start.

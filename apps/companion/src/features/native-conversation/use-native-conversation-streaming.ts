@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import {
   Methods,
@@ -335,6 +335,18 @@ export function useNativeConversationStreaming(input: UseNativeConversationStrea
     inventoryObservation,
   });
   const { snapshot, transcript, session } = summary;
+  const needsOpeningPromptFallback =
+    historyObservation.status === 'ready' &&
+    Boolean(historyTarget) &&
+    Boolean(snapshot) &&
+    (snapshot?.historyBefore ?? 0) > (snapshot?.scope?.startAfter ?? 0) &&
+    !snapshot?.openingPrompt;
+  const snapshotGeneration = snapshot?.session.generation;
+  const snapshotHostGeneration = snapshot?.streamCursor?.hostGeneration;
+  useEffect(() => {
+    if (!needsOpeningPromptFallback || !historyTarget) return;
+    void getResourceCache()?.conversations?.resolveOpeningPrompt?.(historyTarget);
+  }, [needsOpeningPromptFallback, historyTarget, snapshotGeneration, snapshotHostGeneration]);
   const readActions = createStreamingReadActions({
     historyTarget,
     inventoryQuery,

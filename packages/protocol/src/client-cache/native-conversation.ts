@@ -7,6 +7,7 @@ import {
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
   type NativeSessionInfo,
+  type NativeSessionOpeningPrompt,
   type NativeSessionReadParams,
   type NativeSessionReadResult,
   type NativeSessionSubscribeParams,
@@ -25,7 +26,10 @@ import { canonicalResourceJson } from './keys.js';
 import {
   applyConversationDeltaEvents,
   conversationJsonBytes,
+  fetchOpeningPromptFallback,
   latestEventTimestamp,
+  resolveDeltaOpeningPrompt,
+  resolveResetOpeningPrompt,
 } from './native-conversation-events.js';
 import { MAX_TOOL_OUTPUT_DELTA_BYTES, storedNativeHistoryMatches } from './native-history.js';
 import { resourceQuery } from './registry.js';
@@ -56,6 +60,10 @@ export interface NativeConversationTransport {
 export interface NativeConversationCache {
   readPage(target: NativeSessionTargetParams, after: number): Promise<void>;
   readSessionFromHost(target: NativeSessionTargetParams): Promise<NativeSessionInfo>;
+  /** Backwards-compatible lazy opening-prompt fetch (guarded once per session generation). */
+  resolveOpeningPrompt?(
+    target: NativeSessionTargetParams,
+  ): Promise<NativeSessionOpeningPrompt | undefined>;
   dismissHistory(target: NativeSessionTargetParams): void;
   observe(
     target: NativeSessionTargetParams,
@@ -109,6 +117,7 @@ interface Entry {
   denialVersion: number;
   metricSource?: 'stored' | 'network';
   paints: Set<() => void>;
+  openingPromptAttemptedSource?: string;
 }
 const bytes = conversationJsonBytes;
 const MAX_PENDING_BYTES = 1024 * 1024;
@@ -159,8 +168,14 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
+    const openingPrompt = resolveResetOpeningPrompt(
+      snapshot,
+      previous?.openingPrompt,
+      sameCursorSource(previous?.streamCursor, update.cursor),
+    );
     return {
       ...snapshot,
+      ...(openingPrompt ? { openingPrompt } : {}),
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
       historyRead: { pageReadCount: 0, pageAfters: [] },
@@ -174,9 +189,11 @@ export function reduceNativeConversation(
   if (applied.cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
+  const openingPrompt = resolveDeltaOpeningPrompt(previous, page.events);
   return {
     ...previous,
     ...changes,
+    ...(openingPrompt ? { openingPrompt } : {}),
     events: applied.events,
     hasMore: false,
     retainedBytes: applied.retainedBytes,
@@ -193,6 +210,68 @@ export function reduceNativeConversation(
       applied.historyBefore > (page.scope?.startAfter ?? previous.scope?.startAfter ?? 0) ||
       applied.omissions.length > 0,
   };
+}
+
+async function readEntrySessionFromHost(
+  entry: Entry,
+  target: NativeSessionTargetParams,
+  transport: NativeConversationTransport | undefined,
+): Promise<NativeSessionInfo> {
+  const source = entry.state.data?.session;
+  if (entry.state.status !== 'ready' || !entry.subscriptionId || !source || !transport?.readPage)
+    throw new Error('Wait for the current conversation before checking its host policy');
+  const page = await transport.readPage({ ...target, limit: 1 });
+  if (
+    !storedNativeHistoryMatches(target, page) ||
+    page.session.ownerPrincipalId !== source.ownerPrincipalId ||
+    page.session.generation !== source.generation
+  )
+    throw new Error('Native session source changed while checking its host policy');
+  return page.session;
+}
+
+function openingPromptSourceKey(snapshot: NativeConversationSnapshot): string {
+  const cursor = snapshot.streamCursor;
+  return canonicalResourceJson({
+    hostGeneration: cursor?.hostGeneration ?? '',
+    generation: snapshot.session.generation,
+    worker: cursor?.worker ?? null,
+  });
+}
+
+function resolveEntryOpeningPrompt(options: {
+  entry: Entry;
+  target: NativeSessionTargetParams;
+  transport: NativeConversationTransport | undefined;
+  isDisposed: () => boolean;
+  currentEpoch: () => number;
+  notify: (entry: Entry) => void;
+  save: (entry: Entry) => Promise<void>;
+}): Promise<NativeSessionOpeningPrompt | undefined> {
+  const { entry, target, transport, isDisposed, currentEpoch, notify, save } = options;
+  const source = entry.state.data;
+  if (entry.state.status !== 'ready' || !entry.subscriptionId || !source || !transport?.readPage)
+    return Promise.resolve(source?.openingPrompt);
+  if (source.openingPrompt) return Promise.resolve(source.openingPrompt);
+  if (source.historyBefore <= (source.scope?.startAfter ?? 0)) return Promise.resolve(undefined);
+  const sourceKey = openingPromptSourceKey(source);
+  if (entry.openingPromptAttemptedSource === sourceKey) return Promise.resolve(undefined);
+  entry.openingPromptAttemptedSource = sourceKey;
+  const ticket = entry.ticket;
+  const readingEpoch = currentEpoch();
+  return fetchOpeningPromptFallback({
+    target,
+    snapshot: source,
+    readPage: (params) => transport.readPage!(params),
+    isCurrent: () => !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch,
+    onResolved: (openingPrompt) => {
+      const current = entry.state.data;
+      if (!current || openingPromptSourceKey(current) !== sourceKey) return;
+      entry.state = { ...entry.state, data: { ...current, openingPrompt } };
+      notify(entry);
+      void save(entry);
+    },
+  });
 }
 
 /** Scoped-store owner calls connectionChanged synchronously with its own authority fence. */
@@ -498,25 +577,17 @@ export function createNativeConversationCache(
     }
   }
   const api: NativeConversationCache = {
-    async readSessionFromHost(target) {
-      const entry = entryFor(target);
-      const source = entry.state.data?.session;
-      if (
-        entry.state.status !== 'ready' ||
-        !entry.subscriptionId ||
-        !source ||
-        !transport?.readPage
-      )
-        throw new Error('Wait for the current conversation before checking its host policy');
-      const page = await transport.readPage({ ...target, limit: 1 });
-      if (
-        !storedNativeHistoryMatches(target, page) ||
-        page.session.ownerPrincipalId !== source.ownerPrincipalId ||
-        page.session.generation !== source.generation
-      )
-        throw new Error('Native session source changed while checking its host policy');
-      return page.session;
-    },
+    readSessionFromHost: (target) => readEntrySessionFromHost(entryFor(target), target, transport),
+    resolveOpeningPrompt: (target) =>
+      resolveEntryOpeningPrompt({
+        entry: entryFor(target),
+        target,
+        transport,
+        isDisposed: () => disposed,
+        currentEpoch: () => epoch,
+        notify,
+        save,
+      }),
     async readPage(target, after) {
       const entry = entryFor(target);
       if (

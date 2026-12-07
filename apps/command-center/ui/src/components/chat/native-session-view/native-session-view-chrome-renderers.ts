@@ -18,6 +18,7 @@ import {
 } from '../../../resource-cache.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
+import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
@@ -87,6 +88,13 @@ export function renderSessionIdentityBar(host: NativeSessionViewState, session: 
       >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
     >
     ${host.renderApprovalMode(session)}
+    ${renderSessionInstructionsDisclosure({
+      instructions: session.instructions,
+      expanded: host.instructionsOpen,
+      onToggle: () => {
+        host.instructionsOpen = !host.instructionsOpen;
+      },
+    })}
     <details>
       <summary>Session details</summary>
       <div class="meta">

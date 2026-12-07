@@ -1273,3 +1273,159 @@ test('header renders session liveness pill across live, tool, stale, and idle st
   });
   assert.match(idleMarkup, /Last · 5m ago/);
 });
+
+test('renders pinned opening prompt banner only when evicted and optional session instructions when present', async () => {
+  const openingPrompt = {
+    commandId: 'cmd-start',
+    sequence: 2,
+    text: 'Audit all native session timelines for prompt retention',
+    at: '2026-12-07T00:00:00Z',
+  };
+
+  // Short conversation: opening prompt is already in active events, so banner stays hidden.
+  const shortMarkup = await renderConversation('idle', {
+    events: [
+      {
+        sessionId: 'conversation',
+        sequence: 2,
+        generation: 'generation',
+        at: '2026-12-07T00:00:00Z',
+        type: 'command.submitted',
+        commandId: 'cmd-start',
+        text: openingPrompt.text,
+      },
+    ],
+    historyObservation: {
+      status: 'ready',
+      data: {
+        session: {
+          id: 'conversation',
+          generation: 'generation',
+          hostPid: 1,
+          runner: 'codex',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'owner',
+          executionNodeId: 'local',
+          accountContextId: profile.accountContextId,
+          cwd: '/workspace',
+          executable: '/runner/codex',
+          version: 'current',
+          mode: 'default',
+          accountMode: 'native',
+          state: 'idle',
+          capabilities: {
+            modes: ['default'],
+            streaming: true,
+            tools: true,
+            approvals: true,
+            questions: true,
+            interrupt: true,
+            resume: true,
+          },
+        },
+        events: [],
+        commands: [],
+        pendingRequests: [],
+        cursor: 2,
+        hasMore: false,
+        historyBefore: 0,
+        truncated: false,
+        openingPrompt,
+        historyRead: { pageReadCount: 0, pageAfters: [] },
+        retainedBytes: 0,
+      },
+    },
+  });
+  assert.doesNotMatch(shortMarkup, /data-testid="native-opening-prompt"/);
+  assert.doesNotMatch(shortMarkup, /data-testid="native-session-instructions"/);
+
+  // Evicted conversation + workspace instruction sources: both cards render cleanly.
+  const evictedMarkup = await renderConversation('running', {
+    session: {
+      id: 'conversation',
+      generation: 'generation',
+      hostPid: 1,
+      runner: 'codex',
+      nativeSessionId: 'native-conversation',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'local',
+      accountContextId: profile.accountContextId,
+      profileId: profile.id,
+      cwd: '/workspace',
+      executable: '/runner/codex',
+      version: 'current',
+      mode: 'default',
+      accountMode: 'native',
+      state: 'running',
+      instructions: {
+        sources: ['AGENTS.md', 'CLAUDE.md'],
+        systemPrompt: 'Follow repository architecture conventions.',
+      },
+      capabilities: {
+        modes: ['default'],
+        streaming: true,
+        tools: true,
+        approvals: true,
+        questions: true,
+        interrupt: true,
+        resume: true,
+      },
+    },
+    events: [
+      {
+        sessionId: 'conversation',
+        sequence: 420,
+        generation: 'generation',
+        at: '2026-12-07T00:05:00Z',
+        type: 'text.delta',
+        commandId: 'cmd-start',
+        text: 'Completed audit.',
+      },
+    ],
+    historyObservation: {
+      status: 'ready',
+      data: {
+        session: {
+          id: 'conversation',
+          generation: 'generation',
+          hostPid: 1,
+          runner: 'codex',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'owner',
+          executionNodeId: 'local',
+          accountContextId: profile.accountContextId,
+          cwd: '/workspace',
+          executable: '/runner/codex',
+          version: 'current',
+          mode: 'default',
+          accountMode: 'native',
+          state: 'running',
+          capabilities: {
+            modes: ['default'],
+            streaming: true,
+            tools: true,
+            approvals: true,
+            questions: true,
+            interrupt: true,
+            resume: true,
+          },
+        },
+        events: [],
+        commands: [],
+        pendingRequests: [],
+        cursor: 420,
+        hasMore: false,
+        historyBefore: 20,
+        truncated: true,
+        openingPrompt,
+        historyRead: { pageReadCount: 0, pageAfters: [] },
+        retainedBytes: 0,
+      },
+    },
+  });
+  assert.match(evictedMarkup, /data-testid="native-opening-prompt"/);
+  assert.match(evictedMarkup, /Started with/);
+  assert.match(evictedMarkup, /Audit all native session timelines for prompt retention/);
+  assert.match(evictedMarkup, /data-testid="native-session-instructions"/);
+  assert.match(evictedMarkup, /Instructions \(2\)/);
+});

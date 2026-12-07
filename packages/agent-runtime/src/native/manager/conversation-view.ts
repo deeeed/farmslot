@@ -1,7 +1,8 @@
-import type {
-  NativeSessionEvent,
-  NativeSessionInfo,
-  NativeSessionReadResult,
+import {
+  extractOpeningPromptFromEvents,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  type NativeSessionReadResult,
 } from '@farmslot/protocol';
 
 import { NativeConversationJournal } from '../conversation.js';
@@ -38,6 +39,20 @@ export type ConversationRecordSlice = Pick<
   'info' | 'events' | 'commands' | 'pendingRequests' | 'workerHistory' | 'conversations'
 >;
 
+function createSeededConversationJournal(
+  state: Pick<ManagerState, 'conversationGeneration'>,
+  record: ConversationRecordSlice,
+  lease: string,
+): NativeConversationJournal {
+  const scopeStart = lease
+    ? (record.workerHistory.read(lease, record.events, [], undefined, 1).scope?.startAfter ?? 0)
+    : 0;
+  const seededOpeningPrompt = extractOpeningPromptFromEvents(
+    scopeStart > 0 ? record.events.slice(scopeStart) : record.events,
+  );
+  return new NativeConversationJournal(state.conversationGeneration, seededOpeningPrompt);
+}
+
 export function updateConversation(
   state: Pick<ManagerState, 'conversationGeneration'>,
   record: ConversationRecordSlice,
@@ -47,8 +62,9 @@ export function updateConversation(
   if (!event && !metadataChanged) return;
   const lease = record.info.workerLeaseId ?? '';
   const key = lease ? JSON.stringify([lease, record.info.generation]) : '';
-  if (!record.conversations.has(key))
-    record.conversations.set(key, new NativeConversationJournal(state.conversationGeneration));
+  if (!record.conversations.has(key)) {
+    record.conversations.set(key, createSeededConversationJournal(state, record, lease));
+  }
   for (const [identity, journal] of record.conversations) {
     const previous = journal.metadata;
     if (identity !== key) {
@@ -148,12 +164,19 @@ export function openConversation(
       128,
       generation,
     );
+    const openingPrompt =
+      start > metadata.scope!.startAfter
+        ? extractOpeningPromptFromEvents(
+            record.events.slice(metadata.scope!.startAfter, metadata.scope!.endAt),
+          )
+        : undefined;
     journal = new NativeConversationJournal(state.conversationGeneration);
     journal.reset({
       ...page,
       session: snapshotSession({ info: page.session }),
       historyBefore: start,
       truncated: start > metadata.scope!.startAfter,
+      ...(openingPrompt ? { openingPrompt } : {}),
     });
     record.conversations.set(key, journal);
   }
