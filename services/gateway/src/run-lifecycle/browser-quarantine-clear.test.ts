@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,6 +47,7 @@ async function freeEphemeralPort(): Promise<number> {
 }
 
 async function writeQuarantineMarkers(
+  quarantineRoot: string,
   port: number,
   profile: string,
   lease?: string,
@@ -54,11 +55,9 @@ async function writeQuarantineMarkers(
   portMarker: string;
   profileMarker: string;
 }> {
-  const uid = process.getuid!();
-  const root = path.join(realpathSync('/tmp'), `${BROWSER_VALIDATION_QUARANTINE_PREFIX}${uid}`);
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  await chmod(root, 0o700);
-  const portMarker = path.join(root, `port-${port}.json`);
+  await mkdir(quarantineRoot, { recursive: true, mode: 0o700 });
+  await chmod(quarantineRoot, 0o700);
+  const portMarker = path.join(quarantineRoot, `port-${port}.json`);
   await writeFile(
     portMarker,
     `${JSON.stringify({
@@ -79,13 +78,11 @@ async function writeQuarantineMarkers(
 
 test('clears stale browser quarantine markers when no live process holds the port or profile', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-clear-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const port = await freeEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
-  t.after(async () => {
-    await rm(portMarker, { force: true });
-    await rm(tmp, { recursive: true, force: true });
-  });
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
+  t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const vars = makeVars({
     slotId: 'bq-test-1',
@@ -95,6 +92,8 @@ test('clears stale browser quarantine markers when no live process holds the por
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
     exec: localExec,
     hasActiveLease: async () => false,
   });
@@ -106,12 +105,12 @@ test('clears stale browser quarantine markers when no live process holds the por
 
 test('keeps browser quarantine markers while a live process listens on the CDP port', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-port-busy-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const { port, server } = await reserveEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
   t.after(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(portMarker, { force: true });
     await rm(tmp, { recursive: true, force: true });
   });
 
@@ -123,6 +122,8 @@ test('keeps browser quarantine markers while a live process listens on the CDP p
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
     exec: localExec,
     hasActiveLease: async () => false,
   });
@@ -134,9 +135,10 @@ test('keeps browser quarantine markers while a live process listens on the CDP p
 
 test('keeps browser quarantine markers while a live process holds the profile directory', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-profile-busy-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const port = await freeEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
   const holder = spawn(
     process.execPath,
     ['-e', 'setInterval(() => {}, 1000)', '--', `--user-data-dir=${profile}`],
@@ -148,7 +150,6 @@ test('keeps browser quarantine markers while a live process holds the profile di
       holder.kill('SIGKILL');
       await exited;
     }
-    await rm(portMarker, { force: true });
     await rm(tmp, { recursive: true, force: true });
   });
   assert.equal(holder.exitCode, null, 'holder process must be running');
@@ -161,6 +162,8 @@ test('keeps browser quarantine markers while a live process holds the profile di
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
     exec: localExec,
     hasActiveLease: async () => false,
   });
@@ -172,13 +175,11 @@ test('keeps browser quarantine markers while a live process holds the profile di
 
 test('skips clearing quarantine markers when an active browser lease exists', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-lease-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const port = await freeEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
-  t.after(async () => {
-    await rm(portMarker, { force: true });
-    await rm(tmp, { recursive: true, force: true });
-  });
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
+  t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const vars = makeVars({
     slotId: 'bq-test-4',
@@ -188,6 +189,8 @@ test('skips clearing quarantine markers when an active browser lease exists', as
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
     exec: localExec,
     hasActiveLease: async () => true,
   });
@@ -199,9 +202,10 @@ test('skips clearing quarantine markers when an active browser lease exists', as
 
 test('keeps browser quarantine markers when profile path contains spaces and a process holds it', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-spaces-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const port = await freeEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser profile with spaces');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
   const holder = spawn(
     process.execPath,
     ['-e', 'setInterval(() => {}, 1000)', '--', `--user-data-dir=${profile}`],
@@ -213,7 +217,6 @@ test('keeps browser quarantine markers when profile path contains spaces and a p
       holder.kill('SIGKILL');
       await exited;
     }
-    await rm(portMarker, { force: true });
     await rm(tmp, { recursive: true, force: true });
   });
   assert.equal(holder.exitCode, null);
@@ -226,6 +229,35 @@ test('keeps browser quarantine markers when profile path contains spaces and a p
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
+    exec: localExec,
+    hasActiveLease: async () => false,
+  });
+
+  assert.deepEqual(cleared, []);
+  assert.equal(existsSync(portMarker), true);
+  assert.equal(existsSync(profileMarker), true);
+});
+
+test('preserves fresh non-lease direct-launch quarantine markers within the grace window', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-fresh-direct-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
+  const port = await freeEphemeralPort();
+  const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const vars = makeVars({
+    slotId: 'bq-test-6',
+    remoteRepo: tmp,
+    repo: tmp,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 30_000,
     exec: localExec,
     hasActiveLease: async () => false,
   });
@@ -237,22 +269,27 @@ test('keeps browser quarantine markers when profile path contains spaces and a p
 
 test('preserves fresh lease-bearing port reservation markers during in-flight browser startup', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-fresh-lease-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
   const port = await freeEphemeralPort();
   const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
-  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile, 'a'.repeat(64));
-  t.after(async () => {
-    await rm(portMarker, { force: true });
-    await rm(tmp, { recursive: true, force: true });
-  });
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(
+    quarantineRoot,
+    port,
+    profile,
+    'a'.repeat(64),
+  );
+  t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const vars = makeVars({
-    slotId: 'bq-test-6',
+    slotId: 'bq-test-7',
     remoteRepo: tmp,
     repo: tmp,
     resourceVars: { cdp_port: String(port) },
   });
   const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
     runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
     exec: localExec,
     hasActiveLease: async () => false,
   });
@@ -260,4 +297,52 @@ test('preserves fresh lease-bearing port reservation markers during in-flight br
   assert.deepEqual(cleared, []);
   assert.equal(existsSync(portMarker), true);
   assert.equal(existsSync(profileMarker), true);
+});
+
+test('fails closed and keeps malformed port quarantine markers', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-malformed-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
+  const port = await freeEphemeralPort();
+  const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
+  await mkdir(quarantineRoot, { recursive: true, mode: 0o700 });
+  const portMarker = path.join(quarantineRoot, `port-${port}.json`);
+  await writeFile(portMarker, '{not valid json', { mode: 0o600 });
+  await mkdir(profile, { recursive: true });
+  const profileMarker = path.join(profile, BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME);
+  await writeFile(profileMarker, 'stale detached launch test\n', { mode: 0o600 });
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const vars = makeVars({
+    slotId: 'bq-test-8',
+    remoteRepo: tmp,
+    repo: tmp,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
+    exec: localExec,
+    hasActiveLease: async () => false,
+  });
+
+  assert.deepEqual(cleared, []);
+  assert.equal(existsSync(portMarker), true);
+  assert.equal(existsSync(profileMarker), true);
+});
+
+test('pins browser quarantine marker constants to adapter-web chrome-args literals', async () => {
+  const chromeArgsPath = path.resolve(
+    import.meta.dirname,
+    '../../../../packages/adapter-web/src/chrome-args.cjs',
+  );
+  const source = await readFile(chromeArgsPath, 'utf8');
+  assert.ok(
+    source.includes(`'${BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME}'`),
+    `chrome-args.cjs must declare ${BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME}`,
+  );
+  assert.ok(
+    source.includes(BROWSER_VALIDATION_QUARANTINE_PREFIX),
+    `chrome-args.cjs must use ${BROWSER_VALIDATION_QUARANTINE_PREFIX}`,
+  );
 });

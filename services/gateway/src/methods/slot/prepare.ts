@@ -1263,6 +1263,7 @@ async function slotPrepareInner(
         vars,
         branch,
         defaultBranch,
+        forbidRemoteBranch: startRefPolicyApplies && Boolean(opts.startRef),
         execGit,
         noteGitMaintenance,
         resolveRequestedStartRef,

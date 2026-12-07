@@ -50,5 +50,5 @@ export function farmNodeResolveSnippet(vars?: Pick<SlotVars, 'machineEnv'>): str
  * Node binary rather than a slot checkout's asdf/nvm shim.
  */
 export function farmNodeCommand(args: string, vars?: Pick<SlotVars, 'machineEnv'>): string {
-  return `${farmNodeResolveSnippet(vars)}; "$_fs_node" ${args}`;
+  return `{ ${farmNodeResolveSnippet(vars)}; "$_fs_node" ${args}; }`;
 }

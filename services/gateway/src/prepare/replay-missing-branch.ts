@@ -11,6 +11,7 @@ export interface CreateMissingReplayBranchInput {
   vars: SlotVars;
   branch: string;
   defaultBranch: string;
+  forbidRemoteBranch?: boolean;
   execGit: (operation: string, vars: SlotVars, command: string) => Promise<ExecResult>;
   noteGitMaintenance: (stdout: string) => void;
   resolveRequestedStartRef: () => Promise<void>;
@@ -52,6 +53,11 @@ export async function createMissingReplayBranch(
     );
   }
   if (remoteProbe.exitCode === 0) {
+    if (input.forbidRemoteBranch) {
+      throw new Error(
+        `Replay with a requested start ref cannot reuse published remote branch ${branch} on origin — omit startRef or pick a fresh branch`,
+      );
+    }
     const fetchBranch = await execGit(
       'fetch-missing-replay-remote-branch',
       vars,

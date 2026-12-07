@@ -115,7 +115,7 @@ export async function resolveReplayInputAndOverrides(
     : normalizeRunner(existing.metrics.runner);
   const replayModel =
     params.model ?? (params.runner ? runnerDefaultModel(replayRunner) : existing.metrics.model);
-  assertWorkerReplayCompatibility(
+  const { clearIncompatibleEffort: clearReplayEffort } = assertWorkerReplayCompatibility(
     hasWorkerRunnerOverride,
     replayRunner,
     replayModel,
@@ -162,6 +162,7 @@ export async function resolveReplayInputAndOverrides(
       hasWorkerRunnerOverride,
       replayRunner,
       replayModel,
+      clearReplayEffort,
       replaySession,
       recoveredFix,
       replayReviewSelection,

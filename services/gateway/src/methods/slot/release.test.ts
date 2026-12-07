@@ -427,7 +427,12 @@ test('slotRelease refuses the active new occupant of a slot a gate park freed', 
 });
 
 /** A local slot on a temp git repo on `branch`, from a fixture pool file. */
-async function fixtureSlot(t: test.TestContext, label: string, branch: string): Promise<string> {
+async function fixtureSlot(
+  t: test.TestContext,
+  label: string,
+  branch: string,
+  project = 'farmslot-farm',
+): Promise<string> {
   const { spawnSync } = await import('node:child_process');
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const os = await import('node:os');
@@ -456,7 +461,7 @@ async function fixtureSlot(t: test.TestContext, label: string, branch: string): 
     poolFile,
     JSON.stringify({
       machine: os.hostname(),
-      project: 'farmslot-farm',
+      project,
       platform: 'cli',
       host: 'localhost',
       ssh_user: os.userInfo().username,
@@ -744,4 +749,147 @@ test('recipe artifacts exclude publication, parked, held and replay-kept owners'
     ],
   };
   assert.equal(canCollectRecipeArtifacts(replay), false);
+});
+
+test('slotRelease keeps the local branch for an unstarted unpublished failed run after parking', async (t) => {
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { loadSlotVars, readSlotField } = await import('../../core/index.js');
+  const slotId = await fixtureSlot(t, 'unstarted-park', 'PROJ-5-unstarted');
+  const vars = await loadSlotVars(slotId);
+  const remote = path.join(path.dirname(vars.remoteRepo), 'origin-unstarted.git');
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(remote, { recursive: true, force: true });
+  });
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        vars.remoteRepo,
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'user.name=T',
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  const base = git('rev-parse', 'HEAD');
+  execFileSync('git', ['clone', '-q', '--bare', vars.remoteRepo, remote]);
+  git('remote', 'add', 'origin', remote);
+  git('push', '-q', 'origin', `${base}:refs/heads/main`);
+  git('fetch', '-q', 'origin');
+  git('commit', '-q', '--allow-empty', '-m', 'unstarted local commit');
+
+  const run = createRun({
+    flowType: 'dev',
+    mode: 'autonomous',
+    project: 'farmslot-farm',
+    ticketOrPr: `PROJ-${Date.now()}-unstarted`,
+    slotId,
+  });
+  t.after(() => cleanupRun(run.id));
+  updateRun(run.id, {
+    status: 'failed',
+    completedAt: new Date().toISOString(),
+    branch: 'PROJ-5-unstarted',
+    completionPolicy: 'artifact-only',
+  });
+  await seedSlotRow(t, slotId, {
+    lifecycle: 'held',
+    phase: 'occupied',
+    agent: 'idle',
+    current_run_id: run.id,
+  });
+
+  const result = await slotRelease({ slotId, expectedRunId: run.id }, noopEmit);
+  assert.equal(result.released, true);
+  assert.equal(await readSlotField(slotId, 'lifecycle'), 'ready');
+  assert.match(
+    git('branch', '--list', 'PROJ-5-unstarted'),
+    /PROJ-5-unstarted/,
+    'unstarted unpublished failed run branch must be preserved on release',
+  );
+});
+
+test('releaseCompletedRunSlot reclaims a finished artifact-only run held on cleanup_run_id', async (t) => {
+  const { mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const { currentFarmPaths } = await import('@farmslot/protocol/node/farm-paths');
+  const { loadSlotVars, readSlotField } = await import('../../core/index.js');
+  const { releaseCompletedRunSlot } = await import('../run/lifecycle-control.js');
+  const projectName = `release-cleanup-fixture-${process.pid}`;
+  const projectDir = path.join(currentFarmPaths('gateway').projects, projectName);
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(
+    path.join(projectDir, 'project.json'),
+    JSON.stringify({ name: projectName, default_branch: 'main', hooks: {} }),
+  );
+  t.after(() => rmSync(projectDir, { recursive: true, force: true }));
+  const slotId = await fixtureSlot(t, 'cleanup-reentry', 'PROJ-4-artifact', projectName);
+  const vars = await loadSlotVars(slotId);
+  const remote = path.join(path.dirname(vars.remoteRepo), 'origin-cleanup.git');
+  t.after(async () => {
+    const { rm } = await import('node:fs/promises');
+    await rm(remote, { recursive: true, force: true });
+  });
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        vars.remoteRepo,
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'user.name=T',
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    ).trim();
+  const base = git('rev-parse', 'HEAD');
+  execFileSync('git', ['clone', '-q', '--bare', vars.remoteRepo, remote]);
+  git('remote', 'add', 'origin', remote);
+  git('push', '-q', 'origin', `${base}:refs/heads/main`);
+  git('fetch', '-q', 'origin');
+  git('commit', '-q', '--allow-empty', '-m', 'artifact-only output');
+
+  const run = createRun({
+    flowType: 'dev',
+    mode: 'autonomous',
+    project: projectName,
+    ticketOrPr: `PROJ-${Date.now()}-artifact-reentry`,
+    slotId,
+  });
+  t.after(() => cleanupRun(run.id));
+  updateRun(run.id, {
+    status: 'done',
+    completedAt: new Date().toISOString(),
+    branch: 'PROJ-4-artifact',
+    worktreeHeadAtDispatch: base,
+    completionPolicy: 'artifact-only',
+  });
+  await seedSlotRow(t, slotId, {
+    lifecycle: 'held',
+    phase: 'occupied',
+    agent: 'idle',
+    current_run_id: null,
+    cleanup_run_id: run.id,
+    held_reason: 'previous cleanup deferred',
+    slot_epoch: 5,
+  });
+
+  const result = await releaseCompletedRunSlot(getRun(run.id)!);
+  assert.equal(result.released, true);
+  assert.equal(await readSlotField(slotId, 'lifecycle'), 'ready');
+  assert.equal(await readSlotField(slotId, 'current_run_id'), null);
+  assert.equal(await readSlotField(slotId, 'cleanup_run_id'), null);
+  assert.equal(await readSlotField(slotId, 'held_reason'), null);
 });

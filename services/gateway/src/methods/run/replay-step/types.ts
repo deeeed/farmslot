@@ -95,6 +95,7 @@ export interface ResolvedReplayInput {
   hasWorkerRunnerOverride: boolean;
   replayRunner: string;
   replayModel: string | null | undefined;
+  clearReplayEffort: boolean;
   replaySession: ReturnType<typeof reviewSessionForReplay>;
   recoveredFix: AgentContext | undefined;
   replayReviewSelection: ReturnType<typeof parseReviewSelection> | undefined;

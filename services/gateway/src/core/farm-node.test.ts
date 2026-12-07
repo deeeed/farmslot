@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -21,7 +21,6 @@ test('farmNodeCommand prefers configured FARMSLOT_NODE22_BIN over a broken asdf 
 
   const brokenShimDir = path.join(tmp, 'asdf-shims');
   const farmBinDir = path.join(tmp, 'node22-bin');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(brokenShimDir, { recursive: true });
   await mkdir(farmBinDir, { recursive: true });
 
@@ -50,7 +49,6 @@ test('farmNodeCommand falls back to runtime FARMSLOT_NODE22_BIN and FARMSLOT_NOD
 
   const brokenShimDir = path.join(tmp, 'asdf-shims');
   const runtimeBinDir = path.join(tmp, 'runtime-node22');
-  const { mkdir } = await import('node:fs/promises');
   await mkdir(brokenShimDir, { recursive: true });
   await mkdir(runtimeBinDir, { recursive: true });
 
@@ -72,4 +70,15 @@ test('farmNodeCommand falls back to runtime FARMSLOT_NODE22_BIN and FARMSLOT_NOD
     FARMSLOT_NODE_BIN: process.execPath,
   });
   assert.equal(fromDaemonNode, process.version);
+});
+
+test('farmNodeCommand groups into a single compound command for && chaining', async () => {
+  const cmd = farmNodeCommand(`-e 'process.stdout.write("ran")'`);
+  const env = { PATH: '/usr/bin:/bin', FARMSLOT_NODE_BIN: process.execPath };
+
+  const skipped = await runSh(`false && ${cmd} || printf skipped`, env);
+  assert.equal(skipped, 'skipped');
+
+  const executed = await runSh(`true && ${cmd}`, env);
+  assert.equal(executed, 'ran');
 });

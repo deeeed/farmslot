@@ -420,10 +420,10 @@ export function runSourceDiffUntrackedManifestCommand(pathspecs: readonly string
     '  IFS= read -r blob <&3 || exit 1',
     '  printf \'%s\\0%s\\0%s\\0\' "$mode" "$blob" "$file"',
     'done < "$regular"',
-    "while IFS= read -r -d '' file; do",
+    `${farmNodeResolveSnippet()}; while IFS= read -r -d '' file; do`,
     '  [ -L "$file" ] || continue',
     // Command substitution cannot preserve trailing newlines; stream raw bytes via Node into git.
-    `  ${farmNodeResolveSnippet()}; blob=$("$_fs_node" -e 'const fs = require("node:fs"); process.stdout.write(fs.readlinkSync(process.argv[1], { encoding: "buffer" }))' -- "$file" | git hash-object --stdin)`,
+    '  blob=$("$_fs_node" -e \'const fs = require("node:fs"); process.stdout.write(fs.readlinkSync(process.argv[1], { encoding: "buffer" }))\' -- "$file" | git hash-object --stdin)',
     '  printf \'120000\\0%s\\0%s\\0\' "$blob" "$file"',
     'done < "$untracked"',
   ].join('\n');

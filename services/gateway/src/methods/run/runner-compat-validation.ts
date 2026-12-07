@@ -60,19 +60,20 @@ export function assertWorkerReplayCompatibility(
   runner: string,
   model: string | null | undefined,
   effort: string | null | undefined,
-): void {
-  if (!enabled) return;
+): { clearIncompatibleEffort: boolean } {
+  if (!enabled) return { clearIncompatibleEffort: false };
   if (model && !runnerSupportsModel(runner, model)) {
     throw new Error(
       `runner '${runner}' does not support model '${model}' — pick a compatible replay override`,
     );
   }
-  assertRunnerEffortCompatible({
-    label: 'runner',
-    runnerDisplay: runner,
-    normalizedRunner: runner,
-    model,
-    effort,
-    remediation: 'pick a compatible replay override',
-  });
+  const requestedEffort = effort?.trim();
+  if (!requestedEffort || requestedEffort.toLowerCase() === 'auto') {
+    return { clearIncompatibleEffort: false };
+  }
+  const effectiveModel =
+    (model && model !== 'unknown' ? model : undefined) ?? runnerDefaultModel(runner) ?? '';
+  return {
+    clearIncompatibleEffort: !runnerSupportsEffort(runner, effectiveModel, requestedEffort),
+  };
 }

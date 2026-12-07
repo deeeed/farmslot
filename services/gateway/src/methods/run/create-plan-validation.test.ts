@@ -6,6 +6,7 @@ import type { RunCreateParams } from '@farmslot/protocol';
 import type { loadProjectConfig } from '../../fleet/state.js';
 
 import { resolveRunnerModelAndFollowUp } from './create-plan-validation.js';
+import { assertWorkerReplayCompatibility } from './runner-compat-validation.js';
 
 type ProjectConfig = Awaited<ReturnType<typeof loadProjectConfig>>;
 const EMPTY_PROJECT: ProjectConfig = null;
@@ -78,4 +79,22 @@ test('accepts compatible runner/model/effort combinations and auto/omitted effor
     EMPTY_PROJECT,
   );
   assert.equal(codexUpper.effort, 'HIGH');
+});
+
+test('replay runner override clears incompatible inherited effort while still rejecting incompatible models', () => {
+  assert.deepEqual(
+    assertWorkerReplayCompatibility(true, 'antigravity', 'gemini-4-neon-high', 'high'),
+    { clearIncompatibleEffort: true },
+  );
+  assert.deepEqual(assertWorkerReplayCompatibility(true, 'claude', 'opus', 'high'), {
+    clearIncompatibleEffort: false,
+  });
+  assert.deepEqual(
+    assertWorkerReplayCompatibility(false, 'antigravity', 'gemini-4-neon-high', 'high'),
+    { clearIncompatibleEffort: false },
+  );
+  assert.throws(
+    () => assertWorkerReplayCompatibility(true, 'claude', 'gpt-5.4', 'high'),
+    /runner 'claude' does not support model 'gpt-5\.4'/,
+  );
 });

@@ -2587,7 +2587,7 @@ describe('buildLaunchCommand', () => {
       assert.doesNotMatch(cmd, /continuing without hooks/, 'trust seeding is required for Grok');
       assert.match(
         cmd,
-        /--slot-id '[^']*'\) && \{ cd '\/tmp\/repo' && grok --effort xhigh --model grok-4\.7; \}$/,
+        /--slot-id '[^']*'(?:; \})?\) && \{ cd '\/tmp\/repo' && grok --effort xhigh --model grok-4\.7; \}$/,
       );
     });
 
