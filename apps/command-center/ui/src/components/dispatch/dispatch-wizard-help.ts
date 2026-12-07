@@ -2,8 +2,8 @@ import { html } from 'lit';
 
 export const DISPATCH_HELP = {
   intent: {
-    label: 'Dispatch as',
-    text: 'New run starts separate work. Comparison sibling tries another configuration against an existing run and groups their results.',
+    label: 'Compare against a run',
+    text: 'Normal dispatch starts a fresh run. Use Compare against a run to launch a second runner or model on the same ticket or branch side-by-side.',
   },
   ticket: {
     label: 'Ticket / PR',
@@ -52,8 +52,10 @@ export const DISPATCH_HELP = {
 } as const;
 
 export function renderDispatchHelp() {
-  return html`<details class="dispatch-guide" data-testid="dispatch-guide">
-    <summary>What do these options mean?</summary>
+  return html`<details class="dispatch-guide dispatch-guide--popover" data-testid="dispatch-guide">
+    <summary aria-label="What do these options mean?" title="What do these options mean?">
+      ?
+    </summary>
     <dl tabindex="0" aria-label="Dispatch options guide">
       ${Object.values(DISPATCH_HELP).map(
         ({ label, text }) =>

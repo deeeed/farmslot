@@ -25,39 +25,6 @@ import {
   summarizeComparePickerFamilyLane,
 } from './dispatch-wizard-helpers.js';
 
-export interface ComparisonModeIndicatorRenderContext {
-  comparisonLane: boolean;
-  familyId: string;
-  parentRunId: string;
-  variantPreview: string;
-  branchHint: string | null;
-  exitComparisonMode: () => void;
-}
-
-export function renderComparisonModeIndicator(ctx: ComparisonModeIndicatorRenderContext) {
-  if (!ctx.comparisonLane) return nothing;
-  return html`
-    <div class="comparison-mode-banner">
-      <div class="comparison-mode-title">Comparison fork mode</div>
-      <div class="comparison-mode-meta">
-        <span><span class="cm-label">family</span> ${ctx.familyId.slice(0, 8)}</span>
-        <span><span class="cm-label">parent run</span> ${ctx.parentRunId.slice(0, 8)}</span>
-        <span><span class="cm-label">variant</span> ${ctx.variantPreview || '(empty)'}</span>
-        ${ctx.branchHint
-          ? html`<span><span class="cm-label">branch</span> ${ctx.branchHint}</span>`
-          : nothing}
-      </div>
-      <button
-        class="comparison-mode-exit"
-        @click=${() => ctx.exitComparisonMode()}
-        title="Drop comparison-lane context and dispatch as a fresh root run instead"
-      >
-        Exit comparison mode
-      </button>
-    </div>
-  `;
-}
-
 export interface ReplayEntryPointRenderContext {
   flowType: FlowType | null;
   openEvals: () => void;
@@ -266,9 +233,16 @@ function renderCompareRunPickerRow(ctx: CompareRunPickerModalContext, run: RunLi
   `;
 }
 
-export interface ComparisonFlowPanelRenderContext {
+export interface ActiveComparisonBannerRenderContext {
   comparisonFlow: boolean;
-  comparisonBaselineSelected: boolean;
+  comparisonLane: boolean;
+  familyId: string;
+  parentRunId: string;
+  baselineLabel: string;
+  variantPreview: string;
+  variantInput: string;
+  variantCollision: boolean;
+  branchHint: string | null;
   pickerOpen: boolean;
   pickerSearch: string;
   pickerRuns: readonly RunListRow[];
@@ -277,111 +251,115 @@ export interface ComparisonFlowPanelRenderContext {
   pickerError?: string;
   pickerSavedAge?: string;
   retryPicker?: () => void;
-  enterComparisonFlow: () => void;
-  enterNormalFlow: () => void;
   openComparisonPicker: () => void;
   onSelectBaselineRun: (run: RunListRow) => void;
   setPickerOpen: (open: boolean) => void;
   setPickerSearch: (value: string) => void;
-}
-
-const NEW_RUN_TOOLTIP =
-  'Start a fresh root run for a ticket or PR. No link to an existing comparison family.';
-const COMPARISON_SIBLING_TOOLTIP =
-  'Dispatch another runner or model on the same ticket alongside an existing run. Pick the baseline run first; siblings stay grouped for side-by-side review.';
-
-function renderComparisonFlowHint(ctx: ComparisonFlowPanelRenderContext) {
-  if (!ctx.comparisonFlow) {
-    return html`
-      <div class="comparison-flow-hint comparison-flow-hint-neutral">
-        <div class="comparison-flow-hint-title">Fresh root run</div>
-        <div class="comparison-flow-hint-copy">
-          Enter a ticket or PR and dispatch as usual. Switch to
-          <strong>Comparison sibling</strong> when you want a second runner or model on the same
-          work alongside an existing run.
-        </div>
-      </div>
-    `;
-  }
-  if (!ctx.comparisonBaselineSelected) {
-    return html`
-      <div class="comparison-flow-hint comparison-flow-hint-accent">
-        <div class="comparison-flow-hint-title">Step 1 — pick baseline run</div>
-        <div class="comparison-flow-hint-copy">
-          Choose the existing run to compare against. Ticket, project, and flow prefill from that
-          run; then set runner, model, template, and slot before dispatch.
-        </div>
-        <button
-          class="prior-runs-open"
-          data-testid="dispatch-compare-picker-open"
-          ?disabled=${ctx.pickerLoading}
-          @click=${() => ctx.openComparisonPicker()}
-        >
-          ${ctx.pickerLoading ? 'Loading runs…' : 'Pick baseline run…'}
-        </button>
-      </div>
-    `;
-  }
-  return html`
-    <div class="comparison-flow-hint comparison-flow-hint-accent">
-      <div class="comparison-flow-hint-title">Comparison sibling</div>
-      <div class="comparison-flow-hint-copy">
-        Baseline selected — configure runner, model, template, and slot below. This fork joins the
-        same comparison family for side-by-side review.
-      </div>
-    </div>
-  `;
-}
-
-export function renderComparisonFlowPanel(ctx: ComparisonFlowPanelRenderContext) {
-  return html`
-    <div class="comparison-flow-panel">
-      <div class="section-label">Dispatch as</div>
-      <div class="pill-row comparison-flow-pills">
-        <button
-          class="pill ${ctx.comparisonFlow ? '' : 'selected'}"
-          data-testid="dispatch-intent-new-run"
-          title=${NEW_RUN_TOOLTIP}
-          @click=${() => ctx.enterNormalFlow()}
-        >
-          New run
-        </button>
-        <button
-          class="pill ${ctx.comparisonFlow ? 'selected' : ''}"
-          data-testid="dispatch-intent-comparison"
-          title=${COMPARISON_SIBLING_TOOLTIP}
-          @click=${() => ctx.enterComparisonFlow()}
-        >
-          Comparison sibling
-        </button>
-      </div>
-      ${renderComparisonFlowHint(ctx)}
-      ${ctx.comparisonFlow && !ctx.comparisonBaselineSelected
-        ? renderCompareRunPickerModal({
-            open: ctx.pickerOpen,
-            runs: ctx.pickerRuns,
-            pickerSearch: ctx.pickerSearch,
-            title: 'Pick comparison baseline',
-            subtitle: `${ctx.pickerRuns.length} recent run${ctx.pickerRuns.length === 1 ? '' : 's'}`,
-            emptyMessage: 'No runs match this search.',
-            ready: ctx.pickerReady,
-            error: ctx.pickerError,
-            savedAge: ctx.pickerSavedAge,
-            retry: ctx.retryPicker,
-            onSelectRun: ctx.onSelectBaselineRun,
-            setPickerOpen: ctx.setPickerOpen,
-            setPickerSearch: ctx.setPickerSearch,
-          })
-        : nothing}
-    </div>
-  `;
-}
-
-export interface VariantInputRenderContext {
-  comparisonLane: boolean;
-  variantCollision: boolean;
-  variantInput: string;
+  exitComparisonMode: () => void;
   setVariantInput: (value: string) => void;
+}
+
+export function renderActiveComparisonBanner(ctx: ActiveComparisonBannerRenderContext) {
+  if (!ctx.comparisonFlow && !ctx.comparisonLane) return nothing;
+  const baselineSelected = Boolean(ctx.parentRunId || ctx.comparisonLane);
+  const targetLabel =
+    ctx.baselineLabel ||
+    (ctx.parentRunId ? `run ${ctx.parentRunId.slice(0, 8)}` : ctx.familyId.slice(0, 8));
+  return html`
+    <div class="comparison-active-banner" data-testid="dispatch-comparison-banner">
+      <div class="comparison-active-head">
+        <div>
+          <div class="comparison-active-title">
+            ${baselineSelected ? `Comparing against ${targetLabel}` : 'Compare against a run'}
+          </div>
+          <div class="comparison-active-copy">
+            ${baselineSelected
+              ? 'Runs a second runner or model on the same ticket/branch side-by-side.'
+              : 'Runs a second runner or model on the same ticket/branch side-by-side. Pick the baseline run first.'}
+          </div>
+        </div>
+        <div class="comparison-active-actions">
+          <button
+            type="button"
+            class="prior-runs-open"
+            data-testid="dispatch-compare-picker-open"
+            ?disabled=${ctx.pickerLoading}
+            @click=${() => ctx.openComparisonPicker()}
+          >
+            ${ctx.pickerLoading
+              ? 'Loading runs…'
+              : baselineSelected
+                ? 'Change baseline…'
+                : 'Pick baseline run…'}
+          </button>
+          <button
+            type="button"
+            class="comparison-mode-exit"
+            data-testid="dispatch-compare-exit"
+            title="Return to normal dispatch"
+            @click=${() => ctx.exitComparisonMode()}
+          >
+            Exit comparison
+          </button>
+        </div>
+      </div>
+      ${baselineSelected
+        ? html`
+            <div class="comparison-mode-meta">
+              ${ctx.familyId
+                ? html`<span
+                    ><span class="cm-label">family</span> ${ctx.familyId.slice(0, 8)}</span
+                  >`
+                : nothing}
+              ${ctx.parentRunId
+                ? html`<span>
+                    <span class="cm-label">baseline</span> ${ctx.parentRunId.slice(0, 8)}
+                  </span>`
+                : nothing}
+              <span><span class="cm-label">variant</span> ${ctx.variantPreview || '(auto)'}</span>
+              ${ctx.branchHint
+                ? html`<span><span class="cm-label">branch</span> ${ctx.branchHint}</span>`
+                : nothing}
+            </div>
+            <label class="comparison-variant-field">
+              <span class="section-label">
+                Variant label${ctx.variantCollision ? ' (must be unique within family)' : ''}
+              </span>
+              <input
+                class="comparison-variant-input ${ctx.variantCollision ? 'collision' : ''}"
+                data-testid="dispatch-comparison-variant"
+                type="text"
+                .value=${ctx.variantInput}
+                @input=${(event: InputEvent) =>
+                  ctx.setVariantInput((event.target as HTMLInputElement).value)}
+                placeholder=${ctx.variantPreview || 'e.g. claude-sonnet-variant'}
+              />
+              ${ctx.variantCollision
+                ? html`<div class="variant-input-hint">
+                    Same runner+model collides with an existing sibling — pick a unique label so the
+                    duplicate-run guard accepts this run.
+                  </div>`
+                : nothing}
+            </label>
+          `
+        : nothing}
+      ${renderCompareRunPickerModal({
+        open: ctx.pickerOpen,
+        runs: ctx.pickerRuns,
+        pickerSearch: ctx.pickerSearch,
+        title: 'Pick comparison baseline',
+        subtitle: `${ctx.pickerRuns.length} recent run${ctx.pickerRuns.length === 1 ? '' : 's'}`,
+        emptyMessage: 'No runs match this search.',
+        ready: ctx.pickerReady,
+        error: ctx.pickerError,
+        savedAge: ctx.pickerSavedAge,
+        retry: ctx.retryPicker,
+        onSelectRun: ctx.onSelectBaselineRun,
+        setPickerOpen: ctx.setPickerOpen,
+        setPickerSearch: ctx.setPickerSearch,
+      })}
+    </div>
+  `;
 }
 
 export interface ProfileFitBannerRenderContext {
@@ -425,27 +403,6 @@ export function renderProfileFitBanner(ctx: ProfileFitBannerRenderContext) {
               Use ${suggestedProfile}
             </button>
           `}
-    </div>
-  `;
-}
-
-export function renderVariantInput(ctx: VariantInputRenderContext) {
-  if (!ctx.comparisonLane || !ctx.variantCollision) return nothing;
-  return html`
-    <div class="variant-input-row">
-      <div class="section-label">Variant tag (must be unique within family)</div>
-      <input
-        class="variant-input"
-        type="text"
-        .value=${ctx.variantInput}
-        @input=${(event: InputEvent) =>
-          ctx.setVariantInput((event.target as HTMLInputElement).value)}
-        placeholder="e.g. claude-sonnet-recipe-fix"
-      />
-      <div class="variant-input-hint">
-        Same runner+model collides with an existing sibling — pick a unique tag (auto-suggested) so
-        the duplicate-run guard accepts the new fork.
-      </div>
     </div>
   `;
 }

@@ -45,7 +45,7 @@ export const CONFIG_SIDEBAR_POLICIES: readonly ConfigSidebarPolicy[] = [
     id: 'settings',
     label: 'Settings',
     icon: 's',
-    keywords: ['alerts', 'notifications', 'alpha'],
+    keywords: ['alerts', 'notifications', 'alpha', 'dispatch', 'interface', 'terminal', 'chat'],
   },
 ];
 

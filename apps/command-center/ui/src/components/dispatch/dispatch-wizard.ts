@@ -1,6 +1,5 @@
 import { html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
-import { keyed } from 'lit/directives/keyed.js';
 
 import type {
   ConfigPoolsResult,
@@ -12,7 +11,6 @@ import type {
   HarnessProfile,
   NativeSessionCatalogResult,
   PRStatus,
-  QaInput,
   RunCancelResult,
   RunGetResult,
   RunListResult,
@@ -26,7 +24,6 @@ import {
   parseGitHubPullUrl,
   parseGitHubRef,
   sourceObservationAge,
-  workspacePolicyMachines,
 } from '@farmslot/protocol';
 import { nativeObservationQuery, resourceQuery } from '@farmslot/protocol/client-cache';
 import {
@@ -37,7 +34,6 @@ import {
 } from '@farmslot/review-dispatch';
 
 import './execution-template-preview-modal.js';
-import '../shared/choice-picker.js';
 import '../shared/source-status-panel.js';
 import './dispatch-native-profiles.js';
 import './recipe-compatibility-panel.js';
@@ -56,19 +52,25 @@ import {
   NODE_CATALOG_RUNNERS,
   visibleReviewDispatchCatalog,
 } from '../../utils/runner-visible-models.js';
+import {
+  DISPATCH_TRANSPORT_PREF_CHANGED,
+  DISPATCH_TRANSPORT_PREF_KEY,
+  readDispatchAdvancedOpen,
+  readPreferredDispatchTransport,
+  resolveDispatchPreferenceScope,
+  writeDispatchAdvancedOpen,
+  writePreferredDispatchTransport,
+} from '../../utils/ui-preferences-storage.js';
 import { navigateHash } from '../../utils/url-state.js';
 import {
   deriveExecutionTemplatePickerView,
   pickCompatibleExecutionTemplateId,
 } from '../shared/execution-template-picker-model.js';
 import { qaInputFieldStyles } from '../shared/qa-input-fields.js';
-import { renderQaProfileControl } from '../shared/qa-profile-control.js';
 import { readCurrent } from '../shared/read-current.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
-  dispatchNativeProfileKey,
-  type DispatchNativeProfileSelection,
   nativeDispatchNodeSlots,
   nativeDispatchProfileReason,
 } from './dispatch-native-profile-model.js';
@@ -92,15 +94,17 @@ import {
 } from './dispatch-wizard-comparison-state.js';
 import {
   appLabel,
+  availableReviewMachines,
+  effectiveQaPresetTitle,
   interactiveTemplateOption,
   modeForFlow,
-  parseQaInputOverrides,
   pinnedSlotApp,
   projectApps,
   projectPrepareProfiles,
   publicationReviewsEnabled,
   qaDispatchFields,
-  qaDispatchReview,
+  resolveReviewWorkspaceMachine,
+  resolveWorkflowSelectionError,
   selectedDispatchApp,
   selectedTaskTemplate,
   selectedTemplateMode,
@@ -110,6 +114,11 @@ import {
   comparisonPickerRunsQuery,
   filterRunsForComparisonPicker,
 } from './dispatch-wizard-helpers.js';
+import {
+  deriveDispatchAdvancedViewState,
+  resolveEffectiveDispatchTransport,
+} from './dispatch-wizard-layout-model.js';
+import { dispatchWizardLayoutStyles } from './dispatch-wizard-layout-styles.js';
 import {
   type DispatchProjectMatchResult,
   requestDispatchProfileFit,
@@ -145,9 +154,14 @@ import {
 import {
   loadDispatchTemplatePreference,
   persistDispatchTemplatePreference,
+  restoreDispatchTemplatePreference,
   selectedExecutionTemplatePreference,
 } from './dispatch-wizard-template-preferences.js';
 import { renderDispatchWizardView } from './dispatch-wizard-view-renderer.js';
+import {
+  renderDispatchNativeProfileControl,
+  renderDispatchWorkflowControls,
+} from './dispatch-wizard-workflow-renderer.js';
 
 @customElement('dispatch-wizard')
 export class DispatchWizard extends DispatchWizardState {
@@ -375,10 +389,14 @@ export class DispatchWizard extends DispatchWizardState {
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener('keydown', this._onComparePickerKeydown);
+    window.addEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onTransportPrefChanged);
+    window.addEventListener('storage', this._onStoragePrefChanged);
     this._parseHashParams();
     this._applyMockInitial();
+    this._syncPreferredTransport();
     this._syncFleet(getState());
     this._nativeCatalogOwnerStop = subscribeResourceCache(() => {
+      this._syncPreferredTransport();
       if (!this.mockMode) void this._loadNativeWorkers();
     });
     if (!this.mockMode) void this._loadNativeWorkers();
@@ -413,6 +431,8 @@ export class DispatchWizard extends DispatchWizardState {
   disconnectedCallback() {
     super.disconnectedCallback();
     document.removeEventListener('keydown', this._onComparePickerKeydown);
+    window.removeEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onTransportPrefChanged);
+    window.removeEventListener('storage', this._onStoragePrefChanged);
     this._unsubConn?.();
     this._unsubState?.();
     this._nativeCatalogOwnerStop?.();
@@ -462,9 +482,7 @@ export class DispatchWizard extends DispatchWizardState {
           : '';
     if (this._nativeCatalogReady && (!wasReady || result !== previous))
       this._nativeProfileRefreshVersion++;
-    if (this._nativeCatalogReady && this._transport === 'tmux' && this._runnerIsNativeOnly()) {
-      this._setTransport('native');
-    }
+    this._syncPreferredTransport();
   }
 
   private _runnerIsNativeOnly(runner = this._runner): boolean {
@@ -591,9 +609,14 @@ export class DispatchWizard extends DispatchWizardState {
 
   private _tryHydrateComparisonParentEngine(runs: readonly RunListRow[]): void {
     const parentTransport = runs.find((run) => run.id === this._comparisonParentRunId);
+    if (parentTransport) {
+      this._comparisonBaselineLabel =
+        parentTransport.ticketOrPr || `run ${parentTransport.id.slice(0, 8)}`;
+    }
     if (parentTransport && !this._transportChosen && this._flowType !== 'review-pr') {
-      this._transport = parentTransport.transport ?? 'tmux';
+      this._transportComparisonPin = parentTransport.transport ?? 'tmux';
       this._transportChosen = true;
+      this._syncPreferredTransport();
     }
     if (
       !shouldHydrateComparisonParentEngine({
@@ -1128,14 +1151,6 @@ export class DispatchWizard extends DispatchWizardState {
     }
   }
 
-  private _enterNormalFlow(): void {
-    if (this._comparisonFlow || this._comparisonLane) {
-      this._exitComparisonMode();
-    }
-    this._comparisonFlow = false;
-    this._comparePickerOpen = false;
-  }
-
   private _enterComparisonFlow(): void {
     this._comparisonFlow = true;
     this._error = '';
@@ -1158,18 +1173,14 @@ export class DispatchWizard extends DispatchWizardState {
   };
 
   private _exitComparisonMode(): void {
-    const defaults = this._projectConfigs.find(
-      (entry) => entry.name === this._project,
-    )?.workflowDefaults;
-    this._transport =
-      (this._flowType === 'review-pr' || this._flowType === 'qa'
-        ? defaults?.[this._flowType]?.execution?.transport
-        : undefined) ?? 'tmux';
-    this._transportChosen = false;
+    this._transportComparisonPin = undefined;
+    this._transportSessionOverride = undefined;
+    this._transportChosen = Boolean(this._transportUrlPin);
     const next = exitedComparisonModeState();
     this._comparisonLane = next.comparisonLane;
     this._comparisonFamilyId = next.comparisonFamilyId;
     this._comparisonParentRunId = next.comparisonParentRunId;
+    this._comparisonBaselineLabel = '';
     this._comparisonVariant = next.comparisonVariant;
     this._variantCollision = next.variantCollision;
     this._variantInput = next.variantInput;
@@ -1177,6 +1188,7 @@ export class DispatchWizard extends DispatchWizardState {
     this._comparePickerOpen = false;
     this._comparisonParentEngineHydrated = false;
     this._comparisonHashPinnedEngine = false;
+    this._syncPreferredTransport();
     this._checkActiveRunConflict();
   }
 
@@ -1204,9 +1216,12 @@ export class DispatchWizard extends DispatchWizardState {
         return;
       }
     }
-    this._transport = run.transport ?? 'tmux';
+    this._transportComparisonPin = run.transport ?? 'tmux';
+    this._transportSessionOverride = undefined;
     this._transportChosen = true;
+    this._comparisonBaselineLabel = run.ticketOrPr || `run ${run.id.slice(0, 8)}`;
     this._comparisonFlow = true;
+    this._syncPreferredTransport();
     const next = forkComparisonStateFromRun(
       run,
       { runner: this._runner, model: this._model },
@@ -1323,7 +1338,9 @@ export class DispatchWizard extends DispatchWizardState {
     }
     if (!prefill) return;
     if (prefill.transport) {
+      this._transportUrlPin = prefill.transport;
       this._transport = prefill.transport;
+      this._transportSource = 'pinned';
       this._transportChosen = true;
     }
     if (prefill.flowType) {
@@ -1716,6 +1733,7 @@ export class DispatchWizard extends DispatchWizardState {
 
   private _selectFlowType(flowType: FlowType): void {
     this._configurationError = '';
+    if (!this._comparisonFlow && !this._comparisonLane) this._transportSessionOverride = undefined;
     this._assignFlowType(flowType);
     this._autoFlowType = false;
     this._applyVisibleCatalog();
@@ -1764,7 +1782,10 @@ export class DispatchWizard extends DispatchWizardState {
       defaults: resolveReviewDispatchDefaults(project, 'review-pr'),
     });
     if (this._flowType !== 'review-pr' && this._flowType !== 'qa') {
-      this._workflowSelectionKey = '';
+      if (this._workflowSelectionKey) {
+        this._workflowSelectionKey = '';
+        this._syncPreferredTransport();
+      }
       return;
     }
     if (!project) return;
@@ -1797,7 +1818,7 @@ export class DispatchWizard extends DispatchWizardState {
         ),
       );
     }
-    if (!this._transportChosen) this._transport = execution?.transport ?? 'tmux';
+    this._syncPreferredTransport();
     if (changedContext || this._flowType === 'review-pr') {
       this._slotOverride = '';
       this._slotOverrideExplicit = false;
@@ -1835,181 +1856,70 @@ export class DispatchWizard extends DispatchWizardState {
   }
 
   private _workspaceMachine(): string {
-    const filters = getState().globalFilters.machines;
-    if (this._reviewMachine.trim()) return this._reviewMachine.trim();
-    if (filters.length === 1) return filters[0];
-    const configured = this._projectConfigs.find((project) => project.name === this._project)
-      ?.workflowDefaults?.['review-pr']?.execution;
-    const policy =
-      configured && 'workspacePolicy' in configured ? configured.workspacePolicy : undefined;
-    if (policy?.kind === 'exact' && (!filters.length || filters.includes(policy.machine)))
-      return policy.machine;
-    if (policy && !filters.length) return '';
-    const machines = this._reviewMachines();
-    return (
-      (policy?.kind === 'pool'
-        ? machines.find((machine) =>
-            (workspacePolicyMachines(policy) ?? machines).includes(machine),
-          )
-        : undefined) ??
-      machines[0] ??
-      ''
-    );
+    return resolveReviewWorkspaceMachine({
+      reviewMachine: this._reviewMachine,
+      project: this._project,
+      projectConfigs: this._projectConfigs,
+      machineFilters: getState().globalFilters.machines,
+      reviewMachines: this._reviewMachines(),
+    });
   }
 
   private _reviewMachines(): string[] {
-    const filters = getState().globalFilters.machines;
-    return [
-      ...new Set(
-        (this.mockMode ? this.mockPools : this._reviewPools)
-          .filter(
-            (pool) =>
-              pool.reviewWorkspaces &&
-              (pool.project === this._project ||
-                pool.slots.some((slot) => slot.project === this._project)) &&
-              (!filters.length || filters.includes(pool.machine)),
-          )
-          .map((pool) => pool.machine),
-      ),
-    ];
+    return availableReviewMachines({
+      pools: this.mockMode ? this.mockPools : this._reviewPools,
+      project: this._project,
+      machineFilters: getState().globalFilters.machines,
+    });
   }
 
   private _workflowSelectionError(): string | null {
-    if (this._flowType === 'qa') {
-      try {
+    return resolveWorkflowSelectionError({
+      flowType: this._flowType,
+      configurationError: this._configurationError,
+      machineFilters: getState().globalFilters.machines,
+      workspaceMachine: this._workspaceMachine(),
+      validateQa: () => {
         this._qaFields();
-        return null;
-      } catch (error) {
-        return (error as Error).message;
-      }
-    }
-    if (this._configurationError) return this._configurationError;
-    if (this._flowType !== 'review-pr') return null;
-    const filters = getState().globalFilters.machines;
-    const machine = this._workspaceMachine();
-    if (filters.length > 1 && !machine)
-      return 'Choose a review machine from the active machine filter.';
-    if (filters.length && machine && !filters.includes(machine))
-      return 'Review machine is outside the active machine filter.';
-    return null;
+      },
+    });
   }
 
   private _renderWorkflowControls() {
-    if (this._flowType === 'review-pr') {
-      const machines = this._reviewMachines();
-      return html`<div class="config-group">
-        <label class="section-label"
-          >Review machine
-          <choice-picker
-            data-testid="dispatch-review-machine"
-            .value=${this._reviewMachine}
-            ?disabled=${!this._project}
-            @change=${(event: Event) => {
-              this._reviewMachine = (event.target as HTMLSelectElement).value;
-              this._configurationError = '';
-            }}
-          >
-            <option value="">
-              ${this._project
-                ? `Automatic · ${this._workspaceMachine() || 'project default'}`
-                : 'Choose a project first'}
-            </option>
-            ${machines.map((machine) => html`<option value=${machine}>${machine}</option>`)}
-          </choice-picker>
-        </label>
-        <p class="section-help">Reviews run in a temporary workspace without using an app slot.</p>
-        <label
-          ><input
-            type="checkbox"
-            data-testid="dispatch-review-auto-finish"
-            .checked=${this._reviewAutoFinish}
-            @change=${(event: Event) => {
-              this._reviewAutoFinish = (event.target as HTMLInputElement).checked;
-            }}
-          />Publish and finish automatically</label
-        >
-        <p class="section-help">
-          Otherwise, pause at the review gate so you can ask the reviewer questions.
-        </p>
-        ${this._reviewPoolsError
-          ? html`<p class="section-help" role="alert">${this._reviewPoolsError}</p>`
-          : nothing}
-        ${this._project && this._workflowSelectionError()
-          ? html`<p class="section-help" role="alert">${this._workflowSelectionError()}</p>`
-          : nothing}
-      </div>`;
-    }
-    if (this._flowType !== 'qa') return nothing;
-    const project = this._projectConfigs.find((entry) => entry.name === this._project);
-    const config = project?.qa;
-    const review = qaDispatchReview(config, this._qaProfileId, project?.workflowDefaults);
-    const selectedId = review.qaProfileId;
-    const selected = config?.profiles.find((profile) => profile.id === selectedId);
-    const error = this._workflowSelectionError();
-    const domains =
+    const projectConfig = this._projectConfigs.find((entry) => entry.name === this._project);
+    const availableDomains =
       this._templateOptionsCache.get(this._project)?.executionTemplates?.availableDomains ?? [];
-    let fieldInputs: Record<string, QaInput> | undefined;
-    try {
-      fieldInputs = { ...review.qaInputs, ...parseQaInputOverrides(this._qaInputsText) };
-    } catch {
-      // Invalid advanced JSON is already shown by the workflow error below. Preserve it for correction.
-      fieldInputs = undefined;
-    }
-    return html`<div class="config-group" data-testid="dispatch-qa-profile-controls">
-      ${domains.length
-        ? html`<label class="section-label"
-            >Domain
-            <choice-picker
-              data-testid="dispatch-qa-domain"
-              .value=${this._domain}
-              @change=${(event: Event) => {
-                this._domain = (event.target as HTMLSelectElement).value;
-              }}
-            >
-              <option value="">Project default</option>
-              ${domains.map((domain) => html`<option value=${domain}>${domain}</option>`)}
-            </choice-picker>
-          </label>`
-        : nothing}
-      ${renderQaProfileControl({
-        config,
-        value: selectedId,
-        projectSelected: !!this._project,
-        testId: 'dispatch-qa-profile',
-        inputs: fieldInputs,
-        changeInputs: fieldInputs
-          ? (inputs) => {
-              this._qaInputsText = JSON.stringify(inputs, null, 2);
-            }
-          : undefined,
-        change: (id) => {
-          this._qaProfileId = id;
-          this._qaInputsText = '';
-        },
-      })}
-      ${config
-        ? html`<details data-testid="dispatch-qa-advanced">
-            <summary>Advanced inputs</summary>
-            <label class="section-label" for="qa-inputs">Input overrides (JSON)</label>
-            <textarea
-              id="qa-inputs"
-              data-testid="dispatch-qa-inputs"
-              class="ticket-input"
-              rows="4"
-              .value=${this._qaInputsText}
-              placeholder=${JSON.stringify(selected?.inputs ?? {}, null, 2)}
-              @input=${(event: InputEvent) => {
-                this._qaInputsText = (event.target as HTMLTextAreaElement).value;
-              }}
-            ></textarea>
-            <p class="section-help">
-              Leave empty to use the profile inputs. The farm's skill selects its validation
-              recipes. Fix invalid JSON here before editing the profile fields.
-            </p>
-          </details>`
-        : nothing}
-      ${config && error ? html`<p class="section-help" role="alert">${error}</p>` : nothing}
-    </div>`;
+    return renderDispatchWorkflowControls({
+      flowType: this._flowType,
+      project: this._project,
+      projectConfig,
+      reviewMachine: this._reviewMachine,
+      workspaceMachine: this._workspaceMachine(),
+      reviewMachines: this._reviewMachines(),
+      reviewAutoFinish: this._reviewAutoFinish,
+      reviewPoolsError: this._reviewPoolsError,
+      workflowSelectionError: this._workflowSelectionError(),
+      qaProfileId: this._qaProfileId,
+      qaInputsText: this._qaInputsText,
+      domain: this._domain,
+      availableDomains,
+      setReviewMachine: (machine) => {
+        this._reviewMachine = machine;
+        this._configurationError = '';
+      },
+      setReviewAutoFinish: (autoFinish) => {
+        this._reviewAutoFinish = autoFinish;
+      },
+      setDomain: (domain) => {
+        this._domain = domain;
+      },
+      setQaProfileId: (profileId) => {
+        this._qaProfileId = profileId;
+      },
+      setQaInputsText: (text) => {
+        this._qaInputsText = text;
+      },
+    });
   }
 
   private _preferredExecutionTemplateId(): string {
@@ -2022,23 +1932,14 @@ export class DispatchWizard extends DispatchWizardState {
   }
 
   private _restoreTemplatePreference(): void {
-    if (!this._project || !this._flowType) {
-      this._domain = '';
-      this._selectedExecutionTemplateId = '';
-      return;
-    }
-    const preference = loadDispatchTemplatePreference(this._project, this._flowType);
-    if (preference) {
-      this._domain = preference.domain;
-      this._catalogMode = preference.mode;
-    } else {
-      this._domain = '';
-    }
-    this._selectedExecutionTemplateId = selectedExecutionTemplatePreference(
-      preference,
-      this._domain,
+    const restored = restoreDispatchTemplatePreference(
+      this._project,
+      this._flowType,
       this._catalogMode,
     );
+    this._domain = restored.domain;
+    this._catalogMode = restored.mode;
+    this._selectedExecutionTemplateId = restored.executionTemplateId;
   }
 
   private _persistTemplatePreference(): void {
@@ -2052,9 +1953,53 @@ export class DispatchWizard extends DispatchWizardState {
     });
   }
 
+  private _preferenceScope(): string | undefined {
+    return resolveDispatchPreferenceScope(getResourceNativeOwnerId(), getResourceWorkspaceKey());
+  }
+
+  private _workflowDefaultTransport(): 'tmux' | 'native' | undefined {
+    if (this._flowType !== 'review-pr' && this._flowType !== 'qa') return undefined;
+    const project = this._projectConfigs.find((entry) => entry.name === this._project);
+    return project?.workflowDefaults?.[this._flowType]?.execution?.transport;
+  }
+
+  private _syncPreferredTransport(): void {
+    const preferred = readPreferredDispatchTransport(this._preferenceScope());
+    const resolved = resolveEffectiveDispatchTransport({
+      sessionOverride: this._transportSessionOverride,
+      pinnedTransport: this._transportComparisonPin ?? this._transportUrlPin,
+      preferredTransport: preferred,
+      workflowDefaultTransport: this._workflowDefaultTransport(),
+      nativeCatalogReady: this._nativeCatalogReady,
+      nativeWorkerAvailable: this._nativeWorkerRunners.includes(this._runner),
+      terminalWorkerAvailable: !this._runnerIsNativeOnly(),
+    });
+    const changed = this._transport !== resolved.transport;
+    this._transport = resolved.transport;
+    this._transportSource = resolved.source;
+    this._transportFallbackNotice = resolved.fallbackNotice;
+    if (changed && resolved.transport === 'tmux') {
+      this._nativeProfileSelection = null;
+      this._nativeAutomaticSlot = false;
+      this._applyVisibleCandidates();
+    }
+  }
+
+  private _onTransportPrefChanged = (): void => this._syncPreferredTransport();
+
+  private _onStoragePrefChanged = (event: StorageEvent): void => {
+    if (!event.key || event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY))
+      this._syncPreferredTransport();
+  };
+
   private _setTransport(transport: 'tmux' | 'native') {
     if (transport === 'tmux' && this._runnerIsNativeOnly()) return;
+    if (transport === 'native' && !this._nativeWorkerRunners.includes(this._runner)) return;
+    const contextPinned =
+      this._comparisonFlow || this._comparisonLane || Boolean(this._transportUrlPin);
+    const workflowDefault = this._workflowDefaultTransport();
     this._transport = transport;
+    this._transportFallbackNotice = '';
     if (transport === 'tmux') {
       this._nativeProfileSelection = null;
       this._nativeAutomaticSlot = false;
@@ -2062,17 +2007,19 @@ export class DispatchWizard extends DispatchWizardState {
     this._applyVisibleCandidates();
     this._transportChosen = true;
     this._error = '';
+    if (contextPinned || workflowDefault) {
+      this._transportSessionOverride =
+        !contextPinned && workflowDefault === transport ? undefined : transport;
+      this._syncPreferredTransport();
+      return;
+    }
+    const saved = writePreferredDispatchTransport(transport, this._preferenceScope());
+    this._transportSessionOverride = saved ? undefined : transport;
+    this._transportSource = saved ? 'preference' : 'session';
   }
 
   private _executionChanged() {
-    if (this._nativeCatalogReady && this._transport === 'tmux' && this._runnerIsNativeOnly()) {
-      this._setTransport('native');
-    } else if (
-      this._nativeCatalogReady &&
-      this._transport === 'native' &&
-      !this._nativeWorkerRunners.includes(this._runner)
-    )
-      this._setTransport('tmux');
+    this._syncPreferredTransport();
     this._recomputeVariantCollision();
     // Candidate rows check a Pi/OpenCode model against each slot's node.
     if (this._nodeCatalogModelKey() !== this._lastFetchNodeModel)
@@ -2080,26 +2027,74 @@ export class DispatchWizard extends DispatchWizardState {
     this.requestUpdate();
   }
 
+  private _advancedState() {
+    const selectedApp = this._dispatchApp() ?? '';
+    return deriveDispatchAdvancedViewState({
+      runner: this._runner,
+      model: this._model,
+      effort: this._effort,
+      transport: this._transport,
+      transportSource: this._transportSource,
+      flowType: this._flowType,
+      skipPrepare: this._skipPrepare,
+      prepareProfile: this._prepareProfile,
+      selectedApp,
+      appLabel: selectedApp ? appLabel(selectedApp) : undefined,
+      domain: this._domain,
+      selectedSlotOverride: this._slotOverride,
+      explicitSlot: this._slotOverrideExplicit,
+      reviewSequenceLength: this._reviewPicker.toSequence().length,
+      selectedTaskTemplateNonDefault: Boolean(
+        selectedTaskTemplate(this._templateOptions, this._selectedTaskTemplateFileName),
+      ),
+      hasQaInputsOverride: Boolean(this._qaInputsText.trim()),
+      hasReviewMachineOverride: Boolean(this._reviewMachine.trim()),
+      hasTemplateError: Boolean(this._templateOptionsError),
+      userToggled: this._advancedUserToggled,
+      currentExpanded: this._advancedExpanded,
+      persistedExpanded: readDispatchAdvancedOpen(this._preferenceScope()),
+    });
+  }
+
+  private _toggleAdvanced(): void {
+    const next = !this._advancedState().expanded;
+    this._advancedExpanded = next;
+    this._advancedUserToggled = true;
+    writeDispatchAdvancedOpen(next, this._preferenceScope());
+  }
+
+  private _renderNativeProfileControl() {
+    return renderDispatchNativeProfileControl({
+      scope: this._nativeProfileScope,
+      catalog: this._nativeCatalog,
+      runner: this._runner,
+      slotId: this._slotOverride,
+      project: this._project,
+      refreshVersion: this._nativeProfileRefreshVersion,
+      disabled: this._dispatching || this._connectionStale || !this._nativeCatalogReady,
+      onSelect: (selection) => {
+        if (this._transport !== 'native') return;
+        const previousNode = this._nativeProfileSelection?.executionNodeId;
+        this._nativeProfileSelection = selection;
+        if (this._nativeAutomaticSlot && previousNode !== selection.executionNodeId)
+          this._applyVisibleCandidates();
+      },
+    });
+  }
+
   private _nodeCatalogModelKey(): string {
     return NODE_CATALOG_RUNNERS.includes(this._runner) ? `${this._runner}/${this._model}` : '';
   }
 
-  /** Resolved QA preset shown beside static review rounds; runtime QA is a separate flow. */
   private _effectiveQaPresetTitle(): string | null | undefined {
-    const project = this._projectConfigs.find((entry) => entry.name === this._project);
-    // Unknown until the selected project's config has loaded.
-    if (!project) return undefined;
-    const config = project.qa;
-    if (!config?.profiles.length) return null;
-    const selection = qaDispatchReview(config, this._qaProfileId, project.workflowDefaults);
-    const preset = config.profiles.find((profile) => profile.id === selection.qaProfileId);
-    return preset?.title ?? 'Choose a QA profile';
+    return effectiveQaPresetTitle(this._projectConfigs, this._project, this._qaProfileId);
   }
 
-  static styles = [dispatchWizardStyles, qaInputFieldStyles];
+  static styles = [dispatchWizardStyles, dispatchWizardLayoutStyles, qaInputFieldStyles];
 
   render() {
     const blockers = this._blockingState();
+    const advanced = this._advancedState();
     const mode =
       this._flowType === 'review-pr' || this._flowType === 'qa'
         ? 'autonomous'
@@ -2116,37 +2111,18 @@ export class DispatchWizard extends DispatchWizardState {
       terminalWorkerAvailable: !this._runnerIsNativeOnly(),
       nativeWorkerAvailable: this._nativeWorkerRunners.includes(this._runner),
       nativeCatalogError: this._nativeCatalogError,
-      nativeProfileControl: keyed(
-        this._nativeProfileScope,
-        html`<dispatch-native-profiles
-          .catalog=${this._nativeCatalog}
-          .runner=${this._runner}
-          .slotId=${this._slotOverride}
-          .project=${this._project}
-          .refreshVersion=${this._nativeProfileRefreshVersion}
-          .disabled=${this._dispatching || this._connectionStale || !this._nativeCatalogReady}
-          @dispatch-native-profile-change=${(
-            event: CustomEvent<DispatchNativeProfileSelection>,
-          ) => {
-            if (
-              event.detail.key !==
-              dispatchNativeProfileKey({
-                runner: this._runner,
-                slotId: this._slotOverride,
-                project: this._project,
-                refreshVersion: this._nativeProfileRefreshVersion,
-              })
-            )
-              return;
-            if (this._transport !== 'native') return;
-            const previousNode = this._nativeProfileSelection?.executionNodeId;
-            this._nativeProfileSelection = event.detail;
-            if (this._nativeAutomaticSlot && previousNode !== event.detail.executionNodeId)
-              this._applyVisibleCandidates();
-          }}
-        ></dispatch-native-profiles>`,
-      ),
+      nativeProfileControl: this._renderNativeProfileControl(),
       setTransport: (transport) => this._setTransport(transport),
+      transportFallbackNotice: this._transportFallbackNotice,
+      transportPreferenceHint: advanced.transportPreferenceHint,
+      advancedExpanded: advanced.expanded,
+      hasCustomOptions: advanced.hasCustomOptions,
+      toggleAdvanced: () => this._toggleAdvanced(),
+      summaryParts: advanced.summaryParts,
+      projectFilter: this._projectFilter,
+      setProjectFilter: (value) => {
+        this._projectFilter = value;
+      },
       hydrating: this._hydrating,
       bootstrapFailed: this._bootstrapFailed,
       connectionStale: this._connectionStale,
@@ -2158,10 +2134,12 @@ export class DispatchWizard extends DispatchWizardState {
       flowType: this._flowType,
       autoProject: this._autoProject,
       project: this._project,
+      reviewMachine: this._workspaceMachine(),
       selectedSlotOverride: this._slotOverride,
       explicitSlot: this._slotOverrideExplicit,
       allowAutomaticSlot: this._transport === 'native',
       selectedSlotPlatform: this._selectedSlotPlatform() ?? '',
+      allProjectSlots: this._allProjectSlots,
       refreshSlots: () => this._refreshDispatchSnapshot(),
       projectApps: projectApps(this._projectConfigs, this._project),
       selectedDispatchApp: this._dispatchApp(),
@@ -2186,6 +2164,7 @@ export class DispatchWizard extends DispatchWizardState {
       comparisonLane: this._comparisonLane,
       comparisonFamilyId: this._comparisonFamilyId,
       comparisonParentRunId: this._comparisonParentRunId,
+      comparisonBaselineLabel: this._comparisonBaselineLabel,
       variantPreview: this._resolveVariantForDispatch(),
       comparisonBranchHint: comparisonBranchHint({
         comparisonLane: this._comparisonLane,
@@ -2289,7 +2268,6 @@ export class DispatchWizard extends DispatchWizardState {
         navigateHash('evals');
       },
       enterComparisonFlow: () => this._enterComparisonFlow(),
-      enterNormalFlow: () => this._enterNormalFlow(),
       openComparisonPicker: () => {
         void this._openComparisonPicker();
       },

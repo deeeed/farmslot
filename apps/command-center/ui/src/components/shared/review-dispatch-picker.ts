@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
+import { html, LitElement, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -34,12 +34,10 @@ import {
 import { watchVisibleModels } from '../../utils/runner-visible-models-loader.js';
 
 import type { ChoicePicker } from './choice-picker.js';
-import {
-  harnessCapabilityStripStyles,
-  renderHarnessCapabilityStrip,
-} from './harness-capability-strip.js';
-import { planningChoiceStyles, renderChoiceButtons } from './planning-controls.js';
+import { renderHarnessCapabilityStrip } from './harness-capability-strip.js';
+import { renderChoiceButtons } from './planning-controls.js';
 import { ResourceQueryController } from './resource-query-controller.js';
+import { reviewDispatchPickerStyles } from './review-dispatch-picker-styles.js';
 
 /** Ungrouped models (seeds, a retained pick) first, then provider groups in protocol order. */
 const MODEL_GROUP_ORDER = [...new Set(RUNNER_MODEL_PROVIDER_LABELS.values())];
@@ -57,6 +55,7 @@ export class ReviewDispatchPicker extends LitElement {
   @property({ type: Boolean }) review = false;
   @property({ type: Boolean }) disabled = false;
   @property({ type: Boolean }) discover = true;
+  @property({ type: Boolean, reflect: true }) compact = false;
   @property({ attribute: false }) harnessProfiles?: Readonly<Record<string, HarnessProfile>>;
   @property({ attribute: false }) renderRowResources?: (
     row: ReviewDispatchRow,
@@ -76,111 +75,7 @@ export class ReviewDispatchPicker extends LitElement {
     (state) => this.catalogChanged(state),
   );
 
-  static styles = css`
-    ${planningChoiceStyles}
-    ${harnessCapabilityStripStyles}
-    :host {
-      display: block;
-      min-width: 0;
-      max-width: 100%;
-      font: inherit;
-      color: inherit;
-    }
-    .rows {
-      display: grid;
-      gap: 10px;
-    }
-    .row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: start;
-      gap: 10px;
-    }
-    label {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      font-size: 11px;
-      min-width: 0;
-      flex: 1 1 150px;
-    }
-    label.fresh-chain {
-      flex-direction: row;
-      align-items: center;
-      min-height: 44px;
-    }
-    .model-effort {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: start;
-      gap: 10px;
-      flex: 2 1 320px;
-      min-width: 0;
-      max-width: 100%;
-    }
-    input,
-    button {
-      background: #12121a;
-      color: inherit;
-      border: 1px solid #343447;
-      border-radius: 4px;
-      padding: 5px 8px;
-      font: inherit;
-    }
-    button {
-      cursor: pointer;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-    .error {
-      color: #ff6666;
-      font-size: 11px;
-    }
-    .index,
-    .hint {
-      font-size: 11px;
-      color: #999;
-    }
-    .field {
-      display: grid;
-      gap: 6px;
-      min-width: 0;
-    }
-    .runner-field {
-      flex: 1 1 100%;
-    }
-    .model-field {
-      flex: 3 1 300px;
-    }
-    .effort-field {
-      flex: 1 1 160px;
-    }
-    .field-title {
-      font-size: 11px;
-    }
-    .choice-button {
-      padding: 3px 9px;
-    }
-    .model-filter {
-      max-width: 300px;
-    }
-    .models-loading {
-      border: 1px solid transparent;
-      font-style: italic;
-    }
-    .model-list {
-      display: grid;
-      gap: 6px;
-      align-content: start;
-    }
-    /* A node catalog arrives after first paint: one fixed box, loading or loaded, so nothing below moves. */
-    .node-catalog .model-list {
-      height: 168px;
-      overflow-y: auto;
-    }
-  `;
+  static styles = reviewDispatchPickerStyles;
 
   override connectedCallback() {
     super.connectedCallback();

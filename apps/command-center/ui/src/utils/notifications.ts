@@ -20,6 +20,15 @@ export const OPEN_COPILOT_OVERLAY_EVENT = 'farmslot-open-copilot-overlay';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export const NOTIFICATION_PERMISSION_META: Readonly<
+  Record<NotificationPermissionState, { label: string; tone: 'ok' | 'fail' | 'warn' }>
+> = {
+  granted: { label: 'Granted', tone: 'ok' },
+  denied: { label: 'Blocked', tone: 'fail' },
+  default: { label: 'Not enabled', tone: 'warn' },
+  unsupported: { label: 'Unsupported', tone: 'warn' },
+};
+
 export interface AttentionAlertPreferences {
   attentionEnabled: boolean;
   sound: boolean;

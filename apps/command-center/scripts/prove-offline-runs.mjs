@@ -4316,7 +4316,7 @@ if (phase === 'dispatch-runs-web') {
       const row = (value) => value.cards?.find((card) => card.id === runId);
       await cdp('goto', base.href);
       await cdp('focus', route);
-      await cdp('click', route, 'dispatch-wizard >>> [data-testid="dispatch-intent-comparison"]');
+      await cdp('click', route, 'dispatch-wizard >>> [data-testid="dispatch-compare-toggle"]');
       const initial = await until(
         (value) =>
           value.open &&

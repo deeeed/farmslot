@@ -38,7 +38,6 @@ export const dispatchWizardStyles = css`
     display: flex;
     flex-direction: column;
     gap: ${unsafeCSS(spacing.xl)};
-    max-width: 680px;
   }
 
   /* ── Sections ── */
@@ -264,62 +263,6 @@ export const dispatchWizardStyles = css`
 
   .ticket-input:focus {
     border-color: ${unsafeCSS(colors.accent)};
-  }
-
-  /* ── Comparison flow entry ── */
-  .comparison-flow-panel {
-    display: flex;
-    flex-direction: column;
-    gap: ${unsafeCSS(spacing.sm)};
-  }
-
-  .comparison-flow-pills .pill {
-    min-width: 9rem;
-    text-align: center;
-  }
-
-  .comparison-flow-hint {
-    border-radius: 4px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .comparison-flow-hint-neutral {
-    border: 1px solid #2a2a44;
-    background: ${unsafeCSS(colors.bgCard)};
-  }
-
-  .comparison-flow-hint-accent {
-    border: 1px solid ${unsafeCSS(colors.accent)}66;
-    background: ${unsafeCSS(colors.accent)}10;
-  }
-
-  .comparison-flow-hint-title {
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    font-size: 10px;
-  }
-
-  .comparison-flow-hint-neutral .comparison-flow-hint-title {
-    color: ${unsafeCSS(colors.textSecondary)};
-  }
-
-  .comparison-flow-hint-accent .comparison-flow-hint-title {
-    color: ${unsafeCSS(colors.accent)};
-  }
-
-  .comparison-flow-hint-copy {
-    font-size: 11px;
-    color: ${unsafeCSS(colors.textSecondary)};
-    line-height: 1.45;
-  }
-
-  .comparison-flow-hint-copy strong {
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-weight: 600;
   }
 
   /* ── Prior-runs comparison banner ── */
@@ -651,27 +594,7 @@ export const dispatchWizardStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
   }
 
-  /* ── Comparison-mode persistent indicator ── */
-  .comparison-mode-banner {
-    border: 1px solid ${unsafeCSS(colors.statusWarn)}88;
-    background: ${unsafeCSS(colors.statusWarn)}14;
-    border-radius: 4px;
-    padding: 8px 10px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    font-size: 11px;
-  }
-
-  .comparison-mode-title {
-    font-weight: 700;
-    color: ${unsafeCSS(colors.statusWarn)};
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    font-size: 10px;
-  }
-
+  /* ── Comparison-mode metadata & exit action ── */
   .comparison-mode-meta {
     display: flex;
     flex-wrap: wrap;
@@ -829,30 +752,7 @@ export const dispatchWizardStyles = css`
     color: ${unsafeCSS(colors.statusOk)};
   }
 
-  /* ── Variant input (collision resolution) ── */
-  .variant-input-row {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .variant-input {
-    width: 100%;
-    background: ${unsafeCSS(colors.bgInput)};
-    border: 1px solid ${unsafeCSS(colors.statusWarn)};
-    border-radius: 4px;
-    color: ${unsafeCSS(colors.textPrimary)};
-    font-family: ${unsafeCSS(fonts.mono)};
-    font-size: 12px;
-    padding: 6px 10px;
-    outline: none;
-    box-sizing: border-box;
-  }
-
-  .variant-input:focus {
-    border-color: ${unsafeCSS(colors.accent)};
-  }
-
+  /* ── Variant collision hint ── */
   .variant-input-hint {
     font-size: 10px;
     color: ${unsafeCSS(colors.statusWarn)};
