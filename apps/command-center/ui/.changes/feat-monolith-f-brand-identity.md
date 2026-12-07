@@ -1,0 +1,1 @@
+- Replace the placeholder favicon with the Monolith F SVG/ICO/Apple Touch icon suite and add the Farmslot brand mark to the sidebar, onboarding, and sign-in screens.

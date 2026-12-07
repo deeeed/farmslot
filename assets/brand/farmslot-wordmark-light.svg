@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="72" viewBox="0 0 320 72" role="img" aria-label="Farmslot">
+  <defs>
+    <linearGradient id="wm-bg" x1="0.1" y1="0" x2="0.7" y2="1">
+      <stop offset="0%" stop-color="#1E202C"/>
+      <stop offset="100%" stop-color="#090A10"/>
+    </linearGradient>
+    <linearGradient id="wm-f" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="wm-cart" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4 4)">
+    <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#wm-bg)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <path d="M15 17a5.5 5.5 0 0 1 5.5-5.5h26A5.5 5.5 0 0 1 52 17v1a5.5 5.5 0 0 1-5.5 5.5H29a2 2 0 0 0-2 2V47a5.5 5.5 0 0 1-5.5 5.5h-1A5.5 5.5 0 0 1 15 47V17Z" fill="url(#wm-f)"/>
+    <rect x="31" y="28" width="21" height="11" rx="5.5" fill="url(#wm-cart)"/>
+    <circle cx="46" cy="33.5" r="2.8" fill="#00FF94"/>
+    <rect x="32" y="45" width="14" height="5.5" rx="2.75" fill="#FFFFFF" fill-opacity="0.18"/>
+  </g>
+  <text x="86" y="49" fill="#0F172A" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="40" font-weight="700" letter-spacing="-1.2">farmslot</text>
+</svg>

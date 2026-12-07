@@ -11,6 +11,7 @@ import {
   renderAppShellNoAccessStyles,
   renderAppShellOnboardingStyles,
 } from '../app-shell-styles.js';
+import { renderFarmslotBrandLockup } from '../shared/brand-mark.js';
 import { renderLazyView } from '../shared/lazy-view-renderer.js';
 
 import { renderAccountControl } from './account-renderers.js';
@@ -36,6 +37,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
     <section class="onboarding-shell">
       <div class="onboarding-inner">
         <div class="onboarding-hero">
+          <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(30)}</div>
           <div class="onboarding-kicker">First connection</div>
           <h1>Connect Command Center to a Farmslot gateway</h1>
           <p>
@@ -111,6 +113,7 @@ export function renderAuthScreen(host: AppShellHost) {
       class="${host.connection === 'connected' ? 'connection-card' : 'auth-card'}"
       @submit=${(event: Event) => void submitGatewayAuth(host, event)}
     >
+      <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(28)}</div>
       <div class="auth-title">
         ${host.connection === 'connected'
           ? 'Change gateway credentials'

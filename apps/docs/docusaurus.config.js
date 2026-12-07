@@ -42,7 +42,7 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
-      image: 'img/farmslot-social-card.svg',
+      image: 'img/farmslot-social-card.png',
       announcementBar: {
         id: 'active-development-preview',
         content:
@@ -54,7 +54,7 @@ const config = {
       navbar: {
         title: 'Farmslot',
         logo: {
-          alt: 'Farmslot FS logo',
+          alt: 'Farmslot logo',
           src: 'img/farmslot-logo.svg',
         },
         items: [

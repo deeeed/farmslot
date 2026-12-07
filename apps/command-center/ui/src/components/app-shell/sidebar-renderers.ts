@@ -8,6 +8,7 @@ import {
   SHELL_NAV_ITEMS,
   type ShellNavItem,
 } from '../app-shell-nav-model.js';
+import { renderFarmslotBrandLockup, renderFarmslotMarkSvg } from '../shared/brand-mark.js';
 
 import { renderAccountControl, renderDraftNotice } from './account-renderers.js';
 import { openVersionDetails } from './modals-controller.js';
@@ -82,13 +83,40 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
   );
   return html`
     <nav>
-      <button
-        class="fa-nav-toggle"
-        title="${host._sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}"
-        @click=${() => host.toggleSidebar()}
+      <div
+        style="display:flex;align-items:center;justify-content:${host._sidebarExpanded
+          ? 'space-between'
+          : 'center'};gap:6px;padding:${host._sidebarExpanded
+          ? '2px 8px 6px'
+          : '2px 0 4px'};width:100%;"
       >
-        ${host._sidebarExpanded ? '\u00AB' : '\u00BB'}
-      </button>
+        <a
+          href="#fleet"
+          title="Farmslot Command Center"
+          style="display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:2px;"
+        >
+          ${host._sidebarExpanded ? renderFarmslotBrandLockup(22) : renderFarmslotMarkSvg(26)}
+        </a>
+        ${host._sidebarExpanded
+          ? html`<button
+              class="fa-nav-toggle"
+              style="margin:0;padding:0 8px;"
+              title="Collapse sidebar"
+              @click=${() => host.toggleSidebar()}
+            >
+              «
+            </button>`
+          : nothing}
+      </div>
+      ${host._sidebarExpanded
+        ? nothing
+        : html`<button
+            class="fa-nav-toggle"
+            title="Expand sidebar"
+            @click=${() => host.toggleSidebar()}
+          >
+            »
+          </button>`}
       <button
         type="button"
         class="fa-palette-trigger"
