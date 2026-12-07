@@ -27,6 +27,7 @@ import { hashParams } from '../../utils/url-state.js';
 import { ViewStateBindings } from '../../utils/view-state.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import type { SessionAttentionFilter } from './split-view/attention-model.js';
 import {
   buildSplitViewPanes,
   renderSplitViewGrid,
@@ -43,7 +44,7 @@ import {
   syncNativeAndCopilotQueries,
   syncSplitViewRuns,
 } from './split-view/persistence-controller.js';
-import { applySlotFilters, maxSplitSlots } from './split-view/selectors.js';
+import { applySlotFilters, isOnSessionsRoute, maxSplitSlots } from './split-view/selectors.js';
 import { splitViewLayoutStyles } from './split-view/styles-layout.js';
 import { splitViewWorkerStyles } from './split-view/styles-workers.js';
 import type { TerminalSplitViewHost } from './split-view/types.js';
@@ -83,6 +84,9 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   @state() _workerPaneFilter: WorkerPaneFilter = 'adhoc';
   @state() _transportFilter: SessionTransportFilter = 'all';
   @state() _showClosedNative = false;
+  @state() _sessionsCatalogExpanded = false;
+  @state() _attentionFilter: SessionAttentionFilter = 'all';
+  @state() _attentionNow = Date.now();
   @state() _nativeSessions: NativeSessionInfo[] = [];
   @state() _copilotSession: CopilotRuntimeSession | null = null;
   @state() _localGatewayMachine?: string;
@@ -120,6 +124,7 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
   _workerNodesWithoutObservation = new Set<string>();
   _renderedWorkerScope?: string;
   _workerAgeTimer?: ReturnType<typeof setInterval>;
+  private _attentionTimer?: ReturnType<typeof setInterval>;
   readonly _hasCurrentWorkerSession = (ref: TmuxWorkerRef) =>
     this.workerQuery.ready && this._workerSessions.has(encodeWorkerTerminalRef(ref));
 
@@ -205,12 +210,20 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
       this._hydrating = isHydrating(s, 'fleet');
       this._availableSlots = applySlotFilters(this, s.fleet?.slots ?? []).map((slot) => slot.slot);
     });
+    this._attentionNow = Date.now();
+    this._attentionTimer = setInterval(() => {
+      if (isOnSessionsRoute()) {
+        this._attentionNow = Date.now();
+      }
+    }, 30_000);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
     clearInterval(this._workerAgeTimer);
     this._workerAgeTimer = undefined;
+    clearInterval(this._attentionTimer);
+    this._attentionTimer = undefined;
     this._renderedWorkerScope = undefined;
     this._workerInventoryVerified = false;
     this._unsubState?.();

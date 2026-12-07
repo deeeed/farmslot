@@ -10,6 +10,7 @@ import {
   listPinnedWorkspaces,
 } from '../../../utils/pinned-slots.js';
 import {
+  saveTerminalSessionsCatalogExpanded,
   saveTerminalTransportFilter,
   saveTerminalWorkerFilter,
 } from '../../../utils/terminal-split-storage.js';
@@ -30,6 +31,7 @@ import {
   type WorkerPaneFilter,
 } from '../split-view-model.js';
 
+import type { SessionAlertItem, SessionAttentionFilter } from './attention-model.js';
 import {
   refreshActiveRuns,
   saveSplitViewPreferences,
@@ -204,6 +206,67 @@ export function setTransportFilter(
   host._transportFilter = filter;
   saveTerminalTransportFilter(filter);
   syncNativeAndCopilotQueries(host);
+}
+
+export function setSessionsCatalogExpanded(host: TerminalSplitViewHost, expanded: boolean): void {
+  host._sessionsCatalogExpanded = expanded;
+  saveTerminalSessionsCatalogExpanded(expanded);
+}
+
+export function toggleSessionsCatalog(host: TerminalSplitViewHost, currentlyOpen: boolean): void {
+  if (currentlyOpen) {
+    setSessionsCatalogExpanded(host, false);
+    host._attentionFilter = 'all';
+    if (host._workerSearch.trim().length > 0) host._workerSearch = '';
+    return;
+  }
+  setSessionsCatalogExpanded(host, true);
+}
+
+export function toggleAttentionFilter(
+  host: TerminalSplitViewHost,
+  filter: SessionAttentionFilter,
+): void {
+  host._attentionFilter = host._attentionFilter === filter ? 'all' : filter;
+}
+
+export function openSlotPane(host: TerminalSplitViewHost, slotId: string): void {
+  const realSelectedSlots = host._selectedSlots.filter(Boolean);
+  const existingCount =
+    host._selectedNativeSessions.length +
+    host._selectedRuns.length +
+    host._selectedWorkers.length +
+    realSelectedSlots.length;
+  if (host._layout === '1x1' && existingCount >= 1 && !realSelectedSlots.includes(slotId)) {
+    host._layout = 'auto';
+  }
+  const max = maxSplitSlots(host);
+  host._selectedSlots = [slotId, ...realSelectedSlots.filter((id) => id !== slotId)].slice(0, max);
+  let remaining = Math.max(0, max - host._selectedSlots.length);
+  host._selectedNativeSessions = host._selectedNativeSessions.slice(0, remaining);
+  remaining = Math.max(0, remaining - host._selectedNativeSessions.length);
+  host._selectedRuns = host._selectedRuns.slice(0, remaining);
+  remaining = Math.max(0, remaining - host._selectedRuns.length);
+  host._selectedWorkers = host._selectedWorkers.slice(0, remaining);
+  host._expandedPane = null;
+  saveSplitViewPreferences(host);
+}
+
+export function openAlertItem(host: TerminalSplitViewHost, item: SessionAlertItem): void {
+  const { target } = item;
+  if (target.kind === 'native') {
+    toggleNativePane(host, target.ref);
+    return;
+  }
+  if (target.kind === 'worker') {
+    openWorkerPane(host, target.ref);
+    return;
+  }
+  if (target.hasReviewWorkspace) {
+    openRunPane(host, target.runId);
+  } else if (target.slotId) {
+    openSlotPane(host, target.slotId);
+  }
 }
 
 export function openWorkerPane(host: TerminalSplitViewHost, ref: TmuxWorkerRef): void {

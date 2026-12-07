@@ -69,6 +69,8 @@ export interface NativeConversationCache {
     target: NativeSessionTargetParams,
     listener: (state: NativeConversationState) => void,
   ): () => void;
+  /** Pure, side-effect-free lookup of an already-cached conversation without creating an entry. */
+  peek?(target: NativeSessionTargetParams): NativeConversationState | undefined;
   read(target: NativeSessionTargetParams): NativeConversationState;
   retry(target: NativeSessionTargetParams): void;
 }
@@ -721,9 +723,8 @@ export function createNativeConversationCache(
           entries.delete(key);
       };
     },
-    read(target) {
-      return entryFor(target).state;
-    },
+    peek: (target) => entries.get(nativeConversationStorageId(target))?.state,
+    read: (target) => entryFor(target).state,
     retry(target) {
       const entry = entryFor(target);
       entry.resets = 0;
