@@ -1,0 +1,1 @@
+- Add optional `allowExternal?: boolean` on `NativeWorkspacePathParams`, `NativeWorkspaceExternalSource`, optional `externalSource` metadata on `NativeWorkspaceReadResult`, and `native.session.workspace.read` client-cache param normalization for read-only external file previews.

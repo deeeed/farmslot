@@ -575,8 +575,17 @@ export interface NativeSessionCatalogResult {
   }>;
 }
 export interface NativeWorkspacePathParams extends NativeSessionTargetParams {
-  /** Relative to the session's recorded working directory. */
+  /** Relative to the session's recorded working directory, or absolute/`~/...` when `allowExternal` is true. */
   path: string;
+  /** Opt-in read-only external file preview (registered slot repo or admin + bypass session). */
+  allowExternal?: boolean;
+}
+export interface NativeWorkspaceExternalSource {
+  kind: 'slot' | 'external';
+  /** Registered slot id when `kind === 'slot'`, or a sanitized external label when `kind === 'external'`. */
+  label: string;
+  /** Canonical slot repository root when `kind === 'slot'`. */
+  root?: string;
 }
 export interface NativeWorkspaceListResult {
   entries: Array<{ path: string; name: string; directory: boolean }>;
@@ -615,6 +624,8 @@ export interface NativeWorkspaceReadResult {
   truncated?: boolean;
   /** Line count when known (0 for binary media). */
   totalLines?: number;
+  /** Present when the file was previewed read-only outside the session workspace. */
+  externalSource?: NativeWorkspaceExternalSource;
 }
 export interface NativeWorkspaceDiffResult {
   path: string;

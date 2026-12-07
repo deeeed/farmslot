@@ -318,3 +318,67 @@ test('clamps open-ended Range bytes=0- on 30 MiB remote video to a streaming 206
   );
   assert.equal(dirAsVideoRes.status, 400);
 });
+
+test('external media streaming (?external=1) enforces registered-slot and admin+bypass+denylist rules', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'native-ws-media-ext-'));
+  const home = path.join(root, 'home');
+  const cwd = path.join(root, 'slot-a');
+  const slotB = path.join(root, 'slot-b');
+  const extDir = path.join(root, 'tmp-runs');
+  await import('node:fs/promises').then(async ({ mkdir }) => {
+    await mkdir(home, { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await mkdir(slotB, { recursive: true });
+    await mkdir(extDir, { recursive: true });
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const slotPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const extWav = Buffer.from('RIFF-EXTERNAL-AUDIO-PAYLOAD');
+  const fakePngTarget = path.join(extDir, 'notes.txt');
+  const fakePngLink = path.join(extDir, 'disguised.png');
+  await writeFile(path.join(slotB, 'capture.png'), slotPng);
+  await writeFile(path.join(extDir, 'clip.wav'), extWav);
+  await writeFile(fakePngTarget, 'plain text');
+  await symlink(fakePngTarget, fakePngLink);
+
+  let approvalMode: 'ask' | 'bypass' = 'ask';
+  const runtime = createSoloRuntime(home);
+  const { server, baseUrl } = await startTestServer(runtime, {
+    resolveSession: async () => ({ id: 'sess-ext', cwd, executionNodeId: 'local', approvalMode }),
+    externalWorkspaceDeps: {
+      resolveHomeDir: async () => root,
+      listSlotRoots: async () => [{ slotId: 'slot-b', root: slotB }],
+    },
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  // Layer 1: registered slot media streams in ask (non-bypass) mode.
+  const slotRes = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(path.join(slotB, 'capture.png'))}`,
+  );
+  assert.equal(slotRes.status, 200);
+  assert.equal(slotRes.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await slotRes.arrayBuffer()), slotPng);
+
+  // Layer 2: arbitrary external media refused in ask mode.
+  const deniedAsk = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(path.join(extDir, 'clip.wav'))}`,
+  );
+  assert.equal(deniedAsk.status, 403);
+
+  // Layer 2: allowed in bypass mode with HTTP 206 Range streaming.
+  approvalMode = 'bypass';
+  const okBypass = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(path.join(extDir, 'clip.wav'))}`,
+    { headers: { Range: 'bytes=5-12' } },
+  );
+  assert.equal(okBypass.status, 206);
+  assert.equal(await okBypass.text(), 'EXTERNAL');
+
+  // Symlink disguised as .png pointing to .txt is rejected with 415.
+  const disguisedRes = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-ext&executionNodeId=local&external=1&path=${encodeURIComponent(fakePngLink)}`,
+  );
+  assert.equal(disguisedRes.status, 415);
+});

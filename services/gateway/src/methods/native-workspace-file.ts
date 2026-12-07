@@ -1,6 +1,5 @@
 // methods/native-workspace-file.ts — authenticated HTTP Range streaming for native session workspace media.
 
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -28,11 +27,7 @@ import {
   authorizeHttpRequest,
   type GatewayAuthRuntime,
 } from '../security/auth.js';
-import {
-  hasNativeWorkspaceAccess,
-  nativeOwnerCanUseWorkers,
-  requireNativeSessionOwner,
-} from '../security/native-owner.js';
+import { nativeOwnerCanUseWorkers, requireNativeSessionOwner } from '../security/native-owner.js';
 import { isStandaloneAdmin, standaloneOwner } from '../security/native-standalone.js';
 import { runWithSessionOriginator } from '../security/work-originator.js';
 
@@ -43,9 +38,24 @@ import {
   serveLocalFileWithRange,
 } from './filesystem/range-serving.js';
 import { serveFile } from './filesystem.js';
+import {
+  type ExternalWorkspaceDeps,
+  resolveExternalWorkspaceTarget,
+} from './native-workspace-external.js';
+import {
+  createNativeWorkspaceMediaGrants,
+  NATIVE_WORKSPACE_MEDIA_GRANT_PARAM,
+  nativeWorkspaceMediaGrants,
+  resolveNativeWorkspaceGrantPrincipal,
+} from './native-workspace-media-grants.js';
 
-export const NATIVE_WORKSPACE_MEDIA_GRANT_PARAM = 'mediaGrant';
-const MEDIA_GRANT_LIFETIME_MS = 15 * 60 * 1000;
+export {
+  createNativeWorkspaceMediaGrants,
+  NATIVE_WORKSPACE_MEDIA_GRANT_PARAM,
+  type NativeWorkspaceMediaGrantClaims,
+  nativeWorkspaceMediaGrants,
+} from './native-workspace-media-grants.js';
+
 /** Cap each remote HTTP 206 window to 2 MiB (RFC 9110 §14.2) so open-ended `bytes=0-` plays files of any size. */
 export const REMOTE_MEDIA_RANGE_WINDOW_BYTES = 2 * 1024 * 1024;
 
@@ -53,51 +63,6 @@ const MEDIA_SECURITY_HEADERS: Record<string, string> = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff',
 };
-
-export interface NativeWorkspaceMediaGrantClaims {
-  principalId: string;
-  generation: number;
-}
-
-export function createNativeWorkspaceMediaGrants(now = Date.now) {
-  const key = randomBytes(32);
-  const sign = (url: URL, claims: string) =>
-    createHmac('sha256', key).update(`${url.pathname}?${url.searchParams}\n${claims}`).digest();
-
-  return {
-    issue(source: URL, principal: Pick<Principal, 'id' | 'generation'>): { url: string } {
-      const url = new URL(source);
-      url.searchParams.delete('token');
-      url.searchParams.delete('password');
-      url.searchParams.delete(NATIVE_WORKSPACE_MEDIA_GRANT_PARAM);
-      const encodedPrincipal = Buffer.from(principal.id, 'utf8').toString('base64url');
-      const claims = `${now() + MEDIA_GRANT_LIFETIME_MS}.${principal.generation ?? 0}.${encodedPrincipal}`;
-      const mac = sign(url, claims).toString('base64url');
-      url.searchParams.set(NATIVE_WORKSPACE_MEDIA_GRANT_PARAM, `${claims}.${mac}`);
-      return { url: `${url.pathname}${url.search}` };
-    },
-
-    verify(source: URL): NativeWorkspaceMediaGrantClaims | undefined {
-      const url = new URL(source);
-      const grants = url.searchParams.getAll(NATIVE_WORKSPACE_MEDIA_GRANT_PARAM);
-      if (grants.length !== 1) return undefined;
-      const match = /^(\d{1,16})\.(\d{1,10})\.([\w-]{1,256})\.([\w-]{43})$/u.exec(grants[0]!);
-      if (!match) return undefined;
-      const [, expires, generationRaw, encodedPrincipal, encodedMac] = match;
-      if (Number(expires) <= now()) return undefined;
-      url.searchParams.delete(NATIVE_WORKSPACE_MEDIA_GRANT_PARAM);
-      const mac = Buffer.from(encodedMac!, 'base64url');
-      if (mac.toString('base64url') !== encodedMac) return undefined;
-      const claims = `${expires}.${generationRaw}.${encodedPrincipal}`;
-      if (!timingSafeEqual(sign(url, claims), mac)) return undefined;
-      const principalId = Buffer.from(encodedPrincipal!, 'base64url').toString('utf8');
-      if (!principalId) return undefined;
-      return { principalId, generation: Number(generationRaw) };
-    },
-  };
-}
-
-export const nativeWorkspaceMediaGrants = createNativeWorkspaceMediaGrants();
 
 export function isAllowedNativeWorkspaceMediaMime(mime: string): boolean {
   if (mime === 'image/svg+xml') return false;
@@ -137,15 +102,16 @@ export interface NativeWorkspaceFileDeps {
   resolveSession?: (
     principal: Principal,
     params: { sessionId: string; executionNodeId: string; worker?: NativeWorkerControlTarget },
-  ) => Promise<Pick<NativeSessionInfo, 'id' | 'cwd' | 'executionNodeId'>>;
+  ) => Promise<Pick<NativeSessionInfo, 'id' | 'cwd' | 'executionNodeId' | 'approvalMode'>>;
   remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>;
   grants?: ReturnType<typeof createNativeWorkspaceMediaGrants>;
+  externalWorkspaceDeps?: ExternalWorkspaceDeps;
 }
 
 async function defaultResolveSession(
   principal: Principal,
   params: { sessionId: string; executionNodeId: string; worker?: NativeWorkerControlTarget },
-): Promise<Pick<NativeSessionInfo, 'id' | 'cwd' | 'executionNodeId'>> {
+): Promise<Pick<NativeSessionInfo, 'id' | 'cwd' | 'executionNodeId' | 'approvalMode'>> {
   return runWithSessionOriginator(principal, async () => {
     const { sessionId, executionNodeId, worker } = params;
     if (worker) {
@@ -196,31 +162,6 @@ async function defaultResolveSession(
   });
 }
 
-function resolveGrantPrincipal(
-  runtime: GatewayAuthRuntime,
-  url: URL,
-  grants: ReturnType<typeof createNativeWorkspaceMediaGrants>,
-): Principal | null {
-  const claims = grants.verify(url);
-  if (!claims) return null;
-  if (runtime.resolver.isSoloMode()) {
-    const solo = runtime.resolver.resolveSessionPrincipal({
-      authenticated: true,
-      clientKind: 'companion',
-    });
-    return solo.ok && solo.principal.id === claims.principalId ? solo.principal : null;
-  }
-  runtime.store.ensureFresh();
-  const snapshot = runtime.store.snapshot();
-  const principal = snapshot.principals.find(
-    (record) => record.id === claims.principalId && (record.generation ?? 0) === claims.generation,
-  );
-  if (!principal || principal.subject.type === 'node') return null;
-  const isAdmin = principal.roles.some((r) => r.role === 'admin' && r.scope.kind === 'global');
-  if (!isAdmin && !hasNativeWorkspaceAccess(principal, snapshot.principals)) return null;
-  return principal;
-}
-
 async function authorizeRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -229,7 +170,7 @@ async function authorizeRequest(
   grants: ReturnType<typeof createNativeWorkspaceMediaGrants>,
 ): Promise<Principal | null> {
   if (req.method === 'GET' && url.searchParams.has(NATIVE_WORKSPACE_MEDIA_GRANT_PARAM)) {
-    const granted = resolveGrantPrincipal(runtime, url, grants);
+    const granted = resolveNativeWorkspaceGrantPrincipal(runtime, url, grants);
     if (granted) return granted;
     res.writeHead(401, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
     res.end('Invalid or expired media grant');
@@ -387,6 +328,45 @@ function sendErrorResponse(res: ServerResponse, error: unknown): void {
   res.end('Internal error');
 }
 
+async function serveLocalMediaTarget(
+  req: IncomingMessage,
+  res: ServerResponse,
+  target: string,
+  mime: string,
+): Promise<void> {
+  const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let stats;
+  try {
+    stats = await handle.stat();
+  } catch (statError) {
+    await handle.close();
+    throw statError;
+  }
+  if (!stats.isFile()) {
+    await handle.close();
+    res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
+    res.end('Select a regular file');
+    return;
+  }
+  serveLocalFileWithRange(req, res, handle, mime, stats.size, 'private, no-store', {
+    'X-Content-Type-Options': 'nosniff',
+  });
+}
+
+function respondWithGrant(
+  res: ServerResponse,
+  url: URL,
+  principal: Principal,
+  grants: ReturnType<typeof createNativeWorkspaceMediaGrants>,
+): void {
+  const grant = grants.issue(url, principal);
+  res.writeHead(201, {
+    'Content-Type': 'application/json; charset=utf-8',
+    ...MEDIA_SECURITY_HEADERS,
+  });
+  res.end(JSON.stringify(grant));
+}
+
 export async function serveNativeWorkspaceFileRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -411,9 +391,48 @@ export async function serveNativeWorkspaceFileRequest(
     const sessionId = url.searchParams.get('sessionId')?.trim() ?? '';
     const rawPath = url.searchParams.get('path') ?? '';
     const executionNodeId = url.searchParams.get('executionNodeId')?.trim() || 'local';
+    const isExternal = url.searchParams.get('external') === '1';
     if (!sessionId || !rawPath) {
       res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
       res.end('Missing sessionId or path');
+      return;
+    }
+
+    const worker = parseWorkerTarget(url);
+    const resolveSession = deps.resolveSession ?? defaultResolveSession;
+
+    if (isExternal) {
+      const requestedMime = mimeForPath(rawPath);
+      if (!isAllowedNativeWorkspaceMediaMime(requestedMime)) {
+        res.writeHead(415, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
+        res.end('Unsupported media type');
+        return;
+      }
+      const session = await resolveSession(principal, { sessionId, executionNodeId, worker });
+      const resolved = await resolveExternalWorkspaceTarget({
+        principal,
+        session,
+        rawPath,
+        deps: {
+          ...deps.externalWorkspaceDeps,
+          remoteRequest: deps.externalWorkspaceDeps?.remoteRequest ?? deps.remoteRequest,
+        },
+      });
+      const resolvedMime = mimeForPath(resolved.displayPath);
+      if (!isAllowedNativeWorkspaceMediaMime(resolvedMime)) {
+        res.writeHead(415, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
+        res.end('Unsupported media type');
+        return;
+      }
+      if (req.method === 'POST') {
+        respondWithGrant(res, url, principal, grants);
+        return;
+      }
+      if (resolved.localTarget) {
+        await serveLocalMediaTarget(req, res, resolved.localTarget, resolvedMime);
+        return;
+      }
+      await serveRemoteMedia(req, res, resolved.remoteFile!, resolvedMime, deps.remoteRequest);
       return;
     }
 
@@ -425,39 +444,16 @@ export async function serveNativeWorkspaceFileRequest(
       return;
     }
 
-    const worker = parseWorkerTarget(url);
-    const resolveSession = deps.resolveSession ?? defaultResolveSession;
     const session = await resolveSession(principal, { sessionId, executionNodeId, worker });
 
     if (req.method === 'POST') {
-      const grant = grants.issue(url, principal);
-      res.writeHead(201, {
-        'Content-Type': 'application/json; charset=utf-8',
-        ...MEDIA_SECURITY_HEADERS,
-      });
-      res.end(JSON.stringify(grant));
+      respondWithGrant(res, url, principal, grants);
       return;
     }
 
     if (session.executionNodeId === 'local') {
       const target = await workspacePath(session.cwd, normalizedPath);
-      const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
-      let stats;
-      try {
-        stats = await handle.stat();
-      } catch (statError) {
-        await handle.close();
-        throw statError;
-      }
-      if (!stats.isFile()) {
-        await handle.close();
-        res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
-        res.end('Select a regular file');
-        return;
-      }
-      serveLocalFileWithRange(req, res, handle, mime, stats.size, 'private, no-store', {
-        'X-Content-Type-Options': 'nosniff',
-      });
+      await serveLocalMediaTarget(req, res, target, mime);
       return;
     }
 

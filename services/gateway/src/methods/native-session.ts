@@ -31,6 +31,7 @@ import {
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { nativeCatalog } from './native-workspace.js';
+import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
 
 const ownerNameLocks = new Map<string, Promise<unknown>>();
 
@@ -110,6 +111,56 @@ async function listOwnedStandaloneSessions(
   return { ...result, sessions: result.sessions.filter((session) => !session.workerManaged) };
 }
 
+function assertValidNativeRouteParams(
+  value: unknown,
+  allowWorkers: boolean,
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new GatewayMethodError('INVALID_PARAMS', 'Expected native session parameters');
+  const params = value as Record<string, unknown>;
+  for (const key of [
+    'owner',
+    'ownerId',
+    'ownerPrincipalId',
+    'ownerGeneration',
+    'requester',
+    'requestedByPrincipalId',
+    'requestedByPrincipalGeneration',
+  ])
+    if (key in params)
+      throw new GatewayMethodError(
+        'INVALID_PARAMS',
+        'Native owner and requester attribution are server-derived',
+      );
+  if (!allowWorkers && params.worker !== undefined)
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Native workspace enrollment does not grant worker controls',
+    );
+  if ('launch' in params)
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'Worker launch settings are supplied by run dispatch',
+    );
+  if ('executable' in params)
+    throw new GatewayMethodError('INVALID_PARAMS', 'Runner executable is server-derived');
+  return params;
+}
+
+function maybeReadExternalWorkspace(
+  method: string,
+  params: Record<string, unknown>,
+  actingPrincipal: Principal,
+  allowWorkers: boolean,
+): Promise<unknown> | undefined {
+  if (method !== Methods.NATIVE_SESSION_WORKSPACE_READ) return undefined;
+  if (params.allowExternal !== undefined && typeof params.allowExternal !== 'boolean')
+    throw new GatewayMethodError('INVALID_PARAMS', 'allowExternal must be a boolean');
+  return params.allowExternal === true
+    ? readExternalNativeWorkspaceFile(actingPrincipal, params, allowWorkers)
+    : undefined;
+}
+
 export async function nativeSessionRoute(
   method: string,
   value: unknown,
@@ -128,36 +179,10 @@ export async function nativeSessionRoute(
       'Native caller authority does not match its owner',
     );
   const allowWorkers = nativeOwnerCanUseWorkers(actingPrincipal);
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new GatewayMethodError('INVALID_PARAMS', 'Expected native session parameters');
-  const params = value as Record<string, unknown>;
-  for (const key of [
-    'owner',
-    'ownerId',
-    'ownerPrincipalId',
-    'ownerGeneration',
-    'requester',
-    'requestedByPrincipalId',
-    'requestedByPrincipalGeneration',
-  ])
-    if (key in params)
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        'Native owner and requester attribution are server-derived',
-      );
   try {
-    if (!allowWorkers && params.worker !== undefined)
-      throw new GatewayMethodError(
-        'AUTH_FORBIDDEN',
-        'Native workspace enrollment does not grant worker controls',
-      );
-    if ('launch' in params)
-      throw new GatewayMethodError(
-        'INVALID_PARAMS',
-        'Worker launch settings are supplied by run dispatch',
-      );
-    if ('executable' in params)
-      throw new GatewayMethodError('INVALID_PARAMS', 'Runner executable is server-derived');
+    const params = assertValidNativeRouteParams(value, allowWorkers);
+    const externalRead = maybeReadExternalWorkspace(method, params, actingPrincipal, allowWorkers);
+    if (externalRead) return await externalRead;
     // Pinned worker routes validate the stored owner and the caller's supervision authority.
     if (params.worker !== undefined && NATIVE_WORKER_INPUT_METHODS.includes(method))
       return await routeNativeWorkerInput(method, params, emit);

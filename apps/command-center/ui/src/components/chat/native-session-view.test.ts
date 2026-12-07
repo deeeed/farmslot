@@ -2907,3 +2907,60 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
   assert.equal(Reflect.get(connectView, 'selectedId'), session.id);
   assert.equal(Reflect.get(connectView, 'selectedNodeId'), session.executionNodeId);
 });
+
+test('handleOpenFile routes out-of-workspace links to native-workspace.openExternalPath', async () => {
+  const { handleOpenFile } =
+    await import('./native-session-view/native-session-view-launch-effects.js');
+  const openedInternal: Array<[string, number]> = [];
+  const openedExternal: Array<[string, number]> = [];
+  const fakeWorkspace = {
+    openPath: (filePath: string, line: number) => openedInternal.push([filePath, line]),
+    openExternalPath: (filePath: string, line: number) => openedExternal.push([filePath, line]),
+  };
+  const host = {
+    session: { cwd: '/Users/dev/project-a' },
+    workspaceAllowed: true,
+    workspace: false,
+    error: '',
+    updateComplete: Promise.resolve(true),
+    renderRoot: {
+      querySelector: (selector: string) => (selector === 'native-workspace' ? fakeWorkspace : null),
+    },
+  };
+
+  // Out-of-workspace absolute path opens drawer and delegates to openExternalPath.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '/Users/dev/project-b/temp/trace.json', line: 17 },
+    }),
+  );
+  await host.updateComplete;
+  assert.equal(host.workspace, true);
+  assert.equal(host.error, '');
+  assert.deepEqual(openedExternal, [['/Users/dev/project-b/temp/trace.json', 17]]);
+  assert.deepEqual(openedInternal, []);
+
+  // Out-of-workspace home-relative path preserves ~/... for gateway expansion on execution node.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '~/logs/run.log', line: 5 },
+    }),
+  );
+  await host.updateComplete;
+  assert.deepEqual(openedExternal, [
+    ['/Users/dev/project-b/temp/trace.json', 17],
+    ['~/logs/run.log', 5],
+  ]);
+
+  // In-workspace path continues to use openPath with relative path.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '/Users/dev/project-a/src/index.ts', line: 9 },
+    }),
+  );
+  await host.updateComplete;
+  assert.deepEqual(openedInternal, [['src/index.ts', 9]]);
+});

@@ -24,7 +24,9 @@ interface Workspace {
   api: { request: (method: string, params?: unknown) => Promise<unknown> };
   openFile(path: string, display: 'source' | 'diff'): Promise<void>;
   openPath(path: string, line?: number): Promise<void>;
+  openExternalPath(path: string, line?: number): Promise<void>;
   directory: string;
+  externalPath?: string;
   line: number;
   leaveHiddenFile(): void;
   render(): unknown;
@@ -511,4 +513,80 @@ test('waits for signed mediaGrant instead of rendering unauthenticated media src
       configurable: true,
     });
   }
+});
+
+test('openExternalPath previews slot and external files read-only without disturbing the workspace tree', async () => {
+  const requests: { method: string; params: unknown }[] = [];
+  const view = makeWorkspace(async (method, params) => {
+    requests.push({ method, params });
+    const req = params as { path: string; allowExternal?: boolean };
+    if (method === 'native.session.workspace.read' && req.allowExternal === true) {
+      if (req.path.includes('slot-b')) {
+        return {
+          path: req.path,
+          content: '{"trace":true}',
+          externalSource: { kind: 'slot', label: 'slot-b', root: '/Users/dev/slot-b' },
+        };
+      }
+      return {
+        path: req.path,
+        content: 'external log line',
+        externalSource: { kind: 'external', label: 'External file' },
+      };
+    }
+    return { path: req.path, content: 'in-workspace' };
+  });
+  Object.assign(view, {
+    tab: 'changes',
+    directory: 'src',
+    sessionCwd: '/Users/dev/slot-a',
+    treeEntries: [{ name: 'index.ts', path: 'src/index.ts', type: 'file' }],
+  });
+
+  // Registered slot external preview renders Slot badge, full path, Open in Cursor, Copy, and hides Diff toggle.
+  await view.openExternalPath('/Users/dev/slot-b/temp/trace.json', 12);
+  assert.equal(view.tab, 'changes');
+  assert.equal(view.directory, 'src');
+  assert.equal(view.selected, '');
+  assert.equal(view.externalPath, '/Users/dev/slot-b/temp/trace.json');
+  assert.equal(view.line, 12);
+  assert.equal(requests[0]?.method, 'native.session.workspace.read');
+  assert.equal((requests[0]?.params as { allowExternal?: boolean }).allowExternal, true);
+  const slotHtml = litText(view.render());
+  assert.match(slotHtml, /data-testid="workspace-external-badge"/);
+  assert.match(slotHtml, /Slot: slot-b/);
+  assert.match(slotHtml, /data-testid="workspace-external-open-editor"/);
+  assert.match(slotHtml, /data-testid="workspace-copy-path"/);
+  assert.doesNotMatch(slotHtml, /data-testid="workspace-diff"/);
+
+  // Layer 2 external file renders External · read-only badge.
+  await view.openExternalPath('/tmp/runs/output.log', 0);
+  const extHtml = litText(view.render());
+  assert.match(extHtml, /External · read-only/);
+
+  // Selecting an in-workspace file clears externalPath and restores Source/Diff controls.
+  await view.openFile('src/index.ts', 'source');
+  assert.equal(view.externalPath, '');
+  assert.equal(view.selected, 'src/index.ts');
+  const normalHtml = litText(view.render());
+  assert.doesNotMatch(normalHtml, /data-testid="workspace-external-badge"/);
+  assert.match(normalHtml, /data-testid="workspace-diff"/);
+});
+
+test('external media URL appends external=1 for /api/native-workspace-file', async () => {
+  const { buildNativeWorkspaceMediaUrl } = await import('./native-workspace/workspace-media.js');
+  const externalUrl = buildNativeWorkspaceMediaUrl({
+    sessionId: 'sess-1',
+    executionNodeId: 'local',
+    path: '/tmp/runs/capture.mp4',
+    external: true,
+  });
+  assert.match(externalUrl, /\/api\/native-workspace-file\?/);
+  assert.match(externalUrl, /external=1/);
+  const internalUrl = buildNativeWorkspaceMediaUrl({
+    sessionId: 'sess-1',
+    executionNodeId: 'local',
+    path: 'recordings/clip.mp4',
+  });
+  assert.doesNotMatch(internalUrl, /external=1/);
 });

@@ -1,0 +1,1 @@
+- Route out-of-workspace file link clicks in native sessions to read-only preview inside the Native Workspace drawer (`openExternalPath`) with `Slot: <slotId>` / `External · read-only` badges, full path display, editor deep-linking (`Open in Cursor` / `VS Code`), path copying, and external media streaming without disturbing the session file tree.
