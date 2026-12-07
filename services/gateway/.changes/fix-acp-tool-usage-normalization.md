@@ -1,0 +1,1 @@
+- Compact noisy per-step and top-level `toolCallsByName` maps in remote session usage receipts before falling back to `totalsOnly`, preserving checklist step breakdowns under the remote receipt byte budget.
