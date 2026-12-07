@@ -432,6 +432,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   extraFarmRoots?: readonly string[];
   /** Optional caller-supplied durable node-link command identity for write fencing. */
   commandId?: string;
+  /** Override the extra node-link admission/queueing headroom beyond `timeout`. */
+  admissionGraceMs?: number;
 }
 
 // ─── execOnSlot ───

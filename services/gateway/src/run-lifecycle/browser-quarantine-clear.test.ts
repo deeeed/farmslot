@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -386,8 +386,90 @@ test('fails closed on wrong port marker permissions, malformed lease, pending wr
   });
 
   await checkKept('clear-lock-busy', async (qRoot, port) => {
-    await writeFile(path.join(qRoot, `.port-${port}.clear.lock`), '999\n', { mode: 0o600 });
+    await writeFile(
+      path.join(qRoot, `.port-${port}.clear.lock`),
+      JSON.stringify({ pid: process.pid, createdAt: Date.now() }) + '\n',
+      { mode: 0o600 },
+    );
   });
+});
+
+test('reclaims a stale clear lock owned by a dead pid and removes the lock after clearing', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-dead-lock-'));
+  const quarantineRoot = path.join(tmp, 'quarantine');
+  const port = await freeEphemeralPort();
+  const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(quarantineRoot, port, profile);
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const ephemeral = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+  await new Promise<void>((resolve) => ephemeral.once('exit', () => resolve()));
+  assert.ok(ephemeral.pid, 'ephemeral process must have had a pid');
+
+  const lockPath = path.join(quarantineRoot, `.port-${port}.clear.lock`);
+  await writeFile(lockPath, JSON.stringify({ pid: ephemeral.pid, createdAt: Date.now() }) + '\n', {
+    mode: 0o600,
+  });
+
+  const vars = makeVars({
+    slotId: 'bq-dead-lock',
+    remoteRepo: tmp,
+    repo: tmp,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
+    exec: localExec,
+    hasActiveLease: async () => false,
+  });
+
+  assert.equal(cleared.length, 2);
+  assert.equal(existsSync(portMarker), false);
+  assert.equal(existsSync(profileMarker), false);
+  assert.equal(existsSync(lockPath), false, 'clear lock must be removed on exit');
+});
+
+test('never removes profile markers reachable only through a symlink outside the owning slot', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-boundary-'));
+  const slotDir = path.join(tmp, 'slot-a');
+  const otherSlotDir = path.join(tmp, 'slot-b');
+  const quarantineRoot = path.join(tmp, 'quarantine');
+  const port = await freeEphemeralPort();
+  const foreignProfile = path.join(otherSlotDir, 'temp/recipe/runtime/browser-profile');
+  const slotRuntime = path.join(slotDir, 'temp/recipe/runtime');
+  await mkdir(slotRuntime, { recursive: true });
+  await mkdir(foreignProfile, { recursive: true });
+  await symlink(foreignProfile, path.join(slotRuntime, 'browser-profile'));
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(
+    quarantineRoot,
+    port,
+    foreignProfile,
+  );
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const vars = makeVars({
+    slotId: 'bq-boundary-slot-a',
+    remoteRepo: slotDir,
+    repo: slotDir,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    quarantineRoot,
+    freshMarkerGraceMs: 0,
+    exec: localExec,
+    hasActiveLease: async () => false,
+  });
+
+  assert.deepEqual(cleared, []);
+  assert.equal(existsSync(portMarker), true, 'foreign-profile port marker must be kept');
+  assert.equal(
+    existsSync(profileMarker),
+    true,
+    'foreign slot profile marker must never be deleted',
+  );
 });
 
 test('pins browser quarantine marker constants to adapter-web chrome-args literals', async () => {

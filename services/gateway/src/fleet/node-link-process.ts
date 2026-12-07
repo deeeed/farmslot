@@ -14,8 +14,23 @@ import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeTransportUnavailableError } from './node-rpc.js';
 
-/** Extra admission/queueing headroom under transient CPU load while keeping execution timeout exact. */
+/** Extra admission/queueing headroom under transient CPU load for long-running commands. */
 export const NODE_LINK_ADMISSION_GRACE_MS = 30_000;
+/** Short-budget probes (e.g. `slot.check` within CLI's 30s idle timeout) skip extra grace unless opted in. */
+export const NODE_LINK_ADMISSION_GRACE_MIN_TIMEOUT_MS = 30_000;
+
+export function resolveNodeLinkAdmissionTimeoutMs(
+  timeoutMs: number,
+  explicitGraceMs?: number,
+): number {
+  const graceMs =
+    explicitGraceMs !== undefined
+      ? Math.max(0, explicitGraceMs)
+      : timeoutMs > NODE_LINK_ADMISSION_GRACE_MIN_TIMEOUT_MS
+        ? NODE_LINK_ADMISSION_GRACE_MS
+        : 0;
+  return timeoutMs + graceMs;
+}
 
 const fence = (row: Readonly<Record<string, unknown>> | null) =>
   JSON.stringify([
@@ -84,7 +99,7 @@ async function executeThroughNodeLink(
         : undefined;
   const principal = currentSessionOriginator();
   const timeoutMs = options.timeout ?? 10 * 60_000;
-  const admissionTimeoutMs = timeoutMs + NODE_LINK_ADMISSION_GRACE_MS;
+  const admissionTimeoutMs = resolveNodeLinkAdmissionTimeoutMs(timeoutMs, options.admissionGraceMs);
   const commandId = options.commandId ?? createNodeLinkCommandId(admissionTimeoutMs);
   const signal = cleanupSignal(options.signal);
   const receipt = await trackCleanupCommand(

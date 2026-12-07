@@ -12,6 +12,8 @@ export interface CreateMissingReplayBranchInput {
   branch: string;
   defaultBranch: string;
   forbidRemoteBranch?: boolean;
+  /** Checkout the resolved frozen start ref (e.g. QA headSha) instead of the moving remote tip. */
+  useFrozenStartRef?: boolean;
   execGit: (operation: string, vars: SlotVars, command: string) => Promise<ExecResult>;
   mutateGit: (operation: string, command: string, targetTrees?: string[]) => Promise<ExecResult>;
   noteGitMaintenance: (stdout: string) => void;
@@ -73,17 +75,19 @@ export async function createMissingReplayBranch(
         `Replay remote branch fetch failed: ${fetchBranch.stderr || fetchBranch.stdout}`,
       );
     }
+    if (input.useFrozenStartRef) await resolveRequestedStartRef();
+    const targetRef = input.useFrozenStartRef ? getResolvedBase() : `origin/${branch}`;
     const checkoutRemote = await mutateGit(
       'checkout-missing-replay-remote-branch',
-      `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
-      [`origin/${branch}`],
+      `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(targetRef)}`,
+      [targetRef],
     );
     if (checkoutRemote.exitCode !== 0) {
       throw new Error(
-        `Replay branch checkout from origin/${branch} failed: ${checkoutRemote.stderr || checkoutRemote.stdout}`,
+        `Replay branch checkout from ${targetRef} failed: ${checkoutRemote.stderr || checkoutRemote.stdout}`,
       );
     }
-    step('branch', `Restored ${branch} from origin/${branch} during replay`);
+    step('branch', `Restored ${branch} from ${targetRef} during replay`);
     return { replayBranchOnOrigin: true };
   }
 

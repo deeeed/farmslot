@@ -23,6 +23,7 @@ const cdpPort = input.cdpPort ? Number(input.cdpPort) : null;
 const repo = input.repo || null;
 const runtimeDir = input.runtimeDir || null;
 const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+const CLEAR_LOCK_STALE_MS = 60000;
 
 const KNOWN_PROFILE_SUBPATHS = [
   '',
@@ -36,6 +37,10 @@ const KNOWN_PROFILE_SUBPATHS = [
 
 function safeRealpath(target) {
   try { return fs.realpathSync(target); } catch { return path.resolve(target); }
+}
+
+function isWithinDir(targetReal, rootReal) {
+  return targetReal === rootReal || targetReal.startsWith(rootReal + path.sep);
 }
 
 function statOwnedRegularFile(file) {
@@ -54,6 +59,16 @@ function sameFileIdentity(file, expected) {
       stat.mtimeMs === expected.mtimeMs &&
       stat.ctimeMs === expected.ctimeMs,
   );
+}
+
+function isPidDead(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return Boolean(error && error.code === 'ESRCH');
+  }
 }
 
 // Mirror @farmslot/adapter-web chrome-args.cjs validationPortQuarantineRoot ownership/mode checks.
@@ -116,210 +131,274 @@ function hasPendingPortReservation(qRoot, port) {
   return entries.some((name) => name.startsWith(prefix) && name.endsWith('.pending'));
 }
 
-function acquireClearLock(qRoot, port) {
-  const lockPath = path.join(qRoot, '.port-' + port + '.clear.lock');
+function tryCreateClearLock(lockPath) {
+  let fd;
   try {
-    const fd = fs.openSync(
+    fd = fs.openSync(
       lockPath,
       fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
       0o600,
     );
-    fs.writeFileSync(fd, String(process.pid) + '\n', 'utf8');
-    fs.closeSync(fd);
-    return lockPath;
-  } catch {
+    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }) + '\n', 'utf8');
+    return true;
+  } catch (error) {
+    if (error && error.code === 'EEXIST') return false;
     return null;
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch {}
+    }
   }
 }
 
-let clearLockPath = null;
-try {
-  const qRoot = quarantineRoot
-    ? safeRealpath(quarantineRoot)
-    : uid !== null
-      ? path.join(safeRealpath('/tmp'), quarantinePrefix + uid)
-      : null;
-
-  let portMarkerPath = null;
-  let portMarkerInfo = null;
-  if (cdpPort && qRoot) {
-    const rootState = validateQuarantineRoot(qRoot);
-    if (rootState === 'invalid') {
-      process.stdout.write(JSON.stringify({ cleared: [], kept: ['invalid-quarantine-root'] }));
-      process.exit(0);
+function reclaimStaleClearLock(lockPath) {
+  const stat = statOwnedRegularFile(lockPath);
+  if (!stat) return false;
+  let ownerPid = null;
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8').trim();
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      if (Number.isInteger(parsed.pid)) ownerPid = parsed.pid;
+    } else if (/^\d+$/u.test(raw)) {
+      ownerPid = Number(raw);
     }
-    if (rootState === 'valid') {
-      const candidate = path.join(qRoot, 'port-' + cdpPort + '.json');
-      if (fs.lstatSync(candidate, { throwIfNoEntry: false })) {
-        // Serialize against concurrent cleaners so portMarkerPath stays intact as an
-        // EEXIST fence against writeValidationPortQuarantine until census + unlink finish.
-        clearLockPath = acquireClearLock(qRoot, cdpPort);
-        if (!clearLockPath) {
-          process.stdout.write(JSON.stringify({ cleared: [], kept: ['clear-lock-busy'] }));
-          process.exit(0);
+  } catch {}
+  const expired = Date.now() - stat.mtimeMs >= CLEAR_LOCK_STALE_MS;
+  if (!expired && !isPidDead(ownerPid)) return false;
+  if (!sameFileIdentity(lockPath, stat)) return false;
+  try {
+    fs.unlinkSync(lockPath);
+    return true;
+  } catch (error) {
+    return Boolean(error && error.code === 'ENOENT');
+  }
+}
+
+function acquireClearLock(qRoot, port) {
+  const lockPath = path.join(qRoot, '.port-' + port + '.clear.lock');
+  const first = tryCreateClearLock(lockPath);
+  if (first === true) return lockPath;
+  if (first === false && reclaimStaleClearLock(lockPath)) {
+    if (tryCreateClearLock(lockPath) === true) return lockPath;
+  }
+  return null;
+}
+
+function run() {
+  let clearLockPath = null;
+  try {
+    const slotRootReal = repo && fs.existsSync(repo) ? safeRealpath(repo) : null;
+    const qRoot = quarantineRoot
+      ? safeRealpath(quarantineRoot)
+      : uid !== null
+        ? path.join(safeRealpath('/tmp'), quarantinePrefix + uid)
+        : null;
+
+    let portMarkerPath = null;
+    let portMarkerInfo = null;
+    if (cdpPort && qRoot) {
+      const rootState = validateQuarantineRoot(qRoot);
+      if (rootState === 'invalid') {
+        return { cleared: [], kept: ['invalid-quarantine-root'] };
+      }
+      if (rootState === 'valid') {
+        const candidate = path.join(qRoot, 'port-' + cdpPort + '.json');
+        if (fs.lstatSync(candidate, { throwIfNoEntry: false })) {
+          // Serialize against concurrent cleaners so portMarkerPath stays intact as an
+          // EEXIST fence against writeValidationPortQuarantine until census + unlink finish.
+          clearLockPath = acquireClearLock(qRoot, cdpPort);
+          if (!clearLockPath) {
+            return { cleared: [], kept: ['clear-lock-busy'] };
+          }
+          portMarkerPath = candidate;
+          portMarkerInfo = readPortMarker(candidate, cdpPort);
         }
-        portMarkerPath = candidate;
-        portMarkerInfo = readPortMarker(candidate, cdpPort);
       }
     }
-  }
 
-  const profileMarkers = new Map();
-  const addProfileMarker = (profileDir) => {
-    const resolved = path.resolve(profileDir);
-    if (profileMarkers.has(resolved)) return;
-    const marker = path.join(resolved, markerName);
-    const stat = statOwnedRegularFile(marker);
-    if (stat) {
-      profileMarkers.set(resolved, {
-        marker,
-        dev: stat.dev,
-        ino: stat.ino,
-        mtimeMs: stat.mtimeMs,
-        ctimeMs: stat.ctimeMs,
-      });
-    }
-  };
-  if (portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile) {
-    addProfileMarker(portMarkerInfo.profile);
-  }
-  if (repo && runtimeDir) {
-    const searchRoot = path.resolve(repo, runtimeDir);
-    for (const subpath of KNOWN_PROFILE_SUBPATHS) {
-      addProfileMarker(subpath ? path.join(searchRoot, subpath) : searchRoot);
-    }
-  }
+    const profileBelongsToSlot = (profileDir) => {
+      if (!slotRootReal) return true;
+      return isWithinDir(safeRealpath(profileDir), slotRootReal);
+    };
 
-  if (!portMarkerPath && profileMarkers.size === 0) {
-    process.stdout.write(JSON.stringify({ cleared: [], kept: [] }));
-    process.exit(0);
-  }
-
-  // Fail closed if process or port census cannot run cleanly.
-  let portListeners = [];
-  if (cdpPort) {
-    const lsof = cp.spawnSync('lsof', ['-nP', '-iTCP:' + cdpPort, '-t'], { encoding: 'utf8', timeout: 10000 });
-    if (lsof.error || (lsof.status !== 0 && lsof.status !== 1)) {
-      process.stdout.write(JSON.stringify({ cleared: [], kept: ['lsof-unavailable'] }));
-      process.exit(0);
-    }
-    portListeners = (lsof.stdout || '').split(/\s+/).filter(Boolean);
-  }
-
-  const ps = cp.spawnSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
-  if (ps.error || ps.status !== 0) {
-    process.stdout.write(JSON.stringify({ cleared: [], kept: ['ps-unavailable'] }));
-    process.exit(0);
-  }
-  const psLines = (ps.stdout || '').split('\n').filter(Boolean);
-
-  // Mirror @farmslot/adapter-web validation-process-ownership.cjs exact-profile matching
-  // so unquoted profile paths containing spaces are matched in full without truncation.
-  function commandHasExactProfile(command, target) {
-    for (const needle of [
-      '--user-data-dir=' + target,
-      '--user-data-dir="' + target + '"',
-      "--user-data-dir='" + target + "'",
-      '--user-data-dir ' + target,
-      '--user-data-dir "' + target + '"',
-      "--user-data-dir '" + target + "'",
-    ]) {
-      let offset = command.indexOf(needle);
-      while (offset !== -1) {
-        const before = offset === 0 ? '' : command[offset - 1];
-        const after = command[offset + needle.length] || '';
-        if ((!before || /\s/u.test(before)) && (!after || /\s/u.test(after))) return true;
-        offset = command.indexOf(needle, offset + 1);
-      }
-    }
-    return false;
-  }
-
-  function profileHasLiveProcess(profilePath) {
-    const candidates = [...new Set([path.resolve(profilePath), safeRealpath(profilePath)])];
-    return psLines.some((line) => candidates.some((candidate) => commandHasExactProfile(line, candidate)));
-  }
-
-  const now = Date.now();
-  const SUPERVISOR_RESERVATION_WINDOW_MS = 120000;
-  const supervisorActive =
-    cdpPort !== null &&
-    psLines.some(
-      (line) =>
-        line.includes('validation-launch-supervisor') &&
-        new RegExp('(?:^|\\s)' + cdpPort + '(?:$|\\s)', 'u').test(line),
+    const portMarkerForeignProfile = Boolean(
+      portMarkerInfo &&
+        portMarkerInfo.valid &&
+        portMarkerInfo.profile &&
+        !profileBelongsToSlot(portMarkerInfo.profile),
     );
-  const pendingWriteActive =
-    Boolean(cdpPort && qRoot && portMarkerPath) && hasPendingPortReservation(qRoot, cdpPort);
-  const portMarkerInvalid = Boolean(portMarkerPath && (!portMarkerInfo || !portMarkerInfo.valid));
-  const hasFreshSupervisorReservation =
-    Boolean(portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.lease) &&
-    now - portMarkerInfo.mtimeMs < SUPERVISOR_RESERVATION_WINDOW_MS;
-  const hasFreshPortMarker =
-    Boolean(portMarkerInfo) && now - portMarkerInfo.mtimeMs < freshMarkerGraceMs;
-  const portBusyOrReserved =
-    portListeners.length > 0 ||
-    supervisorActive ||
-    pendingWriteActive ||
-    hasFreshSupervisorReservation ||
-    hasFreshPortMarker ||
-    portMarkerInvalid;
 
-  const cleared = [];
-  const kept = [];
-
-  // Remove profile markers while portMarkerPath still acts as an EEXIST fence on the port.
-  for (const [profile, entry] of profileMarkers.entries()) {
-    const tiedToBusyPort =
-      portBusyOrReserved &&
-      (portMarkerInvalid ||
-        Boolean(portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile === profile));
-    const isFreshProfileMarker = now - entry.mtimeMs < freshMarkerGraceMs;
-    if (
-      tiedToBusyPort ||
-      isFreshProfileMarker ||
-      profileHasLiveProcess(profile) ||
-      !sameFileIdentity(entry.marker, entry)
-    ) {
-      kept.push(entry.marker);
-      continue;
+    const profileMarkers = new Map();
+    const addProfileMarker = (profileDir) => {
+      if (!profileBelongsToSlot(profileDir)) return;
+      const originalPath = path.resolve(profileDir);
+      const resolvedReal = safeRealpath(profileDir);
+      if (profileMarkers.has(resolvedReal)) return;
+      const marker = path.join(resolvedReal, markerName);
+      const stat = statOwnedRegularFile(marker);
+      if (stat) {
+        profileMarkers.set(resolvedReal, {
+          marker,
+          originalPath,
+          dev: stat.dev,
+          ino: stat.ino,
+          mtimeMs: stat.mtimeMs,
+          ctimeMs: stat.ctimeMs,
+        });
+      }
+    };
+    if (portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile && !portMarkerForeignProfile) {
+      addProfileMarker(portMarkerInfo.profile);
     }
-    try {
-      fs.unlinkSync(entry.marker);
-      cleared.push(entry.marker);
-    } catch (error) {
-      if (error && error.code !== 'ENOENT') kept.push(entry.marker);
-    }
-  }
-
-  if (portMarkerPath) {
-    const profileBusy =
-      portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile
-        ? profileHasLiveProcess(portMarkerInfo.profile)
-        : false;
-    const stillSameInode =
-      Boolean(portMarkerInfo && portMarkerInfo.valid) &&
-      sameFileIdentity(portMarkerPath, portMarkerInfo);
-    const pendingBeforeUnlink =
-      Boolean(cdpPort && qRoot) && hasPendingPortReservation(qRoot, cdpPort);
-    if (portBusyOrReserved || profileBusy || !stillSameInode || pendingBeforeUnlink) {
-      kept.push(portMarkerPath);
-    } else {
-      try {
-        fs.unlinkSync(portMarkerPath);
-        cleared.push(portMarkerPath);
-      } catch (error) {
-        if (error && error.code !== 'ENOENT') kept.push(portMarkerPath);
+    if (repo && runtimeDir) {
+      const searchRoot = path.resolve(repo, runtimeDir);
+      for (const subpath of KNOWN_PROFILE_SUBPATHS) {
+        addProfileMarker(subpath ? path.join(searchRoot, subpath) : searchRoot);
       }
     }
-  }
 
-  process.stdout.write(JSON.stringify({ cleared, kept }));
-} finally {
-  if (clearLockPath) {
-    try { fs.unlinkSync(clearLockPath); } catch {}
+    if (!portMarkerPath && profileMarkers.size === 0) {
+      return { cleared: [], kept: [] };
+    }
+
+    // Fail closed if process or port census cannot run cleanly.
+    let portListeners = [];
+    if (cdpPort) {
+      const lsof = cp.spawnSync('lsof', ['-nP', '-iTCP:' + cdpPort, '-t'], { encoding: 'utf8', timeout: 10000 });
+      if (lsof.error || (lsof.status !== 0 && lsof.status !== 1)) {
+        return { cleared: [], kept: ['lsof-unavailable'] };
+      }
+      portListeners = (lsof.stdout || '').split(/\s+/).filter(Boolean);
+    }
+
+    const ps = cp.spawnSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
+    if (ps.error || ps.status !== 0) {
+      return { cleared: [], kept: ['ps-unavailable'] };
+    }
+    const psLines = (ps.stdout || '').split('\n').filter(Boolean);
+
+    // Mirror @farmslot/adapter-web validation-process-ownership.cjs exact-profile matching
+    // so unquoted profile paths containing spaces are matched in full without truncation.
+    function commandHasExactProfile(command, target) {
+      for (const needle of [
+        '--user-data-dir=' + target,
+        '--user-data-dir="' + target + '"',
+        "--user-data-dir='" + target + "'",
+        '--user-data-dir ' + target,
+        '--user-data-dir "' + target + '"',
+        "--user-data-dir '" + target + "'",
+      ]) {
+        let offset = command.indexOf(needle);
+        while (offset !== -1) {
+          const before = offset === 0 ? '' : command[offset - 1];
+          const after = command[offset + needle.length] || '';
+          if ((!before || /\s/u.test(before)) && (!after || /\s/u.test(after))) return true;
+          offset = command.indexOf(needle, offset + 1);
+        }
+      }
+      return false;
+    }
+
+    function profileHasLiveProcess(profilePath, extraPath) {
+      const candidates = [
+        ...new Set([
+          path.resolve(profilePath),
+          safeRealpath(profilePath),
+          ...(extraPath ? [path.resolve(extraPath)] : []),
+        ]),
+      ];
+      return psLines.some((line) => candidates.some((candidate) => commandHasExactProfile(line, candidate)));
+    }
+
+    const now = Date.now();
+    const SUPERVISOR_RESERVATION_WINDOW_MS = 120000;
+    const supervisorActive =
+      cdpPort !== null &&
+      psLines.some(
+        (line) =>
+          line.includes('validation-launch-supervisor') &&
+          new RegExp('(?:^|\\s)' + cdpPort + '(?:$|\\s)', 'u').test(line),
+      );
+    const pendingWriteActive =
+      Boolean(cdpPort && qRoot && portMarkerPath) && hasPendingPortReservation(qRoot, cdpPort);
+    const portMarkerInvalid = Boolean(portMarkerPath && (!portMarkerInfo || !portMarkerInfo.valid));
+    const hasFreshSupervisorReservation =
+      Boolean(portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.lease) &&
+      now - portMarkerInfo.mtimeMs < SUPERVISOR_RESERVATION_WINDOW_MS;
+    const hasFreshPortMarker =
+      Boolean(portMarkerInfo) && now - portMarkerInfo.mtimeMs < freshMarkerGraceMs;
+    const portBusyOrReserved =
+      portListeners.length > 0 ||
+      supervisorActive ||
+      pendingWriteActive ||
+      hasFreshSupervisorReservation ||
+      hasFreshPortMarker ||
+      portMarkerInvalid ||
+      portMarkerForeignProfile;
+
+    const cleared = [];
+    const kept = [];
+
+    const portProfileReal =
+      portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile
+        ? safeRealpath(portMarkerInfo.profile)
+        : null;
+
+    // Remove profile markers while portMarkerPath still acts as an EEXIST fence on the port.
+    for (const [profileReal, entry] of profileMarkers.entries()) {
+      const tiedToBusyPort =
+        portBusyOrReserved &&
+        (portMarkerInvalid || (portProfileReal !== null && portProfileReal === profileReal));
+      const isFreshProfileMarker = now - entry.mtimeMs < freshMarkerGraceMs;
+      if (
+        tiedToBusyPort ||
+        isFreshProfileMarker ||
+        profileHasLiveProcess(profileReal, entry.originalPath) ||
+        !sameFileIdentity(entry.marker, entry)
+      ) {
+        kept.push(entry.marker);
+        continue;
+      }
+      try {
+        fs.unlinkSync(entry.marker);
+        cleared.push(entry.marker);
+      } catch (error) {
+        if (error && error.code !== 'ENOENT') kept.push(entry.marker);
+      }
+    }
+
+    if (portMarkerPath) {
+      const profileBusy =
+        portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile
+          ? profileHasLiveProcess(portMarkerInfo.profile)
+          : false;
+      const stillSameInode =
+        Boolean(portMarkerInfo && portMarkerInfo.valid) &&
+        sameFileIdentity(portMarkerPath, portMarkerInfo);
+      const pendingBeforeUnlink =
+        Boolean(cdpPort && qRoot) && hasPendingPortReservation(qRoot, cdpPort);
+      if (portBusyOrReserved || profileBusy || !stillSameInode || pendingBeforeUnlink) {
+        kept.push(portMarkerPath);
+      } else {
+        try {
+          fs.unlinkSync(portMarkerPath);
+          cleared.push(portMarkerPath);
+        } catch (error) {
+          if (error && error.code !== 'ENOENT') kept.push(portMarkerPath);
+        }
+      }
+    }
+
+    return { cleared, kept };
+  } finally {
+    if (clearLockPath) {
+      try { fs.unlinkSync(clearLockPath); } catch {}
+    }
   }
 }
+
+process.stdout.write(JSON.stringify(run()));
 `;
 
 export interface ClearBrowserQuarantineOptions {

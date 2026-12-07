@@ -54,6 +54,50 @@ test('restores origin/<branch> through guarded mutateGit when remote branch exis
   assert.match(steps[0] ?? '', /Restored feat\/task-1 from origin\/feat\/task-1/);
 });
 
+test('checks out the frozen start ref commit instead of origin/<branch> when useFrozenStartRef is true', async () => {
+  const ops: string[] = [];
+  const mutated: Array<{ op: string; command: string; targetTrees?: string[] }> = [];
+  let startRefResolved = false;
+  const vars = makeVars({ slotId: 'replay-slot-qa', remoteRepo: '/tmp/repo' });
+
+  const result = await createMissingReplayBranch({
+    vars,
+    branch: 'feat/pr-42',
+    defaultBranch: 'main',
+    forbidRemoteBranch: false,
+    useFrozenStartRef: true,
+    execGit: async (op) => {
+      ops.push(op);
+      return ok();
+    },
+    mutateGit: async (op, command, targetTrees) => {
+      ops.push(op);
+      mutated.push({ op, command, targetTrees });
+      return ok();
+    },
+    noteGitMaintenance: () => {},
+    resolveRequestedStartRef: async () => {
+      startRefResolved = true;
+    },
+    resolveStackBase: async () => {
+      throw new Error('must not resolve stackBase for frozen QA remote restore');
+    },
+    getResolvedBase: () => 'frozen1234567890',
+    step: () => {},
+  });
+
+  assert.deepEqual(result, { replayBranchOnOrigin: true });
+  assert.equal(startRefResolved, true);
+  assert.deepEqual(ops, [
+    'probe-missing-replay-remote-branch',
+    'fetch-missing-replay-remote-branch',
+    'checkout-missing-replay-remote-branch',
+  ]);
+  assert.equal(mutated.length, 1);
+  assert.deepEqual(mutated[0]?.targetTrees, ['frozen1234567890']);
+  assert.match(mutated[0]?.command ?? '', /checkout -b 'feat\/pr-42' 'frozen1234567890'/);
+});
+
 test('refuses to reuse a published remote branch when forbidRemoteBranch is true', async () => {
   const ops: string[] = [];
   const vars = makeVars({ slotId: 'replay-slot-2', remoteRepo: '/tmp/repo' });

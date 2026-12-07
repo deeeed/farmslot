@@ -1270,6 +1270,7 @@ async function slotPrepareInner(
         branch,
         defaultBranch,
         forbidRemoteBranch: startRefPolicyApplies && Boolean(opts.startRef),
+        useFrozenStartRef: !startRefPolicyApplies && Boolean(opts.startRef),
         execGit,
         mutateGit,
         noteGitMaintenance,
