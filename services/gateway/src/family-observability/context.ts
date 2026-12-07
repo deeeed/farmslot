@@ -17,6 +17,8 @@ import {
 import { taskActionInputsAvailable } from '../run-completion/task-action-inputs.js';
 import { getAllRuns, listRuns } from '../runs/store.js';
 
+import { materializeInheritedEvidencePackageFromCandidates } from './inherited-evidence-package.js';
+
 export const FOLLOW_UP_SCOPE_VERDICTS = [
   'full-scope-addressed',
   'partial-symptom-only',
@@ -166,24 +168,6 @@ const FAMILY_ARTIFACT_SPECS: readonly FamilyArtifactSpec[] = [
   },
 ] as const;
 
-const RECIPE_PACKAGE_STATIC_FILES = [
-  'recipe.json',
-  'recipe-resolution.json',
-  'artifact-manifest.json',
-  'recipe-quality.json',
-  'recipe-shape-catalog.json',
-  'harness-provenance.json',
-  'recipe-coverage.md',
-  'report.md',
-  'learnings.md',
-  'evidence-manifest.json',
-  'summary.json',
-  'trace.json',
-  'console-errors.json',
-  'console-warnings.json',
-  'runtime-exceptions.json',
-] as const;
-
 async function runTaskDir(run: Run): Promise<string | null> {
   const retained = await retainedArtifactRun(run);
   return retained.taskFile ? path.dirname(retained.taskFile) : null;
@@ -238,88 +222,6 @@ async function copyArtifactSource(
   }
   // A seed from a retained bundle keeps the bundle's read-only mode unless made the run's own.
   await makeOwnerWritable(destPath);
-}
-
-function normalizePackageRelativePath(value: string): string | null {
-  const normalized = value
-    .trim()
-    .replaceAll('\\', '/')
-    .replace(/^artifacts\//, '')
-    .replace(/^\.\//, '');
-  if (!normalized || normalized.startsWith('/') || normalized.includes('\0')) return null;
-  const posixPath = path.posix.normalize(normalized);
-  if (posixPath === '.' || posixPath.startsWith('../') || path.posix.isAbsolute(posixPath)) {
-    return null;
-  }
-  if (posixPath.split('/').some((segment) => segment === '..' || segment === '.')) return null;
-  return posixPath;
-}
-
-function collectEvidenceManifestPath(value: unknown, paths: Set<string>): void {
-  if (typeof value !== 'string') return;
-  const normalized = normalizePackageRelativePath(value);
-  if (normalized) paths.add(normalized);
-}
-
-function extractEvidenceManifestPackagePaths(raw: string): string[] {
-  const parsed = JSON.parse(raw) as {
-    before_after_pairs?: unknown;
-    standalone?: unknown;
-    videos?: unknown;
-  };
-  const paths = new Set<string>();
-  if (Array.isArray(parsed.before_after_pairs)) {
-    for (const entry of parsed.before_after_pairs) {
-      if (!entry || typeof entry !== 'object') continue;
-      const row = entry as { before?: unknown; after?: unknown };
-      collectEvidenceManifestPath(row.before, paths);
-      collectEvidenceManifestPath(row.after, paths);
-    }
-  }
-  if (Array.isArray(parsed.standalone)) {
-    for (const entry of parsed.standalone) {
-      if (!entry || typeof entry !== 'object') continue;
-      const row = entry as { file?: unknown };
-      collectEvidenceManifestPath(row.file, paths);
-    }
-  }
-  if (parsed.videos && typeof parsed.videos === 'object') {
-    for (const [key, value] of Object.entries(parsed.videos as Record<string, unknown>)) {
-      if (key === 'note' || key === 'preferred') continue;
-      collectEvidenceManifestPath(value, paths);
-    }
-  }
-  return [...paths].sort();
-}
-
-function extractRecipeResolutionPackagePaths(raw: string): string[] {
-  const parsed = JSON.parse(raw) as { dependencies?: unknown };
-  if (!Array.isArray(parsed.dependencies)) return [];
-  const paths = new Set<string>();
-  for (const entry of parsed.dependencies) {
-    if (!entry || typeof entry !== 'object') continue;
-    collectEvidenceManifestPath((entry as { artifact?: unknown }).artifact, paths);
-  }
-  return [...paths].sort();
-}
-
-function inheritedPackageRunId(sourceRunId: string | undefined): string {
-  const suffix = (sourceRunId ?? 'unknown')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 36);
-  return `inherited-${suffix || 'package'}`;
-}
-
-async function copyIfExists(sourceRoot: string, destRoot: string, relativePath: string) {
-  const normalized = normalizePackageRelativePath(relativePath);
-  if (!normalized) return false;
-  const sourcePath = path.join(sourceRoot, normalized);
-  if (!(await artifactSourceExists(sourcePath, 'file'))) return false;
-  const destPath = path.join(destRoot, normalized);
-  await copyArtifactSource(sourcePath, destPath, 'file');
-  return true;
 }
 
 export function isFollowUpFlow(flowType: FlowType): boolean {
@@ -473,91 +375,50 @@ async function buildArtifactCandidates(
   return candidates;
 }
 
+async function buildEvidencePackageCandidates(
+  run: Run,
+  allRuns: Run[],
+): Promise<FamilyArtifactCandidate[]> {
+  const candidates: FamilyArtifactCandidate[] = [];
+  const seen = new Set<string>();
+  const addCandidate = (tier: ResolutionTier, artifactsDir: string, sourceRunId?: string) => {
+    if (seen.has(artifactsDir)) return;
+    seen.add(artifactsDir);
+    candidates.push({ tier, sourcePath: artifactsDir, sourceRunId });
+  };
+
+  const currentRunTaskDir = await runTaskDir(run);
+  if (currentRunTaskDir) {
+    addCandidate('current-run-artifact', path.join(currentRunTaskDir, 'artifacts'), run.id);
+  }
+
+  const { parentRun, rootRun, otherFamilyRuns } = getFamilyRuns(run, allRuns);
+  const parentTaskDir = parentRun ? await runTaskDir(parentRun) : null;
+  if (parentTaskDir) {
+    addCandidate('parent-run-artifact', path.join(parentTaskDir, 'artifacts'), parentRun!.id);
+  }
+
+  const rootTaskDir = await runTaskDir(rootRun);
+  if (rootTaskDir) {
+    addCandidate('family-root-artifact', path.join(rootTaskDir, 'artifacts'), rootRun.id);
+  }
+
+  for (const familyRun of otherFamilyRuns) {
+    const familyTaskDir = await runTaskDir(familyRun);
+    if (!familyTaskDir) continue;
+    addCandidate('family-member-artifact', path.join(familyTaskDir, 'artifacts'), familyRun.id);
+  }
+
+  return candidates;
+}
+
 async function materializeInheritedEvidencePackage(
   run: Run,
   taskAbsDir: string,
   allRuns: Run[],
 ): Promise<FamilyArtifactManifestEntry> {
-  const spec: FamilyArtifactSpec = {
-    key: 'evidence-package',
-    label: 'Recipe evidence package',
-    sourceRelativePath: 'artifacts/evidence-manifest.json',
-    materializedRelativePath: 'inputs/inherited/evidence-manifest.json',
-  };
-  const candidates = await buildArtifactCandidates(run, taskAbsDir, allRuns, spec);
-  const attempts: FamilyArtifactManifestEntry['attempts'] = [];
-
-  for (const candidate of candidates) {
-    const exists = await artifactSourceExists(candidate.sourcePath, 'file');
-    attempts.push({
-      tier: candidate.tier,
-      sourceRunId: candidate.sourceRunId,
-      sourcePath: candidate.sourcePath,
-      exists,
-    });
-    if (!exists) continue;
-
-    const sourceArtifactsRoot = path.dirname(candidate.sourcePath);
-    const manifestRaw = await readFile(candidate.sourcePath, 'utf-8');
-    const referencedPaths = extractEvidenceManifestPackagePaths(manifestRaw);
-    const resolutionPath = path.join(sourceArtifactsRoot, 'recipe-resolution.json');
-    const resolvedRecipePaths = (await pathExists(resolutionPath))
-      ? extractRecipeResolutionPackagePaths(await readFile(resolutionPath, 'utf-8'))
-      : [];
-    const packageRunId = inheritedPackageRunId(candidate.sourceRunId);
-    const packageRelativeRoot = `recipe-runs/${packageRunId}`;
-    const packageRoot = path.join(taskAbsDir, 'artifacts', packageRelativeRoot);
-    const materializedManifestPath = path.join(taskAbsDir, spec.materializedRelativePath);
-
-    await copyArtifactSource(candidate.sourcePath, materializedManifestPath, 'file');
-    await mkdir(packageRoot, { recursive: true });
-
-    for (const staticFile of RECIPE_PACKAGE_STATIC_FILES) {
-      await copyIfExists(sourceArtifactsRoot, packageRoot, staticFile);
-    }
-    for (const referencedPath of referencedPaths) {
-      await copyIfExists(sourceArtifactsRoot, packageRoot, referencedPath);
-    }
-    for (const resolvedRecipePath of resolvedRecipePaths) {
-      await copyIfExists(sourceArtifactsRoot, packageRoot, resolvedRecipePath);
-    }
-
-    await writeFile(
-      path.join(taskAbsDir, 'artifacts', 'latest-valid-recipe-run.json'),
-      JSON.stringify(
-        {
-          version: 1,
-          runId: packageRunId,
-          relativeArtifactRoot: packageRelativeRoot,
-          updatedAt: new Date().toISOString(),
-          source: 'inherited-family-package',
-          sourceRunId: candidate.sourceRunId ?? null,
-        },
-        null,
-        2,
-      ),
-      'utf-8',
-    );
-
-    return {
-      artifact: 'evidence-package',
-      label: 'Recipe evidence package',
-      status: 'resolved',
-      resolutionTier: candidate.tier,
-      sourceRunId: candidate.sourceRunId,
-      sourcePath: candidate.sourcePath,
-      materializedPath: spec.materializedRelativePath,
-      seededPath: packageRelativeRoot,
-      attempts,
-    };
-  }
-
-  return {
-    artifact: 'evidence-package',
-    label: 'Recipe evidence package',
-    status: 'missing',
-    attempts,
-  };
+  const candidates = await buildEvidencePackageCandidates(run, allRuns);
+  return materializeInheritedEvidencePackageFromCandidates(taskAbsDir, candidates);
 }
 
 export async function materializeInheritedContext(

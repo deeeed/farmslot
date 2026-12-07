@@ -8,6 +8,12 @@ const {
   readFrozenTerminalContract,
 } = require('./checklist-target.cjs');
 const { atomicWrite } = require('./mark-io.cjs');
+const {
+  effectiveWhenPresentRules,
+  expandedArtifactsForCommand,
+  shouldAssertRecipeAttemptSelected,
+  shouldEnforceRecipeContract,
+} = require('./pr-complete-recipe-policy.cjs');
 
 /** @typedef {'complete' | 'no-change' | 'blocked'} WorkerTerminalCommand */
 
@@ -276,10 +282,8 @@ function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
     requireSignal = false;
   }
 
-  // A run's reviewer shares its worker's task directory and judges the worker's recipe
-  // artifacts; it does not produce them, so no recipe rule binds its own terminal mark.
-  // Otherwise a blocked worker's recipe.json leaves every reviewer unable to complete.
-  const whenPresent =
+  // Reviewers and pr-complete do not require recipe rules on their terminal mark.
+  const rawWhenPresent =
     flowKey === 'review'
       ? []
       : Array.isArray(projectConfig?.whenPresent)
@@ -290,6 +294,7 @@ function resolveWorkerTerminalContract(projectConfig, flowType, options = {}) {
             ...(rule.requireRecipeCoverage ? { requireRecipeCoverage: true } : {}),
           }))
         : DEFAULT_WHEN_PRESENT.map((rule) => ({ ...rule, alsoRequire: [...rule.alsoRequire] }));
+  const whenPresent = effectiveWhenPresentRules({ flowType: flowKey, whenPresent: rawWhenPresent });
 
   const acceptanceRules =
     projectConfig?.acceptance || flowLayer?.acceptance
@@ -482,30 +487,6 @@ function lintWorkerTemplateAgainstContract(templateContent, contract) {
   }
 
   return issues;
-}
-
-/**
- * @param {WorkerTerminalContractDocument} contract
- * @param {WorkerTerminalCommand} command
- * @param {(relPath: string) => boolean} fileExists
- */
-function expandedArtifactsForCommand(contract, command, fileExists) {
-  const spec = contract.commands[command] ?? { artifacts: [] };
-  const required = new Set(spec.artifacts);
-  for (const rule of contract.whenPresent ?? []) {
-    if (!rule.path || !fileExists(rule.path)) continue;
-    for (const path of rule.alsoRequire ?? []) required.add(path);
-  }
-  return {
-    report: spec.report,
-    artifacts: [...required],
-    requireRecipeQuality: (contract.whenPresent ?? []).some(
-      (rule) => rule.path && fileExists(rule.path) && rule.requireRecipeQuality,
-    ),
-    requireRecipeCoverage: (contract.whenPresent ?? []).some(
-      (rule) => rule.path && fileExists(rule.path) && rule.requireRecipeCoverage,
-    ),
-  };
 }
 
 const DETERMINISTIC_REFERENCE = /\[DETERMINISTIC:\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\]/;
@@ -939,6 +920,8 @@ module.exports = {
   templateTerminalCommands,
   templateBodyScope,
   expandedArtifactsForCommand,
+  shouldAssertRecipeAttemptSelected,
+  shouldEnforceRecipeContract,
   resolveWorkerTerminalArtifactPath,
   deterministicChecks,
 };

@@ -477,13 +477,20 @@ test('materializeInheritedContext inherits a task recipe library alongside recip
   assert.equal(ac2Seeded, '{"id":"ac2"}');
 });
 
-test('materializeInheritedContext carries inherited evidence package as latest-valid recipe run', async () => {
+test('materializeInheritedContext carries legacy top-level evidence package as latest-valid recipe run', async () => {
   const baseDir = await mkdtemp(path.join(os.tmpdir(), 'family-context-evidence-package-'));
   const parentTaskDir = path.join(baseDir, 'parent');
   const currentTaskDir = path.join(baseDir, 'current');
 
   await writeTaskArtifact(parentTaskDir, 'TASK.md', '# Parent task');
   await writeTaskArtifact(parentTaskDir, 'artifacts/recipe.json', '{"id":"recipe"}');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/summary.json', '{"status":"pass"}');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/trace.json', '[]');
+  await writeTaskArtifact(
+    parentTaskDir,
+    'artifacts/artifact-manifest.json',
+    JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] }),
+  );
   await writeTaskArtifact(
     parentTaskDir,
     'artifacts/recipe-resolution.json',
@@ -562,6 +569,11 @@ test('materializeInheritedContext carries inherited evidence package as latest-v
   const packageRoot = path.join(currentTaskDir, 'artifacts/recipe-runs/inherited-parent-evidence');
   assert.equal(await readFile(path.join(packageRoot, 'recipe.json'), 'utf-8'), '{"id":"recipe"}');
   assert.equal(
+    await readFile(path.join(packageRoot, 'summary.json'), 'utf-8'),
+    '{"status":"pass"}',
+  );
+  assert.equal(await readFile(path.join(packageRoot, 'trace.json'), 'utf-8'), '[]');
+  assert.equal(
     await readFile(path.join(packageRoot, 'evidence-manifest.json'), 'utf-8'),
     await readFile(path.join(parentTaskDir, 'artifacts/evidence-manifest.json'), 'utf-8'),
   );
@@ -578,6 +590,301 @@ test('materializeInheritedContext carries inherited evidence package as latest-v
       'utf-8',
     ),
     '{"id":"wallet.ready"}',
+  );
+});
+
+test('materializeInheritedContext copies modern recipe-runs package via latest-valid-recipe-run pointer', async () => {
+  const baseDir = await mkdtemp(path.join(os.tmpdir(), 'family-context-modern-package-'));
+  const parentTaskDir = path.join(baseDir, 'parent');
+  const currentTaskDir = path.join(baseDir, 'current');
+  const runDir = 'artifacts/recipe-runs/attempt-uuid-42';
+  const depHash = 'c'.repeat(64);
+
+  await writeTaskArtifact(parentTaskDir, 'TASK.md', '# Parent task');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe.json', '{"id":"modern-recipe"}');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe-quality.json', '{"version":1}');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe-coverage.md', '# Coverage');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/learnings.md', '- Parent learning');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe-shape-catalog.json', '{"shapes":[]}');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/harness-provenance.json', '{"harness":"v1"}');
+  await writeTaskArtifact(
+    parentTaskDir,
+    'artifacts/latest-valid-recipe-run.json',
+    JSON.stringify({
+      version: 1,
+      runId: 'attempt-uuid-42',
+      relativeArtifactRoot: 'recipe-runs/attempt-uuid-42',
+      updatedAt: '2026-06-01T00:00:00.000Z',
+    }),
+  );
+  await writeTaskArtifact(parentTaskDir, `${runDir}/recipe.json`, '{"id":"modern-recipe"}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/summary.json`, '{"status":"pass"}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/trace.json`, '[{"nodeId":"done","ok":true}]');
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/artifact-manifest.json`,
+    JSON.stringify({
+      version: 1,
+      runStatus: 'pass',
+      artifacts: [
+        { path: 'media/clip.mp4', type: 'video', timelinePath: 'media/clip.mp4.timeline.json' },
+        { path: 'stills/check.png', type: 'screenshot' },
+      ],
+    }),
+  );
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/recipe-resolution.json`,
+    JSON.stringify({
+      schema_version: 1,
+      root: { ref: 'root', digest: `sha256:${'a'.repeat(64)}` },
+      dependencies: [
+        {
+          ref: 'shared.open',
+          source: 'team',
+          file: 'recipes/shared/open.recipe.json',
+          digest: `sha256:${depHash}`,
+          artifact: `resolved-recipes/${depHash}.recipe.json`,
+        },
+      ],
+      edges: [{ from: 'root', to: 'shared.open' }],
+    }),
+  );
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/resolved-recipes/${depHash}.recipe.json`,
+    '{"id":"shared.open"}',
+  );
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/evidence-manifest.json`,
+    JSON.stringify({
+      version: 1,
+      standalone: [{ label: 'After', file: 'stills/check.png' }],
+    }),
+  );
+  await writeTaskArtifact(parentTaskDir, `${runDir}/acceptance-status.json`, '{"schemaVersion":2}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/execution-provenance.json`, '{"ok":true}');
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/product-provenance.json`,
+    '{"git_ref":"abc1234"}',
+  );
+  await writeTaskArtifact(parentTaskDir, `${runDir}/recipe-invocation.json`, '{"invoked":true}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/diagnostics.json`, '{"logs":[]}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/diagnostics-app-log.txt`, 'app log line');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/observer-artifacts.json`, '[]');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/media/clip.mp4`, 'video-bytes');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/media/clip.mp4.timeline.json`, '{"version":1}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/stills/check.png`, 'png-bytes');
+
+  const parent = makeRun({
+    id: 'parent-modern',
+    flowType: 'fix-bug',
+    familyId: 'family-modern',
+    ticketOrPr: 'PROJ-2000',
+    taskFile: path.join(parentTaskDir, 'TASK.md'),
+  });
+  const current = makeRun({
+    id: 'current-modern-pr-complete',
+    flowType: 'pr-complete',
+    familyId: parent.familyId,
+    parentRunId: parent.id,
+    familyRootTicketOrPr: parent.ticketOrPr,
+    ticketOrPr: 'example-org/example-mobile#99',
+    taskFile: null,
+  });
+
+  const manifest = await materializeInheritedContext(current, currentTaskDir, [parent, current]);
+  const packageEntry = manifest?.inheritedArtifacts.find(
+    (entry) => entry.artifact === 'evidence-package',
+  );
+  assert.equal(packageEntry?.status, 'resolved');
+  assert.equal(packageEntry?.resolutionTier, 'parent-run-artifact');
+  assert.equal(packageEntry?.seededPath, 'recipe-runs/inherited-parent-modern');
+
+  const pointer = JSON.parse(
+    await readFile(path.join(currentTaskDir, 'artifacts/latest-valid-recipe-run.json'), 'utf-8'),
+  ) as { runId: string; relativeArtifactRoot: string; source: string; sourceRunId: string };
+  assert.equal(pointer.runId, 'inherited-parent-modern');
+  assert.equal(pointer.relativeArtifactRoot, 'recipe-runs/inherited-parent-modern');
+  assert.equal(pointer.source, 'inherited-family-package');
+  assert.equal(pointer.sourceRunId, parent.id);
+
+  const packageRoot = path.join(currentTaskDir, 'artifacts/recipe-runs/inherited-parent-modern');
+  assert.equal(
+    await readFile(path.join(packageRoot, 'recipe.json'), 'utf-8'),
+    '{"id":"modern-recipe"}',
+  );
+  assert.equal(
+    await readFile(path.join(packageRoot, 'summary.json'), 'utf-8'),
+    '{"status":"pass"}',
+  );
+  assert.equal(
+    await readFile(path.join(packageRoot, 'trace.json'), 'utf-8'),
+    '[{"nodeId":"done","ok":true}]',
+  );
+  assert.match(
+    await readFile(path.join(packageRoot, 'artifact-manifest.json'), 'utf-8'),
+    /clip\.mp4/,
+  );
+  assert.match(
+    await readFile(path.join(packageRoot, 'recipe-resolution.json'), 'utf-8'),
+    /shared\.open/,
+  );
+  assert.equal(
+    await readFile(path.join(packageRoot, `resolved-recipes/${depHash}.recipe.json`), 'utf-8'),
+    '{"id":"shared.open"}',
+  );
+  assert.equal(await readFile(path.join(packageRoot, 'media/clip.mp4'), 'utf-8'), 'video-bytes');
+  assert.equal(
+    await readFile(path.join(packageRoot, 'media/clip.mp4.timeline.json'), 'utf-8'),
+    '{"version":1}',
+  );
+  assert.equal(await readFile(path.join(packageRoot, 'stills/check.png'), 'utf-8'), 'png-bytes');
+  assert.equal(
+    await readFile(path.join(packageRoot, 'acceptance-status.json'), 'utf-8'),
+    '{"schemaVersion":2}',
+  );
+  assert.equal(
+    await readFile(path.join(packageRoot, 'product-provenance.json'), 'utf-8'),
+    '{"git_ref":"abc1234"}',
+  );
+  assert.equal(
+    await readFile(path.join(packageRoot, 'diagnostics-app-log.txt'), 'utf-8'),
+    'app log line',
+  );
+  // Companion task-level files copied from parent/artifacts/ when not in sourcePackageRoot
+  assert.equal(
+    await readFile(path.join(packageRoot, 'recipe-quality.json'), 'utf-8'),
+    '{"version":1}',
+  );
+  assert.equal(await readFile(path.join(packageRoot, 'recipe-coverage.md'), 'utf-8'), '# Coverage');
+  assert.equal(
+    await readFile(path.join(packageRoot, 'learnings.md'), 'utf-8'),
+    '- Parent learning',
+  );
+  assert.equal(
+    await readFile(path.join(currentTaskDir, 'inputs/inherited/evidence-manifest.json'), 'utf-8'),
+    await readFile(path.join(parentTaskDir, `${runDir}/evidence-manifest.json`), 'utf-8'),
+  );
+});
+
+test('materializeInheritedContext does not write latest-valid-recipe-run for incomplete parent package', async () => {
+  const baseDir = await mkdtemp(path.join(os.tmpdir(), 'family-context-incomplete-package-'));
+  const parentTaskDir = path.join(baseDir, 'parent');
+  const currentTaskDir = path.join(baseDir, 'current');
+
+  // Parent has evidence-manifest.json and recipe.json, but is missing summary.json, trace.json, artifact-manifest.json.
+  await writeTaskArtifact(parentTaskDir, 'TASK.md', '# Parent task');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe.json', '{"id":"partial"}');
+  await writeTaskArtifact(
+    parentTaskDir,
+    'artifacts/evidence-manifest.json',
+    JSON.stringify({ version: 1, standalone: [] }),
+  );
+
+  const parent = makeRun({
+    id: 'parent-incomplete',
+    flowType: 'dev',
+    familyId: 'family-incomplete',
+    ticketOrPr: 'PROJ-2001',
+    taskFile: path.join(parentTaskDir, 'TASK.md'),
+  });
+  const current = makeRun({
+    id: 'current-incomplete-pr-complete',
+    flowType: 'pr-complete',
+    familyId: parent.familyId,
+    parentRunId: parent.id,
+    familyRootTicketOrPr: parent.ticketOrPr,
+    ticketOrPr: 'example-org/example-mobile#100',
+    taskFile: null,
+  });
+
+  const manifest = await materializeInheritedContext(current, currentTaskDir, [parent, current]);
+  const packageEntry = manifest?.inheritedArtifacts.find(
+    (entry) => entry.artifact === 'evidence-package',
+  );
+  assert.equal(packageEntry?.status, 'missing');
+  await assert.rejects(
+    readFile(path.join(currentTaskDir, 'artifacts/latest-valid-recipe-run.json'), 'utf-8'),
+    { code: 'ENOENT' },
+  );
+  await assert.rejects(
+    stat(path.join(currentTaskDir, 'artifacts/recipe-runs/inherited-parent-incomplete')),
+    { code: 'ENOENT' },
+  );
+});
+
+test('materializeInheritedContext is idempotent across repeated runs on the same task directory', async () => {
+  const baseDir = await mkdtemp(path.join(os.tmpdir(), 'family-context-idempotent-'));
+  const parentTaskDir = path.join(baseDir, 'parent');
+  const currentTaskDir = path.join(baseDir, 'current');
+  const runDir = 'artifacts/recipe-runs/attempt-idem';
+
+  await writeTaskArtifact(parentTaskDir, 'TASK.md', '# Parent task');
+  await writeTaskArtifact(parentTaskDir, 'artifacts/recipe.json', '{"id":"idem"}');
+  await writeTaskArtifact(
+    parentTaskDir,
+    'artifacts/latest-valid-recipe-run.json',
+    JSON.stringify({
+      version: 1,
+      runId: 'attempt-idem',
+      relativeArtifactRoot: 'recipe-runs/attempt-idem',
+      updatedAt: '2026-06-01T00:00:00.000Z',
+    }),
+  );
+  await writeTaskArtifact(parentTaskDir, `${runDir}/recipe.json`, '{"id":"idem"}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/summary.json`, '{"status":"pass"}');
+  await writeTaskArtifact(parentTaskDir, `${runDir}/trace.json`, '[]');
+  await writeTaskArtifact(
+    parentTaskDir,
+    `${runDir}/artifact-manifest.json`,
+    JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] }),
+  );
+
+  const parent = makeRun({
+    id: 'parent-idem',
+    flowType: 'fix-bug',
+    familyId: 'family-idem',
+    ticketOrPr: 'PROJ-2002',
+    taskFile: path.join(parentTaskDir, 'TASK.md'),
+  });
+  // Point current.taskFile at currentTaskDir itself (same shape as a retried or re-prepared run).
+  await writeTaskArtifact(currentTaskDir, 'TASK.md', '# Current task');
+  const current = makeRun({
+    id: 'current-idem',
+    flowType: 'pr-complete',
+    familyId: parent.familyId,
+    parentRunId: parent.id,
+    familyRootTicketOrPr: parent.ticketOrPr,
+    ticketOrPr: 'example-org/example-mobile#101',
+    taskFile: path.join(currentTaskDir, 'TASK.md'),
+  });
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    const manifest = await materializeInheritedContext(current, currentTaskDir, [parent, current]);
+    const pkg = manifest?.inheritedArtifacts.find((entry) => entry.artifact === 'evidence-package');
+    assert.equal(pkg?.status, 'resolved');
+    assert.equal(pkg?.sourceRunId, parent.id);
+    assert.equal(pkg?.seededPath, 'recipe-runs/inherited-parent-idem');
+  }
+
+  const pointer = JSON.parse(
+    await readFile(path.join(currentTaskDir, 'artifacts/latest-valid-recipe-run.json'), 'utf-8'),
+  ) as { runId: string; sourceRunId: string };
+  assert.equal(pointer.runId, 'inherited-parent-idem');
+  assert.equal(pointer.sourceRunId, parent.id);
+  assert.equal(
+    await readFile(
+      path.join(currentTaskDir, 'artifacts/recipe-runs/inherited-parent-idem/summary.json'),
+      'utf-8',
+    ),
+    '{"status":"pass"}',
+  );
+  await assert.rejects(
+    stat(path.join(currentTaskDir, 'artifacts/recipe-runs/inherited-current-idem')),
+    { code: 'ENOENT' },
   );
 });
 
