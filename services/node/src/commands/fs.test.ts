@@ -358,3 +358,69 @@ test('fsReadFiles refuses more files than one request may name', async () => {
   await assert.rejects(fsReadFiles({ files }), /at most 64 files/);
   assert.equal((await fsReadFiles({ files: files.slice(1) })).files.length, 64);
 });
+
+test('dispatchNodeFsMediaRead forwards noSymlinks for fs.stat and fs.readChunk', async (t) => {
+  const { dispatchNodeFsMediaRead } = await import('./fs.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'farmslot-node-media-root-'));
+  const outside = await mkdtemp(path.join(tmpdir(), 'farmslot-node-media-out-'));
+  t.after(() =>
+    Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(outside, { recursive: true, force: true }),
+    ]),
+  );
+
+  await writeFile(path.join(root, 'clip.wav'), Buffer.from('RIFF1234'));
+  await writeFile(path.join(outside, 'secret.wav'), Buffer.from('SECRET!!'));
+  await symlink(outside, path.join(root, 'pics'));
+
+  const reqStr = (obj: Record<string, unknown>, key: string): string => {
+    if (typeof obj[key] !== 'string') throw new Error(`Missing ${key}`);
+    return obj[key] as string;
+  };
+  const reqNum = (obj: Record<string, unknown>, key: string): number => {
+    if (typeof obj[key] !== 'number') throw new Error(`Missing ${key}`);
+    return obj[key] as number;
+  };
+
+  // Regular file succeeds with noSymlinks: true
+  const okStat = (await dispatchNodeFsMediaRead(
+    'fs.stat',
+    { root, relPath: 'clip.wav', noSymlinks: true },
+    reqStr,
+    reqNum,
+  )) as { size: number; isFile: boolean };
+  assert.equal(okStat.isFile, true);
+  assert.equal(okStat.size, 8);
+
+  const okChunk = (await dispatchNodeFsMediaRead(
+    'fs.readChunk',
+    { root, relPath: 'clip.wav', offset: 0, length: 4, noSymlinks: true },
+    reqStr,
+    reqNum,
+  )) as { content: string; bytesRead: number };
+  assert.equal(okChunk.bytesRead, 4);
+  assert.equal(Buffer.from(okChunk.content, 'base64').toString('utf8'), 'RIFF');
+
+  // Intermediate directory symlink is rejected with EACCES when noSymlinks: true
+  await assert.rejects(
+    () =>
+      dispatchNodeFsMediaRead(
+        'fs.stat',
+        { root, relPath: 'pics/secret.wav', noSymlinks: true },
+        reqStr,
+        reqNum,
+      ),
+    (error: NodeJS.ErrnoException) => error.code === 'EACCES',
+  );
+  await assert.rejects(
+    () =>
+      dispatchNodeFsMediaRead(
+        'fs.readChunk',
+        { root, relPath: 'pics/secret.wav', offset: 0, length: 4, noSymlinks: true },
+        reqStr,
+        reqNum,
+      ),
+    (error: NodeJS.ErrnoException) => error.code === 'EACCES',
+  );
+});

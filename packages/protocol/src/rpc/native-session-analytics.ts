@@ -66,6 +66,10 @@ export interface NativeSessionSubagentMetric {
   elapsedMs?: number;
   tokens?: number;
   costUsd?: number;
+  /** Optional subagent model identifier when supplied by tool input or output. */
+  model?: string;
+  /** Optional bounded task/prompt description preview for live inspection. */
+  description?: string;
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   type NativeChatAttachmentRef,
   type NativeSessionCreateParams,
   type NativeSessionInfo,
+  normalizeNativeSessionName,
 } from '@farmslot/protocol';
 import { nativeImplementPrompt, nativeImplementSession } from '@farmslot/protocol/client-cache';
 
@@ -14,6 +15,21 @@ import { type DraftNativeAttachment, uploadNativeAttachment } from '../native-at
 import { applyMessageContextPrefix, isLaunchReady } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
 import type { LocalCommand } from './native-session-view-types.js';
+
+function validateLaunchSessionName(
+  host: NativeSessionViewState,
+  resume: NativeSessionInfo | undefined,
+): boolean {
+  if (resume || host.fixedTarget) return true;
+  const rawName = (host.sessionName ?? '').trim();
+  if (!rawName) return true;
+  const validated = normalizeNativeSessionName(rawName);
+  if (!validated.ok) {
+    host.error = validated.error;
+    return false;
+  }
+  return true;
+}
 
 function canStartCreate(
   host: NativeSessionViewState,
@@ -52,7 +68,7 @@ function canStartCreate(
     host.error = target.unavailableReason;
     return false;
   }
-  return true;
+  return validateLaunchSessionName(host, resume);
 }
 
 function buildCreateSessionParams(
@@ -73,6 +89,7 @@ function buildCreateSessionParams(
         : {}),
     };
   }
+  const trimmedName = !host.fixedTarget ? (host.sessionName ?? '').trim() : '';
   return {
     executionNodeId: host.executionNodeId,
     runner: host.runner,
@@ -81,6 +98,7 @@ function buildCreateSessionParams(
     mode: host.mode,
     approvalMode: host.approvalMode,
     cwd: host.cwd,
+    ...(trimmedName ? { name: trimmedName } : {}),
     ...(host.profile
       ? { profileId: host.profile.id, accountContextId: host.profile.accountContextId }
       : {}),
@@ -250,6 +268,7 @@ export async function createNativeSession(
     }
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
+    host.sessionName = '';
     revision = host.revision;
     host.session = result.session;
     host.busy = true;

@@ -1,0 +1,3 @@
+- Add raster image, XSS-safe SVG (`Preview | Source`), and byte-range-seekable audio/video previews with transparency canvas, zoom, and playback speed controls to the Native Workspace drawer, while deduplicating workspace error banners and preventing right-side action clipping.
+- Add live active-subagents strip above the native session composer plus a pulsing header subagents pill and detail popover.
+- Add optional `Session name` input on standalone native session launch and inline rename editing in the native session header.

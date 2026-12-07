@@ -118,8 +118,10 @@ import type { NativeInteractiveCardSubmitDetail } from './native-interactive-car
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
+import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
+import { nativeSubagentsStyles } from './native-subagents-ui.js';
 
 export type { NativeSessionFixture } from './native-session-view/native-session-view-types.js';
 
@@ -131,6 +133,8 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionCompactStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
+    nativeSessionRenameStyles,
+    nativeSubagentsStyles,
   ];
 
   private readonly fullscreenChanged = () => {

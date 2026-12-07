@@ -383,3 +383,85 @@ test('bounds stored subagents to 24 and folds deltas onto cumulative accumulator
   assert.equal(formatSessionAnalyticsPillLabel(contextFill, derived), '42% · $0.15');
   assert.equal(formatSessionAnalyticsPillLabel(null, derived), '33k · $0.15');
 });
+
+test('extracts role, prompt preview, and model for invoke_subagent and Agent calls', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'tool.started', {
+      nativeId: 'sa-pascal',
+      at: '2026-12-07T00:00:10.000Z',
+      tool: {
+        name: 'invoke_subagent',
+        input: {
+          TypeName: 'research',
+          Role: 'Codebase Researcher',
+          Model: 'flash',
+          Prompt: 'Inspect workspace media rendering and range streaming endpoints.',
+        },
+      },
+    }),
+    ev(2, 'tool.started', {
+      nativeId: 'sa-inherit',
+      at: '2026-12-07T00:00:12.000Z',
+      tool: {
+        name: 'invoke_subagent',
+        input: {
+          TypeName: 'image-generator',
+          Role: 'Image Generator',
+          Model: 'inherit',
+          Prompt: 'Generate a crisp monochrome icon.',
+        },
+      },
+    }),
+    ev(3, 'tool.completed', {
+      nativeId: 'sa-pascal',
+      at: '2026-12-07T00:00:28.000Z',
+      tool: { name: 'invoke_subagent', status: 'completed' },
+    }),
+  ];
+
+  const analytics = deriveNativeSessionAnalytics({ session: baseSession, events });
+  assert.equal(analytics.subagentCount, 2);
+  assert.equal(analytics.subagents.length, 2);
+
+  const first = analytics.subagents[0]!;
+  assert.equal(first.label, 'Codebase Researcher');
+  assert.equal(first.status, 'completed');
+  assert.equal(first.model, 'flash');
+  assert.equal(
+    first.description,
+    'Inspect workspace media rendering and range streaming endpoints.',
+  );
+  assert.equal(first.elapsedMs, 18_000);
+
+  const second = analytics.subagents[1]!;
+  assert.equal(second.label, 'Image Generator');
+  assert.equal(second.status, 'running');
+  assert.equal(second.model, undefined);
+  assert.equal(second.description, 'Generate a crisp monochrome icon.');
+
+  // Interrupting a turn settles orphaned running subagents as failed so UI pills never stick forever,
+  // while leaving subagents from another generation untouched.
+  const interrupted = deriveNativeSessionAnalytics({
+    session: baseSession,
+    events: [
+      ...events,
+      ev(4, 'tool.started', {
+        nativeId: 'sa-other-gen',
+        at: '2026-12-07T00:00:15.000Z',
+        generation: 'gen-2',
+        tool: {
+          name: 'invoke_subagent',
+          input: { Role: 'Other Gen Worker' },
+        },
+      }),
+      ev(5, 'turn.completed', {
+        at: '2026-12-07T00:00:32.000Z',
+        generation: 'gen-1',
+        status: 'interrupted',
+      }),
+    ],
+  });
+  assert.equal(interrupted.subagents[1]?.status, 'failed');
+  assert.equal(interrupted.subagents[1]?.elapsedMs, 20_000);
+  assert.equal(interrupted.subagents[2]?.status, 'running');
+});

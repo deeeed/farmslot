@@ -324,3 +324,191 @@ test('background live refresh during an uncached file open does not drop the fil
   assert.equal(view.loading, false);
   assert.equal(Reflect.get(view, 'source')?.content, 'export const live = 1;');
 });
+
+test('renders raster images on checkerboard canvas, never raw base64, and supports SVG Preview/Source toggle', () => {
+  const view = makeWorkspace(async () => ({ files: [] }));
+
+  // Inline base64 PNG preview
+  Object.assign(view, {
+    tab: 'files',
+    selected: 'assets/logo.png',
+    display: 'source',
+    source: {
+      path: 'assets/logo.png',
+      content: 'iVBORw0KGgo=',
+      encoding: 'base64',
+      mimeType: 'image/png',
+      mediaKind: 'image',
+      sizeBytes: 2048,
+      truncated: false,
+      totalLines: 0,
+    },
+    mediaDimensions: { width: 512, height: 256 },
+  });
+  const pngInitial = litText(view.render());
+  assert.match(pngInitial, /data-testid="workspace-image-preview"/);
+  assert.match(pngInitial, /data:image\/png;base64,iVBORw0KGgo=/);
+  assert.match(pngInitial, /image\/png/);
+  assert.match(pngInitial, /2\.0 KB/);
+  assert.match(pngInitial, /data-testid=workspace-media-bg-checker/);
+  assert.match(pngInitial, /data-testid="workspace-media-zoom-fit"/);
+  assert.doesNotMatch(pngInitial, /<pierre-file-view/);
+
+  Reflect.get(view, 'getMediaState').call(view).dimensions = { width: 512, height: 256 };
+  assert.match(litText(view.render()), /512 × 256/);
+
+  // SVG defaults to XSS-safe <img src="data:image/svg+xml;base64,..."> preview and toggles to Source
+  Object.assign(view, {
+    selected: 'assets/icon.svg',
+    display: 'source',
+    svgView: 'preview',
+    source: {
+      path: 'assets/icon.svg',
+      content: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>',
+      encoding: 'utf8',
+      mimeType: 'image/svg+xml',
+      mediaKind: 'svg',
+      sizeBytes: 60,
+      truncated: false,
+      totalLines: 1,
+    },
+  });
+  const svgPreview = litText(view.render());
+  assert.match(svgPreview, /data-testid="workspace-svg-preview"/);
+  assert.match(svgPreview, /data-testid="workspace-svg-source"/);
+  assert.match(svgPreview, /data:image\/svg\+xml;base64,/);
+  assert.doesNotMatch(svgPreview, /<pierre-file-view/);
+
+  Object.assign(view, { svgView: 'source' });
+  const svgSource = litText(view.render());
+  assert.match(svgSource, /<pierre-file-view/);
+  assert.doesNotMatch(svgSource, /data-testid="workspace-image-preview"/);
+});
+
+test('renders audio and video players with playback rate selector and media metadata', () => {
+  const view = makeWorkspace(async () => ({ files: [] }));
+
+  Object.assign(view, {
+    tab: 'files',
+    selected: 'recordings/memo.wav',
+    display: 'source',
+    source: {
+      path: 'recordings/memo.wav',
+      content: '',
+      mimeType: 'audio/wav',
+      mediaKind: 'audio',
+      sizeBytes: 5_242_880,
+      truncated: false,
+      totalLines: 0,
+    },
+    mediaDuration: 83,
+    mediaRate: 1.25,
+  });
+  const audioText = litText(view.render());
+  assert.match(audioText, /data-testid=workspace-audio-player/);
+  assert.match(audioText, /<audio/);
+  assert.match(audioText, /\/api\/native-workspace-file\?/);
+  assert.match(audioText, /audio\/wav/);
+  assert.match(audioText, /5\.0 MB/);
+  assert.match(audioText, /data-testid=workspace-media-rate-1\.25/);
+  assert.doesNotMatch(audioText, /<pierre-file-view/);
+
+  // Once loadedmetadata fires, duration renders cleanly
+  Reflect.get(view, 'getMediaState').call(view).duration = 83;
+  assert.match(litText(view.render()), /1:23/);
+
+  Object.assign(view, {
+    selected: 'recordings/demo.mp4',
+    source: {
+      path: 'recordings/demo.mp4',
+      content: '',
+      mimeType: 'video/mp4',
+      mediaKind: 'video',
+      sizeBytes: 10_485_760,
+      truncated: false,
+      totalLines: 0,
+    },
+  });
+  Reflect.get(view, 'getMediaState').call(view).rate = 1.5;
+  const videoInitial = litText(view.render());
+  assert.match(videoInitial, /data-testid=workspace-video-player/);
+  assert.match(videoInitial, /<video/);
+  assert.match(videoInitial, /video\/mp4/);
+  assert.match(videoInitial, /data-testid=workspace-media-rate-1\.5/);
+
+  // Once video loadedmetadata fires, resolution and duration render cleanly
+  const media = Reflect.get(view, 'getMediaState').call(view);
+  media.dimensions = { width: 1920, height: 1080 };
+  media.duration = 125;
+  const videoText = litText(view.render());
+  assert.match(videoText, /1920 × 1080/);
+  assert.match(videoText, /2:05/);
+});
+
+test('deduplicates workspace read error so it renders once in alert banner and never in status bar', () => {
+  const view = makeWorkspace(async () => ({ files: [] }));
+  Object.assign(view, {
+    error: 'Binary files cannot be displayed',
+    reads: {
+      clear() {},
+      releaseMethods() {},
+      status: 'Binary files cannot be displayed',
+      error: 'Binary files cannot be displayed',
+      retry: async () => undefined,
+      read: async () => undefined,
+    },
+  });
+  const rendered = litText(view.render());
+  const matches = rendered.match(/Binary files cannot be displayed/g) ?? [];
+  assert.equal(matches.length, 1, 'error message must render only once');
+  assert.match(rendered, /class="error" role="alert"/);
+  assert.doesNotMatch(rendered, /class="ws-scope" role="status"/);
+});
+
+test('waits for signed mediaGrant instead of rendering unauthenticated media src when auth token is active', async () => {
+  const { GATEWAY_TOKEN_STORAGE_KEY } = await import('../../gateway-url.js');
+  const prevStorage = globalThis.localStorage;
+  const store = new Map<string, string>([
+    [GATEWAY_TOKEN_STORAGE_KEY, 'fsa_test-person-session-token'],
+  ]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    },
+    configurable: true,
+  });
+  try {
+    const view = makeWorkspace(async () => ({ files: [] }));
+    Object.assign(view, {
+      tab: 'files',
+      selected: 'recordings/memo.wav',
+      display: 'source',
+      mediaUrl: '',
+      source: {
+        path: 'recordings/memo.wav',
+        content: '',
+        mimeType: 'audio/wav',
+        mediaKind: 'audio',
+        sizeBytes: 1024,
+        truncated: false,
+        totalLines: 0,
+      },
+    });
+    const pending = litText(view.render());
+    assert.match(pending, /Loading audio…/);
+    assert.doesNotMatch(pending, /<audio/);
+
+    Reflect.get(view, 'getMediaState').call(view).url =
+      '/api/native-workspace-file?sessionId=session-1&path=recordings%2Fmemo.wav&mediaGrant=signed';
+    const ready = litText(view.render());
+    assert.match(ready, /<audio/);
+    assert.match(ready, /mediaGrant=signed/);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: prevStorage,
+      configurable: true,
+    });
+  }
+});

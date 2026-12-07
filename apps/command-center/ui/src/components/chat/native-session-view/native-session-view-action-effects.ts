@@ -3,7 +3,9 @@ import {
   type NativeApprovalMode,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  type NativeSessionRenameResult,
   type NativeSessionResponse,
+  normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
 import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
@@ -143,6 +145,83 @@ export async function dispatchCompactPrompt(host: NativeSessionViewState): Promi
       supportsNativeCompaction: Boolean(host.session.capabilities.contextCompaction),
     }),
   );
+}
+
+export function startSessionRename(host: NativeSessionViewState): void {
+  const session = host.session;
+  if (!session || host.worker || host.fixedTarget || session.workerManaged) return;
+  host.renameDraft = session.name ?? '';
+  host.renameError = '';
+  host.renameOpen = true;
+  void host.updateComplete?.then(() => {
+    const input = host.renderRoot?.querySelector<HTMLInputElement>(
+      '[data-testid="native-session-rename-input"]',
+    );
+    input?.focus();
+    input?.select();
+  });
+}
+
+export function cancelSessionRename(host: NativeSessionViewState): void {
+  host.renameOpen = false;
+  host.renameDraft = '';
+  host.renameError = '';
+  host.renameSaving = false;
+}
+
+export async function saveSessionRename(host: NativeSessionViewState): Promise<void> {
+  const session = host.session;
+  if (!session || host.worker || host.fixedTarget || session.workerManaged || host.renameSaving) {
+    return;
+  }
+  const raw = host.renameDraft;
+  const trimmed = raw.trim();
+  const payloadName: string | null = trimmed ? trimmed : null;
+  if (payloadName !== null) {
+    const validated = normalizeNativeSessionName(payloadName);
+    if (!validated.ok) {
+      host.renameError = validated.error;
+      return;
+    }
+  }
+  const revision = host.revision;
+  host.renameSaving = true;
+  host.renameError = '';
+  try {
+    const result = await host.api.request<NativeSessionRenameResult>(
+      Methods.NATIVE_SESSION_RENAME,
+      {
+        sessionId: session.id,
+        executionNodeId: session.executionNodeId,
+        name: payloadName,
+      },
+    );
+    if (revision !== host.revision) return;
+    const renamed = result.session;
+    host.session = renamed;
+    host.sessions = host.sessions.map((item) =>
+      item.id === renamed.id && item.executionNodeId === renamed.executionNodeId ? renamed : item,
+    );
+    if (
+      host.historyObservation.data?.session.id === renamed.id &&
+      host.historyObservation.data.session.executionNodeId === renamed.executionNodeId
+    ) {
+      host.historyObservation = {
+        ...host.historyObservation,
+        data: { ...host.historyObservation.data, session: renamed },
+      };
+    }
+    host.renameOpen = false;
+    host.renameDraft = '';
+    host.renameError = '';
+    void host.refreshSessions();
+  } catch (error) {
+    if (revision === host.revision) {
+      host.renameError = error instanceof Error ? error.message : String(error);
+    }
+  } finally {
+    if (revision === host.revision) host.renameSaving = false;
+  }
 }
 
 export function isResponseDisabled(

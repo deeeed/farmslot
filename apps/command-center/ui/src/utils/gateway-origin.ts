@@ -143,6 +143,34 @@ export function gatewayHttpFetch(
   });
 }
 
+/** Mint a short-lived signed playback URL for header-incapable media tags (`<img>`/`<audio>`/`<video>`). */
+export async function mintGatewayMediaGrantUrl(
+  url: string,
+  signal: AbortSignal,
+  grantParam = 'mediaGrant',
+): Promise<string> {
+  const origin = gatewayHttpOrigin();
+  const endpoint = new URL(url, origin);
+  endpoint.searchParams.delete('token');
+  endpoint.searchParams.delete('password');
+  const response = await gatewayHttpFetch(endpoint.toString(), { method: 'POST', signal });
+  if (!response.ok) {
+    throw new Error(`Could not authorize workspace media (${response.status}).`);
+  }
+  const grant = (await response.json()) as { url?: string };
+  signal.throwIfAborted();
+  if (!grant.url) throw new Error('Gateway returned an invalid workspace media grant.');
+  const playback = new URL(grant.url, endpoint);
+  if (
+    playback.origin !== endpoint.origin ||
+    playback.pathname !== endpoint.pathname ||
+    !playback.searchParams.has(grantParam)
+  ) {
+    throw new Error('Gateway returned an invalid workspace media URL.');
+  }
+  return sameOriginGatewayHttpUrl(playback.toString());
+}
+
 function absoluteGatewayUrl(pathOrUrl: string, gatewayOrigin: string): URL {
   return pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')
     ? new URL(pathOrUrl)
