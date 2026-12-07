@@ -247,16 +247,17 @@ function sendPlain(res: ServerResponse, status: number, message: string): void {
 function sendDropViewerShell(
   req: IncomingMessage,
   res: ServerResponse,
-  drop: DropArtifactRecord,
+  drop: DropItem,
   bytes: Buffer,
   namespace: DropRouteNamespace,
   grants: DropArtifactGrants,
 ): void {
-  const contentToken = grants.issueToken(drop.id, drop.artifact.sha256, 'content');
+  const artifact = drop.artifact!;
+  const contentToken = grants.issueToken(drop.id, artifact.sha256, 'content');
   const grantParam = namespace === 'clips' ? CLIP_GRANT_PARAM : DROP_GRANT_PARAM;
   const contentSrc = `/api/${namespace}/${encodeURIComponent(drop.id)}/content?${grantParam}=${encodeURIComponent(contentToken)}`;
   const markdownText =
-    drop.artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
+    artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
   const htmlBytes = Buffer.from(renderViewerHtml(drop, contentSrc, markdownText), 'utf8');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
