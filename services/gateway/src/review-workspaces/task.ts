@@ -542,7 +542,7 @@ async function materializeSkillReviewBundle(
     skill.install.installedName,
     'scripts/review-task.mjs',
   );
-  const step = `Run the ${skill.name} review skill in ${shellQuote(folder)}: follow ${shellQuote(path.posix.join(folder, 'TASK.md'))} and its CHECKLIST.md, mark each row with ${shellQuote(path.posix.join(folder, 'mark'))} <n>, and finish with cd ${shellQuote(run.reviewWorkspace.checkoutPath)} && node ${shellQuote(script)} finish ${shellQuote(folder)}. Nothing is posted.`;
+  const step = `Run the ${skill.name} review skill in ${shellQuote(folder)} (the round is already started; do not re-run mark start): follow ${shellQuote(path.posix.join(folder, 'TASK.md'))} and its CHECKLIST.md, mark each row with ${shellQuote(path.posix.join(folder, 'mark'))} <n>, and finish with cd ${shellQuote(run.reviewWorkspace.checkoutPath)} && node ${shellQuote(script)} finish ${shellQuote(folder)}. Nothing is posted.`;
   const prompt = `Read ${shellQuote(path.posix.join(taskDir, 'TASK.md'))} for the PR facts. ${step} Review source read-only. Native idle is not task completion.`;
   const reviewReferences = reviewReferenceCheckouts(project, run.reviewWorkspace);
   const taskMarkdown = [

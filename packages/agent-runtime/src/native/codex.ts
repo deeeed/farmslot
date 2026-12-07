@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { promisify } from 'node:util';
 
 import type {
@@ -20,15 +19,11 @@ import {
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import { buildCodexTurnInput } from './attachment-delivery.js';
-import { modelQuestionsOffByRunner } from './model-questions.js';
+import { buildCodexAppServerArgs } from './codex-args.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 import { validateNativeWorkerFilesystemPolicy } from './worker-launch.js';
-
-const { codexWorkspaceTrustConfig } = createRequire(import.meta.url)(
-  '../../scripts/workspace-trust.cjs',
-) as { codexWorkspaceTrustConfig(cwd: string, trust: 'trusted' | 'untrusted'): string };
 
 const READ_ONLY_PROFILE = 'farmslot-read-only-source';
 /**
@@ -185,19 +180,7 @@ export const codexNativeAdapter: NativeAdapter = {
     const pendingTools = new Map<string, NonNullable<NativeEventInput['tool']>>();
     const process = new JsonLineProcess(
       options.executable,
-      [
-        // A read-only PR cannot start repository MCP processes outside tool permissions.
-        ...(options.filesystemPolicy
-          ? [
-              '--config',
-              codexWorkspaceTrustConfig(options.cwd, 'untrusted'),
-              '--config',
-              'features.hooks=false',
-            ]
-          : []),
-        ...(options.modelQuestions === 'off' ? modelQuestionsOffByRunner.codex.args : []),
-        'app-server',
-      ],
+      buildCodexAppServerArgs(options),
       { ...options, includeDetachedGroups: true },
       (message) => {
         const params = wireObject(message.params ?? {});
