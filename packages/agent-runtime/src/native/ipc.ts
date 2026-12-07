@@ -3,7 +3,6 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 
 import {
-  NATIVE_ATTACHMENT_MAX_COUNT,
   NATIVE_SESSION_ARCHIVE_LIMIT,
   type NativeApprovalMode,
   type NativeChatAttachmentInput,
@@ -20,6 +19,11 @@ import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
+import {
+  decodeAttachmentChunk,
+  decodeAttachmentInputs,
+  decodeQueuedOrLifecycleRequest,
+} from './ipc-decoders.js';
 import { parseNativeSessionRequester } from './requester.js';
 import {
   decodeNativeWorkerLaunch,
@@ -218,6 +222,8 @@ export type HostRequest =
       attachment: NativeAttachmentChunkPayload;
     }
   | { method: 'cancelCommand'; owner: string; id: string; commandId: string }
+  | { method: 'editQueued'; owner: string; id: string; commandId: string; text: string }
+  | { method: 'steerAllQueued'; owner: string; id: string; commandIds?: string[] }
   | {
       method: 'respond';
       owner: string;
@@ -248,37 +254,6 @@ export function object(value: unknown): Record<string, unknown> {
 function string(p: Record<string, unknown>, key: string): string {
   if (typeof p[key] !== 'string' || !p[key].trim()) throw new Error(`Invalid IPC ${key}`);
   return p[key];
-}
-function decodeAttachmentInputs(value: unknown): NativeChatAttachmentInput[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > NATIVE_ATTACHMENT_MAX_COUNT)
-    throw new Error('Invalid IPC attachments');
-  if (value.length === 0) return undefined;
-  return value.map((item) => {
-    const entry = object(item);
-    return { attachmentId: string(entry, 'attachmentId') };
-  });
-}
-function decodeAttachmentChunk(value: unknown): NativeAttachmentChunkPayload {
-  const entry = object(value);
-  if (
-    typeof entry.filename !== 'string' ||
-    typeof entry.mimeType !== 'string' ||
-    typeof entry.byteLength !== 'number' ||
-    typeof entry.chunkIndex !== 'number' ||
-    typeof entry.chunkCount !== 'number' ||
-    typeof entry.contentBase64 !== 'string'
-  )
-    throw new Error('Invalid IPC attachment chunk');
-  return {
-    attachmentId: string(entry, 'attachmentId'),
-    filename: entry.filename,
-    mimeType: entry.mimeType,
-    byteLength: entry.byteLength,
-    chunkIndex: entry.chunkIndex,
-    chunkCount: entry.chunkCount,
-    contentBase64: entry.contentBase64,
-  };
 }
 function sendText(p: Record<string, unknown>, attachments?: NativeChatAttachmentInput[]): string {
   if (typeof p.text !== 'string') throw new Error('Invalid IPC text');
@@ -549,13 +524,8 @@ export function decodeRequest(value: unknown): HostRequest {
   }
   if (method === 'uploadAttachment')
     return { method, owner, id, attachment: decodeAttachmentChunk(p.attachment) };
-  if (method === 'cancelCommand') return { method, owner, id, commandId: string(p, 'commandId') };
-  if (method === 'interrupt') return { method, owner, id };
-  if (method === 'close') {
-    if (p.ifIdle !== undefined && typeof p.ifIdle !== 'boolean')
-      throw new Error('Invalid native close ifIdle flag');
-    return { method, owner, id, ...(p.ifIdle ? { ifIdle: true } : {}) };
-  }
+  const queuedOrLifecycle = decodeQueuedOrLifecycleRequest(method, owner, id, p);
+  if (queuedOrLifecycle) return queuedOrLifecycle;
   if (method === 'respond' || method === NATIVE_WORKER_RESPOND) {
     const v = object(p.response);
     const response: NativeSessionResponse = {};
@@ -611,6 +581,7 @@ export function requestHost<T>(host: HostIdentity, request: HostRequest): Promis
           throw Object.assign(
             new Error(result.error),
             result.errorCode === 'NOT_FOUND' ||
+              result.errorCode === 'ALREADY_CONSUMED' ||
               result.errorCode === 'INVALID_PARAMS' ||
               result.errorCode === 'NATIVE_SESSION_BUSY' ||
               result.errorCode === NATIVE_HOST_VERSION_SKEW ||

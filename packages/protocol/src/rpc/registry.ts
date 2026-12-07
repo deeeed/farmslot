@@ -162,6 +162,8 @@ export const Methods = {
   NATIVE_SESSION_RESPOND: 'native.session.respond',
   NATIVE_SESSION_INTERRUPT: 'native.session.interrupt',
   NATIVE_SESSION_CANCEL: 'native.session.cancel',
+  NATIVE_SESSION_EDIT_QUEUED: 'native.session.editQueued',
+  NATIVE_SESSION_STEER_ALL_QUEUED: 'native.session.steerAllQueued',
   NATIVE_SESSION_CLOSE: 'native.session.close',
   NATIVE_SESSION_CATALOG: 'native.session.catalog',
   NATIVE_SESSION_WORKSPACE_LIST: 'native.session.workspace.list',
@@ -488,12 +490,10 @@ export const Methods = {
   RECIPE_PROJECT_HOOK_RUN: 'recipe.projectHookRun',
   RUN_RECIPE_RUNS_FOR_SLOT: 'run.recipeRunsForSlot',
   RUN_RECIPE_RUNS_FOR_RUN: 'run.recipeRunsForRun',
-
   // Runner model catalogs and the operator's visible defaults.
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
-
   // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets (legacy aliases: clip.*).
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',

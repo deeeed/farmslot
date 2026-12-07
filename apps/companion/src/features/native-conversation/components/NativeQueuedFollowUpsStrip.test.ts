@@ -14,15 +14,16 @@ interface PrimitiveProps {
   children?: ReactNode;
   testID?: string;
   disabled?: boolean;
+  value?: string;
   onPress?: () => void;
 }
 
 const pressHandlers = new Map<string, () => void>();
 
 function primitive(tag: string) {
-  return ({ children, testID, disabled, onPress }: PrimitiveProps) => {
+  return ({ children, testID, disabled, value, onPress }: PrimitiveProps) => {
     if (testID && onPress) pressHandlers.set(testID, onPress);
-    return React.createElement(tag, { 'data-testid': testID, disabled }, children);
+    return React.createElement(tag, { 'data-testid': testID, disabled, value }, children);
   };
 }
 
@@ -31,6 +32,7 @@ mock.module('react-native', {
     Pressable: primitive('button'),
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.5 },
     Text: primitive('span'),
+    TextInput: primitive('textarea'),
     View: primitive('div'),
   },
 });
@@ -44,6 +46,7 @@ function makeItem(overrides: Partial<NativeQueuedFollowUp> = {}): NativeQueuedFo
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: false,
+    inlineEditable: false,
     steerable: true,
     isLocal: false,
     ...overrides,
@@ -212,4 +215,83 @@ test('pressing companion-native-queued-toggle expands full prompt text and trunc
   pressHandlers.get('companion-native-queued-strip-cancel')?.();
   assert.deepEqual(steered, ['cmd-remote-1']);
   assert.deepEqual(cancelled, ['cmd-remote-1']);
+});
+
+test('NativeQueuedFollowUpsStrip renders Steer all (N) for >= 2 items, inline edit button, and inline editor with error', async () => {
+  const { NativeQueuedFollowUpsStrip, QueuedFollowUpRow } =
+    await import('./NativeQueuedFollowUpsStrip');
+  pressHandlers.clear();
+
+  const items = [
+    makeItem({ commandId: 'q-1', text: 'First queued', inlineEditable: true, steerable: true }),
+    makeItem({ commandId: 'q-2', text: 'Second queued', inlineEditable: true, steerable: false }),
+  ];
+  const steeredAll: string[][] = [];
+
+  // Single item hides Steer all header; >= 2 shows Steer all (2) and triggers callback with FIFO items.
+  const singleMarkup = renderToStaticMarkup(
+    React.createElement(NativeQueuedFollowUpsStrip, {
+      items: items.slice(0, 1),
+      disabled: false,
+      onCancel: () => {},
+      onEdit: async () => ({ ok: true as const }),
+      onSteerAll: (entries) => steeredAll.push(entries.map((e) => e.commandId)),
+    }),
+  );
+  assert.doesNotMatch(singleMarkup, /companion-native-queued-header/);
+  assert.doesNotMatch(singleMarkup, /companion-native-queued-steer-all/);
+  assert.match(singleMarkup, /companion-native-queued-strip-edit/);
+
+  const multiMarkup = renderToStaticMarkup(
+    React.createElement(NativeQueuedFollowUpsStrip, {
+      items,
+      disabled: false,
+      onCancel: () => {},
+      onEdit: async () => ({ ok: true as const }),
+      onSteerAll: (entries) => steeredAll.push(entries.map((e) => e.commandId)),
+    }),
+  );
+  assert.match(multiMarkup, /companion-native-queued-header/);
+  assert.match(multiMarkup, /2 queued follow-ups/);
+  assert.match(multiMarkup, /companion-native-queued-steer-all/);
+  assert.match(multiMarkup, /Steer all \(2\)/);
+
+  pressHandlers.get('companion-native-queued-steer-all')?.();
+  assert.deepEqual(steeredAll, [['q-1', 'q-2']]);
+
+  // Inline editor renders TextInput, Save, Cancel, and inline conflict error.
+  let saved = 0;
+  let cancelledEdit = 0;
+  const editingMarkup = renderToStaticMarkup(
+    React.createElement(QueuedFollowUpRow, {
+      item: items[0]!,
+      expanded: false,
+      disabled: false,
+      editState: {
+        commandId: 'q-1',
+        draft: 'Updated mobile prompt',
+        saving: false,
+        error: 'Queued message already started or was removed',
+      },
+      onToggle: () => {},
+      onCancel: () => {},
+      onEditDraftChange: () => {},
+      onEditSave: () => {
+        saved += 1;
+      },
+      onEditCancel: () => {
+        cancelledEdit += 1;
+      },
+    }),
+  );
+  assert.match(editingMarkup, /companion-native-queued-edit-input/);
+  assert.match(editingMarkup, /companion-native-queued-edit-save/);
+  assert.match(editingMarkup, /companion-native-queued-edit-cancel/);
+  assert.match(editingMarkup, /companion-native-queued-edit-error/);
+  assert.match(editingMarkup, /Queued message already started or was removed/);
+
+  pressHandlers.get('companion-native-queued-edit-save')?.();
+  pressHandlers.get('companion-native-queued-edit-cancel')?.();
+  assert.equal(saved, 1);
+  assert.equal(cancelledEdit, 1);
 });

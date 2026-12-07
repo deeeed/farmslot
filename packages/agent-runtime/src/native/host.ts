@@ -43,6 +43,73 @@ const manager = new NativeSessionManager(
   join(root, 'sessions'),
   identity.executionNodeId ?? 'local',
 );
+
+const STANDALONE_ACTION_METHODS = new Set([
+  'cancelCommand',
+  'editQueued',
+  'steerAllQueued',
+  'respond',
+  'interrupt',
+  'close',
+]);
+
+type StandaloneActionRequest = Extract<
+  ReturnType<typeof decodeRequest>,
+  {
+    method: 'cancelCommand' | 'editQueued' | 'steerAllQueued' | 'respond' | 'interrupt' | 'close';
+  }
+>;
+
+function isStandaloneAction(p: ReturnType<typeof decodeRequest>): p is StandaloneActionRequest {
+  return STANDALONE_ACTION_METHODS.has(p.method);
+}
+
+const PRESERVED_HOST_ERROR_CODES = new Set<string>([
+  'NOT_FOUND',
+  'ALREADY_CONSUMED',
+  'INVALID_PARAMS',
+  'NATIVE_SESSION_BUSY',
+  NATIVE_HOST_VERSION_SKEW,
+  RUNNER_AUTH_REQUIRED_CODE,
+]);
+
+function formatHostErrorPayload(error: unknown): string {
+  const code =
+    error instanceof Error && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  return JSON.stringify({
+    error: error instanceof Error ? error.message : String(error),
+    ...(code && PRESERVED_HOST_ERROR_CODES.has(code)
+      ? {
+          errorCode: code,
+          ...(error instanceof Error &&
+          'userAction' in error &&
+          typeof error.userAction === 'string'
+            ? { userAction: error.userAction }
+            : {}),
+        }
+      : {}),
+  });
+}
+
+async function dispatchStandaloneAction(p: StandaloneActionRequest): Promise<unknown> {
+  manager.assertUnmanagedSession(p.owner, p.id);
+  switch (p.method) {
+    case 'cancelCommand':
+      return manager.cancelCommand(p.owner, p.id, p.commandId);
+    case 'editQueued':
+      return manager.editQueuedCommand(p.owner, p.id, p.commandId, p.text);
+    case 'steerAllQueued':
+      return manager.steerAllQueued(p.owner, p.id, p.commandIds);
+    case 'respond':
+      return manager.respond(p.owner, p.id, p.requestId, p.response);
+    case 'interrupt':
+      return manager.interrupt(p.owner, p.id);
+    case 'close':
+      return manager.close(p.owner, p.id, p.ifIdle ? { ifIdle: true } : undefined);
+  }
+}
 const server = createServer({ allowHalfOpen: true }, (socket) => {
   socket.setEncoding('utf8');
   socket.setTimeout(50_000, () => socket.destroy());
@@ -99,168 +166,136 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
           return;
         }
         let value: unknown;
-        switch (p.method) {
-          case 'prepareUpgrade':
-            if (p.idleRunners) {
-              const busy = manager.prepareIdleRunnerUpgrade();
-              value = { idle: busy.length === 0, busy };
-            } else value = { idle: manager.prepareUpgrade() };
-            break;
-          case NATIVE_WORKER_COMPACT:
-            socket.setTimeout(185_000);
-            value = await manager.compactWorker(
-              p.owner,
-              p.id,
-              p.generation,
-              p.leaseId,
-              p.compaction,
-            );
-            break;
-          case 'commandStatus':
-            value = p.waitForAcceptance
-              ? await manager.waitCommandStatus(
-                  p.owner,
-                  p.id,
-                  p.commandId,
-                  commandObservation.signal,
-                )
-              : manager.commandStatus(p.owner, p.id, p.commandId);
-            break;
-          case 'inspect':
-            value = manager.inspect(p.owner, p.id);
-            break;
-          case NATIVE_WORKER_READ:
-            value = manager.readWorker(p.owner, p.id, p.leaseId, p.after, p.limit, p.generation);
-            break;
-          case 'setApprovalMode':
-            value = await manager.setApprovalMode(p.owner, p.id, p.approvalMode);
-            break;
-          case 'rename':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = manager.rename(p.owner, p.id, p.name);
-            break;
-          case 'create':
-            value = await manager.create(p.owner, p.params, undefined, p.requester, p.executable);
-            break;
-          case 'ensure':
-            value = await manager.ensure(
-              p.owner,
-              p.params,
-              undefined,
-              p.requester,
-              p.executable,
-              p.environment,
-            );
-            break;
-          case NATIVE_WORKER_ENSURE:
-            value = await manager.ensure(p.owner, p.params, p.launch);
-            break;
-          case NATIVE_WORKER_RESUME:
-            value = await manager.resumeWorker(p.owner, p.params, p.launch);
-            break;
-          case NATIVE_WORKER_TRANSFER:
-            value = manager.transferWorker(p.owner, p.id, p.generation, p.leaseId, p.launch);
-            break;
-          case NATIVE_WORKER_CANCEL:
-            value = await manager.cancelWorker(
-              p.owner,
-              p.id,
-              p.leaseId,
-              p.generation,
-              p.sourceLeaseId,
-              p.resumeCommandId,
-            );
-            break;
-          case NATIVE_WORKER_SEND:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
-            break;
-          case NATIVE_WORKER_STEER:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
-            break;
-          case NATIVE_WORKER_UPLOAD_ATTACHMENT:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = manager.uploadAttachment(p.owner, p.id, p.attachment);
-            break;
-          case NATIVE_WORKER_CANCEL_COMMAND:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = manager.cancelCommand(p.owner, p.id, p.commandId);
-            break;
-          case NATIVE_WORKER_RESPOND:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.respond(p.owner, p.id, p.requestId, p.response);
-            break;
-          case NATIVE_WORKER_CLOSE:
-            value = await manager.closeWorker(p.owner, p.id, p.generation, p.leaseId);
-            break;
-          case NATIVE_WORKER_CONFIRM_STOPPED:
-            value = await manager.confirmWorkerStopped(p.owner, p.id, p.generation, p.leaseId);
-            break;
-          case NATIVE_WORKER_INTERRUPT:
-            manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
-            value = await manager.interrupt(p.owner, p.id);
-            break;
-          case 'archiveSessions':
-            value = manager.archiveSessions(p.owner, p.ids);
-            break;
-          case 'list':
-            value = manager.list(p.owner);
-            break;
-          case 'read':
-            value = manager.read(p.owner, p.id, p.after, p.limit);
-            break;
-          case 'send':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
-            break;
-          case 'steer':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
-            break;
-          case 'uploadAttachment':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = manager.uploadAttachment(p.owner, p.id, p.attachment);
-            break;
-          case 'cancelCommand':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = manager.cancelCommand(p.owner, p.id, p.commandId);
-            break;
-          case 'respond':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.respond(p.owner, p.id, p.requestId, p.response);
-            break;
-          case 'interrupt':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.interrupt(p.owner, p.id);
-            break;
-          case 'close':
-            manager.assertUnmanagedSession(p.owner, p.id);
-            value = await manager.close(p.owner, p.id, p.ifIdle ? { ifIdle: true } : undefined);
-            break;
-        }
+        if (isStandaloneAction(p)) {
+          value = await dispatchStandaloneAction(p);
+        } else
+          switch (p.method) {
+            case 'prepareUpgrade':
+              if (p.idleRunners) {
+                const busy = manager.prepareIdleRunnerUpgrade();
+                value = { idle: busy.length === 0, busy };
+              } else value = { idle: manager.prepareUpgrade() };
+              break;
+            case NATIVE_WORKER_COMPACT:
+              socket.setTimeout(185_000);
+              value = await manager.compactWorker(
+                p.owner,
+                p.id,
+                p.generation,
+                p.leaseId,
+                p.compaction,
+              );
+              break;
+            case 'commandStatus':
+              value = p.waitForAcceptance
+                ? await manager.waitCommandStatus(
+                    p.owner,
+                    p.id,
+                    p.commandId,
+                    commandObservation.signal,
+                  )
+                : manager.commandStatus(p.owner, p.id, p.commandId);
+              break;
+            case 'inspect':
+              value = manager.inspect(p.owner, p.id);
+              break;
+            case NATIVE_WORKER_READ:
+              value = manager.readWorker(p.owner, p.id, p.leaseId, p.after, p.limit, p.generation);
+              break;
+            case 'setApprovalMode':
+              value = await manager.setApprovalMode(p.owner, p.id, p.approvalMode);
+              break;
+            case 'rename':
+              manager.assertUnmanagedSession(p.owner, p.id);
+              value = manager.rename(p.owner, p.id, p.name);
+              break;
+            case 'create':
+              value = await manager.create(p.owner, p.params, undefined, p.requester, p.executable);
+              break;
+            case 'ensure':
+              value = await manager.ensure(
+                p.owner,
+                p.params,
+                undefined,
+                p.requester,
+                p.executable,
+                p.environment,
+              );
+              break;
+            case NATIVE_WORKER_ENSURE:
+              value = await manager.ensure(p.owner, p.params, p.launch);
+              break;
+            case NATIVE_WORKER_RESUME:
+              value = await manager.resumeWorker(p.owner, p.params, p.launch);
+              break;
+            case NATIVE_WORKER_TRANSFER:
+              value = manager.transferWorker(p.owner, p.id, p.generation, p.leaseId, p.launch);
+              break;
+            case NATIVE_WORKER_CANCEL:
+              value = await manager.cancelWorker(
+                p.owner,
+                p.id,
+                p.leaseId,
+                p.generation,
+                p.sourceLeaseId,
+                p.resumeCommandId,
+              );
+              break;
+            case NATIVE_WORKER_SEND:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
+              break;
+            case NATIVE_WORKER_STEER:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
+              break;
+            case NATIVE_WORKER_UPLOAD_ATTACHMENT:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = manager.uploadAttachment(p.owner, p.id, p.attachment);
+              break;
+            case NATIVE_WORKER_CANCEL_COMMAND:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = manager.cancelCommand(p.owner, p.id, p.commandId);
+              break;
+            case NATIVE_WORKER_RESPOND:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = await manager.respond(p.owner, p.id, p.requestId, p.response);
+              break;
+            case NATIVE_WORKER_CLOSE:
+              value = await manager.closeWorker(p.owner, p.id, p.generation, p.leaseId);
+              break;
+            case NATIVE_WORKER_CONFIRM_STOPPED:
+              value = await manager.confirmWorkerStopped(p.owner, p.id, p.generation, p.leaseId);
+              break;
+            case NATIVE_WORKER_INTERRUPT:
+              manager.assertWorkerLease(p.owner, p.id, p.generation, p.leaseId);
+              value = await manager.interrupt(p.owner, p.id);
+              break;
+            case 'archiveSessions':
+              value = manager.archiveSessions(p.owner, p.ids);
+              break;
+            case 'list':
+              value = manager.list(p.owner);
+              break;
+            case 'read':
+              value = manager.read(p.owner, p.id, p.after, p.limit);
+              break;
+            case 'send':
+              manager.assertUnmanagedSession(p.owner, p.id);
+              value = await manager.send(p.owner, p.id, p.commandId, p.text, p.attachments);
+              break;
+            case 'steer':
+              manager.assertUnmanagedSession(p.owner, p.id);
+              value = await manager.steer(p.owner, p.id, p.commandId, p.text, p.attachments);
+              break;
+            case 'uploadAttachment':
+              manager.assertUnmanagedSession(p.owner, p.id);
+              value = manager.uploadAttachment(p.owner, p.id, p.attachment);
+              break;
+          }
         if (!socket.destroyed) socket.end(JSON.stringify({ value: value ?? null }));
       } catch (error) {
-        if (!socket.destroyed)
-          socket.end(
-            JSON.stringify({
-              error: error instanceof Error ? error.message : String(error),
-              ...(error instanceof Error &&
-              'code' in error &&
-              (error.code === 'NOT_FOUND' ||
-                error.code === 'INVALID_PARAMS' ||
-                error.code === 'NATIVE_SESSION_BUSY' ||
-                error.code === NATIVE_HOST_VERSION_SKEW ||
-                error.code === RUNNER_AUTH_REQUIRED_CODE)
-                ? {
-                    errorCode: error.code,
-                    ...('userAction' in error && typeof error.userAction === 'string'
-                      ? { userAction: error.userAction }
-                      : {}),
-                  }
-                : {}),
-            }),
-          );
+        if (!socket.destroyed) socket.end(formatHostErrorPayload(error));
       }
     })();
   });

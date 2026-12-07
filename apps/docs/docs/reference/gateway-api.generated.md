@@ -220,6 +220,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.catalog`                | native           | bounded-write | —                                  | —                                  | Native Session Catalog gateway method.                |
 | `native.session.close`                  | native           | bounded-write | —                                  | —                                  | Native Session Close gateway method.                  |
 | `native.session.create`                 | native           | bounded-write | —                                  | —                                  | Native Session Create gateway method.                 |
+| `native.session.editQueued`             | native           | bounded-write | —                                  | —                                  | Native Session EditQueued gateway method.             |
 | `native.session.ensure`                 | native           | bounded-write | —                                  | —                                  | Native Session Ensure gateway method.                 |
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
@@ -228,6 +229,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
+| `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |
 | `native.session.turn.diff`              | native           | bounded-write | —                                  | —                                  | Native Session Turn Diff gateway method.              |
 | `native.session.unsubscribe`            | native           | bounded-write | —                                  | —                                  | Native Session Unsubscribe gateway method.            |

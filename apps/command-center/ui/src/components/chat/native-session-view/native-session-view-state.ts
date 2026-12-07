@@ -227,6 +227,16 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() manualClosePrompt?: ManualSlotClosePromptState;
   /** Optional fleet slots override for isolated tests. */
   @property({ attribute: false }) fleetSlotsOverride?: readonly SlotStatus[];
+  /** Active inline editor state for a queued follow-up item (scoped by view revision). */
+  @state() queuedEdit?: {
+    revision: number;
+    commandId: string;
+    draft: string;
+    saving: boolean;
+    error: string;
+  };
+  /** View revision currently executing `steerAllQueued`, preventing stale state across session switches. */
+  @state() steeringAllRevision?: number;
   /** Whether the pinned opening prompt card is expanded. */
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */

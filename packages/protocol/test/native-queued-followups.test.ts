@@ -4,6 +4,8 @@ import test from 'node:test';
 import type { NativeCommandReceipt, NativeSessionInfo } from '../src/index.js';
 import {
   boundNativeQueuedReceiptText,
+  canSteerAllQueuedFollowUps,
+  coalesceNativeQueuedTexts,
   formatNativeQueuedAttachmentCount,
   formatNativeQueuedTruncatedNotice,
   isNativeReceiptActivelyQueued,
@@ -114,7 +116,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
       submitted: false,
       accepted: false,
       queued: true,
-      text: 'truncated-from-host',
+      text: 'Full local',
       textTruncated: true,
       attachmentCount: 1,
     },
@@ -149,6 +151,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: false,
+    inlineEditable: false,
     steerable: true,
     isLocal: false,
   });
@@ -160,6 +163,7 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: true,
+    inlineEditable: false,
     steerable: false,
     isLocal: true,
   });
@@ -170,7 +174,118 @@ test('resolveNativeQueuedFollowUps surfaces remote receipt text, truncation, and
     deliveryLabel: 'Queued for the next turn',
     cancelable: true,
     editable: false,
+    inlineEditable: false,
     steerable: false,
     isLocal: false,
   });
+});
+
+test('coalesceNativeQueuedTexts, inlineEditable, cross-client edit sync, and canSteerAllQueuedFollowUps', () => {
+  assert.equal(coalesceNativeQueuedTexts([]), '');
+  assert.equal(coalesceNativeQueuedTexts(['   ', 'Only one']), 'Only one');
+  assert.equal(
+    coalesceNativeQueuedTexts(['First follow-up', 'Second follow-up']),
+    'First follow-up\n\n---\n\nSecond follow-up',
+  );
+
+  const session = makeSession({
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+      steer: true,
+      cancelQueued: true,
+      editQueued: true,
+      steerAllQueued: true,
+    },
+  });
+
+  const items = resolveNativeQueuedFollowUps({
+    session,
+    localCommand: {
+      commandId: 'cmd-local',
+      generation: 'gen-1',
+      text: 'Stale local text',
+    },
+    receipts: [
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-local',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        text: 'Edited from another client',
+      },
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-remote-full',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        text: 'Second queued prompt',
+      },
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-remote-truncated',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        text: 'Truncated preview',
+        textTruncated: true,
+      },
+    ],
+    events: [],
+  });
+
+  assert.equal(items[0]?.text, 'Edited from another client');
+  assert.equal(items[0]?.inlineEditable, true);
+  assert.equal(items[1]?.inlineEditable, true);
+  // Truncated remote prompts cannot be edited in place to avoid silent data loss.
+  assert.equal(items[2]?.inlineEditable, false);
+
+  assert.equal(canSteerAllQueuedFollowUps(session, items), true);
+  assert.equal(canSteerAllQueuedFollowUps(session, items.slice(0, 1)), false);
+  assert.equal(canSteerAllQueuedFollowUps({ ...session, workerManaged: true }, items), false);
+  assert.equal(
+    canSteerAllQueuedFollowUps(
+      { ...session, capabilities: { ...session.capabilities, steerAllQueued: false } },
+      items,
+    ),
+    false,
+  );
+  assert.equal(canSteerAllQueuedFollowUps(session, items, [{ id: 'req-1' }]), false);
+
+  // If another client edits a local command to a different >4 KiB prompt (prefix mismatch),
+  // surface the host preview as truncated and disable inline edit to prevent silent overwrite.
+  const crossClientLargeEdit = resolveNativeQueuedFollowUps({
+    session,
+    localCommand: {
+      commandId: 'cmd-local',
+      generation: 'gen-1',
+      text: 'Original local text',
+    },
+    receipts: [
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-local',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        text: 'Different >4KiB prompt from another client',
+        textTruncated: true,
+      },
+    ],
+    events: [],
+  });
+  assert.equal(crossClientLargeEdit[0]?.text, 'Different >4KiB prompt from another client');
+  assert.equal(crossClientLargeEdit[0]?.textTruncated, true);
+  assert.equal(crossClientLargeEdit[0]?.inlineEditable, false);
 });

@@ -26,6 +26,8 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_RESPOND
   | typeof Methods.NATIVE_SESSION_INTERRUPT
   | typeof Methods.NATIVE_SESSION_CANCEL
+  | typeof Methods.NATIVE_SESSION_EDIT_QUEUED
+  | typeof Methods.NATIVE_SESSION_STEER_ALL_QUEUED
   | typeof Methods.NATIVE_SESSION_TURN_DIFF
   | typeof Methods.NATIVE_SESSION_CLOSE
   | typeof Methods.NATIVE_PROFILE_ADD

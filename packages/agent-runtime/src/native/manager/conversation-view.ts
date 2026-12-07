@@ -29,8 +29,10 @@ export function snapshotSession(
       : {}),
     capabilities: {
       ...record.info.capabilities,
-      // A host property, not the runner's: this host removes any session's queued input.
+      // A host property, not the runner's: this host manages any session's queued input.
       cancelQueued: true,
+      editQueued: true,
+      steerAllQueued: true,
       ...(record.info.workerManaged ? { approvalModes: undefined } : {}),
       ...(unavailable ? { resume: false, resumeUnavailableReason: unavailable } : {}),
     },

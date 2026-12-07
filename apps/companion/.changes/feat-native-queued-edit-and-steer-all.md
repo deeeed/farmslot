@@ -1,0 +1,1 @@
+- Add in-place queued follow-up editing (`TextInput` with Save/Cancel and inline conflict error feedback) and a `Steer all (N)` queue header bar when 2+ follow-ups are queued in Companion native conversations, with graceful fallback on older hosts and zero native dependency changes.

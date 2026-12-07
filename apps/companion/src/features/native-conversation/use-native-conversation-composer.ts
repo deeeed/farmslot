@@ -60,6 +60,11 @@ export interface NativeConversationComposerModel {
   handleBlurDraft: () => void;
   handleRetryPending: () => void;
   handleCancelQueued: (item: NativeQueuedFollowUp) => void;
+  handleEditQueued: (
+    item: NativeQueuedFollowUp,
+    text: string,
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  handleSteerAllQueued: (items: readonly NativeQueuedFollowUp[]) => void;
   handleStop: () => void;
 }
 
@@ -308,12 +313,23 @@ function useComposerDraftCallbacks(
     (item: NativeQueuedFollowUp) => void actions.cancelQueued(item.commandId),
     [actions],
   );
+  const handleEditQueued = useCallback(
+    (item: NativeQueuedFollowUp, text: string) => actions.editQueued(item.commandId, text),
+    [actions],
+  );
+  const handleSteerAllQueued = useCallback(
+    (items: readonly NativeQueuedFollowUp[]) =>
+      void actions.steerAllQueued(items.map((entry) => entry.commandId)),
+    [actions],
+  );
   const handleStop = useCallback(() => void actions.stop(), [actions]);
   return {
     handleChangeDraft,
     handleBlurDraft,
     handleRetryPending,
     handleCancelQueued,
+    handleEditQueued,
+    handleSteerAllQueued,
     handleStop,
   };
 }
@@ -427,6 +443,8 @@ export function useNativeConversationComposer(
       draftCallbacks.handleBlurDraft,
       draftCallbacks.handleRetryPending,
       draftCallbacks.handleCancelQueued,
+      draftCallbacks.handleEditQueued,
+      draftCallbacks.handleSteerAllQueued,
       draftCallbacks.handleStop,
     ],
   );

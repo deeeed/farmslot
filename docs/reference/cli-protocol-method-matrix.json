@@ -683,6 +683,14 @@
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
     },
+    "native.session.editQueued": {
+      "surface": "rpc-only",
+      "note": "Updates an actively queued follow-up prompt in place while preserving FIFO order and staged attachments."
+    },
+    "native.session.steerAllQueued": {
+      "surface": "rpc-only",
+      "note": "Coalesces active queued follow-ups in FIFO order and delivers one combined steer turn."
+    },
     "native.session.catalog": {
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."

@@ -434,13 +434,13 @@ test('renderQueuedFollowUpsStrip renders expandable details for remote receipt t
 
   // Steer and Cancel render as accessible siblings outside <details>/<summary>, so clicking them never toggles expansion.
   assert.match(markup, /<\/details>[\s\S]*?data-testid="native-queued-steer"/);
-  assert.match(markup, /<\/details>[\s\S]*?data-testid="native-queued-edit"/);
+  assert.match(markup, /<\/details>[\s\S]*?data-testid="native-queued-cancel"/);
   assert.doesNotMatch(
     markup,
     /<summary[\s\S]*?data-testid="native-queued-steer"[\s\S]*?<\/summary>/,
   );
   assert.doesNotMatch(
     markup,
-    /<summary[\s\S]*?data-testid="native-queued-edit"[\s\S]*?<\/summary>/,
+    /<summary[\s\S]*?data-testid="native-queued-cancel"[\s\S]*?<\/summary>/,
   );
 });
