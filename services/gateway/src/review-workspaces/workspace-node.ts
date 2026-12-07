@@ -444,8 +444,10 @@ function finishCleanup() {
       syncDirectory(path.join(root,'support'));
       retired.push(name);
     }
-    pruneCompletedOperations(input.operationMaxAgeMs);
     process.stdout.write(JSON.stringify({retired}));
+    // Best-effort post-receipt operation pruning so unrelated operation dirs never lose the retired receipt.
+    try { pruneCompletedOperations(input.operationMaxAgeMs); }
+    catch (error) { process.stderr.write('Operation pruning skipped: ' + (error?.message || String(error)) + '\n'); }
     return;
   }
   if (input.action === 'prune-operations') {
@@ -486,6 +488,7 @@ function finishCleanup() {
     // Failed-before-create allocation: runs/<id> was never created.
     // Fail closed unless this root already holds the verified owned repository cache marker;
     // an unmounted or wrong root must never mark a workspace cleaned.
+    // Intentionally avoids creating runs/<id>; gateway's persisted cleanedAt fences re-allocation.
     const ownedCacheMarker = path.join(root, 'repositories', cacheKey + '.json');
     marker(ownedCacheMarker, cacheIdentity, false);
     if (fs.existsSync(cache)) {

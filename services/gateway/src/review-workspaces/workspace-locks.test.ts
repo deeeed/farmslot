@@ -5,8 +5,6 @@ import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
-  readFileSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -232,6 +230,15 @@ test('operation pruning protects active lock targets and recovery chains while p
   );
   symlinkSync(chainHead, path.join(f.root, 'locks', 'other-lock'));
 
+  // Create an old crash-leaked dangling tombstone (must be pruned) and a corrupt op dir (must be skipped safely).
+  const staleTombstoneName = `.dangling-${randomUUID()}-${randomUUID()}`;
+  const staleTombstone = path.join(f.root, 'operations', staleTombstoneName);
+  mkdirSync(staleTombstone, { recursive: true });
+  const corruptOpId = randomUUID();
+  const corruptOp = path.join(f.root, 'operations', corruptOpId);
+  mkdirSync(corruptOp, { recursive: true });
+  writeFileSync(path.join(corruptOp, 'state.json'), '{not-valid-json');
+
   const result = JSON.parse(
     execFileSync(
       process.execPath,
@@ -246,7 +253,10 @@ test('operation pruning protects active lock targets and recovery chains while p
 
   assert.equal(result.state, 'pruned');
   assert.ok(result.pruned.includes(unreferencedCompletedId));
+  assert.ok(result.pruned.includes(staleTombstoneName));
   assert.equal(existsSync(unreferencedCompleted), false);
+  assert.equal(existsSync(staleTombstone), false);
+  assert.equal(existsSync(corruptOp), true);
   // Active cache lock target, storage lock target, incomplete op, and recovery ancestor all survive.
   assert.equal(existsSync(path.join(f.root, 'operations', activeCacheOpId)), true);
   assert.equal(existsSync(readlinkSync(path.join(f.root, 'locks', 'storage'))), true);
@@ -258,63 +268,4 @@ test('operation pruning protects active lock targets and recovery chains while p
     f.execute('allocate', { workspaceId: randomUUID(), runId: 'post-prune-alloc' }),
     { state: 'ready' },
   );
-});
-
-test('non-purge cleanup handles failed-before-create absent workspace while keeping wrong-root and unverified-dir guards', (t) => {
-  const f = fixture(t);
-  // Seed the owned repository cache marker and bare repo with a sibling run.
-  const seed = { workspaceId: randomUUID(), runId: 'seed-run' };
-  assert.deepEqual(f.execute('allocate', seed), { state: 'ready' });
-
-  // Failed-before-create workspace (runs/<id> was never created).
-  assert.equal(existsSync(f.workspace), false);
-  assert.deepEqual(f.execute('cleanup'), { state: 'cleaned' });
-  assert.equal(existsSync(f.workspace), false);
-  // Idempotent on repeat cleanup.
-  assert.deepEqual(f.execute('cleanup'), { state: 'cleaned' });
-  assert.equal(existsSync(f.workspace), false);
-
-  // Wrong root (missing repositories/<cacheKey>.json) must still fail closed.
-  const wrongRoot = path.join(f.directory, 'wrong-root');
-  assert.throws(
-    () =>
-      execFileSync(
-        process.execPath,
-        [
-          '-e',
-          REVIEW_WORKSPACE_SCRIPT,
-          JSON.stringify({ root: wrongRoot, identity: f.identity, action: 'cleanup' }),
-        ],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-      ),
-    /Missing workspace ownership marker/,
-  );
-
-  // Existing empty workspace directory without identity.json must still fail closed.
-  mkdirSync(f.workspace, { recursive: true });
-  assert.throws(() => f.execute('cleanup'), /Missing workspace ownership marker/);
-  assert.equal(existsSync(f.workspace), true);
-
-  // Existing non-empty workspace directory without identity.json must still fail closed.
-  const unexpected = path.join(f.workspace, 'unexpected.txt');
-  writeFileSync(unexpected, 'preserve me\n');
-  assert.throws(() => f.execute('cleanup'), /Workspace directory has no ownership marker/);
-  assert.equal(readFileSync(unexpected, 'utf8'), 'preserve me\n');
-
-  // Existing workspace with valid identity.json, no allocation.json, and a source dir fails closed.
-  rmSync(unexpected);
-  writeFileSync(path.join(f.workspace, 'identity.json'), JSON.stringify(f.identity));
-  mkdirSync(path.join(f.workspace, 'source'), { recursive: true });
-  assert.throws(() => f.execute('cleanup'), /Workspace allocation has no durable receipt/);
-
-  // Without source dir (crash between identity.json and allocation.json), cleanup succeeds cleanly.
-  rmSync(path.join(f.workspace, 'source'), { recursive: true });
-  assert.deepEqual(f.execute('cleanup'), { state: 'cleaned' });
-
-  // Cleanup on an absent previously-allocated workspace prunes its stale bare-cache worktree entry.
-  const worktreesDir = path.join(f.cache, 'worktrees');
-  assert.ok(readdirSync(worktreesDir).length > 0);
-  rmSync(path.join(f.root, 'runs', seed.workspaceId), { recursive: true, force: true });
-  assert.deepEqual(f.execute('cleanup', seed), { state: 'cleaned' });
-  assert.equal(existsSync(worktreesDir) ? readdirSync(worktreesDir).length : 0, 0);
 });

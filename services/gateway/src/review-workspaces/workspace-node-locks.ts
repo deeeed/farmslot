@@ -13,6 +13,8 @@ function operationEntryExists(target) {
 }
 function materializeDanglingOperation(missingPath, key, recoveryId) {
   const missingId = path.basename(missingPath);
+  // Checks surviving Git supervisor processes (whose JSON argv embeds operations/<id>);
+  // allocator processes themselves only hold locks on live operation dirs unless externally deleted.
   if (hasLiveOperationProcess(missingId)) throw pending({id:missingId, cacheKey:key, dangling:true});
   const tombstone = path.join(operations, '.dangling-' + recoveryId + '-' + crypto.randomUUID());
   directory(tombstone);
@@ -75,26 +77,43 @@ function protectedOperationIds() {
   }
   return kept;
 }
+const danglingTombstonePattern = /^\.dangling-[a-f0-9-]{36}-[a-f0-9-]{36}$/;
 function pruneCompletedOperations(maxAgeMs = 24 * 60 * 60 * 1000) {
   const pruned = [];
   if (!fs.existsSync(operations)) return pruned;
+  // The 24h default mtime floor also covers start-review-task (which holds only the cache lock,
+  // not the storage lock); chaining a successor refreshes the parent operation directory's mtime.
   const ageFloor = typeof maxAgeMs === 'number' && Number.isFinite(maxAgeMs) && maxAgeMs >= 0 ? maxAgeMs : 24 * 60 * 60 * 1000;
   const kept = protectedOperationIds();
   const now = Date.now();
   const live = census();
   const commands = liveCommandLines();
   for (const name of fs.readdirSync(operations)) {
-    if (!/^[a-f0-9-]{36}$/.test(name) || kept.has(name)) continue;
+    const isUuid = /^[a-f0-9-]{36}$/.test(name);
+    const isStaleTombstone = !isUuid && danglingTombstonePattern.test(name);
+    if ((!isUuid && !isStaleTombstone) || kept.has(name)) continue;
     const entry = path.join(operations, name);
     let stat;
     try { stat = fs.lstatSync(entry); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
     if (now - stat.mtimeMs < ageFloor) continue;
-    const st = read(path.join(entry, 'state.json'));
-    const rec = read(path.join(entry, 'recovered.json'));
+    if (isStaleTombstone) {
+      fs.rmSync(entry, {recursive:true, force:true});
+      pruned.push(name);
+      continue;
+    }
+    let st, rec, op;
+    try {
+      st = read(path.join(entry, 'state.json'));
+      rec = read(path.join(entry, 'recovered.json'));
+      op = read(path.join(entry, 'operation.json'));
+    } catch (error) {
+      // Fail closed on corrupt or symlinked metadata: retain the entry without aborting cleanup.
+      if (error instanceof SyntaxError || (error && typeof error.message === 'string' && error.message.startsWith('Invalid workspace identity file:'))) continue;
+      throw error;
+    }
     if (st?.state !== 'complete' && !rec) continue;
-    const op = read(path.join(entry, 'operation.json'));
     if (op?.process && matches(live.get(op.process.pid), op.process)) continue;
     if (hasLiveOperationProcess(name, commands)) continue;
     if (protectedOperationIds().has(name)) continue;

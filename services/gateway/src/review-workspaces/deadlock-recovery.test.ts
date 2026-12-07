@@ -185,8 +185,10 @@ function registerWorkspaceRun(
   return { run: getRun(run.id)!, workspaceId, workspaceDir };
 }
 
+const sharedFixture = createGitFixture();
+
 test('dangling lock + failed-before-create allocation recovers across runCancel, runArchive, and runDelete', async () => {
-  const f = createGitFixture();
+  const f = sharedFixture;
 
   // Simulate Root Cause A: delete the operation directory referenced by locks/<cacheKey>.
   const lockFile = path.join(f.managedRoot, 'locks', f.cacheKey);
@@ -228,7 +230,7 @@ test('dangling lock + failed-before-create allocation recovers across runCancel,
 });
 
 test('runDelete, runBulkDelete, and runArchive clean normal allocated checkouts and roll back on dirty checkout', async () => {
-  const f = createGitFixture();
+  const f = sharedFixture;
   const normalDelete = registerWorkspaceRun(f, { status: 'done', allocated: true });
   const normalArchive = registerWorkspaceRun(f, { status: 'done', allocated: true });
   const bulkClean = registerWorkspaceRun(f, { status: 'failed', allocated: true });
@@ -275,7 +277,7 @@ test('runDelete, runBulkDelete, and runArchive clean normal allocated checkouts 
 });
 
 test('runDelete on existing directory without identity.json fails closed and retains run', async () => {
-  const f = createGitFixture();
+  const f = sharedFixture;
   const unverified = registerWorkspaceRun(f, { status: 'failed', allocated: false });
   // Create an empty unverified workspace directory without identity.json.
   fs.mkdirSync(unverified.workspaceDir, { recursive: true });
