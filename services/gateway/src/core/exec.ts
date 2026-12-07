@@ -70,6 +70,7 @@ export function buildLocalCommandPath(
 const LOCAL_ENV = {
   ...PROCESS_ENV_NO_FORCE_COLOR,
   PATH: buildLocalCommandPath(PROCESS_ENV_NO_FORCE_COLOR.PATH, PROCESS_ENV_NO_FORCE_COLOR),
+  FARMSLOT_NODE_BIN: process.execPath,
 };
 
 /** In-process task libraries inherit the same boot-time environment as local commands. */

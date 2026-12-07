@@ -59,6 +59,7 @@ import {
   loadSlotVars,
   resolveProjectTaskDirName,
 } from '../core/config.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { gitPushTimeoutMs } from '../core/git-push-budget.js';
 import {
   collectPlaceholderTokens,
@@ -1616,11 +1617,11 @@ export async function writeTaskFile(
   };
   if (run.acceptanceContractVersion === 1) {
     const checker = await agentRuntimeScriptForSlot(slotVars, 'acceptance-contract.cjs');
-    const capability = await execOnSlot(
+    const checkCmd = farmNodeCommand(
+      `-e ${shellQuote('process.exit(require(process.argv[1]).ACCEPTANCE_CONTRACT_VERSION === 1 ? 0 : 1)')} ${shellQuote(checker)}`,
       slotVars,
-      `node -e ${shellQuote('process.exit(require(process.argv[1]).ACCEPTANCE_CONTRACT_VERSION === 1 ? 0 : 1)')} ${shellQuote(checker)}`,
-      { timeout: 10_000 },
     );
+    const capability = await execOnSlot(slotVars, checkCmd, { timeout: 10_000 });
     if (capability.exitCode !== 0)
       throw new Error(
         'PR-completion acceptance requires runtime contract version 1; update the node before dispatch.',

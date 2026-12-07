@@ -1633,10 +1633,6 @@ async function slotPrepareInner(
           );
         }
         await keepUnpushedBranch({ target: newBranchBase });
-        await mutateGit(
-          'delete-local-branch',
-          `cd ${shellQuote(vars.remoteRepo)} && git branch -D ${shellQuote(branch)} 2>/dev/null`,
-        );
         await execGit(
           'delete-remote-branch',
           vars,
@@ -1647,7 +1643,7 @@ async function slotPrepareInner(
         branchCreatedFromBase = true;
         await mutateGit(
           'recreate-branch',
-          `cd ${shellQuote(vars.remoteRepo)} && git checkout -b ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
+          `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
           [newBranchBase],
         );
         step('branch', `Recreated ${branch} from ${newBranchBaseLabel}`);
@@ -1704,13 +1700,10 @@ async function slotPrepareInner(
             branchCreatedFromBase = true;
             await keepUnpushedBranch({ target: newBranchBase });
             if (linkedWorktree) {
-              await mutateGit(
-                'delete-local-replay-branch',
-                `cd ${shellQuote(vars.remoteRepo)} && git branch -D ${shellQuote(branch)} 2>/dev/null`,
-              );
+              // Atomic checkout -B: a park timeout before mutation never drops the branch.
               await mutateGit(
                 'recreate-local-branch',
-                `cd ${shellQuote(vars.remoteRepo)} && git checkout -b ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
+                `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
                 [newBranchBase],
               );
             } else {
@@ -2070,9 +2063,9 @@ async function slotPrepareInner(
     // A cancelled run's browser session can outlive it on the slot's CDP port
     // (ADR-054 amendment, 2026-10-19). Every prepare that runs a preflight, the
     // default or a profile's own, clears it; a browser a live lease holds stays.
-    const { reapSlotBrowserSession } = await import('../../run-lifecycle/browser-session-reap.js');
-    const browserSurvivors = await reapSlotBrowserSession(vars);
-    if (browserSurvivors) throw new Error(browserSurvivors);
+    const { reapAndClearSlotBrowserSession } =
+      await import('../../run-lifecycle/browser-quarantine-clear.js');
+    await reapAndClearSlotBrowserSession(vars, runtimeDir, step);
   }
   if (phaseEnabled('preflight') && !preflightOverridden) {
     const devServerPort = vars.resourceVars.port;

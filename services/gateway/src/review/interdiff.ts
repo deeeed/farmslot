@@ -7,6 +7,7 @@ import {
   type ReviewSessionFallback,
 } from '@farmslot/protocol';
 
+import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
 
 export interface InterdiffInput {
@@ -120,7 +121,9 @@ try {
 `;
 
 export function interdiffCommand(input: InterdiffInput): string {
-  return `node -e ${shellQuote(INSPECT)} ${shellQuote(JSON.stringify({ ...input, limits: INTERDIFF_LIMITS }))}`;
+  return farmNodeCommand(
+    `-e ${shellQuote(INSPECT)} ${shellQuote(JSON.stringify({ ...input, limits: INTERDIFF_LIMITS }))}`,
+  );
 }
 
 export function parseInterdiffReceipt(value: unknown): ReviewInterdiffReceipt {

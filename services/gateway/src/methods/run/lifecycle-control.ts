@@ -37,6 +37,10 @@ import { captureEpisodeAfterRelease } from '../../run-lifecycle/episode-capture-
 import { failedBeforeWorkerLaunch } from '../../run-lifecycle/pre-worker-failure.js';
 import type { RunResumeAcknowledgement } from '../../run-lifecycle/resume-types.js';
 import {
+  buildCleanupReentryPatch,
+  cleanupFailureBlocker,
+} from '../../run-lifecycle/slot-release-policy.js';
+import {
   operatorCompletionCollaborators,
   terminalTransitionDeps,
 } from '../../run-lifecycle/terminal-transition.js';
@@ -482,28 +486,16 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
       const { ownsRunSlotCleanup, updateSlotStatusIf } = await import('../../core/index.js');
       const { reuseSafeIdleSlot } = await import('../../run-lifecycle/safe-idle-slot.js');
       // Worker/resource shutdown is confirmed; keep the named owner through safe recovery.
+      const reentersCleanupHold = before?.cleanup_run_id === run.id;
       const idle = await updateSlotStatusIf(
         slotId,
         (row) =>
           ownsRunSlotCleanup(row, run.id) &&
           row.slot_epoch === before?.slot_epoch &&
           row.phase !== 'releasing' &&
-          (!row.cleanup_run_id || (preWorkerFailure && row.cleanup_run_id === run.id)) &&
+          (!row.cleanup_run_id || row.cleanup_run_id === run.id) &&
           !row.handoff_run_id,
-        {
-          agent: 'idle',
-          // Re-enter safe recovery under the same terminal owner and epoch.
-          // A held cleanup retry must not publish ready before Git returns.
-          ...(preWorkerFailure && before?.cleanup_run_id === run.id
-            ? {
-                current_run_id: run.id,
-                cleanup_run_id: null,
-                lifecycle: 'busy',
-                phase: null,
-                held_reason: null,
-              }
-            : {}),
-        },
+        buildCleanupReentryPatch(reentersCleanupHold, run.id),
       );
       if (idle) {
         const { broadcastEvent } = await import('../../server.js');
@@ -520,7 +512,7 @@ async function releaseCompletedRunSlotOnce(run: Run): Promise<SlotReleaseResult>
         await recordSlotTeardownSkipped(run, `Checkout retained: ${result.reason}`);
         if ((await readSlotRow(slotId))?.workspace_recovery)
           return { released: false, skipped: result.reason };
-        if (preWorkerFailure) blocker = `Pre-worker checkout return failed: ${result.reason}`;
+        blocker = cleanupFailureBlocker(preWorkerFailure, reentersCleanupHold, result.reason);
       }
     }
     fence = await fenceRunSlotCleanup(run, blocker);

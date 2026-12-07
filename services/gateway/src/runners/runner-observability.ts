@@ -15,6 +15,7 @@ import {
 } from '../../../../scripts/lib/runner-observability-bundle.mjs';
 import { runnerRuntimeDir } from '../../../../scripts/lib/runner-runtime.cjs';
 import type { loadSlotVars } from '../core/config.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
 import { currentFarmPaths, farmPathsForSlot, farmslotDirForSlot } from '../fleet/farm-paths.js';
@@ -78,10 +79,14 @@ export function piObservabilityVerificationCommand(obsDir: string): string {
  const manifest=JSON.parse(await fs.readFile(path.join(obsDir,'install.json'),'utf8'));
  if(manifest.bundleHash!==expected.hash)throw new Error('installed bundle identity differs from the gateway');
 })().catch(error=>{console.error('RUNNER_OBSERVABILITY_BUNDLE_MISMATCH: '+error.message);process.exitCode=78;});`;
-  return `node -e ${shellQuote(program)} ${shellQuote(packet)}`;
+  return farmNodeCommand(`-e ${shellQuote(program)} ${shellQuote(packet)}`);
 }
 
-function verifiedInstallerCommand(sourceExpression: string, args: string): string {
+function verifiedInstallerCommand(
+  sourceExpression: string,
+  args: string,
+  vars?: Parameters<typeof farmNodeCommand>[1],
+): string {
   const packet = JSON.stringify({
     hash: RUNNER_OBSERVABILITY_BUNDLE_HASH,
     files: RUNNER_OBSERVABILITY_SOURCE_FILES,
@@ -96,7 +101,10 @@ function verifiedInstallerCommand(sourceExpression: string, args: string): strin
  const installer=await import(url.pathToFileURL(path.join(root,expected.installer)).href);
  await installer.installRunnerObservability(process.argv.slice(3),bundle);
 })().catch(error=>{console.error('[farmslot-observability] install failed: '+error.message);process.exitCode=error.code==='RUNNER_OBSERVABILITY_BUNDLE_MISMATCH'?78:1;});`;
-  return `node -e ${shellQuote(program)} ${shellQuote(packet)} ${sourceExpression} ${args}`;
+  return farmNodeCommand(
+    `-e ${shellQuote(program)} ${shellQuote(packet)} ${sourceExpression} ${args}`,
+    vars,
+  );
 }
 
 /** Local trusted refinement uses the same verified source installer as farm workers. */
@@ -143,9 +151,11 @@ export function claudeObservabilitySettingsPath(repo: string, runtimeDir: string
 export function buildClaudeObservabilityFallbackCommand(settingsPath: string): string {
   const settingsDir = path.posix.dirname(settingsPath);
   const settingsFile = shellExpressionForRemotePath(settingsPath);
-  const configure = `node -e ${shellQuote(
-    `const fs = require('node:fs'); const file = process.argv[1]; const settings = JSON.parse(fs.readFileSync(file, 'utf8')); if (!settings || typeof settings !== 'object' || Array.isArray(settings)) process.exit(1); if (settings.promptSuggestionEnabled !== false) { settings.promptSuggestionEnabled = false; fs.writeFileSync(file, JSON.stringify(settings) + '\\n'); }`,
-  )} ${settingsFile} >/dev/null 2>&1`;
+  const configure = `${farmNodeCommand(
+    `-e ${shellQuote(
+      `const fs = require('node:fs'); const file = process.argv[1]; const settings = JSON.parse(fs.readFileSync(file, 'utf8')); if (!settings || typeof settings !== 'object' || Array.isArray(settings)) process.exit(1); if (settings.promptSuggestionEnabled !== false) { settings.promptSuggestionEnabled = false; fs.writeFileSync(file, JSON.stringify(settings) + '\\n'); }`,
+    )} ${settingsFile}`,
+  )} >/dev/null 2>&1`;
   return `${configure} || { mkdir -p ${shellExpressionForRemotePath(settingsDir)} && printf '{"promptSuggestionEnabled":false}\\n' > ${settingsFile}; }`;
 }
 
@@ -181,6 +191,7 @@ export function buildRunnerObservabilityInstallCommand(
     return verifiedInstallerCommand(
       shellExpressionForRemotePath(options.supportDir),
       parts.join(' '),
+      vars,
     );
   }
   if (
@@ -188,7 +199,11 @@ export function buildRunnerObservabilityInstallCommand(
     (farmslotDir === currentFarmPaths('gateway').code.checkout &&
       reportedFarmPaths(vars.machine)?.layout !== 2)
   ) {
-    return verifiedInstallerCommand(shellExpressionForRemotePath(farmslotDir), parts.join(' '));
+    return verifiedInstallerCommand(
+      shellExpressionForRemotePath(farmslotDir),
+      parts.join(' '),
+      vars,
+    );
   }
 
   const selected = nodeSupportSelectionCommand(
@@ -199,7 +214,7 @@ export function buildRunnerObservabilityInstallCommand(
   if (runner === 'pi') {
     return [
       `support_dir="$(${selected})" || { echo 'RUNNER_OBSERVABILITY_BUNDLE_MISSING: no selected runner support bundle' >&2; exit 78; }`,
-      verifiedInstallerCommand('"$support_dir"', parts.join(' ')),
+      verifiedInstallerCommand('"$support_dir"', parts.join(' '), vars),
     ].join('; ');
   }
   const supportReady = RUNNER_OBSERVABILITY_SUPPORT_PATHS.map(
@@ -208,7 +223,7 @@ export function buildRunnerObservabilityInstallCommand(
   return [
     `support_dir="$(${selected})" || support_dir=''`,
     `if [ -z "$support_dir" ] || ! { ${supportReady}; }; then support_dir=${shellExpressionForRemotePath(farmslotDir)}; fi`,
-    verifiedInstallerCommand('"$support_dir"', parts.join(' ')),
+    verifiedInstallerCommand('"$support_dir"', parts.join(' '), vars),
   ].join('; ');
 }
 

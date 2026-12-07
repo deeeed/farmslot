@@ -17,6 +17,7 @@ import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
 import { selectAgentContext } from '../../agents/contexts.js';
 import { execOnSlot } from '../../core/exec.js';
+import { farmNodeCommand } from '../../core/farm-node.js';
 import {
   executionNodeMatchesSlot,
   loadProjectVars,
@@ -176,7 +177,10 @@ export async function rehomeNativeParkHandle(
   const probe = `const fs=require('node:fs'),cp=require('node:child_process');const dirs=JSON.parse(process.argv[1]);const roots=dirs.map(cwd=>fs.realpathSync(cp.execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd,encoding:'utf8'}).trim()));if(roots[0]!==roots[1])throw Error('Native relocation requires sibling worktrees of the same repository');`;
   const siblings = await execOnSlot(
     vars,
-    `node -e ${shellQuote(probe)} ${shellQuote(JSON.stringify([handle.cwd, vars.remoteRepo]))}`,
+    farmNodeCommand(
+      `-e ${shellQuote(probe)} ${shellQuote(JSON.stringify([handle.cwd, vars.remoteRepo]))}`,
+      vars,
+    ),
     { timeout: 15_000 },
   );
   if (siblings.exitCode !== 0)

@@ -578,3 +578,35 @@ test('an owning replay may park its newly inspected head beyond an earlier check
   );
   assert.deepEqual(parkHeads, [workspace.headSha]);
 });
+
+test('finished artifact-only runs on detached HEAD or default branch do not pass parkRunId', async () => {
+  for (const branch of ['HEAD', 'main'] as const) {
+    parkRunIds = [];
+    parkHeads = [];
+    const run = makeRun({
+      id: `artifact-${branch}`,
+      slotId: 'proof',
+      branch,
+      flowType: 'dev',
+      lane: 'comparison',
+      completionPolicy: 'artifact-only',
+      status: 'done',
+      steps: [{ name: 'prepare', status: 'done' }],
+    });
+    runs = [run];
+    workspace.currentRunId = run.id;
+    workspace.branch = branch;
+    workspace.publication = 'merged';
+    workspace.headSha = 'c'.repeat(40);
+    assert.deepEqual(
+      await reuseSafeIdleSlot('proof', () => {}, {
+        epoch: 7,
+        runId: run.id,
+        recordRunId: run.id,
+      }),
+      { kind: 'ready' },
+      `branch=${branch}`,
+    );
+    assert.deepEqual(parkRunIds, [undefined], `parkRunId must stay unset for branch=${branch}`);
+  }
+});

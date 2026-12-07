@@ -2145,7 +2145,7 @@ describe('buildLaunchCommand', () => {
       assert.match(cmd, /printf '%s\\n' "\$\{HOME\}\/farmslot-node\/support"\/"\$hash"/);
       assert.match(cmd, /\[ -f "\$support_dir\/scripts\/lib\/provider-accounts\.mjs" \]/);
       assert.equal(cmd.includes('"installer":"scripts/install-runner-observability.mjs"'), true);
-      assert.match(cmd, /node -e /);
+      assert.match(cmd, /"\$_fs_node" -e /);
       assert.match(cmd, /--repo "\$\{HOME\}\/work\/repo"/);
       assert.match(cmd, /cd "\$\{HOME\}\/work\/repo" && unset CLAUDECODE/);
       assert.match(

@@ -68,6 +68,7 @@ import {
   prepareObservesBuild,
   runPrepareIsPinned,
 } from './pinned-prepare.js';
+import { resolvePrepareBranchReplayState } from './prepare-branch-replay.js';
 import { loadProjectVarsOrNull } from './project-vars.js';
 import { probeRemotePath } from './remote-probes.js';
 import { runSupersededSince } from './run-generation.js';
@@ -509,38 +510,24 @@ export async function executePrepareStep(
   // A new fix-bug/dev run owns a fresh branch. A replay from PREPARE owns the
   // existing branch instead: recreating it from main discards the very commits
   // and local evidence the operator is trying to recover.
-  const activeRecoveryAttempt = current.recoveryAttempts?.at(-1);
-  const isPrepareReplay =
-    activeRecoveryAttempt?.stepName === 'prepare' && activeRecoveryAttempt.status === 'started';
-  const branchIdentity = current.branch
-    ? { slotId: current.slotId, branch: current.branch }
-    : undefined;
-  const normalSlotTrial =
-    current.engineState?.evalExperiment?.blind?.executionPolicy === 'normal-slot';
-  if (
-    (!isPrepareReplay || normalSlotTrial) &&
-    branchIdentity &&
-    !current.engineState?.prepareBranch
-  ) {
+  const {
+    isPrepareReplay,
+    branchIdentity,
+    shouldPersistIntent,
+    allowMissingReplayBranch: allowMissingFor,
+  } = resolvePrepareBranchReplayState(current);
+  if (shouldPersistIntent && branchIdentity) {
     await persistRunNow(
       updateRun(runId, {
         engineState: {
           ...current.engineState,
-          prepareBranch: {
-            ...branchIdentity,
-            started: false,
-          },
+          prepareBranch: { ...branchIdentity, started: false },
         },
       }),
       'prepare branch intent',
     );
   }
-  const branchState = getRun(runId)?.engineState?.prepareBranch;
-  const allowMissingReplayBranch =
-    (isPrepareReplay || normalSlotTrial) &&
-    branchState?.slotId === current.slotId &&
-    branchState.branch === current.branch &&
-    branchState.started === false;
+  const allowMissingReplayBranch = allowMissingFor(getRun(runId)?.engineState?.prepareBranch);
   const warmRecovery = getRunFlags(runId)?.warmRecovery;
   const forceNewBranch = shouldForceNewPrepareBranch(current, warmRecovery);
   const prepareController = new AbortController();

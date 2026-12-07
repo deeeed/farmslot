@@ -61,8 +61,8 @@ function sameParkingOwner(
   expected: Readonly<Record<string, unknown>>,
 ): boolean {
   return (
-    ['slot_epoch', 'current_run_id', 'cleanup_run_id', 'handoff_run_id', 'phase'].every(
-      (key) => sameSlotField(current[key], expected[key]),
+    ['slot_epoch', 'current_run_id', 'cleanup_run_id', 'handoff_run_id', 'phase'].every((key) =>
+      sameSlotField(current[key], expected[key]),
     ) &&
     JSON.stringify(current.workspace_recovery ?? null) ===
       JSON.stringify(expected.workspace_recovery ?? null)
@@ -321,8 +321,8 @@ export function parksBranchCommits(run: Run | undefined): run is Run {
 /** Only a recorded branch and dispatch baseline can attribute commits to a run. */
 export function ownsRunBranch(run: Run | undefined): run is Run {
   return (
-    !!run &&
-    !!run.branch &&
+    !!run?.branch &&
+    run.branch !== 'HEAD' &&
     !!(run.startRef?.resolvedSha ?? run.worktreeHeadAtDispatch) &&
     !usesEvalTrialCapsule(run.engineState?.evalExperiment?.blind)
   );

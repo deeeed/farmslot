@@ -19,7 +19,7 @@ mock.module('../core/exec.js', {
   namedExports: {
     ...core,
     execOnSlot: async (_vars: unknown, command: string): Promise<ExecResult> => {
-      if (command.startsWith('node -e')) {
+      if (command.includes(' "$_fs_node" -e ')) {
         interdiffCalls++;
         if (injectInterdiffError) throw injectInterdiffError;
         if (failFirstInterdiff && interdiffCalls === 1) {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { MachinePauseNativeRecoveryHandle } from '@farmslot/protocol';
 
 import { execOnSlot } from '../../core/exec.js';
+import { farmNodeCommand } from '../../core/farm-node.js';
 import { loadSlotVars } from '../../core/index.js';
 import { shellQuote } from '../../core/tmux.js';
 
@@ -107,9 +108,13 @@ export async function nativeParkTaskArchive(input: {
     destination: path.posix.join(handle.cwd, relativeDirectory),
     digest: handle.taskBundle?.digest,
   };
+  const vars = await loadSlotVars(input.runSlotId);
   const result = await execOnSlot(
-    await loadSlotVars(input.runSlotId),
-    `node -e ${shellQuote(NATIVE_PARK_TASK_SCRIPT)} ${shellQuote(JSON.stringify(params))}`,
+    vars,
+    farmNodeCommand(
+      `-e ${shellQuote(NATIVE_PARK_TASK_SCRIPT)} ${shellQuote(JSON.stringify(params))}`,
+      vars,
+    ),
     { timeout: 30_000 },
   );
   if (result.exitCode !== 0)
