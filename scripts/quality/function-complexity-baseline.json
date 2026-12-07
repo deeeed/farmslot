@@ -34,24 +34,16 @@
       "complexity": 2
     },
     "apps/command-center/ui/src/components/app-shell-styles.ts::renderAppShellStyles": {
-      "lines": 1101,
+      "lines": 502,
       "complexity": 18
     },
     "apps/command-center/ui/src/components/chat/chat-action-card.ts::ChatActionCard.render": {
       "lines": 143,
       "complexity": 18
     },
-    "apps/command-center/ui/src/components/chat/chat-history-modal.ts::ChatHistoryModal.render": {
-      "lines": 287,
-      "complexity": 2
-    },
     "apps/command-center/ui/src/components/chat/chat-panel.ts::ChatPanel.render": {
       "lines": 772,
       "complexity": 57
-    },
-    "apps/command-center/ui/src/components/chat/copilot-handoff-prompts.ts::collectSlotFailingHealthChecks": {
-      "lines": 52,
-      "complexity": 31
     },
     "apps/command-center/ui/src/components/chat/copilot-ops-dock-model.ts::buildCopilotOpsDockState": {
       "lines": 124,
@@ -65,18 +57,6 @@
       "lines": 281,
       "complexity": 10
     },
-    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.render": {
-      "lines": 162,
-      "complexity": 28
-    },
-    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.renderDispatchCard": {
-      "lines": 162,
-      "complexity": 17
-    },
-    "apps/command-center/ui/src/components/chat/native-interactive-card.ts::NativeInteractiveCardElement.renderReviewGateCard": {
-      "lines": 125,
-      "complexity": 17
-    },
     "apps/command-center/ui/src/components/chat/native-profiles.ts::NativeProfiles.render": {
       "lines": 144,
       "complexity": 25
@@ -86,8 +66,8 @@
       "complexity": 35
     },
     "apps/command-center/ui/src/components/chat/native-session-header.ts::renderNativeSessionHeader": {
-      "lines": 190,
-      "complexity": 32
+      "lines": 91,
+      "complexity": 30
     },
     "apps/command-center/ui/src/components/chat/native-workspace-picker-model.ts::resolveNativeNodeSelectionState": {
       "lines": 132,
@@ -225,13 +205,9 @@
       "lines": 61,
       "complexity": 41
     },
-    "apps/command-center/ui/src/components/fleet-map/fleet-canvas.ts::FleetCanvas.render": {
-      "lines": 122,
-      "complexity": 13
-    },
     "apps/command-center/ui/src/components/fleet-map/fleet-canvas.ts::FleetCanvas.renderResourceView": {
-      "lines": 151,
-      "complexity": 19
+      "lines": 129,
+      "complexity": 15
     },
     "apps/command-center/ui/src/components/fleet-map/machine-group.ts::MachineGroup.renderListRow": {
       "lines": 155,
@@ -600,10 +576,6 @@
     "apps/command-center/ui/src/components/shared/media-lightbox.ts::MediaLightbox.updated": {
       "lines": 59,
       "complexity": 30
-    },
-    "apps/command-center/ui/src/components/shared/notification-tray.ts::NotificationTray.render": {
-      "lines": 181,
-      "complexity": 17
     },
     "apps/command-center/ui/src/components/shared/review-dispatch-picker.ts::ReviewDispatchPicker.render": {
       "lines": 337,
@@ -1048,34 +1020,6 @@
     "apps/companion/src/features/family-workspace/FamilyWorkspaceScreen.tsx::FamilyWorkspaceScreen": {
       "lines": 1202,
       "complexity": 43
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::EvidenceGroupCard": {
-      "lines": 174,
-      "complexity": 15
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyChangeLedgerPanel": {
-      "lines": 220,
-      "complexity": 6
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyRunWorkspaceCard": {
-      "lines": 457,
-      "complexity": 77
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FamilyWorkspaceCockpit": {
-      "lines": 179,
-      "complexity": 18
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::FocusedRunEvidencePreview": {
-      "lines": 132,
-      "complexity": 11
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::RetrospectiveCard": {
-      "lines": 218,
-      "complexity": 32
-    },
-    "apps/companion/src/features/family-workspace/components/family-workspace-panels.tsx::RunCard": {
-      "lines": 233,
-      "complexity": 38
     },
     "apps/companion/src/features/family-workspace/use-family-workspace-controller.ts::useFamilyWorkspaceController": {
       "lines": 700,
@@ -1694,24 +1638,24 @@
       "complexity": 33
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter": {
-      "lines": 516,
+      "lines": 506,
       "complexity": 1
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start": {
-      "lines": 500,
+      "lines": 490,
       "complexity": 49
     },
     "packages/agent-runtime/src/native/acp.ts::createAcpAdapter.start.<anon:1>": {
-      "lines": 184,
-      "complexity": 72
+      "lines": 169,
+      "complexity": 64
     },
     "packages/agent-runtime/src/native/claude.ts::start": {
-      "lines": 639,
+      "lines": 635,
       "complexity": 20
     },
     "packages/agent-runtime/src/native/claude.ts::start.onMessage": {
-      "lines": 315,
-      "complexity": 94
+      "lines": 297,
+      "complexity": 83
     },
     "packages/agent-runtime/src/native/client.ts::NativeSessionClient.missingCapability": {
       "lines": 59,
@@ -1734,8 +1678,8 @@
       "complexity": 1
     },
     "packages/agent-runtime/src/native/conversation.ts::NativeConversationJournal.commit": {
-      "lines": 96,
-      "complexity": 42
+      "lines": 71,
+      "complexity": 29
     },
     "packages/agent-runtime/src/native/host-cleanup-recovery.ts::recoverStoppedNativeHost": {
       "lines": 153,
@@ -1762,8 +1706,8 @@
       "complexity": 30
     },
     "packages/agent-runtime/src/native/pi.ts::start": {
-      "lines": 311,
-      "complexity": 12
+      "lines": 310,
+      "complexity": 9
     },
     "packages/agent-runtime/src/native/pi.ts::start.<anon:1>": {
       "lines": 165,
@@ -2257,34 +2201,6 @@
       "lines": 93,
       "complexity": 38
     },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache": {
-      "lines": 2103,
-      "complexity": 5
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedConnection": {
-      "lines": 178,
-      "complexity": 33
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedConnection.cb:barrier.then": {
-      "lines": 92,
-      "complexity": 47
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.changedResources": {
-      "lines": 60,
-      "complexity": 28
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry": {
-      "lines": 485,
-      "complexity": 29
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry.<anon:1>": {
-      "lines": 353,
-      "complexity": 97
-    },
-    "packages/protocol/src/client-cache/cache.ts::createGatewayResourceCache.fetchEntry.<anon:1>.cb:updateStore": {
-      "lines": 81,
-      "complexity": 27
-    },
     "packages/protocol/src/client-cache/conformance.ts::runResourceStoreConformance": {
       "lines": 592,
       "complexity": 80
@@ -2302,16 +2218,12 @@
       "complexity": 38
     },
     "packages/protocol/src/client-cache/native-conversation.ts::createNativeConversationCache": {
-      "lines": 520,
+      "lines": 512,
       "complexity": 1
     },
     "packages/protocol/src/client-cache/native-conversation.ts::createNativeConversationCache.open": {
       "lines": 71,
       "complexity": 26
-    },
-    "packages/protocol/src/client-cache/native-conversation.ts::reduceNativeConversation": {
-      "lines": 127,
-      "complexity": 48
     },
     "packages/protocol/src/client-cache/native-history.ts::mergeNativeTurnUsage": {
       "lines": 62,
@@ -4896,10 +4808,6 @@
     "services/gateway/src/server/clip-http.ts::serveDropHttpRequest": {
       "lines": 133,
       "complexity": 23
-    },
-    "services/gateway/src/server/route-method.ts::routeAuthorizedMethod": {
-      "lines": 1405,
-      "complexity": 445
     },
     "services/gateway/src/server/run-route.ts::routeRunMethod": {
       "lines": 248,
