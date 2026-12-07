@@ -29,7 +29,8 @@ export type NativeSessionCommand =
   | typeof Methods.NATIVE_SESSION_TURN_DIFF
   | typeof Methods.NATIVE_SESSION_CLOSE
   | typeof Methods.NATIVE_PROFILE_ADD
-  | typeof Methods.NATIVE_PROFILE_REMOVE;
+  | typeof Methods.NATIVE_PROFILE_REMOVE
+  | typeof Methods.SLOT_RELEASE_MANUAL;
 
 export interface NativeSessionApi {
   request<T = unknown>(method: NativeSessionCommand, params?: unknown): Promise<T>;

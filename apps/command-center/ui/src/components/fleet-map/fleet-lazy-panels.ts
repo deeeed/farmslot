@@ -24,9 +24,11 @@ import {
 
 import type { ResourceGroup } from './fleet-canvas.js';
 import type { MachinePauseBusyAction } from './machine-pause-dialog.js';
+import type { DirtyManualReleasePrompt } from './slot-manual-session-modal.js';
 
 export type FleetLazyPanelKey =
   | 'slot-actions-modal'
+  | 'slot-manual-session-modal'
   | 'fleet-refresh-modal'
   | 'machine-pressure-overview'
   | 'resource-overview'
@@ -38,6 +40,11 @@ export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
     label: 'Slot Actions',
     tagName: 'slot-actions-modal',
     load: () => import('../slot-actions/slot-actions-modal.js'),
+  },
+  'slot-manual-session-modal': {
+    label: 'Manual Session',
+    tagName: 'slot-manual-session-modal',
+    load: () => import('./slot-manual-session-modal.js'),
   },
   'fleet-refresh-modal': {
     label: 'Bulk Release',
@@ -71,6 +78,27 @@ export function preloadFleetResourceViews(): Promise<void> {
     fleetLazyPanels.load('machine-pressure-overview'),
     fleetLazyPanels.load('resource-overview'),
   ]).then(() => undefined);
+}
+
+export function renderLazySlotManualSessionModal(params: {
+  launchSlot?: SlotStatus;
+  dirtyRelease?: DirtyManualReleasePrompt;
+  onClose: () => void;
+  host: LazyViewUpdateHost;
+}): TemplateResult | typeof nothing {
+  if (!params.launchSlot && !params.dirtyRelease) return nothing;
+  return renderLazyOverlay(
+    fleetLazyPanels,
+    'slot-manual-session-modal',
+    () => html`
+      <slot-manual-session-modal
+        .launchSlot=${params.launchSlot}
+        .dirtyRelease=${params.dirtyRelease}
+        @close=${params.onClose}
+      ></slot-manual-session-modal>
+    `,
+    { host: params.host, onClose: params.onClose },
+  );
 }
 
 export function renderLazySlotActionsModal(params: {

@@ -1415,6 +1415,10 @@
       "command": "farmslot slot",
       "note": "Owned slots refuse before source sync and health hooks unless `slot check --force` is explicit."
     },
+    "slot.claimManual": {
+      "surface": "rpc-only",
+      "note": "Atomically reserves a ready slot and spawns a standalone native session rooted at the slot repo (ADR-076 Phase 1); use `farmslot rpc slot.claimManual` until promoted to a typed subcommand."
+    },
     "slot.cleanup": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1455,6 +1459,10 @@
     "slot.release": {
       "surface": "typed-command",
       "command": "farmslot slot"
+    },
+    "slot.releaseManual": {
+      "surface": "rpc-only",
+      "note": "Releases an active manual slot reservation after closing its linked native session and verifying baseline cleanliness (ADR-076 Phase 1); use `farmslot rpc slot.releaseManual` until promoted to a typed subcommand."
     },
     "slot.reopen": {
       "surface": "typed-command",

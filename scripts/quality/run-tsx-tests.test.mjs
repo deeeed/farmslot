@@ -580,6 +580,8 @@ const SHARED_STATE_READ_ONLY = {
     'redirects pool and projects to a private mkdtemp farm root',
   'src/methods/slot/check-active.test.ts':
     'sets a private mkdtemp status path before state imports',
+  'src/methods/slot/manual-reservation.test.ts':
+    'sets a private mkdtemp status path before state imports',
   'src/node-support/remote-command-bundle-cache.test.ts':
     'redirects pool and farm home to a private mkdtemp root',
   'src/run-lifecycle/idle-devserver-service.test.ts':

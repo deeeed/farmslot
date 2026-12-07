@@ -39,6 +39,8 @@ export const Methods = {
   SLOT_CHECK: 'slot.check',
   SLOT_PREPARE: 'slot.prepare',
   SLOT_RELEASE: 'slot.release',
+  SLOT_CLAIM_MANUAL: 'slot.claimManual',
+  SLOT_RELEASE_MANUAL: 'slot.releaseManual',
   SLOT_PARKED: 'slot.parked',
   SLOT_RECYCLE: 'slot.recycle',
   SLOT_REFRESH: 'slot.refresh',
@@ -476,10 +478,8 @@ export const Methods = {
   // Node Health
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',
-
   // Screen Thumbnails
   SCREEN_THUMBNAIL: 'screen.thumbnail',
-
   // Recipe
   RECIPE_RERUN: 'recipe.rerun',
   RECIPE_CANCEL: 'recipe.cancel',

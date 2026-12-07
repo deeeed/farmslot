@@ -13,8 +13,16 @@ import {
   SLOT_PHASE_RELEASING,
   SLOT_RELEASING_SINCE,
 } from '../../core/index.js';
+import {
+  isManualReservationActive,
+  manualReservationFromRow,
+} from '../../fleet/manual-reservation.js';
 
-type SlotClaimStatus = Readonly<Partial<Pick<SlotStatus, 'lifecycle' | 'phase'>>>;
+type SlotClaimStatus = Readonly<
+  Partial<Pick<SlotStatus, 'lifecycle' | 'phase' | 'manualReservation'>> & {
+    manual_reservation?: unknown;
+  }
+>;
 
 /** The teardown hold a finished run leaves while another run on its slot is still active. */
 export function activeRunOnSlotReason(runId: string): string {
@@ -85,6 +93,7 @@ export function slotClaimBlockedByRelease(
 ): 'occupied' | 'releasing' | null {
   if (slot.lifecycle === 'held' && slot.phase === 'occupied')
     return claimant && parentHoldForWarmChild(slot, claimant) ? null : 'occupied';
+  if (isManualReservationActive(slot)) return 'occupied';
   return slot.phase === SLOT_PHASE_RELEASING ? 'releasing' : null;
 }
 
@@ -198,13 +207,20 @@ export function assertAllowedSlotSelection(run: Pick<Run, 'allowedSlots'>, slotI
  * manual/disabled lifecycle. Busy/reserved refusal stays with the claim CAS.
  */
 export function pickedSlotIneligibility(
-  slot: Pick<SlotStatus, 'enabled' | 'lifecycle' | 'missingFromPool' | 'project'> | undefined,
+  slot:
+    | Pick<
+        SlotStatus,
+        'enabled' | 'lifecycle' | 'missingFromPool' | 'project' | 'manualReservation'
+      >
+    | undefined,
   project: string,
 ): string | null {
   if (!slot) return 'not in the fleet';
   if (slot.missingFromPool) return 'missing from the pool';
   if (slot.project !== project) return `belongs to project '${slot.project}'`;
   if (!slot.enabled) return 'disabled in the pool';
+  if (slot.manualReservation)
+    return `reserved by manual session '${slot.manualReservation.sessionId}'`;
   if (slot.lifecycle === SLOT_LIFECYCLE.disabled || slot.lifecycle === SLOT_LIFECYCLE.manual) {
     return `lifecycle is '${slot.lifecycle}'`;
   }
@@ -237,6 +253,13 @@ export function slotClaimBlocker(
   runId: string,
   ownerRunLookup: (id: string) => { status: string } | undefined,
 ): { kind: 'releasing' | 'occupied' | 'handoff' | 'live-owner'; detail: string } | null {
+  const manual = manualReservationFromRow(slot);
+  if (manual) {
+    return {
+      kind: 'occupied',
+      detail: `reserved by manual session ${manual.sessionId}${manual.note ? ` (${manual.note})` : ''}`,
+    };
+  }
   const release = slotClaimBlockedByRelease(slot);
   if (release === 'releasing') {
     const since = slot[SLOT_RELEASING_SINCE];

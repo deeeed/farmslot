@@ -30,6 +30,11 @@ import {
   renderVoiceDictationButton,
 } from '../voice-dictation-controller.js';
 
+import {
+  renderManualSlotCloseDialog,
+  renderManualSlotHoldingPill,
+  requestCloseNativeSession,
+} from './native-session-manual-slot-close.js';
 import { runSessionAction, submitQuestionAnswers } from './native-session-view-action-effects.js';
 import {
   addDraftFiles,
@@ -241,11 +246,12 @@ function renderComposerActions(
       ? html`<button
           data-testid="native-close"
           ?disabled=${!host.connected || host.busy || !host.inputAllowed}
-          @click=${() => runSessionAction(host, Methods.NATIVE_SESSION_CLOSE)}
+          @click=${() => void requestCloseNativeSession(host)}
         >
           Close session
         </button>`
       : nothing}
+    ${renderManualSlotHoldingPill(host)}
     ${canResume
       ? html`<button
           data-testid="native-resume"
@@ -372,5 +378,6 @@ export function renderSessionComposer(
     ${renderQuickSteerBar(host, session, contextFill)}
     ${renderComposerTextarea(host, composerState, slashMatches)}
     ${renderComposerActions(host, session, composerState, lastReceipt, canResume)}
+    ${renderManualSlotCloseDialog(host)}
   </div>`;
 }
