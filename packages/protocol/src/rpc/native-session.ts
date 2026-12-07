@@ -9,12 +9,14 @@ import type {
   NativeChatAttachmentInput,
   NativeChatAttachmentRef,
 } from './native-attachment.js';
+import type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 import type {
   NativeSessionAnalyticsAccumulator,
   NativeTurnUsage,
 } from './native-session-analytics.js';
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
 
+export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export {
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionSubagentMetric,
@@ -253,21 +255,6 @@ export interface NativeSessionCancelResult {
   /** Failed, never submitted, with outcome `cancelled`. A repeated call returns the same receipt. */
   receipt: NativeCommandReceipt;
 }
-export type NativeCommandState = 'pending' | 'unknown' | 'accepted' | 'failed' | 'completed';
-export interface NativeCommandReceipt {
-  generation: string;
-  commandId: string;
-  state: NativeCommandState;
-  submitted: boolean;
-  accepted: boolean;
-  queued?: boolean;
-  /** Added to the running turn; it completes with that turn. */
-  steered?: true;
-  /** `cancelled`: removed from the queue by `native.session.cancel` before submission. */
-  outcome?: 'completed' | 'failed' | 'interrupted' | 'cancelled';
-  structuredResult?: NativeStructuredResult;
-}
-
 /** Passive command metadata, without a transcript page or prompt text. */
 export interface NativeCommandObservation {
   session: NativeSessionInfo;

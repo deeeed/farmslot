@@ -115,6 +115,7 @@ import type { LocalCommand } from './native-session-view/native-session-view-typ
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
+import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionStyles } from './native-session-styles.js';
@@ -127,6 +128,7 @@ export class NativeSessionView extends NativeSessionViewState {
   static styles = [
     nativeSessionStyles,
     nativeSessionAnalyticsStyles,
+    nativeSessionCompactStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
   ];

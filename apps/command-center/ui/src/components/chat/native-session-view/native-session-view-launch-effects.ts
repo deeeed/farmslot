@@ -163,7 +163,7 @@ export function handleOpenFile(
 }
 
 function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEvent): boolean {
-  if (!host.isConnected || host.hidden || host.compact) return false;
+  if (!host.isConnected || host.hidden || (host.compact && !host.worker)) return false;
   const composedTarget =
     typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
   if (typeof Node !== 'undefined' && composedTarget instanceof Node) {

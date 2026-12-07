@@ -6,6 +6,7 @@ import type { NativeSessionEvent } from '@farmslot/protocol';
 import { litBinding, litText } from '../../testing/lit-text.js';
 
 import {
+  nativeSessionOriginStyles,
   renderOpeningPromptCard,
   renderSessionInstructionsDisclosure,
 } from './native-session-origin-ui.js';
@@ -129,4 +130,24 @@ test('renderSessionInstructionsDisclosure hides when absent and renders sources 
   assert.match(expandedText, /CLAUDE\.md/);
   assert.match(expandedText, /Follow repository guidelines carefully\./);
   assert.match(expandedText, /Instructions metadata truncated\./);
+});
+
+test('sticky opening-prompt banner uses opaque solid background, z-index 4, zero top gap, and drop shadow', () => {
+  const cssText = nativeSessionOriginStyles.cssText;
+  const stickyBlock = cssText.match(
+    /\.opening-prompt-card\[data-expanded='false'\]\s*\{[^}]+\}/,
+  )?.[0];
+  assert.ok(stickyBlock, 'expected collapsed sticky opening-prompt CSS rule');
+  assert.match(stickyBlock, /position:\s*sticky/);
+  assert.match(stickyBlock, /top:\s*0;/);
+  assert.match(stickyBlock, /z-index:\s*4;/);
+  assert.match(stickyBlock, /background:\s*#1a1a2e;/i);
+  assert.doesNotMatch(stickyBlock, /background:\s*rgba\(/);
+  assert.doesNotMatch(stickyBlock, /backdrop-filter:/);
+  assert.match(stickyBlock, /box-shadow:\s*0 4px 12px rgba\(0,\s*0,\s*0,\s*0\.35\)/);
+
+  const cardBlock = cssText.match(/\.opening-prompt-card\s*\{[^}]+\}/)?.[0];
+  assert.ok(cardBlock, 'expected base opening-prompt CSS rule');
+  assert.match(cardBlock, /margin:\s*calc\(var\(--timeline-pad,\s*12px\) \* -1\)/);
+  assert.match(cardBlock, /background:\s*#1a1a2e;/i);
 });

@@ -255,30 +255,39 @@ export abstract class NativeSessionViewState extends LitElement {
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
   readonly chatMessages = new WeakMap<NativeTimelineEntry, ChatMessage>();
 
+  private get suppressUrlDisclosures(): boolean {
+    return this.compact && !this.worker;
+  }
+
   readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
       disclosureFields.folds,
       () =>
-        this.compact
+        this.suppressUrlDisclosures
           ? browserViewState.get(disclosureFields.folds)
           : Object.fromEntries(this.foldOpen),
       (values) => {
-        if (!this.compact) this.foldOpen = restoredFolds(values);
+        if (!this.suppressUrlDisclosures) this.foldOpen = restoredFolds(values);
       },
     ),
     viewBinding(
       disclosureFields.messages,
       () =>
-        this.compact ? browserViewState.get(disclosureFields.messages) : [...this.expandedMessages],
+        this.suppressUrlDisclosures
+          ? browserViewState.get(disclosureFields.messages)
+          : [...this.expandedMessages],
       (value) => {
-        if (!this.compact) this.expandedMessages = new Set(value);
+        if (!this.suppressUrlDisclosures) this.expandedMessages = new Set(value);
       },
     ),
     viewBinding(
       disclosureFields.files,
-      () => (this.compact ? browserViewState.get(disclosureFields.files) : [...this.openTurnFiles]),
+      () =>
+        this.suppressUrlDisclosures
+          ? browserViewState.get(disclosureFields.files)
+          : [...this.openTurnFiles],
       (value) => {
-        if (!this.compact) this.openTurnFiles = new Set(value);
+        if (!this.suppressUrlDisclosures) this.openTurnFiles = new Set(value);
       },
     ),
   ]);

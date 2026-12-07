@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
+import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
@@ -30,8 +31,10 @@ export function commandStatus(
   const record = sessionRecord(state, owner, id);
   const command = record.commands.get(commandId);
   if (!command) return { session: snapshotSession(record) };
-  const { text: _text, leaseId: _lease, ...receipt } = command;
-  return { session: snapshotSession(record), receipt: structuredClone(receipt) };
+  return {
+    session: snapshotSession(record),
+    receipt: structuredClone(toPassiveCommandReceipt(command)),
+  };
 }
 
 /** Command acceptance observes receipt metadata, never a transcript read or a retry. */
@@ -112,7 +115,10 @@ export function readSession(
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,
-    commands: Array.from(record.commands.recentValues(), ({ text: _text, ...receipt }) => receipt),
+    commands: Array.from(
+      record.commands.recentValues(),
+      record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
+    ),
     pendingRequests: [...record.pendingRequests.values()],
   };
 }

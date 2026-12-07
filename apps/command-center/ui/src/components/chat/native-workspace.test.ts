@@ -164,3 +164,163 @@ test('refresh still restores a URL-selected file when changes/listing read hits 
   assert.equal(view.loading, false);
   assert.equal(Reflect.get(view, 'error'), '');
 });
+
+test('LRU cache serves repeated file clicks in 0ms and revalidates quietly after live edit invalidation', async () => {
+  let readCount = 0;
+  let version = 'v1';
+  const view = makeWorkspace(async (method, params) => {
+    if (method === 'native.session.workspace.read') {
+      readCount++;
+      return { path: (params as { path: string }).path, content: version };
+    }
+    return { files: [] };
+  });
+
+  await view.openFile('src/app.ts', 'source');
+  assert.equal(readCount, 1);
+  assert.equal(Reflect.get(view, 'source')?.content, 'v1');
+
+  // Fresh cache hit renders immediately with zero extra RPCs.
+  await view.openFile('src/app.ts', 'source');
+  assert.equal(readCount, 1);
+  assert.equal(view.loading, false);
+
+  // Live edit marks entries stale without evicting: stale content paints immediately while fresh arrives.
+  const cache = Reflect.get(view, 'getCache').call(view);
+  cache.invalidateForLiveEdit();
+  version = 'v2';
+  let sawLoadingDuringSWR = false;
+  const origRequest = view.api.request;
+  view.api.request = async (method, params) => {
+    if (view.loading) sawLoadingDuringSWR = true;
+    assert.equal(Reflect.get(view, 'source')?.content, 'v1');
+    return origRequest(method, params);
+  };
+  await view.openFile('src/app.ts', 'source');
+  assert.equal(sawLoadingDuringSWR, false);
+  assert.equal(readCount, 2);
+  assert.equal(Reflect.get(view, 'source')?.content, 'v2');
+});
+
+test('renders file-tree in Files tab, Open in Cursor/VS Code controls, quick filter, and sidebar toggle', () => {
+  const view = makeWorkspace(async () => ({ files: [] }));
+  Object.assign(view, {
+    sessionCwd: '/Users/dev/project',
+    sessionHost: 'mini.local',
+    tab: 'files',
+    treeEntries: [
+      { name: 'src', path: 'src', type: 'directory' },
+      { name: 'README.md', path: 'README.md', type: 'file' },
+    ],
+  });
+  const text = litText(view.render());
+  assert.match(text, /<file-tree/);
+  assert.match(text, /Open in Cursor/);
+  assert.match(text, /VS Code/);
+  assert.match(text, /data-testid="workspace-filter"/);
+  assert.match(text, /data-testid="workspace-toggle-sidebar"/);
+});
+
+test('hover prefetch deduplicates concurrent reads and warms the cache for instant clicks', async () => {
+  const { prefetchWorkspaceEntry } = await import('./native-workspace/workspace-io.js');
+  const { NativeWorkspaceCache } = await import('./native-workspace/workspace-cache.js');
+  const cache = new NativeWorkspaceCache();
+  cache.ensureScope('s1\u001flocal\u001f');
+  let calls = 0;
+  let resolveRead: (value: { path: string; content: string }) => void = () => undefined;
+  const deferred = new Promise<{ path: string; content: string }>((resolve) => {
+    resolveRead = resolve;
+  });
+  const reads = {
+    clear() {},
+    releaseMethods() {},
+    drop() {},
+    status: '',
+    error: '',
+    retry: async () => undefined,
+    read: <T>() => {
+      calls++;
+      return deferred as Promise<T>;
+    },
+  };
+  const params = {
+    reads,
+    cache,
+    target: { sessionId: 's1', executionNodeId: 'local' },
+    path: 'src/fast.ts',
+    display: 'source' as const,
+    scopeKey: 's1\u001flocal\u001f',
+    currentScope: () => 's1\u001flocal\u001f',
+  };
+
+  const first = prefetchWorkspaceEntry(params);
+  const second = prefetchWorkspaceEntry(params);
+  assert.equal(calls, 1, 'concurrent hover prefetch is deduplicated');
+  resolveRead({ path: 'src/fast.ts', content: 'export const fast = true;' });
+  await Promise.all([first, second]);
+
+  assert.equal(cache.reads.peek('src/fast.ts')?.value.content, 'export const fast = true;');
+  await prefetchWorkspaceEntry(params);
+  assert.equal(calls, 1, 'fresh cache hit skips subsequent hover prefetch');
+});
+
+test('folder expansion survives a concurrent file open revision bump', async () => {
+  const { expandWorkspaceDirectory } = await import('./native-workspace/workspace-io.js');
+  let resolveDir: (value: {
+    entries: Array<{ path: string; name: string; directory: boolean }>;
+    truncated: boolean;
+  }) => void = () => undefined;
+  const view = makeWorkspace((method, params) => {
+    if (method === 'native.session.workspace.list') {
+      return new Promise((resolve) => {
+        resolveDir = resolve;
+      });
+    }
+    return Promise.resolve({ path: (params as { path: string }).path, content: 'hello' });
+  });
+  Object.assign(view, {
+    tab: 'files',
+    directory: '.',
+    treeEntries: [{ name: 'src', path: 'src', type: 'directory' }],
+  });
+
+  const expanding = expandWorkspaceDirectory(Reflect.get(view, 'ioContext').call(view), 'src');
+  // Opening a file bumps revision while directory expansion is still in flight.
+  await view.openFile('README.md', 'source');
+  resolveDir({
+    entries: [{ path: 'src/app.ts', name: 'app.ts', directory: false }],
+    truncated: false,
+  });
+  await expanding;
+
+  const entries = Reflect.get(view, 'treeEntries') as Array<{
+    path: string;
+    children?: Array<{ path: string }>;
+  }>;
+  assert.equal(entries[0]?.children?.[0]?.path, 'src/app.ts');
+});
+
+test('background live refresh during an uncached file open does not drop the file from preview', async () => {
+  let resolveRead: (value: { path: string; content: string }) => void = () => undefined;
+  const view = makeWorkspace((method) => {
+    if (method === 'native.session.workspace.read') {
+      return new Promise((resolve) => {
+        resolveRead = resolve;
+      });
+    }
+    return Promise.resolve({ files: [{ path: 'src/live.ts', status: 'M' }] });
+  });
+
+  const opening = view.openFile('src/live.ts', 'source');
+  assert.equal(view.loading, true);
+
+  // Trigger a background live refresh while the user-initiated read is still pending.
+  await Reflect.get(view, 'refresh').call(view, { background: true });
+  assert.equal(view.loading, true, 'background refresh must not clear in-flight user loading');
+
+  resolveRead({ path: 'src/live.ts', content: 'export const live = 1;' });
+  await opening;
+
+  assert.equal(view.loading, false);
+  assert.equal(Reflect.get(view, 'source')?.content, 'export const live = 1;');
+});
