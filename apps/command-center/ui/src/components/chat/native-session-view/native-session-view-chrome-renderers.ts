@@ -17,10 +17,13 @@ import {
   getResourceNativeOwnerId,
   getResourceWorkspaceKey,
 } from '../../../resource-cache.js';
+import { getState } from '../../../state.js';
+import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
+import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
 import { cycleDisplayMode } from './native-session-view-composer-effects.js';
 import { readSavedPage } from './native-session-view-history-effects.js';
@@ -157,6 +160,8 @@ export function renderSessionIdentityBar(host: NativeSessionViewState, session: 
 
 export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
   if (!host.workspace || !host.workspaceAllowed) return nothing;
+  const sessionHost = resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots);
+  const refreshToken = workspaceRefreshToken(host.transcript.events);
   if (host.compact) {
     return html`<div class="compact-workspace-pane">
       <div class="compact-workspace-bar">
@@ -175,6 +180,9 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
         disableUrlSync
         .sessionId=${session.id}
         .executionNodeId=${session.executionNodeId}
+        .sessionCwd=${session.cwd}
+        .sessionHost=${sessionHost}
+        .refreshToken=${refreshToken}
         .api=${host.api}
         .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
       ></native-workspace>
@@ -183,6 +191,9 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
   return html`<native-workspace
     .sessionId=${session.id}
     .executionNodeId=${session.executionNodeId}
+    .sessionCwd=${session.cwd}
+    .sessionHost=${sessionHost}
+    .refreshToken=${refreshToken}
     .api=${host.api}
     .worker=${host.worker ? nativeWorkerViewPin(host.worker) : undefined}
   ></native-workspace>`;

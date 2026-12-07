@@ -16,8 +16,10 @@ export const PREFERRED_EDITORS: readonly PreferredEditorOption[] = [
 
 export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 export const REVIEW_NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
+export const NATIVE_WORKSPACE_NAV_WIDTH_KEY = 'farmslot:native-workspace-nav-width';
 
 const DEFAULT_REVIEW_NAV_WIDTH = 340;
+const DEFAULT_NATIVE_WORKSPACE_NAV_WIDTH = 240;
 const VALID_EDITOR_IDS = new Set<string>(PREFERRED_EDITOR_IDS);
 
 export function readPreferredEditor(): PreferredEditorId | null {
@@ -41,4 +43,18 @@ export function readReviewNavWidth(): number {
 
 export function writeReviewNavWidth(width: number): boolean {
   return safeLsSet(REVIEW_NAV_WIDTH_KEY, String(width));
+}
+
+/** Native workspace tree pane width: 150-460px. */
+export function clampNativeWorkspaceNavWidth(width: number): number {
+  if (!Number.isFinite(width) || width <= 0) return DEFAULT_NATIVE_WORKSPACE_NAV_WIDTH;
+  return Math.max(150, Math.min(460, Math.round(width)));
+}
+
+export function readNativeWorkspaceNavWidth(): number {
+  return clampNativeWorkspaceNavWidth(Number(safeLsGet(NATIVE_WORKSPACE_NAV_WIDTH_KEY)));
+}
+
+export function writeNativeWorkspaceNavWidth(width: number): boolean {
+  return safeLsSet(NATIVE_WORKSPACE_NAV_WIDTH_KEY, String(clampNativeWorkspaceNavWidth(width)));
 }
