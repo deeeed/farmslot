@@ -24,6 +24,8 @@ import { safeLsGet, safeLsRemove, safeLsSet } from './storage.js';
 
 const VALID_LAYOUTS: readonly LayoutMode[] = ['auto', '1x1', '2x1', '2x2', '3x2', '4x2'];
 
+export const SESSIONS_CATALOG_EXPANDED_KEY = 'farmslot:split-view:sessions-catalog-expanded';
+
 export interface LoadedTerminalSplitPreferences {
   reset: boolean;
   selectedSlots?: string[];
@@ -34,6 +36,7 @@ export interface LoadedTerminalSplitPreferences {
   workerPaneFilter?: WorkerPaneFilter;
   transportFilter?: SessionTransportFilter;
   layout?: LayoutMode;
+  sessionsCatalogExpanded?: boolean;
 }
 
 export interface TerminalSplitPreferencesSnapshot {
@@ -54,6 +57,7 @@ export function resetTerminalSplitStorage(): void {
   safeLsRemove(WORKER_WATCHLIST_KEY);
   safeLsRemove(WORKER_FILTER_KEY);
   safeLsRemove(SESSION_TRANSPORT_FILTER_KEY);
+  safeLsRemove(SESSIONS_CATALOG_EXPANDED_KEY);
 }
 
 export function loadTerminalSplitPreferences(options: {
@@ -78,6 +82,9 @@ export function loadTerminalSplitPreferences(options: {
     const workerFilter = safeLsGet(WORKER_FILTER_KEY);
     const transportFilter = safeLsGet(SESSION_TRANSPORT_FILTER_KEY);
     const layout = safeLsGet(LAYOUT_KEY);
+    const catalogExpandedRaw = safeLsGet(SESSIONS_CATALOG_EXPANDED_KEY);
+    const sessionsCatalogExpanded =
+      catalogExpandedRaw === 'true' ? true : catalogExpandedRaw === 'false' ? false : undefined;
 
     return {
       reset: false,
@@ -91,6 +98,7 @@ export function loadTerminalSplitPreferences(options: {
       ...(layout && VALID_LAYOUTS.includes(layout as LayoutMode)
         ? { layout: layout as LayoutMode }
         : {}),
+      ...(sessionsCatalogExpanded !== undefined ? { sessionsCatalogExpanded } : {}),
     };
   } catch (err) {
     // Local terminal layout preferences are recoverable. Clear only the
@@ -133,4 +141,8 @@ export function saveTerminalWorkerFilter(filter: WorkerPaneFilter): boolean {
 
 export function saveTerminalTransportFilter(filter: SessionTransportFilter): boolean {
   return safeLsSet(SESSION_TRANSPORT_FILTER_KEY, filter);
+}
+
+export function saveTerminalSessionsCatalogExpanded(expanded: boolean): boolean {
+  return safeLsSet(SESSIONS_CATALOG_EXPANDED_KEY, String(expanded));
 }

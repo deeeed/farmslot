@@ -556,9 +556,12 @@ async function verifyWorkspacePins(runId: string) {
   const originalSize = ui.evaluate(`return {width:innerWidth,height:innerHeight};`);
   try {
     ui.cdp('viewport', ui.route, '900', '760');
+    ui.evaluate(
+      `const t=find('terminal-split-view').shadowRoot.querySelector('[data-testid="sessions-catalog-toggle"]');if(t?.getAttribute('aria-expanded')!=='true')t?.click();return true;`,
+    );
     await delay(250);
     const layout = ui.evaluate(
-      `const root=find('terminal-split-view').shadowRoot;const list=root.querySelector('details.worker-panel .worker-list');const terminal=find('terminal-view').getBoundingClientRect();return {width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,listWidth:list.clientWidth,listScrollWidth:list.scrollWidth,terminalHeight:terminal.height,terminalTop:terminal.top};`,
+      `const root=find('terminal-split-view').shadowRoot;const list=root.querySelector('.worker-panel .worker-list');const terminal=find('terminal-view').getBoundingClientRect();return {width:document.documentElement.clientWidth,scrollWidth:document.documentElement.scrollWidth,listWidth:list.clientWidth,listScrollWidth:list.scrollWidth,terminalHeight:terminal.height,terminalTop:terminal.top};`,
     );
     assert(layout.scrollWidth <= layout.width + 1);
     assert(layout.listScrollWidth <= layout.listWidth + 1);
@@ -570,10 +573,6 @@ async function verifyWorkspacePins(runId: string) {
   }
 
   if (sessionFixture) {
-    ui.evaluate(
-      `find('terminal-split-view').shadowRoot.querySelector('.worker-panel-header button').click();return true;`,
-    );
-    await delay(500);
     ui.cdp(
       'fill',
       ui.route,

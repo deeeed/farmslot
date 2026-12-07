@@ -22,6 +22,11 @@ import {
 } from '../split-view-model.js';
 
 import {
+  classifyPaneAttention,
+  classifySlotAttention,
+  type SessionAttentionStatus,
+} from './attention-model.js';
+import {
   addSlotSelector,
   closeNativePane,
   handleLayoutChange,
@@ -35,19 +40,43 @@ import {
   showPinnedSlots,
 } from './pane-actions-controller.js';
 import { saveSplitViewPreferences } from './persistence-controller.js';
-import { currentRunIdForSlot, maxSplitSlots, splitGridStyle, splitPaneKey } from './selectors.js';
+import {
+  buildAttentionLookupContext,
+  currentRunIdForSlot,
+  maxSplitSlots,
+  splitGridStyle,
+  splitPaneKey,
+} from './selectors.js';
 import { type TerminalSplitViewHost, waitForCurrentWorkerInventory } from './types.js';
 
-function renderNativeGridPane(host: TerminalSplitViewHost, ref: NativeSessionPaneRef) {
+function renderNativeGridPane(
+  host: TerminalSplitViewHost,
+  ref: NativeSessionPaneRef,
+  attention: SessionAttentionStatus,
+) {
   const info = resolveNativePaneHeaderInfo(ref, host._nativeSessions, host._copilotSession);
   const paneKey = encodeNativePaneKey(ref);
   const expanded = host._expandedPane === paneKey;
-  return html`<section class="native-grid-pane" data-native-grid-pane=${ref.sessionId}>
+  const showAttentionBadge = attention.kind === 'needs-input' || attention.kind === 'stalled';
+  return html`<section
+    class="native-grid-pane"
+    data-native-grid-pane=${ref.sessionId}
+    data-pane-attention=${attention.kind}
+  >
     <header class="native-pane-header">
       <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}">${info.badge}</span>
       <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
         <span class="native-pane-status-dot"></span>${info.statusLabel}
       </span>
+      ${showAttentionBadge
+        ? html`<span
+            class="pane-attention-badge ${attention.kind}"
+            data-testid="native-pane-attention-badge"
+            title=${attention.detail ?? attention.label}
+          >
+            ${attention.label}
+          </span>`
+        : nothing}
       <span class="native-pane-title" title=${info.title}>${info.title}</span>
       <span class="native-pane-node">${ref.executionNodeId}</span>
       <div class="native-pane-actions">
@@ -122,6 +151,7 @@ export function renderSplitViewToolbar(
   allPanesCount: number,
   max: number,
 ) {
+  const attentionCtx = buildAttentionLookupContext(host);
   return html`
     <div class="toolbar">
       <span class="toolbar-label">Sessions</span>
@@ -131,28 +161,52 @@ export function renderSplitViewToolbar(
       ${repeat(
         slotsToShow.map((_, i) => i),
         (i) => i,
-        (i) => html`
-          <div class="slot-selector-group">
-            <select
-              class="slot-select"
-              .value=${host._selectedSlots[i] || ''}
-              @change=${(e: Event) => handleSlotChange(host, i, e)}
-            >
-              <option value="">-- select slot --</option>
-              ${host._availableSlots.map(
-                (s) =>
-                  html`<option value=${s} ?selected=${host._selectedSlots[i] === s}>${s}</option>`,
-              )}
-            </select>
-            <button
-              class="close-slot-btn"
-              title="Remove terminal"
-              @click=${() => removeSlot(host, i)}
-            >
-              x
-            </button>
-          </div>
-        `,
+        (i) => {
+          const slotId = host._selectedSlots[i] || '';
+          const slotStatus = slotId
+            ? attentionCtx.slots.find((candidate) => candidate.slot === slotId)
+            : undefined;
+          const attention = slotId
+            ? classifySlotAttention(slotStatus, attentionCtx.runs, {
+                nativeSessions: attentionCtx.nativeSessions,
+                nativeActivity: attentionCtx.nativeActivity,
+                nowMs: attentionCtx.nowMs,
+              })
+            : null;
+          const dotTitle = attention
+            ? `${slotId}: ${attention.label}${attention.detail ? ` — ${attention.detail}` : ''}`
+            : '';
+          return html`
+            <div class="slot-selector-group">
+              ${attention
+                ? html`<span
+                    class="pane-attention-dot ${attention.kind}"
+                    data-pane-attention-dot=${attention.kind}
+                    role="img"
+                    title=${dotTitle}
+                    aria-label=${dotTitle}
+                  ></span>`
+                : nothing}
+              <select
+                class="slot-select"
+                .value=${slotId}
+                @change=${(e: Event) => handleSlotChange(host, i, e)}
+              >
+                <option value="">-- select slot --</option>
+                ${host._availableSlots.map(
+                  (s) => html`<option value=${s} ?selected=${slotId === s}>${s}</option>`,
+                )}
+              </select>
+              <button
+                class="close-slot-btn"
+                title="Remove terminal"
+                @click=${() => removeSlot(host, i)}
+              >
+                x
+              </button>
+            </div>
+          `;
+        },
       )}
       ${!host._expandedPane && allPanesCount < max
         ? html` <button class="layout-btn" @click=${() => addSlotSelector(host)}>+</button> `
@@ -277,10 +331,11 @@ function renderWorkerPaneContent(
 function renderPaneContent(
   host: TerminalSplitViewHost,
   pane: TerminalPane,
+  attention: SessionAttentionStatus,
   workerScope: string,
   mountedWorkers: Set<string> | undefined,
 ) {
-  if (pane.type === 'native') return renderNativeGridPane(host, pane.ref);
+  if (pane.type === 'native') return renderNativeGridPane(host, pane.ref, attention);
   if (pane.type === 'run') return renderRunPaneContent(host, pane.runId);
   if (pane.type === 'worker') {
     return renderWorkerPaneContent(host, pane, workerScope, mountedWorkers);
@@ -338,20 +393,21 @@ export function renderSplitViewGrid(host: TerminalSplitViewHost, panes: Terminal
     return html`<farm-hydrating message="Loading fleet data…"></farm-hydrating>`;
   }
 
+  const attentionCtx = buildAttentionLookupContext(host);
+
   return html`<div
     class="grid ${activeExpandedPane ? 'expanded' : ''}"
     style="${activeExpandedPane ? '' : splitGridStyle(host, paneCount)}"
   >
-    ${repeat(
-      panes,
-      splitPaneKey,
-      (pane) =>
-        html`<div
-          class="pane-slot"
-          ?hidden=${Boolean(activeExpandedPane && splitPaneKey(pane) !== activeExpandedPane)}
-        >
-          ${renderPaneContent(host, pane, workerScope, mountedWorkers)}
-        </div>`,
-    )}
+    ${repeat(panes, splitPaneKey, (pane) => {
+      const attention = classifyPaneAttention(pane, attentionCtx);
+      return html`<div
+        class="pane-slot split-pane"
+        data-pane-attention=${attention.kind}
+        ?hidden=${Boolean(activeExpandedPane && splitPaneKey(pane) !== activeExpandedPane)}
+      >
+        ${renderPaneContent(host, pane, attention, workerScope, mountedWorkers)}
+      </div>`;
+    })}
   </div>`;
 }

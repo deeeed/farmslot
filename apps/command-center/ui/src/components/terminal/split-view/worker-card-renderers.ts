@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import type {
   CopilotRuntimeSession,
   NativeSessionInfo,
+  RunListRow,
   TmuxWorkerRef,
   TmuxWorkerSummary,
   TmuxWorkerWatchEntry,
@@ -23,9 +24,12 @@ import {
   workerTitle,
 } from '../split-view-model.js';
 
+import type { SessionAttentionStatus } from './attention-model.js';
 import {
   closeWorkerPane,
   endWorkerSession,
+  openRunPane,
+  openSlotPane,
   openWorkerPane,
   removeWatchEntry,
   toggleNativePane,
@@ -33,9 +37,29 @@ import {
 } from './pane-actions-controller.js';
 import type { TerminalSplitViewHost } from './types.js';
 
+function cardAttentionClass(attention?: SessionAttentionStatus): string {
+  if (!attention) return '';
+  if (attention.kind === 'needs-input') return 'needs-attention';
+  if (attention.kind === 'stalled') return 'attention-stalled';
+  return '';
+}
+
+function renderCardAttentionBadge(attention?: SessionAttentionStatus) {
+  if (!attention || (attention.kind !== 'needs-input' && attention.kind !== 'stalled')) {
+    return nothing;
+  }
+  return html`<span
+    class="card-attention-badge ${attention.kind}"
+    title=${attention.detail ?? attention.label}
+  >
+    ${attention.label}
+  </span>`;
+}
+
 export function renderPinnedCopilotCard(
   host: TerminalSplitViewHost,
   copilot: CopilotRuntimeSession,
+  attention?: SessionAttentionStatus,
 ) {
   const modelLine = [copilot.runner, copilot.model, copilot.effort].filter(Boolean).join(' · ');
   const target = copilot.nativeSession?.sessionId
@@ -49,9 +73,14 @@ export function renderPinnedCopilotCard(
   const tiled = Boolean(
     target && host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, target)),
   );
-  return html`<div class="worker-chip live copilot-pinned" data-testid="sessions-pinned-copilot">
+  return html`<div
+    class="worker-chip live copilot-pinned ${cardAttentionClass(attention)}"
+    data-testid="sessions-pinned-copilot"
+  >
     <span class="session-kind-badge copilot">Co-Pilot</span>
-    <div class="worker-chip-title">Co-Pilot · ${copilot.status}</div>
+    <div class="worker-chip-title">
+      Co-Pilot · ${copilot.status} ${renderCardAttentionBadge(attention)}
+    </div>
     <div class="worker-chip-meta">${modelLine || 'Pinned operator Co-Pilot'}</div>
     <div class="worker-chip-actions">
       ${target
@@ -75,7 +104,11 @@ export function renderPinnedCopilotCard(
   </div>`;
 }
 
-export function renderNativeSessionCard(host: TerminalSplitViewHost, session: NativeSessionInfo) {
+export function renderNativeSessionCard(
+  host: TerminalSplitViewHost,
+  session: NativeSessionInfo,
+  attention?: SessionAttentionStatus,
+) {
   const title = nativeSessionTitle(session);
   const live = ['starting', 'running', 'idle', 'waiting'].includes(session.state);
   const pinLabel = defaultNativeSessionPinLabel(session);
@@ -85,9 +118,14 @@ export function renderNativeSessionCard(host: TerminalSplitViewHost, session: Na
     label: pinLabel,
   };
   const tiled = host._selectedNativeSessions.some((item) => sameNativeSessionPane(item, paneRef));
-  return html`<div class="worker-chip ${live ? 'live' : 'stale'}" data-native-session=${session.id}>
+  return html`<div
+    class="worker-chip ${live ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
+    data-native-session=${session.id}
+  >
     <span class="session-kind-badge native">Native</span>
-    <div class="worker-chip-title" title=${title}>${title}</div>
+    <div class="worker-chip-title" title=${title}>
+      ${title} ${renderCardAttentionBadge(attention)}
+    </div>
     <div class="worker-chip-meta" title=${session.cwd}>
       ${session.executionNodeId} · ${session.state} · ${session.cwd}
     </div>
@@ -107,6 +145,46 @@ export function renderNativeSessionCard(host: TerminalSplitViewHost, session: Na
         .label=${pinLabel}
       ></workspace-pin>
       <a class="worker-chip-btn" href=${nativeSessionHref(session)}>Open full</a>
+    </div>
+  </div>`;
+}
+
+export function renderAttentionRunCard(
+  host: TerminalSplitViewHost,
+  run: RunListRow,
+  attention: SessionAttentionStatus,
+) {
+  const hasReviewWorkspace = Boolean(run.reviewWorkspace && !run.reviewWorkspace.cleanedAt);
+  const canOpen = Boolean(run.slotId || hasReviewWorkspace);
+  const tiled =
+    host._selectedRuns.includes(run.id) ||
+    Boolean(run.slotId && host._selectedSlots.includes(run.slotId));
+  const title = run.slotId ? `${run.slotId} · ${run.ticketOrPr}` : run.ticketOrPr;
+  return html`<div
+    class="worker-chip live ${cardAttentionClass(attention)}"
+    data-attention-run=${run.id}
+  >
+    <span class="session-kind-badge run">Run</span>
+    <div class="worker-chip-title" title=${title}>
+      ${title} ${renderCardAttentionBadge(attention)}
+    </div>
+    <div class="worker-chip-meta" title=${attention.detail ?? run.status}>
+      ${run.project} · ${run.status}${attention.detail ? ` · ${attention.detail}` : ''}
+    </div>
+    <div class="worker-chip-actions">
+      ${canOpen
+        ? html`<button
+            type="button"
+            class="worker-chip-btn ${tiled ? 'active' : ''}"
+            @click=${() =>
+              hasReviewWorkspace
+                ? openRunPane(host, run.id)
+                : run.slotId && openSlotPane(host, run.slotId)}
+          >
+            ${tiled ? 'Focus pane' : 'Open terminal'}
+          </button>`
+        : nothing}
+      <a class="worker-chip-btn" href=${`#run/${encodeURIComponent(run.id)}`}>Open run</a>
     </div>
   </div>`;
 }
