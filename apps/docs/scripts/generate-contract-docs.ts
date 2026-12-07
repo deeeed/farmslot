@@ -65,7 +65,7 @@ async function main(): Promise<void> {
 
   // RunStatus is a type-only export. Read its literal union from the owning source
   // rather than creating a second runtime vocabulary just for documentation.
-  const runSource = 'packages/protocol/src/contracts/runs.ts';
+  const runSource = 'packages/protocol/src/contracts/runs/status.ts';
   const source = ts.createSourceFile(
     runSource,
     readFileSync(path.join(root, runSource), 'utf8'),

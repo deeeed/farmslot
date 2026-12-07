@@ -93,5 +93,34 @@ export default defineConfig({
   build: {
     outDir: resolve(__dirname, 'dist'),
     emptyOutDir: true,
+    manifest: true,
+    rollupOptions: {
+      treeshake: {
+        // Internal pure-ESM workspace packages have no module-evaluation side effects;
+        // marking them pure prevents Rollup from hoisting unused barrel re-exports
+        // (e.g. interactive-cards, review-history, PR rule config) into cold-start chunks.
+        moduleSideEffects(id) {
+          if (
+            id.includes('/packages/protocol/src/') ||
+            id.includes('/packages/review-dispatch/src/') ||
+            id.includes('/packages/theme/src/')
+          ) {
+            return false;
+          }
+          return true;
+        },
+      },
+      output: {
+        // Isolate the unconditionally-loaded client-cache runtime into its own
+        // cacheable chunk so UI-only deploys preserve its HTTP cache entry and
+        // start-*.js stays compact.
+        manualChunks(id) {
+          if (id.includes('/packages/protocol/src/client-cache/')) {
+            return 'protocol-cache';
+          }
+          return undefined;
+        },
+      },
+    },
   },
 });

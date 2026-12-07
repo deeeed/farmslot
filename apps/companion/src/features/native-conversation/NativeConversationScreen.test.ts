@@ -315,6 +315,7 @@ async function renderConversation(
     rows: [],
     events: [],
     commands: [],
+    queuedFollowUps: [],
     requests: [],
     responses: [],
     cardReceipts: {},
@@ -402,6 +403,7 @@ async function renderConversation(
     retryAttachment: noAction,
     retry: noAsyncAction,
     edit: noAsyncAction,
+    cancelQueued: noAsyncAction,
     respond: noAsyncAction,
     reportFollow: noAction,
     setDraft: noAction,
@@ -1186,4 +1188,246 @@ test('header renders compact watch pin button when onToggleWatch is provided and
     },
   );
   assert.match(watchedMarkup, /data-icon="star"/);
+});
+
+test('header renders session liveness pill across live, tool, stale, and idle states', async (t) => {
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  let fakeNow = baseMs + 15_000;
+  t.mock.method(Date, 'now', () => fakeNow);
+
+  const withoutEvents = await renderConversation('running', { events: [] });
+  assert.doesNotMatch(withoutEvents, /data-testid="native-conversation-liveness"/);
+
+  const liveMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Working',
+      },
+    ],
+  });
+  assert.match(liveMarkup, /data-testid="native-conversation-liveness"/);
+  assert.match(liveMarkup, /Live · 15s ago/);
+
+  fakeNow = baseMs + 4 * 60_000;
+  const toolMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'tool.started',
+        nativeId: 'call-1',
+        tool: { name: 'bash' },
+      },
+    ],
+  });
+  assert.match(toolMarkup, /data-testid="native-conversation-liveness"/);
+  assert.match(toolMarkup, /Running bash · 4m ago/);
+
+  fakeNow = baseMs + 12 * 60_000;
+  const staleMarkup = await renderConversation('running', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Silent',
+      },
+    ],
+  });
+  assert.match(staleMarkup, /Stale\? · 12m ago/);
+
+  // Disconnected hides the liveness pill so offline connections never masquerade as stalled sessions.
+  const offlineMarkup = await renderConversation('running', {
+    connected: false,
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Silent',
+      },
+    ],
+  });
+  assert.doesNotMatch(offlineMarkup, /data-testid="native-conversation-liveness"/);
+
+  fakeNow = baseMs + 5 * 60_000;
+  const idleMarkup = await renderConversation('idle', {
+    events: [
+      {
+        sessionId: 'session-1',
+        sequence: 1,
+        generation: 'gen-1',
+        at: new Date(baseMs).toISOString(),
+        type: 'turn.completed',
+      },
+    ],
+  });
+  assert.match(idleMarkup, /Last · 5m ago/);
+});
+
+test('renders pinned opening prompt banner only when evicted and optional session instructions when present', async () => {
+  const openingPrompt = {
+    commandId: 'cmd-start',
+    sequence: 2,
+    text: 'Audit all native session timelines for prompt retention',
+    at: '2026-12-07T00:00:00Z',
+  };
+
+  // Short conversation: opening prompt is already in active events, so banner stays hidden.
+  const shortMarkup = await renderConversation('idle', {
+    events: [
+      {
+        sessionId: 'conversation',
+        sequence: 2,
+        generation: 'generation',
+        at: '2026-12-07T00:00:00Z',
+        type: 'command.submitted',
+        commandId: 'cmd-start',
+        text: openingPrompt.text,
+      },
+    ],
+    historyObservation: {
+      status: 'ready',
+      data: {
+        session: {
+          id: 'conversation',
+          generation: 'generation',
+          hostPid: 1,
+          runner: 'codex',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'owner',
+          executionNodeId: 'local',
+          accountContextId: profile.accountContextId,
+          cwd: '/workspace',
+          executable: '/runner/codex',
+          version: 'current',
+          mode: 'default',
+          accountMode: 'native',
+          state: 'idle',
+          capabilities: {
+            modes: ['default'],
+            streaming: true,
+            tools: true,
+            approvals: true,
+            questions: true,
+            interrupt: true,
+            resume: true,
+          },
+        },
+        events: [],
+        commands: [],
+        pendingRequests: [],
+        cursor: 2,
+        hasMore: false,
+        historyBefore: 0,
+        truncated: false,
+        openingPrompt,
+        historyRead: { pageReadCount: 0, pageAfters: [] },
+        retainedBytes: 0,
+      },
+    },
+  });
+  assert.doesNotMatch(shortMarkup, /data-testid="native-opening-prompt"/);
+  assert.doesNotMatch(shortMarkup, /data-testid="native-session-instructions"/);
+
+  // Evicted conversation + workspace instruction sources: both cards render cleanly.
+  const evictedMarkup = await renderConversation('running', {
+    session: {
+      id: 'conversation',
+      generation: 'generation',
+      hostPid: 1,
+      runner: 'codex',
+      nativeSessionId: 'native-conversation',
+      ownerPrincipalId: 'owner',
+      executionNodeId: 'local',
+      accountContextId: profile.accountContextId,
+      profileId: profile.id,
+      cwd: '/workspace',
+      executable: '/runner/codex',
+      version: 'current',
+      mode: 'default',
+      accountMode: 'native',
+      state: 'running',
+      instructions: {
+        sources: ['AGENTS.md', 'CLAUDE.md'],
+        systemPrompt: 'Follow repository architecture conventions.',
+      },
+      capabilities: {
+        modes: ['default'],
+        streaming: true,
+        tools: true,
+        approvals: true,
+        questions: true,
+        interrupt: true,
+        resume: true,
+      },
+    },
+    events: [
+      {
+        sessionId: 'conversation',
+        sequence: 420,
+        generation: 'generation',
+        at: '2026-12-07T00:05:00Z',
+        type: 'text.delta',
+        commandId: 'cmd-start',
+        text: 'Completed audit.',
+      },
+    ],
+    historyObservation: {
+      status: 'ready',
+      data: {
+        session: {
+          id: 'conversation',
+          generation: 'generation',
+          hostPid: 1,
+          runner: 'codex',
+          nativeSessionId: 'native-conversation',
+          ownerPrincipalId: 'owner',
+          executionNodeId: 'local',
+          accountContextId: profile.accountContextId,
+          cwd: '/workspace',
+          executable: '/runner/codex',
+          version: 'current',
+          mode: 'default',
+          accountMode: 'native',
+          state: 'running',
+          capabilities: {
+            modes: ['default'],
+            streaming: true,
+            tools: true,
+            approvals: true,
+            questions: true,
+            interrupt: true,
+            resume: true,
+          },
+        },
+        events: [],
+        commands: [],
+        pendingRequests: [],
+        cursor: 420,
+        hasMore: false,
+        historyBefore: 20,
+        truncated: true,
+        openingPrompt,
+        historyRead: { pageReadCount: 0, pageAfters: [] },
+        retainedBytes: 0,
+      },
+    },
+  });
+  assert.match(evictedMarkup, /data-testid="native-opening-prompt"/);
+  assert.match(evictedMarkup, /Started with/);
+  assert.match(evictedMarkup, /Audit all native session timelines for prompt retention/);
+  assert.match(evictedMarkup, /data-testid="native-session-instructions"/);
+  assert.match(evictedMarkup, /Instructions \(2\)/);
 });

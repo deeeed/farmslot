@@ -1,5 +1,5 @@
 import { useVideoPlayer, VideoView } from 'expo-video';
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { useArtifactSource } from '../hooks/useArtifactSource';
@@ -42,7 +42,51 @@ const PURPOSE_COLORS: Record<string, string> = {
   review: '#f59e0b',
 };
 
-export function ArtifactCard({
+const VIDEO_FULLSCREEN_OPTIONS = { enable: true } as const;
+
+const ArtifactImagePreview = React.memo(function ArtifactImagePreview({
+  url,
+  path,
+  filename,
+  height,
+  authHeaders,
+  sha256,
+  onPressImage,
+  onAnnotateImage,
+}: {
+  url: string;
+  path: string;
+  filename: string;
+  height: number;
+  authHeaders?: ArtifactHttpHeaders;
+  sha256?: string;
+  onPressImage?: () => void;
+  onAnnotateImage?: () => void;
+}) {
+  const imageSource = useArtifactSource(url, authHeaders, sha256);
+  const thumbnailStyle = useMemo(() => [styles.thumbnail, { height }], [height]);
+
+  return (
+    <View>
+      <Pressable onPress={onPressImage}>
+        <Image source={imageSource} style={thumbnailStyle} resizeMode="cover" />
+      </Pressable>
+      {onAnnotateImage ? (
+        <Pressable
+          testID={`companion-artifact-annotate-${path}`}
+          accessibilityRole="button"
+          accessibilityLabel={`Annotate ${filename}`}
+          style={styles.videoOpenButton}
+          onPress={onAnnotateImage}
+        >
+          <Text style={styles.videoOpenText}>Annotate</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+});
+
+export const ArtifactCard = React.memo(function ArtifactCard({
   url,
   path,
   purpose,
@@ -65,52 +109,53 @@ export function ArtifactCard({
   const purposeColor = purpose ? (PURPOSE_COLORS[purpose] ?? colors.textMuted) : colors.textMuted;
   const { width } = useWindowDimensions();
   const thumbSize = (width - spacing.xl * 2 - spacing.md) / 2;
-  const imageSource = useArtifactSource(url, authHeaders, sha256);
+  const thumbHeight = thumbSize * 0.75;
+
+  const cardStyle = useMemo(() => [styles.card, { width: thumbSize }], [thumbSize]);
+  const documentThumbStyle = useMemo(
+    () => [styles.documentThumb, { height: thumbHeight }],
+    [thumbHeight],
+  );
+  const purposeBadgeStyle = useMemo(
+    () => [styles.purposeBadge, { backgroundColor: purposeColor + '25' }],
+    [purposeColor],
+  );
+  const purposeTextStyle = useMemo(
+    () => [styles.purposeText, { color: purposeColor }],
+    [purposeColor],
+  );
 
   return (
-    <View style={[styles.card, { width: thumbSize }]}>
+    <View style={cardStyle}>
       {mediaType === 'image' && (
-        <View>
-          <Pressable onPress={onPressImage}>
-            <Image
-              source={imageSource}
-              style={[styles.thumbnail, { height: thumbSize * 0.75 }]}
-              resizeMode="cover"
-            />
-          </Pressable>
-          {onAnnotateImage ? (
-            <Pressable
-              testID={`companion-artifact-annotate-${path}`}
-              accessibilityRole="button"
-              accessibilityLabel={`Annotate ${filename}`}
-              style={styles.videoOpenButton}
-              onPress={onAnnotateImage}
-            >
-              <Text style={styles.videoOpenText}>Annotate</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <ArtifactImagePreview
+          url={url}
+          path={path}
+          filename={filename}
+          height={thumbHeight}
+          authHeaders={authHeaders}
+          sha256={sha256}
+          onPressImage={onPressImage}
+          onAnnotateImage={onAnnotateImage}
+        />
       )}
       {mediaType === 'video' && (
         <VideoPlayer
           sha256={sha256}
           url={url}
-          height={thumbSize * 0.75}
+          height={thumbHeight}
           authHeaders={authHeaders}
           onOpen={onPressVideo}
         />
       )}
       {mediaType === 'document' && (
-        <Pressable
-          style={[styles.documentThumb, { height: thumbSize * 0.75 }]}
-          onPress={onPressDocument}
-        >
+        <Pressable style={documentThumbStyle} onPress={onPressDocument}>
           <Text style={styles.documentIcon}>{documentLabel ?? 'DOC'}</Text>
           <Text style={styles.documentHint}>{documentHint ?? 'Tap to read'}</Text>
         </Pressable>
       )}
       {mediaType === 'other' && (
-        <View style={[styles.documentThumb, { height: thumbSize * 0.75 }]}>
+        <View style={documentThumbStyle}>
           <Text style={styles.documentIcon}>FILE</Text>
         </View>
       )}
@@ -120,8 +165,8 @@ export function ArtifactCard({
         </Text>
         <View style={styles.badgeRow}>
           {purpose && (
-            <View style={[styles.purposeBadge, { backgroundColor: purposeColor + '25' }]}>
-              <Text style={[styles.purposeText, { color: purposeColor }]}>{purpose}</Text>
+            <View style={purposeBadgeStyle}>
+              <Text style={purposeTextStyle}>{purpose}</Text>
             </View>
           )}
           {sizeBytes != null && sizeBytes > 0 && (
@@ -131,9 +176,9 @@ export function ArtifactCard({
       </View>
     </View>
   );
-}
+});
 
-function VideoPlayer({
+const VideoPlayer = React.memo(function VideoPlayer({
   url,
   height,
   onOpen,
@@ -148,14 +193,15 @@ function VideoPlayer({
 }) {
   const source = useArtifactSource(url, authHeaders, sha256);
   const player = useVideoPlayer(source);
+  const videoStyle = useMemo(() => [styles.thumbnail, { height }], [height]);
 
   return (
     <View>
       <VideoView
         player={player}
-        style={[styles.thumbnail, { height }]}
+        style={videoStyle}
         nativeControls
-        fullscreenOptions={{ enable: true }}
+        fullscreenOptions={VIDEO_FULLSCREEN_OPTIONS}
         allowsPictureInPicture={false}
         contentFit="contain"
       />
@@ -166,11 +212,11 @@ function VideoPlayer({
       )}
     </View>
   );
-}
+});
 
 export type ArtifactPair = VisualArtifactPair;
 
-export function ComparisonCard({
+export const ComparisonCard = React.memo(function ComparisonCard({
   pair,
   authHeaders,
   onOpenBefore,
@@ -190,7 +236,7 @@ export function ComparisonCard({
       imageHeight={120}
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

@@ -22,12 +22,12 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
-import { isolatedTestPath } from '../core/isolated-test-path.js';
+import { isGatewayTestProcess, isolatedTestPath } from '../core/isolated-test-path.js';
 import { resourceRevisions } from '../resources/revisions.js';
 import { captureRunResources, publishRunResources } from '../resources/run-changes.js';
 import { checklistTimingContext, checklistTimingForAttempt } from '../tasks/checklist-timing.js';
 
-import { getAllRuns, getRun, shouldUseIsolatedRunsDir } from './store.js';
+import { getAllRuns, getRun } from './store/state.js';
 
 // Append-only analytics sink, decoupled from the prunable run-history store.
 // One record per terminal run, written before the run JSON can be deleted/archived.
@@ -42,7 +42,7 @@ function analyticsDir(): string {
   if (
     paths.layout === 'legacy' &&
     !paths.envOverrides.includes('FARMSLOT_ANALYTICS_DIR') &&
-    shouldUseIsolatedRunsDir(process.env, process.argv)
+    isGatewayTestProcess(process.env, process.argv)
   ) {
     return isolatedTestPath('farmslot-test-analytics');
   }

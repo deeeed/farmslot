@@ -1,0 +1,1 @@
+- Upgrade Command Center native session context pill and popover to display live session cost (`$0.48`, `~$0.48 est.`, `$0.00 local`), cache efficiency percentage, full token breakdown, compaction count and reclaimed tokens, and subagent analytics from `@farmslot/protocol`.

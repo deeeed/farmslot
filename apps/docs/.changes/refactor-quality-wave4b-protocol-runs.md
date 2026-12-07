@@ -1,0 +1,1 @@
+- chore(docs): point contract docs generator at `packages/protocol/src/contracts/runs/status.ts` following `contracts/runs.ts` decomposition.

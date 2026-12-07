@@ -7,6 +7,13 @@ import {
 } from './types.js';
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+const GATEWAY_ONLY_METRICS = new Set<string>([
+  'farmslot_process_rss_bytes',
+  'farmslot_process_heap_used_bytes',
+  'farmslot_ws_clients_active',
+  'farmslot_ws_broadcast_frames_total',
+  'farmslot_ws_broadcast_bytes_total',
+]);
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const integer = (v: unknown): v is number => number(v) && Number.isSafeInteger(v);
 const bounded = (v: unknown): v is string =>
@@ -18,6 +25,7 @@ function labels(v: unknown): boolean {
       (k) =>
         ![
           'method',
+          'event',
           'side',
           'action_class',
           'kind',
@@ -86,12 +94,17 @@ export function isClientPerformanceReport(v: unknown): v is ClientPerformanceRep
       (r) =>
         object(r) &&
         COUNTER_METRICS.some((n) => n === r.name) &&
+        !GATEWAY_ONLY_METRICS.has(String(r.name)) &&
         labels(r.labels) &&
         number(r.value),
     ) &&
     v.gauges.every(
       (r) =>
-        object(r) && GAUGE_METRICS.some((n) => n === r.name) && labels(r.labels) && number(r.value),
+        object(r) &&
+        GAUGE_METRICS.some((n) => n === r.name) &&
+        !GATEWAY_ONLY_METRICS.has(String(r.name)) &&
+        labels(r.labels) &&
+        number(r.value),
     )
   );
 }

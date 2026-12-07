@@ -31,6 +31,12 @@ import {
 import { colors, lifecycleColor } from '../../styles/theme-tokens.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
 import { SLOT_OPERATION_TIMEOUT_MS } from '../../utils/resource-operation-timeout.js';
+import {
+  PREFERRED_EDITORS as EDITORS,
+  type PreferredEditorId as EditorId,
+  readPreferredEditor,
+  writePreferredEditor,
+} from '../../utils/ui-preferences-storage.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -42,20 +48,6 @@ interface CheckResult {
   status: 'pass' | 'fail';
   detail: string;
 }
-
-type EditorId = 'cursor' | 'vscode';
-interface EditorOption {
-  id: EditorId;
-  label: string;
-  scheme: string;
-}
-
-const EDITORS: EditorOption[] = [
-  { id: 'cursor', label: 'Cursor', scheme: 'cursor' },
-  { id: 'vscode', label: 'VS Code', scheme: 'vscode' },
-];
-
-const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 
 type SlotDetailActionMethod =
   | typeof Methods.SLOT_PREPARE
@@ -109,8 +101,8 @@ export class SlotDetail extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    const saved = localStorage.getItem(EDITOR_PREF_KEY);
-    if (saved && EDITORS.some((e) => e.id === saved)) this._editor = saved as EditorId;
+    const saved = readPreferredEditor();
+    if (saved) this._editor = saved;
     if (this.initialTab) this._viewTab = this.initialTab;
     this._loadSlot();
     this._unsubState = subscribe(() => {
@@ -355,7 +347,7 @@ export class SlotDetail extends LitElement {
 
   private _setEditor(id: EditorId) {
     this._editor = id;
-    localStorage.setItem(EDITOR_PREF_KEY, id);
+    writePreferredEditor(id);
   }
 
   private get _isLocal(): boolean {

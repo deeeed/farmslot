@@ -15,6 +15,7 @@ import type {
   NativeSessionEvent,
   NativeSessionInfo,
   NativeSessionListResult,
+  NativeSessionLivenessSummary,
   NativeSessionReadResult,
   NativeSessionResponse,
   NativeSessionSendResult,
@@ -151,6 +152,11 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() invalidDelivery = false;
   revision = 0;
   timer?: ReturnType<typeof setTimeout>;
+  livenessSummaryCache?: {
+    events: readonly NativeSessionEvent[];
+    lastEventAt?: string;
+    summary: NativeSessionLivenessSummary | null;
+  };
   readUnavailableSince?: number;
   savedHistoryBoundary?: ReturnType<typeof setTimeout>;
   inventoryCurrent = false;
@@ -207,6 +213,10 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
+  /** Whether the pinned opening prompt card is expanded. */
+  @state() openingPromptOpen = false;
+  /** Whether the optional session instructions disclosure is expanded. */
+  @state() instructionsOpen = false;
   /** Bounded single-entry last-known context occupancy for the active session across projection rollovers. */
   retainedContextFill?: { scope: string; metrics: NativeContextFillMetrics };
   /** Explicit model prefilled by "New session here" so node-change reset in updated() preserves it. */
@@ -245,30 +255,39 @@ export abstract class NativeSessionViewState extends LitElement {
   /** Each entry's message, the same object while its text is unchanged, so Lit skips it. */
   readonly chatMessages = new WeakMap<NativeTimelineEntry, ChatMessage>();
 
+  private get suppressUrlDisclosures(): boolean {
+    return this.compact && !this.worker;
+  }
+
   readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
       disclosureFields.folds,
       () =>
-        this.compact
+        this.suppressUrlDisclosures
           ? browserViewState.get(disclosureFields.folds)
           : Object.fromEntries(this.foldOpen),
       (values) => {
-        if (!this.compact) this.foldOpen = restoredFolds(values);
+        if (!this.suppressUrlDisclosures) this.foldOpen = restoredFolds(values);
       },
     ),
     viewBinding(
       disclosureFields.messages,
       () =>
-        this.compact ? browserViewState.get(disclosureFields.messages) : [...this.expandedMessages],
+        this.suppressUrlDisclosures
+          ? browserViewState.get(disclosureFields.messages)
+          : [...this.expandedMessages],
       (value) => {
-        if (!this.compact) this.expandedMessages = new Set(value);
+        if (!this.suppressUrlDisclosures) this.expandedMessages = new Set(value);
       },
     ),
     viewBinding(
       disclosureFields.files,
-      () => (this.compact ? browserViewState.get(disclosureFields.files) : [...this.openTurnFiles]),
+      () =>
+        this.suppressUrlDisclosures
+          ? browserViewState.get(disclosureFields.files)
+          : [...this.openTurnFiles],
       (value) => {
-        if (!this.compact) this.openTurnFiles = new Set(value);
+        if (!this.suppressUrlDisclosures) this.openTurnFiles = new Set(value);
       },
     ),
   ]);

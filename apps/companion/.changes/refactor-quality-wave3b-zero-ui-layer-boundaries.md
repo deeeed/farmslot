@@ -1,0 +1,1 @@
+- Extract terminal watchlist `AsyncStorage` persistence out of `app/(tabs)/workers.tsx` into `lib/terminal-watchlist-storage.ts`, driving `companion-route-no-async-storage` layer-boundary violations from 1 to 0.

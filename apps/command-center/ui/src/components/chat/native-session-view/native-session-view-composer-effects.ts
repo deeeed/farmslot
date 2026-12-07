@@ -17,6 +17,8 @@ import {
 import type { NativeSessionSteerChip } from '../native-session-steer-model.js';
 import {
   dispatchSlashCommand,
+  isKnownSlashCommandDraft,
+  mergeSlashCommandCatalog,
   type NativeSlashCommandSpec,
   selectSlashCommandItem,
 } from '../native-slash-commands.js';
@@ -57,7 +59,9 @@ export function handleSelectSlashCommand(
   host: NativeSessionViewState,
   spec: NativeSlashCommandSpec,
 ): void {
-  const action = selectSlashCommandItem(spec);
+  const action = selectSlashCommandItem(spec, {
+    supportsNativeCompaction: Boolean(host.session?.capabilities.contextCompaction),
+  });
   if (action.kind === 'set-display-mode') {
     applyDisplayMode(host, action.mode, action.notice);
     host.draft = '';
@@ -191,7 +195,8 @@ function handleLocalSlashDispatch(
   let promptText = host.draft.trim();
   let skipContextPrefix = false;
   if (!promptText) return { handled: false, promptText, skipContextPrefix };
-  const slash = dispatchSlashCommand(host.draft);
+  const supportsNativeCompaction = Boolean(host.session?.capabilities.contextCompaction);
+  const slash = dispatchSlashCommand(host.draft, { supportsNativeCompaction });
   if (slash.kind === 'set-display-mode') {
     applyDisplayMode(host, slash.mode, slash.notice);
     host.draft = '';
@@ -211,7 +216,15 @@ function handleLocalSlashDispatch(
   if (slash.kind === 'send-prompt') {
     promptText = slash.prompt;
     skipContextPrefix = true;
-    host.slashNotice = '';
+    host.slashNotice = slash.native ? 'Compacting context natively…' : '';
+  } else {
+    const catalog = mergeSlashCommandCatalog(host.session?.availableCommands, {
+      supportsNativeCompaction,
+    });
+    if (isKnownSlashCommandDraft(host.draft, catalog)) {
+      skipContextPrefix = true;
+      host.slashNotice = '';
+    }
   }
   return { handled: false, promptText, skipContextPrefix };
 }

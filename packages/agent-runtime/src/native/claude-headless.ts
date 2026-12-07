@@ -1,3 +1,5 @@
+import type { NativeSessionTool } from '@farmslot/protocol';
+
 import { modelQuestionsOffByRunner } from './model-questions.js';
 
 /** Headless turns cannot leave work waiting for a notification after they return. */
@@ -19,4 +21,82 @@ export function claudeHeadlessDisallowedTools(modelQuestions?: 'off'): string[] 
     'Monitor',
     ...(modelQuestions === 'off' ? modelQuestionsOffByRunner.claude.args.slice(1) : []),
   ];
+}
+
+/** Extract structured error text and metadata from a failed Claude stream-json `result` frame. */
+export function extractClaudeResultError(
+  message: Record<string, unknown>,
+  turnAssistantError: unknown,
+): { text: string; metadata: Record<string, unknown> } {
+  const errors = Array.isArray(message.errors)
+    ? message.errors.filter((error): error is string => typeof error === 'string')
+    : [];
+  const structuredErrors = Array.isArray(message.errors)
+    ? message.errors.filter((entry) => entry && typeof entry === 'object')
+    : [];
+  const rawError = message.error ?? turnAssistantError;
+  const statusCode = [
+    message.http_status_code,
+    message.httpStatusCode,
+    message.status_code,
+    message.statusCode,
+    message.status,
+  ].find((value): value is number => typeof value === 'number');
+  const code = [
+    message.error_code,
+    message.errorCode,
+    message.code,
+    message.error_type,
+    message.errorType,
+    typeof rawError === 'string' ? rawError : undefined,
+  ].find(
+    (value): value is string | number => typeof value === 'string' || typeof value === 'number',
+  );
+  const metadata: Record<string, unknown> = {
+    subtype: message.subtype,
+    ...(statusCode !== undefined ? { httpStatusCode: statusCode } : {}),
+    ...(code !== undefined ? { code } : {}),
+    ...(rawError !== undefined ? { error: rawError } : {}),
+    ...(structuredErrors.length ? { errors: structuredErrors } : {}),
+  };
+  const text =
+    (typeof message.result === 'string' && message.result) ||
+    errors.join('\n') ||
+    'Native runner reported a failed turn';
+  return { text, metadata };
+}
+
+/** What a Claude Code tool call does: its kind, command line and files. */
+export function claudeToolKind(
+  name: string,
+  input: unknown,
+): Pick<NativeSessionTool, 'kind' | 'command' | 'paths'> {
+  const value =
+    input !== null && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  const path = [value.file_path, value.notebook_path, value.path].find(
+    (item): item is string => typeof item === 'string',
+  );
+  const paths = path ? { paths: [path] } : {};
+  switch (name) {
+    case 'Bash':
+      return {
+        kind: 'command',
+        ...(typeof value.command === 'string' ? { command: value.command } : {}),
+      };
+    case 'Read':
+      return { kind: 'file-read', ...paths };
+    case 'Edit':
+    case 'MultiEdit':
+    case 'Write':
+    case 'NotebookEdit':
+      return { kind: 'file-edit', ...paths };
+    case 'Grep':
+    case 'Glob':
+      return { kind: 'search', ...paths };
+    case 'WebFetch':
+    case 'WebSearch':
+      return { kind: 'web' };
+    default:
+      return { kind: 'other' };
+  }
 }

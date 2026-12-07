@@ -52,6 +52,7 @@ export const CI_PARITY_STEPS = [
   ['large files', ['yarn', 'quality:large-files']],
   ['swallowed exceptions', ['yarn', 'quality:swallowed-exceptions']],
   ['docs hygiene', ['yarn', 'quality:docs-hygiene']],
+  ['orphan probes', ['yarn', 'quality:orphan-probes']],
   ['layer boundaries', ['yarn', 'quality:boundaries']],
   ['function complexity', ['yarn', 'quality:complexity']],
   ['cross-app clones', ['yarn', 'quality:clones']],

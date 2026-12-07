@@ -414,9 +414,9 @@ mock.module('./templates.js', {
 });
 
 const { runNativeReviewAgent } = await import('./native-review-agent.js');
-const { executeReview, reviewSessionForReplay }: typeof import('./orchestrator.js') = await import(
-  new URL('./orchestrator.js?refunded-native-review', import.meta.url).href
-);
+const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+const { executeReview, reviewSessionForReplay } =
+  await reloadReviewOrchestratorForTest('refunded-native-review');
 const { claimWarmReviewerSession, resetWarmReviewerSessionsForTest } =
   await import('./session-mode.js');
 const { reviewLaunchStartedAt, reviewRoundAdmissionId, runReviewRoundBudget } =

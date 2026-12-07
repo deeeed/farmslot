@@ -6,11 +6,17 @@ import type { NativeSlashCommandSpec } from '@farmslot/protocol/native-session-m
 export {
   buildCompactSlashPrompt,
   buildVisualSlashPrompt,
+  DEFAULT_SLASH_MATCH_LIMIT,
   dispatchSlashCommand,
+  isKnownSlashCommandDraft,
   matchSlashCommandQuery,
+  mergeSlashCommandCatalog,
+  type MergeSlashCommandCatalogOptions,
   NATIVE_SLASH_COMMANDS,
   type NativeSlashCommandAction,
   type NativeSlashCommandId,
+  type NativeSlashCommandOptions,
+  type NativeSlashCommandSource,
   type NativeSlashCommandSpec,
   selectSlashCommandItem,
 } from '@farmslot/protocol/native-session-models/slash-commands';
@@ -32,7 +38,8 @@ export function renderSlashCommandMenu(options: {
   >
     ${matches.map((spec, index) => {
       const isSelected = index === boundedIndex;
-      const isActiveMode = spec.id === currentMode;
+      const isActiveMode =
+        spec.source !== 'skill' && spec.source !== 'runner' && spec.id === currentMode;
       return html`<button
         type="button"
         role="option"

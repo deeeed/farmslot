@@ -20,6 +20,7 @@ import { ORCHESTRATOR_LOCALITY, slotWriteFiles } from '../../core/slot-io.js';
 import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmux.js';
 import { commandIncludesFarmPath, farmPathsForSlot } from '../../fleet/farm-paths.js';
 import { withoutNodeReconnectWait } from '../../fleet/node-rpc.js';
+import { prepareIdentityPath } from '../../prepare/prepare-identity.js';
 import { resolveWorkspaceRoot } from '../../projects/repo-root.js';
 
 import { recoverPrepareSentinel } from './prepare-sentinel-recovery.js';
@@ -452,9 +453,7 @@ export async function resolvePrepareRuntimeDir(projectName: string): Promise<str
   }
 }
 
-export function prepareIdentityPath(remoteRepo: string, runtimeDir: string): string {
-  return path.posix.join(remoteRepo, runtimeDir || '.agent', 'preflight.identity');
-}
+export { prepareIdentityPath };
 
 /** The scope token of the slot's recorded prepare, or undefined when none is recorded. */
 export async function readRecordedPrepareScope(

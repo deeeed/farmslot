@@ -12,6 +12,7 @@ import type {
 import { CriterionDraftModel, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
 import { type RecoveryPhase } from '../../utils/reconnect.js';
+import { browserLocalStorage } from '../../utils/storage.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import type { EvidenceReviewerSelection } from '../shared/evidence-reviewer.js';
 
@@ -69,10 +70,7 @@ export abstract class ReadyWorkspaceState extends LitElement {
   @state() _acting = false;
   @state() _pendingConfirm: string | null = null;
   @state() _evidenceAttestationReason = '';
-  readonly _criterionDrafts = new CriterionDraftModel({
-    getItem: (key) => localStorage.getItem(key),
-    setItem: (key, value) => localStorage.setItem(key, value),
-  });
+  readonly _criterionDrafts = new CriterionDraftModel(browserLocalStorage);
   @state() _actionMessage = '';
   @state() _actionTone: 'success' | 'error' | '' = '';
   @state() _refreshingPackage = false;

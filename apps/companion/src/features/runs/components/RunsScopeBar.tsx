@@ -1,0 +1,62 @@
+import React from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import { InlineSearchInput } from '../../../components/InlineSearchInput';
+import { SegmentedControl } from '../../../components/ui/SegmentedControl';
+import { RUNS_SCOPE_OPTIONS, type RunsScopeTab } from '../runs-list-model';
+import { runsScreenStyles as styles } from '../styles/runs-screen.styles';
+
+export interface RunsScopeBarProps {
+  scopeSummary: string;
+  runFilterCount: number;
+  runsTab: RunsScopeTab;
+  searchQuery: string;
+  onOpenFilters: () => void;
+  onChangeScope: (next: RunsScopeTab) => void;
+  onChangeSearchQuery: (query: string) => void;
+}
+
+export const RunsScopeBar = React.memo(function RunsScopeBar({
+  scopeSummary,
+  runFilterCount,
+  runsTab,
+  searchQuery,
+  onOpenFilters,
+  onChangeScope,
+  onChangeSearchQuery,
+}: RunsScopeBarProps) {
+  return (
+    <View style={styles.scopeBarWrap}>
+      <View style={styles.scopeBar}>
+        <Text style={styles.scopeMeta} numberOfLines={1}>
+          {scopeSummary}
+        </Text>
+        <View style={styles.scopeActions}>
+          <Pressable
+            style={[styles.scopeToggle, runFilterCount > 0 && styles.scopeToggleActive]}
+            onPress={onOpenFilters}
+          >
+            <Text
+              style={[styles.scopeToggleText, runFilterCount > 0 && styles.scopeToggleTextActive]}
+            >
+              {runFilterCount > 0 ? `Refine (${runFilterCount})` : 'Refine'}
+            </Text>
+          </Pressable>
+          <SegmentedControl
+            size="sm"
+            options={RUNS_SCOPE_OPTIONS}
+            value={runsTab}
+            onChange={onChangeScope}
+            style={styles.scopeSegment}
+          />
+        </View>
+      </View>
+      <InlineSearchInput
+        testID="companion-runs-search"
+        value={searchQuery}
+        onChangeText={onChangeSearchQuery}
+        placeholder="Search runs, tickets, branches, slots…"
+      />
+    </View>
+  );
+});

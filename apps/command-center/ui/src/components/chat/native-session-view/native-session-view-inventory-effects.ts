@@ -55,6 +55,8 @@ function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.collapsedVerboseTools = new Set();
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
+  host.openingPromptOpen = false;
+  host.instructionsOpen = false;
   host.retainedContextFill = undefined;
   host.slashNotice = '';
   host.slashDismissedDraft = '';
@@ -77,6 +79,12 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
     host.observeHistory();
     return;
   }
+  if (host.worker) {
+    if (host.compact) host.stopRunProgressObservation();
+    else host.syncRunProgressObservation();
+    host.select(host.worker.binding.sessionId, host.worker.binding.executionNodeId);
+    return;
+  }
   if (host.compact) {
     host.stopRunProgressObservation();
     const targetNode = host.initialExecutionNodeId || 'local';
@@ -88,11 +96,6 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
       return;
     }
     host.observeHistory();
-    return;
-  }
-  if (host.worker) {
-    host.syncRunProgressObservation();
-    host.select(host.worker.binding.sessionId, host.worker.binding.executionNodeId);
     return;
   }
   host.syncRunProgressObservation();
@@ -334,7 +337,7 @@ export function selectSession(
   host.revision++;
   const params = typeof location === 'undefined' ? new URLSearchParams() : hashParams();
   const addressed =
-    !host.compact &&
+    (!host.compact || Boolean(host.worker)) &&
     (Boolean(host.worker) ||
       (params.get('sessionId') === id &&
         (params.get('executionNodeId') || 'local') === executionNodeId));
@@ -346,6 +349,8 @@ export function selectSession(
   host.collapsedVerboseTools = new Set();
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
+  host.openingPromptOpen = false;
+  host.instructionsOpen = false;
   host.retainedContextFill = undefined;
   host.slashNotice = '';
   host.slashDismissedDraft = '';

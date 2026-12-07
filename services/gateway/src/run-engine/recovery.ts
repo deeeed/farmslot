@@ -35,12 +35,12 @@ import {
   SLOT_RELEASE_GATEWAY_INSTANCE,
   SLOT_RELEASING_SINCE,
 } from '../core/state.js';
-import { onNodeConnected } from '../fleet/machine-registry.js';
 import {
   activeRunSlotIds,
   isActiveSlotHolder,
   slotPinIsRequestOnly,
-} from '../methods/dispatch/slot-scoring.js';
+} from '../dispatch/slot-scoring.js';
+import { onNodeConnected } from '../fleet/machine-registry.js';
 import { prepareIsPinned } from '../projects/pinned-prepare-policy.js';
 import { STEP_TO_STATUS } from '../run-lifecycle/step-status.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';

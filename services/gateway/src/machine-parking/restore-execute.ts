@@ -12,7 +12,7 @@ import {
   captureSlotResourceLifecycle,
   runWithResourceLifecycleContext,
 } from '../core/resource-lifecycle-log.js';
-import type { RunResumeAcknowledgement } from '../methods/run/lifecycle-control.js';
+import type { RunResumeAcknowledgement } from '../run-lifecycle/resume-types.js';
 
 import { buildColdContinuationPrompt } from './cold-continuation.js';
 import { observeResiduals } from './durability.js';

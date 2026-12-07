@@ -43,10 +43,12 @@ import type { GatewayAuthRuntime } from '../security/auth.js';
 import { activeAdminCredentialCount } from '../security/credential-store.js';
 
 import { passiveWorkspaceVersions } from './slot/workspace-metadata.js';
+import { androidSection, type DoctorCommandResult } from './gateway-doctor-adb.js';
 import { gatewayStatus } from './gateway-status.js';
 
 const execFile = promisify(execFileCb);
 const CHECK_TIMEOUT_MS = 5_000;
+export const DOCTOR_HOST_CONCURRENCY = 4;
 
 const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
   {
@@ -86,12 +88,6 @@ const DOCTOR_SECTION_DEFINITIONS: GatewayDoctorSectionDefinition[] = [
   },
 ];
 
-interface CommandResult {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-}
-
 type GatewayDoctorRunner = () => Promise<GatewayDoctorSection>;
 
 const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
@@ -101,7 +97,7 @@ const SECTION_RUNNERS: Record<GatewayDoctorSectionId, GatewayDoctorRunner> = {
   capture: captureHelperSection,
   browser: browserSection,
   simulator: simulatorSection,
-  android: androidSection,
+  android: () => androidSection({ runCommand: runDoctorCommand }),
 };
 
 export async function gatewayDoctor(
@@ -166,9 +162,26 @@ function identityState(
   return runtime.resolver.isSoloMode() ? 'solo-mode' : 'never-latched-non-loopback';
 }
 
+async function loadGatewayProviderAuthResult(): Promise<ProviderAuthPreflightResult> {
+  const projects = await loadProjectConfigs().catch(() => []);
+  const reviewConfigs = (
+    await Promise.all(
+      projects.map(async (project) => {
+        const cfg = await getReviewConfig(project.name).catch(() => null);
+        if (!cfg?.enabled) return null;
+        return { project: project.name, enabled: true, runner: cfg.runner, model: cfg.model };
+      }),
+    )
+  ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  return checkGatewayProviderAuth({ reviewConfigs });
+}
+
 async function gatewaySection(): Promise<GatewayDoctorSection> {
   const checks: GatewayDoctorCheck[] = [];
-  const status = await gatewayStatus();
+  const [status, providerAuth] = await Promise.all([
+    gatewayStatus(),
+    loadGatewayProviderAuthResult(),
+  ]);
   checks.push({
     id: 'gateway-version',
     label: 'Gateway',
@@ -237,22 +250,7 @@ async function gatewaySection(): Promise<GatewayDoctorSection> {
         ? 'Remove orphaned items from Upcoming Work on #runs or restore .backlog.json before re-enqueueing.'
         : undefined,
   });
-  const projects = await loadProjectConfigs().catch(() => []);
-  const reviewConfigs = (
-    await Promise.all(
-      projects.map(async (project) => {
-        const cfg = await getReviewConfig(project.name).catch(() => null);
-        if (!cfg?.enabled) return null;
-        return {
-          project: project.name,
-          enabled: true,
-          runner: cfg.runner,
-          model: cfg.model,
-        };
-      }),
-    )
-  ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  checks.push(providerAuthCheck(await checkGatewayProviderAuth({ reviewConfigs })));
+  checks.push(providerAuthCheck(providerAuth));
   return { id: 'gateway', label: 'Gateway', checks };
 }
 
@@ -429,11 +427,15 @@ export function backgroundHostCheck(status: BackgroundHostStatus): GatewayDoctor
 async function workspaceSection(): Promise<GatewayDoctorSection> {
   const [projects, pools] = await Promise.all([loadProjectConfigs(), loadPoolConfigs()]);
   const slots = pools.flatMap((pool) => pool.slots.map((slot) => ({ pool, slot })));
-  const metadata = await passiveWorkspaceVersions(
-    slots.map(({ slot }) => ({ slot: slot.id })),
-    new Map(),
-    true,
-  );
+  const [metadata, spool] = await Promise.all([
+    passiveWorkspaceVersions(
+      slots.map(({ slot }) => ({ slot: slot.id })),
+      new Map(),
+      true,
+      DOCTOR_HOST_CONCURRENCY,
+    ),
+    import('../run-completion/retained-artifacts.js').then((mod) => mod.runBundleSpoolStatus()),
+  ]);
   const borrowed = [...metadata].flatMap(([slotId, value]) =>
     value.alternatesPath ? [`${slotId}: ${value.alternatesPath}`] : [],
   );
@@ -451,9 +453,6 @@ async function workspaceSection(): Promise<GatewayDoctorSection> {
       return error ? [`${slot.id}: ${error}`] : [];
     }),
   ];
-  const spool = await (
-    await import('../run-completion/retained-artifacts.js')
-  ).runBundleSpoolStatus();
   return {
     id: 'workspace',
     label: 'Workspace',
@@ -533,7 +532,7 @@ export function runBundleSpoolCheck(spool: RunBundleSpoolStatus): GatewayDoctorC
 
 async function captureHelperSection(): Promise<GatewayDoctorSection> {
   const helper = captureHelperPath();
-  const command = await runCommand(helper, ['doctor', '--json']);
+  const command = await runDoctorCommand(helper, ['doctor', '--json']);
   const ok = command.ok && captureDoctorPassed(command.stdout);
   return {
     id: 'capture',
@@ -555,10 +554,12 @@ async function captureHelperSection(): Promise<GatewayDoctorSection> {
 }
 
 async function browserSection(): Promise<GatewayDoctorSection> {
-  const chrome = await runShell(
-    'command -v google-chrome || command -v chromium || test -d "/Applications/Google Chrome.app" || test -d "/Applications/Chromium.app"',
-  );
-  const cdp = await runShell('pgrep -fl "remote-debugging-port" | head -1');
+  const [chrome, cdp] = await Promise.all([
+    runShell(
+      'command -v google-chrome || command -v chromium || test -d "/Applications/Google Chrome.app" || test -d "/Applications/Chromium.app"',
+    ),
+    runShell('pgrep -fl "remote-debugging-port" | head -1'),
+  ]);
   return {
     id: 'browser',
     label: 'Browser/CDP',
@@ -588,7 +589,7 @@ async function browserSection(): Promise<GatewayDoctorSection> {
 
 async function simulatorSection(): Promise<GatewayDoctorSection> {
   const mac = os.platform() === 'darwin';
-  const simctl = mac ? await runCommand('xcrun', ['simctl', 'list', 'devices', '-j']) : null;
+  const simctl = mac ? await runDoctorCommand('xcrun', ['simctl', 'list', 'devices', '-j']) : null;
   return {
     id: 'simulator',
     label: 'iOS simulator',
@@ -609,34 +610,14 @@ async function simulatorSection(): Promise<GatewayDoctorSection> {
   };
 }
 
-async function androidSection(): Promise<GatewayDoctorSection> {
-  const adb = await runCommand('adb', ['devices']);
-  return {
-    id: 'android',
-    label: 'Android',
-    checks: [
-      {
-        id: 'adb',
-        label: 'ADB',
-        ok: adb.ok,
-        warn:
-          adb.ok &&
-          !adb.stdout
-            .split('\n')
-            .slice(1)
-            .some((line) => line.trim().endsWith('\tdevice')),
-        detail: adb.ok ? adbSummary(adb.stdout) : adb.stderr || 'adb not found',
-        hint: adb.ok ? undefined : 'Install Android platform-tools and ensure `adb` is on PATH.',
-      },
-    ],
-  };
+async function runShell(script: string): Promise<DoctorCommandResult> {
+  return runDoctorCommand('bash', ['-lc', script]);
 }
 
-async function runShell(script: string): Promise<CommandResult> {
-  return runCommand('bash', ['-lc', script]);
-}
-
-async function runCommand(command: string, args: string[]): Promise<CommandResult> {
+export async function runDoctorCommand(
+  command: string,
+  args: string[],
+): Promise<DoctorCommandResult> {
   try {
     const result = await execFile(command, args, {
       timeout: CHECK_TIMEOUT_MS,
@@ -644,8 +625,21 @@ async function runCommand(command: string, args: string[]): Promise<CommandResul
     });
     return { ok: true, stdout: result.stdout, stderr: result.stderr };
   } catch (error) {
-    const err = error as { stdout?: string; stderr?: string; message?: string };
-    return { ok: false, stdout: err.stdout ?? '', stderr: err.stderr ?? err.message ?? '' };
+    const err = error as {
+      stdout?: string;
+      stderr?: string;
+      message?: string;
+      code?: string;
+      killed?: boolean;
+    };
+    return {
+      ok: false,
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? err.message ?? '',
+      ...(typeof err.message === 'string' && err.message ? { message: err.message } : {}),
+      ...(typeof err.code === 'string' ? { code: err.code } : {}),
+      ...(err.killed ? { killed: true } : {}),
+    };
   }
 }
 
@@ -658,14 +652,4 @@ function captureDoctorPassed(stdout: string): boolean {
     // Older or broken capture-helper builds can print non-JSON; treat that as a failed doctor check.
     return false;
   }
-}
-
-function adbSummary(stdout: string): string {
-  const devices = stdout
-    .split('\n')
-    .slice(1)
-    .filter((line) => line.trim().endsWith('\tdevice')).length;
-  return devices > 0
-    ? `${devices} Android device(s) connected`
-    : 'adb available; no Android devices connected';
 }

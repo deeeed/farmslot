@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import type { NativeSessionInfo } from '@farmslot/protocol';
+import {
+  deriveNativeSessionLivenessFromSummary,
+  type NativeSessionInfo,
+  summarizeNativeSessionLiveness,
+} from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litBinding, litText } from '../../testing/lit-text.js';
@@ -13,6 +17,8 @@ import {
   nativeSessionFilterPills,
   renderNativeSessionHeader,
 } from './native-session-header.js';
+import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
+import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
   const context = {
@@ -357,4 +363,206 @@ test('header renders context fill pill only when real context metrics are availa
   assert.match(withMetrics, /data-testid="native-context-meter-toggle"/);
   assert.match(withMetrics, /data-tone=warn/);
   assert.match(withMetrics, /75%/);
+});
+
+test('header mounts isolated liveness pill only when connected, caught up, and summary is present', () => {
+  const session = makeNativeSession('sess-live', { state: 'running' });
+  const baseContext = {
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
+  };
+
+  assert.doesNotMatch(
+    litText(renderNativeSessionHeader({ ...baseContext, livenessSummary: null })),
+    /<native-session-liveness-pill/,
+  );
+
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  const summary = summarizeNativeSessionLiveness({
+    events: [
+      {
+        sessionId: session.id,
+        sequence: 1,
+        generation: session.generation,
+        at: new Date(baseMs).toISOString(),
+        type: 'tool.started',
+        nativeId: 'call-1',
+        tool: { name: 'bash' },
+      },
+    ],
+  });
+
+  // Hidden while reconnecting / not yet caught up.
+  assert.doesNotMatch(
+    litText(
+      renderNativeSessionHeader({ ...baseContext, caughtUp: false, livenessSummary: summary }),
+    ),
+    /<native-session-liveness-pill/,
+  );
+  assert.doesNotMatch(
+    litText(
+      renderNativeSessionHeader({ ...baseContext, connected: false, livenessSummary: summary }),
+    ),
+    /<native-session-liveness-pill/,
+  );
+
+  const headerTemplate = renderNativeSessionHeader({ ...baseContext, livenessSummary: summary });
+  assert.match(litText(headerTemplate), /<native-session-liveness-pill/);
+  assert.equal(litBinding(headerTemplate, '.sessionState='), 'running');
+  assert.deepEqual(litBinding(headerTemplate, '.summary='), summary);
+  assert.equal(litBinding(headerTemplate, '.active='), true);
+
+  const pillMarkup = litText(
+    renderSessionLivenessPill(
+      deriveNativeSessionLivenessFromSummary({
+        state: 'running',
+        summary,
+        nowMs: baseMs + 4 * 60_000,
+      }),
+    ),
+  );
+  assert.match(pillMarkup, /data-testid="native-session-liveness"/);
+  assert.match(pillMarkup, /data-tone=tool/);
+  assert.match(pillMarkup, /Running bash · 4m ago/);
+  assert.match(pillMarkup, /title=Running bash · last event: tool\.started \(bash\) 4m ago/);
+});
+
+function makeWorkerTarget(session: NativeSessionInfo, label = 'Bugfix'): NativeWorkerViewTarget {
+  return {
+    runId: 'run-compact-1',
+    contextId: 'ctx-compact-1',
+    label,
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: session.ownerPrincipalId,
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: session.generation,
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+}
+
+test('compact embedded worker header collapses into a single toolbar with inline working status, saved journal pill, and details popover', () => {
+  const runningSession = makeNativeSession('sess-worker-compact', {
+    runner: 'pi',
+    model: 'deepseek-v4',
+    state: 'running',
+  });
+  let readSavedCalls = 0;
+  const compactRunning = renderNativeSessionHeader({
+    compact: true,
+    worker: makeWorkerTarget(runningSession),
+    sessions: [],
+    selectedId: runningSession.id,
+    selectedNodeId: runningSession.executionNodeId,
+    session: runningSession,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    work: { since: 1000, tool: 'Run yarn test' },
+    omissionNotice: 'Additional output is available in the saved journal.',
+    onReadSavedOutput: () => {
+      readSavedCalls += 1;
+    },
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item) => item.id,
+  });
+
+  const runningText = litText(compactRunning);
+  assert.match(runningText, /data-testid="native-compact-worker-bar"/);
+  assert.match(runningText, /data-testid="native-worker-label"/);
+  assert.match(runningText, /Bugfix/);
+  assert.match(runningText, /<native-read-status class="inline-status"/);
+  assert.match(runningText, /data-testid="native-read-saved-output"/);
+  assert.match(runningText, /Saved journal/);
+  assert.match(runningText, /Task controls/);
+  assert.match(runningText, /data-testid="native-workspace-toggle"/);
+  assert.doesNotMatch(runningText, /drawer-shortcut-kbd/);
+
+  const savedClick = litBinding(compactRunning, '@click=');
+  assert.equal(typeof savedClick, 'function');
+  (savedClick as () => void)();
+  assert.equal(readSavedCalls, 1);
+
+  // Idle healthy compact worker omits inline native-read-status to avoid redundant status chrome.
+  const idleSession = makeNativeSession('sess-worker-idle', { state: 'idle' });
+  const compactIdle = litText(
+    renderNativeSessionHeader({
+      compact: true,
+      worker: makeWorkerTarget(idleSession),
+      sessions: [],
+      selectedId: idleSession.id,
+      selectedNodeId: idleSession.executionNodeId,
+      session: idleSession,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+    }),
+  );
+  assert.match(compactIdle, /data-testid="native-compact-worker-bar"/);
+  assert.doesNotMatch(compactIdle, /<native-read-status/);
+  assert.doesNotMatch(compactIdle, /data-testid="native-read-saved-output"/);
+
+  // Non-compact header renders Read saved output inline inside .bar when omissions exist.
+  const fullHeader = litText(
+    renderNativeSessionHeader({
+      sessions: [idleSession],
+      selectedId: idleSession.id,
+      selectedNodeId: idleSession.executionNodeId,
+      session: idleSession,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      omissionNotice: 'Additional output is available in the saved journal.',
+      onReadSavedOutput() {},
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+    }),
+  );
+  assert.match(fullHeader, /data-testid="native-read-saved-output"/);
+  assert.match(fullHeader, /Read saved output/);
 });

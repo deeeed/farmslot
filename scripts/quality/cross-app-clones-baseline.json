@@ -1,31 +1,5 @@
 {
   "version": 1,
   "minLines": 25,
-  "entries": {
-    "apps/companion/src/features/native-conversation/components/NativeInteractiveCard.tsx::apps/command-center/ui/src/components/chat/native-interactive-card.ts": {
-      "blocks": 1,
-      "maxLines": 49,
-      "totalLines": 49
-    },
-    "apps/companion/src/features/planning/plan-model.ts::apps/command-center/ui/src/components/plan/execution-plan-model.ts": {
-      "blocks": 1,
-      "maxLines": 29,
-      "totalLines": 29
-    },
-    "apps/companion/src/lib/copilot-ops-dock.ts::apps/command-center/ui/src/components/chat/copilot-ops-dock-model.ts": {
-      "blocks": 1,
-      "maxLines": 34,
-      "totalLines": 34
-    },
-    "apps/companion/src/lib/copilot-ops-dock.ts::apps/command-center/ui/src/components/decisions/decision-inbox.ts": {
-      "blocks": 1,
-      "maxLines": 30,
-      "totalLines": 30
-    },
-    "apps/companion/src/lib/native-run-progress.ts::apps/command-center/ui/src/components/chat/native-run-progress-model.ts": {
-      "blocks": 1,
-      "maxLines": 31,
-      "totalLines": 31
-    }
-  }
+  "entries": {}
 }

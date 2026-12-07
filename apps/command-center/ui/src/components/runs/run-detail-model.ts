@@ -35,6 +35,11 @@ import { desiredRecipeRunId } from '../shared/recipe-run-selection-model.js';
 import type { ResourceQueryController } from '../shared/resource-query-controller.js';
 
 import {
+  isActiveInteractiveDevRun,
+  isInteractiveCompletionAwaitingOperator,
+} from './run-pipeline-step-display.js';
+export { isActiveInteractiveDevRun, isInteractiveCompletionAwaitingOperator };
+import {
   collectRunEvidenceArtifacts,
   dispositionColor,
   dispositionLabel,
@@ -124,20 +129,6 @@ export function reviewTerminalUnavailableReason(
       ? 'The review failed before its terminal started. Retry the failed step to launch the reviewer.'
       : 'The reviewer terminal will be available after dispatch.';
   return null;
-}
-
-export function isActiveInteractiveDevRun(run: RunListRow): boolean {
-  return run.flowType === 'dev' && run.mode === 'interactive' && !isTerminalRunStatus(run.status);
-}
-
-export function isInteractiveCompletionAwaitingOperator(run: RunListRow | undefined): boolean {
-  if (!run || run.status !== 'paused' || !isActiveInteractiveDevRun(run)) return false;
-  const monitor = run.steps.find((step) => step.name === 'monitor');
-  return (
-    monitor?.status === 'running' &&
-    monitor.outputs?.awaitingOperator === true &&
-    monitor.outputs?.reason === 'interactive-completion-operator-owned'
-  );
 }
 
 export function canReplayRunSteps(

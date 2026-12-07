@@ -18,7 +18,7 @@ import {
   validateArtifactManifestDocument,
 } from '@farmslot/protocol';
 
-import { INTERNAL_ARTIFACT_COPY_EXCLUDES } from '../core/artifact-copy-policy.js';
+import { shouldScanArtifactPath } from '../core/artifact-copy-policy.js';
 import { getProjectField, loadProjectVars } from '../core/config.js';
 import { assertHeavyWriteRoom } from '../core/heavy-write-room.js';
 import {
@@ -1754,15 +1754,11 @@ export async function postProcessPRBody(
 
 // ─── Artifact scanning ───
 
-const SCAN_ARTIFACT_TOP_LEVEL_EXCLUDES = new Set<string>(INTERNAL_ARTIFACT_COPY_EXCLUDES);
-
-function shouldScanArtifactPath(relativePath: string): boolean {
-  const normalized = relativePath.replaceAll('\\', '/');
-  const [topLevel] = normalized.split('/');
-  return Boolean(topLevel) && !SCAN_ARTIFACT_TOP_LEVEL_EXCLUDES.has(topLevel);
-}
-
-export async function scanArtifacts(taskDir: string): Promise<ArtifactRef[]> {
+export async function scanArtifacts(
+  taskDir: string,
+  options?: { includeCalls?: boolean },
+): Promise<ArtifactRef[]> {
+  const includeCalls = options?.includeCalls === true;
   const artifactsDir = path.join(taskDir, 'artifacts');
   if (!existsSync(artifactsDir)) return [];
 
@@ -1780,7 +1776,7 @@ export async function scanArtifacts(taskDir: string): Promise<ArtifactRef[]> {
     for (const name of entries) {
       if (name === '.DS_Store' || name.startsWith('.')) continue;
       const relativePath = `${prefix}${name}`;
-      if (!shouldScanArtifactPath(relativePath)) continue;
+      if (!shouldScanArtifactPath(relativePath, includeCalls)) continue;
       const full = path.join(dir, name);
       try {
         const s = await lstat(full);
@@ -1814,10 +1810,10 @@ export async function scanArtifacts(taskDir: string): Promise<ArtifactRef[]> {
   async function retainDeclaredFile(artifactPath: string): Promise<ArtifactRef | undefined> {
     const existing = byPath.get(artifactPath);
     if (existing) return existing;
-    // Indexed proof JSON can live in hidden package directories. Retain only
-    // declared files, never arbitrary hidden runtime/configuration trees.
+    // Indexed proof JSON can live in hidden or excluded directories (e.g. calls/).
+    // Retain only manifest-declared files, never internal runtime/launch trees.
     const relative = path.posix.relative('artifacts', artifactPath);
-    if (!shouldScanArtifactPath(relative)) return undefined;
+    if (!shouldScanArtifactPath(relative, true)) return undefined;
     let full = taskDir;
     let fileStat;
     try {

@@ -134,10 +134,6 @@
       "count": 1
     },
     {
-      "key": "packages/slot-config/src/config.ts:as-unknown:as unknown",
-      "count": 1
-    },
-    {
       "key": "packages/slot-config/src/fixtures.ts:as-unknown:as unknown",
       "count": 1
     },
@@ -202,10 +198,6 @@
       "count": 2
     },
     {
-      "key": "services/gateway/src/methods/run.ts:as-any:as any",
-      "count": 1
-    },
-    {
       "key": "services/gateway/src/methods/slot-actions.ts:as-unknown:as unknown",
       "count": 1
     },
@@ -215,10 +207,6 @@
     },
     {
       "key": "services/gateway/src/run-completion/orchestrator.ts:as-any:as any",
-      "count": 2
-    },
-    {
-      "key": "services/gateway/src/runs/store.ts:as-any:as any",
       "count": 2
     },
     {

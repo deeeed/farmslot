@@ -4,6 +4,7 @@ import test, { mock } from 'node:test';
 import React, { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 interface PrimitiveProps {
@@ -81,4 +82,66 @@ test('NativeContextFillPill and NativeContextMeterSheet render breakdown, Compac
   );
   assert.match(hiddenNewSession, /data-testid="companion-native-context-compact"[^>]*disabled/);
   assert.doesNotMatch(hiddenNewSession, /companion-native-context-new-session/);
+
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 's1',
+      sequence: 1,
+      generation: 'g1',
+      at: '2026-12-07T00:00:01.000Z',
+      type: 'turn.usage',
+      commandId: 'c1',
+      usage: {
+        inputTokens: 12_000,
+        outputTokens: 3_000,
+        cacheReadTokens: 88_000,
+        local: true,
+      },
+    },
+    {
+      sessionId: 's1',
+      sequence: 2,
+      generation: 'g1',
+      at: '2026-12-07T00:00:02.000Z',
+      type: 'tool.started',
+      nativeId: 'sa-1',
+      tool: { name: 'Subagent', title: 'Check mobile tests' },
+    },
+    {
+      sessionId: 's1',
+      sequence: 3,
+      generation: 'g1',
+      at: '2026-12-07T00:00:06.000Z',
+      type: 'tool.completed',
+      nativeId: 'sa-1',
+      tool: { name: 'Subagent', status: 'completed' },
+    },
+  ];
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'pi', model: 'local/local-coder-32b' },
+    events,
+  });
+
+  const analyticsOnlyPill = renderToStaticMarkup(
+    React.createElement(NativeContextFillPill, { metrics: null, analytics, onPress: () => {} }),
+  );
+  assert.match(analyticsOnlyPill, /103k · \$0\.00 local/);
+
+  const analyticsSheet = renderToStaticMarkup(
+    React.createElement(NativeContextMeterSheet, {
+      visible: true,
+      metrics: null,
+      analytics,
+      canCompact: true,
+      onClose: () => {},
+      onCompact: () => {},
+    }),
+  );
+  assert.match(analyticsSheet, /companion-native-analytics-cost/);
+  assert.match(analyticsSheet, /\$0\.00 local/);
+  assert.match(analyticsSheet, /companion-native-analytics-cache/);
+  assert.match(analyticsSheet, /88% cache/);
+  assert.match(analyticsSheet, /companion-native-analytics-tokens/);
+  assert.match(analyticsSheet, /companion-native-analytics-subagents/);
+  assert.match(analyticsSheet, /Check mobile tests/);
 });

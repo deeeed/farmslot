@@ -1,0 +1,1 @@
+- Separate gateway domain logic from RPC method handlers so layer boundary enforcement has zero legacy exemptions.

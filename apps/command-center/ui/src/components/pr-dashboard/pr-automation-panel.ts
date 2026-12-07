@@ -47,9 +47,9 @@ import {
   createPRDraftId,
   prDraftScope,
   type PRFormDraft,
-  readPRDraft,
-  removePRDraft,
-  writePRDraft,
+  readBrowserPRDraft,
+  removeBrowserPRDraft,
+  writeBrowserPRDraft,
 } from './pr-automation-draft-store.js';
 import { prAutomationStyles } from './pr-automation-styles.js';
 import {
@@ -249,7 +249,7 @@ export class PRAutomationPanel extends LitElement {
     const scope = this.editorScope;
     if (scope && this.draftId)
       try {
-        removePRDraft(localStorage, scope, this.draftId);
+        removeBrowserPRDraft(scope, this.draftId);
       } catch {
         this.navigationError = 'Saved, but this browser could not remove the local draft.';
       }
@@ -272,7 +272,7 @@ export class PRAutomationPanel extends LitElement {
     const text = JSON.stringify(payload);
     if (text === this.lastDraft) return;
     try {
-      writePRDraft(localStorage, scope, this.draftId, {
+      writeBrowserPRDraft(scope, this.draftId, {
         version: 1,
         payload,
         target: this.target(),
@@ -343,7 +343,7 @@ export class PRAutomationPanel extends LitElement {
     if (route.draft && (route.editor === 'team' || route.editor === 'rule')) {
       const scope = prDraftScope(gateway.gatewayUrl, gateway.authenticatedPrincipalId);
       try {
-        const saved = scope ? readPRDraft(localStorage, scope, route.draft) : null;
+        const saved = scope ? readBrowserPRDraft(scope, route.draft) : null;
         if (!saved || saved.payload.kind !== route.editor || saved.target !== target)
           throw new Error('Draft unavailable');
         this.restoredDraft = saved.payload;

@@ -9,6 +9,29 @@ import type {
   NativeChatAttachmentInput,
   NativeChatAttachmentRef,
 } from './native-attachment.js';
+import type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
+import type {
+  NativeSessionAnalyticsAccumulator,
+  NativeTurnUsage,
+} from './native-session-analytics.js';
+import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
+
+export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
+export {
+  type NativeSessionAnalyticsAccumulator,
+  type NativeSessionSubagentMetric,
+  type NativeTurnTokens,
+  nativeTurnTokens,
+  type NativeTurnUsage,
+} from './native-session-analytics.js';
+export type {
+  NativeSessionAdvertisedCommand,
+  NativeSessionCommandSource,
+} from './native-session-commands.js';
+export {
+  NATIVE_SESSION_NAME_MAX_LENGTH,
+  normalizeNativeSessionName,
+} from './native-session-name.js';
 
 /** Server-derived audit metadata; never accepted as public launch parameters. */
 export interface NativeSessionRequester {
@@ -94,49 +117,6 @@ export interface NativeSessionCreateParams {
   resumeSessionId?: string;
   /** Optional operator-assigned friendly alias for this standalone session. */
   name?: string;
-}
-
-/** Maximum length for an operator-assigned friendly native session name. */
-export const NATIVE_SESSION_NAME_MAX_LENGTH = 80;
-
-// Rejects C0/C1 control characters including CR, LF, TAB, and DEL.
-const NATIVE_SESSION_NAME_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
-
-/**
- * Validate and normalize an operator-assigned native session name.
- * - `null` or exact empty string `''` clears the name (`undefined`).
- * - Rejects non-strings, control characters (newlines/tabs), whitespace-only strings,
- *   and names exceeding {@link NATIVE_SESSION_NAME_MAX_LENGTH} characters.
- */
-export function normalizeNativeSessionName(
-  value: unknown,
-): { ok: true; name: string | undefined } | { ok: false; error: string } {
-  if (value === null || value === '') {
-    return { ok: true, name: undefined };
-  }
-  if (typeof value !== 'string') {
-    return { ok: false, error: 'Session name must be a string or null' };
-  }
-  if (NATIVE_SESSION_NAME_CONTROL_RE.test(value)) {
-    return {
-      ok: false,
-      error: 'Session name must be single-line and must not contain control characters',
-    };
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return {
-      ok: false,
-      error: 'Session name must not be whitespace-only (pass null or empty string to clear)',
-    };
-  }
-  if (trimmed.length > NATIVE_SESSION_NAME_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: `Session name must be at most ${NATIVE_SESSION_NAME_MAX_LENGTH} characters`,
-    };
-  }
-  return { ok: true, name: trimmed };
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {
@@ -275,21 +255,6 @@ export interface NativeSessionCancelResult {
   /** Failed, never submitted, with outcome `cancelled`. A repeated call returns the same receipt. */
   receipt: NativeCommandReceipt;
 }
-export type NativeCommandState = 'pending' | 'unknown' | 'accepted' | 'failed' | 'completed';
-export interface NativeCommandReceipt {
-  generation: string;
-  commandId: string;
-  state: NativeCommandState;
-  submitted: boolean;
-  accepted: boolean;
-  queued?: boolean;
-  /** Added to the running turn; it completes with that turn. */
-  steered?: true;
-  /** `cancelled`: removed from the queue by `native.session.cancel` before submission. */
-  outcome?: 'completed' | 'failed' | 'interrupted' | 'cancelled';
-  structuredResult?: NativeStructuredResult;
-}
-
 /** Passive command metadata, without a transcript page or prompt text. */
 export interface NativeCommandObservation {
   session: NativeSessionInfo;
@@ -310,6 +275,23 @@ export interface NativeProcessExitEvidence {
   signal: string | null;
   /** Bounded diagnostic tail with credentials removed. */
   stderrTail: string[];
+}
+
+/** Earliest user/task prompt that started a native session, pinned across projection eviction. */
+export interface NativeSessionOpeningPrompt {
+  commandId: string;
+  sequence: number;
+  text: string;
+  at?: string;
+  truncated?: boolean;
+}
+
+/** Bounded optional instruction metadata (explicit system prompt and/or detected workspace files). */
+export interface NativeSessionInstructions {
+  systemPrompt?: string;
+  /** Relative instruction filenames detected at the session cwd root (e.g. `AGENTS.md`, `CLAUDE.md`). */
+  sources?: string[];
+  truncated?: boolean;
 }
 
 export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
@@ -369,6 +351,10 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   /** Effective question-tool setting of this worker process; absent on older hosts. */
   workerModelQuestions?: 'on' | 'off';
   capabilities: NativeSessionCapabilities;
+  /** Slash commands and skills advertised by the runner or discovered in the session workspace. */
+  availableCommands?: NativeSessionAdvertisedCommand[];
+  /** Optional bounded system prompt and/or detected workspace instruction files. */
+  instructions?: NativeSessionInstructions;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {
@@ -452,59 +438,6 @@ export interface NativeTurnChanges {
   unavailable?: string;
 }
 
-/**
- * Token counts a runner reported for one turn, with ACP `Usage` field names. Antigravity counts
- * cached reads outside `inputTokens` and thought tokens inside `outputTokens`; each runner's
- * accounting provider owns those semantics.
- */
-export interface NativeTurnTokens {
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  cachedReadTokens?: number;
-  cachedWriteTokens?: number;
-  thoughtTokens?: number;
-}
-
-function tokenCount(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
-/** A reported token count, or undefined unless input, output and total are all counts. */
-export function nativeTurnTokens(value: unknown): NativeTurnTokens | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const report: Partial<Record<keyof NativeTurnTokens, unknown>> = value;
-  const inputTokens = tokenCount(report.inputTokens);
-  const outputTokens = tokenCount(report.outputTokens);
-  const totalTokens = tokenCount(report.totalTokens);
-  if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined)
-    return undefined;
-  const tokens: NativeTurnTokens = { inputTokens, outputTokens, totalTokens };
-  for (const key of ['cachedReadTokens', 'cachedWriteTokens', 'thoughtTokens'] as const) {
-    const count = tokenCount(report[key]);
-    if (count !== undefined) tokens[key] = count;
-  }
-  return tokens;
-}
-
-/** Usage a runner reported during a turn. Absent fields were not reported. */
-export interface NativeTurnUsage {
-  tokens?: NativeTurnTokens;
-  /** The last context-window reading (ACP `usage_update`). */
-  context?: { used: number; size: number };
-  /** The last cumulative session cost the runner reported (ACP `usage_update.cost`). */
-  cost?: { amount: number; currency: string };
-  /** Flat per-turn telemetry fields reported by streaming runners (`turn.usage`). */
-  inputTokens?: number;
-  outputTokens?: number;
-  reasoningTokens?: number;
-  cacheReadTokens?: number;
-  costUsd?: number;
-  tokensPerSecond?: number;
-  elapsedMs?: number;
-  local?: boolean;
-}
-
 export interface NativeSessionEvent {
   sessionId: string;
   sequence: number;
@@ -552,6 +485,8 @@ export interface NativeSessionEvent {
   usage?: NativeTurnUsage;
   /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
   attachments?: NativeChatAttachmentRef[];
+  /** On `session.started`: advertised slash commands and skills when known at startup. */
+  availableCommands?: NativeSessionAdvertisedCommand[];
   /** Runner-specific diagnostics; clients render normalized fields above. */
   data?: Record<string, unknown>;
 }
@@ -701,6 +636,10 @@ export interface NativeConversationReset extends NativeConversationPage {
   truncated: boolean;
   /** An oversized active segment continues in authorized journal pages after this sequence. */
   activePrefixAfter?: number;
+  /** Earliest session prompt, pinned when earlier projection rows have been evicted. */
+  openingPrompt?: NativeSessionOpeningPrompt;
+  /** Cumulative session analytics pinned across 400-row projection eviction. */
+  analytics?: NativeSessionAnalyticsAccumulator;
 }
 export interface NativeConversationDeltaPage {
   events: NativeSessionEvent[];

@@ -26,7 +26,6 @@ import {
 import './slot-card.js';
 import '../shared/cancelled-run-slot-release.js';
 import './machine-health-bar.js';
-import '../runs/run-pipeline.js';
 import '../runs/run-pipeline-mini.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -42,16 +41,21 @@ import {
 import { navigateHash } from '../../utils/url-state.js';
 import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import {
-  buildMachineCopilotPrompt,
-  dispatchCopilotPromptRequest,
+  dispatchLazyMachineCopilotHandoff,
   isMachineUnhealthy,
-} from '../chat/copilot-handoff-prompts.js';
-import { flowColor, flowLabel, formatElapsed, runStatusColor } from '../runs/run-utils.js';
+} from '../chat/copilot-handoff-health.js';
+import {
+  flowColor,
+  flowLabel,
+  formatElapsed,
+  runStatusColor,
+} from '../runs/run-display-primitives.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import { renderRunTitle } from '../shared/run-title.js';
 import { renderRunnerAccountInventory } from '../shared/runner-account-inventory.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
+import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
 import { slotBranchDisplay } from './slot-branch-display.js';
 
 @customElement('machine-group')
@@ -1009,15 +1013,7 @@ ${deployHint}"
 
   private askCopilotAboutMachine(health: MachineHealth) {
     if (gateway.workspaceAccess !== 'farm') return;
-    dispatchCopilotPromptRequest(this, {
-      prompt: buildMachineCopilotPrompt(health),
-      intent: 'diagnostic-readonly',
-      sourceSurface: 'fleet',
-      contextOverride: {
-        surfaceId: 'fleet',
-        affordances: ['fleet-machine-diagnosis', 'remediation-proposal'],
-      },
-    });
+    void dispatchLazyMachineCopilotHandoff(this, health);
   }
 
   private renderAskCopilotControls() {
@@ -1388,12 +1384,7 @@ ${deployHint}"
           </div>
         </div>
         ${detail?.id === run.id
-          ? html`<run-pipeline
-              .run=${detail}
-              .taskProgress=${this.expandedRunProgress.belongsToWorkspace
-                ? this.expandedRunProgress.state.data?.structured
-                : undefined}
-            ></run-pipeline>`
+          ? renderLazyRunPipeline(detail, this.expandedRunProgress, this)
           : html`<run-pipeline-mini
               .run=${run}
               .steps=${run.steps}

@@ -17,6 +17,7 @@ import {
   type NodesListResult,
   type PersonDeviceSession,
   type PrincipalListResult,
+  type QuickAskConfig,
   type RunListRow,
   type SlotStatus,
   sourceObservationAge,
@@ -35,11 +36,10 @@ import { getResourceWorkspaceKey } from '../resource-cache.js';
 import type { GlobalFilters } from '../state.js';
 import { reloadWindow } from '../utils/app-shell-routing.js';
 import { readDismissedUpdateSha } from '../utils/app-shell-storage.js';
-import { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
+import type { CopilotConversationAlertTracker } from '../utils/copilot-notification-monitor.js';
 import { getFeatureFlags } from '../utils/feature-flags.js';
 import { publishUpdateNotice } from '../utils/notification-tray.js';
 import type { PinnedWorkspacePreference } from '../utils/pinned-slots.js';
-import { getQuickAskConfig } from '../utils/quick-asks.js';
 import { resourcePresentationChanged } from '../utils/resource-presentation.js';
 import type { UiUpdatePoller } from '../utils/ui-update-check.js';
 import type { NavigationLinkState } from '../utils/url-state.js';
@@ -59,13 +59,13 @@ import { syncCopilotAlertSubscription } from './app-shell/copilot-controller.js'
 import { renderCopilotOverlay } from './app-shell/copilot-overlay-renderers.js';
 import { renderMainContent, renderRouteContent } from './app-shell/main-view-renderers.js';
 import {
+  openLazyPairingPanel,
   renderCommandPalette,
+  renderLazyPairingPanel,
   renderUpdateBanner,
   renderVersionDetailsModal,
   renderWhatsNewModal,
 } from './app-shell/overlays-renderers.js';
-import { openPairingPanel } from './app-shell/pairing-controller.js';
-import { renderPairingPanel } from './app-shell/pairing-renderers.js';
 import { renderShellSidebar } from './app-shell/sidebar-renderers.js';
 import {
   type AppShellHost,
@@ -141,7 +141,7 @@ export class FarmApp extends LitElement implements AppShellHost {
   @state() uiUpdateDismissedAsset: string | null = null;
   uiUpdatePoller?: UiUpdatePoller;
   @state() featureFlags: FeatureFlagsMap = getFeatureFlags();
-  @state() quickAskConfig = getQuickAskConfig();
+  @state() quickAskConfig?: QuickAskConfig;
   @state() decisionCount = 0;
   @state() violationCount = 0;
   @state() runs: RunListRow[] = [];
@@ -168,7 +168,7 @@ export class FarmApp extends LitElement implements AppShellHost {
       ? (result.data?.session ?? null)
       : null;
   });
-  readonly copilotAlertTracker = new CopilotConversationAlertTracker();
+  copilotAlertTracker?: CopilotConversationAlertTracker;
   copilotAlertTargetKey = '';
   stopCopilotAlertStream?: () => void;
   readonly copilotAlertStatusQuery = new ResourceQueryController<CopilotStatusResult>(
@@ -385,7 +385,7 @@ export class FarmApp extends LitElement implements AppShellHost {
           .quota=${this.githubQuota}
           .gatewayUrl=${gateway.gatewayUrl}
           .authMode=${gateway.authCredentialKind}
-          @connection-details=${() => openPairingPanel(this)}
+          @connection-details=${() => openLazyPairingPanel(this)}
         >
           <ui-update-pill
             slot="ui-update"
@@ -405,8 +405,8 @@ export class FarmApp extends LitElement implements AppShellHost {
         ${this.renderMainContent()}
       </div>
 
-      ${renderPairingPanel(this)} ${renderVersionDetailsModal(this)} ${renderWhatsNewModal(this)}
-      ${renderCommandPalette(this)} ${renderCopilotOverlay(this)}
+      ${renderLazyPairingPanel(this)} ${renderVersionDetailsModal(this)}
+      ${renderWhatsNewModal(this)} ${renderCommandPalette(this)} ${renderCopilotOverlay(this)}
     `;
   }
 }

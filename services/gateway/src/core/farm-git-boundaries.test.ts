@@ -58,7 +58,9 @@ test('slot execution requires explicit farm scope for literal Git mutations', ()
     const visit = (node: ts.Node) => {
       if (
         ts.isCallExpression(node) &&
-        /^(execOnSlot|execArgvOnSlot|execLocal)$/.test(node.expression.getText(source))
+        /^(execOnSlot|execSlotGitCommand|execArgvOnSlot|execLocal)$/.test(
+          node.expression.getText(source),
+        )
       ) {
         const command = node.arguments[node.expression.getText(source) === 'execLocal' ? 0 : 1];
         if (
@@ -85,7 +87,7 @@ test('indirect farm Git executors wrap their payload before slot execution', () 
     ['run-engine/diff-artifacts.ts', 'withFarmGitConfig(command)'],
     ['review/templates.ts', 'withFarmGitConfig(`cd ${shellQuote(vars.remoteRepo)} && ${command}`)'],
     [
-      'methods/dispatch/branch-checkout.ts',
+      'dispatch/branch-checkout.ts',
       'withFarmGitConfig(branchHolderGitCommand(vars.remoteRepo, branch, true))',
     ],
     ['work-graph/attach-run.ts', 'withFarmGitConfig(command)'],
@@ -103,7 +105,7 @@ test('indirect farm Git executors wrap their payload before slot execution', () 
     const visit = (node: ts.Node) => {
       if (
         ts.isCallExpression(node) &&
-        node.expression.getText(source) === 'execOnSlot' &&
+        /^(execOnSlot|execSlotGitCommand)$/.test(node.expression.getText(source)) &&
         node.arguments[1]?.getText(source).replace(/\s+/g, '').includes(wrapper.replace(/\s+/g, ''))
       )
         found = true;

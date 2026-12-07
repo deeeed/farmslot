@@ -114,8 +114,8 @@ const { createRun, getRun, updateRun } = await import('../runs/store.js');
 const { rewriteStatusFile } = await import('../core/state.js');
 const { deleteTestRunIfPresent } = await import('../run-engine/test-fixtures.js');
 // The native and capability readers can preload the facade before their mocks exist.
-const recoveryModule = './orchestrator.js?recovered-activity';
-const { executeReview }: typeof import('./orchestrator.js') = await import(recoveryModule);
+const { reloadReviewOrchestratorForTest } = await import('./orchestrator-reload.test-support.js');
+const { executeReview } = await reloadReviewOrchestratorForTest('recovered-activity');
 
 async function flush() {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve));

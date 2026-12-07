@@ -15,6 +15,7 @@ import type {
 } from '@farmslot/protocol';
 import {
   buildRunDecisionActionRequest,
+  formatDecisionTypeLabel as typeLabel,
   improvementApplyOutcome,
   Methods,
 } from '@farmslot/protocol';
@@ -47,53 +48,6 @@ import { decisionInboxStyles } from './decision-inbox-styles.js';
 
 function toUnifiedDiff(change: ImprovementFileChange): string {
   return createTextDiff(change.filePath, change.filePath, change.before, change.after);
-}
-
-function typeLabel(type: DecisionType | string): string {
-  switch (type) {
-    case 'collision_check':
-      return 'Collision check';
-    case 'plan_confirmation':
-      return 'Plan confirmation';
-    case 'retrospective':
-      return 'Retrospective';
-    case 'review_posting':
-      return 'Review posting';
-    case 'blocked_alert':
-      return 'Blocked alert';
-    case 'review_comments':
-      return 'Review comments';
-    case 'ci_ci_timeout':
-      return 'CI timeout';
-    case 'ci_ci_failed':
-      return 'CI failed';
-    case 'ci_merge_conflict':
-      return 'Merge conflict';
-    case 'ci_review_comments':
-      return 'Review comments';
-    case 'ci_review_comments_early':
-      return 'Early review comments';
-    case 'improvement':
-      return 'Improvement';
-    case 'recipe_strategy':
-      return 'Recipe strategy';
-    default:
-      if (type.startsWith('engine_'))
-        return `Engine ${humanizeTypeSuffix(type.slice('engine_'.length))}`;
-      if (type.startsWith('monitor_')) {
-        return `Monitor ${humanizeTypeSuffix(type.slice('monitor_'.length))}`;
-      }
-      if (type.startsWith('ci_')) return `CI ${humanizeTypeSuffix(type.slice('ci_'.length))}`;
-      return humanizeTypeSuffix(type);
-  }
-}
-
-function humanizeTypeSuffix(type: string): string {
-  return type
-    .split('_')
-    .filter(Boolean)
-    .map((part) => part[0]?.toUpperCase() + part.slice(1))
-    .join(' ');
 }
 
 function typeColor(type: DecisionType | string): string {

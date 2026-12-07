@@ -15,6 +15,7 @@ import type {
   PairingCandidate,
   PersonDeviceSession,
   PrincipalListResult,
+  QuickAskConfig,
   RunListRow,
   SlotStatus,
   TmuxWorkerListResult,
@@ -26,7 +27,6 @@ import type { ConnectionState } from '../../gateway-client.js';
 import type { GlobalFilters } from '../../state.js';
 import type { CopilotConversationAlertTracker } from '../../utils/copilot-notification-monitor.js';
 import type { PinnedWorkspacePreference } from '../../utils/pinned-slots.js';
-import type { getQuickAskConfig } from '../../utils/quick-asks.js';
 import type { UiUpdatePoller } from '../../utils/ui-update-check.js';
 import type { NavigationLinkState } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
@@ -101,7 +101,7 @@ export interface AppShellHost {
   uiUpdateDismissedAsset: string | null;
   uiUpdatePoller?: UiUpdatePoller;
   featureFlags: FeatureFlagsMap;
-  quickAskConfig: ReturnType<typeof getQuickAskConfig>;
+  quickAskConfig?: QuickAskConfig;
   decisionCount: number;
   violationCount: number;
   runs: RunListRow[];
@@ -117,7 +117,7 @@ export interface AppShellHost {
   tmuxWorkers: TmuxWorkerSummary[];
   readonly pinnedNativeSessionsQuery: ResourceQueryController<NativeSessionListResult>;
   readonly pinnedCopilotQuery: ResourceQueryController<CopilotStatusResult>;
-  readonly copilotAlertTracker: CopilotConversationAlertTracker;
+  copilotAlertTracker?: CopilotConversationAlertTracker;
   copilotAlertTargetKey: string;
   stopCopilotAlertStream?: () => void;
   readonly copilotAlertStatusQuery: ResourceQueryController<CopilotStatusResult>;

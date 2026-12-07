@@ -1,0 +1,265 @@
+import { createLazyViewRegistry } from '../../utils/lazy-views.js';
+import { hashParams } from '../../utils/url-state.js';
+import type { ShellRoute } from '../app-shell-nav-model.js';
+import { executionPlanLazyTabs } from '../plan/execution-plan-lazy-tabs.js';
+import { isExecutionPlanTab } from '../plan/execution-plan-model.js';
+
+import {
+  setLoadedCommandPaletteBuilder,
+  setLoadedCopilotOverlayDrawerModule,
+  setLoadedPairingModule,
+  setLoadedVersionDetailsModule,
+} from './lazy-modal-bridges.js';
+import type { AppShellHost } from './types.js';
+
+export type ShellLazyPanelKey =
+  | 'terminal-split'
+  | 'terminal-launch'
+  | 'dispatch'
+  | 'plan'
+  | 'prs'
+  | 'decisions'
+  | 'slot'
+  | 'runs'
+  | 'run'
+  | 'run-compare'
+  | 'family'
+  | 'intelligence'
+  | 'analytics'
+  | 'evals'
+  | 'finetune'
+  | 'devices'
+  | 'copilot'
+  | 'native'
+  | 'config'
+  | 'drops'
+  | 'doctor'
+  | 'command-palette'
+  | 'whats-new'
+  | 'pairing'
+  | 'version-details'
+  | 'copilot-overlay-drawer'
+  | 'update-banner'
+  | 'file-transfer-banner';
+
+export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
+  'terminal-split': {
+    label: 'Terminal',
+    tagName: 'terminal-split-view',
+    load: () => import('../terminal/split-view.js'),
+  },
+  'terminal-launch': {
+    label: 'New Terminal',
+    tagName: 'terminal-launch-view',
+    load: () => import('../terminal/terminal-launch-view.js'),
+  },
+  dispatch: {
+    label: 'Dispatch',
+    tagName: 'dispatch-wizard',
+    load: () => import('../dispatch/dispatch-wizard.js'),
+  },
+  plan: {
+    label: 'Execution Plan',
+    tagName: 'execution-plan-panel',
+    load: () => import('../plan/execution-plan-panel.js'),
+  },
+  prs: {
+    label: 'Pull Requests',
+    tagName: 'pr-board',
+    load: () => import('../pr-dashboard/pr-board.js'),
+  },
+  decisions: {
+    label: 'Decisions',
+    tagName: 'decision-inbox',
+    load: () => import('../decisions/decision-inbox.js'),
+  },
+  slot: {
+    label: 'Slot Workspace',
+    tagName: 'slot-view',
+    load: () => import('../slot-view/slot-view.js'),
+  },
+  runs: {
+    label: 'Runs',
+    tagName: 'run-list',
+    load: () => import('../runs/run-list.js'),
+  },
+  run: {
+    label: 'Run Detail',
+    tagName: 'run-detail',
+    load: () => import('../runs/run-detail.js'),
+  },
+  'run-compare': {
+    label: 'Run Compare',
+    tagName: 'run-compare',
+    load: () => import('../runs/run-compare.js'),
+  },
+  family: {
+    label: 'Family Observability',
+    tagName: 'family-observability',
+    load: () => import('../runs/family-observability.js'),
+  },
+  intelligence: {
+    label: 'Intelligence Incidents',
+    tagName: 'intelligence-incidents-panel',
+    load: () => import('../intelligence-audit/intelligence-incidents-panel.js'),
+  },
+  analytics: {
+    label: 'Analytics',
+    tagName: 'analytics-panel',
+    load: () => import('../analytics/analytics-panel.js'),
+  },
+  evals: {
+    label: 'Evals',
+    tagName: 'eval-cockpit',
+    load: () => import('../evals/eval-cockpit.js'),
+  },
+  finetune: {
+    label: 'Fine-Tune',
+    tagName: 'finetune-page',
+    load: () => import('../finetune/finetune-page.js'),
+  },
+  devices: {
+    label: 'Devices',
+    tagName: 'device-grid',
+    load: () => import('../device-grid/device-grid.js'),
+  },
+  copilot: {
+    label: 'Co-Pilot',
+    tagName: 'chat-panel',
+    load: () => import('../chat/chat-panel.js'),
+  },
+  native: {
+    label: 'Native Sessions',
+    tagName: 'native-session-view',
+    load: () => import('../chat/native-session-view.js'),
+  },
+  config: {
+    label: 'Settings',
+    tagName: 'config-panel',
+    load: () => import('../config/config-panel.js'),
+  },
+  drops: {
+    label: 'Drops',
+    tagName: 'clipboard-panel',
+    load: () => import('../clipboard/clipboard-panel.js'),
+  },
+  doctor: {
+    label: 'Gateway Doctor',
+    tagName: 'gateway-doctor',
+    load: () => import('../doctor/gateway-doctor.js'),
+  },
+  'command-palette': {
+    label: 'Command Palette',
+    load: async () => {
+      const [, model] = await Promise.all([
+        import('../shared/command-palette.js'),
+        import('../shared/command-palette-model.js'),
+      ]);
+      setLoadedCommandPaletteBuilder(model.buildCommandPaletteItems);
+    },
+  },
+  'whats-new': {
+    label: "What's New",
+    tagName: 'whats-new-modal',
+    load: () => import('../shared/whats-new-modal.js'),
+  },
+  pairing: {
+    label: 'Gateway Connection',
+    load: async () => {
+      const [controller, renderers] = await Promise.all([
+        import('./pairing-controller.js'),
+        import('./pairing-renderers.js'),
+      ]);
+      setLoadedPairingModule({
+        openPairingPanel: controller.openPairingPanel,
+        renderPairingPanel: renderers.renderPairingPanel,
+      });
+    },
+  },
+  'version-details': {
+    label: 'Version Details',
+    load: async () => {
+      const mod = await import('./version-details-modal.js');
+      setLoadedVersionDetailsModule({
+        renderVersionDetailsModalContent: mod.renderVersionDetailsModalContent,
+      });
+    },
+  },
+  'copilot-overlay-drawer': {
+    label: 'Co-Pilot Overlay',
+    load: async () => {
+      const mod = await import('./copilot-overlay-drawer.js');
+      setLoadedCopilotOverlayDrawerModule({
+        renderCopilotOverlayDrawer: mod.renderCopilotOverlayDrawer,
+      });
+    },
+  },
+  'update-banner': {
+    label: 'Update Banner',
+    tagName: 'update-banner',
+    load: () => import('../shared/update-banner.js'),
+  },
+  'file-transfer-banner': {
+    label: 'File Transfers',
+    tagName: 'file-transfer-progress-banner',
+    load: () => import('../shared/file-transfer-progress-banner.js'),
+  },
+});
+
+const STATIC_ROUTE_LAZY_KEYS: Partial<Record<ShellRoute, ShellLazyPanelKey>> = {
+  copilot: 'copilot',
+  native: 'native',
+  devices: 'devices',
+  dispatch: 'dispatch',
+  plan: 'plan',
+  roadmap: 'plan',
+  backlog: 'plan',
+  'work-graphs': 'plan',
+  prs: 'prs',
+  decisions: 'decisions',
+  runs: 'runs',
+  drops: 'drops',
+  run: 'run',
+  family: 'family',
+  'run-compare': 'run-compare',
+  evals: 'evals',
+  finetune: 'finetune',
+  intelligence: 'intelligence',
+  analytics: 'analytics',
+  config: 'config',
+  doctor: 'doctor',
+  slot: 'slot',
+};
+
+export function lazyPanelKeyForRoute(
+  route: ShellRoute,
+  terminalLaunchParam = '',
+): ShellLazyPanelKey | null {
+  if (route === 'terminal') {
+    return terminalLaunchParam ? 'terminal-launch' : 'terminal-split';
+  }
+  return STATIC_ROUTE_LAZY_KEYS[route] ?? null;
+}
+
+/**
+ * Starts loading the active route's lazy module(s) immediately on hash/state
+ * transitions so deep links fetch in parallel with gateway hydration.
+ */
+export function preloadShellRoutePanel(
+  host: Pick<AppShellHost, 'route' | 'terminalLaunchParam' | 'shownWorkspaceAccess'>,
+): void {
+  if (host.shownWorkspaceAccess === 'native') {
+    void shellLazyPanels.load('native');
+    return;
+  }
+  const key = lazyPanelKeyForRoute(host.route, host.terminalLaunchParam);
+  if (!key) return;
+  void shellLazyPanels.load(key);
+  if (host.route === 'roadmap') void executionPlanLazyTabs.load('ideas');
+  else if (host.route === 'work-graphs') void executionPlanLazyTabs.load('graph');
+  else if (host.route === 'backlog') void executionPlanLazyTabs.load('queue');
+  else if (host.route === 'plan') {
+    const requestedTab = hashParams().get('tab');
+    void executionPlanLazyTabs.load(isExecutionPlanTab(requestedTab) ? requestedTab : 'queue');
+  }
+}

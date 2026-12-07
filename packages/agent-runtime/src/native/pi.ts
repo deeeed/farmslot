@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import {
   isPiFarmslotHarnessProfileId,
-  type NativeAttachmentKind,
   type NativeSessionCapabilities,
   type NativeSessionTool,
   type NativeToolDiff,
@@ -18,9 +17,18 @@ import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 
 import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
-import { type PiRecord, PiRpc } from './pi-rpc.js';
+import { startPiCommandDiscovery } from './commands.js';
+import {
+  piDeclaredAttachments,
+  piOptionalRecord,
+  type PiRecord,
+  PiRpc,
+  validatePiRequestedModel,
+} from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
+
+export { piDeclaredAttachments };
 
 const { piReadOnlyReviewArgs } = createRequire(import.meta.url)(
   '../../scripts/workspace-trust.cjs',
@@ -304,28 +312,9 @@ function piTool(
   };
 }
 
-/**
- * Derive Pi's declared attachment kinds strictly from Pi's reported model metadata.
- * Fails closed on vision/audio when `state.model.input` does not explicitly include them
- * (e.g. local text-only models or older Pi builds that omit `input`).
- */
-export function piDeclaredAttachments(stateModel: PiRecord): NativeAttachmentKind[] {
-  const inputs = Array.isArray(stateModel.input)
-    ? stateModel.input.filter((item): item is string => typeof item === 'string')
-    : [];
-  const kinds: NativeAttachmentKind[] = [];
-  if (inputs.includes('image')) kinds.push('image');
-  if (inputs.includes('audio')) kinds.push('audio');
-  // Pi sessions can inspect staged document files on disk.
-  kinds.push('document');
-  return kinds;
-}
-
-/**
- * Pi's JSONL RPC mode (`pi --mode rpc`). Pi runs its tools without asking and has no
- * sandbox of its own, as in its terminal: the session reports no approvals.
- */
+/** Pi's JSONL RPC mode (`pi --mode rpc`). Tools run without asking; approvals=false. */
 export const piNativeAdapter: NativeAdapter = {
+  skillDiscovery: { roots: ['.agents/skills'], commandPrefix: 'skill:' },
   capabilities: {
     contextCompaction: false,
     modes: ['default'],
@@ -409,28 +398,21 @@ export const piNativeAdapter: NativeAdapter = {
                 final.stopReason === 'error'
                   ? (piString(final.errorMessage) ?? 'Pi model request failed')
                   : undefined;
-              const rawUsage =
-                final.usage && typeof final.usage === 'object' && !Array.isArray(final.usage)
-                  ? (final.usage as PiRecord)
-                  : undefined;
+              const rawUsage = piOptionalRecord(final.usage);
               if (rawUsage) {
                 const inputTokens = piNumber(rawUsage.input);
                 const outputTokens = piNumber(rawUsage.output);
                 const reasoningTokens =
                   piNumber(rawUsage.reasoning) ?? piNumber(rawUsage.thoughtTokens);
                 const cacheReadTokens = piNumber(rawUsage.cacheRead);
-                const costRecord =
-                  rawUsage.cost &&
-                  typeof rawUsage.cost === 'object' &&
-                  !Array.isArray(rawUsage.cost)
-                    ? (rawUsage.cost as PiRecord)
-                    : undefined;
-                const costUsd = piNumber(costRecord?.total);
+                const cacheWriteTokens = piNumber(rawUsage.cacheWrite);
+                const costUsd = piNumber(piOptionalRecord(rawUsage.cost)?.total);
                 if (
                   inputTokens !== undefined ||
                   outputTokens !== undefined ||
                   reasoningTokens !== undefined ||
                   cacheReadTokens !== undefined ||
+                  cacheWriteTokens !== undefined ||
                   costUsd !== undefined
                 ) {
                   const elapsedMs =
@@ -449,6 +431,7 @@ export const piNativeAdapter: NativeAdapter = {
                     ...(outputTokens !== undefined ? { outputTokens } : {}),
                     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
                     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+                    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
                     ...(costUsd !== undefined ? { costUsd } : {}),
                     ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
                     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
@@ -546,8 +529,6 @@ export const piNativeAdapter: NativeAdapter = {
         });
       },
     );
-    // Pi replies to `prompt` only after its pre-run work, such as compaction, so the prompt
-    // waits like ACP's session/prompt. `abort` replies once Pi has settled.
     const request = (record: PiRecord) =>
       rpc.request(
         record,
@@ -566,15 +547,7 @@ export const piNativeAdapter: NativeAdapter = {
         ...piNativeAdapter.capabilities,
         attachments: piDeclaredAttachments(stateModel),
       };
-      // Set the exact requested model, never a silent fallback. A bare ID leaves the
-      // provider to Pi, and a `:<thinking>` suffix sets the level, as Pi's own `--model` does.
-      if (options.model) {
-        const requested = options.model.replace(PI_THINKING, '');
-        const selected = requested.includes('/')
-          ? `${String(stateModel.provider)}/${String(stateModel.id)}`
-          : stateModel.id;
-        if (selected !== requested) throw new Error(`Pi model is unavailable: ${options.model}`);
-      }
+      validatePiRequestedModel(options.model, stateModel, PI_THINKING);
       publish({
         type: 'session.started',
         nativeId: nativeSessionId,
@@ -584,8 +557,17 @@ export const piNativeAdapter: NativeAdapter = {
       await rpc.close();
       throw error;
     }
+    const getCommands = startPiCommandDiscovery(
+      (record, timeoutMs) => rpc.request(record, timeoutMs),
+      () => closed,
+      options.onCommands,
+      (text) => publish({ type: 'error', text }),
+    );
     return {
       nativeSessionId,
+      get availableCommands() {
+        return getCommands();
+      },
       capabilities: sessionCapabilities,
       // Pi's native tools never ask; the advertised approvals=false remains authoritative.
       async setApprovalMode() {

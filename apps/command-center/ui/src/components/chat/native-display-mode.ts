@@ -8,6 +8,8 @@ import {
   type QuietTurnEntryItem,
 } from '@farmslot/protocol/native-session-models/display-mode';
 
+import { getBrowserLocalStorage } from '../../utils/storage.js';
+
 export {
   buildNativeDisplayRowsForMode,
   NATIVE_DISPLAY_MODE_STORAGE_KEY,
@@ -30,7 +32,7 @@ export interface StorageLike {
 }
 
 export function readNativeDisplayMode(storage?: StorageLike | null): NativeDisplayMode {
-  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  const target = storage ?? getBrowserLocalStorage();
   if (!target) return 'standard';
   try {
     return normalizeNativeDisplayMode(target.getItem(NATIVE_DISPLAY_MODE_STORAGE_KEY));
@@ -43,7 +45,7 @@ export function writeNativeDisplayMode(
   mode: NativeDisplayMode,
   storage?: StorageLike | null,
 ): boolean {
-  const target = storage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  const target = storage ?? getBrowserLocalStorage();
   if (!target) return false;
   try {
     target.setItem(NATIVE_DISPLAY_MODE_STORAGE_KEY, mode);

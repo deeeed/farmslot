@@ -1,12 +1,15 @@
 // chat-view-model.ts — pure view-model helpers for `farmslot chat` TUI.
 // No React, no Ink, no terminal I/O: fully unit-testable in isolation.
 
-import type {
-  CopilotRuntimeSession,
-  CopilotRuntimeStatus,
-  NativeApprovalMode,
-  NativeSessionEvent,
-  NativeSessionInfo,
+import {
+  type CopilotRuntimeSession,
+  type CopilotRuntimeStatus,
+  deriveNativeSessionAnalytics,
+  type NativeApprovalMode,
+  type NativeSessionAnalytics,
+  type NativeSessionAnalyticsAccumulator,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
 } from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
@@ -25,6 +28,7 @@ import {
   projectChatTurns,
 } from '../commands/chat-model.js';
 
+import { SIMPLE_CHAT_SLASH_ACTIONS } from './chat-analytics-view.js';
 import type { ChatTurnTelemetry } from './chat-telemetry.js';
 
 export type ChatDisplayMode = 'quiet' | 'standard' | 'verbose';
@@ -87,6 +91,11 @@ export const CHAT_SLASH_COMMANDS: readonly ChatSlashCommandSpec[] = [
     argumentHint: '[list]',
     arguments: [{ value: 'list', label: 'list', description: 'List available runner models' }],
   },
+  {
+    name: 'stats',
+    description: 'Show live session cost, tokens, cache, compactions, and subagents',
+  },
+  { name: 'cost', description: 'Alias for /stats' },
   { name: 'sessions', description: 'Switch back to the session picker' },
   { name: 'help', description: 'Show available slash commands' },
   { name: 'detach', description: 'Detach client (session keeps running on gateway)' },
@@ -105,6 +114,7 @@ export type ChatSlashAction =
   | { kind: 'card'; arg: string }
   | { kind: 'diff' }
   | { kind: 'model'; arg: string }
+  | { kind: 'stats' }
   | { kind: 'detach' }
   | { kind: 'sessions' }
   | { kind: 'help' }
@@ -120,49 +130,27 @@ export function parseChatComposerInput(raw: string): ChatSlashAction {
   const spaceIdx = trimmed.indexOf(' ');
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const arg = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+  const simple = SIMPLE_CHAT_SLASH_ACTIONS[cmd];
+  if (simple) return simple;
 
   switch (cmd) {
-    case '/quiet':
-      return { kind: 'display-mode', mode: 'quiet' };
-    case '/standard':
-      return { kind: 'display-mode', mode: 'standard' };
-    case '/verbose':
-      return { kind: 'display-mode', mode: 'verbose' };
     case '/approval-mode':
       if (arg !== 'ask' && arg !== 'bypass') {
         return { kind: 'error', message: 'Usage: /approval-mode ask|bypass (idle session only)' };
       }
       return { kind: 'approval-mode', approvalMode: arg };
-    case '/stop':
-    case '/interrupt':
-      return { kind: 'stop' };
-    case '/start':
-      return { kind: 'start-copilot' };
-    case '/detach':
-    case '/quit':
-    case '/exit':
-      return { kind: 'detach' };
-    case '/sessions':
-      return { kind: 'sessions' };
-    case '/help':
-      return { kind: 'help' };
     case '/steer':
       if (!arg) return { kind: 'error', message: 'Usage: /steer <message>' };
       return { kind: 'steer', text: arg };
     case '/rename':
       if (!arg) return { kind: 'error', message: 'Usage: /rename <name> or /rename --clear' };
-      if (arg === '--clear') return { kind: 'rename', name: null };
-      return { kind: 'rename', name: arg };
+      return { kind: 'rename', name: arg === '--clear' ? null : arg };
     case '/open':
       if (!arg) return { kind: 'open' };
-      if (/^\d+$/.test(arg) && Number(arg) >= 1) {
-        return { kind: 'open', index: Number(arg) };
-      }
+      if (/^\d+$/.test(arg) && Number(arg) >= 1) return { kind: 'open', index: Number(arg) };
       return { kind: 'error', message: 'Usage: /open [index]' };
     case '/card':
       return { kind: 'card', arg };
-    case '/diff':
-      return { kind: 'diff' };
     case '/model':
       return { kind: 'model', arg };
     default:
@@ -225,6 +213,7 @@ export interface ChatHeaderViewModel {
   slotId?: string;
   taskBadge?: string;
   contextFill?: NativeContextFillMetrics;
+  analytics?: NativeSessionAnalytics;
   costLabel?: string;
   telemetry?: ChatTurnTelemetry;
   isCopilot?: true;
@@ -239,6 +228,7 @@ export function buildChatHeaderViewModel(
     slotId?: string;
     taskLabel?: string;
     retainedContextFill?: NativeContextFillMetrics | null;
+    cumulativeAnalytics?: NativeSessionAnalyticsAccumulator;
     telemetry?: ChatTurnTelemetry;
     isCopilot?: boolean;
     copilotStatus?: CopilotRuntimeStatus;
@@ -247,18 +237,12 @@ export function buildChatHeaderViewModel(
   const model = session.observedModel ?? session.model;
   const runnerModel = model ? `${session.runner}/${model}` : session.runner;
   const contextFill = resolveNativeSessionContextFill(session, events, options.retainedContextFill);
-  let costLabel: string | undefined;
-  for (let i = events.length - 1; i >= 0; i--) {
-    const usage = events[i]?.usage;
-    if (usage?.cost && Number.isFinite(usage.cost.amount) && usage.cost.amount > 0) {
-      costLabel = `$${usage.cost.amount < 0.01 ? usage.cost.amount.toFixed(4) : usage.cost.amount.toFixed(2)}`;
-      break;
-    }
-    if (usage?.costUsd !== undefined && Number.isFinite(usage.costUsd) && usage.costUsd > 0) {
-      costLabel = `$${usage.costUsd < 0.01 ? usage.costUsd.toFixed(4) : usage.costUsd.toFixed(2)}`;
-      break;
-    }
-  }
+  const analytics = deriveNativeSessionAnalytics({
+    session,
+    events,
+    cumulative: options.cumulativeAnalytics,
+  });
+  const costLabel = analytics.compactCostLabel;
   const title = options.isCopilot
     ? session.name && session.name.toLowerCase() !== 'copilot'
       ? session.name
@@ -278,6 +262,7 @@ export function buildChatHeaderViewModel(
     ...(options.slotId ? { slotId: options.slotId } : {}),
     ...(rawTaskBadge ? { taskBadge: rawTaskBadge } : {}),
     ...(contextFill ? { contextFill } : {}),
+    ...(analytics.hasData ? { analytics } : {}),
     ...(costLabel ? { costLabel } : {}),
     ...(options.telemetry ? { telemetry: options.telemetry } : {}),
     ...(options.isCopilot ? { isCopilot: true as const } : {}),

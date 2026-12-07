@@ -155,10 +155,13 @@ test('Open on host refuses transferred or unproved slot ownership', () => {
 });
 
 test('switching runs clears the bound terminal context so the next run cannot inherit it', () => {
-  const detail = readFileSync(path.resolve(import.meta.dirname, 'run-detail.ts'), 'utf8');
-  assert.match(detail, /this\._terminalContextId = '';/);
-  assert.match(detail, /this\._terminalRole = '';/);
-  assert.match(detail, /this\.runId !== this\._lastRequestedRunId/);
+  const detail = [
+    readFileSync(path.resolve(import.meta.dirname, 'run-detail.ts'), 'utf8'),
+    readFileSync(path.resolve(import.meta.dirname, 'run-detail/sync-controller.ts'), 'utf8'),
+  ].join('\n');
+  assert.match(detail, /(?:this|host)\._terminalContextId = '';/);
+  assert.match(detail, /(?:this|host)\._terminalRole = '';/);
+  assert.match(detail, /(?:this|host)\.runId !== (?:this|host)\._lastRequestedRunId/);
 });
 
 test('copy buttons use only the command the gateway built', () => {
@@ -271,13 +274,16 @@ test('two same-role reviewer rows stay distinct so each copies its own session',
 test('the request guard is keyed per context so one row cannot strand another', () => {
   // A single global counter meant clicking a second row invalidated the first
   // row's in-flight request, leaving it on "Loading…" with no way back.
-  const detail = readFileSync(path.resolve(import.meta.dirname, 'run-detail.ts'), 'utf8');
+  const detail = [
+    readFileSync(path.resolve(import.meta.dirname, 'run-detail.ts'), 'utf8'),
+    readFileSync(path.resolve(import.meta.dirname, 'run-detail/session-controller.ts'), 'utf8'),
+  ].join('\n');
   const family = readFileSync(path.resolve(import.meta.dirname, 'family-observability.ts'), 'utf8');
 
   for (const source of [detail, family]) {
-    assert.match(source, /this\._sessionRequestSeq\[row\.contextId\]/);
-    assert.match(source, /requestSeq === this\._sessionRequestSeq\[row\.contextId\]/);
-    assert.doesNotMatch(source, /\+\+this\._sessionRequestSeq;/);
+    assert.match(source, /(?:this|host)\._sessionRequestSeq\[row\.contextId\]/);
+    assert.match(source, /requestSeq === (?:this|host)\._sessionRequestSeq\[row\.contextId\]/);
+    assert.doesNotMatch(source, /\+\+(?:this|host)\._sessionRequestSeq;/);
   }
 });
 

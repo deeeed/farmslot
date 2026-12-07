@@ -2,12 +2,12 @@ import { afterForegroundPaint } from '../performance/paint.js';
 import type { PerformanceRecorder } from '../performance/recorder.js';
 import type { ChatHistoryResult } from '../rpc/chat.js';
 import {
-  NATIVE_CONVERSATION_LIMITS,
   type NativeConversationCursor,
   type NativeConversationReset,
   type NativeConversationUpdate,
   type NativeSessionDeltaPayload,
   type NativeSessionInfo,
+  type NativeSessionOpeningPrompt,
   type NativeSessionReadParams,
   type NativeSessionReadResult,
   type NativeSessionSubscribeParams,
@@ -24,10 +24,14 @@ import type { ResourceChangedPayload } from '../transport/events.js';
 import { createDeltaCoalescer, isCoalesceableStreamingDelta } from './delta-coalescer.js';
 import { canonicalResourceJson } from './keys.js';
 import {
-  applyToolOutputDelta,
-  MAX_TOOL_OUTPUT_DELTA_BYTES,
-  storedNativeHistoryMatches,
-} from './native-history.js';
+  applyConversationDeltaEvents,
+  conversationJsonBytes,
+  fetchOpeningPromptFallback,
+  latestEventTimestamp,
+  resolveDeltaPinnedState,
+  resolveResetPinnedState,
+} from './native-conversation-events.js';
+import { MAX_TOOL_OUTPUT_DELTA_BYTES, storedNativeHistoryMatches } from './native-history.js';
 import { resourceQuery } from './registry.js';
 import type { GatewayResourceCache, ResourceCacheConnection, ResourceQueryState } from './types.js';
 
@@ -39,6 +43,8 @@ export interface NativeConversationSnapshot extends NativeConversationReset {
   historyRead: { pageReadCount: number; pageAfters: number[] };
   /** Incremental projection accounting; never sent to a runner or gateway. */
   retainedBytes: number;
+  /** ISO timestamp of the newest event processed by the reducer, including merged/omitted deltas. */
+  lastEventAt?: string;
 }
 export interface NativeConversationState extends ResourceQueryState<NativeConversationSnapshot> {
   /** The attached subscription. It changes on a fresh subscribe even at the same cursor. */
@@ -54,6 +60,10 @@ export interface NativeConversationTransport {
 export interface NativeConversationCache {
   readPage(target: NativeSessionTargetParams, after: number): Promise<void>;
   readSessionFromHost(target: NativeSessionTargetParams): Promise<NativeSessionInfo>;
+  /** Backwards-compatible lazy opening-prompt fetch (guarded once per session generation). */
+  resolveOpeningPrompt?(
+    target: NativeSessionTargetParams,
+  ): Promise<NativeSessionOpeningPrompt | undefined>;
   dismissHistory(target: NativeSessionTargetParams): void;
   observe(
     target: NativeSessionTargetParams,
@@ -107,10 +117,9 @@ interface Entry {
   denialVersion: number;
   metricSource?: 'stored' | 'network';
   paints: Set<() => void>;
+  openingPromptAttemptedSource?: string;
 }
-const encoder = new TextEncoder();
-const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
-const MAX_PROJECTION_BYTES = NATIVE_CONVERSATION_LIMITS.projectionBytes;
+const bytes = conversationJsonBytes;
 const MAX_PENDING_BYTES = 1024 * 1024;
 export const NATIVE_CONVERSATION_STORAGE_PREFIX = 'native-conversation:';
 export const nativeConversationStorageId = (target: NativeSessionTargetParams) =>
@@ -159,119 +168,109 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
+    const pinned = resolveResetPinnedState(
+      snapshot,
+      previous,
+      sameCursorSource(previous?.streamCursor, update.cursor),
+    );
     return {
       ...snapshot,
+      ...pinned,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
       historyRead: { pageReadCount: 0, pageAfters: [] },
+      lastEventAt: latestEventTimestamp(snapshot.events),
     };
   }
   if (!previous || !sameCursorSource(previous.streamCursor, update.cursor))
     throw new Error('Conversation source changed without a reset');
   if (update.cursor.sequence < previous.cursor) return previous;
-  let cursor = previous.cursor;
-  const events = [...previous.events];
-  const omissions = previous.omissions?.map((item) => ({ ...item })) ?? [];
-  let retainedBytes = previous.retainedBytes;
-  let historyBefore = previous.historyBefore;
-  for (const event of update.page.events) {
-    if (event.sequence <= cursor) continue;
-    if (event.sequence !== cursor + 1 || event.sessionId !== update.cursor.sessionId)
-      throw new Error('Conversation event gap');
-    cursor = event.sequence;
-    const last = events.at(-1);
-    if (
-      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-      last?.type === event.type &&
-      event.commandId === last.commandId &&
-      event.generation === last.generation
-    ) {
-      const nextDuration = event.durationMs ?? last.durationMs;
-      const durationDelta =
-        event.durationMs === undefined
-          ? 0
-          : last.durationMs === undefined
-            ? bytes({ durationMs: event.durationMs }) - 1
-            : String(event.durationMs).length - String(last.durationMs).length;
-      const added = bytes(event.text ?? '') - 2 + durationDelta;
-      const omitted = omissions.find((item) => item.anchorSequence === last.sequence);
-      if (omitted) omitted.through = event.sequence;
-      else if (retainedBytes + added > MAX_PROJECTION_BYTES) {
-        omissions.push({
-          anchorSequence: last.sequence,
-          after: event.sequence - 1,
-          through: event.sequence,
-        });
-      } else {
-        events[events.length - 1] = {
-          ...last,
-          text: (last.text ?? '') + (event.text ?? ''),
-          ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
-        };
-        retainedBytes += added;
-      }
-    } else if (event.type === 'tool.output.delta') {
-      if (event.nativeId && event.chunk) {
-        for (let idx = events.length - 1; idx >= 0; idx--) {
-          const candidate = events[idx];
-          if (
-            candidate.nativeId !== event.nativeId ||
-            candidate.commandId !== event.commandId ||
-            candidate.generation !== event.generation
-          )
-            continue;
-          if (candidate.type === 'tool.completed') break;
-          if (candidate.type !== 'tool.started') continue;
-          const updatedTool = applyToolOutputDelta(
-            candidate.tool,
-            event.chunk,
-            MAX_TOOL_OUTPUT_DELTA_BYTES,
-          );
-          if (updatedTool) {
-            const updated = { ...candidate, tool: updatedTool };
-            retainedBytes += bytes(updated) - bytes(candidate);
-            events[idx] = updated;
-          }
-          break;
-        }
-      }
-    } else {
-      events.push(event);
-      retainedBytes += bytes(event);
-    }
-    while (
-      (retainedBytes > MAX_PROJECTION_BYTES ||
-        events.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
-      events.length > 1
-    ) {
-      const removed = events.shift()!;
-      retainedBytes -= bytes(removed);
-      historyBefore = events[0].sequence - 1;
-      const omission = omissions.findIndex((item) => item.anchorSequence === removed.sequence);
-      if (omission >= 0) omissions.splice(omission, 1);
-    }
-  }
-  if (cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
+  const applied = applyConversationDeltaEvents(previous, update);
+  if (applied.cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
   return {
     ...previous,
     ...changes,
-    events,
+    ...resolveDeltaPinnedState(previous, page.events),
+    events: applied.events,
     hasMore: false,
-    retainedBytes,
-    cursor,
+    retainedBytes: applied.retainedBytes,
+    cursor: applied.cursor,
     streamCursor: update.cursor,
-    omissions,
-    historyBefore,
+    omissions: applied.omissions,
+    historyBefore: applied.historyBefore,
+    lastEventAt: applied.lastEventAt,
     metadataOmitted:
       page.metadataOmitted === null
         ? undefined
         : (page.metadataOmitted ?? previous.metadataOmitted),
     truncated:
-      historyBefore > (page.scope?.startAfter ?? previous.scope?.startAfter ?? 0) ||
-      omissions.length > 0,
+      applied.historyBefore > (page.scope?.startAfter ?? previous.scope?.startAfter ?? 0) ||
+      applied.omissions.length > 0,
   };
+}
+
+async function readEntrySessionFromHost(
+  entry: Entry,
+  target: NativeSessionTargetParams,
+  transport: NativeConversationTransport | undefined,
+): Promise<NativeSessionInfo> {
+  const source = entry.state.data?.session;
+  if (entry.state.status !== 'ready' || !entry.subscriptionId || !source || !transport?.readPage)
+    throw new Error('Wait for the current conversation before checking its host policy');
+  const page = await transport.readPage({ ...target, limit: 1 });
+  if (
+    !storedNativeHistoryMatches(target, page) ||
+    page.session.ownerPrincipalId !== source.ownerPrincipalId ||
+    page.session.generation !== source.generation
+  )
+    throw new Error('Native session source changed while checking its host policy');
+  return page.session;
+}
+
+function openingPromptSourceKey(snapshot: NativeConversationSnapshot): string {
+  const cursor = snapshot.streamCursor;
+  return canonicalResourceJson({
+    hostGeneration: cursor?.hostGeneration ?? '',
+    generation: snapshot.session.generation,
+    worker: cursor?.worker ?? null,
+  });
+}
+
+function resolveEntryOpeningPrompt(options: {
+  entry: Entry;
+  target: NativeSessionTargetParams;
+  transport: NativeConversationTransport | undefined;
+  isDisposed: () => boolean;
+  currentEpoch: () => number;
+  notify: (entry: Entry) => void;
+  save: (entry: Entry) => Promise<void>;
+}): Promise<NativeSessionOpeningPrompt | undefined> {
+  const { entry, target, transport, isDisposed, currentEpoch, notify, save } = options;
+  const source = entry.state.data;
+  if (entry.state.status !== 'ready' || !entry.subscriptionId || !source || !transport?.readPage)
+    return Promise.resolve(source?.openingPrompt);
+  if (source.openingPrompt) return Promise.resolve(source.openingPrompt);
+  if (source.historyBefore <= (source.scope?.startAfter ?? 0)) return Promise.resolve(undefined);
+  const sourceKey = openingPromptSourceKey(source);
+  if (entry.openingPromptAttemptedSource === sourceKey) return Promise.resolve(undefined);
+  entry.openingPromptAttemptedSource = sourceKey;
+  const ticket = entry.ticket;
+  const readingEpoch = currentEpoch();
+  return fetchOpeningPromptFallback({
+    target,
+    snapshot: source,
+    readPage: (params) => transport.readPage!(params),
+    isCurrent: () => !isDisposed() && entry.ticket === ticket && currentEpoch() === readingEpoch,
+    onResolved: (openingPrompt) => {
+      const current = entry.state.data;
+      if (!current || openingPromptSourceKey(current) !== sourceKey) return;
+      entry.state = { ...entry.state, data: { ...current, openingPrompt } };
+      notify(entry);
+      void save(entry);
+    },
+  });
 }
 
 /** Scoped-store owner calls connectionChanged synchronously with its own authority fence. */
@@ -577,25 +576,17 @@ export function createNativeConversationCache(
     }
   }
   const api: NativeConversationCache = {
-    async readSessionFromHost(target) {
-      const entry = entryFor(target);
-      const source = entry.state.data?.session;
-      if (
-        entry.state.status !== 'ready' ||
-        !entry.subscriptionId ||
-        !source ||
-        !transport?.readPage
-      )
-        throw new Error('Wait for the current conversation before checking its host policy');
-      const page = await transport.readPage({ ...target, limit: 1 });
-      if (
-        !storedNativeHistoryMatches(target, page) ||
-        page.session.ownerPrincipalId !== source.ownerPrincipalId ||
-        page.session.generation !== source.generation
-      )
-        throw new Error('Native session source changed while checking its host policy');
-      return page.session;
-    },
+    readSessionFromHost: (target) => readEntrySessionFromHost(entryFor(target), target, transport),
+    resolveOpeningPrompt: (target) =>
+      resolveEntryOpeningPrompt({
+        entry: entryFor(target),
+        target,
+        transport,
+        isDisposed: () => disposed,
+        currentEpoch: () => epoch,
+        notify,
+        save,
+      }),
     async readPage(target, after) {
       const entry = entryFor(target);
       if (

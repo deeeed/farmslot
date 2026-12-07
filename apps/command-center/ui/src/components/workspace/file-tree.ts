@@ -5,8 +5,10 @@ import { viewListField } from '@farmslot/protocol';
 
 import { gitStatusColor as sharedGitStatusColor } from '../../styles/git-status.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
+import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
+
+import { renderFileTreeEntryIcon } from './file-tree-icons.js';
 
 export interface FileEntry {
   name: string;
@@ -20,6 +22,7 @@ export interface FileEntry {
 type GitChangeStatus = 'M' | 'A' | 'D' | '?' | 'R';
 
 const gitStatusColor = sharedGitStatusColor;
+const TREE_OPEN_FIELD = viewListField('treeOpen');
 
 @customElement('file-tree')
 export class FileTree extends LitElement {
@@ -29,14 +32,18 @@ export class FileTree extends LitElement {
   @state() private expandedPaths = new Set<string>();
   @property() selectedPath = '';
   @property({ type: Boolean }) actionsDisabled = false;
+  @property({ type: Boolean }) disableUrlSync = false;
+  @property({ type: Boolean }) expandAll = false;
+  @property({ type: Boolean }) readOnly = false;
   @state() private _ctxMenu: { x: number; y: number; entry: FileEntry } | null = null;
+  private _requestedExpandPaths = new Set<string>();
 
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
-      viewListField('treeOpen'),
-      () => [...this.expandedPaths],
+      TREE_OPEN_FIELD,
+      () => (this.disableUrlSync ? browserViewState.get(TREE_OPEN_FIELD) : [...this.expandedPaths]),
       (value) => {
-        this.expandedPaths = new Set(value);
+        if (!this.disableUrlSync) this.expandedPaths = new Set(value);
       },
     ),
   ]);
@@ -81,11 +88,19 @@ export class FileTree extends LitElement {
     }
 
     .indicator {
-      width: 16px;
+      width: 14px;
       flex-shrink: 0;
       text-align: center;
       font-size: 10px;
       color: ${unsafeCSS(colors.textMuted)};
+    }
+
+    .entry-icon {
+      flex-shrink: 0;
+      margin-right: 5px;
+    }
+    .entry-icon.dir-icon {
+      color: #818cf8;
     }
 
     .name {
@@ -94,14 +109,14 @@ export class FileTree extends LitElement {
     }
     .name.dir {
       color: ${unsafeCSS(colors.textPrimary)};
+      font-weight: 500;
     }
     .name.file {
       color: ${unsafeCSS(colors.textSecondary)};
     }
-    .row.ignored .name {
-      opacity: 0.4;
-    }
-    .row.ignored .indicator {
+    .row.ignored .name,
+    .row.ignored .indicator,
+    .row.ignored .entry-icon {
       opacity: 0.4;
     }
 
@@ -170,6 +185,29 @@ export class FileTree extends LitElement {
     if (changed.has('selectedPath') && this.selectedPath) {
       this._revealPath(this.selectedPath);
     }
+    if (changed.has('entries') || changed.has('expandedPaths')) {
+      this._requestMissingExpandedChildren(this.entries);
+    }
+  }
+
+  /** Emits `dir-expand` for URL-restored or revealed folders whose children have not been fetched yet. */
+  private _requestMissingExpandedChildren(entries: readonly FileEntry[]) {
+    for (const entry of entries) {
+      if (entry.type !== 'directory' || !this.expandedPaths.has(entry.path)) continue;
+      if (entry.children !== undefined) {
+        this._requestedExpandPaths.delete(entry.path);
+        this._requestMissingExpandedChildren(entry.children);
+      } else if (!this._requestedExpandPaths.has(entry.path)) {
+        this._requestedExpandPaths.add(entry.path);
+        this.dispatchEvent(
+          new CustomEvent('dir-expand', {
+            detail: { path: entry.path },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      }
+    }
   }
 
   /** Expand all ancestor directories so the given path is visible in the tree */
@@ -194,14 +232,15 @@ export class FileTree extends LitElement {
     const next = new Set(this.expandedPaths);
     if (next.has(path)) {
       next.delete(path);
+      this._requestedExpandPaths.delete(path);
+      this.dispatchEvent(
+        new CustomEvent('dir-collapse', { detail: { path }, bubbles: true, composed: true }),
+      );
     } else {
       next.add(path);
+      this._requestedExpandPaths.add(path);
       this.dispatchEvent(
-        new CustomEvent('dir-expand', {
-          detail: { path },
-          bubbles: true,
-          composed: true,
-        }),
+        new CustomEvent('dir-expand', { detail: { path }, bubbles: true, composed: true }),
       );
     }
     this.expandedPaths = next;
@@ -292,6 +331,16 @@ export class FileTree extends LitElement {
     return `${(bytes / (1024 * 1024)).toFixed(1)}M`;
   }
 
+  private _hoverFile(path: string, entering: boolean) {
+    this.dispatchEvent(
+      new CustomEvent(entering ? 'file-hover' : 'file-hover-end', {
+        detail: { path },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   private _renderEntries(entries: FileEntry[], depth: number): unknown[] {
     const sorted = [...entries].sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
@@ -299,23 +348,31 @@ export class FileTree extends LitElement {
     });
 
     return sorted.map((entry) => {
-      const indent = depth * 16 + 4;
+      const indent = depth * 14 + 4;
       const isDir = entry.type === 'directory';
-      const expanded = this.expandedPaths.has(entry.path);
+      const expanded = this.expandAll || this.expandedPaths.has(entry.path);
 
       return html`
         <div
           class="row ${!isDir && this.selectedPath === entry.path ? 'selected' : ''} ${entry.ignored
             ? 'ignored'
             : ''}"
+          data-path=${entry.path}
           style="padding-left: ${indent}px"
           @click=${() => (isDir ? this._toggleDir(entry.path) : this._selectFile(entry.path))}
           @dblclick=${() => {
             if (!isDir) this._pinFile(entry.path);
           }}
+          @pointerenter=${() => {
+            if (!isDir) this._hoverFile(entry.path, true);
+          }}
+          @pointerleave=${() => {
+            if (!isDir) this._hoverFile(entry.path, false);
+          }}
           @contextmenu=${(e: MouseEvent) => this._showCtxMenu(e, entry)}
         >
           <span class="indicator">${isDir ? (expanded ? '\u25BE' : '\u25B8') : ''}</span>
+          ${renderFileTreeEntryIcon(isDir, expanded, entry.name)}
           <span class="name ${isDir ? 'dir' : 'file'}" style="${this._gitColor(entry)}"
             >${entry.name}</span
           >
@@ -335,6 +392,13 @@ export class FileTree extends LitElement {
     if (!this._ctxMenu) return nothing;
     const { x, y, entry } = this._ctxMenu;
     const isDir = entry.type === 'directory';
+    if (this.readOnly) {
+      return html`
+        <div class="ctx-menu" style="left:${x}px; top:${y}px">
+          <div class="ctx-item" @click=${() => this._ctxAction('copy-path')}>Copy Path</div>
+        </div>
+      `;
+    }
 
     return html`
       <div class="ctx-menu" style="left:${x}px; top:${y}px">

@@ -2,6 +2,7 @@ import { DEFAULT_BRANCH, type SlotStatus } from '@farmslot/protocol';
 import { isRecord } from '@farmslot/protocol/recipe';
 import { currentProjectSources } from '@farmslot/slot-config';
 
+import { mapWithConcurrency } from '../../core/concurrency.js';
 import { currentSlotCommandExecutor } from '../../core/exec-scope.js';
 import {
   getProjectField,
@@ -125,6 +126,7 @@ export async function passiveWorkspaceVersions(
   slots: readonly Pick<SlotStatus, 'slot'>[],
   previous: ReadonlyMap<string, WorkspaceMetadataVersion> = new Map(),
   inspectIndexes = false,
+  hostConcurrency?: number,
 ): Promise<Map<string, WorkspaceMetadataVersion>> {
   // A scoped owner/source must never join a machine-wide read or cache.
   if (currentSlotCommandExecutor() || currentProjectSources()) return new Map();
@@ -170,11 +172,28 @@ export async function passiveWorkspaceVersions(
       }
     }),
   );
-  await Promise.all(
-    [...remote.values()].map(async (group) => {
-      for (const [slotId, version] of await remoteVersions(group, inspectIndexes))
-        versions.set(slotId, version);
-    }),
+  const remoteGroups = [...remote.values()];
+  const concurrency = hostConcurrency ?? Math.max(1, remoteGroups.length);
+  const settled = await mapWithConcurrency(remoteGroups, concurrency, (group) =>
+    remoteVersions(group, inspectIndexes),
   );
-  return versions;
+  const remoteBySlot = new Map<string, WorkspaceMetadataVersion>();
+  for (const result of settled) {
+    if (result.status === 'fulfilled') {
+      for (const [slotId, version] of result.value) remoteBySlot.set(slotId, version);
+    } else {
+      // remoteVersions catches probe errors and returns an empty Map; log any unexpected
+      // rejection and leave that host's slots absent so callers degrade cleanly.
+      console.warn(
+        `[workspace-metadata] host metadata batch failed: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+      );
+    }
+  }
+  const ordered = new Map<string, WorkspaceMetadataVersion>();
+  for (const query of queries) {
+    if (!query) continue;
+    const version = versions.get(query.root.slotId) ?? remoteBySlot.get(query.root.slotId);
+    if (version !== undefined) ordered.set(query.root.slotId, version);
+  }
+  return ordered;
 }

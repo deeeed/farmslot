@@ -1,0 +1,1 @@
+- Remove the unused `src/security/credential-lock-state.ts` compatibility re-export facade.

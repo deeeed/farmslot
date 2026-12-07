@@ -28,12 +28,18 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(m.method==='session/new'||m.method==='session/load'){
   if(!authenticated)process.exit(10);
   if(m.method==='session/load') {session=m.params.sessionId;update({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'REPLAY'}})}
+  if(process.env.ACP_FIXTURE_COMMANDS)update({sessionUpdate:'available_commands_update',availableCommands:JSON.parse(process.env.ACP_FIXTURE_COMMANDS)});
   return result(m.id,{...(m.method==='session/new'?{sessionId:session}:{}),modes:{availableModes:[{id:'default'},{id:'agent'},{id:'plan'}]},configOptions});
  }
  if(m.method==='session/set_config_option'){const option=configOptions.find(x=>x.id===m.params.configId);if(!option)return send({id:m.id,error:{code:-32602,message:'Unknown config'}});if(process.env.ACP_FIXTURE_CONFIRM_MISMATCH!=='1')option.currentValue=m.params.value;return result(m.id,{configOptions});}
  if(m.method==='session/set_model'||m.method==='session/set_mode')return result(m.id,{});
  if(m.method==='session/prompt'){
   prompt=m.id;const text=m.params.prompt[0].text;
+  if(text==='foreign-commands'){
+   send({method:'session/update',params:{sessionId:'other-session',update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'hijack',description:'Foreign'}]}}} );
+   send({method:'session/update',params:{update:{sessionUpdate:'available_commands_update',availableCommands:[{name:'missing-id',description:'Missing sessionId'}]}}});
+   return result(prompt,{stopReason:'end_turn'});
+  }
   if(text==='malformed')return result(prompt,{});
   if(text==='error')return send({id:prompt,error:{code:-32000,message:'fixture failure'}});
   if(text==='provider-error')return send({id:prompt,error:{code:-32603,message:'upstream unavailable',data:{httpStatusCode:503}}});

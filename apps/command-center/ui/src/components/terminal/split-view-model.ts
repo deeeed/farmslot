@@ -504,11 +504,7 @@ export function isCopilotSessionActive(
   return ['starting', 'running', 'reconnecting'].includes(session.status);
 }
 
-export function resolveLocalGatewayMachine(
-  slots: readonly Pick<SlotStatus, 'machine' | 'health'>[] | undefined,
-): string | undefined {
-  return slots?.find((slot) => slot.health.ssh === 'LOCAL')?.machine;
-}
+export { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 
 export function isLiveNativeSession(session: Pick<NativeSessionInfo, 'state'>): boolean {
   return session.state !== 'closed' && session.state !== 'failed';

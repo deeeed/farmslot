@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { familyLearningTimeAgo } from './family-observability-run-detail-renderers.js';
+import { familyLearningTimeAgo } from './run-time-ago.js';
 
 const now = new Date('2026-06-01T12:00:00.000Z').getTime();
 

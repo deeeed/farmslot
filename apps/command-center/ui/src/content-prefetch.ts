@@ -2,6 +2,7 @@ import {
   HUMAN_GATE_DECISION_TYPE,
   openHumanGateDecision,
   type PendingDecision,
+  type Run,
   type RunListRow,
   withArtifactBundleDigest,
 } from '@farmslot/protocol';
@@ -13,7 +14,6 @@ import {
   createContentPrefetcher,
   type GatewayResourceCache,
 } from '@farmslot/protocol/client-cache';
-import { createReviewHistoryPrefetch } from '@farmslot/review-dispatch';
 
 import { gatewayHttpFetch } from './utils/gateway-origin.js';
 
@@ -100,6 +100,22 @@ export interface OwnerContentPrefetch {
 }
 
 /**
+ * Fast-path superset check matching `@farmslot/review-dispatch`'s `hasHistory(run)` so runs
+ * without review metadata never download the lazy review-history prefetch chunk.
+ */
+function runMightHaveReviewHistory(run: Run): boolean {
+  return Boolean(
+    run.reviewResult ||
+    run.agentContexts?.some((context) => context.role === 'review') ||
+    run.steps?.some((step) => step.name.includes('review')) ||
+    run.engineState?.publishGate?.reviews?.length ||
+    run.decisions.some(
+      (decision) => decision.payload?.kind === 'ready' && decision.payload.reviews?.length,
+    ),
+  );
+}
+
+/**
  * Only the tab that owns persistent storage prefetches: a memory store would lose the bytes with
  * the tab. The prefetcher is disposed with the cache it fills.
  */
@@ -113,20 +129,51 @@ export function createOwnerContentPrefetch(
       const next = persistent ? cache : undefined;
       if (current?.cache === next) return;
       current?.prefetcher.dispose();
-      current = undefined;
-      if (!next) return;
-      const history = createReviewHistoryPrefetch({ ...options, cache: next });
+      if (!next) {
+        current = undefined;
+        return;
+      }
+      let history: NonNullable<ContentPrefetchOptions['reviewHistory']> | undefined;
+      let historyLoad: Promise<NonNullable<ContentPrefetchOptions['reviewHistory']>> | undefined;
+      const loadHistory = (): Promise<NonNullable<ContentPrefetchOptions['reviewHistory']>> => {
+        if (history) return Promise.resolve(history);
+        if (!historyLoad) {
+          historyLoad = import('./review-history-prefetch-loader.js')
+            .then(({ createReviewHistoryPrefetch }) => {
+              history = createReviewHistoryPrefetch({ ...options, cache: next });
+              return history;
+            })
+            .catch((error: unknown) => {
+              historyLoad = undefined;
+              throw error;
+            });
+        }
+        return historyLoad;
+      };
       const prefetcher = createContentPrefetcher({
         ...options,
         cache: next,
         reviewHistory: {
-          ...history,
+          identity: (run) => {
+            if (history) return history.identity(run);
+            return runMightHaveReviewHistory(run) ? `pending:${run.id}:${run.updatedAt ?? ''}` : '';
+          },
           async prefetch(run, write) {
-            await history.prefetch(run, write);
+            if (!runMightHaveReviewHistory(run)) return;
+            let loaded: NonNullable<ContentPrefetchOptions['reviewHistory']>;
+            try {
+              loaded = await loadHistory();
+            } catch (error: unknown) {
+              // Background review-history prefetch is best-effort; foreground review views fetch directly on demand.
+              console.warn('[content-prefetch] failed to load review-history prefetcher:', error);
+              return;
+            }
+            if (write.signal.aborted || current?.cache !== next) return;
+            await loaded.prefetch(run, write);
             if (write.signal.aborted || current?.cache !== next) return;
             const listeners = reviewHistoryListeners.get(run.id);
             if (!listeners?.size) return;
-            const identity = history.identity(run);
+            const identity = loaded.identity(run);
             for (const listener of listeners) listener(next, identity);
           },
         },

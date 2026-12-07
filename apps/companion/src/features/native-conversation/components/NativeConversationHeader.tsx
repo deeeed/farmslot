@@ -1,0 +1,351 @@
+import { Ionicons } from '@expo/vector-icons';
+import { memo, useCallback } from 'react';
+import { Pressable, Text, View } from 'react-native';
+
+import type {
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeSessionLivenessSummary,
+} from '@farmslot/protocol';
+import type { NativeContextFillMetrics, NativeWork } from '@farmslot/protocol/client-cache';
+
+import { triggerSelectionHaptic } from '../../../lib/haptics';
+import { type NativeDisplayMode, nativeDisplayModeLabel } from '../../../lib/native-display-mode';
+import { colors } from '../../../lib/theme';
+import { nativeStyles as styles } from '../styles/native-conversation.styles';
+
+import { NativeContextFillPill } from './NativeContextMeterSheet';
+import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
+import { NativeSessionState } from './NativeSessionState';
+
+export interface NativeConversationHeaderProps {
+  selected: boolean;
+  transparentBackground: boolean;
+  connected: boolean;
+  session: NativeSessionInfo | undefined;
+  livenessSummary?: NativeSessionLivenessSummary | null;
+  workerLabel: string | undefined;
+  work: NativeWork | undefined;
+  error: string;
+  historyNotice: string;
+  hasRefreshError: boolean;
+  hasInventoryError: boolean;
+  hasRunError: boolean;
+  displayMode: NativeDisplayMode;
+  artifactCount: number;
+  contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
+  watched: boolean;
+  onToggleWatch?: () => void;
+  onCycleDisplayMode: () => void;
+  onOpenArtifacts: () => void;
+  onOpenContextMeter: () => void;
+  onReadSaved: () => void;
+  onRefresh: () => void;
+  onRetryRun: () => void;
+}
+
+interface SelectedHeaderControlsProps {
+  connected: boolean;
+  sessionState: NativeSessionInfo['state'];
+  livenessSummary: NativeSessionLivenessSummary | null;
+  displayMode: NativeDisplayMode;
+  artifactCount: number;
+  contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
+  onCycleDisplayMode: () => void;
+  onOpenArtifacts: () => void;
+  onOpenContextMeter: () => void;
+}
+
+function SelectedHeaderControls({
+  connected,
+  sessionState,
+  livenessSummary,
+  displayMode,
+  artifactCount,
+  contextFill,
+  sessionAnalytics,
+  onCycleDisplayMode,
+  onOpenArtifacts,
+  onOpenContextMeter,
+}: SelectedHeaderControlsProps) {
+  return (
+    <View style={styles.headerControlsRow}>
+      {connected && livenessSummary ? (
+        <NativeSessionLivenessPill state={sessionState} summary={livenessSummary} />
+      ) : null}
+      <Pressable
+        testID="companion-native-display-mode-toggle"
+        accessibilityRole="button"
+        accessibilityLabel={`Display mode: ${nativeDisplayModeLabel(displayMode)}. Tap to cycle.`}
+        style={[
+          styles.displayModePill,
+          displayMode === 'quiet' && styles.displayModePillQuiet,
+          displayMode === 'verbose' && styles.displayModePillVerbose,
+        ]}
+        onPress={onCycleDisplayMode}
+      >
+        <View
+          style={[
+            styles.displayModeDot,
+            displayMode === 'quiet' && styles.displayModeDotQuiet,
+            displayMode === 'verbose' && styles.displayModeDotVerbose,
+          ]}
+        />
+        <Text style={styles.displayModePillText}>{nativeDisplayModeLabel(displayMode)}</Text>
+      </Pressable>
+      {artifactCount > 0 ? (
+        <Pressable
+          testID="companion-native-artifacts-toggle"
+          accessibilityRole="button"
+          accessibilityLabel={`Artifacts (${artifactCount})`}
+          style={styles.artifactsBadge}
+          onPress={onOpenArtifacts}
+        >
+          <Text style={styles.artifactsBadgeText}>Artifacts ({artifactCount})</Text>
+        </Pressable>
+      ) : null}
+      <NativeContextFillPill
+        metrics={contextFill}
+        analytics={sessionAnalytics}
+        onPress={onOpenContextMeter}
+      />
+    </View>
+  );
+}
+
+interface SelectedConversationHeaderProps {
+  transparentBackground: boolean;
+  connected: boolean;
+  session: NativeSessionInfo | undefined;
+  livenessSummary?: NativeSessionLivenessSummary | null;
+  workerLabel: string | undefined;
+  work: NativeWork | undefined;
+  error: string;
+  hasRefreshError: boolean;
+  hasRunError: boolean;
+  displayMode: NativeDisplayMode;
+  artifactCount: number;
+  contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
+  watched: boolean;
+  onToggleWatch?: () => void;
+  onCycleDisplayMode: () => void;
+  onOpenArtifacts: () => void;
+  onOpenContextMeter: () => void;
+  onRefresh: () => void;
+  onRetryRun: () => void;
+}
+
+function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
+  const {
+    connected,
+    session,
+    workerLabel,
+    work,
+    error,
+    watched,
+    onToggleWatch,
+    onRefresh,
+    onRetryRun,
+  } = props;
+  const sessionSummary = !connected
+    ? 'Offline'
+    : session
+      ? `${session.runner} · ${session.model ?? 'Default model'}`
+      : 'Conversation';
+  const handleToggleWatch = useCallback(() => {
+    triggerSelectionHaptic();
+    onToggleWatch?.();
+  }, [onToggleWatch]);
+
+  return (
+    <View
+      testID="companion-native-header"
+      style={[styles.compactHeader, props.transparentBackground && styles.compactHeaderTransparent]}
+    >
+      <View style={styles.compactHeaderTop}>
+        <Text numberOfLines={1} style={styles.compactTitle}>
+          {workerLabel ?? (session?.name ? `${session.name} · ${sessionSummary}` : sessionSummary)}
+        </Text>
+        <View style={styles.compactHeaderMeta}>
+          {/* Kept while disconnected, with the last state and no clock, so the conversation never moves. */}
+          {session ? (
+            <NativeSessionState state={session.state} work={connected ? work : undefined} />
+          ) : null}
+          {session && onToggleWatch ? (
+            <Pressable
+              testID="companion-native-watch-toggle"
+              accessibilityRole="button"
+              accessibilityState={{ selected: watched }}
+              accessibilityLabel={
+                watched ? 'Unpin session from watchlist' : 'Pin session to watchlist'
+              }
+              hitSlop={6}
+              style={[styles.watchButton, watched && styles.watchButtonActive]}
+              onPress={handleToggleWatch}
+            >
+              <Ionicons
+                name={watched ? 'star' : 'star-outline'}
+                size={13}
+                color={watched ? colors.statusWarn : colors.textSecondary}
+              />
+            </Pressable>
+          ) : null}
+          {connected && props.hasRefreshError ? (
+            <Pressable
+              testID="companion-native-refresh"
+              accessibilityRole="button"
+              style={styles.compactAction}
+              onPress={onRefresh}
+            >
+              <Text style={styles.compactActionText}>Retry</Text>
+            </Pressable>
+          ) : null}
+          {connected && props.hasRunError ? (
+            <Pressable
+              testID="companion-native-run-retry"
+              accessibilityRole="button"
+              style={styles.compactAction}
+              onPress={onRetryRun}
+            >
+              <Text style={styles.compactActionText}>Retry run</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+      {session ? (
+        <SelectedHeaderControls
+          connected={connected}
+          sessionState={session.state}
+          livenessSummary={props.livenessSummary ?? null}
+          displayMode={props.displayMode}
+          artifactCount={props.artifactCount}
+          contextFill={props.contextFill}
+          sessionAnalytics={props.sessionAnalytics}
+          onCycleDisplayMode={props.onCycleDisplayMode}
+          onOpenArtifacts={props.onOpenArtifacts}
+          onOpenContextMeter={props.onOpenContextMeter}
+        />
+      ) : null}
+      {session ? (
+        <Text
+          selectable
+          numberOfLines={1}
+          ellipsizeMode="middle"
+          testID="companion-native-identity"
+          style={styles.identityLine}
+        >
+          {workerLabel
+            ? `${sessionSummary} · ${session.executionNodeId} · ${session.id}`
+            : `${session.executionNodeId} · ${session.id}`}
+        </Text>
+      ) : null}
+      {error ? (
+        <Text testID="companion-native-error" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Memoized screen header for NativeConversationScreen, including optional saved-history
+ * notice banner and either the active session compact header or launcher header.
+ */
+export const NativeConversationHeader = memo(function NativeConversationHeader({
+  selected,
+  transparentBackground,
+  connected,
+  session,
+  livenessSummary,
+  workerLabel,
+  work,
+  error,
+  historyNotice,
+  hasRefreshError,
+  hasInventoryError,
+  hasRunError,
+  displayMode,
+  artifactCount,
+  contextFill,
+  sessionAnalytics,
+  watched,
+  onToggleWatch,
+  onCycleDisplayMode,
+  onOpenArtifacts,
+  onOpenContextMeter,
+  onReadSaved,
+  onRefresh,
+  onRetryRun,
+}: NativeConversationHeaderProps) {
+  return (
+    <>
+      {historyNotice ? (
+        <View testID="companion-native-history-notice" style={styles.historyNotice}>
+          <Text numberOfLines={1} style={[styles.muted, { flex: 1 }]}>
+            {historyNotice}
+          </Text>
+          <Pressable
+            testID="companion-native-history-open"
+            accessibilityRole="button"
+            style={styles.compactAction}
+            onPress={onReadSaved}
+          >
+            <Text style={styles.compactActionText}>Saved output</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {selected ? (
+        <SelectedConversationHeader
+          transparentBackground={transparentBackground}
+          connected={connected}
+          session={session}
+          livenessSummary={livenessSummary}
+          workerLabel={workerLabel}
+          work={work}
+          error={error}
+          hasRefreshError={hasRefreshError}
+          hasRunError={hasRunError}
+          displayMode={displayMode}
+          artifactCount={artifactCount}
+          contextFill={contextFill}
+          sessionAnalytics={sessionAnalytics}
+          watched={watched}
+          onToggleWatch={onToggleWatch}
+          onCycleDisplayMode={onCycleDisplayMode}
+          onOpenArtifacts={onOpenArtifacts}
+          onOpenContextMeter={onOpenContextMeter}
+          onRefresh={onRefresh}
+          onRetryRun={onRetryRun}
+        />
+      ) : (
+        <View style={styles.launcherHeader}>
+          <View style={styles.compactHeaderTop}>
+            <Text style={styles.heading}>Native conversations</Text>
+            {connected && hasInventoryError ? (
+              <Pressable
+                testID="companion-native-refresh"
+                accessibilityRole="button"
+                style={styles.compactAction}
+                onPress={onRefresh}
+              >
+                <Text style={styles.compactActionText}>Retry</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={styles.muted}>
+            {!connected ? 'Offline' : 'Start a conversation or continue an existing one.'}
+          </Text>
+          {error ? (
+            <Text testID="companion-native-error" style={styles.error}>
+              {error}
+            </Text>
+          ) : null}
+        </View>
+      )}
+    </>
+  );
+});

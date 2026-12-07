@@ -11,13 +11,13 @@ import type { ShellRoute } from '../app-shell-nav-model.js';
 import {
   isCopilotOverlayShortcutKey,
   shouldShowCopilotOverlayTrigger,
-} from '../chat/copilot-overlay-context.js';
-import {
-  type CommandPaletteItem,
-  isCommandPaletteShortcutKey,
-} from '../shared/command-palette-model.js';
+} from '../chat/copilot-overlay-trigger.js';
+import type { CommandPaletteItem } from '../shared/command-palette-model.js';
+import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.js';
 
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
+import { preloadShellRoutePanel } from './lazy-panels.js';
+import { dismissWhatsNew } from './modals-controller.js';
 import type { AppShellHost } from './types.js';
 
 export function navigateShellRoute(route: ShellRoute): void {
@@ -68,6 +68,7 @@ export function applyShellHash(host: AppShellHost): void {
   if (result.compareIdB !== undefined) host.compareIdB = result.compareIdB;
   if (result.replaceHash) navigateHash(result.replaceHash, 'replace');
   if (result.shouldLoadDevHarness) void loadShellDevHarness(host);
+  preloadShellRoutePanel(host);
 }
 
 export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: MouseEvent): void {
@@ -91,6 +92,14 @@ export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): 
   }
   if (e.key === 'Escape' && host.versionDetailsOpen) {
     host.versionDetailsOpen = false;
+    return;
+  }
+  if (e.key === 'Escape' && host.pairingOpen) {
+    host.pairingOpen = false;
+    return;
+  }
+  if (e.key === 'Escape' && host.whatsNewOpen) {
+    dismissWhatsNew(host);
     return;
   }
   if (e.key === 'Escape' && host.copilotOverlayOpen) {

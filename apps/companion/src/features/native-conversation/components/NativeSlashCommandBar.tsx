@@ -27,7 +27,8 @@ export const NativeSlashCommandBar = memo(function NativeSlashCommandBar({
         contentContainerStyle={styles.slashMenuList}
       >
         {matches.map((spec) => {
-          const active = spec.id === currentMode;
+          const active =
+            spec.source !== 'skill' && spec.source !== 'runner' && spec.id === currentMode;
           return (
             <Pressable
               key={spec.id}

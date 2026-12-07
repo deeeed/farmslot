@@ -4,9 +4,16 @@ import type {
   MachineHealth,
   PendingDecision,
   ProviderCliHealth,
-  SlotHealth,
-  SlotStatus,
 } from '@farmslot/protocol';
+
+import {
+  collectRawSlotFailingHealthChecks,
+  type CopilotSlotPromptInput,
+  failingProviderCliEntries,
+  isMachineUnhealthy,
+  isSlotUnhealthy,
+} from './copilot-handoff-health.js';
+export { type CopilotSlotPromptInput, isMachineUnhealthy, isSlotUnhealthy };
 
 export const MAX_COPILOT_PROMPT_LENGTH = 1600;
 
@@ -34,28 +41,6 @@ export type CopilotDecisionPromptInput = Pick<
 export interface MachineCopilotPromptOptions {
   pressureSeverity?: string | null;
   pressureConcerns?: readonly string[];
-}
-
-export interface CopilotSlotPromptInput {
-  slot: string;
-  project?: string | null;
-  machine?: string | null;
-  repo?: string | null;
-  branch?: string | null;
-  lifecycle?: SlotStatus['lifecycle'];
-  phase?: SlotStatus['phase'];
-  warm?: boolean;
-  dispatchable?: boolean;
-  health?: Partial<SlotHealth> | null;
-  repoBlocker?: string | null;
-  configError?: string | null;
-  workspaceError?: string | null;
-  missingFromPool?: boolean;
-  heldReason?: string | null;
-  resourceRollup?: SlotStatus['resourceRollup'];
-  prHealth?: SlotStatus['prHealth'];
-  currentRunId?: string | null;
-  failingChecks?: readonly string[];
 }
 
 export interface CopilotPanelHost {
@@ -134,13 +119,6 @@ function summarizeField(value: string | null | undefined, maxLength: number): st
   return capCopilotPrompt(sanitized, maxLength);
 }
 
-function failingProviderCliEntries(entries: ProviderCliHealth[] | undefined): ProviderCliHealth[] {
-  if (!entries?.length) return [];
-  return entries.filter(
-    (entry) => !entry.ok || (entry.status !== undefined && entry.status !== 'verified'),
-  );
-}
-
 function formatProviderCliIssue(entry: ProviderCliHealth): string {
   const name = summarizeField(entry.packageName || entry.root, 80) ?? 'provider-cli';
   const status = entry.status ?? (entry.ok ? 'verified' : 'mismatch');
@@ -167,91 +145,8 @@ function formatTcpWarning(machine: MachineHealth): string | null {
   return `${tcp.severity}: ${tcp.total} connections (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT), ephemeral capacity ${tcp.ephemeralCapacity}${topOwners ? `; top owners: ${topOwners}` : ''}`;
 }
 
-export function isMachineUnhealthy(machine: MachineHealth | undefined): boolean {
-  if (!machine) return false;
-  if (!machine.online) return true;
-  if (machine.headroom !== 'green') return true;
-  if (failingProviderCliEntries(machine.providerCliHealth).length > 0) return true;
-  if (machine.workerCliHealth && !machine.workerCliHealth.ok) return true;
-  const tcpSeverity = machine.system?.tcp?.severity;
-  if (tcpSeverity === 'warning' || tcpSeverity === 'critical') return true;
-  return false;
-}
-
-function isIncompleteFixtureRatio(raw: string): boolean {
-  const match = /^(\d+)\s*\/\s*(\d+)$/.exec(raw.trim());
-  if (!match) return false;
-  const ready = Number(match[1]);
-  const total = Number(match[2]);
-  return Number.isFinite(ready) && Number.isFinite(total) && total > 0 && ready < total;
-}
-
-function isOffProbe(raw: string): boolean {
-  const upper = raw.trim().toUpperCase();
-  return upper === 'OFF' || upper.endsWith(':OFF');
-}
-
-function isProbeFailure(raw: string): boolean {
-  const upper = raw.trim().toUpperCase();
-  return upper.includes('FAIL') || upper.includes('ERR') || upper.includes('STALE');
-}
-
 export function collectSlotFailingHealthChecks(slot: CopilotSlotPromptInput): string[] {
-  const checks: string[] = [];
-  if (slot.failingChecks?.length) {
-    for (const check of slot.failingChecks) {
-      const cleaned = summarizeField(check, 120);
-      if (cleaned) checks.push(cleaned);
-    }
-  }
-  const phase = String(slot.phase ?? '');
-  const expectActiveProbes =
-    (slot.lifecycle === 'busy' || slot.warm === true) &&
-    phase !== 'releasing' &&
-    phase !== 'cleanup';
-  if (slot.health) {
-    const entries: Array<[string, string | undefined]> = [
-      ['ssh', slot.health.ssh],
-      ['device', slot.health.device],
-      ['devserver', slot.health.devserver],
-      ['cdp', slot.health.cdp],
-      ['fixtures', slot.health.fixtures],
-    ];
-    for (const [key, raw] of entries) {
-      if (!raw) continue;
-      const trimmed = raw.trim();
-      if (!trimmed || trimmed === '-' || trimmed === 'OK' || trimmed === 'LOCAL') continue;
-      if (trimmed === 'Wallet') continue;
-      if (isProbeFailure(trimmed)) {
-        checks.push(`${key}=${trimmed}`);
-        continue;
-      }
-      if (key === 'fixtures' && isIncompleteFixtureRatio(trimmed)) {
-        checks.push(`${key}=${trimmed}`);
-        continue;
-      }
-      if (isOffProbe(trimmed) && (key === 'ssh' || expectActiveProbes)) {
-        checks.push(`${key}=${trimmed}`);
-      }
-    }
-  }
-  if (slot.repoBlocker) checks.push('repoBlocker present');
-  if (slot.configError) checks.push('configError present');
-  if (slot.workspaceError) checks.push('workspaceError present');
-  if (slot.missingFromPool) checks.push('missingFromPool');
-  if (slot.resourceRollup === 'stale' || slot.resourceRollup === 'partial') {
-    checks.push(`resources=${slot.resourceRollup}`);
-  }
-  if (slot.prHealth?.conflict) checks.push(`PR #${slot.prHealth.pr} merge conflict`);
-  if (slot.prHealth && slot.prHealth.ciFailed > 0) {
-    checks.push(`PR #${slot.prHealth.pr} CI failed (${slot.prHealth.ciFailed})`);
-  }
-  return checks;
-}
-
-export function isSlotUnhealthy(slot: CopilotSlotPromptInput | undefined): boolean {
-  if (!slot) return false;
-  return collectSlotFailingHealthChecks(slot).length > 0;
+  return collectRawSlotFailingHealthChecks(slot, (check) => summarizeField(check, 120));
 }
 
 export function buildDecisionCopilotPrompt(decision: CopilotDecisionPromptInput): string {

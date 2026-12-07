@@ -1,0 +1,340 @@
+import { existsSync } from 'node:fs';
+
+import type {
+  NativeProfileInfo,
+  NativeSessionCreateParams,
+  NativeSessionEnsureParams,
+  NativeSessionInfo,
+  NativeSessionRequester,
+} from '@farmslot/protocol';
+
+import {
+  assertNativeProfileCurrent,
+  nativeProfileEnvironment,
+  requireNativeProfile,
+} from '../account-profiles.js';
+import { discoverAdapterSkills } from '../commands.js';
+import type { NativeWorkerLaunch, NativeWorkerResumeParams } from '../worker-launch.js';
+
+import { admit } from './admission.js';
+import {
+  executionContext,
+  resolveBaseEnvironment,
+  resolveNativeExecutable,
+} from './environment.js';
+import { ownedRecord } from './process-liveness.js';
+import { launchAdapter } from './startup-launch.js';
+import {
+  buildInitialSessionInfo,
+  buildRunnerEnvironment,
+  reserveSessionRecord,
+  resolveSessionName,
+} from './startup-record.js';
+import {
+  createdSession,
+  existingCreation,
+  type NativeRunnerTransport,
+  parseRequestedSessionName,
+  resolveFilesystemProtection,
+  resolveResumePrevious,
+  validateTransportAndWorkspace,
+} from './startup-validation.js';
+import { type ManagerState, type SessionRecord, UUID_PATTERN } from './types.js';
+import {
+  assertWorkerLease,
+  assertWorkerNotCancelled,
+  resumeCancellationPath,
+} from './worker-lifecycle.js';
+
+interface StartSessionOptions {
+  state: ManagerState;
+  ownerPrincipalId: string;
+  params: NativeSessionCreateParams;
+  reservedId?: string;
+  workerLaunch?: NativeWorkerLaunch;
+  assertResumeCurrent?: () => void;
+  relocation?: NativeWorkerResumeParams['relocation'];
+  requester?: NativeSessionRequester;
+  trustedExecutable?: string;
+  sessionEnvironmentOverrides?: Readonly<Record<string, string>>;
+}
+
+async function resolveLaunchRuntime(options: {
+  state: ManagerState;
+  ownerPrincipalId: string;
+  params: NativeSessionCreateParams;
+  transport: NativeRunnerTransport;
+  previous?: SessionRecord;
+  profile?: NativeProfileInfo;
+  workerLaunch?: NativeWorkerLaunch;
+  relocation?: NativeWorkerResumeParams['relocation'];
+  trustedExecutable?: string;
+  sessionEnvironmentOverrides?: Readonly<Record<string, string>>;
+}) {
+  const {
+    state,
+    ownerPrincipalId,
+    params,
+    transport,
+    previous,
+    profile,
+    workerLaunch,
+    relocation,
+    trustedExecutable,
+    sessionEnvironmentOverrides,
+  } = options;
+  const baseEnvironment = resolveBaseEnvironment(workerLaunch, sessionEnvironmentOverrides);
+  const environment = profile
+    ? nativeProfileEnvironment(profile, baseEnvironment)
+    : baseEnvironment;
+  const resolved = await resolveNativeExecutable(
+    workerLaunch?.executable ?? trustedExecutable ?? transport.binary,
+    params.cwd,
+    environment,
+  );
+  if (
+    previous &&
+    workerLaunch?.reviewerEnvironmentKeys &&
+    (previous.info.executable !== resolved.executable || previous.info.version !== resolved.version)
+  )
+    throw new Error('Reviewer recovery must preserve the resolved runner binary');
+  const unavailable = transport.adapter.resumeUnavailableReason?.(resolved.version);
+  if (params.resumeSessionId && unavailable) throw new Error(unavailable);
+  const { filesystemPolicy, hostProtection } = await resolveFilesystemProtection(
+    state,
+    params,
+    transport,
+    resolved.version,
+    environment,
+    workerLaunch,
+  );
+  if (relocation) {
+    const workspaceUnavailable = transport.adapter.workspaceResumeUnavailableReason?.(
+      resolved.version,
+    );
+    if (workspaceUnavailable) throw new Error(workspaceUnavailable);
+  }
+  const runnerEnvironment = buildRunnerEnvironment(
+    resolved.executable,
+    environment,
+    transport,
+    hostProtection,
+    workerLaunch,
+  );
+  if (filesystemPolicy)
+    transport.trustWorkspace?.(params.cwd, runnerEnvironment, ownerPrincipalId, {
+      executable: resolved.executable,
+      processSandbox: hostProtection?.sandbox,
+      inspectionCwd: hostProtection?.temporaryDirectory,
+    });
+  return { resolved, filesystemPolicy, hostProtection, runnerEnvironment };
+}
+
+function assertNoActiveResumeOwner(state: ManagerState, resumeSessionId?: string): void {
+  // Reserve before starting the child, so simultaneous resume calls cannot create two input owners.
+  if (
+    resumeSessionId &&
+    [...state.sessions.values()].some(
+      (record) =>
+        record.info.nativeSessionId === resumeSessionId &&
+        !['closed', 'failed'].includes(record.info.state),
+    )
+  )
+    throw new Error('Native session already has an input owner');
+}
+
+async function startSession(options: StartSessionOptions): Promise<NativeSessionInfo> {
+  const {
+    state,
+    ownerPrincipalId,
+    params,
+    reservedId,
+    workerLaunch,
+    assertResumeCurrent,
+    relocation,
+    requester,
+    trustedExecutable,
+    sessionEnvironmentOverrides,
+  } = options;
+  assertResumeCurrent?.();
+  if (workerLaunch && params.approvalMode !== undefined)
+    throw new Error('Workers retain their launch approval policy');
+  const requestedName = parseRequestedSessionName(params.name, workerLaunch);
+  const profile = params.profileId
+    ? requireNativeProfile(params.profileId, params.runner)
+    : undefined;
+  if (profile && params.accountContextId !== profile.accountContextId)
+    throw new Error('Native account profile changed; select its current account binding');
+  if (params.executionNodeId !== undefined && params.executionNodeId !== state.executionNodeId)
+    throw new Error('Native session targets another execution node');
+  if (reservedId !== undefined) {
+    const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
+    if (existing) return createdSession(existing);
+    if (workerLaunch) assertWorkerNotCancelled(state, reservedId);
+  }
+  const transport = await validateTransportAndWorkspace(params, workerLaunch);
+  const previous = params.resumeSessionId
+    ? await resolveResumePrevious(
+        state,
+        ownerPrincipalId,
+        params,
+        transport,
+        workerLaunch,
+        profile,
+        assertResumeCurrent,
+        relocation,
+      )
+    : undefined;
+  const mode = params.mode ?? previous?.info.mode ?? 'default';
+  if (!transport.adapter.capabilities.modes.includes(mode))
+    throw new Error('Native runner does not support this interaction mode');
+  const { resolved, filesystemPolicy, hostProtection, runnerEnvironment } =
+    await resolveLaunchRuntime({
+      state,
+      ownerPrincipalId,
+      params,
+      transport,
+      previous,
+      profile,
+      workerLaunch,
+      relocation,
+      trustedExecutable,
+      sessionEnvironmentOverrides,
+    });
+  // Validation above awaits filesystem/process probes. Recheck synchronously before reservation.
+  assertResumeCurrent?.();
+  if (profile) assertNativeProfileCurrent(profile);
+  const existing = existingCreation(state, ownerPrincipalId, params, reservedId, workerLaunch);
+  if (existing) return createdSession(existing);
+  if (reservedId && workerLaunch) assertWorkerNotCancelled(state, reservedId);
+  assertNoActiveResumeOwner(state, params.resumeSessionId);
+  const effort = workerLaunch
+    ? workerLaunch.effort
+    : (params.effort ?? previous?.info.effort ?? transport.defaultEffort);
+  const sessionName = resolveSessionName(
+    state,
+    ownerPrincipalId,
+    requestedName,
+    previous,
+    workerLaunch,
+  );
+  const discoveredSkills = discoverAdapterSkills(
+    transport.adapter.skillDiscovery,
+    Boolean(filesystemPolicy),
+    params.cwd,
+    runnerEnvironment,
+  );
+  const info = buildInitialSessionInfo({
+    state,
+    ownerPrincipalId,
+    params,
+    transport,
+    resolved,
+    mode,
+    effort,
+    sessionName,
+    discoveredSkills,
+    reservedId,
+    previous,
+    profile,
+    workerLaunch,
+    requester,
+  });
+  const record = reserveSessionRecord(
+    state,
+    info,
+    executionContext(workerLaunch, params.runner, profile),
+    discoveredSkills,
+    previous,
+  );
+  return launchAdapter({
+    state,
+    record,
+    params,
+    transport,
+    resolved,
+    mode,
+    effort,
+    discoveredSkills,
+    runnerEnvironment,
+    filesystemPolicy,
+    hostProtection,
+    profile,
+    workerLaunch,
+  });
+}
+
+export function createSession(
+  state: ManagerState,
+  owner: string,
+  params: NativeSessionCreateParams,
+  workerLaunch?: NativeWorkerLaunch,
+  requester?: NativeSessionRequester,
+  trustedExecutable?: string,
+): Promise<NativeSessionInfo> {
+  return admit(state, () =>
+    startSession({
+      state,
+      ownerPrincipalId: owner,
+      params,
+      workerLaunch,
+      requester,
+      trustedExecutable,
+    }),
+  );
+}
+
+export async function ensureSession(
+  state: ManagerState,
+  owner: string,
+  params: NativeSessionEnsureParams,
+  workerLaunch?: NativeWorkerLaunch,
+  requester?: NativeSessionRequester,
+  trustedExecutable?: string,
+  sessionEnvironmentOverrides?: Readonly<Record<string, string>>,
+): Promise<NativeSessionInfo> {
+  if (typeof params.sessionId !== 'string' || !UUID_PATTERN.test(params.sessionId))
+    throw new Error('Reserved sessionId must be a lowercase UUID');
+  if ('resumeSessionId' in params && params.resumeSessionId !== undefined)
+    throw new Error('Reserved sessionId is for initial creation, not resume');
+  return admit(state, () =>
+    startSession({
+      state,
+      ownerPrincipalId: owner,
+      params,
+      reservedId: params.sessionId,
+      workerLaunch,
+      requester,
+      trustedExecutable,
+      sessionEnvironmentOverrides,
+    }),
+  );
+}
+
+export function resumeWorkerSession(
+  state: ManagerState,
+  owner: string,
+  params: NativeWorkerResumeParams,
+  launch: NativeWorkerLaunch,
+): Promise<NativeSessionInfo> {
+  const assertCurrent = () => {
+    assertWorkerLease(state, owner, params.sessionId, params.generation, launch.leaseId, true);
+    const record = ownedRecord(state, owner, params.sessionId);
+    if (record.info.nativeSessionId !== params.resumeSessionId)
+      throw new Error('Worker recovery must preserve its recorded session identity');
+    if (
+      existsSync(resumeCancellationPath(state, params.sessionId, launch.leaseId, params.commandId))
+    )
+      throw new Error('Native worker recovery operation was cancelled before launch');
+  };
+  return admit(state, () =>
+    startSession({
+      state,
+      ownerPrincipalId: owner,
+      params,
+      workerLaunch: launch,
+      assertResumeCurrent: assertCurrent,
+      relocation: params.relocation,
+    }),
+  );
+}

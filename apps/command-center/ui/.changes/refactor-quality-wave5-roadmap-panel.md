@@ -1,0 +1,1 @@
+- Decompose `components/roadmap/roadmap-panel.ts` (2,948 -> 261 LOC) into cohesive `<= 380 LOC` style, model, controller, and renderer modules under `components/roadmap/roadmap-panel/`, removing `roadmap-panel.ts` from the large-files and function-complexity baselines while preserving all public APIs and runtime behavior.

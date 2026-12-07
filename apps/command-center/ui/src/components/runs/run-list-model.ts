@@ -8,8 +8,6 @@ import {
   type RunListResult,
   type RunListRow,
   type RunStatus,
-  slotMachineMap,
-  type SlotStatus,
 } from '@farmslot/protocol';
 import {
   isArchivableRun,
@@ -24,28 +22,15 @@ import type { GlobalFilters } from '../../state.js';
 import { colors } from '../../styles/theme-tokens.js';
 import { compareInventoryValues, sortInventoryRows } from '../shared/work-inventory-table-model.js';
 
-import { familyLearningTimeAgo } from './family-observability-run-detail-renderers.js';
 import { type RunInventorySortKey, runInventorySortValue } from './run-list-inventory.js';
 import type { RunLaneFilter, SortOption, StatusFilter, TabFilter } from './run-list-state.js';
+import { familyLearningTimeAgo } from './run-time-ago.js';
 import { formatElapsed } from './run-utils.js';
 
+export { activeRunsForGlobalFilters } from './active-runs-filter.js';
 export { isArchivableRun };
 
 export const TERMINAL_STATUSES = new Set<RunStatus>(TERMINAL_RUN_STATUSES);
-
-/** The Active tab's runs before its local filters; the sidebar badge and list use the same set. */
-export function activeRunsForGlobalFilters(
-  runs: readonly RunListRow[],
-  globalFilters: GlobalFilters,
-  slots: readonly Pick<SlotStatus, 'slot' | 'machine'>[],
-): RunListRow[] {
-  return selectRunList(runs, {
-    scope: 'active',
-    projects: globalFilters.projects,
-    machines: globalFilters.machines,
-    slotMachines: slotMachineMap(slots),
-  });
-}
 
 /** Flag a run after this much idle time outside an operator wait. */
 export const RUN_STALE_AFTER_MS = 20 * 60_000;

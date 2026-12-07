@@ -1,0 +1,346 @@
+import { createHash } from 'node:crypto';
+
+import {
+  type NativeApprovalMode,
+  type NativeCommandObservation,
+  type NativeContextCompactionRecord,
+  type NativeContextCompactionRequest,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+  normalizeNativeSessionName,
+} from '@farmslot/protocol';
+
+import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
+import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
+import { openConversation, snapshotSession } from './conversation-view.js';
+import { persistRecord, sessionRecord } from './journal.js';
+import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
+import type { ManagerState, SessionRecord } from './types.js';
+import { assertUnmanagedSession, assertWorkerLease } from './worker-lifecycle.js';
+
+export function inspectSession(state: ManagerState, owner: string, id: string): NativeSessionInfo {
+  return snapshotSession(sessionRecord(state, owner, id));
+}
+
+export function commandStatus(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  commandId: string,
+): NativeCommandObservation {
+  const record = sessionRecord(state, owner, id);
+  const command = record.commands.get(commandId);
+  if (!command) return { session: snapshotSession(record) };
+  return {
+    session: snapshotSession(record),
+    receipt: structuredClone(toPassiveCommandReceipt(command)),
+  };
+}
+
+/** Command acceptance observes receipt metadata, never a transcript read or a retry. */
+export function waitCommandStatus(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  commandId: string,
+  signal: AbortSignal,
+): Promise<NativeCommandObservation> {
+  const journal = openConversation(state, sessionRecord(state, owner, id));
+  return new Promise((resolve, reject) => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten = () => {};
+    const cleanup = () => {
+      stopped = true;
+      unlisten();
+      if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+    };
+    const abort = () => {
+      cleanup();
+      reject(new Error('Native command observation connection closed'));
+    };
+    const sample = (deadline = false) => {
+      if (stopped) return;
+      const observed = commandStatus(state, owner, id, commandId);
+      if (
+        deadline ||
+        observed.receipt?.accepted ||
+        ['failed', 'unknown'].includes(observed.receipt?.state ?? '') ||
+        ['closed', 'failed'].includes(observed.session.state)
+      ) {
+        cleanup();
+        resolve(observed);
+      }
+    };
+    unlisten = journal.listen(() => sample());
+    signal.addEventListener('abort', abort, { once: true });
+    timer = setTimeout(() => sample(true), 30_000);
+    if (signal.aborted) abort();
+    else sample();
+  });
+}
+
+export function listSessions(state: ManagerState, owner: string): NativeSessionInfo[] {
+  return [...state.sessions.values()]
+    .filter((record) => record.info.ownerPrincipalId === owner)
+    .map((record) => {
+      reconcileMissingProcess(state, record, state.processObservations);
+      return snapshotSession(record);
+    });
+}
+
+export function readSession(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  after = 0,
+  limit = 200,
+) {
+  const record = ownedRecord(state, owner, id, state.processObservations);
+  if (!Number.isSafeInteger(after) || after < 0 || after > record.events.length)
+    throw new Error('Invalid native event cursor');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+    throw new Error('Invalid native event limit');
+  const events: NativeSessionEvent[] = [];
+  let bytes = 0;
+  for (const event of record.events.slice(after, after + limit)) {
+    const size = Buffer.byteLength(JSON.stringify(event));
+    if (events.length && bytes + size > 2 * 1024 * 1024) break;
+    events.push(event);
+    bytes += size;
+  }
+  return {
+    session: snapshotSession(record),
+    events,
+    cursor: after + events.length,
+    hasMore: after + events.length < record.events.length,
+    commands: Array.from(
+      record.commands.recentValues(),
+      record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
+    ),
+    pendingRequests: [...record.pendingRequests.values()],
+  };
+}
+
+export function readWorkerSession(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  leaseId: string,
+  after?: number,
+  limit?: number,
+  generation?: string,
+) {
+  const record = ownedRecord(state, owner, id, state.processObservations);
+  if (record.workerLeaseError) throw record.workerLeaseError;
+  const result = record.workerHistory.read(
+    leaseId,
+    record.events,
+    [...record.pendingRequests.values()],
+    after,
+    limit,
+    generation,
+  );
+  return {
+    ...result,
+    session: snapshotSession({
+      ...record,
+      info: result.session,
+      context:
+        result.session.workerLeaseId === record.info.workerLeaseId &&
+        result.session.generation === record.info.generation
+          ? record.context
+          : undefined,
+    }),
+  };
+}
+
+export function findActiveSessionByName(
+  state: ManagerState,
+  owner: string,
+  name: string,
+  excludeSessionId?: string,
+): SessionRecord | undefined {
+  for (const candidate of state.sessions.values()) {
+    if (state.archived.has(candidate)) continue;
+    if (candidate.info.ownerPrincipalId !== owner) continue;
+    if (candidate.info.workerManaged) continue;
+    if (candidate.info.id === excludeSessionId) continue;
+    if (candidate.info.state === 'closed' || candidate.info.state === 'failed') continue;
+    if (candidate.info.name === name) return candidate;
+  }
+  return undefined;
+}
+
+export function assertUniqueActiveName(
+  state: ManagerState,
+  owner: string,
+  name: string,
+  excludeSessionId?: string,
+): void {
+  const colliding = findActiveSessionByName(state, owner, name, excludeSessionId);
+  if (colliding) {
+    throw Object.assign(
+      new Error(`Session name "${name}" is already in use by active session ${colliding.info.id}`),
+      { code: 'INVALID_PARAMS' },
+    );
+  }
+}
+
+export function renameSession(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  rawName: string | null,
+): NativeSessionInfo {
+  const record = ownedRecord(state, owner, id);
+  assertUnmanagedSession(state, owner, id);
+  const parsed = normalizeNativeSessionName(rawName);
+  if (!parsed.ok) throw Object.assign(new Error(parsed.error), { code: 'INVALID_PARAMS' });
+  const previousName = record.info.name;
+  if (parsed.name !== undefined) {
+    assertUniqueActiveName(state, owner, parsed.name, id);
+    record.info.name = parsed.name;
+  } else {
+    delete record.info.name;
+  }
+  try {
+    persistRecord(state, record);
+  } catch (error) {
+    // Restore previous in-memory name if persistence failed before committing.
+    if (previousName !== undefined) record.info.name = previousName;
+    else delete record.info.name;
+    throw error;
+  }
+  return snapshotSession(record);
+}
+
+function hasPendingGenerationCommands(record: SessionRecord, generation: string): boolean {
+  return [...record.commands.values()].some(
+    (command) =>
+      command.generation === generation &&
+      ['pending', 'unknown', 'accepted'].includes(command.state),
+  );
+}
+
+export async function setSessionApprovalMode(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  mode: NativeApprovalMode,
+): Promise<NativeSessionInfo> {
+  assertAdmissionOpen(state);
+  if (mode !== 'ask' && mode !== 'bypass') throw new Error('Unknown native approval mode');
+  const record = ownedRecord(state, owner, id);
+  assertUnmanagedSession(state, owner, id);
+  if (
+    !record.adapter?.setApprovalMode ||
+    record.info.state !== 'idle' ||
+    record.sending ||
+    record.configuring ||
+    record.compacting ||
+    record.pendingRequests.size ||
+    hasPendingGenerationCommands(record, record.info.generation)
+  )
+    throw new Error('Wait for an idle session with no pending input before changing approvals');
+  record.configuring = true;
+  record.info.approvalModePending = mode;
+  try {
+    // Write intent before the native setting. A lost acknowledgement must never send under
+    // a policy different from the one displayed; an explicit idempotent setter can confirm it.
+    persistRecord(state, record);
+    await record.adapter.setApprovalMode(mode);
+    record.info.approvalMode = mode;
+    delete record.info.approvalModePending;
+    persistRecord(state, record);
+    return snapshotSession(record);
+  } finally {
+    record.configuring = false;
+  }
+}
+
+function findExistingCompaction(
+  record: SessionRecord,
+  request: NativeContextCompactionRequest,
+  focusSha256: string,
+): NativeContextCompactionRecord | undefined {
+  const existing = record.info.contextCompactions?.find(
+    (row) => row.operationId === request.operationId,
+  );
+  if (!existing) return undefined;
+  if (
+    existing.lineageId !== request.lineageId ||
+    existing.packetDigest !== request.packetDigest ||
+    existing.nativeSessionId !== request.nativeSessionId ||
+    existing.focusSha256 !== focusSha256
+  )
+    throw new Error('Compaction operation identity changed');
+  return structuredClone(existing);
+}
+
+export async function compactWorkerSession(
+  state: ManagerState,
+  owner: string,
+  id: string,
+  generation: string,
+  leaseId: string,
+  request: NativeContextCompactionRequest,
+): Promise<NativeContextCompactionRecord> {
+  assertAdmissionOpen(state);
+  assertWorkerLease(state, owner, id, generation, leaseId);
+  const record = ownedRecord(state, owner, id);
+  assertAccountCurrent(record);
+  if (record.info.nativeSessionId !== request.nativeSessionId)
+    throw new Error('Compaction must preserve the exact provider session');
+  const focusSha256 = createHash('sha256').update(request.focus).digest('hex');
+  const existing = findExistingCompaction(record, request, focusSha256);
+  if (existing) return existing;
+  if (
+    !record.adapter ||
+    record.info.state !== 'idle' ||
+    record.sending ||
+    record.compacting ||
+    record.configuring ||
+    record.pendingRequests.size ||
+    hasPendingGenerationCommands(record, generation)
+  )
+    throw new Error('Compaction requires an idle owned worker without pending input');
+  const result: NativeContextCompactionRecord = {
+    operationId: request.operationId,
+    lineageId: request.lineageId,
+    packetDigest: request.packetDigest,
+    nativeSessionId: request.nativeSessionId,
+    focusSha256,
+    requestedAt: new Date().toISOString(),
+    status: 'pending',
+  };
+  record.info.contextCompactions = [...(record.info.contextCompactions ?? []), result];
+  if (!record.info.capabilities.contextCompaction || !record.adapter.compact) {
+    result.status = 'unsupported';
+    result.reason = 'Runner adapter has no structured context compaction capability';
+    persistRecord(state, record);
+    return structuredClone(result);
+  }
+  record.compacting = request.operationId;
+  try {
+    persistRecord(state, record);
+    const evidence = await record.adapter.compact(request.focus);
+    assertWorkerLease(state, owner, id, generation, leaseId, true);
+    assertAccountCurrent(record);
+    if (evidence.nativeSessionId !== request.nativeSessionId || !evidence.boundaryId)
+      throw new Error('Compaction evidence belongs to another session');
+    result.evidence = evidence;
+    result.status = 'confirmed';
+    persistRecord(state, record);
+  } catch (error) {
+    // The provider may have compacted. Keep uncertainty; never resend this operation.
+    assertWorkerLease(state, owner, id, generation, leaseId, true);
+    result.status = 'unconfirmed';
+    result.reason = error instanceof Error ? error.message : String(error);
+    persistRecord(state, record);
+  } finally {
+    record.compacting = undefined;
+  }
+  return structuredClone(result);
+}

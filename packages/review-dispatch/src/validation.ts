@@ -25,8 +25,11 @@ function exactKeys(
   const unknown = Object.keys(value).find((key) => !allowed.includes(key));
   if (unknown) throw new Error(`${field} contains unsupported property: ${unknown}`);
 }
+export function isReviewIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][^\s]*$/.test(value) && value.length <= 256;
+}
 function identifier(value: unknown, field: string): asserts value is string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9][^\s]*$/.test(value) || value.length > 256)
+  if (!isReviewIdentifier(value))
     throw new Error(`${field} must be a non-empty identifier without whitespace`);
 }
 function selection(value: Record<string, unknown>, options: ReviewValidationOptions): void {

@@ -6,6 +6,12 @@ import type {
   SlotStatus,
 } from '@farmslot/protocol';
 
+import {
+  EDITOR_PREF_KEY,
+  type EditorId,
+  type EditorOption,
+  EDITORS,
+} from '../../utils/editor-links.js';
 import { decisionPayloadKind } from '../shared/decision-payload-model.js';
 
 import { selectSlotViewLinkedRun } from './slot-view-linked-run-model.js';
@@ -20,19 +26,7 @@ export interface CodeViewerElement extends HTMLElement {
   _editor?: { getValue(): string };
 }
 
-export type EditorId = 'cursor' | 'vscode';
-export interface EditorOption {
-  id: EditorId;
-  label: string;
-  scheme: string;
-}
-
-export const EDITORS: EditorOption[] = [
-  { id: 'cursor', label: 'Cursor', scheme: 'cursor' },
-  { id: 'vscode', label: 'VS Code', scheme: 'vscode' },
-];
-
-export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
+export { EDITOR_PREF_KEY, type EditorId, type EditorOption, EDITORS };
 export interface OpenFile {
   path: string;
   type: 'file' | 'diff';

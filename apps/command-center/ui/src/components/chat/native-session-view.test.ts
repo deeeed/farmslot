@@ -883,6 +883,35 @@ test('the addressed session keeps URL message and file disclosures during initia
   assert.match(location.hash, /messages=command-a/);
   assert.equal(Reflect.get(view, 'foldOpen').get(7), true);
   assert.equal(Reflect.get(view, 'foldOpen').get(9), false);
+
+  // Compact embedded Slot View worker preserves URL message, turn-file, and fold disclosures.
+  const compactWorker = new NativeSessionView();
+  compactWorker.compact = true;
+  compactWorker.worker = {
+    runId: 'run-disclosure-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: 'worker-session',
+      executionNodeId: 'macpro',
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  Object.defineProperty(compactWorker, 'schedule', { value: () => undefined });
+  const compactBindings = Reflect.get(compactWorker, 'displayChoices');
+  compactBindings.hostConnected();
+  t.after(() => compactBindings.hostDisconnected());
+  Reflect.get(compactWorker, 'select').call(compactWorker, 'worker-session', 'macpro');
+  compactBindings.hostUpdate();
+  assert.deepEqual([...Reflect.get(compactWorker, 'expandedMessages')], ['command-a']);
+  assert.deepEqual([...Reflect.get(compactWorker, 'openTurnFiles')], ['1:a.ts']);
+  assert.equal(Reflect.get(compactWorker, 'foldOpen').get(7), true);
+  assert.equal(Reflect.get(compactWorker, 'foldOpen').get(9), false);
 });
 
 test('approval choice is independent of planning and hidden for managed workers', () => {
@@ -2470,4 +2499,411 @@ test('Cmd+Shift+D toggles split drawer only on active visible non-compact Native
   // Already-prevented event is ignored by any subsequent view
   Reflect.get(secondView, 'onWindowKeyDown').call(secondView, activeEvt);
   assert.equal(Reflect.get(secondView, 'workspace'), false);
+
+  // Visible compact worker (Slot View) still handles Cmd+Shift+D
+  const compactWorkerView = makeView(true, true);
+  compactWorkerView.worker = {
+    runId: 'run-shortcut-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  const compactWorkerEvt = makeShortcutEvent();
+  Reflect.get(compactWorkerView, 'onWindowKeyDown').call(compactWorkerView, compactWorkerEvt);
+  assert.equal(Reflect.get(compactWorkerView, 'workspace'), true);
+  assert.equal(compactWorkerEvt.defaultPrevented, true);
+});
+
+test('NativeSessionView binds isolated liveness pill from transcript + lastEventAt and pill manages its own 10s timer', async (t) => {
+  const baseMs = Date.parse('2026-12-06T20:00:00.000Z');
+  let fakeNow = baseMs + 12_000;
+  t.mock.method(Date, 'now', () => fakeNow);
+
+  const session: NativeSessionInfo = {
+    id: 'liveness-session-1',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'claude',
+    nativeSessionId: 'native-liveness-1',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'local',
+    accountContextId: 'acct-1',
+    cwd: '/dev/farmslot',
+    executable: '/usr/local/bin/claude',
+    version: '1.0.0',
+    model: 'sonnet',
+    mode: 'default',
+    accountMode: 'native',
+    capabilities: {
+      modes: ['default', 'plan'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+    state: 'running',
+  };
+
+  const view = new NativeSessionView();
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  Reflect.set(view, 'session', session);
+  Reflect.set(view, 'sessions', [session]);
+  Reflect.set(view, 'transcript', {
+    cursor: 1,
+    events: [
+      {
+        sessionId: session.id,
+        sequence: 1,
+        generation: session.generation,
+        at: new Date(baseMs).toISOString(),
+        type: 'text.delta',
+        text: 'Checking build',
+      },
+    ],
+  });
+
+  const { NativeSessionLivenessPillView } = await import('./native-session-liveness-ui.js');
+  const pill = new NativeSessionLivenessPillView();
+
+  const initialRender = view.render();
+  assert.match(litText(initialRender), /<native-session-liveness-pill/);
+  const initialSummary = litBinding(initialRender, '.summary=');
+  pill.sessionState = session.state;
+  pill.summary = initialSummary as typeof pill.summary;
+  pill.active = true;
+  Reflect.set(pill, 'now', fakeNow);
+  const liveMarkup = litText(pill.render());
+  assert.match(liveMarkup, /data-testid="native-session-liveness"/);
+  assert.match(liveMarkup, /data-tone=live/);
+  assert.match(liveMarkup, /Live · 12s ago/);
+
+  // Merged streaming delta advances historyObservation.data.lastEventAt past the first chunk's at.
+  fakeNow = baseMs + 5 * 60_000 + 5_000;
+  Reflect.set(view, 'historyObservation', {
+    status: 'ready',
+    data: {
+      session,
+      events: Reflect.get(view, 'transcript').events,
+      cursor: 1,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      historyBefore: 0,
+      truncated: false,
+      retainedBytes: 128,
+      historyRead: { pageReadCount: 0, pageAfters: [] },
+      lastEventAt: new Date(baseMs + 5 * 60_000).toISOString(),
+    },
+  });
+  const streamedSummary = litBinding(view.render(), '.summary=');
+  pill.summary = streamedSummary as typeof pill.summary;
+  Reflect.set(pill, 'now', fakeNow);
+  const streamedMarkup = litText(pill.render());
+  assert.match(streamedMarkup, /data-tone=live/);
+  assert.match(streamedMarkup, /Live · just now/);
+  assert.match(streamedMarkup, /title=Last event: text\.delta just now/);
+
+  fakeNow = baseMs + 17 * 60_000;
+  Reflect.set(pill, 'now', fakeNow);
+  const staleMarkup = litText(pill.render());
+  assert.match(staleMarkup, /data-tone=stale/);
+  assert.match(staleMarkup, /Stale\? · 12m ago/);
+
+  // Offline or reconnecting before catch-up hides the liveness pill.
+  Reflect.set(view, 'caughtUp', false);
+  assert.doesNotMatch(litText(view.render()), /<native-session-liveness-pill/);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'connected', false);
+  assert.doesNotMatch(litText(view.render()), /<native-session-liveness-pill/);
+
+  // Isolated 10s timer lifecycle lives on <native-session-liveness-pill>, never on NativeSessionView.
+  let intervalCallback: (() => void) | undefined;
+  let clearedCount = 0;
+  const fakeHandle = setTimeout(() => {}, 0);
+  clearTimeout(fakeHandle);
+  t.mock.method(globalThis, 'setInterval', (cb: () => void, ms?: number) => {
+    assert.equal(ms, 10_000);
+    intervalCallback = cb;
+    return fakeHandle;
+  });
+  t.mock.method(globalThis, 'clearInterval', (handle?: ReturnType<typeof setInterval>) => {
+    if (handle === fakeHandle) clearedCount += 1;
+  });
+
+  // Not mounted yet -> no interval.
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), undefined);
+
+  // Mounted & active with summary -> starts 10s interval and updates pill's local clock.
+  Object.defineProperty(pill, 'isConnected', { configurable: true, value: true });
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), fakeHandle);
+  fakeNow = baseMs + 18 * 60_000;
+  intervalCallback?.();
+  assert.equal(Reflect.get(pill, 'now'), fakeNow);
+
+  // Deactivating cleans up the interval.
+  pill.active = false;
+  pill.syncTimer();
+  assert.equal(Reflect.get(pill, 'timer'), undefined);
+  assert.equal(clearedCount, 1);
+});
+
+test('NativeSessionView renders pinned opening prompt, triggers legacy fallback, and shows optional instructions disclosure', async () => {
+  const session = {
+    id: 'session-origin',
+    executionNodeId: 'local',
+    generation: 'gen-origin',
+    runner: 'codex',
+    state: 'running' as const,
+    cwd: '/tmp/origin',
+    nativeSessionId: 'nat-origin',
+    ownerPrincipalId: 'owner',
+    accountContextId: 'acct',
+    hostPid: 1,
+    executable: 'codex',
+    version: '1',
+    mode: 'default' as const,
+    accountMode: 'native' as const,
+    instructions: {
+      sources: ['AGENTS.md', 'CLAUDE.md'],
+      systemPrompt: 'Follow repository guidelines.',
+    },
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  let listener:
+    | ((state: import('@farmslot/protocol/client-cache').NativeConversationState) => void)
+    | undefined;
+  let fallbackCalls = 0;
+  const view = new NativeSessionView();
+  Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
+  Object.defineProperty(view, 'renderRoot', {
+    configurable: true,
+    value: { querySelector: () => null },
+  });
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  const fixture: NativeSessionFixture = {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+    conversations: {
+      observe(_target, cb) {
+        listener = cb;
+        return () => {
+          listener = undefined;
+        };
+      },
+      read: () => ({ status: 'loading' as const }),
+      retry() {},
+      readPage: async () => undefined,
+      readSessionFromHost: async () => session,
+      dismissHistory() {},
+      resolveOpeningPrompt: async () => {
+        fallbackCalls += 1;
+        return {
+          commandId: 'cmd-first',
+          sequence: 2,
+          text: 'Investigate slow query from older gateway',
+          at: '2026-12-07T00:00:00Z',
+        };
+      },
+    },
+  };
+  Reflect.set(view, 'fixture', fixture);
+
+  view.observeHistory();
+  assert.ok(listener);
+
+  // Older gateway emits evicted window without openingPrompt -> view triggers lazy fallback.
+  const evictedSnapshot = {
+    session,
+    events: [
+      {
+        sessionId: session.id,
+        generation: session.generation,
+        sequence: 420,
+        at: '2026-12-07T00:05:00Z',
+        type: 'text.delta' as const,
+        commandId: 'cmd-first',
+        text: 'Done investigating.',
+      },
+    ],
+    cursor: 420,
+    hasMore: false,
+    commands: [],
+    pendingRequests: [],
+    historyBefore: 20,
+    truncated: true,
+    retainedBytes: 128,
+    historyRead: { pageReadCount: 0, pageAfters: [] },
+  };
+  listener({ status: 'ready', data: evictedSnapshot });
+  assert.equal(fallbackCalls, 1);
+
+  // Once resolved into snapshot, timeline renders opening prompt banner and identity bar shows instructions pill.
+  listener({
+    status: 'ready',
+    data: {
+      ...evictedSnapshot,
+      openingPrompt: {
+        commandId: 'cmd-first',
+        sequence: 2,
+        text: 'Investigate slow query from older gateway',
+        at: '2026-12-07T00:00:00Z',
+      },
+    },
+  });
+  const rendered = litText(view.render());
+  assert.match(rendered, /data-testid="native-opening-prompt"/);
+  assert.match(rendered, /Started with/);
+  assert.match(rendered, /Investigate slow query from older gateway/);
+  assert.match(rendered, /data-testid="native-session-instructions"/);
+  assert.match(rendered, /Instructions \(2\)/);
+  assert.equal(fallbackCalls, 1, 'must not trigger fallback once openingPrompt is present');
+});
+
+test('compact embedded worker layout hides duplicate run/identity bars, keeps Saved journal and Session details in compact bar, and slims composer', async () => {
+  const session: NativeSessionInfo = {
+    id: 'worker-compact-sess',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'pi',
+    model: 'deepseek-v4',
+    nativeSessionId: 'native-worker-compact-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'node-a',
+    accountContextId: 'acct-1',
+    cwd: '/tmp/workspace/repo',
+    executable: '/usr/local/bin/pi',
+    version: '2.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'running',
+    instructions: {
+      sources: ['AGENTS.md'],
+      systemPrompt: 'Keep changes minimal.',
+    },
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const view = new NativeSessionView();
+  view.compact = true;
+  view.worker = {
+    runId: 'run-embed-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  Reflect.set(view, 'session', session);
+  Reflect.set(view, 'linkedRun', {
+    id: 'run-embed-1',
+    status: 'fixing',
+    ticketOrPr: 'ISSUE-42',
+    steps: [{ name: 'review', status: 'running' }],
+    decisions: [],
+    metrics: { nudgeCount: 0 },
+  });
+  Reflect.set(view, 'historyObservation', {
+    status: 'ready',
+    observedAt: Date.now(),
+    data: {
+      session,
+      events: [],
+      cursor: 50,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      historyBefore: 20,
+      truncated: true,
+      retainedBytes: 128,
+      historyRead: { pageReadCount: 0, pageAfters: [] },
+    },
+  });
+  Object.defineProperty(view, 'workspaceAllowed', { value: true, configurable: true });
+
+  const markup = litText(view.render());
+  assert.match(markup, /data-testid="native-compact-worker-bar"/);
+  assert.match(markup, /data-testid="native-read-saved-output"/);
+  assert.match(markup, /Saved journal/);
+  assert.match(markup, /data-testid="native-session-details"/);
+  assert.match(markup, /data-testid="native-session-details-toggle"/);
+  assert.match(markup, /data-testid="native-session-details-popover"/);
+  assert.match(markup, /\/tmp\/workspace\/repo/);
+  assert.match(markup, /data-testid="native-session-instructions"/);
+  assert.doesNotMatch(markup, /native-run-progress-strip/);
+  assert.doesNotMatch(markup, /<div class="identity">/);
+  assert.doesNotMatch(markup, /<div class="native-history-notice"/);
+  assert.match(markup, /class=sr-only>Message</);
+  assert.match(markup, /rows=1/);
+
+  // Connecting a compact worker must still select worker.binding.sessionId rather than empty initialSessionId.
+  const connectView = new NativeSessionView();
+  connectView.compact = true;
+  connectView.worker = view.worker;
+  connectView.fixture = {
+    catalog: async () => ({ runners: [], workspaces: [], profiles: [], contexts: [] }),
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+  };
+  await Reflect.get(connectView, 'connect').call(connectView);
+  assert.equal(Reflect.get(connectView, 'selectedId'), session.id);
+  assert.equal(Reflect.get(connectView, 'selectedNodeId'), session.executionNodeId);
 });

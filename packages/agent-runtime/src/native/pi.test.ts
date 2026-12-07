@@ -36,6 +36,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(!line.trim())return;
  const m=JSON.parse(line);fs.appendFileSync('wire',line+'\\n');
  if(m.type==='get_state')return reply(m,{sessionId:session,sessionFile:process.cwd()+'/session.jsonl',model:{provider,id},isStreaming:false});
+ if(m.type==='get_commands'){if(process.env.PI_FIXTURE_COMMANDS_CRASH)process.exit(1);if(process.env.PI_FIXTURE_COMMANDS_FAIL)return send({id:m.id,type:'response',command:m.type,success:false,error:'unsupported'});return reply(m,{commands:process.env.PI_FIXTURE_COMMANDS?JSON.parse(process.env.PI_FIXTURE_COMMANDS):[]})}
  if(m.type==='get_available_models'){if(process.env.PI_FIXTURE_REFUSE)return send({id:m.id,type:'response',command:m.type,success:false,error:'no registry'});return reply(m,{models:process.env.PI_FIXTURE_NO_MODELS?[]:[{provider,id}]})}
  if(m.type==='clear_queue')return reply(m,{steering:[],followUp:[]});
  if(m.type==='abort'){settle(true);return reply(m)}
@@ -612,4 +613,69 @@ test('buildPiNativeArgs and buildPiNativeEnv load @farmslot/pi-extension only fo
   });
   assert.equal(v1Env?.FARMSLOT_HARNESS_PROFILE, 'pi-farmslot-v1');
   assert.equal(v1Env?.FARMSLOT_PI_SUBAGENT, '0');
+});
+
+test('Pi queries get_commands on startup and fails open when unsupported', async () => {
+  const f = setup();
+  const observed: Array<Array<{ name: string; source: string; description?: string }>> = [];
+  const session = await piNativeAdapter.start(
+    {
+      ...f,
+      env: {
+        ...process.env,
+        PI_FIXTURE_COMMANDS: JSON.stringify([
+          { name: 'farmslot-status', description: 'Show status', source: 'extension' },
+          { name: 'skill:brainstorm', description: 'Refine idea', source: 'skill' },
+        ]),
+      },
+      onCommands: (commands) => observed.push(commands),
+    },
+    () => {},
+  );
+  try {
+    await until(() => observed.length > 0);
+    assert.deepEqual(session.availableCommands, [
+      { name: 'farmslot-status', source: 'runner', description: 'Show status' },
+      { name: 'skill:brainstorm', source: 'skill', description: 'Refine idea' },
+    ]);
+  } finally {
+    await session.close();
+  }
+
+  // Older Pi versions that reject get_commands still start cleanly with no error.
+  const fallback = await piNativeAdapter.start(
+    {
+      ...f,
+      env: { ...process.env, PI_FIXTURE_COMMANDS_FAIL: '1' },
+    },
+    () => {},
+  );
+  try {
+    assert.deepEqual(fallback.availableCommands, []);
+  } finally {
+    await fallback.close();
+  }
+
+  // A Pi crash while get_commands is in flight must close cleanly without an unhandled rejection.
+  const crashEvents: NativeEventInput[] = [];
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const crashing = await piNativeAdapter.start(
+    {
+      ...f,
+      env: { ...process.env, PI_FIXTURE_COMMANDS_CRASH: '1' },
+    },
+    (event) => crashEvents.push(event),
+  );
+  try {
+    await until(() => crashEvents.some((event) => event.type === 'session.closed'));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.deepEqual(unhandled, []);
+    assert.equal(crashEvents.find((event) => event.type === 'session.closed')?.status, 'failed');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    await crashing.close();
+    f.cleanup();
+  }
 });

@@ -6,14 +6,14 @@ import {
   type TmuxWorkerSummary,
 } from '@farmslot/protocol';
 
+import { resolveLocalGatewayMachine } from '../../utils/local-gateway-machine.js';
 import type {
   PinnedRunPreference,
   PinnedSlotPreference,
   PinnedWorkspacePreference,
 } from '../../utils/pinned-slots.js';
 import { isPinnedNativeSessionVisible } from '../app-shell-nav-model.js';
-import { runStatusColor } from '../runs/run-utils.js';
-import { resolveLocalGatewayMachine } from '../terminal/split-view-model.js';
+import { runStatusColor } from '../runs/run-display-primitives.js';
 
 import type { AppShellHost } from './types.js';
 

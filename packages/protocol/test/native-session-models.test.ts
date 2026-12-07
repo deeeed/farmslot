@@ -8,13 +8,17 @@ import {
 } from '../src/client-cache/index.js';
 import {
   artifactKindLabel,
+  buildCompactSlashPrompt,
   buildNativeDisplayRows,
   buildNativeDisplayRowsForMode,
   countUnifiedDiffLines,
+  DEFAULT_SLASH_MATCH_LIMIT,
   dispatchSlashCommand,
   extractConversationArtifacts,
   formatThinkingDuration,
+  isKnownSlashCommandDraft,
   matchSlashCommandQuery,
+  mergeSlashCommandCatalog,
   NATIVE_SLASH_COMMANDS,
   nextNativeDisplayMode,
   normalizeNativeDisplayMode,
@@ -98,6 +102,118 @@ test('slash command registry, matching, dispatch, and selection work consistentl
   assert.equal(dispatchSlashCommand('/Users/example/path').kind, 'passthrough');
   const compactSpec = NATIVE_SLASH_COMMANDS.find((item) => item.id === 'compact')!;
   assert.equal(selectSlashCommandItem(compactSpec).kind, 'update-draft');
+});
+
+test('mergeSlashCommandCatalog, dynamic matching, selection, and native compaction routing work end-to-end', () => {
+  const catalog = mergeSlashCommandCatalog(
+    [
+      { name: 'compact', description: 'duplicate built-in', source: 'runner' },
+      { name: 'codex-review', description: 'Run Codex review', source: 'skill' },
+      {
+        name: '/skill:foo_bar',
+        description: 'Namespaced skill',
+        argumentHint: '<target>',
+        source: 'skill',
+      },
+      { name: 'brainstorm', description: 'Refine an idea', source: 'skill' },
+      { name: 'review-pr', description: 'Review pull request', source: 'runner' },
+      { name: 'bad/path', description: 'Ignored path-like name', source: 'runner' },
+    ],
+    { supportsNativeCompaction: true },
+  );
+
+  // Built-ins stay first, duplicates of built-ins are excluded, and dynamic entries are sorted.
+  assert.deepEqual(
+    catalog.map((item) => item.id),
+    [
+      'quiet',
+      'standard',
+      'verbose',
+      'visual',
+      'compact',
+      'brainstorm',
+      'codex-review',
+      'review-pr',
+      'skill:foo_bar',
+    ],
+  );
+  const compactSpec = catalog.find((item) => item.id === 'compact')!;
+  assert.match(compactSpec.description, /natively/i);
+
+  // Prefix matches rank ahead of token-boundary and substring matches.
+  assert.deepEqual(
+    matchSlashCommandQuery('/review', catalog).map((item) => item.id),
+    ['review-pr', 'codex-review'],
+  );
+  assert.deepEqual(
+    matchSlashCommandQuery('/skill:foo', catalog).map((item) => item.id),
+    ['skill:foo_bar'],
+  );
+  assert.deepEqual(
+    matchSlashCommandQuery('/foo_b', catalog).map((item) => item.id),
+    ['skill:foo_bar'],
+  );
+  assert.deepEqual(matchSlashCommandQuery('/Users/example/path', catalog), []);
+
+  // Picking dynamic skills/runner items populates draft with trailing space and clean notice.
+  const skillSpec = catalog.find((item) => item.id === 'skill:foo_bar')!;
+  assert.equal(skillSpec.badge, 'Skill');
+  assert.equal(skillSpec.usage, '/skill:foo_bar <target>');
+  assert.deepEqual(selectSlashCommandItem(skillSpec, { supportsNativeCompaction: true }), {
+    kind: 'update-draft',
+    draft: '/skill:foo_bar ',
+    notice: 'Inserted /skill:foo_bar (<target>). Add arguments or send.',
+  });
+
+  // Dynamic skills pass through verbatim when dispatched.
+  assert.deepEqual(dispatchSlashCommand('/skill:foo_bar src/app.ts'), { kind: 'passthrough' });
+  assert.deepEqual(dispatchSlashCommand('/codex-review --staged'), { kind: 'passthrough' });
+
+  // Native compaction routing sends raw /compact when supported, summary prompt otherwise.
+  assert.deepEqual(dispatchSlashCommand('/compact', { supportsNativeCompaction: true }), {
+    kind: 'send-prompt',
+    command: 'compact',
+    prompt: '/compact',
+    native: true,
+  });
+  assert.deepEqual(
+    dispatchSlashCommand('/compact keep auth state', { supportsNativeCompaction: true }),
+    {
+      kind: 'send-prompt',
+      command: 'compact',
+      prompt: '/compact keep auth state',
+      native: true,
+    },
+  );
+  assert.equal(
+    buildCompactSlashPrompt('focus', { supportsNativeCompaction: true }),
+    '/compact focus',
+  );
+  assert.deepEqual(selectSlashCommandItem(compactSpec, { supportsNativeCompaction: true }), {
+    kind: 'update-draft',
+    draft: '/compact ',
+    notice: 'Press send to compact context natively, or add a focus topic.',
+  });
+
+  // Known slash command drafts are recognized so context prefixes never break leading `/`.
+  assert.equal(isKnownSlashCommandDraft('/codex-review --staged', catalog), true);
+  assert.equal(isKnownSlashCommandDraft('/skill:foo_bar target', catalog), true);
+  assert.equal(isKnownSlashCommandDraft('/Users/example/path', catalog), false);
+  assert.equal(isKnownSlashCommandDraft('/unknown-cmd', catalog), false);
+
+  // Catalog results are memoized per advertised array reference and matches are bounded.
+  const largeAdvertised = Array.from({ length: 80 }, (_, index) => ({
+    name: `skill-${String(index).padStart(2, '0')}`,
+    source: 'skill' as const,
+  }));
+  const largeA = mergeSlashCommandCatalog(largeAdvertised);
+  const largeB = mergeSlashCommandCatalog(largeAdvertised);
+  assert.equal(largeA, largeB);
+  assert.equal(matchSlashCommandQuery('/', largeA).length, DEFAULT_SLASH_MATCH_LIMIT);
+  assert.deepEqual(
+    matchSlashCommandQuery('/skill-79', largeA).map((item) => item.id),
+    ['skill-79'],
+  );
 });
 
 test('display mode helpers handle Map and Record overrides and project quiet/standard/verbose rows', () => {

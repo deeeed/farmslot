@@ -319,7 +319,8 @@ test('every runner-respawn site clears the session identity as one unit', () => 
   for (const file of [
     'methods/dispatch/execute.ts',
     'ci-monitor/inline-fix.ts',
-    'review/orchestrator.ts',
+    'review/orchestrator/worker-relaunch.ts',
+    'review/orchestrator/fix-session.ts',
   ]) {
     const source = gatewaySource(file);
     assert.match(source, /clearedRunnerSessionContextPatch\(\)/, `${file} must clear via the hook`);

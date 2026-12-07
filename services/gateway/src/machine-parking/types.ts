@@ -23,15 +23,15 @@ import type {
 
 import type { SlotVars } from '../core/config.js';
 import type { ExecOnSlotOptions } from '../core/exec.js';
-import type { loadFleetStatus } from '../fleet/state.js';
 import type {
   activeRunSlotIds,
   findBestSlot,
   parkPreservedSlotIds,
   slotClaimBlockedByRelease,
   SlotScoringProjectConfig,
-} from '../methods/dispatch/slot-scoring.js';
-import type { RunResumeAcknowledgement } from '../methods/run/lifecycle-control.js';
+} from '../dispatch/slot-scoring.js';
+import type { loadFleetStatus } from '../fleet/state.js';
+import type { RunResumeAcknowledgement } from '../run-lifecycle/resume-types.js';
 import type { SessionPortability } from '../runners/registry.js';
 import type {
   RunnerParkHostOwnership,

@@ -30,12 +30,17 @@ import {
 import { renderContextFillPopover } from '../native-context-meter-ui.js';
 import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
 import { renderNativeSessionHeader } from '../native-session-header.js';
+import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
   isToolRowLive,
   resolveTurnUsageByEntryKey,
 } from '../native-session-streaming.js';
-import { dispatchSlashCommand, matchSlashCommandQuery } from '../native-slash-commands.js';
+import {
+  dispatchSlashCommand,
+  matchSlashCommandQuery,
+  mergeSlashCommandCatalog,
+} from '../native-slash-commands.js';
 
 import {
   buildHeaderContext,
@@ -43,6 +48,7 @@ import {
   renderSavedPageDialog,
   renderSessionIdentityBar,
   renderWorkspacePane,
+  resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
 import { toggleQuietTurn } from './native-session-view-composer-effects.js';
@@ -194,6 +200,19 @@ function renderJumpLatestButton(host: NativeSessionViewState) {
     : nothing;
 }
 
+function renderTimelineOpeningPrompt(host: NativeSessionViewState) {
+  return renderOpeningPromptCard({
+    openingPrompt: host.historyObservation.data?.openingPrompt,
+    events: host.transcript.events,
+    historyBefore: host.historyObservation.data?.historyBefore,
+    expanded: host.openingPromptOpen,
+    onToggle: () => {
+      host.openingPromptOpen = !host.openingPromptOpen;
+    },
+    onReadEarlier: () => readSavedPage(host, host.historyScope?.startAfter ?? 0),
+  });
+}
+
 function renderActiveSessionBody(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
@@ -208,10 +227,17 @@ function renderActiveSessionBody(
   });
   const turnUsageByEntryKey = resolveTurnUsageByEntryKey(rows);
   const supersededCardKeys = host.resolveSupersededCards(host.timeline());
+  const supportsNativeCompaction = Boolean(session.capabilities.contextCompaction);
+  const slashCatalog = mergeSlashCommandCatalog(session.availableCommands, {
+    supportsNativeCompaction,
+  });
   const slashMatches =
-    host.draft && host.draft !== host.slashDismissedDraft ? matchSlashCommandQuery(host.draft) : [];
+    host.draft && host.draft !== host.slashDismissedDraft
+      ? matchSlashCommandQuery(host.draft, slashCatalog)
+      : [];
   const localSlashReady =
-    Boolean(host.draft.trim()) && dispatchSlashCommand(host.draft).kind === 'set-display-mode';
+    Boolean(host.draft.trim()) &&
+    dispatchSlashCommand(host.draft, { supportsNativeCompaction }).kind === 'set-display-mode';
   const uploadingAttachments = (host.draftAttachments ?? []).some(
     (item) => item.status === 'uploading',
   );
@@ -254,6 +280,7 @@ function renderActiveSessionBody(
             );
           }}
         >
+          ${renderTimelineOpeningPrompt(host)}
           ${keyed(
             `${host.selectedNodeId}:${host.selectedId}`,
             repeat(
@@ -315,13 +342,14 @@ function resolveSessionContextFill(
 }
 
 function renderHistoryNotice(host: NativeSessionViewState) {
+  if (!host.compact || host.worker) return nothing;
   const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
-  if (host.compact && !omissionNotice) return nothing;
+  if (!omissionNotice) return nothing;
   return html`<div class="native-history-notice" role="status">
     ${omissionNotice}
-    ${omissionNotice
-      ? html`<button @click=${() => readSavedPage(host)}>Read saved output</button>`
-      : nothing}
+    <button data-testid="native-read-saved-output" @click=${() => readSavedPage(host)}>
+      Read saved output
+    </button>
   </div>`;
 }
 
@@ -331,7 +359,7 @@ function renderHeaderOrCompactStatus(
   session: NativeSessionInfo | undefined,
   readError: string,
 ) {
-  if (!host.compact) return renderNativeSessionHeader(headerContext);
+  if (!host.compact || host.worker) return renderNativeSessionHeader(headerContext);
   const showCompactStatus =
     !host.connected ||
     Boolean(readError) ||
@@ -392,12 +420,20 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
   const artifacts = session ? getCachedArtifacts(host, host.timeline(), sessionScope) : [];
   const contextFill = resolveSessionContextFill(host, session, sessionScope);
+  const sessionAnalytics = resolveCachedSessionAnalytics(host, session);
   host.implementKey =
     session && implementable
       ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))
       : undefined;
   const readError = host.pollError || host.inventoryError || host.catalogError;
-  const headerContext = buildHeaderContext(host, session, artifacts.length, contextFill, readError);
+  const headerContext = buildHeaderContext(
+    host,
+    session,
+    artifacts.length,
+    contextFill,
+    readError,
+    sessionAnalytics,
+  );
   return html`
     ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
     ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
@@ -412,6 +448,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     ${renderContextFillPopover({
       open: host.contextPopoverOpen,
       metrics: contextFill,
+      analytics: sessionAnalytics,
       canCompact: Boolean(session && host.canSend),
       compactPending: host.busy,
       canNewSessionHere: Boolean(session && !host.worker && !host.fixedTarget && !host.compact),

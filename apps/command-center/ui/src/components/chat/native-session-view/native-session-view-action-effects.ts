@@ -137,7 +137,12 @@ export async function runSessionAction(
 export async function dispatchCompactPrompt(host: NativeSessionViewState): Promise<void> {
   host.contextPopoverOpen = false;
   if (!host.canSend || !host.session) return;
-  await sendInteractiveReply(host, buildCompactSlashPrompt(''));
+  await sendInteractiveReply(
+    host,
+    buildCompactSlashPrompt('', {
+      supportsNativeCompaction: Boolean(host.session.capabilities.contextCompaction),
+    }),
+  );
 }
 
 export function isResponseDisabled(

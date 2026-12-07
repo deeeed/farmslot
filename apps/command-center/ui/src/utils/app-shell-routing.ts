@@ -5,7 +5,7 @@ import {
   normalizeShellHashPath,
   type ShellRoute,
 } from '../components/app-shell-nav-model.js';
-import { shouldShowCopilotOverlayTrigger } from '../components/chat/copilot-overlay-context.js';
+import { shouldShowCopilotOverlayTrigger } from '../components/chat/copilot-overlay-trigger.js';
 import type { ConnectionState } from '../gateway-client.js';
 import { normalizeGatewayWebSocketUrl, resolveGatewayConnectionSource } from '../gateway-url.js';
 

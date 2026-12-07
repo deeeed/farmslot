@@ -1,4 +1,5 @@
 import { Methods } from '../rpc/registry.js';
+import { Events } from '../transport/events.js';
 
 import {
   type ClientPerformanceReport,
@@ -9,6 +10,7 @@ import {
   type PerformanceCounter,
   type PerformanceCounterName,
   type PerformanceGauge,
+  type PerformanceGaugeName,
   type PerformanceHistogram,
   type PerformanceHistogramName,
   type PerformanceLabels,
@@ -36,13 +38,22 @@ interface QueryRate {
 interface RecorderOptions {
   clock?: () => number;
   methods?: ReadonlySet<string>;
+  events?: ReadonlySet<string>;
 }
 const empty = (): State => ({ histograms: new Map(), counters: new Map(), dropped: 0 });
 const id = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const key = (name: string, l: PerformanceLabels) =>
-  [name, l.method, l.side, l.action_class, l.kind, l.cache_source, l.query, l.status_class].join(
-    '|',
-  );
+  [
+    name,
+    l.method,
+    l.event,
+    l.side,
+    l.action_class,
+    l.kind,
+    l.cache_source,
+    l.query,
+    l.status_class,
+  ].join('|');
 export class PerformanceRecorder {
   readonly side: PerformanceSide;
   readonly clock: () => number;
@@ -55,9 +66,11 @@ export class PerformanceRecorder {
     for (const listener of this.activity) listener();
   }
   private methods: ReadonlySet<string>;
+  private events: ReadonlySet<string>;
   private startedAtMs = Date.now();
   private all = empty();
   private delta = empty();
+  private gauges = new Map<string, PerformanceGauge>();
   private sourceId = id();
   private sequence = 0;
   private report?: ClientPerformanceReport;
@@ -77,6 +90,7 @@ export class PerformanceRecorder {
     this.scopeVersion++;
     this.all = empty();
     this.delta = empty();
+    this.gauges.clear();
     this.report = undefined;
     this.rates.clear();
     this.queryIds = new WeakMap();
@@ -89,6 +103,7 @@ export class PerformanceRecorder {
     this.side = side;
     this.clock = options.clock ?? (() => performance.now() / 1000);
     this.methods = options.methods ?? new Set(Object.values(Methods));
+    this.events = options.events ?? new Set(Object.values(Events));
   }
   private labels(input: PerformanceLabels): PerformanceLabels {
     return {
@@ -100,6 +115,11 @@ export class PerformanceRecorder {
               this.methods.has(input.method) || input.method === '_background'
                 ? input.method
                 : '_unknown',
+          }
+        : {}),
+      ...(input.event
+        ? {
+            event: this.events.has(input.event) ? input.event : '_unknown',
           }
         : {}),
     };
@@ -160,6 +180,23 @@ export class PerformanceRecorder {
     if (this.side !== 'gateway') update(this.delta);
     this.changed();
   }
+  setGauge(name: PerformanceGaugeName, input: PerformanceLabels, value: number): void {
+    if (!Number.isFinite(value) || value < 0) {
+      this.all.dropped++;
+      if (this.side !== 'gateway') this.delta.dropped++;
+      return;
+    }
+    const labels = this.labels(input),
+      identity = key(name, labels);
+    if (
+      !this.gauges.has(identity) &&
+      this.all.histograms.size + this.all.counters.size + this.gauges.size >= MAX_SERIES
+    ) {
+      this.all.dropped++;
+      return;
+    }
+    this.gauges.set(identity, { name, labels, value });
+  }
   private rotate(rate: QueryRate, second: number): void {
     const elapsed = Math.max(0, second - rate.second);
     if (elapsed >= 60) rate.bins.fill(0);
@@ -199,11 +236,14 @@ export class PerformanceRecorder {
         max: row.max,
       };
     });
-    const gauges: PerformanceGauge[] = [...this.rates.values()].map((rate) => ({
-      name: 'farmslot_client_rereads_per_minute',
-      labels: this.labels({ method: rate.method, query: rate.id }),
-      value: (this.rotate(rate, Math.floor(this.clock())), rate.bins.reduce((a, b) => a + b, 0)),
-    }));
+    const gauges: PerformanceGauge[] = [
+      ...[...this.gauges.values()].map((row) => ({ ...row, labels: { ...row.labels } })),
+      ...[...this.rates.values()].map((rate) => ({
+        name: 'farmslot_client_rereads_per_minute' as const,
+        labels: this.labels({ method: rate.method, query: rate.id }),
+        value: (this.rotate(rate, Math.floor(this.clock())), rate.bins.reduce((a, b) => a + b, 0)),
+      })),
+    ];
     return {
       version: 1,
       clientWindows: [...this.reporters.values()].map((row) => ({ ...row.window })),

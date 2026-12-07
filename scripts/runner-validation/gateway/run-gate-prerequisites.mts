@@ -530,6 +530,7 @@ try {
     cpSync(proofDir, path.join(out, 'required-evidence'), { recursive: true });
   }
   const control = process.argv.find((arg) => arg.startsWith('--negative-control='))?.split('=')[1];
+  const controlMarker = path.join(temporary, 'control-applied');
   if (control && control !== 'closure') {
     const controls: Record<string, { file: string; pattern: string; replacement: string }> = {
       authority: {
@@ -543,7 +544,7 @@ try {
         replacement: 'if (progress.kind === "unproven") return "blocked"',
       },
       restart: {
-        file: 'services/gateway/src/methods/run.ts',
+        file: 'services/gateway/src/methods/run/decision-continue.ts',
         pattern: String.raw`!\[['"]blocked['"],\s*['"]human-gating['"]\]\.includes\(afterResolve\.status\)`,
         replacement: '![' + '"blocked"' + '].includes(afterResolve.status)',
       },
@@ -553,29 +554,24 @@ try {
         replacement: 'state === "idle"',
       },
       resolve: {
-        file: 'services/gateway/src/methods/run.ts',
+        file: 'services/gateway/src/methods/run/resolve-decision.ts',
         pattern:
-          'await \\(dependencies\\.assertGatePrerequisites \\?\\? assertRunGateReady\\)\\([\\s\\S]*?params\\.actionId,?\\s*\\);',
-        replacement: 'void gatePayload;',
+          'await \\(dependencies\\.assertGatePrerequisites \\?\\? assertRunGateReady\\)\\([^;]*?params\\.actionId,\\s*(?:decision\\.payload|gatePayload),?\\s*\\)',
+        replacement: 'undefined',
       },
     };
     const mutation = controls[control];
     assert.ok(mutation, 'unknown negative control');
     const loader = path.join(temporary, 'control.mjs');
-    const marker = path.join(temporary, 'control-applied');
     writeFileSync(
       loader,
-      `import assert from 'node:assert/strict';
-      import {writeFileSync} from 'node:fs'; import {registerHooks} from 'node:module';
+      `import assert from 'node:assert/strict'; import {writeFileSync} from 'node:fs'; import {registerHooks} from 'node:module';
       const mutation = ${JSON.stringify(mutation)};
       registerHooks({load(url, context, nextLoad) {
-        const result = nextLoad(url, context);
-        if (!url.endsWith('/' + mutation.file)) return result;
-        const before = String(result.source);
-        const after = before.replace(new RegExp(mutation.pattern), mutation.replacement);
+        const result = nextLoad(url, context); if (!url.endsWith('/' + mutation.file)) return result;
+        const before = String(result.source), after = before.replace(new RegExp(mutation.pattern, 'g'), mutation.replacement);
         assert.notEqual(before, after, 'negative control must change its target');
-        writeFileSync(${JSON.stringify(marker)}, mutation.file);
-        return {...result, source: after};
+        writeFileSync(${JSON.stringify(controlMarker)}, mutation.file); return {...result, source: after};
       }});`,
     );
     env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import ${loader}`;
@@ -596,6 +592,7 @@ try {
       return false;
     }
   }, 'isolated gateway');
+  if (control && control !== 'closure') assert.ok(existsSync(controlMarker), 'control must apply');
   const observed = readRun();
   const decision = observed.decisions.find((entry) => entry.id === 'gate-proof')!;
   assert.equal(decision.payload?.kind, 'ready');
@@ -946,18 +943,21 @@ try {
     );
     writeJson(path.join(out, 'required-restarted.json'), readRequired());
   }
+  const hashFiles = [
+    'services/gateway/src/run-engine/gate-prerequisites.ts',
+    'services/gateway/src/runners/run-progress.ts',
+    ...['decision-continue', 'decision-consume-helpers', 'resolve-decision'].map(
+      (name) => `services/gateway/src/methods/run/${name}.ts`,
+    ),
+    'apps/companion/src/lib/decision-presentation.ts',
+    'apps/companion/src/components/RunPipeline.tsx',
+    'scripts/runner-validation/gateway/run-gate-prerequisites.mts',
+  ];
   const hashes = Object.fromEntries(
-    [
-      'services/gateway/src/run-engine/gate-prerequisites.ts',
-      'services/gateway/src/runners/run-progress.ts',
-      'services/gateway/src/methods/run.ts',
-      'apps/companion/src/lib/decision-presentation.ts',
-      'apps/companion/src/components/RunPipeline.tsx',
-      'scripts/runner-validation/gateway/run-gate-prerequisites.mts',
-    ].map((file) => [
-      file,
+    hashFiles.map((f) => [
+      f,
       createHash('sha256')
-        .update(readFileSync(path.join(source, file)))
+        .update(readFileSync(path.join(source, f)))
         .digest('hex'),
     ]),
   );

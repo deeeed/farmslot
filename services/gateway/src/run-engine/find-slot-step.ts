@@ -37,7 +37,52 @@ import {
   updateSlotStatus,
 } from '../core/index.js';
 import { activePrepareSlots } from '../core/native-worker-exclusion.js';
+import {
+  activeRunIds,
+  activeRunSlotIds,
+  assertAllowedSlotSelection,
+  automaticSlotLoadBlocker,
+  automaticSlotLoads,
+  automaticSlotLoadWait,
+  AutomaticSlotLoadWaitError,
+  capturePressureAdmissionDecisionsLightweight,
+  companionResourceBlocker,
+  compareDispatchPriority,
+  compareSlotLoads,
+  compareSlotModelAvailability,
+  consumedPressureAdmissionRef,
+  findAffinitySlot,
+  findBestSlot,
+  inspectReleasableBranchHolders,
+  isCdpLive,
+  isFreeSlot,
+  isPinnedSlotSelection,
+  isReplaceableWarmSlot,
+  isSlotClaimRefusedError,
+  parkPreservedSlotIds,
+  pickedSlotIneligibility,
+  prepareProfileNeedsCompanionResource,
+  PressureAdmissionRejectedError,
+  projectConfigsFromProjects,
+  releaseBranchHolderForSelection,
+  resolveDispatchTargetBranch,
+  resolveExecutePressureOutcome,
+  selectBranchAffinityRefreshSlots,
+  SLOT_CLAIM_REFUSED_CODE,
+  slotClaimBlockedByRelease,
+  slotClaimBlocker,
+  type SlotLoadWait,
+  slotModelNodeBlocker,
+  slotRepoBlocker,
+  slotScore,
+  type SlotScoringProjectConfig,
+  type SlotSelectionOptions,
+  slotSelectionOptionsFor,
+  validateSlotForDispatch,
+  withMachineRunCaps,
+} from '../dispatch/index.js';
 import { machineDispatchPolicies } from '../fleet/machine-pool.js';
+import { recoveryFromRow } from '../fleet/slot-recovery.js';
 import {
   loadFleetStatus,
   loadPoolConfigs,
@@ -53,67 +98,11 @@ import {
   verifyResolvedSkillsSourceOverride,
 } from '../host-services/skills-source-override.js';
 import {
-  capturePressureAdmissionDecisionsLightweight,
-  collectBranchAffinityNudgeCandidates,
-  consumedPressureAdmissionRef,
-  dispatchPreview,
-  findAffinitySlot,
-  prepareSlotForFreshReuse,
-  PressureAdmissionRejectedError,
-  refreshBranches,
-  resolveExecutePressureOutcome,
-  selectBranchAffinityRefreshSlots,
-  verifyBranchAffinityNudgeStillEligible,
-} from '../methods/dispatch.js';
-import {
-  inspectReleasableBranchHolders,
-  releaseBranchHolderForSelection,
-} from '../methods/dispatch/branch-checkout.js';
-import {
-  automaticSlotLoads,
-  isPinnedSlotSelection,
-} from '../methods/dispatch/pressure-admission.js';
-import {
-  activeRunIds,
-  activeRunSlotIds,
-  assertAllowedSlotSelection,
-  automaticSlotLoadBlocker,
-  automaticSlotLoadWait,
-  AutomaticSlotLoadWaitError,
-  companionResourceBlocker,
-  compareDispatchPriority,
-  compareSlotLoads,
-  compareSlotModelAvailability,
-  findBestSlot,
-  isCdpLive,
-  isFreeSlot,
-  isReplaceableWarmSlot,
-  isSlotClaimRefusedError,
-  parkPreservedSlotIds,
-  pickedSlotIneligibility,
-  prepareProfileNeedsCompanionResource,
-  projectConfigsFromProjects,
-  SLOT_CLAIM_REFUSED_CODE,
-  slotClaimBlockedByRelease,
-  slotClaimBlocker,
-  type SlotLoadWait,
-  slotModelNodeBlocker,
-  slotRepoBlocker,
-  slotScore,
-  type SlotScoringProjectConfig,
-  type SlotSelectionOptions,
-  slotSelectionOptionsFor,
-  validateSlotForDispatch,
-  withMachineRunCaps,
-} from '../methods/dispatch/slot-scoring.js';
-import { resolveDispatchTargetBranch } from '../methods/dispatch/target-branch.js';
-import {
   assertSlotNotOperatorRoot,
   reprobeSlotRepoBlocker,
   resetSlotRepoToIdle,
   slotIdleResetStepDetail,
-} from '../methods/slot/slot-tracking.js';
-import { recoveryFromRow } from '../methods/slot/workspace.js';
+} from '../prepare/slot-tracking.js';
 import { type GatewayResourceRevisions, resourceRevisions } from '../resources/revisions.js';
 import {
   isCancelledSlotHolder,
@@ -164,6 +153,13 @@ import { canReplayBranchAffinityDecision, findLatestResolvedDecision } from './d
 import { assertNativeRunForSlot, runExplicitRunnerModel } from './dispatch-policy.js';
 import { hasEngineDecisionWaiter, resolveEngineDecision } from './engine-decisions.js';
 import { BlockedRunError } from './errors.js';
+import {
+  collectBranchAffinityNudgeCandidates,
+  dispatchPreview,
+  prepareSlotForFreshReuse,
+  refreshBranches,
+  verifyBranchAffinityNudgeStillEligible,
+} from './method-ports.js';
 import { canReconcileReviewQaRun, reviewQaMigrationPatch } from './review-qa-migration.js';
 import { runSupersededSince } from './run-generation.js';
 import { slotCapabilityBlocker, slotCapabilityCatalogs } from './slot-capability-requirements.js';

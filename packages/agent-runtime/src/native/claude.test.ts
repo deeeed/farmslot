@@ -115,3 +115,101 @@ require('node:readline').createInterface({input:process.stdin}).on('line', line 
     message: 'Too many requests',
   });
 });
+
+test('Claude stream-json surfaces advertised commands from initialize/init and confirms interactive /compact', async (t) => {
+  const commandFixture = `#!${process.execPath}
+const flag = process.argv.includes('--resume') ? '--resume' : '--session-id';
+const session_id = process.argv[process.argv.indexOf(flag) + 1];
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+ const m = JSON.parse(line);
+ if (m.type === 'control_request' && m.request.subtype === 'initialize') {
+  send({
+   type: 'control_response',
+   response: {
+    request_id: m.request_id,
+    subtype: 'success',
+    response: {
+     commands: [{ name: 'review', description: 'Review diff', argumentHint: '[ref]' }],
+     skills: [{ name: 'brainstorm', description: 'Refine an idea' }],
+    },
+   },
+  });
+  return;
+ }
+ if (m.type === 'user') {
+  send({ type: 'system', subtype: 'init', session_id, slash_commands: ['review', 'pr-comments', 'clear'], skills: ['brainstorm'] });
+  if (typeof m.message.content === 'string' && m.message.content.startsWith('/compact')) {
+   send({ type: 'system', subtype: 'compact_boundary', session_id, uuid: 'b-1', compact_metadata: { trigger: 'manual', pre_tokens: 9000, post_tokens: 1800 } });
+   send({ type: 'result', session_id, subtype: 'success', is_error: false });
+   return;
+  }
+  send({ type: 'system', subtype: 'compact_boundary', session_id, uuid: 'b-auto', compact_metadata: { trigger: 'auto', pre_tokens: 50000, post_tokens: 12000 } });
+  send({ ...m, session_id });
+  send({ type: 'stream_event', session_id, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Normal reply' } } });
+  send({ type: 'result', session_id, subtype: 'success', is_error: false });
+ }
+});
+`;
+  const cwd = await mkdtemp(join(tmpdir(), 'farmslot-claude-cmds-'));
+  const executable = join(cwd, 'claude');
+  await writeFile(executable, commandFixture, { mode: 0o700 });
+  let session: NativeAdapterSession | undefined;
+  t.after(async () => {
+    await session?.close();
+    await rm(cwd, { recursive: true, force: true });
+  });
+  const events: NativeEventInput[] = [];
+  const commandUpdates: unknown[] = [];
+  session = await claudeNativeAdapter.start(
+    {
+      cwd,
+      executable,
+      onCommands: (commands) => commandUpdates.push(commands),
+    },
+    (event) => events.push(event),
+  );
+  assert.deepEqual(session.availableCommands, [
+    { name: 'brainstorm', source: 'skill', description: 'Refine an idea' },
+    { name: 'review', source: 'runner', description: 'Review diff', argumentHint: '[ref]' },
+  ]);
+
+  await session.send('/compact focus on auth', 'cmd-compact');
+  const deadline = Date.now() + 5_000;
+  while (
+    !events.some((event) => event.commandId === 'cmd-compact' && event.type === 'turn.completed')
+  ) {
+    assert(Date.now() < deadline, 'Claude interactive compact timed out');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(
+    session.availableCommands?.map((item) => item.name),
+    ['brainstorm', 'review', 'pr-comments'],
+  );
+  assert(commandUpdates.length >= 2);
+  assert.equal(
+    events.find((event) => event.commandId === 'cmd-compact' && event.type === 'text.delta')?.text,
+    'Context compacted (9,000 → 1,800 tokens).',
+  );
+  assert.equal(
+    events.find((event) => event.commandId === 'cmd-compact' && event.type === 'command.accepted')
+      ?.text,
+    '/compact focus on auth',
+  );
+
+  // Auto-compaction during an ordinary turn must NOT splice a compaction notice into the reply.
+  await session.send('Explain auth flow', 'cmd-normal');
+  const normalDeadline = Date.now() + 5_000;
+  while (
+    !events.some((event) => event.commandId === 'cmd-normal' && event.type === 'turn.completed')
+  ) {
+    assert(Date.now() < normalDeadline, 'Claude normal turn timed out');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(
+    events
+      .filter((event) => event.commandId === 'cmd-normal' && event.type === 'text.delta')
+      .map((event) => event.text),
+    ['Normal reply'],
+  );
+});

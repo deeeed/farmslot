@@ -36,6 +36,19 @@ async function load() {
   assert.equal(gatewayFindings.length, 5);
   assert.ok(gatewayFindings.every((f) => f.rule === RULES.GATEWAY_DOMAIN_NO_METHODS));
 
+  for (const domainFile of [
+    'services/gateway/src/dispatch/demo.ts',
+    'services/gateway/src/prepare/demo.ts',
+    'services/gateway/src/runtime-capabilities/demo.ts',
+  ]) {
+    const domainFindings = scanFileForBoundaryViolations(
+      domainFile,
+      "import { bad } from '../methods/slot.js';\nexport const x = bad;\n",
+    );
+    assert.equal(domainFindings.length, 1, `expected violation for ${domainFile}`);
+    assert.equal(domainFindings[0].rule, RULES.GATEWAY_DOMAIN_NO_METHODS);
+  }
+
   const companionFindings = scanFileForBoundaryViolations(
     'apps/companion/src/app/(tabs)/demo.tsx',
     `
