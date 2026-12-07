@@ -1,1 +1,0 @@
-- Add `native.session.editQueued` and `native.session.steerAllQueued` RPC methods, capability flags (`editQueued`, `steerAllQueued`), `NativeCommandReceipt.mergedIntoCommandId`, and shared queued follow-up helpers (`coalesceNativeQueuedTexts`, `canSteerAllQueuedFollowUps`, `inlineEditable`, and authoritative cross-client receipt text sync).

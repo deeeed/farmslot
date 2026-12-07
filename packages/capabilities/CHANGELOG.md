@@ -6,6 +6,10 @@ All notable changes to `@farmslot/capabilities` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.7.14 - 2026-12-07
+
+- Align workspace dependency range with `@farmslot/protocol@^0.94.0`.
+
 ## 0.7.13 - 2026-12-02
 
 - Republish on @farmslot/protocol@0.93.0.

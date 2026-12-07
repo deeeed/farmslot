@@ -1,1 +1,0 @@
-- Export `readWorkspaceFileHandle` from `native/workspace-files` so gateway external file previews share bounded text, SVG, image, audio, and video file reading.

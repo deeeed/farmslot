@@ -1,1 +1,0 @@
-- Normalize ACP and non-identifier tool names in native session journal tool-usage reads to `_meta` tool names or canonical tool kinds (including late kinds on `tool.completed`) so per-invocation paths and shell commands do not bloat `toolCallsByName`.

@@ -1,1 +1,0 @@
-- Add pure, side-effect-free `peek(target)` to `NativeConversationCache` so UI surfaces can inspect cached native session liveness and pending requests without allocating cache entries.

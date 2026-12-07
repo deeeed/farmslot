@@ -1,1 +1,0 @@
-- feat(protocol): add `SlotManualReservation` contract on `SlotStatus`, `slot.claimManual` and `slot.releaseManual` RPC definitions, and shared manual-reservation eligibility helpers (ADR-076 Phase 1).

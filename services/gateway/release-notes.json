@@ -1,11 +1,11 @@
 {
-  "version": "0.40.0",
-  "date": "2026-12-02",
+  "version": "0.41.0",
+  "date": "2026-12-07",
   "items": [
-    "Update the pinned `fs-review-pr` checklist SHA-256 digest in review prompt golden fixtures",
-    "feat: support opt-in always-on Co-Pilot with configurable safety tier (defaulting to dangerous), local Sparks DeepSeek preset, skip/fallback unavailability policy, and project/log-aware orchestrator bootstrap brief",
-    "Bound historical run, PR/review, role inventory, prepare/recipe step outputs, and per-section sizes in `bootstrap.md` so Always-On Co-Pilot starts cleanly without reading megabytes of historical logs",
-    "fast-path diagnostic RPC recipes (`operator.snapshot`, `run.contextBundle`, `run.recoveryProposal`), latency guardrails, and an on-demand `fs-copilot` skill reference to the Always-On Co-Pilot bootstrap brief",
-    "Tighten Co-Pilot cold-boot startup guidance, embed ready-to-run typed gateway RPC instructions, deduplicate project topology entries, and compact slot entries into single-line summaries in `bootstrap.md`"
+    "Send baseline Content-Security-Policy, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` headers when serving the Command Center static UI bundle",
+    "Remove the unused `src/security/credential-lock-state.ts` compatibility re-export facade",
+    "feat(gateway): add `slot.captureScreenshot` RPC handler resolving Android ADB, iOS Simulator, and browser CDP targets per slot and returning structured image payloads or actionable `unavailableReason`",
+    "Extend `free-slot` auto-parking to `needs-decision` and non-terminal `blocked` runs with non-destructive temporary-index WIP snapshots (`refs/farmslot/parked-wip/<runId>`) and fail-closed base-SHA restore verification (ADR-075 Phase 1)",
+    "Default effective `waitPolicy` to `'free-slot'` on constrained machines (`<= 2` active project slots) while preserving explicit gate-choice, run, and project posture precedence"
   ]
 }

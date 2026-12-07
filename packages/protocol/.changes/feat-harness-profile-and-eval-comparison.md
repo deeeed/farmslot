@@ -1,1 +1,0 @@
-- Add `HarnessCapabilities` and `HarnessProfile` contracts with optional `harnessProfile` receipts on runs, eval packages/trials, benchmark records, and runner catalog payloads, plus `(Harness × Model)` benchmark rollup grouping and view-state fields.

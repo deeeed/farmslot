@@ -1,2 +1,0 @@
-- Clarify worker transport selection copy in Command Center (`Interface` with `CLI Terminal` and `Farmslot Chat`) so both options clearly explain they run the selected runner's official harness.
-- Surface execution node `unavailableReason` diagnostics on unavailable node pills and empty states in `<native-workspace-picker>`, and disable stale workspace rows while a node is unavailable.

@@ -1,1 +1,0 @@
-- Upgrade Command Center notifications with per-category routing, Watchlist-only focus mode, Snooze/DND controls, a bounded Recent Activity ring buffer + unread badge in the notification tray, live Co-Pilot reply/card and run completion/failure alerts, and an expanded Config > Settings Notifications card with permission status and test alert delivery.

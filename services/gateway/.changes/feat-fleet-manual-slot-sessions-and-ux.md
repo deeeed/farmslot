@@ -1,1 +1,0 @@
-- feat(gateway): implement atomic `slot.claimManual` and `slot.releaseManual` RPC handlers with rollback on session spawn failure, dirty working-tree protection, and strict `find-slot`/dispatch/queue exclusion for manually reserved slots (ADR-076 Phase 1).

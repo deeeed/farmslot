@@ -1,1 +1,0 @@
-- Add configurable contextual Quick Asks across Co-Pilot (overlay and full view), Native Sessions, and Terminal Workers, with localStorage persistence (`farmslot.quickAsks.v1`) and a Quick Asks manager inside Config > Settings.

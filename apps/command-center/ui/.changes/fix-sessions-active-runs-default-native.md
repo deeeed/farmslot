@@ -1,1 +1,0 @@
-- Auto-select the live native worker tab in Command Center Sessions split-view when opening active native-transport runs instead of attempting a failing tmux `terminal.subscribe`.

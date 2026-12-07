@@ -1,1 +1,0 @@
-- Add authenticated `/api/native-workspace-file` HTTP byte-range streaming endpoint (`206 Partial Content` + short-lived HMAC `mediaGrant` for `<audio>`/`<video>`/`<img>`) across local and remote execution nodes with strict workspace confinement, `nosniff`, and expanded media MIME mappings (`.avif`, `.m4a`, `.ogg`, `.flac`, `.aac`, `.opus`).

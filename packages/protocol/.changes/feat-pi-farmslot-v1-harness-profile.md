@@ -1,1 +1,0 @@
-- Register built-in `pi-farmslot-v1` harness profile alongside `pi-stock`, add `harnessProfile` to `RunCreateParams`, and expose `harnessProfiles` in runner model catalogs.

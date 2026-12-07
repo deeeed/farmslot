@@ -1,1 +1,0 @@
-- Add configurable contextual Quick Asks registry and helpers (`DEFAULT_QUICK_ASK_PRESETS`, `resolveQuickAsksForContext`, `listAllQuickAskPresets`, `sanitizeQuickAskConfig`, `addCustomQuickAsk`, `updateQuickAskPreset`, `toggleBuiltInQuickAskHidden`, `deleteCustomQuickAsk`, `resetQuickAskConfig`) exported from `@farmslot/protocol` and `@farmslot/protocol/quick-asks`.

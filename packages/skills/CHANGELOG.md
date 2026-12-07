@@ -4,6 +4,14 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 ## Unreleased
 
+- Active-development baseline; add user-facing changes here before release or package publication.
+
+## 0.15.0 - 2026-12-07
+
+- Add the `farmslot-clip` skill documenting how agents share snippets, links, and self-contained sandboxed HTML/SVG/Markdown/image artifacts via `farmslot clip`.
+- Document multi-domain knowledge routing (`vars.knowledge_destination.by_domain`/`default` and domain-scoped `recipe.libraries[].knowledge_path`) in the `project-adopt` and `retro-bulk` skills.
+- Add the `farmslot-drop` skill documenting `farmslot drop` and `/drops/<slug>` and update `farmslot-clip` as a documented backwards-compatible alias.
+
 ## 0.14.0 - 2026-12-03
 
 - Add `--link` relative symlink mode, multi-layout `--layouts` support, `farmslot-skills sync` (with `package.json` `farmslot.skills` config and dangling `@farmslot/skills` symlink pruning), and CI-friendly `farmslot-skills check` drift verification to the `farmslot-skills` CLI.

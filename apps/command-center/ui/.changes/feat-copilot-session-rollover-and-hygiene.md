@@ -1,1 +1,0 @@
-- Update Command Center Co-Pilot `MEMORY.md` modal copy and tests for the raised 16 KB curated memory limit.

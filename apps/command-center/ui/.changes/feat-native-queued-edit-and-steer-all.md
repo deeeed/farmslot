@@ -1,1 +1,0 @@
-- Add in-place queued follow-up editing (`Edit` inline textarea with `Cmd/Ctrl+Enter` save, `Escape` cancel, and inline conflict error feedback), `Clear all`, and a `Steer all (N)` queue header bar when 2+ follow-ups are queued on Native Sessions.

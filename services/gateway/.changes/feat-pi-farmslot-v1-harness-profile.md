@@ -1,1 +1,0 @@
-- Wire built-in `pi-farmslot-v1` harness profile resolution, validation, bundle delivery, and `pi` runner `-e` extension injection across run creation, dispatch, session reload, and eval receipts.

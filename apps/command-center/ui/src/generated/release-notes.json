@@ -1,11 +1,11 @@
 {
-  "version": "0.37.0",
-  "date": "2026-12-02",
+  "version": "0.38.0",
+  "date": "2026-12-07",
   "items": [
-    "feat: add contextual \"Ask Co-Pilot\" handoff buttons on `#decisions` cards and unhealthy `#fleet` machine, slot, and resource cards using structured sanitized prompts over `copilot-prompt-request`",
-    "Replace native `<select>` dropdowns on `#copilot` and native session views with a reusable dark-themed `<sleek-select>` modal picker, fix `#copilot` dark-mode link and control contrast, and add a smart `<native-workspace-picker>` modal with single-node auto-selection, multi-node filter pills, and first-class arbitrary custom folder support",
-    "feat: add collapsible Live Active Operations & Decision Dock (`<copilot-ops-dock>`) inside Command Center Always-On Co-Pilot, reading cached runs and decisions via `resource-cache` with audited quick-action confirmation, inspect links, and Ask Co-Pilot prompt handoff",
-    "feat: add Always-On Orchestrator Co-Pilot preset button (`Local Sparks · DeepSeek V4.1 Flash`), autostart safety tier selector, offline provider policy and fallback target inputs, and live fallback/skipped status badges",
-    "Hide closed and failed standalone native sessions by default in Sessions and add a compact \"Show closed (N)\" toggle to reveal them on demand"
+    "Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict sanitized `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy",
+    "Remove orphaned `chat-history-modal.ts` and `run-selector-styles.ts` modules and prune the unused `@xterm/addon-web-links` dependency",
+    "Graduate unified `Plan` surface (`Queue` | `Graph` | `Ideas`) out of Alpha with a pinned Slot Multiplexer Strip, AFK Mode toggle, collapsible AFK Digest card, deferred restore/parked run actions, and ADR-075 work-graph multiplex status badges (`Parked · CI watch`, `Restore queued`)",
+    "Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Devices`, `Drops`, `Alpha & experimental screens`) into Command Center navigation, hash route guards, Command Palette, `⌘J` Co-Pilot Overlay, and a new Config > Settings Features panel with dependency hints, reset-to-defaults, remote override hooks, and seamless `farmslot:alpha-features` migration",
+    "a Clipboard & Artifacts view (`#clipboard`) to Command Center UI with kind/lane filters, search, short-lived signed artifact grants, sandboxed `<iframe sandbox=\"allow-scripts\">` preview, and Open in new tab support"
   ]
 }

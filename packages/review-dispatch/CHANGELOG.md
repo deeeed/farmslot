@@ -4,6 +4,11 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.27.0 - 2026-12-07
+
+- Propagate gateway `harnessProfile` metadata through `ReviewDispatchRunnerOption` and catalog merge helpers.
+- Add shared `createSeededDispatchPicker` and `buildNativeRunProgressModel` / `nativeRunProgressQueryTarget` / `selectMatchingNativeTaskProgress` view-model helpers shared by Command Center and Companion.
+
 ## 0.26.4 - 2026-12-02
 
 - Default omitted effort to `off` (and restrict effort choices to `off`) when a model's catalog `reasoningModes` declares `['off']`, preventing non-reasoning Pi models from inheriting `high` thinking.

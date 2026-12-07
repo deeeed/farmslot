@@ -1,1 +1,0 @@
-- Decompose `services/gateway/src/runs/store.ts` (2,961 LOC -> 88 LOC) into 20 cohesive `<= 400 LOC` acyclic modules under `services/gateway/src/runs/store/`, removing all `runs/store.ts` entries from the large-files, function-complexity, swallowed-exceptions, and type-escape baselines while preserving 100% of public exports and runtime behavior.

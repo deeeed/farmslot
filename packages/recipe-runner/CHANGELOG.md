@@ -6,6 +6,10 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.10 - 2026-12-07
+
+- Align workspace dependency range with `@farmslot/protocol@^0.94.0`.
+
 ## 0.52.9 - 2026-12-02
 
 - Reuse `@farmslot/protocol`'s `RECIPE_REDACTED_PARAM_KEY_PATTERN` and `RECIPE_PUBLIC_PARAM_KEY_PATTERN` in `redactRecipeParams` so runtime redaction and authoring validation stay in sync.
