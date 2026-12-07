@@ -82,8 +82,12 @@ export function buildInitialSessionInfo(options: {
     workerLaunch,
     requester,
   } = options;
+  const inheritedSystemPrompt =
+    previous?.info.nativeSessionId === params.resumeSessionId
+      ? previous?.info.instructions?.systemPrompt
+      : undefined;
   const instructions = normalizeNativeSessionInstructions({
-    systemPrompt: params.systemPrompt ?? previous?.info.instructions?.systemPrompt,
+    systemPrompt: inheritedSystemPrompt,
     sources: discoverWorkspaceInstructionSources(params.cwd),
   });
   return {

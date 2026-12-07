@@ -3,6 +3,7 @@ import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 import {
   formatOpeningPromptPreview,
   formatOpeningPromptTimestamp,
+  formatOpeningPromptTruncatedNotice,
   hasNativeSessionInstructions,
   type NativeSessionEvent,
   type NativeSessionInstructions,
@@ -60,7 +61,9 @@ export function renderOpeningPromptCard(
           <pre class="opening-prompt-text">${openingPrompt.text}</pre>
           ${openingPrompt.truncated
             ? html`<div class="opening-prompt-footer">
-                <span class="opening-prompt-truncated">Prompt preview truncated at 16 KiB.</span>
+                <span class="opening-prompt-truncated"
+                  >${formatOpeningPromptTruncatedNotice()}</span
+                >
                 ${onReadEarlier
                   ? html`<button
                       type="button"
@@ -139,6 +142,13 @@ export const nativeSessionOriginStyles = css`
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: rgba(255, 255, 255, 0.03);
     overflow: hidden;
+  }
+  .opening-prompt-card[data-expanded='false'] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: rgba(18, 18, 26, 0.92);
+    backdrop-filter: blur(8px);
   }
   .opening-prompt-toggle {
     width: 100%;

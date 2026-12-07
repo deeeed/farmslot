@@ -211,16 +211,13 @@ export function resolveResetOpeningPrompt(
  * the earliest command while the conversation projection still starts at the scope origin.
  */
 export function resolveDeltaOpeningPrompt(
-  previous: Pick<NativeConversationReset, 'openingPrompt' | 'events' | 'historyBefore' | 'scope'>,
+  previous: Pick<NativeConversationReset, 'openingPrompt' | 'historyBefore' | 'scope'>,
   incomingEvents: readonly NativeSessionEvent[],
 ): NativeSessionOpeningPrompt | undefined {
   if (previous.openingPrompt) return previous.openingPrompt;
   const scopeStart = previous.scope?.startAfter ?? 0;
   if (previous.historyBefore > scopeStart) return undefined;
-  return (
-    extractOpeningPromptFromEvents(previous.events) ??
-    extractOpeningPromptFromEvents(incomingEvents)
-  );
+  return extractOpeningPromptFromEvents(incomingEvents);
 }
 
 /**

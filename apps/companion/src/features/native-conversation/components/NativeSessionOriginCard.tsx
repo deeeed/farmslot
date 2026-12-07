@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   formatOpeningPromptPreview,
   formatOpeningPromptTimestamp,
+  formatOpeningPromptTruncatedNotice,
   hasNativeSessionInstructions,
   type NativeSessionEvent,
   type NativeSessionInstructions,
@@ -61,7 +62,7 @@ function OpeningPromptSection({
           </Text>
           {prompt.truncated ? (
             <View style={styles.footerRow}>
-              <Text style={styles.mutedText}>Prompt preview truncated at 16 KiB.</Text>
+              <Text style={styles.mutedText}>{formatOpeningPromptTruncatedNotice()}</Text>
               {onReadEarlier ? (
                 <Pressable
                   testID="native-opening-prompt-read-earlier"

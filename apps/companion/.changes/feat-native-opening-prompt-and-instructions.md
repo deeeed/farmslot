@@ -1,1 +1,1 @@
-- Add memoized OTA-safe `NativeSessionOriginCard` rendering a collapsible "Started with" opening prompt banner (when evicted from the active window) and optional "Instructions" disclosure, plus backwards-compatible lazy opening-prompt resolution for older gateways.
+- Add memoized OTA-safe `NativeSessionOriginCard` rendering a collapsible top-of-transcript "Started with" opening prompt banner (when evicted from the active window) and optional "Instructions" disclosure, plus backwards-compatible lazy opening-prompt resolution for older gateways.

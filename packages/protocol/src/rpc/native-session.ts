@@ -104,8 +104,6 @@ export interface NativeSessionCreateParams {
   resumeSessionId?: string;
   /** Optional operator-assigned friendly alias for this standalone session. */
   name?: string;
-  /** Optional bounded system prompt recorded in session instructions metadata. */
-  systemPrompt?: string;
 }
 
 export interface NativeSessionRenameParams extends NativeSessionTargetParams {

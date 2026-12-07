@@ -182,3 +182,8 @@ export function formatOpeningPromptTimestamp(at: string | undefined): string | u
   if (!Number.isFinite(ms)) return undefined;
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
+
+/** Shared truncation caption derived from `NATIVE_OPENING_PROMPT_MAX_BYTES`. */
+export function formatOpeningPromptTruncatedNotice(): string {
+  return `Prompt preview truncated at ${Math.round(NATIVE_OPENING_PROMPT_MAX_BYTES / 1024)} KiB.`;
+}

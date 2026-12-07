@@ -663,4 +663,26 @@ test('updateConversation seeds openingPrompt from pre-populated record.events wh
       at: '2026-11-06T00:00:00Z',
     });
   }
+
+  // Metadata-only first commit after restart also records historyBefore and pins openingPrompt.
+  const metaOnlyConversations = new Map<string, NativeConversationJournal>();
+  updateConversation(
+    { conversationGeneration: 'host-meta-only' },
+    {
+      info: { ...session, state: 'idle' },
+      events: prePopulatedEvents,
+      commands: new NativeCommandReceipts(),
+      pendingRequests: new Map(),
+      workerHistory: new NativeWorkerHistory(),
+      conversations: metaOnlyConversations,
+    },
+    undefined,
+    true,
+  );
+  const metaReset = metaOnlyConversations.get('')?.resume();
+  assert.equal(metaReset?.kind, 'reset');
+  if (metaReset?.kind === 'reset') {
+    assert.equal(metaReset.snapshot.historyBefore, 426);
+    assert.equal(metaReset.snapshot.openingPrompt?.commandId, 'cmd-before-restart');
+  }
 });

@@ -96,6 +96,16 @@ export class NativeConversationJournal {
   private openingPrompt?: NativeSessionOpeningPrompt;
   private readonly listeners = new Set<(page: NativeSessionReadResult) => void>();
 
+  private initHistoryBefore(page: NativeSessionReadResult, scopeStart: number): void {
+    if (this.page) return;
+    const firstSequence = page.events[0]?.sequence;
+    if (firstSequence !== undefined && firstSequence > scopeStart + 1) {
+      this.historyBefore = firstSequence - 1;
+    } else if (firstSequence === undefined && page.cursor > scopeStart) {
+      this.historyBefore = page.cursor;
+    }
+  }
+
   private captureOpeningPrompt(event: NativeSessionEvent, scopeStart: number): void {
     if (this.openingPrompt || this.historyBefore > scopeStart) return;
     const candidate = buildOpeningPromptFromEvent(event);
@@ -151,8 +161,7 @@ export class NativeConversationJournal {
 
   commit(page: NativeSessionReadResult): void {
     const scopeStart = page.scope?.startAfter ?? 0;
-    if (!this.page && page.events[0] && page.events[0].sequence > scopeStart + 1)
-      this.historyBefore = page.events[0].sequence - 1;
+    this.initHistoryBefore(page, scopeStart);
     for (const event of page.events) {
       if (event.sequence <= this.sequence) continue;
       this.captureOpeningPrompt(event, scopeStart);
