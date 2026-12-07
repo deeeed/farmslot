@@ -10,29 +10,29 @@ export class NodeSupportPendingError extends Error {}
 /** Extra bounded wait when a caller opts in and all bundle bytes are already uploaded (`0 bytes left`). */
 export const NODE_SUPPORT_FINALIZING_GRACE_MS = 15_000;
 
-const CONTROL_SHORT_DELIVERY_CAP_MS = 20_000;
+const CONTROL_DELIVERY_TOTAL_CAP_MS = 120_000;
 
 /**
  * Wait options for remote slot/resource control commands that opt into finalizing grace.
- * Short control budgets (<=20s) get bounded finalizing grace up to 20s total; longer budgets
- * (>20s, e.g. 120s device boots) carve the 15s grace out of `budgetMs` so total delivery wait
- * stays strictly within `budgetMs` and never outlasts UI/CLI client deadlines.
+ * Preserves the full upload `budgetMs` plus 15s finalizing grace whenever the combined wait
+ * fits within 120s (e.g. 5s/30s remote slot actions stay at 5s+15s and 30s+15s), while
+ * capping long device boots (e.g. 120s) at `budgetMs` total so they never outlast UI/CLI
+ * 150s client deadlines.
  */
 export function controlWaitOpts(budgetMs: number): {
   budgetMs: number;
   finalizingGraceMs: number;
 } {
-  if (budgetMs > CONTROL_SHORT_DELIVERY_CAP_MS) {
-    return {
-      budgetMs: budgetMs - NODE_SUPPORT_FINALIZING_GRACE_MS,
-      finalizingGraceMs: NODE_SUPPORT_FINALIZING_GRACE_MS,
-    };
-  }
-  return {
+  const maxTotal = Math.max(budgetMs, CONTROL_DELIVERY_TOTAL_CAP_MS);
+  const effectiveBudgetMs = Math.min(
     budgetMs,
+    Math.max(0, maxTotal - NODE_SUPPORT_FINALIZING_GRACE_MS),
+  );
+  return {
+    budgetMs: effectiveBudgetMs,
     finalizingGraceMs: Math.max(
       0,
-      Math.min(NODE_SUPPORT_FINALIZING_GRACE_MS, CONTROL_SHORT_DELIVERY_CAP_MS - budgetMs),
+      Math.min(NODE_SUPPORT_FINALIZING_GRACE_MS, maxTotal - effectiveBudgetMs),
     ),
   };
 }

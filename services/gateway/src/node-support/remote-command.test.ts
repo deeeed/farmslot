@@ -1125,12 +1125,15 @@ test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeed
     'stalled upload must not wait for finalizing grace',
   );
 
-  // 3. controlWaitOpts keeps long control boots (e.g. 120s) strictly within their original budget
-  //    so UI/CLI 150s deadlines are never outlasted, while short control commands get finalizing grace.
+  // 3. controlWaitOpts preserves full upload budget + 15s grace for 5s and 30s remote slot actions,
+  //    while capping 120s device boots at 120s total so UI/CLI 150s deadlines are never outlasted.
   const { controlWaitOpts } = await import('./delivery-wait.js');
   const longBoot = controlWaitOpts(120_000);
   assert.equal(longBoot.budgetMs + longBoot.finalizingGraceMs, 120_000);
   assert.equal(longBoot.finalizingGraceMs, 15_000);
+  const defaultAction = controlWaitOpts(30_000);
+  assert.equal(defaultAction.budgetMs, 30_000);
+  assert.equal(defaultAction.finalizingGraceMs, 15_000);
   const shortControl = controlWaitOpts(5_000);
   assert.equal(shortControl.budgetMs, 5_000);
   assert.equal(shortControl.finalizingGraceMs, 15_000);

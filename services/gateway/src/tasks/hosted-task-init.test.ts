@@ -679,7 +679,8 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY deterministicall
     }),
     stderr: '',
   });
-  // 1. First runtime call fails with pre-admission CAPACITY, second succeeds -> must observe 2 calls.
+  // 1. First runtime call fails with pre-admission CAPACITY, second succeeds -> must observe 2 calls
+  //    (also proves handoff_run_id reservation is honored via ownsRunTaskWrite).
   linkedRuntimeCalls = 0;
   linkedRuntimeErrorQueue = [
     new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', { admitted: false }),
@@ -705,12 +706,20 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY deterministicall
       },
     },
     activeRun,
-    { deferSidecars: true, retryDelaysMs: [5, 5], readRun: () => activeRun },
+    {
+      deferSidecars: true,
+      retryDelaysMs: [5, 5],
+      readRun: () => activeRun,
+      readSlot: async () => ({
+        current_run_id: 'prior-run',
+        handoff_run_id: activeRun.id,
+      }),
+    },
   );
   assert.equal(linkedRuntimeCalls, 2, 'must retry and issue a second runtime call');
   assert.equal(ref.id, template.entry.id);
 
-  // 2. When the run is cancelled/superseded during backoff, must NOT issue a second runtime call.
+  // 2. When the slot has no claim for this run (or run is cancelled/superseded), must NOT retry.
   linkedRuntimeCalls = 0;
   linkedRuntimeErrorQueue = [
     new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', { admitted: false }),
@@ -732,9 +741,50 @@ test('initializeHostedTaskOnSlot retries pre-admission CAPACITY deterministicall
         },
       },
       activeRun,
-      { deferSidecars: true, retryDelaysMs: [50, 50], readRun: () => cancelledRun },
+      {
+        deferSidecars: true,
+        retryDelaysMs: [50, 50],
+        readRun: () => cancelledRun,
+        readSlot: async () => ({ current_run_id: activeRun.id }),
+      },
     ),
     (error: unknown) => error instanceof NodeLinkFailure && error.code === 'CAPACITY',
   );
   assert.equal(linkedRuntimeCalls, 1, 'cancelled run must not readmit a second hosted init call');
+
+  // 3. Missing slot claim also refuses retry (fail closed).
+  linkedRuntimeCalls = 0;
+  linkedRuntimeErrorQueue = [
+    new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', { admitted: false }),
+  ];
+  await assert.rejects(
+    initializeHostedTaskOnSlot(
+      fixtureSlot(root),
+      path.join(root, 'gateway'),
+      {
+        binding: 'static',
+        template,
+        task: {
+          taskDir,
+          flow: 'dev',
+          platform: 'cli',
+          task: { title: 'Retry missing claim', sourceKind: 'text' },
+          handoff: { surface: 'farmslot', project: 'fixture', attemptId: 'retry-unclaimed' },
+        },
+      },
+      activeRun,
+      {
+        deferSidecars: true,
+        retryDelaysMs: [5, 5],
+        readRun: () => activeRun,
+        readSlot: async () => null,
+      },
+    ),
+    (error: unknown) => error instanceof NodeLinkFailure && error.code === 'CAPACITY',
+  );
+  assert.equal(
+    linkedRuntimeCalls,
+    1,
+    'missing slot claim must not readmit a second hosted init call',
+  );
 });

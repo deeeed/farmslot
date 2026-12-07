@@ -40,7 +40,7 @@ import {
   slotReadFile,
   slotWriteFiles,
 } from '../core/slot-io.js';
-import { readSlotRow } from '../core/state.js';
+import { ownsRunTaskWrite, readSlotRow } from '../core/state.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
@@ -83,6 +83,7 @@ async function hostedTaskRuntime(
   action: TaskRuntimeRequest['action'],
   taskPath: string,
   run?: Run,
+  assertAdmitted?: () => Promise<void>,
 ) {
   assertCleanupCurrent();
   if (run?.skillsSourceOverride) {
@@ -128,6 +129,7 @@ async function hostedTaskRuntime(
       action === 'init' ? ['internal', 'task-init', taskPath] : ['task', 'verify', taskPath],
       supportDir,
     );
+    await assertAdmitted?.();
     return execOnSlot(slot, command, {
       timeout: TASK_RUNTIME_TIMEOUT_MS[action],
       maxBuffer: 8 * 1024 * 1024,
@@ -139,6 +141,7 @@ async function hostedTaskRuntime(
     const { verifyExecutionSources } = await import('../sources/runtime.js');
     await verifyExecutionSources(slot.machine, sources.execution ?? sources.materialization);
   }
+  await assertAdmitted?.();
   const request: TaskRuntimeRequest = {
     action,
     taskPath,
@@ -256,15 +259,15 @@ async function isHostedInitRetryStillAdmitted(
   run: Run | undefined,
   initialGeneration: number,
   readRun: (id: string) => Run | undefined,
+  readSlot: typeof readSlotRow,
 ): Promise<boolean> {
   if (isGatewayShuttingDown() || cleanupSignal()?.aborted) return false;
   if (!run) return true;
   const latest = readRun(run.id);
   if (runSupersededSince(latest, initialGeneration)) return false;
   if (run.slotId && latest?.slotId !== run.slotId) return false;
-  const row = await readSlotRow(slot.slotId);
-  if (row?.current_run_id && row.current_run_id !== run.id) return false;
-  return true;
+  const row = await readSlot(slot.slotId);
+  return ownsRunTaskWrite(row, run.id);
 }
 
 async function sleepHostedInitRetry(
@@ -284,7 +287,8 @@ async function sleepHostedInitRetry(
  * Retry `hostedTaskRuntime('init', ...)` in place on confirmed pre-admission
  * capacity or pending bundle-delivery errors so post-branch-setup PREPARE does
  * not have to re-run branch setup. Revalidates run generation and slot claim
- * before every readmission so cancelled or superseded runs never re-submit.
+ * (including handoff reservations via `ownsRunTaskWrite`) before every backoff
+ * wakeup and right before runtime command admission.
  */
 async function hostedTaskInitWithRetry(
   slot: SlotVars,
@@ -293,16 +297,32 @@ async function hostedTaskInitWithRetry(
   options?: {
     retryDelaysMs?: readonly number[];
     readRun?: (id: string) => Run | undefined;
+    readSlot?: typeof readSlotRow;
   },
 ) {
   const retryDelaysMs = options?.retryDelaysMs ?? HOSTED_TASK_INIT_RETRY_DELAYS_MS;
   const readRun = options?.readRun ?? getRun;
+  const readSlot = options?.readSlot ?? readSlotRow;
   const initialGeneration = run?.engineState?.generation ?? 0;
-  const checkAdmitted = () => isHostedInitRetryStillAdmitted(slot, run, initialGeneration, readRun);
+  const checkAdmitted = () =>
+    isHostedInitRetryStillAdmitted(slot, run, initialGeneration, readRun, readSlot);
+  const assertAdmittedForRetry = async () => {
+    if (!(await checkAdmitted())) {
+      throw new Error(
+        `Hosted task initialization aborted: run ${run?.id ?? 'unknown'} is no longer admitted on ${slot.slotId}`,
+      );
+    }
+  };
   let attempt = 0;
   for (;;) {
     try {
-      const result = await hostedTaskRuntime(slot, 'init', requestPath, run);
+      const result = await hostedTaskRuntime(
+        slot,
+        'init',
+        requestPath,
+        run,
+        attempt > 0 ? assertAdmittedForRetry : undefined,
+      );
       if (
         result.exitCode !== 0 &&
         pendingDeliveryErrorOf(result) &&
@@ -333,6 +353,7 @@ export async function initializeHostedTaskOnSlot(
     deferSidecars?: boolean;
     retryDelaysMs?: readonly number[];
     readRun?: (id: string) => Run | undefined;
+    readSlot?: typeof readSlotRow;
   },
 ): Promise<ExecutionTemplateReference> {
   const requestPath = path.posix.join(input.task.taskDir, `.task-init-${randomUUID()}.json`);

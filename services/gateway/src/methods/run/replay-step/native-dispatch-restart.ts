@@ -193,9 +193,14 @@ export async function restartNativeWorkersForReplay(
   assertNativeReplayCurrent: () => void,
   machineTransitionHeld: boolean,
 ): Promise<void> {
-  assertConfirmedStoppedBindingCurrent(runId, confirmedStoppedBinding);
   const { restartNativeWorkerContexts } = await import('../../../runners/native/worker-restart.js');
-  await restartNativeWorkerContexts(runId, assertNativeReplayCurrent, { machineTransitionHeld });
+  const assertBindingAndReplayCurrent = () => {
+    assertNativeReplayCurrent();
+    assertConfirmedStoppedBindingCurrent(runId, confirmedStoppedBinding);
+  };
+  await restartNativeWorkerContexts(runId, assertBindingAndReplayCurrent, {
+    machineTransitionHeld,
+  });
   assertNativeReplayCurrent();
 }
 
