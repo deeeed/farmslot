@@ -1,0 +1,1 @@
+- Populate bounded queued prompt previews (up to 4 KiB UTF-8 with `textTruncated`) and `attachmentCount` on standalone native session command receipts (`readSession` and `updateConversation`) strictly while actively queued and unsubmitted, omit them once submitted/completed/failed/cancelled, and keep passive `commandStatus` observations stripped of prompt text.

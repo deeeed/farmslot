@@ -8,6 +8,7 @@ import {
 import { NativeConversationJournal } from '../conversation.js';
 import { nativeRunnerDefinitions as adapters } from '../registry.js';
 
+import { toPublicCommandReceipt } from './command-receipts.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
 export function snapshotSession(
@@ -105,10 +106,7 @@ export function updateConversation(
           events: [],
           cursor: record.events.length,
           hasMore: false,
-          commands: Array.from(
-            record.commands.recentValues(),
-            ({ text: _text, leaseId: _lease, ...receipt }) => receipt,
-          ),
+          commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
           pendingRequests: [...record.pendingRequests.values()],
         };
     page.session = snapshotSession({ info: page.session });

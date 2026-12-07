@@ -14,6 +14,7 @@ import type { useNativeConversationController } from '../use-native-conversation
 import { NativeAttachmentPreviewStrip } from './NativeAttachmentBar';
 import { ComposerCaptureErrorBanner, ComposerInputRow } from './NativeComposerControls';
 import { NativeLiveActivityPill } from './NativeLiveActivityPill';
+import { NativeQueuedFollowUpsStrip } from './NativeQueuedFollowUpsStrip';
 import { NativeQuickSteerBar } from './NativeQuickSteerBar';
 import { NativeSlashCommandBar } from './NativeSlashCommandBar';
 import { NativeVoiceDictationBar } from './NativeVoiceDictationBar';
@@ -96,6 +97,13 @@ function ComposerStatusBanners({
           ) : null}
         </View>
       ) : null}
+      <NativeQueuedFollowUpsStrip
+        items={vm.queuedFollowUps ?? []}
+        disabled={!vm.writable || vm.busy}
+        hideLocalPending={vm.pendingText !== undefined}
+        onSteer={vm.canStop ? composerState.handleStop : undefined}
+        onCancel={composerState.handleCancelQueued}
+      />
       {composerState.composer.showInterruptUnavailableNote ? (
         <Text testID="companion-native-interrupt-unavailable" style={styles.composerNote}>
           Interruption unavailable for this session.

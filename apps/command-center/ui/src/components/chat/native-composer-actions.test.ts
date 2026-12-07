@@ -351,3 +351,121 @@ test('resolveNativeQueuedFollowUps waits for host queued receipts and preserves 
   assert.doesNotMatch(workerMarkup, />\s*Edit\s*</);
   assert.match(workerMarkup, />\s*Cancel\s*</);
 });
+
+test('renderQueuedFollowUpsStrip renders expandable details for remote receipt text, Other client badge, attachment pill, truncation notice, and legacy fallback', () => {
+  const session = makeSession({ state: 'running' });
+  const items = resolveNativeQueuedFollowUps({
+    session,
+    receipts: [
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-remote-rich',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        text: 'Inspect flaky checkout test\nSecond line with full context',
+        textTruncated: true,
+        attachmentCount: 2,
+      },
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-remote-att-only',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+        attachmentCount: 1,
+      },
+      {
+        generation: 'gen-1',
+        commandId: 'cmd-remote-legacy',
+        state: 'pending',
+        submitted: false,
+        accepted: false,
+        queued: true,
+      },
+    ],
+    events: [],
+  });
+
+  assert.equal(items.length, 3);
+  assert.equal(items[0]?.text, 'Inspect flaky checkout test\nSecond line with full context');
+  assert.equal(items[0]?.textTruncated, true);
+  assert.equal(items[0]?.attachmentCount, 2);
+  assert.equal(items[1]?.text, undefined);
+  assert.equal(items[1]?.attachmentCount, 1);
+  assert.equal(items[2]?.text, undefined);
+  assert.equal(items[2]?.attachmentCount, 0);
+
+  const steered: string[] = [];
+  const cancelled: string[] = [];
+  const template = renderQueuedFollowUpsStrip({
+    items,
+    disabled: false,
+    onSteer: (item) => steered.push(item.commandId),
+    onCancel: (item) => cancelled.push(item.commandId),
+  });
+  const markup = litText(template);
+
+  // Remote receipt with text renders expandable <details>, Other client chip, attachment pill, full text, and truncation caption.
+  assert.match(
+    markup,
+    /<details[^>]*class="queued-details"[^>]*data-testid="native-queued-details"/,
+  );
+  assert.match(markup, /data-testid="native-queued-origin"[^>]*>Other client</);
+  assert.match(markup, /Inspect flaky checkout test/);
+  assert.match(markup, /data-testid="native-queued-attachments"[^>]*>2 attachments</);
+  assert.match(
+    markup,
+    /data-testid="native-queued-full-text"[^>]*>\n?Inspect flaky checkout test\nSecond line with full context<\/pre/,
+  );
+  assert.match(
+    markup,
+    /data-testid="native-queued-truncated"[^>]*>[\s\S]*Queued prompt preview truncated at 4 KiB\./,
+  );
+
+  // Remote attachment-only receipt renders attachment summary + Other client badge without empty details.
+  assert.match(markup, /1 attachment queued/);
+
+  // Legacy remote receipt without text keeps fallback label and helpful host-upgrade tooltip.
+  assert.match(
+    markup,
+    /title="?Queued from another client; prompt preview requires an updated host\."?[\s\S]*?>Queued follow-up from another client</,
+  );
+
+  // Clicking Steer or Cancel inside <summary> stops propagation and prevents toggling <details>.
+  const collectClickHandlers = (value: unknown, out: Array<(event: Event) => void> = []) => {
+    if (!value || typeof value !== 'object') return out;
+    if (Array.isArray(value)) {
+      for (const entry of value) collectClickHandlers(entry, out);
+      return out;
+    }
+    if ('values' in value && Array.isArray((value as { values: unknown[] }).values)) {
+      for (const entry of (value as { values: unknown[] }).values) {
+        if (typeof entry === 'function') out.push(entry as (event: Event) => void);
+        else collectClickHandlers(entry, out);
+      }
+    }
+    return out;
+  };
+  const handlers = collectClickHandlers(template);
+  // First item has both Steer and Cancel inside <summary>.
+  assert.ok(handlers.length >= 2);
+  let prevented = 0;
+  let stopped = 0;
+  const fakeEvent = {
+    preventDefault: () => {
+      prevented += 1;
+    },
+    stopPropagation: () => {
+      stopped += 1;
+    },
+  } as unknown as Event;
+  handlers[0]!(fakeEvent);
+  handlers[1]!(fakeEvent);
+  assert.equal(prevented, 2);
+  assert.equal(stopped, 2);
+  assert.deepEqual(steered, ['cmd-remote-rich']);
+  assert.deepEqual(cancelled, ['cmd-remote-rich']);
+});

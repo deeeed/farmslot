@@ -260,6 +260,23 @@ export interface UseNativeConversationActionsInput {
   setError: (value: string) => void;
 }
 
+function runCancelQueued(ctx: ActionExecutionContext, commandId: string) {
+  return ctx.mutate(async () => {
+    const queued = ctx.streaming.snapshot?.commands.find((item) => item.commandId === commandId);
+    const isLocal = ctx.drafts.pendingRef.current?.commandId === commandId;
+    if (
+      (!ctx.streaming.session?.workerManaged || isLocal) &&
+      nativeMessageCancelable(ctx.streaming.session, queued)
+    ) {
+      await ctx.conn.client!.request(
+        Methods.NATIVE_SESSION_CANCEL,
+        { ...ctx.target, commandId },
+        30_000,
+      );
+    }
+  });
+}
+
 export function useNativeConversationActions(input: UseNativeConversationActionsInput) {
   const {
     conn,
@@ -333,21 +350,14 @@ export function useNativeConversationActions(input: UseNativeConversationActions
   const respond = (requestId: string, response: NativeSessionResponse) =>
     runSessionRespond(ctx, requestId, response);
 
-  /** Edit: the host removes the queued message, and reconciling its receipt restores the text. */
-  const edit = () =>
-    mutate(async () => {
-      const command = drafts.pendingRef.current;
-      const queued = streaming.snapshot?.commands.find(
-        (item) => item.commandId === command?.commandId,
-      );
-      if (command && nativeMessageCancelable(streaming.session, queued)) {
-        await conn.client!.request(
-          Methods.NATIVE_SESSION_CANCEL,
-          { ...streaming.target, commandId: command.commandId },
-          30_000,
-        );
-      }
-    });
+  /** Removes a queued message from the host; reconciling its receipt restores local draft text. */
+  const cancelQueued = (commandId: string) => runCancelQueued(ctx, commandId);
+
+  /** Edit: the host removes the local queued message, and reconciling its receipt restores the text. */
+  const edit = () => {
+    const command = drafts.pendingRef.current;
+    return command ? runCancelQueued(ctx, command.commandId) : Promise.resolve();
+  };
 
   const stop = () =>
     mutate(async () => {
@@ -372,6 +382,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     sendTextRef,
     retry,
     edit,
+    cancelQueued,
     respond,
     stop,
   };
