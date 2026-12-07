@@ -2741,3 +2741,118 @@ test('NativeSessionView renders pinned opening prompt, triggers legacy fallback,
   assert.match(rendered, /Instructions \(2\)/);
   assert.equal(fallbackCalls, 1, 'must not trigger fallback once openingPrompt is present');
 });
+
+test('compact embedded worker layout hides duplicate run/identity bars, keeps Saved journal and Session details in compact bar, and slims composer', async () => {
+  const session: NativeSessionInfo = {
+    id: 'worker-compact-sess',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'pi',
+    model: 'deepseek-v4',
+    nativeSessionId: 'native-worker-compact-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'node-a',
+    accountContextId: 'acct-1',
+    cwd: '/tmp/workspace/repo',
+    executable: '/usr/local/bin/pi',
+    version: '2.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'running',
+    instructions: {
+      sources: ['AGENTS.md'],
+      systemPrompt: 'Keep changes minimal.',
+    },
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const view = new NativeSessionView();
+  view.compact = true;
+  view.worker = {
+    runId: 'run-embed-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', session.id);
+  Reflect.set(view, 'selectedNodeId', session.executionNodeId);
+  Reflect.set(view, 'session', session);
+  Reflect.set(view, 'linkedRun', {
+    id: 'run-embed-1',
+    status: 'fixing',
+    ticketOrPr: 'ISSUE-42',
+    steps: [{ name: 'review', status: 'running' }],
+    decisions: [],
+    metrics: { nudgeCount: 0 },
+  });
+  Reflect.set(view, 'historyObservation', {
+    status: 'ready',
+    observedAt: Date.now(),
+    data: {
+      session,
+      events: [],
+      cursor: 50,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      historyBefore: 20,
+      truncated: true,
+      retainedBytes: 128,
+      historyRead: { pageReadCount: 0, pageAfters: [] },
+    },
+  });
+  Object.defineProperty(view, 'workspaceAllowed', { value: true, configurable: true });
+
+  const markup = litText(view.render());
+  assert.match(markup, /data-testid="native-compact-worker-bar"/);
+  assert.match(markup, /data-testid="native-read-saved-output"/);
+  assert.match(markup, /Saved journal/);
+  assert.match(markup, /data-testid="native-session-details"/);
+  assert.match(markup, /data-testid="native-session-details-toggle"/);
+  assert.match(markup, /data-testid="native-session-details-popover"/);
+  assert.match(markup, /\/tmp\/workspace\/repo/);
+  assert.match(markup, /data-testid="native-session-instructions"/);
+  assert.doesNotMatch(markup, /native-run-progress-strip/);
+  assert.doesNotMatch(markup, /<div class="identity">/);
+  assert.doesNotMatch(markup, /<div class="native-history-notice"/);
+  assert.match(markup, /class=sr-only>Message</);
+  assert.match(markup, /rows=1/);
+
+  // Connecting a compact worker must still select worker.binding.sessionId rather than empty initialSessionId.
+  const connectView = new NativeSessionView();
+  connectView.compact = true;
+  connectView.worker = view.worker;
+  connectView.fixture = {
+    catalog: async () => ({ runners: [], workspaces: [], profiles: [], contexts: [] }),
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+  };
+  await Reflect.get(connectView, 'connect').call(connectView);
+  assert.equal(Reflect.get(connectView, 'selectedId'), session.id);
+  assert.equal(Reflect.get(connectView, 'selectedNodeId'), session.executionNodeId);
+});

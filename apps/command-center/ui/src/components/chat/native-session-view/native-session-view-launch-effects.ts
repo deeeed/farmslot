@@ -163,9 +163,17 @@ export function handleOpenFile(
 }
 
 function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEvent): boolean {
-  if (!host.isConnected || host.hidden || host.compact) return false;
+  if (!host.isConnected || host.hidden) return false;
   const composedTarget =
     typeof event.composedPath === 'function' ? event.composedPath()[0] : event.target;
+  if (host.compact) {
+    return Boolean(
+      host.worker &&
+      typeof Node !== 'undefined' &&
+      composedTarget instanceof Node &&
+      (host.contains(composedTarget) || host.renderRoot?.contains(composedTarget)),
+    );
+  }
   if (typeof Node !== 'undefined' && composedTarget instanceof Node) {
     if (host.contains(composedTarget) || host.renderRoot?.contains(composedTarget)) return true;
     if (

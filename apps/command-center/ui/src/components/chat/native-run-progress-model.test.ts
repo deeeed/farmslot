@@ -519,6 +519,18 @@ test('NativeSessionView observes cached run/progress, retires stale checklists o
       'cached checklist from the prior attempt must be withheld after attempt transition',
     );
 
+    // Compact embedded worker stops observation and suppresses the duplicate run strip.
+    view.compact = true;
+    Reflect.get(view, 'syncRunProgressObservation').call(view);
+    assert.equal(Reflect.get(view, 'linkedRun'), undefined);
+    assert.equal(Reflect.get(view, 'runStop'), undefined);
+    assert.doesNotMatch(
+      litText(Reflect.get(view, 'render').call(view)),
+      /native-run-progress-strip/,
+    );
+    view.compact = false;
+    Reflect.get(view, 'syncRunProgressObservation').call(view);
+
     // Non-farm access stops observation and hides strip.
     mockedWorkspaceAccess = 'native';
     Reflect.get(view, 'syncRunProgressObservation').call(view);

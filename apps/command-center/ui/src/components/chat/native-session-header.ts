@@ -1,4 +1,4 @@
-import { html, nothing } from 'lit';
+import { html, nothing, type TemplateResult } from 'lit';
 
 import type { NativeSessionInfo, NativeSessionLivenessSummary } from '@farmslot/protocol';
 import type {
@@ -52,6 +52,7 @@ export function nativeSessionFilterPills(
 }
 
 interface NativeSessionHeaderContext {
+  compact?: boolean;
   worker?: NativeWorkerViewTarget;
   fixedTarget?: boolean;
   copilotTarget?: NativeSessionCopilotTarget;
@@ -91,6 +92,9 @@ interface NativeSessionHeaderContext {
   contextPopoverOpen?: boolean;
   onToggleContextPopover?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  omissionNotice?: string;
+  onReadSavedOutput?: () => void;
+  detailsPopover?: TemplateResult | typeof nothing;
 }
 
 function renderSessionOption(ctx: NativeSessionHeaderContext, item: NativeSessionInfo) {
@@ -204,6 +208,129 @@ function renderHeaderTargetControls(
       : nothing}`;
 }
 
+function shouldShowCompactReadStatus(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+): boolean {
+  const runningWork = Boolean(session?.state === 'running' && ctx.work);
+  const needsAttention =
+    !ctx.connected ||
+    Boolean(ctx.readError) ||
+    !ctx.caughtUp ||
+    Boolean(ctx.unavailableSince) ||
+    ctx.historyObservation?.status === 'stale' ||
+    Boolean(ctx.unsupported) ||
+    Boolean(ctx.refreshingHistory) ||
+    ctx.taskHistory;
+  return runningWork || needsAttention;
+}
+
+function renderSavedJournalButton(ctx: NativeSessionHeaderContext) {
+  if (!ctx.omissionNotice || !ctx.onReadSavedOutput) return nothing;
+  return html`<button
+    type="button"
+    class="saved-journal-pill"
+    data-testid="native-read-saved-output"
+    title=${ctx.omissionNotice}
+    aria-label=${`${ctx.omissionNotice} Read saved output`}
+    @click=${ctx.onReadSavedOutput}
+  >
+    ${ctx.compact ? 'Saved journal' : 'Read saved output'}
+  </button>`;
+}
+
+function renderHeaderUtilityButtons(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+) {
+  const filesLabel = ctx.workspace ? 'Conversation' : ctx.compact ? 'Files' : 'Files / Changes';
+  return html`${session && ctx.workspaceAllowed
+      ? html`<button
+          aria-pressed=${ctx.workspace}
+          data-testid="native-workspace-toggle"
+          title="Toggle split Files / Changes drawer (⌘⇧D)"
+          @click=${ctx.toggleWorkspace}
+        >
+          ${filesLabel}${ctx.requestCount ? ` · ${ctx.requestCount} waiting` : ''}
+          ${ctx.compact
+            ? nothing
+            : html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`}
+        </button>`
+      : nothing}
+    ${ctx.onCycleDisplayMode && ctx.displayMode
+      ? html`<button
+          type="button"
+          class="display-mode-pill"
+          data-mode=${ctx.displayMode}
+          data-testid="native-display-mode-toggle"
+          aria-label=${`Display mode: ${nativeDisplayModeLabel(ctx.displayMode)}. Click to cycle.`}
+          title=${`${nativeDisplayModeLabel(ctx.displayMode)} mode: ${nativeDisplayModeDescription(ctx.displayMode)}`}
+          @click=${ctx.onCycleDisplayMode}
+        >
+          <span class="display-mode-dot" aria-hidden="true"></span>
+          ${nativeDisplayModeLabel(ctx.displayMode)}
+        </button>`
+      : nothing}
+    ${session && (ctx.artifactCount ?? 0) > 0 && ctx.onToggleArtifacts
+      ? html`<button
+          type="button"
+          class="artifacts-badge"
+          aria-pressed=${ctx.artifactsOpen ? 'true' : 'false'}
+          data-testid="native-artifacts-toggle"
+          title=${ctx.workspaceAllowed
+            ? 'Toggle conversation artifacts drawer'
+            : 'Toggle conversation artifacts drawer (⌘⇧D)'}
+          @click=${ctx.onToggleArtifacts}
+        >
+          ${`Artifacts (${ctx.artifactCount})`}
+          ${!ctx.workspaceAllowed && !ctx.compact
+            ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
+            : nothing}
+        </button>`
+      : nothing}
+    ${session && ctx.contextFill && ctx.onToggleContextPopover
+      ? renderContextFillPill({
+          metrics: ctx.contextFill,
+          open: Boolean(ctx.contextPopoverOpen),
+          onToggle: ctx.onToggleContextPopover,
+        })
+      : nothing}
+    <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
+      ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+    </button>`;
+}
+
+function renderCompactWorkerHeader(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+  status: NativeReadStatusRowContext,
+) {
+  return html`
+    <div class="bar bar--compact-worker" data-testid="native-compact-worker-bar">
+      <div class="bar-group bar-group--left">
+        <strong class="worker-role-chip" data-testid="native-worker-label"
+          >${ctx.worker!.label}</strong
+        >
+        ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
+          ? html`<native-session-liveness-pill
+              .sessionState=${session.state}
+              .summary=${ctx.livenessSummary}
+              .active=${ctx.connected && ctx.caughtUp}
+            ></native-session-liveness-pill>`
+          : nothing}
+        ${shouldShowCompactReadStatus(ctx, session)
+          ? html`<native-read-status class="inline-status" .context=${status}></native-read-status>`
+          : nothing}
+      </div>
+      <div class="bar-group bar-group--right">
+        ${renderSavedJournalButton(ctx)}
+        <a class="bar-link" href=${`#run/${ctx.worker!.runId}`}>Task controls</a>
+        ${ctx.detailsPopover ?? nothing} ${renderHeaderUtilityButtons(ctx, session)}
+      </div>
+    </div>
+  `;
+}
+
 export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
   const session = ctx.session;
   const status: NativeReadStatusRowContext = {
@@ -211,6 +338,9 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
     selected: Boolean(ctx.selectedId),
     sessionState: session?.state,
   };
+  if (ctx.compact && ctx.worker) {
+    return renderCompactWorkerHeader(ctx, session, status);
+  }
   const pinLabel =
     session && !ctx.worker
       ? defaultNativeSessionPinLabel(
@@ -237,60 +367,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
             .label=${pinLabel}
           ></workspace-pin>`
         : nothing}
-      ${session && ctx.workspaceAllowed
-        ? html`<button
-            aria-pressed=${ctx.workspace}
-            data-testid="native-workspace-toggle"
-            title="Toggle split Files / Changes drawer (⌘⇧D)"
-            @click=${ctx.toggleWorkspace}
-          >
-            ${ctx.workspace ? 'Conversation' : 'Files / Changes'}${ctx.requestCount
-              ? ` · ${ctx.requestCount} waiting`
-              : ''}
-            <kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>
-          </button>`
-        : nothing}
-      ${ctx.onCycleDisplayMode && ctx.displayMode
-        ? html`<button
-            type="button"
-            class="display-mode-pill"
-            data-mode=${ctx.displayMode}
-            data-testid="native-display-mode-toggle"
-            aria-label=${`Display mode: ${nativeDisplayModeLabel(ctx.displayMode)}. Click to cycle.`}
-            title=${`${nativeDisplayModeLabel(ctx.displayMode)} mode: ${nativeDisplayModeDescription(ctx.displayMode)}`}
-            @click=${ctx.onCycleDisplayMode}
-          >
-            <span class="display-mode-dot" aria-hidden="true"></span>
-            ${nativeDisplayModeLabel(ctx.displayMode)}
-          </button>`
-        : nothing}
-      ${session && (ctx.artifactCount ?? 0) > 0 && ctx.onToggleArtifacts
-        ? html`<button
-            type="button"
-            class="artifacts-badge"
-            aria-pressed=${ctx.artifactsOpen ? 'true' : 'false'}
-            data-testid="native-artifacts-toggle"
-            title=${ctx.workspaceAllowed
-              ? 'Toggle conversation artifacts drawer'
-              : 'Toggle conversation artifacts drawer (⌘⇧D)'}
-            @click=${ctx.onToggleArtifacts}
-          >
-            ${`Artifacts (${ctx.artifactCount})`}
-            ${!ctx.workspaceAllowed
-              ? html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`
-              : nothing}
-          </button>`
-        : nothing}
-      ${session && ctx.contextFill && ctx.onToggleContextPopover
-        ? renderContextFillPill({
-            metrics: ctx.contextFill,
-            open: Boolean(ctx.contextPopoverOpen),
-            onToggle: ctx.onToggleContextPopover,
-          })
-        : nothing}
-      <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
-        ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-      </button>
+      ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
     </div>
     <native-read-status .context=${status}></native-read-status>
   `;

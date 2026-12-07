@@ -147,20 +147,40 @@ function handleComposerKeydown(
   }
 }
 
+function syncCompactTextareaHeight(el: HTMLTextAreaElement): void {
+  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+    if (CSS.supports('field-sizing', 'content')) return;
+  }
+  if (!el.value) {
+    el.style.height = '';
+    return;
+  }
+  el.style.height = 'auto';
+  if (el.scrollHeight > 0) {
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }
+}
+
 function renderComposerTextarea(
   host: NativeSessionViewState,
   composerState: CommandCenterComposerState,
   slashMatches: readonly NativeSlashCommandSpec[],
 ) {
   return html`<label
-    >Message<textarea
+    class=${host.compact ? 'composer-field composer-field--compact' : 'composer-field'}
+    ><span class=${host.compact ? 'sr-only' : 'composer-label'}>Message</span
+    ><textarea
       data-testid="native-message"
       ?disabled=${!host.inputAllowed}
+      aria-label="Message"
+      rows=${host.compact ? 1 : 3}
       placeholder=${composerState.placeholder}
       .value=${host.draft}
       @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}
       @input=${(e: Event) => {
-        host.draft = (e.target as HTMLTextAreaElement).value;
+        const textarea = e.target as HTMLTextAreaElement;
+        host.draft = textarea.value;
+        if (host.compact) syncCompactTextareaHeight(textarea);
         host.slashActiveIndex = 0;
         if (host.draft !== host.slashDismissedDraft) host.slashDismissedDraft = '';
         if (host.slashNotice) host.slashNotice = '';

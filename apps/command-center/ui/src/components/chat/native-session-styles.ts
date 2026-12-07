@@ -98,10 +98,28 @@ export const nativeSessionStyles = css`
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
+    gap: 6px;
+    padding: 5px 10px;
     background: ${unsafeCSS(colors.bgSurface)};
     border-bottom: 1px solid #262640;
+  }
+  .saved-journal-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    background: rgba(99, 102, 241, 0.1);
+    color: ${unsafeCSS(colors.accentHover)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .saved-journal-pill:hover:not(:disabled) {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: rgba(99, 102, 241, 0.2);
+    color: ${unsafeCSS(colors.textPrimary)};
   }
   .bar a,
   .bar a:visited {
@@ -129,17 +147,17 @@ export const nativeSessionStyles = css`
   }
   native-read-status {
     display: block;
-    flex: 0 0 56px;
-    min-height: 56px;
+    flex: 0 0 auto;
+    min-height: 0;
   }
   .native-read-status {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex: 0 0 56px;
-    height: 56px;
-    padding: 2px 10px;
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 4px 10px;
     border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
   }
   .native-read-status-text {
@@ -155,15 +173,16 @@ export const nativeSessionStyles = css`
   }
   .native-read-status-text > .meta {
     white-space: normal;
-    line-height: 16px;
+    line-height: 15px;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    max-height: 32px;
+    max-height: 30px;
     overflow: hidden;
   }
   .native-read-status button {
-    min-height: 44px;
+    min-height: 30px;
+    padding: 4px 10px;
     flex-shrink: 0;
   }
   .native-read-status[data-state='unavailable'] .status {
@@ -175,10 +194,12 @@ export const nativeSessionStyles = css`
     overflow-wrap: anywhere;
   }
   .identity {
-    padding: 6px 10px;
+    padding: 4px 10px;
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid #1e1e36;
   }
   .status {
     color: ${unsafeCSS(colors.statusWarn)};
@@ -235,10 +256,11 @@ export const nativeSessionStyles = css`
     border-left: 1px solid ${unsafeCSS(colors.bgCardHover)};
   }
   .timeline {
+    --timeline-pad: 12px;
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 12px;
+    padding: var(--timeline-pad);
   }
   /* Zero-height anchor at the bottom of the visible timeline: the jump control never moves content. */
   .jump-anchor {
@@ -361,11 +383,11 @@ export const nativeSessionStyles = css`
     flex-shrink: 0;
     max-height: 70%;
     overflow-y: auto;
-    padding: 10px;
+    padding: 8px 10px;
     border-top: 1px solid ${unsafeCSS(colors.bgCardHover)};
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
   /* A crowded composer scrolls as a whole. Squeezing a child would hide pending approvals inside
      their own scroll box (a scroll container's automatic minimum height is zero). */
@@ -593,10 +615,16 @@ export const nativeSessionStyles = css`
     }
   }
   .launch-error {
-    height: 56px;
+    height: auto;
+    max-height: 72px;
     flex-shrink: 0;
     overflow: auto;
     box-sizing: border-box;
+  }
+  .launch-error:empty {
+    height: 0;
+    padding: 0;
+    overflow: hidden;
   }
   /* Collapsible live thinking drawer */
   article.thinking {
@@ -1049,100 +1077,6 @@ export const nativeSessionStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     font-size: 11px;
     flex-shrink: 0;
-  }
-  /* Compact inline mode for split-view panes inside #sessions */
-  :host([compact]) {
-    font-size: ${unsafeCSS(fonts.sizeXs)};
-  }
-  :host([compact]) native-read-status {
-    flex: 0 0 auto;
-    min-height: 0;
-  }
-  :host([compact]) .native-read-status {
-    flex: 0 0 auto;
-    height: auto;
-    min-height: 28px;
-    padding: 4px 8px;
-  }
-  :host([compact]) .native-read-status button {
-    min-height: 26px;
-    padding: 2px 8px;
-    font-size: 11px;
-  }
-  :host([compact]) .launch-error {
-    height: auto;
-    max-height: 44px;
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-  :host([compact]) .timeline {
-    padding: 8px;
-  }
-  :host([compact]) article {
-    margin: 0 0 8px;
-  }
-  :host([compact]) article.user {
-    margin-left: 8%;
-    padding: 6px 8px;
-  }
-  :host([compact]) .composer {
-    padding: 6px 8px;
-    gap: 5px;
-    max-height: 48%;
-  }
-  :host([compact]) .composer label {
-    gap: 3px;
-    font-size: 11px;
-  }
-  :host([compact]) .composer textarea {
-    min-height: 38px;
-    max-height: 92px;
-    padding: 5px 8px;
-  }
-  :host([compact]) .actions {
-    gap: 5px;
-  }
-  :host([compact]) .actions button {
-    padding: 3px 8px;
-    font-size: 11px;
-  }
-  :host([compact]) .work-toggle,
-  :host([compact]) .message-toggle,
-  :host([compact]) .turn-file {
-    min-height: 28px;
-  }
-  :host([compact]) .layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  :host([compact]) .layout.workspace-visible .conversation {
-    display: none;
-  }
-  :host([compact]) .compact-workspace-pane {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    min-width: 0;
-    flex: 1;
-  }
-  :host([compact]) .compact-workspace-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 8px;
-    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    background: ${unsafeCSS(colors.bgSurface)};
-    font-size: 11px;
-    flex-shrink: 0;
-  }
-  :host([compact]) .compact-workspace-bar button {
-    padding: 2px 8px;
-    font-size: 11px;
-  }
-  :host([compact]) .compact-workspace-pane native-workspace {
-    flex: 1;
-    min-height: 0;
-    border-left: 0;
   }
   .display-mode-pill {
     display: inline-flex;

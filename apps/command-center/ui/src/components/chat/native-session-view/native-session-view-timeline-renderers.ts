@@ -341,13 +341,14 @@ function resolveSessionContextFill(
 }
 
 function renderHistoryNotice(host: NativeSessionViewState) {
+  if (!host.compact || host.worker) return nothing;
   const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
-  if (host.compact && !omissionNotice) return nothing;
+  if (!omissionNotice) return nothing;
   return html`<div class="native-history-notice" role="status">
     ${omissionNotice}
-    ${omissionNotice
-      ? html`<button @click=${() => readSavedPage(host)}>Read saved output</button>`
-      : nothing}
+    <button data-testid="native-read-saved-output" @click=${() => readSavedPage(host)}>
+      Read saved output
+    </button>
   </div>`;
 }
 
@@ -357,7 +358,7 @@ function renderHeaderOrCompactStatus(
   session: NativeSessionInfo | undefined,
   readError: string,
 ) {
-  if (!host.compact) return renderNativeSessionHeader(headerContext);
+  if (!host.compact || host.worker) return renderNativeSessionHeader(headerContext);
   const showCompactStatus =
     !host.connected ||
     Boolean(readError) ||

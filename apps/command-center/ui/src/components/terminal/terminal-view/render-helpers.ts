@@ -165,6 +165,7 @@ export function renderTerminalViewContent(host: TerminalViewHost) {
       ? keyed(
           nativeWorkerAttemptKey(host.nativeWorker),
           html`<native-session-view
+            compact
             .worker=${host.nativeWorker}
             style="display:flex;flex:1;min-height:0;overflow:hidden"
           ></native-session-view>`,

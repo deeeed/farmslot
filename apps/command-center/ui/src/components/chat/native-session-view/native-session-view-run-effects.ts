@@ -98,7 +98,9 @@ export function syncTaskProgressObservation(host: NativeSessionViewState): void 
 }
 
 export function syncRunProgressObservation(host: NativeSessionViewState): void {
-  const runId = resolveNativeWorkerRunId(host.worker, { fixedTarget: host.fixedTarget });
+  const runId = host.compact
+    ? undefined
+    : resolveNativeWorkerRunId(host.worker, { fixedTarget: host.fixedTarget });
   const appState = getState();
   const workspaceAccess =
     appState.workspaceAccess && appState.workspaceAccess !== 'none'

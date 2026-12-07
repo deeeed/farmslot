@@ -1,0 +1,272 @@
+import { css, unsafeCSS } from 'lit';
+
+import { colors, fonts } from '../../styles/theme-tokens.js';
+
+export const nativeSessionCompactStyles = css`
+  /* Compact inline mode for embedded Slot View & split-view panes */
+  :host([compact]) {
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+  }
+  :host([compact]) .bar--compact-worker {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 34px;
+    padding: 3px 8px;
+    background: ${unsafeCSS(colors.bgSurface)};
+    border-bottom: 1px solid #262640;
+    overflow: visible;
+  }
+  :host([compact]) .bar-group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  :host([compact]) .bar-group--left {
+    flex: 1 1 0;
+    overflow: hidden;
+  }
+  :host([compact]) .bar-group--right {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+  :host([compact]) .worker-role-chip {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(99, 102, 241, 0.34);
+    background: rgba(99, 102, 241, 0.14);
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  :host([compact]) .bar--compact-worker button,
+  :host([compact]) .bar--compact-worker a.bar-link,
+  :host([compact]) .compact-details-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    min-height: 24px;
+    border-radius: 5px;
+    font-size: 11px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  :host([compact]) .bar--compact-worker .display-mode-pill,
+  :host([compact]) .bar--compact-worker .saved-journal-pill,
+  :host([compact]) .bar--compact-worker .artifacts-badge {
+    border-radius: 999px;
+    padding: 2px 8px;
+  }
+  :host([compact]) .bar--compact-worker .session-liveness-pill {
+    padding: 2px 7px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  :host([compact]) .bar--compact-worker native-read-status.inline-status {
+    display: flex;
+    flex: 0 1 280px;
+    min-width: 0;
+    min-height: 0;
+  }
+  :host([compact]) .bar--compact-worker .native-read-status {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 22px;
+    height: auto;
+    padding: 2px 8px;
+    gap: 6px;
+    border: 1px solid rgba(245, 158, 11, 0.32);
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.08);
+  }
+  :host([compact]) .bar--compact-worker .native-read-status[data-state='unavailable'] {
+    border-color: rgba(239, 68, 68, 0.45);
+    background: rgba(239, 68, 68, 0.12);
+  }
+  :host([compact]) .bar--compact-worker .native-read-status-text {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  :host([compact]) .bar--compact-worker .native-read-status-text > span {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+  :host([compact]) .bar--compact-worker .native-read-status[data-state='ready'] .meta {
+    display: none;
+  }
+  :host([compact]) .bar--compact-worker .native-read-status button {
+    min-height: 20px;
+    padding: 1px 6px;
+    font-size: 10px;
+  }
+  .compact-details-menu {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    flex-shrink: 0;
+  }
+  .compact-details-trigger {
+    list-style: none;
+    cursor: pointer;
+    color: ${unsafeCSS(colors.textSecondary)};
+    background: ${unsafeCSS(colors.bgCard)};
+    border: 1px solid #323252;
+    transition:
+      border-color 0.14s ease,
+      background 0.14s ease,
+      color 0.14s ease;
+  }
+  .compact-details-trigger::-webkit-details-marker {
+    display: none;
+  }
+  .compact-details-trigger:hover,
+  .compact-details-menu[open] > .compact-details-trigger {
+    color: ${unsafeCSS(colors.textPrimary)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+    border-color: ${unsafeCSS(colors.accent)};
+  }
+  .compact-details-popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 30;
+    width: min(440px, 85vw);
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #323252;
+    background: ${unsafeCSS(colors.bgCard)};
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .compact-details-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .compact-details-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .compact-details-ids {
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    line-height: 1.45;
+  }
+  :host([compact]) native-read-status {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+  :host([compact]) .native-read-status {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 26px;
+    padding: 3px 8px;
+  }
+  :host([compact]) .native-read-status button {
+    min-height: 24px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .launch-error {
+    height: auto;
+    max-height: 44px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .timeline {
+    --timeline-pad: 8px;
+    padding: var(--timeline-pad);
+  }
+  :host([compact]) article {
+    margin: 0 0 8px;
+  }
+  :host([compact]) article.user {
+    margin-left: 8%;
+    padding: 6px 8px;
+  }
+  :host([compact]) .composer {
+    padding: 5px 8px;
+    gap: 4px;
+    max-height: 45%;
+  }
+  :host([compact]) .composer label {
+    gap: 0;
+    font-size: 11px;
+  }
+  :host([compact]) .composer textarea {
+    field-sizing: content;
+    min-height: 36px;
+    max-height: 120px;
+    padding: 6px 8px;
+    line-height: 1.35;
+  }
+  :host([compact]) .quick-steer-bar {
+    gap: 4px;
+    padding: 0;
+  }
+  :host([compact]) .quick-steer-chip {
+    padding: 2px 7px;
+    font-size: 11px;
+    line-height: 1.3;
+  }
+  :host([compact]) .actions {
+    gap: 4px;
+  }
+  :host([compact]) .actions button {
+    padding: 3px 7px;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+  :host([compact]) .work-toggle,
+  :host([compact]) .message-toggle,
+  :host([compact]) .turn-file {
+    min-height: 28px;
+  }
+  :host([compact]) .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :host([compact]) .layout.workspace-visible .conversation {
+    display: none;
+  }
+  :host([compact]) .compact-workspace-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  :host([compact]) .compact-workspace-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgSurface)};
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  :host([compact]) .compact-workspace-bar button {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  :host([compact]) .compact-workspace-pane native-workspace {
+    flex: 1;
+    min-height: 0;
+    border-left: 0;
+  }
+`;

@@ -79,6 +79,12 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
     host.observeHistory();
     return;
   }
+  if (host.worker) {
+    if (host.compact) host.stopRunProgressObservation();
+    else host.syncRunProgressObservation();
+    host.select(host.worker.binding.sessionId, host.worker.binding.executionNodeId);
+    return;
+  }
   if (host.compact) {
     host.stopRunProgressObservation();
     const targetNode = host.initialExecutionNodeId || 'local';
@@ -90,11 +96,6 @@ export async function connectSessionState(host: NativeSessionViewState): Promise
       return;
     }
     host.observeHistory();
-    return;
-  }
-  if (host.worker) {
-    host.syncRunProgressObservation();
-    host.select(host.worker.binding.sessionId, host.worker.binding.executionNodeId);
     return;
   }
   host.syncRunProgressObservation();
