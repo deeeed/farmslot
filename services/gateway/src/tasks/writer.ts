@@ -59,7 +59,6 @@ import {
   loadSlotVars,
   resolveProjectTaskDirName,
 } from '../core/config.js';
-import { farmNodeCommand } from '../core/farm-node.js';
 import { gitPushTimeoutMs } from '../core/git-push-budget.js';
 import {
   collectPlaceholderTokens,
@@ -68,7 +67,6 @@ import {
 } from '../core/hooks.js';
 import {
   execFileArgv,
-  execOnSlot,
   farmslotRoot,
   getOrchestratorTaskRoot,
   ownsRunTaskWrite,
@@ -81,7 +79,6 @@ import {
   slotReadFile,
   slotWriteFileAtomic,
 } from '../core/slot-io.js';
-import { shellQuote } from '../core/tmux.js';
 import { usesEvalTrialCapsule } from '../evals/trial-policy.js';
 import {
   buildFollowUpScopeContractSection,
@@ -113,7 +110,10 @@ import {
   acceptanceDerivationInstructions,
   initializeAcceptanceRegistration,
 } from './acceptance-registration.js';
-import { agentRuntimeScriptForSlot, farmslotDirectoryForSlot } from './agent-runtime-script.js';
+import {
+  assertAcceptanceContractVersion1,
+  farmslotDirectoryForSlot,
+} from './agent-runtime-script.js';
 import { fetchPRCompletionIntake, originalPRCompletionCriteria } from './completion-intake.js';
 import {
   projectUsesExecutionTemplateCatalog,
@@ -1615,18 +1615,7 @@ export async function writeTaskFile(
         }),
     artifactOnlyReplay: artifactOnlyReplayForRun(run),
   };
-  if (run.acceptanceContractVersion === 1) {
-    const checker = await agentRuntimeScriptForSlot(slotVars, 'acceptance-contract.cjs');
-    const checkCmd = farmNodeCommand(
-      `-e ${shellQuote('process.exit(require(process.argv[1]).ACCEPTANCE_CONTRACT_VERSION === 1 ? 0 : 1)')} ${shellQuote(checker)}`,
-      slotVars,
-    );
-    const capability = await execOnSlot(slotVars, checkCmd, { timeout: 10_000 });
-    if (capability.exitCode !== 0)
-      throw new Error(
-        'PR-completion acceptance requires runtime contract version 1; update the node before dispatch.',
-      );
-  }
+  if (run.acceptanceContractVersion === 1) await assertAcceptanceContractVersion1(slotVars);
   // The node producer imports project tooling from the slot checkout, which prepare
   // has not checked out or installed yet: freeze its input (ADR-068 Amendment 7).
   const input: HostedTaskInput = {

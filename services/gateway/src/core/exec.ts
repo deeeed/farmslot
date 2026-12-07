@@ -58,12 +58,8 @@ export function buildLocalCommandPath(
   };
 
   add(path.join(homeDir, '.asdf', 'shims'));
-  for (const dir of (basePath ?? '').split(path.delimiter)) {
-    add(dir);
-  }
-  for (const dir of androidPlatformToolsDirs(env, homeDir)) {
-    add(dir);
-  }
+  for (const dir of (basePath ?? '').split(path.delimiter)) add(dir);
+  for (const dir of androidPlatformToolsDirs(env, homeDir)) add(dir);
   return entries.join(path.delimiter);
 }
 
