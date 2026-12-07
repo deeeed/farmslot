@@ -1,0 +1,1 @@
+- Default ephemeral gateway chokidar file watchers to stat-polling on macOS to prevent libuv `uv__fsevents_close` event-loop deadlocks during run teardown.
