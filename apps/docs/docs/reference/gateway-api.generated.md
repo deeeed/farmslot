@@ -387,6 +387,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `slot.autoRefresh`                      | slot             | bounded-write | —                                  | —                                  | Slot AutoRefresh gateway method.                      |
 | `slot.captureScreenshot`                | slot             | bounded-write | —                                  | —                                  | Slot CaptureScreenshot gateway method.                |
 | `slot.check`                            | slot             | bounded-write | `SlotCheckParams`                  | `SlotCheckResult`                  | Slot Check gateway method.                            |
+| `slot.claimManual`                      | slot             | bounded-write | —                                  | —                                  | Slot ClaimManual gateway method.                      |
 | `slot.cleanup`                          | slot             | bounded-write | —                                  | —                                  | Slot Cleanup gateway method.                          |
 | `slot.fixtureRefresh`                   | slot             | bounded-write | —                                  | —                                  | Slot FixtureRefresh gateway method.                   |
 | `slot.monitor`                          | slot             | bounded-write | —                                  | —                                  | Slot Monitor gateway method.                          |
@@ -397,6 +398,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `slot.recycle`                          | slot             | lifecycle     | —                                  | —                                  | Slot Recycle gateway method.                          |
 | `slot.refresh`                          | slot             | bounded-write | —                                  | —                                  | Slot Refresh gateway method.                          |
 | `slot.release`                          | slot             | lifecycle     | —                                  | —                                  | Slot Release gateway method.                          |
+| `slot.releaseManual`                    | slot             | lifecycle     | —                                  | —                                  | Slot ReleaseManual gateway method.                    |
 | `slot.reopen`                           | slot             | bounded-write | —                                  | —                                  | Slot Reopen gateway method.                           |
 | `slot.show`                             | slot             | bounded-write | —                                  | —                                  | Slot Show gateway method.                             |
 | `slot.softRefresh`                      | slot             | bounded-write | —                                  | —                                  | Slot SoftRefresh gateway method.                      |
