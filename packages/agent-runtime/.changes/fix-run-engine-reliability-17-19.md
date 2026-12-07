@@ -1,0 +1,1 @@
+- Align artifact-only comparison replay guardrails (`applyArtifactOnlyTaskPolicy`) with the evidence-provenance contract (`sourceDirty=false`) by instructing workers to commit locally with a Conventional Commit before final validation and evidence capture while still forbidding pushes and PR mutations.

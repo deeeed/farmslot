@@ -30,6 +30,7 @@ import { assertCleanupCurrent, cleanupSignal, isInCleanupScope } from '../core/c
 import { currentSessionOriginator } from '../security/work-originator.js';
 
 import { type ConnectedNode, getNode } from './machine-registry.js';
+import { authorizeNodeLinkIntentGrant } from './node-link-authorize-retry.js';
 import { usesNodeLink } from './node-link-policy.js';
 import {
   awaitOwedCloseout,
@@ -299,11 +300,7 @@ async function invokeUnqueued(
   // query receipts and closeout authority without consuming a node grant slot.
   if (!intent.sent && (!isNodeLinkReceipt(intent.receipt) || !intent.receipt.closeoutConfirmed)) {
     // The invocation's admission deadline is fixed. Renewing query authority cannot extend it.
-    const grant = {
-      ...intent.grant,
-      expiresAt: Math.max(intent.grant.expiresAt, Date.now() + 60_000),
-    };
-    await call('node.link.authorize', grant);
+    await authorizeNodeLinkIntentGrant(intent, call, invocation.signal, assertCurrent);
   }
   const heldInvocation = pendingInvocations.get(invocationKey(invocation));
   if (heldInvocation) {

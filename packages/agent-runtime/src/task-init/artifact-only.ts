@@ -39,22 +39,13 @@ function stripPublicationLines(markdown: string): string {
     .join('\n');
 }
 
-export function applyArtifactOnlyTaskPolicy(
-  markdown: string,
-  replay: ArtifactOnlyReplay | undefined,
-  // Split layout: the checklist has no Task block, so BRANCH/REPO come from the
-  // task document instead of the markdown being rewritten.
-  taskBlockSource: string = markdown,
-): string {
-  if (!replay) return markdown;
-  const branch = taskBlockValue(taskBlockSource, 'BRANCH') || '<branch-from-task-block>';
-  const repo = taskBlockValue(taskBlockSource, 'REPO') || '<repo-from-task-block>';
+function buildArtifactOnlyPreamble(replay: ArtifactOnlyReplay): string {
   const replayBase = replay.base;
   const hasBase = typeof replayBase === 'string' && replayBase.trim().length > 0;
   const harnessOverlayGuardrail = replay.ignoredPaths?.length
     ? `Ignore injected recipe-harness overlay paths when reasoning about the product bug or product diff: ${replay.ignoredPaths.map((entry) => `\`${entry}\``).join(', ')}.`
     : '';
-  const artifactOnlyPreamble = [
+  return [
     '## Artifact-only replay guardrails',
     '',
     hasBase
@@ -68,11 +59,26 @@ export function applyArtifactOnlyTaskPolicy(
       : 'When inspecting candidate changes, read the working tree itself: `git status --short` and `git diff`.',
     harnessOverlayGuardrail,
     'Avoid every publication action: no remote pushes, no GitHub PR CLI mutations, no ready/merge/publication state changes.',
-    'Leave the local working-tree diff, validation evidence, and artifacts as the output. Stop after writing `artifacts/report.md` and the completion signal.',
+    'Commit your changes locally on the work branch with a Conventional Commit before final validation and evidence capture so recipe provenance records a clean HEAD (`sourceDirty=false`), and never push. The local commit, validation evidence, and artifacts are the output. Stop after writing `artifacts/report.md` and the completion signal.',
     '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+export function applyArtifactOnlyTaskPolicy(
+  markdown: string,
+  replay: ArtifactOnlyReplay | undefined,
+  // Split layout: the checklist has no Task block, so BRANCH/REPO come from the
+  // task document instead of the markdown being rewritten.
+  taskBlockSource: string = markdown,
+): string {
+  if (!replay) return markdown;
+  const branch = taskBlockValue(taskBlockSource, 'BRANCH') || '<branch-from-task-block>';
+  const repo = taskBlockValue(taskBlockSource, 'REPO') || '<repo-from-task-block>';
+  const replayBase = replay.base;
+  const hasBase = typeof replayBase === 'string' && replayBase.trim().length > 0;
+  const artifactOnlyPreamble = buildArtifactOnlyPreamble(replay);
 
   let result = markdown.replace(
     /^(#.+\n)/,
@@ -93,7 +99,7 @@ export function applyArtifactOnlyTaskPolicy(
         '    fi',
         '    git status --short',
         '    ```',
-        '    Leave `PR_NUMBER:` empty. This run ends with local artifacts and working-tree diff only.',
+        '    Leave `PR_NUMBER:` empty. Commit changes locally on this branch (never push); this run ends with local commits and artifacts only.',
         '',
       ].join('\n'),
     ),
@@ -157,9 +163,10 @@ export function applyArtifactOnlyTaskPolicy(
   result = result.replace(
     /- \[ \] \*\*(\d+)\. On approval — commit, push, update PR:\*\*[\s\S]*?(?=\s*Write completion signal:|\n- \[ \] \*\*\d+\.)/g,
     [
-      '- [ ] **$1. Artifact-only completion — leave local evidence only:**',
+      '- [ ] **$1. Artifact-only completion — commit locally and leave local evidence only:**',
+      '  - Commit your changes locally on the work branch with a Conventional Commit before final evidence capture so the tracked working tree is clean (`sourceDirty=false`).',
       '  - Do not push to any remote, use GitHub PR CLI mutation commands, edit/comment on PRs, mark ready, merge, or publish this replay.',
-      '  - Leave the working-tree diff, `artifacts/report.md`, and validation artifacts as the comparison output.',
+      '  - Leave the local commit, `artifacts/report.md`, and validation artifacts as the comparison output.',
       '',
     ].join('\n'),
   );

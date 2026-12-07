@@ -631,7 +631,12 @@ test('artifact-only task policy rewrites an approval step followed directly by t
     makeArtifactOnlyReplayRun(),
   );
 
-  assert.match(safe, /\*\*29\. Artifact-only completion — leave local evidence only:\*\*/);
+  assert.match(
+    safe,
+    /\*\*29\. Artifact-only completion — commit locally and leave local evidence only:\*\*/,
+  );
+  assert.match(safe, /Conventional Commit/i);
+  assert.match(safe, /sourceDirty=false/);
   assert.match(safe, /\*\*30\. Write `\/tmp\/task\/artifacts\/learnings\.md`\*\*/);
   assert.match(safe, /\*\*31\. Signal completion\*\*/);
   assert.match(safe, /mark complete --mark-last/);

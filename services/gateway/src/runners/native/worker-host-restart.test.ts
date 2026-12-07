@@ -340,3 +340,16 @@ test('initial thrown ENSURE and replayed failed ENSURE reservation both surface 
     return true;
   });
 });
+
+test('terminal ENSURE session with confirmed stopped process stamps closedAt before throwing uncertain', async () => {
+  ensureSnapshot = hostInfo({
+    state: 'closed',
+    processStopped: true,
+    processPid: undefined,
+  });
+  await assert.rejects(dispatch(), /Native worker reservation is terminal/);
+  assert.ok(
+    run.agentContexts![0].nativeSession?.closedAt,
+    'confirmed stopped terminal ENSURE session must stamp closedAt so replay can restart cleanly',
+  );
+});
