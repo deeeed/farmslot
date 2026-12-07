@@ -342,6 +342,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `slot.autoRefresh`                      | admin                |                                                                                    |
 | `slot.captureScreenshot`                | admin                |                                                                                    |
 | `slot.check`                            | admin                |                                                                                    |
+| `slot.claimManual`                      | admin                |                                                                                    |
 | `slot.cleanup`                          | admin                |                                                                                    |
 | `slot.fixtureRefresh`                   | admin                |                                                                                    |
 | `slot.monitor`                          | admin                |                                                                                    |
@@ -352,6 +353,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `slot.recycle`                          | admin                |                                                                                    |
 | `slot.refresh`                          | admin                |                                                                                    |
 | `slot.release`                          | admin                |                                                                                    |
+| `slot.releaseManual`                    | admin                |                                                                                    |
 | `slot.reopen`                           | admin                |                                                                                    |
 | `slot.show`                             | admin                |                                                                                    |
 | `slot.softRefresh`                      | admin                |                                                                                    |

@@ -169,3 +169,94 @@ test('machine-group renders Ask Co-Pilot on yellow, red, or offline machines wit
     gateway.workspaceAccess = undefined;
   }
 });
+
+test('slot-card shows New session strictly on unused ready slots and never on busy, held, blocked, or disabled slots', () => {
+  // Unused ready slot -> shows New session
+  const readyText = cardText(idleSlot());
+  assert.match(readyText, /slot-new-session/);
+  assert.match(readyText, /New session/);
+
+  const disallowed: Array<[string, SlotStatus]> = [
+    ['busy', idleSlot({ lifecycle: 'busy', phase: 'working', currentRunId: 'run-1' })],
+    ['held (ci-watch)', idleSlot({ lifecycle: 'held', phase: 'ci-watch' })],
+    ['manual lifecycle', idleSlot({ lifecycle: 'manual' })],
+    ['disabled', idleSlot({ lifecycle: 'disabled', enabled: false })],
+    ['ready but enabled=false', idleSlot({ lifecycle: 'ready', enabled: false })],
+    ['ready with currentRunId', idleSlot({ lifecycle: 'ready', currentRunId: 'run-2' })],
+    ['ready with working agent', idleSlot({ lifecycle: 'ready', agent: 'working' })],
+    [
+      'ready but blocked (SSH FAIL)',
+      idleSlot({
+        lifecycle: 'ready',
+        health: { ssh: 'FAIL', device: '-', devserver: '-', cdp: '-', fixtures: 'OK' },
+      }),
+    ],
+    ['ready with repoBlocker', idleSlot({ lifecycle: 'ready', repoBlocker: 'dirty worktree' })],
+    [
+      'manually reserved',
+      idleSlot({
+        lifecycle: 'held',
+        manualReservation: {
+          sessionId: 'sess-manual-1',
+          executionNodeId: 'local',
+          claimedAt: '2026-12-07T09:00:00.000Z',
+        },
+      }),
+    ],
+  ];
+
+  for (const [label, slot] of disallowed) {
+    assert.doesNotMatch(
+      cardText(slot),
+      /slot-new-session/,
+      `New session must not render for ${label}`,
+    );
+  }
+});
+
+test('slot-card renders Manual badge, Open session, and Release actions for manually reserved slots', () => {
+  const reserved = idleSlot({
+    lifecycle: 'held',
+    phase: null,
+    manualReservation: {
+      sessionId: 'sess-manual-abcdef12',
+      executionNodeId: 'local',
+      claimedAt: '2026-12-07T09:00:00.000Z',
+      note: 'debugging test',
+    },
+  });
+  const text = cardText(reserved);
+  assert.match(text, /slot-manual-badge/);
+  assert.match(text, /Manual · sess-man…/);
+  assert.match(text, /slot-open-session/);
+  assert.match(text, /Open session/);
+  assert.match(text, /slot-release-manual/);
+  assert.match(text, /Release/);
+  assert.doesNotMatch(text, /slot-new-session/);
+});
+
+test('machine-group list view surfaces New session on ready slots and Manual actions on reserved slots', async () => {
+  const { MachineGroup } = await import('./machine-group.js');
+  const group = new MachineGroup();
+  group.machine = 'runner-a';
+  group.viewMode = 'list';
+  group.onlineMachines = new Set(['runner-a']);
+  group.slots = [
+    idleSlot({ slot: 'runner-a-1' }),
+    idleSlot({
+      slot: 'runner-a-2',
+      lifecycle: 'held',
+      manualReservation: {
+        sessionId: 'sess-row-9',
+        executionNodeId: 'runner-a',
+        claimedAt: '2026-12-07T09:00:00.000Z',
+      },
+    }),
+  ];
+  const rendered = litText(group.render()).replace(/\s+/g, ' ');
+  assert.match(rendered, /slot-new-session/);
+  assert.match(rendered, /slot-manual-badge/);
+  assert.match(rendered, /Manual · sess-row-9/);
+  assert.match(rendered, /slot-open-session/);
+  assert.match(rendered, /slot-release-manual/);
+});

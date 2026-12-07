@@ -25,6 +25,7 @@ import './native-profiles.js';
 
 import type { QuickAsksChangedDetail } from '../../utils/quick-asks.js';
 
+import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
 import {
   dispatchCompactPrompt,
   isResponseDisabled,
@@ -135,6 +136,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionOriginStyles,
     nativeSessionRenameStyles,
     nativeSubagentsStyles,
+    manualSlotCloseStyles,
   ];
 
   private readonly fullscreenChanged = () => {

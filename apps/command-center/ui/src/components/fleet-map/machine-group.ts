@@ -56,7 +56,14 @@ import { renderRunnerAccountInventory } from '../shared/runner-account-inventory
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
 import { renderLazyRunPipeline } from './lazy-run-pipeline.js';
+import { machineGroupSetupStyles } from './machine-group-setup-styles.js';
 import { slotBranchDisplay } from './slot-branch-display.js';
+import {
+  nativeSessionHrefForReservation,
+  renderSlotManualBadge,
+  renderSlotQuickActions,
+  slotManualSessionStyles,
+} from './slot-manual-session-ui.js';
 
 @customElement('machine-group')
 export class MachineGroup extends LitElement {
@@ -107,549 +114,322 @@ export class MachineGroup extends LitElement {
     ),
   ]);
 
-  static styles = css`
-    :host {
-      display: block;
-    }
-    .group {
-      background: ${unsafeCSS(colors.bgSurface)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      border-radius: ${unsafeCSS(radii.lg)};
-      padding: ${unsafeCSS(spacing.lg)};
-      box-shadow: ${unsafeCSS(shadows.card)};
-    }
-    .group-header {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.md)};
-      margin-bottom: ${unsafeCSS(spacing.lg)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeMd)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-weight: 600;
-    }
-    .machine-link {
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-    }
-    .machine-link:hover {
-      text-decoration: underline;
-    }
-    .os-icon {
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .slot-count {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      margin-left: auto;
-    }
-    .node-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 1px 6px;
-      border-radius: 3px;
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.3px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      cursor: help;
-    }
-    .node-badge.offline {
-      background: rgba(239, 68, 68, 0.15);
-      color: #ef4444;
-      border: 1px solid rgba(239, 68, 68, 0.4);
-    }
-    .node-badge.stale {
-      background: rgba(245, 158, 11, 0.15);
-      color: #f59e0b;
-      border: 1px solid rgba(245, 158, 11, 0.4);
-    }
-    .fleet-ask-copilot-btn {
-      padding: 2px 7px;
-      border-radius: 3px;
-      border: 1px solid ${unsafeCSS(colors.accent)}66;
-      background: ${unsafeCSS(colors.accent)}14;
-      color: ${unsafeCSS(colors.accent)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 10px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .fleet-ask-copilot-btn:hover {
-      background: ${unsafeCSS(colors.accent)}26;
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .slots-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-      gap: ${unsafeCSS(spacing.lg)};
-    }
-    .run-panel {
-      margin-top: ${unsafeCSS(spacing.md)};
-      background: ${unsafeCSS(colors.bgCard)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      border-radius: ${unsafeCSS(radii.md)};
-      padding: ${unsafeCSS(spacing.md)};
-      animation: panel-slide 0.15s ease-out;
-    }
-    @keyframes panel-slide {
-      from {
-        opacity: 0;
-        transform: translateY(-4px);
+  static styles = [
+    slotManualSessionStyles,
+    machineGroupSetupStyles,
+    css`
+      :host {
+        display: block;
       }
-      to {
-        opacity: 1;
-        transform: translateY(0);
+      .group {
+        background: ${unsafeCSS(colors.bgSurface)};
+        border: 1px solid ${unsafeCSS(colors.bgCard)};
+        border-radius: ${unsafeCSS(radii.lg)};
+        padding: ${unsafeCSS(spacing.lg)};
+        box-shadow: ${unsafeCSS(shadows.card)};
       }
-    }
-    .run-panel-header {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.md)};
-      margin-bottom: ${unsafeCSS(spacing.md)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-    }
-    .run-panel-id {
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-weight: 600;
-    }
-    .run-panel-flow {
-      padding: 1px 6px;
-      border-radius: 3px;
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.5px;
-    }
-    .run-panel-ticket {
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-    .run-panel-status {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .run-panel-elapsed {
-      color: ${unsafeCSS(colors.textMuted)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-    .run-panel-nav {
-      margin-left: auto;
-      display: flex;
-      gap: ${unsafeCSS(spacing.sm)};
-    }
-    .nav-btn {
-      padding: 2px 8px;
-      border-radius: 3px;
-      border: 1px solid ${unsafeCSS(colors.textMuted)}44;
-      background: transparent;
-      color: ${unsafeCSS(colors.textMuted)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 10px;
-      cursor: pointer;
-    }
-    .nav-btn:hover {
-      border-color: ${unsafeCSS(colors.accent)};
-      color: ${unsafeCSS(colors.accent)};
-    }
-    /* ─── List View ─── */
-    .slot-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-    }
-    .slot-table th {
-      text-align: left;
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-      padding: 4px 8px;
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
-      font-weight: 400;
-      white-space: nowrap;
-    }
-    .slot-row {
-      cursor: pointer;
-      transition: background 0.1s;
-    }
-    .slot-row:hover {
-      background: ${unsafeCSS(colors.bgCardHover)};
-    }
-    .slot-row td {
-      padding: 6px 8px;
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCard)}22;
-      vertical-align: middle;
-      white-space: nowrap;
-    }
-    /* Always rendered in the table, so choosing rows never moves a column. */
-    .slot-table .select-cell {
-      width: 16px;
-      padding-right: 0;
-    }
-    .select-cell input {
-      margin: 0;
-      vertical-align: middle;
-      cursor: pointer;
-    }
-    .slot-row .lc-dot {
-      display: inline-block;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      margin-right: 6px;
-      vertical-align: middle;
-    }
-    .slot-row .slot-name {
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-weight: 600;
-    }
-    .slot-row .flow-pill {
-      padding: 1px 5px;
-      border-radius: 3px;
-      font-size: 9px;
-      font-weight: 600;
-      letter-spacing: 0.3px;
-    }
-    .slot-row .summary-cell {
-      color: ${unsafeCSS(colors.textSecondary)};
-      max-width: 350px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .slot-row .progress-cell {
-      min-width: 80px;
-    }
-    .slot-row .progress-bar {
-      display: inline-block;
-      width: 60px;
-      height: 4px;
-      background: ${unsafeCSS(colors.bgSurface)};
-      border-radius: 2px;
-      overflow: hidden;
-      vertical-align: middle;
-      margin-right: 4px;
-    }
-    .slot-row .progress-fill {
-      height: 100%;
-      background: ${unsafeCSS(colors.accent)};
-      border-radius: 2px;
-    }
-    .slot-row.expanded {
-      background: ${unsafeCSS(colors.accent)}08;
-    }
-    .slot-row.expanded td:first-child {
-      border-left: 2px solid ${unsafeCSS(colors.accent)};
-    }
-    .slot-row.working {
-      background: rgba(245, 158, 11, 0.05);
-      animation: row-pulse 2.5s ease-in-out infinite;
-    }
-    @keyframes row-pulse {
-      0%,
-      100% {
+      .group-header {
+        display: flex;
+        align-items: center;
+        gap: ${unsafeCSS(spacing.md)};
+        margin-bottom: ${unsafeCSS(spacing.lg)};
+        font-family: ${unsafeCSS(fonts.mono)};
+        font-size: ${unsafeCSS(fonts.sizeMd)};
+        color: ${unsafeCSS(colors.textPrimary)};
+        font-weight: 600;
+      }
+      .machine-link {
+        color: inherit;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .machine-link:hover {
+        text-decoration: underline;
+      }
+      .os-icon {
+        font-size: ${unsafeCSS(fonts.sizeSm)};
+        color: ${unsafeCSS(colors.textMuted)};
+      }
+      .slot-count {
+        font-size: ${unsafeCSS(fonts.sizeXs)};
+        color: ${unsafeCSS(colors.textSecondary)};
+        margin-left: auto;
+      }
+      .node-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 6px;
+        border-radius: 3px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.3px;
+        font-family: ${unsafeCSS(fonts.mono)};
+        cursor: help;
+      }
+      .node-badge.offline {
+        background: rgba(239, 68, 68, 0.15);
+        color: #ef4444;
+        border: 1px solid rgba(239, 68, 68, 0.4);
+      }
+      .node-badge.stale {
+        background: rgba(245, 158, 11, 0.15);
+        color: #f59e0b;
+        border: 1px solid rgba(245, 158, 11, 0.4);
+      }
+      .fleet-ask-copilot-btn {
+        padding: 2px 7px;
+        border-radius: 3px;
+        border: 1px solid ${unsafeCSS(colors.accent)}66;
+        background: ${unsafeCSS(colors.accent)}14;
+        color: ${unsafeCSS(colors.accent)};
+        font-family: ${unsafeCSS(fonts.mono)};
+        font-size: 10px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .fleet-ask-copilot-btn:hover {
+        background: ${unsafeCSS(colors.accent)}26;
+        border-color: ${unsafeCSS(colors.accent)};
+      }
+      .slots-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: ${unsafeCSS(spacing.lg)};
+      }
+      .run-panel {
+        margin-top: ${unsafeCSS(spacing.md)};
+        background: ${unsafeCSS(colors.bgCard)};
+        border: 1px solid ${unsafeCSS(colors.bgCard)};
+        border-radius: ${unsafeCSS(radii.md)};
+        padding: ${unsafeCSS(spacing.md)};
+        animation: panel-slide 0.15s ease-out;
+      }
+      @keyframes panel-slide {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+      .run-panel-header {
+        display: flex;
+        align-items: center;
+        gap: ${unsafeCSS(spacing.md)};
+        margin-bottom: ${unsafeCSS(spacing.md)};
+        font-family: ${unsafeCSS(fonts.mono)};
+        font-size: ${unsafeCSS(fonts.sizeSm)};
+      }
+      .run-panel-id {
+        color: ${unsafeCSS(colors.textPrimary)};
+        font-weight: 600;
+      }
+      .run-panel-flow {
+        padding: 1px 6px;
+        border-radius: 3px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+      }
+      .run-panel-ticket {
+        color: ${unsafeCSS(colors.textSecondary)};
+      }
+      .run-panel-status {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+      }
+      .run-panel-elapsed {
+        color: ${unsafeCSS(colors.textMuted)};
+        font-size: ${unsafeCSS(fonts.sizeXs)};
+      }
+      .run-panel-nav {
+        margin-left: auto;
+        display: flex;
+        gap: ${unsafeCSS(spacing.sm)};
+      }
+      .nav-btn {
+        padding: 2px 8px;
+        border-radius: 3px;
+        border: 1px solid ${unsafeCSS(colors.textMuted)}44;
+        background: transparent;
+        color: ${unsafeCSS(colors.textMuted)};
+        font-family: ${unsafeCSS(fonts.mono)};
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .nav-btn:hover {
+        border-color: ${unsafeCSS(colors.accent)};
+        color: ${unsafeCSS(colors.accent)};
+      }
+      /* ─── List View ─── */
+      .slot-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: ${unsafeCSS(fonts.mono)};
+        font-size: ${unsafeCSS(fonts.sizeSm)};
+      }
+      .slot-table th {
+        text-align: left;
+        font-size: ${unsafeCSS(fonts.sizeXs)};
+        color: ${unsafeCSS(colors.textMuted)};
+        padding: 4px 8px;
+        border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
+        font-weight: 400;
+        white-space: nowrap;
+      }
+      .slot-row {
+        cursor: pointer;
+        transition: background 0.1s;
+      }
+      .slot-row:hover {
+        background: ${unsafeCSS(colors.bgCardHover)};
+      }
+      .slot-row td {
+        padding: 6px 8px;
+        border-bottom: 1px solid ${unsafeCSS(colors.bgCard)}22;
+        vertical-align: middle;
+        white-space: nowrap;
+      }
+      /* Always rendered in the table, so choosing rows never moves a column. */
+      .slot-table .select-cell {
+        width: 16px;
+        padding-right: 0;
+      }
+      .select-cell input {
+        margin: 0;
+        vertical-align: middle;
+        cursor: pointer;
+      }
+      .slot-row .lc-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: middle;
+      }
+      .slot-row .slot-name {
+        color: ${unsafeCSS(colors.textPrimary)};
+        font-weight: 600;
+      }
+      .slot-row .flow-pill {
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-size: 9px;
+        font-weight: 600;
+        letter-spacing: 0.3px;
+      }
+      .slot-row .summary-cell {
+        color: ${unsafeCSS(colors.textSecondary)};
+        max-width: 350px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .slot-row .progress-cell {
+        min-width: 80px;
+      }
+      .slot-row .progress-bar {
+        display: inline-block;
+        width: 60px;
+        height: 4px;
+        background: ${unsafeCSS(colors.bgSurface)};
+        border-radius: 2px;
+        overflow: hidden;
+        vertical-align: middle;
+        margin-right: 4px;
+      }
+      .slot-row .progress-fill {
+        height: 100%;
+        background: ${unsafeCSS(colors.accent)};
+        border-radius: 2px;
+      }
+      .slot-row.expanded {
+        background: ${unsafeCSS(colors.accent)}08;
+      }
+      .slot-row.expanded td:first-child {
+        border-left: 2px solid ${unsafeCSS(colors.accent)};
+      }
+      .slot-row.working {
         background: rgba(245, 158, 11, 0.05);
+        animation: row-pulse 2.5s ease-in-out infinite;
       }
-      50% {
-        background: rgba(245, 158, 11, 0.1);
+      @keyframes row-pulse {
+        0%,
+        100% {
+          background: rgba(245, 158, 11, 0.05);
+        }
+        50% {
+          background: rgba(245, 158, 11, 0.1);
+        }
       }
-    }
-    .slot-row.working td:first-child {
-      border-left: 2px solid #f59e0b;
-    }
-    .lc-text {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      font-weight: 600;
-    }
-    .working-spinner {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #f59e0b;
-      margin-left: 5px;
-      vertical-align: middle;
-      animation: dot-blink 1.2s ease-in-out infinite;
-    }
-    @keyframes dot-blink {
-      0%,
-      100% {
-        opacity: 1;
-        transform: scale(1);
+      .slot-row.working td:first-child {
+        border-left: 2px solid #f59e0b;
       }
-      50% {
-        opacity: 0.35;
-        transform: scale(0.65);
+      .lc-text {
+        font-size: ${unsafeCSS(fonts.sizeXs)};
+        font-weight: 600;
       }
-    }
-    .slot-row .muted {
-      color: ${unsafeCSS(colors.textMuted)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-    /* A fixed width, so a distance arriving never resizes the other columns. */
-    .slot-row .behind-cell {
-      display: inline-block;
-      width: 16ch;
-      vertical-align: middle;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .slot-row .parked-work {
-      height: 1.3em;
-      line-height: 1.3;
-      font-size: 11px;
-      white-space: nowrap;
-      color: var(--text-secondary, #888);
-    }
-    .slot-row .branch-cell {
-      color: ${unsafeCSS(colors.accent)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      max-width: 160px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .slot-row .branch-cell.main,
-    .slot-row .branch-cell.tracking {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .slot-row .branch-cell.stale {
-      color: ${unsafeCSS(colors.accent)};
-    }
-    /* Quiet header control — detail lives in a modal, not on the fleet chrome. */
-    .setup-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      margin-left: ${unsafeCSS(spacing.sm)};
-      padding: 2px 8px;
-      border-radius: 4px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: ${unsafeCSS(colors.textMuted)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.3px;
-      cursor: pointer;
-      line-height: 1.4;
-      flex-shrink: 0;
-    }
-    .setup-btn:hover,
-    .setup-btn.open {
-      border-color: ${unsafeCSS(colors.bgCardHover)};
-      background: ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-    .setup-btn .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: ${unsafeCSS(colors.statusOk)};
-      flex-shrink: 0;
-    }
-    .setup-btn .dot.warn {
-      background: ${unsafeCSS(colors.statusWarn)};
-    }
-    .setup-btn .dot.muted {
-      background: ${unsafeCSS(colors.textMuted)};
-    }
-    .setup-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 1100;
-      display: flex;
-      align-items: flex-start;
-      justify-content: center;
-      padding: 12vh 16px 24px;
-      background: rgba(0, 0, 0, 0.5);
-      font-family: ${unsafeCSS(fonts.mono)};
-    }
-    .setup-modal {
-      width: min(420px, 100%);
-      max-height: min(70vh, 560px);
-      overflow: auto;
-      border-radius: ${unsafeCSS(radii.lg)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      background: ${unsafeCSS(colors.bgSurface)};
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.4);
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    .setup-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: ${unsafeCSS(spacing.md)};
-      padding: 14px 16px 10px;
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
-    }
-    .setup-kicker {
-      font-size: 9px;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .setup-title {
-      margin: 4px 0 0;
-      font-size: 14px;
-      font-weight: 600;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    .setup-close {
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: 4px;
-      background: transparent;
-      color: ${unsafeCSS(colors.textMuted)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: 11px;
-      padding: 3px 8px;
-      cursor: pointer;
-      flex-shrink: 0;
-    }
-    .setup-close:hover:not(:disabled) {
-      color: ${unsafeCSS(colors.textPrimary)};
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .setup-close:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-    .setup-body {
-      padding: 8px 10px 12px;
-    }
-    .setup-section-label {
-      padding: 6px 6px 4px;
-      font-size: 9px;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .setup-row {
-      display: grid;
-      grid-template-columns: 64px 1fr auto;
-      gap: 8px;
-      align-items: center;
-      padding: 8px 8px;
-      border-radius: ${unsafeCSS(radii.sm)};
-    }
-    .setup-row:hover {
-      background: ${unsafeCSS(colors.bgCard)};
-    }
-    .setup-runner {
-      font-weight: 600;
-      font-size: 11px;
-      color: ${unsafeCSS(colors.accent)};
-    }
-    .setup-identity {
-      min-width: 0;
-      font-size: 11px;
-      color: ${unsafeCSS(colors.textPrimary)};
-      overflow-wrap: anywhere;
-    }
-    .setup-identity.muted {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .setup-meta {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-shrink: 0;
-      font-size: 10px;
-      color: ${unsafeCSS(colors.textSecondary)};
-      white-space: nowrap;
-    }
-    .setup-badge {
-      display: inline-block;
-      padding: 0 5px;
-      border-radius: 3px;
-      font-size: 9px;
-      font-weight: 600;
-      border: 1px solid transparent;
-    }
-    .setup-badge.bind {
-      background: rgba(34, 197, 94, 0.12);
-      color: #16a34a;
-      border-color: rgba(34, 197, 94, 0.35);
-    }
-    .setup-badge.ambient {
-      background: rgba(148, 163, 184, 0.12);
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-    .setup-badge.off {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-    .setup-badge.warn {
-      background: rgba(245, 158, 11, 0.12);
-      color: #f59e0b;
-      border-color: rgba(245, 158, 11, 0.35);
-    }
-    .setup-foot {
-      padding: 0 16px 14px;
-      font-size: 10px;
-      color: ${unsafeCSS(colors.textMuted)};
-      line-height: 1.35;
-    }
-    .setup-empty {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      align-items: flex-start;
-      font-size: 11px;
-      color: ${unsafeCSS(colors.textMuted)};
-      line-height: 1.4;
-      padding: 4px 0 8px;
-    }
-    .setup-empty-error {
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-    .setup-age {
-      margin-left: 8px;
-      opacity: 0.8;
-    }
-    .setup-foot button {
-      margin-left: 8px;
-    }
-    .setup-loading {
-      margin-left: 8px;
-      font-size: 10px;
-      font-weight: 400;
-      letter-spacing: 0.4px;
-      color: ${unsafeCSS(colors.textMuted)};
-      animation: setup-loading-pulse 1.2s ease-in-out infinite;
-    }
-    @keyframes setup-loading-pulse {
-      0%,
-      100% {
-        opacity: 1;
+      .working-spinner {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #f59e0b;
+        margin-left: 5px;
+        vertical-align: middle;
+        animation: dot-blink 1.2s ease-in-out infinite;
       }
-      50% {
-        opacity: 0.4;
+      @keyframes dot-blink {
+        0%,
+        100% {
+          opacity: 1;
+          transform: scale(1);
+        }
+        50% {
+          opacity: 0.35;
+          transform: scale(0.65);
+        }
       }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .setup-age {
-        margin-left: 8px;
-        opacity: 0.8;
+      .slot-row .muted {
+        color: ${unsafeCSS(colors.textMuted)};
+        font-size: ${unsafeCSS(fonts.sizeXs)};
       }
-      .setup-foot button {
-        margin-left: 8px;
+      /* A fixed width, so a distance arriving never resizes the other columns. */
+      .slot-row .behind-cell {
+        display: inline-block;
+        width: 16ch;
+        vertical-align: middle;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
-      .setup-loading {
-        animation: none;
+      .slot-row .parked-work {
+        height: 1.3em;
+        line-height: 1.3;
+        font-size: 11px;
+        white-space: nowrap;
+        color: var(--text-secondary, #888);
       }
-    }
-    .setup-foot a {
-      color: ${unsafeCSS(colors.accent)};
-      text-decoration: none;
-    }
-    .setup-foot a:hover {
-      text-decoration: underline;
-    }
-  `;
+      .slot-row .branch-cell {
+        color: ${unsafeCSS(colors.accent)};
+        font-size: ${unsafeCSS(fonts.sizeXs)};
+        max-width: 160px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .slot-row .branch-cell.main,
+      .slot-row .branch-cell.tracking {
+        color: ${unsafeCSS(colors.textMuted)};
+      }
+      .slot-row .branch-cell.stale {
+        color: ${unsafeCSS(colors.accent)};
+      }
+    `,
+  ];
 
   private getOsIcon(): string {
     if (!this.slots.length) return '?';
@@ -1182,7 +962,9 @@ ${deployHint}"
           ><span class="slot-name">${s.slot.replace(`${this.machine}-`, '')}</span>
         </td>
         <td>
-          <span class="lc-text" style="color:${lc}">${s.lifecycle}</span>
+          ${s.manualReservation
+            ? renderSlotManualBadge(s)
+            : html`<span class="lc-text" style="color:${lc}">${s.lifecycle}</span>`}
           ${isWorking
             ? html`<span class="working-spinner" title="Agent actively working"></span>`
             : ''}
@@ -1236,18 +1018,7 @@ ${deployHint}"
           <span class="behind-cell" title=${behind ?? ''}>${behind ?? ''}</span>
         </td>
         <td style="white-space:nowrap">
-          ${hasRun
-            ? html`<button
-                class="nav-btn"
-                @click=${(e: Event) => {
-                  e.stopPropagation();
-                  navigateHash(`slot/${s.slot}`);
-                }}
-                title="Open slot view"
-              >
-                Open
-              </button>`
-            : ''}
+          ${this.renderRowQuickActions(s, run)}
           <button
             class="nav-btn"
             data-testid="runtime-capabilities-open-${s.slot}"
@@ -1288,6 +1059,34 @@ ${deployHint}"
         </td>
       </tr>
     `;
+  }
+
+  private renderRowQuickActions(s: SlotStatus, run?: RunListRow) {
+    return renderSlotQuickActions({
+      slot: s,
+      linkedRun: run,
+      inline: true,
+      onNewSession: (slot) =>
+        this.dispatchEvent(
+          new CustomEvent('slot-new-session', { detail: { slot }, bubbles: true, composed: true }),
+        ),
+      onOpenSession: (_slot, reservation) =>
+        navigateHash(nativeSessionHrefForReservation(reservation)),
+      onReleaseManual: (slot, reservation) =>
+        this.dispatchEvent(
+          new CustomEvent('slot-release-manual', {
+            detail: { slot, reservation },
+            bubbles: true,
+            composed: true,
+          }),
+        ),
+      onOpenRun: (activeRun) =>
+        navigateHash(
+          isTerminalRunStatus(activeRun.status)
+            ? `family/${activeRun.familyId}?run=${encodeURIComponent(activeRun.id)}`
+            : `run/${activeRun.id}`,
+        ),
+    });
   }
 
   private renderRunPanel(run: RunListRow, slotId: string) {

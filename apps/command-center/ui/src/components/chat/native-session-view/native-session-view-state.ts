@@ -26,6 +26,7 @@ import type {
   QuickAskContext,
   RunCreateParams,
   RunListRow,
+  SlotStatus,
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
@@ -66,6 +67,7 @@ import { nativeWorkerViewControl, type NativeWorkerViewTarget } from '../native-
 import type { NativeSessionApi } from '../native-workspace.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
+import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
@@ -221,6 +223,10 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() renameDraft = '';
   @state() renameSaving = false;
   @state() renameError = '';
+  /** Explicit prompt-first close confirmation when this session backs a manual slot reservation (ADR-076). */
+  @state() manualClosePrompt?: ManualSlotClosePromptState;
+  /** Optional fleet slots override for isolated tests. */
+  @property({ attribute: false }) fleetSlotsOverride?: readonly SlotStatus[];
   /** Whether the pinned opening prompt card is expanded. */
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */
