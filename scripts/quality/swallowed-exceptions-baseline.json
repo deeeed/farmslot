@@ -82,7 +82,6 @@
     "packages/pi-extension/src/mark.ts:bare-catch-empty": 1,
     "packages/pi-extension/src/mark.ts:empty-catch-block": 1,
     "packages/pi-extension/src/profile.ts:empty-catch-block": 1,
-    "packages/protocol/src/client-cache/cache.ts:bare-catch-noop": 1,
     "packages/protocol/src/client-cache/run-list-versions.ts:bare-catch-noop": 1,
     "packages/recipe-cli/src/harness/command-journal.ts:empty-catch-block": 1,
     "packages/recipe-cli/src/harness/commands/call.ts:empty-catch-block": 2,
