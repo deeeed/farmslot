@@ -45,6 +45,7 @@ mock.module('../../state.js', {
   },
 });
 const { FleetCanvas } = await import('./fleet-canvas.js');
+const { preloadFleetResourceViews } = await import('./fleet-lazy-panels.js');
 
 test('selected idle rows open release review while the fleet read is stale', () => {
   const shown: SlotStatus = {
@@ -154,6 +155,7 @@ test('resource groups from every stored slot render before the first four fresh 
     const finished = Reflect.get(view, 'fetchResourceData').call(view);
     const firstBatch = await Promise.all(Array.from({ length: 4 }, () => transport.nextRead()));
     assert.equal(transport.requestCount, 4, 'local hydration must preserve the network batch cap');
+    await preloadFleetResourceViews();
     const rendered = litText(Reflect.get(view, 'renderResourceView').call(view));
     assert.doesNotMatch(rendered, /Resource details loading/);
     assert.match(rendered, /Stored held-5/, 'a later batch already paints its saved group');

@@ -42,12 +42,6 @@ import { resourceQuery, type ResourceQueryState } from '@farmslot/protocol/clien
 
 import '../shared/progress-read-status.js';
 import './machine-group.js';
-import './machine-pause-dialog.js';
-import './machine-pressure-overview.js';
-import './resource-cleanup-preview.js';
-import './resource-overview.js';
-import '../slot-actions/slot-actions-modal.js';
-import '../slot-actions/fleet-refresh-modal.js';
 import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
@@ -74,6 +68,16 @@ import {
   fleetCanvasUrlStateHash,
   type FleetCanvasViewMode,
 } from './fleet-canvas-url-state.js';
+import {
+  fleetLazyPanels,
+  preloadFleetResourceViews,
+  renderLazyFleetRefreshModal,
+  renderLazyMachinePauseDialog,
+  renderLazyMachinePressureOverview,
+  renderLazyResourceCleanupPreview,
+  renderLazyResourceGroups,
+  renderLazySlotActionsModal,
+} from './fleet-lazy-panels.js';
 import {
   fleetReleaseScope,
   pruneFleetSelection,
@@ -437,11 +441,16 @@ export class FleetCanvas extends LitElement {
     const next = fleetCanvasUrlStateFromHash(location.hash);
     if (this.groupBy !== next.groupBy) {
       this.groupBy = next.groupBy;
-      if (next.groupBy === 'resource') this.fetchResourceData();
+      if (next.groupBy === 'resource') {
+        void preloadFleetResourceViews();
+        this.fetchResourceData();
+      }
     }
     if (this.viewMode !== next.viewMode) this.viewMode = next.viewMode;
-    if (next.fleetRefreshOpen !== this.fleetRefreshOpen)
+    if (next.fleetRefreshOpen !== this.fleetRefreshOpen) {
       this.fleetRefreshOpen = next.fleetRefreshOpen;
+      if (next.fleetRefreshOpen) void fleetLazyPanels.load('fleet-refresh-modal');
+    }
   }
 
   private _writeUrlParams() {
@@ -636,6 +645,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private async fetchResourceData() {
+    void preloadFleetResourceViews();
     // Pressure paints first: start the pressure fetch (fast history read,
     // then the full snapshot) immediately, in parallel with the slower
     // per-slot resource-list batches below.
@@ -771,6 +781,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private openMachinePause(machine: string) {
+    void fleetLazyPanels.load('machine-pause-dialog');
     this.machinePauseMachine = machine;
     this.machinePauseMode = 'orchestration';
     this.machinePausePreview = undefined;
@@ -1083,8 +1094,9 @@ export class FleetCanvas extends LitElement {
   private setGroupBy(mode: FleetCanvasGroupBy) {
     this.groupBy = mode;
     this._writeUrlParams();
-    if (mode === 'resource' && !this._resourceFetched) {
-      this.fetchResourceData();
+    if (mode === 'resource') {
+      void preloadFleetResourceViews();
+      if (!this._resourceFetched) this.fetchResourceData();
     }
   }
 
@@ -1102,6 +1114,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private async previewResourceCleanup() {
+    void fleetLazyPanels.load('resource-cleanup-preview');
     this.resourceActionBusy = true;
     try {
       const applyStored = (snapshot: ResourcePressureSnapshotResult) => {
@@ -1417,23 +1430,30 @@ export class FleetCanvas extends LitElement {
         <div class="canvas">
           ${this.groupBy === 'resource' ? this.renderResourceView() : this.renderGroupView()}
         </div>
-        <slot-actions-modal
-          slot-id=${this.actionsModalSlotId}
-          ?open=${!!this.actionsModalSlotId}
-          @close=${() => {
-            this.actionsModalSlotId = '';
-          }}
-        ></slot-actions-modal>
-        <fleet-refresh-modal
-          .slotIds=${this.releaseScope.slotIds}
-          ?open=${this.fleetRefreshOpen}
-          @close=${(event: CustomEvent<{ released: boolean }>) => {
-            this.fleetRefreshOpen = false;
-            if (event.detail.released) this.selectedSlotIds = new Set();
-            this._writeUrlParams();
-          }}
-        ></fleet-refresh-modal>
+        ${this.renderFleetModals()}
       </div>
+    `;
+  }
+
+  private renderFleetModals() {
+    return html`
+      ${renderLazySlotActionsModal({
+        slotId: this.actionsModalSlotId,
+        onClose: () => {
+          this.actionsModalSlotId = '';
+        },
+        host: this,
+      })}
+      ${renderLazyFleetRefreshModal({
+        open: this.fleetRefreshOpen,
+        slotIds: this.releaseScope.slotIds,
+        onClose: (released) => {
+          this.fleetRefreshOpen = false;
+          if (released) this.selectedSlotIds = new Set();
+          this._writeUrlParams();
+        },
+        host: this,
+      })}
     `;
   }
 
@@ -1455,6 +1475,7 @@ export class FleetCanvas extends LitElement {
         ?disabled=${scope.disabled || this.fleetRefreshOpen}
         title=${scope.title}
         @click=${() => {
+          void fleetLazyPanels.load('fleet-refresh-modal');
           this.fleetRefreshOpen = true;
           this._writeUrlParams();
         }}
@@ -1511,6 +1532,7 @@ export class FleetCanvas extends LitElement {
             navigateHash(`terminal/${e.detail.slotId}`);
           }}
           @slot-actions-open=${(e: CustomEvent) => {
+            void fleetLazyPanels.load('slot-actions-modal');
             this.actionsModalSlotId = e.detail.slotId;
           }}
         ></machine-group>
@@ -1611,70 +1633,48 @@ export class FleetCanvas extends LitElement {
           pressure values remain whole-machine.
         </span>
       </div>
-      <machine-pressure-overview
-        .snapshot=${this.resourcePressure}
-        .historyPreview=${this.resourcePressureHistory}
-        .visibleMachines=${this.pressureVisibleMachines}
-        .machineHealthMap=${this.machineHealthMap}
-        @machine-pressure-open=${(event: CustomEvent<{ machine: string }>) =>
-          this.openMachinePause(event.detail.machine)}
-      ></machine-pressure-overview>
-      ${this.machinePauseMachine
-        ? html`<machine-pause-dialog
-            .open=${true}
-            .machine=${this.machinePauseMachine}
-            .mode=${this.machinePauseMode}
-            .preview=${this.machinePausePreview}
-            .status=${this.machinePauseStatus}
-            .restorePreview=${this.machinePauseRestorePreview}
-            .busy=${this.machinePauseBusy}
-            .actionError=${this.machinePauseActionError}
-            .connectionStale=${this.machinePauseConnectionStale}
-            @machine-pause-close=${this.closeMachinePause}
-            @machine-pause-refresh=${() => this.fetchMachinePauseState(true)}
-            @machine-pause-mode-change=${(event: CustomEvent<{ mode: MachinePauseMode }>) =>
-              this.setMachinePauseMode(event.detail.mode)}
-            @machine-pause-execute=${(event: CustomEvent<MachinePauseExecuteParams>) =>
-              this.executeMachinePause(event.detail)}
-            @machine-pause-selection-change=${(
-              event: CustomEvent<{
-                scope: 'pause' | 'restore';
-                selector: MachinePauseSelector;
-              }>,
-            ) => this.setMachinePauseSelection(event.detail)}
-            @machine-pause-restore=${(
-              event: CustomEvent<Extract<MachinePauseRestoreParams, { execute: true }>>,
-            ) => this.restoreMachinePause(event.detail)}
-          ></machine-pause-dialog>`
-        : ''}
-      ${this.resourceCleanupPreview
-        ? html`<resource-cleanup-preview
-            .snapshot=${this.resourceCleanupPreview}
-            .busy=${this.resourceActionBusy}
-            @cleanup-preview-close=${() => {
-              if (!this.resourceActionBusy) this.resourceCleanupPreview = undefined;
-            }}
-            @cleanup-preview-confirm=${(
-              event: CustomEvent<{ targets: ResourcePressureCleanupCandidate[] }>,
-            ) => this.confirmResourceCleanup(event.detail.targets)}
-          ></resource-cleanup-preview>`
-        : ''}
-      ${!this._resourceFetched
-        ? html`<div class="empty">Resource details loading…</div>`
-        : groups.length === 0
-          ? html`<div class="empty">No resources found</div>`
-          : groups.map(
-              (g) => html`
-                <resource-overview
-                  .resourceId=${g.key}
-                  .label=${g.label}
-                  .entries=${g.entries}
-                  .onlineMachines=${this.onlineMachines}
-                  .slotsById=${this.slotsById}
-                  @refresh-resources=${() => this.fetchResourceData()}
-                ></resource-overview>
-              `,
-            )}
+      ${renderLazyMachinePressureOverview({
+        snapshot: this.resourcePressure,
+        historyPreview: this.resourcePressureHistory,
+        visibleMachines: this.pressureVisibleMachines,
+        machineHealthMap: this.machineHealthMap,
+        onOpenMachinePause: (machine) => this.openMachinePause(machine),
+        host: this,
+      })}
+      ${renderLazyMachinePauseDialog({
+        machine: this.machinePauseMachine,
+        mode: this.machinePauseMode,
+        preview: this.machinePausePreview,
+        status: this.machinePauseStatus,
+        restorePreview: this.machinePauseRestorePreview,
+        busy: this.machinePauseBusy,
+        actionError: this.machinePauseActionError,
+        connectionStale: this.machinePauseConnectionStale,
+        onClose: () => this.closeMachinePause(),
+        onRefresh: () => void this.fetchMachinePauseState(true),
+        onModeChange: (mode) => void this.setMachinePauseMode(mode),
+        onExecute: (detail) => void this.executeMachinePause(detail),
+        onSelectionChange: (detail) => void this.setMachinePauseSelection(detail),
+        onRestore: (detail) => void this.restoreMachinePause(detail),
+        host: this,
+      })}
+      ${renderLazyResourceCleanupPreview({
+        snapshot: this.resourceCleanupPreview,
+        busy: this.resourceActionBusy,
+        onClose: () => {
+          if (!this.resourceActionBusy) this.resourceCleanupPreview = undefined;
+        },
+        onConfirm: (targets) => void this.confirmResourceCleanup(targets),
+        host: this,
+      })}
+      ${renderLazyResourceGroups({
+        fetched: this._resourceFetched,
+        groups,
+        onlineMachines: this.onlineMachines,
+        slotsById: this.slotsById,
+        onRefresh: () => void this.fetchResourceData(),
+        host: this,
+      })}
     `;
   }
 }

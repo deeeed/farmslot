@@ -49,13 +49,10 @@ export interface CommandPaletteBuildInput {
   connection?: string;
 }
 
-export interface PaletteShortcutEvent {
-  key: string;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  altKey?: boolean;
-  shiftKey?: boolean;
-}
+export {
+  isCommandPaletteShortcutKey,
+  type PaletteShortcutEvent,
+} from './command-palette-shortcut.js';
 
 export const COMMAND_PALETTE_CATEGORY_ORDER: readonly CommandPaletteCategory[] = [
   'Quick Actions',
@@ -112,11 +109,6 @@ const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
 
 const MAX_ACTIVE_RUN_ITEMS = 16;
 const MAX_SLOT_ITEMS = 24;
-
-export function isCommandPaletteShortcutKey(event: PaletteShortcutEvent): boolean {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return false;
-  return event.key.toLowerCase() === 'k';
-}
 
 function runBadgeTone(status: string): CommandPaletteBadgeTone {
   if (status === 'blocked' || status === 'waiting' || status === 'paused' || status === 'parked') {

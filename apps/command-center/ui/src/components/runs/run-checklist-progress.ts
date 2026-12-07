@@ -7,7 +7,7 @@ import { publicationGateCssVariables } from '@farmslot/theme';
 
 import '../shared/progress-read-status.js';
 
-import { subtaskPresentation } from '../progress-tracker/subtask-block.js';
+import { subtaskPresentation } from '../progress-tracker/subtask-presentation.js';
 
 /** The same checklist strip beneath the list pipeline and the detail canvas. */
 @customElement('run-checklist-progress')

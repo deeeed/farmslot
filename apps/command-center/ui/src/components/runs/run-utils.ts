@@ -3,7 +3,6 @@ import type {
   ArtifactRef,
   FamilyChangeLedgerEntry,
   FamilyObservabilityArtifact,
-  FlowType,
   Run,
   RunEngineState,
   RunFamilyReadinessSummary,
@@ -17,7 +16,6 @@ import type {
   WorkerTerminalDisposition,
 } from '@farmslot/protocol';
 import {
-  deriveRunLifecycleView,
   githubPullUrl,
   interactiveOperatorPacketArtifacts,
   isInternalRunArtifactPath,
@@ -30,13 +28,19 @@ import {
   runStepQueuedMs,
   unavailableContributionLabel,
 } from '@farmslot/protocol';
-import { formatDuration as formatDurationShared } from '@farmslot/protocol/format';
 import { DEFAULT_REVIEW_DISPATCH_CATALOG } from '@farmslot/review-dispatch';
 export { isCIWatchWorkerFixActive } from '@farmslot/review-dispatch';
 
-import { flowColor as _flowColor, flowLabel as _flowLabel } from '@farmslot/theme';
-
 import { colors } from '../../styles/theme-tokens.js';
+
+import {
+  flowColor,
+  flowLabel,
+  formatDuration,
+  formatElapsed,
+  runStatusColor,
+} from './run-display-primitives.js';
+export { flowColor, flowLabel, formatDuration, formatElapsed, runStatusColor };
 
 export function formatCompletionPercent(percent: number): string {
   if (!Number.isFinite(percent)) return '0%';
@@ -139,49 +143,6 @@ export function stepStatusColor(status: RunStepDisplayStatus): string {
   }
 }
 
-export function runStatusColor(status: RunStatus | string): string {
-  switch (status) {
-    case 'created':
-      return colors.textMuted;
-    case 'grading':
-    case 'writing-task':
-    case 'slot-finding':
-    case 'preparing':
-    case 'dispatching':
-      return '#3b82f6';
-    case 'monitoring':
-    case 'reviewing':
-      return '#818cf8';
-    case 'fixing':
-    case 'review-failed':
-    case 'reconciling': {
-      const tone = deriveRunLifecycleView({ status }).tone;
-      return {
-        ok: colors.statusOk,
-        fail: colors.statusFail,
-        warn: colors.statusWarn,
-        running: '#818cf8',
-        muted: colors.textMuted,
-      }[tone];
-    }
-    case 'completing':
-    case 'ci-watching':
-    case 'human-gating':
-      return '#a78bfa';
-    case 'done':
-      return colors.statusOk;
-    case 'failed':
-      return colors.statusFail;
-    case 'cancelled':
-      return colors.statusWarn;
-    case 'blocked':
-    case 'paused':
-      return colors.statusWarn;
-    default:
-      return colors.textMuted;
-  }
-}
-
 export function dispositionLabel(
   disposition: WorkerTerminalDisposition | null | undefined,
 ): string {
@@ -217,19 +178,6 @@ export function dispositionColor(
   }
 }
 
-export function formatDuration(ms?: number): string {
-  return formatDurationShared(ms, { style: 'short', emptyFallback: '' });
-}
-
-export function formatElapsed(startedAt?: string, nowMs = Date.now()): string {
-  if (!startedAt) return '';
-  const ms = nowMs - new Date(startedAt).getTime();
-  const m = Math.floor(ms / 60000);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return `${h}h ${m % 60}m`;
-}
-
 /** Pipeline node time: `q 2m 10s · 5m 12s` when the step queued, else its duration or elapsed time. */
 export function stepNodeDurationLabel(run: Run, step: RunStep, nowMs = Date.now()): string {
   const queuedMs = runStepQueuedMs(step, nowMs);
@@ -243,10 +191,6 @@ export function stepNodeDurationLabel(run: Run, step: RunStep, nowMs = Date.now(
   const executionMs = runStepExecutionMs(run, step, nowMs);
   const execution = executionMs === undefined ? '' : ` · ${formatDuration(executionMs) || '0s'}`;
   return `q ${formatDuration(queuedMs)}${execution}`;
-}
-
-export function flowLabel(flow: FlowType): string {
-  return _flowLabel(flow);
 }
 
 type EvalRunDisplayInput = Pick<Run, 'flowType' | 'lane' | 'ticketOrPr'> &
@@ -610,10 +554,6 @@ export function runDisplayTitle(run: EvalRunDisplayInput): string {
   if (isEvalCandidateRun(run)) return 'Eval Candidate · dev carrier · artifact-only';
   if (run.flowType && run.mode) return `${run.flowType} · ${run.mode}`;
   return run.flowType;
-}
-
-export function flowColor(flow: FlowType): string {
-  return _flowColor(flow);
 }
 
 export function familyLedgerTurnLabel(entry: FamilyChangeLedgerEntry): string {
