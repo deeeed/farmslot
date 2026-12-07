@@ -124,13 +124,26 @@ export function runGetGrade(params: RunGetGradeParams): RunGetGradeResult {
   return { grade: existing.humanGrade ?? null };
 }
 
+async function cleanupReviewWorkspaceBeforeEviction(runId: string): Promise<void> {
+  if (!getRun(runId)?.reviewWorkspace) return;
+  const { cleanupReviewWorkspaceForArchive } = await import('../../review-workspaces/pipeline.js');
+  await cleanupReviewWorkspaceForArchive(runId);
+}
+
+async function deleteRunEvict(runId: string): Promise<boolean> {
+  const current = getRun(runId);
+  if (current && isTerminalRunStatus(current.status) && !isCompletionPrerequisiteFailure(current))
+    await cleanupReviewWorkspaceBeforeEviction(runId);
+  return storeDeleteRun(runId);
+}
+
 export async function runDelete(
   params: RunDeleteParams,
   emit: Emit,
   slot: ArchiveSlotRelease = ARCHIVE_SLOT_RELEASE,
 ): Promise<RunDeleteResult> {
   const ok = await withTerminalRunSlotReleased(getRun(params.runId), emit, slot, () =>
-    storeDeleteRun(params.runId),
+    deleteRunEvict(params.runId),
   );
   if (!ok) throw new Error(`Run not found: ${params.runId}`);
   await reconcileDeletedRun(params.runId);
@@ -165,11 +178,7 @@ export async function runArchive(
       await releaseBlockedRunSlot(run, emit, slot);
     }
     const archive = async () => {
-      if (getRun(params.runId)?.reviewWorkspace) {
-        const { cleanupReviewWorkspaceForArchive } =
-          await import('../../review-workspaces/pipeline.js');
-        await cleanupReviewWorkspaceForArchive(params.runId);
-      }
+      await cleanupReviewWorkspaceBeforeEviction(params.runId);
       return storeArchiveRun(params.runId);
     };
     const ok = await (fenced
@@ -353,7 +362,7 @@ export async function runBulkDelete(
   for (const id of params.runIds) {
     try {
       const ok = await withTerminalRunSlotReleased(getRun(id), emit, ARCHIVE_SLOT_RELEASE, () =>
-        storeDeleteRun(id),
+        deleteRunEvict(id),
       );
       if (!ok) continue;
       await reconcileDeletedRun(id);

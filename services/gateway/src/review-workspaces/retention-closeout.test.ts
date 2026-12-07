@@ -142,7 +142,7 @@ for (const alreadyStopped of [false, true]) {
   });
 }
 
-const { runArchive } = await import('../methods/run/admin.js');
+const { runArchive, runBulkDelete, runDelete } = await import('../methods/run/admin.js');
 const { isRunArchiving } = await import('../run-lifecycle/archive-fence.js');
 let archivePr = 50;
 function retainedArchiveRun(
@@ -497,4 +497,104 @@ test('a continuation whose predecessor cannot be read keeps and retains its chec
   const owned = getRun(successor.id)!.reviewWorkspace!;
   assert.equal(owned.transferredTo, undefined);
   assert.ok(owned.retainedAt);
+});
+
+for (const status of ['failed', 'cancelled', 'done'] as const) {
+  test(`explicit delete cleans a retained ${status} review before removing it from the store`, async () => {
+    const run = retainedArchiveRun(status);
+    const before = cleanup.mock.callCount();
+    cleanup.mock.mockImplementationOnce(async (id) => {
+      assert.equal(id, run.id);
+      assert.equal(isRunArchiving(id), true, 'replay remains fenced during delete node cleanup');
+    });
+    const events: Array<{ event: string; payload: unknown }> = [];
+    assert.deepEqual(
+      await runDelete({ runId: run.id }, (event, payload) => {
+        events.push({ event, payload });
+      }),
+      { ok: true },
+    );
+    assert.equal(cleanup.mock.callCount(), before + 1);
+    assert.equal(getRun(run.id), undefined);
+    assert.deepEqual(events, [{ event: 'run.deleted', payload: { runId: run.id } }]);
+  });
+}
+
+test('delete retains the run when reviewer stop or checkout cleanup cannot be confirmed', async () => {
+  const run = retainedArchiveRun('failed', false);
+  const before = cleanup.mock.callCount();
+  refuseStop = true;
+  await assert.rejects(
+    runDelete({ runId: run.id }, () => {}),
+    /stop unavailable/,
+  );
+  assert.equal(cleanup.mock.callCount(), before);
+  assert.equal(getRun(run.id)?.status, 'failed');
+  assert.equal(isRunArchiving(run.id), false);
+  refuseStop = false;
+  cleanup.mock.mockImplementationOnce(async () => {
+    throw new Error('owned checkout unavailable');
+  });
+  await assert.rejects(
+    runDelete({ runId: run.id }, () => {}),
+    /checkout unavailable/,
+  );
+  assert.equal(getRun(run.id)?.reviewWorkspace?.cleanedAt, undefined);
+  assert.equal(isRunArchiving(run.id), false);
+  assert.deepEqual(await runDelete({ runId: run.id }, () => {}), { ok: true });
+  assert.equal(getRun(run.id), undefined);
+});
+
+for (const status of ['reviewing', 'blocked'] as const) {
+  test(`delete refuses ${status} review run before stopping or cleaning its checkout`, async () => {
+    const run = retainedArchiveRun(status, false);
+    const before = cleanup.mock.callCount();
+    const stopped = stops;
+    await assert.rejects(
+      runDelete({ runId: run.id }, () => {}),
+      /Cannot delete active run/,
+    );
+    assert.equal(cleanup.mock.callCount(), before);
+    assert.equal(stops, stopped);
+    assert.equal(getRun(run.id)?.reviewWorkspace?.cleanedAt, undefined);
+  });
+}
+
+test('delete of a transferred predecessor preserves the successor workspace and terminal', async () => {
+  const run = retainedArchiveRun('done');
+  const transfer = { runId: 'successor-review', generation: 1 };
+  updateRun(run.id, { reviewWorkspace: { ...run.reviewWorkspace!, transferredTo: transfer } });
+  const beforeCleanup = cleanup.mock.callCount();
+  const beforeStops = stops;
+  assert.deepEqual(await runDelete({ runId: run.id }, () => {}), { ok: true });
+  assert.equal(cleanup.mock.callCount(), beforeCleanup);
+  assert.equal(stops, beforeStops);
+  assert.equal(getRun(run.id), undefined);
+});
+
+test('delete of a never-launched continuation returns the checkout instead of releasing it', async () => {
+  const { predecessor, successor } = neverLaunchedContinuation();
+  const beforeCleanup = cleanup.mock.callCount();
+  assert.deepEqual(await runDelete({ runId: successor.id }, () => {}), { ok: true });
+  assert.equal(cleanup.mock.callCount(), beforeCleanup);
+  assert.equal(getRun(successor.id), undefined);
+  assert.equal(getRun(predecessor.id)!.reviewWorkspace?.transferredTo, undefined);
+  assert.equal(getRun(predecessor.id)!.reviewWorkspace?.cleanedAt, undefined);
+});
+
+test('bulk delete cleans terminal review runs and skips one whose cleanup fails', async () => {
+  const failing = retainedArchiveRun('failed');
+  const cleanable = retainedArchiveRun('done');
+  cleanup.mock.mockImplementationOnce(async () => {
+    throw new Error('checkout dirty');
+  });
+  const deletedIds: string[] = [];
+  const result = await runBulkDelete({ runIds: [failing.id, cleanable.id] }, (_e, payload) => {
+    deletedIds.push((payload as { runId: string }).runId);
+  });
+  assert.deepEqual(result, { deleted: 1 });
+  assert.deepEqual(deletedIds, [cleanable.id]);
+  assert.ok(getRun(failing.id));
+  assert.equal(getRun(failing.id)?.reviewWorkspace?.cleanedAt, undefined);
+  assert.equal(getRun(cleanable.id), undefined);
 });

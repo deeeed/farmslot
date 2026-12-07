@@ -549,7 +549,7 @@
     "services/gateway/src/review-workspaces/skills.ts": 556,
     "services/gateway/src/review-workspaces/support.ts": 695,
     "services/gateway/src/review-workspaces/task.ts": 1626,
-    "services/gateway/src/review-workspaces/workspace-node.ts": 660,
+    "services/gateway/src/review-workspaces/workspace-node.ts": 601,
     "services/gateway/src/review/native-review-agent.ts": 1564,
     "services/gateway/src/review/review-agent.ts": 1483,
     "services/gateway/src/review/review-round-budget.ts": 660,

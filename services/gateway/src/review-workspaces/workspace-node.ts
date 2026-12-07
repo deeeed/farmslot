@@ -1,119 +1,5 @@
-/** Shared OS identity checks for the allocator and its gated Git supervisor.
- * Uses the same ps start-identity/group approach as native/process-tree.ts.
- * Embedded because a remote exec node need not have gateway source installed.
- */
-const PROCESS_SCRIPT = String.raw`
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const {spawnSync, spawn} = require('node:child_process');
-function census() {
-  const probe = spawnSync('ps', ['-axo', 'pid=,ppid=,pgid=,stat=,lstart='], {encoding:'utf8', timeout:5000, maxBuffer:16*1024*1024, stdio:['ignore','pipe','pipe']});
-  if (probe.error || probe.status !== 0) throw probe.error || new Error('Process census failed: ' + probe.stderr);
-  const output = probe.stdout;
-  const records = new Map();
-  for (const line of output.split('\n')) {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
-    if (match && Number(match[1]) !== probe.pid && !match[4].startsWith('Z')) records.set(Number(match[1]), {pid:Number(match[1]), parent:Number(match[2]), group:Number(match[3]), start:match[5].trim()});
-  }
-  return records;
-}
-function matches(actual, expected) { return actual && expected && actual.pid === expected.pid && actual.start === expected.start && actual.group === expected.group; }
-function directory(dir) {
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, {recursive:true, mode:0o700});
-  const stat = fs.lstatSync(dir);
-  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Workspace directory is not owned: ' + dir);
-}
-function syncDirectory(dir) {
-  const fd = fs.openSync(dir, 'r');
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-}
-function write(file, value) {
-  const temporary = file + '.' + crypto.randomUUID() + '.tmp';
-  const fd = fs.openSync(temporary, 'wx', 0o600);
-  try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  fs.renameSync(temporary, file);
-  syncDirectory(path.dirname(file));
-}
-function read(file) {
-  if (!fs.existsSync(file)) return undefined;
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Invalid workspace identity file: ' + file);
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-function signal(owner, kind) {
-  if (!matches(census().get(owner.pid), owner)) return;
-  try { process.kill(owner.pid, kind); }
-  catch (error) { if (error.code !== 'ESRCH') throw error; }
-}
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function stopGroup(supervisor, gitIdentity) {
-  let snapshot = census();
-  const members = [...snapshot.values()].filter((record) => record.group === supervisor.pid);
-  if (!members.length) return;
-  if (!members.some((record) => matches(record, supervisor) || matches(record, gitIdentity)))
-    throw new Error('Git process group ownership is unconfirmed');
-  // A matching supervisor or gated Git identity proves this is the recorded group.
-  // Stop that group before the final census, preventing further child creation.
-  try { process.kill(-supervisor.pid, 'SIGSTOP'); }
-  catch (error) { if (error.code === 'ESRCH' && ![...census().values()].some((record) => record.group === supervisor.pid)) return; throw error; }
-  snapshot = census();
-  if (![...snapshot.values()].some((record) => record.group === supervisor.pid && (matches(record, supervisor) || matches(record, gitIdentity))))
-    throw new Error('Git process group identity changed before termination');
-  process.kill(-supervisor.pid, 'SIGKILL');
-  const deadline = Date.now() + 5000;
-  while ([...census().values()].some((record) => record.group === supervisor.pid)) {
-    if (Date.now() >= deadline) throw new Error('Owned Git processes did not stop');
-    await delay(25);
-  }
-}
-`;
-
-const GIT_SUPERVISOR_SCRIPT =
-  PROCESS_SCRIPT +
-  String.raw`
-const request = JSON.parse(process.argv[1]);
-const supervisor = census().get(process.pid);
-if (!supervisor || supervisor.group !== process.pid) throw new Error('Git supervisor has no isolated process group');
-write(path.join(request.directory, 'supervisor.json'), supervisor);
-let released = false;
-process.on('disconnect', () => { if (!released) process.exit(1); });
-process.on('message', async (message) => {
-  if (released || message !== 'start') return;
-  released = true;
-  try {
-    // The shell cannot execute Git until its identity is durable. EOF fails closed.
-    const git = spawn('bash', ['-c', 'IFS= read -r gate || exit 75; exec "$@"', 'workspace-command', request.executable, ...request.args], {
-      env:request.environment, stdio:['pipe','inherit','inherit'],
-    });
-    const completion = new Promise((resolve, reject) => {git.once('error', reject); git.once('exit', (code, signal) => resolve({code,signal}));});
-    if (!git.pid) throw new Error('Git gate did not obtain a PID');
-    const gitIdentity = census().get(git.pid);
-    if (!gitIdentity || gitIdentity.group !== supervisor.pid) throw new Error('Git gate escaped its supervisor group');
-    write(path.join(request.directory, 'git.json'), gitIdentity);
-    git.stdin.end('start\n');
-    const timeout = setTimeout(() => { process.stderr.write('Git command exceeded its execution deadline'); process.exit(1); }, 240000);
-    const result = await completion;
-    clearTimeout(timeout);
-    // Git may exit before helpers. The surviving supervisor anchors their group.
-    const deadline = Date.now() + 5000;
-    while (true) {
-      const members = [...census().values()].filter((record) => record.group === supervisor.pid && record.pid !== process.pid);
-      if (!members.length) break;
-      for (const member of members) signal(member, 'SIGKILL');
-      if (Date.now() >= deadline) throw new Error('Git helpers remain alive after command exit');
-      await delay(25);
-    }
-    write(path.join(request.directory, 'result.json'), {...result, stopped:true});
-    process.exit(result.code === 0 ? 0 : 1);
-  } catch (error) {
-    process.stderr.write(error.message);
-    // Leave identity records intact. The operation owner/recovery stops this group.
-    process.exit(1);
-  }
-});
-process.send('ready');
-`;
+import { REVIEW_WORKSPACE_LOCK_SCRIPT } from './workspace-node-locks.js';
+import { GIT_SUPERVISOR_SCRIPT, PROCESS_SCRIPT } from './workspace-node-process.js';
 
 export const REVIEW_WORKSPACE_SCRIPT =
   PROCESS_SCRIPT +
@@ -220,8 +106,18 @@ function repairPartialWorktree(previous, ownerPath) {
   }
   write(path.join(ownerPath, 'repair.json'), {workspaceId:previous.identity.workspaceId, sourceRetained:true, at:new Date().toISOString()});
 }
+` +
+  REVIEW_WORKSPACE_LOCK_SCRIPT +
+  String.raw`
 async function recover(previousPath, key = cacheKey) {
   if (!previousPath) return;
+  if (!operationEntryExists(previousPath)) {
+    if (path.dirname(previousPath) !== operations || !/^[a-f0-9-]{36}$/.test(path.basename(previousPath)))
+      throw new Error('Allocator operation belongs to another cache');
+    if (hasLiveOperationProcess(path.basename(previousPath)))
+      throw pending({id:path.basename(previousPath), cacheKey:key, dangling:true});
+    return;
+  }
   const previous = read(path.join(previousPath, 'operation.json'));
   if (!previous || previous.cacheKey !== key) throw new Error('Allocator operation belongs to another cache');
   const state = read(path.join(previousPath, 'state.json'));
@@ -259,16 +155,38 @@ function claim(key = cacheKey) {
     try { previousPath = linkTarget(lock); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (previousPath) {
-      while (fs.existsSync(path.join(previousPath, 'next'))) previousPath = linkTarget(path.join(previousPath, 'next'));
+      let hops = 0;
+      while (true) {
+        let nextPath;
+        try { nextPath = linkTarget(path.join(previousPath, 'next')); }
+        catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') break; throw error; }
+        if (++hops > 10000) throw new Error('Allocator ownership chain exceeded bound');
+        previousPath = nextPath;
+      }
+      if (!operationEntryExists(previousPath)) {
+        materializeDanglingOperation(previousPath, key, id);
+        continue;
+      }
       const previous = read(path.join(previousPath, 'operation.json'));
       const state = read(path.join(previousPath, 'state.json'));
-      if (!previous || previous.cacheKey !== key) throw new Error('Invalid allocator owner');
+      if (!previous) {
+        if (!operationEntryExists(previousPath)) {
+          materializeDanglingOperation(previousPath, key, id);
+          continue;
+        }
+        throw new Error('Invalid allocator owner');
+      }
+      if (previous.cacheKey !== key) throw new Error('Invalid allocator owner');
       if (state?.state !== 'complete' && matches(census().get(previous.process.pid), previous.process)) throw pending(previous);
     }
     operation.previousPath = previousPath;
     write(path.join(operationPath, 'operation.json'), operation);
     try { fs.symlinkSync(operationPath, previousPath ? path.join(previousPath, 'next') : lock); }
-    catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+    catch (error) {
+      if (error.code === 'EEXIST') continue;
+      if (previousPath && error.code === 'ENOENT' && !operationEntryExists(previousPath)) continue;
+      throw error;
+    }
     // The immutable successor claim serializes recovery too. A crashed recovery
     // owner is replaced through its own successor, never by unlinking another claim.
     const shortcut = lock + '.' + id;
@@ -527,6 +445,14 @@ function finishCleanup() {
       retired.push(name);
     }
     process.stdout.write(JSON.stringify({retired}));
+    // Best-effort post-receipt operation pruning so unrelated operation dirs never lose the retired receipt.
+    try { pruneCompletedOperations(input.operationMaxAgeMs); }
+    catch (error) { process.stderr.write('Operation pruning skipped: ' + (error?.message || String(error)) + '\n'); }
+    return;
+  }
+  if (input.action === 'prune-operations') {
+    const pruned = pruneCompletedOperations(input.operationMaxAgeMs);
+    process.stdout.write(JSON.stringify({state:'pruned', pruned}));
     return;
   }
   const previousPath = claim();
@@ -558,6 +484,20 @@ function finishCleanup() {
     process.stdout.write(JSON.stringify({state:'purged'}));
     return;
   }
+  if (!purge && input.action === 'cleanup' && !workspaceStat) {
+    // Failed-before-create allocation: runs/<id> was never created.
+    // Fail closed unless this root already holds the verified owned repository cache marker;
+    // an unmounted or wrong root must never mark a workspace cleaned.
+    // Intentionally avoids creating runs/<id>; gateway's persisted cleanedAt fences re-allocation.
+    const ownedCacheMarker = path.join(root, 'repositories', cacheKey + '.json');
+    marker(ownedCacheMarker, cacheIdentity, false);
+    if (fs.existsSync(cache)) {
+      directory(cache);
+      await git(['--git-dir', cache, 'worktree', 'prune'], 'prune-worktrees');
+    }
+    finishCleanup();
+    return;
+  }
   if (input.action === 'allocate') directory(workspace);
   const previousIdentity = input.previousIdentity;
   const transferPath = path.join(workspace,'transfer.json');
@@ -585,8 +525,9 @@ function finishCleanup() {
   const receiptPath = path.join(workspace,'allocation.json');
   const previous = read(receiptPath);
   if(purge)validateCleanupSession();
+  const checkoutExists = operationEntryExists(checkout);
   // Cancellation can win before allocation creates either a cache or a receipt.
-  if (input.action === 'cleanup' && (!previous || previous.state === 'cleaned') && !fs.existsSync(checkout) && same(read(cancellationPath), identity)) {
+  if (input.action === 'cleanup' && (!previous || previous.state === 'cleaned') && !checkoutExists && same(read(cancellationPath), identity)) {
     write(receiptPath,{state:'cleaned',operationId:operation.id,updatedAt:new Date().toISOString()});
     finishCleanup();
     return;
@@ -595,9 +536,9 @@ function finishCleanup() {
   if (fs.existsSync(cache) && !fs.existsSync(cacheMarker)) throw new Error('Review cache has no ownership marker');
   marker(cacheMarker,cacheIdentity,input.action === 'allocate');
   if (input.action === 'cleanup') {
-    if (!previous) throw new Error('Workspace allocation has no durable receipt');
-    if (previous.state === 'cleaned' && fs.existsSync(checkout)) throw new Error('Cleaned checkout was replaced');
-    if (previous.state !== 'cleaned' && fs.existsSync(checkout)) {
+    if (!previous && checkoutExists) throw new Error('Workspace allocation has no durable receipt');
+    if (previous?.state === 'cleaned' && checkoutExists) throw new Error('Cleaned checkout was replaced');
+    if (previous?.state !== 'cleaned' && checkoutExists) {
       if (previous.state !== 'cleaning') await verifyCheckout();
       write(receiptPath,{state:'cleaning',operationId:operation.id});
       await git(['--git-dir',cache,'worktree','remove',checkout], 'remove-worktree');
