@@ -521,7 +521,7 @@ export class ClipboardPanel extends LitElement {
                   </div>`
                 : html`<iframe
                     class="frame"
-                    sandbox="allow-scripts"
+                    sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
                     src=${this.artifactGrant.contentUrl}
                     title=${title}
                   ></iframe>`

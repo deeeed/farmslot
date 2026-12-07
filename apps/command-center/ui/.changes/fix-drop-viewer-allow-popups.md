@@ -1,0 +1,1 @@
+- Allow `target="_blank"` links inside the Command Center Drops preview iframe to open in a new browser tab (`allow-popups allow-popups-to-escape-sandbox`) while preserving opaque-origin sandboxing.
