@@ -1,0 +1,1 @@
+- Update the offline dispatch proof selector to target the new header `Compare against a run` toggle (`dispatch-compare-toggle`).

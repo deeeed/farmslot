@@ -23,6 +23,7 @@ import { resolveReviewDispatchDefaults, ReviewDispatchViewModel } from '@farmslo
 import { type EffortLevel } from '../../utils/runner-options.js';
 
 import type { DispatchNativeProfileSelection } from './dispatch-native-profile-model.js';
+import type { EffectiveDispatchTransportSource } from './dispatch-wizard-layout-model.js';
 
 interface DispatchWizardMockInitialState {
   flowType?: FlowType;
@@ -76,6 +77,14 @@ export abstract class DispatchWizardState extends LitElement {
   }
   @state() _transport: 'tmux' | 'native' = 'tmux';
   _transportChosen = false;
+  _transportUrlPin: 'tmux' | 'native' | undefined = undefined;
+  _transportComparisonPin: 'tmux' | 'native' | undefined = undefined;
+  _transportSessionOverride: 'tmux' | 'native' | undefined = undefined;
+  @state() _transportSource: EffectiveDispatchTransportSource = 'default';
+  @state() _transportFallbackNotice = '';
+  @state() _advancedExpanded = false;
+  _advancedUserToggled = false;
+  @state() _projectFilter = '';
   @state() _nativeWorkerRunners: string[] = [];
   @state() _nativeQueueRunners: string[] = [];
   @state() _nativeCatalogError = '';
@@ -169,6 +178,7 @@ export abstract class DispatchWizardState extends LitElement {
   @state() _comparisonFamilyId = '';
   @state() _comparisonVariant = '';
   @state() _comparisonParentRunId = '';
+  @state() _comparisonBaselineLabel = '';
   @state() _comparePickerOpen = false;
   @state() _comparePickerSearch = '';
   /** Operator-supplied variant suffix used only when the default <runner>-<model> tag would

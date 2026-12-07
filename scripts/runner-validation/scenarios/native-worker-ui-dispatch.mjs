@@ -76,8 +76,22 @@ export async function runScenario({
           `const s=all.find(e=>e.matches('[data-testid=dispatch-transport]'));return s?{value:s.querySelector('[aria-pressed=true]')?.dataset.transport,nativeDisabled:s.querySelector('[data-transport=native]')?.disabled}:null;`,
       );
     cdp('goto', route);
-    await wait(selectState, (state) => state && !state.nativeDisabled, timeoutMs);
-    assert.equal(selectState().value, 'tmux', 'Native replaced the default terminal transport');
+    const prevOrigin = cdp('eval', route, 'return performance.timeOrigin;');
+    cdp(
+      'eval',
+      route,
+      `for(const k of Object.keys(localStorage)){if(k.startsWith('farmslot:preferred-dispatch-transport')||k.startsWith('farmslot:dispatch-advanced-open'))localStorage.removeItem(k);}location.reload();return true;`,
+    );
+    await wait(
+      () => {
+        const origin = cdp('eval', route, 'return performance.timeOrigin;');
+        const state = selectState();
+        return origin !== prevOrigin && state && !state.nativeDisabled ? state : null;
+      },
+      Boolean,
+      timeoutMs,
+    );
+    assert.equal(selectState().value, 'native', 'Farmslot Chat should be default when supported');
     const supported = new Set(
       rpc('native.session.catalog')
         .runners.filter((runner) => runner.supportsWorkers)
@@ -93,6 +107,12 @@ export async function runScenario({
       report.checks.push('runner without native worker capability cannot select native transport');
     }
     click(report.runner);
+    cdp(
+      'eval',
+      route,
+      walk +
+        `const t=all.find(e=>e.matches('[data-testid=dispatch-advanced-toggle]'));if(t?.getAttribute('aria-expanded')==='false')t.click();return true;`,
+    );
     if (model) click(model);
     await wait(selectState, (state) => !state.nativeDisabled, timeoutMs);
     const selector = (leaf) =>
@@ -102,7 +122,7 @@ export async function runScenario({
         walk +
           `const e=all.find(e=>e.matches(${JSON.stringify(leaf)}));if(!e)throw Error('Control missing');let p=e;const parts=[${JSON.stringify(leaf)}];while(p){const h=p.getRootNode().host;if(!h)break;parts.unshift(h.localName);p=h;}return {selector:parts.join(' >>> ')};`,
       ).selector;
-    click('Conversation');
+    click('Farmslot Chat');
     cdp('fill', route, selector('.ticket-input'), ticket);
     click('Skip Prepare');
     click('Reviewed');

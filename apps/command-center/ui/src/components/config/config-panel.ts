@@ -29,6 +29,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import './dispatch-preferences-section.js';
 import './farm-integration-maturity.js';
 import './llm-config.js';
 import './quick-asks-config-section.js';
@@ -53,6 +54,7 @@ import {
   clearNotificationSnooze,
   getNotificationPermissionState,
   getNotificationPreferences,
+  NOTIFICATION_PERMISSION_META,
   NOTIFICATION_PREFERENCES_CHANGED,
   type NotificationPermissionState,
   requestPermission,
@@ -1342,18 +1344,11 @@ export class ConfigPanel extends LitElement {
           })
         : '';
     const permission = this._notificationPermission;
-    const permissionLabel =
-      permission === 'granted'
-        ? 'Granted'
-        : permission === 'denied'
-          ? 'Blocked'
-          : permission === 'default'
-            ? 'Not enabled'
-            : 'Unsupported';
-    const permissionTone =
-      permission === 'granted' ? 'ok' : permission === 'denied' ? 'fail' : 'warn';
+    const { label: permissionLabel, tone: permissionTone } =
+      NOTIFICATION_PERMISSION_META[permission];
 
     return html`
+      <dispatch-preferences-section></dispatch-preferences-section>
       <div class="cp-section" data-testid="cc-settings-notifications">
         <div class="cp-section-title cp-section-title--row">
           <span>Notifications</span>

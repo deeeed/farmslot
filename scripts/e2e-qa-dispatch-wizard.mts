@@ -441,6 +441,10 @@ process.stdout.write(JSON.stringify(body));
   screenshot = (name: string) => {
     cdp('screenshot', activeRoute, path.join(evidence, `${name}.png`));
   };
+  const expandAdvanced = () => {
+    const js = `const t=find('[data-testid="dispatch-advanced-toggle"]')?.element;if(t?.getAttribute('aria-expanded')==='false')t.click();return true;`;
+    return evaluate(js);
+  };
   const navigate = async (hash: string) => {
     cdp('goto', '#fleet');
     activeRoute = 'fleet';
@@ -482,7 +486,6 @@ process.stdout.write(JSON.stringify(body));
     `find('whats-new-modal')?.element.shadowRoot?.querySelector('button.primary')?.click();return true;`,
   );
   await noExecution();
-
   if (!reviewPickerOnly) {
     // Same handoff as Review from the PR list: no runner/transport overrides.
     await navigate(
@@ -548,7 +551,6 @@ process.stdout.write(JSON.stringify(body));
     evaluate(
       `find('global-filter-bar').element.shadowRoot.querySelector('.clear-btn').click();return true;`,
     );
-
     click('dispatch-flow-qa');
     await waitUI(`return ${exists('dispatch-project-wizard-farm')};`);
     click('dispatch-project-wizard-farm');
@@ -557,13 +559,13 @@ process.stdout.write(JSON.stringify(body));
       evaluate(`return find('dispatch-wizard').element.shadowRoot.textContent;`),
       /Validate changes from the previous day/,
     );
+    expandAdvanced();
     assert(evaluate(`return Boolean(find('slot-prepare-options'));`));
     assert(!evaluate(`return ${exists('dispatch-review-machine')};`));
     fill('dispatch-ticket', 'example/wizard-farm#101');
     await waitUI(`return !find('[data-testid="dispatch-queue"]').element.disabled;`);
     screenshot('qa-farm-default');
     checkpoints.push('farm-default-and-runtime-controls');
-
     assert.equal(
       evaluate(`return find('[data-testid=dispatch-qa-advanced]').element.open;`),
       false,
@@ -597,7 +599,6 @@ process.stdout.write(JSON.stringify(body));
     assert.equal(items[0].slotId, 'qa-runtime');
     assert.equal(items[0].reviewWorkspaceTarget, undefined);
     await json(path.join(evidence, 'qa-default-item.json'), items[0]);
-
     await choose('dispatch-qa-profile', 'pr');
     const inputs = { scope: { from: 'base', to: 'head' }, recipes: ['smoke'], optional: null };
     fill('dispatch-qa-inputs', JSON.stringify(inputs));
@@ -610,7 +611,6 @@ process.stdout.write(JSON.stringify(body));
     assert.deepEqual(custom.qaInputs, { ...inputs, smoke: true });
     await json(path.join(evidence, 'qa-custom-item.json'), custom);
     checkpoints.push('typed-default-and-custom-queue-fields');
-
     click('dispatch-flow-review-pr');
     await waitUI(
       `return ${exists('dispatch-review-machine')} && !${exists('dispatch-qa-profile-controls')};`,
@@ -636,7 +636,6 @@ process.stdout.write(JSON.stringify(body));
     assert.equal(review.qaInputs, undefined);
     await json(path.join(evidence, 'review-after-qa-item.json'), review);
     checkpoints.push('review-switch-clears-runtime-profile-fields');
-
     click('dispatch-project-workspace-only');
     fill('dispatch-ticket', 'example/workspace-only#104');
     await waitUI(`return !find('[data-testid="dispatch-queue"]').element.disabled;`);
@@ -681,6 +680,7 @@ process.stdout.write(JSON.stringify(body));
     await waitUI(`return !find('[data-testid="dispatch-queue"]').element.disabled;`);
     checkpoints.push('ambiguous-slot-link-requires-explicit-flow-choice');
     click('dispatch-flow-qa');
+    expandAdvanced();
     await waitUI(
       `return ${exists('dispatch-qa-profile-controls')} && Boolean(find('slot-prepare-options'));`,
     );

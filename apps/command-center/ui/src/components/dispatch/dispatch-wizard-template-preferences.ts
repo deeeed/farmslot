@@ -57,6 +57,22 @@ export function selectedExecutionTemplatePreference(
   return preference?.templates[templateContext(domain, mode)] ?? '';
 }
 
+export function restoreDispatchTemplatePreference(
+  project: string,
+  flowType: FlowType | null,
+  currentMode: ExecutionTemplateRunMode,
+): { domain: string; mode: ExecutionTemplateRunMode; executionTemplateId: string } {
+  if (!project || !flowType) return { domain: '', mode: currentMode, executionTemplateId: '' };
+  const preference = loadDispatchTemplatePreference(project, flowType);
+  const domain = preference ? preference.domain : '';
+  const mode = preference ? preference.mode : currentMode;
+  return {
+    domain,
+    mode,
+    executionTemplateId: selectedExecutionTemplatePreference(preference, domain, mode),
+  };
+}
+
 export function persistDispatchTemplatePreference(input: {
   project: string;
   flowType: FlowType;
