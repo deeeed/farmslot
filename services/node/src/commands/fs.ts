@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   expandTilde,
@@ -33,45 +33,19 @@ import {
   type NodeFsWriteParams,
 } from '@farmslot/protocol';
 
+import {
+  accessError,
+  actionableNoFollowError,
+  assertNoSymlinks,
+  confinedPath,
+} from './fs-confined.js';
+
 export interface FsEntry {
   name: string;
   type: 'file' | 'directory';
   size?: number;
   /** Lets a reader skip a file that has not changed since it last read it. */
   mtimeMs?: number;
-}
-
-function accessError(message: string): NodeJS.ErrnoException {
-  const error = new Error(message) as NodeJS.ErrnoException;
-  error.code = 'EACCES';
-  return error;
-}
-
-function confinedPath(params: NodeFsPathParams): { root: string; target: string } {
-  const root = resolve(expandTilde(params.root));
-  if (isAbsolute(params.relPath)) throw accessError('Path traversal outside root is not allowed');
-  const normalized = posix.normalize(params.relPath.replace(/\\/g, '/'));
-  if (normalized === '..' || normalized.startsWith('../')) {
-    throw accessError('Path traversal outside root is not allowed');
-  }
-  if (normalized.split('/').includes('.git')) {
-    throw accessError('Access to .git is not allowed');
-  }
-  const target = resolve(root, normalized || '.');
-  // root may already end with the separator (e.g. '/', the root the gateway
-  // derives for any absolute path) — naive `root + sep` would demand '//'.
-  const rootPrefix = root.endsWith(sep) ? root : root + sep;
-  if (target !== root && !target.startsWith(rootPrefix)) {
-    throw accessError('Path traversal outside root is not allowed');
-  }
-  return { root, target };
-}
-
-function actionableNoFollowError(error: unknown, relPath: string): never {
-  if ((error as NodeJS.ErrnoException).code === 'ELOOP') {
-    throw accessError(`Refusing final-component symlink: ${relPath}`);
-  }
-  throw error;
 }
 
 // ─── Conditional edits (ADR-009 Amendment 1) ───
@@ -325,11 +299,14 @@ export async function fsReadChunk(params: NodeFsReadChunkParams): Promise<NodeFs
       `fs.readChunk length ${params.length} exceeds FILE_TRANSFER_CHUNK_MAX_BYTES (${FILE_TRANSFER_CHUNK_MAX_BYTES})`,
     );
   }
-  const { target } = confinedPath(params);
+  const target = params.noSymlinks ? await assertNoSymlinks(params) : confinedPath(params).target;
   let handle;
   try {
     handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     const info = await handle.stat();
+    if (!info.isFile()) {
+      throw accessError(`Select a regular file: ${params.relPath}`);
+    }
     if (params.offset > info.size) {
       throw new Error(
         `fs.readChunk offset ${params.offset} beyond file size ${info.size} for ${params.relPath}`,
@@ -433,7 +410,7 @@ export async function fsHash(params: NodeFsPathParams): Promise<{ sha256: string
 export async function fsStat(
   params: NodeFsPathParams,
 ): Promise<{ size: number; isFile: boolean; isDirectory: boolean; mtimeMs: number }> {
-  const { target } = confinedPath(params);
+  const target = params.noSymlinks ? await assertNoSymlinks(params) : confinedPath(params).target;
   // This is a metadata probe, not an acting read. lstat preserves the old
   // ability to inspect unreadable entries while avoiding symlink traversal.
   const info = await lstat(target);

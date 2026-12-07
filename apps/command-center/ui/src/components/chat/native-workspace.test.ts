@@ -354,7 +354,7 @@ test('renders raster images on checkerboard canvas, never raw base64, and suppor
   assert.match(pngInitial, /data-testid="workspace-media-zoom-fit"/);
   assert.doesNotMatch(pngInitial, /<pierre-file-view/);
 
-  Object.assign(view, { mediaDimensions: { width: 512, height: 256 } });
+  Reflect.get(view, 'getMediaState').call(view).dimensions = { width: 512, height: 256 };
   assert.match(litText(view.render()), /512 × 256/);
 
   // SVG defaults to XSS-safe <img src="data:image/svg+xml;base64,..."> preview and toggles to Source
@@ -414,7 +414,7 @@ test('renders audio and video players with playback rate selector and media meta
   assert.doesNotMatch(audioText, /<pierre-file-view/);
 
   // Once loadedmetadata fires, duration renders cleanly
-  Object.assign(view, { mediaDuration: 83 });
+  Reflect.get(view, 'getMediaState').call(view).duration = 83;
   assert.match(litText(view.render()), /1:23/);
 
   Object.assign(view, {
@@ -428,8 +428,8 @@ test('renders audio and video players with playback rate selector and media meta
       truncated: false,
       totalLines: 0,
     },
-    mediaRate: 1.5,
   });
+  Reflect.get(view, 'getMediaState').call(view).rate = 1.5;
   const videoInitial = litText(view.render());
   assert.match(videoInitial, /data-testid=workspace-video-player/);
   assert.match(videoInitial, /<video/);
@@ -437,7 +437,9 @@ test('renders audio and video players with playback rate selector and media meta
   assert.match(videoInitial, /data-testid=workspace-media-rate-1\.5/);
 
   // Once video loadedmetadata fires, resolution and duration render cleanly
-  Object.assign(view, { mediaDimensions: { width: 1920, height: 1080 }, mediaDuration: 125 });
+  const media = Reflect.get(view, 'getMediaState').call(view);
+  media.dimensions = { width: 1920, height: 1080 };
+  media.duration = 125;
   const videoText = litText(view.render());
   assert.match(videoText, /1920 × 1080/);
   assert.match(videoText, /2:05/);
@@ -461,4 +463,52 @@ test('deduplicates workspace read error so it renders once in alert banner and n
   assert.equal(matches.length, 1, 'error message must render only once');
   assert.match(rendered, /class="error" role="alert"/);
   assert.doesNotMatch(rendered, /class="ws-scope" role="status"/);
+});
+
+test('waits for signed mediaGrant instead of rendering unauthenticated media src when auth token is active', async () => {
+  const { GATEWAY_TOKEN_STORAGE_KEY } = await import('../../gateway-url.js');
+  const prevStorage = globalThis.localStorage;
+  const store = new Map<string, string>([
+    [GATEWAY_TOKEN_STORAGE_KEY, 'fsa_test-person-session-token'],
+  ]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    },
+    configurable: true,
+  });
+  try {
+    const view = makeWorkspace(async () => ({ files: [] }));
+    Object.assign(view, {
+      tab: 'files',
+      selected: 'recordings/memo.wav',
+      display: 'source',
+      mediaUrl: '',
+      source: {
+        path: 'recordings/memo.wav',
+        content: '',
+        mimeType: 'audio/wav',
+        mediaKind: 'audio',
+        sizeBytes: 1024,
+        truncated: false,
+        totalLines: 0,
+      },
+    });
+    const pending = litText(view.render());
+    assert.match(pending, /Loading audio…/);
+    assert.doesNotMatch(pending, /<audio/);
+
+    Reflect.get(view, 'getMediaState').call(view).url =
+      '/api/native-workspace-file?sessionId=session-1&path=recordings%2Fmemo.wav&mediaGrant=signed';
+    const ready = litText(view.render());
+    assert.match(ready, /<audio/);
+    assert.match(ready, /mediaGrant=signed/);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: prevStorage,
+      configurable: true,
+    });
+  }
 });

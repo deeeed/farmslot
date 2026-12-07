@@ -32,13 +32,18 @@ import {
 import { isStandaloneAdmin, standaloneOwner } from '../security/native-standalone.js';
 import { runWithSessionOriginator } from '../security/work-originator.js';
 
-import { byteServingHeaders, mimeForPath, serveLocalFileWithRange } from './filesystem/range-serving.js';
-import { serveRemoteRange } from './filesystem/remote-range-serving.js';
+import {
+  byteServingHeaders,
+  mimeForPath,
+  parseRequestByteRange,
+  serveLocalFileWithRange,
+} from './filesystem/range-serving.js';
 import { serveFile } from './filesystem.js';
 
 export const NATIVE_WORKSPACE_MEDIA_GRANT_PARAM = 'mediaGrant';
 const MEDIA_GRANT_LIFETIME_MS = 15 * 60 * 1000;
-const MAX_REMOTE_MEDIA_RANGE_BYTES = 25 * 1024 * 1024;
+/** Cap each remote HTTP 206 window to 2 MiB (RFC 9110 §14.2) so open-ended `bytes=0-` plays files of any size. */
+export const REMOTE_MEDIA_RANGE_WINDOW_BYTES = 2 * 1024 * 1024;
 
 const MEDIA_SECURITY_HEADERS: Record<string, string> = {
   'Cache-Control': 'private, no-store',
@@ -228,22 +233,40 @@ async function authorizeRequest(
   });
 }
 
-async function streamRemoteFullMedia(
+function waitForDrain(res: ServerResponse): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const cleanup = () => {
+      res.off('drain', onDrain);
+      res.off('close', onAbort);
+      res.off('error', onAbort);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve(true);
+    };
+    const onAbort = () => {
+      cleanup();
+      resolve(false);
+    };
+    res.once('drain', onDrain);
+    res.once('close', onAbort);
+    res.once('error', onAbort);
+  });
+}
+
+async function streamRemoteSlice(
   res: ServerResponse,
   request: (method: string, params: unknown) => Promise<unknown>,
   file: { root: string; relPath: string },
-  mime: string,
+  start: number,
+  end: number,
 ): Promise<void> {
-  const params = { root: file.root, relPath: file.relPath };
-  const { size } = (await request('fs.stat', params)) as { size: number };
-  res.writeHead(200, {
-    ...byteServingHeaders(mime, size),
-    ...MEDIA_SECURITY_HEADERS,
-  });
-  let offset = 0;
-  while (offset < size) {
+  const params = { root: file.root, relPath: file.relPath, noSymlinks: true };
+  let offset = start;
+  while (offset <= end) {
     if (res.destroyed || res.writableEnded) return;
-    const requested = Math.min(FILE_TRANSFER_CHUNK_MAX_BYTES, size - offset);
+    const requested = Math.min(FILE_TRANSFER_CHUNK_MAX_BYTES, end - offset + 1);
     const chunk = (await request('fs.readChunk', {
       ...params,
       offset,
@@ -253,12 +276,10 @@ async function streamRemoteFullMedia(
     if (chunk.offset !== offset || chunk.bytesRead !== requested || bytes.length !== requested) {
       throw new Error('Remote file changed or returned an incomplete chunk');
     }
-    if (!res.write(bytes)) {
-      await new Promise<void>((resolve) => res.once('drain', resolve));
-    }
+    if (!res.write(bytes) && !(await waitForDrain(res))) return;
     offset += requested;
   }
-  res.end();
+  if (!res.destroyed && !res.writableEnded) res.end();
 }
 
 async function serveRemoteMedia(
@@ -276,20 +297,48 @@ async function serveRemoteMedia(
     remoteRequest
       ? remoteRequest(file.machine, method, params)
       : sendNodeRequest(node!, method, params, { timeout: FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS });
-  if (
-    await serveRemoteRange(
-      req,
-      res,
-      file,
-      mime,
-      MAX_REMOTE_MEDIA_RANGE_BYTES,
-      request,
-      MEDIA_SECURITY_HEADERS,
-    )
-  ) {
+  const statInfo = (await request('fs.stat', {
+    root: file.root,
+    relPath: file.relPath,
+    noSymlinks: true,
+  })) as { size: number; isFile?: boolean };
+  if (statInfo.isFile === false) {
+    res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
+    res.end('Select a regular file');
     return;
   }
-  await streamRemoteFullMedia(res, request, file, mime);
+  const size = statInfo.size;
+  const range = parseRequestByteRange(req, size);
+  if (range === 'unsatisfiable') {
+    res.writeHead(416, {
+      'Content-Type': 'text/plain',
+      'Content-Range': `bytes */${size}`,
+      'Accept-Ranges': 'bytes',
+      ...MEDIA_SECURITY_HEADERS,
+    });
+    res.end('Requested Range Not Satisfiable');
+    return;
+  }
+  if (range) {
+    const clampedEnd = Math.min(range.end, range.start + REMOTE_MEDIA_RANGE_WINDOW_BYTES - 1);
+    const length = clampedEnd - range.start + 1;
+    res.writeHead(206, {
+      ...byteServingHeaders(mime, length),
+      ...MEDIA_SECURITY_HEADERS,
+      'Content-Range': `bytes ${range.start}-${clampedEnd}/${size}`,
+    });
+    await streamRemoteSlice(res, request, file, range.start, clampedEnd);
+    return;
+  }
+  res.writeHead(200, {
+    ...byteServingHeaders(mime, size),
+    ...MEDIA_SECURITY_HEADERS,
+  });
+  if (size === 0) {
+    res.end();
+    return;
+  }
+  await streamRemoteSlice(res, request, file, 0, size - 1);
 }
 
 function sendErrorResponse(res: ServerResponse, error: unknown): void {
@@ -314,11 +363,7 @@ function sendErrorResponse(res: ServerResponse, error: unknown): void {
   }
   const errno = error as NodeJS.ErrnoException;
   const message = errno.message || String(error);
-  if (
-    errno.code === 'EACCES' ||
-    errno.code === 'ELOOP' ||
-    /outside workspace|symlinks are not readable|relative workspace path/i.test(message)
-  ) {
+  if (errno.code === 'EACCES' || errno.code === 'ELOOP' || errno.code === 'AUTH_FORBIDDEN') {
     res.writeHead(403, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });
     res.end(message);
     return;

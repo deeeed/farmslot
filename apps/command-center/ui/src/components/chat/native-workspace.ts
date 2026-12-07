@@ -59,18 +59,16 @@ import {
   type WorkspaceReadHandle,
 } from './native-workspace/workspace-io.js';
 import {
-  buildNativeWorkspaceMediaUrl,
   isBinaryMediaPath,
   nativeWorkspaceMediaStyles,
   renderAudioVideoPreview,
   renderImageMediaPreview,
-  resolveNativeWorkspacePlaybackUrl,
   resolveSourceMediaKind,
-  utf8ToBase64,
   type WorkspaceMediaBg,
   type WorkspaceMediaZoom,
   type WorkspaceSvgView,
 } from './native-workspace/workspace-media.js';
+import { WorkspaceMediaState } from './native-workspace/workspace-media-controller.js';
 import {
   renderChangesNav,
   renderFilesNav,
@@ -115,11 +113,6 @@ export class NativeWorkspace extends LitElement {
   @state() svgView: WorkspaceSvgView = 'preview';
   @state() private mediaBg: WorkspaceMediaBg = 'checker';
   @state() private mediaZoom: WorkspaceMediaZoom = 'fit';
-  @state() private mediaRate = 1;
-  @state() private mediaDimensions?: { width: number; height: number };
-  @state() private mediaDuration?: number;
-  @state() private mediaUrl = '';
-  @state() private mediaLoadError = '';
   @state() error = '';
   @state() loading = false;
   @state() private filterQuery = '';
@@ -129,8 +122,7 @@ export class NativeWorkspace extends LitElement {
   @state() private editor: EditorId = readPreferredEditor() ?? 'cursor';
   @state() private copiedPath = false;
   private revision = 0;
-  private mediaUrlKey = '';
-  private mediaAbort?: AbortController;
+  private mediaState?: WorkspaceMediaState;
   private cache?: NativeWorkspaceCache;
   private prefetchScheduler?: HoverPrefetchScheduler;
   private resizeSession?: SplitResizeSession;
@@ -202,6 +194,23 @@ export class NativeWorkspace extends LitElement {
     };
   }
 
+  private getMediaState(): WorkspaceMediaState {
+    return (this.mediaState ??= new WorkspaceMediaState(this));
+  }
+
+  private mediaTarget() {
+    return {
+      sessionId: this.sessionId,
+      executionNodeId: this.executionNodeId,
+      worker: this.worker,
+      scopeKey: this.scopeKey(),
+    };
+  }
+
+  protected override willUpdate() {
+    this.getMediaState().sync(this.mediaTarget(), this.source);
+  }
+
   protected updated(changed: Map<string, unknown>) {
     const scopeChanged =
       changed.has('sessionId') ||
@@ -254,8 +263,7 @@ export class NativeWorkspace extends LitElement {
     this.resizeSession = undefined;
     if (this.liveRefreshTimer !== undefined) clearTimeout(this.liveRefreshTimer);
     if (this.copiedTimer !== undefined) clearTimeout(this.copiedTimer);
-    this.mediaAbort?.abort();
-    this.mediaAbort = undefined;
+    this.mediaState?.dispose();
     this.stopHighlightListener?.();
     this.stopHighlightListener = undefined;
   }
@@ -401,94 +409,58 @@ export class NativeWorkspace extends LitElement {
       : review();
   }
 
-  private syncMediaSource(source: NativeWorkspaceReadResult): string {
-    const kind = resolveSourceMediaKind(source);
-    if (!kind) return '';
-    const nextKey = `${this.scopeKey()}\u001f${source.path}\u001f${source.sizeBytes ?? ''}\u001f${source.encoding ?? ''}`;
-    const sourceChanged = this.mediaUrlKey !== nextKey;
-    if (sourceChanged) {
-      this.mediaAbort?.abort();
-      this.mediaAbort = undefined;
-      this.mediaUrlKey = nextKey;
-      this.mediaDimensions = undefined;
-      this.mediaDuration = undefined;
-      this.mediaLoadError = '';
-      this.mediaRate = 1;
-      this.mediaUrl = '';
-    }
-    if (kind === 'svg') return `data:image/svg+xml;base64,${utf8ToBase64(source.content)}`;
-    if (kind === 'image' && source.encoding === 'base64' && source.content) {
-      return `data:${source.mimeType || 'image/png'};base64,${source.content}`;
-    }
-    const baseUrl = buildNativeWorkspaceMediaUrl({
-      sessionId: this.sessionId,
-      executionNodeId: this.executionNodeId,
-      path: source.path,
-      worker: this.worker,
-    });
-    if (sourceChanged) {
-      const controller = new AbortController();
-      this.mediaAbort = controller;
-      void resolveNativeWorkspacePlaybackUrl(baseUrl, controller.signal)
-        .then((resolved) => {
-          if (!controller.signal.aborted && this.mediaUrlKey === nextKey) {
-            this.mediaUrl = resolved;
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted && this.mediaUrlKey === nextKey) {
-            this.mediaLoadError = error instanceof Error ? error.message : String(error);
-          }
-        });
-    }
-    return this.mediaUrl || baseUrl;
-  }
-
   private renderSource(source: NativeWorkspaceReadResult) {
     const mediaKind = resolveSourceMediaKind(source);
     if (
       mediaKind === 'image' ||
       (mediaKind === 'svg' && this.svgView !== 'source' && !(this.line > 0))
     ) {
-      const src = this.syncMediaSource(source);
+      const media = this.getMediaState();
+      const target = this.mediaTarget();
       return renderImageMediaPreview({
         source,
         kind: mediaKind,
-        src,
+        src: media.resolveSrc(target, source),
         bg: this.mediaBg ?? 'checker',
         zoom: this.mediaZoom ?? 'fit',
-        dimensions: this.mediaDimensions,
-        loadError: this.mediaLoadError || undefined,
+        dimensions: media.dimensions,
+        loadError: media.loadError || undefined,
         onSelectBg: (bg) => (this.mediaBg = bg),
         onSelectZoom: (zoom) => (this.mediaZoom = zoom),
-        onDimensions: (width, height) => (this.mediaDimensions = { width, height }),
-        onLoadError: (message) => (this.mediaLoadError = message),
+        onDimensions: (width, height) => {
+          media.dimensions = { width, height };
+          this.requestUpdate();
+        },
+        onLoadError: (message) => media.handleLoadError(target, source, message),
       });
     }
     if (mediaKind === 'audio' || mediaKind === 'video') {
-      const src = this.syncMediaSource(source);
+      const media = this.getMediaState();
+      const target = this.mediaTarget();
       return renderAudioVideoPreview({
         source,
         kind: mediaKind,
-        src,
-        rate: this.mediaRate ?? 1,
-        duration: this.mediaDuration,
-        dimensions: this.mediaDimensions,
-        loadError: this.mediaLoadError || undefined,
+        src: media.resolveSrc(target, source),
+        rate: media.rate,
+        duration: media.duration,
+        dimensions: media.dimensions,
+        loadError: media.loadError || undefined,
         onSelectRate: (rate, el) => {
-          this.mediaRate = rate;
+          media.rate = rate;
           if (el) el.playbackRate = rate;
+          this.requestUpdate();
         },
         onLoadedMetadata: (el) => {
-          if (Number.isFinite(el.duration) && el.duration > 0) this.mediaDuration = el.duration;
+          if (Number.isFinite(el.duration) && el.duration > 0) media.duration = el.duration;
           if (mediaKind === 'video') {
             const video = el as HTMLVideoElement;
             if (video.videoWidth > 0 && video.videoHeight > 0) {
-              this.mediaDimensions = { width: video.videoWidth, height: video.videoHeight };
+              media.dimensions = { width: video.videoWidth, height: video.videoHeight };
             }
           }
+          this.requestUpdate();
         },
-        onLoadError: (message) => (this.mediaLoadError = message),
+        onLoadError: (message) => media.handleLoadError(target, source, message),
       });
     }
     if (!isMarkdownPath(source.path) || this.line > 0) {

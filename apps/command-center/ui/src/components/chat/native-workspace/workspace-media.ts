@@ -105,6 +105,10 @@ export function buildNativeWorkspaceMediaUrl(params: {
   return gatewayResourceUrl(`/api/native-workspace-file?${query.toString()}`);
 }
 
+export function needsAuthorizedMediaGrant(url: string): boolean {
+  return requiresGatewayMediaHeaders(url);
+}
+
 export async function resolveNativeWorkspacePlaybackUrl(
   url: string,
   signal: AbortSignal,

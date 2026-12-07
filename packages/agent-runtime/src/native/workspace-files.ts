@@ -87,6 +87,10 @@ export function discoverWorkspaceInstructionSources(cwd: string): string[] {
   return normalizeNativeSessionInstructions({ sources: found })?.sources ?? [];
 }
 
+function workspaceAccessError(message: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(message), { code: 'EACCES' });
+}
+
 /** Native workspace readers share lexical and symlink checks. Node lacks openat2;
  * whole-path races against an agent with equivalent local OS access remain possible. */
 export async function workspacePath(
@@ -96,21 +100,21 @@ export async function workspacePath(
 ): Promise<string> {
   // Reject even legal POSIX backslash filenames to avoid separator ambiguity across clients.
   if (path.isAbsolute(relative) || relative.includes('\\') || relative.includes('\0'))
-    throw new Error('Use a relative workspace path');
+    throw workspaceAccessError('Use a relative workspace path');
   const parts = relative.split('/').filter((part) => part && part !== '.');
   if (parts.some((part) => part === '..' || part.toLowerCase() === '.git'))
-    throw new Error('Path outside workspace is not allowed');
+    throw workspaceAccessError('Path outside workspace is not allowed');
   const base = await realpath(root);
   const target = path.resolve(base, ...parts);
   const within = path.relative(base, target);
   if (within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within))
-    throw new Error('Path outside workspace is not allowed');
+    throw workspaceAccessError('Path outside workspace is not allowed');
   let current = base;
   for (const part of parts) {
     current = path.join(current, part);
     try {
       if ((await lstat(current)).isSymbolicLink())
-        throw new Error('Workspace symlinks are not readable');
+        throw workspaceAccessError('Workspace symlinks are not readable');
     } catch (error) {
       if (missing && (error as NodeJS.ErrnoException).code === 'ENOENT') break;
       throw error;

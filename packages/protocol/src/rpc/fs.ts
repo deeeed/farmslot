@@ -102,6 +102,8 @@ export interface FsReadResult {
 export interface NodeFsPathParams {
   root: string;
   relPath: string;
+  /** When true, reject any symbolic link along the path from `root` to `relPath`. */
+  noSymlinks?: boolean;
 }
 
 export interface FileWatchFailure {

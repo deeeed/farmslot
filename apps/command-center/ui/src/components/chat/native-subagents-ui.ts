@@ -14,7 +14,7 @@ export { nativeSubagentsStyles } from './native-subagents-styles.js';
 export const NATIVE_SUBAGENTS_TICK_MS = 1_000;
 
 export function isSessionActiveForSubagents(state?: NativeSessionInfo['state']): boolean {
-  return state !== 'closed' && state !== 'failed';
+  return state === 'running' || state === 'waiting' || state === 'starting';
 }
 
 export function activeRunningSubagents(

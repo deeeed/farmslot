@@ -14,6 +14,7 @@ import {
 import {
   createNativeWorkspaceMediaGrants,
   type NativeWorkspaceFileDeps,
+  REMOTE_MEDIA_RANGE_WINDOW_BYTES,
   serveNativeWorkspaceFileRequest,
 } from './native-workspace-file.js';
 
@@ -222,4 +223,91 @@ test('streams remote node media via chunked fs.stat and fs.readChunk for both 20
   );
   assert.equal(fullRes.status, 200);
   assert.deepEqual(Buffer.from(await fullRes.arrayBuffer()), remotePayload);
+});
+
+test('clamps open-ended Range bytes=0- on 30 MiB remote video to a streaming 206 window and rejects remote directory symlinks', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'native-ws-media-remote-edge-'));
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  const outside = path.join(root, 'outside');
+  await import('node:fs/promises').then(async ({ mkdir }) => {
+    await mkdir(home, { recursive: true });
+    await mkdir(workspace, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await mkdir(path.join(workspace, 'dir.mp4'), { recursive: true });
+  });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await writeFile(path.join(outside, 'secret.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  await symlink(outside, path.join(workspace, 'pics'));
+
+  const { fsReadChunk, fsStat } = await import('../../../node/src/commands/fs.js');
+  const total30MiB = 30 * 1024 * 1024;
+  const runtime = createSoloRuntime(home);
+  const { server, baseUrl } = await startTestServer(runtime, {
+    resolveSession: async () => ({ id: 'sess-r2', cwd: workspace, executionNodeId: 'macpro' }),
+    remoteRequest: async (_machine, method, rawParams) => {
+      const params = rawParams as {
+        root: string;
+        relPath: string;
+        noSymlinks?: boolean;
+        offset?: number;
+        length?: number;
+      };
+      assert.equal(params.noSymlinks, true);
+      if (params.relPath === 'big.mp4') {
+        if (method === 'fs.stat') return { size: total30MiB, isFile: true, isDirectory: false, mtimeMs: 0 };
+        if (method === 'fs.readChunk') {
+          const start = params.offset ?? 0;
+          const length = params.length ?? 0;
+          return {
+            fileIdentity: '1:1',
+            offset: start,
+            bytesRead: length,
+            size: total30MiB,
+            eof: start + length >= total30MiB,
+            encoding: 'base64',
+            content: Buffer.alloc(length, 0x5a).toString('base64'),
+          };
+        }
+      }
+      if (method === 'fs.stat') return fsStat(params);
+      if (method === 'fs.readChunk') {
+        return fsReadChunk({
+          root: params.root,
+          relPath: params.relPath,
+          noSymlinks: params.noSymlinks,
+          offset: params.offset ?? 0,
+          length: params.length ?? 0,
+        });
+      }
+      throw new Error(`Unexpected method ${method}`);
+    },
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  // 30 MiB open-ended Range: bytes=0- returns 206 with clamped 2 MiB window (never 413!)
+  const bigRes = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-r2&executionNodeId=macpro&path=big.mp4`,
+    { headers: { Range: 'bytes=0-' } },
+  );
+  assert.equal(bigRes.status, 206);
+  assert.equal(
+    bigRes.headers.get('content-range'),
+    `bytes 0-${REMOTE_MEDIA_RANGE_WINDOW_BYTES - 1}/${total30MiB}`,
+  );
+  assert.equal(bigRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal((await bigRes.arrayBuffer()).byteLength, REMOTE_MEDIA_RANGE_WINDOW_BYTES);
+
+  // Directory symlink on remote node is rejected with 403
+  const dirSymlinkRes = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-r2&executionNodeId=macpro&path=pics/secret.png`,
+  );
+  assert.equal(dirSymlinkRes.status, 403);
+
+  // Directory named *.mp4 is rejected with 400
+  const dirAsVideoRes = await fetch(
+    `${baseUrl}/api/native-workspace-file?sessionId=sess-r2&executionNodeId=macpro&path=dir.mp4`,
+  );
+  assert.equal(dirAsVideoRes.status, 400);
 });

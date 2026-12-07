@@ -217,7 +217,10 @@ function foldUsageEvent(
   event: NativeSessionEvent,
 ): NativeSessionAnalyticsAccumulator {
   const usage = event.usage;
-  if (!usage) return { ...base, lastSequence: event.sequence };
+  if (!usage) {
+    const advanced = { ...base, lastSequence: event.sequence };
+    return event.type === 'turn.completed' ? settleRunningSubagents(advanced, event) : advanced;
+  }
   const parsed = parseTurnUsageValues(usage);
   const rawTurnId = event.commandId ?? event.turnId;
   const turnKey = rawTurnId ? `${event.generation}:${rawTurnId}` : undefined;
@@ -265,7 +268,27 @@ function foldUsageEvent(
     const updated = existing.includes(turnKey) ? existing : [...existing, turnKey];
     next.usageTurnKeys = updated.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
   }
-  return next;
+  return event.type === 'turn.completed' ? settleRunningSubagents(next, event) : next;
+}
+
+function settleRunningSubagents(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const list = base.subagents;
+  if (!list?.some((item) => item.status === 'running')) return base;
+  const terminalStatus: NativeSessionSubagentMetric['status'] =
+    event.status === 'failed' ? 'failed' : 'completed';
+  const settled = list.map((item) => {
+    if (item.status !== 'running') return item;
+    const elapsedMs = computeElapsedMs(item.startedAt, event.at, item.elapsedMs);
+    return {
+      ...item,
+      status: terminalStatus,
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    };
+  });
+  return { ...base, subagents: settled };
 }
 
 function upsertSubagent(

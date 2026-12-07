@@ -670,6 +670,52 @@ test('renders live subagents pill, active strip, and popover details for running
   assert.match(popoverText, /Render monochrome brand mark\./);
   assert.match(popoverText, /14k tok/);
   assert.match(popoverText, /\$0\.03/);
+
+  // An idle session with an orphaned running subagent never pulses or renders an active strip.
+  const idleSession = makeNativeSession('sess-idle-orphan', { state: 'idle' });
+  const orphanedRunning = [subagents[0]!];
+  const headerIdle = litText(
+    renderNativeSessionHeader({
+      sessions: [idleSession],
+      selectedId: idleSession.id,
+      selectedNodeId: idleSession.executionNodeId,
+      session: idleSession,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      sessionAnalytics: {
+        hasData: true,
+        turnsWithUsage: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        compactionCount: 0,
+        totalTokensReclaimed: 0,
+        costSource: 'unavailable',
+        subagentCount: 1,
+        subagents: orphanedRunning,
+        hasSubagentUsage: false,
+      },
+      subagentsPopoverOpen: false,
+      onToggleSubagentsPopover() {},
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+    }),
+  );
+  assert.match(headerIdle, /data-state=idle/);
+  assert.match(headerIdle, /1 subagent/);
+  assert.doesNotMatch(headerIdle, /running/);
 });
 
 test('renders inline session rename button, edit input, and validation error in standalone header', () => {
