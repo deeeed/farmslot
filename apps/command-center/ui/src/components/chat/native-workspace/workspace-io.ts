@@ -1,0 +1,400 @@
+import {
+  Methods,
+  type NativeWorkerControlTarget,
+  type NativeWorkspaceChangesResult,
+  type NativeWorkspaceDiffResult,
+  type NativeWorkspaceListResult,
+  type NativeWorkspaceReadResult,
+} from '@farmslot/protocol';
+
+import type { FileEntry } from '../../workspace/file-tree.js';
+import {
+  WorkspaceReadCancelledError,
+  WorkspaceReadUnavailableError,
+} from '../../workspace/workspace-reads.js';
+
+import { isCacheEntryFresh, type NativeWorkspaceCache } from './workspace-cache.js';
+import { mergeTreeChildren, toFileEntries } from './workspace-tree.js';
+
+/** Commands a native view sends. Its reads come from the shared resource cache. */
+export type NativeSessionCommand =
+  | typeof Methods.NATIVE_SESSION_CREATE
+  | typeof Methods.NATIVE_SESSION_SET_APPROVAL_MODE
+  | typeof Methods.NATIVE_SESSION_RENAME
+  | typeof Methods.NATIVE_SESSION_ATTACHMENT_UPLOAD
+  | typeof Methods.NATIVE_SESSION_SEND
+  | typeof Methods.NATIVE_SESSION_RESPOND
+  | typeof Methods.NATIVE_SESSION_INTERRUPT
+  | typeof Methods.NATIVE_SESSION_CANCEL
+  | typeof Methods.NATIVE_SESSION_TURN_DIFF
+  | typeof Methods.NATIVE_SESSION_CLOSE
+  | typeof Methods.NATIVE_PROFILE_ADD
+  | typeof Methods.NATIVE_PROFILE_REMOVE;
+
+export interface NativeSessionApi {
+  request<T = unknown>(method: NativeSessionCommand, params?: unknown): Promise<T>;
+}
+
+export interface WorkspaceReadHandle {
+  clear(): void;
+  releaseMethods(methods: string[]): void;
+  drop?(method: string, params: Record<string, unknown>): void;
+  status: string;
+  error: string;
+  retry(): Promise<unknown>;
+  read<T>(method: string, params: unknown, apply: (value: T) => void): Promise<T>;
+}
+
+export interface WorkspaceTarget {
+  sessionId: string;
+  executionNodeId: string;
+  worker?: NativeWorkerControlTarget;
+}
+
+export interface WorkspaceHostState {
+  tab: 'files' | 'changes';
+  directory: string;
+  listing?: NativeWorkspaceListResult;
+  treeEntries: FileEntry[];
+  changes?: NativeWorkspaceChangesResult;
+  selected: string;
+  source?: NativeWorkspaceReadResult;
+  diff?: NativeWorkspaceDiffResult;
+  display: 'source' | 'diff';
+  line: number;
+  error: string;
+  loading: boolean;
+}
+
+export interface WorkspaceIoContext {
+  host: WorkspaceHostState;
+  reads: WorkspaceReadHandle;
+  prefetchReads?: WorkspaceReadHandle;
+  cache: NativeWorkspaceCache;
+  target: WorkspaceTarget;
+  scopeKey: string;
+  nextRevision(): number;
+  isCurrentRevision(revision: number): boolean;
+  currentScope(): string;
+}
+
+export function workspaceParams(
+  target: WorkspaceTarget,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    sessionId: target.sessionId,
+    executionNodeId: target.executionNodeId,
+    ...(target.worker ? { worker: target.worker } : {}),
+    ...extra,
+  };
+}
+
+export function isSilentWorkspaceError(error: unknown): boolean {
+  return (
+    error instanceof WorkspaceReadCancelledError || error instanceof WorkspaceReadUnavailableError
+  );
+}
+
+/** Opens `path` in Files tab at `line`, listing its directory when switching tabs/dirs. */
+export async function openWorkspacePath(
+  ctx: WorkspaceIoContext,
+  path: string,
+  line = 0,
+): Promise<void> {
+  const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
+  if (ctx.host.tab !== 'files' || ctx.host.directory !== directory) {
+    ctx.reads.clear();
+    ctx.host.tab = 'files';
+    ctx.host.directory = directory;
+    ctx.host.treeEntries = [];
+    ctx.host.selected = '';
+    ctx.host.source = undefined;
+    ctx.host.diff = undefined;
+    await refreshWorkspaceTab(ctx);
+  }
+  await loadWorkspaceFile(ctx, { path, display: 'source', target: ctx.target, line });
+}
+
+export async function expandWorkspaceDirectory(
+  ctx: WorkspaceIoContext,
+  dirPath: string,
+  revision: number,
+): Promise<void> {
+  const hit = ctx.cache.lists.get(dirPath);
+  if (hit) {
+    ctx.host.treeEntries = mergeTreeChildren(
+      ctx.host.treeEntries ?? [],
+      dirPath,
+      toFileEntries(hit.value.entries),
+    );
+    if (isCacheEntryFresh(hit)) return;
+  }
+  try {
+    await fetchWorkspaceDirectory(ctx, dirPath, revision);
+  } catch (error) {
+    if (!isSilentWorkspaceError(error)) ctx.host.error = (error as Error).message;
+  }
+}
+
+export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeWorkspaceCache) {
+  host.listing = undefined;
+  host.treeEntries = [];
+  host.changes = undefined;
+  host.source = undefined;
+  host.diff = undefined;
+  cache?.clear();
+}
+
+export async function fetchWorkspaceDirectory(
+  ctx: WorkspaceIoContext,
+  dirPath: string,
+  revision: number,
+): Promise<void> {
+  const apply = (incoming: NativeWorkspaceListResult) => {
+    ctx.cache.lists.set(dirPath, incoming);
+    if (dirPath === ctx.host.directory) ctx.host.listing = incoming;
+    ctx.host.treeEntries = mergeTreeChildren(
+      ctx.host.treeEntries ?? [],
+      dirPath,
+      toFileEntries(incoming.entries),
+    );
+    ctx.host.error = '';
+  };
+  const result = await ctx.reads.read<NativeWorkspaceListResult>(
+    Methods.NATIVE_SESSION_WORKSPACE_LIST,
+    workspaceParams(ctx.target, { path: dirPath }),
+    (incoming) => {
+      if (ctx.isCurrentRevision(revision)) apply(incoming);
+    },
+  );
+  if (ctx.isCurrentRevision(revision)) apply(result);
+}
+
+export async function loadWorkspaceFile(
+  ctx: WorkspaceIoContext,
+  params: {
+    path: string;
+    display: 'source' | 'diff';
+    target: WorkspaceTarget;
+    line: number;
+    background?: boolean;
+  },
+): Promise<void> {
+  const { path, display, target, line, background = false } = params;
+  const revision = ctx.nextRevision();
+  ctx.host.line = line;
+  ctx.host.selected = path;
+  ctx.host.display = display;
+  ctx.host.error = '';
+  ctx.reads.releaseMethods([
+    Methods.NATIVE_SESSION_WORKSPACE_READ,
+    Methods.NATIVE_SESSION_WORKSPACE_DIFF,
+  ]);
+  const hit = display === 'source' ? ctx.cache.reads.get(path) : ctx.cache.diffs.get(path);
+  if (hit) {
+    if (display === 'source') {
+      ctx.host.source = hit.value as NativeWorkspaceReadResult;
+      ctx.host.diff = undefined;
+    } else {
+      ctx.host.diff = hit.value as NativeWorkspaceDiffResult;
+      ctx.host.source = undefined;
+    }
+    ctx.host.loading = false;
+    if (isCacheEntryFresh(hit) && !background) return;
+  } else if (!background) {
+    ctx.host.source = undefined;
+    ctx.host.diff = undefined;
+    ctx.host.loading = true;
+  }
+  try {
+    if (display === 'source') {
+      const apply = (incoming: NativeWorkspaceReadResult) => {
+        ctx.cache.reads.set(path, incoming);
+        if (ctx.isCurrentRevision(revision)) {
+          ctx.host.source = incoming;
+          ctx.host.diff = undefined;
+          ctx.host.error = '';
+        }
+      };
+      const result = await ctx.reads.read<NativeWorkspaceReadResult>(
+        Methods.NATIVE_SESSION_WORKSPACE_READ,
+        workspaceParams(target, { path }),
+        apply,
+      );
+      apply(result);
+    } else {
+      const apply = (incoming: NativeWorkspaceDiffResult) => {
+        ctx.cache.diffs.set(path, incoming);
+        if (ctx.isCurrentRevision(revision)) {
+          ctx.host.diff = incoming;
+          ctx.host.source = undefined;
+          ctx.host.error = '';
+        }
+      };
+      const result = await ctx.reads.read<NativeWorkspaceDiffResult>(
+        Methods.NATIVE_SESSION_WORKSPACE_DIFF,
+        workspaceParams(target, { path }),
+        apply,
+      );
+      apply(result);
+    }
+  } catch (error) {
+    if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
+      ctx.host.error = (error as Error).message;
+    }
+  } finally {
+    if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
+  }
+}
+
+export async function refreshWorkspaceTab(
+  ctx: WorkspaceIoContext,
+  options: { background?: boolean; force?: boolean } = {},
+): Promise<void> {
+  const { background = false, force = false } = options;
+  if (force) ctx.cache.invalidateForLiveEdit();
+  if (!background) ctx.reads.clear();
+  const revision = ctx.nextRevision();
+  const cachedHit = applyCachedTabSnapshot(ctx);
+  if (!background && !force && cachedHit === 'fresh') {
+    ctx.host.loading = false;
+    ctx.host.error = '';
+    if (ctx.host.selected) {
+      await loadWorkspaceFile(ctx, {
+        path: ctx.host.selected,
+        display: ctx.host.display,
+        target: ctx.target,
+        line: ctx.host.line,
+      });
+    }
+    return;
+  }
+  if (!background && cachedHit === 'miss') ctx.host.loading = true;
+  ctx.host.error = '';
+  let restoreSelected = false;
+  try {
+    if (ctx.host.tab === 'files') {
+      await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision);
+      if (ctx.host.directory === '.' && ctx.prefetchReads && !ctx.host.changes) {
+        void prefetchWorkspaceChanges(ctx);
+      }
+    } else {
+      const apply = (incoming: NativeWorkspaceChangesResult) => {
+        ctx.cache.setChanges(incoming);
+        ctx.host.changes = incoming;
+        ctx.host.error = '';
+      };
+      const result = await ctx.reads.read<NativeWorkspaceChangesResult>(
+        Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
+        workspaceParams(ctx.target),
+        (incoming) => {
+          if (ctx.isCurrentRevision(revision)) apply(incoming);
+        },
+      );
+      if (!ctx.isCurrentRevision(revision)) return;
+      apply(result);
+    }
+    restoreSelected = true;
+  } catch (error) {
+    if (error instanceof WorkspaceReadUnavailableError) restoreSelected = true;
+    else if (ctx.isCurrentRevision(revision) && !(error instanceof WorkspaceReadCancelledError))
+      ctx.host.error = (error as Error).message;
+  } finally {
+    if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
+  }
+  if (restoreSelected && ctx.isCurrentRevision(revision) && ctx.host.selected) {
+    await loadWorkspaceFile(ctx, {
+      path: ctx.host.selected,
+      display: ctx.host.display,
+      target: ctx.target,
+      line: ctx.host.line,
+      background,
+    });
+  }
+}
+
+function applyCachedTabSnapshot(ctx: WorkspaceIoContext): 'fresh' | 'stale' | 'miss' {
+  if (ctx.host.tab === 'files') {
+    const hit = ctx.cache.lists.get(ctx.host.directory);
+    if (!hit) return 'miss';
+    ctx.host.listing = hit.value;
+    ctx.host.treeEntries = mergeTreeChildren(
+      ctx.host.treeEntries ?? [],
+      ctx.host.directory,
+      toFileEntries(hit.value.entries),
+    );
+    return isCacheEntryFresh(hit) ? 'fresh' : 'stale';
+  }
+  if (!ctx.cache.changes) return 'miss';
+  ctx.host.changes = ctx.cache.changes.value;
+  return isCacheEntryFresh(ctx.cache.changes) ? 'fresh' : 'stale';
+}
+
+/** Prefetches a file source or diff quietly into `cache` without touching active view state. */
+export async function prefetchWorkspaceEntry(params: {
+  reads: WorkspaceReadHandle;
+  cache: NativeWorkspaceCache;
+  target: WorkspaceTarget;
+  path: string;
+  display: 'source' | 'diff';
+  scopeKey: string;
+  currentScope: () => string;
+}): Promise<void> {
+  const { reads, cache, target, path, display, scopeKey, currentScope } = params;
+  const existing = display === 'source' ? cache.reads.peek(path) : cache.diffs.peek(path);
+  if (isCacheEntryFresh(existing)) return;
+  const flightKey = `${display}:${path}`;
+  if (!cache.beginInFlight(flightKey)) return;
+  const method =
+    display === 'source'
+      ? Methods.NATIVE_SESSION_WORKSPACE_READ
+      : Methods.NATIVE_SESSION_WORKSPACE_DIFF;
+  const reqParams = workspaceParams(target, { path });
+  try {
+    if (display === 'source') {
+      const result = await reads.read<NativeWorkspaceReadResult>(method, reqParams, () => {});
+      if (currentScope() === scopeKey) cache.reads.set(path, result);
+    } else {
+      const result = await reads.read<NativeWorkspaceDiffResult>(method, reqParams, () => {});
+      if (currentScope() === scopeKey) cache.diffs.set(path, result);
+    }
+  } catch (error) {
+    if (!isSilentWorkspaceError(error)) {
+      console.debug('[native-workspace] prefetch skipped:', (error as Error).message);
+    }
+  } finally {
+    reads.drop?.(method, reqParams);
+    cache.endInFlight(flightKey);
+  }
+}
+
+async function prefetchWorkspaceChanges(ctx: WorkspaceIoContext): Promise<void> {
+  const reads = ctx.prefetchReads;
+  if (!reads) return;
+  if (isCacheEntryFresh(ctx.cache.changes)) {
+    if (ctx.cache.changes) ctx.host.changes = ctx.cache.changes.value;
+    return;
+  }
+  if (!ctx.cache.beginInFlight('changes')) return;
+  const scopeKey = ctx.scopeKey;
+  const reqParams = workspaceParams(ctx.target);
+  try {
+    const result = await reads.read<NativeWorkspaceChangesResult>(
+      Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
+      reqParams,
+      () => {},
+    );
+    if (ctx.currentScope() === scopeKey) {
+      ctx.cache.setChanges(result);
+      ctx.host.changes = result;
+    }
+  } catch (error) {
+    if (!isSilentWorkspaceError(error)) {
+      console.debug('[native-workspace] changes overlay skipped:', (error as Error).message);
+    }
+  } finally {
+    reads.drop?.(Methods.NATIVE_SESSION_WORKSPACE_CHANGES, reqParams);
+    ctx.cache.endInFlight('changes');
+  }
+}

@@ -1,0 +1,147 @@
+import { viewChoiceField, viewTextField } from '@farmslot/protocol';
+
+import {
+  clampNativeWorkspaceNavWidth,
+  writeNativeWorkspaceNavWidth,
+} from '../../../utils/ui-preferences-storage.js';
+import { browserViewState, viewBinding, type ViewStateBinding } from '../../../utils/view-state.js';
+
+import { HOVER_PREFETCH_DELAY_MS } from './workspace-cache.js';
+
+export const workspaceFields = {
+  tab: viewChoiceField<'files' | 'changes'>('nativeFilesTab', 'changes', ['files', 'changes']),
+  directory: viewTextField('nativeDirectory', '.'),
+  file: viewTextField('nativeFile'),
+  fileView: viewChoiceField<'source' | 'diff'>('nativeFileView', 'diff', ['source', 'diff']),
+  markdownView: viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', [
+    'rendered',
+    'raw',
+  ]),
+};
+
+export interface WorkspaceBindingAccessors {
+  isDisabled: () => boolean;
+  getTab: () => 'files' | 'changes';
+  setTab: (value: 'files' | 'changes') => void;
+  getDirectory: () => string;
+  setDirectory: (value: string) => void;
+  getFile: () => string;
+  setFile: (value: string) => void;
+  getDisplay: () => 'source' | 'diff';
+  setDisplay: (value: 'source' | 'diff') => void;
+  getMarkdownView: () => 'rendered' | 'raw';
+  setMarkdownView: (value: 'rendered' | 'raw') => void;
+}
+
+export function createWorkspaceBindings(access: WorkspaceBindingAccessors): ViewStateBinding[] {
+  return [
+    viewBinding(
+      workspaceFields.tab,
+      () => (access.isDisabled() ? browserViewState.get(workspaceFields.tab) : access.getTab()),
+      (value) => {
+        if (!access.isDisabled()) access.setTab(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.directory,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.directory)
+          : access.getDirectory(),
+      (value) => {
+        if (!access.isDisabled()) access.setDirectory(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.file,
+      () => (access.isDisabled() ? browserViewState.get(workspaceFields.file) : access.getFile()),
+      (value) => {
+        if (!access.isDisabled()) access.setFile(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.fileView,
+      () =>
+        access.isDisabled() ? browserViewState.get(workspaceFields.fileView) : access.getDisplay(),
+      (value) => {
+        if (!access.isDisabled()) access.setDisplay(value);
+      },
+    ),
+    viewBinding(
+      workspaceFields.markdownView,
+      () =>
+        access.isDisabled()
+          ? browserViewState.get(workspaceFields.markdownView)
+          : access.getMarkdownView(),
+      (value) => {
+        if (!access.isDisabled()) access.setMarkdownView(value);
+      },
+    ),
+  ];
+}
+
+export interface SplitResizeSession {
+  cancel(): void;
+}
+
+/** Attaches mousemove/mouseup listeners for resizing the workspace tree pane smoothly. */
+export function startSplitResize(
+  event: MouseEvent,
+  startWidth: number,
+  onWidth: (width: number) => void,
+  onEnd: (finalWidth: number) => void,
+): SplitResizeSession {
+  event.preventDefault();
+  const startX = event.clientX;
+  let latestWidth = clampNativeWorkspaceNavWidth(startWidth);
+
+  const onMove = (moveEvent: MouseEvent) => {
+    latestWidth = clampNativeWorkspaceNavWidth(startWidth + (moveEvent.clientX - startX));
+    onWidth(latestWidth);
+  };
+  const cleanup = () => {
+    document.removeEventListener('mousemove', onMove);
+    document.removeEventListener('mouseup', onUp);
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  const onUp = () => {
+    cleanup();
+    writeNativeWorkspaceNavWidth(latestWidth);
+    onEnd(latestWidth);
+  };
+
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+  document.body.style.cursor = 'col-resize';
+  document.body.style.userSelect = 'none';
+
+  return { cancel: cleanup };
+}
+
+/** Debounced hover prefetch scheduler; cancels immediately on pointer leave or disconnect. */
+export class HoverPrefetchScheduler {
+  private timer?: ReturnType<typeof setTimeout>;
+  private pendingKey = '';
+
+  constructor(private readonly delayMs = HOVER_PREFETCH_DELAY_MS) {}
+
+  schedule(key: string, run: () => void): void {
+    this.cancel();
+    this.pendingKey = key;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.pendingKey = '';
+      run();
+    }, this.delayMs);
+  }
+
+  cancel(key?: string): void {
+    if (key && this.pendingKey && this.pendingKey !== key) return;
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    this.pendingKey = '';
+  }
+}

@@ -8,10 +8,10 @@ import type {
 
 import {
   EDITOR_PREF_KEY,
-  PREFERRED_EDITORS,
-  type PreferredEditorId,
-  type PreferredEditorOption,
-} from '../../utils/ui-preferences-storage.js';
+  type EditorId,
+  type EditorOption,
+  EDITORS,
+} from '../../utils/editor-links.js';
 import { decisionPayloadKind } from '../shared/decision-payload-model.js';
 
 import { selectSlotViewLinkedRun } from './slot-view-linked-run-model.js';
@@ -26,10 +26,7 @@ export interface CodeViewerElement extends HTMLElement {
   _editor?: { getValue(): string };
 }
 
-export type EditorId = PreferredEditorId;
-export type EditorOption = PreferredEditorOption;
-export const EDITORS: readonly EditorOption[] = PREFERRED_EDITORS;
-export { EDITOR_PREF_KEY };
+export { EDITOR_PREF_KEY, type EditorId, type EditorOption, EDITORS };
 export interface OpenFile {
   path: string;
   type: 'file' | 'diff';
