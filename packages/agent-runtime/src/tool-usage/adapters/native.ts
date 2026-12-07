@@ -8,7 +8,85 @@ import {
 
 import type { TokenSample, ToolCallEvent, ToolUsageAdapter, ToolUsageStream } from '../stream.js';
 
-import { isRecord, readJsonLines, text } from './jsonl.js';
+import { isRecord, type JsonRecord, readJsonLines, text } from './jsonl.js';
+
+const MAX_TOOL_IDENTIFIER_LENGTH = 64;
+const CANONICAL_TOOL_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
+
+/** Mirrors `ACP_TOOL_KINDS` in `native/acp.ts` so raw ACP kinds normalize identically. */
+const ACP_KIND_ALIASES: Record<string, string> = {
+  execute: 'command',
+  read: 'file-read',
+  edit: 'file-edit',
+  delete: 'file-edit',
+  move: 'file-edit',
+  search: 'search',
+  fetch: 'web',
+};
+
+function isCanonicalToolIdentifier(value: string | undefined): value is string {
+  return (
+    value !== undefined &&
+    value.length <= MAX_TOOL_IDENTIFIER_LENGTH &&
+    CANONICAL_TOOL_IDENTIFIER_RE.test(value)
+  );
+}
+
+function isAcpToolEvent(data: JsonRecord | undefined): boolean {
+  return Boolean(
+    data &&
+    (data.sessionUpdate === 'tool_call' ||
+      data.sessionUpdate === 'tool_call_update' ||
+      typeof data.toolCallId === 'string'),
+  );
+}
+
+function extractMetaToolName(data: JsonRecord | undefined): string | undefined {
+  const meta = data && isRecord(data._meta) ? data._meta : undefined;
+  if (!meta) return undefined;
+  const direct = text(meta.toolName);
+  if (isCanonicalToolIdentifier(direct)) return direct;
+  const claudeCode = isRecord(meta.claudeCode) ? text(meta.claudeCode.toolName) : undefined;
+  return isCanonicalToolIdentifier(claudeCode) ? claudeCode : undefined;
+}
+
+function normalizeToolKind(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const lower = value.trim().toLowerCase();
+  if (!lower) return undefined;
+  if (Object.hasOwn(ACP_KIND_ALIASES, lower)) return ACP_KIND_ALIASES[lower];
+  return isCanonicalToolIdentifier(lower) ? lower : undefined;
+}
+
+function resolveCanonicalToolCategory(tool: JsonRecord, data: JsonRecord | undefined): string {
+  const metaName = extractMetaToolName(data);
+  if (metaName) return metaName;
+  const toolKind = normalizeToolKind(text(tool.kind));
+  if (toolKind && toolKind !== 'other' && toolKind !== 'unknown') return toolKind;
+  const dataKind = normalizeToolKind(data ? text(data.kind) : undefined);
+  if (dataKind && dataKind !== 'unknown') return dataKind;
+  return toolKind ?? 'other';
+}
+
+/**
+ * Resolves a stable, low-cardinality tool name from a native journal tool event.
+ * ACP adapters place per-invocation display titles (paths, full shell commands) in `tool.name`,
+ * so ACP events and non-identifier titles normalize to `_meta` tool names or canonical kinds.
+ */
+function resolveNativeToolName(event: JsonRecord): string {
+  const tool = isRecord(event.tool) ? event.tool : {};
+  const data = isRecord(event.data) ? event.data : undefined;
+  const rawName = text(tool.name);
+  if (isAcpToolEvent(data)) return resolveCanonicalToolCategory(tool, data);
+  if (isCanonicalToolIdentifier(rawName)) return rawName;
+  if (rawName) return resolveCanonicalToolCategory(tool, data);
+  const category = resolveCanonicalToolCategory(tool, data);
+  if (category !== 'other') return category;
+  const explicitOther =
+    normalizeToolKind(text(tool.kind)) === 'other' ||
+    normalizeToolKind(data ? text(data.kind) : undefined) === 'other';
+  return explicitOther ? 'other' : 'unknown';
+}
 
 /** One completed turn: when it completed, the model in force and the tokens it reported. */
 export interface NativeJournalTurn {
@@ -26,6 +104,34 @@ export interface NativeJournal {
   model?: string;
   turns: NativeJournalTurn[];
   tools: ToolCallEvent[];
+}
+
+function applyNativeToolEvent(
+  tools: ToolCallEvent[],
+  byId: Map<string, ToolCallEvent>,
+  event: JsonRecord,
+  id: string | undefined,
+  at: string | undefined,
+): void {
+  const toolKey = id
+    ? `${text(event.generation) ?? ''}:${text(event.turnId) ?? ''}:${id}`
+    : undefined;
+  if (event.type === 'tool.started') {
+    if (toolKey && byId.has(toolKey)) return;
+    const call: ToolCallEvent = { id, name: resolveNativeToolName(event), issuedAt: at };
+    tools.push(call);
+    if (toolKey) byId.set(toolKey, call);
+    return;
+  }
+  if (event.type === 'tool.completed' && toolKey) {
+    const call = byId.get(toolKey);
+    if (!call) return;
+    if (at) call.completedAt ??= at;
+    if (call.name === 'other' || call.name === 'unknown') {
+      const resolved = resolveNativeToolName(event);
+      if (resolved !== 'other' && resolved !== 'unknown') call.name = resolved;
+    }
+  }
 }
 
 /**
@@ -65,19 +171,8 @@ export async function readNativeJournal(file: string): Promise<NativeJournal> {
         ...(model ? { model } : {}),
         ...(tokens ? { tokens } : {}),
       });
-    } else if (event.type === 'tool.started') {
-      const toolKey = id
-        ? `${text(event.generation) ?? ''}:${text(event.turnId) ?? ''}:${id}`
-        : undefined;
-      if (toolKey && byId.has(toolKey)) continue;
-      const tool = isRecord(event.tool) ? event.tool : {};
-      const call: ToolCallEvent = { id, name: text(tool.name) ?? 'unknown', issuedAt: at };
-      journal.tools.push(call);
-      if (toolKey) byId.set(toolKey, call);
-    } else if (event.type === 'tool.completed' && id && at) {
-      const toolKey = `${text(event.generation) ?? ''}:${text(event.turnId) ?? ''}:${id}`;
-      const call = byId.get(toolKey);
-      if (call) call.completedAt ??= at;
+    } else if (event.type === 'tool.started' || event.type === 'tool.completed') {
+      applyNativeToolEvent(journal.tools, byId, event, id, at);
     }
   }
   const model = confirmedModel ?? requestedModel;

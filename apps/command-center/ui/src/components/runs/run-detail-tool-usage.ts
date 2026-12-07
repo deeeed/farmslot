@@ -9,6 +9,16 @@ import { renderCollapsiblePanel } from '../shared/collapsible-panel.js';
 import type { RunDetailPanelId } from './run-detail-panels.js';
 import { formatDuration } from './run-utils.js';
 
+const MAX_INLINE_TOOL_NAMES = 8;
+const MAX_INLINE_TOOL_NAME_CHARS = 40;
+const MAX_TOOLTIP_TOOL_NAMES = 24;
+const MAX_TOOLTIP_TOOL_NAME_CHARS = 80;
+
+export interface ToolUsageCountEntry {
+  name: string;
+  count: number;
+}
+
 export interface ToolUsageSessionView {
   key: string;
   role: string;
@@ -16,6 +26,9 @@ export interface ToolUsageSessionView {
   toolCalls: number;
   toolCallsBeforeFirstMark: number | null;
   byName: string;
+  byNameTitle: string;
+  byNameEntries: ToolUsageCountEntry[];
+  byNameHasMore: boolean;
   steps: SessionToolUsageSegment[];
   stepsUnavailable?: string;
   /** Undefined on receipts from before compaction counts; null when the runner records none. */
@@ -23,33 +36,73 @@ export interface ToolUsageSessionView {
   compactionsUnavailable?: string;
 }
 
-function byNameLabel(counts: Record<string, number>): string {
+function sortedToolCounts(counts: Record<string, number>): ToolUsageCountEntry[] {
   return Object.entries(counts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, n]) => `${name} ${n}`)
-    .join(' · ');
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name, count]) => ({ name, count }));
+}
+
+function formatToolKey(name: string, maxChars: number): string {
+  const compact = name.replace(/\s+/g, ' ').trim();
+  return compact.length > maxChars ? `${compact.slice(0, maxChars - 1)}…` : compact;
+}
+
+function formatToolCounts(
+  entries: ToolUsageCountEntry[],
+  maxEntries: number,
+  maxChars: number,
+): string {
+  if (!entries.length) return '';
+  const shown = entries
+    .slice(0, maxEntries)
+    .map(({ name, count }) => `${formatToolKey(name, maxChars)} ${count}`);
+  const remaining = entries.length - shown.length;
+  if (remaining > 0) shown.push(`+${remaining} more`);
+  return shown.join(' · ');
+}
+
+function byNameLabel(counts: Record<string, number>): string {
+  return formatToolCounts(
+    sortedToolCounts(counts),
+    MAX_INLINE_TOOL_NAMES,
+    MAX_INLINE_TOOL_NAME_CHARS,
+  );
 }
 
 /** Agent sessions that reported tool calls, in receipt order. */
 export function toolUsageSessions(run: Run): ToolUsageSessionView[] {
-  return (run.sessionUsage ?? []).flatMap((row: RunnerSessionUsage, index) =>
-    row.toolUsage
-      ? [
-          {
-            key: `${row.runnerSessionId ?? index}`,
-            role: row.role ?? 'agent',
-            runner: row.runner ?? 'runner',
-            toolCalls: row.toolUsage.toolCalls,
-            toolCallsBeforeFirstMark: row.toolUsage.toolCallsBeforeFirstMark,
-            byName: byNameLabel(row.toolUsage.toolCallsByName),
-            steps: row.toolUsage.steps,
-            stepsUnavailable: row.toolUsage.stepsUnavailable,
-            compactions: row.toolUsage.compactions,
-            compactionsUnavailable: row.toolUsage.compactionsUnavailable,
-          },
-        ]
-      : [],
-  );
+  return (run.sessionUsage ?? []).flatMap((row: RunnerSessionUsage, index) => {
+    if (!row.toolUsage) return [];
+    const byNameEntries = sortedToolCounts(row.toolUsage.toolCallsByName);
+    const byNameHasMore =
+      byNameEntries.length > MAX_INLINE_TOOL_NAMES ||
+      byNameEntries.some(
+        ({ name }) =>
+          name.replace(/\s+/g, ' ').trim().length > MAX_INLINE_TOOL_NAME_CHARS ||
+          /[\r\n]/.test(name),
+      );
+    return [
+      {
+        key: `${row.runnerSessionId ?? index}`,
+        role: row.role ?? 'agent',
+        runner: row.runner ?? 'runner',
+        toolCalls: row.toolUsage.toolCalls,
+        toolCallsBeforeFirstMark: row.toolUsage.toolCallsBeforeFirstMark,
+        byName: formatToolCounts(byNameEntries, MAX_INLINE_TOOL_NAMES, MAX_INLINE_TOOL_NAME_CHARS),
+        byNameTitle: formatToolCounts(
+          byNameEntries,
+          MAX_TOOLTIP_TOOL_NAMES,
+          MAX_TOOLTIP_TOOL_NAME_CHARS,
+        ),
+        byNameEntries,
+        byNameHasMore,
+        steps: row.toolUsage.steps,
+        stepsUnavailable: row.toolUsage.stepsUnavailable,
+        compactions: row.toolUsage.compactions,
+        compactionsUnavailable: row.toolUsage.compactionsUnavailable,
+      },
+    ];
+  });
 }
 
 export function segmentLabel(step: SessionToolUsageSegment): string {
@@ -72,13 +125,35 @@ function renderSession(session: ToolUsageSessionView, showHeading: boolean) {
     ${showHeading
       ? html`<div class="tool-usage-heading">${session.role} · ${session.runner}</div>`
       : nothing}
-    <div class="tool-usage-summary" title=${session.byName}>
+    <div class="tool-usage-summary" title=${session.byNameTitle}>
       ${session.toolCalls.toLocaleString()} tool
       calls${session.toolCallsBeforeFirstMark != null
         ? html` · ${session.toolCallsBeforeFirstMark.toLocaleString()} before mark 1`
         : nothing}${compactionsLabel(session)}
-      <span class="tool-usage-names">${session.byName}</span>
+      ${session.byName
+        ? html`<span class="tool-usage-names" data-testid="tool-usage-names"
+            >${session.byName}</span
+          >`
+        : nothing}
     </div>
+    ${session.byNameHasMore
+      ? html`<details class="tool-usage-all-names" data-testid="tool-usage-all-names">
+          <summary>
+            ${session.byNameEntries.length > MAX_INLINE_TOOL_NAMES
+              ? `Show all ${session.byNameEntries.length.toLocaleString()} tool entries`
+              : 'Show full tool names'}
+          </summary>
+          <div class="tool-usage-all-names-list">
+            ${session.byNameEntries.map(
+              (entry) =>
+                html`<div class="tool-usage-all-names-row">
+                  <span class="tool-usage-all-names-key">${entry.name}</span>
+                  <span class="tool-usage-all-names-count">${entry.count}</span>
+                </div>`,
+            )}
+          </div>
+        </details>`
+      : nothing}
     ${session.steps.length
       ? html`<div class="tool-usage-table-wrap">
           <table class="tool-usage-table">
@@ -121,9 +196,11 @@ function renderSession(session: ToolUsageSessionView, showHeading: boolean) {
             </tbody>
           </table>
         </div>`
-      : html`<div class="tool-usage-empty">
-          ${session.stepsUnavailable ?? 'No checklist marks in this session.'}
-        </div>`}
+      : session.stepsUnavailable
+        ? html`<div class="tool-usage-unavailable" data-testid="tool-usage-steps-unavailable">
+            ${session.stepsUnavailable}
+          </div>`
+        : html`<div class="tool-usage-empty">No checklist marks in this session.</div>`}
   </div>`;
 }
 
@@ -144,6 +221,45 @@ export const toolUsageStyles = css`
   .tool-usage-names,
   .tool-usage-empty {
     color: ${unsafeCSS(colors.textMuted)};
+  }
+  .tool-usage-unavailable {
+    padding: 6px 10px;
+    border-left: 3px solid ${unsafeCSS(colors.statusWarn)};
+    border-radius: 3px;
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-size: 12px;
+  }
+  .tool-usage-all-names {
+    font-size: 11px;
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .tool-usage-all-names summary {
+    cursor: pointer;
+    user-select: none;
+  }
+  .tool-usage-all-names-list {
+    display: grid;
+    gap: 2px;
+    max-height: 180px;
+    overflow-y: auto;
+    margin-top: 4px;
+    padding: 6px 8px;
+    border-radius: 3px;
+    background: ${unsafeCSS(colors.bgCard)};
+    font-family: ${unsafeCSS(fonts.mono)};
+  }
+  .tool-usage-all-names-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .tool-usage-all-names-key {
+    overflow-wrap: anywhere;
+  }
+  .tool-usage-all-names-count {
+    flex-shrink: 0;
+    color: ${unsafeCSS(colors.textPrimary)};
   }
   .tool-usage-table-wrap {
     overflow-x: auto;
