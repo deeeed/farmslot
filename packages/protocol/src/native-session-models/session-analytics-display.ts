@@ -99,7 +99,7 @@ export function formatNativeSessionAnalyticsDisplay(
       analytics.compactionCount === 1 ? '1 compaction' : `${analytics.compactionCount} compactions`;
     const reclaimed =
       analytics.totalTokensReclaimed > 0
-        ? ` · -${formatContextTokens(analytics.totalTokensReclaimed)} tokens reclaimed`
+        ? ` · ${formatContextTokens(analytics.totalTokensReclaimed)} tokens reclaimed`
         : '';
     compactionText = `${countLabel}${reclaimed}`;
   }

@@ -2,12 +2,7 @@ import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
-import {
-  deriveNativeSessionAnalytics,
-  type NativeCommandReceipt,
-  type NativeSessionInfo,
-  type NativeTurnUsage,
-} from '@farmslot/protocol';
+import type { NativeCommandReceipt, NativeSessionInfo, NativeTurnUsage } from '@farmslot/protocol';
 import {
   NATIVE_FOLLOW_LATEST,
   type NativeContextFillMetrics,
@@ -53,6 +48,7 @@ import {
   renderSavedPageDialog,
   renderSessionIdentityBar,
   renderWorkspacePane,
+  resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
 import { toggleQuietTurn } from './native-session-view-composer-effects.js';
@@ -423,13 +419,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
   const artifacts = session ? getCachedArtifacts(host, host.timeline(), sessionScope) : [];
   const contextFill = resolveSessionContextFill(host, session, sessionScope);
-  const sessionAnalytics = session
-    ? deriveNativeSessionAnalytics({
-        session,
-        events: host.transcript.events,
-        cumulative: host.historyObservation.data?.analytics,
-      })
-    : null;
+  const sessionAnalytics = resolveCachedSessionAnalytics(host, session);
   host.implementKey =
     session && implementable
       ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))

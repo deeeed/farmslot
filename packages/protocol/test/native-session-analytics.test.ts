@@ -152,7 +152,7 @@ test('marks local models as $0.00 local, estimates known models, and leaves unkn
     }),
   ];
   const localAnalytics = deriveNativeSessionAnalytics({
-    session: { runner: 'pi', model: 'localsparks/deepseek-v4.1-flash-s12' },
+    session: { runner: 'pi', model: 'local/local-coder-32b' },
     events: localEvents,
   });
   assert.equal(localAnalytics.costSource, 'local-free');
@@ -189,6 +189,30 @@ test('marks local models as $0.00 local, estimates known models, and leaves unkn
   assert.equal(unknownModel.costSource, 'unavailable');
   assert.equal(unknownModel.costUsd, undefined);
   assert.equal(unknownModel.compactCostLabel, undefined);
+
+  // Delegates Gemini pricing to canonical dated `geminiReferenceRates`:
+  // - gemini-4-carbon on 2026-12-07 uses the post-2026-12-01 rate ($4 input / $20 output).
+  // - gemini-2.5-flash-lite matches its own rate ($0.10 / $0.40), not gemini-2.5-flash.
+  // - gemini-2.5-pro remains unpriced (tier depends on per-request prompt size).
+  const geminiCarbon = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-carbon-high' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiCarbon.costSource, 'estimated');
+  assert.ok(Math.abs((geminiCarbon.costUsd ?? 0) - 0.6) < 1e-9);
+
+  const geminiFlashLite = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-2.5-flash-lite' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiFlashLite.costSource, 'estimated');
+  assert.ok(Math.abs((geminiFlashLite.costUsd ?? 0) - 0.014) < 1e-9);
+
+  const geminiPro = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-2.5-pro' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiPro.costSource, 'unavailable');
 });
 
 test('summarizes confirmed compactions, reclaimed tokens, and subagents honestly', () => {
@@ -306,7 +330,22 @@ test('bounds stored subagents to 24 and folds deltas onto cumulative accumulator
   ]);
   assert.equal(seed.subagentCount, 30);
   assert.equal(seed.subagents?.length, NATIVE_ANALYTICS_MAX_SUBAGENTS);
-  assert.equal(seed.subagents?.[0]?.id, 'sub-7');
+  assert.equal(seed.subagents?.[0]?.id, 'gen-1:sub-7');
+
+  // A stale cumulative accumulator from another session is ignored when session.id differs.
+  const otherSession = deriveNativeSessionAnalytics({
+    session: { ...baseSession, id: 'sess-other', generation: 'gen-1' },
+    cumulative: seed,
+    events: [
+      ev(1, 'turn.usage', {
+        sessionId: 'sess-other',
+        commandId: 'c1',
+        usage: { inputTokens: 1_000, outputTokens: 500, costUsd: 0.01 },
+      }),
+    ],
+  });
+  assert.equal(otherSession.totalTokens, 1_500);
+  assert.equal(otherSession.subagentCount, 0);
 
   // Replaying seq 31 alongside new seq 32 only counts seq 32.
   const derived = deriveNativeSessionAnalytics({

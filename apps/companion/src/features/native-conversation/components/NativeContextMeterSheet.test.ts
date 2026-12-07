@@ -118,7 +118,7 @@ test('NativeContextFillPill and NativeContextMeterSheet render breakdown, Compac
     },
   ];
   const analytics = deriveNativeSessionAnalytics({
-    session: { runner: 'pi', model: 'localsparks/deepseek-v4.1-flash-s12' },
+    session: { runner: 'pi', model: 'local/local-coder-32b' },
     events,
   });
 

@@ -185,7 +185,7 @@ test('renderContextFillPill and renderContextFillPopover display live session co
   assert.match(popover, /89% cache/);
   assert.match(popover, /data-testid="native-analytics-tokens"/);
   assert.match(popover, /data-testid="native-analytics-compactions"/);
-  assert.match(popover, /1 compaction · -112k tokens reclaimed/);
+  assert.match(popover, /1 compaction · 112k tokens reclaimed/);
   assert.match(popover, /data-testid="native-analytics-subagents"/);
   assert.match(popover, /usage not reported by runner/);
   assert.match(popover, /Audit API routes/);

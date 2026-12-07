@@ -116,7 +116,9 @@ export function useConversationScreenMeta(params: {
     return resolved;
   }, [vm.session, vm.events, cardSessionScope]);
 
-  const cumulativeAnalytics = vm.historyObservation.data?.analytics;
+  const historyData = vm.historyObservation.data;
+  const cumulativeAnalytics =
+    vm.session && historyData?.session.id === vm.session.id ? historyData.analytics : undefined;
   const sessionAnalytics = useMemo(
     () =>
       vm.session

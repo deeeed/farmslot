@@ -162,7 +162,7 @@ test('formatTuiStatsReport and resolveLocalNoticeAction print structured stats w
   assert.match(report, /Context: 48k \/ 200k · 24% \(reported\)/);
   assert.match(report, /Cost: \$0\.48 \(Reported\) · Cache: 89% cache/);
   assert.match(report, /Tokens: Total 184k · Input 20k · Output 4k · Cache read 160k/);
-  assert.match(report, /Compactions: 1 compaction · -102k tokens reclaimed/);
+  assert.match(report, /Compactions: 1 compaction · 102k tokens reclaimed/);
   assert.match(report, /Subagents: 1 subagent \(usage not reported by runner\)/);
   assert.match(report, /Audit tests \(completed · 3s\)/);
 

@@ -47,8 +47,8 @@ export function formatTuiAnalyticsHeaderSegments(
       analytics.cacheEfficiencyTone === 'good'
         ? style.green
         : analytics.cacheEfficiencyTone === 'low'
-          ? style.yellow
-          : style.dim;
+          ? style.red
+          : style.yellow;
     parts.push(cacheStyle(analytics.compactCacheLabel));
   }
   if (analytics?.compactCostLabel) {

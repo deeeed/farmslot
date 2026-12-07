@@ -123,7 +123,7 @@ function resolveCost(
       compactCostLabel: formatAnalyticsUsd(acc.reportedCostUsd),
     };
   }
-  const estimated = estimateNativeSessionCostUsd(model, acc);
+  const estimated = estimateNativeSessionCostUsd(model, acc, acc.lastUsageAt);
   if (estimated !== undefined && Number.isFinite(estimated)) {
     return {
       costUsd: estimated,
@@ -177,16 +177,36 @@ function summarizeSubagentTotals(subagents: readonly NativeSessionSubagentMetric
   };
 }
 
+function matchesSessionAccumulator(
+  session: Partial<Pick<NativeSessionInfo, 'id' | 'generation'>> | undefined,
+  cumulative: NativeSessionAnalyticsAccumulator | undefined,
+): NativeSessionAnalyticsAccumulator | undefined {
+  if (!cumulative) return undefined;
+  if (cumulative.sessionId && session?.id && cumulative.sessionId !== session.id) return undefined;
+  if (
+    cumulative.generation &&
+    session?.generation &&
+    cumulative.generation !== session.generation
+  ) {
+    return undefined;
+  }
+  return cumulative;
+}
+
 /**
  * Single source of truth for live session cost, token breakdown, cache efficiency,
  * compaction savings, and subagent analytics across Command Center, Companion, and CLI TUI.
  */
 export function deriveNativeSessionAnalytics(input: {
-  session?: Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel' | 'contextCompactions'>;
+  session?: Pick<NativeSessionInfo, 'runner' | 'model' | 'observedModel' | 'contextCompactions'> &
+    Partial<Pick<NativeSessionInfo, 'id' | 'generation'>>;
   events: readonly NativeSessionEvent[];
   cumulative?: NativeSessionAnalyticsAccumulator;
 }): NativeSessionAnalytics {
-  const acc = accumulateNativeSessionAnalytics(input.events, input.cumulative);
+  const acc = accumulateNativeSessionAnalytics(
+    input.events,
+    matchesSessionAccumulator(input.session, input.cumulative),
+  );
   const model = input.session?.observedModel ?? input.session?.model;
   const cache = resolveCacheEfficiency(acc);
   const compactions = summarizeCompactions(input.session?.contextCompactions);

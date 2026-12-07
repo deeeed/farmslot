@@ -194,7 +194,13 @@ function foldUsageEvent(
     Boolean(turnKey) &&
     Boolean(base.usageTurnKeys?.includes(turnKey!));
 
-  const next: NativeSessionAnalyticsAccumulator = { ...base, lastSequence: event.sequence };
+  const next: NativeSessionAnalyticsAccumulator = {
+    ...base,
+    sessionId: event.sessionId || base.sessionId,
+    generation: event.generation || base.generation,
+    lastSequence: event.sequence,
+    ...(event.at ? { lastUsageAt: event.at } : {}),
+  };
   if (parsed.tps !== undefined) next.lastTokensPerSecond = parsed.tps;
   if (usage.local === true) next.localFree = true;
   else if (usage.local === false) next.localFree = false;
@@ -231,31 +237,45 @@ function foldUsageEvent(
   return next;
 }
 
+function upsertSubagent(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+  entry: NativeSessionSubagentMetric,
+  existingIdx: number,
+  list: NativeSessionSubagentMetric[],
+): NativeSessionAnalyticsAccumulator {
+  const subagentCount = existingIdx >= 0 ? base.subagentCount : base.subagentCount + 1;
+  if (existingIdx >= 0) list[existingIdx] = entry;
+  else list.push(entry);
+  return {
+    ...base,
+    sessionId: event.sessionId || base.sessionId,
+    generation: event.generation || base.generation,
+    lastSequence: event.sequence,
+    subagentCount,
+    subagents: list.slice(-NATIVE_ANALYTICS_MAX_SUBAGENTS),
+  };
+}
+
 function foldSubagentEvent(
   base: NativeSessionAnalyticsAccumulator,
   event: NativeSessionEvent,
 ): NativeSessionAnalyticsAccumulator {
-  const id = event.nativeId?.trim() || `seq-${event.sequence}`;
+  const rawId = event.nativeId?.trim() || `seq-${event.sequence}`;
+  const id = event.generation ? `${event.generation}:${rawId}` : rawId;
   const list = [...(base.subagents ?? [])];
   const existingIdx = list.findIndex((item) => item.id === id);
 
   if (event.type === 'tool.started') {
     if (!isSubagentToolCall(event.tool)) return { ...base, lastSequence: event.sequence };
-    const entry: NativeSessionSubagentMetric = {
+    const started: NativeSessionSubagentMetric = {
+      ...(existingIdx >= 0 ? list[existingIdx]! : {}),
       id,
       label: extractSubagentLabel(event.tool),
       status: 'running',
       ...(event.at ? { startedAt: event.at } : {}),
     };
-    const subagentCount = existingIdx >= 0 ? base.subagentCount : base.subagentCount + 1;
-    if (existingIdx >= 0) list[existingIdx] = { ...list[existingIdx]!, ...entry };
-    else list.push(entry);
-    return {
-      ...base,
-      lastSequence: event.sequence,
-      subagentCount,
-      subagents: list.slice(-NATIVE_ANALYTICS_MAX_SUBAGENTS),
-    };
+    return upsertSubagent(base, event, started, existingIdx, list);
   }
 
   const matchedExisting = existingIdx >= 0 ? list[existingIdx] : undefined;
@@ -278,15 +298,7 @@ function foldSubagentEvent(
     ...(childUsage?.tokens !== undefined ? { tokens: childUsage.tokens } : {}),
     ...(childUsage?.costUsd !== undefined ? { costUsd: childUsage.costUsd } : {}),
   };
-  const subagentCount = existingIdx >= 0 ? base.subagentCount : base.subagentCount + 1;
-  if (existingIdx >= 0) list[existingIdx] = updated;
-  else list.push(updated);
-  return {
-    ...base,
-    lastSequence: event.sequence,
-    subagentCount,
-    subagents: list.slice(-NATIVE_ANALYTICS_MAX_SUBAGENTS),
-  };
+  return upsertSubagent(base, event, updated, existingIdx, list);
 }
 
 /** Fold one committed native session event into an accumulator without double-counting sequences. */

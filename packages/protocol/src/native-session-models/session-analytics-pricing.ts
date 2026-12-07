@@ -1,7 +1,13 @@
+import { geminiReferenceRates } from '../runs/session-usage-price.js';
+
 /**
- * Compact reference pricing and formatting helpers for live native session analytics.
- * Rates are USD per 1M tokens for well-known frontier model families. Unknown models
- * intentionally return `undefined` so live analytics never fabricates a cost.
+ * Reference pricing and formatting helpers for live native session analytics.
+ *
+ * - Gemini models delegate directly to `geminiReferenceRates` in `runs/session-usage-price.ts`
+ *   (the single canonical, dated Gemini rate card in `@farmslot/protocol`).
+ * - Claude and OpenAI reference entries mirror the canonical rate cards in
+ *   `packages/agent-runtime/src/tool-usage/prices.ts` (USD per 1M tokens, checked 2026-11-18).
+ * - Unrecognized models return `undefined` so live analytics never fabricates a cost.
  */
 
 export interface NativeSessionModelRates {
@@ -9,131 +15,32 @@ export interface NativeSessionModelRates {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** True when cache writes are unverified for this model family (mirrors `geminiReferenceCostUsd`). */
+  rejectCacheWrite?: boolean;
 }
 
-interface ModelRateEntry {
-  match: (normalizedModel: string) => boolean;
-  rates: NativeSessionModelRates;
-}
+const CLAUDE_REFERENCE_RATES: Readonly<Record<string, NativeSessionModelRates>> = {
+  'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  'claude-opus-4-6': { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
+  'claude-sonnet-4-6': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  'claude-haiku-4-5': { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1 },
+};
 
-const MODEL_RATE_TABLE: readonly ModelRateEntry[] = [
-  // Anthropic Claude family
-  {
-    match: (m) => m.includes('claude-opus-5') || m === 'opus-5',
-    rates: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 },
-  },
-  {
-    match: (m) => m.includes('claude-sonnet-5') || m === 'sonnet-5',
-    rates: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
-  },
-  {
-    match: (m) => m.includes('claude-haiku-5') || m === 'haiku-5',
-    rates: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
-  },
-  {
-    match: (m) => m.includes('claude-opus-4') || m === 'opus' || m.startsWith('opus-4'),
-    rates: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
-  },
-  {
-    match: (m) => m.includes('claude-sonnet-4') || m === 'sonnet' || m.startsWith('sonnet-4'),
-    rates: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
-  },
-  {
-    match: (m) => m.includes('claude-haiku-4') || m === 'haiku' || m.startsWith('haiku-4'),
-    rates: { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1 },
-  },
-
-  // OpenAI GPT / Codex / reasoning family
-  {
-    match: (m) => m.startsWith('gpt-6.2-astra'),
-    rates: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-6-astra'),
-    rates: { input: 10, output: 50, cacheRead: 1, cacheWrite: 10 },
-  },
-  {
-    match: (m) =>
-      m.startsWith('gpt-6.2-sol') || m.startsWith('gpt-6.1-sol') || m.startsWith('gpt-6-sol'),
-    rates: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5.6-luna'),
-    rates: { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.2 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5.6-terra'),
-    rates: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5.6'),
-    rates: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 4 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5.5'),
-    rates: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 5 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5.4'),
-    rates: { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 2.5 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5-mini') || m.startsWith('gpt-5.1-mini'),
-    rates: { input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: 0.25 },
-  },
-  {
-    match: (m) => m.startsWith('gpt-5') || m.includes('codex'),
-    rates: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25 },
-  },
-  {
-    match: (m) => m.startsWith('o4-mini') || m.startsWith('o3-mini'),
-    rates: { input: 1.1, output: 4.4, cacheRead: 0.275, cacheWrite: 1.1 },
-  },
-  {
-    match: (m) => /^o3([-_.]|$)/.test(m),
-    rates: { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 2 },
-  },
-
-  // Google Gemini family
-  {
-    match: (m) => m.startsWith('gemini-4-neon'),
-    rates: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-4-carbon') || m.startsWith('gemini-4-argon'),
-    rates: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-4-hydrogen'),
-    rates: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-3.8-flash') || m.startsWith('gemini-3.6-flash'),
-    rates: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.75 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-3.5-flash-lite') || m.startsWith('gemini-2.5-flash'),
-    rates: { input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-3-flash'),
-    rates: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0.5 },
-  },
-  {
-    match: (m) => m.startsWith('gemini-2.5-pro') || m.startsWith('gemini-3-pro'),
-    rates: { input: 1.25, output: 10, cacheRead: 0.31, cacheWrite: 1.25 },
-  },
-
-  // DeepSeek family (hosted API reference rates)
-  {
-    match: (m) => m.startsWith('deepseek-v4') || m.startsWith('deepseek-r1'),
-    rates: { input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0.55 },
-  },
-  {
-    match: (m) => m.startsWith('deepseek-v3') || m.startsWith('deepseek-chat'),
-    rates: { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0.27 },
-  },
-];
+const OPENAI_REFERENCE_RATES: Readonly<Record<string, NativeSessionModelRates>> = {
+  'gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8 },
+  'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  'gpt-6-astra': { input: 10, output: 50, cacheRead: 1, cacheWrite: 10 },
+  'gpt-6.1-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  'gpt-6-sol': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+  'gpt-5.6-sol': { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 4 },
+  'gpt-5.6-terra': { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2 },
+  'gpt-5.6-luna': { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.2 },
+  'gpt-5.6': { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 4 },
+  'gpt-5.5': { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 5 },
+  'gpt-5.4': { input: 2.5, output: 15, cacheRead: 0.25, cacheWrite: 2.5 },
+};
 
 function normalizeModelId(model: string | undefined): string {
   const raw = model?.trim().toLowerCase() ?? '';
@@ -142,18 +49,41 @@ function normalizeModelId(model: string | undefined): string {
   return slashIndex >= 0 ? raw.slice(slashIndex + 1) : raw;
 }
 
-/** Look up reference per-1M rates for a well-known model, or undefined if unrecognized. */
+/**
+ * Look up canonical reference per-1M rates for a known model, or `undefined` if unrecognized.
+ * Gemini models delegate directly to `geminiReferenceRates(model, at)` so dated rate transitions
+ * and unpriced Pro tiers stay 100% consistent with `runs/session-usage-price.ts`.
+ */
 export function resolveNativeSessionModelRates(
   model: string | undefined,
+  at?: string,
 ): NativeSessionModelRates | undefined {
   const normalized = normalizeModelId(model);
   if (!normalized) return undefined;
-  return MODEL_RATE_TABLE.find((entry) => entry.match(normalized))?.rates;
+
+  const gemini = geminiReferenceRates(normalized, at ?? new Date().toISOString());
+  if (gemini) {
+    return {
+      input: gemini.input,
+      output: gemini.output,
+      cacheRead: gemini.cacheRead,
+      cacheWrite: 0,
+      rejectCacheWrite: true,
+    };
+  }
+
+  for (const [key, rates] of Object.entries(CLAUDE_REFERENCE_RATES)) {
+    if (normalized.includes(key)) return rates;
+  }
+  for (const [key, rates] of Object.entries(OPENAI_REFERENCE_RATES)) {
+    if (normalized.startsWith(key)) return rates;
+  }
+  return undefined;
 }
 
 /**
- * Estimate session USD cost from token counts for a well-known model.
- * Returns `undefined` when the model is unknown or no billable tokens exist.
+ * Estimate session USD cost from token counts for a canonical priced model.
+ * Returns `undefined` when the model is unknown, has unverified cache writes, or has no tokens.
  */
 export function estimateNativeSessionCostUsd(
   model: string | undefined,
@@ -163,9 +93,11 @@ export function estimateNativeSessionCostUsd(
     cacheReadTokens: number;
     cacheWriteTokens: number;
   },
+  at?: string,
 ): number | undefined {
-  const rates = resolveNativeSessionModelRates(model);
+  const rates = resolveNativeSessionModelRates(model, at);
   if (!rates) return undefined;
+  if (rates.rejectCacheWrite && tokens.cacheWriteTokens > 0) return undefined;
   const total =
     tokens.inputTokens + tokens.outputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens;
   if (total <= 0) return undefined;
