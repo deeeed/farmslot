@@ -1,2 +1,0 @@
-- Slim down Co-Pilot's `bootstrap.md` to a CLI-first tool directory (including no-fetch `git.status` / `git.branchDiff` guidance), remove stale static boot dumps, and inject `FARMSLOT_HOME` and resolved-listener `FARMSLOT_URL` strictly into Co-Pilot native launches.
-- Add OpenClaw-style `SOUL.md` support under the Co-Pilot runtime directory (`copilot.soul.get` / `copilot.soul.set`) with a concise default template, atomic `0600` writes, 16 KB bound, secret redaction, and serialized `bootstrap.md` refresh.

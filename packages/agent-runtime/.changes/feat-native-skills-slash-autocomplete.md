@@ -1,1 +1,0 @@
-- Discover workspace and user `SKILL.md` skills and surface live runner-advertised slash commands across Claude (`initialize`/`system:init`), Pi (`get_commands`), and ACP (`available_commands_update`) onto `NativeSessionInfo.availableCommands`, with interactive Claude `/compact` boundary confirmation.

@@ -6,6 +6,10 @@ All notable changes to `@farmslot/adapter-sdk` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.7 - 2026-12-07
+
+- Align workspace dependency range with `@farmslot/protocol@^0.94.0` and `@farmslot/recipe-runner@^0.52.10`.
+
 ## 0.31.6 - 2026-12-02
 
 - Resolve `EvidenceReviewModel.claimFocusPath(id)` to a criterion's playable measured clip video before falling back to its first evidence file so timed video proofs stay directly focusable even when no publication screenshot is selected.

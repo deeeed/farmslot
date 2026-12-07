@@ -4,6 +4,25 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.0 - 2026-12-07
+
+- Allow strictly allowlisted per-session CLI routing environment overrides (`FARMSLOT_HOME`, `FARMSLOT_URL`) on native `ensure` requests so Co-Pilot launches target the local gateway without mutating gateway-wide `process.env`.
+- Export `observeExistingNativeHost` from `@farmslot/agent-runtime/native` and add optional atomic `{ ifIdle: true }` guard to native session `close` so idle rollovers refuse to interrupt newly admitted turns or queued input (`NATIVE_SESSION_BUSY`).
+- Pin the session opening prompt in `NativeConversationJournal` so reset snapshots retain `openingPrompt` after >400-event projection eviction (with zero wire overhead on short sessions), and discover root-level workspace instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `SOUL.md`) into `NativeSessionInfo.instructions.sources` at session start.
+- Implement atomic in-place editing (`editQueuedCommand`) and FIFO coalescing steer-all (`steerAllQueuedCommands`) for queued native session follow-ups, preserving staged attachments, broadcasting live conversation receipt deltas, returning `ALREADY_CONSUMED`/`NOT_FOUND` conflict errors when already started or removed, and rolling back queued entries if interrupt fails.
+- Populate bounded queued prompt previews (up to 4 KiB UTF-8 with `textTruncated`) and `attachmentCount` on standalone native session command receipts (`readSession` and `updateConversation`) strictly while actively queued and unsubmitted, omit them once submitted/completed/failed/cancelled, and keep passive `commandStatus` observations stripped of prompt text.
+- Maintain cumulative `NativeSessionAnalyticsAccumulator` on `NativeConversationJournal` across 400-row projection evictions, seed analytics when hydrating mid-session journals, emit `analytics` on `NativeConversationReset`, and preserve optional `cacheWriteTokens` on Pi `turn.usage` events.
+- Discover workspace and user `SKILL.md` skills and surface live runner-advertised slash commands across Claude (`initialize`/`system:init`), Pi (`get_commands`), and ACP (`available_commands_update`) onto `NativeSessionInfo.availableCommands`, with interactive Claude `/compact` boundary confirmation.
+- Update `native.session.workspace.read` via `readWorkspaceFile` to preview raster images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.avif` up to 4 MiB, inline base64 up to 512 KiB and metadata-only above 512 KiB), return UTF-8 SVG metadata, and return lightweight metadata for audio/video files (`.wav`, `.mp3`, `.m4a`, `.ogg`, `.flac`, `.aac`, `.opus`, `.mp4`, `.webm`, `.mov`, `.m4v`) without sending large binaries over JSON-RPC.
+- Wire `pi-farmslot-v1` harness profile into native `pi --mode rpc` launches by injecting `@farmslot/pi-extension` fail-closed, isolating ambient Pi extensions, and including the active harness profile in the worker launch digest.
+- Support durable friendly session names on native session creation and `native.session.rename` in `NativeSessionManager`, IPC host/client, and `routeNativeSession` with active-session uniqueness checks.
+- Support interrupt-backed `steer` on interruptible native runners without native mid-turn steer by durably queueing steered input ahead of ordinary queued messages and interrupting the running turn.
+- Normalize ACP and non-identifier tool names in native session journal tool-usage reads to `_meta` tool names or canonical tool kinds (including late kinds on `tool.completed`) so per-invocation paths and shell commands do not bloat `toolCallsByName`.
+- Strip `artifacts/recipe.json` `whenPresent` rules for `pr-complete` terminal contracts (both newly resolved and already-frozen) while preserving non-recipe rules such as review subtasks, and skip recipe-package completion refusals in `pr-complete` unless the task recorded a fresh task-local recipe run.
+- Export `readWorkspaceFileHandle` from `native/workspace-files` so gateway external file previews share bounded text, SVG, image, audio, and video file reading.
+- Add reverse byte-chunk `.journal` tail readers (`forEachJournalLineReverse`, `forEachJournalLineReverseSync`, `readJournalTailEntries`, `readJournalTailEvents`, `readLastJournalInfoSync`) exported from `@farmslot/agent-runtime/native` and use `readLastJournalInfoSync` during native supervisor cleanup to avoid full-file scans on multi-MB session journals.
+- Decompose `packages/agent-runtime/src/native/manager.ts` into single-responsibility modules under `packages/agent-runtime/src/native/manager/` with a thin `NativeSessionManager` facade, preserving all public exports and runtime behavior.
+
 ## 0.51.8 - 2026-12-02
 
 - Attach concise `tool.title` labels on Pi native `tool.started` and `tool.completed` events for file, command, and search tool calls.

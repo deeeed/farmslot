@@ -1,1 +1,0 @@
-- Bound inline tool-usage summaries to the top 8 truncated entries with an expandable full breakdown for legacy high-cardinality runs, and clearly style `stepsUnavailable` notices in the Cost per checklist step panel.

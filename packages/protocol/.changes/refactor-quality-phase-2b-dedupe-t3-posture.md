@@ -1,1 +1,0 @@
-- Add shared `@farmslot/protocol/t3-links` (`path`, `file-links`, `markdown-links`) and `@farmslot/protocol/run-posture` (`resource`, `gate`, `gate-state`) subpath exports to deduplicate cross-app path/link parsing and ADR-054 run resource-posture / human-gate domain logic.

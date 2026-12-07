@@ -1,1 +1,0 @@
-- Add global `Cmd/Ctrl+K` Quick-Jump Command Palette (`<command-palette>`) with sidebar trigger (repurposing `⌘K` from the single-target Co-Pilot shortcut to quick-jump across views, active runs, slots, and actions), `Cmd/Ctrl+Shift+D` split-view side-drawer shortcut, and contextual quick-steer composer chips in Command Center UI.

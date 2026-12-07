@@ -1,1 +1,0 @@
-- Add opt-in Hermes-style curated Co-Pilot memory (`MEMORY.md`, disabled by default, 4 KB UTF-8 cap, secret rejection guard, symlink-safe atomic `0600` writes), gateway RPCs (`copilot.memory.get`, `copilot.memory.set`, `copilot.memory.append`), and conditional `## Operator Memory (Curated)` injection into `bootstrap.md`.

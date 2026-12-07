@@ -1,1 +1,0 @@
-- Add reverse byte-chunk `.journal` tail readers (`forEachJournalLineReverse`, `forEachJournalLineReverseSync`, `readJournalTailEntries`, `readJournalTailEvents`, `readLastJournalInfoSync`) exported from `@farmslot/agent-runtime/native` and use `readLastJournalInfoSync` during native supervisor cleanup to avoid full-file scans on multi-MB session journals.

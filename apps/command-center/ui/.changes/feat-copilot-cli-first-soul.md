@@ -1,1 +1,0 @@
-- Add a `Soul` button and keyboard-accessible modal editor (`SOUL.md`) in the Command Center Co-Pilot header with Save, Reset to Default, byte counter, focus trap, and restart guidance.

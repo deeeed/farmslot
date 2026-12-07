@@ -1,1 +1,0 @@
-- Export first-class `Drop*` protocol types, constants, path helpers (`/drops/<slug>`), and `Methods.DROP_PUSH` / `Methods.DROP_LIST` (`drop.push`, `drop.list`) while retaining all legacy `Clip*` types and `clip.*` method aliases for backwards compatibility.

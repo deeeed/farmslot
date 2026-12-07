@@ -1,1 +1,0 @@
-- Send baseline Content-Security-Policy, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` headers when serving the Command Center static UI bundle.

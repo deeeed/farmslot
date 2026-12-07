@@ -1,1 +1,0 @@
-- Accept allowlisted Farmslot deep-link URLs alongside `http(s)://` in `clip.push` link clips.

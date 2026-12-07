@@ -1,1 +1,0 @@
-- feat(command-center): add direct `New session` launch on ready `#fleet` slots, `Manual` reservation badge with `Open session`/`Release` actions, `#fleet` quick status filter chips & search bar, and prompt-first `Keep held` default confirmation when closing a manual slot session (ADR-076 Phase 1).

@@ -1,1 +1,0 @@
-- Add canonical centralized feature flags registry (`FEATURE_FLAG_DEFINITIONS`, `resolveFeatureFlags`, `sanitizeFeatureFlagOverrides`, `isFeatureFlagBlockedByDependency`, `listFeatureFlagsForSurface`, `defaultFeatureFlags`) with `localOverrides -> remoteOverrides -> defaultEnabled` precedence and transitive `dependsOn` enforcement.

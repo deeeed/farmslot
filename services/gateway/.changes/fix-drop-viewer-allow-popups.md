@@ -1,1 +1,0 @@
-- Allow `target="_blank"` links (such as linked Drop reports and external PR URLs) inside sandboxed Drop HTML artifacts to open in a new tab via `allow-popups allow-popups-to-escape-sandbox` while preserving opaque-origin isolation (no `allow-same-origin`).

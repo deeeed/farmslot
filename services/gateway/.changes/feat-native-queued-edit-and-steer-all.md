@@ -1,1 +1,0 @@
-- Route `native.session.editQueued` and `native.session.steerAllQueued` with `native-owner` authorization across local and remote execution nodes, preserving `ALREADY_CONSUMED` conflict error codes and rejecting worker-managed sessions on standalone routes.

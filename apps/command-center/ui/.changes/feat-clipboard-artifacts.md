@@ -1,1 +1,0 @@
-- Add a Clipboard & Artifacts view (`#clipboard`) to Command Center UI with kind/lane filters, search, short-lived signed artifact grants, sandboxed `<iframe sandbox="allow-scripts">` preview, and Open in new tab support.

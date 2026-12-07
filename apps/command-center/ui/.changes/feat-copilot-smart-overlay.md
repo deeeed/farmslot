@@ -1,1 +1,0 @@
-- Add a unified Co-Pilot slide-over overlay drawer (`⌘J` / `Ctrl+J` or floating `✦ Co-Pilot` trigger) with automatic live screen context badge and attachment toggle, screen-aware quick-ask chips, copy link, and 1-tap expansion to full-screen Co-Pilot.

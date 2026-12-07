@@ -1,1 +1,0 @@
-- Allow allowlisted Farmslot deep-link schemes (`farmslot://`, `farmslot-dev://`, `farmslot-development://`, `farmslot-preview://`) in `clipLinkUrl`, add `clipLinkTarget` / `isFarmslotDeepLinkUrl` / `clipTextLinkParts`, and keep untrusted schemes strictly rejected.

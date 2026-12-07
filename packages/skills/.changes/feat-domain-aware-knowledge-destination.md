@@ -1,1 +1,0 @@
-- Document multi-domain knowledge routing (`vars.knowledge_destination.by_domain`/`default` and domain-scoped `recipe.libraries[].knowledge_path`) in the `project-adopt` and `retro-bulk` skills.

@@ -6,6 +6,18 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.22.0 - 2026-12-07
+
+- Refresh Command Center code-quality documentation to link to the canonical root `CODE_QUALITY.md` and prune tracked PR evidence dumps.
+- Expand the production type-escape ratchet to discover all workspace `src/` roots (including `apps/companion/src` and all `packages/*/src`) and fix the `apps/command-center/ui/src/dev/` ignore prefix.
+- Remove 52 unreferenced ad-hoc probe files (`probes/` and `scripts/probes/`) and 16 dead one-off proof/fixture/backfill scripts under `scripts/`, backed by a new `quality:orphan-probes` CI guard.
+- Update the offline dispatch proof selector to target the new header `Compare against a run` toggle (`dispatch-compare-toggle`).
+- Update `prove-native-slot.mjs` busy-turn proof to enter the queued message before clicking the contextual `Queue` button.
+- Update worker interface probe copy to CLI Terminal and Farmslot Chat
+- Remove the retired `services/gateway/src/methods/run.ts:as-any:as any` entry from `scripts/type-escape-baseline.json` after decomposing `methods/run.ts`.
+- Prune removed `services/gateway/src/runs/store.ts:as-any` entry from `apps/command-center/scripts/type-escape-baseline.json` after eliminating legacy `as any` casts during Wave 4B-2 decomposition.
+- Prune stale `packages/slot-config/src/config.ts:as-unknown` baseline entry from `apps/command-center/scripts/type-escape-baseline.json` after eliminating the type escape during Wave 9A-1 decomposition.
+
 ## 0.21.0 - 2026-12-02
 
 - Update Command Center sign-in to exchange passwords and pairing codes for device sessions via one unified credential field and update CDP login helpers to target `.auth-secret`.

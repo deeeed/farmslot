@@ -1,1 +1,0 @@
-- Remove the retired `services/gateway/src/methods/run.ts:as-any:as any` entry from `scripts/type-escape-baseline.json` after decomposing `methods/run.ts`.

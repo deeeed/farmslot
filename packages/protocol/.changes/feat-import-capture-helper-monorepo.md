@@ -1,1 +1,0 @@
-- Prefer in-repo `packages/capture-helper/native/capture-helper` and `@farmslot/capture-helper/native/capture-helper` ahead of legacy `@siteed/capture-helper` and `PATH` fallbacks while preserving explicit env override precedence.
