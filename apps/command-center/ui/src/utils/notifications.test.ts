@@ -48,7 +48,7 @@ function withNotificationEnv(
     created: Array<{ title: string; options?: NotificationOptions }>;
     setFocus: (focused: boolean) => void;
     setPermission: (permission: NotificationPermission) => void;
-    setIconHref: (href: string | null) => void;
+    setDocumentLinks: (links: Array<{ rel: string; href: string }>) => void;
   }) => Promise<void> | void,
 ) {
   return async () => {
@@ -62,7 +62,20 @@ function withNotificationEnv(
     const created: Array<{ title: string; options?: NotificationOptions }> = [];
     let focused = false;
     let currentPermission: NotificationPermission = 'granted';
-    let iconHref: string | null = null;
+    let documentLinks: Array<{ rel: string; href: string }> = [];
+
+    const matchesLinkSelector = (link: { rel: string; href: string }, selector: string) =>
+      selector
+        .split(',')
+        .map((part) => part.trim())
+        .some((part) => {
+          if (part === 'link[rel="apple-touch-icon"]') return link.rel === 'apple-touch-icon';
+          if (part === 'link[rel="icon"][href$=".ico"]') {
+            return link.rel === 'icon' && link.href.endsWith('.ico');
+          }
+          if (part === 'link[rel="icon"]') return link.rel === 'icon';
+          return false;
+        });
 
     class FakeNotification {
       static get permission(): NotificationPermission {
@@ -90,7 +103,8 @@ function withNotificationEnv(
 
     const fakeDocument = {
       hasFocus: () => focused,
-      querySelector: () => (iconHref ? { href: iconHref } : null),
+      querySelector: (selector: string) =>
+        documentLinks.find((link) => matchesLinkSelector(link, selector)) ?? null,
     };
 
     Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
@@ -112,8 +126,8 @@ function withNotificationEnv(
         setPermission: (next) => {
           currentPermission = next;
         },
-        setIconHref: (href) => {
-          iconHref = href;
+        setDocumentLinks: (links) => {
+          documentLinks = links;
         },
       });
     } finally {
@@ -277,11 +291,18 @@ test(
 );
 
 test(
-  'notify resolves the Vite-fingerprinted document icon href when present',
-  withNotificationEnv(({ created, setFocus, setPermission, setIconHref }) => {
+  'notify prefers the Vite-fingerprinted PNG over earlier SVG/ICO favicons in document order',
+  withNotificationEnv(({ created, setFocus, setPermission, setDocumentLinks }) => {
     setFocus(false);
     setPermission('granted');
-    setIconHref('https://farmslot.local/cc/assets/apple-touch-icon-CXI0Bjgg.png');
+    setDocumentLinks([
+      { rel: 'icon', href: 'https://farmslot.local/cc/assets/favicon-C3LVfJXz.svg' },
+      { rel: 'icon', href: 'https://farmslot.local/cc/assets/favicon-CBs2IKhv.ico' },
+      {
+        rel: 'apple-touch-icon',
+        href: 'https://farmslot.local/cc/assets/apple-touch-icon-CXI0Bjgg.png',
+      },
+    ]);
 
     notify('Slot ready', { body: 'Build finished', dedupe: false });
     assert.equal(created.length, 1);

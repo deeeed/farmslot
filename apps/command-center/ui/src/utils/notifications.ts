@@ -229,12 +229,18 @@ function handleNotificationClick(route: string): void {
   navigateHash(route);
 }
 
+const NOTIFICATION_ICON_SELECTORS = [
+  'link[rel="apple-touch-icon"]',
+  'link[rel="icon"][href$=".ico"]',
+  'link[rel="icon"]',
+] as const;
+
 function resolveNotificationIconUrl(): string {
   if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-    const link = document.querySelector<HTMLLinkElement>(
-      'link[rel="apple-touch-icon"], link[rel="icon"][href$=".ico"], link[rel="icon"]',
-    );
-    if (link?.href) return link.href;
+    for (const selector of NOTIFICATION_ICON_SELECTORS) {
+      const link = document.querySelector<HTMLLinkElement>(selector);
+      if (link?.href) return link.href;
+    }
   }
   return '/favicon.ico';
 }
