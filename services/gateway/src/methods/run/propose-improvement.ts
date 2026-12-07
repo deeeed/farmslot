@@ -145,7 +145,10 @@ async function routeThenAnalyze(
 ): Promise<void> {
   const router = await import('../../intelligence/learnings-router.js');
   const engine = await import('../../intelligence/improvement-engine.js');
-  const routed = await router.routeLearnings(run.project, learnings, { runId });
+  const routed = await router.routeLearnings(run.project, learnings, {
+    runId,
+    domain: run.domain,
+  });
   let emissionError: string | null = null;
   try {
     await router.emitLearningsDraftDecision(runId, routed, {

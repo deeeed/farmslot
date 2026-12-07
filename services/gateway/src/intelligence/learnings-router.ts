@@ -31,7 +31,6 @@ import {
   type RunDecision,
   type TaskDebrief,
 } from '@farmslot/protocol';
-import { loadProjectVars } from '@farmslot/slot-config';
 
 import { getLLMConfig } from '../llm/config.js';
 import { callLLM } from '../llm/index.js';
@@ -47,6 +46,7 @@ import {
   readFeedbackLedger,
 } from './feedback-ledger.js';
 import { improvementBroadcast } from './improvement-engine.js';
+import { resolveKnowledgeDestination } from './knowledge-destination.js';
 import {
   type CuratedLearning,
   curateLearningEntries,
@@ -76,7 +76,6 @@ export function beginLearningsDraftResolution(decisionId: string): () => void {
   resolvingDrafts.add(decisionId);
   return () => resolvingDrafts.delete(decisionId);
 }
-const DEFAULT_LIBRARY_ANTIPATTERNS_PATH = 'review/antipatterns.md';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,60}$/;
 
 export type LearningsEntryKind = 'system' | 'domain' | 'unclassified';
@@ -322,76 +321,12 @@ export function knowledgeDestinationKey(destination: KnowledgeDestination): stri
   return `${destination.repo}:${destination.path}`;
 }
 
-interface ProjectKnowledgeConfig {
-  vars?: { knowledge_destination?: unknown; knowledge_clients?: unknown };
-  static_review?: { support?: { libraries?: Array<{ name?: unknown }> } };
-  reference_repos?: Record<string, { repo_url?: unknown }>;
-}
-
-/** `vars.knowledge_clients`: which client each evidence repo belongs to, when the project says. */
-function knowledgeClients(projectJson: ProjectKnowledgeConfig): Record<string, string> | undefined {
-  const raw = projectJson.vars?.knowledge_clients;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const clients = Object.fromEntries(
-    Object.entries(raw).filter(
-      (entry): entry is [string, string] =>
-        typeof entry[1] === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(entry[1]),
-    ),
-  );
-  return Object.keys(clients).length ? clients : undefined;
-}
-
-/**
- * The destination comes from project configuration, never guessed. Explicit
- * `vars.knowledge_destination {repo, path}` wins; otherwise the library the
- * static reviewer already consumes (`static_review.support.libraries[0]` +
- * `reference_repos.<name>_library.repo_url`) with the library's shared
- * anti-pattern file. Null when neither is configured — the caller holds the
- * entry visibly instead of inventing a path.
- */
-export function knowledgeDestinationFromConfig(
-  projectJson: ProjectKnowledgeConfig,
-): KnowledgeDestination | null {
-  const clients = knowledgeClients(projectJson);
-  const explicit = projectJson.vars?.knowledge_destination;
-  if (explicit && typeof explicit === 'object') {
-    const { repo, path } = explicit as { repo?: unknown; path?: unknown };
-    if (typeof repo === 'string' && repo.trim() && typeof path === 'string' && path.trim()) {
-      return {
-        repo: repo.trim(),
-        path: path.trim(),
-        source: 'vars.knowledge_destination',
-        ...(clients ? { clients } : {}),
-      };
-    }
-    return null;
-  }
-  const library = projectJson.static_review?.support?.libraries?.[0]?.name;
-  if (typeof library !== 'string' || !library.trim()) return null;
-  const repo = projectJson.reference_repos?.[`${library.trim()}_library`]?.repo_url;
-  if (typeof repo !== 'string' || !repo.trim()) return null;
-  return {
-    repo: repo.trim(),
-    path: DEFAULT_LIBRARY_ANTIPATTERNS_PATH,
-    library: library.trim(),
-    source: 'static_review',
-    ...(clients ? { clients } : {}),
-  };
-}
-
-export async function resolveKnowledgeDestination(
-  project: string,
-): Promise<KnowledgeDestination | null> {
-  try {
-    const vars = await loadProjectVars(project);
-    return knowledgeDestinationFromConfig(vars.projectJson as ProjectKnowledgeConfig);
-  } catch (err) {
-    console.warn(
-      `[learnings-router] loadProjectVars(${project}) failed: ${(err as Error).message}`,
-    );
-    return null;
-  }
-}
+export {
+  knowledgeDestinationFromConfig,
+  type KnowledgeDestinationOptions,
+  type ProjectKnowledgeConfig,
+  resolveKnowledgeDestination,
+} from './knowledge-destination.js';
 
 // ─── Receipts (inbox processed.jsonl) ───
 
@@ -646,10 +581,28 @@ export async function admitDebriefWorkflowContent(
   return reconstructSections(entries.filter(({ sourceKey }) => admitted.has(sourceKey)));
 }
 
+export interface RouteLearningsOptions {
+  runId?: string;
+  domain?: string | null;
+  context?: LearningCurationContext;
+  debrief?: TaskDebrief;
+}
+
+async function resolveRoutingDestination(
+  project: string,
+  options: Pick<RouteLearningsOptions, 'runId' | 'domain'>,
+): Promise<{ destination: KnowledgeDestination | null; ownPrs: string[] }> {
+  const sourceRun = options.runId ? getRun(options.runId) : undefined;
+  const destination = await resolveKnowledgeDestination(project, {
+    domain: options.domain ?? sourceRun?.domain,
+  });
+  return { destination, ownPrs: ownPullRequests(sourceRun) };
+}
+
 export async function routeLearnings(
   project: string,
   learnings: string,
-  options: { runId?: string; context?: LearningCurationContext; debrief?: TaskDebrief } = {},
+  options: RouteLearningsOptions = {},
 ): Promise<RoutedLearnings> {
   // A v1 file routes by its kinds; a legacy file goes through the classifier as before.
   const parsed = parseLearnings(learnings);
@@ -684,7 +637,7 @@ export async function routeLearnings(
       destination: null,
       systemContent: buckets.system.length ? reconstructSections(buckets.system) : null,
     };
-  const destination = await resolveKnowledgeDestination(project);
+  const { destination, ownPrs } = await resolveRoutingDestination(project, options);
   const context =
     options.context ??
     (buckets.domain.length || buckets.unclassified.length
@@ -698,7 +651,6 @@ export async function routeLearnings(
     LearningsEntry,
     { kind: LearningRuleKind; basis: 'results' | 'claim'; path: string; section?: string }
   >();
-  const ownPrs = ownPullRequests(options.runId ? getRun(options.runId) : undefined);
   const domain = buckets.domain.filter((entry) => {
     const lesson = checked.get(entry.text);
     if (!lesson) return true;

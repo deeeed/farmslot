@@ -631,3 +631,234 @@ test('strips embedded credentials from knowledge_destination and tolerates scala
   assert.equal(badOverrideResult.checks.find((c) => c.id === 'debrief-retros')?.status, 'partial');
   assert.equal(badOverrideResult.level, 3);
 });
+
+test('L5 learnings accepts domain-aware vars.knowledge_destination and recipe.libraries[].knowledge_path', async (t) => {
+  const root = await createTempDir('fs-maturity-domain-kd-');
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const remoteSlot = {
+    slotId: 'dom-1',
+    machine: 'remote',
+    host: 'remote.local',
+    os: 'linux',
+    sshUser: 'dev',
+    repo: '/remote/repo',
+    enabled: true,
+    local: false,
+  };
+
+  async function writeBasePack(
+    name: string,
+    projectJson: Record<string, unknown>,
+  ): Promise<string> {
+    const packDir = path.join(root, 'projects', name);
+    await writeJson(path.join(packDir, 'project.json'), projectJson);
+    await writeText(path.join(packDir, 'templates', 'debrief.md'), '# Debrief\n');
+    await writeText(
+      path.join(packDir, 'templates', 'worker', 'dev.md'),
+      workerTemplate({ debrief: true, learnings: true }),
+    );
+    return packDir;
+  }
+
+  // 1. Domain-aware vars.knowledge_destination with by_domain + default (and credential sanitization)
+  const packByDomain = await writeBasePack(
+    'domain-map',
+    fullProjectJson({
+      name: 'domain-map',
+      vars: {
+        knowledge_destination: {
+          by_domain: {
+            payments: {
+              repo: 'https://bot:secret_pay@github.com/example/payments-rules.git',
+              path: 'review/payments.md',
+            },
+            checkout: {
+              repo: 'git@github.com:example/checkout-rules.git',
+              path: 'review/checkout.md',
+            },
+          },
+          default: {
+            repo: 'https://bot:secret_default@github.com/example/shared-rules.git',
+            path: 'review/default.md',
+          },
+        },
+      },
+    }),
+  );
+  const byDomainResult = await inspectProjectIntegrationMaturity({
+    project: 'domain-map',
+    packRoot: packByDomain,
+    boundSlots: [remoteSlot],
+  });
+  const byDomainLearnings = byDomainResult.checks.find((c) => c.id === 'learnings');
+  assert.equal(byDomainResult.level, 5);
+  assert.equal(byDomainLearnings?.status, 'ready');
+  assert.match(byDomainLearnings?.summary ?? '', /2 domains \(checkout, payments\) \+ default/);
+  assert.doesNotMatch(byDomainLearnings?.summary ?? '', /secret_default|secret_pay/);
+
+  // 2. Domain library recipe.libraries[].knowledge_path (2 libraries)
+  const packLibraries = await writeBasePack(
+    'recipe-libs',
+    fullProjectJson({
+      name: 'recipe-libs',
+      vars: {},
+      recipe: {
+        provider: { module: './provider.mjs' },
+        libraries: [
+          {
+            name: 'payments',
+            source: './libraries/payments',
+            owner: 'payments-team',
+            domains: ['payments'],
+            repo: 'git@github.com:example/payments-recipes.git',
+            knowledge_path: 'review/antipatterns.md',
+          },
+          {
+            name: 'checkout',
+            source: './libraries/checkout',
+            owner: 'checkout-team',
+            domains: ['checkout'],
+            repo: 'git@github.com:example/checkout-recipes.git',
+            knowledge_path: 'review/antipatterns.md',
+          },
+        ],
+      },
+    }),
+  );
+  const librariesResult = await inspectProjectIntegrationMaturity({
+    project: 'recipe-libs',
+    packRoot: packLibraries,
+    boundSlots: [remoteSlot],
+  });
+  const librariesLearnings = librariesResult.checks.find((c) => c.id === 'learnings');
+  assert.equal(librariesResult.level, 5);
+  assert.equal(librariesLearnings?.status, 'ready');
+  assert.match(librariesLearnings?.summary ?? '', /recipe\.libraries \(2 libraries\)/);
+});
+
+test('L5 learnings flags malformed domain-aware knowledge_destination and recipe.libraries[].knowledge_path', async (t) => {
+  const root = await createTempDir('fs-maturity-bad-kd-');
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const remoteSlot = {
+    slotId: 'bad-1',
+    machine: 'remote',
+    host: 'remote.local',
+    os: 'linux',
+    sshUser: 'dev',
+    repo: '/remote/repo',
+    enabled: true,
+    local: false,
+  };
+
+  const malformedCases: Array<{
+    name: string;
+    overrides: Record<string, unknown>;
+    expectedLevel: number;
+    match: RegExp;
+  }> = [
+    {
+      name: 'empty-by-domain',
+      overrides: { vars: { knowledge_destination: { by_domain: {} } } },
+      expectedLevel: 4,
+      match: /valid vars\.knowledge_destination/,
+    },
+    {
+      name: 'traversal-by-domain',
+      overrides: {
+        vars: {
+          knowledge_destination: {
+            by_domain: {
+              payments: { repo: 'git@github.com:example/payments.git', path: '../escape.md' },
+            },
+          },
+        },
+      },
+      expectedLevel: 4,
+      match: /valid vars\.knowledge_destination/,
+    },
+    {
+      name: 'mixed-bad-by-domain',
+      overrides: {
+        vars: {
+          knowledge_destination: {
+            by_domain: {
+              payments: { repo: 'git@github.com:example/payments.git', path: 'review/ok.md' },
+              checkout: { repo: '', path: 'review/bad.md' },
+            },
+          },
+        },
+      },
+      expectedLevel: 4,
+      match: /valid vars\.knowledge_destination/,
+    },
+    {
+      name: 'library-missing-repo',
+      overrides: {
+        vars: {},
+        recipe: {
+          provider: { module: './provider.mjs' },
+          libraries: [
+            {
+              name: 'payments',
+              source: './libraries/payments',
+              owner: 'payments-team',
+              domains: ['payments'],
+              knowledge_path: 'review/antipatterns.md',
+            },
+          ],
+        },
+      },
+      expectedLevel: 4,
+      match: /valid recipe\.libraries\[\]\.knowledge_path/,
+    },
+    {
+      name: 'library-traversal-path',
+      overrides: {
+        vars: {},
+        recipe: {
+          provider: { module: './provider.mjs' },
+          libraries: [
+            {
+              name: 'payments',
+              source: './libraries/payments',
+              owner: 'payments-team',
+              domains: ['payments'],
+              repo: 'git@github.com:example/payments.git',
+              knowledge_path: '/abs/escape.md',
+            },
+          ],
+        },
+      },
+      // Invalid knowledge_path also fails L2 validateProjectRecipeConfig, capping level at 1.
+      expectedLevel: 1,
+      match: /valid recipe\.libraries\[\]\.knowledge_path/,
+    },
+  ];
+
+  for (const testCase of malformedCases) {
+    const packDir = path.join(root, 'projects', testCase.name);
+    await writeJson(
+      path.join(packDir, 'project.json'),
+      fullProjectJson({ name: testCase.name, ...testCase.overrides }),
+    );
+    await writeText(path.join(packDir, 'templates', 'debrief.md'), '# Debrief\n');
+    await writeText(
+      path.join(packDir, 'templates', 'worker', 'dev.md'),
+      workerTemplate({ debrief: true, learnings: true }),
+    );
+    const result = await inspectProjectIntegrationMaturity({
+      project: testCase.name,
+      packRoot: packDir,
+      boundSlots: [remoteSlot],
+    });
+    const learnings = result.checks.find((c) => c.id === 'learnings');
+    assert.equal(result.level, testCase.expectedLevel, `${testCase.name} must not pass L5`);
+    assert.equal(learnings?.status, 'partial', `${testCase.name} should be partial`);
+    assert.ok(
+      learnings?.missing.some((item) => testCase.match.test(item)),
+      `${testCase.name} missing should match ${testCase.match}: ${JSON.stringify(learnings?.missing)}`,
+    );
+  }
+});

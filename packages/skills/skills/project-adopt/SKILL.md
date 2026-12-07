@@ -46,7 +46,7 @@ Score the repository against the canonical Farmslot Maturity Matrix (`L1 Basic` 
 | **L2** | **L2 Recipes**   | `hooks.recipe_action_manifest`, `hooks.recipe_doctor`, `hooks.recipe_run` (or hosted `recipe` provider config) in `project.json`, plus declared recipes (`paths.recipe_dir`, hosted `recipe.libraries`/`recipe.checks`, pack `recipes/*.json`, or `vars.recipe_example*`) with a starter smoke recipe emitting Recipe Protocol v1 evidence (`artifacts/evidence-manifest.json`, `artifacts/recipe-coverage.md`) using slot-isolated ports/devices. |
 | **L3** | **L3 Templates** | `execution_templates` catalog (`dev`, `fix-bug`, `qa`, `review-pr`), verified `execution_templates.defaults`, `worker_terminal.requireSignal: true`, `acceptance.require: true` (top-level or per-flow), `./mark` / `farmslot-agent mark` completion flow, and automated review loop (`review`, `publication_review`, optional `static_review`).                                                                                                   |
 | **L4** | **L4 Retros**    | Valid `debrief.prompt_file` (for example `templates/debrief.md`, `ask_on_clean: true`, or template `debriefPromptFile`) and `postRunDebrief: true` frontmatter on every non-read-only flow template (`dev`, `fix-bug`, `pr-complete`, `qa`).                                                                                                                                                                                                       |
-| **L5** | **L5 Full Loop** | `# Learnings v1` checklist instructions in primary flow templates (`dev`, `fix-bug`, `pr-complete`) and valid `vars.knowledge_destination: { repo, path }` for domain antipattern curation via `retro-bulk`.                                                                                                                                                                                                                                       |
+| **L5** | **L5 Full Loop** | `# Learnings v1` checklist instructions in primary flow templates (`dev`, `fix-bug`, `pr-complete`) and a valid knowledge destination (`vars.knowledge_destination: { repo, path }` or `{ by_domain, default? }`, or domain-scoped `recipe.libraries[].knowledge_path`) for domain antipattern curation via `retro-bulk`.                                                                                                                          |
 
 ## Step 3 — Scaffold & Wire
 
@@ -318,7 +318,7 @@ postRunDebrief: true
 ### L5 — Full Loop (`L5 Full Loop`: Learnings v1 & Knowledge Routing)
 
 - [ ] Include a checklist step in primary worker templates (`dev`, `fix-bug`, `pr-complete`) to write `{{TASK_DIR}}/artifacts/learnings.md` in `# Learnings v1` format (`LEARNINGS_V1_FORMAT` in `@farmslot/protocol/contracts/learnings`): first line `# Learnings v1`, then `- None` when nothing recurs, or one `- <kind>: <one-line lesson>` entry per recurring failure with kind-specific two-space-indented fields (`add`: `evidence`, `examined`, `confirmation`; `edit` / `retire`: `evidence`, `family`, `confirmation`; `recipe-broken` / `recipe-missing`: recipe evidence fields; `workflow`: one-line lesson only, no extra fields). `./mark` prints the full format and warns on malformed entries.
-- [ ] Configure `vars.knowledge_destination` in `project.json`:
+- [ ] Configure a knowledge destination in `project.json` — flat `vars.knowledge_destination` for single-domain repos, or `by_domain` / domain-scoped `recipe.libraries[].knowledge_path` for multi-domain monorepos:
 
 ```json
 {
@@ -327,6 +327,34 @@ postRunDebrief: true
       "repo": "<git-url-of-docs-or-rules-repo>",
       "path": "<path/to/antipatterns-or-review-guide.md>"
     }
+  }
+}
+```
+
+For multi-domain monorepos sharing one farm pack, route per domain via `by_domain` (with an optional `default`) or declare `repo` + `knowledge_path` on each domain-scoped `recipe.libraries[]` entry (precedence: `by_domain[domain]` > scoped `recipe.libraries[]` > `default`/flat > unscoped `recipe.libraries[]`; unmapped domains without a default are held rather than leaked):
+
+```json
+{
+  "vars": {
+    "knowledge_destination": {
+      "by_domain": {
+        "payments": { "repo": "<git-url-of-payments-rules>", "path": "review/antipatterns.md" },
+        "checkout": { "repo": "<git-url-of-checkout-rules>", "path": "review/antipatterns.md" }
+      },
+      "default": { "repo": "<git-url-of-shared-rules>", "path": "review/antipatterns.md" }
+    }
+  },
+  "recipe": {
+    "libraries": [
+      {
+        "name": "payments",
+        "source": "./libraries/payments",
+        "owner": "payments-team",
+        "domains": ["payments"],
+        "repo": "<git-url-of-payments-rules>",
+        "knowledge_path": "review/antipatterns.md"
+      }
+    ]
   }
 }
 ```

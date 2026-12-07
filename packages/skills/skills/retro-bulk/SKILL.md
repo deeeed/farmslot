@@ -45,7 +45,7 @@ Pass 2 is **never fully automated**. Review the extracted digest with the operat
    - Keep a lesson only when run receipts confirm a real failure that cost time or quality, is likely to recur, and changes what a worker, reviewer, or harness should do.
    - Drop unverified worker claims and clean runs with no actionable friction.
 2. **Route each kept lesson to its canonical destination:**
-   - **Domain review / antipattern rules:** update the project's configured `vars.knowledge_destination` (`{ repo, path }`) or review rule file — prefer refining an existing rule over adding a duplicate.
+   - **Domain review / antipattern rules:** update the project's configured `vars.knowledge_destination` (`{ repo, path }` or `{ by_domain, default? }`), domain-scoped `recipe.libraries[].knowledge_path`, or review rule file — prefer refining an existing rule over adding a duplicate.
    - **Workflow / checklist improvements:** make minimal, surgical edits to the affected template under `projects/<name>/templates/worker/` (for example adding one concrete checklist bullet instead of rewriting a section) and cite the motivating `runId`s.
    - **Project learnings log:** record curated cross-run summaries in `projects/<name>/learnings/LEARNINGS.md` only with operator review — **never auto-append** raw run dumps to `LEARNINGS.md`.
 3. **Prepare a closeout plan:**
