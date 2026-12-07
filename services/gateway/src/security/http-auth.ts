@@ -94,6 +94,5 @@ export async function authorizeHttpRequest(params: {
   resource: GatewayHttpResource;
   headerOnly?: boolean;
 }): Promise<boolean> {
-  if (params.runtime.resolver.isSoloMode()) return true;
   return (await authorizeHttpPrincipal(params)) !== null;
 }

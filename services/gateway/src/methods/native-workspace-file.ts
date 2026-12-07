@@ -23,7 +23,11 @@ import { getNode } from '../fleet/machine-registry.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 import { routeNativeExecution } from '../runners/native/node.js';
 import { authorizeNativeWorkerHistory } from '../runners/native/worker-history.js';
-import { authorizeHttpPrincipal, authorizeHttpRequest, type GatewayAuthRuntime } from '../security/auth.js';
+import {
+  authorizeHttpPrincipal,
+  authorizeHttpRequest,
+  type GatewayAuthRuntime,
+} from '../security/auth.js';
 import {
   hasNativeWorkspaceAccess,
   nativeOwnerCanUseWorkers,
@@ -102,11 +106,17 @@ export function isAllowedNativeWorkspaceMediaMime(mime: string): boolean {
 
 function validateRelativeMediaPath(rawPath: string): string {
   if (!rawPath || path.isAbsolute(rawPath) || rawPath.includes('\\') || rawPath.includes('\0')) {
-    throw new GatewayMethodError('AUTH_FORBIDDEN', 'Path traversal outside workspace is not allowed');
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Path traversal outside workspace is not allowed',
+    );
   }
   const parts = rawPath.split('/').filter((part) => part && part !== '.');
   if (parts.length === 0 || parts.some((part) => part === '..' || part.toLowerCase() === '.git')) {
-    throw new GatewayMethodError('AUTH_FORBIDDEN', 'Path traversal outside workspace is not allowed');
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      'Path traversal outside workspace is not allowed',
+    );
   }
   return parts.join('/');
 }
@@ -445,15 +455,9 @@ export async function serveNativeWorkspaceFileRequest(
         res.end('Select a regular file');
         return;
       }
-      serveLocalFileWithRange(
-        req,
-        res,
-        handle,
-        mime,
-        stats.size,
-        'private, no-store',
-        { 'X-Content-Type-Options': 'nosniff' },
-      );
+      serveLocalFileWithRange(req, res, handle, mime, stats.size, 'private, no-store', {
+        'X-Content-Type-Options': 'nosniff',
+      });
       return;
     }
 

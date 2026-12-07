@@ -47,10 +47,9 @@ function createActivatedRuntime(home: string): {
     GATEWAY_HOST: '127.0.0.1',
   });
   initializeGatewayIdentity(runtime, { host: '127.0.0.1' });
-  const admin = runtime.writer.createPrincipal(
-    { type: 'service', displayName: 'test-admin' },
-    [{ role: 'admin', scope: { kind: 'global' } }],
-  );
+  const admin = runtime.writer.createPrincipal({ type: 'service', displayName: 'test-admin' }, [
+    { role: 'admin', scope: { kind: 'global' } },
+  ]);
   const issued = runtime.writer.issueCredential(admin.id, 'test-client');
   return { runtime, adminToken: issued.secret };
 }
@@ -128,9 +127,7 @@ test('serves local .wav and .mp4 with 206 Partial Content byte-range seeking and
   );
   assert.equal(textRes.status, 415);
 
-  const svgRes = await fetch(
-    `${baseUrl}/api/native-workspace-file?sessionId=sess-1&path=icon.svg`,
-  );
+  const svgRes = await fetch(`${baseUrl}/api/native-workspace-file?sessionId=sess-1&path=icon.svg`);
   assert.equal(svgRes.status, 415);
 });
 
@@ -192,10 +189,19 @@ test('streams remote node media via chunked fs.stat and fs.readChunk for both 20
   const remotePayload = Buffer.from('REMOTE-AUDIO-DATA-0123456789');
   const runtime = await createSoloRuntime(home);
   const { server, baseUrl } = await startTestServer(runtime, {
-    resolveSession: async () => ({ id: 'sess-r', cwd: '/Users/dev/project', executionNodeId: 'macpro' }),
+    resolveSession: async () => ({
+      id: 'sess-r',
+      cwd: '/Users/dev/project',
+      executionNodeId: 'macpro',
+    }),
     remoteRequest: async (machine, method, rawParams) => {
       assert.equal(machine, 'macpro');
-      const params = rawParams as { root: string; relPath: string; offset?: number; length?: number };
+      const params = rawParams as {
+        root: string;
+        relPath: string;
+        offset?: number;
+        length?: number;
+      };
       assert.equal(params.root, '/Users/dev/project');
       assert.equal(params.relPath, 'out/test.mp3');
       if (method === 'fs.stat') return { size: remotePayload.length };
@@ -256,7 +262,8 @@ test('clamps open-ended Range bytes=0- on 30 MiB remote video to a streaming 206
       };
       assert.equal(params.noSymlinks, true);
       if (params.relPath === 'big.mp4') {
-        if (method === 'fs.stat') return { size: total30MiB, isFile: true, isDirectory: false, mtimeMs: 0 };
+        if (method === 'fs.stat')
+          return { size: total30MiB, isFile: true, isDirectory: false, mtimeMs: 0 };
         if (method === 'fs.readChunk') {
           const start = params.offset ?? 0;
           const length = params.length ?? 0;

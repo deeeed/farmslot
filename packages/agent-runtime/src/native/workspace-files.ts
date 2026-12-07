@@ -241,17 +241,19 @@ export async function readWorkspaceFile(
       };
     }
     const { text, sizeBytes } = await decodeUtf8FromHandle(handle, info.size);
-    return {
-      path: relative,
-      content: text,
-      encoding: 'utf8',
-      ...(media?.mediaKind === 'svg'
-        ? { mimeType: media.mimeType, mediaKind: 'svg' as const }
-        : {}),
-      sizeBytes,
-      truncated: false,
-      totalLines: countTextLines(text),
-    };
+    if (media?.mediaKind === 'svg') {
+      return {
+        path: relative,
+        content: text,
+        encoding: 'utf8',
+        mimeType: media.mimeType,
+        mediaKind: 'svg',
+        sizeBytes,
+        truncated: false,
+        totalLines: countTextLines(text),
+      };
+    }
+    return { path: relative, content: text };
   } finally {
     await handle.close();
   }

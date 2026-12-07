@@ -7,12 +7,7 @@ import type {
 } from '@farmslot/protocol';
 
 import { colors, fonts, radii } from '../../../styles/theme-tokens.js';
-import {
-  gatewayHttpFetch,
-  gatewayHttpOrigin,
-  gatewayResourceUrl,
-  sameOriginGatewayHttpUrl,
-} from '../../../utils/gateway-origin.js';
+import { gatewayResourceUrl, mintGatewayMediaGrantUrl } from '../../../utils/gateway-origin.js';
 import { requiresGatewayMediaHeaders } from '../../shared/gateway-media-src.js';
 
 import { formatByteSize, splitFilePath } from './workspace-tree.js';
@@ -114,26 +109,7 @@ export async function resolveNativeWorkspacePlaybackUrl(
   signal: AbortSignal,
 ): Promise<string> {
   if (!requiresGatewayMediaHeaders(url)) return url;
-  const origin = gatewayHttpOrigin();
-  const endpoint = new URL(url, origin);
-  endpoint.searchParams.delete('token');
-  endpoint.searchParams.delete('password');
-  const response = await gatewayHttpFetch(endpoint.toString(), { method: 'POST', signal });
-  if (!response.ok) {
-    throw new Error(`Could not authorize workspace media (${response.status}).`);
-  }
-  const grant = (await response.json()) as { url?: string };
-  signal.throwIfAborted();
-  if (!grant.url) throw new Error('Gateway returned an invalid workspace media grant.');
-  const playback = new URL(grant.url, endpoint);
-  if (
-    playback.origin !== endpoint.origin ||
-    playback.pathname !== endpoint.pathname ||
-    !playback.searchParams.has('mediaGrant')
-  ) {
-    throw new Error('Gateway returned an invalid workspace media URL.');
-  }
-  return sameOriginGatewayHttpUrl(playback.toString());
+  return mintGatewayMediaGrantUrl(url, signal);
 }
 
 export interface ImagePreviewContext {

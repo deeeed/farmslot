@@ -68,7 +68,10 @@ function authorizeHttpIngress(
   const hasNative =
     principal.subject.type !== 'node' &&
     hasNativeWorkspaceAccess(principal, runtime.store.snapshot().principals);
-  if (resource === 'voice-transcribe' && (hasNative || (principal.subject.type !== 'node' && hasRole(principal, 'operator')))) {
+  if (
+    resource === 'voice-transcribe' &&
+    (hasNative || (principal.subject.type !== 'node' && hasRole(principal, 'operator')))
+  ) {
     return principal;
   }
   if (resource === 'native-workspace-file' && hasNative) return principal;
