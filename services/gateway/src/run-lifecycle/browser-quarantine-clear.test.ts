@@ -49,6 +49,7 @@ async function freeEphemeralPort(): Promise<number> {
 async function writeQuarantineMarkers(
   port: number,
   profile: string,
+  lease?: string,
 ): Promise<{
   portMarker: string;
   profileMarker: string;
@@ -65,6 +66,7 @@ async function writeQuarantineMarkers(
       port,
       profile: path.resolve(profile),
       reason: 'stale detached launch test',
+      ...(lease ? { lease } : {}),
     })}\n`,
     { mode: 0o600 },
   );
@@ -188,6 +190,71 @@ test('skips clearing quarantine markers when an active browser lease exists', as
     runtimeDir: 'temp/recipe/runtime',
     exec: localExec,
     hasActiveLease: async () => true,
+  });
+
+  assert.deepEqual(cleared, []);
+  assert.equal(existsSync(portMarker), true);
+  assert.equal(existsSync(profileMarker), true);
+});
+
+test('keeps browser quarantine markers when profile path contains spaces and a process holds it', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-spaces-'));
+  const port = await freeEphemeralPort();
+  const profile = path.join(tmp, 'temp/recipe/runtime/browser profile with spaces');
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile);
+  const holder = spawn(
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1000)', '--', `--user-data-dir=${profile}`],
+    { stdio: 'ignore' },
+  );
+  t.after(async () => {
+    if (holder.exitCode === null && holder.signalCode === null) {
+      const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()));
+      holder.kill('SIGKILL');
+      await exited;
+    }
+    await rm(portMarker, { force: true });
+    await rm(tmp, { recursive: true, force: true });
+  });
+  assert.equal(holder.exitCode, null);
+
+  const vars = makeVars({
+    slotId: 'bq-test-5',
+    remoteRepo: tmp,
+    repo: tmp,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    exec: localExec,
+    hasActiveLease: async () => false,
+  });
+
+  assert.deepEqual(cleared, []);
+  assert.equal(existsSync(portMarker), true);
+  assert.equal(existsSync(profileMarker), true);
+});
+
+test('preserves fresh lease-bearing port reservation markers during in-flight browser startup', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-fresh-lease-'));
+  const port = await freeEphemeralPort();
+  const profile = path.join(tmp, 'temp/recipe/runtime/browser-profile');
+  const { portMarker, profileMarker } = await writeQuarantineMarkers(port, profile, 'a'.repeat(64));
+  t.after(async () => {
+    await rm(portMarker, { force: true });
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const vars = makeVars({
+    slotId: 'bq-test-6',
+    remoteRepo: tmp,
+    repo: tmp,
+    resourceVars: { cdp_port: String(port) },
+  });
+  const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+    runtimeDir: 'temp/recipe/runtime',
+    exec: localExec,
+    hasActiveLease: async () => false,
   });
 
   assert.deepEqual(cleared, []);

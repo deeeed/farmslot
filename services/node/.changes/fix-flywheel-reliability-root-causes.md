@@ -1,1 +1,2 @@
 - Export `FARMSLOT_NODE_BIN` pointing at the daemon's own Node executable in node command execution environments so farm-owned scripts never depend on a checkout's `asdf` shim.
+- Mark `COMMAND_EXPIRED` during pre-execution admission in `services/node/src/link/commands.ts` with `admitted: false` so gateways cleanly release grants instead of stranding slots under transient host CPU load.

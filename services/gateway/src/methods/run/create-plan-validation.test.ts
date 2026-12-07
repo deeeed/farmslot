@@ -72,4 +72,10 @@ test('accepts compatible runner/model/effort combinations and auto/omitted effor
     EMPTY_PROJECT,
   );
   assert.equal(claudeHigh.effort, 'high');
+
+  const codexUpper = await resolveRunnerModelAndFollowUp(
+    params({ runner: 'codex', model: 'gpt-6-sol', effort: 'HIGH' }),
+    EMPTY_PROJECT,
+  );
+  assert.equal(codexUpper.effort, 'HIGH');
 });

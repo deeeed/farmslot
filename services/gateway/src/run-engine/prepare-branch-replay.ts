@@ -3,6 +3,8 @@ import type { Run } from '@farmslot/protocol';
 import { publicationStatusForRun } from '../run-completion/orchestrator.js';
 import { workerMayHaveStarted } from '../run-lifecycle/pre-worker-failure.js';
 
+import { hasValidPrNumber } from './gate-policy.js';
+
 export interface PrepareBranchReplayState {
   isPrepareReplay: boolean;
   branchIdentity: { slotId: string; branch: string } | undefined;
@@ -27,10 +29,13 @@ export function resolvePrepareBranchReplayState(current: Run): PrepareBranchRepl
   const hasEstablishedBlindWorkspace = Boolean(
     current.engineState?.evalExperiment?.blind?.workspace,
   );
-  // Unpublished runs whose worker never started have no candidate commits to lose.
-  // Allowing missing-branch recreation lets find-slot/prepare replay recover cleanly
-  // after a park timeout or slot move without erasing an established blind workspace.
+  // Unpublished work-creating runs (dev/fix-bug without a linked PR) whose worker
+  // never started have no candidate commits to lose. Never apply this to PR-bound
+  // flows (review-pr, pr-complete, update-branch, qa) whose branch lives on origin.
+  const isWorkCreatingFlow =
+    (current.flowType === 'fix-bug' || current.flowType === 'dev') && !hasValidPrNumber(current);
   const unpublishedUnstartedReplay =
+    isWorkCreatingFlow &&
     (isPrepareReplay || isFindSlotReplay || normalSlotTrial) &&
     !workerMayHaveStarted(current) &&
     !hasEstablishedBlindWorkspace &&

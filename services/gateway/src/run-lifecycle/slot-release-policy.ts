@@ -7,28 +7,32 @@ import {
 } from '@farmslot/protocol';
 
 import type { execOnSlot, SlotVars } from '../core/index.js';
-import { publicationStatusForRun } from '../run-completion/orchestrator.js';
 
 import { workerMayHaveStarted } from './pre-worker-failure.js';
 import { dropParkedBranch, parksBranchCommits } from './validation-run-commits.js';
 
-export function shouldKeepUnstartedParkedBranch(parkOwner: Run | undefined): boolean {
+export function shouldKeepUnstartedParkedBranch(
+  parkOwner: Run | undefined,
+  publicationStatus: string,
+): boolean {
   return (
     Boolean(parkOwner) &&
     parkOwner!.status !== 'done' &&
     !parkOwner!.worktreeHeadAtDispatch &&
     !workerMayHaveStarted(parkOwner!) &&
-    publicationStatusForRun(parkOwner!) === 'not_published'
+    publicationStatus === 'not_published'
   );
 }
 
-export async function settleParkedBranchAfterReset(
+export async function settleParkedBranch(
   parked: Parameters<typeof dropParkedBranch>[0],
   parkOwner: Run | undefined,
   vars: SlotVars,
   exec: typeof execOnSlot,
+  pubStatus: (run: Run) => string,
 ): Promise<string> {
-  const kept = shouldKeepUnstartedParkedBranch(parkOwner)
+  const status = parkOwner ? pubStatus(parkOwner) : 'unknown';
+  const kept = shouldKeepUnstartedParkedBranch(parkOwner, status)
     ? `kept branch ${parked.branch} (unstarted unpublished run)`
     : await dropParkedBranch(parked, vars, exec);
   return `Parked ${parked.commits.length} unpushed commit(s) of ${parked.branch} at ${parked.ref}${kept ? `; ${kept}` : '; branch dropped'}`;

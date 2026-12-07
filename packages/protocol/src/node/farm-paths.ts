@@ -721,7 +721,6 @@ export function isNodeFarmPaths(value: unknown): value is NodeFarmPaths {
   );
 }
 
-// Standalone services install @farmslot/protocol as a scoped dependency; its root locates checkout.
 function installedProtocol(): boolean {
   const packageRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
   return (
@@ -734,4 +733,5 @@ function defaultCheckoutRoot(): string {
     new URL(installedProtocol() ? '../../../../../' : '../../../../', import.meta.url),
   );
 }
-export * from './farm-paths-browser-quarantine.js';
+export const BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME = '.farmslot-detached-launch-unproven';
+export const BROWSER_VALIDATION_QUARANTINE_PREFIX = 'farmslot-browser-validation-';

@@ -36,15 +36,16 @@ function readPortMarker(file, expectedPort) {
     fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || (uid !== null && stat.uid !== uid) || stat.size <= 0 || stat.size > 4096) {
-      return { valid: false };
+      return { valid: false, mtimeMs: stat.mtimeMs };
     }
     const parsed = JSON.parse(fs.readFileSync(fd, 'utf8'));
     if (parsed.schemaVersion !== 1 || parsed.port !== expectedPort || typeof parsed.profile !== 'string') {
-      return { valid: false };
+      return { valid: false, mtimeMs: stat.mtimeMs };
     }
-    return { valid: true, profile: path.resolve(parsed.profile) };
+    const lease = typeof parsed.lease === 'string' && /^[a-f0-9]{64}$/u.test(parsed.lease) ? parsed.lease : null;
+    return { valid: true, profile: path.resolve(parsed.profile), lease, mtimeMs: stat.mtimeMs };
   } catch {
-    return { valid: false };
+    return { valid: false, mtimeMs: Date.now() };
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch {}
@@ -112,32 +113,59 @@ if (cdpPort) {
   portListeners = (lsof.stdout || '').split(/\s+/).filter(Boolean);
 }
 
-const ps = cp.spawnSync('ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
+const ps = cp.spawnSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8', timeout: 10000 });
 if (ps.error || ps.status !== 0) {
   process.stdout.write(JSON.stringify({ cleared: [], kept: ['ps-unavailable'] }));
   process.exit(0);
 }
 const psLines = (ps.stdout || '').split('\n').filter(Boolean);
 
+// Mirror @farmslot/adapter-web validation-process-ownership.cjs exact-profile matching
+// so unquoted profile paths containing spaces are matched in full without truncation.
+function commandHasExactProfile(command, target) {
+  for (const needle of [
+    '--user-data-dir=' + target,
+    '--user-data-dir="' + target + '"',
+    "--user-data-dir='" + target + "'",
+    '--user-data-dir ' + target,
+    '--user-data-dir "' + target + '"',
+    "--user-data-dir '" + target + "'",
+  ]) {
+    let offset = command.indexOf(needle);
+    while (offset !== -1) {
+      const before = offset === 0 ? '' : command[offset - 1];
+      const after = command[offset + needle.length] || '';
+      if ((!before || /\s/u.test(before)) && (!after || /\s/u.test(after))) return true;
+      offset = command.indexOf(needle, offset + 1);
+    }
+  }
+  return false;
+}
+
 function profileHasLiveProcess(profilePath) {
   const candidates = [...new Set([path.resolve(profilePath), safeRealpath(profilePath)])];
-  return psLines.some((line) => {
-    const match = /(?:^|\s)--user-data-dir(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(line);
-    if (!match) return false;
-    const raw = match[1] || match[2] || match[3];
-    if (!raw) return false;
-    const normalized = path.resolve(raw);
-    const real = safeRealpath(raw);
-    return candidates.includes(normalized) || candidates.includes(real);
-  });
+  return psLines.some((line) => candidates.some((candidate) => commandHasExactProfile(line, candidate)));
 }
+
+const SUPERVISOR_RESERVATION_WINDOW_MS = 120000;
+const supervisorActive =
+  cdpPort !== null &&
+  psLines.some(
+    (line) =>
+      line.includes('validation-launch-supervisor') &&
+      new RegExp('(?:^|\\s)' + cdpPort + '(?:$|\\s)', 'u').test(line),
+  );
+const hasFreshLaunchReservation =
+  Boolean(portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.lease) &&
+  Date.now() - portMarkerInfo.mtimeMs < SUPERVISOR_RESERVATION_WINDOW_MS;
+const portBusyOrReserved = portListeners.length > 0 || supervisorActive || hasFreshLaunchReservation;
 
 const cleared = [];
 const kept = [];
 
 for (const [profile, marker] of profileMarkers.entries()) {
   const tiedToBusyPort =
-    portListeners.length > 0 &&
+    portBusyOrReserved &&
     portMarkerInfo &&
     portMarkerInfo.valid &&
     portMarkerInfo.profile === profile;
@@ -158,7 +186,7 @@ if (portMarkerPath) {
     portMarkerInfo && portMarkerInfo.valid && portMarkerInfo.profile
       ? profileHasLiveProcess(portMarkerInfo.profile)
       : false;
-  if (portListeners.length > 0 || profileBusy) {
+  if (portBusyOrReserved || profileBusy) {
     kept.push(portMarkerPath);
   } else {
     try {

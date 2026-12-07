@@ -237,3 +237,23 @@ test('find-slot replay refuses a missing branch once the worker may have started
   ];
   await assert.rejects(prepareRun(), /Replay cannot preserve/);
 });
+
+test('prepare replay refuses missing branch for PR-bound flows even before worker launch', async () => {
+  run.flowType = 'pr-complete';
+  run.engineState!.prepareBranch = {
+    slotId: vars.slotId,
+    branch: run.branch!,
+    started: true,
+  };
+  run.recoveryAttempts = [
+    {
+      id: 'retry-pr-bound',
+      attempt: 1,
+      stepName: 'prepare',
+      startedAt: run.updatedAt,
+      status: 'started',
+      triggeredBy: 'operator',
+    },
+  ];
+  await assert.rejects(prepareRun(), /Replay cannot preserve/);
+});

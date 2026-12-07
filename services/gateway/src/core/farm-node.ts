@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 import type { SlotVars } from './config.js';
-import { shellQuote } from './tmux.js';
+
+const shQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
 /**
  * POSIX shell snippet that sets `_fs_node` to the farm's own Node binary,
@@ -18,8 +19,8 @@ export function farmNodeResolveSnippet(vars?: Pick<SlotVars, 'machineEnv'>): str
   const configured = vars?.machineEnv?.FARMSLOT_NODE22_BIN?.trim();
   const branches: Array<{ cond: string; value: string }> = [];
   if (configured) {
-    const dirBin = shellQuote(path.posix.join(configured, 'node'));
-    const directBin = shellQuote(configured);
+    const dirBin = shQuote(path.posix.join(configured, 'node'));
+    const directBin = shQuote(configured);
     branches.push({ cond: `[ -x ${dirBin} ]`, value: dirBin });
     branches.push({ cond: `[ -f ${directBin} ] && [ -x ${directBin} ]`, value: directBin });
   }

@@ -3,3 +3,4 @@
 - Replace two-step branch deletion + creation with atomic `git checkout -B`, avoid dropping an unstarted unpublished run's branch during release, and allow `find-slot` / `prepare` replay to recreate a missing branch when an unpublished run's worker never started.
 - Clear stale browser quarantine markers during `slot.prepare` when no active lease, CDP port listener, or `--user-data-dir` process holds them (failing closed otherwise).
 - Validate runner/model/effort compatibility at `run.create` (including `reviewSequence` entries) and on replay worker overrides before running `prepare`.
+- Harden node-link process admission/closeout grace windows and GPG signing probes (45s timeout with one bounded retry on transient timeout) against heavy transient host CPU load.

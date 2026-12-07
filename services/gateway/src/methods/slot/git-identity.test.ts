@@ -419,3 +419,20 @@ ${GPG_SIGNS.split('\n').slice(1).join('\n')}`,
   });
   assert.equal(ready.status, 'pass');
 });
+
+test('checkCommitSigning retries once after a transient signing probe timeout', async (t) => {
+  const { repo } = await fixture(t);
+  const slot = repo('slot', FARM_IDENTITY);
+  let calls = 0;
+  const step = await checkCommitSigning(slot, FARM_IDENTITY, {
+    probeTimeoutMs: 500,
+    execute: async () => {
+      calls++;
+      return calls === 1
+        ? { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' }
+        : { exitCode: 0, stdout: '0'.repeat(40), stderr: '' };
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(step.status, 'pass');
+});

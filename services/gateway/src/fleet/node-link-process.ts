@@ -14,6 +14,9 @@ import { getNode } from './machine-registry.js';
 import { createNodeLinkCommandId, invokeNodeLink } from './node-link.js';
 import { NodeTransportUnavailableError } from './node-rpc.js';
 
+/** Extra admission/queueing headroom under transient CPU load while keeping execution timeout exact. */
+export const NODE_LINK_ADMISSION_GRACE_MS = 30_000;
+
 const fence = (row: Readonly<Record<string, unknown>> | null) =>
   JSON.stringify([
     row?.slot_epoch,
@@ -81,7 +84,8 @@ async function executeThroughNodeLink(
         : undefined;
   const principal = currentSessionOriginator();
   const timeoutMs = options.timeout ?? 10 * 60_000;
-  const commandId = options.commandId ?? createNodeLinkCommandId(timeoutMs);
+  const admissionTimeoutMs = timeoutMs + NODE_LINK_ADMISSION_GRACE_MS;
+  const commandId = options.commandId ?? createNodeLinkCommandId(admissionTimeoutMs);
   const signal = cleanupSignal(options.signal);
   const receipt = await trackCleanupCommand(
     invokeNodeLink(request, {
@@ -110,7 +114,7 @@ async function executeThroughNodeLink(
             }
           : {}),
       },
-      timeoutMs,
+      timeoutMs: admissionTimeoutMs,
       signal,
       assertCurrent: async () => {
         assertCleanupCurrent();

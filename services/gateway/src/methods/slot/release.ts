@@ -81,7 +81,7 @@ import {
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
-import { settleParkedBranchAfterReset } from '../../run-lifecycle/slot-release-policy.js';
+import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
 import { slotTeardownBlocker } from '../../run-lifecycle/slot-teardown.js';
 import {
   ownsRunBranch,
@@ -1256,7 +1256,10 @@ async function slotReleaseImpl(
     idleBranchAfterRelease = idleReset.linkedWorktree ? idleReset.trackingBranch : defaultBranch;
     step('git', slotIdleResetStepDetail(idleReset, defaultBranch));
     if (parked)
-      step('git', await settleParkedBranchAfterReset(parked, parkOwner, vars, execOnSlot));
+      step(
+        'git',
+        await settleParkedBranch(parked, parkOwner, vars, execOnSlot, publicationStatusForRun),
+      );
 
     // Automatic recovery stays cold. Explicit manual recovery keeps its recycle policy.
     if (options?.workspaceRecovery?.skipRecycle) {

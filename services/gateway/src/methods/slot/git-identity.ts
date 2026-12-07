@@ -182,7 +182,58 @@ export async function syncGitIdentity(vars: SlotVars, identity: GitIdentity): Pr
 export type SigningExecutor = (command: string, timeoutMs: number) => Promise<ExecResult>;
 
 /** Bound for the test signature: gpg-agent can wait on a pinentry nobody answers. */
-export const SIGNING_PROBE_TIMEOUT_MS = 20_000;
+export const SIGNING_PROBE_TIMEOUT_MS = 45_000;
+
+async function runSigningProbeWithRetry(
+  execute: SigningExecutor,
+  command: string,
+  timeoutMs: number,
+  attempts: number | undefined,
+): Promise<Awaited<ReturnType<SigningExecutor>>> {
+  // Retry once on timeout so transient CPU spikes or gpg-agent startup contention
+  // under heavy host load do not falsely block prepare on an unencrypted key.
+  const maxAttempts = Math.max(1, attempts ?? 2);
+  let probe = await execute(command, timeoutMs);
+  for (
+    let attempt = 1;
+    attempt < maxAttempts && probe.exitCode === EXEC_TIMEOUT_EXIT_CODE;
+    attempt++
+  ) {
+    probe = await execute(command, timeoutMs);
+  }
+  return probe;
+}
+
+function formatSigningProbeResult(
+  name: string,
+  probe: Awaited<ReturnType<SigningExecutor>>,
+  context: { format: string; timeoutMs: number; machine: string; key: string; fix: string },
+): CheckStep {
+  const { format, timeoutMs, machine, key, fix } = context;
+  if (probe.exitCode === EXEC_TIMEOUT_EXIT_CODE) {
+    const agent = format === 'ssh' ? 'ssh-agent' : 'gpg-agent';
+    const cause = format === 'ssh' ? '' : ' (likely a pinentry waiting for a passphrase)';
+    return {
+      name,
+      status: 'fail',
+      detail: `Commits are signed, but ${agent} did not answer within ${timeoutMs / 1000} s on ${machine} for key ${key}${cause}. Fix: ${format === 'ssh' ? fix : `unlock the key in gpg-agent on ${machine}`}`,
+    };
+  }
+  if (probe.exitCode !== 0) {
+    const cause = `${probe.stdout}\n${probe.stderr}`
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(' | ');
+    return {
+      name,
+      status: 'fail',
+      detail: `Commits are signed, but a test signature with key ${key} failed on ${machine} (exit ${probe.exitCode})${cause ? `: ${cause}` : ''}. Fix: ${fix}`,
+    };
+  }
+  return { name, status: 'pass', detail: `Commits sign with key ${key}` };
+}
 
 /**
  * When the slot repo signs commits (or the farm identity asks it to), prove it
@@ -192,7 +243,12 @@ export const SIGNING_PROBE_TIMEOUT_MS = 20_000;
 export async function checkCommitSigning(
   vars: SlotVars,
   farmIdentity: GitIdentity | null,
-  options: { identityPath?: string; probeTimeoutMs?: number; execute?: SigningExecutor } = {},
+  options: {
+    identityPath?: string;
+    probeTimeoutMs?: number;
+    probeAttempts?: number;
+    execute?: SigningExecutor;
+  } = {},
 ): Promise<CheckStep> {
   const name = 'git.signing';
   const execute = options.execute ?? ((command, timeout) => execOnSlot(vars, command, { timeout }));
@@ -248,33 +304,20 @@ export async function checkCommitSigning(
     : 'set user.signingkey in the farm git identity and run slot prepare';
   const git = `git -C ${shellQuote(vars.remoteRepo)}`;
   const timeoutMs = options.probeTimeoutMs ?? SIGNING_PROBE_TIMEOUT_MS;
-  const probe = await execute(
-    withFarmGitConfig(
-      `${git} commit-tree -S $(${git} hash-object -t tree /dev/null) -m 'farmslot signing probe' </dev/null 2>&1`,
-    ),
-    timeoutMs,
+  const probeCommand = withFarmGitConfig(
+    `${git} commit-tree -S $(${git} hash-object -t tree /dev/null) -m 'farmslot signing probe' </dev/null 2>&1`,
   );
-  if (probe.exitCode === EXEC_TIMEOUT_EXIT_CODE) {
-    const agent = format === 'ssh' ? 'ssh-agent' : 'gpg-agent';
-    const cause = format === 'ssh' ? '' : ' (likely a pinentry waiting for a passphrase)';
-    return {
-      name,
-      status: 'fail',
-      detail: `Commits are signed, but ${agent} did not answer within ${timeoutMs / 1000} s on ${vars.machine} for key ${key}${cause}. Fix: ${format === 'ssh' ? fix : `unlock the key in gpg-agent on ${vars.machine}`}`,
-    };
-  }
-  if (probe.exitCode !== 0) {
-    const cause = `${probe.stdout}\n${probe.stderr}`
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .slice(0, 2)
-      .join(' | ');
-    return {
-      name,
-      status: 'fail',
-      detail: `Commits are signed, but a test signature with key ${key} failed on ${vars.machine} (exit ${probe.exitCode})${cause ? `: ${cause}` : ''}. Fix: ${fix}`,
-    };
-  }
-  return { name, status: 'pass', detail: `Commits sign with key ${key}` };
+  const probe = await runSigningProbeWithRetry(
+    execute,
+    probeCommand,
+    timeoutMs,
+    options.probeAttempts,
+  );
+  return formatSigningProbeResult(name, probe, {
+    format,
+    timeoutMs,
+    machine: vars.machine,
+    key,
+    fix,
+  });
 }

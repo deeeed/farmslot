@@ -521,13 +521,13 @@ export class NodeLinkCommands {
       }
       await this.index();
       if (!held.cancelRequested) await this.assertResourceSettled(command);
+      const expired = (msg: string) =>
+        new NodeLinkFailure('COMMAND_EXPIRED', msg, { admitted: false });
       if (
         !held.cancelRequested &&
         (!Number.isFinite(command.expiresAt) || command.expiresAt <= Date.now())
       )
-        throw new NodeLinkFailure('COMMAND_EXPIRED', 'Command expired before admission.', {
-          admitted: false,
-        });
+        throw expired('Command expired before admission.');
       await this.pruneSettled(
         (await readdir(this.root)).filter((entry) => /^[a-f0-9]{64}\.json$/.test(entry)).length >=
           this.capacity,
@@ -572,7 +572,7 @@ export class NodeLinkCommands {
       if (held.cancelRequested) await this.authorizeCloseout(command);
       else await this.executor.authorize(command);
       if (!held.cancelRequested && command.expiresAt <= Date.now())
-        throw new NodeLinkFailure('COMMAND_EXPIRED', 'Command expired while awaiting admission.');
+        throw expired('Command expired while awaiting admission.');
       if (held.cancelRequested) {
         held.receipt = {
           ...held.receipt,

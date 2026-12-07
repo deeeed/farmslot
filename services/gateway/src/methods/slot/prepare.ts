@@ -63,6 +63,7 @@ import {
   resolveSandboxPorts,
   siblingPortsFromDevServer,
 } from '../../prepare/farmslot-port-provisioning.js';
+import { createMissingReplayBranch } from '../../prepare/replay-missing-branch.js';
 import { projectPinsPrepare } from '../../projects/pinned-prepare-policy.js';
 import { farmslotRuntimeLogDir } from '../../projects/repo-root.js';
 import { assertStartRefWorkBranchIsLocalOnly } from '../../projects/start-ref-policy.js';
@@ -1258,34 +1259,20 @@ async function slotPrepareInner(
       );
     }
     if (!localExists) {
-      // This retry has durable proof branch setup never started. Create without
-      // reset/clean or deleting refs; conflicting local work must stop checkout.
-      const fetch = await execGit(
-        'fetch-replay-default',
+      ({ replayBranchOnOrigin } = await createMissingReplayBranch({
         vars,
-        withFarmGitConfig(
-          `cd ${shellQuote(vars.remoteRepo)} && { ${FETCH_MAINTENANCE_COMMAND}; } && git fetch origin ${shellQuote(remoteBranchRefspec(defaultBranch))}`,
-        ),
-      );
-      noteGitMaintenance(fetch.stdout);
-      if (fetch.exitCode !== 0)
-        throw new Error(`Replay base fetch failed: ${fetch.stderr || fetch.stdout}`);
-      await resolveRequestedStartRef();
-      await resolveStackBase();
-      const base =
-        resolvedStartRef?.resolvedSha ??
-        resolvedStackBase?.resolvedSha ??
-        `origin/${defaultBranch}`;
-      const create = await execGit(
-        'create-replay-branch',
-        vars,
-        withFarmGitConfig(
-          `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(base)}`,
-        ),
-      );
-      if (create.exitCode !== 0)
-        throw new Error(`Replay branch creation failed: ${create.stderr || create.stdout}`);
-      step('branch', `Created ${branch} after prepare failed before branch setup`);
+        branch,
+        defaultBranch,
+        execGit,
+        noteGitMaintenance,
+        resolveRequestedStartRef,
+        resolveStackBase,
+        getResolvedBase: () =>
+          resolvedStartRef?.resolvedSha ??
+          resolvedStackBase?.resolvedSha ??
+          `origin/${defaultBranch}`,
+        step,
+      }));
     } else if (current !== branch) {
       const checkoutR = await mutateGit(
         'checkout-replay-branch',
@@ -1643,7 +1630,7 @@ async function slotPrepareInner(
         branchCreatedFromBase = true;
         await mutateGit(
           'recreate-branch',
-          `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
+          `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)} && { git config --remove-section ${shellQuote(`branch.${branch}`)} 2>/dev/null || true; }`,
           [newBranchBase],
         );
         step('branch', `Recreated ${branch} from ${newBranchBaseLabel}`);
@@ -1703,7 +1690,7 @@ async function slotPrepareInner(
               // Atomic checkout -B: a park timeout before mutation never drops the branch.
               await mutateGit(
                 'recreate-local-branch',
-                `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)}`,
+                `cd ${shellQuote(vars.remoteRepo)} && git checkout -B ${shellQuote(branch)} ${shellQuote(newBranchBase)} && { git config --remove-section ${shellQuote(`branch.${branch}`)} 2>/dev/null || true; }`,
                 [newBranchBase],
               );
             } else {
