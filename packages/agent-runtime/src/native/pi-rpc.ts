@@ -5,6 +5,12 @@ import type { NativeAdapterOptions } from './types.js';
 
 export type PiRecord = Record<string, unknown>;
 
+export function piOptionalRecord(value: unknown): PiRecord | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as PiRecord)
+    : undefined;
+}
+
 /**
  * Derive Pi's declared attachment kinds strictly from Pi's reported model metadata.
  * Fails closed on vision/audio when `state.model.input` does not explicitly include them

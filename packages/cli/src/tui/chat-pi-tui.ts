@@ -70,6 +70,10 @@ import {
 import type { GatewayConnection } from '../gateway-client.js';
 
 import {
+  formatTuiAnalyticsHeaderSegments,
+  resolveLocalNoticeAction,
+} from './chat-analytics-view.js';
+import {
   canSubmitChoiceCard,
   type ChatCardUiAction,
   ChatInteractiveCardComponent,
@@ -154,7 +158,7 @@ export interface ChatPiTuiHandle {
 }
 
 const HELP_LINE =
-  'Commands: /quiet /standard /verbose · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
+  'Commands: /quiet /standard /verbose · /stats (/cost) · /card [arg] · /open [n] · /diff · /model · /steer <msg> · /interrupt · /start · /rename <name|--clear> · /approval-mode ask|bypass · /sessions · /quit';
 
 interface TrackedCardRef {
   cardKey: string;
@@ -868,6 +872,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
           slotId,
           taskLabel,
           retainedContextFill: retained,
+          cumulativeAnalytics: getMatchingSnapshot()?.analytics,
           telemetry,
           isCopilot: viewingCopilot,
           copilotStatus: viewingCopilot ? copilotState?.status : undefined,
@@ -918,16 +923,9 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     if (headerVm?.taskBadge) {
       headerParts.push(ansi.magenta(`[${sanitizeTerminalText(headerVm.taskBadge)}]`));
     }
-    if (headerVm?.contextFill) {
-      const ctxStyle =
-        headerVm.contextFill.tone === 'critical'
-          ? ansi.red
-          : headerVm.contextFill.tone === 'warn'
-            ? ansi.yellow
-            : ansi.green;
-      headerParts.push(ctxStyle(`ctx:${headerVm.contextFill.compactLabel}`));
-    }
-    if (headerVm?.costLabel) headerParts.push(ansi.dim(headerVm.costLabel));
+    headerParts.push(
+      ...formatTuiAnalyticsHeaderSegments(headerVm?.contextFill, headerVm?.analytics, ansi),
+    );
     if (headerVm?.telemetry?.tokensPerSecond !== undefined) {
       const rateLabel = formatTokensPerSecond(headerVm.telemetry.tokensPerSecond);
       if (rateLabel) {
@@ -1941,15 +1939,15 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     const action = parseChatComposerInput(raw);
     editor.addToHistory(trimmed);
 
+    const localNotice = resolveLocalNoticeAction(
+      action,
+      HELP_LINE,
+      live,
+      getMatchingSnapshot(),
+      retainedContextFill?.metrics,
+    );
+    if (localNotice !== undefined) return void ((notice = localNotice), syncUi());
     switch (action.kind) {
-      case 'error':
-        notice = action.message;
-        syncUi();
-        return;
-      case 'help':
-        notice = HELP_LINE;
-        syncUi();
-        return;
       case 'detach':
         detach();
         return;

@@ -28,8 +28,8 @@ import {
   conversationJsonBytes,
   fetchOpeningPromptFallback,
   latestEventTimestamp,
-  resolveDeltaOpeningPrompt,
-  resolveResetOpeningPrompt,
+  resolveDeltaPinnedState,
+  resolveResetPinnedState,
 } from './native-conversation-events.js';
 import { MAX_TOOL_OUTPUT_DELTA_BYTES, storedNativeHistoryMatches } from './native-history.js';
 import { resourceQuery } from './registry.js';
@@ -168,14 +168,14 @@ export function reduceNativeConversation(
             historyBefore: (update.page.events[0]?.sequence ?? update.cursor.sequence + 1) - 1,
             truncated: true,
           };
-    const openingPrompt = resolveResetOpeningPrompt(
+    const pinned = resolveResetPinnedState(
       snapshot,
-      previous?.openingPrompt,
+      previous,
       sameCursorSource(previous?.streamCursor, update.cursor),
     );
     return {
       ...snapshot,
-      ...(openingPrompt ? { openingPrompt } : {}),
+      ...pinned,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
       historyRead: { pageReadCount: 0, pageAfters: [] },
@@ -189,11 +189,10 @@ export function reduceNativeConversation(
   if (applied.cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
-  const openingPrompt = resolveDeltaOpeningPrompt(previous, page.events);
   return {
     ...previous,
     ...changes,
-    ...(openingPrompt ? { openingPrompt } : {}),
+    ...resolveDeltaPinnedState(previous, page.events),
     events: applied.events,
     hasMore: false,
     retainedBytes: applied.retainedBytes,

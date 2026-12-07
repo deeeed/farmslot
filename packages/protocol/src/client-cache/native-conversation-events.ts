@@ -1,9 +1,14 @@
+import {
+  accumulateNativeSessionAnalytics,
+  hasNativeSessionAnalyticsAccumulatorData,
+} from '../native-session-models/session-analytics.js';
 import { extractOpeningPromptFromEvents } from '../native-session-models/session-origin.js';
 import {
   NATIVE_CONVERSATION_LIMITS,
   type NativeConversationOmission,
   type NativeConversationReset,
   type NativeConversationUpdate,
+  type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionOpeningPrompt,
   type NativeSessionReadParams,
@@ -218,6 +223,68 @@ export function resolveDeltaOpeningPrompt(
   const scopeStart = previous.scope?.startAfter ?? 0;
   if (previous.historyBefore > scopeStart) return undefined;
   return extractOpeningPromptFromEvents(incomingEvents);
+}
+
+/**
+ * Resolve cumulative session analytics on a conversation reset/initial replay:
+ * prefer server-provided `analytics`, else fold retained events onto previous analytics from the
+ * same source (when older hosts omit `analytics`) or fold from the snapshot window.
+ */
+export function resolveResetAnalytics(
+  snapshot: Pick<NativeConversationReset, 'analytics' | 'events' | 'historyBefore' | 'scope'>,
+  previousAnalytics: NativeSessionAnalyticsAccumulator | undefined,
+  sameSource: boolean,
+): NativeSessionAnalyticsAccumulator | undefined {
+  const scopeStart = snapshot.scope?.startAfter ?? 0;
+  const seed = snapshot.analytics
+    ? snapshot.analytics
+    : snapshot.historyBefore > scopeStart && sameSource
+      ? previousAnalytics
+      : undefined;
+  const acc = accumulateNativeSessionAnalytics(snapshot.events, seed);
+  return hasNativeSessionAnalyticsAccumulatorData(acc) ? acc : undefined;
+}
+
+/** Incrementally fold incoming delta/replay events into cumulative session analytics. */
+export function resolveDeltaAnalytics(
+  previous: Pick<NativeConversationReset, 'analytics'>,
+  incomingEvents: readonly NativeSessionEvent[],
+): NativeSessionAnalyticsAccumulator | undefined {
+  const acc = accumulateNativeSessionAnalytics(incomingEvents, previous.analytics);
+  return hasNativeSessionAnalyticsAccumulatorData(acc) ? acc : undefined;
+}
+
+/** Resolve pinned opening prompt and cumulative analytics together on a reset/initial replay. */
+export function resolveResetPinnedState(
+  snapshot: Pick<
+    NativeConversationReset,
+    'openingPrompt' | 'analytics' | 'events' | 'historyBefore' | 'scope'
+  >,
+  previous: Pick<NativeConversationReset, 'openingPrompt' | 'analytics'> | undefined,
+  sameSource: boolean,
+): Partial<Pick<NativeConversationReset, 'openingPrompt' | 'analytics'>> {
+  const openingPrompt = resolveResetOpeningPrompt(snapshot, previous?.openingPrompt, sameSource);
+  const analytics = resolveResetAnalytics(snapshot, previous?.analytics, sameSource);
+  return {
+    ...(openingPrompt ? { openingPrompt } : {}),
+    ...(analytics ? { analytics } : {}),
+  };
+}
+
+/** Resolve pinned opening prompt and cumulative analytics together on a delta/replay update. */
+export function resolveDeltaPinnedState(
+  previous: Pick<
+    NativeConversationReset,
+    'openingPrompt' | 'analytics' | 'events' | 'historyBefore' | 'scope'
+  >,
+  incomingEvents: readonly NativeSessionEvent[],
+): Partial<Pick<NativeConversationReset, 'openingPrompt' | 'analytics'>> {
+  const openingPrompt = resolveDeltaOpeningPrompt(previous, incomingEvents);
+  const analytics = resolveDeltaAnalytics(previous, incomingEvents);
+  return {
+    ...(openingPrompt ? { openingPrompt } : {}),
+    ...(analytics ? { analytics } : {}),
+  };
 }
 
 /**

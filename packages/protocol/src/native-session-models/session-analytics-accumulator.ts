@@ -1,0 +1,328 @@
+import type {
+  NativeSessionAnalyticsAccumulator,
+  NativeSessionEvent,
+  NativeSessionSubagentMetric,
+  NativeSessionTool,
+  NativeTurnUsage,
+} from '../rpc/native-session.js';
+
+export const NATIVE_ANALYTICS_MAX_SUBAGENTS = 24;
+const NATIVE_ANALYTICS_MAX_TURN_KEYS = 32;
+const SUBAGENT_LABEL_MAX_CHARS = 64;
+
+const SUBAGENT_EXACT_NAMES = new Set([
+  'agent',
+  'task',
+  'subagent',
+  'sub_agent',
+  'sub-agent',
+  'invoke_subagent',
+  'spawn_agent',
+  'dispatch_agent',
+  'run_subagent',
+]);
+
+export function finiteNonNegative(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function finitePositive(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function truncateLabel(text: string): string {
+  const collapsed = text.replace(/\s+/g, ' ').trim();
+  if (collapsed.length <= SUBAGENT_LABEL_MAX_CHARS) return collapsed;
+  return `${collapsed.slice(0, SUBAGENT_LABEL_MAX_CHARS - 1).trimEnd()}…`;
+}
+
+/** True when a normalized tool event represents a subagent invocation across runners. */
+export function isSubagentToolCall(tool: NativeSessionTool | undefined): boolean {
+  const raw = tool?.name?.trim().toLowerCase();
+  if (!raw) return false;
+  if (SUBAGENT_EXACT_NAMES.has(raw)) return true;
+  return raw.includes('subagent') || raw.includes('sub_agent') || raw.includes('sub-agent');
+}
+
+function extractSubagentLabel(tool: NativeSessionTool | undefined): string {
+  const input = asRecord(tool?.input);
+  const candidate =
+    nonEmptyString(tool?.title) ??
+    nonEmptyString(input?.description) ??
+    nonEmptyString(input?.role) ??
+    nonEmptyString(input?.subagent_type) ??
+    nonEmptyString(input?.prompt) ??
+    nonEmptyString(tool?.name) ??
+    'Subagent';
+  return truncateLabel(candidate);
+}
+
+function extractSubagentUsage(
+  event: NativeSessionEvent,
+): { tokens?: number; costUsd?: number } | undefined {
+  const sources = [asRecord(event.tool?.output), asRecord(event.data)];
+  for (const src of sources) {
+    if (!src) continue;
+    const usage = asRecord(src.usage) ?? src;
+    const explicitTotal = finiteNonNegative(usage.totalTokens ?? usage.total_tokens);
+    const input = finiteNonNegative(usage.inputTokens ?? usage.input_tokens);
+    const output = finiteNonNegative(usage.outputTokens ?? usage.output_tokens);
+    const cacheRead = finiteNonNegative(usage.cacheReadTokens ?? usage.cache_read_input_tokens);
+    const cacheWrite = finiteNonNegative(
+      usage.cacheWriteTokens ?? usage.cache_creation_input_tokens,
+    );
+    const tokens =
+      explicitTotal ??
+      (input !== undefined || output !== undefined
+        ? (input ?? 0) + (output ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
+        : undefined);
+    const costUsd = finiteNonNegative(
+      usage.costUsd ?? usage.cost_usd ?? usage.totalCostUsd ?? usage.total_cost_usd,
+    );
+    if (tokens !== undefined || costUsd !== undefined) {
+      return {
+        ...(tokens !== undefined ? { tokens } : {}),
+        ...(costUsd !== undefined ? { costUsd } : {}),
+      };
+    }
+  }
+  return undefined;
+}
+
+function computeElapsedMs(
+  startedAt: string | undefined,
+  endedAt: string | undefined,
+  explicitMs: number | undefined,
+): number | undefined {
+  const direct = finiteNonNegative(explicitMs);
+  if (direct !== undefined) return Math.round(direct);
+  if (!startedAt || !endedAt) return undefined;
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return undefined;
+  return Math.round(end - start);
+}
+
+/** Create a zeroed analytics accumulator. */
+export function createEmptySessionAnalyticsAccumulator(): NativeSessionAnalyticsAccumulator {
+  return {
+    lastSequence: 0,
+    turnsWithUsage: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    subagentCount: 0,
+  };
+}
+
+/** True when an accumulator holds any meaningful analytics data worth persisting or showing. */
+export function hasNativeSessionAnalyticsAccumulatorData(
+  acc: NativeSessionAnalyticsAccumulator | undefined,
+): boolean {
+  if (!acc) return false;
+  return (
+    acc.turnsWithUsage > 0 ||
+    acc.totalTokens > 0 ||
+    acc.reportedCostUsd !== undefined ||
+    acc.localFree === true ||
+    acc.subagentCount > 0 ||
+    acc.lastTokensPerSecond !== undefined
+  );
+}
+
+function parseTurnUsageValues(usage: NativeTurnUsage) {
+  const input = finiteNonNegative(usage.inputTokens ?? usage.tokens?.inputTokens) ?? 0;
+  const output = finiteNonNegative(usage.outputTokens ?? usage.tokens?.outputTokens) ?? 0;
+  const cacheRead = finiteNonNegative(usage.cacheReadTokens ?? usage.tokens?.cachedReadTokens) ?? 0;
+  const cacheWrite =
+    finiteNonNegative(usage.cacheWriteTokens ?? usage.tokens?.cachedWriteTokens) ?? 0;
+  const reasoning = finiteNonNegative(usage.reasoningTokens ?? usage.tokens?.thoughtTokens) ?? 0;
+  const explicitTotal = finiteNonNegative(usage.tokens?.totalTokens);
+  const total = explicitTotal ?? input + Math.max(output, reasoning) + cacheRead + cacheWrite;
+  const acpUsdCost =
+    usage.cost?.currency?.trim().toUpperCase() === 'USD'
+      ? finiteNonNegative(usage.cost.amount)
+      : undefined;
+  const perTurnCostUsd = finiteNonNegative(usage.costUsd);
+  const tps = finitePositive(usage.tokensPerSecond);
+  const hasAny =
+    total > 0 ||
+    explicitTotal !== undefined ||
+    acpUsdCost !== undefined ||
+    perTurnCostUsd !== undefined ||
+    usage.local !== undefined;
+  return {
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    reasoning,
+    total,
+    acpUsdCost,
+    perTurnCostUsd,
+    tps,
+    hasAny,
+  };
+}
+
+function foldUsageEvent(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const usage = event.usage;
+  if (!usage) return { ...base, lastSequence: event.sequence };
+  const parsed = parseTurnUsageValues(usage);
+  const rawTurnId = event.commandId ?? event.turnId;
+  const turnKey = rawTurnId ? `${event.generation}:${rawTurnId}` : undefined;
+  const alreadyRecorded =
+    event.type === 'turn.completed' &&
+    Boolean(turnKey) &&
+    Boolean(base.usageTurnKeys?.includes(turnKey!));
+
+  const next: NativeSessionAnalyticsAccumulator = {
+    ...base,
+    sessionId: event.sessionId || base.sessionId,
+    lastSequence: event.sequence,
+    ...(event.at ? { lastUsageAt: event.at } : {}),
+  };
+  if (parsed.tps !== undefined) next.lastTokensPerSecond = parsed.tps;
+  if (usage.local === true) next.localFree = true;
+  else if (usage.local === false) next.localFree = false;
+
+  if (parsed.acpUsdCost !== undefined) {
+    // ACP `usage_update.cost` is cumulative for the session — replace, never sum.
+    next.reportedCostUsd = parsed.acpUsdCost;
+    next.reportedCostMode = 'cumulative';
+  }
+
+  if (!alreadyRecorded && parsed.hasAny) {
+    next.turnsWithUsage += 1;
+    next.inputTokens += parsed.input;
+    next.outputTokens += parsed.output;
+    next.cacheReadTokens += parsed.cacheRead;
+    next.cacheWriteTokens += parsed.cacheWrite;
+    next.reasoningTokens += parsed.reasoning;
+    next.totalTokens += parsed.total;
+    if (
+      parsed.acpUsdCost === undefined &&
+      parsed.perTurnCostUsd !== undefined &&
+      next.reportedCostMode !== 'cumulative'
+    ) {
+      next.reportedCostUsd = (next.reportedCostUsd ?? 0) + parsed.perTurnCostUsd;
+      next.reportedCostMode = 'summed';
+    }
+  }
+
+  if (event.type === 'turn.usage' && turnKey && parsed.hasAny) {
+    const existing = base.usageTurnKeys ?? [];
+    const updated = existing.includes(turnKey) ? existing : [...existing, turnKey];
+    next.usageTurnKeys = updated.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
+  }
+  return next;
+}
+
+function upsertSubagent(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+  entry: NativeSessionSubagentMetric,
+  existingIdx: number,
+  list: NativeSessionSubagentMetric[],
+): NativeSessionAnalyticsAccumulator {
+  const subagentCount = existingIdx >= 0 ? base.subagentCount : base.subagentCount + 1;
+  if (existingIdx >= 0) list[existingIdx] = entry;
+  else list.push(entry);
+  return {
+    ...base,
+    sessionId: event.sessionId || base.sessionId,
+    lastSequence: event.sequence,
+    subagentCount,
+    subagents: list.slice(-NATIVE_ANALYTICS_MAX_SUBAGENTS),
+  };
+}
+
+function foldSubagentEvent(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const rawId = event.nativeId?.trim() || `seq-${event.sequence}`;
+  const id = event.generation ? `${event.generation}:${rawId}` : rawId;
+  const list = [...(base.subagents ?? [])];
+  const existingIdx = list.findIndex((item) => item.id === id);
+
+  if (event.type === 'tool.started') {
+    if (!isSubagentToolCall(event.tool)) return { ...base, lastSequence: event.sequence };
+    const started: NativeSessionSubagentMetric = {
+      ...(existingIdx >= 0 ? list[existingIdx]! : {}),
+      id,
+      label: extractSubagentLabel(event.tool),
+      status: 'running',
+      ...(event.at ? { startedAt: event.at } : {}),
+    };
+    return upsertSubagent(base, event, started, existingIdx, list);
+  }
+
+  const matchedExisting = existingIdx >= 0 ? list[existingIdx] : undefined;
+  if (!matchedExisting && !isSubagentToolCall(event.tool)) {
+    return { ...base, lastSequence: event.sequence };
+  }
+  const toolStatus = event.tool?.status?.toLowerCase();
+  const status: NativeSessionSubagentMetric['status'] =
+    toolStatus === 'failed' || toolStatus === 'error' || event.status === 'failed'
+      ? 'failed'
+      : 'completed';
+  const elapsedMs = computeElapsedMs(matchedExisting?.startedAt, event.at, event.durationMs);
+  const childUsage = extractSubagentUsage(event);
+  const updated: NativeSessionSubagentMetric = {
+    id,
+    label: matchedExisting?.label ?? extractSubagentLabel(event.tool),
+    status,
+    ...(matchedExisting?.startedAt ? { startedAt: matchedExisting.startedAt } : {}),
+    ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    ...(childUsage?.tokens !== undefined ? { tokens: childUsage.tokens } : {}),
+    ...(childUsage?.costUsd !== undefined ? { costUsd: childUsage.costUsd } : {}),
+  };
+  return upsertSubagent(base, event, updated, existingIdx, list);
+}
+
+/** Fold one committed native session event into an accumulator without double-counting sequences. */
+export function foldNativeSessionAnalyticsEvent(
+  accumulator: NativeSessionAnalyticsAccumulator | undefined,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const base = accumulator ?? createEmptySessionAnalyticsAccumulator();
+  if (event.sequence <= base.lastSequence) return base;
+  if (event.type === 'turn.usage' || event.type === 'turn.completed') {
+    return foldUsageEvent(base, event);
+  }
+  if (event.type === 'tool.started' || event.type === 'tool.completed') {
+    return foldSubagentEvent(base, event);
+  }
+  return { ...base, lastSequence: event.sequence };
+}
+
+/** Fold an ordered slice of events onto an optional seed accumulator. */
+export function accumulateNativeSessionAnalytics(
+  events: readonly NativeSessionEvent[],
+  seed?: NativeSessionAnalyticsAccumulator,
+): NativeSessionAnalyticsAccumulator {
+  let acc = seed ?? createEmptySessionAnalyticsAccumulator();
+  for (const event of events) {
+    acc = foldNativeSessionAnalyticsEvent(acc, event);
+  }
+  return acc;
+}

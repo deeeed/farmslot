@@ -18,7 +18,13 @@ import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
 import { startPiCommandDiscovery } from './commands.js';
-import { piDeclaredAttachments, type PiRecord, PiRpc, validatePiRequestedModel } from './pi-rpc.js';
+import {
+  piDeclaredAttachments,
+  piOptionalRecord,
+  type PiRecord,
+  PiRpc,
+  validatePiRequestedModel,
+} from './pi-rpc.js';
 import { NativeRequestRefused } from './process.js';
 import type { NativeAdapter, NativeAdapterOptions, NativeEventInput } from './types.js';
 
@@ -392,28 +398,21 @@ export const piNativeAdapter: NativeAdapter = {
                 final.stopReason === 'error'
                   ? (piString(final.errorMessage) ?? 'Pi model request failed')
                   : undefined;
-              const rawUsage =
-                final.usage && typeof final.usage === 'object' && !Array.isArray(final.usage)
-                  ? (final.usage as PiRecord)
-                  : undefined;
+              const rawUsage = piOptionalRecord(final.usage);
               if (rawUsage) {
                 const inputTokens = piNumber(rawUsage.input);
                 const outputTokens = piNumber(rawUsage.output);
                 const reasoningTokens =
                   piNumber(rawUsage.reasoning) ?? piNumber(rawUsage.thoughtTokens);
                 const cacheReadTokens = piNumber(rawUsage.cacheRead);
-                const costRecord =
-                  rawUsage.cost &&
-                  typeof rawUsage.cost === 'object' &&
-                  !Array.isArray(rawUsage.cost)
-                    ? (rawUsage.cost as PiRecord)
-                    : undefined;
-                const costUsd = piNumber(costRecord?.total);
+                const cacheWriteTokens = piNumber(rawUsage.cacheWrite);
+                const costUsd = piNumber(piOptionalRecord(rawUsage.cost)?.total);
                 if (
                   inputTokens !== undefined ||
                   outputTokens !== undefined ||
                   reasoningTokens !== undefined ||
                   cacheReadTokens !== undefined ||
+                  cacheWriteTokens !== undefined ||
                   costUsd !== undefined
                 ) {
                   const elapsedMs =
@@ -432,6 +431,7 @@ export const piNativeAdapter: NativeAdapter = {
                     ...(outputTokens !== undefined ? { outputTokens } : {}),
                     ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
                     ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+                    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
                     ...(costUsd !== undefined ? { costUsd } : {}),
                     ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
                     ...(elapsedMs !== undefined ? { elapsedMs } : {}),

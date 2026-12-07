@@ -48,6 +48,7 @@ import {
   renderSavedPageDialog,
   renderSessionIdentityBar,
   renderWorkspacePane,
+  resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
 import { toggleQuietTurn } from './native-session-view-composer-effects.js';
@@ -419,12 +420,20 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const sessionScope = session ? `${session.executionNodeId}:${session.id}` : '';
   const artifacts = session ? getCachedArtifacts(host, host.timeline(), sessionScope) : [];
   const contextFill = resolveSessionContextFill(host, session, sessionScope);
+  const sessionAnalytics = resolveCachedSessionAnalytics(host, session);
   host.implementKey =
     session && implementable
       ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))
       : undefined;
   const readError = host.pollError || host.inventoryError || host.catalogError;
-  const headerContext = buildHeaderContext(host, session, artifacts.length, contextFill, readError);
+  const headerContext = buildHeaderContext(
+    host,
+    session,
+    artifacts.length,
+    contextFill,
+    readError,
+    sessionAnalytics,
+  );
   return html`
     ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
     ${renderHeaderOrCompactStatus(host, headerContext, session, readError)}
@@ -439,6 +448,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     ${renderContextFillPopover({
       open: host.contextPopoverOpen,
       metrics: contextFill,
+      analytics: sessionAnalytics,
       canCompact: Boolean(session && host.canSend),
       compactPending: host.busy,
       canNewSessionHere: Boolean(session && !host.worker && !host.fixedTarget && !host.compact),

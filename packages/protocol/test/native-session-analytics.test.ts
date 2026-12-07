@@ -1,0 +1,385 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { buildContextFillMetrics } from '../src/client-cache/native-context-meter.js';
+import {
+  accumulateNativeSessionAnalytics,
+  deriveNativeSessionAnalytics,
+  formatNativeSessionAnalyticsDisplay,
+  formatSessionAnalyticsPillLabel,
+  formatSubagentMetricDetail,
+  NATIVE_ANALYTICS_MAX_SUBAGENTS,
+  type NativeSessionEvent,
+  type NativeSessionInfo,
+} from '../src/index.js';
+
+function ev(
+  sequence: number,
+  type: NativeSessionEvent['type'],
+  extra: Partial<NativeSessionEvent> = {},
+): NativeSessionEvent {
+  return {
+    sessionId: 'sess-1',
+    sequence,
+    generation: 'gen-1',
+    at: `2026-12-07T00:00:${String(sequence % 60).padStart(2, '0')}.000Z`,
+    type,
+    ...extra,
+  };
+}
+
+const baseSession: Pick<
+  NativeSessionInfo,
+  'runner' | 'model' | 'observedModel' | 'contextCompactions'
+> = {
+  runner: 'pi',
+  model: 'claude-sonnet-4-6',
+};
+
+test('sums multi-step Pi turn.usage without double-counting reasoning or repeated turn.completed', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'command.submitted', { commandId: 'c1', text: 'Inspect files' }),
+    ev(2, 'turn.usage', {
+      commandId: 'c1',
+      usage: {
+        inputTokens: 10_000,
+        outputTokens: 2_000,
+        cacheReadTokens: 80_000,
+        cacheWriteTokens: 4_000,
+        reasoningTokens: 800,
+        costUsd: 0.12,
+        tokensPerSecond: 62.5,
+      },
+    }),
+    // Second LLM step within the same commandId (tool loop in Pi) MUST be summed.
+    ev(3, 'turn.usage', {
+      commandId: 'c1',
+      usage: {
+        inputTokens: 6_000,
+        outputTokens: 1_500,
+        cacheReadTokens: 76_000,
+        costUsd: 0.08,
+        tokensPerSecond: 74,
+      },
+    }),
+    // A duplicate usage summary on turn.completed for the same commandId MUST NOT double-count.
+    ev(4, 'turn.completed', {
+      commandId: 'c1',
+      status: 'completed',
+      usage: {
+        inputTokens: 16_000,
+        outputTokens: 3_500,
+        cacheReadTokens: 156_000,
+        costUsd: 0.2,
+      },
+    }),
+  ];
+
+  const analytics = deriveNativeSessionAnalytics({ session: baseSession, events });
+  assert.equal(analytics.hasData, true);
+  assert.equal(analytics.turnsWithUsage, 2);
+  assert.equal(analytics.inputTokens, 16_000);
+  assert.equal(analytics.outputTokens, 3_500);
+  assert.equal(analytics.cacheReadTokens, 156_000);
+  assert.equal(analytics.cacheWriteTokens, 4_000);
+  assert.equal(analytics.reasoningTokens, 800);
+  // Reasoning (800) is inside output (3500), so total = 16000 + 3500 + 156000 + 4000 = 179500.
+  assert.equal(analytics.totalTokens, 179_500);
+  assert.equal(analytics.costSource, 'reported');
+  assert.ok(Math.abs((analytics.costUsd ?? 0) - 0.2) < 1e-9);
+  assert.equal(analytics.compactCostLabel, '$0.20');
+  // 156000 / (16000 + 156000 + 4000) = 88.6% -> 89%
+  assert.equal(analytics.cacheHitRatePercent, 89);
+  assert.equal(analytics.cacheEfficiencyTone, 'good');
+  assert.equal(analytics.compactCacheLabel, '89% cache');
+  assert.equal(analytics.lastTokensPerSecond, 74);
+  assert.equal(analytics.compactSummaryLine, '$0.20 · 180k tok · 89% cache');
+});
+
+test('handles ACP cumulative usage.cost without double-counting and respects tokens.totalTokens', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'turn.completed', {
+      commandId: 'c1',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 13_705,
+          outputTokens: 25,
+          totalTokens: 13_730,
+          cachedReadTokens: 0,
+          cachedWriteTokens: 0,
+          thoughtTokens: 23,
+        },
+        cost: { amount: 0.02, currency: 'USD' },
+      },
+    }),
+    ev(2, 'turn.completed', {
+      commandId: 'c2',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 5_000,
+          outputTokens: 100,
+          totalTokens: 15_100,
+          cachedReadTokens: 10_000,
+          thoughtTokens: 40,
+        },
+        cost: { amount: 0.05, currency: 'USD' },
+      },
+    }),
+  ];
+
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-neon' },
+    events,
+  });
+  assert.equal(analytics.turnsWithUsage, 2);
+  assert.equal(analytics.totalTokens, 28_830);
+  assert.equal(analytics.costSource, 'reported');
+  // Cumulative ACP cost is replaced ($0.05), never summed ($0.07).
+  assert.equal(analytics.costUsd, 0.05);
+  assert.equal(analytics.compactCostLabel, '$0.05');
+  // 10000 / (18705 + 10000) = 34.8% -> 35% (fair)
+  assert.equal(analytics.cacheHitRatePercent, 35);
+  assert.equal(analytics.cacheEfficiencyTone, 'fair');
+});
+
+test('marks local models as $0.00 local, estimates known models, and leaves unknown models unavailable', () => {
+  const localEvents = [
+    ev(1, 'turn.usage', {
+      commandId: 'c1',
+      usage: { inputTokens: 12_000, outputTokens: 800, local: true },
+    }),
+  ];
+  const localAnalytics = deriveNativeSessionAnalytics({
+    session: { runner: 'pi', model: 'local/local-coder-32b' },
+    events: localEvents,
+  });
+  assert.equal(localAnalytics.costSource, 'local-free');
+  assert.equal(localAnalytics.costUsd, 0);
+  assert.equal(localAnalytics.compactCostLabel, '$0.00 local');
+
+  const estimatedEvents = [
+    ev(1, 'turn.completed', {
+      commandId: 'c1',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 100_000,
+          outputTokens: 10_000,
+          totalTokens: 110_000,
+        },
+      },
+    }),
+  ];
+  const estimated = deriveNativeSessionAnalytics({
+    session: { runner: 'claude', model: 'claude-sonnet-4-6' },
+    events: estimatedEvents,
+  });
+  assert.equal(estimated.costSource, 'estimated');
+  // 0.1M * $3 + 0.01M * $15 = $0.45
+  assert.ok(Math.abs((estimated.costUsd ?? 0) - 0.45) < 1e-9);
+  assert.equal(estimated.compactCostLabel, '~$0.45');
+  assert.equal(formatNativeSessionAnalyticsDisplay(estimated).costText, '~$0.45 est.');
+
+  const unknownModel = deriveNativeSessionAnalytics({
+    session: { runner: 'acp', model: 'acme/mystery-model-99' },
+    events: estimatedEvents,
+  });
+  assert.equal(unknownModel.costSource, 'unavailable');
+  assert.equal(unknownModel.costUsd, undefined);
+  assert.equal(unknownModel.compactCostLabel, undefined);
+
+  // Delegates Gemini pricing to canonical dated `geminiReferenceRates`:
+  // - gemini-4-carbon on 2026-12-07 uses the post-2026-12-01 rate ($4 input / $20 output).
+  // - gemini-2.5-flash-lite matches its own rate ($0.10 / $0.40), not gemini-2.5-flash.
+  // - gemini-2.5-pro remains unpriced (tier depends on per-request prompt size).
+  const geminiCarbon = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-4-carbon-high' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiCarbon.costSource, 'estimated');
+  assert.ok(Math.abs((geminiCarbon.costUsd ?? 0) - 0.6) < 1e-9);
+
+  const geminiFlashLite = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-2.5-flash-lite' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiFlashLite.costSource, 'estimated');
+  assert.ok(Math.abs((geminiFlashLite.costUsd ?? 0) - 0.014) < 1e-9);
+
+  const geminiPro = deriveNativeSessionAnalytics({
+    session: { runner: 'antigravity', model: 'gemini-2.5-pro' },
+    events: estimatedEvents,
+  });
+  assert.equal(geminiPro.costSource, 'unavailable');
+});
+
+test('summarizes confirmed compactions, reclaimed tokens, and subagents honestly', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'tool.started', {
+      nativeId: 'sa-1',
+      at: '2026-12-07T00:00:10.000Z',
+      tool: { name: 'Agent', title: 'Explore protocol exports' },
+    }),
+    ev(2, 'tool.completed', {
+      nativeId: 'sa-1',
+      at: '2026-12-07T00:00:13.200Z',
+      tool: { name: 'Agent', status: 'completed', output: 'Done' },
+    }),
+    ev(3, 'tool.started', {
+      nativeId: 'sa-2',
+      at: '2026-12-07T00:00:20.000Z',
+      tool: { name: 'Task', input: { description: 'Verify tests' } },
+    }),
+    ev(4, 'tool.completed', {
+      nativeId: 'sa-2',
+      at: '2026-12-07T00:00:24.000Z',
+      tool: {
+        name: 'Task',
+        status: 'completed',
+        output: { usage: { totalTokens: 12_000, costUsd: 0.04 } },
+      },
+    }),
+  ];
+
+  const withChildUsage = deriveNativeSessionAnalytics({
+    session: {
+      runner: 'claude',
+      model: 'claude-sonnet-4-6',
+      contextCompactions: [
+        {
+          operationId: 'op-1',
+          lineageId: 'lin-1',
+          packetDigest: 'd1',
+          nativeSessionId: 'ns-1',
+          focusSha256: 'f1',
+          status: 'confirmed',
+          requestedAt: '2026-12-07T00:00:30.000Z',
+          evidence: {
+            nativeSessionId: 'ns-1',
+            boundaryId: 'b1',
+            completedAt: '2026-12-07T00:00:31.000Z',
+            preTokens: 160_000,
+            postTokens: 48_000,
+          },
+        },
+        {
+          operationId: 'op-2',
+          lineageId: 'lin-1',
+          packetDigest: 'd2',
+          nativeSessionId: 'ns-1',
+          focusSha256: 'f2',
+          status: 'confirmed',
+          requestedAt: '2026-12-07T00:05:00.000Z',
+          evidence: {
+            nativeSessionId: 'ns-1',
+            boundaryId: 'b2',
+            completedAt: '2026-12-07T00:05:02.000Z',
+            preTokens: 90_000,
+            postTokens: 60_000,
+          },
+        },
+      ],
+    },
+    events,
+  });
+
+  assert.equal(withChildUsage.compactionCount, 2);
+  assert.equal(withChildUsage.totalTokensReclaimed, 142_000);
+  assert.equal(withChildUsage.compactCompactionLabel, '2 compactions');
+  assert.equal(withChildUsage.subagentCount, 2);
+  assert.equal(withChildUsage.hasSubagentUsage, true);
+  assert.equal(withChildUsage.subagentTokensTotal, 12_000);
+  assert.equal(withChildUsage.subagentCostUsdTotal, 0.04);
+  assert.equal(formatSubagentMetricDetail(withChildUsage.subagents[0]!), 'completed · 3.2s');
+  assert.equal(
+    formatSubagentMetricDetail(withChildUsage.subagents[1]!),
+    'completed · 4s · 12k tok · $0.04',
+  );
+
+  // Without child usage, reports honestly that runner did not expose child usage.
+  const withoutChildUsage = deriveNativeSessionAnalytics({
+    session: baseSession,
+    events: events.slice(0, 2),
+  });
+  assert.equal(withoutChildUsage.subagentCount, 1);
+  assert.equal(withoutChildUsage.hasSubagentUsage, false);
+  assert.equal(
+    formatNativeSessionAnalyticsDisplay(withoutChildUsage).subagentUsageNote,
+    'usage not reported by runner',
+  );
+});
+
+test('bounds stored subagents to 24 and folds deltas onto cumulative accumulator without double-counting', () => {
+  const manySubagents: NativeSessionEvent[] = [];
+  for (let i = 1; i <= 30; i += 1) {
+    manySubagents.push(
+      ev(i, 'tool.started', {
+        nativeId: `sub-${i}`,
+        tool: { name: 'Subagent', title: `Worker ${i}` },
+      }),
+    );
+  }
+  const seed = accumulateNativeSessionAnalytics([
+    ...manySubagents,
+    ev(31, 'turn.usage', {
+      commandId: 'c1',
+      usage: { inputTokens: 20_000, outputTokens: 2_000, costUsd: 0.1 },
+    }),
+  ]);
+  assert.equal(seed.subagentCount, 30);
+  assert.equal(seed.subagents?.length, NATIVE_ANALYTICS_MAX_SUBAGENTS);
+  assert.equal(seed.subagents?.[0]?.id, 'gen-1:sub-7');
+
+  // A stale cumulative accumulator from another session is ignored when session.id differs.
+  const otherSession = deriveNativeSessionAnalytics({
+    session: { ...baseSession, id: 'sess-other', generation: 'gen-1' },
+    cumulative: seed,
+    events: [
+      ev(1, 'turn.usage', {
+        sessionId: 'sess-other',
+        commandId: 'c1',
+        usage: { inputTokens: 1_000, outputTokens: 500, costUsd: 0.01 },
+      }),
+    ],
+  });
+  assert.equal(otherSession.totalTokens, 1_500);
+  assert.equal(otherSession.subagentCount, 0);
+
+  // Resuming the SAME session under a new generation preserves prior cumulative totals.
+  const resumedSession = deriveNativeSessionAnalytics({
+    session: { ...baseSession, id: 'sess-1', generation: 'gen-2' },
+    cumulative: seed,
+    events: [],
+  });
+  assert.equal(resumedSession.totalTokens, 22_000);
+  assert.equal(resumedSession.subagentCount, 30);
+  assert.ok(Math.abs((resumedSession.costUsd ?? 0) - 0.1) < 1e-9);
+
+  // Replaying seq 31 alongside new seq 32 only counts seq 32.
+  const derived = deriveNativeSessionAnalytics({
+    session: baseSession,
+    cumulative: seed,
+    events: [
+      ev(31, 'turn.usage', {
+        commandId: 'c1',
+        usage: { inputTokens: 20_000, outputTokens: 2_000, costUsd: 0.1 },
+      }),
+      ev(32, 'turn.usage', {
+        commandId: 'c2',
+        usage: { inputTokens: 10_000, outputTokens: 1_000, costUsd: 0.05 },
+      }),
+    ],
+  });
+  assert.equal(derived.totalTokens, 33_000);
+  assert.ok(Math.abs((derived.costUsd ?? 0) - 0.15) < 1e-9);
+
+  const contextFill = buildContextFillMetrics({
+    usedTokens: 84_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+  assert.equal(formatSessionAnalyticsPillLabel(contextFill, derived), '42% · $0.15');
+  assert.equal(formatSessionAnalyticsPillLabel(null, derived), '33k · $0.15');
+});

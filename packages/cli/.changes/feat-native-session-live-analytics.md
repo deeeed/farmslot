@@ -1,0 +1,1 @@
+- Wire shared `deriveNativeSessionAnalytics` into `farmslot chat` TUI header segments (`ctx`, `cache`, cost/`$0.00 local`, compactions, subagents) and add local `/stats` (alias `/cost`) command without hitting the LLM.

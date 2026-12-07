@@ -1,6 +1,10 @@
 import { html, nothing, type TemplateResult } from 'lit';
 
-import type { NativeSessionInfo, NativeSessionLivenessSummary } from '@farmslot/protocol';
+import type {
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeSessionLivenessSummary,
+} from '@farmslot/protocol';
 import type {
   NativeContextFillMetrics,
   NativeWork,
@@ -89,6 +93,7 @@ interface NativeSessionHeaderContext {
   artifactsOpen?: boolean;
   onToggleArtifacts?: () => void;
   contextFill?: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
   contextPopoverOpen?: boolean;
   onToggleContextPopover?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
@@ -208,6 +213,16 @@ function renderHeaderTargetControls(
       : nothing}`;
 }
 
+function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
+  if (!ctx.session || !ctx.onToggleContextPopover) return nothing;
+  return renderContextFillPill({
+    metrics: ctx.contextFill,
+    analytics: ctx.sessionAnalytics,
+    open: Boolean(ctx.contextPopoverOpen),
+    onToggle: ctx.onToggleContextPopover,
+  });
+}
+
 function shouldShowCompactReadStatus(
   ctx: NativeSessionHeaderContext,
   session: NativeSessionInfo | undefined,
@@ -290,13 +305,7 @@ function renderHeaderUtilityButtons(
             : nothing}
         </button>`
       : nothing}
-    ${session && ctx.contextFill && ctx.onToggleContextPopover
-      ? renderContextFillPill({
-          metrics: ctx.contextFill,
-          open: Boolean(ctx.contextPopoverOpen),
-          onToggle: ctx.onToggleContextPopover,
-        })
-      : nothing}
+    ${renderHeaderContextPill(ctx)}
     <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
       ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
     </button>`;

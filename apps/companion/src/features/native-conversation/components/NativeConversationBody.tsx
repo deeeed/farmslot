@@ -48,6 +48,7 @@ function renderScreenModals(body: NativeConversationBodyProps, liveCaptureBaseDi
       onSelectArtifact={onSelectArtifact}
       contextMeterOpen={meta.contextMeterOpen}
       contextFill={meta.contextFill}
+      sessionAnalytics={meta.sessionAnalytics}
       onCloseContextMeter={meta.closeContextMeter}
       onCompactContext={meta.handleCompactContext}
       onNewSessionFromContext={meta.handleNewSessionFromContext}
@@ -133,6 +134,7 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
         displayMode={displayMode}
         artifactCount={meta.artifactCount}
         contextFill={meta.contextFill}
+        sessionAnalytics={meta.sessionAnalytics}
         watched={screenProps.watched ?? false}
         onToggleWatch={screenProps.onToggleWatch}
         onCycleDisplayMode={onCycleDisplayMode}

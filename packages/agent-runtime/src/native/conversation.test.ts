@@ -686,3 +686,88 @@ test('updateConversation seeds openingPrompt from pre-populated record.events wh
     assert.equal(metaReset.snapshot.openingPrompt?.commandId, 'cmd-before-restart');
   }
 });
+
+test('NativeConversationJournal preserves cumulative tokens, cost, and subagents across >400-event eviction', () => {
+  const journal = new NativeConversationJournal('host');
+  const earlyEvents: NativeSessionEvent[] = [
+    { ...event(1), type: 'session.started', text: undefined, commandId: undefined },
+    {
+      ...event(2),
+      type: 'turn.usage',
+      commandId: 'c1',
+      text: undefined,
+      usage: {
+        inputTokens: 15_000,
+        outputTokens: 2_000,
+        cacheReadTokens: 85_000,
+        costUsd: 0.25,
+      },
+    },
+    {
+      ...event(3),
+      type: 'tool.started',
+      commandId: 'c1',
+      nativeId: 'sa-early',
+      text: undefined,
+      tool: { name: 'Agent', title: 'Early codebase scan' },
+    },
+    {
+      ...event(4),
+      type: 'tool.completed',
+      commandId: 'c1',
+      nativeId: 'sa-early',
+      text: undefined,
+      at: '2026-11-06T00:00:04Z',
+      tool: { name: 'Agent', status: 'completed' },
+    },
+  ];
+  journal.commit(page(earlyEvents));
+
+  // Push >400 subsequent events so early usage and subagent rows are evicted from projection.
+  for (let seq = 5; seq <= 425; seq++) {
+    journal.commit(
+      page([
+        {
+          ...event(seq),
+          type: 'tool.started',
+          commandId: 'c2',
+          nativeId: `read-${seq}`,
+          text: undefined,
+          tool: { name: 'Read', title: `Read ${seq}` },
+        },
+      ]),
+    );
+  }
+  journal.commit(
+    page([
+      {
+        ...event(426),
+        type: 'turn.usage',
+        commandId: 'c2',
+        text: undefined,
+        usage: { inputTokens: 5_000, outputTokens: 1_000, cacheReadTokens: 20_000, costUsd: 0.1 },
+      },
+    ]),
+  );
+
+  const evictedReset = journal.resume();
+  assert.equal(evictedReset.kind, 'reset');
+  if (evictedReset.kind === 'reset') {
+    assert.ok(evictedReset.snapshot.historyBefore >= 4, 'early usage & subagent events evicted');
+    assert.equal(evictedReset.snapshot.analytics?.turnsWithUsage, 2);
+    assert.equal(evictedReset.snapshot.analytics?.totalTokens, 128_000);
+    assert.ok(Math.abs((evictedReset.snapshot.analytics?.reportedCostUsd ?? 0) - 0.35) < 1e-9);
+    assert.equal(evictedReset.snapshot.analytics?.subagentCount, 1);
+    assert.equal(evictedReset.snapshot.analytics?.subagents?.[0]?.label, 'Early codebase scan');
+    assert.equal(evictedReset.snapshot.analytics?.subagents?.[0]?.status, 'completed');
+
+    // Mirror journal initialized via reset(snapshot) preserves cumulative analytics.
+    const mirror = new NativeConversationJournal('mirror-host');
+    mirror.reset(evictedReset.snapshot);
+    const mirrorReset = mirror.resume();
+    assert.equal(mirrorReset.kind, 'reset');
+    if (mirrorReset.kind === 'reset') {
+      assert.deepEqual(mirrorReset.snapshot.analytics, evictedReset.snapshot.analytics);
+    }
+  }
+});

@@ -1,7 +1,9 @@
 import { html, nothing } from 'lit';
 
 import {
+  deriveNativeSessionAnalytics,
   Methods,
+  type NativeSessionAnalytics,
   type NativeSessionInfo,
   summarizeNativeSessionLiveness,
 } from '@farmslot/protocol';
@@ -220,6 +222,38 @@ export function renderRunStripIfLinked(host: NativeSessionViewState) {
   });
 }
 
+const sessionAnalyticsMemo = new WeakMap<
+  NativeSessionViewState,
+  {
+    session: NativeSessionInfo;
+    events: readonly unknown[];
+    cumulative: unknown;
+    value: NativeSessionAnalytics;
+  }
+>();
+
+export function resolveCachedSessionAnalytics(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+): NativeSessionAnalytics | null {
+  if (!session) return null;
+  const events = host.transcript.events;
+  const observation = host.historyObservation.data;
+  const cumulative = observation?.session.id === session.id ? observation.analytics : undefined;
+  const cached = sessionAnalyticsMemo.get(host);
+  if (
+    cached &&
+    cached.session === session &&
+    cached.events === events &&
+    cached.cumulative === cumulative
+  ) {
+    return cached.value;
+  }
+  const value = deriveNativeSessionAnalytics({ session, events, cumulative });
+  sessionAnalyticsMemo.set(host, { session, events, cumulative, value });
+  return value;
+}
+
 function resolveCachedLivenessSummary(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -242,6 +276,7 @@ export function buildHeaderContext(
   artifactCount: number,
   contextFill: NativeContextFillMetrics | null,
   readError: string,
+  sessionAnalytics?: NativeSessionAnalytics | null,
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
   const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
@@ -315,6 +350,7 @@ export function buildHeaderContext(
       if (host.artifactsDrawerOpen) host.contextPopoverOpen = false;
     },
     contextFill,
+    sessionAnalytics,
     contextPopoverOpen: host.contextPopoverOpen,
     onToggleContextPopover: () => {
       host.contextPopoverOpen = !host.contextPopoverOpen;

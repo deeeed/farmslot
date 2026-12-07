@@ -2,7 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
-import type { NativeSessionInfo, NativeSessionLivenessSummary } from '@farmslot/protocol';
+import type {
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeSessionLivenessSummary,
+} from '@farmslot/protocol';
 import type { NativeContextFillMetrics, NativeWork } from '@farmslot/protocol/client-cache';
 
 import { triggerSelectionHaptic } from '../../../lib/haptics';
@@ -30,6 +34,7 @@ export interface NativeConversationHeaderProps {
   displayMode: NativeDisplayMode;
   artifactCount: number;
   contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
   watched: boolean;
   onToggleWatch?: () => void;
   onCycleDisplayMode: () => void;
@@ -47,6 +52,7 @@ interface SelectedHeaderControlsProps {
   displayMode: NativeDisplayMode;
   artifactCount: number;
   contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
   onCycleDisplayMode: () => void;
   onOpenArtifacts: () => void;
   onOpenContextMeter: () => void;
@@ -59,6 +65,7 @@ function SelectedHeaderControls({
   displayMode,
   artifactCount,
   contextFill,
+  sessionAnalytics,
   onCycleDisplayMode,
   onOpenArtifacts,
   onOpenContextMeter,
@@ -99,9 +106,11 @@ function SelectedHeaderControls({
           <Text style={styles.artifactsBadgeText}>Artifacts ({artifactCount})</Text>
         </Pressable>
       ) : null}
-      {contextFill ? (
-        <NativeContextFillPill metrics={contextFill} onPress={onOpenContextMeter} />
-      ) : null}
+      <NativeContextFillPill
+        metrics={contextFill}
+        analytics={sessionAnalytics}
+        onPress={onOpenContextMeter}
+      />
     </View>
   );
 }
@@ -119,6 +128,7 @@ interface SelectedConversationHeaderProps {
   displayMode: NativeDisplayMode;
   artifactCount: number;
   contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
   watched: boolean;
   onToggleWatch?: () => void;
   onCycleDisplayMode: () => void;
@@ -128,27 +138,18 @@ interface SelectedConversationHeaderProps {
   onRetryRun: () => void;
 }
 
-function SelectedConversationHeader({
-  transparentBackground,
-  connected,
-  session,
-  livenessSummary,
-  workerLabel,
-  work,
-  error,
-  hasRefreshError,
-  hasRunError,
-  displayMode,
-  artifactCount,
-  contextFill,
-  watched,
-  onToggleWatch,
-  onCycleDisplayMode,
-  onOpenArtifacts,
-  onOpenContextMeter,
-  onRefresh,
-  onRetryRun,
-}: SelectedConversationHeaderProps) {
+function SelectedConversationHeader(props: SelectedConversationHeaderProps) {
+  const {
+    connected,
+    session,
+    workerLabel,
+    work,
+    error,
+    watched,
+    onToggleWatch,
+    onRefresh,
+    onRetryRun,
+  } = props;
   const sessionSummary = !connected
     ? 'Offline'
     : session
@@ -162,7 +163,7 @@ function SelectedConversationHeader({
   return (
     <View
       testID="companion-native-header"
-      style={[styles.compactHeader, transparentBackground && styles.compactHeaderTransparent]}
+      style={[styles.compactHeader, props.transparentBackground && styles.compactHeaderTransparent]}
     >
       <View style={styles.compactHeaderTop}>
         <Text numberOfLines={1} style={styles.compactTitle}>
@@ -192,7 +193,7 @@ function SelectedConversationHeader({
               />
             </Pressable>
           ) : null}
-          {connected && hasRefreshError ? (
+          {connected && props.hasRefreshError ? (
             <Pressable
               testID="companion-native-refresh"
               accessibilityRole="button"
@@ -202,7 +203,7 @@ function SelectedConversationHeader({
               <Text style={styles.compactActionText}>Retry</Text>
             </Pressable>
           ) : null}
-          {connected && hasRunError ? (
+          {connected && props.hasRunError ? (
             <Pressable
               testID="companion-native-run-retry"
               accessibilityRole="button"
@@ -218,13 +219,14 @@ function SelectedConversationHeader({
         <SelectedHeaderControls
           connected={connected}
           sessionState={session.state}
-          livenessSummary={livenessSummary ?? null}
-          displayMode={displayMode}
-          artifactCount={artifactCount}
-          contextFill={contextFill}
-          onCycleDisplayMode={onCycleDisplayMode}
-          onOpenArtifacts={onOpenArtifacts}
-          onOpenContextMeter={onOpenContextMeter}
+          livenessSummary={props.livenessSummary ?? null}
+          displayMode={props.displayMode}
+          artifactCount={props.artifactCount}
+          contextFill={props.contextFill}
+          sessionAnalytics={props.sessionAnalytics}
+          onCycleDisplayMode={props.onCycleDisplayMode}
+          onOpenArtifacts={props.onOpenArtifacts}
+          onOpenContextMeter={props.onOpenContextMeter}
         />
       ) : null}
       {session ? (
@@ -269,6 +271,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
   displayMode,
   artifactCount,
   contextFill,
+  sessionAnalytics,
   watched,
   onToggleWatch,
   onCycleDisplayMode,
@@ -309,6 +312,7 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
           displayMode={displayMode}
           artifactCount={artifactCount}
           contextFill={contextFill}
+          sessionAnalytics={sessionAnalytics}
           watched={watched}
           onToggleWatch={onToggleWatch}
           onCycleDisplayMode={onCycleDisplayMode}

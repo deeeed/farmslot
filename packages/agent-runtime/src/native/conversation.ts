@@ -1,6 +1,9 @@
 import {
+  accumulateNativeSessionAnalytics,
   buildOpeningPromptFromEvent,
   extractOpeningPromptFromEvents,
+  foldNativeSessionAnalyticsEvent,
+  hasNativeSessionAnalyticsAccumulatorData,
   type NativeCommandReceipt,
   type NativeConversationCursor,
   type NativeConversationDeltaPage,
@@ -8,6 +11,7 @@ import {
   type NativeConversationPage,
   type NativeConversationReset,
   type NativeConversationUpdate,
+  type NativeSessionAnalyticsAccumulator,
   type NativeSessionEvent,
   type NativeSessionOpeningPrompt,
   type NativeSessionReadResult,
@@ -103,8 +107,12 @@ export class NativeConversationJournal {
   constructor(
     private readonly hostGeneration: string,
     seedOpeningPrompt?: NativeSessionOpeningPrompt,
+    seedAnalytics?: NativeSessionAnalyticsAccumulator,
   ) {
     this.openingPrompt = seedOpeningPrompt;
+    this.analytics = hasNativeSessionAnalyticsAccumulatorData(seedAnalytics)
+      ? seedAnalytics
+      : undefined;
   }
   private page?: NativeConversationPage;
   private recent: NativeSessionEvent[] = [];
@@ -113,6 +121,7 @@ export class NativeConversationJournal {
   private projectionBytes = 0;
   private historyBefore = 0;
   private openingPrompt?: NativeSessionOpeningPrompt;
+  private analytics?: NativeSessionAnalyticsAccumulator;
   private readonly listeners = new Set<(page: NativeSessionReadResult) => void>();
 
   private initHistoryBefore(page: NativeSessionReadResult, scopeStart: number): void {
@@ -125,10 +134,13 @@ export class NativeConversationJournal {
     }
   }
 
-  private captureOpeningPrompt(event: NativeSessionEvent, scopeStart: number): void {
-    if (this.openingPrompt || this.historyBefore > scopeStart) return;
-    const candidate = buildOpeningPromptFromEvent(event);
-    if (candidate) this.openingPrompt = candidate;
+  private capturePinnedMetadata(event: NativeSessionEvent, scopeStart: number): void {
+    if (!this.openingPrompt && this.historyBefore <= scopeStart) {
+      const candidate = buildOpeningPromptFromEvent(event);
+      if (candidate) this.openingPrompt = candidate;
+    }
+    const next = foldNativeSessionAnalyticsEvent(this.analytics, event);
+    if (hasNativeSessionAnalyticsAccumulatorData(next)) this.analytics = next;
   }
 
   private applyToolOutputDeltaEvent(event: NativeSessionEvent): void {
@@ -183,7 +195,7 @@ export class NativeConversationJournal {
     this.initHistoryBefore(page, scopeStart);
     for (const event of page.events) {
       if (event.sequence <= this.sequence) continue;
-      this.captureOpeningPrompt(event, scopeStart);
+      this.capturePinnedMetadata(event, scopeStart);
       this.recent.push(event);
       this.recentBytes += encodedBytes(event);
       while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
@@ -260,6 +272,10 @@ export class NativeConversationJournal {
       (snapshot.historyBefore <= scopeStart
         ? extractOpeningPromptFromEvents(snapshot.events)
         : undefined);
+    const seededAnalytics = accumulateNativeSessionAnalytics(snapshot.events, snapshot.analytics);
+    this.analytics = hasNativeSessionAnalyticsAccumulatorData(seededAnalytics)
+      ? seededAnalytics
+      : undefined;
     this.recent = [];
     this.recentBytes = 0;
     this.projection = snapshot.events.map((event, index) => {
@@ -316,6 +332,7 @@ export class NativeConversationJournal {
       ...(this.historyBefore > (page.scope?.startAfter ?? 0) && this.openingPrompt
         ? { openingPrompt: this.openingPrompt }
         : {}),
+      ...(this.analytics ? { analytics: this.analytics } : {}),
       ...((active?.event.type === 'text.delta' || active?.event.type === 'thinking.delta') &&
       active.omission
         ? { activePrefixAfter: active.omission.after }
