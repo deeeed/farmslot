@@ -98,6 +98,8 @@ import {
   checkCommitSigning,
   gitIdentityConfigPath,
   loadGitIdentity,
+  PREPARE_SIGNING_PROBE_ATTEMPTS,
+  PREPARE_SIGNING_PROBE_TIMEOUT_MS,
   syncGitIdentity,
 } from './git-identity.js';
 import {
@@ -738,6 +740,10 @@ async function slotPrepareInner(
       : `No farm git identity at ${gitIdentityConfigPath()}; nothing copied`,
   );
   const signing = await checkCommitSigning(vars, identity, {
+    probeTimeoutMs: PREPARE_SIGNING_PROBE_TIMEOUT_MS,
+    probeAttempts: PREPARE_SIGNING_PROBE_ATTEMPTS,
+    onRetry: (attempt) =>
+      step('git.signing', `Signing probe timed out (attempt ${attempt}); retrying once...`),
     execute: async (command, timeout) => {
       let output = '';
       const result = await runPrepareCommand(vars, phaseLog('signing'), applyCommandEnv(command), {
@@ -1265,6 +1271,7 @@ async function slotPrepareInner(
         defaultBranch,
         forbidRemoteBranch: startRefPolicyApplies && Boolean(opts.startRef),
         execGit,
+        mutateGit,
         noteGitMaintenance,
         resolveRequestedStartRef,
         resolveStackBase,

@@ -181,24 +181,27 @@ export async function syncGitIdentity(vars: SlotVars, identity: GitIdentity): Pr
 
 export type SigningExecutor = (command: string, timeoutMs: number) => Promise<ExecResult>;
 
-/** Bound for the test signature: gpg-agent can wait on a pinentry nobody answers. */
-export const SIGNING_PROBE_TIMEOUT_MS = 45_000;
+/** Bound for the test signature in `slot.check` (stays within CLI's 30s idle budget). */
+export const SIGNING_PROBE_TIMEOUT_MS = 20_000;
+/** Longer signing probe budget + single transient-load retry for streaming `slot.prepare`. */
+export const PREPARE_SIGNING_PROBE_TIMEOUT_MS = 45_000;
+export const PREPARE_SIGNING_PROBE_ATTEMPTS = 2;
 
 async function runSigningProbeWithRetry(
   execute: SigningExecutor,
   command: string,
   timeoutMs: number,
   attempts: number | undefined,
+  onRetry?: (attempt: number, timeoutMs: number) => void,
 ): Promise<Awaited<ReturnType<SigningExecutor>>> {
-  // Retry once on timeout so transient CPU spikes or gpg-agent startup contention
-  // under heavy host load do not falsely block prepare on an unencrypted key.
-  const maxAttempts = Math.max(1, attempts ?? 2);
+  const maxAttempts = Math.max(1, attempts ?? 1);
   let probe = await execute(command, timeoutMs);
   for (
     let attempt = 1;
     attempt < maxAttempts && probe.exitCode === EXEC_TIMEOUT_EXIT_CODE;
     attempt++
   ) {
+    onRetry?.(attempt, timeoutMs);
     probe = await execute(command, timeoutMs);
   }
   return probe;
@@ -247,6 +250,7 @@ export async function checkCommitSigning(
     identityPath?: string;
     probeTimeoutMs?: number;
     probeAttempts?: number;
+    onRetry?: (attempt: number, timeoutMs: number) => void;
     execute?: SigningExecutor;
   } = {},
 ): Promise<CheckStep> {
@@ -312,6 +316,7 @@ export async function checkCommitSigning(
     probeCommand,
     timeoutMs,
     options.probeAttempts,
+    options.onRetry,
   );
   return formatSigningProbeResult(name, probe, {
     format,

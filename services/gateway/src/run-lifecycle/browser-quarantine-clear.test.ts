@@ -331,6 +331,65 @@ test('fails closed and keeps malformed port quarantine markers', async (t) => {
   assert.equal(existsSync(profileMarker), true);
 });
 
+test('fails closed on wrong port marker permissions, malformed lease, pending write, or busy clear lock', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'farmslot-bq-strict-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const checkKept = async (
+    label: string,
+    setup: (qRoot: string, port: number, profile: string) => Promise<void>,
+  ) => {
+    const caseDir = path.join(tmp, label);
+    const quarantineRoot = path.join(caseDir, 'quarantine');
+    const port = await freeEphemeralPort();
+    const profile = path.join(caseDir, 'temp/recipe/runtime/browser-profile');
+    const { portMarker, profileMarker } = await writeQuarantineMarkers(
+      quarantineRoot,
+      port,
+      profile,
+    );
+    await setup(quarantineRoot, port, profile);
+    const vars = makeVars({
+      slotId: `bq-strict-${label}`,
+      remoteRepo: caseDir,
+      repo: caseDir,
+      resourceVars: { cdp_port: String(port) },
+    });
+    const cleared = await clearStaleBrowserQuarantineMarkers(vars, {
+      runtimeDir: 'temp/recipe/runtime',
+      quarantineRoot,
+      freshMarkerGraceMs: 0,
+      exec: localExec,
+      hasActiveLease: async () => false,
+    });
+    assert.deepEqual(cleared, [], `${label}: must fail closed`);
+    assert.equal(existsSync(portMarker), true, `${label}: port marker kept`);
+    assert.equal(existsSync(profileMarker), true, `${label}: profile marker kept`);
+  };
+
+  await checkKept('bad-mode', async (qRoot, port) => {
+    await chmod(path.join(qRoot, `port-${port}.json`), 0o644);
+  });
+
+  await checkKept('malformed-lease', async (qRoot, port, profile) => {
+    const portMarker = path.join(qRoot, `port-${port}.json`);
+    await writeFile(
+      portMarker,
+      `${JSON.stringify({ schemaVersion: 1, port, profile: path.resolve(profile), lease: 'not-hex' })}\n`,
+      { mode: 0o600 },
+    );
+    await chmod(portMarker, 0o600);
+  });
+
+  await checkKept('pending-reservation', async (qRoot, port) => {
+    await writeFile(path.join(qRoot, `.port-${port}.999.abcd.pending`), '{}\n', { mode: 0o600 });
+  });
+
+  await checkKept('clear-lock-busy', async (qRoot, port) => {
+    await writeFile(path.join(qRoot, `.port-${port}.clear.lock`), '999\n', { mode: 0o600 });
+  });
+});
+
 test('pins browser quarantine marker constants to adapter-web chrome-args literals', async () => {
   const chromeArgsPath = path.resolve(
     import.meta.dirname,

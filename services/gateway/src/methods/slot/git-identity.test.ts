@@ -14,7 +14,9 @@ import {
   checkCommitSigning,
   type GitIdentity,
   loadGitIdentity,
+  PREPARE_SIGNING_PROBE_ATTEMPTS,
   readGitIdentity,
+  SIGNING_PROBE_TIMEOUT_MS,
   signingKeyFormat,
   syncGitIdentity,
 } from './git-identity.js';
@@ -420,19 +422,38 @@ ${GPG_SIGNS.split('\n').slice(1).join('\n')}`,
   assert.equal(ready.status, 'pass');
 });
 
-test('checkCommitSigning retries once after a transient signing probe timeout', async (t) => {
+test('checkCommitSigning keeps default slot.check probe within 20s single attempt and retries when prepare opts in', async (t) => {
   const { repo } = await fixture(t);
   const slot = repo('slot', FARM_IDENTITY);
-  let calls = 0;
+  assert.equal(SIGNING_PROBE_TIMEOUT_MS, 20_000);
+
+  let defaultCalls = 0;
+  let observedDefaultTimeout = 0;
+  const checkStep = await checkCommitSigning(slot, FARM_IDENTITY, {
+    execute: async (_cmd, timeout) => {
+      defaultCalls++;
+      observedDefaultTimeout = timeout;
+      return { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(defaultCalls, 1);
+  assert.equal(observedDefaultTimeout, SIGNING_PROBE_TIMEOUT_MS);
+  assert.equal(checkStep.status, 'fail');
+
+  let prepareCalls = 0;
+  const retries: number[] = [];
   const step = await checkCommitSigning(slot, FARM_IDENTITY, {
     probeTimeoutMs: 500,
+    probeAttempts: PREPARE_SIGNING_PROBE_ATTEMPTS,
+    onRetry: (attempt) => retries.push(attempt),
     execute: async () => {
-      calls++;
-      return calls === 1
+      prepareCalls++;
+      return prepareCalls === 1
         ? { exitCode: EXEC_TIMEOUT_EXIT_CODE, stdout: '', stderr: '' }
         : { exitCode: 0, stdout: '0'.repeat(40), stderr: '' };
     },
   });
-  assert.equal(calls, 2);
+  assert.equal(prepareCalls, 2);
+  assert.deepEqual(retries, [1]);
   assert.equal(step.status, 'pass');
 });

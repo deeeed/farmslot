@@ -13,6 +13,7 @@ export interface CreateMissingReplayBranchInput {
   defaultBranch: string;
   forbidRemoteBranch?: boolean;
   execGit: (operation: string, vars: SlotVars, command: string) => Promise<ExecResult>;
+  mutateGit: (operation: string, command: string, targetTrees?: string[]) => Promise<ExecResult>;
   noteGitMaintenance: (stdout: string) => void;
   resolveRequestedStartRef: () => Promise<void>;
   resolveStackBase: () => Promise<void>;
@@ -34,6 +35,7 @@ export async function createMissingReplayBranch(
     branch,
     defaultBranch,
     execGit,
+    mutateGit,
     noteGitMaintenance,
     resolveRequestedStartRef,
     resolveStackBase,
@@ -71,12 +73,10 @@ export async function createMissingReplayBranch(
         `Replay remote branch fetch failed: ${fetchBranch.stderr || fetchBranch.stdout}`,
       );
     }
-    const checkoutRemote = await execGit(
+    const checkoutRemote = await mutateGit(
       'checkout-missing-replay-remote-branch',
-      vars,
-      withFarmGitConfig(
-        `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
-      ),
+      `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(`origin/${branch}`)}`,
+      [`origin/${branch}`],
     );
     if (checkoutRemote.exitCode !== 0) {
       throw new Error(
@@ -101,12 +101,10 @@ export async function createMissingReplayBranch(
   await resolveRequestedStartRef();
   await resolveStackBase();
   const base = getResolvedBase();
-  const create = await execGit(
+  const create = await mutateGit(
     'create-replay-branch',
-    vars,
-    withFarmGitConfig(
-      `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(base)}`,
-    ),
+    `git -C ${shellQuote(vars.remoteRepo)} checkout -b ${shellQuote(branch)} ${shellQuote(base)}`,
+    [base],
   );
   if (create.exitCode !== 0)
     throw new Error(`Replay branch creation failed: ${create.stderr || create.stdout}`);

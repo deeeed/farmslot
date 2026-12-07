@@ -783,7 +783,6 @@ test('slotRelease keeps the local branch for an unstarted unpublished failed run
   git('remote', 'add', 'origin', remote);
   git('push', '-q', 'origin', `${base}:refs/heads/main`);
   git('fetch', '-q', 'origin');
-  git('commit', '-q', '--allow-empty', '-m', 'unstarted local commit');
 
   const run = createRun({
     flowType: 'dev',
@@ -797,6 +796,11 @@ test('slotRelease keeps the local branch for an unstarted unpublished failed run
     status: 'failed',
     completedAt: new Date().toISOString(),
     branch: 'PROJ-5-unstarted',
+    startRef: {
+      requestedRef: 'main',
+      resolvedSha: base,
+      resolvedAt: new Date().toISOString(),
+    },
     completionPolicy: 'artifact-only',
   });
   await seedSlotRow(t, slotId, {
@@ -809,10 +813,15 @@ test('slotRelease keeps the local branch for an unstarted unpublished failed run
   const result = await slotRelease({ slotId, expectedRunId: run.id }, noopEmit);
   assert.equal(result.released, true);
   assert.equal(await readSlotField(slotId, 'lifecycle'), 'ready');
+  assert.equal(
+    getRun(run.id)?.parkedCommits?.length,
+    1,
+    'release must record a parking receipt and pass through settleParkedBranch',
+  );
   assert.match(
     git('branch', '--list', 'PROJ-5-unstarted'),
     /PROJ-5-unstarted/,
-    'unstarted unpublished failed run branch must be preserved on release',
+    'unstarted unpublished failed run branch with zero unique commits must be preserved on release',
   );
 });
 

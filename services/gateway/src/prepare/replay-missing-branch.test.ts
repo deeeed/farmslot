@@ -11,8 +11,9 @@ function ok(stdout = ''): ExecResult {
   return { stdout, stderr: '', exitCode: 0 };
 }
 
-test('restores origin/<branch> when remote branch already exists and startRef does not forbid it', async () => {
+test('restores origin/<branch> through guarded mutateGit when remote branch exists and startRef allows it', async () => {
   const ops: string[] = [];
+  const mutated: Array<{ op: string; targetTrees?: string[] }> = [];
   const steps: string[] = [];
   const vars = makeVars({ slotId: 'replay-slot-1', remoteRepo: '/tmp/repo' });
 
@@ -23,6 +24,11 @@ test('restores origin/<branch> when remote branch already exists and startRef do
     forbidRemoteBranch: false,
     execGit: async (op) => {
       ops.push(op);
+      return ok();
+    },
+    mutateGit: async (op, _command, targetTrees) => {
+      ops.push(op);
+      mutated.push({ op, targetTrees });
       return ok();
     },
     noteGitMaintenance: () => {},
@@ -42,6 +48,9 @@ test('restores origin/<branch> when remote branch already exists and startRef do
     'fetch-missing-replay-remote-branch',
     'checkout-missing-replay-remote-branch',
   ]);
+  assert.deepEqual(mutated, [
+    { op: 'checkout-missing-replay-remote-branch', targetTrees: ['origin/feat/task-1'] },
+  ]);
   assert.match(steps[0] ?? '', /Restored feat\/task-1 from origin\/feat\/task-1/);
 });
 
@@ -57,6 +66,10 @@ test('refuses to reuse a published remote branch when forbidRemoteBranch is true
         defaultBranch: 'main',
         forbidRemoteBranch: true,
         execGit: async (op) => {
+          ops.push(op);
+          return ok();
+        },
+        mutateGit: async (op) => {
           ops.push(op);
           return ok();
         },
@@ -90,6 +103,10 @@ test('fails closed when ls-remote probe fails with a transport error', async () 
             exitCode: 128,
           };
         },
+        mutateGit: async (op) => {
+          ops.push(op);
+          return ok();
+        },
         noteGitMaintenance: () => {},
         resolveRequestedStartRef: async () => {},
         resolveStackBase: async () => {},
@@ -102,9 +119,9 @@ test('fails closed when ls-remote probe fails with a transport error', async () 
   assert.deepEqual(ops, ['probe-missing-replay-remote-branch']);
 });
 
-test('creates a fresh branch from the resolved base when remote probe returns exit 2 (absent)', async () => {
+test('creates a fresh branch through guarded mutateGit when remote probe returns exit 2 (absent)', async () => {
   const ops: string[] = [];
-  const commands: string[] = [];
+  const mutated: Array<{ op: string; command: string; targetTrees?: string[] }> = [];
   let startRefResolved = false;
   let stackBaseResolved = false;
   const vars = makeVars({ slotId: 'replay-slot-4', remoteRepo: '/tmp/repo' });
@@ -114,12 +131,16 @@ test('creates a fresh branch from the resolved base when remote probe returns ex
     branch: 'feat/task-4',
     defaultBranch: 'main',
     forbidRemoteBranch: true,
-    execGit: async (op, _vars, cmd) => {
+    execGit: async (op) => {
       ops.push(op);
-      commands.push(cmd);
       if (op === 'probe-missing-replay-remote-branch') {
         return { stdout: '', stderr: '', exitCode: 2 };
       }
+      return ok();
+    },
+    mutateGit: async (op, command, targetTrees) => {
+      ops.push(op);
+      mutated.push({ op, command, targetTrees });
       return ok();
     },
     noteGitMaintenance: () => {},
@@ -141,5 +162,7 @@ test('creates a fresh branch from the resolved base when remote probe returns ex
     'fetch-replay-default',
     'create-replay-branch',
   ]);
-  assert.match(commands[2] ?? '', /checkout -b 'feat\/task-4' 'abc1234'/);
+  assert.equal(mutated.length, 1);
+  assert.deepEqual(mutated[0]?.targetTrees, ['abc1234']);
+  assert.match(mutated[0]?.command ?? '', /checkout -b 'feat\/task-4' 'abc1234'/);
 });
