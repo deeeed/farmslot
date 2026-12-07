@@ -10,6 +10,7 @@ import type {
   NativeAccountState,
 } from './account-types.js';
 import { type AcpAuthMethod, AcpRpc, selectAcpAuthMethod } from './acp-rpc.js';
+import { resolveRunnerLaunchCommand, versionProbeOptions } from './node-entrypoint.js';
 
 export class AccountProbeError extends Error {
   constructor(readonly reason: NonNullable<NativeAccountObservation['reason']>) {
@@ -53,10 +54,11 @@ export function accountCommand(
   options: { cwd: string; env: NodeJS.ProcessEnv },
   allowStatusExit = false,
 ): Promise<string> {
+  const launch = resolveRunnerLaunchCommand(executable, args);
   return new Promise((resolveOutput, reject) => {
     execFile(
-      executable,
-      args,
+      launch.command,
+      launch.args,
       {
         ...options,
         encoding: 'utf8',
@@ -144,9 +146,12 @@ export async function observeNativeAccount(
     base.executable = executable;
     env.PATH = `${dirname(executable)}${delimiter}${env.PATH ?? ''}`;
     const context = { cwd: options.cwd, executable, env };
+    const versionContext = versionProbeOptions(env);
     let version;
     try {
-      version = accountString((await accountCommand(executable, ['--version'], context)).trim());
+      version = accountString(
+        (await accountCommand(executable, ['--version'], versionContext)).trim(),
+      );
     } catch {
       throw new AccountProbeError('version-unavailable');
     }

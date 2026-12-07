@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { NativeProfileInfo } from '@farmslot/protocol';
 
 import { nativeProfileEnvironment } from '../account-profiles.js';
+import { resolveRunnerLaunchCommand, versionProbeOptions } from '../node-entrypoint.js';
 import {
   nativeWorkerEnvironment,
   type NativeWorkerLaunch,
@@ -74,10 +75,12 @@ export async function resolveNativeExecutable(
   }
   if (!executable) throw new Error(`Install and log into the native ${binary} runner first`);
   executable = await realpath(executable);
-  const result = await exec(executable, ['--version'], {
-    cwd,
+  const probe = versionProbeOptions(nativeEnvironment(executable, environment));
+  const launch = resolveRunnerLaunchCommand(executable, ['--version']);
+  const result = await exec(launch.command, launch.args, {
+    cwd: probe.cwd,
     timeout: 10_000,
-    env: nativeEnvironment(executable, environment),
+    env: probe.env,
   });
   const version = result.stdout.trim();
   if (!version) throw new Error('Native executable did not provide version metadata');
