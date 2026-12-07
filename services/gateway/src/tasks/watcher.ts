@@ -5,9 +5,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import type { FSWatcher } from 'chokidar';
-import { watchGatewayPath as watch } from '../utils/chokidar-options.js';
-
 import {
   type AgentContext,
   type AgentRole,
@@ -21,6 +18,7 @@ import {
 } from '@farmslot/protocol';
 
 import { getAgentContexts, summarizeAgentContexts } from '../agents/contexts.js';
+import { type FSWatcher, watchGatewayPath as watch } from '../utils/chokidar-options.js';
 import {
   selectSingleActiveRunForSlot,
   SKIP_ACTIVE_RUN_SELECTION,

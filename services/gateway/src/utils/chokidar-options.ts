@@ -1,5 +1,7 @@
 import { type ChokidarOptions, type FSWatcher, watch } from 'chokidar';
 
+export type { FSWatcher };
+
 /**
  * Polling interval used on macOS for ephemeral gateway file/directory watchers.
  * Small enough to stay well below task/signal debounce windows while avoiding
