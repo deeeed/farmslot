@@ -28,7 +28,7 @@ export interface QueuedEffectsHost {
   workerControl?: NativeSessionViewState['workerControl'];
   queuedEdit?: NativeSessionViewState['queuedEdit'];
   steeringAllRevision?: number;
-  renderRoot?: ShadowRoot | HTMLElement | null;
+  renderRoot?: HTMLElement | DocumentFragment | ShadowRoot | null | undefined;
   updateComplete?: Promise<boolean>;
   sessionKey(suffix: string): string;
   schedule(delay?: number): void;

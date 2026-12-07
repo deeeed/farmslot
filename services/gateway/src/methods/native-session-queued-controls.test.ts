@@ -185,10 +185,8 @@ const { nativeSessionRoute } = await import('./native-session.js');
 
 const arthurPrincipal: Principal = {
   id: 'arthur',
-  generation: 0,
-  subject: { type: 'operator', displayName: 'Arthur' },
-  roles: [{ role: 'admin', scope: { kind: 'global' } }],
-  createdAt: '2026-01-01T00:00:00.000Z',
+  subject: { type: 'person', displayName: 'Arthur' },
+  roles: [],
 };
 
 test('authorization classifies editQueued and steerAllQueued as native-owner', () => {

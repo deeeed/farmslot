@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 import { NATIVE_QUEUED_TEXT_MAX_BYTES } from '@farmslot/protocol/native-session-models/queued-followups';
 
+import type { SessionRecord } from './manager/types.js';
 import { NativeConversationSubscription } from './conversation.js';
 import {
   allEvents,
@@ -21,6 +22,22 @@ import {
 } from './durability.test-support.js';
 import { NativeSessionManager } from './manager.js';
 import { NativeRequestRefused } from './process.js';
+
+function isSessionRecord(value: unknown): value is SessionRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'commands' in value &&
+    'pendingRequests' in value &&
+    'info' in value
+  );
+}
+
+function requireSessionRecord(manager: NativeSessionManager, id: string): SessionRecord {
+  const record = sessionRecordOf(manager, id);
+  assert.ok(isSessionRecord(record), `Expected SessionRecord for session ${id}`);
+  return record;
+}
 
 const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -107,20 +124,23 @@ test('editQueuedCommand updates text in place, preserves FIFO order and attachme
   const fixture = setup();
   const { repo } = testRepository();
   const manager = new NativeSessionManager(fixture.root);
-  const events = () => allEvents(manager, session.id);
-  const session = await manager.create('owner', { runner: 'codex', cwd: repo });
-  assert.equal(session.capabilities.editQueued, true);
-  assert.equal(session.capabilities.steerAllQueued, true);
-
-  const updates: NativeConversationUpdate[] = [];
-  const sub = new NativeConversationSubscription(
-    manager.conversation('owner', session.id),
-    undefined,
-    (update) => updates.push(update),
-  );
-  sub.start();
+  let sessionId: string | undefined;
+  let sub: NativeConversationSubscription | undefined;
 
   try {
+    const session = await manager.create('owner', { runner: 'codex', cwd: repo });
+    sessionId = session.id;
+    const events = () => allEvents(manager, session.id);
+    assert.equal(session.capabilities.editQueued, true);
+    assert.equal(session.capabilities.steerAllQueued, true);
+
+    const updates: NativeConversationUpdate[] = [];
+    sub = new NativeConversationSubscription(
+      manager.conversation('owner', session.id),
+      undefined,
+      (update) => updates.push(update),
+    );
+    sub.start();
     await manager.send('owner', session.id, 'first', 'first');
     await until(() => events().some((event) => event.type === 'turn.started'));
 
@@ -206,8 +226,9 @@ test('editQueuedCommand updates text in place, preserves FIFO order and attachme
       (error: unknown) => (error as { code?: string }).code === 'ALREADY_CONSUMED',
     );
   } finally {
-    sub.stop();
-    await manager.close('owner', session.id);
+    sub?.stop();
+    if (sessionId) await manager.close('owner', sessionId).catch(() => {});
+    rmSync(repo, { recursive: true, force: true });
     fixture.restore();
   }
 });
@@ -304,7 +325,7 @@ test('steerAllQueued rejects attachment cap overflow and rolls back if interrupt
 
     // Cancel batch 2 so count is valid, then inject an interrupt failure to verify rollback.
     manager.cancelCommand('owner', session.id, 'q-cap-2');
-    const record = sessionRecordOf(manager, session.id);
+    const record = requireSessionRecord(manager, session.id);
     const originalInterrupt = record.adapter!.interrupt.bind(record.adapter);
     record.adapter!.interrupt = async () => {
       throw new Error('simulated interrupt refusal');
@@ -337,7 +358,7 @@ test('steerAllQueued restores queued messages on native-steer refusal, enforces 
     await manager.send('owner', session.id, 'q-1', 'First prompt');
     await manager.send('owner', session.id, 'q-2', 'Second prompt');
 
-    const record = sessionRecordOf(manager, session.id);
+    const record = requireSessionRecord(manager, session.id);
 
     // Precondition M1: pending runner request rejects with NATIVE_SESSION_BUSY before mutating queue.
     record.pendingRequests.set('req-1', {
