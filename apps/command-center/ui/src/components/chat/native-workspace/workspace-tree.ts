@@ -67,20 +67,26 @@ function retainChildSubtrees(previous: readonly FileEntry[], incoming: FileEntry
   });
 }
 
-/** Merges a directory listing into the existing tree while retaining previously opened subtrees. */
+/**
+ * Merges a directory listing into the existing tree while retaining previously opened subtrees.
+ * When `isRoot` is true (listing `host.directory`), replaces top-level rows while keeping nested
+ * subtrees; when `isRoot` is false and the target folder is not in `existing`, returns `existing`
+ * unchanged so a late expansion never clobbers the root tree.
+ */
 export function mergeTreeChildren(
   existing: FileEntry[],
   directory: string,
   incoming: FileEntry[],
+  isRoot = directory === '.',
 ): FileEntry[] {
-  if (directory === '.') {
+  if (isRoot) {
     return retainChildSubtrees(existing, incoming);
   }
   const existingTarget = findEntry(existing, directory);
-  const mergedIncoming = existingTarget?.children
+  if (!existingTarget) return existing;
+  const mergedIncoming = existingTarget.children
     ? retainChildSubtrees(existingTarget.children, incoming)
     : incoming;
-  if (!existingTarget) return mergedIncoming;
   return updateSlotViewTreeChildren(existing, directory, mergedIncoming);
 }
 
@@ -154,6 +160,12 @@ export function countContentLines(content: string): number {
     if (content.charCodeAt(i) === 10) count++;
   }
   return content.endsWith('\n') ? count - 1 : count;
+}
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(content: string): number {
+  return utf8Encoder.encode(content).byteLength;
 }
 
 export function formatByteSize(bytes: number): string {

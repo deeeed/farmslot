@@ -16,6 +16,8 @@ import {
   getResourceNativeOwnerId,
   getResourceWorkspaceKey,
 } from '../../../resource-cache.js';
+import { getState } from '../../../state.js';
+import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
@@ -108,7 +110,7 @@ export function renderSessionIdentityBar(host: NativeSessionViewState, session: 
 
 export function renderWorkspacePane(host: NativeSessionViewState, session: NativeSessionInfo) {
   if (!host.workspace || !host.workspaceAllowed) return nothing;
-  const sessionHost = session.executionNodeId === 'local' ? '' : session.executionNodeId;
+  const sessionHost = resolveNativeEditorHost(session.executionNodeId, getState().fleet?.slots);
   const refreshToken = workspaceRefreshToken(host.transcript.events);
   if (host.compact) {
     return html`<div class="compact-workspace-pane">

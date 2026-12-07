@@ -10,6 +10,7 @@ import {
   isLocalEditorHost,
   joinWorkspaceFilePath,
   openEditorUrl,
+  resolveNativeEditorHost,
 } from './editor-links.js';
 
 test('slot-view-model re-exports the shared EDITORS catalog', () => {
@@ -69,6 +70,22 @@ test('isLocalEditorHost treats empty, local, and loopback hosts as local', () =>
   assert.equal(isLocalEditorHost('LOCALHOST'), true);
   assert.equal(isLocalEditorHost('127.0.0.1'), true);
   assert.equal(isLocalEditorHost('macpro'), false);
+});
+
+test('resolveNativeEditorHost maps the local gateway machine to empty host and keeps remote nodes', () => {
+  const slots = [
+    {
+      machine: 'macpro',
+      health: { ssh: 'LOCAL', device: '-', devserver: 'OK', cdp: '-', fixtures: 'OK' },
+    },
+    {
+      machine: 'mini',
+      health: { ssh: 'OK', device: '-', devserver: 'OK', cdp: '-', fixtures: 'OK' },
+    },
+  ];
+  assert.equal(resolveNativeEditorHost('local', slots), '');
+  assert.equal(resolveNativeEditorHost('macpro', slots), '');
+  assert.equal(resolveNativeEditorHost('mini', slots), 'mini');
 });
 
 test('joinWorkspaceFilePath rejects parent traversal and encodeEditorUriPath preserves Windows drives', () => {

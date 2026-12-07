@@ -19,12 +19,16 @@ import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import {
   buildEditorUrl,
   type EditorId,
+  isLocalEditorHost,
   openEditorUrl,
   readPreferredEditor,
   writePreferredEditor,
 } from '../../utils/editor-links.js';
 import { renderChatMarkdown } from '../../utils/markdown.js';
-import { readNativeWorkspaceNavWidth } from '../../utils/ui-preferences-storage.js';
+import {
+  readNativeWorkspaceNavWidth,
+  writeNativeWorkspaceNavWidth,
+} from '../../utils/ui-preferences-storage.js';
 import { ViewStateBindings } from '../../utils/view-state.js';
 import { DiffTestFilterController } from '../shared/diff-test-filter-controller.js';
 import type { FileEntry } from '../workspace/file-tree.js';
@@ -38,6 +42,7 @@ import {
 import {
   createWorkspaceBindings,
   HoverPrefetchScheduler,
+  nextNavWidthForKey,
   type SplitResizeSession,
   startSplitResize,
 } from './native-workspace/workspace-effects.js';
@@ -57,7 +62,7 @@ import {
   renderChangesNav,
   renderFilesNav,
   renderPreviewToolbar,
-  renderQuickFilterBar,
+  renderWorkspaceBody,
   renderWorkspaceHeader,
 } from './native-workspace/workspace-renderers.js';
 import { nativeWorkspaceStyles } from './native-workspace/workspace-styles.js';
@@ -109,6 +114,7 @@ export class NativeWorkspace extends LitElement {
   private liveRefreshTimer?: ReturnType<typeof setTimeout>;
   private copiedTimer?: ReturnType<typeof setTimeout>;
   private stopHighlightListener?: () => void;
+  private expandedDirs?: Set<string>;
 
   readonly reads: WorkspaceReadHandle = new WorkspaceReads(
     this,
@@ -180,9 +186,14 @@ export class NativeWorkspace extends LitElement {
       (changed.has('worker') &&
         JSON.stringify(changed.get('worker')) !== JSON.stringify(this.worker));
     if (scopeChanged) {
+      if (this.liveRefreshTimer !== undefined) {
+        clearTimeout(this.liveRefreshTimer);
+        this.liveRefreshTimer = undefined;
+      }
       this.reads.clear();
       this.prefetchReads?.clear();
       this.prefetchScheduler?.cancel();
+      this.expandedDirs?.clear();
       this.displayChoices.restore();
       this.revision++;
       resetWorkspaceHostData(this, this.cache);
@@ -225,7 +236,10 @@ export class NativeWorkspace extends LitElement {
   }
 
   private refresh(options: { background?: boolean; force?: boolean } = {}) {
-    return refreshWorkspaceTab(this.ioContext(), options);
+    return refreshWorkspaceTab(this.ioContext(), {
+      ...options,
+      expandedDirs: this.expandedDirs ? [...this.expandedDirs] : [],
+    });
   }
 
   /** Opens `path` (relative to the workspace) in the Files tab at `line`, listing its directory. */
@@ -346,6 +360,14 @@ export class NativeWorkspace extends LitElement {
     );
   }
 
+  private handleResizeKeyDown(event: KeyboardEvent) {
+    const next = nextNavWidthForKey(event, this.navWidth ?? 240);
+    if (next === null) return;
+    event.preventDefault();
+    this.navWidth = next;
+    writeNativeWorkspaceNavWidth(next);
+  }
+
   private renderDiff(diff: NativeWorkspaceDiffResult) {
     const review = () =>
       html`<pierre-diff-view .filename=${diff.path} .diff=${diff.diff}></pierre-diff-view>`;
@@ -371,19 +393,82 @@ export class NativeWorkspace extends LitElement {
       : html`<pierre-file-view .path=${source.path} .content=${source.content}></pierre-file-view>`;
   }
 
+  private renderNav(filter: string, changeSplit: ReturnType<NativeWorkspace['changeSplit']>) {
+    if (this.tab === 'files') {
+      return renderFilesNav({
+        directory: this.directory,
+        entries: filterFileTree(this.treeEntries ?? [], filter),
+        gitStatus: buildGitStatusMap(this.changes),
+        selected: this.selected,
+        disableUrlSync: true,
+        expandAll: Boolean(filter.trim()),
+        truncated: this.listing?.truncated,
+        onParentDir: () => {
+          this.directory = this.directory.split('/').slice(0, -1).join('/') || '.';
+          this.treeEntries = [];
+          this.expandedDirs?.clear();
+          this.selected = '';
+          this.source = undefined;
+          this.diff = undefined;
+          void this.refresh();
+        },
+        onSelectFile: (path) => void this.openFile(path, 'source'),
+        onExpandDir: (path) => {
+          (this.expandedDirs ??= new Set()).add(path);
+          void expandWorkspaceDirectory(this.ioContext(), path);
+        },
+        onCollapseDir: (path) => this.expandedDirs?.delete(path),
+        onHoverStart: (path) => this.schedulePrefetch(path, 'source'),
+        onHoverEnd: (path) => this.prefetchScheduler?.cancel(`source:${path}`),
+        onCopyPath: (path) => void this.copyPath(path),
+      });
+    }
+    return renderChangesNav({
+      hasChangesResult: Boolean(this.changes),
+      rows: filterChangedFiles(changeSplit.visible, filter),
+      totalCount: this.changes?.files.length ?? 0,
+      hiddenCount: changeSplit.hiddenCount,
+      repository: this.changes?.repository,
+      truncated: this.changes?.truncated,
+      selected: this.selected,
+      filterQuery: filter,
+      diffStatFor: (path) => {
+        const cached = this.cache?.diffs.peek(path)?.value.diff;
+        return cached ? parseDiffStats(cached) : undefined;
+      },
+      onSelect: (path) => void this.openFile(path, 'diff'),
+      onHoverStart: (path) => this.schedulePrefetch(path, 'diff'),
+      onHoverEnd: (path) => this.prefetchScheduler?.cancel(`diff:${path}`),
+    });
+  }
+
   render() {
     const changeSplit = this.changeSplit();
     const filter = this.filterQuery ?? '';
+    const isRemoteHost = !isLocalEditorHost(this.sessionHost);
+    const editorTarget = this.selected
+      ? `${this.selected}${this.line > 0 ? `:${this.line}` : ''}`
+      : this.sessionCwd || 'workspace';
+    const previewContent = this.source
+      ? this.renderSource(this.source)
+      : this.diff
+        ? this.diff.diff
+          ? this.renderDiff(this.diff)
+          : html`<p class="empty">No changes against HEAD for this file.</p>`
+        : html`<p class="empty">
+            ${this.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
+          </p>`;
     return html`
       ${renderWorkspaceHeader({
         tab: this.tab,
         changeCount: this.changes?.files.length ?? 0,
         hasReadError: Boolean(this.reads.error),
         canOpenEditor: Boolean(this.sessionCwd),
+        isRemoteHost,
         editor: this.editor ?? 'cursor',
-        editorTargetTitle: this.selected
-          ? `Open ${this.selected}${this.line > 0 ? `:${this.line}` : ''} in editor`
-          : `Open ${this.sessionCwd || 'workspace'} in editor`,
+        editorTargetTitle: isRemoteHost
+          ? `Open ${editorTarget} via SSH remote (${this.sessionHost})`
+          : `Open ${editorTarget} in editor`,
         testFilterControls:
           this.tab === 'changes' ? this.testFilter.renderControls(changeSplit.summary) : nothing,
         onSwitchTab: (tab) => this.switchTab(tab),
@@ -399,96 +484,33 @@ export class NativeWorkspace extends LitElement {
         ? html`<p class="ws-scope" role="status">${this.reads.status}</p>`
         : nothing}
       ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
-      <div class="body">
-        <nav
-          class="tree-pane ${this.sidebarCollapsed ? 'collapsed' : ''}"
-          style="width: ${this.navWidth ?? 240}px"
-          aria-label=${this.tab === 'files' ? 'Workspace files' : 'Changed files'}
-        >
-          ${renderQuickFilterBar(
-            filter,
-            (value) => (this.filterQuery = value),
-            () => (this.filterQuery = ''),
-          )}
-          <div class="nav-scroll">
-            ${this.tab === 'files'
-              ? renderFilesNav({
-                  directory: this.directory,
-                  entries: filterFileTree(this.treeEntries ?? [], filter),
-                  gitStatus: buildGitStatusMap(this.changes),
-                  selected: this.selected,
-                  disableUrlSync: Boolean(this.disableUrlSync),
-                  expandAll: Boolean(filter.trim()),
-                  truncated: this.listing?.truncated,
-                  onParentDir: () => {
-                    this.directory = this.directory.split('/').slice(0, -1).join('/') || '.';
-                    this.treeEntries = [];
-                    this.selected = '';
-                    this.source = undefined;
-                    this.diff = undefined;
-                    void this.refresh();
-                  },
-                  onSelectFile: (path) => void this.openFile(path, 'source'),
-                  onExpandDir: (path) =>
-                    void expandWorkspaceDirectory(this.ioContext(), path, this.revision),
-                  onHoverStart: (path) => this.schedulePrefetch(path, 'source'),
-                  onHoverEnd: (path) => this.prefetchScheduler?.cancel(`source:${path}`),
-                  onCopyPath: (path) => void this.copyPath(path),
-                })
-              : renderChangesNav({
-                  hasChangesResult: Boolean(this.changes),
-                  rows: filterChangedFiles(changeSplit.visible, filter),
-                  totalCount: this.changes?.files.length ?? 0,
-                  hiddenCount: changeSplit.hiddenCount,
-                  repository: this.changes?.repository,
-                  truncated: this.changes?.truncated,
-                  selected: this.selected,
-                  filterQuery: filter,
-                  diffStatFor: (path) => {
-                    const cached = this.cache?.diffs.peek(path)?.value.diff;
-                    return cached ? parseDiffStats(cached) : undefined;
-                  },
-                  onSelect: (path) => void this.openFile(path, 'diff'),
-                  onHoverStart: (path) => this.schedulePrefetch(path, 'diff'),
-                  onHoverEnd: (path) => this.prefetchScheduler?.cancel(`diff:${path}`),
-                })}
-          </div>
-        </nav>
-        <div
-          class="split-handle ${this.resizing ? 'active' : ''} ${this.sidebarCollapsed
-            ? 'collapsed'
-            : ''}"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize workspace sidebar"
-          @mousedown=${(e: MouseEvent) => this.startResize(e)}
-        ></div>
-        <section class="viewer" aria-label="File preview">
-          ${renderPreviewToolbar({
-            selected: this.selected,
-            display: this.display,
-            line: this.line,
-            markdownView: this.markdownView,
-            sidebarCollapsed: Boolean(this.sidebarCollapsed),
-            copiedPath: Boolean(this.copiedPath),
-            sourceContent: this.source?.content,
-            diffStat: this.diff?.diff ? parseDiffStats(this.diff.diff) : undefined,
-            onToggleSidebar: () => (this.sidebarCollapsed = !this.sidebarCollapsed),
-            onCopyPath: () => void this.copyPath(),
-            onSelectDisplay: (display) => void this.openFile(this.selected, display),
-            onSelectMarkdownView: (mode) => (this.markdownView = mode),
-          })}
-          ${this.source
-            ? this.renderSource(this.source)
-            : this.diff
-              ? this.diff.diff
-                ? this.renderDiff(this.diff)
-                : html`<p class="empty">No changes against HEAD for this file.</p>`
-              : html`<p class="empty">
-                  ${this.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
-                </p>`}
-        </section>
-      </div>
+      ${renderWorkspaceBody({
+        tab: this.tab,
+        sidebarCollapsed: Boolean(this.sidebarCollapsed),
+        navWidth: this.navWidth ?? 240,
+        resizing: Boolean(this.resizing),
+        filterQuery: filter,
+        navContent: this.renderNav(filter, changeSplit),
+        previewToolbar: renderPreviewToolbar({
+          selected: this.selected,
+          display: this.display,
+          line: this.line,
+          markdownView: this.markdownView,
+          sidebarCollapsed: Boolean(this.sidebarCollapsed),
+          copiedPath: Boolean(this.copiedPath),
+          sourceContent: this.source?.content,
+          diffStat: this.diff?.diff ? parseDiffStats(this.diff.diff) : undefined,
+          onToggleSidebar: () => (this.sidebarCollapsed = !this.sidebarCollapsed),
+          onCopyPath: () => void this.copyPath(),
+          onSelectDisplay: (display) => void this.openFile(this.selected, display),
+          onSelectMarkdownView: (mode) => (this.markdownView = mode),
+        }),
+        previewContent,
+        onFilterInput: (value) => (this.filterQuery = value),
+        onFilterClear: () => (this.filterQuery = ''),
+        onResizeStart: (e) => this.startResize(e),
+        onResizeKeyDown: (e) => this.handleResizeKeyDown(e),
+      })}
     `;
   }
 }

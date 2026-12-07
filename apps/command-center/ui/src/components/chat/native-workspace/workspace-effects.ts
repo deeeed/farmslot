@@ -119,6 +119,15 @@ export function startSplitResize(
   return { cancel: cleanup };
 }
 
+export function nextNavWidthForKey(event: KeyboardEvent, currentWidth: number): number | null {
+  const step = event.shiftKey ? 40 : 16;
+  if (event.key === 'ArrowLeft') return clampNativeWorkspaceNavWidth(currentWidth - step);
+  if (event.key === 'ArrowRight') return clampNativeWorkspaceNavWidth(currentWidth + step);
+  if (event.key === 'Home') return 150;
+  if (event.key === 'End') return 460;
+  return null;
+}
+
 /** Debounced hover prefetch scheduler; cancels immediately on pointer leave or disconnect. */
 export class HoverPrefetchScheduler {
   private timer?: ReturnType<typeof setTimeout>;

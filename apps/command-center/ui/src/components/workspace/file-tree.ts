@@ -8,6 +8,8 @@ import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
+import { renderFileTreeEntryIcon } from './file-tree-icons.js';
+
 export interface FileEntry {
   name: string;
   type: 'file' | 'directory';
@@ -22,55 +24,6 @@ type GitChangeStatus = 'M' | 'A' | 'D' | '?' | 'R';
 const gitStatusColor = sharedGitStatusColor;
 const TREE_OPEN_FIELD = viewListField('treeOpen');
 
-function fileIconColor(name: string): string {
-  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '';
-  if (ext === 'ts' || ext === 'tsx' || ext === 'mts' || ext === 'cts') return '#60a5fa';
-  if (ext === 'js' || ext === 'jsx' || ext === 'mjs' || ext === 'cjs') return '#facc15';
-  if (ext === 'json' || ext === 'yaml' || ext === 'yml' || ext === 'toml') return '#c084fc';
-  if (ext === 'md' || ext === 'mdx') return '#38bdf8';
-  if (ext === 'css' || ext === 'scss') return '#f472b6';
-  if (ext === 'sh' || ext === 'bash' || ext === 'zsh') return '#4ade80';
-  return '#7a8299';
-}
-
-function renderEntryIcon(isDir: boolean, expanded: boolean, name: string) {
-  if (isDir) {
-    return html`<svg
-      class="entry-icon dir-icon"
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      aria-hidden="true"
-    >
-      ${expanded
-        ? html`<path
-            fill="currentColor"
-            d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.1c.4 0 .78.16 1.06.44L8.2 3.5H13A1.5 1.5 0 0 1 14.5 5v1h-11L2 11.5v-8Zm.9 3.5h12.2l-1.4 5.8a1 1 0 0 1-.97.7H2.5a1 1 0 0 1-.97-1.24L2.4 7Z"
-          />`
-        : html`<path
-            fill="currentColor"
-            d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.1c.4 0 .78.16 1.06.44L8.2 3.5H13A1.5 1.5 0 0 1 14.5 5v7.5A1.5 1.5 0 0 1 13 14H3a1.5 1.5 0 0 1-1.5-1.5v-9Z"
-          />`}
-    </svg>`;
-  }
-  return html`<svg
-    class="entry-icon file-icon"
-    style="color:${fileIconColor(name)}"
-    viewBox="0 0 16 16"
-    width="13"
-    height="13"
-    aria-hidden="true"
-  >
-    <path
-      fill="none"
-      stroke="currentColor"
-      stroke-width="1.3"
-      stroke-linejoin="round"
-      d="M4 2h5.2L12.5 5.3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Zm5 0v3.5h3.5"
-    />
-  </svg>`;
-}
-
 @customElement('file-tree')
 export class FileTree extends LitElement {
   @property({ attribute: false }) entries: FileEntry[] = [];
@@ -83,6 +36,7 @@ export class FileTree extends LitElement {
   @property({ type: Boolean }) expandAll = false;
   @property({ type: Boolean }) readOnly = false;
   @state() private _ctxMenu: { x: number; y: number; entry: FileEntry } | null = null;
+  private _requestedExpandPaths = new Set<string>();
 
   private readonly displayChoices = new ViewStateBindings(this, [
     viewBinding(
@@ -231,6 +185,29 @@ export class FileTree extends LitElement {
     if (changed.has('selectedPath') && this.selectedPath) {
       this._revealPath(this.selectedPath);
     }
+    if (changed.has('entries') || changed.has('expandedPaths')) {
+      this._requestMissingExpandedChildren(this.entries);
+    }
+  }
+
+  /** Emits `dir-expand` for URL-restored or revealed folders whose children have not been fetched yet. */
+  private _requestMissingExpandedChildren(entries: readonly FileEntry[]) {
+    for (const entry of entries) {
+      if (entry.type !== 'directory' || !this.expandedPaths.has(entry.path)) continue;
+      if (entry.children !== undefined) {
+        this._requestedExpandPaths.delete(entry.path);
+        this._requestMissingExpandedChildren(entry.children);
+      } else if (!this._requestedExpandPaths.has(entry.path)) {
+        this._requestedExpandPaths.add(entry.path);
+        this.dispatchEvent(
+          new CustomEvent('dir-expand', {
+            detail: { path: entry.path },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      }
+    }
   }
 
   /** Expand all ancestor directories so the given path is visible in the tree */
@@ -255,14 +232,15 @@ export class FileTree extends LitElement {
     const next = new Set(this.expandedPaths);
     if (next.has(path)) {
       next.delete(path);
+      this._requestedExpandPaths.delete(path);
+      this.dispatchEvent(
+        new CustomEvent('dir-collapse', { detail: { path }, bubbles: true, composed: true }),
+      );
     } else {
       next.add(path);
+      this._requestedExpandPaths.add(path);
       this.dispatchEvent(
-        new CustomEvent('dir-expand', {
-          detail: { path },
-          bubbles: true,
-          composed: true,
-        }),
+        new CustomEvent('dir-expand', { detail: { path }, bubbles: true, composed: true }),
       );
     }
     this.expandedPaths = next;
@@ -394,7 +372,7 @@ export class FileTree extends LitElement {
           @contextmenu=${(e: MouseEvent) => this._showCtxMenu(e, entry)}
         >
           <span class="indicator">${isDir ? (expanded ? '\u25BE' : '\u25B8') : ''}</span>
-          ${renderEntryIcon(isDir, expanded, entry.name)}
+          ${renderFileTreeEntryIcon(isDir, expanded, entry.name)}
           <span class="name ${isDir ? 'dir' : 'file'}" style="${this._gitColor(entry)}"
             >${entry.name}</span
           >

@@ -134,6 +134,50 @@ test('workspace-tree overlays git status, merges lazy children, and filters tree
   assert.deepEqual(changesFiltered, [{ path: 'src/adapters/surface.ts' }]);
 });
 
+test('LruCache enforces character-weight budgets in addition to entry count', () => {
+  const cache = new LruCache<string>(10, 10, (value) => value.length);
+  cache.set('a', '12345', 1);
+  cache.set('b', '67890', 2);
+  assert.equal(cache.size, 2);
+  assert.equal(cache.weight, 10);
+
+  // Adding 4 more chars evicts oldest ('a') to stay within 10-char budget.
+  cache.set('c', 'abcd', 3);
+  assert.equal(cache.peek('a'), undefined);
+  assert.equal(cache.peek('b')?.value, '67890');
+  assert.equal(cache.peek('c')?.value, 'abcd');
+  assert.equal(cache.weight, 9);
+
+  // An oversized single value is not retained.
+  cache.set('huge', 'x'.repeat(20), 4);
+  assert.equal(cache.peek('huge'), undefined);
+});
+
+test('mergeTreeChildren preserves expanded subfolders for non-dot roots and ignores unknown targets', () => {
+  const subRoot = toFileEntries([
+    { path: 'src/foo/sub', name: 'sub', directory: true },
+    { path: 'src/foo/a.ts', name: 'a.ts', directory: false },
+  ]);
+  const withSub = mergeTreeChildren(
+    subRoot,
+    'src/foo/sub',
+    toFileEntries([{ path: 'src/foo/sub/deep.ts', name: 'deep.ts', directory: false }]),
+    false,
+  );
+  // Refreshing non-dot root 'src/foo' with isRoot=true keeps expanded 'src/foo/sub' children.
+  const refreshed = mergeTreeChildren(withSub, 'src/foo', subRoot, true);
+  assert.equal(refreshed[0]?.children?.[0]?.path, 'src/foo/sub/deep.ts');
+
+  // Late expansion for an absent folder returns existing tree unchanged.
+  const afterStale = mergeTreeChildren(
+    refreshed,
+    'other/dir',
+    toFileEntries([{ path: 'other/dir/x.ts', name: 'x.ts', directory: false }]),
+    false,
+  );
+  assert.equal(afterStale, refreshed);
+});
+
 test('workspace-tree metadata helpers format paths, diff stats, lines, and sizes', () => {
   assert.deepEqual(splitFilePath('src/adapters/surface.ts'), {
     dir: 'src/adapters/',

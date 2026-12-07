@@ -228,6 +228,9 @@ test('hover prefetch deduplicates concurrent reads and warms the cache for insta
   cache.ensureScope('s1\u001flocal\u001f');
   let calls = 0;
   let resolveRead: (value: { path: string; content: string }) => void = () => undefined;
+  const deferred = new Promise<{ path: string; content: string }>((resolve) => {
+    resolveRead = resolve;
+  });
   const reads = {
     clear() {},
     releaseMethods() {},
@@ -237,9 +240,7 @@ test('hover prefetch deduplicates concurrent reads and warms the cache for insta
     retry: async () => undefined,
     read: <T>() => {
       calls++;
-      return new Promise<T>((resolve) => {
-        resolveRead = resolve as unknown as (value: { path: string; content: string }) => void;
-      });
+      return deferred as Promise<T>;
     },
   };
   const params = {
@@ -261,4 +262,40 @@ test('hover prefetch deduplicates concurrent reads and warms the cache for insta
   assert.equal(cache.reads.peek('src/fast.ts')?.value.content, 'export const fast = true;');
   await prefetchWorkspaceEntry(params);
   assert.equal(calls, 1, 'fresh cache hit skips subsequent hover prefetch');
+});
+
+test('folder expansion survives a concurrent file open revision bump', async () => {
+  const { expandWorkspaceDirectory } = await import('./native-workspace/workspace-io.js');
+  let resolveDir: (value: {
+    entries: Array<{ path: string; name: string; directory: boolean }>;
+    truncated: boolean;
+  }) => void = () => undefined;
+  const view = makeWorkspace((method, params) => {
+    if (method === 'native.session.workspace.list') {
+      return new Promise((resolve) => {
+        resolveDir = resolve;
+      });
+    }
+    return Promise.resolve({ path: (params as { path: string }).path, content: 'hello' });
+  });
+  Object.assign(view, {
+    tab: 'files',
+    directory: '.',
+    treeEntries: [{ name: 'src', path: 'src', type: 'directory' }],
+  });
+
+  const expanding = expandWorkspaceDirectory(Reflect.get(view, 'ioContext').call(view), 'src');
+  // Opening a file bumps revision while directory expansion is still in flight.
+  await view.openFile('README.md', 'source');
+  resolveDir({
+    entries: [{ path: 'src/app.ts', name: 'app.ts', directory: false }],
+    truncated: false,
+  });
+  await expanding;
+
+  const entries = Reflect.get(view, 'treeEntries') as Array<{
+    path: string;
+    children?: Array<{ path: string }>;
+  }>;
+  assert.equal(entries[0]?.children?.[0]?.path, 'src/app.ts');
 });

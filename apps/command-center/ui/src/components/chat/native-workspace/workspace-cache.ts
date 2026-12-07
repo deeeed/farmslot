@@ -9,21 +9,33 @@ import type {
 
 export const DEFAULT_SWR_TTL_MS = 5_000;
 export const HOVER_PREFETCH_DELAY_MS = 80;
+export const MAX_READ_CACHE_CHARS = 4_000_000;
+export const MAX_DIFF_CACHE_CHARS = 2_000_000;
 
 export interface CacheEntry<T> {
   value: T;
   storedAt: number;
   invalidated: boolean;
+  weight: number;
 }
 
-/** Bounded in-memory LRU cache supporting stale-while-revalidate invalidation. */
+/** Bounded in-memory LRU cache supporting entry-count and byte/character-weight caps plus SWR. */
 export class LruCache<T> {
   private readonly store = new Map<string, CacheEntry<T>>();
+  private totalWeight = 0;
 
-  constructor(private readonly maxEntries: number) {}
+  constructor(
+    private readonly maxEntries: number,
+    private readonly maxWeight = Number.POSITIVE_INFINITY,
+    private readonly measure: (value: T) => number = () => 1,
+  ) {}
 
   get size(): number {
     return this.store.size;
+  }
+
+  get weight(): number {
+    return this.totalWeight;
   }
 
   peek(key: string): CacheEntry<T> | undefined {
@@ -33,25 +45,38 @@ export class LruCache<T> {
   get(key: string): CacheEntry<T> | undefined {
     const entry = this.store.get(key);
     if (!entry) return undefined;
-    // Refresh recency for LRU order.
     this.store.delete(key);
     this.store.set(key, entry);
     return entry;
   }
 
   set(key: string, value: T, now = Date.now()): CacheEntry<T> {
-    if (this.store.has(key)) this.store.delete(key);
-    const entry: CacheEntry<T> = { value, storedAt: now, invalidated: false };
+    const prev = this.store.get(key);
+    if (prev) {
+      this.totalWeight -= prev.weight;
+      this.store.delete(key);
+    }
+    const weight = Math.max(0, this.measure(value));
+    const entry: CacheEntry<T> = { value, storedAt: now, invalidated: false, weight };
+    if (weight > this.maxWeight) {
+      return entry;
+    }
     this.store.set(key, entry);
-    while (this.store.size > this.maxEntries) {
-      const oldest = this.store.keys().next().value;
-      if (oldest === undefined) break;
-      this.store.delete(oldest);
+    this.totalWeight += weight;
+    while (this.store.size > this.maxEntries || this.totalWeight > this.maxWeight) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.store.get(oldestKey);
+      this.store.delete(oldestKey);
+      if (oldest) this.totalWeight -= oldest.weight;
     }
     return entry;
   }
 
   delete(key: string): boolean {
+    const prev = this.store.get(key);
+    if (!prev) return false;
+    this.totalWeight -= prev.weight;
     return this.store.delete(key);
   }
 
@@ -64,6 +89,7 @@ export class LruCache<T> {
 
   clear(): void {
     this.store.clear();
+    this.totalWeight = 0;
   }
 }
 
@@ -90,9 +116,17 @@ export function nativeWorkspaceScopeKey(
  * Scoped to `(sessionId, executionNodeId, worker)` so switching sessions never leaks stale files.
  */
 export class NativeWorkspaceCache {
-  readonly reads = new LruCache<NativeWorkspaceReadResult>(60);
+  readonly reads = new LruCache<NativeWorkspaceReadResult>(
+    60,
+    MAX_READ_CACHE_CHARS,
+    (value) => value.content.length,
+  );
   readonly lists = new LruCache<NativeWorkspaceListResult>(40);
-  readonly diffs = new LruCache<NativeWorkspaceDiffResult>(40);
+  readonly diffs = new LruCache<NativeWorkspaceDiffResult>(
+    40,
+    MAX_DIFF_CACHE_CHARS,
+    (value) => value.diff.length,
+  );
   changes?: CacheEntry<NativeWorkspaceChangesResult>;
 
   private scope = '';
@@ -109,7 +143,7 @@ export class NativeWorkspaceCache {
     value: NativeWorkspaceChangesResult,
     now = Date.now(),
   ): CacheEntry<NativeWorkspaceChangesResult> {
-    this.changes = { value, storedAt: now, invalidated: false };
+    this.changes = { value, storedAt: now, invalidated: false, weight: value.files.length };
     return this.changes;
   }
 

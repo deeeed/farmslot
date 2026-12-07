@@ -119,19 +119,20 @@ export async function openWorkspacePath(
 export async function expandWorkspaceDirectory(
   ctx: WorkspaceIoContext,
   dirPath: string,
-  revision: number,
 ): Promise<void> {
+  const isRoot = dirPath === ctx.host.directory;
   const hit = ctx.cache.lists.get(dirPath);
   if (hit) {
     ctx.host.treeEntries = mergeTreeChildren(
       ctx.host.treeEntries ?? [],
       dirPath,
       toFileEntries(hit.value.entries),
+      isRoot,
     );
     if (isCacheEntryFresh(hit)) return;
   }
   try {
-    await fetchWorkspaceDirectory(ctx, dirPath, revision);
+    await fetchWorkspaceDirectory(ctx, dirPath);
   } catch (error) {
     if (!isSilentWorkspaceError(error)) ctx.host.error = (error as Error).message;
   }
@@ -149,26 +150,32 @@ export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeW
 export async function fetchWorkspaceDirectory(
   ctx: WorkspaceIoContext,
   dirPath: string,
-  revision: number,
+  revision?: number,
 ): Promise<void> {
+  const isActive = () =>
+    revision === undefined
+      ? ctx.currentScope() === ctx.scopeKey
+      : ctx.isCurrentRevision(revision) && ctx.currentScope() === ctx.scopeKey;
   const apply = (incoming: NativeWorkspaceListResult) => {
+    if (ctx.currentScope() !== ctx.scopeKey) return;
     ctx.cache.lists.set(dirPath, incoming);
-    if (dirPath === ctx.host.directory) ctx.host.listing = incoming;
+    if (!isActive()) return;
+    const isRoot = dirPath === ctx.host.directory;
+    if (isRoot) ctx.host.listing = incoming;
     ctx.host.treeEntries = mergeTreeChildren(
       ctx.host.treeEntries ?? [],
       dirPath,
       toFileEntries(incoming.entries),
+      isRoot,
     );
     ctx.host.error = '';
   };
   const result = await ctx.reads.read<NativeWorkspaceListResult>(
     Methods.NATIVE_SESSION_WORKSPACE_LIST,
     workspaceParams(ctx.target, { path: dirPath }),
-    (incoming) => {
-      if (ctx.isCurrentRevision(revision)) apply(incoming);
-    },
+    apply,
   );
-  if (ctx.isCurrentRevision(revision)) apply(result);
+  apply(result);
 }
 
 export async function loadWorkspaceFile(
@@ -248,13 +255,49 @@ export async function loadWorkspaceFile(
   }
 }
 
+async function refreshFilesTab(
+  ctx: WorkspaceIoContext,
+  revision: number,
+  options: { background: boolean; force: boolean; expandedDirs: readonly string[] },
+): Promise<void> {
+  await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision);
+  if (
+    ctx.host.directory === '.' &&
+    ctx.prefetchReads &&
+    (!ctx.host.changes || options.background || options.force)
+  ) {
+    void prefetchWorkspaceChanges(ctx);
+  }
+  if (!options.background && !options.force) return;
+  for (const dir of options.expandedDirs.slice(0, 10)) {
+    if (dir !== ctx.host.directory) void expandWorkspaceDirectory(ctx, dir);
+  }
+}
+
+async function refreshChangesTab(ctx: WorkspaceIoContext, revision: number): Promise<void> {
+  const apply = (incoming: NativeWorkspaceChangesResult) => {
+    ctx.cache.setChanges(incoming);
+    ctx.host.changes = incoming;
+    ctx.host.error = '';
+  };
+  const result = await ctx.reads.read<NativeWorkspaceChangesResult>(
+    Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
+    workspaceParams(ctx.target),
+    (incoming) => {
+      if (ctx.isCurrentRevision(revision)) apply(incoming);
+    },
+  );
+  if (ctx.isCurrentRevision(revision)) apply(result);
+}
+
 export async function refreshWorkspaceTab(
   ctx: WorkspaceIoContext,
-  options: { background?: boolean; force?: boolean } = {},
+  options: { background?: boolean; force?: boolean; expandedDirs?: readonly string[] } = {},
 ): Promise<void> {
-  const { background = false, force = false } = options;
+  const { background = false, force = false, expandedDirs = [] } = options;
   if (force) ctx.cache.invalidateForLiveEdit();
   if (!background) ctx.reads.clear();
+  const userLoadingBeforeRefresh = background && ctx.host.loading;
   const revision = ctx.nextRevision();
   const cachedHit = applyCachedTabSnapshot(ctx);
   if (!background && !force && cachedHit === 'fresh') {
@@ -275,25 +318,9 @@ export async function refreshWorkspaceTab(
   let restoreSelected = false;
   try {
     if (ctx.host.tab === 'files') {
-      await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision);
-      if (ctx.host.directory === '.' && ctx.prefetchReads && !ctx.host.changes) {
-        void prefetchWorkspaceChanges(ctx);
-      }
+      await refreshFilesTab(ctx, revision, { background, force, expandedDirs });
     } else {
-      const apply = (incoming: NativeWorkspaceChangesResult) => {
-        ctx.cache.setChanges(incoming);
-        ctx.host.changes = incoming;
-        ctx.host.error = '';
-      };
-      const result = await ctx.reads.read<NativeWorkspaceChangesResult>(
-        Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
-        workspaceParams(ctx.target),
-        (incoming) => {
-          if (ctx.isCurrentRevision(revision)) apply(incoming);
-        },
-      );
-      if (!ctx.isCurrentRevision(revision)) return;
-      apply(result);
+      await refreshChangesTab(ctx, revision);
     }
     restoreSelected = true;
   } catch (error) {
@@ -303,7 +330,12 @@ export async function refreshWorkspaceTab(
   } finally {
     if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
   }
-  if (restoreSelected && ctx.isCurrentRevision(revision) && ctx.host.selected) {
+  if (
+    restoreSelected &&
+    !userLoadingBeforeRefresh &&
+    ctx.isCurrentRevision(revision) &&
+    ctx.host.selected
+  ) {
     await loadWorkspaceFile(ctx, {
       path: ctx.host.selected,
       display: ctx.host.display,
@@ -323,6 +355,7 @@ function applyCachedTabSnapshot(ctx: WorkspaceIoContext): 'fresh' | 'stale' | 'm
       ctx.host.treeEntries ?? [],
       ctx.host.directory,
       toFileEntries(hit.value.entries),
+      true,
     );
     return isCacheEntryFresh(hit) ? 'fresh' : 'stale';
   }
@@ -344,7 +377,7 @@ export async function prefetchWorkspaceEntry(params: {
   const { reads, cache, target, path, display, scopeKey, currentScope } = params;
   const existing = display === 'source' ? cache.reads.peek(path) : cache.diffs.peek(path);
   if (isCacheEntryFresh(existing)) return;
-  const flightKey = `${display}:${path}`;
+  const flightKey = `${scopeKey}\u001f${display}:${path}`;
   if (!cache.beginInFlight(flightKey)) return;
   const method =
     display === 'source'
@@ -365,7 +398,7 @@ export async function prefetchWorkspaceEntry(params: {
     }
   } finally {
     reads.drop?.(method, reqParams);
-    cache.endInFlight(flightKey);
+    if (currentScope() === scopeKey) cache.endInFlight(flightKey);
   }
 }
 
@@ -376,8 +409,9 @@ async function prefetchWorkspaceChanges(ctx: WorkspaceIoContext): Promise<void> 
     if (ctx.cache.changes) ctx.host.changes = ctx.cache.changes.value;
     return;
   }
-  if (!ctx.cache.beginInFlight('changes')) return;
   const scopeKey = ctx.scopeKey;
+  const flightKey = `${scopeKey}\u001fchanges`;
+  if (!ctx.cache.beginInFlight(flightKey)) return;
   const reqParams = workspaceParams(ctx.target);
   try {
     const result = await reads.read<NativeWorkspaceChangesResult>(
@@ -395,6 +429,6 @@ async function prefetchWorkspaceChanges(ctx: WorkspaceIoContext): Promise<void> 
     }
   } finally {
     reads.drop?.(Methods.NATIVE_SESSION_WORKSPACE_CHANGES, reqParams);
-    ctx.cache.endInFlight('changes');
+    if (ctx.currentScope() === scopeKey) ctx.cache.endInFlight(flightKey);
   }
 }

@@ -132,7 +132,7 @@ export const nativeWorkspaceStyles = css`
     display: flex;
     flex-direction: column;
     min-width: 140px;
-    max-width: 65%;
+    max-width: min(460px, 48%);
     flex-shrink: 0;
     background: ${unsafeCSS(colors.bgSurface)};
     border-right: 1px solid #1e1e36;
@@ -266,8 +266,10 @@ export const nativeWorkspaceStyles = css`
     transition: background 0.15s;
   }
   .split-handle:hover,
+  .split-handle:focus-visible,
   .split-handle.active {
     background: ${unsafeCSS(colors.accent)};
+    outline: none;
   }
   .split-handle.collapsed {
     display: none;
@@ -373,6 +375,7 @@ export const nativeWorkspaceStyles = css`
   @media (max-width: 700px) {
     .tree-pane {
       min-width: 110px;
+      max-width: 40%;
     }
   }
 `;

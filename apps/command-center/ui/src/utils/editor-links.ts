@@ -1,3 +1,6 @@
+import type { SlotStatus } from '@farmslot/protocol';
+
+import { resolveLocalGatewayMachine } from './local-gateway-machine.js';
 import {
   EDITOR_PREF_KEY,
   PREFERRED_EDITORS,
@@ -31,6 +34,21 @@ export function getEditorOption(id: EditorId): EditorOption {
 export function isLocalEditorHost(host?: string): boolean {
   const trimmed = host?.trim().toLowerCase() ?? '';
   return !trimmed || LOCAL_HOSTS.has(trimmed);
+}
+
+/**
+ * Resolves the SSH remote host for a native execution node, returning `''` when the node is the
+ * local gateway machine. For remote nodes, falls back to the node ID (matching SSH config aliases).
+ */
+export function resolveNativeEditorHost(
+  executionNodeId: string,
+  fleetSlots?: readonly Pick<SlotStatus, 'machine' | 'health'>[],
+): string {
+  const trimmed = executionNodeId.trim();
+  if (isLocalEditorHost(trimmed)) return '';
+  const localMachine = resolveLocalGatewayMachine(fleetSlots);
+  if (localMachine && localMachine.toLowerCase() === trimmed.toLowerCase()) return '';
+  return trimmed;
 }
 
 /** Joins a workspace root with an optional workspace-relative file path without escaping `cwd`. */

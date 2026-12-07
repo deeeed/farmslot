@@ -12,6 +12,7 @@ import {
   type NativeGitStatus,
   normalizeGitStatus,
   splitFilePath,
+  utf8ByteLength,
 } from './workspace-tree.js';
 
 export interface WorkspaceHeaderContext {
@@ -19,6 +20,7 @@ export interface WorkspaceHeaderContext {
   changeCount: number;
   hasReadError: boolean;
   canOpenEditor: boolean;
+  isRemoteHost: boolean;
   editor: EditorId;
   editorTargetTitle: string;
   testFilterControls: unknown;
@@ -72,7 +74,7 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
               title=${ctx.editorTargetTitle}
               @click=${ctx.onOpenEditor}
             >
-              Open in ${activeEditor.label}
+              Open in ${activeEditor.label}${ctx.isRemoteHost ? ' (SSH)' : ''}
             </button>
             <div class="ws-segmented" role="group" aria-label="Preferred editor">
               ${EDITORS.map(
@@ -209,6 +211,7 @@ export interface FilesNavContext {
   onParentDir: () => void;
   onSelectFile: (path: string) => void;
   onExpandDir: (path: string) => void;
+  onCollapseDir: (path: string) => void;
   onHoverStart: (path: string) => void;
   onHoverEnd: (path: string) => void;
   onCopyPath: (path: string) => void;
@@ -230,6 +233,8 @@ export function renderFilesNav(ctx: FilesNavContext) {
       .readOnly=${true}
       @file-select=${(event: CustomEvent<{ path: string }>) => ctx.onSelectFile(event.detail.path)}
       @dir-expand=${(event: CustomEvent<{ path: string }>) => ctx.onExpandDir(event.detail.path)}
+      @dir-collapse=${(event: CustomEvent<{ path: string }>) =>
+        ctx.onCollapseDir(event.detail.path)}
       @file-hover=${(event: CustomEvent<{ path: string }>) => ctx.onHoverStart(event.detail.path)}
       @file-hover-end=${(event: CustomEvent<{ path: string }>) => ctx.onHoverEnd(event.detail.path)}
       @tree-action=${(event: CustomEvent<{ action: string; path: string }>) => {
@@ -238,6 +243,51 @@ export function renderFilesNav(ctx: FilesNavContext) {
     ></file-tree>
     ${ctx.truncated ? html`<p class="ws-scope">First 500 entries shown.</p>` : nothing}
   `;
+}
+
+export interface WorkspaceBodyContext {
+  tab: 'files' | 'changes';
+  sidebarCollapsed: boolean;
+  navWidth: number;
+  resizing: boolean;
+  filterQuery: string;
+  navContent: unknown;
+  previewToolbar: unknown;
+  previewContent: unknown;
+  onFilterInput: (value: string) => void;
+  onFilterClear: () => void;
+  onResizeStart: (event: MouseEvent) => void;
+  onResizeKeyDown: (event: KeyboardEvent) => void;
+}
+
+export function renderWorkspaceBody(ctx: WorkspaceBodyContext) {
+  return html`<div class="body">
+    <nav
+      class="tree-pane ${ctx.sidebarCollapsed ? 'collapsed' : ''}"
+      style="width: ${ctx.navWidth}px"
+      aria-label=${ctx.tab === 'files' ? 'Workspace files' : 'Changed files'}
+    >
+      ${renderQuickFilterBar(ctx.filterQuery, ctx.onFilterInput, ctx.onFilterClear)}
+      <div class="nav-scroll">${ctx.navContent}</div>
+    </nav>
+    <div
+      class="split-handle ${ctx.resizing ? 'active' : ''} ${ctx.sidebarCollapsed
+        ? 'collapsed'
+        : ''}"
+      role="separator"
+      tabindex=${ctx.sidebarCollapsed ? -1 : 0}
+      aria-orientation="vertical"
+      aria-label="Resize workspace sidebar"
+      aria-valuemin="150"
+      aria-valuemax="460"
+      aria-valuenow=${ctx.navWidth}
+      @mousedown=${ctx.onResizeStart}
+      @keydown=${ctx.onResizeKeyDown}
+    ></div>
+    <section class="viewer" aria-label="File preview">
+      ${ctx.previewToolbar}${ctx.previewContent}
+    </section>
+  </div>`;
 }
 
 export interface PreviewToolbarContext {
@@ -261,7 +311,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
     ctx.display === 'source' && isMarkdownPath(ctx.selected) && ctx.line <= 0;
   const sourceMeta =
     ctx.display === 'source' && ctx.sourceContent !== undefined
-      ? `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(ctx.sourceContent.length)}`
+      ? `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`
       : '';
   return html`<div class="preview-bar">
     <button
