@@ -8,14 +8,18 @@ import {
   type SlotReleaseManualResult,
   type SlotStatus,
 } from '@farmslot/protocol';
+import {
+  DEFAULT_REVIEW_DISPATCH_CATALOG,
+  ReviewDispatchViewModel,
+} from '@farmslot/review-dispatch';
+
+import '../shared/review-dispatch-picker.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 
 import { nativeSessionHrefForReservation } from './slot-manual-session-ui.js';
-
-const RUNNER_CHOICES = ['claude', 'codex', 'pi', 'cursor', 'opencode', 'antigravity'] as const;
 
 export interface DirtyManualReleasePrompt {
   slotId: string;
@@ -28,8 +32,9 @@ export class SlotManualSessionModal extends LitElement {
   @property({ attribute: false }) launchSlot?: SlotStatus;
   @property({ attribute: false }) dirtyRelease?: DirtyManualReleasePrompt;
 
-  @state() private runner = 'claude';
-  @state() private model = '';
+  private executionPicker = new ReviewDispatchViewModel({
+    context: { allowedActions: ['chat'] },
+  });
   @state() private sessionName = '';
   @state() private note = '';
   @state() private approvalMode: NativeApprovalMode = 'ask';
@@ -49,7 +54,7 @@ export class SlotManualSessionModal extends LitElement {
       padding: ${unsafeCSS(spacing.lg)};
     }
     .dialog {
-      width: min(460px, 100%);
+      width: min(500px, 100%);
       background: ${unsafeCSS(colors.bgSurface)};
       border: 1px solid ${unsafeCSS(colors.bgCardHover)};
       border-radius: ${unsafeCSS(radii.lg)};
@@ -75,6 +80,9 @@ export class SlotManualSessionModal extends LitElement {
       color: ${unsafeCSS(colors.textSecondary)};
       margin: 0 0 ${unsafeCSS(spacing.lg)} 0;
       line-height: 1.5;
+    }
+    .picker-section {
+      margin-bottom: ${unsafeCSS(spacing.md)};
     }
     .field-grid {
       display: grid;
@@ -164,8 +172,22 @@ export class SlotManualSessionModal extends LitElement {
   protected override willUpdate(): void {
     if (this.launchSlot && this.launchSlot.slot !== this.lastLaunchSlotId) {
       this.lastLaunchSlotId = this.launchSlot.slot;
-      this.runner = this.launchSlot.runner || 'claude';
-      this.model = this.launchSlot.model || '';
+      const knownRunner = DEFAULT_REVIEW_DISPATCH_CATALOG.runners.some(
+        (runner) => runner.id === this.launchSlot?.runner,
+      );
+      this.executionPicker = new ReviewDispatchViewModel({
+        context: {
+          allowedActions: ['chat'],
+          ...(knownRunner && this.launchSlot.runner
+            ? {
+                defaults: {
+                  runner: this.launchSlot.runner,
+                  ...(this.launchSlot.model ? { model: this.launchSlot.model } : {}),
+                },
+              }
+            : {}),
+        },
+      });
       this.sessionName = this.launchSlot.slot;
       this.note = '';
       this.approvalMode = 'ask';
@@ -187,10 +209,12 @@ export class SlotManualSessionModal extends LitElement {
     this.busy = true;
     this.error = '';
     try {
+      const selected = this.executionPicker.toSelection();
       const result = await gateway.request<SlotClaimManualResult>(Methods.SLOT_CLAIM_MANUAL, {
         slotId: this.launchSlot.slot,
-        runner: this.runner.trim() || undefined,
-        model: this.model.trim() || undefined,
+        runner: selected.runner || undefined,
+        model: selected.model || undefined,
+        effort: selected.effort || undefined,
         name: this.sessionName.trim() || undefined,
         note: this.note.trim() || undefined,
         approvalMode: this.approvalMode,
@@ -258,31 +282,16 @@ export class SlotManualSessionModal extends LitElement {
             Reserves <strong>${slot.slot}</strong> (${slot.project} · ${slot.machine}) so automated
             dispatch and queues skip it until you release the hold.
           </p>
-          <div class="field-grid">
-            <div class="field">
-              <label for="manual-runner">Runner</label>
-              <select
-                id="manual-runner"
-                .value=${this.runner}
-                ?disabled=${this.busy}
-                @change=${(e: Event) => (this.runner = (e.target as HTMLSelectElement).value)}
-              >
-                ${RUNNER_CHOICES.map((r) => html`<option value=${r}>${r}</option>`)}
-              </select>
-            </div>
-            <div class="field">
-              <label for="manual-approval">Approval mode</label>
-              <select
-                id="manual-approval"
-                .value=${this.approvalMode}
-                ?disabled=${this.busy}
-                @change=${(e: Event) =>
-                  (this.approvalMode = (e.target as HTMLSelectElement).value as NativeApprovalMode)}
-              >
-                <option value="ask">ask</option>
-                <option value="bypass">bypass</option>
-              </select>
-            </div>
+          <div class="picker-section">
+            <review-dispatch-picker
+              .viewModel=${this.executionPicker}
+              .discover=${false}
+              .disabled=${this.busy}
+              @review-dispatch-change=${() => {
+                this.error = '';
+                this.requestUpdate();
+              }}
+            ></review-dispatch-picker>
           </div>
           <div class="field-grid">
             <div class="field">
@@ -296,15 +305,17 @@ export class SlotManualSessionModal extends LitElement {
               />
             </div>
             <div class="field">
-              <label for="manual-model">Model (optional)</label>
-              <input
-                id="manual-model"
-                type="text"
-                placeholder="runner default"
-                .value=${this.model}
+              <label for="manual-approval">Approval mode</label>
+              <select
+                id="manual-approval"
+                .value=${this.approvalMode}
                 ?disabled=${this.busy}
-                @input=${(e: Event) => (this.model = (e.target as HTMLInputElement).value)}
-              />
+                @change=${(e: Event) =>
+                  (this.approvalMode = (e.target as HTMLSelectElement).value as NativeApprovalMode)}
+              >
+                <option value="ask">ask</option>
+                <option value="bypass">bypass</option>
+              </select>
             </div>
           </div>
           <div class="field">

@@ -260,3 +260,22 @@ test('machine-group list view surfaces New session on ready slots and Manual act
   assert.match(rendered, /slot-open-session/);
   assert.match(rendered, /slot-release-manual/);
 });
+
+test('slot-manual-session-modal falls back cleanly when the slot runner is outside the picker catalog', async () => {
+  const { SlotManualSessionModal } = await import('./slot-manual-session-modal.js');
+  class TestModal extends SlotManualSessionModal {
+    sync(): void {
+      this.willUpdate();
+    }
+  }
+  const modal = new TestModal();
+  modal.launchSlot = idleSlot({
+    slot: 'runner-a-scripted',
+    runner: 'scripted',
+    model: 'scripted-v1',
+  });
+  modal.sync();
+  const rendered = litText(modal.render()).replace(/\s+/g, ' ');
+  assert.match(rendered, /New session on runner-a-scripted/);
+  assert.match(rendered, /review-dispatch-picker/);
+});

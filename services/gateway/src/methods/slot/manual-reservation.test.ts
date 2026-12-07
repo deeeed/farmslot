@@ -1,7 +1,8 @@
-// @farmslot:serial — exercises real atomic `.farm-status.json` CAS writes and restores it after each test.
 import assert from 'node:assert/strict';
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import test from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
 
 import type {
   NativeSessionInfo,
@@ -11,9 +12,22 @@ import type {
 } from '@farmslot/protocol';
 
 import type { SlotVars } from '../../core/config.js';
-import { GatewayMethodError } from '../../core/method-error.js';
-import { readSlotRow, resetSlot, statusFile } from '../../core/state.js';
-import {
+
+import type { SlotManualReservationDeps } from './manual-reservation.js';
+
+const stateDirectory = await mkdtemp(path.join(os.tmpdir(), 'slot-manual-reservation-'));
+const previousStatusFile = process.env.FARMSLOT_TEST_STATUS_FILE;
+const statusFile = path.join(stateDirectory, 'status.json');
+process.env.FARMSLOT_TEST_STATUS_FILE = statusFile;
+after(async () => {
+  if (previousStatusFile === undefined) delete process.env.FARMSLOT_TEST_STATUS_FILE;
+  else process.env.FARMSLOT_TEST_STATUS_FILE = previousStatusFile;
+  await rm(stateDirectory, { recursive: true, force: true });
+});
+
+const { GatewayMethodError } = await import('../../core/method-error.js');
+const { readSlotRow, resetSlot } = await import('../../core/state.js');
+const {
   findAffinitySlot,
   isFreeSlot,
   isReplaceableWarmSlot,
@@ -22,15 +36,10 @@ import {
   slotClaimBlocker,
   validateSlot,
   validateSlotForDispatch,
-} from '../../dispatch/index.js';
-import { buildRefreshSlotRow } from '../fleet.js';
-
-import {
-  slotClaimManual,
-  type SlotManualReservationDeps,
-  slotReleaseManual,
-} from './manual-reservation.js';
-import { checkWorkspaceBaselineClean } from './manual-reservation-clean.js';
+} = await import('../../dispatch/index.js');
+const { buildRefreshSlotRow } = await import('../fleet.js');
+const { slotClaimManual, slotReleaseManual } = await import('./manual-reservation.js');
+const { checkWorkspaceBaselineClean } = await import('./manual-reservation-clean.js');
 
 const ADMIN_PRINCIPAL: Principal = {
   id: 'principal-admin',
@@ -102,19 +111,11 @@ function makeSlotStatus(overrides: Partial<SlotStatus> = {}): SlotStatus {
   };
 }
 
-async function withStatusFixture(
-  t: { after: (fn: () => Promise<void>) => void },
-  slots: Array<Record<string, unknown>>,
-): Promise<void> {
-  const prior = await readFile(statusFile, 'utf8').catch(() => null);
+async function withStatusFixture(slots: Array<Record<string, unknown>>): Promise<void> {
   await writeFile(
     statusFile,
     JSON.stringify({ checked_at: '2026-12-07T09:00:00.000Z', slots }, null, 2) + '\n',
   );
-  t.after(async () => {
-    if (prior == null) await rm(statusFile, { force: true });
-    else await writeFile(statusFile, prior);
-  });
 }
 
 function baseDeps(
@@ -154,8 +155,8 @@ function baseDeps(
   };
 }
 
-test('slot.claimManual claims a ready slot atomically, spawns a native session, and persists manualReservation', async (t) => {
-  await withStatusFixture(t, [
+test('slot.claimManual claims a ready slot atomically, spawns a native session, and persists manualReservation', async () => {
+  await withStatusFixture([
     {
       slot: 'local-demo-1',
       machine: 'localhost',
@@ -219,8 +220,8 @@ test('slot.claimManual claims a ready slot atomically, spawns a native session, 
   assert.deepEqual(persisted?.manual_reservation, result.reservation);
 });
 
-test('slot.claimManual rolls back slot cleanly to ready when native session launch fails', async (t) => {
-  await withStatusFixture(t, [
+test('slot.claimManual rolls back slot cleanly to ready when native session launch fails', async () => {
+  await withStatusFixture([
     {
       slot: 'local-demo-1',
       machine: 'localhost',
@@ -254,7 +255,7 @@ test('slot.claimManual rolls back slot cleanly to ready when native session laun
   assert.equal(afterFailure?.manual_reservation, null);
 });
 
-test('slot.claimManual rejects busy, held, disabled, working, and already-reserved slots', async (t) => {
+test('slot.claimManual rejects busy, held, disabled, working, and already-reserved slots', async () => {
   const cases: Array<{ label: string; row: Record<string, unknown>; expected: RegExp }> = [
     {
       label: 'busy slot',
@@ -317,7 +318,7 @@ test('slot.claimManual rejects busy, held, disabled, working, and already-reserv
   ];
 
   for (const tc of cases) {
-    await withStatusFixture(t, [tc.row]);
+    await withStatusFixture([tc.row]);
     let spawned = false;
     await assert.rejects(
       () =>
@@ -339,8 +340,8 @@ test('slot.claimManual rejects busy, held, disabled, working, and already-reserv
   }
 });
 
-test('slot.claimManual retries with suffixed session name when default slotId name collides', async (t) => {
-  await withStatusFixture(t, [
+test('slot.claimManual retries with suffixed session name when default slotId name collides', async () => {
+  await withStatusFixture([
     {
       slot: 'local-demo-1',
       enabled: true,
@@ -376,7 +377,7 @@ test('slot.claimManual retries with suffixed session name when default slotId na
   assert.equal(result.reservation.sessionId, 'sess-retry');
 });
 
-test('find-slot, dispatch candidates, branch affinity, fleet refresh, and resetSlot strictly protect manual reservations', async (t) => {
+test('find-slot, dispatch candidates, branch affinity, fleet refresh, and resetSlot strictly protect manual reservations', async () => {
   const reservation = {
     sessionId: 'sess-manual-99',
     executionNodeId: 'local',
@@ -486,21 +487,21 @@ test('find-slot, dispatch candidates, branch affinity, fleet refresh, and resetS
   assert.deepEqual(refreshedWhileReleasing.manual_reservation, reservation);
 
   // Stray resetSlot does not wipe manual_reservation
-  await withStatusFixture(t, [rawRow]);
+  await withStatusFixture([rawRow]);
   await resetSlot('local-demo-1');
   const afterReset = await readSlotRow('local-demo-1');
   assert.equal(afterReset?.lifecycle, 'held');
   assert.deepEqual(afterReset?.manual_reservation, reservation);
 });
 
-test('slot.releaseManual returns a clean slot to ready, refuses mismatched expectedSessionId, and refuses dirty trees unless delegated', async (t) => {
+test('slot.releaseManual returns a clean slot to ready, refuses mismatched expectedSessionId, and refuses dirty trees unless delegated', async () => {
   const reservation = {
     sessionId: 'sess-owner-1',
     executionNodeId: 'local',
     principalId: 'principal-admin',
     claimedAt: '2026-12-07T09:00:00.000Z',
   };
-  await withStatusFixture(t, [
+  await withStatusFixture([
     {
       slot: 'local-demo-1',
       machine: 'localhost',
