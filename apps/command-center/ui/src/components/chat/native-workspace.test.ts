@@ -299,3 +299,28 @@ test('folder expansion survives a concurrent file open revision bump', async () 
   }>;
   assert.equal(entries[0]?.children?.[0]?.path, 'src/app.ts');
 });
+
+test('background live refresh during an uncached file open does not drop the file from preview', async () => {
+  let resolveRead: (value: { path: string; content: string }) => void = () => undefined;
+  const view = makeWorkspace((method) => {
+    if (method === 'native.session.workspace.read') {
+      return new Promise((resolve) => {
+        resolveRead = resolve;
+      });
+    }
+    return Promise.resolve({ files: [{ path: 'src/live.ts', status: 'M' }] });
+  });
+
+  const opening = view.openFile('src/live.ts', 'source');
+  assert.equal(view.loading, true);
+
+  // Trigger a background live refresh while the user-initiated read is still pending.
+  await Reflect.get(view, 'refresh').call(view, { background: true });
+  assert.equal(view.loading, true, 'background refresh must not clear in-flight user loading');
+
+  resolveRead({ path: 'src/live.ts', content: 'export const live = 1;' });
+  await opening;
+
+  assert.equal(view.loading, false);
+  assert.equal(Reflect.get(view, 'source')?.content, 'export const live = 1;');
+});

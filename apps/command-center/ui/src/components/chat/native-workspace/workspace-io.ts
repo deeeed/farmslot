@@ -257,7 +257,7 @@ export async function loadWorkspaceFile(
 
 async function refreshFilesTab(
   ctx: WorkspaceIoContext,
-  revision: number,
+  revision: number | undefined,
   options: { background: boolean; force: boolean; expandedDirs: readonly string[] },
 ): Promise<void> {
   await fetchWorkspaceDirectory(ctx, ctx.host.directory, revision);
@@ -274,20 +274,27 @@ async function refreshFilesTab(
   }
 }
 
-async function refreshChangesTab(ctx: WorkspaceIoContext, revision: number): Promise<void> {
+async function refreshChangesTab(
+  ctx: WorkspaceIoContext,
+  revision: number | undefined,
+): Promise<void> {
+  const isActive = () =>
+    revision === undefined
+      ? ctx.currentScope() === ctx.scopeKey
+      : ctx.isCurrentRevision(revision) && ctx.currentScope() === ctx.scopeKey;
   const apply = (incoming: NativeWorkspaceChangesResult) => {
+    if (ctx.currentScope() !== ctx.scopeKey) return;
     ctx.cache.setChanges(incoming);
+    if (!isActive()) return;
     ctx.host.changes = incoming;
     ctx.host.error = '';
   };
   const result = await ctx.reads.read<NativeWorkspaceChangesResult>(
     Methods.NATIVE_SESSION_WORKSPACE_CHANGES,
     workspaceParams(ctx.target),
-    (incoming) => {
-      if (ctx.isCurrentRevision(revision)) apply(incoming);
-    },
+    apply,
   );
-  if (ctx.isCurrentRevision(revision)) apply(result);
+  apply(result);
 }
 
 export async function refreshWorkspaceTab(
@@ -297,8 +304,13 @@ export async function refreshWorkspaceTab(
   const { background = false, force = false, expandedDirs = [] } = options;
   if (force) ctx.cache.invalidateForLiveEdit();
   if (!background) ctx.reads.clear();
-  const userLoadingBeforeRefresh = background && ctx.host.loading;
-  const revision = ctx.nextRevision();
+  const selectedBefore = ctx.host.selected;
+  // Background live refreshes never bump revision so an in-flight user file load is not dropped.
+  const revision = background ? undefined : ctx.nextRevision();
+  const isActive = () =>
+    revision === undefined
+      ? ctx.currentScope() === ctx.scopeKey
+      : ctx.isCurrentRevision(revision) && ctx.currentScope() === ctx.scopeKey;
   const cachedHit = applyCachedTabSnapshot(ctx);
   if (!background && !force && cachedHit === 'fresh') {
     ctx.host.loading = false;
@@ -325,17 +337,17 @@ export async function refreshWorkspaceTab(
     restoreSelected = true;
   } catch (error) {
     if (error instanceof WorkspaceReadUnavailableError) restoreSelected = true;
-    else if (ctx.isCurrentRevision(revision) && !(error instanceof WorkspaceReadCancelledError))
+    else if (isActive() && !(error instanceof WorkspaceReadCancelledError))
       ctx.host.error = (error as Error).message;
   } finally {
-    if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
+    if (!background && isActive()) ctx.host.loading = false;
   }
-  if (
+  const canRestoreFile =
     restoreSelected &&
-    !userLoadingBeforeRefresh &&
-    ctx.isCurrentRevision(revision) &&
-    ctx.host.selected
-  ) {
+    isActive() &&
+    Boolean(ctx.host.selected) &&
+    (!background || (!ctx.host.loading && ctx.host.selected === selectedBefore));
+  if (canRestoreFile) {
     await loadWorkspaceFile(ctx, {
       path: ctx.host.selected,
       display: ctx.host.display,
