@@ -137,25 +137,25 @@ export function renderSessionInstructionsDisclosure(
 
 export const nativeSessionOriginStyles = css`
   .opening-prompt-card {
-    margin-bottom: 10px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.03);
+    margin: calc(var(--timeline-pad, 12px) * -1) calc(var(--timeline-pad, 12px) * -1) 10px;
+    border: 0;
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgCard)};
     overflow: hidden;
   }
   .opening-prompt-card[data-expanded='false'] {
     position: sticky;
     top: 0;
-    z-index: 2;
-    background: rgba(18, 18, 26, 0.92);
-    backdrop-filter: blur(8px);
+    z-index: 4;
+    background: ${unsafeCSS(colors.bgCard)};
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   }
   .opening-prompt-toggle {
     width: 100%;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 11px;
+    padding: 8px var(--timeline-pad, 12px);
     border: 0;
     background: transparent;
     color: inherit;

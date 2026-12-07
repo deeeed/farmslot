@@ -26,6 +26,7 @@ export function renderNativeReadStatus(ctx: NativeReadStatusRowContext, now = Da
         class="status"
         role="status"
         data-state=${status.state === 'ready' && ctx.sessionState ? ctx.sessionState : status.state}
+        title=${status.text}
         >${status.text}</span
       >
       <span

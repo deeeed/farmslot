@@ -7,6 +7,7 @@ import {
 } from '@farmslot/protocol';
 import {
   type NativeContextFillMetrics,
+  nativeConversationOmissionNotice,
   nativeObservationQuery,
   nativeTimeline,
 } from '@farmslot/protocol/client-cache';
@@ -78,6 +79,55 @@ export function renderSavedPageDialog(host: NativeSessionViewState) {
   </dialog>`;
 }
 
+export function renderCompactSessionDetails(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+) {
+  return html`<details
+    class="compact-details-menu"
+    data-testid="native-session-details"
+    @keydown=${(event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        (event.currentTarget as HTMLDetailsElement).open = false;
+        event.stopPropagation();
+      }
+    }}
+  >
+    <summary
+      class="compact-details-trigger"
+      data-testid="native-session-details-toggle"
+      aria-label="Session details"
+      title="Session details (runner, model, working directory, instructions)"
+    >
+      Details
+    </summary>
+    <div class="compact-details-popover" data-testid="native-session-details-popover">
+      <div class="compact-details-heading">
+        <strong
+          >${session.name ? `${session.name} · ` : ''}${session.runner} ·
+          ${session.model ?? 'Runner default'} · ${session.mode}</strong
+        >
+        <span class="meta"
+          >${session.cwd}${session.profileId ? ` · Profile ${session.profileId}` : ''}</span
+        >
+      </div>
+      <div class="compact-details-controls">
+        ${renderSessionInstructionsDisclosure({
+          instructions: session.instructions,
+          expanded: host.instructionsOpen,
+          onToggle: () => {
+            host.instructionsOpen = !host.instructionsOpen;
+          },
+        })}
+      </div>
+      <div class="meta compact-details-ids">
+        Session ${session.id}<br />Conversation ${session.nativeSessionId}<br />Version
+        ${session.version}<br />${session.executionNodeId} · ${session.accountContextId}
+      </div>
+    </div>
+  </details>`;
+}
+
 export function renderSessionIdentityBar(host: NativeSessionViewState, session: NativeSessionInfo) {
   if (host.compact) return nothing;
   return html`<div class="identity">
@@ -139,7 +189,7 @@ export function renderWorkspacePane(host: NativeSessionViewState, session: Nativ
 }
 
 export function renderRunStripIfLinked(host: NativeSessionViewState) {
-  if (!host.linkedRun) return nothing;
+  if (host.compact || !host.linkedRun) return nothing;
   return renderNativeRunProgressStrip({
     run: host.linkedRun,
     model: host.runStripModel(),
@@ -183,7 +233,9 @@ export function buildHeaderContext(
   readError: string,
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
+  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
   return {
+    compact: host.compact,
     worker: host.worker,
     fixedTarget: host.fixedTarget,
     copilotTarget: resolvedCopilotTarget(host),
@@ -258,5 +310,11 @@ export function buildHeaderContext(
       if (host.contextPopoverOpen) host.artifactsDrawerOpen = false;
     },
     livenessSummary,
+    omissionNotice,
+    onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,
+    detailsPopover:
+      host.compact && host.worker && session
+        ? renderCompactSessionDetails(host, session)
+        : undefined,
   };
 }
