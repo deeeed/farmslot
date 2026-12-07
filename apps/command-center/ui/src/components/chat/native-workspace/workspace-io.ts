@@ -58,6 +58,7 @@ export interface WorkspaceHostState {
   treeEntries: FileEntry[];
   changes?: NativeWorkspaceChangesResult;
   selected: string;
+  externalPath?: string;
   source?: NativeWorkspaceReadResult;
   diff?: NativeWorkspaceDiffResult;
   display: 'source' | 'diff';
@@ -102,6 +103,7 @@ export async function openWorkspacePath(
   path: string,
   line = 0,
 ): Promise<void> {
+  ctx.host.externalPath = '';
   const directory = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.';
   if (ctx.host.tab !== 'files' || ctx.host.directory !== directory) {
     ctx.reads.clear();
@@ -114,6 +116,51 @@ export async function openWorkspacePath(
     await refreshWorkspaceTab(ctx);
   }
   await loadWorkspaceFile(ctx, { path, display: 'source', target: ctx.target, line });
+}
+
+/**
+ * Opens an external file (registered slot or admin bypass) read-only in the preview pane
+ * without modifying the session's workspace file tree or URL-synced selection.
+ */
+export async function openExternalWorkspacePath(
+  ctx: WorkspaceIoContext,
+  path: string,
+  line = 0,
+): Promise<void> {
+  const revision = ctx.nextRevision();
+  ctx.host.externalPath = path;
+  ctx.host.selected = '';
+  ctx.host.display = 'source';
+  ctx.host.line = line;
+  ctx.host.source = undefined;
+  ctx.host.diff = undefined;
+  ctx.host.error = '';
+  ctx.host.loading = true;
+  ctx.reads.releaseMethods([
+    Methods.NATIVE_SESSION_WORKSPACE_READ,
+    Methods.NATIVE_SESSION_WORKSPACE_DIFF,
+  ]);
+  try {
+    const apply = (incoming: NativeWorkspaceReadResult) => {
+      if (!ctx.isCurrentRevision(revision)) return;
+      ctx.host.source = incoming;
+      ctx.host.externalPath = incoming.path || path;
+      ctx.host.diff = undefined;
+      ctx.host.error = '';
+    };
+    const result = await ctx.reads.read<NativeWorkspaceReadResult>(
+      Methods.NATIVE_SESSION_WORKSPACE_READ,
+      workspaceParams(ctx.target, { path, allowExternal: true }),
+      apply,
+    );
+    apply(result);
+  } catch (error) {
+    if (ctx.isCurrentRevision(revision) && !isSilentWorkspaceError(error)) {
+      ctx.host.error = (error as Error).message;
+    }
+  } finally {
+    if (ctx.isCurrentRevision(revision)) ctx.host.loading = false;
+  }
 }
 
 export async function expandWorkspaceDirectory(
@@ -142,6 +189,7 @@ export function resetWorkspaceHostData(host: WorkspaceHostState, cache?: NativeW
   host.listing = undefined;
   host.treeEntries = [];
   host.changes = undefined;
+  host.externalPath = '';
   host.source = undefined;
   host.diff = undefined;
   cache?.clear();
@@ -190,6 +238,7 @@ export async function loadWorkspaceFile(
 ): Promise<void> {
   const { path, display, target, line, background = false } = params;
   const revision = ctx.nextRevision();
+  ctx.host.externalPath = '';
   ctx.host.line = line;
   ctx.host.selected = path;
   ctx.host.display = display;

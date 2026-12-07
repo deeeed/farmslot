@@ -19,6 +19,7 @@ import { diffSelectionHandOff } from '../../utils/diff-test-filter.js';
 import {
   buildEditorUrl,
   type EditorId,
+  getEditorOption,
   isLocalEditorHost,
   openEditorUrl,
   readPreferredEditor,
@@ -51,6 +52,7 @@ import {
   loadWorkspaceFile,
   type NativeSessionApi,
   type NativeSessionCommand,
+  openExternalWorkspacePath,
   openWorkspacePath,
   prefetchWorkspaceEntry,
   refreshWorkspaceTab,
@@ -105,6 +107,7 @@ export class NativeWorkspace extends LitElement {
   @state() treeEntries: FileEntry[] = [];
   @state() changes?: NativeWorkspaceChangesResult;
   @state() selected = '';
+  @state() externalPath = '';
   @state() source?: NativeWorkspaceReadResult;
   @state() diff?: NativeWorkspaceDiffResult;
   @state() display: 'source' | 'diff' = 'diff';
@@ -280,6 +283,11 @@ export class NativeWorkspace extends LitElement {
     return openWorkspacePath(this.ioContext(), path, line);
   }
 
+  /** Opens an external file (registered slot or admin bypass) read-only in the preview pane. */
+  async openExternalPath(path: string, line = 0) {
+    return openExternalWorkspacePath(this.ioContext(), path, line);
+  }
+
   private openFile(
     path: string,
     display: 'source' | 'diff',
@@ -347,23 +355,27 @@ export class NativeWorkspace extends LitElement {
     this.reads.clear();
     this.tab = tab;
     this.selected = '';
+    this.externalPath = '';
     this.source = undefined;
     this.diff = undefined;
     void this.refresh();
   }
 
   private openInEditor() {
+    const activeExternal = this.externalPath?.trim() || '';
     const url = buildEditorUrl({
       editor: this.editor ?? 'cursor',
       cwd: this.sessionCwd ?? '',
-      relativePath: this.selected || undefined,
+      ...(activeExternal
+        ? { absolutePath: activeExternal }
+        : { relativePath: this.selected || undefined }),
       line: this.line > 0 ? this.line : undefined,
       host: this.sessionHost || undefined,
     });
     if (url) openEditorUrl(url);
   }
 
-  private async copyPath(path = this.selected) {
+  private async copyPath(path = this.externalPath || this.selected) {
     if (!path) return;
     try {
       await copyTextToClipboard(path);
@@ -496,6 +508,7 @@ export class NativeWorkspace extends LitElement {
           this.treeEntries = [];
           this.expandedDirs?.clear();
           this.selected = '';
+          this.externalPath = '';
           this.source = undefined;
           this.diff = undefined;
           void this.refresh();
@@ -532,39 +545,57 @@ export class NativeWorkspace extends LitElement {
     });
   }
 
+  private previewContent() {
+    if (this.source) return this.renderSource(this.source);
+    if (this.diff) {
+      return this.diff.diff
+        ? this.renderDiff(this.diff)
+        : html`<p class="empty">No changes against HEAD for this file.</p>`;
+    }
+    return html`<p class="empty">
+      ${this.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
+    </p>`;
+  }
+
+  private editorTargetMeta() {
+    const isRemoteHost = !isLocalEditorHost(this.sessionHost);
+    const activeExternal = this.externalPath?.trim() || '';
+    const activePath = activeExternal || this.selected;
+    const isExternal = Boolean(activeExternal || this.source?.externalSource);
+    const activeEditor = getEditorOption(this.editor ?? 'cursor');
+    const target = activePath
+      ? `${activePath}${this.line > 0 ? `:${this.line}` : ''}`
+      : this.sessionCwd || 'workspace';
+    return {
+      isRemoteHost,
+      activePath,
+      isExternal,
+      canOpenEditor: Boolean(activeExternal || this.sessionCwd),
+      editorLabel: activeEditor.label,
+      editorTargetTitle: isRemoteHost
+        ? `Open ${target} via SSH remote (${this.sessionHost})`
+        : `Open ${target} in editor`,
+    };
+  }
+
   render() {
     const changeSplit = this.changeSplit();
     const filter = this.filterQuery ?? '';
-    const isRemoteHost = !isLocalEditorHost(this.sessionHost);
-    const editorTarget = this.selected
-      ? `${this.selected}${this.line > 0 ? `:${this.line}` : ''}`
-      : this.sessionCwd || 'workspace';
-    const previewContent = this.source
-      ? this.renderSource(this.source)
-      : this.diff
-        ? this.diff.diff
-          ? this.renderDiff(this.diff)
-          : html`<p class="empty">No changes against HEAD for this file.</p>`
-        : html`<p class="empty">
-            ${this.loading ? 'Loading workspace…' : 'Select a file to inspect.'}
-          </p>`;
+    const meta = this.editorTargetMeta();
     const errorText = this.error || this.reads.error;
     const statusText =
       this.reads.status && !this.reads.error && this.reads.status !== errorText
         ? this.reads.status
         : '';
-    const sourceMediaKind = resolveSourceMediaKind(this.source);
     return html`
       ${renderWorkspaceHeader({
         tab: this.tab,
         changeCount: this.changes?.files.length ?? 0,
         hasReadError: Boolean(this.reads.error),
-        canOpenEditor: Boolean(this.sessionCwd),
-        isRemoteHost,
+        canOpenEditor: meta.canOpenEditor,
+        isRemoteHost: meta.isRemoteHost,
         editor: this.editor ?? 'cursor',
-        editorTargetTitle: isRemoteHost
-          ? `Open ${editorTarget} via SSH remote (${this.sessionHost})`
-          : `Open ${editorTarget} in editor`,
+        editorTargetTitle: meta.editorTargetTitle,
         testFilterControls:
           this.tab === 'changes' ? this.testFilter.renderControls(changeSplit.summary) : nothing,
         onSwitchTab: (tab) => this.switchTab(tab),
@@ -586,25 +617,31 @@ export class NativeWorkspace extends LitElement {
         filterQuery: filter,
         navContent: this.renderNav(filter, changeSplit),
         previewToolbar: renderPreviewToolbar({
-          selected: this.selected,
+          selected: meta.activePath,
           display: this.display,
           line: this.line,
           markdownView: this.markdownView,
           svgView: this.svgView ?? 'preview',
           sidebarCollapsed: Boolean(this.sidebarCollapsed),
           copiedPath: Boolean(this.copiedPath),
+          isExternal: meta.isExternal,
+          externalSource: this.source?.externalSource,
+          editorLabel: meta.editorLabel,
+          canOpenEditor: meta.canOpenEditor,
+          editorTargetTitle: meta.editorTargetTitle,
           sourceContent: this.source?.content,
-          sourceMediaKind,
+          sourceMediaKind: resolveSourceMediaKind(this.source),
           sourceMimeType: this.source?.mimeType,
           sourceSizeBytes: this.source?.sizeBytes,
           diffStat: this.diff?.diff ? parseDiffStats(this.diff.diff) : undefined,
           onToggleSidebar: () => (this.sidebarCollapsed = !this.sidebarCollapsed),
           onCopyPath: () => void this.copyPath(),
+          onOpenEditor: () => this.openInEditor(),
           onSelectDisplay: (display) => void this.openFile(this.selected, display),
           onSelectMarkdownView: (mode) => (this.markdownView = mode),
           onSelectSvgView: (mode) => (this.svgView = mode),
         }),
-        previewContent,
+        previewContent: this.previewContent(),
         onFilterInput: (value) => (this.filterQuery = value),
         onFilterClear: () => (this.filterQuery = ''),
         onResizeStart: (e) => this.startResize(e),

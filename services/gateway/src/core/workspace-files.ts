@@ -1,5 +1,6 @@
 export {
   readWorkspaceFile,
+  readWorkspaceFileHandle,
   readWorkspaceText,
   WORKSPACE_IMAGE_LIMIT,
   WORKSPACE_INLINE_IMAGE_LIMIT,

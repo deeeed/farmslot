@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { DEFAULT_PI_MODEL } from '@farmslot/protocol';
+import { DEFAULT_PI_MODEL, type Principal } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
 import { readWorkspaceText, WORKSPACE_TEXT_LIMIT, workspacePath } from '../core/workspace-files.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
 import { getRunnerDefinition } from '../runners/registry.js';
@@ -18,6 +19,7 @@ import {
   nativeWorkspaceDiff,
   nativeWorkspaceList,
 } from './native-workspace.js';
+import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
 
 test('workspace reads reject traversal, symlinks, directories, binary and oversized files', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'native-files-'));
@@ -247,4 +249,257 @@ test('native picker keeps native ids and saved preferences when worker aliases d
   });
   const { readFile } = await import('node:fs/promises');
   assert.equal(await readFile(file, 'utf8'), saved);
+});
+
+const ADMIN_PRINCIPAL: Principal = {
+  id: 'principal-admin',
+  subject: { type: 'person', displayName: 'admin' },
+  roles: [{ role: 'admin', scope: { kind: 'global' } }],
+};
+
+const NON_ADMIN_PRINCIPAL: Principal = {
+  id: 'principal-owner',
+  subject: { type: 'person', displayName: 'native-user' },
+  roles: [{ role: 'operator', scope: { kind: 'global' } }],
+};
+
+test('external workspace read allows registered slot files in non-bypass mode and rejects symlinks/.git', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'native-ext-slot-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const sessionCwd = path.join(root, 'slot-a');
+  const slotB = path.join(root, 'slot-b');
+  const outsideFile = path.join(root, 'outside.txt');
+  await mkdir(path.join(sessionCwd), { recursive: true });
+  await mkdir(path.join(slotB, 'temp', 'runs'), { recursive: true });
+  await mkdir(path.join(slotB, '.git'), { recursive: true });
+  const tracePath = path.join(slotB, 'temp', 'runs', 'trace.json');
+  await writeFile(tracePath, '{"step":1}');
+  await writeFile(path.join(slotB, '.git', 'config'), '[core]');
+  await writeFile(outsideFile, 'outside-secret');
+  await symlink(outsideFile, path.join(slotB, 'escape.txt'));
+
+  const baseDeps = {
+    resolveHomeDir: async () => root,
+    listSlotRoots: async () => [{ slotId: 'slot-b', root: slotB }],
+    resolveSession: async () => ({
+      session: {
+        id: 'sess-1',
+        cwd: sessionCwd,
+        executionNodeId: 'local',
+        approvalMode: 'ask' as const,
+      },
+      owner: NON_ADMIN_PRINCIPAL.id,
+    }),
+  };
+
+  // Layer 1: registered slot match works in non-bypass mode even for non-admin native-owner.
+  const result = await readExternalNativeWorkspaceFile(
+    NON_ADMIN_PRINCIPAL,
+    { sessionId: 'sess-1', executionNodeId: 'local', path: tracePath },
+    true,
+    baseDeps,
+  );
+  assert.equal(result.content, '{"step":1}');
+  assert.equal(result.externalSource?.kind, 'slot');
+  assert.equal(result.externalSource?.label, 'slot-b');
+
+  // Layer 1 rejects symlinks inside a registered slot even for admin + bypass.
+  await assert.rejects(
+    readExternalNativeWorkspaceFile(
+      ADMIN_PRINCIPAL,
+      { sessionId: 'sess-1', executionNodeId: 'local', path: path.join(slotB, 'escape.txt') },
+      true,
+      {
+        ...baseDeps,
+        resolveSession: async () => ({
+          session: {
+            id: 'sess-1',
+            cwd: sessionCwd,
+            executionNodeId: 'local',
+            approvalMode: 'bypass' as const,
+          },
+          owner: ADMIN_PRINCIPAL.id,
+        }),
+      },
+    ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FORBIDDEN',
+  );
+
+  // Layer 1 rejects .git inside a registered slot.
+  await assert.rejects(
+    readExternalNativeWorkspaceFile(
+      ADMIN_PRINCIPAL,
+      { sessionId: 'sess-1', executionNodeId: 'local', path: path.join(slotB, '.git', 'config') },
+      true,
+      baseDeps,
+    ),
+    (error: unknown) => error instanceof GatewayMethodError && error.code === 'AUTH_FORBIDDEN',
+  );
+});
+
+test('external workspace read outside slots requires admin + bypass and enforces sensitive-path denylist', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'native-ext-layer2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const sessionCwd = path.join(root, 'workspace');
+  const otherDir = path.join(root, 'logs');
+  const sshDir = path.join(root, '.ssh');
+  await mkdir(sessionCwd, { recursive: true });
+  await mkdir(otherDir, { recursive: true });
+  await mkdir(sshDir, { recursive: true });
+
+  const safeTrace = path.join(otherDir, 'trace.json');
+  const envExample = path.join(otherDir, '.env.example');
+  const envLocal = path.join(otherDir, '.env.local');
+  const sshKey = path.join(sshDir, 'id_rsa');
+  const symlinkToKey = path.join(otherDir, 'harmless.log');
+  await writeFile(safeTrace, '{"ok":true}');
+  await writeFile(envExample, 'FOO=bar\n');
+  await writeFile(envLocal, 'API_KEY=secret\n');
+  await writeFile(sshKey, 'PRIVATE KEY');
+  await symlink(sshKey, symlinkToKey);
+
+  const makeDeps = (approvalMode: 'ask' | 'bypass') => ({
+    resolveHomeDir: async () => root,
+    listSlotRoots: async () => [],
+    resolveSession: async () => ({
+      session: {
+        id: 'sess-2',
+        cwd: sessionCwd,
+        executionNodeId: 'local',
+        approvalMode,
+      },
+      owner: ADMIN_PRINCIPAL.id,
+    }),
+  });
+
+  // Allowed for admin + bypass on non-sensitive files (including .env.example).
+  const ok = await readExternalNativeWorkspaceFile(
+    ADMIN_PRINCIPAL,
+    { sessionId: 'sess-2', executionNodeId: 'local', path: safeTrace },
+    true,
+    makeDeps('bypass'),
+  );
+  assert.equal(ok.content, '{"ok":true}');
+  assert.deepEqual(ok.externalSource, { kind: 'external', label: 'External file' });
+
+  const exampleOk = await readExternalNativeWorkspaceFile(
+    ADMIN_PRINCIPAL,
+    { sessionId: 'sess-2', executionNodeId: 'local', path: envExample },
+    true,
+    makeDeps('bypass'),
+  );
+  assert.equal(exampleOk.content, 'FOO=bar\n');
+
+  // Refused for admin when session is NOT in bypass mode.
+  await assert.rejects(
+    readExternalNativeWorkspaceFile(
+      ADMIN_PRINCIPAL,
+      { sessionId: 'sess-2', executionNodeId: 'local', path: safeTrace },
+      true,
+      makeDeps('ask'),
+    ),
+    /Bypass \/ yolo mode/,
+  );
+
+  // Refused for non-admin principal even when session IS in bypass mode.
+  await assert.rejects(
+    readExternalNativeWorkspaceFile(
+      NON_ADMIN_PRINCIPAL,
+      { sessionId: 'sess-2', executionNodeId: 'local', path: safeTrace },
+      true,
+      makeDeps('bypass'),
+    ),
+    /admin authority/,
+  );
+
+  // Refused on sensitive-path denylist (.env.local, ~/.ssh/id_rsa, and symlink to ~/.ssh/id_rsa).
+  for (const blocked of [envLocal, sshKey, symlinkToKey, '~/.ssh/id_rsa']) {
+    await assert.rejects(
+      readExternalNativeWorkspaceFile(
+        ADMIN_PRINCIPAL,
+        { sessionId: 'sess-2', executionNodeId: 'local', path: blocked },
+        true,
+        makeDeps('bypass'),
+      ),
+      /sensitive-file protection/,
+    );
+  }
+});
+
+test('external workspace read on remote node checks realpath denylist before reading chunks', async () => {
+  let readChunkCalled = false;
+  const result = await readExternalNativeWorkspaceFile(
+    ADMIN_PRINCIPAL,
+    { sessionId: 'sess-remote', executionNodeId: 'worker-mac', path: '/tmp/runs/trace.json' },
+    true,
+    {
+      resolveHomeDir: async () => '/Users/dev',
+      listSlotRoots: async () => [],
+      resolveSession: async () => ({
+        session: {
+          id: 'sess-remote',
+          cwd: '/Users/dev/project',
+          executionNodeId: 'worker-mac',
+          approvalMode: 'bypass',
+        },
+        owner: ADMIN_PRINCIPAL.id,
+      }),
+      remoteRequest: async (_machine, method, rawParams) => {
+        if (method === 'fs.realpath') return { path: '/private/tmp/runs/trace.json' };
+        if (method === 'fs.stat') {
+          const p = rawParams as { root: string; relPath: string; noSymlinks?: boolean };
+          assert.equal(p.root, '/private/tmp/runs');
+          assert.equal(p.relPath, 'trace.json');
+          assert.equal(p.noSymlinks, true);
+          return { size: 11, isFile: true };
+        }
+        if (method === 'fs.readChunk') {
+          readChunkCalled = true;
+          return {
+            offset: 0,
+            bytesRead: 11,
+            eof: true,
+            content: Buffer.from('{"ok":true}').toString('base64'),
+          };
+        }
+        throw new Error(`Unexpected remote method ${method}`);
+      },
+    },
+  );
+  assert.equal(readChunkCalled, true);
+  assert.equal(result.content, '{"ok":true}');
+  assert.equal(result.path, '/private/tmp/runs/trace.json');
+  assert.equal(result.externalSource?.kind, 'external');
+
+  // Symlink resolving to sensitive target on remote node is blocked before fs.stat/fs.readChunk.
+  let remoteReadAttempted = false;
+  await assert.rejects(
+    readExternalNativeWorkspaceFile(
+      ADMIN_PRINCIPAL,
+      { sessionId: 'sess-remote', executionNodeId: 'worker-mac', path: '/tmp/innocent.txt' },
+      true,
+      {
+        resolveHomeDir: async () => '/Users/dev',
+        listSlotRoots: async () => [],
+        resolveSession: async () => ({
+          session: {
+            id: 'sess-remote',
+            cwd: '/Users/dev/project',
+            executionNodeId: 'worker-mac',
+            approvalMode: 'bypass',
+          },
+          owner: ADMIN_PRINCIPAL.id,
+        }),
+        remoteRequest: async (_machine, method) => {
+          if (method === 'fs.realpath') return { path: '/Users/dev/.ssh/id_rsa' };
+          remoteReadAttempted = true;
+          throw new Error('should not read');
+        },
+      },
+    ),
+    /sensitive-file protection/,
+  );
+  assert.equal(remoteReadAttempted, false);
 });
