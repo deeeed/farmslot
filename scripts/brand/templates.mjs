@@ -348,7 +348,7 @@ export function socialCardSvg() {
   <!-- Main typography -->
   <text x="84" y="274" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="96" font-weight="800" letter-spacing="-3.2">Farmslot</text>
   <text x="88" y="344" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="34" font-weight="500" letter-spacing="-0.4">Supervised agentic engineering</text>
-  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="24" font-weight="400">Dispatch, watch, steer, and prove autonomous agents across slots.</text>
+  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="21" font-weight="400">Dispatch, watch, steer, and prove agents across slots.</text>
 
   <!-- Pipeline badges -->
   <g font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="16" font-weight="600">
@@ -425,7 +425,7 @@ export function playFeatureGraphicSvg() {
   <text x="434" y="151" fill="#C7D2FE" font-family="'SF Mono', ui-monospace, monospace" font-size="13" font-weight="600" letter-spacing="1.2">MOBILE COMPANION</text>
 
   <text x="398" y="246" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="82" font-weight="800" letter-spacing="-2.6">Farmslot</text>
-  <text x="402" y="298" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="27" font-weight="500">Supervise your autonomous agent fleet anywhere.</text>
+  <text x="402" y="298" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="22" font-weight="500">Supervise your autonomous agent fleet anywhere.</text>
 
   <g font-family="'SF Mono', ui-monospace, monospace" font-size="14" font-weight="600">
     <rect x="402" y="336" width="128" height="36" rx="9" fill="#FFFFFF" fill-opacity="0.06" stroke="#FFFFFF" stroke-opacity="0.14"/>

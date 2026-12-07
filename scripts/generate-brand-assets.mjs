@@ -106,16 +106,13 @@ function generateCompanionAssets(scratchDir) {
 }
 
 function generateCommandCenterAssets(scratchDir) {
-  const favSvg = writeText('apps/command-center/ui/public/favicon.svg', faviconSvg());
-  writeText(
-    'apps/command-center/ui/public/brand-mark.svg',
-    appIconSvg('production', { rounded: true }),
-  );
-  renderIco(favSvg, 'apps/command-center/ui/public/favicon.ico', scratchDir);
+  // Emit into src/assets/ so Vite fingerprints icon filenames under gateway immutable caching.
+  const favSvg = writeText('apps/command-center/ui/src/assets/favicon.svg', faviconSvg());
+  renderIco(favSvg, 'apps/command-center/ui/src/assets/favicon.ico', scratchDir);
 
   const prodSvg = join(scratchDir, 'cc-apple-touch.svg');
   writeFileSync(prodSvg, appIconSvg('production'), 'utf8');
-  renderPng(prodSvg, 'apps/command-center/ui/public/apple-touch-icon.png', 180);
+  renderPng(prodSvg, 'apps/command-center/ui/src/assets/apple-touch-icon.png', 180);
 }
 
 function generateDocsAssets() {

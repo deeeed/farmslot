@@ -37,7 +37,7 @@ export function renderOnboardingScreen(host: AppShellHost, embedded = false) {
     <section class="onboarding-shell">
       <div class="onboarding-inner">
         <div class="onboarding-hero">
-          <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(30)}</div>
+          <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(30, 'fs-onboarding')}</div>
           <div class="onboarding-kicker">First connection</div>
           <h1>Connect Command Center to a Farmslot gateway</h1>
           <p>
@@ -113,7 +113,7 @@ export function renderAuthScreen(host: AppShellHost) {
       class="${host.connection === 'connected' ? 'connection-card' : 'auth-card'}"
       @submit=${(event: Event) => void submitGatewayAuth(host, event)}
     >
-      <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(28)}</div>
+      <div style="margin-bottom:14px;">${renderFarmslotBrandLockup(28, 'fs-auth')}</div>
       <div class="auth-title">
         ${host.connection === 'connected'
           ? 'Change gateway credentials'

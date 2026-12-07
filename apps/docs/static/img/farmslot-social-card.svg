@@ -84,7 +84,7 @@
   <!-- Main typography -->
   <text x="84" y="274" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="96" font-weight="800" letter-spacing="-3.2">Farmslot</text>
   <text x="88" y="344" fill="#CBD5E1" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="34" font-weight="500" letter-spacing="-0.4">Supervised agentic engineering</text>
-  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="24" font-weight="400">Dispatch, watch, steer, and prove autonomous agents across slots.</text>
+  <text x="88" y="394" fill="#8B92AD" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif" font-size="21" font-weight="400">Dispatch, watch, steer, and prove agents across slots.</text>
 
   <!-- Pipeline badges -->
   <g font-family="'SF Mono', 'JetBrains Mono', ui-monospace, monospace" font-size="16" font-weight="600">
