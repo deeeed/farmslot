@@ -847,3 +847,398 @@ function learningKeyFor(learnings: string, line: string): string {
   }
   return learningEntryKey(body.join('\n'));
 }
+
+test('domain-aware vars.knowledge_destination routes by_domain, falls back to default, and never leaks unmapped domains', () => {
+  const withDefault = {
+    vars: {
+      knowledge_destination: {
+        default: { repo: 'git@example.com:org/shared-rules.git', path: 'review/default.md' },
+        by_domain: {
+          ' Payments ': {
+            repo: 'git@example.com:org/payments-rules.git',
+            path: 'review/payments.md',
+          },
+          Checkout: {
+            repo: 'git@example.com:org/checkout-rules.git',
+            path: 'review/checkout.md',
+          },
+        },
+      },
+    },
+  };
+
+  assert.deepEqual(knowledgeDestinationFromConfig(withDefault, { domain: 'PAYMENTS' }), {
+    repo: 'git@example.com:org/payments-rules.git',
+    path: 'review/payments.md',
+    domain: 'payments',
+    source: 'vars.knowledge_destination',
+  });
+  assert.deepEqual(knowledgeDestinationFromConfig(withDefault, { domain: '  checkout ' }), {
+    repo: 'git@example.com:org/checkout-rules.git',
+    path: 'review/checkout.md',
+    domain: 'checkout',
+    source: 'vars.knowledge_destination',
+  });
+  assert.deepEqual(knowledgeDestinationFromConfig(withDefault, { domain: 'analytics' }), {
+    repo: 'git@example.com:org/shared-rules.git',
+    path: 'review/default.md',
+    source: 'vars.knowledge_destination',
+  });
+  assert.deepEqual(knowledgeDestinationFromConfig(withDefault), {
+    repo: 'git@example.com:org/shared-rules.git',
+    path: 'review/default.md',
+    source: 'vars.knowledge_destination',
+  });
+
+  // Unmapped domain without default returns null — even when static_review exists (no cross-domain leak).
+  const withoutDefault = {
+    vars: {
+      knowledge_destination: {
+        by_domain: {
+          payments: {
+            repo: 'git@example.com:org/payments-rules.git',
+            path: 'review/payments.md',
+          },
+        },
+      },
+    },
+    static_review: { support: { libraries: [{ name: 'payments' }] } },
+    reference_repos: { payments_library: { repo_url: 'git@example.com:org/payments-lib.git' } },
+  };
+  assert.deepEqual(knowledgeDestinationFromConfig(withoutDefault, { domain: 'payments' }), {
+    repo: 'git@example.com:org/payments-rules.git',
+    path: 'review/payments.md',
+    domain: 'payments',
+    source: 'vars.knowledge_destination',
+  });
+  assert.equal(knowledgeDestinationFromConfig(withoutDefault, { domain: 'checkout' }), null);
+  assert.equal(knowledgeDestinationFromConfig(withoutDefault), null);
+  // Prototype property names (e.g. "constructor", "__proto__") must never hit inherited Object keys.
+  assert.equal(knowledgeDestinationFromConfig(withoutDefault, { domain: 'constructor' }), null);
+  assert.equal(knowledgeDestinationFromConfig(withoutDefault, { domain: '__proto__' }), null);
+  assert.equal(knowledgeDestinationFromConfig(withoutDefault, { domain: 'toString' }), null);
+});
+
+test('recipe.libraries[].knowledge_path routes scoped domains cleanly and enforces full precedence', () => {
+  const scopedOnly = {
+    recipe: {
+      libraries: [
+        {
+          name: 'payments',
+          domains: ['payments'],
+          repo: 'git@example.com:org/payments-lib.git',
+          knowledge_path: 'review/antipatterns.md',
+        },
+      ],
+    },
+  };
+  assert.deepEqual(knowledgeDestinationFromConfig(scopedOnly, { domain: 'payments' }), {
+    repo: 'git@example.com:org/payments-lib.git',
+    path: 'review/antipatterns.md',
+    library: 'payments',
+    domain: 'payments',
+    source: 'recipe_library',
+  });
+  assert.equal(knowledgeDestinationFromConfig(scopedOnly, { domain: 'checkout' }), null);
+  assert.equal(knowledgeDestinationFromConfig(scopedOnly), null);
+
+  // Scoped library wins over an earlier unscoped wildcard library; multiple scoped matches take the first declared.
+  const precedenceConfig = {
+    vars: {
+      knowledge_destination: {
+        default: { repo: 'git@example.com:org/default.git', path: 'review/default.md' },
+        by_domain: {
+          wallet: { repo: 'git@example.com:org/wallet-override.git', path: 'review/wallet.md' },
+        },
+      },
+    },
+    recipe: {
+      libraries: [
+        {
+          name: 'shared-wildcard',
+          repo: 'git@example.com:org/shared-lib.git',
+          knowledge_path: 'review/shared.md',
+        },
+        {
+          name: 'wallet-lib',
+          domains: ['wallet'],
+          repo: 'git@example.com:org/wallet-lib.git',
+          knowledge_path: 'review/wallet-lib.md',
+        },
+        {
+          name: 'payments-primary',
+          domains: ['payments'],
+          repo: 'git@example.com:org/payments-primary.git',
+          knowledge_path: 'review/primary.md',
+        },
+        {
+          name: 'payments-secondary',
+          domains: ['payments'],
+          repo: 'git@example.com:org/payments-secondary.git',
+          knowledge_path: 'review/secondary.md',
+        },
+      ],
+    },
+    static_review: { support: { libraries: [{ name: 'legacy' }] } },
+    reference_repos: { legacy_library: { repo_url: 'git@example.com:org/legacy.git' } },
+  };
+
+  // 1. by_domain[domain] wins over scoped recipe.libraries[].knowledge_path
+  assert.deepEqual(knowledgeDestinationFromConfig(precedenceConfig, { domain: 'wallet' }), {
+    repo: 'git@example.com:org/wallet-override.git',
+    path: 'review/wallet.md',
+    domain: 'wallet',
+    source: 'vars.knowledge_destination',
+  });
+  // 2. Scoped recipe.libraries[].knowledge_path wins over default, unscoped library, and static_review (first declared wins)
+  assert.deepEqual(knowledgeDestinationFromConfig(precedenceConfig, { domain: 'payments' }), {
+    repo: 'git@example.com:org/payments-primary.git',
+    path: 'review/primary.md',
+    library: 'payments-primary',
+    domain: 'payments',
+    source: 'recipe_library',
+  });
+  // 3. vars.knowledge_destination.default wins over unscoped recipe.libraries[] and static_review
+  assert.deepEqual(knowledgeDestinationFromConfig(precedenceConfig, { domain: 'analytics' }), {
+    repo: 'git@example.com:org/default.git',
+    path: 'review/default.md',
+    source: 'vars.knowledge_destination',
+  });
+
+  // Scoped recipe library also wins over flat vars.knowledge_destination; other domains use flat.
+  const withFlat = {
+    vars: {
+      knowledge_destination: { repo: 'git@example.com:org/flat.git', path: 'review/flat.md' },
+    },
+    recipe: {
+      libraries: [
+        {
+          name: 'payments',
+          domains: ['payments'],
+          repo: 'git@example.com:org/payments-lib.git',
+          knowledge_path: 'review/payments.md',
+        },
+      ],
+    },
+  };
+  assert.deepEqual(knowledgeDestinationFromConfig(withFlat, { domain: 'payments' }), {
+    repo: 'git@example.com:org/payments-lib.git',
+    path: 'review/payments.md',
+    library: 'payments',
+    domain: 'payments',
+    source: 'recipe_library',
+  });
+  assert.deepEqual(knowledgeDestinationFromConfig(withFlat, { domain: 'checkout' }), {
+    repo: 'git@example.com:org/flat.git',
+    path: 'review/flat.md',
+    source: 'vars.knowledge_destination',
+  });
+
+  // 4. Unscoped recipe.libraries[] wins over static_review when vars.knowledge_destination is absent
+  const unscopedVsStatic = {
+    recipe: {
+      libraries: [
+        {
+          name: 'shared',
+          repo: 'git@example.com:org/shared.git',
+          knowledge_path: 'review/shared.md',
+        },
+      ],
+    },
+    static_review: { support: { libraries: [{ name: 'legacy' }] } },
+    reference_repos: { legacy_library: { repo_url: 'git@example.com:org/legacy.git' } },
+  };
+  assert.deepEqual(knowledgeDestinationFromConfig(unscopedVsStatic, { domain: 'analytics' }), {
+    repo: 'git@example.com:org/shared.git',
+    path: 'review/shared.md',
+    library: 'shared',
+    source: 'recipe_library',
+  });
+
+  // Falls back to projectJson.recipe.domain when options.domain is omitted
+  assert.deepEqual(
+    knowledgeDestinationFromConfig({
+      recipe: {
+        domain: 'payments',
+        libraries: [
+          {
+            name: 'payments',
+            domains: ['payments'],
+            repo: 'git@example.com:org/payments-lib.git',
+            knowledge_path: 'review/payments.md',
+          },
+        ],
+      },
+    }),
+    {
+      repo: 'git@example.com:org/payments-lib.git',
+      path: 'review/payments.md',
+      library: 'payments',
+      domain: 'payments',
+      source: 'recipe_library',
+    },
+  );
+
+  // static_review fallback refuses to leak across domains when its library or static_review.domain is scoped elsewhere
+  const scopedStaticReview = {
+    recipe: {
+      libraries: [{ name: 'payments', domains: ['payments'] }],
+    },
+    static_review: { support: { libraries: [{ name: 'payments' }] } },
+    reference_repos: { payments_library: { repo_url: 'git@example.com:org/payments-lib.git' } },
+  };
+  assert.deepEqual(knowledgeDestinationFromConfig(scopedStaticReview, { domain: 'payments' }), {
+    repo: 'git@example.com:org/payments-lib.git',
+    path: 'review/antipatterns.md',
+    library: 'payments',
+    source: 'static_review',
+  });
+  assert.equal(knowledgeDestinationFromConfig(scopedStaticReview, { domain: 'checkout' }), null);
+  assert.equal(knowledgeDestinationFromConfig(scopedStaticReview), null);
+
+  assert.equal(
+    knowledgeDestinationFromConfig(
+      {
+        static_review: { domain: 'payments', support: { libraries: [{ name: 'shared' }] } },
+        reference_repos: { shared_library: { repo_url: 'git@example.com:org/shared-lib.git' } },
+      },
+      { domain: 'checkout' },
+    ),
+    null,
+  );
+});
+
+test('malformed by_domain entries and path traversal are rejected safely without falling back', () => {
+  const staticFallback = {
+    static_review: { support: { libraries: [{ name: 'payments' }] } },
+    reference_repos: { payments_library: { repo_url: 'git@example.com:org/payments.git' } },
+  };
+
+  for (const knowledge_destination of [
+    { repo: 'git@example.com:org/rules.git', path: '../escape.md' },
+    { repo: 'git@example.com:org/rules.git', path: '/abs/path.md' },
+    {
+      by_domain: {
+        payments: { repo: 'git@example.com:org/rules.git', path: '../escape.md' },
+      },
+    },
+    {
+      by_domain: {
+        payments: { repo: 'git@example.com:org/rules.git', path: '/abs/path.md' },
+      },
+    },
+    {
+      by_domain: {
+        payments: { repo: 'git@example.com:org/rules.git', path: 'review/a.md' },
+        PAYMENTS: { repo: 'git@example.com:org/rules.git', path: 'review/b.md' },
+      },
+    },
+    { by_domain: {} },
+  ]) {
+    assert.equal(
+      knowledgeDestinationFromConfig(
+        { vars: { knowledge_destination }, ...staticFallback },
+        { domain: 'payments' },
+      ),
+      null,
+      `expected null for malformed knowledge_destination=${JSON.stringify(knowledge_destination)}`,
+    );
+  }
+
+  for (const knowledge_path of ['../escape.md', '/abs/path.md', 'review\\bad.md', '']) {
+    assert.equal(
+      knowledgeDestinationFromConfig(
+        {
+          recipe: {
+            libraries: [
+              {
+                name: 'payments',
+                domains: ['payments'],
+                repo: 'git@example.com:org/payments.git',
+                knowledge_path,
+              },
+            ],
+          },
+          ...staticFallback,
+        },
+        { domain: 'payments' },
+      ),
+      null,
+      `expected null for malformed library knowledge_path=${JSON.stringify(knowledge_path)}`,
+    );
+  }
+});
+
+test('routeLearnings threads run.domain into domain-aware destination resolution', async (t) => {
+  mkdirSync(TEST_PROJECT_DIR, { recursive: true });
+  writeFileSync(
+    path.join(TEST_PROJECT_DIR, 'project.json'),
+    `${JSON.stringify({
+      name: TEST_PROJECT,
+      recipe: { domain: 'payments' },
+      vars: {
+        knowledge_destination: {
+          by_domain: {
+            payments: {
+              repo: 'git@example.com:org/payments-rules.git',
+              path: 'review/payments.md',
+            },
+            checkout: {
+              repo: 'git@example.com:org/checkout-rules.git',
+              path: 'review/checkout.md',
+            },
+          },
+        },
+      },
+    })}\n`,
+  );
+  invalidateProjectVarsCache(TEST_PROJECT);
+
+  const run = await createRun({
+    project: TEST_PROJECT,
+    flowType: 'fix-bug',
+    ticketOrPr: 'PAY-101',
+    domain: 'checkout',
+  });
+  __setLearningsClassifierForTest(async (entries) => entries.map(() => 'domain' as const));
+  __setAntipatternDrafterForTest(async (entries) =>
+    entries.map(() => ({
+      id: 'checkout-idempotency-key',
+      symptom: 'duplicate charge on retry',
+      cause: 'missing idempotency key in checkout retry handler',
+      action: 'reuse the checkout attempt idempotency key across retries',
+    })),
+  );
+  t.after(async () => {
+    __setLearningsClassifierForTest(null);
+    __setAntipatternDrafterForTest(null);
+    await cleanupRun(run.id);
+    teardownProject();
+  });
+
+  const routedCheckout = await routeLearnings(
+    TEST_PROJECT,
+    '- checkout retries must reuse the attempt idempotency key\n',
+    { runId: run.id },
+  );
+  assert.deepEqual(routedCheckout.destination, {
+    repo: 'git@example.com:org/checkout-rules.git',
+    path: 'review/checkout.md',
+    domain: 'checkout',
+    source: 'vars.knowledge_destination',
+  });
+  assert.equal(routedCheckout.drafts[0]?.targetRepo, 'git@example.com:org/checkout-rules.git');
+  assert.equal(routedCheckout.drafts[0]?.targetPath, 'review/checkout.md');
+
+  // When no runId/domain is passed, falls back to projectJson.recipe.domain ('payments').
+  const routedDefaultDomain = await routeLearnings(
+    TEST_PROJECT,
+    '- payments webhook signature must use raw request bytes\n',
+  );
+  assert.deepEqual(routedDefaultDomain.destination, {
+    repo: 'git@example.com:org/payments-rules.git',
+    path: 'review/payments.md',
+    domain: 'payments',
+    source: 'vars.knowledge_destination',
+  });
+});
