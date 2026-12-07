@@ -8,11 +8,12 @@ export const nativeSessionCompactStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
   }
   :host([compact]) .bar--compact-worker {
+    position: relative;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 3px 6px;
     min-height: 34px;
     padding: 3px 8px;
     background: ${unsafeCSS(colors.bgSurface)};
@@ -26,11 +27,13 @@ export const nativeSessionCompactStyles = css`
     min-width: 0;
   }
   :host([compact]) .bar-group--left {
-    flex: 1 1 0;
+    flex: 1 1 180px;
     overflow: hidden;
   }
   :host([compact]) .bar-group--right {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     margin-left: auto;
   }
   :host([compact]) .worker-role-chip {
@@ -109,7 +112,7 @@ export const nativeSessionCompactStyles = css`
     font-size: 10px;
   }
   .compact-details-menu {
-    position: relative;
+    position: static;
     margin: 0;
     padding: 0;
     border: 0;
@@ -137,10 +140,13 @@ export const nativeSessionCompactStyles = css`
   }
   .compact-details-popover {
     position: absolute;
-    top: calc(100% + 6px);
-    right: 0;
+    top: calc(100% + 4px);
+    right: 8px;
     z-index: 30;
-    width: min(440px, 85vw);
+    width: min(440px, calc(100% - 16px));
+    max-width: calc(100% - 16px);
+    max-height: min(320px, 60vh);
+    overflow: auto;
     padding: 10px 12px;
     border-radius: 8px;
     border: 1px solid #323252;

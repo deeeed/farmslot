@@ -18,6 +18,7 @@ import {
   renderNativeSessionHeader,
 } from './native-session-header.js';
 import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
+import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
   const context = {
@@ -441,6 +442,24 @@ test('header mounts isolated liveness pill only when connected, caught up, and s
   assert.match(pillMarkup, /title=Running bash · last event: tool\.started \(bash\) 4m ago/);
 });
 
+function makeWorkerTarget(session: NativeSessionInfo, label = 'Bugfix'): NativeWorkerViewTarget {
+  return {
+    runId: 'run-compact-1',
+    contextId: 'ctx-compact-1',
+    label,
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: session.ownerPrincipalId,
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: session.generation,
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+}
+
 test('compact embedded worker header collapses into a single toolbar with inline working status, saved journal pill, and details popover', () => {
   const runningSession = makeNativeSession('sess-worker-compact', {
     runner: 'pi',
@@ -450,15 +469,7 @@ test('compact embedded worker header collapses into a single toolbar with inline
   let readSavedCalls = 0;
   const compactRunning = renderNativeSessionHeader({
     compact: true,
-    worker: {
-      runId: 'run-compact-1',
-      label: 'Bugfix',
-      binding: {
-        sessionId: runningSession.id,
-        executionNodeId: runningSession.executionNodeId,
-        generation: 'gen-1',
-      },
-    } as never,
+    worker: makeWorkerTarget(runningSession),
     sessions: [],
     selectedId: runningSession.id,
     selectedNodeId: runningSession.executionNodeId,
@@ -504,15 +515,7 @@ test('compact embedded worker header collapses into a single toolbar with inline
   const compactIdle = litText(
     renderNativeSessionHeader({
       compact: true,
-      worker: {
-        runId: 'run-compact-1',
-        label: 'Bugfix',
-        binding: {
-          sessionId: idleSession.id,
-          executionNodeId: idleSession.executionNodeId,
-          generation: 'gen-1',
-        },
-      } as never,
+      worker: makeWorkerTarget(idleSession),
       sessions: [],
       selectedId: idleSession.id,
       selectedNodeId: idleSession.executionNodeId,

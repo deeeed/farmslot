@@ -883,6 +883,35 @@ test('the addressed session keeps URL message and file disclosures during initia
   assert.match(location.hash, /messages=command-a/);
   assert.equal(Reflect.get(view, 'foldOpen').get(7), true);
   assert.equal(Reflect.get(view, 'foldOpen').get(9), false);
+
+  // Compact embedded Slot View worker preserves URL message, turn-file, and fold disclosures.
+  const compactWorker = new NativeSessionView();
+  compactWorker.compact = true;
+  compactWorker.worker = {
+    runId: 'run-disclosure-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: 'worker-session',
+      executionNodeId: 'macpro',
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  Object.defineProperty(compactWorker, 'schedule', { value: () => undefined });
+  const compactBindings = Reflect.get(compactWorker, 'displayChoices');
+  compactBindings.hostConnected();
+  t.after(() => compactBindings.hostDisconnected());
+  Reflect.get(compactWorker, 'select').call(compactWorker, 'worker-session', 'macpro');
+  compactBindings.hostUpdate();
+  assert.deepEqual([...Reflect.get(compactWorker, 'expandedMessages')], ['command-a']);
+  assert.deepEqual([...Reflect.get(compactWorker, 'openTurnFiles')], ['1:a.ts']);
+  assert.equal(Reflect.get(compactWorker, 'foldOpen').get(7), true);
+  assert.equal(Reflect.get(compactWorker, 'foldOpen').get(9), false);
 });
 
 test('approval choice is independent of planning and hidden for managed workers', () => {
@@ -2470,6 +2499,28 @@ test('Cmd+Shift+D toggles split drawer only on active visible non-compact Native
   // Already-prevented event is ignored by any subsequent view
   Reflect.get(secondView, 'onWindowKeyDown').call(secondView, activeEvt);
   assert.equal(Reflect.get(secondView, 'workspace'), false);
+
+  // Visible compact worker (Slot View) still handles Cmd+Shift+D
+  const compactWorkerView = makeView(true, true);
+  compactWorkerView.worker = {
+    runId: 'run-shortcut-1',
+    contextId: 'ctx-1',
+    label: 'Bugfix',
+    readOnly: false,
+    binding: {
+      sessionId: session.id,
+      executionNodeId: session.executionNodeId,
+      ownerPrincipalId: 'owner',
+      leaseId: 'lease-1',
+      commandId: 'cmd-1',
+      generation: 'gen-1',
+      acceptedAt: '2026-12-07T00:00:00Z',
+    },
+  };
+  const compactWorkerEvt = makeShortcutEvent();
+  Reflect.get(compactWorkerView, 'onWindowKeyDown').call(compactWorkerView, compactWorkerEvt);
+  assert.equal(Reflect.get(compactWorkerView, 'workspace'), true);
+  assert.equal(compactWorkerEvt.defaultPrevented, true);
 });
 
 test('NativeSessionView binds isolated liveness pill from transcript + lastEventAt and pill manages its own 10s timer', async (t) => {

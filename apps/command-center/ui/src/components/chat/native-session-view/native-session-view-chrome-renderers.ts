@@ -83,7 +83,16 @@ export function renderCompactSessionDetails(
   host: NativeSessionViewState,
   session: NativeSessionInfo,
 ) {
-  return html`<details class="compact-details-menu" data-testid="native-session-details">
+  return html`<details
+    class="compact-details-menu"
+    data-testid="native-session-details"
+    @keydown=${(event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        (event.currentTarget as HTMLDetailsElement).open = false;
+        event.stopPropagation();
+      }
+    }}
+  >
     <summary
       class="compact-details-trigger"
       data-testid="native-session-details-toggle"
@@ -103,7 +112,6 @@ export function renderCompactSessionDetails(
         >
       </div>
       <div class="compact-details-controls">
-        ${host.renderApprovalMode(session)}
         ${renderSessionInstructionsDisclosure({
           instructions: session.instructions,
           expanded: host.instructionsOpen,

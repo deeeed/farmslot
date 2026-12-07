@@ -174,6 +174,7 @@ function renderComposerTextarea(
       ?disabled=${!host.inputAllowed}
       aria-label="Message"
       rows=${host.compact ? 1 : 3}
+      style=${host.compact && !host.draft ? 'height: auto' : nothing}
       placeholder=${composerState.placeholder}
       .value=${host.draft}
       @paste=${(e: ClipboardEvent) => handleComposerPaste(host, e, false)}

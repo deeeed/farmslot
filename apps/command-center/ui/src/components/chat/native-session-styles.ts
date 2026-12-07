@@ -147,17 +147,17 @@ export const nativeSessionStyles = css`
   }
   native-read-status {
     display: block;
-    flex: 0 0 auto;
-    min-height: 0;
+    flex: 0 0 56px;
+    min-height: 56px;
   }
   .native-read-status {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    flex: 0 0 auto;
-    min-height: 36px;
-    padding: 4px 10px;
+    flex: 0 0 56px;
+    height: 56px;
+    padding: 2px 10px;
     border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
   }
   .native-read-status-text {
@@ -173,16 +173,15 @@ export const nativeSessionStyles = css`
   }
   .native-read-status-text > .meta {
     white-space: normal;
-    line-height: 15px;
+    line-height: 16px;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    max-height: 30px;
+    max-height: 32px;
     overflow: hidden;
   }
   .native-read-status button {
-    min-height: 30px;
-    padding: 4px 10px;
+    min-height: 44px;
     flex-shrink: 0;
   }
   .native-read-status[data-state='unavailable'] .status {
@@ -615,16 +614,10 @@ export const nativeSessionStyles = css`
     }
   }
   .launch-error {
-    height: auto;
-    max-height: 72px;
+    height: 56px;
     flex-shrink: 0;
     overflow: auto;
     box-sizing: border-box;
-  }
-  .launch-error:empty {
-    height: 0;
-    padding: 0;
-    overflow: hidden;
   }
   /* Collapsible live thinking drawer */
   article.thinking {

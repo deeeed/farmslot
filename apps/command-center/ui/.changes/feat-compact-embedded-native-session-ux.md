@@ -1,3 +1,3 @@
 - Make embedded `<native-session-view>` inside Slot View (`compact` worker layout) dramatically more compact by collapsing stacked status/journal/identity chrome into a single compact toolbar with inline working status, 1-click `Details` popover, inline `Saved journal` chip, suppressed duplicate run-progress strip, and a slimmer auto-growing single-row composer.
-- Move the full-page `"Read saved output"` trigger into the header toolbar and collapse empty launch-error space so more conversation fits above the fold.
+- Move the full-page `"Read saved output"` trigger into the header toolbar and tighten bar/identity/composer spacing so more conversation fits above the fold without disturbing fixed status/error row heights.
 - Fix sticky `"Started with"` opening-prompt bleed-through by giving `.opening-prompt-card` a solid opaque surface background (`bgCard`), `z-index: 4`, edge-to-edge flush top alignment at `top: 0`, and a drop shadow.

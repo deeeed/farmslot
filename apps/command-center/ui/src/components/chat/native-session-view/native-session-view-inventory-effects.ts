@@ -337,7 +337,7 @@ export function selectSession(
   host.revision++;
   const params = typeof location === 'undefined' ? new URLSearchParams() : hashParams();
   const addressed =
-    !host.compact &&
+    (!host.compact || Boolean(host.worker)) &&
     (Boolean(host.worker) ||
       (params.get('sessionId') === id &&
         (params.get('executionNodeId') || 'local') === executionNodeId));
