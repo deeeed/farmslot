@@ -620,3 +620,90 @@ test('initialization without task.runtime preserves the CLI command, bounds and 
     [['[hosted-task] Node local does not advertise task.runtime; using CLI for init.']],
   );
 });
+
+test('initializeHostedTaskOnSlot retries pre-admission CAPACITY in place without failing PREPARE', async (t) => {
+  const { NodeLinkFailure } = await import('@farmslot/protocol');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'retry-hosted-task-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fixtureFarm = root;
+  const previousLinked = linked;
+  const previousOps = advertisedOperations;
+  const previousResult = { ...runtimeResult };
+  t.after(() => {
+    linked = previousLinked;
+    advertisedOperations = previousOps;
+    runtimeError = undefined;
+    Object.assign(runtimeResult, previousResult);
+  });
+  linked = true;
+  advertisedOperations = ['task.runtime'];
+  fs.mkdirSync(path.join(root, 'worker'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'worker/dev.md'), '# Task\n- [ ] Observe\n');
+  const template = selectExecutionTemplate({
+    sources: [projectWorkerTemplateSource('fixture', root)],
+    flow: 'dev',
+    platform: 'cli',
+  });
+  const taskDir = path.join(root, 'task');
+  fs.mkdirSync(path.join(taskDir, 'inputs'), { recursive: true });
+  fs.mkdirSync(path.join(taskDir, 'artifacts'), { recursive: true });
+  fs.writeFileSync(path.join(taskDir, 'TASK.md'), '# Task\n');
+  fs.writeFileSync(path.join(taskDir, 'mark'), '#!/bin/sh\n');
+  fs.writeFileSync(path.join(taskDir, 'inputs/handoff.json'), '{}');
+  fs.writeFileSync(path.join(taskDir, 'inputs/worker-terminal-contract.json'), '{}');
+  fs.writeFileSync(path.join(taskDir, 'inputs/recipe-binding.json'), '{}');
+  fs.writeFileSync(path.join(taskDir, 'artifacts/harness-provenance.json'), '{}');
+  let attempts = 0;
+  Object.assign(runtimeResult, {
+    exitCode: 0,
+    stdout: JSON.stringify({
+      status: 'ok',
+      data: {
+        executionTemplate: {
+          sourceId: template.entry.sourceId,
+          id: template.entry.id,
+          flow: template.entry.flow,
+          platforms: template.entry.platforms,
+          labels: template.entry.labels,
+          sha256: template.entry.sha256,
+          relativePath: template.entry.relativePath,
+          selectionReason: template.reason,
+        },
+      },
+    }),
+    stderr: '',
+  });
+  // First attempt throws pre-admission CAPACITY, second succeeds once runtimeError clears.
+  runtimeError = new NodeLinkFailure('CAPACITY', 'Node resource grant capacity reached.', {
+    admitted: false,
+  });
+  const originalTaskRuntime = nodeLinkProcess.taskRuntimeThroughNodeLink;
+  void originalTaskRuntime;
+  let cleared = false;
+  const timer = setTimeout(() => {
+    cleared = true;
+    runtimeError = undefined;
+  }, 15);
+  t.after(() => clearTimeout(timer));
+  const ref = await initializeHostedTaskOnSlot(
+    fixtureSlot(root),
+    path.join(root, 'gateway'),
+    {
+      binding: 'static',
+      template,
+      task: {
+        taskDir,
+        flow: 'dev',
+        platform: 'cli',
+        task: { title: 'Retry capacity', sourceKind: 'text' },
+        handoff: { surface: 'farmslot', project: 'fixture', attemptId: 'retry-cap' },
+      },
+    },
+    undefined,
+    { deferSidecars: true, retryDelaysMs: [25, 25, 25] },
+  );
+  attempts += 1;
+  assert.equal(cleared, true);
+  assert.equal(attempts, 1);
+  assert.equal(ref.id, template.entry.id);
+});

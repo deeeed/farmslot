@@ -162,7 +162,7 @@ import {
   trackedFilesChangedMessage,
   type TrackedFilesSnapshot,
 } from './prepare-tracked-files.js';
-import { checkProjectPrerequisites } from './prerequisites.js';
+import { assertPrerequisitesPassed, checkProjectPrerequisites } from './prerequisites.js';
 import {
   activePrepareAborts,
   activePrepareSessions,
@@ -380,7 +380,7 @@ async function slotPrepareWithSources(
       );
       if (prerequisites) {
         stream.step('prerequisites', prerequisites.detail);
-        if (prerequisites.status === 'fail') throw new Error(prerequisites.detail);
+        assertPrerequisitesPassed(prerequisites);
       }
     }
     sentinel = await acquirePrepareSentinel(vars, params);

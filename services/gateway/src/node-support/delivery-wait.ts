@@ -10,6 +10,14 @@ export class NodeSupportPendingError extends Error {}
 /** Extra bounded wait when a caller opts in and all bundle bytes are already uploaded (`0 bytes left`). */
 export const NODE_SUPPORT_FINALIZING_GRACE_MS = 15_000;
 
+/** Wait options for remote slot/resource control commands that opt into finalizing grace. */
+export function controlWaitOpts(budgetMs: number): {
+  budgetMs: number;
+  finalizingGraceMs: number;
+} {
+  return { budgetMs, finalizingGraceMs: NODE_SUPPORT_FINALIZING_GRACE_MS };
+}
+
 const pendingDeliveryErrors = new WeakMap<object, NodeSupportPendingError>();
 
 /** Attach a typed `NodeSupportPendingError` to an `ExecResult` without altering its wire/JSON shape. */

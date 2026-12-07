@@ -35,7 +35,7 @@ import {
 import {
   assertNoPendingNativeRecoveryForRestart,
   isNativeFreshRestartForReplay,
-  shouldRestartNativeWorkerOnDispatchReplay,
+  resolveNativeDispatchRestart,
 } from './native-dispatch-restart.js';
 import { validateReplayPreflightGuards } from './preflight-guards.js';
 import { readAdoptableTaskSignal } from './signal-adoption.js';
@@ -192,7 +192,7 @@ export async function resolveAndValidateReplayPlan(
   }
   // A pinned run restarts from prepare when the replay would re-dispatch, so the
   // slot gets its build again; an eval experiment already took the branch above.
-  const nativeDispatchRestart = shouldRestartNativeWorkerOnDispatchReplay({
+  const nativeDispatchRestart = await resolveNativeDispatchRestart({
     existing,
     dispatchIdx,
     targetIdx,

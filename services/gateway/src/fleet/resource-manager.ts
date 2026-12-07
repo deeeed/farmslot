@@ -35,6 +35,7 @@ import { runtimeBootTimeoutMs } from '../core/project-timeouts.js';
 import { reportSlotResourceLifecycle } from '../core/resource-lifecycle-log.js';
 import { slotFileExists, slotReadFile } from '../core/slot-io.js';
 import { shellQuote } from '../core/tmux.js';
+import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { slotResourceChanges } from '../resources/slot-run-bindings.js';
 
@@ -1550,7 +1551,6 @@ async function executeResourceControlWithSources(
     }
   }
 
-  // Execute via agent for remote machines, locally otherwise
   const { isLocal, machine } = await getSlotLocality(slotId);
   let result: ResourceControlResult;
 
@@ -1561,7 +1561,7 @@ async function executeResourceControlWithSources(
     }
     try {
       const command = withProjectMachineEnv(expanded, slotVars, projectJson, projectVars);
-      const cmd = await resolveRemoteFarmCommand(slotVars, command, { budgetMs: timeoutMs });
+      const cmd = await resolveRemoteFarmCommand(slotVars, command, controlWaitOpts(timeoutMs));
       const execResult = (await sendNodeRequest(
         node,
         'exec',

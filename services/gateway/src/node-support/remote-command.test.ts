@@ -1059,11 +1059,14 @@ test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeed
   const resolved = await pending;
   assert.match(resolved, /\/support\/[0-9a-f]{64}\//);
 
-  // 1b. Without explicit finalizingGraceMs, even a finalizing delivery respects budgetMs (bounded probes do not wait).
+  // 1b. Without explicit finalizingGraceMs, even a finalizing delivery at the old 5000ms threshold
+  //     rejects strictly at budgetMs (controlled clock; would fail if implicit >=5000ms grace returned).
   resetRemoteFarmCommandCache();
   const baseNoGrace = fakeNode();
   let releaseNoGrace!: () => void;
   const noGraceGate = new Promise<void>((resolve) => (releaseNoGrace = resolve));
+  let noGraceActivateReached!: () => void;
+  const enteredNoGraceActivate = new Promise<void>((resolve) => (noGraceActivateReached = resolve));
   t.after(() => releaseNoGrace());
   const stagedNoGrace = new Map<string, string>();
   const noGraceIo: NodeSupportIo = {
@@ -1074,16 +1077,24 @@ test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeed
     },
     exec: async (v, command, ...rest) => {
       const body = stagedNoGrace.get(command) ?? command;
-      if (body.includes('farmslot-node-support-activate')) await noGraceGate;
+      if (body.includes('farmslot-node-support-activate')) {
+        noGraceActivateReached();
+        await noGraceGate;
+      }
       return baseNoGrace.io.exec(v, command, ...rest);
     },
   };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const noGracePending = resolveRemoteFarmCommand(vars, cmd, { io: noGraceIo, budgetMs: 5_000 });
+  await enteredNoGraceActivate;
+  t.mock.timers.tick(5_000);
   await assert.rejects(
-    resolveRemoteFarmCommand(vars, cmd, { io: noGraceIo, budgetMs: 60 }),
+    noGracePending,
     (error: unknown) =>
       error instanceof NodeSupportPendingError &&
-      /still being delivered after 60ms/.test(error.message),
+      /still being delivered after 5000ms/.test(error.message),
   );
+  t.mock.timers.reset();
   releaseNoGrace();
 
   // 2. Upload stalled with bytes still left to send -> does NOT extend into finalizingGraceMs.

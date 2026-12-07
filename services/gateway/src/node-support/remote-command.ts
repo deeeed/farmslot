@@ -29,6 +29,7 @@ import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { NODE_SUPPORT_COMMAND_CACHE_MS, wrapNodeSupportReadCommand } from './activation.js';
 import {
   awaitNodeSupportDelivery,
+  controlWaitOpts,
   NODE_SUPPORT_FINALIZING_GRACE_MS,
   NodeSupportPendingError,
   pendingDeliveryTimeoutResult,
@@ -228,7 +229,12 @@ const pendingRecords = new Set<Promise<void>>();
  * and a resource command reports itself unavailable, so a pending delivery is
  * never read as a stopped resource.
  */
-export { NODE_SUPPORT_FINALIZING_GRACE_MS, NodeSupportPendingError, pendingDeliveryTimeoutResult };
+export {
+  controlWaitOpts,
+  NODE_SUPPORT_FINALIZING_GRACE_MS,
+  NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
+};
 
 export function hasRemoteFarmRef(
   command: string,

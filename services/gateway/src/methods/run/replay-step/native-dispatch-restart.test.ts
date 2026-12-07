@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { NativeWorkerSessionBinding, Run } from '@farmslot/protocol';
+import type { NativeSessionInfo, NativeWorkerSessionBinding, Run } from '@farmslot/protocol';
 
 import { makeRun } from '../../../run-engine/test-fixtures.js';
 
-import { shouldRestartNativeWorkerOnDispatchReplay } from './native-dispatch-restart.js';
+import {
+  resolveNativeDispatchRestart,
+  shouldRestartNativeWorkerOnDispatchReplay,
+} from './native-dispatch-restart.js';
 
 function nativeRun(
   bindingOverrides: Partial<NativeWorkerSessionBinding> = {},
@@ -145,4 +148,80 @@ test('preserves reconciliation when dispatch failed on an open binding or pendin
     }),
     false,
   );
+});
+
+function hostSession(overrides: Partial<NativeSessionInfo> = {}): NativeSessionInfo {
+  return {
+    id: 'sess-1',
+    ownerPrincipalId: 'owner-1',
+    executionNodeId: 'macpro',
+    workerManaged: true,
+    workerLeaseId: 'lease-1',
+    generation: 'gen-1',
+    hostPid: 1,
+    nativeSessionId: 'native-conv-1',
+    runner: 'claude',
+    cwd: '/repo',
+    executable: 'claude',
+    version: '1.0',
+    mode: 'default',
+    accountMode: 'native',
+    accountContextId: 'acct',
+    state: 'closed',
+    processStopped: true,
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: false,
+      questions: false,
+      interrupt: true,
+      resume: true,
+    },
+    ...overrides,
+  };
+}
+
+test('resolveNativeDispatchRestart checks host session identity and restarts in one replay only on confirmed stop', async () => {
+  const { run, dispatchIdx } = nativeRun({ generation: 'gen-1' }, 'done', 'blocked');
+
+  // Matching sessionId + workerLeaseId + generation + closed/failed + processStopped -> restart in one replay.
+  assert.equal(
+    await resolveNativeDispatchRestart({
+      existing: run,
+      dispatchIdx,
+      targetIdx: dispatchIdx,
+      adoptedTaskSignal: null,
+      probeSession: async () => hostSession({ state: 'closed', processStopped: true }),
+    }),
+    true,
+  );
+
+  // Live worker, unconfirmed stop, mismatched lease/generation, or unreachable host -> fail closed (false).
+  const nonStopCases: Array<[string, () => Promise<NativeSessionInfo | null>]> = [
+    ['live worker', async () => hostSession({ state: 'running', processStopped: false })],
+    ['unconfirmed stop', async () => hostSession({ state: 'closed', processStopped: false })],
+    ['mismatched lease', async () => hostSession({ workerLeaseId: 'other-lease' })],
+    ['mismatched generation', async () => hostSession({ generation: 'gen-2' })],
+    ['session absent', async () => null],
+    [
+      'unreachable host',
+      async () => {
+        throw new Error('Native execution node is unavailable');
+      },
+    ],
+  ];
+  for (const [label, probeSession] of nonStopCases) {
+    assert.equal(
+      await resolveNativeDispatchRestart({
+        existing: run,
+        dispatchIdx,
+        targetIdx: dispatchIdx,
+        adoptedTaskSignal: null,
+        probeSession,
+      }),
+      false,
+      label,
+    );
+  }
 });

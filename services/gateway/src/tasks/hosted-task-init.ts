@@ -7,6 +7,7 @@ import {
   type ExecutionTemplateReference,
   isExecutionTemplateReference,
   isRecord,
+  NodeLinkFailure,
   type Run,
 } from '@farmslot/protocol';
 import {
@@ -52,6 +53,7 @@ import {
 import {
   NODE_SUPPORT_FINALIZING_GRACE_MS,
   NodeSupportPendingError,
+  pendingDeliveryErrorOf,
   pendingDeliveryErrorOptions,
   recordPendingDeliveryError,
 } from '../node-support/delivery-wait.js';
@@ -233,13 +235,59 @@ export function hostedTaskRequest(slotId: string, input: HostedTaskInput): strin
   return request;
 }
 
+const HOSTED_TASK_INIT_RETRY_DELAYS_MS: readonly number[] = [200, 500, 1_000, 2_000];
+
+function isRetryablePreAdmissionHostedInitError(error: unknown): boolean {
+  return (
+    (error instanceof NodeLinkFailure &&
+      (error.code === 'CAPACITY' || error.code === 'BACKPRESSURE') &&
+      error.details?.admitted === false) ||
+    error instanceof NodeSupportPendingError
+  );
+}
+
+/**
+ * Retry `hostedTaskRuntime('init', ...)` in place on confirmed pre-admission
+ * capacity or pending bundle-delivery errors so post-branch-setup PREPARE does
+ * not have to re-run branch setup.
+ */
+async function hostedTaskInitWithRetry(
+  slot: SlotVars,
+  requestPath: string,
+  run: Run | undefined,
+  retryDelaysMs: readonly number[] = HOSTED_TASK_INIT_RETRY_DELAYS_MS,
+) {
+  let attempt = 0;
+  for (;;) {
+    try {
+      const result = await hostedTaskRuntime(slot, 'init', requestPath, run);
+      if (
+        result.exitCode !== 0 &&
+        pendingDeliveryErrorOf(result) &&
+        attempt < retryDelaysMs.length
+      ) {
+        const delayMs = retryDelaysMs[attempt++]!;
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      return result;
+    } catch (error) {
+      if (!isRetryablePreAdmissionHostedInitError(error) || attempt >= retryDelaysMs.length) {
+        throw error;
+      }
+      const delayMs = retryDelaysMs[attempt++]!;
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 /** The gateway transports task data and mirrors the one producer's final bytes. */
 export async function initializeHostedTaskOnSlot(
   slot: SlotVars,
   gatewayTaskDir: string,
   input: HostedTaskInput,
   run?: Run,
-  options?: { deferSidecars?: boolean },
+  options?: { deferSidecars?: boolean; retryDelaysMs?: readonly number[] },
 ): Promise<ExecutionTemplateReference> {
   const requestPath = path.posix.join(input.task.taskDir, `.task-init-${randomUUID()}.json`);
   const request = hostedTaskRequest(slot.slotId, input);
@@ -256,7 +304,7 @@ export async function initializeHostedTaskOnSlot(
         mode: 0o600,
       },
     ]);
-    const result = await hostedTaskRuntime(slot, 'init', requestPath, run);
+    const result = await hostedTaskInitWithRetry(slot, requestPath, run, options?.retryDelaysMs);
     if (result.exitCode !== 0)
       throw new Error(
         `Node task initialization refused: ${result.stdout || result.stderr}`,
