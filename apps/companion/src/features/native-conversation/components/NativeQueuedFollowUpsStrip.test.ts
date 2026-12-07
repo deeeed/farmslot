@@ -17,9 +17,13 @@ interface PrimitiveProps {
   onPress?: () => void;
 }
 
+const pressHandlers = new Map<string, () => void>();
+
 function primitive(tag: string) {
-  return ({ children, testID, disabled }: PrimitiveProps) =>
-    React.createElement(tag, { 'data-testid': testID, disabled }, children);
+  return ({ children, testID, disabled, onPress }: PrimitiveProps) => {
+    if (testID && onPress) pressHandlers.set(testID, onPress);
+    return React.createElement(tag, { 'data-testid': testID, disabled }, children);
+  };
 }
 
 mock.module('react-native', {
@@ -48,6 +52,7 @@ function makeItem(overrides: Partial<NativeQueuedFollowUp> = {}): NativeQueuedFo
 
 test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chip, attachment pill, Steer/Cancel, and legacy fallback', async () => {
   const { NativeQueuedFollowUpsStrip } = await import('./NativeQueuedFollowUpsStrip');
+  pressHandlers.clear();
 
   const items = resolveNativeQueuedFollowUps({
     session: {
@@ -102,13 +107,15 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
     events: [],
   });
 
+  const steered: string[] = [];
+  const cancelled: string[] = [];
   const markup = renderToStaticMarkup(
     React.createElement(NativeQueuedFollowUpsStrip, {
       items,
       disabled: false,
       hideLocalPending: true,
-      onSteer: () => {},
-      onCancel: () => {},
+      onSteer: (item) => steered.push(item.commandId),
+      onCancel: (item) => cancelled.push(item.commandId),
     }),
   );
 
@@ -131,51 +138,11 @@ test('NativeQueuedFollowUpsStrip renders remote queued preview, Other client chi
   );
   // Collapsed by default: full second line is not rendered until expanded.
   assert.doesNotMatch(markup, /Second line details/);
-});
 
-test('NativeQueuedFollowUpsStrip expands full prompt text and truncation notice when toggled', async () => {
-  const originalUseState = React.useState;
-  // Stub useState to return expanded=true for cmd-remote-1 on initial render.
-  let restored = false;
-  const restore = () => {
-    if (!restored) {
-      React.useState = originalUseState;
-      restored = true;
-    }
-  };
-  try {
-    let stateCalls = 0;
-    React.useState = ((initial: unknown) => {
-      stateCalls += 1;
-      if (stateCalls === 1) {
-        return [{ 'cmd-remote-1': true }, () => {}];
-      }
-      return originalUseState(initial);
-    }) as typeof React.useState;
-
-    const { NativeQueuedFollowUpsStrip } = await import('./NativeQueuedFollowUpsStrip');
-    const expandedMarkup = renderToStaticMarkup(
-      React.createElement(NativeQueuedFollowUpsStrip, {
-        items: [makeItem({ textTruncated: true, attachmentCount: 1 })],
-        disabled: true,
-        onSteer: () => {},
-        onCancel: () => {},
-      }),
-    );
-
-    assert.match(expandedMarkup, /companion-native-queued-full-text/);
-    assert.match(expandedMarkup, /Run mobile smoke tests\nCheck Android \+ iOS builds/);
-    assert.match(expandedMarkup, /companion-native-queued-truncated/);
-    assert.match(expandedMarkup, /Queued prompt preview truncated at 4 KiB\./);
-    assert.match(expandedMarkup, /1 attachment/);
-    assert.match(expandedMarkup, /data-testid="companion-native-queued-strip-steer"[^>]*disabled/);
-    assert.match(expandedMarkup, /data-testid="companion-native-queued-strip-cancel"[^>]*disabled/);
-  } finally {
-    restore();
-  }
-
+  // Steer button targets the first queued remote command cleanly.
+  pressHandlers.get('companion-native-queued-strip-steer')?.();
+  assert.deepEqual(steered, ['cmd-remote']);
   // Empty or local-only with hideLocalPending renders null cleanly.
-  const { NativeQueuedFollowUpsStrip } = await import('./NativeQueuedFollowUpsStrip');
   const emptyMarkup = renderToStaticMarkup(
     React.createElement(NativeQueuedFollowUpsStrip, {
       items: [makeItem({ commandId: 'cmd-local', isLocal: true })],
@@ -185,4 +152,64 @@ test('NativeQueuedFollowUpsStrip expands full prompt text and truncation notice 
     }) as ReactElement,
   );
   assert.equal(emptyMarkup, '');
+});
+
+test('pressing companion-native-queued-toggle expands full prompt text and truncation notice', async () => {
+  const { QueuedFollowUpRow, toggleQueuedFollowUpExpanded } =
+    await import('./NativeQueuedFollowUpsStrip');
+  pressHandlers.clear();
+
+  let expandedById: Readonly<Record<string, boolean>> = {};
+  const item = makeItem({ textTruncated: true, attachmentCount: 1 });
+  const steered: string[] = [];
+  const cancelled: string[] = [];
+
+  const collapsedMarkup = renderToStaticMarkup(
+    React.createElement(QueuedFollowUpRow, {
+      item,
+      expanded: Boolean(expandedById[item.commandId]),
+      disabled: false,
+      onToggle: (id) => {
+        expandedById = toggleQueuedFollowUpExpanded(expandedById, id);
+      },
+      onSteer: (entry) => steered.push(entry.commandId),
+      onCancel: (entry) => cancelled.push(entry.commandId),
+    }),
+  );
+  assert.doesNotMatch(collapsedMarkup, /companion-native-queued-full-text/);
+  assert.doesNotMatch(collapsedMarkup, /Check Android \+ iOS builds/);
+
+  // Press the rendered toggle button and re-render with updated expanded state.
+  const togglePress = pressHandlers.get('companion-native-queued-toggle');
+  assert.ok(togglePress);
+  togglePress();
+  assert.equal(expandedById[item.commandId], true);
+
+  const expandedMarkup = renderToStaticMarkup(
+    React.createElement(QueuedFollowUpRow, {
+      item,
+      expanded: Boolean(expandedById[item.commandId]),
+      disabled: true,
+      onToggle: (id) => {
+        expandedById = toggleQueuedFollowUpExpanded(expandedById, id);
+      },
+      onSteer: (entry) => steered.push(entry.commandId),
+      onCancel: (entry) => cancelled.push(entry.commandId),
+    }),
+  );
+  assert.match(expandedMarkup, /companion-native-queued-full-text/);
+  assert.match(expandedMarkup, /Run mobile smoke tests\nCheck Android \+ iOS builds/);
+  assert.match(expandedMarkup, /companion-native-queued-truncated/);
+  assert.match(expandedMarkup, /Queued prompt preview truncated at 4 KiB\./);
+  assert.match(expandedMarkup, /1 attachment/);
+  assert.match(expandedMarkup, /data-testid="companion-native-queued-strip-steer"[^>]*disabled/);
+  assert.match(expandedMarkup, /data-testid="companion-native-queued-strip-cancel"[^>]*disabled/);
+
+  // Pressing toggle again collapses the row back.
+  pressHandlers.get('companion-native-queued-toggle')?.();
+  assert.equal(expandedById[item.commandId], false);
+  pressHandlers.get('companion-native-queued-strip-steer')?.();
+  pressHandlers.get('companion-native-queued-strip-cancel')?.();
+  assert.deepEqual(steered, ['cmd-remote-1']);
+  assert.deepEqual(cancelled, ['cmd-remote-1']);
 });

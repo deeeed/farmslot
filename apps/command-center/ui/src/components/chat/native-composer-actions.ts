@@ -171,15 +171,7 @@ function renderQueuedActionButtons(
   disabled: boolean,
   onCancel: (item: NativeQueuedFollowUp) => void,
   onSteer: ((item: NativeQueuedFollowUp) => void) | undefined,
-  stopSummaryToggle: boolean,
 ): TemplateResult {
-  const handleAction = (event: Event, fn: () => void) => {
-    if (stopSummaryToggle) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    fn();
-  };
   return html`${item.steerable && onSteer
     ? html`<button
         type="button"
@@ -187,7 +179,7 @@ function renderQueuedActionButtons(
         data-testid="native-queued-steer"
         title="Interrupts the current turn and sends this message"
         ?disabled=${disabled}
-        @click=${(event: Event) => handleAction(event, () => onSteer(item))}
+        @click=${() => onSteer(item)}
       >
         Steer
       </button>`
@@ -197,7 +189,7 @@ function renderQueuedActionButtons(
         class="queued-cancel"
         data-testid="native-queued-edit"
         ?disabled=${disabled}
-        @click=${(event: Event) => handleAction(event, () => onCancel(item))}
+        @click=${() => onCancel(item)}
       >
         ${item.editable ? 'Edit' : 'Cancel'}
       </button>`
@@ -223,8 +215,16 @@ function renderQueuedFollowUpItem(
     : nothing;
 
   if (hasFullText) {
-    return html`<div class="queued-item" data-testid="native-queued-item" style="display:block;">
-      <details class="queued-details" data-testid="native-queued-details">
+    return html`<div
+      class="queued-item"
+      data-testid="native-queued-item"
+      style="align-items:flex-start;"
+    >
+      <details
+        class="queued-details"
+        data-testid="native-queued-details"
+        style="flex:1;min-width:0;"
+      >
         <summary style=${QUEUED_SUMMARY_STYLE} title="Click to inspect full queued prompt">
           <span class="queued-badge">Queued</span>
           ${originChip}
@@ -238,7 +238,6 @@ function renderQueuedFollowUpItem(
               >`
             : nothing}
           <span class="queued-meta">${item.deliveryLabel}</span>
-          ${renderQueuedActionButtons(item, disabled, onCancel, onSteer, true)}
         </summary>
         <pre class="queued-body" data-testid="native-queued-full-text" style=${QUEUED_BODY_STYLE}>
 ${item.text}</pre
@@ -253,6 +252,7 @@ ${item.text}</pre
             </div>`
           : nothing}
       </details>
+      ${renderQueuedActionButtons(item, disabled, onCancel, onSteer)}
     </div>`;
   }
 
@@ -265,7 +265,7 @@ ${item.text}</pre
       >${preview}</span
     >
     <span class="queued-meta">${item.deliveryLabel}</span>
-    ${renderQueuedActionButtons(item, disabled, onCancel, onSteer, false)}
+    ${renderQueuedActionButtons(item, disabled, onCancel, onSteer)}
   </div>`;
 }
 

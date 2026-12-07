@@ -20,7 +20,14 @@ export interface NativeQueuedFollowUpsStripProps {
   onCancel: (item: NativeQueuedFollowUp) => void;
 }
 
-function QueuedFollowUpRow({
+export function toggleQueuedFollowUpExpanded(
+  current: Readonly<Record<string, boolean>>,
+  commandId: string,
+): Readonly<Record<string, boolean>> {
+  return { ...current, [commandId]: !current[commandId] };
+}
+
+export function QueuedFollowUpRow({
   item,
   expanded,
   disabled,
@@ -151,7 +158,7 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
   const [expandedById, setExpandedById] = useState<Readonly<Record<string, boolean>>>({});
 
   const handleToggle = useCallback((commandId: string) => {
-    setExpandedById((current) => ({ ...current, [commandId]: !current[commandId] }));
+    setExpandedById((current) => toggleQueuedFollowUpExpanded(current, commandId));
   }, []);
 
   const visibleItems = hideLocalPending ? items.filter((item) => !item.isLocal) : items;

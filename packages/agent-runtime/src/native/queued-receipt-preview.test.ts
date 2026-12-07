@@ -268,4 +268,60 @@ test('NativeConversationJournal 96 KiB metadata budget retains 4 KiB active queu
   const reloaded = new NativeSessionManager(stateDir);
   const replayedReceipt = reloaded.read('owner', SESSION_ID).commands[0];
   assert.equal('text' in (replayedReceipt ?? {}), false);
+
+  // 30 oversized (4 KiB) queued receipts overflow the 96 KiB metadata budget for full text,
+  // so boundedMetadata compacts older preview text instead of dropping queued receipts or losing FIFO order.
+  const manyQueued = Array.from({ length: 30 }, (_, index) =>
+    toPublicCommandReceipt(
+      makeStoredCommand({
+        generation: info.generation,
+        commandId: `overflow-${index}`,
+        text: `Overflow #${index}: ${'z'.repeat(5000)}`,
+        attachments: [{ attachmentId: `att-${index}` }],
+      }),
+    ),
+  );
+  const overflowJournal = new NativeConversationJournal('host-gen');
+  overflowJournal.commit({
+    session: info,
+    events: [],
+    cursor: 0,
+    hasMore: false,
+    commands: manyQueued,
+    pendingRequests: [],
+  });
+  const overflowResumed = overflowJournal.resume();
+  assert.equal(overflowResumed.kind, 'reset');
+  assert.equal(overflowResumed.snapshot.metadataOmitted, undefined);
+  assert.equal(overflowResumed.snapshot.commands.length, 30);
+  // Oldest queued item stays first in FIFO order (even when its preview text was stripped for budget).
+  assert.equal(overflowResumed.snapshot.commands[0]?.commandId, 'overflow-0');
+  assert.equal(overflowResumed.snapshot.commands[0]?.queued, true);
+  assert.equal(overflowResumed.snapshot.commands[0]?.attachmentCount, 1);
+  assert.equal(overflowResumed.snapshot.commands[0]?.text, undefined);
+  // Newest queued item keeps its full bounded 4 KiB preview.
+  assert.ok(overflowResumed.snapshot.commands[29]?.text?.startsWith('Overflow #29: '));
+
+  // Worker-managed sessions never expose queued prompt text on readSession either.
+  const workerDir = join(root, 'worker-state');
+  mkdirSync(workerDir, { mode: 0o700 });
+  writeFileSync(
+    join(workerDir, `${SESSION_ID}.journal`),
+    `${JSON.stringify({
+      info: { ...info, state: 'closed', workerManaged: true, workerLeaseId: 'lease-worker' },
+      context: {},
+      commands: [
+        makeStoredCommand({
+          generation: info.generation,
+          commandId: 'worker-queued',
+          text: 'private worker instruction',
+        }),
+      ],
+    })}\n`,
+    { mode: 0o600 },
+  );
+  const workerManager = new NativeSessionManager(workerDir);
+  const workerReceipt = workerManager.read('owner', SESSION_ID).commands[0];
+  assert.equal(workerReceipt?.queued, true);
+  assert.equal('text' in (workerReceipt ?? {}), false);
 });

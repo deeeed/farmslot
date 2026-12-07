@@ -115,7 +115,10 @@ export function readSession(
     events,
     cursor: after + events.length,
     hasMore: after + events.length < record.events.length,
-    commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
+    commands: Array.from(
+      record.commands.recentValues(),
+      record.info.workerManaged ? toPassiveCommandReceipt : toPublicCommandReceipt,
+    ),
     pendingRequests: [...record.pendingRequests.values()],
   };
 }

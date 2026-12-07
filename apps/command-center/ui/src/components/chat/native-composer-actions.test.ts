@@ -398,13 +398,11 @@ test('renderQueuedFollowUpsStrip renders expandable details for remote receipt t
   assert.equal(items[2]?.text, undefined);
   assert.equal(items[2]?.attachmentCount, 0);
 
-  const steered: string[] = [];
-  const cancelled: string[] = [];
   const template = renderQueuedFollowUpsStrip({
     items,
     disabled: false,
-    onSteer: (item) => steered.push(item.commandId),
-    onCancel: (item) => cancelled.push(item.commandId),
+    onSteer: () => {},
+    onCancel: () => {},
   });
   const markup = litText(template);
 
@@ -434,38 +432,15 @@ test('renderQueuedFollowUpsStrip renders expandable details for remote receipt t
     /title="?Queued from another client; prompt preview requires an updated host\."?[\s\S]*?>Queued follow-up from another client</,
   );
 
-  // Clicking Steer or Cancel inside <summary> stops propagation and prevents toggling <details>.
-  const collectClickHandlers = (value: unknown, out: Array<(event: Event) => void> = []) => {
-    if (!value || typeof value !== 'object') return out;
-    if (Array.isArray(value)) {
-      for (const entry of value) collectClickHandlers(entry, out);
-      return out;
-    }
-    if ('values' in value && Array.isArray((value as { values: unknown[] }).values)) {
-      for (const entry of (value as { values: unknown[] }).values) {
-        if (typeof entry === 'function') out.push(entry as (event: Event) => void);
-        else collectClickHandlers(entry, out);
-      }
-    }
-    return out;
-  };
-  const handlers = collectClickHandlers(template);
-  // First item has both Steer and Cancel inside <summary>.
-  assert.ok(handlers.length >= 2);
-  let prevented = 0;
-  let stopped = 0;
-  const fakeEvent = {
-    preventDefault: () => {
-      prevented += 1;
-    },
-    stopPropagation: () => {
-      stopped += 1;
-    },
-  } as unknown as Event;
-  handlers[0]!(fakeEvent);
-  handlers[1]!(fakeEvent);
-  assert.equal(prevented, 2);
-  assert.equal(stopped, 2);
-  assert.deepEqual(steered, ['cmd-remote-rich']);
-  assert.deepEqual(cancelled, ['cmd-remote-rich']);
+  // Steer and Cancel render as accessible siblings outside <details>/<summary>, so clicking them never toggles expansion.
+  assert.match(markup, /<\/details>[\s\S]*?data-testid="native-queued-steer"/);
+  assert.match(markup, /<\/details>[\s\S]*?data-testid="native-queued-edit"/);
+  assert.doesNotMatch(
+    markup,
+    /<summary[\s\S]*?data-testid="native-queued-steer"[\s\S]*?<\/summary>/,
+  );
+  assert.doesNotMatch(
+    markup,
+    /<summary[\s\S]*?data-testid="native-queued-edit"[\s\S]*?<\/summary>/,
+  );
 });
