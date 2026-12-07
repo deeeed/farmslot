@@ -66,9 +66,11 @@ export const fleetLazyPanels = createLazyViewRegistry<FleetLazyPanelKey>({
   },
 });
 
-export function preloadFleetResourceViews(): void {
-  void fleetLazyPanels.load('machine-pressure-overview');
-  void fleetLazyPanels.load('resource-overview');
+export function preloadFleetResourceViews(): Promise<void> {
+  return Promise.all([
+    fleetLazyPanels.load('machine-pressure-overview'),
+    fleetLazyPanels.load('resource-overview'),
+  ]).then(() => undefined);
 }
 
 export function renderLazySlotActionsModal(params: {

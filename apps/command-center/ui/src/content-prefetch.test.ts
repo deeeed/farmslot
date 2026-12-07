@@ -273,13 +273,19 @@ test('review history publishes a completion notice with its run and cache owner'
   });
   t.after(() => owner.sync(undefined, false));
   const notices: Array<{ expectedOwner: boolean; identity: string }> = [];
+  let resolveNotice!: () => void;
+  const noticed = new Promise<void>((resolve) => {
+    resolveNotice = resolve;
+  });
   t.after(
     onReviewHistoryPrefetched(run.id, (source, identity) => {
       notices.push({ expectedOwner: source === cache, identity });
+      resolveNotice();
     }),
   );
   owner.sync(cache, true);
   owner.setTargets([{ runId: run.id, gate: true }]);
+  await noticed;
   await flush();
   assert.equal(notices.length, 1);
   assert.equal(notices[0]?.expectedOwner, true);

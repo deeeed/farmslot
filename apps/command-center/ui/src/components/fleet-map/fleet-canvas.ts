@@ -442,7 +442,7 @@ export class FleetCanvas extends LitElement {
     if (this.groupBy !== next.groupBy) {
       this.groupBy = next.groupBy;
       if (next.groupBy === 'resource') {
-        preloadFleetResourceViews();
+        void preloadFleetResourceViews();
         this.fetchResourceData();
       }
     }
@@ -645,7 +645,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private async fetchResourceData() {
-    preloadFleetResourceViews();
+    void preloadFleetResourceViews();
     // Pressure paints first: start the pressure fetch (fast history read,
     // then the full snapshot) immediately, in parallel with the slower
     // per-slot resource-list batches below.
@@ -1095,7 +1095,7 @@ export class FleetCanvas extends LitElement {
     this.groupBy = mode;
     this._writeUrlParams();
     if (mode === 'resource') {
-      preloadFleetResourceViews();
+      void preloadFleetResourceViews();
       if (!this._resourceFetched) this.fetchResourceData();
     }
   }

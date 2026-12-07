@@ -112,7 +112,7 @@ test('opening fleet modals and switching to resource view loads chunks on demand
   assert.notEqual(slotActionsRendered, nothing);
   assert.match(litText(slotActionsRendered), /slot-1/);
 
-  preloadFleetResourceViews();
+  await preloadFleetResourceViews();
   assert.equal(await fleetLazyPanels.load('machine-pressure-overview'), true);
   assert.equal(await fleetLazyPanels.load('resource-overview'), true);
 
