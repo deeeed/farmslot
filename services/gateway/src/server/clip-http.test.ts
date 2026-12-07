@@ -152,11 +152,18 @@ test('enforces admin auth, strict sandbox CSP headers, grant expiry, and XSS esc
   });
   assert.equal(viewerRes.status, 200);
   assert.equal(viewerRes.headers.get('content-security-policy'), CLIP_ARTIFACT_VIEWER_CSP);
+  assert.equal(viewerRes.headers.get('cross-origin-opener-policy'), 'same-origin');
   assert.equal(viewerRes.headers.get('x-content-type-options'), 'nosniff');
   const viewerHtml = await viewerRes.text();
   assert.match(viewerHtml, /Board &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(viewerHtml, /<script>alert\(1\)<\/script>/);
-  assert.match(viewerHtml, /<iframe class="frame" sandbox="allow-scripts" src="\/api\/clips\//);
+  assert.match(
+    viewerHtml,
+    /<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="\/api\/clips\//,
+  );
+  assert.doesNotMatch(viewerHtml, /allow-same-origin/);
+  assert.match(dropArtifactContentCsp(), /allow-popups allow-popups-to-escape-sandbox/);
+  assert.doesNotMatch(dropArtifactContentCsp(), /allow-same-origin/);
 
   // Extract iframe src grant URL and verify it loads content without cookies or Authorization header.
   const srcMatch = /src="(\/api\/clips\/[^"]+)"/.exec(viewerHtml);
@@ -279,7 +286,10 @@ test('canonical /drops/* and /api/drops/* routes serve artifacts and scoped gran
   assert.equal(viewerRes.headers.get('content-security-policy'), DROP_ARTIFACT_VIEWER_CSP);
   const viewerHtml = await viewerRes.text();
   assert.match(viewerHtml, /Farmslot Drop<\/title>/);
-  assert.match(viewerHtml, /<iframe class="frame" sandbox="allow-scripts" src="\/api\/drops\//);
+  assert.match(
+    viewerHtml,
+    /<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="\/api\/drops\//,
+  );
 
   // POST /api/drops/:slug/grant issues /api/drops/* and /drops/* grant URLs with _fs_drop.
   const grantRes = await fetch(`${baseUrl}/api/drops/live-drop-board/grant`, {
