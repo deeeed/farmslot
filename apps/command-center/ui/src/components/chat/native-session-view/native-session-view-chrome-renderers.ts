@@ -2,6 +2,7 @@ import { html, nothing } from 'lit';
 
 import {
   Methods,
+  type NativeSessionAnalytics,
   type NativeSessionInfo,
   summarizeNativeSessionLiveness,
 } from '@farmslot/protocol';
@@ -181,6 +182,7 @@ export function buildHeaderContext(
   artifactCount: number,
   contextFill: NativeContextFillMetrics | null,
   readError: string,
+  sessionAnalytics?: NativeSessionAnalytics | null,
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
   return {
@@ -252,6 +254,7 @@ export function buildHeaderContext(
       if (host.artifactsDrawerOpen) host.contextPopoverOpen = false;
     },
     contextFill,
+    sessionAnalytics,
     contextPopoverOpen: host.contextPopoverOpen,
     onToggleContextPopover: () => {
       host.contextPopoverOpen = !host.contextPopoverOpen;

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
+  deriveNativeSessionAnalytics,
+  type NativeSessionAnalytics,
   type NativeSessionLivenessSummary,
   summarizeNativeSessionLiveness,
 } from '@farmslot/protocol';
@@ -29,6 +31,7 @@ export interface ConversationScreenMeta {
   artifactCount: number;
   artifacts: ConversationArtifactItem[];
   contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics: NativeSessionAnalytics | null;
   livenessSummary: NativeSessionLivenessSummary | null;
   readObservations: LabelledReadObservation[];
   openArtifacts: () => void;
@@ -37,6 +40,29 @@ export interface ConversationScreenMeta {
   closeContextMeter: () => void;
   handleCompactContext: () => void;
   handleNewSessionFromContext?: () => void;
+}
+
+function useRetainedLivenessSummary(
+  events: ScreenController['viewModel']['events'],
+  lastEventAt: string | undefined,
+): NativeSessionLivenessSummary | null {
+  const retainedRef = useRef<NativeSessionLivenessSummary | null>(null);
+  return useMemo(() => {
+    const next = summarizeNativeSessionLiveness({ events, lastEventAt });
+    const prev = retainedRef.current;
+    if (
+      prev &&
+      next &&
+      Math.floor(prev.lastEventAtMs / 1000) === Math.floor(next.lastEventAtMs / 1000) &&
+      prev.lastEventSummary === next.lastEventSummary &&
+      prev.hasActiveTool === next.hasActiveTool &&
+      prev.activeToolName === next.activeToolName
+    ) {
+      return prev;
+    }
+    retainedRef.current = next;
+    return next;
+  }, [events, lastEventAt]);
 }
 
 /**
@@ -90,27 +116,23 @@ export function useConversationScreenMeta(params: {
     return resolved;
   }, [vm.session, vm.events, cardSessionScope]);
 
-  const retainedLivenessRef = useRef<NativeSessionLivenessSummary | null>(null);
-  const lastEventAt = vm.historyObservation.data?.lastEventAt;
-  const livenessSummary = useMemo(() => {
-    const next = summarizeNativeSessionLiveness({
-      events: vm.events,
-      lastEventAt,
-    });
-    const prev = retainedLivenessRef.current;
-    if (
-      prev &&
-      next &&
-      Math.floor(prev.lastEventAtMs / 1000) === Math.floor(next.lastEventAtMs / 1000) &&
-      prev.lastEventSummary === next.lastEventSummary &&
-      prev.hasActiveTool === next.hasActiveTool &&
-      prev.activeToolName === next.activeToolName
-    ) {
-      return prev;
-    }
-    retainedLivenessRef.current = next;
-    return next;
-  }, [vm.events, lastEventAt]);
+  const cumulativeAnalytics = vm.historyObservation.data?.analytics;
+  const sessionAnalytics = useMemo(
+    () =>
+      vm.session
+        ? deriveNativeSessionAnalytics({
+            session: vm.session,
+            events: vm.events,
+            cumulative: cumulativeAnalytics,
+          })
+        : null,
+    [vm.session, vm.events, cumulativeAnalytics],
+  );
+
+  const livenessSummary = useRetainedLivenessSummary(
+    vm.events,
+    vm.historyObservation.data?.lastEventAt,
+  );
 
   const readObservations = useMemo<LabelledReadObservation[]>(() => {
     const reads: LabelledReadObservation[] = [];
@@ -150,6 +172,7 @@ export function useConversationScreenMeta(params: {
     artifactCount,
     artifacts,
     contextFill,
+    sessionAnalytics,
     livenessSummary,
     readObservations,
     openArtifacts,

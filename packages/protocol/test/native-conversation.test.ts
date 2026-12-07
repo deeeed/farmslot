@@ -1692,3 +1692,70 @@ test('resolveOpeningPrompt fetches early page at most once per generation agains
   stopFail();
   await failingController.dispose(false);
 });
+
+test('reduceNativeConversation preserves cumulative analytics across reset and incrementally folds deltas', () => {
+  const resetWithAnalytics = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursor, sequence: 410 },
+    snapshot: {
+      ...page,
+      cursor: 410,
+      historyBefore: 400,
+      truncated: true,
+      analytics: {
+        lastSequence: 410,
+        turnsWithUsage: 2,
+        inputTokens: 30_000,
+        outputTokens: 3_000,
+        cacheReadTokens: 120_000,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 153_000,
+        reportedCostUsd: 0.32,
+        reportedCostMode: 'summed',
+        subagentCount: 1,
+        subagents: [{ id: 'sa-1', label: 'Explore repo', status: 'completed', elapsedMs: 2500 }],
+      },
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 410,
+          at: '2026-11-07T00:05:00Z',
+          type: 'text.delta',
+          commandId: 'c1',
+          text: 'Summary',
+        },
+      ],
+    },
+  });
+  assert.equal(resetWithAnalytics.analytics?.totalTokens, 153_000);
+  assert.equal(resetWithAnalytics.analytics?.subagentCount, 1);
+
+  const afterDelta = reduceNativeConversation(resetWithAnalytics, {
+    kind: 'delta',
+    cursor: { ...cursor, sequence: 411 },
+    page: {
+      cursor: 411,
+      events: [
+        {
+          sessionId: target.sessionId,
+          generation: 'process',
+          sequence: 411,
+          at: '2026-11-07T00:05:05Z',
+          type: 'turn.usage',
+          commandId: 'c2',
+          usage: {
+            inputTokens: 10_000,
+            outputTokens: 1_000,
+            cacheReadTokens: 40_000,
+            costUsd: 0.1,
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(afterDelta.analytics?.totalTokens, 204_000);
+  assert.ok(Math.abs((afterDelta.analytics?.reportedCostUsd ?? 0) - 0.42) < 1e-9);
+  assert.equal(afterDelta.analytics?.turnsWithUsage, 3);
+});

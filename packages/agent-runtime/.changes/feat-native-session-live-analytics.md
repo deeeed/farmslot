@@ -1,0 +1,1 @@
+- Maintain cumulative `NativeSessionAnalyticsAccumulator` on `NativeConversationJournal` across 400-row projection evictions, seed analytics when hydrating mid-session journals, emit `analytics` on `NativeConversationReset`, and preserve optional `cacheWriteTokens` on Pi `turn.usage` events.

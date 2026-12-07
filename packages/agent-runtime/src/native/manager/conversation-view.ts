@@ -1,5 +1,7 @@
 import {
+  accumulateNativeSessionAnalytics,
   extractOpeningPromptFromEvents,
+  hasNativeSessionAnalyticsAccumulatorData,
   type NativeSessionEvent,
   type NativeSessionInfo,
   type NativeSessionReadResult,
@@ -47,10 +49,14 @@ function createSeededConversationJournal(
   const scopeStart = lease
     ? (record.workerHistory.read(lease, record.events, [], undefined, 1).scope?.startAfter ?? 0)
     : 0;
-  const seededOpeningPrompt = extractOpeningPromptFromEvents(
-    scopeStart > 0 ? record.events.slice(scopeStart) : record.events,
+  const scopedEvents = scopeStart > 0 ? record.events.slice(scopeStart) : record.events;
+  const seededOpeningPrompt = extractOpeningPromptFromEvents(scopedEvents);
+  const seededAnalytics = accumulateNativeSessionAnalytics(scopedEvents);
+  return new NativeConversationJournal(
+    state.conversationGeneration,
+    seededOpeningPrompt,
+    hasNativeSessionAnalyticsAccumulatorData(seededAnalytics) ? seededAnalytics : undefined,
   );
-  return new NativeConversationJournal(state.conversationGeneration, seededOpeningPrompt);
 }
 
 export function updateConversation(
@@ -164,12 +170,13 @@ export function openConversation(
       128,
       generation,
     );
+    const scopedEvents = record.events.slice(metadata.scope!.startAfter, metadata.scope!.endAt);
     const openingPrompt =
-      start > metadata.scope!.startAfter
-        ? extractOpeningPromptFromEvents(
-            record.events.slice(metadata.scope!.startAfter, metadata.scope!.endAt),
-          )
-        : undefined;
+      start > metadata.scope!.startAfter ? extractOpeningPromptFromEvents(scopedEvents) : undefined;
+    const accumulatedAnalytics = accumulateNativeSessionAnalytics(scopedEvents);
+    const analytics = hasNativeSessionAnalyticsAccumulatorData(accumulatedAnalytics)
+      ? accumulatedAnalytics
+      : undefined;
     journal = new NativeConversationJournal(state.conversationGeneration);
     journal.reset({
       ...page,
@@ -177,6 +184,7 @@ export function openConversation(
       historyBefore: start,
       truncated: start > metadata.scope!.startAfter,
       ...(openingPrompt ? { openingPrompt } : {}),
+      ...(analytics ? { analytics } : {}),
     });
     record.conversations.set(key, journal);
   }

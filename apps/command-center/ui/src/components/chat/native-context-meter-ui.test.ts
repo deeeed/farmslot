@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { deriveNativeSessionAnalytics, type NativeSessionEvent } from '@farmslot/protocol';
 import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 
 import { litText } from '../../testing/lit-text.js';
@@ -87,4 +88,105 @@ test('renderContextFillPopover renders breakdown, warning advice, Compact, and N
   );
   assert.match(workerMarkup, /data-testid="native-context-compact"/);
   assert.doesNotMatch(workerMarkup, /data-testid="native-context-new-session"/);
+});
+
+test('renderContextFillPill and renderContextFillPopover display live session cost, cache, tokens, compactions, and subagents', () => {
+  const events: NativeSessionEvent[] = [
+    {
+      sessionId: 's1',
+      sequence: 1,
+      generation: 'g1',
+      at: '2026-12-07T00:00:01.000Z',
+      type: 'turn.usage',
+      commandId: 'c1',
+      usage: {
+        inputTokens: 20_000,
+        outputTokens: 4_000,
+        cacheReadTokens: 160_000,
+        costUsd: 0.48,
+      },
+    },
+    {
+      sessionId: 's1',
+      sequence: 2,
+      generation: 'g1',
+      at: '2026-12-07T00:00:02.000Z',
+      type: 'tool.started',
+      nativeId: 'sa-1',
+      tool: { name: 'Agent', title: 'Audit API routes' },
+    },
+    {
+      sessionId: 's1',
+      sequence: 3,
+      generation: 'g1',
+      at: '2026-12-07T00:00:05.000Z',
+      type: 'tool.completed',
+      nativeId: 'sa-1',
+      tool: { name: 'Agent', status: 'completed' },
+    },
+  ];
+  const analytics = deriveNativeSessionAnalytics({
+    session: {
+      runner: 'pi',
+      model: 'claude-sonnet-4-6',
+      contextCompactions: [
+        {
+          operationId: 'op1',
+          lineageId: 'lin1',
+          packetDigest: 'd1',
+          nativeSessionId: 'ns1',
+          focusSha256: 'f1',
+          status: 'confirmed',
+          requestedAt: '2026-12-07T00:01:00.000Z',
+          evidence: {
+            nativeSessionId: 'ns1',
+            boundaryId: 'b1',
+            completedAt: '2026-12-07T00:01:02.000Z',
+            preTokens: 160_000,
+            postTokens: 48_000,
+          },
+        },
+      ],
+    },
+    events,
+  });
+  const metrics = buildContextFillMetrics({
+    usedTokens: 84_000,
+    contextWindowTokens: 200_000,
+    source: 'reported',
+  });
+
+  const combinedPill = litText(
+    renderContextFillPill({ metrics, analytics, open: false, onToggle: () => {} }),
+  );
+  assert.match(combinedPill, /42% · \$0\.48/);
+
+  // Works even before context window fill is known.
+  const analyticsOnlyPill = litText(
+    renderContextFillPill({ metrics: null, analytics, open: false, onToggle: () => {} }),
+  );
+  assert.match(analyticsOnlyPill, /184k · \$0\.48/);
+
+  const popover = litText(
+    renderContextFillPopover({
+      open: true,
+      metrics,
+      analytics,
+      canCompact: true,
+      canNewSessionHere: true,
+      onClose: () => {},
+      onCompact: () => {},
+      onNewSessionHere: () => {},
+    }),
+  );
+  assert.match(popover, /data-testid="native-analytics-cost"/);
+  assert.match(popover, /\$0\.48/);
+  assert.match(popover, /data-testid="native-analytics-cache"/);
+  assert.match(popover, /89% cache/);
+  assert.match(popover, /data-testid="native-analytics-tokens"/);
+  assert.match(popover, /data-testid="native-analytics-compactions"/);
+  assert.match(popover, /1 compaction · -112k tokens reclaimed/);
+  assert.match(popover, /data-testid="native-analytics-subagents"/);
+  assert.match(popover, /usage not reported by runner/);
+  assert.match(popover, /Audit API routes/);
 });

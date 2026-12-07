@@ -1,5 +1,6 @@
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
+import type { NativeSessionAnalytics } from '@farmslot/protocol';
 import { type NativeContextFillMetrics, nativeTimeline } from '@farmslot/protocol/client-cache';
 
 import type { ArtifactHttpHeaders } from '../../../lib/artifact-url';
@@ -30,6 +31,7 @@ export interface NativeConversationModalsProps {
   onSelectArtifact: (item: ConversationArtifactItem) => void;
   contextMeterOpen: boolean;
   contextFill: NativeContextFillMetrics | null;
+  sessionAnalytics?: NativeSessionAnalytics | null;
   onCloseContextMeter: () => void;
   onCompactContext: () => void;
   onNewSessionFromContext?: () => void;
@@ -60,86 +62,104 @@ export interface NativeConversationModalsProps {
   onCloseAnnotator: () => void;
 }
 
+function SavedHistoryModal({
+  history,
+  onDismiss,
+  onNextPage,
+}: {
+  history: NonNullable<Screen['viewModel']['history']>;
+  onDismiss: () => void;
+  onNextPage: (cursor: number | undefined) => void;
+}) {
+  return (
+    <Modal transparent visible animationType="none" onRequestClose={onDismiss}>
+      <View style={styles.historyShade}>
+        <View style={styles.historyDialog}>
+          <Pressable
+            testID="companion-native-history-close"
+            accessibilityRole="button"
+            style={styles.button}
+            onPress={onDismiss}
+          >
+            <Text style={styles.buttonText}>Close saved output</Text>
+          </Pressable>
+          <Text style={styles.muted}>
+            {history.loading ? 'Reading saved page…' : history.error || 'Saved output, read-only'}
+          </Text>
+          <ScrollView>
+            {history.page
+              ? nativeTimeline(history.page.events).map((entry) => (
+                  <View key={entry.key} style={styles.card}>
+                    <Text style={styles.muted}>{entry.kind}</Text>
+                    <Text style={styles.text}>{entry.text}</Text>
+                  </View>
+                ))
+              : null}
+          </ScrollView>
+          {history.page?.hasMore ? (
+            <Pressable
+              accessibilityRole="button"
+              style={styles.button}
+              onPress={() => onNextPage(history.page?.cursor)}
+            >
+              <Text style={styles.buttonText}>Next saved page</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 /** Hosts all NativeConversationScreen modal overlays with conditional closed-modal mounting. */
-export function NativeConversationModals({
-  vm,
-  actions,
-  artifactsOpen,
-  artifacts,
-  onCloseArtifacts,
-  onSelectArtifact,
-  contextMeterOpen,
-  contextFill,
-  onCloseContextMeter,
-  onCompactContext,
-  onNewSessionFromContext,
-  showComposerModals,
-  attachOpen,
-  onCloseAttach,
-  onCaptureLiveScreen,
-  captureSheetOpen,
-  liveSlotCapture,
-  recentRecipeFrames,
-  artifactAuthHeaders,
-  onCaptureLiveFromSheet,
-  onSelectRecipeFrameFromSheet,
-  onCloseCaptureSheet,
-  onDismissCaptureSheet,
-  effectiveAnnotatorTarget,
-  activeLiveCapture,
-  annotatingRecipeFrame,
-  supportsImageAttachments,
-  composerEditable,
-  attachmentSlotsFull,
-  liveCaptureSendDisabledReason,
-  recipeFrameSendDisabledReason,
-  onSendLiveCapture,
-  onSendRecipeFrameFeedback,
-  onApplyVisualFeedback,
-  onAddLiveCaptureToDraft,
-  onCloseAnnotator,
-}: NativeConversationModalsProps) {
+export function NativeConversationModals(props: NativeConversationModalsProps) {
+  const {
+    vm,
+    actions,
+    artifactsOpen,
+    artifacts,
+    onCloseArtifacts,
+    onSelectArtifact,
+    contextMeterOpen,
+    contextFill,
+    sessionAnalytics,
+    onCloseContextMeter,
+    onCompactContext,
+    onNewSessionFromContext,
+    showComposerModals,
+    attachOpen,
+    onCloseAttach,
+    onCaptureLiveScreen,
+    captureSheetOpen,
+    liveSlotCapture,
+    recentRecipeFrames,
+    artifactAuthHeaders,
+    onCaptureLiveFromSheet,
+    onSelectRecipeFrameFromSheet,
+    onCloseCaptureSheet,
+    onDismissCaptureSheet,
+    effectiveAnnotatorTarget,
+    activeLiveCapture,
+    annotatingRecipeFrame,
+    supportsImageAttachments,
+    composerEditable,
+    attachmentSlotsFull,
+    liveCaptureSendDisabledReason,
+    recipeFrameSendDisabledReason,
+    onSendLiveCapture,
+    onSendRecipeFrameFeedback,
+    onApplyVisualFeedback,
+    onAddLiveCaptureToDraft,
+    onCloseAnnotator,
+  } = props;
   return (
     <>
       {vm.history ? (
-        <Modal transparent visible animationType="none" onRequestClose={actions.dismissSaved}>
-          <View style={styles.historyShade}>
-            <View style={styles.historyDialog}>
-              <Pressable
-                testID="companion-native-history-close"
-                accessibilityRole="button"
-                style={styles.button}
-                onPress={actions.dismissSaved}
-              >
-                <Text style={styles.buttonText}>Close saved output</Text>
-              </Pressable>
-              <Text style={styles.muted}>
-                {vm.history.loading
-                  ? 'Reading saved page…'
-                  : vm.history.error || 'Saved output, read-only'}
-              </Text>
-              <ScrollView>
-                {vm.history.page
-                  ? nativeTimeline(vm.history.page.events).map((entry) => (
-                      <View key={entry.key} style={styles.card}>
-                        <Text style={styles.muted}>{entry.kind}</Text>
-                        <Text style={styles.text}>{entry.text}</Text>
-                      </View>
-                    ))
-                  : null}
-              </ScrollView>
-              {vm.history.page?.hasMore ? (
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.button}
-                  onPress={() => void actions.readSaved(vm.history?.page?.cursor)}
-                >
-                  <Text style={styles.buttonText}>Next saved page</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          </View>
-        </Modal>
+        <SavedHistoryModal
+          history={vm.history}
+          onDismiss={actions.dismissSaved}
+          onNextPage={(cursor) => void actions.readSaved(cursor)}
+        />
       ) : null}
       {artifactsOpen ? (
         <NativeArtifactsSheet
@@ -149,10 +169,11 @@ export function NativeConversationModals({
           onSelect={onSelectArtifact}
         />
       ) : null}
-      {contextMeterOpen && contextFill ? (
+      {contextMeterOpen ? (
         <NativeContextMeterSheet
           visible
           metrics={contextFill}
+          analytics={sessionAnalytics}
           canCompact={vm.canSendInput}
           compactPending={vm.busy}
           onClose={onCloseContextMeter}
