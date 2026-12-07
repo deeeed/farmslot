@@ -33,6 +33,11 @@ export class WorkspaceMediaState {
   dispose(): void {
     this.abort?.abort();
     this.abort = undefined;
+    this.urlKey = '';
+  }
+
+  markLoaded(): void {
+    this.grantRetried = false;
   }
 
   private keyFor(target: MediaTarget, source: NativeWorkspaceReadResult): string {

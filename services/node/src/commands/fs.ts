@@ -407,6 +407,25 @@ export async function fsHash(params: NodeFsPathParams): Promise<{ sha256: string
   }
 }
 
+export async function dispatchNodeFsMediaRead(
+  method: 'fs.readChunk' | 'fs.stat',
+  params: Record<string, unknown>,
+  requireString: (obj: Record<string, unknown>, key: string) => string,
+  requireNumber: (obj: Record<string, unknown>, key: string) => number,
+): Promise<unknown> {
+  const base = {
+    root: requireString(params, 'root'),
+    relPath: requireString(params, 'relPath'),
+    ...(params.noSymlinks === true ? { noSymlinks: true } : {}),
+  };
+  if (method === 'fs.stat') return fsStat(base);
+  return fsReadChunk({
+    ...base,
+    offset: requireNumber(params, 'offset'),
+    length: requireNumber(params, 'length'),
+  });
+}
+
 export async function fsStat(
   params: NodeFsPathParams,
 ): Promise<{ size: number; isFile: boolean; isDirectory: boolean; mtimeMs: number }> {

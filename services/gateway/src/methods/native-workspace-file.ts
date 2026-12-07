@@ -432,7 +432,13 @@ export async function serveNativeWorkspaceFileRequest(
     if (session.executionNodeId === 'local') {
       const target = await workspacePath(session.cwd, normalizedPath);
       const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
-      const stats = await handle.stat();
+      let stats;
+      try {
+        stats = await handle.stat();
+      } catch (statError) {
+        await handle.close();
+        throw statError;
+      }
       if (!stats.isFile()) {
         await handle.close();
         res.writeHead(400, { 'Content-Type': 'text/plain', ...MEDIA_SECURITY_HEADERS });

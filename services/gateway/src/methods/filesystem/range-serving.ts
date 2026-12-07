@@ -111,12 +111,14 @@ export function sendUnsatisfiableRange(
   res: ServerResponse,
   size: number,
   cacheControl = 'no-cache',
+  extraHeaders?: Record<string, string | number>,
 ): void {
   res.writeHead(416, {
     'Content-Type': 'text/plain',
     'Content-Range': `bytes */${size}`,
     'Accept-Ranges': 'bytes',
     'Cache-Control': cacheControl,
+    ...(extraHeaders ?? {}),
   });
   res.end('Requested Range Not Satisfiable');
 }
@@ -180,7 +182,7 @@ export function serveLocalFileWithRange(
   const range = parseRequestByteRange(req, size);
   if (range === 'unsatisfiable') {
     void file.close();
-    sendUnsatisfiableRange(res, size, cacheControl);
+    sendUnsatisfiableRange(res, size, cacheControl, extraHeaders);
     return;
   }
   if (range) {

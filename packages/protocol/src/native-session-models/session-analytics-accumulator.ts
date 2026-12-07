@@ -278,9 +278,11 @@ function settleRunningSubagents(
   const list = base.subagents;
   if (!list?.some((item) => item.status === 'running')) return base;
   const terminalStatus: NativeSessionSubagentMetric['status'] =
-    event.status === 'failed' ? 'failed' : 'completed';
+    event.status === 'failed' || event.status === 'interrupted' ? 'failed' : 'completed';
+  const genPrefix = event.generation ? `${event.generation}:` : '';
   const settled = list.map((item) => {
     if (item.status !== 'running') return item;
+    if (genPrefix && item.id.includes(':') && !item.id.startsWith(genPrefix)) return item;
     const elapsedMs = computeElapsedMs(item.startedAt, event.at, item.elapsedMs);
     return {
       ...item,

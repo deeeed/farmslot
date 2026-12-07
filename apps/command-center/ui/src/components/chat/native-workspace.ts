@@ -429,6 +429,7 @@ export class NativeWorkspace extends LitElement {
         onSelectZoom: (zoom) => (this.mediaZoom = zoom),
         onDimensions: (width, height) => {
           media.dimensions = { width, height };
+          media.markLoaded();
           this.requestUpdate();
         },
         onLoadError: (message) => media.handleLoadError(target, source, message),
@@ -458,6 +459,7 @@ export class NativeWorkspace extends LitElement {
               media.dimensions = { width: video.videoWidth, height: video.videoHeight };
             }
           }
+          media.markLoaded();
           this.requestUpdate();
         },
         onLoadError: (message) => media.handleLoadError(target, source, message),
