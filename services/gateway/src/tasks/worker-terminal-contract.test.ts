@@ -69,3 +69,38 @@ test('withTerminalReportPath scopes reviewer completion artifacts to its context
   }
   assert.equal(base.commands.complete.report, 'artifacts/review-feedback.md');
 });
+
+test('pr-complete strips recipe whenPresent rules while preserving non-recipe rules', () => {
+  const config = {
+    acceptance: { require: true },
+    whenPresent: [
+      {
+        path: 'artifacts/recipe.json',
+        alsoRequire: ['artifacts/recipe-coverage.md', 'artifacts/evidence-manifest.json'],
+        requireRecipeQuality: true,
+        requireRecipeCoverage: true,
+      },
+      {
+        path: 'subtasks/fs-review.md',
+        alsoRequire: ['subtasks/fs-review-SIGNAL.json', 'artifacts/review.md'],
+      },
+    ],
+  };
+  const projectContract = resolveWorkerTerminalContract(config, 'pr-complete');
+  assert.equal(projectContract.whenPresent.length, 1);
+  assert.equal(projectContract.whenPresent[0].path, 'subtasks/fs-review.md');
+  assert.deepEqual(projectContract.whenPresent[0].alsoRequire, [
+    'subtasks/fs-review-SIGNAL.json',
+    'artifacts/review.md',
+  ]);
+
+  const builtinContract = resolveWorkerTerminalContract(undefined, 'pr-complete');
+  assert.deepEqual(builtinContract.whenPresent, []);
+
+  // Strict contribution flows keep their recipe rules unchanged.
+  const fixBugContract = resolveWorkerTerminalContract(config, 'fix-bug');
+  assert.equal(fixBugContract.whenPresent.length, 2);
+  assert.equal(fixBugContract.whenPresent[0].path, 'artifacts/recipe.json');
+  const devContract = resolveWorkerTerminalContract(undefined, 'dev');
+  assert.equal(devContract.whenPresent[0].path, 'artifacts/recipe.json');
+});

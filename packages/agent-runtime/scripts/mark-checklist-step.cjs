@@ -11,6 +11,8 @@ const {
   isProofMeasurementTask,
   resolveWorkerTerminalContract,
   resolveWorkerTerminalArtifactPath,
+  shouldAssertRecipeAttemptSelected,
+  shouldEnforceRecipeContract,
   deterministicChecks,
 } = require('./worker-terminal-contract.cjs');
 const {
@@ -451,7 +453,7 @@ function assertArtifactContract(taskDir, taskPath, contract, terminalCommand) {
         )
       : true;
     if (!opts['skip-learnings'] && contractRequiresLearnings) args.push('--require-learnings');
-    if (fs.existsSync(path.join(taskDir, 'artifacts', 'recipe.json'))) {
+    if (contract?.flowType !== 'pr-complete' && taskFileExists(taskDir, 'artifacts/recipe.json')) {
       args.push('--require-recipe-coverage-if-recipe', '--require-recipe-quality-if-recipe');
     }
   }
@@ -544,9 +546,8 @@ function assertRecipeAttemptSelected(taskDir) {
 
 function assertTerminalPackagedEvidence(taskPath, taskDir, terminalCommand) {
   if (terminalCommand === 'blocked') return;
-  // Review flows judge others' evidence; the QA contract selects its own packages.
   const flowType = loadTerminalContract(taskDir, taskPath)?.flowType;
-  if (terminalCommand === 'complete' && flowType !== 'review' && flowType !== 'qa')
+  if (terminalCommand === 'complete' && shouldAssertRecipeAttemptSelected(flowType))
     assertRecipeAttemptSelected(taskDir);
 
   const contract = loadTerminalContract(taskDir, taskPath);
@@ -871,12 +872,10 @@ if (terminalCommand === 'complete' && (autonomousContract() || unattendedContrac
 }
 if (terminalCommand === 'complete') materializeReviewCoverage(taskDir);
 
-// Validate existing declarations before a progress mark changes the checklist or
-// signal. Missing manifests are normal before proof capture; reviewers must be
-// able to report invalid worker evidence, and operator controls stay available.
+// Reviewers and pr-complete without a fresh local recipe run do not validate worker/inherited manifests.
 function assertEvidenceManifests() {
   const contract = loadTerminalContract(taskDir, taskPath);
-  if (contract?.flowType === 'review') return;
+  if (!shouldEnforceRecipeContract(contract, taskDir)) return;
   const manifestPath = 'artifacts/evidence-manifest.json';
   const paths = new Set([
     manifestPath,

@@ -1099,6 +1099,229 @@ function runCheckerAsync(scriptPath, targetTaskDir) {
     rmSync(guardRepo, { recursive: true, force: true });
     rmSync(outsideRepo, { recursive: true, force: true });
   }
+
+  // pr-complete must never refuse completion on missing/skipped/inherited recipes,
+  // while still validating a fresh task-local recipe run and keeping fix-bug/dev strict.
+  const prCompleteRoot = mkdtempSync(path.join(tmpdir(), 'farmslot-pr-complete-contract-'));
+  try {
+    const recipe = {
+      $schema: 'https://farmslot.io/schemas/recipe-v1.schema.json',
+      description: 'Finish the task proof.',
+      workflow: {
+        entry: 'done',
+        nodes: { done: { action: 'end', status: 'pass' } },
+      },
+    };
+    const canonical = JSON.stringify(recipe, (_key, value) => {
+      if (!value || Array.isArray(value) || typeof value !== 'object') return value;
+      return Object.fromEntries(
+        Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+      );
+    });
+    const digest = `sha256:${createHash('sha256').update(canonical).digest('hex')}`;
+
+    function writeBasePrCompleteTask(name, frozenContractOverrides = {}) {
+      const dir = path.join(prCompleteRoot, name);
+      mkdirSync(path.join(dir, 'artifacts'), { recursive: true });
+      mkdirSync(path.join(dir, 'inputs'), { recursive: true });
+      writeFileSync(path.join(dir, 'artifacts/learnings.md'), '- Addressed review feedback.\n');
+      writeFileSync(path.join(dir, 'artifacts/comments-report.md'), '# Comments handled\n');
+      const contractPath = path.join(dir, 'inputs/worker-terminal-contract.json');
+      writeFileSync(
+        contractPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          flowType: 'pr-complete',
+          requireSignal: true,
+          recordedEvidenceContractVersion: 1,
+          commands: {
+            complete: {
+              report: 'artifacts/comments-report.md',
+              artifacts: ['artifacts/learnings.md', 'artifacts/comments-report.md'],
+            },
+            'no-change': {
+              report: 'artifacts/no-change-report.md',
+              artifacts: ['artifacts/learnings.md', 'artifacts/no-change-report.md'],
+            },
+            blocked: { artifacts: [] },
+          },
+          // Simulate an already-frozen contract on disk that still carried recipe whenPresent rules.
+          whenPresent: [
+            {
+              path: 'artifacts/recipe.json',
+              alsoRequire: ['artifacts/recipe-coverage.md', 'artifacts/evidence-manifest.json'],
+              requireRecipeQuality: true,
+              requireRecipeCoverage: true,
+            },
+            {
+              path: 'subtasks/fs-review.md',
+              alsoRequire: ['subtasks/fs-review-SIGNAL.json', 'artifacts/review.md'],
+            },
+          ],
+          resolvedAt: '2026-06-01T00:00:00.000Z',
+          source: 'project',
+          ...frozenContractOverrides,
+        }),
+      );
+      return { dir, contractPath };
+    }
+
+    // 1. pr-complete with NO recipe completes cleanly.
+    {
+      const { dir, contractPath } = writeBasePrCompleteTask('no-recipe');
+      const res = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+    }
+
+    // 2. pr-complete with inherited artifacts/recipe.json and NO latest-valid-recipe-run.json completes cleanly
+    //    (even with an already-frozen contract containing recipe whenPresent rules).
+    {
+      const { dir, contractPath } = writeBasePrCompleteTask('inherited-recipe-no-pointer');
+      writeFileSync(path.join(dir, 'artifacts/recipe.json'), `${JSON.stringify(recipe)}\n`);
+      const res = spawnSync(
+        process.execPath,
+        [
+          checker,
+          dir,
+          '--contract',
+          contractPath,
+          '--terminal',
+          'complete',
+          '--require-recipe-quality-if-recipe',
+          '--require-recipe-coverage-if-recipe',
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+
+      // Non-recipe whenPresent rules (e.g. subtasks/fs-review.md) remain enforced.
+      mkdirSync(path.join(dir, 'subtasks'), { recursive: true });
+      writeFileSync(path.join(dir, 'subtasks/fs-review.md'), '# Review\n');
+      const withSubtaskMissing = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(withSubtaskMissing.status, 1);
+      assert.match(withSubtaskMissing.stderr, /artifacts\/review\.md/);
+    }
+
+    // 3. pr-complete with inherited artifacts/recipe.json and an INCOMPLETE inherited-family-package pointer completes cleanly.
+    {
+      const { dir, contractPath } = writeBasePrCompleteTask('incomplete-inherited-pointer');
+      writeFileSync(path.join(dir, 'artifacts/recipe.json'), `${JSON.stringify(recipe)}\n`);
+      const brokenPkg = path.join(dir, 'artifacts/recipe-runs/inherited-parent-1');
+      mkdirSync(brokenPkg, { recursive: true });
+      writeFileSync(
+        path.join(brokenPkg, 'evidence-manifest.json'),
+        JSON.stringify({
+          version: 1,
+          standalone: [{ label: 'Missing still', file: 'missing.png' }],
+        }),
+      );
+      writeFileSync(
+        path.join(dir, 'artifacts/latest-valid-recipe-run.json'),
+        JSON.stringify({
+          version: 1,
+          runId: 'inherited-parent-1',
+          relativeArtifactRoot: 'recipe-runs/inherited-parent-1',
+          updatedAt: '2026-06-01T00:00:00.000Z',
+          source: 'inherited-family-package',
+          sourceRunId: 'parent-1',
+        }),
+      );
+      const res = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+    }
+
+    // 4. pr-complete with a FRESH task-local latest-valid-recipe-run.json still validates that fresh package.
+    {
+      const { dir, contractPath } = writeBasePrCompleteTask('fresh-local-run');
+      writeFileSync(path.join(dir, 'artifacts/recipe.json'), `${JSON.stringify(recipe)}\n`);
+      const freshPkg = path.join(dir, 'artifacts/recipe-runs/fresh-1');
+      mkdirSync(freshPkg, { recursive: true });
+      writeFileSync(
+        path.join(dir, 'artifacts/latest-valid-recipe-run.json'),
+        JSON.stringify({
+          version: 1,
+          runId: 'fresh-1',
+          relativeArtifactRoot: 'recipe-runs/fresh-1',
+          updatedAt: '2026-06-01T00:00:00.000Z',
+        }),
+      );
+      // Incomplete fresh package must fail validation.
+      const badFresh = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(badFresh.status, 1, 'incomplete fresh task-local recipe run must fail');
+      assert.match(badFresh.stderr, /recipe-runs\/fresh-1\/recipe\.json is missing/);
+
+      // Complete fresh package must pass validation (without requiring recipe-coverage.md).
+      writeFileSync(path.join(freshPkg, 'recipe.json'), `${JSON.stringify(recipe)}\n`);
+      writeFileSync(
+        path.join(freshPkg, 'recipe-resolution.json'),
+        `${JSON.stringify({ schema_version: 1, root: { ref: 'task', digest }, dependencies: [], edges: [] })}\n`,
+      );
+      writeFileSync(
+        path.join(freshPkg, 'artifact-manifest.json'),
+        `${JSON.stringify({ version: 1, runStatus: 'pass', artifacts: [] })}\n`,
+      );
+      writeFileSync(
+        path.join(freshPkg, 'summary.json'),
+        `${JSON.stringify({ status: 'pass', total: 1, passed: 1, failed: 0, cause_counts: { subject: 0, harness: 0, environment: 0, unknown: 0 } })}\n`,
+      );
+      writeFileSync(
+        path.join(freshPkg, 'trace.json'),
+        '[{"nodeId":"done","action":"end","ok":true}]\n',
+      );
+      const goodFresh = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(goodFresh.status, 0, goodFresh.stderr);
+    }
+
+    // 5. fix-bug and dev still enforce the strict recipe contract unchanged.
+    for (const strictFlow of ['fix-bug', 'dev']) {
+      const { dir, contractPath } = writeBasePrCompleteTask(`strict-${strictFlow}`, {
+        flowType: strictFlow,
+        commands: {
+          complete: {
+            report: 'artifacts/pr-description.md',
+            artifacts: ['artifacts/learnings.md', 'artifacts/pr-description.md'],
+          },
+          'no-change': {
+            report: 'artifacts/no-change-report.md',
+            artifacts: ['artifacts/learnings.md', 'artifacts/no-change-report.md'],
+          },
+          blocked: { artifacts: [] },
+        },
+      });
+      writeFileSync(path.join(dir, 'artifacts/pr-description.md'), '# PR\n');
+      writeFileSync(path.join(dir, 'artifacts/recipe.json'), `${JSON.stringify(recipe)}\n`);
+      const strictRes = spawnSync(
+        process.execPath,
+        [checker, dir, '--contract', contractPath, '--terminal', 'complete'],
+        { encoding: 'utf8' },
+      );
+      assert.equal(strictRes.status, 1, `${strictFlow} must refuse completion without recipe run`);
+      assert.match(strictRes.stderr, /latest-valid-recipe-run\.json is missing/);
+      assert.match(strictRes.stderr, /recipe-coverage\.md/);
+    }
+  } finally {
+    rmSync(prCompleteRoot, { recursive: true, force: true });
+  }
   process.stdout.write('agent-runtime artifact contract tests: ok\n');
 })().catch((error) => {
   console.error(error);

@@ -1,0 +1,1 @@
+- Strip `artifacts/recipe.json` `whenPresent` rules for `pr-complete` terminal contracts (both newly resolved and already-frozen) while preserving non-recipe rules such as review subtasks, and skip recipe-package completion refusals in `pr-complete` unless the task recorded a fresh task-local recipe run.

@@ -12,6 +12,7 @@ const {
   isProofMeasurementContract,
   isProofMeasurementTask,
   resolveWorkerTerminalArtifactPath,
+  shouldEnforceRecipeContract,
   deterministicChecks,
 } = require('./worker-terminal-contract.cjs');
 const {
@@ -1195,11 +1196,8 @@ if (isMain) {
   const isReviewTerminal = terminalContract?.flowType === 'review';
   const proofMeasurement = isProofMeasurementContract(terminalContract);
   const hasRecipe = fileExists('artifacts/recipe.json');
-
-  // A reviewer must be able to report ISSUES when worker-owned proof is invalid.
-  // Its terminal gate validates only the reviewer-owned feedback artifact below;
-  // contribution and fix flows still validate the complete proof package.
-  if (!isReviewTerminal && !proofMeasurement) {
+  // Reviewers report ISSUES on worker proof; pr-complete only validates a fresh task-local recipe run.
+  if (!proofMeasurement && shouldEnforceRecipeContract(terminalContract, taskDir)) {
     const hasRecipeDecision = fileExists('artifacts/recipe-decision.json');
     const recipeDecisionText = readText('artifacts/recipe-decision.json');
     if (hasRecipeDecision) {
@@ -1362,8 +1360,7 @@ if (isMain) {
   if (contractPath && terminalCommand && !existsSync(contractPath)) {
     issues.push(`${contractPath}: explicit worker terminal contract missing`);
   } else if (terminalContract && terminalCommand) {
-    const contract = isReviewTerminal ? { ...terminalContract, whenPresent: [] } : terminalContract;
-    const expanded = expandedArtifactsForCommand(contract, terminalCommand, fileExists);
+    const expanded = expandedArtifactsForCommand(terminalContract, terminalCommand, fileExists);
     for (const artifactPath of expanded.artifacts) {
       if (flags.has('--skip-learnings') && artifactPath === 'artifacts/learnings.md') continue;
       if (artifactPath.endsWith('.md') && !readText(artifactPath)?.trim()) {
