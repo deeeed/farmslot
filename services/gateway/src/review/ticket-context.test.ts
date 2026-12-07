@@ -206,6 +206,7 @@ test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and pre
   assert.doesNotMatch(warnings[0], new RegExp(fakeToken));
   assert.match(warnings[0], /\[REDACTED\]/);
 
+  let aborted = false;
   const timedOut = await prefetchReviewTicketContext(
     {
       jira: { project: 'ABC', base_url: 'https://jira.example.test' },
@@ -219,12 +220,29 @@ test('prefetchReviewTicketContext fails open on HTTP errors and timeouts and pre
         emailVar: 'JIRA_EMAIL',
         tokenVar: 'JIRA_API_TOKEN',
       }),
-      fetchIssue: () => new Promise(() => {}),
+      fetchIssue: (_key, _config, opts) =>
+        new Promise((_resolve, reject) => {
+          const keepAlive = setTimeout(() => {}, 5_000);
+          const onAbort = () => {
+            aborted = true;
+            clearTimeout(keepAlive);
+            reject(
+              opts?.signal?.reason ??
+                Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }),
+            );
+          };
+          if (opts?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          opts?.signal?.addEventListener('abort', onAbort, { once: true });
+        }),
       warn: (msg) => warnings.push(msg),
     },
   );
 
   assert.equal(timedOut, null);
+  assert.equal(aborted, true);
   assert.match(warnings.at(-1) ?? '', /timed out/i);
 });
 

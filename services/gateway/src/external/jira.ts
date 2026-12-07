@@ -23,6 +23,50 @@ export interface FetchedJiraIssue extends Partial<RunTicketData> {
   status?: string;
 }
 
+interface JiraFetchOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function fetchWithAbortTimeout(
+  url: string,
+  init: RequestInit,
+  opts?: JiraFetchOptions,
+): Promise<Response> {
+  const timeoutMs = opts?.timeoutMs;
+  const externalSignal = opts?.signal;
+  if (!timeoutMs && !externalSignal) {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const onExternalAbort = () => {
+    controller.abort(
+      externalSignal?.reason ?? new DOMException('The operation was aborted', 'AbortError'),
+    );
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs) {
+    timer = setTimeout(() => {
+      controller.abort(
+        new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      );
+    }, timeoutMs);
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 interface JiraIssue {
   key: string;
   fields: {
@@ -39,7 +83,7 @@ interface JiraIssue {
 export async function fetchJiraComments(
   issueKey: string,
   config: JiraConfig,
-  opts?: { timeoutMs?: number },
+  opts?: JiraFetchOptions,
 ): Promise<string[]> {
   const { email, token } = resolveJiraAuth(config);
   if (!email || !token) return [];
@@ -48,10 +92,11 @@ export async function fetchJiraComments(
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const url = `${baseUrl}/rest/api/3/issue/${issueKey}/comment?maxResults=10&orderBy=-created`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
-    ...(opts?.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
-  });
+  const res = await fetchWithAbortTimeout(
+    url,
+    { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' } },
+    opts,
+  );
 
   if (!res.ok) {
     console.warn(`[jira] failed to fetch comments for ${issueKey}: ${res.status}`);
@@ -79,7 +124,7 @@ export async function fetchJiraComments(
 export async function fetchJiraIssue(
   issueKey: string,
   config: JiraConfig,
-  opts?: { includeComments?: boolean; timeoutMs?: number },
+  opts?: { includeComments?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<FetchedJiraIssue> {
   // Resolve credentials: project env vars → MCP config fallback
   const { email, token } = resolveJiraAuth(config);
@@ -92,10 +137,11 @@ export async function fetchJiraIssue(
   const baseUrl = config.baseUrl.replace(/\/+$/, '');
   const url = `${baseUrl}/rest/api/3/issue/${issueKey}?fields=summary,description,status,issuetype,labels,components,attachment`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
-    ...(opts?.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
-  });
+  const res = await fetchWithAbortTimeout(
+    url,
+    { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' } },
+    opts,
+  );
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -136,7 +182,10 @@ export async function fetchJiraIssue(
   };
 
   if (opts?.includeComments !== false) {
-    const comments = await fetchJiraComments(issueKey, config, { timeoutMs: opts?.timeoutMs });
+    const comments = await fetchJiraComments(issueKey, config, {
+      timeoutMs: opts?.timeoutMs,
+      signal: opts?.signal,
+    });
     if (comments.length > 0) {
       result.comments = comments;
     }

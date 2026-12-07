@@ -75,7 +75,7 @@ export interface PrefetchReviewTicketContextDeps {
   fetchIssue?: (
     issueKey: string,
     config: JiraConfig,
-    opts?: { includeComments?: boolean; timeoutMs?: number },
+    opts?: { includeComments?: boolean; timeoutMs?: number; signal?: AbortSignal },
   ) => Promise<FetchedJiraIssue>;
   resolveAuth?: typeof resolveJiraAuth;
   warn?: (message: string) => void;
@@ -190,16 +190,21 @@ function truncateText(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars).trimEnd()}\n\n_(truncated)_`;
 }
 
-async function fetchWithTimeout<T>(work: () => Promise<T>, timeoutMs: number): Promise<T> {
+async function fetchWithTimeout<T>(
+  work: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      work(),
+      work(controller.signal),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          reject(new Error(`Jira pre-fetch timed out after ${timeoutMs}ms`));
+          const timeoutError = new Error(`Jira pre-fetch timed out after ${timeoutMs}ms`);
+          controller.abort(timeoutError);
+          reject(timeoutError);
         }, timeoutMs);
-        timer.unref?.();
       }),
     ]);
   } finally {
@@ -298,7 +303,7 @@ export async function prefetchReviewTicketContext(
     keys.map(async (key): Promise<PrefetchedTicketEntry | null> => {
       try {
         const data = await fetchWithTimeout(
-          () => fetchIssue(key, config, { includeComments: false, timeoutMs }),
+          (signal) => fetchIssue(key, config, { includeComments: false, timeoutMs, signal }),
           timeoutMs,
         );
         return buildTicketEntry(key, baseUrl, data, secretValues);
