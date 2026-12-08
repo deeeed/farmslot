@@ -276,3 +276,44 @@ test('inventoryLacksPane blocks only when the node read lists its panes without 
     true,
   );
 });
+
+test('buildTmuxWorkerRows recognizes agy, cursor-agent, pi, grok, and opencode panes as active agent panes over idle shells', () => {
+  for (const command of ['agy', 'cursor-agent', 'pi', 'grok', 'opencode']) {
+    const rows = buildTmuxWorkerRows([
+      node({
+        nodeId: 'runner-local',
+        workers: [
+          worker({
+            title: 'idle-shell',
+            command: 'zsh',
+            active: true,
+            status: { label: 'idle', source: 'tmux', confidence: 'low' },
+            ref: {
+              ...worker().ref,
+              session: `s-${command}`,
+              pane: '0',
+              target: `s-${command}:1.0`,
+            },
+          }),
+          worker({
+            title: `agent-${command}`,
+            command,
+            active: false,
+            status: { label: 'running', source: 'tmux', confidence: 'low' },
+            ref: {
+              ...worker().ref,
+              session: `s-${command}`,
+              pane: '1',
+              target: `s-${command}:1.1`,
+            },
+          }),
+        ],
+      }),
+    ]);
+
+    const primary = rows.find((row) => row.type === 'worker');
+    assert.ok(primary && primary.type === 'worker');
+    assert.equal(primary.worker.title, `agent-${command}`);
+    assert.equal(primary.isShell, false);
+  }
+});

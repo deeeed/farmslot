@@ -49,7 +49,17 @@ export type TmuxWorkerListItem =
       isShell: boolean;
     };
 
-const AGENT_COMMANDS = new Set(['claude', 'codex', 'gemini', 'aider']);
+const AGENT_COMMANDS = new Set([
+  'claude',
+  'codex',
+  'gemini',
+  'aider',
+  'agy',
+  'cursor-agent',
+  'pi',
+  'grok',
+  'opencode',
+]);
 const SHELL_COMMANDS = new Set(['bash', 'zsh', 'sh', 'fish', 'dash']);
 
 function paneHasSignals(pane: TmuxWorkerSummary): boolean {

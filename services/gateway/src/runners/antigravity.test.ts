@@ -77,17 +77,37 @@ import { getHostRunnerSubscriptions } from './status-provider.js';
 import { makeVars } from './test-fixtures.js';
 import { resolveStrictAccountDispatchModel } from './visible-models.js';
 
-test('antigravity registers as a native-only ACP runner with agy alias and node model catalog', () => {
+test('antigravity registers as an interactive tmux and native ACP runner with agy alias and node model catalog', () => {
   assert.equal(normalizeRunner('agy'), 'antigravity');
   assert.equal(isKnownRunner('antigravity'), true);
   assert.equal(isKnownRunner('agy'), true);
   const definition = getRunnerDefinition('antigravity');
   assert.equal(definition.id, 'antigravity');
   assert.equal(definition.nativeTransport, 'acp');
-  assert.equal(definition.nativeOnly, true);
+  assert.equal(definition.nativeOnly, undefined);
+  assert.equal(definition.defaultLaunchMode, 'interactive');
+  assert.equal(definition.supportsInteractivePrompt, true);
+  assert.equal(definition.supportsInitialPromptArg, true);
+  assert.equal(definition.needsPostLaunchPrompt, false);
+  assert.equal(definition.supportsTmuxNudges, true);
+  assert.deepEqual(definition.interruptKeys, ['C-c']);
+  assert.equal(definition.promptSubmitKey, 'Enter');
+  assert.equal(definition.retainedSessionHandoff, 'resume-with-prompt');
   assert.equal(definition.sessionContinuation.native, true);
-  assert.equal(definition.sessionContinuation.terminal, null);
-  assert.equal(definition.observabilityScope, 'none');
+  assert.deepEqual(definition.sessionContinuation.terminal?.args('conv-42'), [
+    '--resume',
+    'conv-42',
+  ]);
+  assert.equal(definition.sessionContinuation.terminal?.workspace, 'current');
+  assert.equal(definition.observabilityScope, 'pane-only');
+  assert.deepEqual(definition.flagsByTier, {
+    sandboxed: ['--sandbox'],
+    'full-auto': ['--sandbox', '--dangerously-skip-permissions'],
+    dangerous: ['--dangerously-skip-permissions'],
+  });
+  assert.deepEqual(definition.headlessPrintExecutables, ['agy']);
+  assert.deepEqual(definition.headlessPrintFlags, ['-p', '--print', '--prompt']);
+  assert.equal(definition.headlessPrintPath, 'antigravityPath');
   assert.deepEqual(definition.nativeChoices?.modes, ['default', 'plan']);
   assert.equal(definition.nativeChoices?.efforts, undefined);
   assert.equal(runnerSupportsEffort('antigravity', 'gemini-3.8-flash-low', 'high'), false);
@@ -98,7 +118,8 @@ test('antigravity registers as a native-only ACP runner with agy alias and node 
   assert.equal(definition.modelCatalog.flatCatalog, true);
   assert.equal(definition.modelCatalog.strictAccountCatalog, true);
   assert.doesNotThrow(() => assertRunnerTransport('antigravity', 'native'));
-  assert.throws(() => assertRunnerTransport('antigravity', 'tmux'), /requires native transport/);
+  assert.doesNotThrow(() => assertRunnerTransport('antigravity', 'tmux'));
+  assert.doesNotThrow(() => assertRunnerTransport('agy', 'tmux'));
 });
 
 test('parseAntigravityModelCatalog preserves stable IDs and display names and rejects empty output', () => {
@@ -211,13 +232,13 @@ test('Antigravity dispatch without a model never inherits Claude default and req
   }
 });
 
-test('eval strategy resolves native-only transport before hashing so omitted and explicit native share one fingerprint', () => {
-  const baseAxes = {
-    runner: { name: 'antigravity' },
-    model: { name: 'gemini-3.8-flash-low' },
+test('eval strategy resolves native-only transport before hashing and allows both transports for antigravity', () => {
+  const nativeOnlyAxes = {
+    runner: { name: 'claude-acp' },
+    model: { name: 'sonnet' },
   };
-  const omitted = axesForTrialTransport(baseAxes, undefined);
-  const explicit = axesForTrialTransport(baseAxes, 'native');
+  const omitted = axesForTrialTransport(nativeOnlyAxes, undefined);
+  const explicit = axesForTrialTransport(nativeOnlyAxes, 'native');
   assert.equal(omitted.transport, 'native');
   assert.deepEqual(omitted, explicit);
   assert.equal(
@@ -234,7 +255,15 @@ test('eval strategy resolves native-only transport before hashing so omitted and
       taskProfile: 'dev',
     }),
   );
-  assert.throws(() => axesForTrialTransport(baseAxes, 'tmux'), /requires native transport/);
+  assert.throws(() => axesForTrialTransport(nativeOnlyAxes, 'tmux'), /requires native transport/);
+
+  const agyAxes = {
+    runner: { name: 'antigravity' },
+    model: { name: 'gemini-3.8-flash-low' },
+  };
+  assert.deepEqual(axesForTrialTransport(agyAxes, 'tmux'), agyAxes);
+  assert.deepEqual(axesForTrialTransport(agyAxes, undefined), agyAxes);
+  assert.equal(axesForTrialTransport(agyAxes, 'native').transport, 'native');
 });
 
 test('resolveTrustedNativeExecutable and resolveTrustedNativeExecutablesForNode share MACHINE_RUNNER_PATH_FIELDS', async () => {
