@@ -3,6 +3,15 @@ import type { TmuxWorkerRef } from '../rpc/tmux.js';
 
 import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from './run-view-state.js';
 import {
+  COMPANION_NATIVE_QUERY_PARAMETERS,
+  companionRouteFromViewRoute,
+  mapCompanionSimplePathToViewRoute,
+} from './view-links-companion.js';
+import {
+  parseCompanionNativeLink,
+  resolveDesktopFallbackFromCompanionLink,
+} from './view-links-companion-link.js';
+import {
   ARTIFACT_BROWSER_PARAMS,
   CANONICAL_VIEW_ROUTES,
   normalizeViewRoutePath,
@@ -20,6 +29,8 @@ import { viewListField, viewStateSearchParams } from './view-state.js';
 export {
   ARTIFACT_BROWSER_PARAMS,
   CANONICAL_VIEW_ROUTES,
+  COMPANION_NATIVE_QUERY_PARAMETERS,
+  companionRouteFromViewRoute,
   normalizeViewRoutePath,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   sanitizeShareableViewRoute,
@@ -130,7 +141,11 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
     const value = location.params[key];
     return typeof value === 'string' ? value : value?.length === 1 ? (value[0] ?? '') : '';
   };
-  const route = (name: string, values: Readonly<Record<string, string>> = {}): string => {
+  const route = (
+    name: string,
+    values: Readonly<Record<string, string>> = {},
+    omit?: ReadonlySet<string>,
+  ): string => {
     const params = new URLSearchParams();
     const selected = viewStateSearchParams(location.params);
     if (name !== 'native') {
@@ -144,6 +159,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       if (
         !VIEW_QUERY_PARAMETERS.has(key) ||
         params.has(key) ||
+        omit?.has(key) ||
         [
           'projects',
           'machines',
@@ -352,12 +368,7 @@ function companionViewRoute(location: CompanionViewLocation): string | null {
       one('nativeDelivered') === '1')
   )
     return null;
-  const collections: Readonly<Record<string, string>> = {
-    '/fleet': 'fleet',
-    '/inbox': 'decisions',
-    '/roadmap': 'roadmap',
-  };
-  return collections[path] ? route(collections[path]) : null;
+  return mapCompanionSimplePathToViewRoute(path, one, route);
 }
 
 function configuredNativeScheme(value: string | undefined): string | null {
@@ -377,19 +388,11 @@ function nativeViewUrl(
 ): string | null {
   const source = viewStateSearchParams(location.params);
   const params = new URLSearchParams(selection);
-  const nativeSelectors = new Set([
-    'ac',
-    'evidenceDecision',
-    'evidenceExecution',
-    'path',
-    'filter',
-    'section',
-  ]);
   for (const [key] of source)
     if (
       !params.has(key) &&
       !PRIVATE_VIEW_QUERY_PARAMETERS.has(key) &&
-      (VIEW_QUERY_PARAMETERS.has(key) || nativeSelectors.has(key))
+      (VIEW_QUERY_PARAMETERS.has(key) || COMPANION_NATIVE_QUERY_PARAMETERS.has(key))
     )
       for (const entry of source.getAll(key)) params.append(key, entry);
   params.delete('sharedView');
@@ -425,7 +428,7 @@ function nativeViewUrl(
     return encodeURIComponent(value);
   });
   const supported =
-    /^\/(?:fleet|runs|inbox|roadmap|backlog|work-graphs|dispatch-queue|prs|pr-automation|native|copilot|gate-review\/[^/]+|backlog\/edit\/[^/]+|(?:run|evidence|artifacts|visual-review|family|decision|roadmap|backlog|run-terminal|terminal|diff)\/[^/]+|diff\/slot\/[^/]+|workspace\/(?:run|slot)\/[^/]+\/(?:timeline|evidence|files|diff|gate|slot|terminal))$/.test(
+    /^\/(?:fleet|runs|inbox|plan|drops|clipboard|workers|roadmap|backlog|work-graphs|dispatch-queue|prs|pr-automation|native|native-file|copilot|gate-review\/[^/]+|backlog\/edit\/[^/]+|(?:run|evidence|artifacts|visual-review|family|decision|roadmap|backlog|run-terminal|terminal|diff)\/[^/]+|diff\/slot\/[^/]+|workspace\/(?:run|slot)\/[^/]+\/(?:timeline|evidence|files|diff|gate|slot|terminal))$/.test(
       pathname,
     );
   return complete &&
@@ -465,7 +468,7 @@ export function resolveSharedViewLink(
     candidate = companionViewRoute(location.companion);
     if (nativeScheme) {
       const native = location.companion;
-      if ((companionPath === '/native' || companionPath === '/terminal/worker') && !candidate)
+      if (['/native', '/native-file', '/terminal/worker'].includes(companionPath) && !candidate)
         return unavailable('This selection cannot be shared.', 'invalid-view');
       const params =
         candidate && validViewRoute(candidate)
@@ -531,13 +534,9 @@ export function resolveSharedViewLink(
                     ? 'this PR filter'
                     : path === '/roadmap'
                       ? 'this roadmap filter'
-                      : path === '/copilot'
-                        ? 'this Co-Pilot screen'
-                        : path === '/pr-automation'
-                          ? 'this PR automation screen'
-                          : path === '/unmapped-overlay'
-                            ? 'this dialog'
-                            : 'this screen';
+                      : path === '/unmapped-overlay'
+                        ? 'this dialog'
+                        : 'this screen';
     return unavailable(`Web link unavailable: ${view} has no exact Command Center view.`);
   }
   if (!validViewRoute(candidate))
@@ -615,6 +614,20 @@ export function receiveSharedViewLink(
   return resolved.status === 'available'
     ? { status: 'accepted', route: resolved.route }
     : { status: 'refused', message: resolved.message };
+}
+
+/** Convert a validated Companion native deep link (`farmslot:///...` or `farmslot://...`) into a Command Center hash route. */
+export function viewRouteFromCompanionLink(value: unknown): string | null {
+  const parsed = parseCompanionNativeLink(value);
+  if (!parsed) return null;
+  const candidate =
+    companionViewRoute({
+      pathname: parsed.pathname,
+      params: parsed.params,
+      ...(parsed.workerSelection ? { workerSelection: parsed.workerSelection } : {}),
+    }) ?? resolveDesktopFallbackFromCompanionLink(parsed);
+  if (!candidate || !validViewRoute(candidate)) return null;
+  return withoutSharedViewMarker(candidate);
 }
 
 function normalizeSharedGatewayUrl(value: string): string | null {

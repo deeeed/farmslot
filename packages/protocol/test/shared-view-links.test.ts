@@ -3,12 +3,14 @@ import { test } from 'node:test';
 
 import {
   commandCenterUrlError,
+  companionRouteFromViewRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   receiveSharedViewLink,
   resolveSharedViewLink,
   sanitizeShareableViewRoute,
   validViewRoute,
   viewLinkFromRoute,
+  viewRouteFromCompanionLink,
   viewRouteFromLink,
 } from '../src/surfaces/view-links.js';
 import { mergeViewStateParams } from '../src/surfaces/view-state.js';
@@ -303,10 +305,7 @@ test('local-only selections refuse sharing without a parent fallback', () => {
     '/connection',
     '/filters',
     '/run-filters',
-    '/workers',
     '/advanced',
-    '/pr-automation',
-    '/copilot',
     '/workspace/run/run-1/files',
     '/workspace/run/run-1/diff',
     '/visual-review/run-1',
@@ -697,5 +696,224 @@ test('sanitizeShareableViewRoute strips private parameters and supports OTA-skew
       null,
       unsafe,
     );
+  }
+});
+
+test('bidirectional route mappings cover plan, drops, copilot, work-graphs, pr-automation, workers, and native-file', () => {
+  const cases: Array<{
+    companion: {
+      pathname: string;
+      params: Record<string, string>;
+      projects?: string[];
+      machines?: string[];
+    };
+    expectedRoute: string;
+    expectedNativePath: string;
+  }> = [
+    {
+      companion: { pathname: '/(tabs)/plan', params: { tab: 'graph' }, projects: ['core'] },
+      expectedRoute: '#plan?projects=core&tab=graph',
+      expectedNativePath: '/plan',
+    },
+    {
+      companion: { pathname: '/drops', params: { drop: 'drop-42', q: 'report' } },
+      expectedRoute: '#drops?drop=drop-42&q=report',
+      expectedNativePath: '/drops',
+    },
+    {
+      companion: { pathname: '/clipboard', params: { drop: 'drop-9' } },
+      expectedRoute: '#drops?drop=drop-9',
+      expectedNativePath: '/clipboard',
+    },
+    {
+      companion: {
+        pathname: '/(tabs)/copilot',
+        params: { draft: 'private-unsent' },
+        projects: ['core'],
+      },
+      expectedRoute: '#copilot?projects=core',
+      expectedNativePath: '/copilot',
+    },
+    {
+      companion: { pathname: '/work-graphs', params: { graph: 'wg_1', node: 'wn_2' } },
+      expectedRoute: '#work-graphs?graph=wg_1&node=wn_2',
+      expectedNativePath: '/work-graphs',
+    },
+    {
+      companion: { pathname: '/pr-automation', params: { prTab: 'rules' }, projects: ['core'] },
+      expectedRoute: '#prs?projects=core&prSection=automation&prTab=rules',
+      expectedNativePath: '/pr-automation',
+    },
+    {
+      companion: { pathname: '/(tabs)/workers', params: {}, machines: ['macpro'] },
+      expectedRoute: '#terminal?machines=macpro',
+      expectedNativePath: '/workers',
+    },
+    {
+      companion: {
+        pathname: '/native-file',
+        params: {
+          sessionId: 'sess-1',
+          executionNodeId: 'node-2',
+          path: 'src/index.ts',
+          nativeMarkdownView: 'raw',
+        },
+      },
+      expectedRoute:
+        '#native?sessionId=sess-1&executionNodeId=node-2&nativeFile=src%2Findex.ts&nativeFileView=source&nativeMarkdownView=raw',
+      expectedNativePath: '/native-file',
+    },
+  ];
+
+  for (const entry of cases) {
+    const web = resolveSharedViewLink({ companion: entry.companion }, base);
+    assert.equal(web.status, 'available', entry.companion.pathname);
+    if (web.status === 'available') {
+      assert.equal(web.route, entry.expectedRoute, entry.companion.pathname);
+    }
+    const native = resolveSharedViewLink({ companion: entry.companion }, undefined, 'farmslot');
+    assert.equal(native.status, 'available', `native ${entry.companion.pathname}`);
+    if (native.status === 'available') {
+      const parsed = new URL(native.url);
+      assert.equal(parsed.pathname, entry.expectedNativePath);
+      assert.equal(parsed.searchParams.has('draft'), false);
+      // Native Companion link maps back into Desktop Command Center hash route.
+      assert.equal(viewRouteFromCompanionLink(native.url), entry.expectedRoute, native.url);
+    }
+  }
+
+  // Incomplete or traversal native-file links are refused on both web and native schemes.
+  for (const badParams of [
+    { sessionId: 'sess-1', path: 'src/index.ts' },
+    { sessionId: 'sess-1', executionNodeId: 'node-2', path: '../secret.txt' },
+    { sessionId: 'sess-1', executionNodeId: 'node-2', path: '/etc/passwd' },
+  ]) {
+    assert.equal(
+      resolveSharedViewLink({ companion: { pathname: '/native-file', params: badParams } }, base)
+        .status,
+      'unavailable',
+    );
+    assert.equal(
+      resolveSharedViewLink(
+        { companion: { pathname: '/native-file', params: badParams } },
+        undefined,
+        'farmslot',
+      ).status,
+      'unavailable',
+    );
+  }
+});
+
+test('Desktop view links round-trip into Companion Expo Router paths and strip private params', () => {
+  const roundTrips: Array<[string, string]> = [
+    ['farmslot://view/#plan?tab=graph&projects=core', '/(tabs)/plan?tab=graph&projects=core'],
+    ['farmslot-development://view/#drops?drop=drop-42', '/drops?drop=drop-42'],
+    ['farmslot://view/#clipboard?drop=drop-7', '/drops?drop=drop-7'],
+    [
+      'farmslot://view/#copilot?projects=core&token=secret&draft=hi',
+      '/(tabs)/copilot?projects=core',
+    ],
+    ['farmslot://view/#work-graphs?graph=wg_1&node=wn_2', '/work-graphs?graph=wg_1&node=wn_2'],
+    ['farmslot://view/#prs?prSection=automation&prTab=rules', '/pr-automation?prTab=rules'],
+    [
+      'farmslot://view/#prs?pr=42&repo=deeeed%2Ffarmslot',
+      '/(tabs)/prs?pr=42&repo=deeeed%2Ffarmslot',
+    ],
+    ['farmslot://view/#terminal?machines=mini', '/(tabs)/workers?machines=mini'],
+    ['farmslot://view/#sessions?projects=core', '/(tabs)/workers?projects=core'],
+    [
+      'farmslot://view/#sessions/slot-1?session=host',
+      '/workspace/slot/slot-1/terminal?session=host',
+    ],
+    [
+      'farmslot://view/#slot/slot-1?runId=run-1&slotChatMode=native',
+      '/workspace/slot/slot-1/slot?runId=run-1&slotChatMode=native',
+    ],
+    [
+      'farmslot://view/#run/run-1?panel=timeline&round=r1',
+      '/workspace/run/run-1/timeline?round=r1',
+    ],
+    [
+      'farmslot://view/#run/run-1?panel=evidence&tab=evidence&artifactRun=run-1&artifact=captures%2Fafter.png&artifactAc=AC-2',
+      '/evidence/run-1?evidence=captures%2Fafter.png&ac=AC-2&recipeRun=decision-evidence',
+    ],
+    [
+      'farmslot://view/#native?sessionId=sess-1&executionNodeId=node-2&nativeFile=src%2Fapp.ts&nativeFileView=source&nativeMarkdownView=raw',
+      '/native-file?sessionId=sess-1&executionNodeId=node-2&path=src%2Fapp.ts&nativeMarkdownView=raw',
+    ],
+    ['farmslot://view/#decisions?gate=dec-9', '/decision/dec-9'],
+    ['farmslot://view/#decisions?projects=core', '/(tabs)/inbox?projects=core'],
+    ['farmslot://view/#backlog?item=item-1&mode=edit', '/backlog/edit/item-1'],
+    ['farmslot://view/#backlog?create=1', '/backlog/create'],
+    ['farmslot://view/#roadmap?item=rm-1', '/roadmap/rm-1'],
+    [
+      'farmslot://view/#family/fam-1?run=run-1&evidence=after',
+      '/family/fam-1?runId=run-1&evidence=after',
+    ],
+    ['farmslot://view/#runs?run=run-1&panel=timeline', '/workspace/run/run-1/timeline'],
+    ['farmslot://view/#runs?sort=oldest&projects=core', '/(tabs)/runs?sort=oldest&projects=core'],
+    ['farmslot://view/#dispatch?projects=core', '/dispatch-queue?projects=core'],
+  ];
+
+  for (const [desktopLink, expectedCompanion] of roundTrips) {
+    assert.equal(companionRouteFromViewRoute(desktopLink), expectedCompanion, desktopLink);
+  }
+
+  // Command Center-only or malformed routes return null so Companion can fall back cleanly.
+  for (const unmapped of [
+    'farmslot://view/#evals?projects=core',
+    'farmslot://view/#finetune',
+    'farmslot://view/#doctor?slowest=open',
+    'farmslot://view/#config/pool/macwork',
+    'farmslot://view/#onboarding',
+    'farmslot://view/#dev',
+    'farmslot://view/#runs?gateway=wss%3A%2F%2Fevil.example',
+    'farmslot://view/',
+    'https://evil.example/view/#fleet',
+  ]) {
+    assert.equal(companionRouteFromViewRoute(unmapped), null, unmapped);
+  }
+});
+
+test('viewRouteFromCompanionLink maps native Companion links and rejects unsafe inputs', () => {
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot:///workspace/run/run-1/timeline?round=r1&projects=core'),
+    '#run/run-1?projects=core&panel=timeline&round=r1',
+  );
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot:///workspace/slot/slot-1/slot?runId=run-1'),
+    '#slot/slot-1?runId=run-1',
+  );
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot:///workspace/slot/slot-1/terminal'),
+    '#terminal/slot-1',
+  );
+  assert.equal(
+    viewRouteFromCompanionLink(
+      'farmslot:///evidence/run-1?evidence=captures%2Fafter.png&ac=AC-1&recipeRun=decision-evidence',
+    ),
+    '#run/run-1?panel=evidence&tab=evidence&artifactRun=run-1&artifact=captures%2Fafter.png&artifactAc=AC-1',
+  );
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot:///evidence/run-1'),
+    '#run/run-1?panel=evidence&tab=evidence',
+  );
+  assert.equal(
+    viewRouteFromCompanionLink('farmslot://plan?tab=ideas&machines=mini'),
+    '#plan?machines=mini&tab=ideas',
+  );
+  for (const bad of [
+    'farmslot:///plan?token=secret',
+    'farmslot:///plan?connect=cfg',
+    'farmslot:///plan?draft=private',
+    'farmslot:///plan?gateway=wss%3A%2F%2Fevil.example',
+    'farmslot:///run/run-1?runId=other',
+    'farmslot://user:pw@plan',
+    'farmslot://plan:8080',
+    'farmslot:///plan#approve',
+    'farmslot:///../plan',
+    'farmslot:///evidence/run-1?evidence=..%2Fsecret',
+  ]) {
+    assert.equal(viewRouteFromCompanionLink(bad), null, bad);
   }
 });

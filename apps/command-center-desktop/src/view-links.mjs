@@ -1,18 +1,22 @@
 import {
+  companionRouteFromViewRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   sanitizeShareableViewRoute,
   validViewRoute,
   viewLinkFromRoute,
+  viewRouteFromCompanionLink,
   viewRouteFromLink,
 } from '@farmslot/protocol/surfaces/view-links';
 
 import { isAppPage, isUiPage } from './security.mjs';
 
 export {
+  companionRouteFromViewRoute,
   PRIVATE_VIEW_QUERY_PARAMETERS,
   sanitizeShareableViewRoute,
   validViewRoute,
   viewLinkFromRoute,
+  viewRouteFromCompanionLink,
   viewRouteFromLink,
 };
 
