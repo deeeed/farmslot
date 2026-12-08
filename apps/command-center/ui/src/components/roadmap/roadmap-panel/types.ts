@@ -115,8 +115,9 @@ export interface PendingSelection {
   fileHash?: string;
 }
 
-export function isRoadmapRoute(route: string): boolean {
-  return route === 'roadmap' || route === 'dev/roadmap';
+export function isRoadmapRoute(route: string, params?: URLSearchParams): boolean {
+  if (route === 'roadmap' || route === 'dev/roadmap') return true;
+  return route === 'plan' && params?.get('tab') === 'ideas';
 }
 
 export function createRefinementPicker(): ReviewDispatchViewModel {

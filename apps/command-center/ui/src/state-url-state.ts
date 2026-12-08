@@ -85,7 +85,8 @@ export function writeFiltersToHash(filters: GlobalFilters): void {
   if (location.hash === next) return;
   // replaceState does not fire `hashchange`, so the listener in state.ts cannot
   // re-apply our own write back into state — no suppression flag needed.
-  navigateHash(next, 'replace');
+  // Global filter writes are authoritative: never re-inherit cleared filters from location.hash.
+  navigateHash(next, 'replace', null, { inheritGlobalFilters: false });
 }
 
 // `#runs` per-page filter state. Keys live alongside the global `projects`/

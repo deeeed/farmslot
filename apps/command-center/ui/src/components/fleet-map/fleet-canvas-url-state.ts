@@ -12,6 +12,7 @@ export interface FleetCanvasUrlState {
   viewMode: FleetCanvasViewMode;
   fleetRefreshOpen: boolean;
   statusFilter: FleetQuickStatusFilter;
+  search: string;
 }
 
 const fields = {
@@ -19,6 +20,7 @@ const fields = {
   viewMode: viewChoiceField('view', 'list', ['card', 'list']),
   refresh: viewChoiceField('refresh', '', ['', '1', 'open', 'true', 'yes', 'on']),
   statusFilter: viewChoiceField('status', 'all', FLEET_QUICK_STATUS_FILTERS),
+  search: viewTextField('q', ''),
 };
 
 export function fleetCanvasUrlStateFromHash(hash: string = location.hash): FleetCanvasUrlState {
@@ -28,6 +30,7 @@ export function fleetCanvasUrlStateFromHash(hash: string = location.hash): Fleet
     viewMode: fields.viewMode.read(params),
     fleetRefreshOpen: fields.refresh.read(params) !== '',
     statusFilter: fields.statusFilter.read(params),
+    search: fields.search.read(params),
   };
 }
 
@@ -40,6 +43,7 @@ export function fleetCanvasUrlStateHash(
   fields.groupBy.write(params, state.groupBy);
   fields.viewMode.write(params, state.viewMode);
   fields.statusFilter.write(params, state.statusFilter);
+  fields.search.write(params, state.search.trim() ? state.search : '');
   viewTextField('refresh').write(params, state.fleetRefreshOpen ? '1' : '');
   return buildHash(route, params);
 }

@@ -7,6 +7,11 @@ import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
 } from './work-graph-panel-model.js';
+import {
+  buildWorkGraphUrlHash,
+  isWorkGraphUrlRoute,
+  readWorkGraphUrlState,
+} from './work-graph-url-state.js';
 
 function makeGraph(
   id: string,
@@ -161,4 +166,57 @@ test('multi-graph opens directly onto best active graph without mandatory invent
   });
   assert.equal(inventory.showCanvas, false);
   assert.equal(inventory.showInventoryTable, true);
+});
+
+test('work-graph URL state reads and writes inside #plan graph tab without dropping tab param', () => {
+  assert.equal(isWorkGraphUrlRoute('work-graphs', new URLSearchParams()), true);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=graph')), true);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=queue')), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
+
+  const parsed = readWorkGraphUrlState(
+    '#plan?tab=graph&workGraphProject=alpha&graph=wg_1&node=n_2&wgSort=title&wgDirection=asc',
+  );
+  assert.deepEqual(parsed, {
+    selectedProject: 'alpha',
+    rawGraphId: 'wg_1',
+    rawNodeId: 'n_2',
+    sortKey: 'title',
+    sortDirection: 'asc',
+  });
+  assert.equal(readWorkGraphUrlState('#plan?tab=ideas&graph=wg_1'), null);
+
+  const next = buildWorkGraphUrlHash(
+    {
+      selectedProject: 'beta',
+      selectedGraphId: 'wg_2',
+      selectedNodeKey: 'wg_2:n_5',
+      sortKey: 'updated',
+      sortDirection: 'desc',
+    },
+    '#plan?tab=graph&projects=demo&graph=wg_1',
+  );
+  assert.ok(next);
+  assert.equal(next.split('?')[0], '#plan');
+  const params = new URLSearchParams(next.split('?')[1]);
+  assert.equal(params.get('tab'), 'graph');
+  assert.equal(params.get('projects'), 'demo');
+  assert.equal(params.get('workGraphProject'), 'beta');
+  assert.equal(params.get('graph'), 'wg_2');
+  assert.equal(params.get('node'), 'n_5');
+
+  assert.equal(
+    buildWorkGraphUrlHash(
+      {
+        selectedProject: '',
+        selectedGraphId: 'wg_2',
+        selectedNodeKey: '',
+        sortKey: 'updated',
+        sortDirection: 'desc',
+      },
+      '#plan?tab=queue',
+    ),
+    null,
+  );
 });

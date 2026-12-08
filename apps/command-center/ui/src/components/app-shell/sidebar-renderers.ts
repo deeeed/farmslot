@@ -58,6 +58,7 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
         ? 'fa-nav-btn--alpha'
         : ''}"
       href="#${item.route}"
+      data-sidebar-section=${item.route}
       title="${navItemTitle(item)}"
     >
       <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
