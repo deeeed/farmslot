@@ -1,0 +1,1 @@
+- Allow optional `allowed_roots` / `allowedRoots` directory root lists on `RawPoolJson` machine pool configs.

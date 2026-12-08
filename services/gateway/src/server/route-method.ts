@@ -66,6 +66,7 @@ function routeNativeSessionMethod(
     case Methods.NATIVE_SESSION_EDIT_QUEUED:
     case Methods.NATIVE_SESSION_STEER_ALL_QUEUED:
     case Methods.NATIVE_SESSION_CATALOG:
+    case Methods.NATIVE_NODE_LIST_DIR:
     case Methods.NATIVE_SESSION_WORKSPACE_LIST:
     case Methods.NATIVE_SESSION_WORKSPACE_READ:
     case Methods.NATIVE_SESSION_WORKSPACE_CHANGES:

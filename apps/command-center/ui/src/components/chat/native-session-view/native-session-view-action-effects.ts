@@ -8,6 +8,7 @@ import {
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
+import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { safeLsGet, safeLsSet } from '../../../utils/storage.js';
 import { buildCompactSlashPrompt } from '../native-slash-commands.js';
 
@@ -145,6 +146,22 @@ export async function dispatchCompactPrompt(host: NativeSessionViewState): Promi
       supportsNativeCompaction: Boolean(host.session.capabilities.contextCompaction),
     }),
   );
+}
+
+export async function copySessionCwd(host: NativeSessionViewState): Promise<void> {
+  const cwd = host.session?.cwd?.trim();
+  if (!cwd) return;
+  try {
+    await copyTextToClipboard(cwd);
+    host.cwdCopied = true;
+    if (host.cwdCopyTimer !== undefined) clearTimeout(host.cwdCopyTimer);
+    host.cwdCopyTimer = setTimeout(() => {
+      host.cwdCopied = false;
+      host.cwdCopyTimer = undefined;
+    }, 1600);
+  } catch (error) {
+    host.error = error instanceof Error ? error.message : String(error);
+  }
 }
 
 export function startSessionRename(host: NativeSessionViewState): void {

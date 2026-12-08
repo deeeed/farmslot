@@ -645,3 +645,23 @@ test('Files tab preserves gitignored metadata from workspace.list into file-tree
   assert.equal(treeEntries[1]?.path, 'README.md');
   assert.equal(treeEntries[1]?.ignored, undefined);
 });
+
+test('workspace header renders truncated sessionCwd with full path title and copy button', () => {
+  const view = makeWorkspace(async () => ({ files: [] }));
+  Object.assign(view, {
+    sessionCwd: '/Users/alex/dev/farmslot',
+    copiedCwd: false,
+  });
+
+  const idleText = litText(view.render());
+  assert.match(idleText, /data-testid="workspace-cwd"/);
+  assert.match(idleText, /title=\/Users\/alex\/dev\/farmslot/);
+  assert.match(idleText, /~\/dev\/farmslot/);
+  assert.match(idleText, /data-testid="workspace-copy-cwd"/);
+  assert.match(idleText, />[\s]*Copy[\s]*</);
+
+  Object.assign(view, { copiedCwd: true });
+  const copiedText = litText(view.render());
+  assert.match(copiedText, /data-testid="workspace-copy-cwd"/);
+  assert.match(copiedText, />[\s]*Copied[\s]*</);
+});

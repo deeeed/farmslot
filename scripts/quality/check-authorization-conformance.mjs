@@ -112,7 +112,6 @@ const problems = [];
 problems.push(...webhookOriginatorProblems());
 problems.push(...callbackIndirectionFixtureProblems(program, checker));
 problems.push(...queueFixtureProblems(program, checker));
-
 if (!Array.isArray(rawAllowlist) || rawAllowlist.length !== 8) {
   problems.push('authorization allowlist must be a top-level array with exactly eight entries');
 }
@@ -182,6 +181,7 @@ const nativeOwnerMethods = new Set([
   'native.profile.status',
   'native.profile.remove',
   'native.session.catalog',
+  'native.node.listDir',
   'native.session.list',
   'native.session.create',
   'native.session.ensure',

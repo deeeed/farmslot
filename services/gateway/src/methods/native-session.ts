@@ -30,6 +30,7 @@ import {
 } from '../security/native-standalone.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
+import { nativeNodeListDir } from './native-node-dir.js';
 import { nativeCatalog } from './native-workspace.js';
 import { readExternalNativeWorkspaceFile } from './native-workspace-external.js';
 
@@ -194,6 +195,8 @@ export async function nativeSessionRoute(
     const principal = delegated ? actingPrincipal.id : requireNativeSessionOwner();
     if (method === Methods.NATIVE_SESSION_CATALOG)
       return await nativeCatalog(principal, allowWorkers, delegated ? actingPrincipal : undefined);
+    if (method === Methods.NATIVE_NODE_LIST_DIR)
+      return await nativeNodeListDir(params, actingPrincipal);
     if (method === Methods.NATIVE_SESSION_LIST && params.executionNodeId === undefined) {
       return await listOwnedStandaloneSessions(actingPrincipal, delegated, principal);
     }

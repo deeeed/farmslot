@@ -67,6 +67,29 @@ export const nativeWorkspaceStyles = css`
     color: ${unsafeCSS(colors.textPrimary)};
     margin-right: 2px;
   }
+  .ws-cwd {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 280px;
+    padding: 1px 4px 1px 7px;
+    border-radius: ${unsafeCSS(radii.sm)};
+    border: 1px solid #262642;
+    background: ${unsafeCSS(colors.bgCard)};
+  }
+  .ws-cwd-path {
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .ws-cwd-copy {
+    flex-shrink: 0;
+    padding: 1px 5px;
+  }
   .ws-tablist,
   .ws-segmented {
     display: inline-flex;

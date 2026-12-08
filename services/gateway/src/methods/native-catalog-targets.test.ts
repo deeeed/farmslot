@@ -90,3 +90,10 @@ test('catalog forwards hostUpdatePending when a node reports a skewed native hos
   const current = await standaloneCatalogTargets(reader);
   assert.equal(current.executionNodes[0].hostUpdatePending, undefined);
 });
+
+test('catalog exposes allowedRoots defaulting to repo parent directories and homeDirectory', async () => {
+  owner = 'owner-a';
+  loadSlot = async () => {};
+  const result = await standaloneCatalogTargets(reader);
+  assert.deepEqual(result.executionNodes[0].allowedRoots, ['/Users/owner-a']);
+});

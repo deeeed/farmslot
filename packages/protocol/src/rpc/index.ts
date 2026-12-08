@@ -19,6 +19,7 @@ export * from './git.js';
 export * from './intelligence.js';
 export * from './machine-pause.js';
 export * from './native-attachment.js';
+export * from './native-node-dir.js';
 export * from './native-profile.js';
 export * from './native-queued.js';
 export * from './native-session.js';

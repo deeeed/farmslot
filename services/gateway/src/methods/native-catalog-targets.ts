@@ -18,6 +18,8 @@ import {
   standaloneOwners,
 } from '../security/native-standalone.js';
 
+import { resolveNodeAllowedRoots } from './native-node-dir-roots.js';
+
 export interface StandaloneCatalogTargets {
   executionNodes: NativeSessionExecutionNode[];
   contexts: NativeSessionCatalogResult['contexts'];
@@ -44,6 +46,61 @@ function applyNodeMetadataResult(row: NativeSessionExecutionNode, result: unknow
       'NATIVE_SOURCE_UNAVAILABLE',
       'Refresh the native host for standalone admin sessions',
     );
+}
+
+async function populateTargetContexts(
+  snapshot: ReturnType<typeof readMachinePoolSnapshot>,
+  row: NativeSessionExecutionNode,
+  supportsProfiles: boolean,
+  contexts: NativeSessionCatalogResult['contexts'],
+  contextMachines: Map<string, string>,
+): Promise<void> {
+  const home = row.homeDirectory;
+  if (row.unavailableReason || home === undefined) return;
+  const machine = row.executionNodeId;
+  const modelMachines = (machine === 'local' ? snapshot.localMachines : [machine]).filter(
+    (candidate) => snapshot.resolvedByMachine.get(candidate)?.ok,
+  );
+  const targetPools = modelMachines.flatMap(
+    (candidate) => snapshot.entriesByMachine.get(candidate) ?? [],
+  );
+  const modelMachine = machine === 'local' ? modelMachines[0] : machine;
+  if (modelMachine) contextMachines.set(machine, modelMachine);
+  contexts.push({
+    executionNodeId: machine,
+    cwd: home,
+    label: 'Home directory',
+    supportsProfiles,
+  });
+  const repoPaths: string[] = [];
+  for (const { pool } of targetPools) {
+    for (const slot of Array.isArray(pool.slots) ? pool.slots : []) {
+      if (!slot.repo) continue;
+      const vars = await loadSlotVars(slot.id, snapshot.poolBySlot.get(slot.id) ?? []);
+      const cwd =
+        slot.repo === '~'
+          ? home
+          : slot.repo.startsWith('~/')
+            ? join(home, slot.repo.slice(2))
+            : vars.remoteRepo;
+      repoPaths.push(cwd);
+      contexts.push({
+        executionNodeId: machine,
+        cwd,
+        label: slot.id,
+        slotId: slot.id,
+        project: vars.projectName,
+        supportsProfiles,
+      });
+    }
+  }
+  const allowedRoots = resolveNodeAllowedRoots({
+    pools: targetPools.map(({ pool }) => pool),
+    repoPaths,
+    homeDirectory: home,
+    includeHome: true,
+  });
+  if (allowedRoots.length > 0) row.allowedRoots = allowedRoots;
 }
 
 /** Homes are node metadata reads, not native-host launches or username-derived guesses. */
@@ -105,43 +162,7 @@ export async function standaloneCatalogTargets(
   const contexts: NativeSessionCatalogResult['contexts'] = [];
   const contextMachines = new Map<string, string>();
   for (const { row, supportsProfiles } of targets) {
-    const home = row.homeDirectory;
-    if (row.unavailableReason || home === undefined) continue;
-    const machine = row.executionNodeId;
-    const modelMachines = (machine === 'local' ? snapshot.localMachines : [machine]).filter(
-      (candidate) => snapshot.resolvedByMachine.get(candidate)?.ok,
-    );
-    const targetPools = modelMachines.flatMap(
-      (candidate) => snapshot.entriesByMachine.get(candidate) ?? [],
-    );
-    const modelMachine = machine === 'local' ? modelMachines[0] : machine;
-    if (modelMachine) contextMachines.set(machine, modelMachine);
-    contexts.push({
-      executionNodeId: machine,
-      cwd: home,
-      label: 'Home directory',
-      supportsProfiles,
-    });
-    for (const { pool } of targetPools) {
-      for (const slot of Array.isArray(pool.slots) ? pool.slots : []) {
-        if (!slot.repo) continue;
-        const vars = await loadSlotVars(slot.id, snapshot.poolBySlot.get(slot.id) ?? []);
-        const cwd =
-          slot.repo === '~'
-            ? home
-            : slot.repo.startsWith('~/')
-              ? join(home, slot.repo.slice(2))
-              : vars.remoteRepo;
-        contexts.push({
-          executionNodeId: machine,
-          cwd,
-          label: slot.id,
-          slotId: slot.id,
-          project: vars.projectName,
-          supportsProfiles,
-        });
-      }
-    }
+    await populateTargetContexts(snapshot, row, supportsProfiles, contexts, contextMachines);
   }
   // Slot metadata also awaits filesystem reads. Fence all targets after the final await.
   for (const { row, owner, node } of targets) {

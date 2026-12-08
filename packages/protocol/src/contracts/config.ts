@@ -56,6 +56,7 @@ export interface PoolConfig {
   tmuxWorkers?: TmuxWorkerFilterConfig;
   /** Machine-owned opt-in capacity for static reviews without slots. */
   reviewWorkspaces?: { maxConcurrent: number };
+  allowedRoots?: string[];
   /** Automatic slot selection policy; omitted keeps priority 0 and no run cap. */
   dispatch?: MachineDispatchPolicy;
   slots: Array<{

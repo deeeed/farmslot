@@ -310,6 +310,7 @@ test('catalog names all targets, reads their actual homes and keeps custom paths
       executionNodeId: machine,
       label: machine,
       homeDirectory: homes[machine],
+      allowedRoots: [homes[machine]],
     })),
   );
   const contexts = Reflect.get(catalog, 'contexts');
@@ -336,16 +337,14 @@ test('gateway-local journals remain discoverable separately from the same-host n
   try {
     const catalog = await call(Methods.NATIVE_SESSION_CATALOG, {});
     assert(catalog && typeof catalog === 'object');
-    assert.deepEqual(
-      Reflect.get(catalog, 'executionNodes').find(
-        (row: { executionNodeId: string }) => row.executionNodeId === 'local',
-      ),
-      {
-        executionNodeId: 'local',
-        label: 'local',
-        homeDirectory: os.homedir(),
-      },
+    const localRow = Reflect.get(catalog, 'executionNodes').find(
+      (row: { executionNodeId: string }) => row.executionNodeId === 'local',
     );
+    assert.equal(localRow?.executionNodeId, 'local');
+    assert.equal(localRow?.label, 'local');
+    assert.equal(localRow?.homeDirectory, os.homedir());
+    assert.ok(Array.isArray(localRow?.allowedRoots));
+    assert.ok(localRow.allowedRoots.includes(os.homedir()));
     const inventory = await call(Methods.NATIVE_SESSION_LIST, {});
     assert(inventory && typeof inventory === 'object');
     assert(

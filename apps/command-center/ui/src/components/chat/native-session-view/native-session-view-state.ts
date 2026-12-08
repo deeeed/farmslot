@@ -224,6 +224,8 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() renameDraft = '';
   @state() renameSaving = false;
   @state() renameError = '';
+  @state() cwdCopied = false;
+  cwdCopyTimer?: ReturnType<typeof setTimeout>;
   /** Explicit prompt-first close confirmation when this session backs a manual slot reservation (ADR-076). */
   @state() manualClosePrompt?: ManualSlotClosePromptState;
   /** Optional fleet slots override for isolated tests. */

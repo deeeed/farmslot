@@ -35,6 +35,9 @@ export interface RawPoolJson {
   env?: Record<string, string>;
   /** Opt in to static reviews on this machine without occupying slots. */
   review_workspaces?: { max_concurrent: number };
+  /** Optional explicit directory roots authorized for native folder browsing on this machine. */
+  allowed_roots?: string[];
+  allowedRoots?: string[];
   /** Automatic slot selection fills machines with a lower value first; omitted is 0. */
   dispatch_priority?: number;
   /** Most busy slots automatic slot selection keeps on this machine; omitted is no cap. */

@@ -5,7 +5,10 @@ import { resolvePathLinkTarget, splitFilePathPosition } from '../../../utils/t3/
 import { isAbsolutePath, workspaceRelativeFilePath } from '../../../utils/t3/path.js';
 import { buildHash, hashParams, navigateHash, parseHashRoute } from '../../../utils/url-state.js';
 import type { ChatOpenFileDetail } from '../chat-message.js';
-import { isSplitDrawerShortcutKey } from '../native-session-steer-model.js';
+import {
+  isEditableShortcutTarget,
+  isSplitDrawerShortcutKey,
+} from '../native-session-steer-model.js';
 
 import { getCachedArtifacts, resolveLaunchChoices } from './native-session-view-model.js';
 import type { NativeSessionViewState } from './native-session-view-state.js';
@@ -210,8 +213,24 @@ function isActiveShortcutTarget(host: NativeSessionViewState, event: KeyboardEve
   return Boolean(rect && (rect.width > 0 || rect.height > 0));
 }
 
+function activeShadowElement(): Element | null {
+  if (typeof document === 'undefined') return null;
+  let current: Element | null = document.activeElement;
+  while (current?.shadowRoot?.activeElement) {
+    current = current.shadowRoot.activeElement;
+  }
+  return current;
+}
+
 export function handleWindowKeyDown(host: NativeSessionViewState, event: KeyboardEvent): void {
   if (event.defaultPrevented || !isSplitDrawerShortcutKey(event)) return;
+  if (
+    event.metaKey &&
+    !event.shiftKey &&
+    isEditableShortcutTarget({ target: activeShadowElement() })
+  ) {
+    return;
+  }
   if (!isActiveShortcutTarget(host, event)) return;
   const session = host.session;
   if (!session) return;

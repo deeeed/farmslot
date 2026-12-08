@@ -4,6 +4,7 @@ import type { NativeWorkspaceExternalSource } from '@farmslot/protocol';
 
 import { type EditorId, EDITORS, getEditorOption } from '../../../utils/editor-links.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
+import { renderWorkspaceCwdBadge } from '../native-session-cwd-chip.js';
 
 import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
 import {
@@ -26,6 +27,9 @@ export interface WorkspaceHeaderContext {
   isRemoteHost: boolean;
   editor: EditorId;
   editorTargetTitle: string;
+  sessionCwd?: string;
+  copiedCwd?: boolean;
+  onCopyCwd?: () => void;
   testFilterControls: unknown;
   onSwitchTab: (tab: 'files' | 'changes') => void;
   onRetry: () => void;
@@ -38,6 +42,11 @@ export function renderWorkspaceHeader(ctx: WorkspaceHeaderContext) {
   const activeEditor = getEditorOption(ctx.editor);
   return html`<header class="ws-header">
     <span class="ws-title">Workspace</span>
+    ${renderWorkspaceCwdBadge({
+      sessionCwd: ctx.sessionCwd,
+      copied: ctx.copiedCwd,
+      onCopy: ctx.onCopyCwd,
+    })}
     <div class="ws-tablist" role="tablist" aria-label="Workspace views">
       <button
         role="tab"

@@ -165,6 +165,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `machine.pause.preview`                 | admin                |                                                                                    |
 | `machine.pause.restore`                 | admin                |                                                                                    |
 | `machine.pause.status`                  | admin                |                                                                                    |
+| `native.node.listDir`                   | native-owner         |                                                                                    |
 | `native.profile.add`                    | native-owner         |                                                                                    |
 | `native.profile.list`                   | native-owner         |                                                                                    |
 | `native.profile.remove`                 | native-owner         |                                                                                    |

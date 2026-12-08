@@ -24,23 +24,74 @@ export interface NativeSessionSteerInput {
   quickAsks?: readonly ResolvedQuickAsk[];
 }
 
+export interface SplitDrawerShortcutTargetLike {
+  tagName?: string;
+  isContentEditable?: boolean;
+  getAttribute?: (name: string) => string | null;
+  closest?: (selector: string) => unknown;
+}
+
 export interface SplitDrawerShortcutEvent {
   key: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
+  target?: SplitDrawerShortcutTargetLike | EventTarget | null;
+  composedPath?: () => EventTarget[];
 }
 
 export const NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT = 75;
 
+const EDITABLE_TARGET_SELECTOR =
+  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], .cm-editor, .monaco-editor, [role="textbox"], [role="searchbox"], [role="combobox"]';
+
+function isEditableShortcutNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const el = node as SplitDrawerShortcutTargetLike;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable === true) return true;
+  const contentEditable = el.getAttribute?.('contenteditable');
+  if (
+    contentEditable === '' ||
+    contentEditable === 'true' ||
+    contentEditable === 'plaintext-only'
+  ) {
+    return true;
+  }
+  const role = el.getAttribute?.('role');
+  if (role === 'textbox' || role === 'searchbox' || role === 'combobox') return true;
+  return typeof el.closest === 'function' && Boolean(el.closest(EDITABLE_TARGET_SELECTOR));
+}
+
 /**
- * Match Cmd+Shift+D (macOS) / Ctrl+Shift+D (Linux/Windows) for toggling the
- * split-view diff/artifacts drawer beside the live agent conversation.
+ * True when keyboard focus is inside an editable input, textarea, contenteditable region,
+ * or code editor where Cmd+D means select-next-occurrence rather than toggling the drawer.
+ */
+export function isEditableShortcutTarget(
+  event: Pick<SplitDrawerShortcutEvent, 'target' | 'composedPath'>,
+): boolean {
+  const candidates: unknown[] =
+    typeof event.composedPath === 'function'
+      ? event.composedPath()
+      : event.target
+        ? [event.target]
+        : [];
+  return candidates.some((candidate) => isEditableShortcutNode(candidate));
+}
+
+/**
+ * Match Cmd+Shift+D (macOS) / Ctrl+Shift+D (Linux/Windows) always, plus the desktop-safe
+ * Cmd+D alias (macOS) when focus is not inside an editable input/editor.
  */
 export function isSplitDrawerShortcutKey(event: SplitDrawerShortcutEvent): boolean {
-  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return false;
-  return event.key.toLowerCase() === 'd';
+  if (event.altKey || event.key.toLowerCase() !== 'd') return false;
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey) return true;
+  if (event.metaKey && !event.ctrlKey && !event.shiftKey) {
+    return !isEditableShortcutTarget(event);
+  }
+  return false;
 }
 
 /**

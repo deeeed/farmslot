@@ -1,0 +1,1 @@
+- Add `Methods.NATIVE_NODE_LIST_DIR` (`native.node.listDir`) RPC types (`NativeNodeListDirParams`, `NativeNodeListDirEntry`, `NativeNodeListDirResult`) and optional `allowedRoots` on `NativeSessionExecutionNode` and `PoolConfig`.
