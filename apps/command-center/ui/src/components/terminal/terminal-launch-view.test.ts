@@ -16,18 +16,21 @@ const worker: TmuxWorkerRef = {
   paneId: '%7',
   target: '%7',
 };
+let fixtureNodes = [
+  { machine: 'mini', pid: 1, connectedAt: 'now' },
+  { machine: 'macpro', pid: 2, connectedAt: 'now' },
+];
 class FixtureQuery {
   belongsToWorkspace = true;
-  state: ResourceQueryState<NodesListResult> = {
-    status: 'ready',
-    data: {
-      nodes: [
-        { machine: 'mini', pid: 1, connectedAt: 'now' },
-        { machine: 'macpro', pid: 2, connectedAt: 'now' },
-      ],
-      gatewayProtocolVersion: 'test',
-    },
-  };
+  get state(): ResourceQueryState<NodesListResult> {
+    return {
+      status: 'ready',
+      data: {
+        nodes: fixtureNodes,
+        gatewayProtocolVersion: 'test',
+      },
+    };
+  }
   setQuery() {}
 }
 mock.module('../shared/resource-query-controller.js', {
@@ -145,3 +148,41 @@ for (const change of ['disconnect', 'workspace', 'route'] as const)
       workspace = 'workspace-a';
     }
   });
+
+test('single-machine tmux launch hides the redundant machine picker while keeping launch functional', async () => {
+  const originalNodes = fixtureNodes;
+  fixtureNodes = [{ machine: 'mini', pid: 1, connectedAt: 'now' }];
+  calls.length = 0;
+  filters.machines = [];
+  try {
+    const view = new TerminalLaunchView();
+    Object.defineProperty(view, 'isConnected', { configurable: true, value: true });
+    view.selection = 'view=new&transport=tmux';
+    const rendered = litText(Reflect.get(view, 'render').call(view));
+    assert.doesNotMatch(rendered, /terminal-launch-machine"/);
+    assert.match(rendered, /terminal-launch-machine-meta/);
+    assert.match(rendered, /mini/);
+
+    await Reflect.get(view, 'createTerminal').call(view);
+    assert.deepEqual(calls, [
+      { method: Methods.TMUX_WORKER_CREATE_SESSION, params: { nodeId: 'mini' } },
+    ]);
+
+    // When the URL targets an unavailable machine, keep the picker visible to allow recovery.
+    view.selection = 'view=new&transport=tmux&executionNodeId=offline-node';
+    const offlineRendered = litText(Reflect.get(view, 'render').call(view));
+    assert.match(offlineRendered, /terminal-launch-machine"/);
+    assert.doesNotMatch(offlineRendered, /terminal-launch-machine-meta/);
+  } finally {
+    fixtureNodes = originalNodes;
+  }
+});
+
+test('multi-machine tmux launch shows the machine picker', () => {
+  filters.machines = [];
+  const view = new TerminalLaunchView();
+  view.selection = 'view=new&transport=tmux';
+  const rendered = litText(Reflect.get(view, 'render').call(view));
+  assert.match(rendered, /terminal-launch-machine"/);
+  assert.doesNotMatch(rendered, /terminal-launch-machine-meta/);
+});

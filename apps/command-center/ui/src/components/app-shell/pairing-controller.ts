@@ -172,6 +172,14 @@ export async function refreshPairingPrincipals(host: AppShellHost): Promise<void
     ) {
       host.pairingExistingPrincipalId = '';
     }
+    if (
+      host.pairingExistingPrincipals.length === 1 &&
+      host.pairingAuthorityKind !== 'new-service-principal' &&
+      (!host.pairingAuthorityKind || !host.pairingExistingPrincipalId)
+    ) {
+      host.pairingAuthorityKind = 'existing-principal';
+      host.pairingExistingPrincipalId = host.pairingExistingPrincipals[0]!.id;
+    }
     host.pairingPrincipalStatus = host.pairingExistingPrincipals.length
       ? ''
       : 'No operator or admin principals are available.';

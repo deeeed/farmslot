@@ -185,6 +185,76 @@ export class PRExecutionPicker extends LitElement {
         : nothing}
     </div>`;
   }
+  private renderWorkspaceExecution(value: PRWorkspaceExecutionProfile) {
+    const policy = value.workspacePolicy;
+    const pools = this.pools.filter(
+      (pool) =>
+        pool.reviewWorkspaces &&
+        (this.allProjects ||
+          pool.project === this.project ||
+          pool.slots.some((slot) => slot.project === this.project)),
+    );
+    const selected = workspacePolicyMachines(policy) ?? pools.map((pool) => pool.machine);
+    const unavailable = selected.filter(
+      (machine) => !pools.some((pool) => pool.machine === machine),
+    );
+    const hideSingleMachinePicker =
+      pools.length === 1 &&
+      unavailable.length === 0 &&
+      selected.length === 1 &&
+      selected[0] === pools[0]!.machine;
+    const toggle = (machine: string, checked: boolean) => {
+      const machines = checked
+        ? [...new Set([...selected, machine])]
+        : selected.filter((entry) => entry !== machine);
+      this.change({
+        ...value,
+        workspacePolicy:
+          machines.length === 1
+            ? { kind: 'exact', machine: machines[0] }
+            : { kind: 'pool', allowedMachines: machines },
+      });
+    };
+    return html`<fieldset ?disabled=${this.disabled}>
+      ${hideSingleMachinePicker
+        ? nothing
+        : html`
+            <legend>Review machines</legend>
+            ${pools.map(
+              (pool) =>
+                html`<label class="check"
+                  ><input
+                    type="checkbox"
+                    data-testid=${`pr-review-machine-${pool.machine}`}
+                    .checked=${selected.includes(pool.machine)}
+                    @change=${(event: Event) =>
+                      toggle(pool.machine, (event.target as HTMLInputElement).checked)}
+                  />${pool.machine} · up to ${pool.reviewWorkspaces!.maxConcurrent} reviews</label
+                >`,
+            )}
+            ${unavailable.map(
+              (machine) =>
+                html`<p class="attention">
+                  ${machine} is unavailable for this farm.
+                  <button type="button" @click=${() => toggle(machine, false)}>Remove</button>
+                </p>`,
+            )}
+            ${!selected.length
+              ? html`<p class="attention">Select a configured review machine.</p>`
+              : nothing}
+            ${!pools.length
+              ? html`<p class="muted">
+                  Enable workspace review capacity on a machine assigned to this farm.
+                </p>`
+              : nothing}
+          `}
+      <p class="muted">
+        Static review runs in an isolated workspace. Device slots remain available.
+      </p>
+      ${this.renderModels()}
+    </fieldset>`;
+  }
+
   render() {
     if (this.resource === 'slot' && isPRWorkspaceExecutionProfile(this.value)) {
       return html`<fieldset ?disabled=${this.disabled}>
@@ -223,65 +293,7 @@ export class PRExecutionPicker extends LitElement {
       </fieldset>`;
     }
     if (isPRWorkspaceExecutionProfile(this.value)) {
-      const policy = this.value.workspacePolicy;
-      const value = this.value;
-
-      const pools = this.pools.filter(
-        (pool) =>
-          pool.reviewWorkspaces &&
-          (this.allProjects ||
-            pool.project === this.project ||
-            pool.slots.some((slot) => slot.project === this.project)),
-      );
-      const selected = workspacePolicyMachines(policy) ?? pools.map((pool) => pool.machine);
-      const toggle = (machine: string, checked: boolean) => {
-        const machines = checked
-          ? [...new Set([...selected, machine])]
-          : selected.filter((entry) => entry !== machine);
-        this.change({
-          ...value,
-          workspacePolicy:
-            machines.length === 1
-              ? { kind: 'exact', machine: machines[0] }
-              : { kind: 'pool', allowedMachines: machines },
-        });
-      };
-      return html`<fieldset ?disabled=${this.disabled}>
-        <legend>Review machines</legend>
-        ${pools.map(
-          (pool) =>
-            html`<label class="check"
-              ><input
-                type="checkbox"
-                data-testid=${`pr-review-machine-${pool.machine}`}
-                .checked=${selected.includes(pool.machine)}
-                @change=${(event: Event) =>
-                  toggle(pool.machine, (event.target as HTMLInputElement).checked)}
-              />${pool.machine} · up to ${pool.reviewWorkspaces!.maxConcurrent} reviews</label
-            >`,
-        )}
-        ${selected
-          .filter((machine) => !pools.some((pool) => pool.machine === machine))
-          .map(
-            (machine) =>
-              html`<p class="attention">
-                ${machine} is unavailable for this farm.
-                <button type="button" @click=${() => toggle(machine, false)}>Remove</button>
-              </p>`,
-          )}
-        ${!selected.length
-          ? html`<p class="attention">Select a configured review machine.</p>`
-          : nothing}
-        ${!pools.length
-          ? html`<p class="muted">
-              Enable workspace review capacity on a machine assigned to this farm.
-            </p>`
-          : nothing}
-        <p class="muted">
-          Static review runs in an isolated workspace. Device slots remain available.
-        </p>
-        ${this.renderModels()}
-      </fieldset>`;
+      return this.renderWorkspaceExecution(this.value);
     }
     const selected =
       this.value.slotPolicy.kind === 'exact'

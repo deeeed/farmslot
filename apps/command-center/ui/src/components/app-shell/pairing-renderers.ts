@@ -206,7 +206,15 @@ function renderPairingNewServiceFields(host: AppShellHost) {
   `;
 }
 
-function renderPairingAuthoritySection(host: AppShellHost) {
+function isSingleOwnerPairingDefault(host: AppShellHost): boolean {
+  return (
+    host.pairingExistingPrincipals.length === 1 &&
+    host.pairingAuthorityKind === 'existing-principal' &&
+    host.pairingExistingPrincipalId === host.pairingExistingPrincipals[0]!.id
+  );
+}
+
+function renderPairingAuthorityFields(host: AppShellHost) {
   return html`
     <div class="pairing-label">Pairing authority</div>
     <div class="pairing-copy" role="radiogroup" aria-label="Pairing authority">
@@ -239,6 +247,18 @@ function renderPairingAuthoritySection(host: AppShellHost) {
     </div>
     ${renderPairingExistingPrincipalFields(host)} ${renderPairingNewServiceFields(host)}
   `;
+}
+
+function renderPairingAuthoritySection(host: AppShellHost) {
+  if (isSingleOwnerPairingDefault(host)) {
+    return html`
+      <details class="pairing-authority-advanced" data-testid="pairing-authority-advanced">
+        <summary>Advanced: pairing authority</summary>
+        ${renderPairingAuthorityFields(host)}
+      </details>
+    `;
+  }
+  return renderPairingAuthorityFields(host);
 }
 
 function renderPairingCustomTargets(host: AppShellHost) {
