@@ -103,8 +103,13 @@ const { renderWorkerPanel } = await import('./worker-panel-renderers.js');
 const { buildSplitViewPanes, renderSplitViewGrid, renderSplitViewToolbar } =
   await import('./grid-renderers.js');
 const { loadSavedSplitView } = await import('./persistence-controller.js');
-const { openSlotPane, toggleAttentionFilter, toggleSessionsCatalog } =
-  await import('./pane-actions-controller.js');
+const {
+  closeAllDisplayedPanes,
+  handleSplitViewKeyDown,
+  openSlotPane,
+  toggleAttentionFilter,
+  toggleSessionsCatalog,
+} = await import('./pane-actions-controller.js');
 
 function makeHost(overrides: Partial<TerminalSplitViewHost> = {}): TerminalSplitViewHost {
   return {
@@ -420,4 +425,162 @@ test('closed/failed native sessions never inflate Needs input, transport filter 
   openSlotPane(host, 'node-a-1');
   assert.deepEqual(host._selectedSlots, ['node-a-1']);
   assert.equal(host._selectedNativeSessions.length, 1);
+});
+
+test('alert strip chips show truncated reasons inline and full reasons in tooltips', () => {
+  stored.clear();
+  mockSlots = [makeSlot('node-a-1', { currentRunId: 'run-decision' })];
+  mockNativeSnapshots.clear();
+  mockNativeSnapshots.set('node-a:n-approve', {
+    pendingRequests: [{ id: 'req-1' }],
+  });
+
+  const longDecisionTitle =
+    'Approve pull request #415 after verifying all release checklist assertions';
+  const host = makeHost({
+    _sessionsCatalogExpanded: false,
+    _nativeSessions: [makeNative('n-approve', { name: 'agent-1', state: 'running' })],
+    _runs: [
+      makeRun('run-decision', {
+        slotId: 'node-a-1',
+        status: 'monitoring',
+        ticketOrPr: 'PR-415',
+        decisions: [
+          {
+            id: 'dec-1',
+            type: 'plan_confirmation',
+            title: longDecisionTitle,
+            description: 'Ready for review',
+            actions: [],
+            createdAt: '2026-12-07T11:58:00.000Z',
+          },
+        ],
+      }),
+    ],
+    _tmuxWorkers: [
+      makeWorker('stale-same-label', {
+        status: {
+          label: 'Stalled',
+          source: 'hook',
+          confidence: 'low',
+          state: 'stale',
+          stale: true,
+          requiresAttention: true,
+          attentionReason: 'stale-signal',
+        },
+      }),
+    ],
+  });
+
+  const tpl = renderWorkerPanel(host);
+  const html = renderText(tpl);
+  assert.match(html, /agent-1 \(claude · sonnet\) · Needs approval — 1 pending request/);
+  assert.match(html, /node-a-1 \(PR-415\) · Needs decision — Approve pull request #415 after ver…/);
+  // Duplicate detail matching label is omitted instead of rendering "Stalled — Stalled".
+  assert.doesNotMatch(html, /Stalled — Stalled/);
+
+  const titles = renderBindings(tpl, 'title=') as string[];
+  assert.ok(
+    titles.some((title) => title.includes(longDecisionTitle) && title.includes('(click to tile)')),
+    'tooltip should include the full untruncated decision reason',
+  );
+});
+
+test('toolbar Close all button and Alt+Shift+W shortcut clear all displayed panes', () => {
+  stored.clear();
+  mockSlots = [];
+  mockNativeSnapshots.clear();
+
+  let syncedQueries = 0;
+  const host = makeHost({
+    _availableSlots: ['node-a-1'],
+    _selectedSlots: ['node-a-1'],
+    _selectedRuns: ['run-1'],
+    _selectedWorkers: [{ nodeId: 'node-a', session: 'dev', target: '%1' }],
+    _selectedNativeSessions: [{ sessionId: 'n-1', executionNodeId: 'node-a' }],
+    _expandedPane: 'run:run-1',
+    copilotQuery: {
+      setQuery: () => {
+        syncedQueries += 1;
+      },
+      belongsToWorkspace: true,
+    } as never,
+    nativeSessionsQuery: { setQuery: () => undefined, belongsToWorkspace: true } as never,
+  });
+
+  const emptyHost = makeHost();
+  const emptyPanes = buildSplitViewPanes(emptyHost);
+  assert.doesNotMatch(
+    renderText(
+      renderSplitViewToolbar(
+        emptyHost,
+        emptyPanes.slotsToShow,
+        emptyPanes.allPanes.length,
+        emptyPanes.max,
+      ),
+    ),
+    /sessions-close-all/,
+  );
+
+  const built = buildSplitViewPanes(host);
+  const toolbarTpl = renderSplitViewToolbar(
+    host,
+    built.slotsToShow,
+    built.allPanes.length,
+    built.max,
+  );
+  const toolbarHtml = renderText(toolbarTpl);
+  assert.match(toolbarHtml, /data-testid="sessions-close-all"/);
+  assert.match(toolbarHtml, /Close all \(4\)/);
+  assert.match(toolbarHtml, /Alt\+Shift\+W/);
+
+  closeAllDisplayedPanes(host);
+  assert.deepEqual(host._selectedSlots, []);
+  assert.deepEqual(host._selectedRuns, []);
+  assert.deepEqual(host._selectedWorkers, []);
+  assert.deepEqual(host._selectedNativeSessions, []);
+  assert.equal(host._expandedPane, null);
+  assert.equal(syncedQueries, 1);
+
+  // Alt+Shift+W ignores editable inputs and fires for non-editable targets (including macOS Option+Shift+W).
+  host._selectedSlots = ['node-a-1'];
+  host._selectedRuns = ['run-1'];
+  let prevented = false;
+  const inputEvent = {
+    altKey: true,
+    shiftKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    key: 'W',
+    code: 'KeyW',
+    target: { tagName: 'INPUT' },
+    composedPath: () => [{ tagName: 'INPUT' }],
+    preventDefault: () => {
+      prevented = true;
+    },
+  } as unknown as KeyboardEvent;
+  assert.equal(handleSplitViewKeyDown(host, inputEvent), false);
+  assert.equal(prevented, false);
+  assert.equal(host._selectedSlots.length, 1);
+
+  const macOptionShiftW = {
+    altKey: true,
+    shiftKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    key: '„',
+    code: 'KeyW',
+    target: { tagName: 'DIV' },
+    composedPath: () => [{ tagName: 'DIV' }],
+    preventDefault: () => {
+      prevented = true;
+    },
+  } as unknown as KeyboardEvent;
+  assert.equal(handleSplitViewKeyDown(host, macOptionShiftW), true);
+  assert.equal(prevented, true);
+  assert.deepEqual(host._selectedSlots, []);
+  assert.deepEqual(host._selectedRuns, []);
+
+  // Second press with 0 panes is a no-op.
+  assert.equal(handleSplitViewKeyDown(host, macOptionShiftW), false);
 });

@@ -34,6 +34,7 @@ import {
   renderSplitViewToolbar,
   renderWorktreeReviewsPanel,
 } from './split-view/grid-renderers.js';
+import { handleSplitViewKeyDown } from './split-view/pane-actions-controller.js';
 import {
   applyRouteWorker,
   createSplitViewDisplayBindings,
@@ -97,6 +98,9 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
 
   private _unsubState?: () => void;
   private _unsubResourceCache?: () => void;
+  private readonly _onWindowKeyDown = (event: KeyboardEvent) => {
+    handleSplitViewKeyDown(this, event);
+  };
   readonly activeRunsQuery = new ResourceQueryController<RunListResult>(this, () => {
     syncSplitViewRuns(this, getState());
   });
@@ -216,10 +220,12 @@ export class TerminalSplitView extends LitElement implements TerminalSplitViewHo
         this._attentionNow = Date.now();
       }
     }, 30_000);
+    window.addEventListener('keydown', this._onWindowKeyDown);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener('keydown', this._onWindowKeyDown);
     clearInterval(this._workerAgeTimer);
     this._workerAgeTimer = undefined;
     clearInterval(this._attentionTimer);
