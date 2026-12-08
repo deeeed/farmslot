@@ -3,8 +3,11 @@ import { test } from 'node:test';
 
 import {
   commandCenterUrlError,
+  PRIVATE_VIEW_QUERY_PARAMETERS,
   receiveSharedViewLink,
   resolveSharedViewLink,
+  sanitizeShareableViewRoute,
+  validViewRoute,
   viewLinkFromRoute,
   viewRouteFromLink,
 } from '../src/surfaces/view-links.js';
@@ -613,4 +616,86 @@ test('a Companion timeline link retains verified bytes, attempt, page and paused
     }).status,
     'unavailable',
   );
+});
+
+test('plan, drops, aliases and newly registered view parameters validate and sanitize cleanly', () => {
+  for (const route of [
+    '#plan',
+    '#plan?tab=graph',
+    '#drops',
+    '#drops?drop=drop-123',
+    '#sessions',
+    '#sessions/slot-1',
+    '#clipboard',
+    '#violations',
+    '#slot/slot-1?session=host',
+    '#native?nativeMarkdownView=raw',
+    '#doctor?slowest=open',
+    '#dispatch?reviewSequence=%5B%5D&reviewSequenceContext=%7B%7D',
+    '#slot/slot-1?slotChatMode=native',
+  ]) {
+    assert.equal(validViewRoute(route), true, route);
+  }
+
+  assert.equal(sanitizeShareableViewRoute('#sessions'), '#terminal');
+  assert.equal(
+    sanitizeShareableViewRoute('#sessions/slot-1?session=host'),
+    '#terminal/slot-1?session=host',
+  );
+  assert.equal(sanitizeShareableViewRoute('#clipboard?drop=drop-1'), '#drops?drop=drop-1');
+  assert.equal(sanitizeShareableViewRoute('#violations'), '#intelligence');
+});
+
+test('sanitizeShareableViewRoute strips private parameters and supports OTA-skew fallback safely', () => {
+  for (const key of [
+    'connect',
+    'token',
+    'password',
+    'code',
+    'draft',
+    'draftMode',
+    'replay',
+    'sharedView',
+  ]) {
+    assert.equal(PRIVATE_VIEW_QUERY_PARAMETERS.has(key), true, key);
+  }
+  assert.equal(
+    sanitizeShareableViewRoute('#runs?run=r1&token=secret&connect=cfg&sharedView=1&draft=hello'),
+    '#runs?run=r1',
+  );
+  assert.equal(sanitizeShareableViewRoute('#runs?token=secret&password=pw&code=999'), '#runs');
+
+  // Strict mode rejects unknown routes and unknown parameters.
+  assert.equal(sanitizeShareableViewRoute('#future-view?futureParam=1'), null);
+  assert.equal(sanitizeShareableViewRoute('#runs?futureParam=1'), null);
+
+  // OTA-skew fallback permits safe new routes/params while still stripping private params and rejecting bad grammar.
+  assert.equal(
+    sanitizeShareableViewRoute('#future-view?futureParam=1&token=secret&sharedView=1', {
+      allowUnknownSafeParams: true,
+    }),
+    '#future-view?futureParam=1',
+  );
+  assert.equal(
+    sanitizeShareableViewRoute('#plan?tab=graph&otaFlag=yes&connect=secret', {
+      allowUnknownSafeParams: true,
+    }),
+    '#plan?tab=graph&otaFlag=yes',
+  );
+  for (const unsafe of [
+    '#onboarding',
+    '#dev',
+    '#dev/harness?demo=1',
+    '#future-view?bad$key=1',
+    '#../escape',
+    '#FutureUpper',
+    '#future-view?val=%00bad',
+    'https://cc.example.org/#fleet',
+  ]) {
+    assert.equal(
+      sanitizeShareableViewRoute(unsafe, { allowUnknownSafeParams: true }),
+      null,
+      unsafe,
+    );
+  }
 });

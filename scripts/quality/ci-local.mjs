@@ -23,6 +23,11 @@ export const CI_PARITY_STEPS = [
     'offline-first read guard tests',
     ['node', '--test', 'scripts/quality/check-cached-panel-reads.test.mjs'],
   ],
+  ['view-link contract', ['yarn', 'quality:view-links']],
+  [
+    'view-link contract guard tests',
+    ['node', '--test', 'scripts/quality/check-view-link-contract.test.mjs'],
+  ],
   [
     'model transport module load',
     [
@@ -134,10 +139,19 @@ export function ciParitySteps(files, cwd) {
     'yarn.lock',
     '.yarnrc.yml',
   ]);
+  const viewLinksChanged = affected([
+    'apps/command-center/ui/src/',
+    'apps/command-center-desktop/src/',
+    'apps/companion/src/',
+    'packages/protocol/src/surfaces/',
+    'scripts/quality/check-view-link-contract',
+  ]);
   const guards = CI_PARITY_STEPS.slice(1).filter(
     ([name]) =>
-      offlineReadsChanged ||
-      (name !== 'offline-first reads' && name !== 'offline-first read guard tests'),
+      (offlineReadsChanged ||
+        (name !== 'offline-first reads' && name !== 'offline-first read guard tests')) &&
+      (viewLinksChanged ||
+        (name !== 'view-link contract' && name !== 'view-link contract guard tests')),
   );
   return [...formatSteps, ...reviewPolicy, ...deterministic, ...guards];
 }

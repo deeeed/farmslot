@@ -1,0 +1,1 @@
+- Fix `desktop:copy-current-link` and persisted startup route restoration to strip private parameters, return a clear Command Center-only error on `/settings`, and tolerate OTA-newer UI routes/parameters without breaking Copy Link or resetting to `#fleet`.
