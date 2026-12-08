@@ -3,12 +3,14 @@ import { property, state } from 'lit/decorators.js';
 
 import {
   deriveInteractiveCardPhase,
+  type FleetStatus,
   type InteractiveCardPhase,
   type InteractiveCardReceipt,
   type InteractiveCardTarget,
   type InteractiveMediaItem,
   type NativeInteractiveCard,
   type RunCreateParams,
+  type WorkerTransport,
 } from '@farmslot/protocol';
 import type { ReviewDispatchCatalog, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
@@ -28,6 +30,8 @@ export abstract class NativeInteractiveCardState extends LitElement {
   @property({ type: Boolean }) superseded = false;
   @property() disabledReason = '';
   @property({ attribute: false }) receipt?: InteractiveCardReceipt;
+  @property({ attribute: false }) fleet?: FleetStatus | null;
+  @property({ attribute: false }) projects?: readonly string[];
   @property({ attribute: false }) modelCatalog?: ReviewDispatchCatalog;
   @property({ type: Boolean }) discoverModels = true;
   @property({ attribute: false }) onSubmitReply?: (
@@ -62,6 +66,9 @@ export abstract class NativeInteractiveCardState extends LitElement {
   @state() flow = '';
   @state() machine = '';
   @state() targetSlot = '';
+  @state() transport: WorkerTransport | '' = '';
+  @state() executionTemplateId = '';
+  @state() qaProfileId = '';
 
   readonly _testFilter = new DiffTestFilterController(this);
   dispatchPicker?: ReviewDispatchViewModel;

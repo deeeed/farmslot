@@ -160,6 +160,27 @@ export const nativeInteractiveCardFormStyles = css`
     border: 1px solid #262642;
     background: rgba(10, 10, 18, 0.55);
   }
+  .full-dispatch-link {
+    flex: none;
+    align-self: flex-start;
+    font-size: 11px;
+    font-weight: 500;
+    color: ${unsafeCSS(colors.textSecondary)};
+    text-decoration: none;
+    white-space: nowrap;
+    padding: 2px 4px;
+    border-radius: ${unsafeCSS(radii.sm)};
+    transition: color 0.14s ease;
+  }
+  .full-dispatch-link:hover {
+    color: ${unsafeCSS(colors.accentHover)};
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .full-dispatch-link:focus-visible {
+    outline: 2px solid ${unsafeCSS(colors.accentHover)};
+    outline-offset: 2px;
+  }
   .confirm-steps {
     margin: 0;
     padding: 0;

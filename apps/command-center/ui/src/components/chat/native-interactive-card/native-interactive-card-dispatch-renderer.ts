@@ -3,12 +3,19 @@ import { html, nothing } from 'lit';
 import type { InteractiveDispatchCard } from '@farmslot/protocol';
 import { createSeededDispatchPicker } from '@farmslot/review-dispatch';
 
+import { navigateHash } from '../../../utils/url-state.js';
 import type { SleekSelectChangeDetail } from '../../shared/sleek-select.js';
 
 import {
   buildDispatchSelection,
   buildFlowOptions,
+  buildFullDispatchHash,
+  buildMachineOptions,
+  buildProjectOptions,
+  buildSlotOptions,
   evaluateDispatchCardRunCreate,
+  shouldClearSlotForMachine,
+  shouldClearSlotForProject,
 } from './native-interactive-card-dispatch-model.js';
 import { renderCardLinks } from './native-interactive-card-shared-renderers.js';
 import type {
@@ -16,22 +23,75 @@ import type {
   NativeInteractiveCardHost,
 } from './native-interactive-card-types.js';
 
-function renderDispatchFields(host: NativeInteractiveCardHost) {
+function handleOpenFullDispatchClick(event: MouseEvent, hash: string): void {
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    event.button !== 0 ||
+    typeof location === 'undefined'
+  ) {
+    return;
+  }
+  event.preventDefault();
+  navigateHash(hash);
+}
+
+function renderDispatchHeaderBadges(host: NativeInteractiveCardHost) {
+  return html`
+    <span class="pill">Dispatch</span>
+    ${host.transport
+      ? html`<span
+          class="pill pill--badge"
+          data-testid="dispatch-card-transport"
+          data-transport=${host.transport}
+        >
+          ${host.transport === 'native' ? 'Chat' : 'Terminal'}
+        </span>`
+      : nothing}
+    ${host.executionTemplateId
+      ? html`<span class="pill pill--badge" data-testid="dispatch-card-template">
+          Template: ${host.executionTemplateId}
+        </span>`
+      : nothing}
+    ${host.qaProfileId
+      ? html`<span class="pill pill--badge" data-testid="dispatch-card-qa-profile">
+          QA: ${host.qaProfileId}
+        </span>`
+      : nothing}
+  `;
+}
+
+function renderDispatchFields(host: NativeInteractiveCardHost, card: InteractiveDispatchCard) {
+  const projectOptions = buildProjectOptions(host.project, host.fleet, host.projects);
+  const machineOptions = buildMachineOptions(host.machine, host.project, host.fleet);
+  const slotOptions = buildSlotOptions(host.targetSlot, host.project, host.machine, host.fleet);
+
   return html`<div class="dispatch-grid">
     <label class="field">
       <span class="field-label">Project</span>
-      <input
-        type="text"
-        class="field-input"
+      <sleek-select
+        compact
+        searchable
+        mode="popover"
+        heading="Project"
+        placeholder="Select project…"
+        searchPlaceholder="Filter projects…"
+        aria-label="Project"
         data-testid="dispatch-card-project"
-        placeholder="e.g. farmslot-farm"
+        .options=${projectOptions}
         .value=${host.project}
         ?disabled=${host.locked}
-        @input=${(event: Event) => {
-          host.project = (event.target as HTMLInputElement).value;
+        @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
+          const nextProject = event.detail.value;
+          host.project = nextProject;
+          if (shouldClearSlotForProject(host.targetSlot, nextProject, host.fleet)) {
+            host.targetSlot = '';
+          }
           host.error = '';
         }}
-      />
+      ></sleek-select>
     </label>
     <label class="field">
       <span class="field-label">Flow</span>
@@ -45,7 +105,13 @@ function renderDispatchFields(host: NativeInteractiveCardHost) {
         .value=${host.flow}
         ?disabled=${host.locked}
         @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
-          host.flow = event.detail.value;
+          const nextFlow = event.detail.value;
+          host.flow = nextFlow;
+          if (nextFlow !== 'qa') {
+            host.qaProfileId = '';
+          } else if (!host.qaProfileId && card.qaProfileId) {
+            host.qaProfileId = card.qaProfileId;
+          }
           host.error = '';
         }}
       ></sleek-select>
@@ -67,33 +133,47 @@ function renderDispatchFields(host: NativeInteractiveCardHost) {
     </label>
     <label class="field">
       <span class="field-label">Machine (optional)</span>
-      <input
-        type="text"
-        class="field-input"
-        data-testid="dispatch-card-machine"
+      <sleek-select
+        compact
+        searchable
+        mode="popover"
+        heading="Machine"
         placeholder="Any machine"
+        searchPlaceholder="Filter machines…"
+        aria-label="Machine"
+        data-testid="dispatch-card-machine"
+        .options=${machineOptions}
         .value=${host.machine}
         ?disabled=${host.locked}
-        @input=${(event: Event) => {
-          host.machine = (event.target as HTMLInputElement).value;
+        @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
+          const nextMachine = event.detail.value;
+          host.machine = nextMachine;
+          if (shouldClearSlotForMachine(host.targetSlot, nextMachine, host.fleet)) {
+            host.targetSlot = '';
+          }
           host.error = '';
         }}
-      />
+      ></sleek-select>
     </label>
     <label class="field">
       <span class="field-label">Slot (optional)</span>
-      <input
-        type="text"
-        class="field-input"
-        data-testid="dispatch-card-slot"
+      <sleek-select
+        compact
+        searchable
+        mode="popover"
+        heading="Slot"
         placeholder="Auto-select slot"
+        searchPlaceholder="Filter slots…"
+        aria-label="Slot"
+        data-testid="dispatch-card-slot"
+        .options=${slotOptions}
         .value=${host.targetSlot}
         ?disabled=${host.locked}
-        @input=${(event: Event) => {
-          host.targetSlot = (event.target as HTMLInputElement).value;
+        @sleek-select-change=${(event: CustomEvent<SleekSelectChangeDetail>) => {
+          host.targetSlot = event.detail.value;
           host.error = '';
         }}
-      />
+      ></sleek-select>
     </label>
   </div>`;
 }
@@ -146,10 +226,10 @@ export function renderDispatchCard(host: NativeInteractiveCardHost, card: Intera
   const picker =
     host.dispatchPicker ??
     (host.dispatchPicker = createSeededDispatchPicker(card, host.modelCatalog));
+  const selection = buildDispatchSelection(host);
+  const fullDispatchHash = buildFullDispatchHash(selection);
   const showDirectDispatch = card.allowDirectDispatch !== false && Boolean(host.onDispatch);
-  const directEval = showDirectDispatch
-    ? evaluateDispatchCardRunCreate(buildDispatchSelection(host))
-    : null;
+  const directEval = showDirectDispatch ? evaluateDispatchCardRunCreate(selection) : null;
 
   return html`<section
     class="card"
@@ -160,15 +240,21 @@ export function renderDispatchCard(host: NativeInteractiveCardHost, card: Intera
   >
     <div class="header">
       <div class="header-main">
-        <div class="eyebrow-row">
-          <span class="pill">Dispatch</span>
-        </div>
+        <div class="eyebrow-row">${renderDispatchHeaderBadges(host)}</div>
         <h4 class="title">${card.title}</h4>
         ${card.detail ? html`<p class="detail">${card.detail}</p>` : nothing}
       </div>
+      <a
+        class="full-dispatch-link"
+        data-testid="interactive-card-open-dispatch"
+        href=${fullDispatchHash}
+        @click=${(event: MouseEvent) => handleOpenFullDispatchClick(event, fullDispatchHash)}
+      >
+        Open in full Dispatch ↗
+      </a>
     </div>
 
-    ${renderDispatchFields(host)}
+    ${renderDispatchFields(host, card)}
 
     <div class="picker-wrap">
       <review-dispatch-picker
