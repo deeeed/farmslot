@@ -3,6 +3,7 @@ import { html, nothing } from 'lit';
 import type { InteractiveMediaCard, InteractiveMediaItem } from '@farmslot/protocol';
 
 import { gatewayMediaSrc, gatewayVideoSrc } from '../../shared/gateway-media-src.js';
+import { renderInlineMediaElement } from '../../shared/media-preview-pane.js';
 
 import {
   renderCardLinks,
@@ -49,14 +50,16 @@ export function renderMediaStrip(
                 <span class="media-video-play" aria-hidden="true">▶</span>
                 <span class="media-video-meta">Play video</span>
               </span>`
-            : html`<img
-                class="media-thumb ${failed ? 'media-hidden' : ''}"
-                src=${imgSrc}
-                alt=${item.label}
-                loading="lazy"
-                @load=${() => host.clearMediaFailed(mediaKey)}
-                @error=${() => host.markMediaFailed(mediaKey)}
-              />`}
+            : renderInlineMediaElement({
+                kind: 'image',
+                className: 'media-thumb',
+                hidden: failed,
+                src: imgSrc,
+                alt: item.label,
+                loading: 'lazy',
+                onLoad: () => host.clearMediaFailed(mediaKey),
+                onError: () => host.markMediaFailed(mediaKey),
+              })}
           ${failed
             ? html`<span
                 class="media-unavailable"
@@ -121,30 +124,19 @@ export function renderMediaLightbox(host: NativeInteractiveCardHost) {
         </button>
       </div>
       <div class="lightbox-media-frame">
-        ${item.kind === 'video'
-          ? html`<video
-              class="lightbox-media ${host.lightboxMediaFailed ? 'media-hidden' : ''}"
-              src=${vidSrc}
-              controls
-              playsinline
-              @loadeddata=${() => {
-                host.lightboxMediaFailed = false;
-              }}
-              @error=${() => {
-                host.lightboxMediaFailed = true;
-              }}
-            ></video>`
-          : html`<img
-              class="lightbox-media ${host.lightboxMediaFailed ? 'media-hidden' : ''}"
-              src=${imgSrc}
-              alt=${item.label}
-              @load=${() => {
-                host.lightboxMediaFailed = false;
-              }}
-              @error=${() => {
-                host.lightboxMediaFailed = true;
-              }}
-            />`}
+        ${renderInlineMediaElement({
+          kind: item.kind === 'video' ? 'video' : 'image',
+          className: 'lightbox-media',
+          hidden: host.lightboxMediaFailed,
+          src: item.kind === 'video' ? vidSrc : imgSrc,
+          alt: item.label,
+          onLoad: () => {
+            host.lightboxMediaFailed = false;
+          },
+          onError: () => {
+            host.lightboxMediaFailed = true;
+          },
+        })}
         ${host.lightboxMediaFailed
           ? html`<div
               class="lightbox-error"

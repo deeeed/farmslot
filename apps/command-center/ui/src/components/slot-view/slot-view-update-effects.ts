@@ -9,6 +9,14 @@ import { refreshSlotViewRecipeRunnerOptions } from './slot-view-recipe-runner-ef
 import { connectSlotViewLayoutObserver } from './slot-view-resize-effects.js';
 import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
 
+function resetSlotViewMediaPreviewState(view: SlotView): void {
+  view._mediaDimensions = undefined;
+  view._mediaDuration = undefined;
+  view._mediaLoadError = '';
+  view._mediaRate = 1;
+  view._previewMode = 'preview';
+}
+
 /** Reset slot-local state before render when navigating to a different slot. */
 export function prepareSlotViewSlotChange(view: SlotView): void {
   view._fileUrlReady = false;
@@ -18,6 +26,7 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
   view._dismissedReviewDrawerKey = '';
   view._openFiles = [];
   view._activeFile = '';
+  resetSlotViewMediaPreviewState(view);
   view._activeResourceId = '';
   view._pinnedFolder = '';
   view._pinnedEntries = [];
@@ -50,6 +59,9 @@ export function prepareSlotViewSlotChange(view: SlotView): void {
 }
 
 export function handleSlotViewWillUpdate(view: SlotView, changed: Map<string, unknown>): void {
+  if (changed.has('_activeFile')) {
+    resetSlotViewMediaPreviewState(view);
+  }
   if (!changed.has('slotId') || !view.slotId || view.slotId === view._prevSlotId) return;
   prepareSlotViewSlotChange(view);
   view._prevSlotId = view.slotId;

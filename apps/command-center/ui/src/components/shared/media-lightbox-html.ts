@@ -7,8 +7,13 @@ import { renderSafeHtml } from '../../utils/safe-html.js';
 import type { GatewayMediaDocument } from './gateway-media-src.js';
 import type { MediaLightboxTextPreviewKind } from './media-lightbox-preview-model.js';
 import type { LightboxItem } from './media-lightbox-types.js';
+import {
+  type HtmlPreviewMode,
+  renderHtmlModeToggle,
+  renderSandboxedHtmlFrame,
+} from './media-preview-pane.js';
 
-export type HtmlPreviewMode = 'preview' | 'source';
+export type { HtmlPreviewMode };
 
 export const mediaLightboxHtmlStyles = css`
   .ml-html-shell {
@@ -132,26 +137,12 @@ export function renderHtmlLightboxItem(options: HtmlLightboxRenderOptions) {
     <div class="ml-toolbar ml-md-toolbar">
       <span class="ml-count">${item.path}</span>
       <div class="ml-html-toolbar-actions">
-        <div class="ml-segmented" role="group" aria-label="HTML view mode">
-          <button
-            type="button"
-            class="ml-btn ${mode === 'preview' ? 'active' : ''}"
-            data-testid="html-mode-preview"
-            aria-pressed=${mode === 'preview'}
-            @click=${() => onModeChange('preview')}
-          >
-            Preview
-          </button>
-          <button
-            type="button"
-            class="ml-btn ${mode === 'source' ? 'active' : ''}"
-            data-testid="html-mode-source"
-            aria-pressed=${mode === 'source'}
-            @click=${() => onModeChange('source')}
-          >
-            Source
-          </button>
-        </div>
+        ${renderHtmlModeToggle({
+          mode,
+          onModeChange,
+          groupClass: 'ml-segmented',
+          buttonClass: 'ml-btn',
+        })}
         <a class="ml-btn" href=${downloadHref} download=${item.path.split('/').pop()}
           >Download HTML</a
         >
@@ -162,14 +153,11 @@ export function renderHtmlLightboxItem(options: HtmlLightboxRenderOptions) {
         ? html`<div class="ml-md-body">
             <pre class="ml-json-content" data-testid="html-source-view">${rawSource ?? ''}</pre>
           </div>`
-        : html`<iframe
-            class="ml-html-frame"
-            data-testid="html-preview-frame"
-            title=${item.path}
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
-            referrerpolicy="no-referrer"
-            .srcdoc=${entry.data}
-          ></iframe>`
+        : renderSandboxedHtmlFrame({
+            title: item.path,
+            sanitizedHtml: entry.data,
+            className: 'ml-html-frame',
+          })
       : entry?.status === 'err'
         ? renderLightboxLoadError(entry.error, onRetry)
         : html`<div class="ml-fallback">Loading HTML…</div>`}

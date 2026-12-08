@@ -29,8 +29,7 @@ import {
 import { slotViewSaveRefusal } from './slot-view-edit-model.js';
 import {
   isDirectoryReadErrorMessage,
-  isImageFile,
-  isMediaFile,
+  isSlotNonTextFile,
   parseBranchDiffKey,
   realPath,
 } from './slot-view-model.js';
@@ -241,7 +240,7 @@ export async function loadSlotViewFileContent(
   path: string,
   options: LoadContentOptions = {},
 ) {
-  if (options.skipMedia && (isImageFile(path) || isMediaFile(path))) return true;
+  if (options.skipMedia && isSlotNonTextFile(path)) return true;
   if (!view._isLive) return true;
   // Cached text is shown only beside the file's own open read, which alone makes it editable.
   if (
@@ -466,6 +465,7 @@ export async function toggleSlotViewEditorMode(view: SlotView) {
     }
     await loadSlotViewFileContent(view, tab.path, {
       errorFallback: null,
+      skipMedia: true,
       warnLabel: 'failed to load file tab',
     });
   }
@@ -499,12 +499,13 @@ export async function handleSlotViewFileSelect(view: SlotView, path: string) {
 }
 
 export async function handleSlotViewChangeSelect(view: SlotView, path: string, status?: string) {
-  // Smart default: A/? (added/untracked) have no useful diff → open as code
-  const useCodeView = status === 'A' || status === '?';
+  // Smart default: A/? (added/untracked) and non-text media/binary files have no useful text diff → open as file
+  const useFileView = status === 'A' || status === '?' || isSlotNonTextFile(path);
 
-  if (useCodeView) {
+  if (useFileView) {
     const loaded = await loadSlotViewFileContent(view, path, {
       errorFallback: 'Failed to read file',
+      skipMedia: true,
     });
     if (!loaded) return;
     openSlotViewFile(view, path, 'file');
