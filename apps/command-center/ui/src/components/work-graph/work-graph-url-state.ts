@@ -10,8 +10,11 @@ import {
 export const WORK_GRAPH_PROJECT_PARAM = 'workGraphProject';
 export const WORK_GRAPH_GRAPH_PARAM = 'graph';
 export const WORK_GRAPH_NODE_PARAM = 'node';
+export const WORK_GRAPH_VIEW_PARAM = 'view';
 export const WORK_GRAPH_SORT_PARAM = 'wgSort';
 export const WORK_GRAPH_SORT_DIRECTION_PARAM = 'wgDirection';
+
+export type WorkGraphCanvasViewMode = 'swimlanes' | 'dag';
 
 export const WORK_GRAPH_SORT_URL = {
   sortParam: WORK_GRAPH_SORT_PARAM,
@@ -25,6 +28,7 @@ export interface WorkGraphUrlState {
   selectedProject: string;
   rawGraphId: string;
   rawNodeId: string;
+  viewMode: WorkGraphCanvasViewMode;
   sortKey: WorkGraphSortKey;
   sortDirection: WorkGraphSortDirection;
 }
@@ -33,8 +37,21 @@ export interface WorkGraphUrlWriteState {
   selectedProject: string;
   selectedGraphId: string;
   selectedNodeKey: string;
+  viewMode?: WorkGraphCanvasViewMode;
   sortKey: WorkGraphSortKey;
   sortDirection: WorkGraphSortDirection;
+}
+
+export function defaultWorkGraphViewModeForRoute(route: string): WorkGraphCanvasViewMode {
+  return route === 'plan' ? 'swimlanes' : 'dag';
+}
+
+export function parseWorkGraphViewMode(
+  raw: string | null | undefined,
+  route: string,
+): WorkGraphCanvasViewMode {
+  if (raw === 'swimlanes' || raw === 'dag') return raw;
+  return defaultWorkGraphViewModeForRoute(route);
 }
 
 export function isWorkGraphUrlRoute(route: string, params: URLSearchParams): boolean {
@@ -51,6 +68,7 @@ export function readWorkGraphUrlState(
     selectedProject: params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '',
     rawGraphId: params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '',
     rawNodeId: params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '',
+    viewMode: parseWorkGraphViewMode(params.get(WORK_GRAPH_VIEW_PARAM), route),
     sortKey: sort.key,
     sortDirection: sort.direction,
   };
@@ -72,6 +90,12 @@ export function buildWorkGraphUrlHash(
   else params.delete(WORK_GRAPH_GRAPH_PARAM);
   if (graphId && nodeId) params.set(WORK_GRAPH_NODE_PARAM, nodeId);
   else params.delete(WORK_GRAPH_NODE_PARAM);
+  const defaultView = defaultWorkGraphViewModeForRoute(route);
+  if (state.viewMode && state.viewMode !== defaultView) {
+    params.set(WORK_GRAPH_VIEW_PARAM, state.viewMode);
+  } else {
+    params.delete(WORK_GRAPH_VIEW_PARAM);
+  }
   applyWorkInventorySort(
     params,
     { key: state.sortKey, direction: state.sortDirection },

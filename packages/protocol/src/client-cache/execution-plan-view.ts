@@ -104,6 +104,10 @@ export function formatQueueRestoreTriggerLabel(
       return 'Review feedback';
     case 'upstream-unblocked':
       return 'Upstream unblocked';
+    case 'restack':
+      return 'Stack restack';
+    case 'retarget-base':
+      return 'Retarget base';
     case 'manual':
       return 'Manual';
     default:

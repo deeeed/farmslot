@@ -9,6 +9,7 @@ import type {
   WorkGraphGetParams,
   WorkGraphListRpcParams,
   WorkGraphPauseParams,
+  WorkGraphProposeStackSplitParams,
   WorkGraphRemoveEdgeParams,
   WorkGraphRemoveNodeParams,
   WorkGraphReorderLaneParams,
@@ -30,6 +31,7 @@ import {
   getWorkGraph,
   listWorkGraphs,
   pauseWorkGraph,
+  proposeWorkGraphStackSplit,
   removeWorkGraphEdge,
   removeWorkGraphNode,
   reorderWorkGraphLane,
@@ -77,3 +79,5 @@ export const workGraphGateResolve = (params: WorkGraphGateResolveParams) =>
 // The RPC is the operator's `farmslot graph tick`; run events tick internally.
 export const workGraphSchedulerTick = (params: WorkGraphSchedulerTickParams = {}) =>
   schedulerTick({ ...params, operator: true });
+export const workGraphProposeStackSplit = (params: WorkGraphProposeStackSplitParams) =>
+  proposeWorkGraphStackSplit(params);

@@ -455,6 +455,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.get`                         | workGraph        | read-only     | —                                  | —                                  | WorkGraph Get gateway method.                         |
 | `workGraph.list`                        | workGraph        | read-only     | —                                  | —                                  | WorkGraph List gateway method.                        |
 | `workGraph.pause`                       | workGraph        | lifecycle     | —                                  | —                                  | WorkGraph Pause gateway method.                       |
+| `workGraph.proposeStackSplit`           | workGraph        | bounded-write | —                                  | —                                  | WorkGraph ProposeStackSplit gateway method.           |
 | `workGraph.removeEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveEdge gateway method.                  |
 | `workGraph.removeNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveNode gateway method.                  |
 | `workGraph.reorderLane`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph ReorderLane gateway method.                 |

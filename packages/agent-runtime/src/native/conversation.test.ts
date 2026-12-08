@@ -4,12 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import type {
-  NativeConversationUpdate,
-  NativeSessionEvent,
-  NativeSessionReadResult,
+import {
+  type NativeConversationUpdate,
+  type NativeSessionEvent,
+  type NativeSessionReadResult,
+  parseInteractiveCards,
 } from '@farmslot/protocol';
-import { MAX_TOOL_OUTPUT_DELTA_BYTES } from '@farmslot/protocol/client-cache';
+import {
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  reduceNativeConversation,
+} from '@farmslot/protocol/client-cache';
+import { NATIVE_CONVERSATION_LIMITS } from '@farmslot/protocol/rpc';
 
 import { updateConversation } from './manager/conversation-view.js';
 import { NativeCommandReceipts } from './manager/types.js';
@@ -768,6 +773,414 @@ test('NativeConversationJournal preserves cumulative tokens, cost, and subagents
     assert.equal(mirrorReset.kind, 'reset');
     if (mirrorReset.kind === 'reset') {
       assert.deepEqual(mirrorReset.snapshot.analytics, evictedReset.snapshot.analytics);
+    }
+  }
+});
+
+test('journal coalesces text.delta across interleaved subagent tool events and preserves activePrefixAfter & reset round-trip', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const journal = new NativeConversationJournal('host');
+  journal.commit(
+    page([
+      event(
+        1,
+        '```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Bank","html":"<div>part1',
+      ),
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(2),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_1`,
+        tool: { name: 'run_command', kind: 'command', status: 'pending' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(3),
+        type: 'approval.resolved',
+        text: undefined,
+        nativeId: 'string:195',
+        request: { id: 'req-1', title: 'run_command' },
+        data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(4),
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_1`,
+        tool: { name: 'run_command', kind: 'command', status: 'completed', output: 'ok' },
+      },
+    ]),
+  );
+  journal.commit(page([event(5, ' part2</div>"}\n```')]));
+  // Real parent tool call must separate subsequent text.
+  journal.commit(
+    page([
+      {
+        ...event(6),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: 'call_parent',
+        tool: { name: 'read_file', kind: 'file-read', status: 'in_progress' },
+      },
+    ]),
+  );
+  journal.commit(
+    page([
+      {
+        ...event(7),
+        type: 'tool.completed',
+        text: undefined,
+        nativeId: 'call_parent',
+        tool: { name: 'read_file', kind: 'file-read', status: 'completed' },
+      },
+    ]),
+  );
+  journal.commit(page([event(8, 'After parent tool')]));
+
+  const reset = journal.resume();
+  assert.equal(reset.kind, 'reset');
+  if (reset.kind === 'reset') {
+    const texts = reset.snapshot.events.filter((e) => e.type === 'text.delta');
+    assert.equal(texts.length, 2);
+    assert.equal(texts[1]!.text, 'After parent tool');
+    const card = parseInteractiveCards(texts[0]!.text ?? '').find((s) => s.type === 'card');
+    assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
+    assert.equal(card.card.html, '<div>part1 part2</div>');
+    assert.deepEqual(
+      reset.snapshot.events.map((e) => e.sequence),
+      [1, 2, 3, 4, 6, 7, 8],
+    );
+    // Re-seeding a mirror journal preserves historyBefore/sequence bounds cleanly.
+    const mirror = new NativeConversationJournal('host');
+    mirror.reset(reset.snapshot);
+    const mirrorReset = mirror.resume();
+    assert.equal(mirrorReset.kind, 'reset');
+    if (mirrorReset.kind === 'reset') {
+      assert.deepEqual(mirrorReset.snapshot.events, reset.snapshot.events);
+    }
+  }
+
+  // Oversized active text followed by an interleaved subagent tool retains activePrefixAfter.
+  const huge = new NativeConversationJournal('host');
+  for (let i = 1; i <= 25; i++) {
+    huge.commit(page([event(i, 'a'.repeat(60_000))]));
+  }
+  huge.commit(
+    page([
+      {
+        ...event(26),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_99`,
+        tool: { name: 'ls', kind: 'command', status: 'pending' },
+      },
+    ]),
+  );
+  const hugeReset = huge.resume();
+  assert.equal(hugeReset.kind, 'reset');
+  if (hugeReset.kind === 'reset') {
+    assert.ok(
+      hugeReset.snapshot.activePrefixAfter !== undefined &&
+        hugeReset.snapshot.activePrefixAfter < hugeReset.cursor.sequence,
+    );
+  }
+});
+
+test('journal and reduceNativeConversation match on 400-row and byte-cap eviction of coalesced non-tail anchors', () => {
+  const subagentUuid = 'ed2ef2da-1595-4d5a-9bb1-09d5a5e2494a';
+  const cursorBase = {
+    executionNodeId: session.executionNodeId,
+    hostGeneration: 'host',
+    sessionId: session.id,
+    generation: session.generation,
+  };
+
+  // 1. 400-row cap eviction when projection[0] absorbed seq 5 across interleaved subagent rows seq 2..4.
+  const rowJournal = new NativeConversationJournal('host');
+  let clientSnap = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursorBase, sequence: 0 },
+    snapshot: { ...page([]), historyBefore: 0, truncated: false },
+  });
+  const feedBoth = (ev: NativeSessionEvent) => {
+    rowJournal.commit(page([ev]));
+    clientSnap = reduceNativeConversation(clientSnap, {
+      kind: 'delta',
+      cursor: { ...cursorBase, sequence: ev.sequence },
+      page: { cursor: ev.sequence, events: [ev] },
+    });
+  };
+
+  feedBoth(event(1, 'part1 '));
+  feedBoth({
+    ...event(2),
+    type: 'tool.started',
+    text: undefined,
+    nativeId: `${subagentUuid}:call_1`,
+    tool: { name: 'ls', kind: 'command', status: 'pending' },
+  });
+  feedBoth({
+    ...event(3),
+    type: 'approval.resolved',
+    text: undefined,
+    nativeId: 'string:1',
+    request: { id: 'req-1', title: 'ls' },
+    data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+  });
+  feedBoth({
+    ...event(4),
+    type: 'tool.completed',
+    text: undefined,
+    nativeId: `${subagentUuid}:call_1`,
+    tool: { name: 'ls', kind: 'command', status: 'completed', output: 'ok' },
+  });
+  feedBoth(event(5, 'part2'));
+  // Push 397 distinct parent tool rows (seq 6..402) so row count reaches 401 and evicts seq 1 + absorbed range 2..5.
+  for (let seq = 6; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
+    feedBoth({
+      ...event(seq),
+      type: 'tool.started',
+      text: undefined,
+      nativeId: `call_parent_${seq}`,
+      tool: { name: `tool-${seq}`, kind: 'command', status: 'completed' },
+    });
+  }
+
+  const hostRowReset = rowJournal.resume();
+  assert.equal(hostRowReset.kind, 'reset');
+  if (hostRowReset.kind === 'reset') {
+    assert.equal(hostRowReset.snapshot.events[0]!.sequence, 6);
+    assert.equal(hostRowReset.snapshot.historyBefore, 5);
+    assert.equal(hostRowReset.snapshot.truncated, true);
+    assert.deepEqual(clientSnap.events, hostRowReset.snapshot.events);
+    assert.equal(clientSnap.historyBefore, hostRowReset.snapshot.historyBefore);
+    assert.equal(clientSnap.truncated, hostRowReset.snapshot.truncated);
+  }
+
+  // 2. Aggregate 832 KB byte cap: non-tail active text at index 0 followed by large subagent tool
+  // creates an identical non-tail omission on host and client instead of host evicting index 0.
+  const byteJournal = new NativeConversationJournal('host');
+  let byteClient = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursorBase, sequence: 0 },
+    snapshot: { ...page([]), historyBefore: 0, truncated: false },
+  });
+  const feedBytes = (ev: NativeSessionEvent) => {
+    byteJournal.commit(page([ev]));
+    byteClient = reduceNativeConversation(byteClient, {
+      kind: 'delta',
+      cursor: { ...cursorBase, sequence: ev.sequence },
+      page: { cursor: ev.sequence, events: [ev] },
+    });
+  };
+  for (let seq = 1; seq <= 8; seq += 1) {
+    feedBytes(event(seq, 'a'.repeat(58_000)));
+  }
+  for (let seq = 9; seq <= 15; seq += 1) {
+    feedBytes({
+      ...event(seq),
+      type: 'tool.completed',
+      text: undefined,
+      nativeId: `${subagentUuid}:call_${seq}`,
+      tool: { name: 'big', kind: 'command', status: 'completed', output: 'z'.repeat(55_000) },
+    });
+  }
+  // This text delta pushes aggregate projection bytes over 832 KB while target.bytes alone is ~464 KB.
+  feedBytes(event(16, 'b'.repeat(50_000)));
+
+  const hostByteReset = byteJournal.resume();
+  assert.equal(hostByteReset.kind, 'reset');
+  if (hostByteReset.kind === 'reset') {
+    assert.equal(hostByteReset.snapshot.events[0]!.sequence, 1);
+    assert.deepEqual(hostByteReset.snapshot.omissions, [
+      { anchorSequence: 1, after: 15, through: 16 },
+    ]);
+    assert.equal(hostByteReset.snapshot.activePrefixAfter, 15);
+    assert.deepEqual(byteClient.events, hostByteReset.snapshot.events);
+    assert.deepEqual(byteClient.omissions, hostByteReset.snapshot.omissions);
+    assert.equal(byteClient.historyBefore, hostByteReset.snapshot.historyBefore);
+
+    // 3. Mirror reset() round-trip with non-tail omission must not leak stale omissions or
+    // activePrefixAfter after a later command / turn clears them, and must scope activePrefixAfter
+    // to the tail event's commandId.
+    const mirror = new NativeConversationJournal('host');
+    mirror.reset(hostByteReset.snapshot);
+    // A subagent event from a DIFFERENT commandId must NOT surface command-1's omission as activePrefixAfter.
+    mirror.commit(
+      page([
+        {
+          ...event(17),
+          commandId: 'command-2',
+          type: 'tool.started',
+          text: undefined,
+          nativeId: `${subagentUuid}:call_other_cmd`,
+          tool: { name: 'ls', kind: 'command', status: 'pending' },
+        },
+      ]),
+    );
+    const crossCmdReset = mirror.resume();
+    assert.equal(crossCmdReset.kind, 'reset');
+    if (crossCmdReset.kind === 'reset') {
+      assert.equal(crossCmdReset.snapshot.activePrefixAfter, undefined);
+      assert.deepEqual(crossCmdReset.snapshot.omissions, [
+        { anchorSequence: 1, after: 15, through: 16 },
+      ]);
+    }
+    // Evicting the omitted non-tail anchor from the mirror clears omissions cleanly (no leak from boundedMetadata).
+    for (let seq = 18; seq <= 34; seq += 1) {
+      mirror.commit(
+        page([
+          {
+            ...event(seq),
+            commandId: 'command-2',
+            type: 'tool.completed',
+            text: undefined,
+            nativeId: `call_parent_${seq}`,
+            tool: {
+              name: 'fill',
+              kind: 'command',
+              status: 'completed',
+              output: 'y'.repeat(55_000),
+            },
+          },
+        ]),
+      );
+    }
+    const postEvict = mirror.resume();
+    assert.equal(postEvict.kind, 'reset');
+    if (postEvict.kind === 'reset') {
+      assert.equal(postEvict.snapshot.omissions, undefined);
+      assert.equal(postEvict.snapshot.activePrefixAfter, undefined);
+      assert.ok(postEvict.snapshot.events[0]!.sequence >= 17);
+      assert.equal(postEvict.snapshot.historyBefore, postEvict.snapshot.events[0]!.sequence - 1);
+    }
+  }
+
+  // 4. Old pre-target rows filling the 832 KB budget are evicted to keep a newer active card
+  // intact (matching host and client) rather than prematurely omitting the active reply.
+  const preTargetJournal = new NativeConversationJournal('host');
+  let preTargetClient = reduceNativeConversation(undefined, {
+    kind: 'reset',
+    cursor: { ...cursorBase, sequence: 0 },
+    snapshot: { ...page([]), historyBefore: 0, truncated: false },
+  });
+  const feedPreTarget = (ev: NativeSessionEvent) => {
+    preTargetJournal.commit(page([ev]));
+    preTargetClient = reduceNativeConversation(preTargetClient, {
+      kind: 'delta',
+      cursor: { ...cursorBase, sequence: ev.sequence },
+      page: { cursor: ev.sequence, events: [ev] },
+    });
+  };
+  for (let seq = 1; seq <= 15; seq += 1) {
+    feedPreTarget({
+      ...event(seq),
+      type: 'tool.completed',
+      text: undefined,
+      nativeId: `call_old_${seq}`,
+      tool: { name: 'old', kind: 'command', status: 'completed', output: 'o'.repeat(55_000) },
+    });
+  }
+  feedPreTarget(
+    event(
+      16,
+      '```farmslot-card\n{"version":1,"kind":"visual","title":"Survives Old History","html":"<div>part1',
+    ),
+  );
+  feedPreTarget({
+    ...event(17),
+    type: 'tool.completed',
+    text: undefined,
+    nativeId: `${subagentUuid}:call_sub`,
+    tool: { name: 'ls', kind: 'command', status: 'completed', output: 'ok' },
+  });
+  feedPreTarget(event(18, ' ' + 'x'.repeat(20_000) + '</div>"}\n```'));
+
+  const preTargetReset = preTargetJournal.resume();
+  assert.equal(preTargetReset.kind, 'reset');
+  if (preTargetReset.kind === 'reset') {
+    assert.equal(preTargetReset.snapshot.omissions, undefined);
+    assert.deepEqual(preTargetClient.events, preTargetReset.snapshot.events);
+    assert.equal(preTargetClient.historyBefore, preTargetReset.snapshot.historyBefore);
+    const activeText = preTargetReset.snapshot.events.find((e) => e.sequence === 16)?.text ?? '';
+    const card = parseInteractiveCards(activeText).find((s) => s.type === 'card');
+    assert.ok(card && card.type === 'card' && card.card.kind === 'visual');
+    assert.equal(card.card.title, 'Survives Old History');
+  }
+
+  // 5. Exact host === mirror === reset client parity when a subagent tool.output.delta follows
+  // text -> subagent tool.started (the gap at seq 3 belongs to tool.started at seq 2, NOT seq 1).
+  const outputDeltaHost = new NativeConversationJournal('host');
+  outputDeltaHost.commit(page([event(1, 'hello')]));
+  outputDeltaHost.commit(
+    page([
+      {
+        ...event(2),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_stream`,
+        tool: { name: 'tail', kind: 'command', status: 'in_progress' },
+      },
+    ]),
+  );
+  outputDeltaHost.commit(
+    page([
+      {
+        ...event(3),
+        type: 'tool.output.delta',
+        text: undefined,
+        nativeId: `${subagentUuid}:call_stream`,
+        chunk: 'line 1\n',
+      },
+    ]),
+  );
+  const initialReset = outputDeltaHost.resume();
+  assert.equal(initialReset.kind, 'reset');
+  if (initialReset.kind === 'reset') {
+    assert.equal(initialReset.snapshot.coalescedThrough, undefined);
+    const outputMirror = new NativeConversationJournal('host');
+    outputMirror.reset(initialReset.snapshot);
+    let outputClient = reduceNativeConversation(undefined, initialReset);
+
+    // Push 399 parent tool rows (seq 4..402) so seq 1 is evicted; seq 2 (subagent tool) MUST survive identically on host, mirror, and client.
+    for (let seq = 4; seq <= NATIVE_CONVERSATION_LIMITS.projectionRows + 2; seq += 1) {
+      const ev: NativeSessionEvent = {
+        ...event(seq),
+        type: 'tool.started',
+        text: undefined,
+        nativeId: `call_parent_${seq}`,
+        tool: { name: `tool-${seq}`, kind: 'command', status: 'completed' },
+      };
+      outputDeltaHost.commit(page([ev]));
+      outputMirror.commit(page([ev]));
+      outputClient = reduceNativeConversation(outputClient, {
+        kind: 'delta',
+        cursor: { ...cursorBase, sequence: seq },
+        page: { cursor: seq, events: [ev] },
+      });
+    }
+    const hostAfter = outputDeltaHost.resume();
+    const mirrorAfter = outputMirror.resume();
+    assert.equal(hostAfter.kind, 'reset');
+    assert.equal(mirrorAfter.kind, 'reset');
+    if (hostAfter.kind === 'reset' && mirrorAfter.kind === 'reset') {
+      assert.equal(hostAfter.snapshot.events[0]!.sequence, 2);
+      assert.equal(hostAfter.snapshot.historyBefore, 1);
+      assert.deepEqual(mirrorAfter.snapshot.events, hostAfter.snapshot.events);
+      assert.equal(mirrorAfter.snapshot.historyBefore, hostAfter.snapshot.historyBefore);
+      assert.deepEqual(outputClient.events, hostAfter.snapshot.events);
+      assert.equal(outputClient.historyBefore, hostAfter.snapshot.historyBefore);
     }
   }
 });

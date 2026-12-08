@@ -9,8 +9,10 @@ import type {
   WorkGraphCreateInput,
   WorkGraphListParams,
   WorkGraphProjection,
+  WorkGraphProposeStackSplitInput,
   WorkGraphRemoveEdgeInput,
   WorkGraphReorderLaneInput,
+  WorkGraphStackSplitProposal,
   WorkGraphUpdateNodeInput,
   WorkGraphUpsertEdgeInput,
 } from '../contracts/work-graph.js';
@@ -35,6 +37,7 @@ export const WorkGraphMethods = {
   attachRun: Methods.WORK_GRAPH_ATTACH_RUN,
   gateResolve: Methods.WORK_GRAPH_GATE_RESOLVE,
   schedulerTick: Methods.WORK_GRAPH_SCHEDULER_TICK,
+  proposeStackSplit: Methods.WORK_GRAPH_PROPOSE_STACK_SPLIT,
 } as const;
 
 export interface WorkGraphCreateParams extends WorkGraphCreateInput {}
@@ -154,4 +157,11 @@ export interface WorkGraphSchedulerTickParams {
 }
 export interface WorkGraphSchedulerTickResult extends OkResult {
   graphs: WorkGraphProjection[];
+}
+
+export interface WorkGraphProposeStackSplitParams extends WorkGraphProposeStackSplitInput {}
+export interface WorkGraphProposeStackSplitResult {
+  proposal: WorkGraphStackSplitProposal;
+  /** Always true: stack split proposal is a pure preview until explicitly applied. */
+  dryRun: true;
 }

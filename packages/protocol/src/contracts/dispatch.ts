@@ -22,7 +22,9 @@ export type QueueRestoreTrigger =
   | 'ci-failed'
   | 'review-feedback'
   | 'manual'
-  | 'upstream-unblocked';
+  | 'upstream-unblocked'
+  | 'restack'
+  | 'retarget-base';
 
 export interface QueueVerifiedAttestationReceipt {
   approver: import('./run-gate-readiness.js').EvidenceAttestationApprover;
@@ -102,6 +104,8 @@ export interface QueueItem {
   restoreMachineId?: string;
   /** Optional decision answer to deliver immediately once the deferred restore completes. */
   pendingDecisionResolution?: QueuePendingDecisionResolution;
+  /** Structured stacked-PR restack/retarget context when `restoreTrigger` is `'restack'` or `'retarget-base'`. */
+  restackContext?: import('./work-graph.js').StackedRestackContext;
   queueKind?: QueueItemKind;
   /** Backlog item that produced this queue entry, when queued from durable backlog. */
   backlogItemId?: string;

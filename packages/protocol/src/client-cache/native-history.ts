@@ -20,9 +20,12 @@ import { Methods } from '../rpc/registry.js';
 import { canActOn } from './held-data.js';
 import type { ResourceReadStamp } from './keys.js';
 import { buildStandaloneTimelineEntry } from './native-conversation-history.js';
+import { createNativeTimelineSegmentTracker } from './native-subagent-coalesce.js';
 import { type ResourceQuery, resourceQuery, type ResourceReadMethod } from './registry.js';
 import { terminalLinesFromText } from './terminal-text.js';
 import type { ResourceQueryState, ResourceReadResult } from './types.js';
+
+export * from './native-subagent-coalesce.js';
 
 /** Maximum live output tail retained per in-progress tool from `tool.output.delta` chunks. */
 export const MAX_TOOL_OUTPUT_DELTA_BYTES = 32 * 1024;
@@ -260,9 +263,17 @@ export function nativeTimeline(
   const includeThinking = options?.includeThinking === true;
   const entries: NativeTimelineEntry[] = [];
   const sources = new Map<NativeTimelineEntry, NativeSessionEvent[]>();
+  const segments = createNativeTimelineSegmentTracker<NativeTimelineEntry>();
   const add = (entry: NativeTimelineEntry, ...from: NativeSessionEvent[]) => {
     entries.push(entry);
     sources.set(entry, from);
+    segments.clear();
+    return entry;
+  };
+  const addPreservingBackground = (entry: NativeTimelineEntry, event: NativeSessionEvent) => {
+    entries.push(entry);
+    sources.set(entry, [event]);
+    segments.afterPreservableEntry(event);
     return entry;
   };
   const userCommands = new Set<string>();
@@ -285,6 +296,7 @@ export function nativeTimeline(
     }
   }
   for (const event of events) {
+    segments.observeSessionStarted(event);
     if (event.commandId && !userCommands.has(event.commandId)) {
       const prompt = prompts.get(event.commandId);
       if (prompt) {
@@ -294,37 +306,34 @@ export function nativeTimeline(
     }
     const turnKey = turnKeyOf(event);
     if (event.type === 'text.delta') {
-      const last = entries.at(-1);
-      if (
-        last?.kind === 'assistant' &&
-        last.event.commandId === event.commandId &&
-        last.event.generation === event.generation
-      ) {
-        last.text += event.text ?? '';
-        sources.get(last)!.push(event);
-        lastAssistantByTurn.set(turnKey, last);
+      const active = segments.match('assistant', event);
+      if (active) {
+        active.text += event.text ?? '';
+        sources.get(active)!.push(event);
+        lastAssistantByTurn.set(turnKey, active);
       } else {
         const entry = add(
           { key: event.sequence, kind: 'assistant', event, text: event.text ?? '' },
           event,
         );
         lastAssistantByTurn.set(turnKey, entry);
+        segments.set(entry, 'assistant', event);
       }
     } else if (event.type === 'thinking.delta') {
       if (!includeThinking) continue;
-      const last = entries.at(-1);
-      if (
-        last?.kind === 'thinking' &&
-        last.event.commandId === event.commandId &&
-        last.event.generation === event.generation
-      ) {
-        last.text += event.text ?? '';
+      const active = segments.match('thinking', event);
+      if (active) {
+        active.text += event.text ?? '';
         if (event.durationMs !== undefined) {
-          last.event = { ...last.event, durationMs: event.durationMs };
+          active.event = { ...active.event, durationMs: event.durationMs };
         }
-        sources.get(last)!.push(event);
+        sources.get(active)!.push(event);
       } else {
-        add({ key: event.sequence, kind: 'thinking', event, text: event.text ?? '' }, event);
+        const entry = add(
+          { key: event.sequence, kind: 'thinking', event, text: event.text ?? '' },
+          event,
+        );
+        segments.set(entry, 'thinking', event);
       }
     } else if (event.type === 'tool.output.delta') {
       const identity =
@@ -367,6 +376,7 @@ export function nativeTimeline(
         // A runner can name the command or files only after the call started (Cursor does).
         previous.text = nativeToolLabel(previous.event.tool);
         sources.get(previous)!.push(event);
+        segments.afterInPlaceToolUpdate(event);
       } else {
         const entry: NativeTimelineEntry = {
           key: event.sequence,
@@ -374,7 +384,7 @@ export function nativeTimeline(
           event,
           text: nativeToolLabel(event.tool),
         };
-        add(entry, event);
+        addPreservingBackground(entry, event);
         if (identity) tools.set(identity, entry);
       }
     } else if (event.type === 'turn.usage' && event.usage) {
@@ -430,7 +440,7 @@ export function nativeTimeline(
       if (terminal) lastStatusByTurn.set(turnKey, entry);
     } else {
       const standalone = buildStandaloneTimelineEntry(event, nativeResolutionText);
-      if (standalone) add(standalone, event);
+      if (standalone) addPreservingBackground(standalone, event);
     }
   }
   // Attach usage reported for a turn still in progress onto its latest assistant entry.

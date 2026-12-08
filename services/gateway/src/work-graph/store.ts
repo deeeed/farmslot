@@ -7,10 +7,10 @@ import {
   Events,
   hasUnsettledRunExecution,
   isSchedulerAuthoritativeGraph,
+  isStackedPrEdge,
   isStackUnlockCondition,
   isSuccessfulRun,
   isTerminalRunStatus,
-  type NodeFailurePolicy,
   normalizeRunTags,
   parseGitHubPullUrl,
   type Run,
@@ -29,6 +29,8 @@ import {
   type WorkGraphCreateParams,
   type WorkGraphListRpcParams,
   type WorkGraphProjection,
+  type WorkGraphProposeStackSplitParams,
+  type WorkGraphProposeStackSplitResult,
   type WorkGraphRemoveEdgeParams,
   type WorkGraphReorderLaneParams,
   type WorkGraphReorderLaneResult,
@@ -45,6 +47,7 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import {
   cancelGraphQueuedItem,
+  enqueueRestore,
   getQueueSnapshot,
   persistQueueNow,
   removeQueueItemInternal,
@@ -79,9 +82,17 @@ import {
   attachmentRefusal,
 } from './attach-run.js';
 import {
+  createWorkGraphBackgroundTicker,
+  DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS,
+  type WorkGraphBackgroundTickHandle,
+  type WorkGraphBackgroundTickOptions,
+} from './background-tick.js';
+import {
   assertNoCycle,
   assertStackEdge,
   assertValidEdgeCondition,
+  computeIsolatedDownstreamSkips,
+  effectiveFailurePolicy,
   stackUpstreamId,
 } from './graph-validation.js';
 import {
@@ -94,6 +105,14 @@ import {
   addWorkGraphNodesBatchInteractive,
   reorderWorkGraphLaneInteractive,
 } from './interactive-lanes-batch.js';
+import { appendStackedParentObserveJobs } from './stack-restack.js';
+import {
+  type AppliedStackedRestackResult,
+  observeAndReconcileStackedParentPr,
+  type ParentPrObservation,
+  reconcileParentPrObservation,
+} from './stack-restack-executor.js';
+import { buildStoreRestackRuntime } from './stack-restack-store-bridge.js';
 import {
   readUpstreamPr,
   retargetStackedPr,
@@ -101,6 +120,7 @@ import {
   updateStackedPrBranch,
   type UpstreamPr,
 } from './stack-retarget.js';
+import { proposeStackSplit } from './stack-split.js';
 
 type BroadcastFn = (event: string, payload: unknown) => void;
 
@@ -571,8 +591,11 @@ export async function addWorkGraphEdge(
     const toNode = snapshot.nodes.find((node) => node.id === params.toNodeId);
     if (!toNode) throw new Error(`toNode not found: ${params.toNodeId}`);
     assertValidEdgeCondition(params.condition, fromNode);
-    if (isStackUnlockCondition(params.condition))
-      assertStackEdge(snapshot, fromNode, toNode, backlogProject);
+    const stackedEdge = isStackedPrEdge({
+      condition: params.condition,
+      inheritBranchBase: params.inheritBranchBase,
+    });
+    if (stackedEdge) assertStackEdge(snapshot, fromNode, toNode, backlogProject);
     const edge: WorkEdge = {
       id: normalizeId('we', params.id, `${params.fromNodeId}-${params.toNodeId}`),
       graphId: snapshot.graph.id,
@@ -581,13 +604,16 @@ export async function addWorkGraphEdge(
       condition: params.condition,
       blocks: params.blocks ?? 'start',
       required: params.required !== false,
+      ...(params.inheritBranchBase !== undefined
+        ? { inheritBranchBase: params.inheritBranchBase }
+        : {}),
       status: 'pending',
       unlock: params.unlock ?? { kind: 'enqueue' },
     };
     const candidate = { ...snapshot, edges: [...snapshot.edges, edge] };
     assertNoCycle(candidate);
     snapshot.edges.push(edge);
-    if (isStackUnlockCondition(edge.condition)) toNode.upstreamBaseNodeIds = [fromNode.id];
+    if (stackedEdge) toNode.upstreamBaseNodeIds = [fromNode.id];
     snapshot.graph.updatedAt = new Date().toISOString();
     restampWorkGraph(snapshot, originator);
     await persistNow(snapshot);
@@ -610,6 +636,32 @@ function storeRuntime(): WorkGraphStoreRuntime {
     referenceStatusToNodeStatus,
   };
 }
+
+export function proposeWorkGraphStackSplit(
+  params: WorkGraphProposeStackSplitParams,
+): WorkGraphProposeStackSplitResult {
+  return proposeStackSplit(params, (graphId) => graphs.get(graphId));
+}
+
+const stackRestackRuntime = () =>
+  buildStoreRestackRuntime({
+    graphs,
+    withMutation,
+    persistGraph: persistNow,
+    emitGraph: emit,
+    allRuns: getAllRuns,
+    getRun,
+    updateRun,
+    persistRun: persistRunNow,
+    retargetPr: stackRetargeter,
+    enqueueRestore,
+    emitRunUpdated: (run) => broadcast?.(Events.RUN_UPDATED, { run }),
+  });
+
+export const reconcileStackedChildrenForParentPr = (
+  observation: ParentPrObservation,
+): Promise<AppliedStackedRestackResult[]> =>
+  reconcileParentPrObservation(observation, stackRestackRuntime());
 
 export function upsertWorkGraphEdge(
   params: WorkGraphUpsertEdgeParams,
@@ -1190,13 +1242,19 @@ export function setUpstreamObserverForTests(
 }
 
 interface StackRetargetJob {
-  kind: 'retarget' | 'update-branch' | 'observe-upstream' | 'observe-edge-pr';
+  kind:
+    | 'retarget'
+    | 'update-branch'
+    | 'observe-upstream'
+    | 'observe-edge-pr'
+    | 'observe-stack-parent';
   graphId: string;
   nodeId: string;
   runId: string;
   key: string;
   project?: string;
   prNumber?: number;
+  parentBranch?: string;
 }
 
 const stackRetargetsInFlight = new Set<string>();
@@ -1237,6 +1295,8 @@ function stackObserveJob(
     graphId: snapshot.graph.id,
     nodeId: node.id,
     runId: run.id,
+    project: run.project,
+    prNumber: stack.upstreamPrNumber,
     key,
   };
 }
@@ -1330,7 +1390,20 @@ async function observeUpstreamMerge(job: StackRetargetJob): Promise<void> {
     );
     return;
   }
-  if (!pr.merged) return;
+  if (!pr.merged) {
+    if (pr.headSha) {
+      await reconcileStackedChildrenForParentPr({
+        graphId: job.graphId,
+        parentNodeId: run.stack.upstreamNodeId,
+        project: run.project,
+        prNumber: upstreamPrNumber,
+        headBranch: pr.headRef,
+        headSha: pr.headSha,
+        merged: false,
+      });
+    }
+    return;
+  }
   const mergedAt = pr.mergedAt ?? new Date().toISOString();
   // On the stacked run itself: the upstream run may be archived and gone.
   const latest = getAllRuns().find((candidate) => candidate.id === run.id);
@@ -1387,6 +1460,10 @@ async function runStackRetarget(job: StackRetargetJob): Promise<void> {
     }
     if (job.kind === 'observe-edge-pr') {
       await observeEdgeUpstreamMerge(job);
+      return;
+    }
+    if (job.kind === 'observe-stack-parent') {
+      await observeAndReconcileStackedParentPr(job, upstreamPrObserver, stackRestackRuntime());
       return;
     }
     let outcome: {
@@ -1638,10 +1715,13 @@ function evaluatePublishedEdge(
 ): void {
   const published = publishedPrForNode(from, runs);
   if (published) {
+    const headSha =
+      edge.evidence?.prNumber === published.run.prNumber ? edge.evidence.headSha : undefined;
     edge.status = 'satisfied';
     edge.evidence = {
       prNumber: published.run.prNumber,
       headBranch: published.run.branch,
+      ...(headSha ? { headSha } : {}),
       observedAt: now,
     };
   } else {
@@ -2050,61 +2130,6 @@ function acquireLease(snapshot: WorkGraphSnapshot, owner: string, nowMs: number)
   return true;
 }
 
-function effectiveFailurePolicy(snapshot: WorkGraphSnapshot, node: WorkNode): NodeFailurePolicy {
-  return node.onFailure ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
-}
-
-interface IsolatedSkipReason {
-  rootFailedNodeId: string;
-  policy: Exclude<NodeFailurePolicy, 'halt'>;
-  edgeId: string;
-}
-
-/**
- * Walk forward from every failed node whose effective failure policy is
- * `'isolate'` or `'skip-dependents'` along required outbound edges, collecting
- * all direct and transitive downstream dependents to skip cleanly without
- * halting independent sibling branches (ADR-075).
- */
-function computeIsolatedDownstreamSkips(
-  snapshot: WorkGraphSnapshot,
-): Map<string, IsolatedSkipReason> {
-  const skipped = new Map<string, IsolatedSkipReason>();
-  const queue: Array<{
-    nodeId: string;
-    rootFailedNodeId: string;
-    policy: Exclude<NodeFailurePolicy, 'halt'>;
-  }> = [];
-
-  for (const node of snapshot.nodes) {
-    if (node.status !== 'failed') continue;
-    const policy = effectiveFailurePolicy(snapshot, node);
-    if (policy === 'halt') continue;
-    queue.push({ nodeId: node.id, rootFailedNodeId: node.id, policy });
-  }
-
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const edge of snapshot.edges) {
-      if (edge.fromNodeId !== current.nodeId || !edge.required) continue;
-      if (skipped.has(edge.toNodeId)) continue;
-      const target = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
-      if (!target || target.status === 'failed') continue;
-      skipped.set(edge.toNodeId, {
-        rootFailedNodeId: current.rootFailedNodeId,
-        policy: current.policy,
-        edgeId: edge.id,
-      });
-      queue.push({
-        nodeId: edge.toNodeId,
-        rootFailedNodeId: current.rootFailedNodeId,
-        policy: current.policy,
-      });
-    }
-  }
-  return skipped;
-}
-
 export async function schedulerTick(
   params: {
     graphId?: string;
@@ -2143,6 +2168,55 @@ export async function schedulerTick(
   };
 }
 
+function observePendingMergedEdges(
+  snapshot: WorkGraphRecord,
+  runs: readonly Run[],
+  retargets: StackRetargetJob[],
+  observeExternal: boolean,
+): void {
+  if (!observeExternal) return;
+  for (const edge of snapshot.edges) {
+    if (edge.condition.kind !== 'merged' || edge.status !== 'pending') continue;
+    const to = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
+    // Stacked completion/rebase merged edges are already observed by `stackObserveJob`.
+    if (to && isStackRebaseEdge(edge, stackUpstreamId(snapshot, to))) continue;
+    const from = snapshot.nodes.find((candidate) => candidate.id === edge.fromNodeId);
+    if (!from) continue;
+    const published = publishedPrForNode(from, runs);
+    if (!published || published.merged) continue;
+    const key = `${snapshot.graph.id}:${edge.id}:observe-pr:${published.run.prNumber}`;
+    if (stackRetargetsInFlight.has(key) || retargets.some((candidate) => candidate.key === key)) {
+      continue;
+    }
+    retargets.push({
+      kind: 'observe-edge-pr',
+      graphId: snapshot.graph.id,
+      nodeId: from.id,
+      runId: published.run.id,
+      project: published.run.project,
+      prNumber: published.run.prNumber,
+      key,
+    });
+  }
+}
+
+function observeStackedParents(
+  snapshot: WorkGraphRecord,
+  runs: readonly Run[],
+  retargets: StackRetargetJob[],
+  observeExternal: boolean,
+): void {
+  appendStackedParentObserveJobs(
+    snapshot,
+    runs,
+    publishedPrForNode,
+    stackRetargetsInFlight,
+    retargets,
+    (job) => retargets.push(job),
+    observeExternal,
+  );
+}
+
 function schedulerTickLocked(
   params: { graphId?: string; forceEnqueue?: boolean },
   retargets: StackRetargetJob[],
@@ -2177,34 +2251,7 @@ function schedulerTickLocked(
         if (syncNodeFromBacklogQueueRuns(node, runs)) reclaimed.add(node.id);
       }
       for (const edge of snapshot.edges) evaluateEdge(edge, snapshot, runs, now);
-      if (observeExternal) {
-        for (const edge of snapshot.edges) {
-          if (edge.condition.kind !== 'merged' || edge.status !== 'pending') continue;
-          const to = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
-          // Stacked completion/rebase merged edges are already observed by `stackObserveJob`.
-          if (to && isStackRebaseEdge(edge, stackUpstreamId(snapshot, to))) continue;
-          const from = snapshot.nodes.find((candidate) => candidate.id === edge.fromNodeId);
-          if (!from) continue;
-          const published = publishedPrForNode(from, runs);
-          if (!published || published.merged) continue;
-          const key = `${snapshot.graph.id}:${edge.id}:observe-pr:${published.run.prNumber}`;
-          if (
-            stackRetargetsInFlight.has(key) ||
-            retargets.some((candidate) => candidate.key === key)
-          ) {
-            continue;
-          }
-          retargets.push({
-            kind: 'observe-edge-pr',
-            graphId: snapshot.graph.id,
-            nodeId: from.id,
-            runId: published.run.id,
-            project: published.run.project,
-            prNumber: published.run.prNumber,
-            key,
-          });
-        }
-      }
+      observePendingMergedEdges(snapshot, runs, retargets, observeExternal);
       const isolatedSkips = computeIsolatedDownstreamSkips(snapshot);
       let runnable = 0;
       let graphNeedsAttention = false;
@@ -2403,6 +2450,7 @@ function schedulerTickLocked(
           if (node.status === 'needs-attention') graphNeedsAttention = true;
         }
       }
+      observeStackedParents(snapshot, runs, retargets, observeExternal);
       if (
         graphNeedsAttention ||
         snapshot.nodes.some(
@@ -2523,73 +2571,21 @@ export async function gateResolve(
   return { graph: project(requireGraph(graphId)) };
 }
 
-/** Default periodic background tick interval for active work graphs (120s, ADR-075). */
-export const DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS = 120_000;
+export {
+  DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS,
+  type WorkGraphBackgroundTickHandle,
+  type WorkGraphBackgroundTickOptions,
+};
 
 /** Returns true when at least one loaded work graph is scheduler-authoritative (`active` or `waiting`). */
-export function hasActiveWorkGraphs(): boolean {
-  for (const snapshot of graphs.values()) {
-    if (isSchedulerAuthoritativeGraph(snapshot.graph.status)) return true;
-  }
-  return false;
-}
+export const hasActiveWorkGraphs = (): boolean =>
+  [...graphs.values()].some((snapshot) => isSchedulerAuthoritativeGraph(snapshot.graph.status));
 
-export interface WorkGraphBackgroundTickOptions {
-  intervalMs?: number;
-  hasActiveGraphs?: () => boolean;
-  tick?: () => Promise<unknown>;
-  onError?: (error: unknown) => void;
-}
-
-export interface WorkGraphBackgroundTickHandle {
-  readonly intervalMs: number;
-  stop(): void;
-}
-
-/**
- * Start a lightweight periodic background ticker for active work graphs so
- * external `merged` / `published` edges unlock downstream work overnight
- * without manual operator ticks (ADR-075). No-ops when no active/waiting graph
- * exists and prevents overlapping ticks.
- */
-export function startWorkGraphBackgroundTick(
+/** Start a periodic background ticker for active work graphs (ADR-075). */
+export const startWorkGraphBackgroundTick = (
   options: WorkGraphBackgroundTickOptions = {},
-): WorkGraphBackgroundTickHandle {
-  const envMs = Number(process.env.FARMSLOT_WORK_GRAPH_TICK_MS);
-  const intervalMs =
-    options.intervalMs ??
-    (Number.isFinite(envMs) && envMs >= 1_000 ? envMs : DEFAULT_WORK_GRAPH_BACKGROUND_TICK_MS);
-  const checkActive = options.hasActiveGraphs ?? hasActiveWorkGraphs;
-  const runTick = options.tick ?? (() => schedulerTick({ observeExternal: true }));
-  const onError =
-    options.onError ??
-    ((error: unknown) => {
-      console.error(
-        `[work-graph] periodic background tick failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    });
-
-  let stopped = false;
-  let inFlight = false;
-  const timer = setInterval(() => {
-    if (stopped || inFlight) return;
-    if (!checkActive()) return;
-    inFlight = true;
-    Promise.resolve()
-      .then(() => runTick())
-      .catch(onError)
-      .finally(() => {
-        inFlight = false;
-      });
-  }, intervalMs);
-  timer.unref();
-
-  return {
-    intervalMs,
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      clearInterval(timer);
-    },
-  };
-}
+): WorkGraphBackgroundTickHandle =>
+  createWorkGraphBackgroundTicker(
+    { hasActiveGraphs: hasActiveWorkGraphs, tick: () => schedulerTick({ observeExternal: true }) },
+    options,
+  );

@@ -164,6 +164,40 @@ export function isStackUnlockCondition(condition: EdgeCondition): boolean {
   return condition.kind === 'published';
 }
 
+/**
+ * Returns true when an edge represents a stacked-PR branch relationship:
+ * either explicitly marked `inheritBranchBase: true` or a `published`
+ * (`pr-opened`) edge unless `inheritBranchBase` is explicitly `false`.
+ */
+export function isStackedPrEdge(edge: Pick<WorkEdge, 'condition' | 'inheritBranchBase'>): boolean {
+  if (edge.inheritBranchBase === false) return false;
+  return edge.inheritBranchBase === true || isStackUnlockCondition(edge.condition);
+}
+
+export type StackedRestackAction = 'rebase-onto-parent' | 'retarget-to-default-branch';
+
+export type StackedRestackTriggerKind = 'restack' | 'retarget-base';
+
+export interface StackedRestackContext {
+  graphId: string;
+  edgeId: string;
+  parentNodeId: string;
+  childNodeId: string;
+  childRunId?: string;
+  parentPrNumber: number;
+  parentBranch: string;
+  /** Observed upstream head commit SHA when action is `'rebase-onto-parent'`. */
+  parentHeadSha?: string;
+  /** Observed upstream merge commit SHA when action is `'retarget-to-default-branch'`. */
+  parentMergedSha?: string;
+  /** Default branch to retarget the child PR onto when the parent merged (e.g. `'main'`). */
+  targetBaseBranch?: string;
+  action: StackedRestackAction;
+  triggerKind: StackedRestackTriggerKind;
+  /** Stable deduplication key scoped per `(childNodeId, parentHeadSha | parentMergedSha)`. */
+  dedupeKey: string;
+}
+
 export type UnlockAction =
   | { kind: 'enqueue' }
   | { kind: 'mark-ready' }
@@ -184,6 +218,8 @@ export interface EdgeEvidence {
   prNumber?: number;
   /** Pushed head branch of the upstream PR inherited as stack base. */
   headBranch?: string;
+  /** Observed head commit SHA of the upstream PR. */
+  headSha?: string;
   referenceStatus?: WorkReferenceStatus;
   referenceRef?: string;
   manualResolution?: GraphGateResolution;
@@ -198,6 +234,8 @@ export interface WorkEdge {
   condition: EdgeCondition;
   blocks?: WorkEdgeBlocks;
   required: boolean;
+  /** When true, the downstream child inherits the upstream PR's pushed branch as its base. */
+  inheritBranchBase?: boolean;
   status: WorkEdgeStatus;
   evidence?: EdgeEvidence;
   unlock: UnlockAction;
@@ -215,7 +253,7 @@ export interface WorkGraphActionLedgerEntry {
   key: string;
   graphId: string;
   nodeId: string;
-  actionKind: UnlockAction['kind'];
+  actionKind: UnlockAction['kind'] | StackedRestackTriggerKind;
   readinessVersion: string;
   status: 'started' | 'completed' | 'failed';
   startedAt: string;
@@ -282,6 +320,7 @@ export interface WorkGraphAddEdgeInput {
   condition: EdgeCondition;
   blocks?: WorkEdgeBlocks;
   required?: boolean;
+  inheritBranchBase?: boolean;
   unlock?: UnlockAction;
 }
 
@@ -292,6 +331,7 @@ export interface WorkGraphUpsertEdgeSpec {
   condition: EdgeCondition;
   blocks?: WorkEdgeBlocks;
   required?: boolean;
+  inheritBranchBase?: boolean;
   unlock?: UnlockAction;
 }
 
@@ -334,4 +374,74 @@ export interface WorkGraphListParams {
   includeArchived?: boolean;
   pinnedOnly?: boolean;
   defaultForProject?: string;
+}
+
+export interface WorkGraphStackSplitSliceInput {
+  /** Short title for this PR slice. */
+  title: string;
+  /** Optional focused scope summary or acceptance criteria for this slice. */
+  summary?: string;
+  /** Optional module/file hints scoped to this slice. */
+  scopeHints?: string[];
+  /** Optional tags attached to this slice's node and backlog payload. */
+  tags?: string[];
+}
+
+export interface WorkGraphProposeStackSplitInput {
+  /** Optional existing work graph ID to preview against (never mutated). */
+  graphId?: string;
+  /** Target project slug (required when `graphId` is omitted). */
+  project?: string;
+  /** Optional source ticket reference (e.g. `PROJ-123` or `#456`). */
+  ticket?: string;
+  /** High-level title of the ticket or feature to split into stacked PRs. */
+  title: string;
+  /** Optional specification/description used when deriving slices automatically. */
+  description?: string;
+  /** Optional explicit 2–5 slice breakdown. When omitted, derived deterministically. */
+  slices?: WorkGraphStackSplitSliceInput[];
+  /** Desired number of derived slices (integer 2–5, default 3). Ignored when `slices` is given. */
+  maxSlices?: number;
+  /** Optional slot ID to pin proposed nodes to in the batch preview. */
+  pinnedSlotId?: string;
+  /** Optional tags applied to every proposed node. */
+  tags?: string[];
+}
+
+export interface WorkGraphStackSplitProposedNode {
+  /** Deterministic preview node ID usable in `addNodesBatch` and `upsertEdge`. */
+  nodeId: string;
+  /** 1-based stack order (1 = base PR, N = top PR). */
+  order: number;
+  title: string;
+  summary: string;
+  scopeHints?: string[];
+  tags?: string[];
+  /** Ready-to-apply `workGraph.addNodesBatch` item payload. */
+  batchItem: WorkGraphBatchNodeInput;
+}
+
+export interface WorkGraphStackSplitProposedEdge {
+  /** Deterministic preview edge ID. */
+  edgeId: string;
+  fromNodeId: string;
+  toNodeId: string;
+  kind: 'stacked-pr';
+  unlockOn: PublishedEdgeTrigger;
+  inheritBranchBase: true;
+  /** Ready-to-apply `workGraph.upsertEdge` edge specification. */
+  edgeSpec: WorkGraphUpsertEdgeSpec;
+}
+
+export interface WorkGraphStackSplitProposal {
+  /** Deterministic proposal identifier derived from normalized inputs. */
+  proposalId: string;
+  project: string;
+  graphId?: string;
+  ticket?: string;
+  sourceTitle: string;
+  /** Ordered sequence of 2–5 scoped child nodes (index 0 = stack base). */
+  nodes: WorkGraphStackSplitProposedNode[];
+  /** Linear `stacked-pr` chain linking consecutive nodes (`nodes[i] -> nodes[i + 1]`). */
+  edges: WorkGraphStackSplitProposedEdge[];
 }

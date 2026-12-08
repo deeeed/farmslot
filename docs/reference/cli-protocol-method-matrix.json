@@ -1690,6 +1690,10 @@
       "surface": "typed-command",
       "command": "farmslot graph pause"
     },
+    "workGraph.proposeStackSplit": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "workGraph.removeEdge": {
       "surface": "typed-command",
       "command": "farmslot graph remove-edge"

@@ -20,6 +20,7 @@ export function chooseLaunch(host: NativeSessionViewState, value: string): void 
   host.customCwd = choice.kind === 'custom';
   host.executionNodeId = choice.executionNodeId;
   host.cwd = choice.cwd;
+  if (!choice.slotId) host.launchMode = 'chat';
   host.error = '';
   if (previousNode !== host.executionNodeId) {
     host.profile = undefined;
@@ -42,6 +43,7 @@ export function chooseCustomLaunch(
   host.customCwd = true;
   host.executionNodeId = choice.executionNodeId;
   host.cwd = cwd.trim() || choice.cwd;
+  host.launchMode = 'chat';
   host.error = '';
   if (previousNode !== host.executionNodeId) {
     host.profile = undefined;

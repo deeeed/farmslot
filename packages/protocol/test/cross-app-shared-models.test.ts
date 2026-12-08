@@ -173,6 +173,8 @@ test('execution-plan view helpers filter inputs and format plan labels consisten
   assert.equal(formatQueueRestoreTriggerLabel('decision-resolved'), 'Decision resolved');
   assert.equal(formatQueueRestoreTriggerLabel('review-feedback'), 'Review feedback');
   assert.equal(formatQueueRestoreTriggerLabel('upstream-unblocked'), 'Upstream unblocked');
+  assert.equal(formatQueueRestoreTriggerLabel('restack'), 'Stack restack');
+  assert.equal(formatQueueRestoreTriggerLabel('retarget-base'), 'Retarget base');
   assert.equal(formatQueueRestoreTriggerLabel('manual'), 'Manual');
   assert.equal(formatQueueRestoreTriggerLabel(undefined), 'Restore');
 

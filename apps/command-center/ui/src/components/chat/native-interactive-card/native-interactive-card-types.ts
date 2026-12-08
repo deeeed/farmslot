@@ -1,4 +1,5 @@
 import type {
+  FleetStatus,
   InteractiveCardLink,
   InteractiveCardPhase,
   InteractiveCardReceipt,
@@ -12,6 +13,7 @@ import type {
   InteractiveReviewGateCard,
   NativeInteractiveCard,
   RunCreateParams,
+  WorkerTransport,
 } from '@farmslot/protocol';
 import type { ReviewDispatchCatalog, ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
@@ -69,6 +71,8 @@ export interface NativeInteractiveCardHost {
   superseded: boolean;
   disabledReason: string;
   receipt?: InteractiveCardReceipt;
+  fleet?: FleetStatus | null;
+  projects?: readonly string[];
   modelCatalog?: ReviewDispatchCatalog;
   discoverModels: boolean;
   onSubmitReply?: (
@@ -100,6 +104,9 @@ export interface NativeInteractiveCardHost {
   flow: string;
   machine: string;
   targetSlot: string;
+  transport: WorkerTransport | '';
+  executionTemplateId: string;
+  qaProfileId: string;
 
   readonly _testFilter: DiffTestFilterController;
   dispatchPicker?: ReviewDispatchViewModel;

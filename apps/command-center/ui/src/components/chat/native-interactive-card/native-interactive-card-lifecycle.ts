@@ -42,6 +42,9 @@ function seedDispatchFields(host: NativeInteractiveCardHost): void {
     host.flow = host.card.flow ?? '';
     host.machine = host.card.machine ?? '';
     host.targetSlot = host.card.slot ?? '';
+    host.transport = host.card.transport ?? '';
+    host.executionTemplateId = host.card.executionTemplateId ?? '';
+    host.qaProfileId = host.card.qaProfileId ?? '';
     host.dispatchPicker = createSeededDispatchPicker(host.card, host.modelCatalog);
   } else {
     host.dispatchPicker = undefined;

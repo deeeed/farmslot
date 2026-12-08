@@ -22,7 +22,6 @@ import { createDeltaCoalescer, isCoalesceableStreamingDelta } from './delta-coal
 import { canonicalResourceJson } from './keys.js';
 import {
   applyConversationDeltaEvents,
-  applyLegacyConversationDelta,
   conversationJsonBytes,
   latestEventTimestamp,
   readEntrySessionFromHost,
@@ -31,11 +30,16 @@ import {
   resolveResetPinnedState,
 } from './native-conversation-events.js';
 import {
+  applyLegacyConversationDelta,
   carryInlineHistoryState,
   computeEarliestLoadedSequence,
   runEarlierHistoryLoad,
 } from './native-conversation-history.js';
-import { MAX_TOOL_OUTPUT_DELTA_BYTES, storedNativeHistoryMatches } from './native-history.js';
+import {
+  buildResetCoalescedThrough,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  storedNativeHistoryMatches,
+} from './native-history.js';
 import { resourceQuery } from './registry.js';
 import type { GatewayResourceCache, ResourceCacheConnection, ResourceQueryState } from './types.js';
 
@@ -189,11 +193,13 @@ export function reduceNativeConversation(
       previous,
       sameCursorSource(previous?.streamCursor, update.cursor),
     );
+    const coalescedThrough = buildResetCoalescedThrough(snapshot);
     return {
       ...snapshot,
       ...pinned,
       streamCursor: update.cursor,
       retainedBytes: snapshot.events.reduce((total, event) => total + bytes(event), 0),
+      ...(coalescedThrough ? { coalescedThrough } : {}),
       historyRead: { pageReadCount: 0, pageAfters: [] },
       lastEventAt: latestEventTimestamp(snapshot.events),
     };
@@ -205,18 +211,14 @@ export function reduceNativeConversation(
   if (applied.cursor !== update.cursor.sequence) throw new Error('Conversation high-water gap');
   const page = update.page;
   const { metadataOmitted: _omitted, ...changes } = page;
+  const { activePrefixAfter: _prevActivePrefixAfter, ...restPrevious } = previous;
   return {
-    ...previous,
+    ...restPrevious,
     ...changes,
     ...resolveDeltaPinnedState(previous, page.events),
-    events: applied.events,
+    ...applied,
     hasMore: false,
-    retainedBytes: applied.retainedBytes,
-    cursor: applied.cursor,
     streamCursor: update.cursor,
-    omissions: applied.omissions,
-    historyBefore: applied.historyBefore,
-    lastEventAt: applied.lastEventAt,
     metadataOmitted:
       page.metadataOmitted === null
         ? undefined

@@ -146,6 +146,27 @@ export async function handleInteractiveCardSubmit(
   return { status: 'failed' };
 }
 
+export function buildDispatchCardGatewayRequest(params: RunCreateParams): {
+  method: typeof Methods.RUN_CREATE | typeof Methods.RUN_CREATE_NATIVE;
+  payload: RunCreateParams;
+} {
+  const method = params.transport === 'native' ? Methods.RUN_CREATE_NATIVE : Methods.RUN_CREATE;
+  const executionTemplateId = params.executionTemplateId?.trim() || undefined;
+  const qaProfileId = params.qaProfileId?.trim() || undefined;
+  const payload: RunCreateParams = { ...params };
+  if (executionTemplateId) {
+    payload.executionTemplateId = executionTemplateId;
+  } else {
+    delete payload.executionTemplateId;
+  }
+  if (qaProfileId) {
+    payload.qaProfileId = qaProfileId;
+  } else {
+    delete payload.qaProfileId;
+  }
+  return { method, payload };
+}
+
 export async function handleInteractiveCardDispatch(
   host: NativeSessionViewState,
   cardKey: string,
@@ -188,7 +209,8 @@ export async function handleInteractiveCardDispatch(
   notifyCardReceiptListeners();
 
   try {
-    const result = await gateway.request<RunCreateResult>(Methods.RUN_CREATE, params);
+    const { method, payload } = buildDispatchCardGatewayRequest(params);
+    const result = await gateway.request<RunCreateResult>(method, payload);
     const runId = result.run.id;
     activeDispatchReceipts.delete(cardKey);
     savePersistedCardReceipt(cardKey, { phase: 'dispatched', runId, summary });

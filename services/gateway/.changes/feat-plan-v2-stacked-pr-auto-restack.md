@@ -1,0 +1,1 @@
+- Implement automatic stacked-PR restack and base-retarget planning/execution (`planStackedChildRestacks`, `applyStackedChildRestacks`, `reconcileStackedChildrenForParentPr`) wired into detached PR watch and work-graph reconciliation, deduplicated per `(childNodeId, parentHeadSha)` and `(childNodeId, parentMergedSha)`, plus deterministic dry-run `workGraph.proposeStackSplit` RPC.

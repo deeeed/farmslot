@@ -1,0 +1,1 @@
+- Preserve parent assistant `text.delta` and `thinking.delta` coalescing across interleaved background subagent tool and approval events in `NativeConversationJournal`, and tag ACP subagent tool and permission events with `toolCallId` and `subagentId`.

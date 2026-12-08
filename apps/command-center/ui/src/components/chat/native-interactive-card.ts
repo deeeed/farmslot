@@ -75,6 +75,10 @@ import type {
 export { buildCommandCenterMediaArtifactUrl, type MediaPinScope } from '../../artifact-url.js';
 export {
   buildDispatchCardRunCreateParams,
+  buildFullDispatchHash,
+  buildMachineOptions,
+  buildProjectOptions,
+  buildSlotOptions,
   evaluateDispatchCardRunCreate,
   isKnownFlowType,
 } from './native-interactive-card/native-interactive-card-dispatch-model.js';

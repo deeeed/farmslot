@@ -32,6 +32,10 @@ export interface UpstreamPr {
   state: 'open' | 'closed';
   merged: boolean;
   headRef: string;
+  /** Observed head commit SHA on GitHub (`head.sha`), when returned. */
+  headSha?: string;
+  /** Base branch name (`base.ref`), when returned. */
+  baseRef?: string;
   /** False when the head lives in a fork: a stack shares one repository. */
   sameRepo: boolean;
   url: string;
@@ -73,7 +77,8 @@ export async function readUpstreamPr(project: string, prNumber: number): Promise
       merged_at?: string | null;
       merge_commit_sha?: string | null;
       html_url: string;
-      head: { ref: string; repo?: { full_name?: string } | null };
+      head: { ref: string; sha?: string; repo?: { full_name?: string } | null };
+      base?: { ref?: string } | null;
     }>('GET', `repos/${repo}/pulls/${prNumber}`, {
       force: true,
       signal: AbortSignal.timeout(GH_DEADLINE_MS),
@@ -85,6 +90,8 @@ export async function readUpstreamPr(project: string, prNumber: number): Promise
     state: pr.state,
     merged: pr.merged === true,
     headRef: pr.head.ref,
+    ...(pr.head.sha ? { headSha: pr.head.sha } : {}),
+    ...(pr.base?.ref ? { baseRef: pr.base.ref } : {}),
     sameRepo: pr.head.repo?.full_name?.toLowerCase() === repo.toLowerCase(),
     url: pr.html_url,
     ...(pr.merged && pr.merge_commit_sha ? { mergeSha: pr.merge_commit_sha } : {}),

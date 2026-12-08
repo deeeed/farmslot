@@ -444,6 +444,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'workGraph.get': { classification: 'operator' },
   'workGraph.list': { classification: 'operator' },
   'workGraph.pause': { classification: 'admin' },
+  'workGraph.proposeStackSplit': { classification: 'admin' },
   'workGraph.removeEdge': { classification: 'admin' },
   'workGraph.removeNode': { classification: 'admin' },
   'workGraph.reorderLane': { classification: 'admin' },

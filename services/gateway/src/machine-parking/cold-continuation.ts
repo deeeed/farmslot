@@ -152,11 +152,19 @@ export function buildColdContinuationPrompt(input: BuildColdContinuationPromptIn
       delta.details,
       COLD_CONTINUATION_LIMITS.maxDeltaDetailsChars,
     );
+    const restack = delta.restackContext;
     sections.push(
       [
         `## Wakeup Delta (${delta.kind})`,
         `Detected at: ${delta.detectedAt}`,
         `Summary: ${delta.summary}`,
+        ...(restack
+          ? [
+              `Stack action: ${restack.action} (parent PR #${restack.parentPrNumber}, branch ${restack.parentBranch}${
+                restack.parentHeadSha ? `, head ${restack.parentHeadSha.slice(0, 12)}` : ''
+              }${restack.parentMergedSha ? `, merge ${restack.parentMergedSha.slice(0, 12)}` : ''})`,
+            ]
+          : []),
         ...(deltaDetails ? ['Details:', deltaDetails] : []),
       ].join('\n'),
     );

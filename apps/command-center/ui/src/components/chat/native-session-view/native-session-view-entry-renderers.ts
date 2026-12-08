@@ -20,6 +20,7 @@ import {
   type NativeTimelineEntry,
 } from '@farmslot/protocol/client-cache';
 
+import { getState } from '../../../state.js';
 import { copyTextToClipboard } from '../../../utils/clipboard.js';
 import { renderMessageAttachments } from '../native-attachments.js';
 import { resolveThinkingOpenForMode } from '../native-display-mode.js';
@@ -163,6 +164,9 @@ function renderAssistantContent(
       ? 'Session busy or unavailable'
       : '';
   const canDirectDispatch = host.connected && !host.worker;
+  const appState = getState();
+  const liveFleet = appState.fleet;
+  const liveProjects = Object.keys(appState.projectDefaultBranches ?? {});
   const sessionScope = `${host.session?.executionNodeId ?? host.selectedNodeId}:${host.session?.id ?? entry.event.sessionId}`;
   return cached.segments.map((segment, segIndex) => {
     if (segment.type === 'markdown') {
@@ -178,6 +182,8 @@ function renderAssistantContent(
       .card=${segment.card}
       .cardKey=${cardKey}
       .receipt=${host.cardReceipts.get(cardKey)}
+      .fleet=${liveFleet}
+      .projects=${liveProjects}
       ?superseded=${supersededCard}
       ?disabled=${!host.canSend}
       .disabledReason=${disabledReason}

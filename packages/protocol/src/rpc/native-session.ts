@@ -693,6 +693,8 @@ export interface NativeConversationReset extends NativeConversationPage {
   openingPrompt?: NativeSessionOpeningPrompt;
   /** Cumulative session analytics pinned across 400-row projection eviction. */
   analytics?: NativeSessionAnalyticsAccumulator;
+  /** Highest sequence folded into a projected anchor past the next projected row. */
+  coalescedThrough?: Record<number, number>;
 }
 export interface NativeConversationDeltaPage {
   events: NativeSessionEvent[];
