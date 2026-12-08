@@ -41,6 +41,11 @@ test('an idle slot with empty parking and no saved workspace shows no unknown fi
   assert.doesNotMatch(text, /unknown|Unowned|Fetch time/i);
 });
 
+test('a disabled slot with unprobed parkedWork does not render Parked work unknown', () => {
+  const text = cardText(idleSlot({ enabled: false, lifecycle: 'disabled', parkedWork: undefined }));
+  assert.doesNotMatch(text, /Parked work unknown/i);
+});
+
 function observed(overrides: Partial<SlotWorkspace> = {}): SlotWorkspace {
   return {
     epoch: 1,
