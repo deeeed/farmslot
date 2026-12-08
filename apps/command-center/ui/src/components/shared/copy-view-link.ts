@@ -44,6 +44,7 @@ export class CopyViewLink extends LitElement {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      min-width: 0;
     }
     button {
       font: inherit;
@@ -71,6 +72,9 @@ export class CopyViewLink extends LitElement {
     span {
       font-size: 11px;
       max-width: 280px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   `;
 
@@ -84,6 +88,6 @@ export class CopyViewLink extends LitElement {
       >
         Copy link
       </button>
-      <span role="status" aria-live="polite">${this.feedback}</span>`;
+      <span role="status" aria-live="polite" title=${this.feedback}>${this.feedback}</span>`;
   }
 }
