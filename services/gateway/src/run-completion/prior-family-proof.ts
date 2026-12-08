@@ -1,3 +1,7 @@
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
 import {
   ACCEPTANCE_STATUS_ARTIFACT,
   type AcceptanceCriterionRef,
@@ -5,15 +9,17 @@ import {
   type PriorFamilyProof,
   type Run,
   type RunArtifactBundleRef,
+  sanitizeLatestValidRecipeRunPointer,
   validateAcceptanceStatusLedger,
 } from '@farmslot/protocol';
 
+import { getProjectFieldRaw, loadProjectVars } from '../core/config.js';
 import { reviewPRIdentity } from '../review/session-mode.js';
 import { getAllRunsWithArchived, getRunWithArchived } from '../runs/store.js';
 
 import { readInheritedAcceptanceSource } from './inherited-acceptance.js';
 import { inheritedAcceptanceView } from './inherited-acceptance-view.js';
-import { readOptionalRetainedRunText } from './retained-artifacts.js';
+import { readOptionalRetainedRunText, retainedRunTaskDirectory } from './retained-artifacts.js';
 
 const MAX_PRIOR_PROOF_ANCESTOR_HOPS = 16;
 
@@ -26,7 +32,7 @@ function candidateHeadSha(candidate: Run): string | undefined {
   return candidate.releasedCheckout?.headSha ?? candidate.qaSource?.headSha;
 }
 
-function candidateBundleRefs(candidate: Run): RunArtifactBundleRef[] {
+export function candidateBundleRefs(candidate: Run): RunArtifactBundleRef[] {
   const refs: RunArtifactBundleRef[] = [];
   const seen = new Set<string>();
   const add = (ref: RunArtifactBundleRef | undefined) => {
@@ -40,6 +46,81 @@ function candidateBundleRefs(candidate: Run): RunArtifactBundleRef[] {
   add(candidate.artifactBundle);
   add(candidate.output?.artifactBundle);
   return refs;
+}
+
+export interface StageableRecipeSource {
+  taskDir: string;
+  recipeRelPath: string;
+}
+
+async function resolveRecipeRelPathInTaskDir(taskDir: string): Promise<string | null> {
+  if (existsSync(path.join(taskDir, 'artifacts', 'recipe.json'))) {
+    return 'artifacts/recipe.json';
+  }
+  const pointerPath = path.join(taskDir, 'artifacts', 'latest-valid-recipe-run.json');
+  if (existsSync(pointerPath)) {
+    try {
+      const parsed: unknown = JSON.parse(await readFile(pointerPath, 'utf8'));
+      const pointer = sanitizeLatestValidRecipeRunPointer(parsed);
+      if (pointer) {
+        const promotedRecipe = path.posix.join(
+          'artifacts',
+          pointer.relativeArtifactRoot,
+          'recipe.json',
+        );
+        if (existsSync(path.join(taskDir, promotedRecipe))) return promotedRecipe;
+      }
+    } catch (error) {
+      console.warn(
+        `[prior-family-proof] ignoring unreadable recipe pointer at ${pointerPath}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (existsSync(path.join(taskDir, 'inputs', 'inherited', 'recipe.json'))) {
+    return 'inputs/inherited/recipe.json';
+  }
+  return null;
+}
+
+/**
+ * Locate a stageable `recipe.json` (and sibling recipe libraries) on an ancestor run,
+ * preferring its retained artifact bundle over a live orchestrator task directory.
+ */
+export async function resolveCandidateRecipeSourceDir(
+  candidate: Run,
+): Promise<StageableRecipeSource | null> {
+  for (const ref of candidateBundleRefs(candidate)) {
+    try {
+      const taskDir = await retainedRunTaskDirectory(candidate, ref);
+      const recipeRelPath = await resolveRecipeRelPathInTaskDir(taskDir);
+      if (recipeRelPath) return { taskDir, recipeRelPath };
+    } catch (error) {
+      console.warn(
+        `[prior-family-proof] skipping unreadable retained bundle on ${candidate.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (candidate.taskFile) {
+    const localTaskDir = path.dirname(candidate.taskFile);
+    const recipeRelPath = await resolveRecipeRelPathInTaskDir(localTaskDir);
+    if (recipeRelPath) return { taskDir: localTaskDir, recipeRelPath };
+  }
+  return null;
+}
+
+/** True when the project configures deterministic recipe replay (`hooks.recipe_run` or hosted `recipe`). */
+export async function projectSupportsRecipeReplay(projectName: string): Promise<boolean> {
+  try {
+    const projectVars = await loadProjectVars(projectName);
+    if (getProjectFieldRaw(projectVars.projectJson, 'recipe') !== undefined) return true;
+    const hook = projectVars.projectJson.hooks?.recipe_run;
+    return typeof hook === 'string' && hook.trim().length > 0;
+  } catch (error) {
+    console.warn(
+      `[prior-family-proof] could not inspect project config for ${projectName}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return false;
+  }
 }
 
 function parseCandidateLedger(raw: string): AcceptanceStatusLedger | null {
@@ -75,7 +156,7 @@ async function readCandidateLedger(candidate: Run): Promise<AcceptanceStatusLedg
   return null;
 }
 
-async function collectPriorProofCandidates(run: Run): Promise<Run[]> {
+export async function collectPriorProofCandidates(run: Run): Promise<Run[]> {
   const seen = new Set<string>([run.id]);
   const ordered: Run[] = [];
   let cursorId: string | null | undefined = run.parentRunId;
@@ -120,16 +201,20 @@ export async function readPriorFamilyProof(
       const provenCount = ledger.criteria.filter((c) => c.verdict === 'proven').length;
       if (provenCount === 0) continue;
       const headSha = candidateHeadSha(candidate);
+      const stageableRecipe = Boolean(await resolveCandidateRecipeSourceDir(candidate));
       const hasRecipe = Boolean(
+        stageableRecipe ||
         ledger.recipeRunId ||
         ledger.criteria.some((c) => Boolean(c.recipeRunId || c.recipeNodes?.length)),
       );
+      const canReplay = stageableRecipe && (await projectSupportsRecipeReplay(run.project));
       return {
         runId: candidate.id,
         ...(headSha ? { headSha } : {}),
         provenCount,
         totalCount: Math.max(expectedCriteriaCount, ledger.criteria.length),
         hasRecipe,
+        ...(canReplay ? { canReplay: true } : {}),
       };
     }
   } catch (error) {

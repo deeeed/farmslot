@@ -347,6 +347,11 @@ export interface RecipeRerunParams {
   slotId: string;
   recipeArtifactPath?: string;
   recipeRunId?: string;
+  /**
+   * Optional family/ancestor run id whose `recipe.json` and recipe libraries should
+   * be staged onto the slot when the target run has no local recipe yet (0 LLM).
+   */
+  sourceRunId?: string;
   playbackSlowMs?: number;
   recordVideo?: boolean;
   /**
