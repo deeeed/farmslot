@@ -1851,6 +1851,11 @@
           "type": "boolean",
           "description": "Auto-dispatch runs from webhooks.",
           "default": true
+        },
+        "allow_fork_prs": {
+          "type": "boolean",
+          "description": "Allow legacy GitHub webhook auto-dispatch for external fork pull requests.",
+          "default": false
         }
       },
       "additionalProperties": false

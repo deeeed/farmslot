@@ -94,6 +94,7 @@ import {
 } from './machine-pool-snapshot.js';
 import { manualReservationTransformField } from './manual-reservation.js';
 import { enrichSlotHostLoad, getAllMachineHealth } from './node-health.js';
+import { normalizeProjectWebhooks } from './project-webhooks.js';
 import { getActiveResources, getCachedSlotResources } from './resource-manager.js';
 
 // These modules import this one (a cycle).
@@ -1698,17 +1699,7 @@ export async function loadProjectConfigs(strictRead = false): Promise<ProjectCon
             : {}),
           ...(resources ? { resources } : {}),
           ...(slotActions ? { slotActions } : {}),
-          ...(raw.webhooks
-            ? {
-                webhooks: {
-                  github_secret: raw.webhooks.github_secret,
-                  jira_secret: raw.webhooks.jira_secret,
-                  github_principal_id: raw.webhooks.github_principal_id,
-                  jira_principal_id: raw.webhooks.jira_principal_id,
-                  auto_dispatch: raw.webhooks.auto_dispatch,
-                },
-              }
-            : {}),
+          ...(raw.webhooks ? { webhooks: normalizeProjectWebhooks(raw.webhooks) } : {}),
           ...(raw.ci_watch
             ? {
                 ci_watch: {
