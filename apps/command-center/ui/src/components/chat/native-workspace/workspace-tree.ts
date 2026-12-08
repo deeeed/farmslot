@@ -1,5 +1,6 @@
 import type { NativeWorkspaceChangesResult, NativeWorkspaceListResult } from '@farmslot/protocol';
 
+import { isMarkdownFilePath } from '../../shared/workspace-file-preview.js';
 import { updateSlotViewTreeChildren } from '../../slot-view/slot-view-tree-model.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
 
@@ -12,7 +13,7 @@ export interface DiffStat {
 
 /** Extensions previewed as rendered Markdown. */
 export function isMarkdownPath(path: string): boolean {
-  return /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
+  return isMarkdownFilePath(path);
 }
 
 /** Maps git porcelain status strings (`??`, `AM`, `M`, `D`, `R`, ...) to single-letter badges. */

@@ -1,6 +1,7 @@
 import { html } from 'lit';
 
 import type { RecoveryPhase } from '../../utils/reconnect.js';
+import { renderMediaPreviewPaneStyles } from '../shared/media-preview-pane-styles.js';
 
 import { renderSlotViewPanelStyles } from './slot-view-panel-styles.js';
 import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
@@ -12,6 +13,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
     <style>
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
+      ${renderMediaPreviewPaneStyles('slot-view ')}
       ${renderSlotViewPanelStyles(recoveryPhase)}
       ${renderSlotViewWorkspaceAbsenceStyles()}
     </style>

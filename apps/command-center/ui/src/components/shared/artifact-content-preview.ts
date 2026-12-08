@@ -6,6 +6,10 @@ import { getResourceWorkspaceKey, subscribeResourceCache } from '../../resource-
 import { colors } from '../../styles/theme-tokens.js';
 
 import { artifactContentPreviewWindow } from './artifact-content-search-model.js';
+import { gatewayMediaSrc } from './gateway-media-src.js';
+import { renderMediaFallbackPane } from './media-preview-pane.js';
+import { mediaPreviewPaneStyles } from './media-preview-pane-styles.js';
+import { isNonTextWorkspaceFile } from './workspace-file-preview.js';
 
 @customElement('artifact-content-preview')
 export class ArtifactContentPreview extends LitElement {
@@ -18,49 +22,52 @@ export class ArtifactContentPreview extends LitElement {
   private abort?: AbortController;
   private stop?: () => void;
   private owner?: string;
-  static styles = css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-      min-width: 0;
-      height: 100%;
-      color: inherit;
-      font: inherit;
-    }
-    header {
-      padding: 8px;
-      overflow-wrap: anywhere;
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
-    }
-    pre {
-      margin: 0;
-      overflow: auto;
-      flex: 1;
-      font: inherit;
-      font-size: 12px;
-    }
-    .line {
-      display: block;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      padding: 1px 8px;
-    }
-    .line.active {
-      background: ${unsafeCSS(colors.statusWarn)}22;
-      outline: 1px solid ${unsafeCSS(colors.statusWarn)};
-    }
-    .number {
-      display: inline-block;
-      min-width: 4em;
-      color: ${unsafeCSS(colors.textMuted)};
-      user-select: none;
-    }
-    p {
-      padding: 8px;
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-  `;
+  static styles = [
+    mediaPreviewPaneStyles,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        min-width: 0;
+        height: 100%;
+        color: inherit;
+        font: inherit;
+      }
+      header {
+        padding: 8px;
+        overflow-wrap: anywhere;
+        border-bottom: 1px solid ${unsafeCSS(colors.bgCardHover)};
+      }
+      pre {
+        margin: 0;
+        overflow: auto;
+        flex: 1;
+        font: inherit;
+        font-size: 12px;
+      }
+      .line {
+        display: block;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 1px 8px;
+      }
+      .line.active {
+        background: ${unsafeCSS(colors.statusWarn)}22;
+        outline: 1px solid ${unsafeCSS(colors.statusWarn)};
+      }
+      .number {
+        display: inline-block;
+        min-width: 4em;
+        color: ${unsafeCSS(colors.textMuted)};
+        user-select: none;
+      }
+      p {
+        padding: 8px;
+        color: ${unsafeCSS(colors.textMuted)};
+      }
+    `,
+  ];
   connectedCallback() {
     super.connectedCallback();
     this.owner = getResourceWorkspaceKey();
@@ -90,7 +97,7 @@ export class ArtifactContentPreview extends LitElement {
     const sha256 = this.sha256;
     this.text = undefined;
     this.error = '';
-    if (!this.url || !owner) return;
+    if (!this.url || !owner || (this.path && isNonTextWorkspaceFile(this.path))) return;
     if (!/^[a-f0-9]{64}$/.test(this.sha256)) {
       this.error = 'File identity unavailable; search again.';
       return;
@@ -111,6 +118,12 @@ export class ArtifactContentPreview extends LitElement {
     }
   }
   render() {
+    if (this.path && isNonTextWorkspaceFile(this.path)) {
+      return renderMediaFallbackPane({
+        path: this.path,
+        downloadHref: this.url ? gatewayMediaSrc(this.url) : undefined,
+      });
+    }
     const window =
       this.text === undefined ? undefined : artifactContentPreviewWindow(this.text, this.line);
     return html`<header>

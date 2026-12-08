@@ -13,6 +13,7 @@ import {
   isArtifactTreeDiffFile,
 } from '@farmslot/protocol/artifact-tree';
 
+import { JSON_EXTS, MARKDOWN_EXTS } from '../../utils/artifact-file-types.js';
 import { artifactKind } from '../../utils/artifact-kind.js';
 import { gatewayResourceUrl } from '../../utils/gateway-origin.js';
 import { gatewayContentMediaUrl } from '../shared/gateway-media-src.js';
@@ -42,8 +43,7 @@ export const ARTIFACT_TYPES: readonly ArtifactType[] = [
 
 export const VIDEO_EXTS = /\.(mp4|mov|webm)$/i;
 export const DIFF_EXTS = ARTIFACT_TREE_DIFF_EXTS;
-export const MARKDOWN_EXTS = /\.(md|markdown)$/i;
-export const JSON_EXTS = /\.json$/i;
+export { JSON_EXTS, MARKDOWN_EXTS };
 
 export function workspaceArtifactBasename(path: string, fallback = path): string {
   return path.split('/').pop() ?? fallback;

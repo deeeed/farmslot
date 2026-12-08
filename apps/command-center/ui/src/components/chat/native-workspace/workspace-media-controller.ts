@@ -2,11 +2,12 @@ import type { ReactiveControllerHost } from 'lit';
 
 import type { NativeWorkerControlTarget, NativeWorkspaceReadResult } from '@farmslot/protocol';
 
+import { classifyWorkspaceFile } from '../../shared/workspace-file-preview.js';
+
 import {
   buildNativeWorkspaceMediaUrl,
   needsAuthorizedMediaGrant,
   resolveNativeWorkspacePlaybackUrl,
-  resolveSourceMediaKind,
   utf8ToBase64,
 } from './workspace-media.js';
 
@@ -75,8 +76,15 @@ export class WorkspaceMediaState {
   }
 
   sync(target: MediaTarget, source: NativeWorkspaceReadResult | undefined): void {
-    const kind = resolveSourceMediaKind(source);
-    if (!source || !kind) {
+    const kind = source ? classifyWorkspaceFile(source) : undefined;
+    const needsStream =
+      kind === 'image' ||
+      kind === 'svg' ||
+      kind === 'audio' ||
+      kind === 'video' ||
+      kind === 'pdf' ||
+      kind === 'binary';
+    if (!source || !needsStream) {
       if (this.urlKey) {
         this.dispose();
         this.urlKey = '';
@@ -105,7 +113,7 @@ export class WorkspaceMediaState {
   }
 
   resolveSrc(target: MediaTarget, source: NativeWorkspaceReadResult): string {
-    const kind = resolveSourceMediaKind(source);
+    const kind = classifyWorkspaceFile(source);
     if (kind === 'svg') return `data:image/svg+xml;base64,${utf8ToBase64(source.content)}`;
     if (kind === 'image' && source.encoding === 'base64' && source.content) {
       return `data:${source.mimeType || 'image/png'};base64,${source.content}`;

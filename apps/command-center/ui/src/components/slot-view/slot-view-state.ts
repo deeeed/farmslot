@@ -27,6 +27,11 @@ import { gateway } from '../../gateway-client.js';
 import { type RecoveryPhase } from '../../utils/reconnect.js';
 import { ConfirmActionTimer } from '../shared/confirm-action-model.js';
 import { CopyFeedbackTimer } from '../shared/copy-feedback-model.js';
+import type {
+  HtmlPreviewMode,
+  MediaPreviewBg,
+  MediaPreviewZoom,
+} from '../shared/media-preview-pane.js';
 import type { PrepareProgressState } from '../shared/prepare-progress-model.js';
 import { ReadNoticeDelay } from '../shared/read-notice-delay.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -83,6 +88,13 @@ export abstract class SlotViewState extends LitElement {
   // --- Workspace state ---
   @state() _openFiles: OpenFile[] = [];
   @state() _activeFile = '';
+  @state() _mediaBg: MediaPreviewBg = 'checker';
+  @state() _mediaZoom: MediaPreviewZoom = 'fit';
+  @state() _mediaRate = 1;
+  @state() _mediaDimensions?: { width: number; height: number };
+  @state() _mediaDuration?: number;
+  @state() _mediaLoadError = '';
+  @state() _previewMode: HtmlPreviewMode = 'preview';
   @state() _liveEntries: FileEntry[] = [];
   @state() _liveGitData: GitData | null = null;
   @state() _liveFileContents = new Map<string, string>();

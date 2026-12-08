@@ -13,6 +13,13 @@ import {
   EDITORS,
 } from '../../utils/editor-links.js';
 import { decisionPayloadKind } from '../shared/decision-payload-model.js';
+import {
+  isAudioPath,
+  isImagePath,
+  isNonTextWorkspaceFile,
+  isPdfPath,
+  isVideoPath,
+} from '../shared/workspace-file-preview.js';
 
 import { selectSlotViewLinkedRun } from './slot-view-linked-run-model.js';
 
@@ -153,17 +160,16 @@ export function realPath(pathOrKey: string): string {
   return parseBranchDiffKey(pathOrKey)?.path ?? pathOrKey;
 }
 
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.bmp']);
-const MEDIA_EXTS = new Set(['.mp4', '.webm']);
-
 export function isImageFile(filePath: string): boolean {
-  const ext = '.' + filePath.split('.').pop()?.toLowerCase();
-  return IMAGE_EXTS.has(ext);
+  return isImagePath(filePath);
 }
 
 export function isMediaFile(filePath: string): boolean {
-  const ext = '.' + filePath.split('.').pop()?.toLowerCase();
-  return MEDIA_EXTS.has(ext);
+  return isVideoPath(filePath) || isAudioPath(filePath) || isPdfPath(filePath);
+}
+
+export function isSlotNonTextFile(filePath: string): boolean {
+  return isNonTextWorkspaceFile(filePath);
 }
 
 export function isDirectoryReadErrorMessage(message: string): boolean {

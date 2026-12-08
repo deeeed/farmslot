@@ -25,7 +25,6 @@ import {
   readPreferredEditor,
   writePreferredEditor,
 } from '../../utils/editor-links.js';
-import { renderChatMarkdown } from '../../utils/markdown.js';
 import {
   readNativeWorkspaceNavWidth,
   writeNativeWorkspaceNavWidth,
@@ -63,9 +62,9 @@ import {
 import {
   isBinaryMediaPath,
   nativeWorkspaceMediaStyles,
-  renderAudioVideoPreview,
-  renderImageMediaPreview,
+  renderNativeWorkspaceSource,
   resolveSourceMediaKind,
+  type WorkspaceHtmlView,
   type WorkspaceMediaBg,
   type WorkspaceMediaZoom,
   type WorkspaceSvgView,
@@ -114,6 +113,7 @@ export class NativeWorkspace extends LitElement {
   @state() line = 0;
   @state() markdownView: 'rendered' | 'raw' = 'rendered';
   @state() svgView: WorkspaceSvgView = 'preview';
+  @state() htmlView: WorkspaceHtmlView = 'preview';
   @state() private mediaBg: WorkspaceMediaBg = 'checker';
   @state() private mediaZoom: WorkspaceMediaZoom = 'fit';
   @state() error = '';
@@ -422,75 +422,47 @@ export class NativeWorkspace extends LitElement {
   }
 
   private renderSource(source: NativeWorkspaceReadResult) {
-    const mediaKind = resolveSourceMediaKind(source);
-    if (
-      mediaKind === 'image' ||
-      (mediaKind === 'svg' && this.svgView !== 'source' && !(this.line > 0))
-    ) {
-      const media = this.getMediaState();
-      const target = this.mediaTarget();
-      return renderImageMediaPreview({
-        source,
-        kind: mediaKind,
-        src: media.resolveSrc(target, source),
-        bg: this.mediaBg ?? 'checker',
-        zoom: this.mediaZoom ?? 'fit',
-        dimensions: media.dimensions,
-        loadError: media.loadError || undefined,
-        onSelectBg: (bg) => (this.mediaBg = bg),
-        onSelectZoom: (zoom) => (this.mediaZoom = zoom),
-        onDimensions: (width, height) => {
-          media.dimensions = { width, height };
-          media.markLoaded();
-          this.requestUpdate();
-        },
-        onLoadError: (message) => media.handleLoadError(target, source, message),
-      });
-    }
-    if (mediaKind === 'audio' || mediaKind === 'video') {
-      const media = this.getMediaState();
-      const target = this.mediaTarget();
-      return renderAudioVideoPreview({
-        source,
-        kind: mediaKind,
-        src: media.resolveSrc(target, source),
-        rate: media.rate,
-        duration: media.duration,
-        dimensions: media.dimensions,
-        loadError: media.loadError || undefined,
-        onSelectRate: (rate, el) => {
-          media.rate = rate;
-          if (el) el.playbackRate = rate;
-          this.requestUpdate();
-        },
-        onLoadedMetadata: (el) => {
-          if (Number.isFinite(el.duration) && el.duration > 0) media.duration = el.duration;
-          if (mediaKind === 'video') {
-            const video = el as HTMLVideoElement;
-            if (video.videoWidth > 0 && video.videoHeight > 0) {
-              media.dimensions = { width: video.videoWidth, height: video.videoHeight };
-            }
+    const media = this.getMediaState();
+    const target = this.mediaTarget();
+    return renderNativeWorkspaceSource({
+      source,
+      line: this.line,
+      markdownView: this.markdownView,
+      svgView: this.svgView ?? 'preview',
+      htmlView: this.htmlView ?? 'preview',
+      bg: this.mediaBg ?? 'checker',
+      zoom: this.mediaZoom ?? 'fit',
+      rate: media.rate,
+      duration: media.duration,
+      dimensions: media.dimensions,
+      loadError: media.loadError || undefined,
+      resolveSrc: () => media.resolveSrc(target, source),
+      onSelectBg: (bg) => (this.mediaBg = bg),
+      onSelectZoom: (zoom) => (this.mediaZoom = zoom),
+      onSelectHtmlView: (mode) => (this.htmlView = mode),
+      onDimensions: (width, height) => {
+        media.dimensions = { width, height };
+        media.markLoaded();
+        this.requestUpdate();
+      },
+      onSelectRate: (rate, el) => {
+        media.rate = rate;
+        if (el) el.playbackRate = rate;
+        this.requestUpdate();
+      },
+      onLoadedMetadata: (kind, el) => {
+        if (Number.isFinite(el.duration) && el.duration > 0) media.duration = el.duration;
+        if (kind === 'video') {
+          const video = el as HTMLVideoElement;
+          if (video.videoWidth > 0 && video.videoHeight > 0) {
+            media.dimensions = { width: video.videoWidth, height: video.videoHeight };
           }
-          media.markLoaded();
-          this.requestUpdate();
-        },
-        onLoadError: (message) => media.handleLoadError(target, source, message),
-      });
-    }
-    if (!isMarkdownPath(source.path) || this.line > 0) {
-      return html`<pierre-file-view
-        .path=${source.path}
-        .content=${source.content}
-        .line=${this.line}
-      ></pierre-file-view>`;
-    }
-    return this.markdownView === 'rendered'
-      ? html`<div
-          class="markdown"
-          data-testid="workspace-markdown"
-          .innerHTML=${renderChatMarkdown(source.content)}
-        ></div>`
-      : html`<pierre-file-view .path=${source.path} .content=${source.content}></pierre-file-view>`;
+        }
+        media.markLoaded();
+        this.requestUpdate();
+      },
+      onLoadError: (message) => media.handleLoadError(target, source, message),
+    });
   }
 
   private renderNav(filter: string, changeSplit: ReturnType<NativeWorkspace['changeSplit']>) {

@@ -4,10 +4,13 @@ import type { ArtifactRef } from '@farmslot/protocol';
 import { buildArtifactUrlResolver } from '@farmslot/review-dispatch';
 
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { JSON_EXTS, MARKDOWN_EXTS } from '../../utils/artifact-file-types.js';
 import { rewriteMarkdownArtifactUrls } from '../../utils/artifact-markdown.js';
 import { renderMarkdown } from '../../utils/markdown.js';
 import { createSlotViewRecipeHostEntry } from '../recipe/recipe-quality-hosts.js';
 import { gatewayMediaHtml, gatewayMediaSrc, gatewayVideoSrc } from '../shared/gateway-media-src.js';
+import { renderInlineMediaElement } from '../shared/media-preview-pane.js';
+import { isAudioPath } from '../shared/workspace-file-preview.js';
 import {
   dedupeWorkspaceEvidenceArtifacts,
   renderWorkspaceEvidencePreview,
@@ -58,6 +61,69 @@ export function renderGeneratedVisualArtifacts(
   });
 }
 
+function renderRecipeArtifactBody(
+  view: SlotViewRecipePresenter,
+  artifact: ArtifactRef,
+  url: string,
+  renderedMarkdown: string,
+) {
+  const lower = artifact.path.toLowerCase();
+  if (isImageRecipeArtifact(artifact)) {
+    return renderInlineMediaElement({
+      kind: 'image',
+      src: gatewayMediaSrc(url),
+      alt: artifact.path,
+      style: `display:block; width:100%; max-height:280px; object-fit:contain; background:${colors.bgBase};`,
+    });
+  }
+  if (isVideoRecipeArtifact(artifact)) {
+    return renderInlineMediaElement({
+      kind: 'video',
+      src: gatewayVideoSrc(url),
+      alt: artifact.path,
+      style: `display:block; width:100%; max-height:280px; background:${colors.bgBase};`,
+    });
+  }
+  if (isAudioPath(lower)) {
+    return renderInlineMediaElement({
+      kind: 'audio',
+      src: gatewayMediaSrc(url),
+      alt: artifact.path,
+      style: `display:block; width:100%; padding:${spacing.sm}; background:${colors.bgBase};`,
+    });
+  }
+  if (MARKDOWN_EXTS.test(lower)) {
+    return html`<div
+      style="padding:${spacing.md}; max-height:280px; overflow:auto; font-size:${fonts.sizeXs}; color:${colors.textSecondary};"
+    >
+      ${view._selectedRecipeArtifactLoading
+        ? html`Loading…`
+        : view._selectedRecipeArtifactError
+          ? html`<span style="color:${colors.statusWarn};"
+              >Failed to load artifact: ${view._selectedRecipeArtifactError}</span
+            >`
+          : gatewayMediaHtml(renderedMarkdown)}
+    </div>`;
+  }
+  if (JSON_EXTS.test(lower) || /\.(js|ts|txt|jsonl)$/i.test(lower)) {
+    return html`<pre
+      style="margin:0; padding:${spacing.md}; max-height:280px; overflow:auto; background:${colors.bgBase}; color:${colors.textSecondary}; font-size:${fonts.sizeXs};"
+    >
+${view._selectedRecipeArtifactLoading
+        ? 'Loading…'
+        : view._selectedRecipeArtifactError
+          ? `Failed to load artifact: ${view._selectedRecipeArtifactError}`
+          : view._selectedRecipeArtifactText}</pre
+    >`;
+  }
+  return html`<div
+    style="padding:${spacing.md}; font-size:${fonts.sizeXs}; color:${colors.textMuted};"
+  >
+    Preview not embedded for this artifact type. Use <strong>Open</strong> to inspect it in the
+    viewer.
+  </div>`;
+}
+
 export function renderRecipeArtifactPreview(
   view: SlotViewRecipePresenter,
   recipeHost: ReturnType<typeof createSlotViewRecipeHostEntry>,
@@ -84,7 +150,6 @@ export function renderRecipeArtifactPreview(
     (artifactPath) => view._artifactUrl(recipeHost, artifactPath),
   );
   const renderedMarkdown = renderMarkdown(rewriteMarkdownArtifactUrls(markdown, markdownResolver));
-  const lower = artifact.path.toLowerCase();
   const openInViewer = () => {
     view._recipeLightboxScopePaths = null;
     view._recipeLightboxScopeLabel = '';
@@ -117,56 +182,7 @@ export function renderRecipeArtifactPreview(
         </div>
         <button class="sv-action-btn" @click=${openInViewer}>Open</button>
       </div>
-      ${isImageRecipeArtifact(artifact)
-        ? html`<img
-            src=${gatewayMediaSrc(url)}
-            alt=${artifact.path}
-            style="display:block; width:100%; max-height:280px; object-fit:contain; background:${colors.bgBase};"
-          />`
-        : isVideoRecipeArtifact(artifact)
-          ? html`<video
-              src=${gatewayVideoSrc(url)}
-              controls
-              style="display:block; width:100%; max-height:280px; background:${colors.bgBase};"
-            ></video>`
-          : /\.(md|markdown)$/i.test(lower)
-            ? html`<div
-                style="padding:${spacing.md}; max-height:280px; overflow:auto; font-size:${fonts.sizeXs}; color:${colors.textSecondary};"
-              >
-                ${view._selectedRecipeArtifactLoading
-                  ? html`Loading…`
-                  : view._selectedRecipeArtifactError
-                    ? html`<span style="color:${colors.statusWarn};"
-                        >Failed to load artifact: ${view._selectedRecipeArtifactError}</span
-                      >`
-                    : gatewayMediaHtml(renderedMarkdown)}
-              </div>`
-            : /\.(json)$/i.test(lower)
-              ? html`<pre
-                  style="margin:0; padding:${spacing.md}; max-height:280px; overflow:auto; background:${colors.bgBase}; color:${colors.textSecondary}; font-size:${fonts.sizeXs};"
-                >
-${view._selectedRecipeArtifactLoading
-                    ? 'Loading…'
-                    : view._selectedRecipeArtifactError
-                      ? `Failed to load artifact: ${view._selectedRecipeArtifactError}`
-                      : view._selectedRecipeArtifactText}</pre
-                >`
-              : /\.(js|ts|txt|jsonl)$/i.test(lower)
-                ? html`<pre
-                    style="margin:0; padding:${spacing.md}; max-height:280px; overflow:auto; background:${colors.bgBase}; color:${colors.textSecondary}; font-size:${fonts.sizeXs};"
-                  >
-${view._selectedRecipeArtifactLoading
-                      ? 'Loading…'
-                      : view._selectedRecipeArtifactError
-                        ? `Failed to load artifact: ${view._selectedRecipeArtifactError}`
-                        : view._selectedRecipeArtifactText}</pre
-                  >`
-                : html`<div
-                    style="padding:${spacing.md}; font-size:${fonts.sizeXs}; color:${colors.textMuted};"
-                  >
-                    Preview not embedded for this artifact type. Use <strong>Open</strong> to
-                    inspect it in the viewer.
-                  </div>`}
+      ${renderRecipeArtifactBody(view, artifact, url, renderedMarkdown)}
     </div>
   `;
 }

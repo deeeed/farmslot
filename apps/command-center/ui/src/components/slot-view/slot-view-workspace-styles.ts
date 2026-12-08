@@ -381,25 +381,6 @@ export function renderSlotViewWorkspaceStyles(): string {
         flex: 1;
         min-height: 0;
       }
-      slot-view .sv-image-viewer {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        overflow: auto;
-        background: ${colors.bgBase};
-        padding: ${spacing.lg};
-      }
-      slot-view .sv-image-viewer img {
-        max-width: 100%;
-        max-height: 100%;
-        object-fit: contain;
-        border-radius: ${radii.sm};
-      }
-      slot-view .sv-image-viewer video {
-        max-width: 100%;
-        max-height: 100%;
-      }
       slot-view .sv-empty-editor {
         display: flex;
         align-items: center;

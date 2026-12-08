@@ -1,13 +1,19 @@
 import { html, nothing } from 'lit';
 
 import { colors, fonts } from '../../styles/theme-tokens.js';
-import { gatewayResourceUrl } from '../../utils/gateway-origin.js';
 import { gatewayMediaSrc } from '../shared/gateway-media-src.js';
+import { renderMediaFallbackPane } from '../shared/media-preview-pane.js';
+import {
+  classifyWorkspaceFile,
+  dispatchWorkspaceFilePreview,
+  isNonTextWorkspaceFile,
+} from '../shared/workspace-file-preview.js';
 
 import type { SlotView } from './slot-view.js';
 import { editSlotViewFile, slotViewEditable } from './slot-view-edit-effects.js';
 import { renderSlotViewSaveControl } from './slot-view-edit-renderers.js';
-import { basename, extToLanguage, isImageFile, isMediaFile, realPath } from './slot-view-model.js';
+import { renderSlotInlineMedia, slotGatewayFileUrl } from './slot-view-media-renderer.js';
+import { basename, extToLanguage, realPath } from './slot-view-model.js';
 
 export function renderSearchPanel(view: SlotView) {
   return html`
@@ -192,6 +198,8 @@ export function renderEditorHeader(view: SlotView) {
 
   const filePath = realPath(tab.path);
   const isBranchDiff = tab.path.startsWith('branch:');
+  const nonText = isNonTextWorkspaceFile(filePath);
+  const previewKind = classifyWorkspaceFile(filePath);
   const hasChanges = view._isChangedFile(filePath) || isBranchDiff;
   const fileCommentCount = view._getCommentThreadsForFile(filePath).length;
   return html`
@@ -204,7 +212,31 @@ export function renderEditorHeader(view: SlotView) {
           : ''}</span
       >
       <div class="sv-editor-header-actions">
-        ${view._prNumber && tab.type === 'file'
+        ${tab.type === 'file' && previewKind === 'svg' && !(view._revealLine > 0)
+          ? html`
+              <button
+                type="button"
+                class="sv-mode-toggle ${view._previewMode !== 'source' ? 'active' : ''}"
+                data-testid="slot-svg-preview"
+                @click=${() => {
+                  view._previewMode = 'preview';
+                }}
+              >
+                Preview
+              </button>
+              <button
+                type="button"
+                class="sv-mode-toggle ${view._previewMode === 'source' ? 'active' : ''}"
+                data-testid="slot-svg-source"
+                @click=${() => {
+                  view._previewMode = 'source';
+                }}
+              >
+                Source
+              </button>
+            `
+          : ''}
+        ${view._prNumber && tab.type === 'file' && !nonText
           ? html`
               <button
                 class="sv-mode-toggle ${view._showInlineComments ? 'active' : ''}"
@@ -217,7 +249,7 @@ export function renderEditorHeader(view: SlotView) {
               </button>
             `
           : ''}
-        ${hasChanges
+        ${hasChanges && !nonText
           ? html`
               <button
                 class="sv-mode-toggle ${tab.type === 'file' ? '' : 'active'}"
@@ -228,12 +260,38 @@ export function renderEditorHeader(view: SlotView) {
               </button>
             `
           : ''}
-        ${tab.type === 'file' && !isBranchDiff && !isImageFile(filePath) && !isMediaFile(filePath)
-          ? renderSlotViewSaveControl(view)
-          : ''}
+        ${tab.type === 'file' && !isBranchDiff && !nonText ? renderSlotViewSaveControl(view) : ''}
       </div>
     </div>
   `;
+}
+
+function renderSlotCodeViewer(view: SlotView, filePath: string, isBranchDiff: boolean) {
+  // A current draft's edited text is what the user is editing, over the file as last read.
+  const content =
+    view._fileDrafts.get(view._activeFile)?.editedContent ??
+    view._files.get(view._activeFile) ??
+    '';
+  const lang = extToLanguage(filePath);
+  const commentThreads = view._getCommentThreadsForFile(filePath);
+  const editing = !isBranchDiff && slotViewEditable(view, view._activeFile);
+  const activeFile = view._activeFile;
+  return html`<code-viewer
+    .content=${content || ''}
+    .readOnly=${!editing}
+    .contentRevision=${view._editorRevision}
+    @content-change=${(e: CustomEvent<{ content: string }>) =>
+      void editSlotViewFile(view, activeFile, e.detail.content)}
+    .language=${lang}
+    .filename=${basename(filePath)}
+    .filePath=${filePath}
+    .commentThreads=${commentThreads}
+    .showComments=${view._showInlineComments}
+    .revealLine=${view._revealLine}
+    .diagnostics=${view._diagnostics}
+    @glyph-click=${(e: CustomEvent) => view._handleGlyphClick(e.detail.line)}
+    @open-file=${(e: CustomEvent) => view._handleOpenFile(e.detail.path, e.detail.line)}
+  ></code-viewer>`;
 }
 
 export function renderEditor(view: SlotView) {
@@ -263,49 +321,24 @@ export function renderEditor(view: SlotView) {
     </div>`;
   }
 
-  // Image files — render via gateway HTTP endpoint (proxied through Vite)
-  if (isImageFile(filePath) && !isBranchDiff) {
-    const src = gatewayResourceUrl(
-      `/api/file?slotId=${encodeURIComponent(view.slotId)}&path=${encodeURIComponent(view._activeFile)}`,
-    );
-    return html`<div class="sv-image-viewer">
-      <img src=${gatewayMediaSrc(src)} alt=${basename(view._activeFile)} />
-    </div>`;
-  }
-
-  // Video files
-  if (isMediaFile(filePath) && !isBranchDiff) {
-    const src = gatewayResourceUrl(
-      `/api/file?slotId=${encodeURIComponent(view.slotId)}&path=${encodeURIComponent(view._activeFile)}`,
-    );
-    return html`<div class="sv-image-viewer">
-      <video controls src=${gatewayMediaSrc(src)}></video>
-    </div>`;
-  }
-
-  // A current draft's edited text is what the user is editing, over the file as last read.
-  const content =
-    view._fileDrafts.get(view._activeFile)?.editedContent ??
-    view._files.get(view._activeFile) ??
-    '';
-  const lang = extToLanguage(filePath);
-  const commentThreads = view._getCommentThreadsForFile(filePath);
-  const editing = !isBranchDiff && slotViewEditable(view, view._activeFile);
-  const activeFile = view._activeFile;
-  return html`<code-viewer
-    .content=${content || ''}
-    .readOnly=${!editing}
-    .contentRevision=${view._editorRevision}
-    @content-change=${(e: CustomEvent<{ content: string }>) =>
-      void editSlotViewFile(view, activeFile, e.detail.content)}
-    .language=${lang}
-    .filename=${basename(filePath)}
-    .filePath=${filePath}
-    .commentThreads=${commentThreads}
-    .showComments=${view._showInlineComments}
-    .revealLine=${view._revealLine}
-    .diagnostics=${view._diagnostics}
-    @glyph-click=${(e: CustomEvent) => view._handleGlyphClick(e.detail.line)}
-    @open-file=${(e: CustomEvent) => view._handleOpenFile(e.detail.path, e.detail.line)}
-  ></code-viewer>`;
+  const renderCode = () => renderSlotCodeViewer(view, filePath, isBranchDiff);
+  return dispatchWorkspaceFilePreview(
+    { path: filePath },
+    { line: view._revealLine, svgView: view._previewMode ?? 'preview' },
+    {
+      media: (kind) => renderSlotInlineMedia(view, filePath, isBranchDiff, kind, renderCode),
+      markdown: renderCode,
+      code: renderCode,
+      binary: () =>
+        isBranchDiff
+          ? renderMediaFallbackPane({
+              path: filePath,
+              message: 'Binary file — inline preview is not available for branch snapshots.',
+            })
+          : renderMediaFallbackPane({
+              path: filePath,
+              downloadHref: gatewayMediaSrc(slotGatewayFileUrl(view)),
+            }),
+    },
+  );
 }
