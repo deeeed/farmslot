@@ -3,6 +3,13 @@ import { NATIVE_HOST_VERSION_SKEW } from '../host-unavailable.js';
 
 import { IDLE_RUNNER_FENCE_MS, type ManagerState, type SessionRecord } from './types.js';
 
+function hasQueuedCommand(record: SessionRecord): boolean {
+  for (const command of record.commands.values()) {
+    if (command.queued && command.generation === record.info.generation) return true;
+  }
+  return false;
+}
+
 /** Atomically fence new admissions only when no live or pre-reservation work exists. */
 export function prepareUpgrade(state: ManagerState): boolean {
   if (state.pendingAdmissions) return false;
@@ -13,7 +20,8 @@ export function prepareUpgrade(state: ManagerState): boolean {
       record.configuring ||
       record.compacting ||
       record.turnEnd ||
-      record.pendingRequests.size
+      record.pendingRequests.size ||
+      hasQueuedCommand(record)
     )
       return false;
   state.upgradePrepared = true;
@@ -30,6 +38,7 @@ function idleUpgradeBusyReason(record: SessionRecord): string | undefined {
   if (record.compacting) return 'compacting';
   if (record.turnEnd) return 'finishing a turn';
   if (record.pendingRequests.size) return 'waiting on a request';
+  if (hasQueuedCommand(record)) return 'queued input pending';
   if (record.info.approvalModePending) return 'approval mode change pending';
   return undefined;
 }

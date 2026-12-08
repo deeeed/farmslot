@@ -24,7 +24,10 @@ import { getState } from '../../../state.js';
 import { resolveNativeEditorHost } from '../../../utils/editor-links.js';
 import { isSupersededRead } from '../../shared/resource-query-controller.js';
 import { renderNativeRunProgressStrip } from '../native-run-progress-model.js';
-import { isCopilotNativeSession } from '../native-session-header.js';
+import {
+  isCopilotNativeSession,
+  isNativeSessionHostUpdatePending,
+} from '../native-session-header.js';
 import { renderSessionInstructionsDisclosure } from '../native-session-origin-ui.js';
 import { nativeWorkerViewPin } from '../native-worker-target.js';
 import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
@@ -346,6 +349,7 @@ export function buildHeaderContext(
   historyWindow?: NativeHistoryWindowSummary | null,
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
+  const hostUpdatePending = isNativeSessionHostUpdatePending(session, host.catalog?.executionNodes);
   const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data, {
     inlineHistorySupported: true,
   });
@@ -442,6 +446,7 @@ export function buildHeaderContext(
     },
     ...buildHeaderRenameContext(host, session),
     livenessSummary,
+    hostUpdatePending,
     omissionNotice,
     onReadSavedOutput: omissionNotice ? () => readSavedPage(host) : undefined,
     detailsPopover:

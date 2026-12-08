@@ -157,6 +157,135 @@ test('a node start still fails on a native error that is not a host-readiness on
   await assert.rejects(service.prepareRuntime(), /another execution node/);
 });
 
+test('prepareRuntime arms the drain-on-idle monitor on version skew and dispose disarms it cleanly', async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const { NATIVE_HOST_VERSION_SKEW } =
+    await import('@farmslot/agent-runtime/native/host-unavailable');
+  t.mock.method(NativeSessionClient.prototype, 'warm', async () => {
+    throw Object.assign(new Error('Native host runtime version skew'), {
+      code: NATIVE_HOST_VERSION_SKEW,
+    });
+  });
+  const warned = t.mock.method(console, 'warn', () => {});
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test', {
+    drainPollIntervalMs: 60_000,
+  });
+  t.after(() => service.dispose());
+  assert.equal(service.drainMonitorArmed, false);
+  await service.prepareRuntime();
+  assert.equal(warned.mock.callCount(), 1);
+  assert.equal(service.drainMonitorArmed, true);
+  service.dispose();
+  assert.equal(service.drainMonitorArmed, false);
+});
+
+test('drain-on-idle retires the stale host once idle and immediately re-warms the fresh host', async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const { NATIVE_HOST_VERSION_SKEW } =
+    await import('@farmslot/agent-runtime/native/host-unavailable');
+  let skewed = true;
+  let warmCalls = 0;
+  let refreshCalls = 0;
+  const order: string[] = [];
+
+  t.mock.method(NativeSessionClient.prototype, 'metadata', () => ({
+    homeDirectory: os.homedir(),
+    supportsStandaloneDelegation: true,
+    supportsWorkerCompaction: true,
+    ...(skewed ? { hostUpdatePending: true } : {}),
+  }));
+  t.mock.method(NativeSessionClient.prototype, 'liveSessions', async () => []);
+  t.mock.method(NativeSessionClient.prototype, 'refreshStaleHost', async () => {
+    refreshCalls += 1;
+    order.push('retire');
+    skewed = false;
+    return { refreshed: true, busy: [] };
+  });
+  t.mock.method(NativeSessionClient.prototype, 'warm', async () => {
+    warmCalls += 1;
+    if (warmCalls === 1) {
+      throw Object.assign(new Error('Native host runtime version skew'), {
+        code: NATIVE_HOST_VERSION_SKEW,
+      });
+    }
+    order.push('warm');
+  });
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'log', () => {});
+
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test', {
+    drainPollIntervalMs: 15,
+  });
+  t.after(() => service.dispose());
+
+  await service.prepareRuntime();
+  assert.equal(service.drainMonitorArmed, true);
+
+  const deadline = Date.now() + 2_000;
+  while ((service.drainMonitorArmed || warmCalls < 2) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(refreshCalls, 1);
+  assert.equal(warmCalls, 2);
+  assert.deepEqual(order, ['retire', 'warm']);
+  assert.equal(service.drainMonitorArmed, false);
+});
+
+test('native target metadata reports hostUpdatePending only when a ready host is skewed', async (t) => {
+  const { RUNTIME_VERSION } = await import('@farmslot/agent-runtime/version');
+  const { currentRuntimeBuild, currentRuntimeEnvFingerprint } =
+    await import('@farmslot/agent-runtime/native/runtime-build');
+  const root = mkdtempSync(path.join(os.tmpdir(), 'native-host-skew-meta-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const service = new NativeNodeSessions('fixture-machine', 'owner', root);
+  t.after(() => service.dispose());
+
+  // No running host -> hostUpdatePending omitted.
+  assert.equal('hostUpdatePending' in service.metadata('owner'), false);
+
+  const hostRoot = path.join(root, 'nodes/fixture-machine');
+  mkdirSync(hostRoot, { recursive: true });
+  const socket = path.join(root, 'fixture-socket');
+  writeFileSync(socket, '');
+  writeFileSync(path.join(hostRoot, 'ready.json'), '{}');
+
+  // Running host on an older runtime -> hostUpdatePending: true.
+  writeFileSync(
+    path.join(hostRoot, 'host.json'),
+    JSON.stringify({
+      executionNodeId: 'fixture-machine',
+      pid: process.pid,
+      socket,
+      token: 'secret',
+      runtimeVersion: '0.0.0',
+      runtimeBuild: 'stale-build',
+      supportsStandaloneDelegation: true,
+      supportsWorkerCompaction: true,
+    }),
+    { mode: 0o600 },
+  );
+  assert.equal(service.metadata('owner').hostUpdatePending, true);
+
+  // Running host on current runtime -> hostUpdatePending omitted.
+  writeFileSync(
+    path.join(hostRoot, 'host.json'),
+    JSON.stringify({
+      executionNodeId: 'fixture-machine',
+      pid: process.pid,
+      socket,
+      token: 'secret',
+      runtimeVersion: RUNTIME_VERSION,
+      runtimeBuild: currentRuntimeBuild(),
+      runtimeEnvFingerprint: currentRuntimeEnvFingerprint(),
+      supportsStandaloneDelegation: true,
+      supportsWorkerCompaction: true,
+    }),
+    { mode: 0o600 },
+  );
+  assert.equal('hostUpdatePending' in service.metadata('owner'), false);
+});
+
 test('observeNodeNativeAccount reuses observeAntigravityAccount across auth, signed-out, exit-127 failure, missing binary, and child cleanup', async (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'native-account-observe-'));
   const pidFile = path.join(root, 'child.pid');

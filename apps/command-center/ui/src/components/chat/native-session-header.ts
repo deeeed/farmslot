@@ -2,6 +2,7 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import type {
   NativeSessionAnalytics,
+  NativeSessionExecutionNode,
   NativeSessionInfo,
   NativeSessionLivenessSummary,
 } from '@farmslot/protocol';
@@ -58,6 +59,40 @@ export function nativeSessionFilterPills(
   ];
 }
 
+export const NATIVE_HOST_UPDATE_PENDING_NOTICE =
+  'Host update pending — refreshes automatically after this turn';
+
+export function isNativeSessionHostUpdatePending(
+  session:
+    | Pick<NativeSessionInfo, 'state' | 'processStopped' | 'executionNodeId' | 'hostUpdatePending'>
+    | undefined,
+  executionNodes?: readonly Pick<
+    NativeSessionExecutionNode,
+    'executionNodeId' | 'hostUpdatePending'
+  >[],
+): boolean {
+  if (!session || !isLiveNativeSessionState(session.state) || session.processStopped) return false;
+  if (session.hostUpdatePending) return true;
+  return Boolean(
+    executionNodes?.some(
+      (node) => node.executionNodeId === session.executionNodeId && node.hostUpdatePending,
+    ),
+  );
+}
+
+export function renderHostUpdatePendingNotice(hostUpdatePending?: boolean) {
+  if (!hostUpdatePending) return nothing;
+  return html`<div class="host-update-pending-strip" data-testid="native-host-update-pending">
+    <span
+      class="host-update-pending-pill"
+      role="status"
+      title="This session is running on an older native host runtime and will refresh automatically once idle."
+      ><span class="host-update-pending-dot" aria-hidden="true"></span
+      >${NATIVE_HOST_UPDATE_PENDING_NOTICE}</span
+    >
+  </div>`;
+}
+
 interface NativeSessionHeaderContext {
   compact?: boolean;
   worker?: NativeWorkerViewTarget;
@@ -112,6 +147,7 @@ interface NativeSessionHeaderContext {
   onSaveRename?: () => void;
   onCancelRename?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  hostUpdatePending?: boolean;
   omissionNotice?: string;
   onReadSavedOutput?: () => void;
   detailsPopover?: TemplateResult | typeof nothing;
@@ -396,6 +432,7 @@ function renderCompactWorkerHeader(
         ${ctx.detailsPopover ?? nothing} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>
+    ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;
 }
 
@@ -438,5 +475,6 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
     </div>
     <native-read-status .context=${status}></native-read-status>
+    ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;
 }

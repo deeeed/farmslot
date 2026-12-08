@@ -33,11 +33,13 @@ mock.module('../fleet/machine-pool-snapshot.js', {
     }),
   },
 });
+let hostUpdatePending: boolean | undefined;
 mock.module('../fleet/node-rpc.js', {
   namedExports: {
     sendNodeRequest: async () => ({
       homeDirectory: '/Users/owner-a',
       supportsStandaloneDelegation: true,
+      ...(hostUpdatePending ? { hostUpdatePending: true } : {}),
     }),
   },
 });
@@ -75,4 +77,16 @@ test('catalog revalidates assignment after the last asynchronous slot-directory 
   assert.deepEqual(result.contexts, []);
   assert.match(result.executionNodes[0].unavailableReason ?? '', /changed/);
   assert.equal(result.contextMachines.size, 0);
+});
+
+test('catalog forwards hostUpdatePending when a node reports a skewed native host', async () => {
+  owner = 'owner-a';
+  loadSlot = async () => {};
+  hostUpdatePending = true;
+  const skewed = await standaloneCatalogTargets(reader);
+  assert.equal(skewed.executionNodes[0].hostUpdatePending, true);
+
+  hostUpdatePending = undefined;
+  const current = await standaloneCatalogTargets(reader);
+  assert.equal(current.executionNodes[0].hostUpdatePending, undefined);
 });
