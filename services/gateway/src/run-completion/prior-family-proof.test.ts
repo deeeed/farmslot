@@ -20,6 +20,23 @@ mock.module('../runs/store.js', {
   },
 });
 
+const config = await import('../core/config.js');
+let projectRecipeHook: string | undefined;
+mock.module('../core/config.js', {
+  namedExports: {
+    ...config,
+    loadProjectVars: async (projectName: string) => ({
+      projectName,
+      projectConfig: `/tmp/${projectName}/project.json`,
+      runtimeDir: '.agent',
+      artifactDir: '.agent/artifacts',
+      projectJson: {
+        hooks: projectRecipeHook ? { recipe_run: projectRecipeHook } : {},
+      },
+    }),
+  },
+});
+
 const { makeRun } = await import('../run-engine/test-fixtures.js');
 const { runBundleStore } = await import('./retained-artifacts.js');
 const { enrichAcceptanceDisplayWithFamilyProof, readPriorFamilyProof } =
@@ -36,12 +53,19 @@ async function makeProvenAncestor(
     updatedAt?: string;
     provenCount?: number;
     totalCount?: number;
+    includeRecipe?: boolean;
   } = {},
 ): Promise<Run> {
   const root = await mkdtemp(path.join(os.tmpdir(), 'prior-family-proof-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const taskDir = path.join(root, 'task');
   await mkdir(path.join(taskDir, 'artifacts'), { recursive: true });
+  if (opts.includeRecipe) {
+    await writeFile(
+      path.join(taskDir, 'artifacts/recipe.json'),
+      JSON.stringify({ schemaVersion: 1, name: 'prior-recipe', steps: [] }),
+    );
+  }
   const total = opts.totalCount ?? 4;
   const proven = opts.provenCount ?? total;
   const criteria = Array.from({ length: total }, (_, index) => ({
@@ -174,4 +198,38 @@ test('enrichAcceptanceDisplayWithFamilyProof falls back to read-only priorFamily
     totalCount: 2,
     hasRecipe: true,
   });
+});
+
+test('readPriorFamilyProof sets canReplay only when ancestor has stageable recipe.json and project defines hooks.recipe_run', async (t) => {
+  const headSha = '22334455667788990011aabbccddeeff22334455';
+  const devRun = await makeProvenAncestor(t, {
+    headSha,
+    provenCount: 2,
+    totalCount: 2,
+    includeRecipe: true,
+  });
+  storedRuns = [devRun];
+  const child = makeRun({
+    id: randomUUID(),
+    flowType: 'pr-complete',
+    status: 'done',
+    parentRunId: devRun.id,
+    project: 'example',
+    familyId: 'family-1',
+    ticketOrPr: 'owner/repo#42',
+    prNumber: 42,
+  });
+
+  projectRecipeHook = undefined;
+  const withoutHook = await readPriorFamilyProof(child, 2);
+  assert.equal(withoutHook?.hasRecipe, true);
+  assert.equal(withoutHook?.canReplay, undefined);
+
+  projectRecipeHook = 'node runner.js --recipe {{recipe_path}} --artifacts-dir {{artifacts_dir}}';
+  t.after(() => {
+    projectRecipeHook = undefined;
+  });
+  const withHook = await readPriorFamilyProof(child, 2);
+  assert.equal(withHook?.hasRecipe, true);
+  assert.equal(withHook?.canReplay, true);
 });

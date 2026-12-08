@@ -16,6 +16,7 @@ import { acceptanceRowHeldRunId } from '../run-pipeline-model.js';
 import { focusSharedPanel, syncLiveArtifacts } from './artifact-browser-controller.js';
 import { maybeRefreshLiveTimeoutPrStatus } from './ci-timeout-controller.js';
 import { applyEvidenceArtifactFromHash } from './evidence-hash-controller.js';
+import { resetPriorRecipeReplay } from './prior-recipe-replay-controller.js';
 import {
   acceptSelectedProgressObservation,
   syncAppState,
@@ -62,6 +63,7 @@ export function disconnectRunDetail(host: RunDetailHost): void {
   if (host._jumpTimer) clearTimeout(host._jumpTimer);
   host._ciPoke.dispose();
   host._liveArtifacts.dispose();
+  resetPriorRecipeReplay(host);
 }
 
 function onClockTick(host: RunDetailHost): void {

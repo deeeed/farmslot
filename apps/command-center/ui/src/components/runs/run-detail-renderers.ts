@@ -51,6 +51,7 @@ import { formatUsageCost } from '../../utils/review-gate-display.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
 import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-panel.js';
+import type { PriorFamilyProofReplayOptions } from '../progress-tracker/acceptance-panel-helpers.js';
 import type {
   ArtifactBrowserItem,
   ArtifactBrowserView,
@@ -133,6 +134,7 @@ export interface RunDetailViewContext {
   acceptanceEvidenceLinks: AcceptanceEvidenceLink[] | null;
   acceptanceEvidenceLinksError: string | null;
   priorFamilyProof?: PriorFamilyProof | null;
+  replayPriorRecipe?: PriorFamilyProofReplayOptions;
   acceptanceEvidenceHref: (evidencePath: string) => string;
   /** Opens a clicked acceptance evidence file in the evidence lightbox. */
   openRecipeProof?: (traceIndex: number) => void;
@@ -1139,6 +1141,7 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
         .acceptanceEvidenceLinks=${ctx.acceptanceEvidenceLinks}
         .acceptanceEvidenceLinksError=${ctx.acceptanceEvidenceLinksError}
         .priorFamilyProof=${ctx.priorFamilyProof}
+        .replayPriorRecipe=${ctx.replayPriorRecipe}
         .acceptanceEvidenceHref=${ctx.acceptanceEvidenceHref}
         .acceptanceEvidenceOpen=${ctx.acceptanceEvidenceOpen}
         .selectedStepName=${ctx.selectedStep?.name}
