@@ -6,6 +6,10 @@ import type {
   NativeSessionReadResult,
   NativeSessionTargetParams,
 } from '../rpc/native-session.js';
+import type {
+  WorkerSessionHistoryDeltaPayload,
+  WorkerSessionHistorySnapshot,
+} from '../rpc/worker-session-history.js';
 
 import {
   type NativeTimelineEntry,
@@ -433,5 +437,43 @@ export function carryInlineHistoryState<
     earliestLoadedSequence: computeEarliestLoadedSequence(data, prependedEvents),
     ...(sameSource && previous.loadingEarlier ? { loadingEarlier: true } : {}),
     ...(sameSource && previous.earlierError ? { earlierError: previous.earlierError } : {}),
+  };
+}
+
+/** Legacy completed-message rows keep their original identities. Never turn TUI output into native events. */
+export function applyLegacyConversationDelta(
+  previous: WorkerSessionHistorySnapshot,
+  payload: WorkerSessionHistoryDeltaPayload,
+  selection: { slotId?: string; runId?: string },
+): WorkerSessionHistorySnapshot {
+  if (
+    (selection.slotId && payload.slotId !== selection.slotId) ||
+    (selection.runId && payload.runId !== selection.runId)
+  )
+    return previous;
+  const retarget = payload.reset === true && !selection.runId && payload.runId !== previous.runId;
+  if (
+    !retarget &&
+    (payload.runId !== previous.runId ||
+      payload.role !== previous.role ||
+      payload.contextId !== previous.contextId)
+  )
+    return previous;
+  const messages = payload.reset
+    ? payload.messages
+    : [...previous.messages, ...payload.messages].slice(-300);
+  return {
+    ...previous,
+    runId: payload.runId,
+    role: payload.role,
+    contextId: payload.contextId,
+    runner: payload.runner,
+    model: payload.model ?? previous.model,
+    runnerSessionPath: payload.runnerSessionPath ?? previous.runnerSessionPath,
+    source: payload.source,
+    messages,
+    cursor: payload.cursor,
+    degradedReason: payload.degradedReason,
+    generatedAt: payload.generatedAt,
   };
 }

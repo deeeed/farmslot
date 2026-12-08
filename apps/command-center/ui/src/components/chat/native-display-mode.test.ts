@@ -8,6 +8,7 @@ import { nativeTimeline, nativeTimelineRows } from '@farmslot/protocol/client-ca
 
 import { litText } from '../../testing/lit-text.js';
 
+import { extractConversationArtifacts } from './native-artifacts-drawer.js';
 import {
   buildNativeDisplayRowsForMode,
   NATIVE_DISPLAY_MODE_STORAGE_KEY,
@@ -516,4 +517,53 @@ test('quiet mode renders a fresh live pulsing pill beneath an assistant reply wh
   const settledAfter = quietSettled[3];
   assert.ok(settledAfter && settledAfter.kind === 'quiet-turn');
   assert.equal(settledAfter.streaming, false);
+});
+
+test('Quiet, Standard, and Verbose modes render one intact assistant visual card across interleaved subagent tools', () => {
+  const subagentUuid = '6b2c6e0c-0d70-4410-9887-aa6fc2d85cf0';
+  const events: NativeSessionEvent[] = [
+    event(1, 'command.submitted', { commandId: 'c1', text: 'Show golden eval bank' }),
+    event(2, 'thinking.delta', { commandId: 'c1', text: 'Laying out 15 tickets.' }),
+    event(3, 'text.delta', {
+      commandId: 'c1',
+      text: 'Summary:\n\n```farmslot-card\n{"version":1,"kind":"visual","title":"Golden Eval Bank","html":"<div>Part 1',
+    }),
+    event(4, 'tool.started', {
+      commandId: 'c1',
+      nativeId: `${subagentUuid}:call_6857`,
+      tool: { name: 'ls packages/protocol', kind: 'command', status: 'pending' },
+    }),
+    event(5, 'approval.resolved', {
+      commandId: 'c1',
+      nativeId: 'string:198',
+      request: { id: 'req-1', title: 'ls packages/protocol' },
+      data: { decision: 'approve', automatic: true, approvalMode: 'bypass' },
+    }),
+    event(6, 'tool.completed', {
+      commandId: 'c1',
+      nativeId: `${subagentUuid}:call_6857`,
+      tool: { name: 'ls packages/protocol', kind: 'command', status: 'completed', output: 'ok' },
+    }),
+    event(7, 'text.delta', {
+      commandId: 'c1',
+      text: ' + Part 2</div>"}\n```',
+    }),
+    event(8, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+  ];
+
+  const entries = nativeTimeline(events, { includeThinking: true });
+  const rows = nativeTimelineRows(entries);
+  for (const mode of ['quiet', 'standard', 'verbose'] as const) {
+    const display = buildNativeDisplayRowsForMode(rows, { mode, sessionState: 'idle' });
+    const assistantRows = display.filter(
+      (item): item is Extract<typeof item, { kind: 'entry' }> =>
+        item.kind === 'entry' && item.row.entry.kind === 'assistant',
+    );
+    assert.equal(assistantRows.length, 1, `expected 1 assistant bubble in ${mode} mode`);
+  }
+
+  const artifacts = extractConversationArtifacts(entries);
+  assert.equal(artifacts.length, 1);
+  assert.equal(artifacts[0]!.kind, 'visual');
+  assert.equal(artifacts[0]!.title, 'Golden Eval Bank');
 });

@@ -4,19 +4,25 @@ import {
   type NativeSessionAdvertisedCommand,
   type NativeSessionCapabilities,
   type NativeSessionTool,
-  type NativeToolDiff,
   type NativeToolKind,
   type NativeTurnTokens,
   nativeTurnTokens,
   type NativeTurnUsage,
 } from '@farmslot/protocol';
+import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
 
 import {
   type AcpPendingRequest,
   acpPermission,
+  type AcpRequestProvenance,
+  acpToolDiffs,
   type AcpToolPartialState,
+  buildAcpAutoApprovalEvent,
+  buildAcpToolDetails,
   emitAcpToolOutputDelta,
+  resolveAcpRequestProvenance,
   seedAcpToolPartialState,
+  withAcpProvenanceData,
 } from './acp-requests.js';
 import {
   type AcpAuthMethod,
@@ -79,25 +85,6 @@ function acpToolKind(
       : {}),
     ...(paths.length ? { paths } : {}),
   };
-}
-
-/** Keep standard file edits in the shared tool contract; renderers never decode ACP. */
-function acpToolDiffs(content: unknown): NativeToolDiff[] | undefined {
-  if (content === undefined) return undefined;
-  if (!Array.isArray(content)) throw new Error('Invalid ACP tool content');
-  const diffs: NativeToolDiff[] = [];
-  for (const item of content) {
-    const block = acpObject(item);
-    if (block.type !== 'diff') continue;
-    if (block.oldText !== undefined && block.oldText !== null && typeof block.oldText !== 'string')
-      throw new Error('Invalid ACP previous file text');
-    diffs.push({
-      path: acpString(block.path),
-      oldText: block.oldText ?? null,
-      newText: acpString(block.newText),
-    });
-  }
-  return diffs.length ? diffs : undefined;
 }
 
 function acpCount(value: unknown): number | undefined {
@@ -195,7 +182,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
       let closing = false;
       let initialized = false;
       let protocolFailure: string | undefined;
-      const requests = new Map<string, { id: string | number; request: AcpPendingRequest }>();
+      const requests = new Map<
+        string,
+        { id: string | number; request: AcpPendingRequest } & AcpRequestProvenance
+      >();
       const tools = new Map<string, NonNullable<NativeEventInput['tool']>>();
       const toolPartialState = new Map<string, AcpToolPartialState>();
       let availableCommands: NativeSessionAdvertisedCommand[] = [];
@@ -233,9 +223,13 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (message.id !== undefined) {
             if (typeof message.id !== 'string' && typeof message.id !== 'number')
               throw new Error('Invalid ACP request ID');
+            const provenance = resolveAcpRequestProvenance(method, params, nativeSessionId);
             const request =
               method === 'session/request_permission'
-                ? acpPermission(params, tools.get(String(acpObject(params.toolCall).toolCallId)))
+                ? acpPermission(
+                    params,
+                    provenance.toolCallId ? tools.get(provenance.toolCallId) : undefined,
+                  )
                 : config.extensionRequest?.(method, params);
             if (!request || !initialized || !command) {
               rpc.write({
@@ -257,26 +251,18 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               const result = request.response({ decision: 'approve' });
               // The host journals this decision before the grant. No pending request reaches
               // either client, so a bypass tool cannot flash an approval prompt.
-              publish({
-                type: 'approval.resolved',
-                nativeId: `${typeof message.id}:${message.id}`,
-                request: { ...request.event.request!, id: `${typeof message.id}:${message.id}` },
-                data: {
-                  decision: 'approve',
-                  automatic: true,
-                  ...(workerApproval ? { policy: 'worker-launch' } : { approvalMode: 'bypass' }),
-                },
-              });
+              publish(buildAcpAutoApprovalEvent(message.id, request, workerApproval, provenance));
               rpc.write({ id: message.id, result });
               return;
             }
             const key = `${typeof message.id}:${message.id}`;
             if (requests.has(key)) throw new Error('Duplicate ACP request ID');
-            requests.set(key, { id: message.id, request });
+            requests.set(key, { id: message.id, request, ...provenance });
             publish({
               ...request.event,
               nativeId: key,
               request: { ...request.event.request!, id: key },
+              data: withAcpProvenanceData(request.event.data, provenance),
             });
             return;
           }
@@ -317,6 +303,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           if (kind === 'tool_call' || kind === 'tool_call_update') {
             accept();
             const id = acpString(update.toolCallId);
+            const subagentId = nativeSubagentIdFromToolCallId(id, nativeSessionId);
             const previous = tools.get(id);
             const blocks =
               update.content === undefined
@@ -331,17 +318,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               : update.content;
             const output =
               update.rawOutput ?? (Array.isArray(content) && !content.length ? undefined : content);
-            const details = diffs
-              ? {
-                  ...update,
-                  // Old/new text is stored once in tool.diffs; retain other provider metadata.
-                  content: blocks?.map((block) => {
-                    if (block.type !== 'diff') return block;
-                    const { oldText: _old, newText: _new, ...metadata } = block;
-                    return metadata;
-                  }),
-                }
-              : update;
+            const details = buildAcpToolDetails(update, blocks, diffs, subagentId);
             const tool = {
               ...previous,
               name:
@@ -382,7 +359,7 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
               tool.status !== 'failed' &&
               output !== undefined
             ) {
-              emitAcpToolOutputDelta(toolPartialState, id, output, publish);
+              emitAcpToolOutputDelta(toolPartialState, id, output, publish, subagentId);
             }
           }
         },
@@ -652,7 +629,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
           publish({
             type: 'approval.resolved',
             nativeId: requestId,
-            data: { decision: response.decision, answers: response.answers },
+            data: withAcpProvenanceData(
+              { decision: response.decision, answers: response.answers },
+              pending,
+            ),
           });
         },
         async interrupt() {

@@ -17,10 +17,6 @@ import {
   type NativeSessionReadResult,
   type NativeSessionTargetParams,
 } from '../rpc/native-session.js';
-import type {
-  WorkerSessionHistoryDeltaPayload,
-  WorkerSessionHistorySnapshot,
-} from '../rpc/worker-session-history.js';
 
 import { canonicalResourceJson } from './keys.js';
 import {
@@ -28,6 +24,11 @@ import {
   MAX_TOOL_OUTPUT_DELTA_BYTES,
   storedNativeHistoryMatches,
 } from './native-history.js';
+import {
+  computeProtectedProjectionWindow,
+  findActivePrefixAfter,
+  findCoalesceSegmentIndex,
+} from './native-subagent-coalesce.js';
 
 const encoder = new TextEncoder();
 const MAX_PROJECTION_BYTES = NATIVE_CONVERSATION_LIMITS.projectionBytes;
@@ -65,6 +66,7 @@ export function latestEventTimestamp(events: readonly NativeSessionEvent[]): str
 interface ProjectionState {
   events: NativeSessionEvent[];
   omissions: NativeConversationOmission[];
+  coalescedThrough: Record<number, number>;
   retainedBytes: number;
   historyBefore: number;
 }
@@ -73,65 +75,100 @@ function evictFrontEvents(
   state: ProjectionState,
   incomingBytes = 0,
   enforceRowLimit = false,
-): void {
+  stopBeforeSequence?: number,
+): number {
+  let evicted = 0;
   while (
     (state.retainedBytes + incomingBytes > MAX_PROJECTION_BYTES ||
       (enforceRowLimit && state.events.length > NATIVE_CONVERSATION_LIMITS.projectionRows)) &&
-    state.events.length > 1
+    state.events.length > 1 &&
+    (stopBeforeSequence === undefined || state.events[0]!.sequence < stopBeforeSequence)
   ) {
-    const removed = state.events.shift()!;
-    state.retainedBytes -= conversationJsonBytes(removed);
-    state.historyBefore = state.events[0]!.sequence - 1;
-    const omission = state.omissions.findIndex((item) => item.anchorSequence === removed.sequence);
-    if (omission >= 0) state.omissions.splice(omission, 1);
+    // Cascade eviction through the evicted anchor's highest absorbed sequence so no
+    // absorbed non-contiguous delta is silently dropped above `historyBefore`.
+    let evictThrough = 0;
+    do {
+      const removed = state.events.shift()!;
+      evicted += 1;
+      state.retainedBytes -= conversationJsonBytes(removed);
+      const absorbed = state.coalescedThrough[removed.sequence] ?? removed.sequence;
+      delete state.coalescedThrough[removed.sequence];
+      const omissionIdx = state.omissions.findIndex(
+        (item) => item.anchorSequence === removed.sequence,
+      );
+      const omissionThrough = omissionIdx >= 0 ? state.omissions[omissionIdx]!.through : 0;
+      if (omissionIdx >= 0) state.omissions.splice(omissionIdx, 1);
+      evictThrough = Math.max(evictThrough, removed.sequence, absorbed, omissionThrough);
+    } while (state.events.length > 0 && state.events[0]!.sequence <= evictThrough);
+    state.historyBefore = Math.max(
+      state.historyBefore,
+      state.events[0] ? state.events[0].sequence - 1 : evictThrough,
+    );
   }
+  return evicted;
 }
 
 function mergeStreamingTextEvent(
   state: ProjectionState,
   event: NativeSessionEvent,
-  last: NativeSessionEvent,
+  targetIndex: number,
 ): void {
-  const nextDuration = event.durationMs ?? last.durationMs;
+  const target = state.events[targetIndex]!;
+  const nextDuration = event.durationMs ?? target.durationMs;
   const durationDelta =
     event.durationMs === undefined
       ? 0
-      : last.durationMs === undefined
+      : target.durationMs === undefined
         ? conversationJsonBytes({ durationMs: event.durationMs }) - 1
-        : String(event.durationMs).length - String(last.durationMs).length;
+        : String(event.durationMs).length - String(target.durationMs).length;
   const added = conversationJsonBytes(event.text ?? '') - 2 + durationDelta;
-  const omitted = state.omissions.find((item) => item.anchorSequence === last.sequence);
+  const omitted = state.omissions.find((item) => item.anchorSequence === target.sequence);
+  let resolvedIndex = targetIndex;
   if (omitted) {
     omitted.through = event.sequence;
-    return;
-  }
-  if (state.retainedBytes + added > MAX_PROJECTION_BYTES) {
-    evictFrontEvents(state, added);
+  } else {
+    let canFit = true;
     if (state.retainedBytes + added > MAX_PROJECTION_BYTES) {
+      const guard = computeProtectedProjectionWindow(
+        state.events,
+        targetIndex,
+        (item) => item.sequence,
+        (item) => state.coalescedThrough[item.sequence] ?? item.sequence,
+        conversationJsonBytes,
+        state.retainedBytes,
+        added,
+        MAX_PROJECTION_BYTES,
+      );
+      canFit = guard.canFit;
+      if (canFit) {
+        resolvedIndex -= evictFrontEvents(state, added, false, guard.minProtectedSeq);
+      }
+    }
+    if (!canFit || state.retainedBytes + added > MAX_PROJECTION_BYTES) {
       state.omissions.push({
-        anchorSequence: last.sequence,
+        anchorSequence: target.sequence,
         after: event.sequence - 1,
         through: event.sequence,
       });
-      return;
+    } else {
+      state.events[resolvedIndex] = {
+        ...target,
+        text: (target.text ?? '') + (event.text ?? ''),
+        ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
+      };
+      state.retainedBytes += added;
     }
   }
-  state.events[state.events.length - 1] = {
-    ...last,
-    text: (last.text ?? '') + (event.text ?? ''),
-    ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
-  };
-  state.retainedBytes += added;
+  state.coalescedThrough[target.sequence] = Math.max(
+    state.coalescedThrough[target.sequence] ?? target.sequence,
+    event.sequence,
+  );
 }
 
-function mergeToolOutputDelta(
-  events: NativeSessionEvent[],
-  event: NativeSessionEvent,
-  retainedBytes: number,
-): number {
-  if (!event.nativeId || !event.chunk) return retainedBytes;
-  for (let idx = events.length - 1; idx >= 0; idx -= 1) {
-    const candidate = events[idx];
+function mergeToolOutputDelta(state: ProjectionState, event: NativeSessionEvent): void {
+  if (!event.nativeId || !event.chunk) return;
+  for (let idx = state.events.length - 1; idx >= 0; idx -= 1) {
+    const candidate = state.events[idx];
     if (
       !candidate ||
       candidate.nativeId !== event.nativeId ||
@@ -149,19 +186,23 @@ function mergeToolOutputDelta(
     );
     if (updatedTool) {
       const updated = { ...candidate, tool: updatedTool };
-      const delta = conversationJsonBytes(updated) - conversationJsonBytes(candidate);
-      events[idx] = updated;
-      return retainedBytes + delta;
+      state.retainedBytes += conversationJsonBytes(updated) - conversationJsonBytes(candidate);
+      state.events[idx] = updated;
+      state.coalescedThrough[candidate.sequence] = Math.max(
+        state.coalescedThrough[candidate.sequence] ?? candidate.sequence,
+        event.sequence,
+      );
     }
     break;
   }
-  return retainedBytes;
 }
 
 export interface AppliedConversationDelta {
   cursor: number;
   events: NativeSessionEvent[];
   omissions: NativeConversationOmission[];
+  coalescedThrough?: Record<number, number>;
+  activePrefixAfter?: number;
   retainedBytes: number;
   historyBefore: number;
   lastEventAt?: string;
@@ -174,8 +215,10 @@ export interface AppliedConversationDelta {
 export function applyConversationDeltaEvents(
   previous: {
     cursor: number;
+    session?: Pick<NativeSessionInfo, 'nativeSessionId'>;
     events: readonly NativeSessionEvent[];
     omissions?: readonly NativeConversationOmission[];
+    coalescedThrough?: Readonly<Record<number, number>>;
     retainedBytes: number;
     historyBefore: number;
     lastEventAt?: string;
@@ -186,10 +229,13 @@ export function applyConversationDeltaEvents(
   const state: ProjectionState = {
     events: [...previous.events],
     omissions: previous.omissions?.map((item) => ({ ...item })) ?? [],
+    coalescedThrough: { ...previous.coalescedThrough },
     retainedBytes: previous.retainedBytes,
     historyBefore: previous.historyBefore,
   };
   let lastEventAt = previous.lastEventAt ?? latestEventTimestamp(previous.events);
+  const parentNativeSessionId =
+    update.page.session?.nativeSessionId || previous.session?.nativeSessionId || undefined;
 
   for (const event of update.page.events) {
     if (event.sequence <= cursor) continue;
@@ -198,16 +244,16 @@ export function applyConversationDeltaEvents(
     }
     cursor = event.sequence;
     lastEventAt = newerIsoTimestamp(lastEventAt, event.at);
-    const last = state.events.at(-1);
-    if (
-      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-      last?.type === event.type &&
-      event.commandId === last.commandId &&
-      event.generation === last.generation
-    ) {
-      mergeStreamingTextEvent(state, event, last);
+    const targetIndex = findCoalesceSegmentIndex(
+      state.events,
+      event,
+      (item) => item,
+      parentNativeSessionId,
+    );
+    if (targetIndex >= 0) {
+      mergeStreamingTextEvent(state, event, targetIndex);
     } else if (event.type === 'tool.output.delta') {
-      state.retainedBytes = mergeToolOutputDelta(state.events, event, state.retainedBytes);
+      mergeToolOutputDelta(state, event);
     } else {
       state.events.push(event);
       state.retainedBytes += conversationJsonBytes(event);
@@ -215,10 +261,20 @@ export function applyConversationDeltaEvents(
     evictFrontEvents(state, 0, true);
   }
 
+  const activePrefixAfter = findActivePrefixAfter(
+    state.events,
+    (item) => item,
+    (item) => state.omissions.find((omission) => omission.anchorSequence === item.sequence),
+    parentNativeSessionId,
+  );
   return {
     cursor,
     events: state.events,
     omissions: state.omissions,
+    coalescedThrough: Object.keys(state.coalescedThrough).length
+      ? state.coalescedThrough
+      : undefined,
+    ...(activePrefixAfter !== undefined ? { activePrefixAfter } : {}),
     retainedBytes: state.retainedBytes,
     historyBefore: state.historyBefore,
     lastEventAt,
@@ -441,42 +497,4 @@ export async function readEntrySessionFromHost<
   )
     throw new Error('Native session source changed while checking its host policy');
   return page.session;
-}
-
-/** Legacy completed-message rows keep their original identities. Never turn TUI output into native events. */
-export function applyLegacyConversationDelta(
-  previous: WorkerSessionHistorySnapshot,
-  payload: WorkerSessionHistoryDeltaPayload,
-  selection: { slotId?: string; runId?: string },
-): WorkerSessionHistorySnapshot {
-  if (
-    (selection.slotId && payload.slotId !== selection.slotId) ||
-    (selection.runId && payload.runId !== selection.runId)
-  )
-    return previous;
-  const retarget = payload.reset === true && !selection.runId && payload.runId !== previous.runId;
-  if (
-    !retarget &&
-    (payload.runId !== previous.runId ||
-      payload.role !== previous.role ||
-      payload.contextId !== previous.contextId)
-  )
-    return previous;
-  const messages = payload.reset
-    ? payload.messages
-    : [...previous.messages, ...payload.messages].slice(-300);
-  return {
-    ...previous,
-    runId: payload.runId,
-    role: payload.role,
-    contextId: payload.contextId,
-    runner: payload.runner,
-    model: payload.model ?? previous.model,
-    runnerSessionPath: payload.runnerSessionPath ?? previous.runnerSessionPath,
-    source: payload.source,
-    messages,
-    cursor: payload.cursor,
-    degradedReason: payload.degradedReason,
-    generatedAt: payload.generatedAt,
-  };
 }
