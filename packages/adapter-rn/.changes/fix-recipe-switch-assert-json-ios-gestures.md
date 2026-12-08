@@ -1,0 +1,1 @@
+- Route iOS `ui.swipe`, `ui.pan`, `ui.drag`, and `ui.long_press` through `agent-device` synthesized XCTest gestures instead of shelling out to `idb` (removing the unused `idbPath` option from `AgentDeviceUiTransportOptions`), avoiding Xcode 27 `SimulatorKit.framework` failures. iOS gesture `duration_ms` must be 16–10000 ms and `hold_ms` must be 1–10000 ms.

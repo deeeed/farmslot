@@ -9,6 +9,7 @@ import { PNG } from 'pngjs';
 import type { ActionExecutionContext } from '@farmslot/recipe-runner';
 
 import {
+  type AgentDeviceClientLike,
   type AgentDeviceSnapshot,
   type AgentDeviceUiTransportOptions,
   createAgentDeviceUiTransport,
@@ -820,50 +821,68 @@ test('retries an Android input whose empty placeholder is exposed as its value',
   assert.equal(commands.length, 3);
 });
 
+function createFakeGestureClient(
+  overrides: Partial<AgentDeviceClientLike['interactions']> = {},
+  snapshotNodes: AgentDeviceSnapshot['nodes'] = [],
+): AgentDeviceClientLike {
+  return {
+    apps: { open: async () => ({ session: 'gesture-session', identifiers: {} }) },
+    interactions: {
+      press: async () => ({ ok: true }),
+      fill: async () => ({ ok: true }),
+      scroll: async () => ({ ok: true }),
+      swipe: async () => ({ ok: true }),
+      pan: async () => ({ ok: true }),
+      longPress: async () => ({ ok: true }),
+      ...overrides,
+    },
+    command: {
+      wait: async () => ({ stable: true }),
+      keyboard: async () => ({ ok: true }),
+    },
+    capture: {
+      snapshot: async () => ({ nodes: snapshotNodes, truncated: false }),
+      screenshot: async () => ({}),
+    },
+    sessions: { close: async () => ({ session: 'gesture-session', identifiers: {} }) },
+  };
+}
+
 test('streams all continuous gestures from resolved native target coordinates', async () => {
   for (const platform of ['ios', 'android'] as const) {
     const commands: Array<{ file: string; args: string[] }> = [];
-    const client = {
-      apps: { open: async () => ({ session: 'gesture-session', identifiers: {} }) },
-      interactions: {
-        press: async () => ({ ok: true }),
-        fill: async () => ({ ok: true }),
-        scroll: async () => ({ ok: true }),
-      },
-      command: { wait: async () => ({ stable: true }) },
-      capture: {
-        async snapshot() {
-          return {
-            nodes: [
-              {
-                identifier: 'gesture-target',
-                rect: { x: 10.2, y: 20.2, width: 99.4, height: 39.4 },
-              },
-            ],
-            truncated: false,
-          };
+    const clientCalls: Array<{ method: string; options: Record<string, unknown> }> = [];
+    const client = createFakeGestureClient(
+      {
+        swipe: async () => {
+          throw new Error('iOS gestures should route through pan, not swipe.');
         },
-        screenshot: async () => ({}),
+        pan: async (options: Record<string, unknown>) => {
+          clientCalls.push({ method: 'pan', options });
+          return { ok: true };
+        },
+        longPress: async (options: Record<string, unknown>) => {
+          clientCalls.push({ method: 'longPress', options });
+          return { ok: true };
+        },
       },
-      sessions: { close: async () => ({ session: 'gesture-session', identifiers: {} }) },
-    } as unknown as NonNullable<AgentDeviceUiTransportOptions['client']>;
+      [
+        {
+          identifier: 'gesture-target',
+          rect: { x: 10.2, y: 20.2, width: 99.4, height: 39.4 },
+        },
+      ],
+    );
     const transport = createAgentDeviceUiTransport({
       platform,
       device: platform === 'ios' ? 'gesture-ios' : 'emulator-5554',
       app: 'net.siteed.farmslot.development',
       session: 'gesture-session',
       client,
-      idbPath: '/tools/idb',
       adbPath: '/tools/adb',
       gestureCommandRunner: {
         async execFile(file, args) {
           commands.push({ file, args });
-          if (args[0] === 'list-targets') {
-            return {
-              stdout:
-                '{"name":"gesture-ios","udid":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","state":"Booted"}\n',
-            };
-          }
           return {};
         },
       },
@@ -914,58 +933,93 @@ test('streams all continuous gestures from resolved native target coordinates', 
         fixture.node,
         {} as ActionExecutionContext,
       )) as {
-        output: { resolvedStart: { x: number; y: number }; resolvedEnd: { x: number; y: number } };
+        output: {
+          backend: string;
+          resolvedStart: { x: number; y: number };
+          resolvedEnd: { x: number; y: number };
+        };
         phases: Array<{ phase: string; x: number; y: number }>;
       };
+      assert.equal(
+        result.output.backend,
+        platform === 'ios' ? 'agent-device-xctest' : 'adb-input-swipe',
+      );
       assert.deepEqual(result.output.resolvedStart, { x: 60, y: 40 });
       assert.deepEqual(result.output.resolvedEnd, fixture.end);
       assert.equal(result.phases[0]?.phase, 'start');
       assert.equal(result.phases.at(-1)?.phase, 'end');
     }
 
-    assert.deepEqual(commands, expectedNativeGestureCommands(platform));
+    if (platform === 'ios') {
+      assert.deepEqual(commands, []);
+      assert.deepEqual(clientCalls, [
+        {
+          method: 'pan',
+          options: {
+            platform: 'ios',
+            target: 'mobile',
+            device: 'gesture-ios',
+            session: 'gesture-session',
+            x: 60,
+            y: 40,
+            dx: 0,
+            dy: -30,
+            durationMs: 300,
+            responseLevel: 'digest',
+          },
+        },
+        {
+          method: 'pan',
+          options: {
+            platform: 'ios',
+            target: 'mobile',
+            device: 'gesture-ios',
+            session: 'gesture-session',
+            x: 60,
+            y: 40,
+            dx: 20,
+            dy: 0,
+            durationMs: 400,
+            responseLevel: 'digest',
+          },
+        },
+        {
+          method: 'pan',
+          options: {
+            platform: 'ios',
+            target: 'mobile',
+            device: 'gesture-ios',
+            session: 'gesture-session',
+            x: 60,
+            y: 40,
+            dx: 50,
+            dy: 0,
+            durationMs: 500,
+            responseLevel: 'digest',
+          },
+        },
+        {
+          method: 'longPress',
+          options: {
+            platform: 'ios',
+            target: 'mobile',
+            device: 'gesture-ios',
+            session: 'gesture-session',
+            x: 60,
+            y: 40,
+            durationMs: 700,
+            responseLevel: 'digest',
+          },
+        },
+      ]);
+    } else {
+      assert.deepEqual(clientCalls, []);
+      assert.deepEqual(commands, expectedAndroidGestureCommands());
+    }
   }
 });
 
-function expectedNativeGestureCommands(
-  platform: 'ios' | 'android',
-): Array<{ file: string; args: string[] }> {
-  if (platform === 'ios') {
-    const swipe = (from: [number, number], to: [number, number], seconds: string) => ({
-      file: '/tools/idb',
-      args: [
-        'ui',
-        'swipe',
-        String(from[0]),
-        String(from[1]),
-        String(to[0]),
-        String(to[1]),
-        '--duration',
-        seconds,
-        '--udid',
-        'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
-      ],
-    });
-    return [
-      { file: '/tools/idb', args: ['list-targets', '--json'] },
-      swipe([60, 40], [60, 10], '0.3'),
-      swipe([60, 40], [80, 40], '0.4'),
-      swipe([60, 40], [110, 40], '0.5'),
-      {
-        file: '/tools/idb',
-        args: [
-          'ui',
-          'tap',
-          '60',
-          '40',
-          '--duration',
-          '0.7',
-          '--udid',
-          'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE',
-        ],
-      },
-    ];
-  }
+function expectedAndroidGestureCommands(): Array<{ file: string; args: string[] }> {
   const adb = (...args: string[]) => ({
     file: '/tools/adb',
     args: ['-s', 'emulator-5554', 'shell', 'input', ...args],
@@ -979,20 +1033,7 @@ function expectedNativeGestureCommands(
 }
 
 test('native transports fail closed on multi-point paths', async () => {
-  const client = {
-    apps: { open: async () => ({ session: 'gesture-session', identifiers: {} }) },
-    interactions: {
-      press: async () => ({ ok: true }),
-      fill: async () => ({ ok: true }),
-      scroll: async () => ({ ok: true }),
-    },
-    command: { wait: async () => ({ stable: true }) },
-    capture: {
-      snapshot: async () => ({ nodes: [], truncated: false }),
-      screenshot: async () => ({}),
-    },
-    sessions: { close: async () => ({ session: 'gesture-session', identifiers: {} }) },
-  } as unknown as NonNullable<AgentDeviceUiTransportOptions['client']>;
+  const client = createFakeGestureClient();
   const node = {
     target: { x: 10.4, y: 20.4 },
     path: [
@@ -1036,16 +1077,9 @@ test('native transports fail closed on multi-point paths', async () => {
     app: 'net.siteed.farmslot.development',
     session: 'gesture-session',
     client,
-    idbPath: '/tools/idb',
     gestureCommandRunner: {
       async execFile(_file, args) {
         iosCommands.push(args);
-        if (args[0] === 'list-targets') {
-          return {
-            stdout:
-              '{"name":"gesture-ios","udid":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","state":"Booted"}\n',
-          };
-        }
         return {};
       },
     },
@@ -1060,46 +1094,152 @@ test('native transports fail closed on multi-point paths', async () => {
       ),
     );
   }
-  assert.deepEqual(iosCommands, [['list-targets', '--json']]);
+  assert.deepEqual(iosCommands, []);
 });
 
-test('native gesture discovery retries after tool and device resolution failures', async () => {
-  const client = {
-    apps: { open: async () => ({ session: 'gesture-session', identifiers: {} }) },
-    interactions: {
-      press: async () => ({ ok: true }),
-      fill: async () => ({ ok: true }),
-      scroll: async () => ({ ok: true }),
-    },
-    command: { wait: async () => ({ stable: true }) },
-    capture: {
-      snapshot: async () => ({ nodes: [], truncated: false }),
-      screenshot: async () => ({}),
-    },
-    sessions: { close: async () => ({ session: 'gesture-session', identifiers: {} }) },
-  } as unknown as NonNullable<AgentDeviceUiTransportOptions['client']>;
-  let whichAttempts = 0;
-  let deviceAttempts = 0;
+test('iOS ui.long_press fails explicitly when the agent-device client lacks longPress', async () => {
+  const client = createFakeGestureClient({ longPress: undefined });
   const transport = createAgentDeviceUiTransport({
     platform: 'ios',
     device: 'gesture-ios',
     app: 'net.siteed.farmslot.development',
     session: 'gesture-session',
     client,
+  });
+  await assert.rejects(
+    () =>
+      transport.execute(
+        'ui.long_press',
+        { target: { x: 20, y: 40 }, hold_ms: 500, settle: false },
+        {} as ActionExecutionContext,
+      ),
+    /native longPress support/u,
+  );
+});
+
+test('iOS gestures forward UDID selection and iOS ui.set_input never invokes adb', async () => {
+  const commands: string[][] = [];
+  const panCalls: Record<string, unknown>[] = [];
+  const udid = 'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+  const client = createFakeGestureClient({
+    fill: async () => ({ evidence: { changedFromBefore: true }, settle: { settled: true } }),
+    pan: async (options: Record<string, unknown>) => {
+      panCalls.push(options);
+      return { ok: true };
+    },
+  });
+  const transport = createAgentDeviceUiTransport({
+    platform: 'ios',
+    device: udid,
+    app: 'net.siteed.farmslot.development',
+    session: 'gesture-session',
+    client,
     gestureCommandRunner: {
       async execFile(_file, args) {
-        if (args[0] === 'idb') {
+        commands.push(args);
+        return {};
+      },
+    },
+  });
+
+  await transport.execute(
+    'ui.swipe',
+    { target: { x: 20, y: 40 }, direction: 'up', distance: 25, duration_ms: 200, settle: false },
+    {} as ActionExecutionContext,
+  );
+  await transport.execute(
+    'ui.set_input',
+    { test_id: 'amount-input', value: '42', settle: false },
+    {} as ActionExecutionContext,
+  );
+
+  assert.deepEqual(commands, []);
+  assert.deepEqual(panCalls, [
+    {
+      platform: 'ios',
+      target: 'mobile',
+      udid,
+      session: 'gesture-session',
+      x: 20,
+      y: 40,
+      dx: 0,
+      dy: -25,
+      durationMs: 200,
+      responseLevel: 'digest',
+    },
+  ]);
+});
+
+test('iOS gestures reject durations outside agent-device limits before snapshotting', async () => {
+  let snapshots = 0;
+  const client: AgentDeviceClientLike = {
+    ...createFakeGestureClient(),
+    capture: {
+      snapshot: async () => {
+        snapshots += 1;
+        return { nodes: [], truncated: false };
+      },
+      screenshot: async () => ({}),
+    },
+  };
+  const transport = createAgentDeviceUiTransport({
+    platform: 'ios',
+    device: 'gesture-ios',
+    app: 'net.siteed.farmslot.development',
+    session: 'gesture-session',
+    client,
+  });
+
+  await assert.rejects(
+    () =>
+      transport.execute(
+        'ui.swipe',
+        {
+          target: 'gesture-target',
+          direction: 'up',
+          distance: 20,
+          duration_ms: 15_000,
+          settle: false,
+        },
+        {} as ActionExecutionContext,
+      ),
+    /iOS ui\.swipe\.duration_ms must be between 16 and 10000 ms/u,
+  );
+  await assert.rejects(
+    () =>
+      transport.execute(
+        'ui.pan',
+        { target: 'gesture-target', delta: { x: 0, y: 20 }, duration_ms: 10, settle: false },
+        {} as ActionExecutionContext,
+      ),
+    /iOS ui\.pan\.duration_ms must be between 16 and 10000 ms/u,
+  );
+  await assert.rejects(
+    () =>
+      transport.execute(
+        'ui.long_press',
+        { target: 'gesture-target', hold_ms: 12_000, settle: false },
+        {} as ActionExecutionContext,
+      ),
+    /iOS ui\.long_press\.hold_ms must be between 1 and 10000 ms/u,
+  );
+  assert.equal(snapshots, 0);
+});
+
+test('Android gesture discovery retries after adb tool resolution failures', async () => {
+  const client = createFakeGestureClient();
+  let whichAttempts = 0;
+  const transport = createAgentDeviceUiTransport({
+    platform: 'android',
+    device: 'emulator-5554',
+    app: 'net.siteed.farmslot.development',
+    session: 'gesture-session',
+    client,
+    gestureCommandRunner: {
+      async execFile(_file, args) {
+        if (args[0] === 'adb') {
           whichAttempts += 1;
-          return whichAttempts === 1 ? {} : { stdout: '/tools/idb\n' };
-        }
-        if (args[0] === 'list-targets') {
-          deviceAttempts += 1;
-          return deviceAttempts === 1
-            ? {}
-            : {
-                stdout:
-                  '{"name":"gesture-ios","udid":"AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE","state":"Booted"}\n',
-              };
+          return whichAttempts === 1 ? {} : { stdout: '/tools/adb\n' };
         }
         return {};
       },
@@ -1113,16 +1253,11 @@ test('native gesture discovery retries after tool and device resolution failures
 
   await assert.rejects(
     () => transport.execute('ui.long_press', node, {} as ActionExecutionContext),
-    /requires idb/u,
-  );
-  await assert.rejects(
-    () => transport.execute('ui.long_press', node, {} as ActionExecutionContext),
-    /could not resolve simulator gesture-ios/u,
+    /requires adb/u,
   );
   await transport.execute('ui.long_press', node, {} as ActionExecutionContext);
 
   assert.equal(whichAttempts, 2);
-  assert.equal(deviceAttempts, 2);
 });
 
 test('observe false remains a harness concern and does not alter provider selectors', async () => {
