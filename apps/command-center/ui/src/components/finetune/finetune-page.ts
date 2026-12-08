@@ -6,53 +6,41 @@ import {
   type FinetuneExportSFTResult,
   type FinetuneIndexResult,
   Methods,
-  viewTextField,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
-import { viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { readStored } from '../shared/read-current.js';
 
-type Tab = 'index' | 'sft' | 'dpo';
-
-function gradeColor(g?: string): string {
-  if (g === 'good') return colors.statusOk;
-  if (g === 'ok') return colors.statusWarn;
-  if (g === 'bad') return colors.statusFail;
-  return colors.textMuted;
-}
-
-function downloadJson(data: unknown, filename: string) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+import {
+  createFinetuneViewBindings,
+  downloadFinetuneJson as downloadJson,
+  FINETUNE_TABS,
+  finetuneGradeColor as gradeColor,
+  type FinetuneTab,
+} from './finetune-url-state.js';
 
 @customElement('finetune-page')
 export class FinetunePage extends LitElement {
-  @state() private tab: Tab = 'index';
+  @state() private tab: FinetuneTab = 'index';
   @state() private indexData: FinetuneIndexResult | null = null;
   @state() private sftData: FinetuneExportSFTResult | null = null;
   @state() private dpoData: FinetuneExportDPOResult | null = null;
   @state() private loading = false;
   @state() private projectFilter = '';
   @state() private minGrade = '';
+  private hasConnected = false;
 
-  private readonly displayChoices = new ViewStateBindings(this, [
-    viewBinding(
-      viewTextField('finetuneProject'),
-      () => this.projectFilter,
-      (value) => {
-        this.projectFilter = value;
-      },
-    ),
-  ]);
+  private readonly displayChoices = createFinetuneViewBindings(this, {
+    getProject: () => this.projectFilter,
+    setProject: (value) => (this.projectFilter = value),
+    getTab: () => this.tab,
+    setTab: (value) => (this.tab = value),
+    onRestore: () => {
+      if (this.hasConnected) this.loadActiveTab();
+    },
+  });
 
   static styles = css`
     :host {
@@ -226,7 +214,8 @@ export class FinetunePage extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.loadIndex();
+    this.hasConnected = true;
+    this.loadActiveTab();
   }
 
   private async loadIndex() {
@@ -273,11 +262,15 @@ export class FinetunePage extends LitElement {
     this.loading = false;
   }
 
-  private switchTab(t: Tab) {
+  private loadActiveTab() {
+    if (this.tab === 'index' && !this.indexData) void this.loadIndex();
+    else if (this.tab === 'sft' && !this.sftData) void this.loadSFT();
+    else if (this.tab === 'dpo' && !this.dpoData) void this.loadDPO();
+  }
+
+  private switchTab(t: FinetuneTab) {
     this.tab = t;
-    if (t === 'index' && !this.indexData) this.loadIndex();
-    if (t === 'sft' && !this.sftData) this.loadSFT();
-    if (t === 'dpo' && !this.dpoData) this.loadDPO();
+    this.loadActiveTab();
   }
 
   private renderStats() {
@@ -498,7 +491,7 @@ export class FinetunePage extends LitElement {
       <div class="header">
         <h2>Fine-Tuning Data</h2>
         <div class="tabs">
-          ${(['index', 'sft', 'dpo'] as Tab[]).map(
+          ${FINETUNE_TABS.map(
             (t) => html`
               <button
                 class="tab ${this.tab === t ? 'active' : ''}"

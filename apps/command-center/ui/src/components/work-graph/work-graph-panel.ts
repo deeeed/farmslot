@@ -52,10 +52,8 @@ import { labelWithRef } from '../shared/item-ref.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SlotChoiceChangeDetail } from '../shared/slot-choice-list.js';
 import {
-  applyWorkInventorySort,
   focusWorkInventoryRow,
   nextSortState,
-  parseWorkInventorySort,
   renderWorkInventoryBackButton,
   renderWorkInventoryRow,
   renderWorkInventoryTable,
@@ -77,18 +75,13 @@ import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
   sortWorkGraphInventory,
-  WORK_GRAPH_SORT_KEYS,
   workGraphInventoryStats,
   type WorkGraphSortDirection,
   type WorkGraphSortKey,
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
+import { buildWorkGraphUrlHash, readWorkGraphUrlState } from './work-graph-url-state.js';
 
-const WORK_GRAPH_PROJECT_PARAM = 'workGraphProject';
-const WORK_GRAPH_GRAPH_PARAM = 'graph';
-const WORK_GRAPH_NODE_PARAM = 'node';
-const WORK_GRAPH_SORT_PARAM = 'wgSort';
-const WORK_GRAPH_SORT_DIRECTION_PARAM = 'wgDirection';
 const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
   { key: 'status', label: 'Status', width: '88px', testId: 'work-graph-sort-status' },
   {
@@ -104,13 +97,6 @@ const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] =
   { key: 'blocked', label: 'Blocked', width: '72px', testId: 'work-graph-sort-blocked' },
   { key: 'updated', label: 'Updated', width: '96px', testId: 'work-graph-sort-updated' },
 ];
-const WORK_GRAPH_SORT_URL = {
-  sortParam: WORK_GRAPH_SORT_PARAM,
-  directionParam: WORK_GRAPH_SORT_DIRECTION_PARAM,
-  validKeys: WORK_GRAPH_SORT_KEYS,
-  defaultKey: 'updated' as const,
-  defaultDirection: 'desc' as const,
-};
 const WORK_GRAPH_DISPATCH_CONFIG_CONTROLS: DispatchConfigEditorControls = {
   template: true,
   runnerModelEffort: true,
@@ -237,11 +223,12 @@ export class WorkGraphPanel extends LitElement {
 
   private hydrateSelectedNodeFromUrl(nodeKeys: Set<string>): void {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    const graphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
-    const nodeId = params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '';
-    const key = graphId && nodeId ? `${graphId}:${nodeId}` : '';
+    const urlState = readWorkGraphUrlState();
+    if (!urlState) return;
+    const key =
+      urlState.rawGraphId && urlState.rawNodeId
+        ? `${urlState.rawGraphId}:${urlState.rawNodeId}`
+        : '';
     if (key && nodeKeys.has(key)) this.selectedNodeKey = key;
   }
 
@@ -254,14 +241,12 @@ export class WorkGraphPanel extends LitElement {
 
   private applyUrlStateFromHash() {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    this.selectedProject = params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '';
-    const rawGraphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
-    const rawNodeId = params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '';
-    const sort = parseWorkInventorySort(params, WORK_GRAPH_SORT_URL);
-    this.sortKey = sort.key;
-    this.sortDirection = sort.direction;
+    const urlState = readWorkGraphUrlState();
+    if (!urlState) return;
+    this.selectedProject = urlState.selectedProject;
+    const { rawGraphId, rawNodeId } = urlState;
+    this.sortKey = urlState.sortKey;
+    this.sortDirection = urlState.sortDirection;
     // Before graphs hydrate, keep raw URL selection and never rewrite the hash.
     if (!this.authoritativeGraphs || this.activeGraphs().length === 0) {
       this.selectedGraphId = rawGraphId;
@@ -288,10 +273,7 @@ export class WorkGraphPanel extends LitElement {
 
   private writeUrlState() {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    if (this.selectedProject) params.set(WORK_GRAPH_PROJECT_PARAM, this.selectedProject);
-    else params.delete(WORK_GRAPH_PROJECT_PARAM);
+    if (!readWorkGraphUrlState()) return;
     // Saved or pending observations cannot confirm that a selected graph or node is gone.
     const filtered = this.filteredActiveGraphs();
     const resolved = this.authoritativeGraphs
@@ -313,21 +295,14 @@ export class WorkGraphPanel extends LitElement {
     if (resolved.selectedNodeKey !== this.selectedNodeKey) {
       this.selectedNodeKey = resolved.selectedNodeKey;
     }
-    const graphId = this.selectedGraphId;
-    const nodeId = this.selectedNodeKey.startsWith(`${graphId}:`)
-      ? this.selectedNodeKey.slice(graphId.length + 1)
-      : '';
-    if (graphId) params.set(WORK_GRAPH_GRAPH_PARAM, graphId);
-    else params.delete(WORK_GRAPH_GRAPH_PARAM);
-    if (graphId && nodeId) params.set(WORK_GRAPH_NODE_PARAM, nodeId);
-    else params.delete(WORK_GRAPH_NODE_PARAM);
-    applyWorkInventorySort(
-      params,
-      { key: this.sortKey, direction: this.sortDirection },
-      WORK_GRAPH_SORT_URL,
-    );
-    const next = buildHash(route, params);
-    if (location.hash !== next) navigateHash(next, 'replace');
+    const next = buildWorkGraphUrlHash({
+      selectedProject: this.selectedProject,
+      selectedGraphId: this.selectedGraphId,
+      selectedNodeKey: this.selectedNodeKey,
+      sortKey: this.sortKey,
+      sortDirection: this.sortDirection,
+    });
+    if (next && location.hash !== next) navigateHash(next, 'replace');
   }
 
   private setInventorySort(key: WorkGraphSortKey) {

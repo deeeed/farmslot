@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { ReactiveController, ReactiveControllerHost } from 'lit';
+
 import type { DropItem } from '@farmslot/protocol';
 
 import {
@@ -16,6 +18,11 @@ import {
   isImageArtifact,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
+import {
+  dropsSearchFromHash,
+  dropsSearchHash,
+  DropsSearchUrlController,
+} from './clipboard-panel-url-state.js';
 
 const sampleDrops: DropItem[] = [
   {
@@ -173,4 +180,77 @@ test('isBlockedDropFrameViolation matches frame-src CSP blocks on the active dro
     ),
     false,
   );
+});
+
+test('drops URL search helpers round-trip q on #drops/#clipboard and preserve sibling params', () => {
+  assert.equal(dropsSearchFromHash('#drops?q=board&projects=demo'), 'board');
+  assert.equal(dropsSearchFromHash('#clipboard?q=shot'), 'shot');
+  assert.equal(dropsSearchFromHash('#fleet?q=board'), '');
+
+  assert.equal(
+    dropsSearchHash('report', '#drops?projects=demo&machines=m1'),
+    '#drops?projects=demo&machines=m1&q=report',
+  );
+  assert.equal(dropsSearchHash('   ', '#drops?projects=demo&q=report'), '#drops?projects=demo');
+  assert.equal(dropsSearchHash('report', '#runs?projects=demo'), null);
+});
+
+test('DropsSearchUrlController restores from hash and writes via replaceState', (t) => {
+  const saved = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const loc = { hash: '#drops?q=initial&projects=demo' };
+  const modes: string[] = [];
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: loc });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState(_data: unknown, _title: string, nextHash: string) {
+        modes.push('replace');
+        loc.hash = nextHash;
+      },
+      pushState(_data: unknown, _title: string, nextHash: string) {
+        modes.push('push');
+        loc.hash = nextHash;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  const controllers = new Set<ReactiveController>();
+  const host: ReactiveControllerHost = {
+    addController(controller) {
+      controllers.add(controller);
+    },
+    removeController(controller) {
+      controllers.delete(controller);
+    },
+    requestUpdate() {},
+    updateComplete: Promise.resolve(true),
+  };
+  let observed = '';
+  const controller = new DropsSearchUrlController(
+    host,
+    (value) => {
+      observed = value;
+    },
+    0,
+  );
+  controller.hostConnected();
+  assert.equal(observed, 'initial');
+
+  controller.sync('board');
+  assert.equal(loc.hash, '#drops?q=board&projects=demo');
+  assert.deepEqual(modes, ['replace']);
+
+  controller.sync('');
+  assert.equal(loc.hash, '#drops?projects=demo');
+  assert.deepEqual(modes, ['replace', 'replace']);
+
+  controller.hostDisconnected();
 });

@@ -14,6 +14,8 @@ import {
   nextSortState,
 } from '../shared/work-inventory-table.js';
 
+import { isRoadmapRoute, type RoadmapPanelHost } from './roadmap-panel/types.js';
+import { applyRoadmapUrlState, writeRoadmapUrlState } from './roadmap-panel/url-state.js';
 import {
   deliveryBadgeLabel,
   deliveryBadgeTone,
@@ -507,4 +509,68 @@ test('delivery revision tracks backlog rows reachable only through promotion', (
     deliveryInputRevision([], [{ id: 'bk_promo', updatedAt: stamp, status: 'done' }]),
     'and without the promotion set it is correctly treated as unreachable',
   );
+});
+
+test('roadmap URL state reads and writes inside #plan ideas tab without dropping tab param', (t) => {
+  assert.equal(isRoadmapRoute('roadmap'), true);
+  assert.equal(isRoadmapRoute('dev/roadmap'), true);
+  assert.equal(isRoadmapRoute('plan', new URLSearchParams('tab=ideas')), true);
+  assert.equal(isRoadmapRoute('plan', new URLSearchParams()), false);
+  assert.equal(isRoadmapRoute('plan', new URLSearchParams('tab=queue')), false);
+  assert.equal(isRoadmapRoute('plan', new URLSearchParams('tab=graph')), false);
+
+  const saved = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const loc = { hash: '#plan?tab=ideas&item=rm_9&mode=edit&projects=demo' };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: loc });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState(_data: unknown, _title: string, nextHash: string) {
+        loc.hash = nextHash;
+      },
+      pushState(_data: unknown, _title: string, nextHash: string) {
+        loc.hash = nextHash;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  const host = {
+    items: null,
+    _selectedId: '',
+    _selectionDismissed: false,
+    _editorMode: 'view',
+    _runnerPickerOpen: false,
+    _promotionOpen: false,
+    _promotionDraftModalIndex: -1,
+    _promotionDraftModalMode: 'view',
+    _sortKey: 'updated',
+    _sortDirection: 'desc',
+  } as unknown as RoadmapPanelHost;
+
+  applyRoadmapUrlState(host);
+  assert.equal(host._selectedId, 'rm_9');
+  assert.equal(host._editorMode, 'edit');
+
+  host._selectedId = 'rm_10';
+  host._editorMode = 'view';
+  writeRoadmapUrlState(host);
+  const written = new URLSearchParams(loc.hash.split('?')[1]);
+  assert.equal(loc.hash.split('?')[0], '#plan');
+  assert.equal(written.get('tab'), 'ideas');
+  assert.equal(written.get('item'), 'rm_10');
+  assert.equal(written.get('mode'), null);
+  assert.equal(written.get('projects'), 'demo');
+
+  // Does not overwrite hash when #plan is on another tab.
+  loc.hash = '#plan?tab=queue&item=bl_1';
+  writeRoadmapUrlState(host);
+  assert.equal(loc.hash, '#plan?tab=queue&item=bl_1');
 });

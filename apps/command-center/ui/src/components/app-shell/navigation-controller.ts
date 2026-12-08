@@ -1,12 +1,13 @@
 import { isDesktopClient } from '../../desktop-connection.js';
 import { gateway } from '../../gateway-client.js';
-import { getResourceIsGlobalAdmin } from '../../resource-cache.js';
+import { getResourceIsGlobalAdmin, getResourceWorkspaceKey } from '../../resource-cache.js';
 import {
   currentLocationSnapshot,
   resolveDefaultRouteForEmptyHash,
   resolveShellHashState,
 } from '../../utils/app-shell-routing.js';
-import { navigateHash, prepareNavigationLink } from '../../utils/url-state.js';
+import { sectionRouteMemory } from '../../utils/section-route-memory.js';
+import { navigateHash } from '../../utils/url-state.js';
 import type { ShellRoute } from '../app-shell-nav-model.js';
 import {
   isCopilotOverlayShortcutKey,
@@ -15,12 +16,20 @@ import {
 import type { CommandPaletteItem } from '../shared/command-palette-model.js';
 import { isCommandPaletteShortcutKey } from '../shared/command-palette-shortcut.js';
 
+import { applyWorkspaceAnchorNavigation } from './anchor-navigation.js';
 import { openFullCopilot, setCopilotOverlayOpen } from './copilot-controller.js';
 import { preloadShellRoutePanel } from './lazy-panels.js';
 import { dismissWhatsNew } from './modals-controller.js';
 import type { AppShellHost } from './types.js';
 
+function sectionMemoryScope(): string {
+  return (
+    getResourceWorkspaceKey() || (typeof location !== 'undefined' ? location.origin : 'default')
+  );
+}
+
 export function navigateShellRoute(route: ShellRoute): void {
+  sectionRouteMemory.record(currentLocationSnapshot().hash, sectionMemoryScope());
   navigateHash(`#${route}`);
 }
 
@@ -67,20 +76,26 @@ export function applyShellHash(host: AppShellHost): void {
   if (result.compareIdA !== undefined) host.compareIdA = result.compareIdA;
   if (result.compareIdB !== undefined) host.compareIdB = result.compareIdB;
   if (result.replaceHash) navigateHash(result.replaceHash, 'replace');
+  if (host.shownWorkspaceAccess === 'farm') {
+    sectionRouteMemory.record(currentLocationSnapshot().hash, sectionMemoryScope());
+  }
   if (result.shouldLoadDevHarness) void loadShellDevHarness(host);
   preloadShellRoutePanel(host);
 }
 
 export function handleWorkspaceAnchorNavigation(host: AppShellHost, event: MouseEvent): void {
   const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
-  if (!(link instanceof HTMLAnchorElement) || link.hasAttribute('download')) return;
-  const state = prepareNavigationLink(link.getAttribute('href'), host.navigationLinks.get(link));
-  if (!state) {
-    host.navigationLinks.delete(link);
-    return;
-  }
-  host.navigationLinks.set(link, state);
-  link.setAttribute('href', state.appliedHref);
+  if (!(link instanceof HTMLAnchorElement)) return;
+  const snapshot = currentLocationSnapshot();
+  applyWorkspaceAnchorNavigation({
+    link,
+    event,
+    navigationLinks: host.navigationLinks,
+    currentHash: snapshot.hash,
+    currentHref: snapshot.href,
+    workspaceAccess: host.shownWorkspaceAccess,
+    scope: sectionMemoryScope(),
+  });
 }
 
 export function handleGlobalShellKeyDown(host: AppShellHost, e: KeyboardEvent): void {
@@ -154,6 +169,9 @@ export function handleCommandPaletteSelect(host: AppShellHost, item: CommandPale
     }
     setCopilotOverlayOpen(host, !host.copilotOverlayOpen);
     return;
+  }
+  if (host.shownWorkspaceAccess === 'farm') {
+    sectionRouteMemory.record(currentLocationSnapshot().hash, sectionMemoryScope());
   }
   navigateHash(item.href);
   applyShellHash(host);

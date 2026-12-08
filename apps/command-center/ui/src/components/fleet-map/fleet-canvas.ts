@@ -187,6 +187,7 @@ export class FleetCanvas extends LitElement {
   private _machinePauseEventTimer?: ReturnType<typeof setTimeout>;
   private _pressureHistoryRefreshTimer?: ReturnType<typeof setTimeout>;
   private _resourcePressureRecoveryTimer?: ReturnType<typeof setTimeout>;
+  private _searchUrlTimer?: ReturnType<typeof setTimeout>;
   private unsub?: () => void;
   private _unsubConnState?: () => void;
   private _unsubNodeHealth?: () => void;
@@ -284,6 +285,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private _readUrlParams() {
+    this.clearSearchUrlTimer();
     const next = fleetCanvasUrlStateFromHash(location.hash);
     if (this.groupBy !== next.groupBy) {
       this.groupBy = next.groupBy;
@@ -294,13 +296,14 @@ export class FleetCanvas extends LitElement {
     }
     if (this.viewMode !== next.viewMode) this.viewMode = next.viewMode;
     if (this.statusFilter !== next.statusFilter) this.statusFilter = next.statusFilter;
+    if (this.search !== next.search) this.search = next.search;
     if (next.fleetRefreshOpen !== this.fleetRefreshOpen) {
       this.fleetRefreshOpen = next.fleetRefreshOpen;
       if (next.fleetRefreshOpen) void fleetLazyPanels.load('fleet-refresh-modal');
     }
   }
 
-  private _writeUrlParams() {
+  private _writeUrlParams(mode: 'push' | 'replace' = 'push') {
     // Mutate the existing query in place so we don't clobber sibling params (the global
     // filter bar writes `projects=` and `machines=` into this same hash).
     const next = fleetCanvasUrlStateHash({
@@ -308,10 +311,31 @@ export class FleetCanvas extends LitElement {
       viewMode: this.viewMode,
       fleetRefreshOpen: this.fleetRefreshOpen,
       statusFilter: this.statusFilter,
+      search: this.search,
     });
     if (next && location.hash !== next) {
-      navigateHash(next, 'push');
+      navigateHash(next, mode);
     }
+  }
+
+  private clearSearchUrlTimer() {
+    if (this._searchUrlTimer) {
+      clearTimeout(this._searchUrlTimer);
+      this._searchUrlTimer = undefined;
+    }
+  }
+
+  private setSearch(value: string) {
+    this.search = value;
+    this.clearSearchUrlTimer();
+    if (!value.trim()) {
+      this._writeUrlParams('replace');
+      return;
+    }
+    this._searchUrlTimer = setTimeout(() => {
+      this._searchUrlTimer = undefined;
+      this._writeUrlParams('replace');
+    }, 150);
   }
 
   private setStatusFilter(filter: FleetQuickStatusFilter) {
@@ -370,6 +394,7 @@ export class FleetCanvas extends LitElement {
     this.fleetAgeTimer = undefined;
     this.clearPressureHistoryRefresh();
     this.clearResourcePressureRecoveryRefresh();
+    this.clearSearchUrlTimer();
     super.disconnectedCallback();
     this.unsub?.();
     this._unsubConnState?.();
@@ -1278,7 +1303,7 @@ export class FleetCanvas extends LitElement {
             data-testid="fleet-search-input"
             .value=${this.search}
             placeholder="Filter slots, projects, branches…"
-            @input=${(e: Event) => (this.search = (e.target as HTMLInputElement).value)}
+            @input=${(e: Event) => this.setSearch((e.target as HTMLInputElement).value)}
           />
           ${this.manualActionError
             ? html`<span role="alert" class="resource-flash-err">${this.manualActionError}</span>`
