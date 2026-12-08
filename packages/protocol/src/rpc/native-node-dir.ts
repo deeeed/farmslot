@@ -1,3 +1,16 @@
+export interface NativeSessionExecutionNode {
+  executionNodeId: string;
+  label: string;
+  /** Current target home; unknown while unavailable, never a username-derived guess. */
+  homeDirectory?: string;
+  /** Authorized directory roots browseable via `native.node.listDir` on this node. */
+  allowedRoots?: string[];
+  /** Present rows cannot launch, even when they retain a previous home value. */
+  unavailableReason?: string;
+  /** True when this node's running native host is on an older runtime and will refresh on idle. */
+  hostUpdatePending?: boolean;
+}
+
 export interface NativeNodeListDirParams {
   /** Omitted or `'local'` targets the gateway host; otherwise an execution node id. */
   executionNodeId?: string;
