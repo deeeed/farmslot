@@ -1,0 +1,1 @@
+- Pre-fetch linked Jira ticket context into frozen `artifacts/ticket-context.md` review-pr bundles on the gateway with credential redaction and fail-open timeout handling.

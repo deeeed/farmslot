@@ -36,7 +36,6 @@ import {
   isLightweightInteractiveDevRun,
   type PlanningContextProjection,
   releaseAtLeast,
-  type RepeatReviewContext,
   type Run,
   runLinkedTicketsView,
   runOutputReviewEnabled,
@@ -103,6 +102,10 @@ import { harnessRoot } from '../projects/harness-root.js';
 import { extractRecipeFromPRBody, materializeExtractedRecipe } from '../quality/pr-body-recipe.js';
 import { usesPreviousReviewDelta } from '../review/session-mode.js';
 import { resolveWorkerTaskDir } from '../review/templates.js';
+import {
+  type FrozenTicketContext,
+  writeReviewTicketContextForRun,
+} from '../review/ticket-context.js';
 import { prepareBranchMaintenance } from '../run-engine/branch-maintenance.js';
 import { publicationBaseForRun } from '../run-engine/stack-base.js';
 import { persistRunNow, updateRun } from '../runs/store.js';
@@ -131,6 +134,7 @@ import {
 } from './planning-context.js';
 import { buildQaTaskSection, writeQaInput } from './qa-input.js';
 import { resolveReferenceCheckouts } from './reference-checkouts.js';
+import { previousReviewMarkdown } from './review-inputs.js';
 import { runContractSection, shouldApplyArtifactOnlyTaskPolicy } from './run-contract.js';
 import { stackSection } from './stack-section.js';
 import { renderAcceptanceCriteria, taskNoteSection } from './task-document.js';
@@ -209,50 +213,6 @@ export function appendRuntimeCapabilityAndPlanningContext(
   return `${withCapabilities.trimEnd()}\n${buildPlanningContextSection(taskDir, planningContext)}\n`;
 }
 
-function previousReviewMarkdown(context: RepeatReviewContext): string {
-  const findings = context.unresolvedFindings.length
-    ? context.unresolvedFindings
-        .map(
-          (finding) =>
-            `- ${finding.file}${finding.line ? `:${finding.line}` : ''} — ${finding.description}`,
-        )
-        .join('\n')
-    : '- None recorded.';
-  const artifacts = context.artifactRefs.length
-    ? context.artifactRefs
-        .map((artifact) => `- \`${artifact.path}\` — ${artifact.purpose}`)
-        .join('\n')
-    : '- None inherited.';
-  const evidence = context.farmslotEvidenceRefs.length
-    ? context.farmslotEvidenceRefs
-        .map((artifact) => `- \`${artifact.path}\` — ${artifact.purpose}`)
-        .join('\n')
-    : '- No originating Farmslot evidence is linked.';
-  return `# Previous review context
-
-- Chain: \`${context.chainId}\`, generation ${context.generation}
-- Prior run: \`${context.priorRunId}\` (family \`${context.priorFamilyId}\`)
-- Pull request: \`${context.repository}#${context.prNumber}\`
-- Prior reviewed head: \`${context.priorReviewedHeadSha ?? 'unavailable'}\`
-- Current head: \`${context.currentHeadSha}\`
-- Prior verdict: ${context.verdict}
-- Review mode: ${context.mode}
-- Validation depth: ${context.validationDepth}
-${context.warmUnavailableReason ? `- Incremental unavailable: ${context.warmUnavailableReason}\n` : ''}
-## Unresolved findings
-
-${findings}
-
-## Prior review artifacts
-
-${artifacts}
-
-## Originating Farmslot evidence
-
-${evidence}
-`;
-}
-
 export async function writePreviousReviewInputs(
   taskAbsDir: string,
   run: Pick<Run, 'reviewMode' | 'prWork' | 'repeatReviewContext'>,
@@ -302,6 +262,7 @@ export function buildReviewExecutionContract(
   run: Run,
   previousReviewPaths: readonly string[],
   instructionPaths: readonly string[],
+  ticketContext?: FrozenTicketContext | null,
 ): string {
   if (run.flowType !== 'review-pr') return '';
   const scope = resolveReviewMode({ run });
@@ -320,6 +281,7 @@ export function buildReviewExecutionContract(
     scope === 'warm'
       ? 'Resume the same-PR reviewer session when the gateway confirms the exact persisted session binding; refuse if the verified session cannot be resumed.'
       : 'Start with fresh reviewer context.';
+  const frozenTicket = ticketContext ? `\n${ticketContext.inlineSummary}\n` : '';
   return `
 ## Review execution contract
 
@@ -334,7 +296,7 @@ ${
     ? '- **Static review:** do not prepare or start the project, run CDP, execute recipes, capture screenshots, or perform runtime QA. Audit any linked frozen Farmslot evidence and report gaps without manufacturing replacement proof.'
     : '- **Full-live escalation:** use the project validation workflow explicitly selected by the operator.'
 }
-`;
+${frozenTicket}`;
 }
 
 /** Error thrown when a task dir collision is detected */
@@ -1050,16 +1012,14 @@ export async function writeTaskFile(
 
   emit('substep', { name: 'planning-context', detail: 'Resolving related planning context' });
   const planningContext = await resolveRunPlanningContext(run);
-  const previousReviewPaths = await writePreviousReviewInputs(taskAbsDir, run);
-  const staticReviewInstructionPaths = await writeStaticReviewInstructionInputs(
-    taskAbsDir,
-    projectVars,
-    run,
-  );
-
-  // Build branch name
   const branch =
     run.branch || buildSmartBranch(run.flowType, run.ticketOrPr, undefined, undefined, run.variant);
+  const [previousReviewPaths, staticReviewInstructionPaths, reviewTicketContext] =
+    await Promise.all([
+      writePreviousReviewInputs(taskAbsDir, run),
+      writeStaticReviewInstructionInputs(taskAbsDir, projectVars, run),
+      writeReviewTicketContextForRun(taskAbsDir, projectVars.projectJson.jira, run, branch),
+    ]);
   if (!scriptedCommand) await writeInteractiveDevSidecars(run, taskAbsDir, branch);
 
   // Build template variables
@@ -1497,7 +1457,7 @@ export async function writeTaskFile(
       runtimeCapabilities?.providers ?? null,
       planningContext,
     );
-    return `${withRuntimeContext.trimEnd()}${run.acceptanceRegistration ? `\n${acceptanceDerivationInstructions()}` : ''}\n${buildReviewExecutionContract(run, previousReviewPaths, staticReviewInstructionPaths)}\n${buildQaTaskSection(vars.TASK_DIR, run)}`;
+    return `${withRuntimeContext.trimEnd()}${run.acceptanceRegistration ? `\n${acceptanceDerivationInstructions()}` : ''}\n${buildReviewExecutionContract(run, previousReviewPaths, staticReviewInstructionPaths, reviewTicketContext)}\n${buildQaTaskSection(vars.TASK_DIR, run)}`;
   };
 
   const isPrFlow = ['review-pr', 'pr-complete', 'update-branch'].includes(run.flowType);

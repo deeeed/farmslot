@@ -172,7 +172,7 @@ test('applySkillRoundConvergenceGuard downgrades REQUEST_CHANGES only on round 3
   );
 });
 
-test('skillReviewInputArtifactPaths includes prior-review.json only when staged in bundle', () => {
+test('skillReviewInputArtifactPaths includes prior-review.json and ticket-context.md only when staged in bundle', () => {
   assert.deepEqual(
     skillReviewInputArtifactPaths('inputs/review-subject.json', true, [
       { path: 'inputs/review-subject.json' },
@@ -182,8 +182,46 @@ test('skillReviewInputArtifactPaths includes prior-review.json only when staged 
   assert.deepEqual(
     skillReviewInputArtifactPaths('inputs/review-subject.json', false, [
       { path: 'inputs/review-subject.json' },
+      { path: 'artifacts/ticket-context.md' },
       { path: 'inputs/prior-review.json' },
     ]),
-    ['inputs/review-subject.json', 'inputs/prior-review.json'],
+    ['inputs/review-subject.json', 'artifacts/ticket-context.md', 'inputs/prior-review.json'],
   );
+});
+
+test('buildSkillReviewTaskMarkdown preserves frozen ticket context alongside convergence guidance', () => {
+  const markdown = buildSkillReviewTaskMarkdown({
+    run: {
+      id: 'run-ticket',
+      ticketOrPr: 'https://github.com/example/repo/pull/7',
+      repeatReviewContext: repeatContext(2),
+      reviewWorkspace: { checkoutPath: '/tmp/checkout' },
+    },
+    subject: {
+      title: 'Fix ABC-123',
+      body: 'Body text',
+      baseSha: 'b'.repeat(40),
+      headSha: 'a'.repeat(40),
+    },
+    round: { round: 1, mode: 'cold' },
+    step: 'Run review step.',
+    subjectPath: 'inputs/review-subject.json',
+    taskDir: '/tmp/task',
+    reviewReferences: undefined,
+    ticketContext: {
+      artifactPath: 'artifacts/ticket-context.md',
+      keys: ['ABC-123'],
+      tickets: [],
+      markdown: '# Frozen Ticket Context\n',
+      inlineSummary: '## Frozen ticket context\n\n- **ABC-123** — Guard order',
+    },
+  });
+
+  assert.match(markdown, /## Frozen ticket context/);
+  assert.match(
+    markdown,
+    /Frozen ticket context \(fetched by gateway\): \/tmp\/task\/artifacts\/ticket-context\.md \(artifacts\/ticket-context\.md\)\./,
+  );
+  assert.match(markdown, /inputs\/prior-review\.json/);
+  assert.match(markdown, /Round 2 scope lock/);
 });
