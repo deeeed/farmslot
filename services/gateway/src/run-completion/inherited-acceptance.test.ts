@@ -499,7 +499,7 @@ test('multi-hop pr-complete chain (dev -> pr-complete #1 -> pr-complete #2) inhe
     prNumber: 210,
   });
   extraRuns = [middle];
-  const grandChild = { ...f.child, id: randomUUID(), parentRunId: middle.id };
+  const grandChild = { ...f.child, parentRunId: middle.id };
   const proof = await readInheritedAcceptanceSource(grandChild);
   assert.ok(proof);
   assert.equal(proof.run.id, parent.id);
