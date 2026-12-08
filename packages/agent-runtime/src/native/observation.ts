@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, type FSWatcher, statSync, watch } from 'node:fs';
-import { lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import type { NativeProfileStatusResult } from '@farmslot/protocol';
@@ -8,9 +7,9 @@ import { Methods } from '@farmslot/protocol/rpc';
 
 import { listNativeProfilesAsync, providerAccountsConfigPath } from './account-profiles.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
-import type { HostIdentity } from './ipc.js';
+import { scanObservedHost, statIfPresent } from './observation-host.js';
 import { routeNativeProfile } from './profile-service.js';
-import { alive, readJsonAsync } from './storage.js';
+import { readJsonAsync } from './storage.js';
 
 /** Private node transport metadata. Never contains session IDs, paths or account data. */
 export interface NativeSourceReceipt {
@@ -684,23 +683,11 @@ export class NativeHostObservation {
       )
         throw new NativeSourceUnavailable('unsafe-source-root');
       parts.push(`${stat.dev}:${stat.ino}`);
-      if (await statIfPresent(join(this.client.root, 'host.json'))) {
-        const identity = await readJsonAsync<HostIdentity>(join(this.client.root, 'host.json'));
-        // A dead supervisor's files (a reboot) are an invalid host, not a read failure.
-        if (!alive(identity.pid)) throw new NativeSourceUnavailable('host-identity-invalid');
-        const worker = await readJsonAsync<{ pid: number }>(join(this.client.root, 'worker.json'));
-        const ready = await readJsonAsync<{ pid: number }>(join(this.client.root, 'ready.json'));
-        if (
-          (identity.executionNodeId ?? 'local') !== this.client.executionNodeId ||
-          // host.json identifies the supervisor; readiness belongs to its registered child.
-          ready.pid !== worker.pid ||
-          !alive(identity.pid) ||
-          !alive(worker.pid) ||
-          !(await lstat(identity.socket)).isSocket()
-        )
-          throw new NativeSourceUnavailable('host-identity-invalid');
-        host = hash(JSON.stringify([identity, worker.pid]));
-      }
+      host = await scanObservedHost(
+        this.client.root,
+        this.client.executionNodeId,
+        (reason) => new NativeSourceUnavailable(reason),
+      );
       const sessions = join(this.client.root, 'sessions');
       const directory = await statIfPresent(sessions);
       if (directory) {
@@ -732,15 +719,6 @@ export class NativeHostObservation {
     const accounts = hash(accountFiles.join('\n'));
     parts.push(host, accounts);
     return { host, accounts, sessions: sessionsRevision, digest: hash(parts.join('\n')) };
-  }
-}
-async function statIfPresent(file: string) {
-  try {
-    return await lstat(file);
-  } catch (error) {
-    // Missing host/session directories are an observed source state, not an I/O failure.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
   }
 }
 /** The state a failed scan or arming saw, comparable with a later scan's. */

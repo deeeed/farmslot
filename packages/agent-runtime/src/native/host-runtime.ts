@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync, watch } from 'node:fs';
+import { existsSync, realpathSync, rmSync, watch } from 'node:fs';
 import { join } from 'node:path';
 
 import { RUNTIME_VERSION } from '../version.js';
@@ -7,7 +7,10 @@ import { RUNTIME_VERSION } from '../version.js';
 import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import { type HostIdentity, requestHost } from './ipc.js';
 import { currentRuntimeBuild, currentRuntimeEnvFingerprint } from './runtime-build.js';
-import { readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
+import { durableWrite, readJson, type RecordedProcess, recordedProcessAlive } from './storage.js';
+
+/** Marker recorded before a graceful retirement so the next host distinguishes it from a crash. */
+export const NATIVE_HOST_GRACEFUL_RETIRE_FILE = 'graceful-retire.json';
 
 export interface NativeHostRuntimeCheckOptions {
   /** Compare inherited provider and GUI-session env fingerprint (default: true). */
@@ -178,42 +181,50 @@ async function stopNativeHost(
     if (prepared.idle !== true) return { stopped: false, busy: prepared.busy ?? [] };
   }
 
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const finish = (error?: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      watcher.close();
-      if (error !== undefined) reject(error);
-      else resolve();
-    };
-    const check = () => {
+  const retireMarker = join(root, NATIVE_HOST_GRACEFUL_RETIRE_FILE);
+  durableWrite(retireMarker, { hostPid: worker.pid, supervisorPid: supervisor.pid });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        watcher.close();
+        if (error !== undefined) reject(error);
+        else resolve();
+      };
+      const check = () => {
+        try {
+          if (existsSync(join(root, 'lock'))) return;
+          const cleanup = readJson<{ state: string; hostPid: number }>(join(root, 'cleanup.json'));
+          if (cleanup.state !== 'complete' || cleanup.hostPid !== worker.pid)
+            throw new Error('Native host cleanup is unconfirmed; no replacement was started');
+          finish();
+        } catch (error) {
+          finish(error);
+        }
+      };
+      // Lock removal and cleanup.json publication both change direct children of root.
+      const watcher = watch(root, check);
+      const timeout = setTimeout(() => {
+        check();
+        if (!settled)
+          finish(new Error('Native host cleanup timed out; no replacement was started'));
+      }, cleanupMs);
+      watcher.once('error', finish);
       try {
-        if (existsSync(join(root, 'lock'))) return;
-        const cleanup = readJson<{ state: string; hostPid: number }>(join(root, 'cleanup.json'));
-        if (cleanup.state !== 'complete' || cleanup.hostPid !== worker.pid)
-          throw new Error('Native host cleanup is unconfirmed; no replacement was started');
-        finish();
+        process.kill(supervisor.pid, 'SIGTERM');
+        check();
       } catch (error) {
         finish(error);
       }
-    };
-    // Lock removal and cleanup.json publication both change direct children of root.
-    const watcher = watch(root, check);
-    const timeout = setTimeout(() => {
-      check();
-      if (!settled) finish(new Error('Native host cleanup timed out; no replacement was started'));
-    }, cleanupMs);
-    watcher.once('error', finish);
-    try {
-      process.kill(supervisor.pid, 'SIGTERM');
-      check();
-    } catch (error) {
-      finish(error);
-    }
-  });
-  if (recordedProcessAlive(worker))
-    throw new Error('Native host cleanup is unconfirmed; previous host is still alive');
+    });
+    if (recordedProcessAlive(worker))
+      throw new Error('Native host cleanup is unconfirmed; previous host is still alive');
+  } catch (error) {
+    rmSync(retireMarker, { force: true });
+    throw error;
+  }
   return { stopped: true, busy: [] };
 }

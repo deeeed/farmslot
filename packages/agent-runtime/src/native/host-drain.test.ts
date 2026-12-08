@@ -5,7 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import type { NativeConversationUpdate, NativeSessionInfo } from '@farmslot/protocol';
+import type {
+  NativeConversationUpdate,
+  NativeSessionCreateParams,
+  NativeSessionInfo,
+  NativeSessionRequester,
+} from '@farmslot/protocol';
 
 import { prepareIdleRunnerUpgrade, prepareUpgrade } from './manager/admission.js';
 import { type ManagerState, NativeCommandReceipts, type SessionRecord } from './manager/types.js';
@@ -13,6 +18,8 @@ import {
   annotateSkewedConversationUpdate,
   annotateSkewedReadOrList,
   annotateSkewedSession,
+  buildDrainRehydrateLaunch,
+  drainIdleKeepReason,
   findQueuedOrPendingBusyReasons,
   findRefreshBusyReasons,
   type NativeHostDrainClient,
@@ -210,12 +217,18 @@ test('findQueuedOrPendingBusyReasons blocks queued commands, pending requests, n
   assert.deepEqual(await findQueuedOrPendingBusyReasons(host, [idleSession]), []);
 });
 
-test('NativeHostDrainMonitor waits while sessions are active, retires on idle, warms replacement, and disarms', async (t) => {
+test('NativeHostDrainMonitor waits while sessions are active, retires on idle, warms replacement, re-hydrates idle standalone sessions, and disarms', async (t) => {
   let skewed = true;
   let live: NativeSessionInfo[] = [sessionFixture({ state: 'running' })];
   let refreshCalls = 0;
   let warmCalls = 0;
   let lastAllowAllIdleRunners: boolean | undefined;
+  const rehydrated: Array<{
+    owner: string;
+    params: NativeSessionCreateParams;
+    requester?: NativeSessionRequester;
+    executable?: string;
+  }> = [];
 
   const client: NativeHostDrainClient = {
     metadata: () => (skewed ? { hostUpdatePending: true } : {}),
@@ -232,6 +245,10 @@ test('NativeHostDrainMonitor waits while sessions are active, retires on idle, w
     },
     warm: async () => {
       warmCalls += 1;
+    },
+    create: async (owner, params, requester, executable) => {
+      rehydrated.push({ owner, params, requester, executable });
+      return sessionFixture({ id: 'session-1', state: 'idle' });
     },
   };
 
@@ -277,14 +294,137 @@ test('NativeHostDrainMonitor waits while sessions are active, retires on idle, w
     assert.equal(monitor.isArmed, true);
   }
 
-  // Once every live session is idle, monitor retires host cleanly, warms replacement, and disarms.
-  live = [sessionFixture({ state: 'idle' })];
+  // Once every live session is idle and resumable, monitor retires host cleanly, warms
+  // replacement, re-hydrates the idle standalone session, and disarms.
+  live = [
+    sessionFixture({
+      state: 'idle',
+      name: 'harness-neon',
+      model: 'gpt-5',
+      approvalMode: 'bypass',
+      effort: 'high',
+      requestedByPrincipalId: 'alice',
+      requestedByPrincipalGeneration: 2,
+      nativeSessionHasInput: true,
+    }),
+  ];
   await monitor.tick();
   assert.equal(refreshCalls, 1);
   assert.equal(lastAllowAllIdleRunners, true);
   assert.equal(warmCalls, 1);
   assert.equal(monitor.isArmed, false);
+  assert.equal(rehydrated.length, 1);
+  assert.deepEqual(rehydrated[0], {
+    owner: 'owner',
+    params: {
+      runner: 'codex',
+      cwd: '/tmp/project',
+      resumeSessionId: 'native-1',
+      mode: 'default',
+      model: 'gpt-5',
+      approvalMode: 'bypass',
+      effort: 'high',
+    },
+    requester: { principalId: 'alice', principalGeneration: 2 },
+    executable: '/usr/bin/codex',
+  });
   assert.ok(logs.some((line) => line.includes('Retired stale native host on idle')));
+  assert.ok(logs.some((line) => line.includes('Re-hydrated 1/1 idle session(s)')));
+});
+
+test('NativeHostDrainMonitor keeps worker-managed and non-resumable idle sessions and continues re-hydrating after one failure', async (t) => {
+  let live: NativeSessionInfo[] = [];
+  let refreshCalls = 0;
+  const createdIds: string[] = [];
+  const logs: Array<{ level: 'info' | 'warn'; message: string }> = [];
+
+  const client: NativeHostDrainClient = {
+    metadata: () => ({ hostUpdatePending: true }),
+    liveSessions: async () => live,
+    refreshStaleHost: async (policy) => {
+      refreshCalls += 1;
+      const kept = policy ? await policy(live) : new Map<string, string>();
+      if (kept.size > 0) return { refreshed: false, busy: [...kept.values()] };
+      return { refreshed: true, busy: [] };
+    },
+    warm: async () => {},
+    create: async (_owner, params) => {
+      if (params.resumeSessionId === 'native-fail') throw new Error('workspace missing');
+      createdIds.push(params.resumeSessionId ?? '');
+      return sessionFixture({ state: 'idle' });
+    },
+  };
+
+  const monitor = new NativeHostDrainMonitor(client, {
+    pollIntervalMs: 60_000,
+    onLog: (level, message) => logs.push({ level, message }),
+  });
+  t.after(() => monitor.dispose());
+  monitor.arm();
+
+  // Worker-managed and non-resumable sessions must NOT be retired automatically.
+  for (const blocked of [
+    sessionFixture({ id: 'worker-1', state: 'idle', workerManaged: true }),
+    sessionFixture({
+      id: 'no-resume',
+      state: 'idle',
+      capabilities: { ...sessionFixture().capabilities, resume: false },
+    }),
+    sessionFixture({ id: 'no-native-id', state: 'idle', nativeSessionId: '' }),
+    sessionFixture({ id: 'empty-codex', state: 'idle', nativeSessionHasInput: false }),
+    sessionFixture({
+      id: 'old-cli',
+      state: 'idle',
+      capabilities: {
+        ...sessionFixture().capabilities,
+        resumeUnavailableReason: 'upgrade CLI',
+      },
+    }),
+  ]) {
+    assert.ok(drainIdleKeepReason(blocked));
+    live = [blocked];
+    await monitor.tick();
+    assert.equal(refreshCalls, 0);
+    assert.equal(monitor.isArmed, true);
+  }
+
+  // Two resumable standalone sessions: one fails re-hydration, the second still re-hydrates.
+  const first = sessionFixture({ id: 's1', name: 'broken', nativeSessionId: 'native-fail' });
+  const second = sessionFixture({
+    id: 's2',
+    name: 'sparks',
+    nativeSessionId: 'native-ok',
+    profileId: 'prof-1',
+    accountContextId: 'acct-prof-1',
+  });
+  assert.equal(drainIdleKeepReason(first), undefined);
+  assert.equal(drainIdleKeepReason(second), undefined);
+  assert.deepEqual(buildDrainRehydrateLaunch(second).params, {
+    runner: 'codex',
+    cwd: '/tmp/project',
+    resumeSessionId: 'native-ok',
+    mode: 'default',
+    profileId: 'prof-1',
+    accountContextId: 'acct-prof-1',
+  });
+
+  live = [first, second];
+  await monitor.tick();
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(createdIds, ['native-ok']);
+  assert.equal(monitor.isArmed, false);
+  assert.ok(
+    logs.some(
+      (entry) =>
+        entry.level === 'warn' && entry.message.includes('Failed to re-hydrate idle session s1'),
+    ),
+  );
+  assert.ok(
+    logs.some(
+      (entry) =>
+        entry.level === 'info' && entry.message.includes('Re-hydrated 1/2 idle session(s)'),
+    ),
+  );
 });
 
 test('NativeHostDrainMonitor serializes concurrent ticks, disarms when host is current/absent, and stops on dispose', async () => {
@@ -307,6 +447,7 @@ test('NativeHostDrainMonitor serializes concurrent ticks, disarms when host is c
       return { refreshed: false, busy: [] };
     },
     warm: async () => {},
+    create: async () => sessionFixture({ state: 'idle' }),
   };
 
   const monitor = new NativeHostDrainMonitor(client, { pollIntervalMs: 60_000 });
@@ -347,6 +488,7 @@ test('NativeHostDrainMonitor disarms cleanly when liveSessions reports host unav
       throw new Error('should not be called');
     },
     warm: async () => {},
+    create: async () => sessionFixture({ state: 'idle' }),
   };
   const monitor = new NativeHostDrainMonitor(client, { pollIntervalMs: 60_000 });
   t.after(() => monitor.dispose());

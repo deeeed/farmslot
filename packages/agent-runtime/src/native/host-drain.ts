@@ -1,7 +1,9 @@
 import type {
   NativeConversationUpdate,
+  NativeSessionCreateParams,
   NativeSessionInfo,
   NativeSessionReadResult,
+  NativeSessionRequester,
 } from '@farmslot/protocol';
 import { isNativeReceiptActivelyQueued } from '@farmslot/protocol/native-session-models/queued-followups';
 
@@ -19,6 +21,12 @@ export interface NativeHostDrainClient {
     options?: { allowAllIdleRunners?: boolean },
   ): Promise<{ refreshed: boolean; busy: string[] }>;
   warm(): Promise<void>;
+  create(
+    owner: string,
+    params: NativeSessionCreateParams,
+    requester?: NativeSessionRequester,
+    executable?: string,
+  ): Promise<NativeSessionInfo>;
 }
 
 export interface NativeHostDrainMonitorOptions {
@@ -178,7 +186,83 @@ function hasActiveLiveSession(sessions: readonly NativeSessionInfo[]): boolean {
   );
 }
 
-const STOP_ALL_IDLE_POLICY = async (): Promise<ReadonlyMap<string, string>> => new Map();
+/**
+ * Decide whether an idle live session must block automatic drain-on-idle host retirement.
+ * Worker-managed sessions stay under gateway run-census control (`hostRelease`), and
+ * standalone sessions that cannot be resumed automatically keep the host so drain never
+ * drops an unresumable conversation.
+ */
+export function drainIdleKeepReason(session: NativeSessionInfo): string | undefined {
+  if (session.workerManaged) return 'worker session managed by gateway';
+  if (
+    !session.capabilities.resume ||
+    !session.nativeSessionId ||
+    Boolean(session.capabilities.resumeUnavailableReason) ||
+    session.nativeSessionHasInput === false
+  ) {
+    return 'session cannot be automatically resumed';
+  }
+  return undefined;
+}
+
+function createDrainRefreshPolicy(): {
+  policy: (sessions: NativeSessionInfo[]) => Promise<ReadonlyMap<string, string>>;
+  targets: () => NativeSessionInfo[];
+} {
+  let rehydrateTargets: NativeSessionInfo[] = [];
+  return {
+    policy: async (sessions) => {
+      const kept = new Map<string, string>();
+      const resumable: NativeSessionInfo[] = [];
+      for (const session of sessions) {
+        const reason = drainIdleKeepReason(session);
+        if (reason) kept.set(session.id, reason);
+        else resumable.push(session);
+      }
+      rehydrateTargets = kept.size === 0 ? resumable : [];
+      return kept;
+    },
+    targets: () => rehydrateTargets,
+  };
+}
+
+/** Build the resume launch parameters to re-hydrate a gracefully retired idle standalone session. */
+export function buildDrainRehydrateLaunch(session: NativeSessionInfo): {
+  params: NativeSessionCreateParams;
+  requester?: NativeSessionRequester;
+  executable?: string;
+} {
+  const params: NativeSessionCreateParams = {
+    runner: session.runner,
+    cwd: session.cwd,
+    resumeSessionId: session.nativeSessionId,
+    mode: session.mode,
+    ...(session.model !== undefined ? { model: session.model } : {}),
+    ...(session.approvalMode !== undefined ? { approvalMode: session.approvalMode } : {}),
+    ...(session.effort !== undefined ? { effort: session.effort } : {}),
+    ...(session.profileId !== undefined
+      ? {
+          profileId: session.profileId,
+          ...(session.accountContextId !== undefined
+            ? { accountContextId: session.accountContextId }
+            : {}),
+        }
+      : {}),
+    ...(session.resultSchema !== undefined ? { resultSchema: session.resultSchema } : {}),
+  };
+  const requester: NativeSessionRequester | undefined =
+    session.requestedByPrincipalId !== undefined
+      ? {
+          principalId: session.requestedByPrincipalId,
+          principalGeneration: session.requestedByPrincipalGeneration ?? 0,
+        }
+      : undefined;
+  return {
+    params,
+    requester,
+    ...(session.executable ? { executable: session.executable } : {}),
+  };
+}
 
 /**
  * Periodically checks a skewed native host and retires it cleanly once every live session is
@@ -281,20 +365,28 @@ export class NativeHostDrainMonitor {
         throw error;
       }
       if (hasActiveLiveSession(live)) return;
-      const { refreshed } = await this.client.refreshStaleHost(STOP_ALL_IDLE_POLICY, {
+      if (live.some((session) => drainIdleKeepReason(session) !== undefined)) return;
+      const drain = createDrainRefreshPolicy();
+      const { refreshed } = await this.client.refreshStaleHost(drain.policy, {
         allowAllIdleRunners: true,
       });
       if (!refreshed) {
         if (!this.hostStillSkewed()) this.disarm();
         return;
       }
+      const rehydrateTargets = drain.targets();
       this.disarm();
       this.log(
         'info',
-        '[native] Retired stale native host on idle; next launch starts the current runtime.',
+        rehydrateTargets.length > 0
+          ? `[native] Retired stale native host on idle; starting current runtime and re-hydrating ${rehydrateTargets.length} idle session(s).`
+          : '[native] Retired stale native host on idle; next launch starts the current runtime.',
       );
-      if (this.warmAfterRetire && !this.disposed) {
-        await this.warmReplacement();
+      if ((this.warmAfterRetire || rehydrateTargets.length > 0) && !this.disposed) {
+        const warmed = await this.warmReplacement();
+        if (warmed && rehydrateTargets.length > 0 && !this.disposed) {
+          await this.rehydrateSessions(rehydrateTargets);
+        }
       }
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
@@ -302,9 +394,10 @@ export class NativeHostDrainMonitor {
     }
   }
 
-  private async warmReplacement(): Promise<void> {
+  private async warmReplacement(): Promise<boolean> {
     try {
       await this.client.warm();
+      return true;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       if (isNativeHostUnavailableError(error)) {
@@ -312,11 +405,37 @@ export class NativeHostDrainMonitor {
           'warn',
           `[native] Retired stale host on idle; replacement not ready yet (next launch will start it): ${reason}`,
         );
-        return;
+        return false;
       }
       this.log(
         'warn',
         `[native] Retired stale host on idle; replacement warm check reported: ${reason}`,
+      );
+      return false;
+    }
+  }
+
+  private async rehydrateSessions(sessions: readonly NativeSessionInfo[]): Promise<void> {
+    let restored = 0;
+    for (const session of sessions) {
+      if (this.disposed) return;
+      try {
+        const { params, requester, executable } = buildDrainRehydrateLaunch(session);
+        await this.client.create(session.ownerPrincipalId, params, requester, executable);
+        restored += 1;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const label = session.name ? `${session.id} (${session.name})` : session.id;
+        this.log(
+          'warn',
+          `[native] Failed to re-hydrate idle session ${label} after host refresh: ${reason}`,
+        );
+      }
+    }
+    if (restored > 0) {
+      this.log(
+        'info',
+        `[native] Re-hydrated ${restored}/${sessions.length} idle session(s) on refreshed native host.`,
       );
     }
   }

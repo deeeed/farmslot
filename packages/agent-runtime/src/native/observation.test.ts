@@ -567,3 +567,63 @@ test('a source repaired while arming failed is armed without another event', asy
     syncBuiltinESMExports();
   }
 });
+
+test('a cleanly retired legacy host with completed cleanup is treated as host-absent rather than host-identity-invalid', async () => {
+  const fixture = setup();
+  const deadSup = spawnSync(process.execPath, ['-e', '']).pid;
+  const deadWorker = spawnSync(process.execPath, ['-e', '']).pid;
+  assert.ok(deadSup && !alive(deadSup));
+  assert.ok(deadWorker && !alive(deadWorker));
+  writeFileSync(
+    join(fixture.root, 'host.json'),
+    JSON.stringify({ pid: deadSup, socket: join(fixture.root, 'gone.sock') }),
+    { mode: 0o600 },
+  );
+  writeFileSync(join(fixture.root, 'worker.json'), JSON.stringify({ pid: deadWorker }), {
+    mode: 0o600,
+  });
+  writeFileSync(
+    join(fixture.root, 'cleanup.json'),
+    JSON.stringify({ hostPid: deadWorker, state: 'complete' }),
+    { mode: 0o600 },
+  );
+  try {
+    await fixture.source.start();
+    assert.equal(fixture.source.current().ready, true);
+
+    // An error cleanup or leftover lock is NOT a clean retirement and must still fail closed.
+    writeFileSync(
+      join(fixture.root, 'cleanup.json'),
+      JSON.stringify({ hostPid: deadWorker, state: 'complete', error: 'census timeout' }),
+      { mode: 0o600 },
+    );
+    await assert.rejects(fixture.source.start(), { reason: 'host-identity-invalid' });
+
+    writeFileSync(
+      join(fixture.root, 'cleanup.json'),
+      JSON.stringify({ hostPid: deadWorker, state: 'complete' }),
+      { mode: 0o600 },
+    );
+    mkdirSync(join(fixture.root, 'lock'), { mode: 0o700 });
+    await assert.rejects(fixture.source.start(), { reason: 'host-identity-invalid' });
+  } finally {
+    fixture.close();
+  }
+});
+
+test('a live supervisor without ready.json reports host-not-ready rather than host-identity-invalid', async () => {
+  const fixture = setup();
+  writeFileSync(
+    join(fixture.root, 'host.json'),
+    JSON.stringify({ pid: process.pid, socket: join(fixture.root, 'starting.sock') }),
+    { mode: 0o600 },
+  );
+  writeFileSync(join(fixture.root, 'worker.json'), JSON.stringify({ pid: process.pid }), {
+    mode: 0o600,
+  });
+  try {
+    await assert.rejects(fixture.source.start(), { reason: 'host-not-ready' });
+  } finally {
+    fixture.close();
+  }
+});

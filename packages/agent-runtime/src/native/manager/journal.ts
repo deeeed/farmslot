@@ -19,6 +19,7 @@ import type {
 } from '@farmslot/protocol';
 
 import type { NativeConversationJournal } from '../conversation.js';
+import { NATIVE_HOST_GRACEFUL_RETIRE_FILE } from '../host-runtime.js';
 import { journalProcesses, type ProcessJournalEntry } from '../process-tree.js';
 import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from '../storage.js';
 import type { NativeEventInput } from '../types.js';
@@ -180,6 +181,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
   const events: NativeSessionEvent[] = [];
   const workerHistory = new NativeWorkerHistory();
   const conversations = new Map<string, NativeConversationJournal>();
+  let gracefulHostStop = false;
   const lines = forEachJournalLineSync(path, (line) => {
     const entry = JSON.parse(line) as JournalEntry;
     if (entry.info || entry.processes !== undefined || entry.processesAdded) {
@@ -195,6 +197,8 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) events.push(entry.event);
+    if (entry.gracefulHostStop === true) gracefulHostStop = true;
+    else if (entry.info !== undefined || entry.event !== undefined) gracefulHostStop = false;
   });
   if (!lines) return undefined;
   if (!info || !context) throw new Error('Native journal has no durable session identity');
@@ -212,6 +216,7 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     events,
     pendingRequests,
     sending: false,
+    ...(gracefulHostStop ? { gracefulHostStop: true } : {}),
   };
   hydrateReplayedConversation(state, record);
   state.persisted.set(record, {
@@ -289,10 +294,48 @@ export function sessionRecord(state: ManagerState, owner: string, id: string): S
   return hydrateRecord(state, record);
 }
 
+function readGracefulRetireHostPid(state: Pick<ManagerState, 'root'>): number | undefined {
+  const marker = join(dirname(state.root), NATIVE_HOST_GRACEFUL_RETIRE_FILE);
+  if (!existsSync(marker)) return undefined;
+  try {
+    const parsed = readJson<{ hostPid?: unknown }>(marker);
+    return typeof parsed.hostPid === 'number' && Number.isSafeInteger(parsed.hostPid)
+      ? parsed.hostPid
+      : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT')
+      return undefined;
+    throw error;
+  } finally {
+    rmSync(marker, { force: true });
+  }
+}
+
+function isGracefulIdleHostRetirement(
+  record: SessionRecord,
+  retiredHostPid: number | undefined,
+): boolean {
+  if (record.info.state !== 'idle' || record.info.processStopped !== true) return false;
+  if (record.pendingRequests.size > 0) return false;
+  for (const command of record.commands.values()) {
+    if (
+      command.generation === record.info.generation &&
+      (command.queued || ['pending', 'unknown', 'accepted'].includes(command.state))
+    ) {
+      return false;
+    }
+  }
+  return (
+    record.gracefulHostStop === true ||
+    (retiredHostPid !== undefined && record.info.hostPid === retiredHostPid)
+  );
+}
+
 export function loadPersistedSessions(
   state: ManagerState,
   appendEvent: (record: SessionRecord, event: NativeEventInput) => void,
 ): void {
+  const retiredHostPid = readGracefulRetireHostPid(state);
   for (const name of readdirSync(state.root).filter((entry) => entry.endsWith('.journal'))) {
     const path = join(state.root, name);
     // A settled session's summary stands in for its journal until something reads it.
@@ -312,16 +355,25 @@ export function loadPersistedSessions(
     if (!record) continue;
     state.sessions.set(record.info.id, record);
     if (!['closed', 'failed'].includes(record.info.state)) {
-      record.info.state = 'failed';
-      record.info.recovery =
-        'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
-      for (const command of record.commands.values())
-        if (command.state === 'pending' && !command.queued) command.state = 'unknown';
-      appendEvent(record, {
-        type: 'session.closed',
-        status: 'failed',
-        text: record.info.recovery,
-      });
+      if (isGracefulIdleHostRetirement(record, retiredHostPid)) {
+        record.info.state = 'closed';
+        record.info.recovery = 'Native host refreshed while idle. Resume to continue this session.';
+        appendEvent(record, {
+          type: 'session.closed',
+          text: record.info.recovery,
+        });
+      } else {
+        record.info.state = 'failed';
+        record.info.recovery =
+          'Native host stopped. Verify the old process group is stopped, then explicitly resume the saved native identity.';
+        for (const command of record.commands.values())
+          if (command.state === 'pending' && !command.queued) command.state = 'unknown';
+        appendEvent(record, {
+          type: 'session.closed',
+          status: 'failed',
+          text: record.info.recovery,
+        });
+      }
     } else writeSummary(state, record, path);
   }
   // A summary whose journal is gone (archived, or removed by hand) is not kept.
