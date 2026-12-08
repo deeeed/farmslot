@@ -8,6 +8,7 @@ import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import { resolveSplitViewContextSelection } from '../split-view-context-model.js';
 import {
@@ -65,7 +66,9 @@ function renderNativeGridPane(
     data-pane-attention=${attention.kind}
   >
     <header class="native-pane-header">
-      <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}">${info.badge}</span>
+      <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}"
+        >${info.isCopilot ? nothing : renderChatGlyph(10)}${info.badge}</span
+      >
       <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
         <span class="native-pane-status-dot"></span>${info.statusLabel}
       </span>

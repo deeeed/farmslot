@@ -324,7 +324,10 @@ export const NativeConversationHeader = memo(function NativeConversationHeader({
       ) : (
         <View style={styles.launcherHeader}>
           <View style={styles.compactHeaderTop}>
-            <Text style={styles.heading}>Farmslot Chat</Text>
+            <View style={styles.sessionStateRow}>
+              <Ionicons name="chatbubble-outline" size={16} color={colors.statusOk} />
+              <Text style={styles.heading}>Chat</Text>
+            </View>
             {connected && hasInventoryError ? (
               <Pressable
                 testID="companion-native-refresh"

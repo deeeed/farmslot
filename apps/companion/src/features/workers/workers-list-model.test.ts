@@ -205,12 +205,13 @@ test('filter option builders and list key/type helpers match Sessions contract',
   assert.deepEqual(
     buildTransportFilterOptions('all', { all: 5, native: 2, tmux: 3 }).map((opt) => ({
       label: opt.label,
+      icon: opt.icon,
       testID: opt.testID,
     })),
     [
-      { label: 'All 5', testID: 'sessions-filter-all' },
-      { label: 'Chat 2', testID: 'sessions-filter-native' },
-      { label: 'Tmux 3', testID: 'sessions-filter-tmux' },
+      { label: 'All 5', icon: undefined, testID: 'sessions-filter-all' },
+      { label: 'Chat 2', icon: 'chatbubble-outline', testID: 'sessions-filter-native' },
+      { label: 'Tmux 3', icon: undefined, testID: 'sessions-filter-tmux' },
     ],
   );
   assert.deepEqual(

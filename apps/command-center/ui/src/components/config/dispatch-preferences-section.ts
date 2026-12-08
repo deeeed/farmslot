@@ -1,4 +1,4 @@
-import { html, LitElement } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -19,6 +19,7 @@ import {
   writePreferredDispatchTransport,
   writeShowAccountProfiles,
 } from '../../utils/ui-preferences-storage.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 
 interface TransportOption {
   readonly id: PreferredDispatchTransport;
@@ -29,8 +30,8 @@ interface TransportOption {
 const TRANSPORT_OPTIONS: readonly TransportOption[] = [
   {
     id: 'native',
-    label: 'Farmslot Chat',
-    description: 'Structured messages, tools, and approvals inside Farmslot.',
+    label: 'Chat',
+    description: 'Farmslot Chat: structured messages, tools, and approvals inside Farmslot.',
   },
   {
     id: 'tmux',
@@ -125,6 +126,9 @@ export class DispatchPreferencesSection extends LitElement {
           flex-shrink: 0;
         }
         dispatch-preferences-section .dp-segment-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
           border: 1px solid transparent;
           border-radius: 3px;
           background: transparent;
@@ -182,7 +186,7 @@ export class DispatchPreferencesSection extends LitElement {
                     title=${option.description}
                     @click=${() => this.selectTransport(option.id)}
                   >
-                    ${option.label}
+                    ${option.id === 'native' ? renderChatGlyph(12) : nothing}${option.label}
                   </button>
                 `,
               )}

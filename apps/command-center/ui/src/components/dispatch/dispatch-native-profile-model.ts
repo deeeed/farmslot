@@ -49,7 +49,7 @@ export function nativeDispatchProfileReason(
 ): string | null {
   const selection = input.selection;
   if (!input.catalogReady || !selection || selection.key !== dispatchNativeProfileKey(input))
-    return 'Checking Farmslot Chat worker profile choices.';
+    return 'Checking Chat worker profile choices.';
   if (!selection.ready) return 'Choose an available profile and refresh its login status.';
   if (
     selection.profile &&

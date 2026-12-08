@@ -1,8 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import type { TmuxWorkerNodeResult } from '@farmslot/protocol';
 
+import { colors } from '../../../lib/theme';
 import { tmuxWorkerNodeSummaryLabel } from '../../../lib/tmux-workers';
 import { workersScreenStyles as styles } from '../styles/workers-screen.styles';
 
@@ -22,7 +24,10 @@ export const NativeSectionHeader = React.memo(function NativeSectionHeader({
   return (
     <View style={styles.watchHeader}>
       <View style={styles.nativeHeaderText}>
-        <Text style={styles.watchTitle}>Farmslot Chat</Text>
+        <View style={styles.watchTitleRow}>
+          <Ionicons name="chatbubble-outline" size={14} color={colors.statusOk} />
+          <Text style={styles.watchTitle}>Chat</Text>
+        </View>
         <Text style={styles.watchHint}>
           {count === 0
             ? 'No active standalone Farmslot Chat conversations.'

@@ -58,7 +58,7 @@ export function buildSessionReadObservations(params: {
     reads.push({ observation: params.workersObservation, label: 'workers' });
   }
   if (params.transportFilter !== 'tmux' && params.hasNativeQuery) {
-    reads.push({ observation: params.nativeObservation, label: 'Farmslot Chat sessions' });
+    reads.push({ observation: params.nativeObservation, label: 'Chat sessions' });
   }
   return reads;
 }

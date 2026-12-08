@@ -39,7 +39,7 @@ export function nativeReadStatus(ctx: NativeReadStatusContext) {
     state === 'unsupported'
       ? 'Update the gateway to read history.'
       : denied
-        ? 'Farmslot Chat access denied'
+        ? 'Chat access denied'
         : state === 'unavailable'
           ? ctx.connected
             ? 'Unavailable · Retry'

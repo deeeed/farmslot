@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback } from 'react';
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
 
@@ -53,6 +54,7 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
           {entry.title}
         </Text>
         <View style={isRun ? styles.pinnedBadge : styles.nativeBadge}>
+          {isRun ? null : <Ionicons name="chatbubble-outline" size={9} color={colors.statusOk} />}
           <Text style={isRun ? styles.pinnedBadgeText : styles.nativeBadgeText}>
             {isRun ? 'run' : 'chat'}
           </Text>

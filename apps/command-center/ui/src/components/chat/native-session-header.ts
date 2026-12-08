@@ -180,7 +180,7 @@ function renderHeaderTargetControls(
         compact
         searchable
         mode="modal"
-        heading="Switch Farmslot Chat session"
+        heading="Switch Chat"
         description="Resume an existing session or start a new one."
         searchPlaceholder="Search sessions by runner, folder, or node…"
         activeFilter="active"

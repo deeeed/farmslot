@@ -476,9 +476,9 @@ export class DispatchWizard extends DispatchWizardState {
     this._nativeCatalogError = !readable
       ? ''
       : state.error
-        ? `Farmslot Chat worker choices unavailable: ${state.error.message}`
+        ? `Chat worker choices unavailable: ${state.error.message}`
         : state.status === 'unsupported'
-          ? 'Farmslot Chat worker choices are unavailable on this gateway.'
+          ? 'Chat worker choices are unavailable on this gateway.'
           : '';
     if (this._nativeCatalogReady && (!wasReady || result !== previous))
       this._nativeProfileRefreshVersion++;
@@ -531,8 +531,7 @@ export class DispatchWizard extends DispatchWizardState {
     );
     this._nativeCatalogChanged();
     if (!owner && gateway.connectionState === 'connected')
-      this._nativeCatalogError =
-        'Wait for a verified account before choosing a Farmslot Chat worker.';
+      this._nativeCatalogError = 'Wait for a verified account before choosing a Chat worker.';
     if (!owner || !refresh || gateway.connectionState !== 'connected') return;
     this._nativeCatalogReady = false;
     this._nativeWorkerRunners = [];
@@ -546,7 +545,7 @@ export class DispatchWizard extends DispatchWizardState {
         epoch === gateway.connectionEpoch &&
         owner === getResourceNativeOwnerId()
       )
-        this._nativeCatalogError = `Farmslot Chat worker choices unavailable: ${(error as Error).message}`;
+        this._nativeCatalogError = `Chat worker choices unavailable: ${(error as Error).message}`;
     }
   }
 
@@ -1551,12 +1550,12 @@ export class DispatchWizard extends DispatchWizardState {
         ? 'The selected runner requires Farmslot Chat transport.'
         : null) ??
       (this._transport === 'native' && !this._nativeWorkerRunners.includes(this._runner)
-        ? 'The selected runner does not support Farmslot Chat worker dispatch.'
+        ? 'The selected runner does not support Chat worker dispatch.'
         : null);
     const queueTemplateReason =
       transportReason ??
       (this._transport === 'native' && !this._nativeQueueRunners.includes(this._runner)
-        ? 'Farmslot Chat worker queueing is unavailable on this gateway.'
+        ? 'Chat worker queueing is unavailable on this gateway.'
         : null) ??
       templateReason ??
       (selectedNudgeIntent({
@@ -1584,7 +1583,7 @@ export class DispatchWizard extends DispatchWizardState {
       if (!this._nativeCatalogReady || !this._nativeWorkersCurrent()) return null;
       if (this.nativeCatalogQuery.requireReady() !== this._nativeCatalog)
         throw new Error(
-          'Farmslot Chat worker choices changed. Review the selected profile before dispatching.',
+          'Chat worker choices changed. Review the selected profile before dispatching.',
         );
     }
     if (

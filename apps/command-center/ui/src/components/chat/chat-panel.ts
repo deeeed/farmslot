@@ -364,7 +364,7 @@ export class ChatPanel extends LitElement {
     });
     if (!owns()) throw new Error('Co-Pilot account changed');
     if (!result.nativeSession)
-      throw new Error('The gateway did not return a Farmslot Chat Co-Pilot session');
+      throw new Error('The gateway did not return a Co-Pilot chat session');
     this.runtime = result.session;
     return result.nativeSession;
   };
@@ -825,7 +825,7 @@ export class ChatPanel extends LitElement {
                   data-badge="Chat"
                   data-badge-tone="ok"
                 >
-                  New Farmslot Chat session
+                  New Chat
                 </option>
                 <option value="run" data-subtitle="Open the Farmslot Chat dispatch workflow">
                   Start a run…
@@ -933,7 +933,7 @@ export class ChatPanel extends LitElement {
         ${this.targetChoice === 'copilot' &&
         gateway.authenticatedConnection &&
         !this.nativeCopilotSupported
-          ? html`Farmslot Chat Co-Pilot is waiting for the gateway update. Use
+          ? html`Co-Pilot is waiting for the gateway update. Use
               <a href="#terminal">Sessions</a> for existing sessions.`
           : this.error ||
             (this.targetChoice === 'copilot' ? readFailureText(this.runtimeQuery) : '') ||

@@ -74,6 +74,21 @@ function CopilotTerminalBanner({ notice }: { notice: CopilotTerminalNotice }) {
   );
 }
 
+function CopilotChatButton({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      testID="companion-copilot-native"
+      accessibilityRole="button"
+      disabled={disabled}
+      style={[styles.button, disabled && styles.buttonDisabled]}
+      onPress={onPress}
+    >
+      <Ionicons name="chatbubble-outline" size={15} color={colors.bgBase} />
+      <Text style={styles.buttonText}>Chat</Text>
+    </Pressable>
+  );
+}
+
 export function CopilotScreen({
   viewModel: vm,
   actions,
@@ -228,15 +243,7 @@ export function CopilotScreen({
       {vm.runtime?.terminalReason ? (
         <Text style={styles.hint}>{vm.runtime.terminalReason}</Text>
       ) : null}
-      <Pressable
-        testID="companion-copilot-native"
-        accessibilityRole="button"
-        disabled={!vm.connected}
-        style={[styles.button, !vm.connected && styles.buttonDisabled]}
-        onPress={openNative}
-      >
-        <Text style={styles.buttonText}>Farmslot Chat</Text>
-      </Pressable>
+      <CopilotChatButton disabled={!vm.connected} onPress={openNative} />
       {vm.error ? (
         <Pressable
           testID="companion-copilot-retry"

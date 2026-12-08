@@ -4,6 +4,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import { sourceObservationAge } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import {
   encodeWorkerTerminalRef,
@@ -225,7 +226,12 @@ function renderWorkerFilterRow(
             data-testid=${`sessions-transport-${transport}`}
             @click=${() => setTransportFilter(host, transport)}
           >
-            ${transportButtonLabel(transport, opts.showNative, opts.nativeCount, opts.tmuxCount)}
+            ${transport === 'native' ? renderChatGlyph(11) : nothing}${transportButtonLabel(
+              transport,
+              opts.showNative,
+              opts.nativeCount,
+              opts.tmuxCount,
+            )}
           </button>
         `,
       )}

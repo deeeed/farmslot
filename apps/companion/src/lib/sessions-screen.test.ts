@@ -448,7 +448,7 @@ test('buildSessionReadObservations merges active session observations into one l
       nativeObservation,
       hasNativeQuery: true,
     }).map((item) => item.label),
-    ['workers', 'Farmslot Chat sessions'],
+    ['workers', 'Chat sessions'],
   );
 
   assert.deepEqual(
@@ -468,7 +468,7 @@ test('buildSessionReadObservations merges active session observations into one l
       nativeObservation,
       hasNativeQuery: true,
     }).map((item) => item.label),
-    ['Farmslot Chat sessions'],
+    ['Chat sessions'],
   );
 
   assert.deepEqual(

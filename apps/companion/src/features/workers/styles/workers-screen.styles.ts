@@ -48,6 +48,7 @@ export const workersScreenStyles = StyleSheet.create({
   },
   nativeHeaderText: { flex: 1 },
   nativeHeaderActions: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
+  watchTitleRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
   watchTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 14 },
   watchHint: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
   watchCount: {

@@ -110,6 +110,7 @@ export function buildTransportFilterOptions(
     {
       value: 'native',
       label: showNativeCounts ? `Chat ${counts.native}` : 'Chat',
+      icon: 'chatbubble-outline',
       testID: 'sessions-filter-native',
     },
     {

@@ -67,7 +67,7 @@ test('new native sessions mount the shipped launcher and preserve the route/sess
   const rendered = Reflect.get(view, 'render').call(view);
   const renderedText = litText(rendered);
   assert.match(renderedText, /native-session-view/);
-  assert.match(renderedText, /Farmslot Chat/);
+  assert.match(renderedText, /<svg[\s\S]*Chat/);
   assert.match(renderedText, /CLI Terminal/);
   assert.doesNotMatch(renderedText, /Start terminal/);
   assert(litBindings(rendered, '.initialSessionId=').includes('native-existing'));

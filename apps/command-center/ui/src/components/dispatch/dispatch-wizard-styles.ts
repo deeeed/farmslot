@@ -209,6 +209,9 @@ export const dispatchWizardStyles = css`
   }
 
   .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 5px 12px;
     border-radius: 4px;
     border: 1px solid #2a2a44;

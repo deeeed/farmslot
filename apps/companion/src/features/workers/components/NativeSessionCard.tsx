@@ -1,9 +1,11 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback } from 'react';
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
 import { nativeSessionStateTone, nativeSessionTitle } from '../../../lib/sessions-screen';
+import { colors } from '../../../lib/theme';
 import { workerCardsStyles as styles } from '../styles/worker-cards.styles';
 
 import { SessionStatusBadge } from './SessionStatusBadge';
@@ -52,6 +54,7 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
           <Text style={styles.watchButtonText}>{watched ? '★' : '☆'}</Text>
         </Pressable>
         <View style={styles.nativeBadge}>
+          <Ionicons name="chatbubble-outline" size={9} color={colors.statusOk} />
           <Text style={styles.nativeBadgeText}>chat</Text>
         </View>
         <SessionStatusBadge label={session.state} tone={stateTone} />

@@ -241,6 +241,9 @@ export const splitViewWorkerStyles = css`
   }
 
   .worker-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     background: ${unsafeCSS(colors.bgCard)};
     color: ${unsafeCSS(colors.textSecondary)};
     border: 1px solid #1e1e36;
@@ -364,6 +367,7 @@ export const splitViewWorkerStyles = css`
   .session-kind-badge {
     display: inline-flex;
     align-items: center;
+    gap: 4px;
     padding: 2px 6px;
     border-radius: ${unsafeCSS(radii.sm)};
     border: 1px solid #2a2a44;

@@ -1,1 +1,1 @@
-- Replace ambiguous user-facing `"Native"` labels with `"Farmslot Chat"` (and compact `"Chat"` / `"chat"` pills and badges) across Sessions, Co-Pilot, Conversation headers, Settings Quick Asks, and live capture annotator copy.
+- Replace ambiguous user-facing `"Native"` chrome with compact `"Chat"` / `"chat"` labels and a monochrome `chatbubble-outline` glyph across Sessions filters/headers/badges, Co-Pilot, and Conversation headers, keeping `"Farmslot Chat"` in explanatory hints, empty states, and settings prose.
