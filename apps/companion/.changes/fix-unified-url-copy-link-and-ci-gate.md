@@ -1,0 +1,1 @@
+- Unify Companion's native markdown view URL parameter from `nativeFileMarkdown` to `nativeMarkdownView` to match Command Center UI and the shared protocol contract.
