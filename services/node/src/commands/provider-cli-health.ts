@@ -9,7 +9,7 @@ import { inspectProviderCli, poolProviderRoots } from '@farmslot/slot-config/pro
 import { resolveExecPoolDir } from './exec.js';
 
 let cached:
-  | { machine: string; source: string; at: number; health: ProviderCliHealth[] }
+  | { machine: string; file: string; source: string; at: number; health: ProviderCliHealth[] }
   | undefined;
 let inFlight: Promise<ProviderCliHealth[]> | undefined;
 
@@ -38,6 +38,40 @@ function retryReady(health: ProviderCliHealth): boolean {
   );
 }
 
+async function selectMachinePoolFile(
+  directory: string,
+  machine: string,
+): Promise<{ file: string; source: string } | undefined> {
+  let files: string[];
+  try {
+    files = await readdir(directory);
+  } catch (error) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+    return undefined; // A fresh node has no pool until a project is added.
+  }
+  const candidates = files.sort().filter((name) => !isIgnoredPoolFile(name));
+  const canonicalName = `${machine}.json`;
+  // Prefer canonical <machine>.json so auxiliary pools (e.g. canary-<machine>.json) never shadow it.
+  const ordered = candidates.includes(canonicalName)
+    ? [canonicalName, ...candidates.filter((name) => name !== canonicalName)]
+    : candidates;
+  for (const name of ordered) {
+    const file = path.join(directory, name);
+    const source = await readFile(file, 'utf8');
+    let pool: unknown;
+    try {
+      pool = JSON.parse(source);
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new Error(`Invalid pool JSON: ${file}`);
+      throw error;
+    }
+    if (pool && typeof pool === 'object' && 'machine' in pool && pool.machine === machine) {
+      return { file, source };
+    }
+  }
+  return undefined;
+}
+
 async function sample(
   machine: string,
   probe: typeof inspectProviderCli,
@@ -45,31 +79,13 @@ async function sample(
   let directory = '';
   try {
     directory = resolveExecPoolDir();
-    let files: string[];
-    try {
-      files = await readdir(directory);
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
-      files = []; // A fresh node has no pool until a project is added.
-    }
-    let selected: { file: string; source: string } | undefined;
-    for (const name of files.sort().filter((name) => !isIgnoredPoolFile(name))) {
-      const file = path.join(directory, name);
-      const source = await readFile(file, 'utf8');
-      let pool: unknown;
-      try {
-        pool = JSON.parse(source);
-      } catch (error) {
-        if (error instanceof SyntaxError) throw new Error(`Invalid pool JSON: ${file}`);
-        throw error;
-      }
-      if (pool && typeof pool === 'object' && 'machine' in pool && pool.machine === machine) {
-        selected = { file, source };
-        break;
-      }
-    }
+    const selected = await selectMachinePoolFile(directory, machine);
+    const selectedFile = selected?.file ?? '';
     const source = selected?.source ?? '';
-    const previous = cached?.machine === machine && cached.source === source ? cached : undefined;
+    const previous =
+      cached?.machine === machine && cached.file === selectedFile && cached.source === source
+        ? cached
+        : undefined;
     if (previous && Date.now() - previous.at < 60_000 && !previous.health.some(retryReady))
       return previous.health;
     const health: ProviderCliHealth[] = [];
@@ -96,7 +112,7 @@ async function sample(
         health.push(result);
       }
     }
-    cached = { machine, source, at: Date.now(), health };
+    cached = { machine, file: selectedFile, source, at: Date.now(), health };
     return health;
   } catch (error) {
     const health: ProviderCliHealth[] = [
@@ -111,7 +127,7 @@ async function sample(
         reason: error instanceof Error ? error.message : String(error),
       },
     ];
-    cached = { machine, source: '<failed>', at: Date.now(), health };
+    cached = { machine, file: '<failed>', source: '<failed>', at: Date.now(), health };
     return health;
   }
 }
