@@ -6,6 +6,14 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.95.0 - 2026-12-08
+
+- Add normalized `context.compacted` native session event (`NativeSessionCompactionEvent`), lifetime lane counters (`totalTurns`, `totalUserMessages`, `totalAssistantMessages`, `compactionCount`, `compactionTokensReclaimed`, `latestCompaction`) on `NativeSessionAnalyticsAccumulator` / `deriveNativeSessionAnalytics` / `formatNativeSessionAnalyticsDisplay` with `boundaryId` deduplication against `session.contextCompactions`, inline backward history loading (`loadEarlier` / `loadFromStart`) on `NativeConversationCache`, and `compaction` timeline entries with `formatCompactionDividerText`.
+- Add interactive work-graph mutation RPCs (`workGraph.upsertEdge`, `workGraph.reorderLane`, `workGraph.addNodesBatch`), endpoint-based `workGraph.removeEdge` params, `WORK_GRAPH_ERROR_CODES`, `published` edge `trigger: 'pr-opened'` + `EdgeEvidence.headBranch` + `isStackUnlockCondition`, `WorkGraph.pinned` / `defaultForProject`, and `WorkNode.pinnedSlotId` / `laneOrder` contracts.
+- Add `PriorFamilyProof` contract and optional `TaskProgressResult.priorFamilyProof` display hint for earlier PR/family acceptance proof when strict publish-gate inheritance does not apply.
+- Reject empty or whitespace-only `switch.value` and `switch.equals` during static recipe validation (`recipe.invalid_switch`) while keeping template values deferred until parameter resolution.
+- Register `#plan`, `#drops`, canonical route aliases (`sessions`, `clipboard`, `violations`), and missing URL query/state parameters (`session`, `nativeMarkdownView`, `slotChatMode`, `slowest`, `reviewSequence`, `reviewSequenceContext`, `drop`) in `@farmslot/protocol/surfaces/view-links`, and add `PRIVATE_VIEW_QUERY_PARAMETERS` plus `sanitizeShareableViewRoute` with OTA-skew fallback support.
+
 ## 0.94.0 - 2026-12-07
 
 - Export `isAutomaticApprovalResolution`, `isSettledNonDeniedApprovalResolution`, and `isRoutineTurnCompletedStatus` from `@farmslot/protocol/client-cache`, and fold automatic bypass approval resolutions inside the finished turn's `work` fold in `nativeTimelineRows` without inflating tool counts.

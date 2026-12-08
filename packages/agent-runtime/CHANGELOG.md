@@ -4,6 +4,12 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.53.0 - 2026-12-08
+
+- Emit normalized `context.compacted` native session events across Claude (`system:compact_boundary` auto and interactive `/compact`), Codex (`item/completed` for `contextCompaction`, excluded from generic tool calls), Pi (`auto_compaction_end` and `compaction` during and between turns), and confirmed worker compaction (`compactWorkerSession`).
+- Pass explicit `shell_environment_policy` config to native Codex read-only workspaces so tool shells retain non-secret workflow environment variables such as `FARMSLOT_SIGNAL_ATTEMPT_ID` even when a node configures `inherit = "core"`.
+- Isolate native runner `--version` probes in `os.tmpdir()` with `dirname(process.execPath)` prepended to `PATH` and launch `#!/usr/bin/env node` runner entrypoints directly with `process.execPath` so target repository `.nvmrc` / `.tool-versions` shims cannot break runner startup while keeping project `PATH` intact for tool shells.
+
 ## 0.52.0 - 2026-12-07
 
 - Allow strictly allowlisted per-session CLI routing environment overrides (`FARMSLOT_HOME`, `FARMSLOT_URL`) on native `ensure` requests so Co-Pilot launches target the local gateway without mutating gateway-wide `process.env`.

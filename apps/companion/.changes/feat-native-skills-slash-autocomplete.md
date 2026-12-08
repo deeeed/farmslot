@@ -1,1 +1,0 @@
-- Surface discovered skills and runner-advertised slash commands in the native conversation slash-command bar and route `/compact` natively when supported by the active runner.

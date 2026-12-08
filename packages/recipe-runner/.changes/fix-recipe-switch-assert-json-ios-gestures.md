@@ -1,2 +1,0 @@
-- Validate resolved `switch` nodes during `--plan` / preflight so `paramsSchema` defaults or parameters resolving to empty strings fail before execution.
-- Resolve `assert_json` and `assert_file` relative paths against `RECIPE_ARTIFACTS_DIR` before falling back to `projectRoot` (so a run-local artifact file takes precedence over a same-named checkout file), and accept contained absolute paths inside either root while preserving symlink/root containment.

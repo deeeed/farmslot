@@ -1,1 +1,0 @@
-- refactor(companion): decompose `use-native-conversation-controller.ts` (1,489 → 304 LOC) into focused streaming, draft persistence, attachment staging, interactive card receipt, action mutation, lifecycle, and pure helper/view-model modules under `apps/companion/src/features/native-conversation/` with behavioral parity and unit tests.

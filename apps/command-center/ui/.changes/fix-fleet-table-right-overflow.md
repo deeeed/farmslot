@@ -1,1 +1,0 @@
-- Contain Fleet List View slot tables inside a horizontal scroll wrapper with `min-width: 0` flex containment so rightmost row actions stay inside the machine group card on narrow viewports, and truncate copy-link header status text to a single ellipsized line with a hover tooltip.

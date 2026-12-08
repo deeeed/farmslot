@@ -1,1 +1,0 @@
-- Clarify in the skill review task step that the round is already started so reviewers do not re-run `mark start`.

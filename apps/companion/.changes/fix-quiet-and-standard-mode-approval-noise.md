@@ -1,1 +1,0 @@
-- Fold automatic bypass approvals, checklist plans, file-change summaries, and routine turn-completed banners in quiet and standard native chat modes while keeping denials, answers, proposals, and non-routine turn outcomes visible.

@@ -1,1 +1,0 @@
-- `fleetSlotParkedWork(slot)` returns `null` for disabled slots (`enabled: false` or `lifecycle: 'disabled'`) instead of `'Parked work unknown'` when `parkedWork` was intentionally not probed.

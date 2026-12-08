@@ -1,1 +1,0 @@
-- Surface custom native session names on Companion native session cards and headers and allow `native.session.rename` in native workspace access.

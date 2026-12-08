@@ -6,6 +6,19 @@ All notable changes to `@farmslot/command-center-ui` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.39.0 - 2026-12-08
+
+- Add a collapsible L1–L5 maturity guide table and quick level-up tutorial, rich level/capability tooltips, and inline efficiency context to the Farm Integration Maturity page (`#config/maturity`).
+- Add inline backward history loading (`Load earlier` / `Jump to start`) at the top of `#native` and compact timelines with `scrollHeight`-delta scroll preservation, render `context.compacted` events as subtle horizontal dividers, keep `"Read saved output"` strictly for mid-message omissions, and expose Lifetime lane stats inside the on-demand Session Inspector popover.
+- Open active Work Graphs directly on the Dependency Map canvas with an inline plan switcher and `All plans` toggle, upgrade DAG edges to collision-free semantic pill badges (`↳ Stack`, `🔀 Rebase`, `⏳ Merge`, `→ After`), and embed the collapsible `? How Plan & AFK work` workflow and edge cheat-sheet guide inside `#plan` (ADR-077 Phase 1).
+- Add a `Close all (N)` button and `Alt+Shift+W` keyboard shortcut in the Sessions split-view toolbar, prevent bare interactive tmux shells, idle hooks, and observability-degraded panes from raising false `Needs input` alerts, and show the specific truncated reason inline on alert chips with the full reason in the tooltip.
+- Carry global `projects` and `machines` filters across Command Center route navigations unless explicitly overridden, remember and restore each sidebar section's last-visited URL state (with re-click active-section reset), persist Backlog/Work Graph/Roadmap URL state inside `#plan` tabs, and persist `#fleet` search (`q`), `#drops` search (`q`), and `#finetune` tab (`tab`) via canonical URL parameters.
+- Progressive disclosure for single-engineer / single-node setups: hide redundant `Projects:`/`Machines:` global filter groups (returning an empty bar when both are trivial and no filters are active), hide single-machine review/terminal/PR machine selectors when there is only one matching machine, and auto-select the sole non-node principal in the pairing dialog while collapsing pairing authority options behind an expandable advanced section.
+- Progressively disclose worker node and multi-account runner profile pickers in Dispatch and New Session for single-engineer and single-node setups, remove empty read-feedback vertical gaps, move profile management (add/remove) into machine Config under Runner accounts, and add a scoped "Show multi-account runner profiles" Settings opt-in.
+- Keep the Command Center Co-Pilot overlay drawer open and non-blocking across screen navigation (transparent pass-through backdrop with no click-outside dismissal, automatic screen-context updates as routes and hash parameters change, and intentional close retained for `×`, `Esc`, `Cmd/Ctrl+J`, and full-screen `#copilot`).
+- Contain Fleet List View slot tables inside a horizontal scroll wrapper with `min-width: 0` flex containment so rightmost row actions stay inside the machine group card on narrow viewports, and truncate copy-link header status text to a single ellipsized line with a hover tooltip.
+- Render unassessed criteria on non-recipe follow-up runs as neutral `Not run` badges (reserving red `✕ Not proven` for failed/missing/weak verdicts or active publish gates), style calm `Not run` package status, and surface clickable read-only `Previously proven on <run> @ <sha> (N/M)` family proof notices in the acceptance panel.
+
 ## 0.38.0 - 2026-12-07
 
 - Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict DOMPurify `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy.

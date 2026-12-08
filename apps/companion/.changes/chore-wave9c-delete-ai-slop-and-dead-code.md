@@ -1,1 +1,0 @@
-- Remove orphaned `use-terminal-control-keys` and `useConnectedRefresh` modules and prune unused pure-JS/dev dependencies (`@gorhom/bottom-sheet`, `@types/mdast`) without touching native modules.

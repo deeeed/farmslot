@@ -1,1 +1,0 @@
-- Delegate duplicated formatters (`formatBytes`, `formatDuration`, `formatPreciseDuration`, `compareSemver`, `isVersionNewer`), native session UI models (artifacts, slash commands, display mode, streaming), recipe runner UI options, configuration reads, and unified diff parsing to shared `@farmslot/protocol` subpath exports.

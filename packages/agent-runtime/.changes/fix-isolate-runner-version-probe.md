@@ -1,1 +1,0 @@
-- Isolate native runner `--version` probes in `os.tmpdir()` with `dirname(process.execPath)` prepended to `PATH` and launch `#!/usr/bin/env node` runner entrypoints directly with `process.execPath` so target repository `.nvmrc` / `.tool-versions` shims cannot break runner startup while keeping project `PATH` intact for tool shells.
