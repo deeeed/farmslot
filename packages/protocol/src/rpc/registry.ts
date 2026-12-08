@@ -106,6 +106,7 @@ export const Methods = {
   WORK_GRAPH_ATTACH_RUN: 'workGraph.attachRun',
   WORK_GRAPH_GATE_RESOLVE: 'workGraph.gateResolve',
   WORK_GRAPH_SCHEDULER_TICK: 'workGraph.schedulerTick',
+  WORK_GRAPH_PROPOSE_STACK_SPLIT: 'workGraph.proposeStackSplit',
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',
@@ -449,7 +450,6 @@ export const Methods = {
   ASSESSMENT_TEST: 'assessment.test',
   ASSESSMENT_SUGGESTION_PREVIEW: 'assessment.suggestion.preview',
   ASSESSMENT_SUGGESTION_ANALYZE: 'assessment.suggestion.analyze',
-
   // Co-Pilot Chat
   OPERATOR_SNAPSHOT: 'operator.snapshot',
   CHAT_ARCHIVE: 'chat.archive',

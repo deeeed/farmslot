@@ -199,14 +199,16 @@ export interface MachineParkRestoreRefusal {
   at: string;
 }
 
-/** Actionable CI or PR review wakeup delta detected while a run is parked with 0 slots (ADR-075 Phase 2). */
-export type DetachedWatchDeltaKind = 'ci-failed' | 'review-feedback';
+/** Actionable CI, PR review, or stacked-PR wakeup delta detected while a run is parked with 0 slots (ADR-075/ADR-077). */
+export type DetachedWatchDeltaKind = 'ci-failed' | 'review-feedback' | 'restack' | 'retarget-base';
 
 export interface DetachedWatchDelta {
   kind: DetachedWatchDeltaKind;
   summary: string;
   detectedAt: string;
   details?: string;
+  /** Structured stacked-PR restack/retarget context when `kind` is `'restack'` or `'retarget-base'`. */
+  restackContext?: import('../work-graph.js').StackedRestackContext;
 }
 
 /** Reload strategy used to restore a parked worker (ADR-075 Phase 2). */

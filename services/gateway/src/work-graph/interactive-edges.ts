@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   isSchedulerAuthoritativeGraph,
-  isStackUnlockCondition,
+  isStackedPrEdge,
   WORK_GRAPH_ERROR_CODES,
   type WorkEdge,
   type WorkGraphProjection,
@@ -99,6 +99,7 @@ function buildUpsertedEdge(
     existing.fromNodeId !== spec.fromNodeId ||
     existing.toNodeId !== spec.toNodeId ||
     !isDeepStrictEqual(existing.condition, spec.condition);
+  const inheritBranchBase = spec.inheritBranchBase ?? existing?.inheritBranchBase;
   return {
     id:
       existing?.id ??
@@ -109,6 +110,7 @@ function buildUpsertedEdge(
     condition: structuredClone(spec.condition),
     blocks: spec.blocks ?? existing?.blocks ?? 'start',
     required: spec.required ?? existing?.required ?? true,
+    ...(inheritBranchBase !== undefined ? { inheritBranchBase } : {}),
     status: conditionChanged ? 'pending' : existing.status,
     ...(conditionChanged || !existing?.evidence ? {} : { evidence: { ...existing.evidence } }),
     unlock: spec.unlock ?? existing?.unlock ?? { kind: 'enqueue' },
@@ -143,7 +145,7 @@ export async function upsertWorkGraphEdgeInteractive(
     assertValidEdgeCondition(spec.condition, fromNode);
     const existingIndex = findMatchingEdgeIndex(snapshot.edges, spec);
     const existing = existingIndex >= 0 ? snapshot.edges[existingIndex] : undefined;
-    if (isStackUnlockCondition(spec.condition)) {
+    if (isStackedPrEdge(spec)) {
       assertStackEdge(snapshot, fromNode, toNode, backlogProject, existing?.id);
     }
     const nextEdge = buildUpsertedEdge(runtime, snapshot.graph.id, spec, existing);
@@ -154,10 +156,10 @@ export async function upsertWorkGraphEdgeInteractive(
     // Fail closed before mutating snapshot or persisting anything.
     assertNoCycle({ nodes: snapshot.nodes, edges: candidateEdges });
     snapshot.edges = candidateEdges;
-    if (existing && isStackUnlockCondition(existing.condition)) {
+    if (existing && isStackedPrEdge(existing)) {
       clearOrphanedStackBase(snapshot, existing.toNodeId, existing.fromNodeId);
     }
-    if (isStackUnlockCondition(nextEdge.condition)) {
+    if (isStackedPrEdge(nextEdge)) {
       toNode.upstreamBaseNodeIds = [fromNode.id];
     }
     snapshot.graph.updatedAt = new Date().toISOString();
@@ -207,7 +209,7 @@ export async function removeWorkGraphEdgeInteractive(
       );
     }
     const [removed] = snapshot.edges.splice(edgeIndex, 1);
-    if (removed && isStackUnlockCondition(removed.condition)) {
+    if (removed && isStackedPrEdge(removed)) {
       clearOrphanedStackBase(snapshot, removed.toNodeId, removed.fromNodeId);
     }
     snapshot.graph.updatedAt = new Date().toISOString();

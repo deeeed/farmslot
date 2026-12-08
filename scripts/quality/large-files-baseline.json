@@ -215,7 +215,7 @@
     "docs/adr/051-principal-and-credential-model.md": 1965,
     "docs/adr/062-recorded-run-evidence.md": 1318,
     "docs/plans/principal-core-implementation-spec.md": 1419,
-    "docs/reference/cli-protocol-method-matrix.json": 1738,
+    "docs/reference/cli-protocol-method-matrix.json": 1742,
     "docs/reference/loc-history.json": 1571,
     "docs/reference/offline-client-store-baseline.json": 2024,
     "docs/reference/recipe-cli.md": 1003,
