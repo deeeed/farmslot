@@ -239,7 +239,6 @@ export function sendCopilotOverlayQuickAsk(
 }
 
 export function openQuickAsksSettings(host: AppShellHost): void {
-  host.copilotOverlayOpen = false;
   navigateHash('#config/settings?section=quick-asks');
   applyShellHash(host);
 }

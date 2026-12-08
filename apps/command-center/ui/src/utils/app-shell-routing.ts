@@ -197,6 +197,13 @@ function resolveDirectFarmRoute(
     ? (hash as ShellRoute)
     : 'fleet';
   let replaceHash = initialReplaceHash;
+
+  // Deep links to Setup while a gateway is connected land on the fleet instead.
+  if (route === 'onboarding' && connection === 'connected') {
+    route = 'fleet';
+    replaceHash = '#fleet';
+  }
+
   const closeCopilotOverlay =
     devCaptureMode ||
     !shouldShowCopilotOverlayTrigger({
@@ -205,12 +212,6 @@ function resolveDirectFarmRoute(
       devCaptureMode,
       copilotOverlayEnabled: featureFlags.copilotOverlay,
     });
-
-  // Deep links to Setup while a gateway is connected land on the fleet instead.
-  if (route === 'onboarding' && connection === 'connected') {
-    route = 'fleet';
-    replaceHash = '#fleet';
-  }
 
   return {
     route,
@@ -247,7 +248,7 @@ export function resolveShellHashState(input: ResolveShellHashInput): ParsedShell
     terminalLaunchParam:
       hash === 'terminal' && selection.get('view') === 'new' ? selection.toString() : '',
     devCaptureMode,
-    ...(devCaptureMode ? { closeCopilotOverlay: true } : {}),
+    ...(devCaptureMode || !featureFlags.copilotOverlay ? { closeCopilotOverlay: true } : {}),
     ...(replaceHash ? { replaceHash } : {}),
   };
 
