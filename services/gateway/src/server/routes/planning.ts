@@ -45,6 +45,7 @@ import {
   type WorkGraphCreateParams,
   type WorkGraphGateResolveParams,
   type WorkGraphPauseParams,
+  type WorkGraphProposeStackSplitParams,
   type WorkGraphRemoveEdgeParams,
   type WorkGraphRemoveNodeParams,
   type WorkGraphReorderLaneParams,
@@ -105,6 +106,7 @@ import {
   workGraphCreate,
   workGraphGateResolve,
   workGraphPause,
+  workGraphProposeStackSplit,
   workGraphRemoveEdge,
   workGraphRemoveNode,
   workGraphReorderLane,
@@ -189,6 +191,8 @@ export const planningRoutes: DomainRouteTable = {
   [Methods.WORK_GRAPH_GATE_RESOLVE]: (p) => workGraphGateResolve(p as WorkGraphGateResolveParams),
   [Methods.WORK_GRAPH_SCHEDULER_TICK]: (p) =>
     workGraphSchedulerTick((p ?? {}) as WorkGraphSchedulerTickParams),
+  [Methods.WORK_GRAPH_PROPOSE_STACK_SPLIT]: (p) =>
+    workGraphProposeStackSplit(p as WorkGraphProposeStackSplitParams),
 
   // Roadmap
   [Methods.ROADMAP_LIST]: (p) => roadmapList((p ?? {}) as RoadmapListParams),

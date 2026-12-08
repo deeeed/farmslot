@@ -1,6 +1,7 @@
 import {
   type EdgeCondition,
-  isStackUnlockCondition,
+  isStackedPrEdge,
+  type NodeFailurePolicy,
   WORK_GRAPH_ERROR_CODES,
   type WorkEdge,
   type WorkGraphSnapshot,
@@ -103,7 +104,7 @@ export function stackUpstreamId(
       edge.id !== ignoreEdgeId &&
       edge.toNodeId === node.id &&
       edge.fromNodeId === upstreamId &&
-      isStackUnlockCondition(edge.condition),
+      isStackedPrEdge(edge),
   );
   return optedIn ? upstreamId : undefined;
 }
@@ -129,4 +130,62 @@ export function assertStackEdge(
       `Work node ${toNode.id} already stacks on ${existing}; a branch has exactly one base`,
     );
   }
+}
+
+export function effectiveFailurePolicy(
+  snapshot: WorkGraphSnapshot,
+  node: WorkNode,
+): NodeFailurePolicy {
+  return node.onFailure ?? snapshot.graph.defaultFailurePolicy ?? 'halt';
+}
+
+export interface IsolatedSkipReason {
+  rootFailedNodeId: string;
+  policy: Exclude<NodeFailurePolicy, 'halt'>;
+  edgeId: string;
+}
+
+/**
+ * Walk forward from every failed node whose effective failure policy is
+ * `'isolate'` or `'skip-dependents'` along required outbound edges, collecting
+ * all direct and transitive downstream dependents to skip cleanly without
+ * halting independent sibling branches (ADR-075).
+ */
+export function computeIsolatedDownstreamSkips(
+  snapshot: WorkGraphSnapshot,
+): Map<string, IsolatedSkipReason> {
+  const skipped = new Map<string, IsolatedSkipReason>();
+  const queue: Array<{
+    nodeId: string;
+    rootFailedNodeId: string;
+    policy: Exclude<NodeFailurePolicy, 'halt'>;
+  }> = [];
+
+  for (const node of snapshot.nodes) {
+    if (node.status !== 'failed') continue;
+    const policy = effectiveFailurePolicy(snapshot, node);
+    if (policy === 'halt') continue;
+    queue.push({ nodeId: node.id, rootFailedNodeId: node.id, policy });
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const edge of snapshot.edges) {
+      if (edge.fromNodeId !== current.nodeId || !edge.required) continue;
+      if (skipped.has(edge.toNodeId)) continue;
+      const target = snapshot.nodes.find((candidate) => candidate.id === edge.toNodeId);
+      if (!target || target.status === 'failed') continue;
+      skipped.set(edge.toNodeId, {
+        rootFailedNodeId: current.rootFailedNodeId,
+        policy: current.policy,
+        edgeId: edge.id,
+      });
+      queue.push({
+        nodeId: edge.toNodeId,
+        rootFailedNodeId: current.rootFailedNodeId,
+        policy: current.policy,
+      });
+    }
+  }
+  return skipped;
 }

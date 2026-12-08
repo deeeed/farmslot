@@ -1,17 +1,9 @@
 /**
- * Detached CI / PR watch for parked `ci-watching` runs (ADR-075 Phase 2).
+ * Detached CI / PR watch for parked `ci-watching` runs (ADR-075 Phase 2 / ADR-077 Phase 3).
  *
- * When a `ci-watching` run parks in `free-slot` mode, it releases 100% of its
- * physical slot resources and hands PR/CI polling to this lightweight
- * gateway-side watcher:
- *
- * - On CI green / merged (and no actionable review feedback): settles the run
- *   cleanly to `done` (or `needs-decision` when a final operator gate is
- *   configured) with zero slot re-acquisition.
- * - On CI failure or actionable review feedback: records `detachedWatchDelta`,
- *   clears `detachedCiWatch`, and enqueues a high-priority `restore` entry so
- *   the next free compatible slot reloads the run with the failure delta.
- * - Zero-cost no-op when no runs have `detachedCiWatch === true`.
+ * Releases 100% of physical slot resources while polling PR/CI status: settles on green/merged,
+ * enqueues high-priority restore on failure/review feedback, and notifies stacked downstream
+ * work-graph children when a watched parent PR pushes a new head SHA or merges.
  */
 import {
   type DetachedWatchDelta,
@@ -28,11 +20,34 @@ import { getAllRuns, getRun, persistRunNow, updateRun, updateRunStep } from '../
 
 import { getMachineParkingMethodPort } from './method-ports.js';
 
+export interface DetachedCiPrMeta {
+  prNumber?: number;
+  headBranch?: string;
+  headSha?: string;
+  mergeSha?: string;
+}
+
 export type DetachedCiStatus =
-  | { state: 'pending'; summary?: string }
-  | { state: 'passed'; summary?: string; prMerged?: boolean }
-  | { state: 'ci-failed'; summary: string; details?: string; failedChecks?: string[] }
-  | { state: 'review-feedback'; summary: string; details?: string };
+  | ({ state: 'pending'; summary?: string } & DetachedCiPrMeta)
+  | ({ state: 'passed'; summary?: string; prMerged?: boolean } & DetachedCiPrMeta)
+  | ({
+      state: 'ci-failed';
+      summary: string;
+      details?: string;
+      failedChecks?: string[];
+    } & DetachedCiPrMeta)
+  | ({ state: 'review-feedback'; summary: string; details?: string } & DetachedCiPrMeta);
+
+export interface DetachedParentPrObservation {
+  run: Run;
+  project: string;
+  prNumber: number;
+  headBranch?: string;
+  headSha?: string;
+  previousHeadSha?: string;
+  merged: boolean;
+  mergeSha?: string;
+}
 
 export interface DetachedCiWatchTarget {
   runId: string;
@@ -65,12 +80,10 @@ export interface DetachedCiWatchDependencies {
     label?: string;
   }): Promise<{ id: string }> | { id: string };
   fetchStatus: DetachedCiFetcher;
-  /**
-   * When true, a green CI pass transitions the parked run to `needs-decision`
-   * instead of `done` (still with zero slot re-acquisition). Defaults to
-   * checking whether the run already holds an unresolved decision.
-   */
+  /** When true, green CI transitions to `needs-decision` instead of `done`. */
   requiresFinalOperatorGate?(run: Run): boolean;
+  /** Invoked when a watched PR merges or pushes a new head SHA for stacked child restack. */
+  onParentPrObserved?(observation: DetachedParentPrObservation): Promise<void> | void;
   now(): string;
 }
 
@@ -107,12 +120,18 @@ export function isDetachedCiWatchRun(run: Run): boolean {
 
 /** Map gateway `PRStatus` into the detached watcher's compact verdict. */
 export function classifyPrStatusForDetachedWatch(pr: PRStatus): DetachedCiStatus {
+  const meta: DetachedCiPrMeta = {
+    prNumber: pr.pr,
+    ...(pr.headRef ? { headBranch: pr.headRef } : {}),
+    ...(pr.headSha ? { headSha: pr.headSha } : {}),
+  };
   const state = pr.prState?.toUpperCase();
   if (pr.merged || state === 'MERGED') {
-    return { state: 'passed', prMerged: true, summary: `PR #${pr.pr} merged` };
+    return { ...meta, state: 'passed', prMerged: true, summary: `PR #${pr.pr} merged` };
   }
   if (state === 'CLOSED') {
     return {
+      ...meta,
       state: 'ci-failed',
       summary: `PR #${pr.pr} was closed before CI completed`,
     };
@@ -132,6 +151,7 @@ export function classifyPrStatusForDetachedWatch(pr: PRStatus): DetachedCiStatus
       .slice(0, 12)
       .join('\n');
     return {
+      ...meta,
       state: 'ci-failed',
       summary: `CI failed: ${names.slice(0, 5).join(', ') || 'check failure'}`,
       failedChecks: names,
@@ -152,6 +172,7 @@ export function classifyPrStatusForDetachedWatch(pr: PRStatus): DetachedCiStatus
         ? `${actionableComments.length} actionable PR review comment${actionableComments.length === 1 ? '' : 's'} detected`
         : 'PR reviewer requested changes';
     return {
+      ...meta,
       state: 'review-feedback',
       summary,
       ...(details ? { details } : {}),
@@ -162,9 +183,10 @@ export function classifyPrStatusForDetachedWatch(pr: PRStatus): DetachedCiStatus
     pr.checks.some((check) => check.status === 'pending') ||
     (pr.checks.length === 0 && !pr.allPassed);
   if (hasPending) {
-    return { state: 'pending', summary: 'CI checks still running' };
+    return { ...meta, state: 'pending', summary: 'CI checks still running' };
   }
   return {
+    ...meta,
     state: 'passed',
     summary: `All ${pr.checks.length || pr.checkSummary.passed} CI check(s) passed`,
   };
@@ -198,6 +220,19 @@ function defaultDetachedCiWatchDeps(): DetachedCiWatchDependencies {
       const { enqueueRestore } = await import('../backlog/dispatch-queue.js');
       return enqueueRestore(params);
     },
+    onParentPrObserved: async (observation) => {
+      const { reconcileStackedChildrenForParentPr } = await import('../work-graph/store.js');
+      await reconcileStackedChildrenForParentPr({
+        parentRunId: observation.run.id,
+        project: observation.project,
+        prNumber: observation.prNumber,
+        headBranch: observation.headBranch,
+        headSha: observation.headSha,
+        previousHeadSha: observation.previousHeadSha,
+        merged: observation.merged,
+        mergeSha: observation.mergeSha,
+      });
+    },
     fetchStatus: defaultFetchDetachedCiStatus,
     now: () => new Date().toISOString(),
   };
@@ -224,6 +259,38 @@ function targetForRun(run: Run): DetachedCiWatchTarget {
   };
 }
 
+async function notifyParentPrObserved(
+  deps: DetachedCiWatchDependencies,
+  run: Run,
+  target: DetachedCiWatchTarget,
+  verdict: DetachedCiStatus,
+): Promise<void> {
+  if (!deps.onParentPrObserved) return;
+  const prNumber = verdict.prNumber ?? target.prNumber;
+  if (!prNumber || prNumber <= 0) return;
+  const merged = verdict.state === 'passed' && verdict.prMerged === true;
+  const headAdvanced = Boolean(verdict.headSha && verdict.headSha !== target.headSha);
+  if (!merged && !headAdvanced) return;
+  try {
+    await deps.onParentPrObserved({
+      run,
+      project: run.project,
+      prNumber,
+      headBranch: verdict.headBranch ?? target.branch ?? undefined,
+      headSha: verdict.headSha,
+      previousHeadSha: target.headSha ?? undefined,
+      merged,
+      mergeSha: verdict.mergeSha,
+    });
+  } catch (error) {
+    console.warn(
+      `[detached-ci-watch] stacked-PR restack hook failed for run ${run.id.slice(0, 8)}: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
 /**
  * Poll every currently parked `detachedCiWatch` run once.
  * Immediately returns a zero-cost no-op when no runs are detached-watching.
@@ -244,23 +311,21 @@ export async function pollDetachedCiWatchOnce(
   for (const candidate of candidates) {
     const fresh = deps.getRun(candidate.id);
     if (!fresh || !isDetachedCiWatchRun(fresh)) continue;
+    const target = targetForRun(fresh);
     let verdict: DetachedCiStatus;
     try {
-      verdict = await deps.fetchStatus(targetForRun(fresh), fresh);
+      verdict = await deps.fetchStatus(target, fresh);
     } catch (error) {
       errors += 1;
       console.warn(
-        `[detached-ci-watch] poll failed for run ${fresh.id.slice(0, 8)}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        `[detached-ci-watch] poll failed for run ${fresh.id.slice(0, 8)}: ${error instanceof Error ? error.message : String(error)}`,
       );
       continue;
     }
-
     // Re-check run state after async fetch so a concurrent cancel/restore wins.
     const latest = deps.getRun(fresh.id);
     if (!latest || !isDetachedCiWatchRun(latest)) continue;
-
+    await notifyParentPrObserved(deps, latest, target, verdict);
     if (verdict.state === 'pending') {
       pending += 1;
       continue;

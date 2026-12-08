@@ -1,0 +1,1 @@
+- Document `workGraph.proposeStackSplit` in the generated gateway API reference.

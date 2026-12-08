@@ -26,6 +26,7 @@ import {
   type RunCreateParams,
   type SafetyTier,
   type SlotStatus,
+  type StackedRestackContext,
   validateSourceSelections,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
@@ -101,6 +102,7 @@ import {
 } from '../security/work-originator.js';
 
 import { isPinnedPRExecution, preparePRQueueAdmission } from './pr-admission.js';
+import { mergePendingRestoreFields } from './restore-queue-helpers.js';
 import { migrateQueuedReviewQa } from './review-qa-migration.js';
 
 export interface PendingBacklogDispatchRefusal {
@@ -911,14 +913,11 @@ export interface EnqueueRestoreParams {
   priority?: number;
   label?: string;
   pendingDecisionResolution?: QueuePendingDecisionResolution;
+  restackContext?: StackedRestackContext;
   autoDispatch?: boolean;
 }
 
-/**
- * Idempotently enqueue a deferred `restore` item into the dispatch queue's
- * high-priority `restore` lane (ADR-075). Deduplicates any active (`queued` or
- * `dispatching`) restore already queued for `params.runId`.
- */
+/** Idempotently enqueue a deferred `restore` item into the high-priority `restore` lane (ADR-075). */
 export function enqueueRestore(
   params: EnqueueRestoreParams,
   originator: WorkOriginator = { kind: 'system' },
@@ -930,18 +929,9 @@ export function enqueueRestore(
       item.status !== 'cancelled' && isRestoreQueueItem(item) && item.restoreRunId === runId,
   );
   if (existing) {
-    let changed = false;
-    if (params.pendingDecisionResolution && !existing.pendingDecisionResolution) {
-      existing.pendingDecisionResolution = structuredClone(params.pendingDecisionResolution);
-      existing.restoreTrigger = params.trigger;
-      setQueueOriginator(existing, originator);
-      changed = true;
-    }
-    if (params.priority !== undefined && params.priority < existing.priority) {
-      existing.priority = params.priority;
-      changed = true;
-    }
-    if (changed) {
+    const merged = mergePendingRestoreFields(existing, params);
+    if (merged.reoriginated) setQueueOriginator(existing, originator);
+    if (merged.changed) {
       schedulePersist('enqueue-restore-update');
       broadcastQueue();
     }
@@ -960,6 +950,7 @@ export function enqueueRestore(
     ...(params.pendingDecisionResolution
       ? { pendingDecisionResolution: structuredClone(params.pendingDecisionResolution) }
       : {}),
+    ...(params.restackContext ? { restackContext: structuredClone(params.restackContext) } : {}),
     label: params.label ?? `Restore ${run?.ticketOrPr ?? runId.slice(0, 8)} (${params.trigger})`,
     flowType: run?.flowType ?? 'dev',
     project: params.project,

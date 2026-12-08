@@ -412,6 +412,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.get`                         | operator             |                                                                                    |
 | `workGraph.list`                        | operator             |                                                                                    |
 | `workGraph.pause`                       | admin                |                                                                                    |
+| `workGraph.proposeStackSplit`           | admin                |                                                                                    |
 | `workGraph.removeEdge`                  | admin                |                                                                                    |
 | `workGraph.removeNode`                  | admin                |                                                                                    |
 | `workGraph.reorderLane`                 | admin                |                                                                                    |
