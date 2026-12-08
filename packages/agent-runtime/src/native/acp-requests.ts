@@ -1,7 +1,104 @@
-import type { NativeSessionResponse } from '@farmslot/protocol';
+import type { NativeSessionResponse, NativeToolDiff } from '@farmslot/protocol';
+import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
 
 import { type AcpObject, acpObject, acpString } from './acp-rpc.js';
 import type { NativeEventInput } from './types.js';
+
+export interface AcpRequestProvenance {
+  toolCallId?: string;
+  subagentId?: string;
+}
+
+/** Resolve foreign subagent provenance for an ACP client request (excluding `nativeSessionId`). */
+export function resolveAcpRequestProvenance(
+  method: string,
+  params: AcpObject,
+  nativeSessionId: string,
+): AcpRequestProvenance {
+  const rawToolCallId =
+    method === 'session/request_permission' ? acpObject(params.toolCall).toolCallId : undefined;
+  const toolCallId = typeof rawToolCallId === 'string' && rawToolCallId ? rawToolCallId : undefined;
+  const subagentId = nativeSubagentIdFromToolCallId(toolCallId, nativeSessionId);
+  return { toolCallId, subagentId };
+}
+
+/** Strip any runner-sent `subagentId` and attach adapter-resolved provenance (`null` for parent). */
+export function withAcpProvenanceData(
+  base: Record<string, unknown> | undefined,
+  provenance: AcpRequestProvenance,
+): Record<string, unknown> {
+  const { subagentId: _rawSubagentId, ...sanitized } = base ?? {};
+  return {
+    ...sanitized,
+    ...(provenance.toolCallId ? { toolCallId: provenance.toolCallId } : {}),
+    subagentId: provenance.subagentId ?? null,
+  };
+}
+
+/** Build the journaled automatic `approval.resolved` event for ACP bypass/worker-launch grants. */
+export function buildAcpAutoApprovalEvent(
+  messageId: string | number,
+  request: AcpPendingRequest,
+  workerApproval: boolean,
+  provenance: AcpRequestProvenance,
+): NativeEventInput {
+  const nativeId = `${typeof messageId}:${messageId}`;
+  return {
+    type: 'approval.resolved',
+    nativeId,
+    request: { ...request.event.request!, id: nativeId },
+    data: withAcpProvenanceData(
+      {
+        decision: 'approve',
+        automatic: true,
+        ...(workerApproval ? { policy: 'worker-launch' } : { approvalMode: 'bypass' }),
+      },
+      provenance,
+    ),
+  };
+}
+
+/** Keep standard file edits in the shared tool contract; renderers never decode ACP. */
+export function acpToolDiffs(content: unknown): NativeToolDiff[] | undefined {
+  if (content === undefined) return undefined;
+  if (!Array.isArray(content)) throw new Error('Invalid ACP tool content');
+  const diffs: NativeToolDiff[] = [];
+  for (const item of content) {
+    const block = acpObject(item);
+    if (block.type !== 'diff') continue;
+    if (block.oldText !== undefined && block.oldText !== null && typeof block.oldText !== 'string')
+      throw new Error('Invalid ACP previous file text');
+    diffs.push({
+      path: acpString(block.path),
+      oldText: block.oldText ?? null,
+      newText: acpString(block.newText),
+    });
+  }
+  return diffs.length ? diffs : undefined;
+}
+
+/** Build tool event `data` stripping inline diff text and spoofed runner `subagentId`. */
+export function buildAcpToolDetails(
+  update: AcpObject,
+  blocks: AcpObject[] | undefined,
+  diffs: NativeToolDiff[] | undefined,
+  subagentId: string | undefined,
+): Record<string, unknown> {
+  const baseDetails = diffs
+    ? {
+        ...update,
+        // Old/new text is stored once in tool.diffs; retain other provider metadata.
+        content: blocks?.map((block) => {
+          if (block.type !== 'diff') return block;
+          const { oldText: _old, newText: _new, ...metadata } = block;
+          return metadata;
+        }),
+      }
+    : update;
+  // Strip any raw runner-sent `subagentId` and record adapter-resolved provenance (`null` for parent).
+  const { subagentId: _rawToolSubagentId, ...sanitizedDetails } = baseDetails;
+  return { ...sanitizedDetails, subagentId: subagentId ?? null };
+}
 
 export interface AcpPendingRequest {
   event: NativeEventInput;
@@ -168,8 +265,10 @@ export function emitAcpToolOutputDelta(
   id: string,
   output: unknown,
   publish: (event: NativeEventInput) => void,
+  subagentId?: string,
 ): void {
   const state = toolPartialState.get(id) ?? {};
+  const data = { subagentId: subagentId ?? null };
   if (
     isAcpRecord(output) &&
     (typeof output.stdout === 'string' || typeof output.stderr === 'string')
@@ -179,7 +278,7 @@ export function emitAcpToolOutputDelta(
       if (typeof value !== 'string') continue;
       const chunk = acpIncrementalDelta(state[stream] ?? '', value);
       state[stream] = value;
-      if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream });
+      if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, stream, data });
     }
     toolPartialState.set(id, state);
     return;
@@ -189,6 +288,6 @@ export function emitAcpToolOutputDelta(
     const chunk = acpIncrementalDelta(state.text ?? '', partial);
     state.text = partial;
     toolPartialState.set(id, state);
-    if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk });
+    if (chunk) publish({ type: 'tool.output.delta', nativeId: id, chunk, data });
   }
 }
