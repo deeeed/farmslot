@@ -254,7 +254,7 @@ export class ChatPanel extends LitElement {
     this.archiveStop?.();
   }
   private async ownerGuard() {
-    if (!this.nativeCopilotSupported) throw new Error('Native Co-Pilot needs the gateway update.');
+    if (!this.nativeCopilotSupported) throw new Error('Co-Pilot needs the gateway update.');
     // The gateway rechecks the runtime on start/stop; run, slot and worker churn must not block.
     await this.runtimeQuery.requireFresh();
     const cache = getResourceCache(),
@@ -364,7 +364,7 @@ export class ChatPanel extends LitElement {
     });
     if (!owns()) throw new Error('Co-Pilot account changed');
     if (!result.nativeSession)
-      throw new Error('The gateway did not return a native Co-Pilot session');
+      throw new Error('The gateway did not return a Farmslot Chat Co-Pilot session');
     this.runtime = result.session;
     return result.nativeSession;
   };
@@ -803,7 +803,7 @@ export class ChatPanel extends LitElement {
                 compact
                 mode="modal"
                 heading="Switch conversation"
-                description="Choose Co-Pilot, launch a new native session, or open runs and terminals."
+                description="Choose Co-Pilot, launch a new Farmslot Chat session, or open runs and terminals."
                 data-testid="copilot-target"
                 .value=${this.targetChoice}
                 ?disabled=${this.busy}
@@ -822,12 +822,12 @@ export class ChatPanel extends LitElement {
                 <option
                   value="agent"
                   data-subtitle="Pick any workspace, slot, or custom folder on a node"
-                  data-badge="Native"
+                  data-badge="Chat"
                   data-badge-tone="ok"
                 >
-                  New native session
+                  New Farmslot Chat session
                 </option>
-                <option value="run" data-subtitle="Open the native dispatch workflow">
+                <option value="run" data-subtitle="Open the Farmslot Chat dispatch workflow">
                   Start a run…
                 </option>
                 <option value="terminal" data-subtitle="Open a tmux terminal session">
@@ -933,7 +933,7 @@ export class ChatPanel extends LitElement {
         ${this.targetChoice === 'copilot' &&
         gateway.authenticatedConnection &&
         !this.nativeCopilotSupported
-          ? html`Native Co-Pilot is waiting for the gateway update. Use
+          ? html`Farmslot Chat Co-Pilot is waiting for the gateway update. Use
               <a href="#terminal">Sessions</a> for existing sessions.`
           : this.error ||
             (this.targetChoice === 'copilot' ? readFailureText(this.runtimeQuery) : '') ||

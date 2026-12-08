@@ -1,0 +1,1 @@
+- Replace ambiguous user-facing `"Native"` labels with `"Farmslot Chat"` (and compact `"Chat"` / `"chat"` pills and badges) across Sessions, Co-Pilot, Conversation headers, Settings Quick Asks, and live capture annotator copy.

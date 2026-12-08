@@ -173,8 +173,8 @@ export function CopilotScreen({
       <Text style={styles.status}>{copilotStatusLine(vm.runtime, vm.connected, vm.loading)}</Text>
       {vm.statusPill ? <CopilotStatusPillBadge pill={vm.statusPill} /> : null}
       <Text style={styles.hint}>
-        Start the configured Co-Pilot in Command Center, then follow its native conversation here.
-        Existing terminals remain on the Sessions page.
+        Start the configured Co-Pilot in Command Center, then follow its Farmslot Chat conversation
+        here. Existing terminals remain on the Sessions page.
       </Text>
       {vm.opsDock && !vm.opsDock.isEmpty ? (
         <CopilotOpsDock
@@ -235,7 +235,7 @@ export function CopilotScreen({
         style={[styles.button, !vm.connected && styles.buttonDisabled]}
         onPress={openNative}
       >
-        <Text style={styles.buttonText}>Native conversations</Text>
+        <Text style={styles.buttonText}>Farmslot Chat</Text>
       </Pressable>
       {vm.error ? (
         <Pressable

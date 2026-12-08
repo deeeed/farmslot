@@ -58,7 +58,7 @@ export function buildSessionReadObservations(params: {
     reads.push({ observation: params.workersObservation, label: 'workers' });
   }
   if (params.transportFilter !== 'tmux' && params.hasNativeQuery) {
-    reads.push({ observation: params.nativeObservation, label: 'native sessions' });
+    reads.push({ observation: params.nativeObservation, label: 'Farmslot Chat sessions' });
   }
   return reads;
 }
@@ -288,7 +288,7 @@ export function sessionsEmptyText(params: {
 }): string {
   if (!params.connected) return '';
   if (params.transportFilter === 'native') {
-    return 'No standalone native sessions reported.';
+    return 'No standalone Farmslot Chat sessions reported.';
   }
   if (params.totalNodeCount > 0 && params.filteredNodeCount === 0) {
     return 'No tmux sessions match the current filters.';

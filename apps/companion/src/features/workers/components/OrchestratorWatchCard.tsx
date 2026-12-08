@@ -54,7 +54,7 @@ export const OrchestratorWatchCard = React.memo(function OrchestratorWatchCard({
         </Text>
         <View style={isRun ? styles.pinnedBadge : styles.nativeBadge}>
           <Text style={isRun ? styles.pinnedBadgeText : styles.nativeBadgeText}>
-            {isRun ? 'run' : 'native'}
+            {isRun ? 'run' : 'chat'}
           </Text>
         </View>
         <SessionStatusBadge label={entry.statusLabel} tone={entry.statusTone} />

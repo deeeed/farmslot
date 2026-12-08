@@ -52,6 +52,8 @@ const NON_SHAREABLE_ROUTES = new Set(['onboarding', 'dev']);
 export function normalizeViewRoutePath(path: string): string {
   if (path === 'sessions') return 'terminal';
   if (path.startsWith('sessions/')) return `terminal/${path.slice('sessions/'.length)}`;
+  if (path === 'chat') return 'native';
+  if (path.startsWith('chat/')) return `native/${path.slice('chat/'.length)}`;
   if (path === 'clipboard') return 'drops';
   if (path === 'violations') return 'intelligence';
   return path;

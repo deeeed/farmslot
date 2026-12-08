@@ -129,7 +129,7 @@ export const shellLazyPanels = createLazyViewRegistry<ShellLazyPanelKey>({
     load: () => import('../chat/chat-panel.js'),
   },
   native: {
-    label: 'Native Sessions',
+    label: 'Farmslot Chat',
     tagName: 'native-session-view',
     load: () => import('../chat/native-session-view.js'),
   },

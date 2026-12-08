@@ -31,7 +31,7 @@ import {
 } from './worker-card-renderers.js';
 
 const SESSIONS_TOGGLE_TOOLTIP =
-  'Browse active native conversations and tmux terminals. Tile native sessions inline next to terminals, pin to the sidebar, or collapse this list for more room.';
+  'Browse active Farmslot Chat conversations and tmux terminals. Tile Farmslot Chat sessions inline next to terminals, pin to the sidebar, or collapse this list for more room.';
 
 function renderWorkerReadStatus(host: TerminalSplitViewHost) {
   const state = host._workerObservation;
@@ -74,7 +74,7 @@ function transportButtonLabel(
   tmuxCount: number,
 ): string {
   if (transport === 'all') return showNative ? `All ${nativeCount + tmuxCount}` : 'All';
-  if (transport === 'native') return showNative ? `Native ${nativeCount}` : 'Native';
+  if (transport === 'native') return showNative ? `Chat ${nativeCount}` : 'Chat';
   return `Tmux ${tmuxCount}`;
 }
 

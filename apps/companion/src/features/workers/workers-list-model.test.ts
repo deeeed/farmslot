@@ -209,13 +209,13 @@ test('filter option builders and list key/type helpers match Sessions contract',
     })),
     [
       { label: 'All 5', testID: 'sessions-filter-all' },
-      { label: 'Native 2', testID: 'sessions-filter-native' },
+      { label: 'Chat 2', testID: 'sessions-filter-native' },
       { label: 'Tmux 3', testID: 'sessions-filter-tmux' },
     ],
   );
   assert.deepEqual(
     buildTransportFilterOptions('tmux', { all: 5, native: 2, tmux: 3 }).map((opt) => opt.label),
-    ['All', 'Native', 'Tmux 3'],
+    ['All', 'Chat', 'Tmux 3'],
   );
   assert.deepEqual(
     buildWorkerFilterOptions({ adhoc: 2, farmslot: 1, all: 3 }).map((opt) => opt.label),

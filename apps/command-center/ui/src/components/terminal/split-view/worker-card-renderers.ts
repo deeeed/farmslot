@@ -122,7 +122,7 @@ export function renderNativeSessionCard(
     class="worker-chip ${live ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
     data-native-session=${session.id}
   >
-    <span class="session-kind-badge native">Native</span>
+    <span class="session-kind-badge native">Chat</span>
     <div class="worker-chip-title" title=${title}>
       ${title} ${renderCardAttentionBadge(attention)}
     </div>

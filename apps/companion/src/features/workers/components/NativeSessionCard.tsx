@@ -52,7 +52,7 @@ export const NativeSessionCard = React.memo(function NativeSessionCard({
           <Text style={styles.watchButtonText}>{watched ? '★' : '☆'}</Text>
         </Pressable>
         <View style={styles.nativeBadge}>
-          <Text style={styles.nativeBadgeText}>native</Text>
+          <Text style={styles.nativeBadgeText}>chat</Text>
         </View>
         <SessionStatusBadge label={session.state} tone={stateTone} />
       </View>

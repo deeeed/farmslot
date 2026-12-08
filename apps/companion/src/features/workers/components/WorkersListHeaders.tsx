@@ -22,10 +22,10 @@ export const NativeSectionHeader = React.memo(function NativeSectionHeader({
   return (
     <View style={styles.watchHeader}>
       <View style={styles.nativeHeaderText}>
-        <Text style={styles.watchTitle}>Native sessions</Text>
+        <Text style={styles.watchTitle}>Farmslot Chat</Text>
         <Text style={styles.watchHint}>
           {count === 0
-            ? 'No active standalone native conversations.'
+            ? 'No active standalone Farmslot Chat conversations.'
             : 'Tap a conversation to continue.'}
         </Text>
       </View>
@@ -67,7 +67,7 @@ export const WatchlistSectionHeader = React.memo(function WatchlistSectionHeader
       <View>
         <Text style={styles.watchTitle}>Watchlist</Text>
         <Text style={styles.watchHint}>
-          Local only. Pin runs, native sessions, or tmux panes for 1-tap access.
+          Local only. Pin runs, Farmslot Chat sessions, or tmux panes for 1-tap access.
         </Text>
       </View>
       <Text style={styles.watchCount}>{count}</Text>

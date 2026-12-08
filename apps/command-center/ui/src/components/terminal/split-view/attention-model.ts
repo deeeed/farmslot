@@ -133,7 +133,7 @@ export function classifyNativeSessionAttention(
     return {
       kind: 'needs-input',
       label: 'Failed',
-      detail: session.error || 'Native session failed',
+      detail: session.error || 'Farmslot Chat session failed',
     };
   }
   if (session.state === 'running' || session.state === 'starting') {
@@ -153,7 +153,7 @@ export function classifyNativeSessionAttention(
     return {
       kind: 'working',
       label: liveness?.label ?? 'Running',
-      detail: liveness?.detail ?? `Native session ${session.state}`,
+      detail: liveness?.detail ?? `Farmslot Chat session ${session.state}`,
     };
   }
   return { kind: 'idle', label: session.state };

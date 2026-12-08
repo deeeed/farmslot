@@ -20,7 +20,7 @@ export async function followNativeSession(
   write: (frame: unknown, signal: AbortSignal) => void | Promise<void>,
 ): Promise<void> {
   if (!params || typeof params !== 'object' || Array.isArray(params))
-    throw new Error('--follow requires native session parameters');
+    throw new Error('--follow requires Farmslot Chat session parameters');
   const after = 'after' in params ? params.after : undefined;
   const target = nativeHistoryParams(
     Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'after')),
@@ -59,7 +59,7 @@ export async function followNativeSession(
     if (outputBytes + bytes > 1024 * 1024) {
       outputFailure(
         new Error(
-          'Native output exceeded 1 MiB while stdout was blocked. Resume from the last complete emitted cursor.',
+          'Farmslot Chat output exceeded 1 MiB while stdout was blocked. Resume from the last complete emitted cursor.',
         ),
       );
       return;
@@ -120,7 +120,7 @@ export async function followNativeSession(
       observation.status === 'unsupported' ||
       (observation.error && observation.status !== 'ready')
     ) {
-      lastError = new Error(observation.error?.message ?? 'Native conversation unavailable');
+      lastError = new Error(observation.error?.message ?? 'Farmslot Chat conversation unavailable');
       finish?.();
     }
   });

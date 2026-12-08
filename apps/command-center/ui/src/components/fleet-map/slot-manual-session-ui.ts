@@ -178,7 +178,7 @@ export function renderSlotQuickActions(options: SlotQuickActionsOptions) {
               class="slot-quick-btn slot-quick-btn--manual"
               data-testid="slot-open-session"
               data-slot-id=${slot.slot}
-              title="Open active manual native session"
+              title="Open active manual Farmslot Chat session"
               @click=${(e: Event) => {
                 e.stopPropagation();
                 options.onOpenSession(slot, reservation);
@@ -211,7 +211,7 @@ export function renderSlotQuickActions(options: SlotQuickActionsOptions) {
           class="slot-quick-btn slot-quick-btn--primary"
           data-testid="slot-new-session"
           data-slot-id=${slot.slot}
-          title="Claim ${slot.slot} for an interactive native session"
+          title="Claim ${slot.slot} for an interactive Farmslot Chat session"
           @click=${(e: Event) => {
             e.stopPropagation();
             options.onNewSession(slot);

@@ -350,13 +350,13 @@ export class NativeProfiles extends LitElement {
     return html`<p data-testid="native-profile-status" data-stale=${String(!this.statusCurrent)}>
         ${this.status.account.installed
           ? `${this.status.account.login} · ${this.status.account.mode}`
-          : 'Native runner is not installed'}${this.status.account.identity?.email
+          : 'Runner is not installed'}${this.status.account.identity?.email
           ? ` · ${this.status.account.identity.email}`
           : ''}${this.statusCurrent ? '' : ' · last observed'}
       </p>
       <details>
         <summary>
-          ${this.statusCurrent ? 'Native login' : 'Last observed login command'} on
+          ${this.statusCurrent ? 'Account login' : 'Last observed login command'} on
           ${this.executionNodeId}
         </summary>
         <p>
@@ -381,7 +381,7 @@ export class NativeProfiles extends LitElement {
           placeholder="work"
       /></label>
       <label
-        >Existing native directory, optional<input
+        >Existing profile directory, optional<input
           data-testid="native-profile-directory"
           .value=${this.directory}
           ?disabled=${disabled}

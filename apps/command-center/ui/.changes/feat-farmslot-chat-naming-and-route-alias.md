@@ -1,0 +1,1 @@
+- Replace ambiguous user-facing `"Native"` labels with `"Farmslot Chat"` (and compact `"Chat"` badges/pills) across Command Center navigation, Sessions split view, Co-Pilot, Dispatch, Quick Asks, and Fleet quick actions, and alias `#chat` routes onto `#native`.

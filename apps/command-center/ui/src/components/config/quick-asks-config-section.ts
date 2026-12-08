@@ -508,8 +508,7 @@ export class QuickAsksConfigSection extends LitElement {
 
         <div class="cp-auto-card">
           <div class="cp-auto-subtitle" style="margin-bottom: 10px;">
-            Customize one-click prompts shown across Co-Pilot, Native Sessions, and Terminal
-            Workers.
+            Customize one-click prompts shown across Co-Pilot, Farmslot Chat, and Terminal Workers.
           </div>
           ${this._storageError
             ? html`<p class="qa-error" role="alert">${this._storageError}</p>`
