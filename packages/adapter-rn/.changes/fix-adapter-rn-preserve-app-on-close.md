@@ -1,0 +1,1 @@
+- Preserve the foreground mobile app when `createAgentDeviceUiTransport().close()` is called by skipping `agent-device`'s app-terminating `sessions.close` by default; add opt-in `terminateAppOnClose` / `close({ terminateApp: true })` for explicit session teardown.

@@ -559,7 +559,7 @@ test('drives native actions, observations, artifacts, and non-owning cleanup', a
       ?.path,
     'screenshots/settings.png',
   );
-  assert.equal(calls.find((call) => call.method === 'close')?.options.shutdown, false);
+  assert.equal(calls.filter((call) => call.method === 'close').length, 0);
 });
 
 test('native keyboard actions fail when the keyboard command has no effect', async () => {
@@ -1465,3 +1465,91 @@ test(
     }
   },
 );
+
+test('close preserves the foreground app by default and supports explicit session teardown', async () => {
+  for (const platform of ['ios', 'android'] as const) {
+    const calls: Array<{ method: string; options: Record<string, unknown> }> = [];
+    const client = {
+      apps: {
+        async open(options: Record<string, unknown>) {
+          calls.push({ method: 'open', options });
+          return { session: options.session, identifiers: {} };
+        },
+      },
+      sessions: {
+        async close(options: Record<string, unknown>) {
+          calls.push({ method: 'close', options });
+          return { session: options.session, identifiers: {} };
+        },
+      },
+    } as unknown as NonNullable<AgentDeviceUiTransportOptions['client']>;
+
+    const device = platform === 'ios' ? 'fs-3' : 'emulator-5554';
+    const session = `preserve-${platform}-session`;
+    const transport = createAgentDeviceUiTransport({
+      platform,
+      device,
+      app: 'net.siteed.farmslot.development',
+      session,
+      client,
+    });
+
+    // Closing an unopened transport never calls sessions.close, even with terminateApp.
+    await transport.close();
+    await transport.close({ terminateApp: true });
+    assert.deepEqual(calls, []);
+
+    // Default close detaches without calling sessions.close so the foreground app stays alive.
+    await transport.open();
+    await transport.close();
+    assert.equal(calls.filter((call) => call.method === 'open').length, 1);
+    assert.equal(calls.filter((call) => call.method === 'close').length, 0);
+
+    // Re-opening after default close re-attaches with relaunch: false.
+    await transport.open();
+    assert.equal(calls.filter((call) => call.method === 'open').length, 2);
+    assert.equal(calls[1]?.options.relaunch, false);
+
+    // Explicit teardown invokes sessions.close once and stays idempotent.
+    await transport.close({ terminateApp: true });
+    await transport.close({ terminateApp: true });
+    assert.deepEqual(
+      calls.filter((call) => call.method === 'close'),
+      [{ method: 'close', options: { session, shutdown: false } }],
+    );
+  }
+});
+
+test('terminateAppOnClose option controls default close and allows per-call override', async () => {
+  const closeCalls: Array<Record<string, unknown>> = [];
+  const client = {
+    apps: {
+      async open(options: Record<string, unknown>) {
+        return { session: options.session, identifiers: {} };
+      },
+    },
+    sessions: {
+      async close(options: Record<string, unknown>) {
+        closeCalls.push(options);
+        return { session: options.session, identifiers: {} };
+      },
+    },
+  } as unknown as NonNullable<AgentDeviceUiTransportOptions['client']>;
+
+  const transport = createAgentDeviceUiTransport({
+    platform: 'ios',
+    device: 'fs-3',
+    app: 'net.siteed.farmslot.development',
+    session: 'opt-in-teardown',
+    client,
+    terminateAppOnClose: true,
+  });
+
+  await transport.open();
+  await transport.close({ terminateApp: false });
+  assert.deepEqual(closeCalls, []);
+
+  await transport.open();
+  await transport.close();
+  assert.deepEqual(closeCalls, [{ session: 'opt-in-teardown', shutdown: false }]);
+});

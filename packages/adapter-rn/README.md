@@ -86,8 +86,12 @@ Protocol versioning remains inside recipe metadata. User-facing paths and script
 
 Consumers of `createAgentDeviceUiTransport` can call `await transport.open()`
 before using their shared SDK client for a snapshot. Later `execute` and
-`observe` calls reuse that open session. Pair it with `await transport.close()`;
-do not open or close the same client independently behind the transport.
+`observe` calls reuse that open session. Pair it with `await transport.close()`
+to detach the transport handle without invoking `agent-device`'s app-terminating
+`sessions.close` (`xcrun simctl terminate` on iOS / `adb shell am force-stop` on
+Android); pass `await transport.close({ terminateApp: true })` (or set
+`terminateAppOnClose: true`) only when explicit app/session teardown is desired.
+Do not open or close the same client independently behind the transport.
 This does not prepare a cold XCTest runner or bound snapshot latency.
 
 ## Usage

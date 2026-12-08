@@ -116,6 +116,22 @@ export interface AgentDeviceUiTransportOptions {
   client?: AgentDeviceClient;
   gestureCommandRunner?: NativeGestureCommandRunner;
   adbPath?: string;
+  /**
+   * Whether `close()` invokes `agent-device`'s `sessions.close` (which
+   * terminates the foreground app on iOS and Android even with
+   * `shutdown: false`). Defaults to `false` so closing a transport detaches
+   * without force-stopping the running app.
+   */
+  terminateAppOnClose?: boolean;
+}
+
+export interface AgentDeviceUiTransportCloseOptions {
+  /**
+   * Explicitly tear down the `agent-device` session (which terminates the
+   * foreground app on iOS and Android). Defaults to the transport's
+   * `terminateAppOnClose` option (`false`).
+   */
+  terminateApp?: boolean;
 }
 
 export interface NativeGestureCommandRunner {
@@ -128,7 +144,7 @@ export interface NativeGestureCommandRunner {
 
 export interface AgentDeviceUiTransport extends UiActionTransport {
   open(): Promise<void>;
-  close(): Promise<void>;
+  close(options?: AgentDeviceUiTransportCloseOptions): Promise<void>;
 }
 
 export type AgentDeviceSelection = {
@@ -363,10 +379,15 @@ export function createAgentDeviceUiTransport(
       });
       return observationsFromSnapshot(refs, snapshot);
     },
-    async close() {
+    async close(closeOptions) {
       if (!opened) return;
-      const client = await resolveClient();
-      await client.sessions.close({ session: options.session, shutdown: false });
+      // agent-device's sessions.close terminates the foreground app (simctl terminate
+      // on iOS, am force-stop on Android) even when shutdown: false; detach without
+      // closing the remote session unless the caller explicitly requests teardown.
+      if (closeOptions?.terminateApp ?? options.terminateAppOnClose ?? false) {
+        const client = await resolveClient();
+        await client.sessions.close({ session: options.session, shutdown: false });
+      }
       opened = false;
     },
   };
