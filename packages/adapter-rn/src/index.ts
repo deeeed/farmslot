@@ -1,4 +1,10 @@
-export { createAgentDeviceUiTransport, NATIVE_UI_ACTIONS } from './agent-device-ui-transport.js';
+export {
+  type AgentDeviceUiTransport,
+  type AgentDeviceUiTransportCloseOptions,
+  type AgentDeviceUiTransportOptions,
+  createAgentDeviceUiTransport,
+  NATIVE_UI_ACTIONS,
+} from './agent-device-ui-transport.js';
 export { runAdapterRnCli } from './cli.js';
 export {
   BRIDGE_HUD_PATH,
