@@ -48,7 +48,7 @@ export function resolveConfigMachineProfileTarget(
 export class ConfigNativeProfilesSection extends LitElement {
   @property() machine = '';
   @property({ attribute: false }) fleetSlots: readonly SlotStatus[] = [];
-  @state() private _selectedRunner = '';
+  @state() private _activeProvider = '';
   private _catalogOwnerId?: string;
   private _catalogBound = false;
   private _unsubResource?: () => void;
@@ -94,8 +94,8 @@ export class ConfigNativeProfilesSection extends LitElement {
         : undefined;
     const target = resolveConfigMachineProfileTarget(catalog, this.machine, this.fleetSlots);
     if (!target) return nothing;
-    const activeRunner = target.runners.includes(this._selectedRunner)
-      ? this._selectedRunner
+    const activeProvider = target.runners.includes(this._activeProvider)
+      ? this._activeProvider
       : target.runners[0];
     return html`
       <style>
@@ -150,20 +150,24 @@ export class ConfigNativeProfilesSection extends LitElement {
       <details class="cp-native-profiles" data-testid="config-native-profiles">
         <summary>Named account profiles</summary>
         <div class="cp-native-profiles-body">
-          <div class="cp-native-profiles-tabs" role="tablist" aria-label="Runner account profiles">
+          <div
+            class="cp-native-profiles-tabs"
+            role="tablist"
+            aria-label="Account profile providers"
+          >
             ${target.runners.map(
-              (runner) => html`
+              (provider) => html`
                 <button
                   type="button"
                   role="tab"
-                  class="cp-native-profiles-tab ${activeRunner === runner ? 'active' : ''}"
-                  data-testid=${`config-native-profiles-runner-${runner}`}
-                  aria-selected=${String(activeRunner === runner)}
+                  class="cp-native-profiles-tab ${activeProvider === provider ? 'active' : ''}"
+                  data-testid=${`config-native-profiles-runner-${provider}`}
+                  aria-selected=${String(activeProvider === provider)}
                   @click=${() => {
-                    this._selectedRunner = runner;
+                    this._activeProvider = provider;
                   }}
                 >
-                  ${runnerLabel(runner)}
+                  ${runnerLabel(provider)}
                 </button>
               `,
             )}
@@ -172,7 +176,7 @@ export class ConfigNativeProfilesSection extends LitElement {
             target.executionNodeId,
             html`<native-profiles
               .executionNodeId=${target.executionNodeId}
-              .runner=${activeRunner}
+              .runner=${activeProvider}
               .runnerOnly=${true}
               .manageable=${true}
               .showWhenEmpty=${true}
