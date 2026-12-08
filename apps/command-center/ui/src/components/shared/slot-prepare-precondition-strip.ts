@@ -16,14 +16,18 @@ function healthTone(value: string): string {
 export function renderSlotPreparePreconditionStrip(args: {
   slot: SlotStatus | null;
   slotBranch?: string | null;
+  isGitRepository?: boolean;
   activePrepareLabel?: string;
 }) {
   const slot = args.slot;
   if (!slot) return nothing;
+  const nonGit = args.isGitRepository === false;
   const branch = args.slotBranch?.trim() || slot.branch || 'unknown';
   const health: SlotHealth = slot.health;
   const chips = [
-    ['branch', branch, colors.accent],
+    nonGit
+      ? (['git', 'no git', colors.textMuted] as const)
+      : (['branch', branch, colors.accent] as const),
     ['ssh', health.ssh, healthTone(health.ssh)],
     ['dev', health.devserver, healthTone(health.devserver)],
     ['cdp', health.cdp, healthTone(health.cdp)],

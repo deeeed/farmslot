@@ -154,6 +154,29 @@ export function renderSlotViewSidebarWorkspaceAbsence(
   });
 }
 
+export function renderSlotViewSidebarSourceEmpty(
+  view: SlotView,
+  git: { repository?: boolean } | null,
+): TemplateResult {
+  if (git?.repository === false) {
+    return html`
+      <div class="sv-workspace-absence" role="status" data-testid="workspace-non-git">
+        <div class="sv-workspace-absence-copy">
+          Not a git repository — file editing and browsing remain available.
+        </div>
+      </div>
+    `;
+  }
+  return (
+    renderSlotViewSidebarWorkspaceAbsence(view, Methods.GIT_STATUS) ??
+    html`<div
+      style="padding: ${spacing.lg}; color: ${colors.textMuted}; font-size: ${fonts.sizeSm}"
+    >
+      No git data
+    </div>`
+  );
+}
+
 export function renderSlotFilesSkeleton(error = '', retry?: () => void) {
   return html`<farm-hydrating message="Workspace files" .error=${error} @retry=${retry}
     ><div style="display:grid;gap:12px;min-height:340px">

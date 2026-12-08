@@ -70,7 +70,7 @@ export function openSlotViewSearchResult(view: SlotView, file: string, _line: nu
 /** Binds the slot's stored file list; it is read again each time the view opens it. */
 export function loadSlotViewFileIndex(view: SlotView) {
   view._fileIndexQuery.setQuery(
-    view._isLive
+    view._isLive && (view._git ?? view._liveGitData)?.repository !== false
       ? resourceQuery<GitFilesResult>(Methods.GIT_FILES, { slotId: view.slotId })
       : undefined,
   );
@@ -78,6 +78,7 @@ export function loadSlotViewFileIndex(view: SlotView) {
 
 /** A file command that added, removed or renamed files rereads the file list once. */
 export function refreshSlotViewFileIndex(view: SlotView) {
+  if ((view._git ?? view._liveGitData)?.repository === false) return;
   void view._fileIndexQuery.retry();
 }
 
