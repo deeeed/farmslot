@@ -19,6 +19,7 @@ import {
   type PairingCandidatesParams,
   type PairingCandidatesResult,
   type PairingCreateResult,
+  type PrincipalListResult,
 } from '@farmslot/protocol';
 
 import { bold, cyan, dim, green } from '../colors.js';
@@ -51,7 +52,13 @@ export function registerPairCommand(program: Command): void {
       const emit = createEmitter(output, cmd);
       let authority: PairingAuthority;
       try {
-        authority = pairingAuthority(opts);
+        authority = await resolvePairingAuthority(opts, () =>
+          withProgress(
+            'Resolving pairing principal',
+            () => client.call<PrincipalListResult>('principal.list', {}),
+            !emit.machine,
+          ),
+        );
       } catch (error) {
         emit.fail(error);
         return;
@@ -215,6 +222,22 @@ function hostedCommandCenterUrlFromGatewayUrl(gatewayUrl: string): string | null
 
 function encodeConnectPayload(gatewayUrl: string): string {
   return Buffer.from(JSON.stringify({ v: 1, gatewayUrl }), 'utf8').toString('base64url');
+}
+
+export async function resolvePairingAuthority(
+  opts: PairOptions,
+  listPrincipals: () => Promise<PrincipalListResult>,
+): Promise<PairingAuthority> {
+  if (opts.principal || opts.newService || opts.role?.length) {
+    return pairingAuthority(opts);
+  }
+  const { principals } = await listPrincipals();
+  const nonNodePrincipals = principals.filter((principal) => principal.subject.type !== 'node');
+  const activePrincipals = nonNodePrincipals.filter((principal) => principal.roles.length > 0);
+  if (nonNodePrincipals.length === 1 && activePrincipals.length === 1) {
+    return { kind: 'existing-principal', principalId: activePrincipals[0]!.id };
+  }
+  return pairingAuthority(opts);
 }
 
 export function pairingAuthority(opts: PairOptions): PairingAuthority {

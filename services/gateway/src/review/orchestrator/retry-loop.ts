@@ -18,6 +18,7 @@ import { type ReviewAgentResult } from '../review-agent.js';
 import { reviewNoVerdictCapReason, runReviewRoundBudget } from '../review-round-budget.js';
 import { reviewAttemptFromResult } from '../snapshots.js';
 
+import { reviewLoopChurnReason } from './convergence-guard.js';
 import { reviewFixTurnIsActive } from './fix-signals.js';
 import {
   deliverFixFeedbackWithRelaunch,
@@ -209,8 +210,11 @@ export async function runReviewRetryLoop(opts: RunReviewRetryLoopOpts): Promise<
       roundLimitReason = budget.diagnosis;
       break;
     }
-    // The no-verdict cap stops automatic re-reviews, not the pass an operator requested.
-    capReason = budgetRun && !operatorPass ? await reviewNoVerdictCapReason(budgetRun) : undefined;
+    // The no-verdict cap and convergence guard stop automatic re-reviews, not an operator pass.
+    capReason = !operatorPass
+      ? ((budgetRun ? await reviewNoVerdictCapReason(budgetRun) : undefined) ??
+        reviewLoopChurnReason(attempts))
+      : undefined;
     if (capReason) break;
     operatorPass = false;
     console.log(

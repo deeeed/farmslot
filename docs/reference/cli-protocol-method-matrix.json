@@ -1658,6 +1658,10 @@
       "surface": "typed-command",
       "command": "farmslot graph add-node"
     },
+    "workGraph.addNodesBatch": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "workGraph.attachRun": {
       "surface": "typed-command",
       "command": "farmslot graph attach-run"
@@ -1690,6 +1694,10 @@
       "surface": "typed-command",
       "command": "farmslot graph remove-node"
     },
+    "workGraph.reorderLane": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "workGraph.retry": {
       "surface": "typed-command",
       "command": "farmslot graph retry"
@@ -1699,6 +1707,10 @@
       "command": "farmslot graph tick"
     },
     "workGraph.updateNode": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "workGraph.upsertEdge": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },

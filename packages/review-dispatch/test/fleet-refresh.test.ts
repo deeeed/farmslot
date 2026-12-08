@@ -21,6 +21,7 @@ import {
   type FleetRefreshClient,
   FleetRefreshViewModel,
   fleetSlotBranch,
+  fleetSlotParkedWork,
   fleetWorkspaceRow,
 } from '../src/fleet-refresh.js';
 
@@ -826,5 +827,60 @@ test('cards, the table and the review share one branch pick and one behind-main 
   assert.equal(
     fleetBehindDefaultIfBehind(slot('moved', { behind: 0, remoteAdvanced: true })),
     '0 behind main · remote advanced',
+  );
+});
+
+test('fleetSlotParkedWork omits unknown filler on disabled slots while preserving enabled slot labels', () => {
+  assert.equal(
+    fleetSlotParkedWork(
+      slot('disabled-both', {}, { enabled: false, lifecycle: 'disabled', parkedWork: undefined }),
+    ),
+    null,
+  );
+  assert.equal(
+    fleetSlotParkedWork(
+      slot('disabled-flag', {}, { enabled: false, lifecycle: 'ready', parkedWork: undefined }),
+    ),
+    null,
+  );
+  assert.equal(
+    fleetSlotParkedWork(
+      slot(
+        'disabled-lifecycle',
+        {},
+        { enabled: true, lifecycle: 'disabled', parkedWork: undefined },
+      ),
+    ),
+    null,
+  );
+  assert.equal(
+    fleetSlotParkedWork(slot('enabled-unknown', {}, { parkedWork: undefined })),
+    'Parked work unknown',
+  );
+  assert.equal(
+    fleetSlotParkedWork(
+      slot('enabled-empty', {}, { parkedWork: { count: 0, latestRef: null, latestAt: null } }),
+    ),
+    null,
+  );
+  assert.equal(
+    fleetSlotParkedWork(
+      slot(
+        'enabled-one',
+        {},
+        { parkedWork: { count: 1, latestRef: 'refs/farmslot/parked/a', latestAt: null } },
+      ),
+    ),
+    '1 parked snapshot',
+  );
+  assert.equal(
+    fleetSlotParkedWork(
+      slot(
+        'enabled-two',
+        {},
+        { parkedWork: { count: 2, latestRef: 'refs/farmslot/parked/b', latestAt: null } },
+      ),
+    ),
+    '2 parked snapshots',
   );
 });

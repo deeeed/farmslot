@@ -1,0 +1,1 @@
+- Auto-select the sole non-node principal when running `farmslot pair` without `--principal` or `--new-service`, preserving the existing explicit-flag error when zero or multiple non-node principals exist.

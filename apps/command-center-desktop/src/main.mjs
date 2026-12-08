@@ -48,7 +48,7 @@ import {
 import { startUiServer } from './server.mjs';
 import { uiUrl, validateDevelopmentSource } from './ui-source.mjs';
 import { DEFAULT_SYNC_INTERVAL_MS, resolveCachedUiRoot, syncUiBundle } from './ui-sync.mjs';
-import { viewLinkFromRoute } from './view-links.mjs';
+import { desktopViewLinkFromUrl, resolveCopyCurrentViewLink } from './view-links.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
@@ -214,11 +214,14 @@ app.on('open-url', (event, url) => {
 });
 
 function currentViewLink(url = window?.webContents.getURL()) {
-  if (!url || !isUiPage(url, server.origin, developmentUrl())) return null;
-  return viewLinkFromRoute(new URL(url).hash || '#fleet')?.replace(
-    /^farmslot:/,
-    `${profile.scheme}:`,
-  );
+  return desktopViewLinkFromUrl(url, server.origin, developmentUrl(), profile.scheme);
+}
+
+async function copyCurrentViewLink() {
+  const url = window?.webContents.getURL();
+  const link = resolveCopyCurrentViewLink(url, server.origin, developmentUrl(), profile.scheme);
+  await clipboard.writeText(link);
+  return link;
 }
 
 function updateCopyLink(url) {
@@ -1088,13 +1091,7 @@ if (!app.requestSingleInstanceLock()) {
       });
       ipcMain.handle('desktop:copy-current-link', async (event) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());
-        const url = window?.webContents.getURL();
-        if (!url || !isAppPage(url, server.origin, developmentUrl()))
-          throw new Error('The current Farmslot view is not available to copy.');
-        const link = currentViewLink(url);
-        if (!link) throw new Error('This view contains URL parameters that cannot be shared.');
-        await clipboard.writeText(link);
-        return link;
+        return copyCurrentViewLink();
       });
       ipcMain.handle('desktop:save-shortcut', (event, value) => {
         assertTrustedSender(event, window, server.origin, developmentUrl());

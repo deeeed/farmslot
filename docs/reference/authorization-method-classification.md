@@ -405,6 +405,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.activate`                    | admin                |                                                                                    |
 | `workGraph.addEdge`                     | admin                |                                                                                    |
 | `workGraph.addNode`                     | admin                |                                                                                    |
+| `workGraph.addNodesBatch`               | admin                |                                                                                    |
 | `workGraph.attachRun`                   | admin                |                                                                                    |
 | `workGraph.create`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |
@@ -413,8 +414,10 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.pause`                       | admin                |                                                                                    |
 | `workGraph.removeEdge`                  | admin                |                                                                                    |
 | `workGraph.removeNode`                  | admin                |                                                                                    |
+| `workGraph.reorderLane`                 | admin                |                                                                                    |
 | `workGraph.retry`                       | admin                |                                                                                    |
 | `workGraph.schedulerTick`               | admin                |                                                                                    |
 | `workGraph.updateNode`                  | admin                |                                                                                    |
+| `workGraph.upsertEdge`                  | admin                |                                                                                    |
 | `workspace.metro.subscribe`             | admin                |                                                                                    |
 | `workspace.metro.unsubscribe`           | admin                |                                                                                    |

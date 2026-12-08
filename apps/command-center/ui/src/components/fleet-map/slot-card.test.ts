@@ -41,6 +41,11 @@ test('an idle slot with empty parking and no saved workspace shows no unknown fi
   assert.doesNotMatch(text, /unknown|Unowned|Fetch time/i);
 });
 
+test('a disabled slot with unprobed parkedWork does not render Parked work unknown', () => {
+  const text = cardText(idleSlot({ enabled: false, lifecycle: 'disabled', parkedWork: undefined }));
+  assert.doesNotMatch(text, /Parked work unknown/i);
+});
+
 function observed(overrides: Partial<SlotWorkspace> = {}): SlotWorkspace {
   return {
     epoch: 1,
@@ -122,6 +127,40 @@ test('the table reserves a fixed-width Behind cell that clips', async () => {
   const rule = css.match(/\.slot-row \.behind-cell\s*\{([^}]*)\}/)?.[1] ?? '';
   for (const declaration of ['display: inline-block', 'width: 16ch', 'overflow: hidden'])
     assert.ok(rule.includes(declaration), `.behind-cell needs ${declaration}`);
+});
+
+test('machine-group list view scrolls wide slot tables inside the card instead of overflowing', async () => {
+  const [{ MachineGroup }, { fleetCanvasStyles }] = await Promise.all([
+    import('./machine-group.js'),
+    import('./fleet-canvas-styles.js'),
+  ]);
+  const groupCss = (
+    Array.isArray(MachineGroup.styles) ? MachineGroup.styles : [MachineGroup.styles]
+  )
+    .map((sheet) => String(sheet))
+    .join('');
+  const hostRule = groupCss.match(/:host\s*\{([^}]*)\}/)?.[1] ?? '';
+  const cardRule = groupCss.match(/\.group\s*\{([^}]*)\}/)?.[1] ?? '';
+  const scrollRule = groupCss.match(/\.slot-table-scroll\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(hostRule.includes('min-width: 0'), ':host needs min-width: 0');
+  assert.ok(cardRule.includes('min-width: 0'), '.group needs min-width: 0');
+  for (const declaration of ['max-width: 100%', 'overflow-x: auto']) {
+    assert.ok(scrollRule.includes(declaration), `.slot-table-scroll needs ${declaration}`);
+  }
+
+  const canvasCss = String(fleetCanvasStyles);
+  const canvasHostRule = canvasCss.match(/:host\s*\{([^}]*)\}/)?.[1] ?? '';
+  const canvasRule = canvasCss.match(/\.canvas\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(canvasHostRule.includes('min-width: 0'), 'fleet-canvas :host needs min-width: 0');
+  assert.ok(canvasRule.includes('min-width: 0'), 'fleet-canvas .canvas needs min-width: 0');
+
+  const group = new MachineGroup();
+  group.machine = 'runner-a';
+  group.viewMode = 'list';
+  group.onlineMachines = new Set(['runner-a']);
+  group.slots = [idleSlot({ slot: 'runner-a-1' })];
+  const rendered = litText(group.render());
+  assert.match(rendered, /<div class="slot-table-scroll">[\s\S]*<table class="slot-table">/);
 });
 
 test('slot-card renders Ask Co-Pilot only for unhealthy slots with farm access', () => {

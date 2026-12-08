@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import type { WorkGraphProjection } from '@farmslot/protocol';
 
 import {
+  orderWorkGraphsForAutoOpen,
+  pickBestActiveWorkGraph,
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
   sortWorkGraphInventory,
@@ -75,28 +77,97 @@ test('sortWorkGraphInventory orders by project then id', () => {
   );
 });
 
-test('single-graph auto-selection retains a visible table/back affordance', () => {
+test('single-graph auto-selection opens directly onto canvas', () => {
   const only = graph('solo');
-  const { selectedId, autoSelected } = resolveWorkGraphSelection([only.graph.id], '');
+  const { selectedId, autoSelected } = resolveWorkGraphSelection([only], '');
   assert.equal(selectedId, 'solo');
   assert.equal(autoSelected, true);
 });
 
-test('resolveWorkGraphSelection clears stale multi-graph selection', () => {
-  const resolved = resolveWorkGraphSelection(['a', 'b'], 'missing');
-  assert.equal(resolved.selectedId, '');
-  assert.equal(resolved.autoSelected, false);
+test('pickBestActiveWorkGraph prefers active/waiting/needs-attention over done/archived, then most recent', () => {
+  const archived = graph('g-archived', {
+    status: 'archived',
+    updatedAt: '2026-12-08T12:00:00.000Z',
+  });
+  const doneRecent = graph('g-done', {
+    status: 'done',
+    updatedAt: '2026-12-08T11:00:00.000Z',
+  });
+  const planning = graph('g-planning', {
+    status: 'planning',
+    updatedAt: '2026-12-08T10:00:00.000Z',
+  });
+  const waitingOlder = graph('g-waiting', {
+    status: 'waiting',
+    updatedAt: '2026-12-07T09:00:00.000Z',
+  });
+  const needsAttentionNewer = graph('g-attn', {
+    status: 'needs-attention',
+    updatedAt: '2026-12-08T08:00:00.000Z',
+  });
+
+  const best = pickBestActiveWorkGraph([
+    archived,
+    doneRecent,
+    planning,
+    waitingOlder,
+    needsAttentionNewer,
+  ]);
+  assert.equal(best?.graph.id, 'g-attn');
+
+  assert.deepEqual(
+    orderWorkGraphsForAutoOpen([
+      archived,
+      doneRecent,
+      planning,
+      waitingOlder,
+      needsAttentionNewer,
+    ]).map((g) => g.graph.id),
+    ['g-attn', 'g-waiting', 'g-planning', 'g-done', 'g-archived'],
+  );
 });
 
-test('project filter selection drops graphs outside the filtered set', () => {
-  // After filtering to one project, a previously selected other-project graph
-  // must not remain selected (writeUrlState should persist the resolved id).
-  const filteredIds = ['solo-in-project'];
-  const stale = resolveWorkGraphSelection(filteredIds, 'other-project-graph');
-  assert.equal(stale.selectedId, 'solo-in-project');
-  assert.equal(stale.autoSelected, true);
-  const multi = resolveWorkGraphSelection(['a', 'b'], 'other-project-graph');
-  assert.equal(multi.selectedId, '');
+test('resolveWorkGraphSelection auto-picks best active graph when multi-graph selection is empty or stale', () => {
+  const doneGraph = graph('g-done', {
+    status: 'done',
+    updatedAt: '2026-12-08T12:00:00.000Z',
+  });
+  const activeGraph = graph('g-active', {
+    status: 'active',
+    updatedAt: '2026-12-08T09:00:00.000Z',
+  });
+
+  const fromEmpty = resolveWorkGraphSelection([doneGraph, activeGraph], '');
+  assert.equal(fromEmpty.selectedId, 'g-active');
+  assert.equal(fromEmpty.autoSelected, true);
+
+  const fromStale = resolveWorkGraphSelection([doneGraph, activeGraph], 'missing');
+  assert.equal(fromStale.selectedId, 'g-active');
+  assert.equal(fromStale.autoSelected, true);
+
+  const explicit = resolveWorkGraphSelection([doneGraph, activeGraph], 'g-done');
+  assert.equal(explicit.selectedId, 'g-done');
+  assert.equal(explicit.autoSelected, false);
+});
+
+test('project filter selection drops graphs outside the filtered set and picks best in-project graph', () => {
+  const solo = resolveWorkGraphSelection(['solo-in-project'], 'other-project-graph');
+  assert.equal(solo.selectedId, 'solo-in-project');
+  assert.equal(solo.autoSelected, true);
+
+  const multi = resolveWorkGraphSelection(
+    [
+      graph('done-in-project', { status: 'done', updatedAt: '2026-12-08T12:00:00.000Z' }),
+      graph('waiting-in-project', { status: 'waiting', updatedAt: '2026-12-08T08:00:00.000Z' }),
+    ],
+    'other-project-graph',
+  );
+  assert.equal(multi.selectedId, 'waiting-in-project');
+  assert.equal(multi.autoSelected, true);
+
+  const empty = resolveWorkGraphSelection([], 'other-project-graph');
+  assert.equal(empty.selectedId, '');
+  assert.equal(empty.autoSelected, false);
 });
 
 test('hash selection while graphs are empty keeps raw deep-link ids (no rewrite)', () => {

@@ -213,10 +213,13 @@ export const GATEWAY_COMMAND_METHODS = [
   Methods.WORK_GRAPH_ACTIVATE,
   Methods.WORK_GRAPH_ADD_EDGE,
   Methods.WORK_GRAPH_ADD_NODE,
+  Methods.WORK_GRAPH_ADD_NODES_BATCH,
   Methods.WORK_GRAPH_CREATE,
   Methods.WORK_GRAPH_REMOVE_EDGE,
   Methods.WORK_GRAPH_REMOVE_NODE,
+  Methods.WORK_GRAPH_REORDER_LANE,
   Methods.WORK_GRAPH_SCHEDULER_TICK,
+  Methods.WORK_GRAPH_UPSERT_EDGE,
 ] as const satisfies readonly Exclude<GatewayMethod, ResourceReadMethod>[];
 
 /** A gateway method clients may send outside the shared cache; command transports accept only these. */

@@ -201,6 +201,16 @@ export async function launchAdapter(options: {
               modelQuestions: workerLaunch.modelQuestions,
               harnessProfileId: workerLaunch.harnessProfileId,
               filesystemPolicy,
+              ...(filesystemPolicy
+                ? {
+                    shellEnvironmentNames: [
+                      ...Object.keys(workerLaunch.environment.set),
+                      'DISABLE_OMX',
+                      'DISABLE_OMC',
+                      'FARMSLOT_SIGNAL_ATTEMPT_ID',
+                    ],
+                  }
+                : {}),
             }
           : {}),
       },

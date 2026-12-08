@@ -1132,7 +1132,7 @@ test('legacy root diagnostics merge reader/type/include repeats per missing file
     model.packageStatus!.issues.map((issue) => issue.message),
     ['Missing summary.json', 'Missing trace.json', 'Missing artifact-manifest.json'],
   );
-  assert.equal(model.packageStatus!.issues[0]!.count, 5);
+  assert.equal(model.packageStatus!.issues[0]!.count, 3);
   assert.equal(model.packageStatus!.action, undefined);
   assert.deepEqual(model.displayWarnings, []);
   assert(model.errors.length > model.packageStatus!.issues.length);
@@ -2116,4 +2116,74 @@ test('claimFocusPath prefers selected proof, then a playable measured clip, then
   assert.ok(errored.errors.length > 0);
   assert.equal(errored.claimDisplay('check-1').clip, null);
   assert.equal(errored.claimFocusPath('check-1'), 'artifacts/selected/stills/1.png');
+});
+
+test('validation deduplicates missing-file messages across readErrors and client package validation', () => {
+  const pkg: RecordedEvidencePackageInput = {
+    summary: undefined,
+    trace: undefined,
+    manifest: undefined,
+    artifactPaths: ['recipe.json'],
+    artifactDigests: {},
+    timelines: {},
+  };
+  const model = createEvidenceReviewModel({
+    contractVersion: 1,
+    package: pkg,
+    readErrors: [
+      'Missing required Recipe v1 artifact summary.json.',
+      'Missing required Recipe v1 artifact trace.json.',
+      'Missing required Recipe v1 artifact artifact-manifest.json.',
+    ],
+  });
+  assert.equal(model.errors.length, 3);
+  assert.deepEqual(model.packageStatus?.issues, [
+    { message: 'Missing summary.json', count: 1 },
+    { message: 'Missing trace.json', count: 1 },
+    { message: 'Missing artifact-manifest.json', count: 1 },
+  ]);
+});
+
+test('non-recipe follow-up runs with no execution render calm Not run status instead of red Invalid', () => {
+  const model = createEvidenceReviewModel({
+    contractVersion: 1,
+    noRecipeExpected: true,
+    criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+  });
+  assert.deepEqual(model.errors, []);
+  assert.deepEqual(model.packageStatus, {
+    status: 'Not run',
+    tone: 'info',
+    path: '.',
+    summary: 'No recipe execution on this follow-up run',
+    issues: [],
+  });
+});
+
+test('all-inherited schema-2 ledgers do not require a local recipe execution package', () => {
+  const model = createEvidenceReviewModel({
+    contractVersion: 1,
+    noRecipeExpected: true,
+    ledger: {
+      schemaVersion: 2,
+      recipeRunId: 'parent-recipe-run',
+      criteria: [
+        {
+          id: 'AC-1',
+          text: 'Proven on parent',
+          verdict: 'proven',
+          evidence: ['artifacts/proof.png'],
+          recipeNodes: ['check-1'],
+          inheritedFrom: {
+            source: 'parent-run',
+            parentRunId: 'parent-run-1',
+            headSha: 'a'.repeat(40),
+            ledgerHash: 'b'.repeat(64),
+          },
+        },
+      ],
+    },
+  });
+  assert.deepEqual(model.errors, []);
+  assert.equal(model.packageStatus, null);
 });

@@ -7,6 +7,7 @@ export const fleetCanvasStyles = css`
     display: flex;
     flex-direction: column;
     height: 100%;
+    min-width: 0;
     overflow: hidden;
   }
   /* Wraps rather than clips, so the bulk release stays reachable in a narrow pane. */
@@ -94,6 +95,7 @@ export const fleetCanvasStyles = css`
   }
   .canvas {
     flex: 1;
+    min-width: 0;
     overflow-y: auto;
     padding: ${unsafeCSS(spacing.xl)};
     display: flex;

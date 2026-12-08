@@ -1,0 +1,1 @@
+- Add a `Close all (N)` button and `Alt+Shift+W` keyboard shortcut in the Sessions split-view toolbar, prevent bare interactive tmux shells, idle hooks, and observability-degraded panes from raising false `Needs input` alerts, and show the specific truncated reason inline on alert chips with the full reason in the tooltip.

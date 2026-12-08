@@ -6,6 +6,7 @@ import { NATIVE_WORKER_STATE } from '@farmslot/agent-runtime/native';
 import {
   DEFAULT_REVIEW_WORKSPACE_RETENTION_DAYS,
   isTerminalRunStatus,
+  type PoolConfig,
   type ReviewWorkspaceBinding,
   type Run,
 } from '@farmslot/protocol';
@@ -29,6 +30,7 @@ import type { ReviewWorkspaceAdmission } from './admission.js';
 import { REVIEW_SKILL_INSTALL_SCRIPT } from './skill-install.js';
 import { useReviewWorkspaceStorage } from './storage-use.js';
 import { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
+import { resolveAllocateSeedPayload } from './workspace-seed.js';
 
 export { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
 
@@ -112,6 +114,7 @@ async function executeWorkspace(
   subject: AllocateOptions & {
     session?: ReviewWorkspaceSessionCleanup;
     reviewTaskStart?: ReviewTaskStart;
+    pool?: PoolConfig;
   },
 ) {
   const binding = structuredClone(run.reviewWorkspace!);
@@ -143,6 +146,12 @@ async function executeWorkspace(
       throw new Error('Review workspace ownership or generation changed during node operation');
   };
   const root = path.posix.resolve(binding.checkoutPath, '../../..');
+  const seedPayload = await resolveAllocateSeedPayload(
+    action,
+    binding.machine,
+    run.project,
+    subject.pool,
+  );
   const argv = [
     'node',
     '-e',
@@ -168,6 +177,7 @@ async function executeWorkspace(
       allowCancelled: (action === 'cleanup' || action === 'purge') && run.status === 'cancelled',
       ...(subject.session ? { session: subject.session } : {}),
       ...(subject.reviewTaskStart ? { reviewTaskStart: subject.reviewTaskStart } : {}),
+      ...seedPayload,
     }),
   ];
   await check();
@@ -406,7 +416,7 @@ export async function allocateReviewWorkspace(
       await options.assertCurrent();
     }
 
-    await executeWorkspace(ownedRun(runId), 'allocate', options);
+    await executeWorkspace(ownedRun(runId), 'allocate', { ...options, pool: admission.pool });
     return structuredClone(binding);
   });
 }

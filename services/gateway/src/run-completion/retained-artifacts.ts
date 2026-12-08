@@ -105,6 +105,7 @@ import {
   shouldUseIsolatedRunsDir,
 } from '../runs/store.js';
 
+import { retainedRecipeCandidateRoots } from './retained-recipe-roots.js';
 import { taskActionInputReferences, taskActionInputsAvailable } from './task-action-inputs.js';
 
 export interface RunArtifactAcquisition {
@@ -1400,15 +1401,8 @@ export async function retainedRecipeRunSummaries(run: Run, ref = retainedRunBund
         JSON.parse(await readRetainedRunText(run, 'artifacts/latest-valid-recipe-run.json', ref)),
       )
     : null;
-  const roots = [
-    ...new Set(
-      inventory
-        .filter(({ path: file }) => path.posix.basename(file) === 'summary.json')
-        .map(({ path: file }) => path.posix.dirname(file)),
-    ),
-  ];
   const summaries: RetainedRecipeRunSummary[] = [];
-  for (const root of ['artifacts', ...roots.filter((root) => root !== 'artifacts')]) {
+  for (const root of retainedRecipeCandidateRoots(inventory, paths)) {
     let raw: unknown = null;
     if (paths.has(`${root}/summary.json`)) {
       const text = await readRetainedRunText(run, `${root}/summary.json`, ref);

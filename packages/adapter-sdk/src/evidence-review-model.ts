@@ -75,10 +75,13 @@ export type {
 } from './evidence-review-comparisons.js';
 
 import {
+  dedupeEvidenceReviewErrors,
   type EvidenceReviewPackageStatus,
   evidenceReviewPackageStatus,
-  recipeRecordingLabel,
+  needsRetainedExecutionPackage,
   REPLACED_RECORDING_MESSAGE,
+  resolveVerdictRecording,
+  shouldShowNoRecipeStatus,
 } from './evidence-review-status.js';
 import {
   type EvidenceReviewTimelineGroup,
@@ -135,8 +138,9 @@ export interface EvidenceReviewInput {
   visualReviewAuthority?: RecipeVisualReviewAuthority;
   context?: EvidenceReviewContext;
   readErrors?: readonly string[];
-  /** From `runEvidencePending`: nothing is retained yet, so a missing package is not an error. */
   evidencePending?: boolean;
+  /** Follow-up run that does not run its own recipe: absence of a package renders as calm `Not run`. */
+  noRecipeExpected?: boolean;
   /** A pending run's trace so far, before any package exists: its steps and their own files. */
   pendingTrace?: unknown;
   /** Prepared tree and the producer's latest update; no history-derived replacement. */
@@ -472,12 +476,8 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
   input = JSON.parse(JSON.stringify(input)) as EvidenceReviewInput;
   const pkg = input.package;
   const findings = pkg ? validateRecordedEvidencePackage(pkg).findings : [];
-  // Invalid task-ledger input keeps its finding, without becoming recipe claims.
   const packageClaims = pkg?.claims?.schemaVersion === 2 ? pkg.claims : undefined;
-  const errors = [
-    ...(input.readErrors ?? []),
-    ...findings.filter((finding) => finding.severity === 'error').map((finding) => finding.message),
-  ];
+  const errors = dedupeEvidenceReviewErrors(pkg, input.readErrors, findings);
   if (
     input.contractVersion !== undefined &&
     input.contractVersion !== 0 &&
@@ -565,7 +565,7 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
         'Current run evidence requires schema-2 engine claims and their selected execution package.',
       );
   }
-  if (input.ledger?.schemaVersion === 2 && !pkg && !input.evidencePending)
+  if (needsRetainedExecutionPackage(input.ledger, pkg, input.evidencePending))
     errors.push('Recorded claim evidence requires its retained execution package.');
   // The ledger follows the worker's latest recording; a package from another one was replaced.
   const replaced = Boolean(
@@ -574,21 +574,12 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     packageClaims.recipeRunId !== input.ledger.recipeRunId,
   );
   if (replaced) errors.push(REPLACED_RECORDING_MESSAGE);
-  // The ledger's own recording: the first stamped evidence path of a criterion it judged itself.
-  const ledgerRecording = input.ledger?.criteria
-    .filter(({ inheritedFrom }) => !inheritedFrom)
-    .flatMap(({ evidence }) => evidence ?? [])
-    .map(recipeRecordingLabel)
-    .find(Boolean);
-  const packageRecording = recipeRecordingLabel(input.packagePath ?? input.artifactPrefix);
-  const verdictRecording: EvidenceReviewRecording | null = replaced
-    ? {
-        label: packageRecording ?? 'Gate recording',
-        replacedBy: ledgerRecording ?? 'a newer recording',
-      }
-    : (packageRecording ?? ledgerRecording)
-      ? { label: (packageRecording ?? ledgerRecording)! }
-      : null;
+  const verdictRecording: EvidenceReviewRecording | null = resolveVerdictRecording(
+    input.ledger,
+    input.packagePath,
+    input.artifactPrefix,
+    replaced,
+  );
   const trace =
     recipeTraceEntries(
       pkg?.trace ?? (input.evidencePending ? input.pendingTrace : input.recordings?.[0]?.trace),
@@ -1103,6 +1094,13 @@ export function createEvidenceReviewModel(input: EvidenceReviewInput): EvidenceR
     errors,
     input.contractVersion,
     verdictRecording?.replacedBy,
+    {
+      noRecipeExpected: shouldShowNoRecipeStatus(
+        input.noRecipeExpected,
+        input.evidencePending,
+        input.ledger,
+      ),
+    },
   );
   const reviewedClaims = claims.filter((claim) => claim.reviewLabels.length);
   const markdownCell = (value: string) =>
