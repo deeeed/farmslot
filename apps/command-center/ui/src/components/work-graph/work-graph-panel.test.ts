@@ -182,9 +182,13 @@ test('work-graph URL state reads and writes inside #plan graph tab without dropp
     selectedProject: 'alpha',
     rawGraphId: 'wg_1',
     rawNodeId: 'n_2',
+    viewMode: 'swimlanes',
     sortKey: 'title',
     sortDirection: 'asc',
   });
+  assert.equal(readWorkGraphUrlState('#plan?tab=graph&view=dag')?.viewMode, 'dag');
+  assert.equal(readWorkGraphUrlState('#work-graphs')?.viewMode, 'dag');
+  assert.equal(readWorkGraphUrlState('#work-graphs?view=swimlanes')?.viewMode, 'swimlanes');
   assert.equal(readWorkGraphUrlState('#plan?tab=ideas&graph=wg_1'), null);
 
   const next = buildWorkGraphUrlHash(
@@ -192,6 +196,7 @@ test('work-graph URL state reads and writes inside #plan graph tab without dropp
       selectedProject: 'beta',
       selectedGraphId: 'wg_2',
       selectedNodeKey: 'wg_2:n_5',
+      viewMode: 'dag',
       sortKey: 'updated',
       sortDirection: 'desc',
     },
@@ -205,6 +210,7 @@ test('work-graph URL state reads and writes inside #plan graph tab without dropp
   assert.equal(params.get('workGraphProject'), 'beta');
   assert.equal(params.get('graph'), 'wg_2');
   assert.equal(params.get('node'), 'n_5');
+  assert.equal(params.get('view'), 'dag');
 
   assert.equal(
     buildWorkGraphUrlHash(

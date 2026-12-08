@@ -1,4 +1,4 @@
-import { html, LitElement, nothing, svg, type SVGTemplateResult } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import type {
@@ -8,6 +8,7 @@ import type {
   ConfigProjectsResult,
   ConfigTemplateOptionsResult,
   DispatchQueueListResult,
+  FlowType,
   ProjectConfig,
   QueueItem,
   RunListRow,
@@ -39,18 +40,11 @@ import {
   subscribe,
   workGraphsQuery,
 } from '../../state.js';
-import { colors } from '../../styles/theme-tokens.js';
 import { buildHash, navigateHash, parseHashRoute } from '../../utils/url-state.js';
-import { projectPrepareProfiles } from '../dispatch/dispatch-wizard-draft.js';
 import { templateOptionsRequestKey } from '../dispatch/dispatch-wizard-template-options.js';
-import type {
-  DispatchConfigChangeDetail,
-  DispatchConfigEditorControls,
-} from '../shared/dispatch-config-editor.js';
+import type { DispatchConfigChangeDetail } from '../shared/dispatch-config-editor.js';
 import { summarizeBacklogDispatchConfig } from '../shared/dispatch-config-summary.js';
-import { labelWithRef } from '../shared/item-ref.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
-import type { SlotChoiceChangeDetail } from '../shared/slot-choice-list.js';
 import {
   focusWorkInventoryRow,
   nextSortState,
@@ -62,20 +56,45 @@ import {
 } from '../shared/work-inventory-table.js';
 import { filterSlotsByGlobalFilters } from '../terminal/split-view-model.js';
 
+import type { QuickDropParsedItem } from './quick-drop-parser.js';
 import {
-  renderWorkGraphEdgeBadge,
+  buildSwimlanesBoardModel,
+  computeCardMoveStep,
+  computeLaneReorderPlan,
+  type EdgeRelationPreset,
+  formatGraphMutationError,
+  type SwimlaneLane,
+  type SwimlanesBoardModel,
+} from './swimlanes-model.js';
+import {
   renderWorkGraphInventoryHeader,
-  renderWorkGraphLegend,
   renderWorkGraphSwitcherBar,
   workGraphCanvasBarStyles,
 } from './work-graph-canvas-bar.js';
 import {
+  renderWorkGraphDiagram,
+  renderWorkGraphNodeCard,
+  renderWorkGraphSlotRows,
+  workGraphNodeKindLabel,
+  workGraphProjectForNode,
+  workGraphSpecStatusLabel,
+  workGraphTitleForNode,
+} from './work-graph-diagram.js';
+import { renderWorkGraphDispatchConfigModal } from './work-graph-dispatch-modal.js';
+import { renderNodeEdgeControls, workGraphEdgeControlsStyles } from './work-graph-edge-controls.js';
+import {
   buildWorkGraphExecutionOverlay,
-  type SlotExecutionView,
   type WorkGraphExecutionOverlay,
   type WorkGraphNodeExecutionView,
 } from './work-graph-execution-overlay.js';
-import { computeWorkGraphLayout, type WorkGraphLayoutNode } from './work-graph-layout.js';
+import {
+  addQuickDropBatchRpc,
+  ensureProjectGraphRpc,
+  formatSchedulerTickMessage,
+  removeWorkGraphEdgeRpc,
+  reorderWorkGraphLaneRpc,
+  upsertWorkGraphEdgeRpc,
+} from './work-graph-mutations.js';
 import {
   defaultWorkGraphSortDirection,
   resolveWorkGraphHashSelection,
@@ -86,7 +105,14 @@ import {
   type WorkGraphSortKey,
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
-import { buildWorkGraphUrlHash, readWorkGraphUrlState } from './work-graph-url-state.js';
+import { renderQuickDropDrawer, workGraphQuickDropStyles } from './work-graph-quick-drop.js';
+import { renderWorkGraphSwimlanes } from './work-graph-swimlanes.js';
+import { workGraphSwimlanesStyles } from './work-graph-swimlanes-styles.js';
+import {
+  buildWorkGraphUrlHash,
+  readWorkGraphUrlState,
+  type WorkGraphCanvasViewMode,
+} from './work-graph-url-state.js';
 
 const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
   { key: 'status', label: 'Status', width: '88px', testId: 'work-graph-sort-status' },
@@ -103,14 +129,6 @@ const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] =
   { key: 'blocked', label: 'Blocked', width: '72px', testId: 'work-graph-sort-blocked' },
   { key: 'updated', label: 'Updated', width: '96px', testId: 'work-graph-sort-updated' },
 ];
-const WORK_GRAPH_DISPATCH_CONFIG_CONTROLS: DispatchConfigEditorControls = {
-  template: true,
-  runnerModelEffort: true,
-  prepareProfile: true,
-  interactiveProfile: true,
-  publicationReviews: true,
-  explicitModeFallback: true,
-};
 
 @customElement('work-graph-panel')
 export class WorkGraphPanel extends LitElement {
@@ -144,9 +162,28 @@ export class WorkGraphPanel extends LitElement {
   @state() private selectedProject = '';
   @state() private selectedGraphId = '';
   @state() private selectedNodeKey = '';
+  @state() private viewMode: WorkGraphCanvasViewMode = 'dag';
   @state() private sortKey: WorkGraphSortKey = 'updated';
   @state() private sortDirection: WorkGraphSortDirection = 'desc';
   @state() private showInventoryList = false;
+  @state() private quickDropOpen = false;
+  @state() private quickDropInput = '';
+  @state() private quickDropProject = '';
+  @state() private quickDropFlow: FlowType = 'dev';
+  @state() private quickDropSlotId = '';
+  @state() private quickDropBusy = false;
+  @state() private quickDropError = '';
+  @state() private quickDropNotice = '';
+  @state() private draggingNodeId = '';
+  @state() private dragOverLaneId = '';
+  @state() private stackTargetNodeId = '';
+  @state() private quickEdgeNodeId = '';
+  @state() private quickEdgeUpstreamId = '';
+  @state() private quickEdgePreset: EdgeRelationPreset = 'stack';
+  @state() private edgeDraftUpstreamId = '';
+  @state() private edgeDraftPreset: EdgeRelationPreset = 'stack';
+  @state() private mutationBusy = false;
+  @state() private mutationError = '';
   @state() private schedulerBusyKey = '';
   @state() private schedulerMessage = '';
   @state() private schedulerError = '';
@@ -174,7 +211,14 @@ export class WorkGraphPanel extends LitElement {
     }
   };
 
-  static styles = [workGraphPanelStyles, workInventoryTableStyles, workGraphCanvasBarStyles];
+  static styles = [
+    workGraphPanelStyles,
+    workInventoryTableStyles,
+    workGraphCanvasBarStyles,
+    workGraphSwimlanesStyles,
+    workGraphQuickDropStyles,
+    workGraphEdgeControlsStyles,
+  ];
 
   connectedCallback() {
     super.connectedCallback();
@@ -248,6 +292,7 @@ export class WorkGraphPanel extends LitElement {
     if (!urlState) return;
     this.selectedProject = urlState.selectedProject;
     const { rawGraphId, rawNodeId } = urlState;
+    this.viewMode = urlState.viewMode;
     this.sortKey = urlState.sortKey;
     this.sortDirection = urlState.sortDirection;
     // Before graphs hydrate, keep raw URL selection and never rewrite the hash.
@@ -302,10 +347,18 @@ export class WorkGraphPanel extends LitElement {
       selectedProject: this.selectedProject,
       selectedGraphId: this.selectedGraphId,
       selectedNodeKey: this.selectedNodeKey,
+      viewMode: this.viewMode,
       sortKey: this.sortKey,
       sortDirection: this.sortDirection,
     });
     if (next && location.hash !== next) navigateHash(next, 'replace');
+  }
+
+  private setViewMode(mode: WorkGraphCanvasViewMode) {
+    if (this.viewMode === mode) return;
+    this.viewMode = mode;
+    this.mutationError = '';
+    this.writeUrlState();
   }
 
   private setInventorySort(key: WorkGraphSortKey) {
@@ -370,33 +423,6 @@ export class WorkGraphPanel extends LitElement {
     return new Map(this.activeBacklogItems().map((item) => [item.id, item]));
   }
 
-  private graphTitleForNode(backlogById: Map<string, BacklogItem>, node: WorkNode): string {
-    if (node.kind === 'reference') return node.reference?.title ?? node.id;
-    if (!node.backlogItemId) return node.id;
-    const item = backlogById.get(node.backlogItemId);
-    // Show the item's own ref, never the opaque backlogItemId uuid — the ref is
-    // what the CLI, specs and conversation all use to name this node.
-    return labelWithRef(item?.title, item?.sourceRef) || node.backlogItemId;
-  }
-
-  private projectForNode(backlogById: Map<string, BacklogItem>, node: WorkNode): string {
-    if (node.kind === 'reference') return node.reference?.project ?? 'external';
-    return node.backlogItemId
-      ? (backlogById.get(node.backlogItemId)?.project ?? 'unknown project')
-      : 'unknown project';
-  }
-
-  private nodeKindLabel(node: WorkNode): string {
-    return node.kind === 'reference'
-      ? `reference:${node.reference?.kind ?? 'external'}`
-      : 'backlog';
-  }
-
-  private specStatusLabel(item: BacklogItem | undefined, node: WorkNode): string {
-    if (node.kind === 'reference') return node.reference?.status ?? 'unknown';
-    return item?.status ?? 'missing-spec';
-  }
-
   private graphStats(overlay: WorkGraphExecutionOverlay): {
     good: number;
     warn: number;
@@ -412,59 +438,6 @@ export class WorkGraphPanel extends LitElement {
       },
       { good: 0, warn: 0, bad: 0 },
     );
-  }
-
-  private colorForStatus(status: string): string {
-    if (['done', 'succeeded', 'ready', 'satisfied', 'waived'].includes(status)) {
-      return colors.statusOk;
-    }
-    if (
-      [
-        'waiting',
-        'gated',
-        'pending',
-        'running',
-        'queued',
-        'active',
-        'dependency-blocked',
-        'waiting-for-slot',
-        'dispatching',
-      ].includes(status)
-    ) {
-      return colors.statusWarn;
-    }
-    if (['failed', 'needs-attention', 'config-blocked'].includes(status)) return colors.statusFail;
-    if (status === 'skipped') return colors.textMuted;
-    return colors.textSecondary;
-  }
-
-  private edgeConditionLabel(edge: WorkEdge): string {
-    if (edge.condition.kind === 'manual') return `manual gate:${edge.condition.gateId}`;
-    if (edge.condition.kind === 'reference-status') {
-      return `reference ${edge.condition.status ?? 'satisfied'}`;
-    }
-    if (edge.condition.kind === 'family-done') {
-      return edge.condition.outcome ? `upstream ${edge.condition.outcome}` : 'upstream done';
-    }
-    if (edge.condition.kind === 'published') return 'upstream PR published';
-    return edge.condition.targetRef ? `merged ${edge.condition.targetRef}` : 'merged';
-  }
-
-  private edgeLabel(edge: WorkEdge): string {
-    const condition = this.edgeConditionLabel(edge);
-    const prefix = edge.blocks === 'completion' ? 'complete after ' : 'start after ';
-    if (edge.unlock.kind === 'rebase-onto') return `${prefix}${condition} → rebase`;
-    if (edge.unlock.kind === 'enqueue') return `${prefix}${condition} → enqueue`;
-    return `${prefix}${condition}`;
-  }
-
-  private unlockLabel(edge: WorkEdge): string {
-    if (edge.unlock.kind === 'rebase-onto') return `unlock: rebase ${edge.unlock.flow}`;
-    return `unlock: ${edge.unlock.kind}`;
-  }
-
-  private markerId(graph: WorkGraphProjection): string {
-    return `wg-arrow-${graph.graph.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   }
 
   private nodeKey(graph: WorkGraphProjection, nodeId: string): string {
@@ -487,91 +460,8 @@ export class WorkGraphPanel extends LitElement {
       : '';
   }
 
-  private isNodeInSelectedNeighborhood(graph: WorkGraphProjection, nodeId: string): boolean {
-    const selectedNodeId = this.selectedNodeIdForGraph(graph);
-    if (!selectedNodeId || selectedNodeId === nodeId) return true;
-    return graph.edges.some(
-      (edge) =>
-        (edge.fromNodeId === selectedNodeId && edge.toNodeId === nodeId) ||
-        (edge.toNodeId === selectedNodeId && edge.fromNodeId === nodeId),
-    );
-  }
-
   private selectedNode(graph: WorkGraphProjection): WorkNode | null {
     return graph.nodes.find((node) => this.isSelectedNode(graph, node.id)) ?? null;
-  }
-
-  private renderDiagramNode(
-    graph: WorkGraphProjection,
-    layoutNode: WorkGraphLayoutNode,
-    backlogById: Map<string, BacklogItem>,
-    overlay: WorkGraphExecutionOverlay,
-  ): SVGTemplateResult {
-    const { node, x, y, w, h } = layoutNode;
-    const view = overlay.byNodeId.get(node.id);
-    const status = view?.executionStatus ?? node.status;
-    const color = this.colorForStatus(status);
-    const isSelected = this.isSelectedNode(graph, node.id);
-    const isDimmed = !this.isNodeInSelectedNeighborhood(graph, node.id);
-    const item =
-      view?.backlogItem ?? (node.backlogItemId ? backlogById.get(node.backlogItemId) : undefined);
-    const title = view?.title ?? this.graphTitleForNode(backlogById, node);
-    const tags = [
-      ...(node.tags ?? []),
-      ...(item?.tags ?? []),
-      ...(node.reference?.labels ?? []),
-    ].slice(0, 2);
-    const waitSuffix = view?.blockers.length ? ` · ${view.blockers.length} blocker` : '';
-    const specStatus = this.specStatusLabel(item, node);
-    const project = this.projectForNode(backlogById, node);
-    return svg`
-      <g
-        class=${`diagram-node ${node.kind === 'reference' ? 'reference-node' : ''} ${isSelected ? 'selected' : ''} ${isDimmed ? 'dimmed' : ''}`}
-        transform=${`translate(${x}, ${y})`}
-        role="button"
-        tabindex="0"
-        aria-label=${`${title}, ${status}`}
-        data-testid=${`work-graph-diagram-node-${node.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`}
-        @click=${() => this.selectNode(graph, node.id)}
-        @keydown=${(event: KeyboardEvent) => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            this.selectNode(graph, node.id);
-          }
-        }}
-      >
-        ${
-          isSelected
-            ? svg`<rect class="selection-halo" x="-7" y="-7" width=${w + 14} height=${h + 14} rx="18"></rect>`
-            : nothing
-        }
-        <rect class="node-shell" width=${w} height=${h} rx="12" stroke=${color}></rect>
-        ${
-          isSelected
-            ? svg`<text class="selected-label" x=${w - 10} y="-13" text-anchor="end">selected</text>`
-            : nothing
-        }
-        <foreignObject x="12" y="12" width=${w - 24} height=${h - 24}>
-          <div class="diagram-node-content" xmlns="http://www.w3.org/1999/xhtml">
-            <div class="diagram-node-title">${title}</div>
-            <div class="diagram-node-meta node-project">
-              ${project} · ${this.nodeKindLabel(node)}
-            </div>
-            <div class="diagram-node-footer">
-              <span class="diagram-node-status" style=${`color:${color}`}>${status}${waitSuffix}</span>
-              <span class="diagram-node-spec">spec:${specStatus}</span>
-              ${
-                tags.length
-                  ? html`<span class="diagram-node-tags"
-                      >${tags.map((tag) => `#${tag}`).join(' ')}</span
-                    >`
-                  : nothing
-              }
-            </div>
-          </div>
-        </foreignObject>
-      </g>
-    `;
   }
 
   private renderDiagram(
@@ -579,75 +469,17 @@ export class WorkGraphPanel extends LitElement {
     backlogById: Map<string, BacklogItem>,
     overlay: WorkGraphExecutionOverlay,
   ) {
-    const layout = computeWorkGraphLayout(graph);
-    const markerId = this.markerId(graph);
-    const selectedNode = this.selectedNodeIdForGraph(graph);
-    return html`
-      <div class="diagram-card">
-        <div class="diagram-toolbar">
-          <div>
-            <div class="diagram-title">Dependency map</div>
-            <div class="small">
-              Left-to-right columns show start dependencies; dashed edges are pending or
-              completion/rebase blockers.
-            </div>
-          </div>
-          ${renderWorkGraphLegend()}
-        </div>
-        <div class="diagram-scroll" aria-label=${`Dependency diagram for ${graph.graph.title}`}>
-          <svg
-            width=${layout.width}
-            height=${layout.height}
-            viewBox=${`0 0 ${layout.width} ${layout.height}`}
-            role="img"
-          >
-            <defs>
-              <marker
-                id=${markerId}
-                markerWidth="8"
-                markerHeight="6"
-                refX="8"
-                refY="3"
-                orient="auto"
-              >
-                <polygon points="0 0, 8 3, 0 6" fill=${colors.textMuted}></polygon>
-              </marker>
-            </defs>
-            ${layout.stages.map(
-              (stage) => svg`
-                <rect class="stage-band" x=${stage.x - 12} y="36" width=${stage.width + 24} height=${Math.max(80, layout.height - 54)} rx="14"></rect>
-                <text class="stage-label" x=${stage.x} y="24">${stage.label}</text>
-              `,
-            )}
-            ${layout.edges.map(({ edge, d, badge }) => {
-              const color = this.colorForStatus(edge.status);
-              const selected = selectedNode === edge.fromNodeId || selectedNode === edge.toNodeId;
-              return svg`
-                <path
-                  class="edge"
-                  d=${d}
-                  stroke=${color}
-                  stroke-opacity=${selectedNode && !selected ? '0.16' : '0.76'}
-                  stroke-width=${selected ? '3' : '2'}
-                  stroke-dasharray=${edge.blocks === 'completion' ? '8 4' : edge.status === 'pending' ? '6 4' : 'none'}
-                  marker-end=${`url(#${markerId})`}
-                ><title>${badge.tooltip}</title></path>
-              `;
-            })}
-            ${layout.nodes.map((node) => this.renderDiagramNode(graph, node, backlogById, overlay))}
-            ${layout.edges.map((layoutEdge) => {
-              const { edge } = layoutEdge;
-              const selected = selectedNode === edge.fromNodeId || selectedNode === edge.toNodeId;
-              return renderWorkGraphEdgeBadge({
-                layoutEdge,
-                color: this.colorForStatus(edge.status),
-                dimmed: Boolean(selectedNode && !selected),
-              });
-            })}
-          </svg>
-        </div>
-      </div>
-    `;
+    return renderWorkGraphDiagram({
+      graph,
+      backlogById,
+      overlay,
+      selectedNodeId: this.selectedNodeIdForGraph(graph),
+      mutationError: this.mutationError,
+      onDismissError: () => {
+        this.mutationError = '';
+      },
+      onSelectNode: (nodeId) => this.selectNode(graph, nodeId),
+    });
   }
 
   private renderNodeCard(
@@ -656,53 +488,13 @@ export class WorkGraphPanel extends LitElement {
     node: WorkNode,
     overlay: WorkGraphExecutionOverlay,
   ) {
-    const item = node.backlogItemId ? backlogById.get(node.backlogItemId) : undefined;
-    const view = overlay.byNodeId.get(node.id);
-    const title = view?.title ?? this.graphTitleForNode(backlogById, node);
-    const specStatus = this.specStatusLabel(item, node);
-    const refs = [
-      node.currentFamilyId ? `family ${node.currentFamilyId}` : '',
-      node.latestRunId ? `run ${node.latestRunId}` : '',
-      item?.specPath ? item.specPath : '',
-      node.reference?.url ? node.reference.url : '',
-      node.reference?.evidence ? node.reference.evidence : '',
-    ].filter(Boolean);
-    return html`
-      <button
-        class=${`node-card ${this.isSelectedNode(graph, node.id) ? 'selected' : ''}`}
-        @click=${() => this.selectNode(graph, node.id)}
-      >
-        <div class="node-card-head">
-          <div>
-            <div class="node-title">${title}</div>
-            <div class="small">
-              ${node.id} · ${this.projectForNode(backlogById, node)} · ${this.nodeKindLabel(node)}
-            </div>
-          </div>
-          <div class="node-card-badges">
-            <span class=${`badge ${view?.executionStatus ?? node.status}`}
-              >${view?.executionStatus ?? node.status}</span
-            >
-            ${view?.multiplexBadge
-              ? html`<span class="badge waiting-for-slot" data-testid="work-graph-multiplex-badge"
-                  >${view.multiplexBadge}</span
-                >`
-              : nothing}
-            <span class=${`badge ${specStatus}`}>spec:${specStatus}</span>
-          </div>
-        </div>
-        ${refs.length
-          ? html`<div class="refs">
-              ${refs.map((ref) => html`<span class="ref">${ref}</span>`)}
-            </div>`
-          : nothing}
-        ${view?.blockers.length
-          ? html`<ul class="waiting-list">
-              ${view.blockers.slice(0, 3).map((reason) => html`<li>${reason.message}</li>`)}
-            </ul>`
-          : nothing}
-      </button>
-    `;
+    return renderWorkGraphNodeCard({
+      node,
+      backlogById,
+      overlay,
+      selected: this.isSelectedNode(graph, node.id),
+      onSelect: () => this.selectNode(graph, node.id),
+    });
   }
 
   private renderDetailCell(label: string, value: unknown) {
@@ -792,14 +584,25 @@ export class WorkGraphPanel extends LitElement {
           Methods.WORK_GRAPH_SCHEDULER_TICK,
           { graphId: graph.graph.id, forceEnqueue: true },
         );
-        this.schedulerMessage = this.schedulerTickMessage(graph, node, result, 'Graph activated. ');
+        this.schedulerMessage = formatSchedulerTickMessage({
+          graph,
+          node,
+          result,
+          backlogById: this.backlogById(),
+          prefix: 'Graph activated. ',
+        });
         return;
       }
       const result = await gateway.request<WorkGraphSchedulerTickResult>(
         Methods.WORK_GRAPH_SCHEDULER_TICK,
         { graphId: graph.graph.id, forceEnqueue: true },
       );
-      this.schedulerMessage = this.schedulerTickMessage(graph, node, result);
+      this.schedulerMessage = formatSchedulerTickMessage({
+        graph,
+        node,
+        result,
+        backlogById: this.backlogById(),
+      });
     } catch (error) {
       this.schedulerError = error instanceof Error ? error.message : String(error);
     } finally {
@@ -807,58 +610,196 @@ export class WorkGraphPanel extends LitElement {
     }
   }
 
-  private schedulerTickMessage(
+  private applyUpdatedGraph(updated: WorkGraphProjection): void {
+    const patchList = (list: WorkGraphProjection[]) => {
+      const idx = list.findIndex((candidate) => candidate.graph.id === updated.graph.id);
+      return idx >= 0
+        ? list.map((candidate, index) => (index === idx ? updated : candidate))
+        : [...list, updated];
+    };
+    if (this.demoGraphs !== null) {
+      this.demoGraphs = patchList(this.demoGraphs);
+    } else {
+      this.graphs = patchList(this.graphs);
+    }
+  }
+
+  private async reorderLane(
     graph: WorkGraphProjection,
-    node: WorkNode,
-    result: WorkGraphSchedulerTickResult,
-    prefix = '',
-  ): string {
-    const nextGraph =
-      result.graphs.find((candidate) => candidate.graph.id === graph.graph.id) ?? graph;
-    const nextNode = nextGraph?.nodes.find((candidate) => candidate.id === node.id);
-    if (result.graphs.every((candidate) => candidate.graph.id !== graph.graph.id)) {
-      if (nextGraph.graph.status === 'planning') {
-        return 'Graph is still planning. Activate it before dispatching this node.';
+    slotId: string | null,
+    orderedNodeIds: string[],
+  ): Promise<void> {
+    if (orderedNodeIds.length === 0) return;
+    this.mutationBusy = true;
+    this.mutationError = '';
+    try {
+      if (this.demoGraphs === null) this.graphQuery.requireReady();
+      const result = await reorderWorkGraphLaneRpc({
+        graphId: graph.graph.id,
+        slotId,
+        orderedNodeIds,
+      });
+      this.applyUpdatedGraph(result.graph);
+    } catch (error) {
+      this.mutationError = formatGraphMutationError(error).message;
+    } finally {
+      this.mutationBusy = false;
+    }
+  }
+
+  private async upsertEdge(
+    graph: WorkGraphProjection,
+    fromNodeId: string,
+    toNodeId: string,
+    preset: EdgeRelationPreset,
+    edgeId?: string,
+  ): Promise<void> {
+    this.mutationBusy = true;
+    this.mutationError = '';
+    try {
+      if (this.demoGraphs === null) this.graphQuery.requireReady();
+      const result = await upsertWorkGraphEdgeRpc({
+        graphId: graph.graph.id,
+        fromNodeId,
+        toNodeId,
+        preset,
+        edgeId,
+      });
+      this.applyUpdatedGraph(result.graph);
+      this.quickEdgeNodeId = '';
+    } catch (error) {
+      this.mutationError = formatGraphMutationError(error).message;
+    } finally {
+      this.mutationBusy = false;
+    }
+  }
+
+  private async removeEdge(graph: WorkGraphProjection, edge: WorkEdge): Promise<void> {
+    this.mutationBusy = true;
+    this.mutationError = '';
+    try {
+      if (this.demoGraphs === null) this.graphQuery.requireReady();
+      const result = await removeWorkGraphEdgeRpc({
+        graphId: graph.graph.id,
+        edgeId: edge.id,
+      });
+      this.applyUpdatedGraph(result.graph);
+    } catch (error) {
+      this.mutationError = formatGraphMutationError(error).message;
+    } finally {
+      this.mutationBusy = false;
+    }
+  }
+
+  private async submitQuickDrop(
+    activeGraph: WorkGraphProjection,
+    items: QuickDropParsedItem[],
+  ): Promise<void> {
+    if (items.length === 0) return;
+    const targetProject = this.quickDropProject || activeGraph.graph.project;
+    this.quickDropBusy = true;
+    this.quickDropError = '';
+    this.quickDropNotice = '';
+    try {
+      if (this.demoGraphs === null) {
+        this.graphQuery.requireReady();
+        this.backlogQuery.requireReady();
       }
-      if (nextGraph.graph.status === 'paused') {
-        return 'Graph is paused. Resume it before dispatching this node.';
+      const targetGraph =
+        targetProject === activeGraph.graph.project
+          ? activeGraph
+          : await ensureProjectGraphRpc({
+              project: targetProject,
+              existingGraphs: this.activeGraphs(),
+            });
+      const maxOrder = targetGraph.nodes.reduce(
+        (acc, node) => Math.max(acc, node.laneOrder ?? 0),
+        0,
+      );
+      const result = await addQuickDropBatchRpc({
+        graphId: targetGraph.graph.id,
+        project: targetProject,
+        flowType: this.quickDropFlow,
+        items,
+        pinnedSlotId: this.quickDropSlotId || null,
+        startingOrder: maxOrder,
+      });
+      this.applyUpdatedGraph(result.graph);
+      if (targetGraph.graph.id !== this.selectedGraphId) {
+        this.selectGraph(targetGraph.graph.id);
       }
-      return 'Scheduler did not run this graph. Activate it if it is planning or paused.';
+      this.quickDropInput = '';
+      this.quickDropNotice = `Added ${result.createdNodeIds.length} item(s) to ${result.graph.graph.title}.`;
+    } catch (error) {
+      this.quickDropError = formatGraphMutationError(error).message;
+    } finally {
+      this.quickDropBusy = false;
     }
-    if (!nextNode) return 'Scheduler ran, but the selected node was not found afterward.';
-    if (nextNode.status === 'planned') {
-      return `${prefix}Graph is still planning. Activate it before dispatching this node.`;
-    }
-    if (nextNode.status === 'queued') {
-      return `${prefix}Queued for launch. The dispatch queue will start it on an eligible slot.`;
-    }
-    if (nextNode.status === 'running')
-      return `${prefix}Dispatch active: this node has an active run.`;
-    if (nextNode.status === 'waiting') {
-      const reason = nextNode.waitingOn[0]?.detail;
-      return reason
-        ? `${prefix}Not queued yet: waiting on ${reason}.`
-        : `${prefix}Not queued yet: this node is still waiting on upstream work.`;
-    }
-    if (nextNode.status === 'needs-attention') {
-      const reason = nextNode.waitingOn[0]?.detail;
-      return reason
-        ? `${prefix}Needs attention: ${reason}.`
-        : `${prefix}Needs attention before it can be queued.`;
-    }
-    if (nextNode.status === 'ready') {
-      const item = nextNode.backlogItemId
-        ? this.backlogById().get(nextNode.backlogItemId)
-        : undefined;
-      if (item?.lastDispatchError) {
-        return `${prefix}Ready, but enqueue failed: ${item.lastDispatchError}`;
-      }
-      if (item?.autoDispatch === false) {
-        return `${prefix}Ready with auto start off. Manual Dispatch should still enqueue — if it did not, check allowed slots and retry.`;
-      }
-      return `${prefix}Ready, but not queued. Review slots and dispatch config.`;
-    }
-    return `${prefix}Checked: ${nextNode.status}.`;
+  }
+
+  private clearDragState(): void {
+    this.draggingNodeId = '';
+    this.dragOverLaneId = '';
+    this.stackTargetNodeId = '';
+  }
+
+  private handleSwimlaneDrop(
+    graph: WorkGraphProjection,
+    board: SwimlanesBoardModel,
+    targetSlotId: string | null,
+    targetIndex: number | undefined,
+    event: DragEvent,
+  ): void {
+    event.preventDefault();
+    const draggedNodeId = this.draggingNodeId || event.dataTransfer?.getData('text/plain') || '';
+    this.clearDragState();
+    if (!draggedNodeId) return;
+    const plan = computeLaneReorderPlan({
+      lanes: board.lanes,
+      draggedNodeId,
+      targetSlotId,
+      targetIndex,
+    });
+    if (!plan.changed) return;
+    void this.reorderLane(graph, plan.slotId, plan.orderedNodeIds);
+  }
+
+  private handleSwimlaneStackDrop(
+    graph: WorkGraphProjection,
+    targetNodeId: string,
+    event: DragEvent,
+  ): void {
+    event.preventDefault();
+    const draggedNodeId = this.draggingNodeId || event.dataTransfer?.getData('text/plain') || '';
+    this.clearDragState();
+    if (!draggedNodeId || draggedNodeId === targetNodeId) return;
+    void this.upsertEdge(graph, targetNodeId, draggedNodeId, 'stack');
+  }
+
+  private handleSwimlaneMoveStep(
+    graph: WorkGraphProjection,
+    lane: SwimlaneLane,
+    nodeId: string,
+    direction: 'left' | 'right',
+  ): void {
+    const plan = computeCardMoveStep({ lane, nodeId, direction });
+    if (!plan.changed) return;
+    void this.reorderLane(graph, plan.slotId, plan.orderedNodeIds);
+  }
+
+  private handleSwimlaneAssignSlot(
+    graph: WorkGraphProjection,
+    board: SwimlanesBoardModel,
+    nodeId: string,
+    targetSlotId: string | null,
+  ): void {
+    const plan = computeLaneReorderPlan({
+      lanes: board.lanes,
+      draggedNodeId: nodeId,
+      targetSlotId,
+    });
+    if (!plan.changed) return;
+    void this.reorderLane(graph, plan.slotId, plan.orderedNodeIds);
   }
 
   private async ensureDispatchConfigData(item: BacklogItem): Promise<void> {
@@ -972,148 +913,64 @@ export class WorkGraphPanel extends LitElement {
   }
 
   private renderDispatchConfigModal(item: BacklogItem, disabled: boolean) {
-    const slotOptions = this.slotOptionsForItem(item);
-    const templateState = this.templateOptionsStateForItem(item);
-    return html`
-      <div
-        class="modal-backdrop"
-        @click=${(event: MouseEvent) => {
-          if (event.target === event.currentTarget) this.configModalItemId = '';
-        }}
-      >
-        <section
-          class="dispatch-config-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit dispatch config"
-        >
-          <header>
-            <div>
-              <h3>Dispatch config</h3>
-              <p class="detail-muted">Changes save immediately to the linked backlog item.</p>
-            </div>
-            <button class="secondary" type="button" @click=${() => (this.configModalItemId = '')}>
-              Close
-            </button>
-          </header>
-          ${this.configError ? html`<div class="config-error">${this.configError}</div>` : nothing}
-          <dispatch-config-editor
-            .project=${item.project}
-            .flowType=${item.flowType}
-            .runner=${item.runner ?? ''}
-            .model=${item.model ?? ''}
-            .effort=${item.effort ?? ''}
-            .mode=${item.mode ?? ''}
-            .devInteractiveProfile=${item.devInteractiveProfile ?? ''}
-            .taskTemplate=${item.taskTemplate ?? null}
-            .templateOptions=${this.templateOptionsForItem(item)}
-            .prepareProfile=${item.prepareProfile ?? ''}
-            .prepareProfiles=${projectPrepareProfiles(this.configProjectConfigs, item.project)}
-            .reviewSequence=${item.reviewSequence ?? []}
-            .controls=${WORK_GRAPH_DISPATCH_CONFIG_CONTROLS}
-            .disabled=${disabled}
-            @dispatch-config-change=${(event: CustomEvent<DispatchConfigChangeDetail>) =>
-              this.updateBacklogFromDispatchConfig(item, event.detail)}
-          ></dispatch-config-editor>
-          ${templateState.loading
-            ? html`<div class="detail-muted">Loading task templates...</div>`
-            : nothing}
-          ${templateState.error
-            ? html`<div class="config-error">${templateState.error}</div>`
-            : nothing}
-          <div class="config-grid">
-            <label class="config-field">
-              <span>Priority</span>
-              <input
-                type="number"
-                min="1"
-                .value=${String(item.priority)}
-                ?disabled=${!this.commandsReady || disabled}
-                @change=${(event: Event) =>
-                  this.updateBacklogConfig(item, {
-                    priority: Number((event.target as HTMLInputElement).value),
-                  })}
-              />
-            </label>
-            <label class="config-check">
-              <input
-                type="checkbox"
-                .checked=${item.autoDispatch !== false}
-                ?disabled=${!this.commandsReady || disabled}
-                @change=${(event: Event) =>
-                  this.updateBacklogConfig(item, {
-                    autoDispatch: (event.target as HTMLInputElement).checked,
-                  })}
-              />
-              <span>
-                Auto-enqueue when ready
-                <small>
-                  When dependencies are satisfied, the graph scheduler may add this backlog item to
-                  the dispatch queue. Turn off to require manual scheduling.
-                </small>
-              </span>
-            </label>
-          </div>
-          <div class="slot-picker">
-            <div>
-              <div class="detail-label">Allowed slots</div>
-              <div class="detail-muted">Filtered by the global project and machine selectors.</div>
-            </div>
-            <slot-choice-list
-              .project=${item.project}
-              .slots=${slotOptions}
-              .selectedSlots=${item.allowedSlots ?? []}
-              .disabled=${disabled}
-              @slot-choice-change=${(event: CustomEvent<SlotChoiceChangeDetail>) =>
-                this.updateBacklogConfig(item, { allowedSlots: event.detail.allowedSlots })}
-            ></slot-choice-list>
-          </div>
-        </section>
-      </div>
-    `;
+    return renderWorkGraphDispatchConfigModal({
+      item,
+      disabled,
+      commandsReady: this.commandsReady,
+      configError: this.configError,
+      slotOptions: this.slotOptionsForItem(item),
+      templateOptions: this.templateOptionsForItem(item),
+      templateState: this.templateOptionsStateForItem(item),
+      projectConfigs: this.configProjectConfigs,
+      onClose: () => {
+        this.configModalItemId = '';
+      },
+      onDispatchConfigChange: (detail) => {
+        void this.updateBacklogFromDispatchConfig(item, detail);
+      },
+      onUpdateBacklog: (patch) => {
+        void this.updateBacklogConfig(item, patch);
+      },
+    });
   }
 
-  private slotStatusById(): Map<string, SlotStatus> {
-    return new Map(this.slots.map((slot) => [slot.slot, slot]));
-  }
-
-  private renderGraphSlotRows(visibleSlots: readonly SlotExecutionView[]) {
-    const byId = this.slotStatusById();
-    const readyCount = visibleSlots.filter((slot) => slot.ready).length;
-    return html`<details class="candidate-slots-panel">
-      <summary>
-        Candidate slots
-        <span>${readyCount}/${visibleSlots.length} ready</span>
-      </summary>
-      <div class="candidate-slots">
-        ${visibleSlots.map((slot, index) => {
-          const status = byId.get(slot.slotId);
-          const runner = status?.runner
-            ? `${status.runner}/${status.model ?? 'default'}`
-            : 'default runner';
-          const branch = status?.branch || slot.reason;
-          const task = [
-            status?.machine,
-            runner,
-            slot.reason,
-            slot.queueItemIds.length ? `queue ${slot.queueItemIds.join(', ')}` : '',
-            slot.runIds.length ? `run ${slot.runIds.join(', ')}` : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
-          return html`<slot-choice-row
-            .rank=${slot.ready ? `#${index + 1}` : '--'}
-            .slotId=${slot.slotId}
-            .branch=${branch}
-            .task=${task}
-            .lifecycle=${slot.lifecycle}
-            .score=${slot.ready ? 'ready' : 'wait'}
-            ?selected=${slot.ready}
-            ?warning=${!slot.ready}
-          ></slot-choice-row>`;
-        })}
-      </div>
-    </details>`;
+  private renderNodeDetailEdges(
+    graph: WorkGraphProjection,
+    node: WorkNode,
+    backlogById: Map<string, BacklogItem>,
+    overlay: WorkGraphExecutionOverlay,
+  ) {
+    const titleByNodeId = new Map(
+      graph.nodes.map((candidate) => [
+        candidate.id,
+        overlay.byNodeId.get(candidate.id)?.title ?? workGraphTitleForNode(backlogById, candidate),
+      ]),
+    );
+    return renderNodeEdgeControls({
+      graph,
+      node,
+      titleByNodeId,
+      draftUpstreamId: this.edgeDraftUpstreamId,
+      draftPreset: this.edgeDraftPreset,
+      busy: this.mutationBusy,
+      disabled: this.demoGraphs === null && !this.commandsReady,
+      error: this.mutationError,
+      onDraftUpstreamChange: (nodeId) => {
+        this.edgeDraftUpstreamId = nodeId;
+      },
+      onDraftPresetChange: (preset) => {
+        this.edgeDraftPreset = preset;
+      },
+      onAddEdge: (fromNodeId, toNodeId, preset) => {
+        void this.upsertEdge(graph, fromNodeId, toNodeId, preset);
+      },
+      onChangeEdgePreset: (edge, preset) => {
+        void this.upsertEdge(graph, edge.fromNodeId, edge.toNodeId, preset, edge.id);
+      },
+      onRemoveEdge: (edge) => {
+        void this.removeEdge(graph, edge);
+      },
+    });
   }
 
   private renderNodeDetail(
@@ -1133,16 +990,12 @@ export class WorkGraphPanel extends LitElement {
     const view = overlay.byNodeId.get(node.id);
     const item =
       view?.backlogItem ?? (node.backlogItemId ? backlogById.get(node.backlogItemId) : undefined);
-    const incoming = graph.edges.filter((edge) => edge.toNodeId === node.id);
-    const outgoing = graph.edges.filter((edge) => edge.fromNodeId === node.id);
     return html`
       <div class="detail-card">
         <div>
-          <div class="detail-title">
-            ${view?.title ?? this.graphTitleForNode(backlogById, node)}
-          </div>
+          <div class="detail-title">${view?.title ?? workGraphTitleForNode(backlogById, node)}</div>
           <div class="detail-muted">
-            ${node.id} · ${this.projectForNode(backlogById, node)} · ${node.status}
+            ${node.id} · ${workGraphProjectForNode(backlogById, node)} · ${node.status}
           </div>
         </div>
         ${item
@@ -1176,11 +1029,11 @@ export class WorkGraphPanel extends LitElement {
         <linked-run-summary .run=${view?.run} label="Node run" compact></linked-run-summary>
         <div class="detail-grid">
           ${this.renderDetailCell('Execution', view?.executionStatus)}
-          ${this.renderDetailCell('Type', this.nodeKindLabel(node))}
-          ${this.renderDetailCell('Spec status', this.specStatusLabel(item, node))}
+          ${this.renderDetailCell('Type', workGraphNodeKindLabel(node))}
+          ${this.renderDetailCell('Spec status', workGraphSpecStatusLabel(item, node))}
           ${this.renderDetailCell('Backlog', node.backlogItemId)}
           ${this.renderDetailCell('Reference', node.reference?.ref)}
-          ${this.renderDetailCell('Project', this.projectForNode(backlogById, node))}
+          ${this.renderDetailCell('Project', workGraphProjectForNode(backlogById, node))}
           ${this.renderDetailCell('Flow', item?.flowType)}
           ${this.renderDetailCell('Mode', item?.mode)}
           ${this.renderDetailCell('Prepare', item?.prepareProfile)}
@@ -1208,29 +1061,14 @@ export class WorkGraphPanel extends LitElement {
             </ul>`
           : nothing}
         ${view?.visibleCandidateSlots.length
-          ? this.renderGraphSlotRows(view.visibleCandidateSlots)
+          ? renderWorkGraphSlotRows(view.visibleCandidateSlots, this.slots)
           : nothing}
         ${view ? this.renderDispatchConfig(view) : nothing}
         ${item?.notes ? html`<div class="detail-muted">${item.notes}</div>` : nothing}
         ${node.reference?.evidence
           ? html`<div class="detail-muted">${node.reference.evidence}</div>`
           : nothing}
-        ${incoming.length || outgoing.length
-          ? html`
-              <div class="detail-muted">
-                ${incoming.length
-                  ? html`<strong>Inputs:</strong> ${incoming
-                        .map((edge) => this.edgeLabel(edge))
-                        .join(', ')}<br />`
-                  : nothing}
-                ${outgoing.length
-                  ? html`<strong>Unlocks:</strong> ${outgoing
-                        .map((edge) => this.unlockLabel(edge))
-                        .join(', ')}`
-                  : nothing}
-              </div>
-            `
-          : nothing}
+        ${this.renderNodeDetailEdges(graph, node, backlogById, overlay)}
       </div>
     `;
   }
@@ -1256,6 +1094,137 @@ export class WorkGraphPanel extends LitElement {
     `;
   }
 
+  private availableQuickDropProjects(graph: WorkGraphProjection): string[] {
+    const projects = new Set<string>([
+      graph.graph.project,
+      ...this.activeGraphs().map((candidate) => candidate.graph.project),
+      ...this.slots.map((slot) => slot.project),
+      ...this.configProjectConfigs.map((cfg) => cfg.name),
+    ]);
+    return [...projects].filter(Boolean).sort();
+  }
+
+  private renderSwimlanesCanvas(
+    graph: WorkGraphProjection,
+    board: SwimlanesBoardModel,
+    mutationsDisabled: boolean,
+  ) {
+    return renderWorkGraphSwimlanes({
+      board,
+      selectedNodeId: this.selectedNodeIdForGraph(graph),
+      draggingNodeId: this.draggingNodeId,
+      dragOverLaneId: this.dragOverLaneId,
+      stackTargetNodeId: this.stackTargetNodeId,
+      quickEdgeNodeId: this.quickEdgeNodeId,
+      quickEdgePreset: this.quickEdgePreset,
+      quickEdgeUpstreamId: this.quickEdgeUpstreamId,
+      busy: this.mutationBusy,
+      disabled: mutationsDisabled,
+      mutationError: this.mutationError,
+      onDismissError: () => {
+        this.mutationError = '';
+      },
+      onSelectNode: (nodeId) => this.selectNode(graph, nodeId),
+      onDragStart: (nodeId, event) => {
+        this.draggingNodeId = nodeId;
+        event.dataTransfer?.setData('text/plain', nodeId);
+      },
+      onDragEnd: () => this.clearDragState(),
+      onLaneDragOver: (laneId, event) => {
+        event.preventDefault();
+        this.dragOverLaneId = laneId;
+        this.stackTargetNodeId = '';
+      },
+      onLaneDrop: (targetSlotId, targetIndex, event) =>
+        this.handleSwimlaneDrop(graph, board, targetSlotId, targetIndex, event),
+      onStackDragOver: (targetNodeId, event) => {
+        event.preventDefault();
+        this.stackTargetNodeId = targetNodeId;
+        this.dragOverLaneId = '';
+      },
+      onStackDrop: (targetNodeId, event) =>
+        this.handleSwimlaneStackDrop(graph, targetNodeId, event),
+      onMoveCardStep: (lane, nodeId, direction) =>
+        this.handleSwimlaneMoveStep(graph, lane, nodeId, direction),
+      onAssignSlot: (nodeId, targetSlotId) =>
+        this.handleSwimlaneAssignSlot(graph, board, nodeId, targetSlotId),
+      onToggleQuickEdge: (nodeId) => {
+        this.quickEdgeNodeId = nodeId;
+        this.quickEdgeUpstreamId = '';
+        this.quickEdgePreset = 'stack';
+      },
+      onQuickEdgeUpstreamChange: (nodeId) => {
+        this.quickEdgeUpstreamId = nodeId;
+      },
+      onQuickEdgePresetChange: (preset) => {
+        this.quickEdgePreset = preset;
+      },
+      onQuickEdgeSubmit: (fromNodeId, toNodeId, preset) => {
+        void this.upsertEdge(graph, fromNodeId, toNodeId, preset);
+      },
+      onOpenRun: (runId) => navigateHash(`#run/${encodeURIComponent(runId)}`),
+    });
+  }
+
+  private renderQuickDropSection(
+    graph: WorkGraphProjection,
+    backlogById: Map<string, BacklogItem>,
+    mutationsDisabled: boolean,
+  ) {
+    const activeQuickDropProject = this.quickDropProject || graph.graph.project;
+    const quickDropSlots = filterSlotsByGlobalFilters(this.slots, this.globalFilters)
+      .filter((slot) => slot.project === activeQuickDropProject && slot.enabled !== false)
+      .map((slot) => slot.slot)
+      .sort();
+    const existingRefs = new Set(
+      graph.nodes
+        .map((node) =>
+          node.backlogItemId ? backlogById.get(node.backlogItemId)?.sourceRef : node.reference?.ref,
+        )
+        .filter((ref): ref is string => Boolean(ref)),
+    );
+    return renderQuickDropDrawer({
+      open: this.quickDropOpen,
+      rawInput: this.quickDropInput,
+      project: activeQuickDropProject,
+      projects: this.availableQuickDropProjects(graph),
+      flowType: this.quickDropFlow,
+      pinnedSlotId: this.quickDropSlotId,
+      eligibleSlots: quickDropSlots,
+      existingRefs,
+      busy: this.quickDropBusy,
+      error: this.quickDropError,
+      notice: this.quickDropNotice,
+      disabled: mutationsDisabled,
+      onInputChange: (value) => {
+        this.quickDropInput = value;
+        this.quickDropError = '';
+        this.quickDropNotice = '';
+      },
+      onProjectChange: (project) => {
+        this.quickDropProject = project;
+        this.quickDropSlotId = '';
+      },
+      onFlowChange: (flowType) => {
+        this.quickDropFlow = flowType;
+      },
+      onSlotChange: (slotId) => {
+        this.quickDropSlotId = slotId;
+      },
+      onClear: () => {
+        this.quickDropInput = '';
+        this.quickDropError = '';
+        this.quickDropNotice = '';
+      },
+      onClose: () => {
+        this.quickDropOpen = false;
+      },
+      onSubmit: (items) => {
+        void this.submitQuickDrop(graph, items);
+      },
+    });
+  }
+
   private renderGraph(graph: WorkGraphProjection, graphs: WorkGraphProjection[]) {
     const backlogById = this.backlogById();
     const overlay = buildWorkGraphExecutionOverlay({
@@ -1266,15 +1235,40 @@ export class WorkGraphPanel extends LitElement {
       slots: this.slots,
     });
     const stats = this.graphStats(overlay);
+    const board = buildSwimlanesBoardModel({
+      graph,
+      overlay,
+      backlogItems: this.activeBacklogItems(),
+      runs: this.activeRuns(),
+      slots: this.slots,
+      globalFilters: this.globalFilters,
+    });
+    const mutationsDisabled = this.demoGraphs === null && !this.commandsReady;
+    const primaryCanvas =
+      this.viewMode === 'swimlanes'
+        ? this.renderSwimlanesCanvas(graph, board, mutationsDisabled)
+        : this.renderDiagram(graph, backlogById, overlay);
+
     return html`
       <section class="graph">
         <div>
           ${renderWorkGraphSwitcherBar({
             graphs,
             selectedGraph: graph,
+            viewMode: this.viewMode,
+            quickDropOpen: this.quickDropOpen,
             onSelectGraph: (graphId) => this.selectGraph(graphId),
+            onSelectViewMode: (mode) => this.setViewMode(mode),
+            onToggleQuickDrop: () => {
+              this.quickDropOpen = !this.quickDropOpen;
+              this.quickDropError = '';
+              if (this.quickDropOpen && !this.quickDropProject) {
+                this.quickDropProject = graph.graph.project;
+              }
+            },
             onOpenInventory: () => this.backToInventory(),
           })}
+          ${this.renderQuickDropSection(graph, backlogById, mutationsDisabled)}
           <div class="graph-head">
             <div>
               <div class="title">${graph.graph.title}</div>
@@ -1296,8 +1290,7 @@ export class WorkGraphPanel extends LitElement {
           </div>
         </div>
         <div class="graph-body">
-          ${this.renderDiagram(graph, backlogById, overlay)}
-          ${this.renderSidePanel(graph, backlogById, overlay)}
+          ${primaryCanvas} ${this.renderSidePanel(graph, backlogById, overlay)}
         </div>
       </section>
     `;
