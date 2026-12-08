@@ -324,3 +324,21 @@ test('adding requires leaves every checked-in project.json validity unchanged', 
     assert.equal(current(config), previous(config), file);
   }
 });
+
+test('project schema accepts optional webhooks.allow_fork_prs boolean and rejects non-booleans', async () => {
+  const schema = await readProjectSchema();
+  const validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+  const project = (webhooks: unknown) => ({ name: 'schema-test', webhooks });
+
+  assert.equal(
+    validate(project({ github_secret: 'secret', allow_fork_prs: false })),
+    true,
+    JSON.stringify(validate.errors),
+  );
+  assert.equal(
+    validate(project({ github_secret: 'secret', allow_fork_prs: true })),
+    true,
+    JSON.stringify(validate.errors),
+  );
+  assert.equal(validate(project({ github_secret: 'secret', allow_fork_prs: 'true' })), false);
+});

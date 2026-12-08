@@ -100,10 +100,34 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+function constantTimeEqualStrings(expected: string, actual: string): boolean {
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const actualBuf = Buffer.from(actual, 'utf8');
+  if (expectedBuf.length !== actualBuf.length) return false;
+  return timingSafeEqual(expectedBuf, actualBuf);
+}
+
 function verifyGitHubSignature(body: Buffer, secret: string, signature: string): boolean {
   const expected = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
-  if (expected.length !== signature.length) return false;
-  return timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+  return constantTimeEqualStrings(expected, signature);
+}
+
+interface GitHubPullRequestPayload {
+  number?: number;
+  title?: string;
+  head?: {
+    ref?: string;
+    repo?: { full_name?: string } | null;
+  };
+}
+
+function isExternalForkPR(pr: GitHubPullRequestPayload, repoFullName: string): boolean {
+  const headRepo = pr.head?.repo;
+  if (headRepo === null) return true;
+  if (headRepo === undefined) return false;
+  const headRepoFullName = headRepo.full_name;
+  if (typeof headRepoFullName !== 'string') return true;
+  return headRepoFullName.toLowerCase() !== repoFullName.toLowerCase();
 }
 
 // ─── Project matching ───
@@ -149,27 +173,24 @@ export async function handleGitHubWebhook(
     return;
   }
 
-  // Validate signature if secret is configured
+  // Fail closed unless a GitHub webhook secret is configured for the matched project.
   const secret = project.webhooks?.github_secret;
-  const sigHeader = req.headers['x-hub-signature-256'] as string | undefined;
-  if (secret) {
-    if (!sigHeader || !verifyGitHubSignature(body, secret, sigHeader)) {
-      console.warn(`[webhook/github] signature verification failed for ${repoFullName}`);
-      json(res, 401, { error: 'Invalid signature' });
-      return;
-    }
-  } else if (sigHeader) {
-    console.warn(
-      `[webhook/github] received signature but no secret configured for ${project.name}`,
-    );
+  if (!secret || secret.trim().length === 0) {
+    console.warn(`[webhook/github] github_secret not configured for ${project.name}`);
+    json(res, 401, { error: 'Webhook secret not configured' });
+    return;
+  }
+  const sigHeader = req.headers['x-hub-signature-256'];
+  if (typeof sigHeader !== 'string' || !verifyGitHubSignature(body, secret, sigHeader)) {
+    console.warn(`[webhook/github] signature verification failed for ${repoFullName}`);
+    json(res, 401, { error: 'Invalid signature' });
+    return;
   }
 
   // Accelerate initial PR intake only. Synchronize, labels, reviews and Project
   // field changes are discovered by durable rule/monitor polling.
   const action = payload.action as string;
-  const pr = payload.pull_request as
-    | { number?: number; title?: string; head?: { ref?: string } }
-    | undefined;
+  const pr = payload.pull_request as GitHubPullRequestPayload | undefined;
 
   if (!pr || !['opened', 'reopened', 'ready_for_review'].includes(action)) {
     json(res, 200, { ignored: true, reason: `unhandled action: ${action}` });
@@ -209,6 +230,16 @@ export async function handleGitHubWebhook(
   if (project.webhooks?.auto_dispatch === false) {
     console.log(`[webhook/github] auto_dispatch disabled for ${project.name}, skipping queue`);
     json(res, 200, { ignored: true, reason: 'auto_dispatch disabled' });
+    return;
+  }
+
+  // Legacy auto_dispatch blindly queues review-pr without rule predicates;
+  // ignore external or deleted fork PRs unless explicitly opted in.
+  if (project.webhooks?.allow_fork_prs !== true && isExternalForkPR(pr, repoFullName)) {
+    console.log(
+      `[webhook/github] ignoring external fork PR #${prNumber} on ${repoFullName} (allow_fork_prs not enabled)`,
+    );
+    json(res, 200, { ignored: true, reason: 'external fork PRs are disabled' });
     return;
   }
   const originator = webhookOriginatorOrReject(project, 'github', resolvePrincipal, res);
@@ -271,15 +302,18 @@ export async function handleJiraWebhook(
     return;
   }
 
-  // Validate Jira secret if configured
+  // Fail closed unless a Jira webhook secret is configured for the matched project.
   const secret = project.webhooks?.jira_secret;
-  if (secret) {
-    const authHeader = req.headers['authorization'] as string | undefined;
-    if (!authHeader || authHeader !== `Bearer ${secret}`) {
-      console.warn(`[webhook/jira] auth failed for ${issueKey}`);
-      json(res, 401, { error: 'Invalid authorization' });
-      return;
-    }
+  if (!secret || secret.trim().length === 0) {
+    console.warn(`[webhook/jira] jira_secret not configured for ${project.name}`);
+    json(res, 401, { error: 'Webhook secret not configured' });
+    return;
+  }
+  const authHeader = req.headers['authorization'];
+  if (typeof authHeader !== 'string' || !constantTimeEqualStrings(`Bearer ${secret}`, authHeader)) {
+    console.warn(`[webhook/jira] auth failed for ${issueKey}`);
+    json(res, 401, { error: 'Invalid authorization' });
+    return;
   }
 
   // Check for status transition to "Ready for Dev" (or similar)

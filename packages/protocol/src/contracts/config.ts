@@ -509,6 +509,7 @@ export interface ProjectConfig {
     github_principal_id?: string; // stored admin service principal responsible for GitHub work
     jira_principal_id?: string; // stored admin service principal responsible for Jira work
     auto_dispatch?: boolean; // default true
+    allow_fork_prs?: boolean; // default false; opt in to legacy auto-dispatch for external fork PRs
   };
   ci_watch?: {
     poll_interval_s?: number; // default 60
