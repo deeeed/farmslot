@@ -4,7 +4,10 @@ All notable changes to `@farmslot/adapter-node` are tracked here.
 
 ## Unreleased
 
+## 0.8.40 - 2026-12-08
+
 - Active-development baseline; add user-facing changes here before release or package publication.
+- Align published workspace dependency ranges with the `@farmslot/protocol@0.95.0` cohort (`@farmslot/adapter-sdk@0.31.8`, `@farmslot/recipe-runner@0.52.11`).
 
 ## 0.8.39 - 2026-12-07
 
