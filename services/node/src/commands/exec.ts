@@ -149,6 +149,15 @@ function resolveExecFarmPaths(
   return currentFarmPaths('node', { ...process.env, FARMSLOT_POOL_DIR: configured }, root);
 }
 
+function applyFarmPathsEnv(env: NodeJS.ProcessEnv): void {
+  const paths = resolveExecFarmPaths();
+  env.FARMSLOT_HOME = paths.home;
+  if (paths.layout === 2) env.FARMSLOT_CONFIG_DIR = paths.config;
+  env.FARMSLOT_POOL_DIR = paths.pool;
+  env.FARMSLOT_PROJECTS_DIR = paths.projects;
+  env.FARMSLOT_NODE_BIN = process.execPath;
+}
+
 export async function exec(
   params: NodeExecParams,
   onOutput?: OutputCallback,
@@ -181,11 +190,7 @@ export async function exec(
     for (const name of SHELL_BOOKKEEPING_ENV) delete env[name];
   }
   // The daemon owns the instance, including commands launched from login shells.
-  const paths = resolveExecFarmPaths();
-  env.FARMSLOT_HOME = paths.home;
-  if (paths.layout === 2) env.FARMSLOT_CONFIG_DIR = paths.config;
-  env.FARMSLOT_POOL_DIR = paths.pool;
-  env.FARMSLOT_PROJECTS_DIR = paths.projects;
+  applyFarmPathsEnv(env);
 
   return new Promise((resolve) => {
     let stdout = '';

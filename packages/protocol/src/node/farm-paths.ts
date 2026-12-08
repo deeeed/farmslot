@@ -721,8 +721,6 @@ export function isNodeFarmPaths(value: unknown): value is NodeFarmPaths {
   );
 }
 
-// A standalone service installs the protocol as a scoped dependency. Its package
-// location tells us the installation root without reading a second marker or package.
 function installedProtocol(): boolean {
   const packageRoot = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
   return (
@@ -735,3 +733,5 @@ function defaultCheckoutRoot(): string {
     new URL(installedProtocol() ? '../../../../../' : '../../../../', import.meta.url),
   );
 }
+export const BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME = '.farmslot-detached-launch-unproven';
+export const BROWSER_VALIDATION_QUARANTINE_PREFIX = 'farmslot-browser-validation-';

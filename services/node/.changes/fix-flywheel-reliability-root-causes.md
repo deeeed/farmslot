@@ -1,0 +1,1 @@
+- Export `FARMSLOT_NODE_BIN` pointing at the daemon's own Node executable in node command execution environments so farm-owned scripts never depend on a checkout's `asdf` shim.

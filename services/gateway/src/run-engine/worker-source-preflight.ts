@@ -6,6 +6,7 @@ import {
   RUNNER_OBSERVABILITY_SOURCE_FILES,
   supportVerificationProgram,
 } from '../../../../scripts/lib/runner-observability-bundle.mjs';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
 import { gatewayPeerVersions } from '../fleet/peer-versions.js';
 
@@ -123,5 +124,7 @@ const fs=require('node:fs'),{createRequire}=require('node:module'),{pathToFileUR
         }
       : {}),
   });
-  return `node -e ${shellQuote(program)} ${shellQuote(packet)} "\${FARMSLOT_CLI:-$(command -v farmslot)}"`;
+  return farmNodeCommand(
+    `-e ${shellQuote(program)} ${shellQuote(packet)} "\${FARMSLOT_CLI:-$(command -v farmslot)}"`,
+  );
 }

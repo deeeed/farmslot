@@ -119,7 +119,7 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
     exec: async (_vars, command) => {
       commands.push(command);
       let stdout = '';
-      if (command.startsWith('node -e'))
+      if (command.includes(' "$_fs_node" -e '))
         stdout = JSON.stringify({ comparedRanges: [`${prior}..${head}`] });
       else if (command === 'git rev-parse HEAD') stdout = head;
       else if (
@@ -151,7 +151,7 @@ test('COLD captures the full immutable PR range; WARM uses exactly the verified 
   assert.equal(warm.snapshot.baseSha, prior);
   assert.equal(warm.snapshot.headSha, head);
   assert.equal(
-    commands.filter((command) => command.startsWith('node -e')).length,
+    commands.filter((command) => command.includes(' "$_fs_node" -e ')).length,
     1,
     'one batched immutable scope inspection',
   );

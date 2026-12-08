@@ -6,6 +6,7 @@ import { parseRequiredSkillsConfig, type PrepareRequirement } from '@farmslot/pr
 import {
   execOnSlot,
   expandHook,
+  farmNodeResolveSnippet,
   getProjectField,
   type ProjectVars,
   type RawProjectJson,
@@ -104,7 +105,7 @@ const DEPS_FINGERPRINT_NODE = [
 ].join('');
 
 function depsFingerprintSnippet(): string {
-  return `node -e ${shellQuote(DEPS_FINGERPRINT_NODE)}`;
+  return `"$_fs_node" -e ${shellQuote(DEPS_FINGERPRINT_NODE)}`;
 }
 
 function lockfileHashSnippet(): string {
@@ -119,10 +120,11 @@ function lockfileHashSnippet(): string {
   ].join('\n');
 }
 
-/** Prefer harness fingerprint via Node; fall back to lockfile hash when Node is absent. */
+/** Prefer harness fingerprint via farm Node; fall back to lockfile hash when Node is absent. */
 function depsHashSnippet(): string {
   return [
-    `if command -v node >/dev/null 2>&1; then`,
+    farmNodeResolveSnippet(),
+    `if [ "$_fs_node" != node ] || command -v node >/dev/null 2>&1; then`,
     `  ${depsFingerprintSnippet()}`,
     `else`,
     lockfileHashSnippet()

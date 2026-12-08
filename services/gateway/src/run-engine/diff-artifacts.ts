@@ -28,6 +28,7 @@ import {
 import { diffKindForFlow } from '../core/diff-kind.js';
 import { execOnSlot } from '../core/exec.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { farmNodeResolveSnippet } from '../core/farm-node.js';
 import {
   buildSourceDiffFilter,
   isSourceCodePath,
@@ -419,11 +420,10 @@ export function runSourceDiffUntrackedManifestCommand(pathspecs: readonly string
     '  IFS= read -r blob <&3 || exit 1',
     '  printf \'%s\\0%s\\0%s\\0\' "$mode" "$blob" "$file"',
     'done < "$regular"',
-    "while IFS= read -r -d '' file; do",
+    `${farmNodeResolveSnippet()}; while IFS= read -r -d '' file; do`,
     '  [ -L "$file" ] || continue',
-    // Command substitution cannot preserve trailing newlines in a symlink
-    // target. Stream the raw bytes from Node directly into git instead.
-    '  blob=$(node -e \'const fs = require("node:fs"); process.stdout.write(fs.readlinkSync(process.argv[1], { encoding: "buffer" }))\' -- "$file" | git hash-object --stdin)',
+    // Command substitution cannot preserve trailing newlines; stream raw bytes via Node into git.
+    '  blob=$("$_fs_node" -e \'const fs = require("node:fs"); process.stdout.write(fs.readlinkSync(process.argv[1], { encoding: "buffer" }))\' -- "$file" | git hash-object --stdin)',
     '  printf \'120000\\0%s\\0%s\\0\' "$blob" "$file"',
     'done < "$untracked"',
   ].join('\n');

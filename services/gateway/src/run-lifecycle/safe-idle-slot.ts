@@ -9,6 +9,7 @@ import { isRecord } from '@farmslot/protocol/recipe';
 
 import type { EventEmitter } from '../methods/slot/shared.js';
 
+import { resolveIdleReturnParkRunId } from './slot-release-policy.js';
 import { parksBranchCommits } from './validation-run-commits.js';
 
 export interface RetainedIdleCheckout {
@@ -162,14 +163,8 @@ export async function reuseSafeIdleSlot(
       const { getRunWithArchived } = await import('../runs/store.js');
       const owner = await getRunWithArchived(expected.recordRunId);
       const recordedHead = expected.parkHeadSha ?? owner?.releasedCheckout?.headSha;
-      if (
-        parksBranchCommits(owner) &&
-        workspace.branch === owner.branch &&
-        (workspace.currentRunId === owner.id || recordedHead === workspace.headSha)
-      ) {
-        parkRunId = owner.id;
-        parkHeadSha = workspace.headSha;
-      }
+      parkRunId = resolveIdleReturnParkRunId(owner, workspace, recordedHead);
+      if (parkRunId) parkHeadSha = workspace.headSha;
     }
     if (atVerifiedDefault(workspace)) return { kind: 'ready' };
     if (

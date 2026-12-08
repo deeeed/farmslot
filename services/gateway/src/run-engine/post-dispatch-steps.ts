@@ -98,6 +98,7 @@ import {
 } from '../run-completion/result-decision.js';
 import { retainRunArtifacts } from '../run-completion/retained-artifacts.js';
 import { prepareDebriefForAcceptedResult } from '../run-completion/task-debrief.js';
+import { shouldDeferCompleteSlotRelease } from '../run-lifecycle/slot-release-policy.js';
 import { readRunProgress } from '../runners/run-progress.js';
 import { getRun, persistRunNow, updateRun, updateRunStep } from '../runs/store.js';
 import { collectRunSubtaskMetrics, withSubtaskMetrics } from '../tasks/subtask-metrics.js';
@@ -2115,12 +2116,9 @@ async function executeCompleteStepUnmeasured(
       detachRuns: false,
       expectedRunId: current.id,
     };
-    // Deferred only when COMPLETE is the flow's last step. There the release was
-    // gating the run's own `done` status on tmux teardown (ADR-053), so the
-    // engine runs it after publication instead. A flow that continues past
-    // COMPLETE — human gate, finalize, ci-watch — still needs the slot freed
-    // now, because the run is not terminal and later steps read slot state.
-    if (isFlowTerminalStep(current.flowType, S.COMPLETE)) {
+    // Defer until terminal `done` when COMPLETE is the flow's last step or an
+    // autonomous artifact-only run has no output-review gate to pause at.
+    if (shouldDeferCompleteSlotRelease(current, artifactOnly)) {
       context.deferTerminalSlotRelease(release);
       // Reported honestly: the step decided the disposition, the engine performs
       // it after the run publishes. Recording 'released' here claimed a teardown

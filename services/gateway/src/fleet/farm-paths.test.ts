@@ -236,7 +236,10 @@ for (const ipHost of [false, true])
       ),
     );
     const install = buildRunnerObservabilityInstallCommand(local, 'codex', '/repo');
-    assert.deepEqual(parse(install).slice(4, 7), [checkout, '--runner', 'codex']);
+    const tokens = parse(install);
+    const evalIdx = tokens.indexOf('-e');
+    assert.notEqual(evalIdx, -1);
+    assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [checkout, '--runner', 'codex']);
   });
 
 test('IP host on gateway machine uses checkout for both helpers without a node report', (t) => {
@@ -260,7 +263,10 @@ test('IP host on gateway machine uses checkout for both helpers without a node r
     ),
   );
   const install = buildRunnerObservabilityInstallCommand(local, 'codex', '/repo');
-  assert.deepEqual(parse(install).slice(4, 7), [checkout, '--runner', 'codex']);
+  const tokens = parse(install);
+  const evalIdx = tokens.indexOf('-e');
+  assert.notEqual(evalIdx, -1);
+  assert.deepEqual(tokens.slice(evalIdx + 3, evalIdx + 6), [checkout, '--runner', 'codex']);
 });
 
 test('connected legacy remote dev node resolves its reported install dir instead of ~/farmslot-node', (t) => {

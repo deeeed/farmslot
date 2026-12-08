@@ -1,0 +1,6 @@
+- Resolve farm-owned Node invocations (park, prepare probes, task/diff/interdiff/observability helpers) through `FARMSLOT_NODE22_BIN` / `FARMSLOT_NODE_BIN` instead of bare `node` on checkout `PATH`.
+- Defer slot release on autonomous artifact-only `COMPLETE` until terminal `done`, allow held cleanup retries of finished runs to reclaim ownership into safe idle return, and avoid passing `parkRunId` for detached `HEAD` or default-branch checkouts so finished artifact-only runs no longer leave slots `held` without `currentRunId`.
+- Replace two-step branch deletion + creation with atomic `git checkout -B`, avoid dropping an unstarted unpublished run's branch during release, and allow `find-slot` / `prepare` replay to recreate a missing branch when an unpublished run's worker never started.
+- Clear stale browser quarantine markers during `slot.prepare` when no active lease, CDP port listener, or `--user-data-dir` process holds them (failing closed otherwise).
+- Validate runner/model/effort compatibility at `run.create` (including `reviewSequence` entries) and on replay worker overrides before running `prepare`.
+- Harden node-link process admission/closeout grace windows and GPG signing probes (45s timeout with one bounded retry on transient timeout) against heavy transient host CPU load.

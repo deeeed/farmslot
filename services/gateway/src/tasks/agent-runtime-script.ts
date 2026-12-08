@@ -4,8 +4,10 @@ import { currentFarmPaths, legacyRemoteFarmPaths } from '@farmslot/protocol/node
 import { reportedFarmPaths } from '@farmslot/slot-config';
 
 import { type ProjectVars, type SlotVars } from '../core/config.js';
-import { isLocal } from '../core/exec.js';
+import { execOnSlot, isLocal } from '../core/exec.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { expandTemplateWithReservedLast } from '../core/hooks.js';
+import { shellQuote } from '../core/tmux.js';
 import { farmslotDirForSlot } from '../fleet/farm-paths.js';
 import { nodeExecArgv } from '../fleet/node-rpc.js';
 
@@ -78,4 +80,20 @@ export async function renderRoleTemplate(
   return expandTemplateWithReservedLast(template, vars, projectVars, replacements, {
     farmslot_dir: farmslotDir,
   });
+}
+
+export async function assertAcceptanceContractVersion1(vars: SlotVars): Promise<void> {
+  const checker = await agentRuntimeScriptForSlot(vars, 'acceptance-contract.cjs');
+  const capability = await execOnSlot(
+    vars,
+    farmNodeCommand(
+      `-e ${shellQuote('process.exit(require(process.argv[1]).ACCEPTANCE_CONTRACT_VERSION === 1 ? 0 : 1)')} ${shellQuote(checker)}`,
+      vars,
+    ),
+    { timeout: 10_000 },
+  );
+  if (capability.exitCode !== 0)
+    throw new Error(
+      'PR-completion acceptance requires runtime contract version 1; update the node before dispatch.',
+    );
 }

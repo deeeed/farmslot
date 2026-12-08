@@ -3,6 +3,7 @@ import { type ExecResult, isRecord, type ParkedRunCommits } from '@farmslot/prot
 import type { SlotVars } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { shellQuote } from '../core/tmux.js';
 import { redactLogContent } from '../observability/log-redaction.js';
@@ -169,7 +170,10 @@ async function request(
   exec: Executor,
 ): Promise<unknown> {
   return withHostOperation(OPS[op], async () => {
-    const command = `node -e ${shellQuote(PARKED_WORK_PROGRAM)} ${shellQuote(JSON.stringify({ ...parameters, op, repo: vars.remoteRepo, timeoutMs: PARKED_WORK_TIMEOUT_MS }))}`;
+    const command = farmNodeCommand(
+      `-e ${shellQuote(PARKED_WORK_PROGRAM)} ${shellQuote(JSON.stringify({ ...parameters, op, repo: vars.remoteRepo, timeoutMs: PARKED_WORK_TIMEOUT_MS }))}`,
+      vars,
+    );
     const result = await exec(vars, withFarmGitConfig(command), {
       timeout: PARKED_WORK_TIMEOUT_MS,
       maxBuffer: 64 * 1024 * 1024,

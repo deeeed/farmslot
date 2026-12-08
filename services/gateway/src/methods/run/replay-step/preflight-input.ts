@@ -22,12 +22,37 @@ import {
   assertSupportedRunnerSpelling,
   normalizeRunner,
   runnerDefaultModel,
-  runnerSupportsModel,
 } from '../../../runners/registry.js';
 import { getRun } from '../../../runs/store.js';
 import { assertNativeRunOwner } from '../../../security/native-worker-owner.js';
+import { assertWorkerReplayCompatibility } from '../runner-compat-validation.js';
 
 import { assertReplayOutsideTerminalCleanup, type ResolvedReplayInput } from './types.js';
+
+function assertReplayRunEligible(existing: Run, params: RunReplayStepParams): void {
+  if (existing.output?.closedAt)
+    throw new Error(
+      'Execution was closed after output review; start a fresh run for further validation',
+    );
+  if (existing.engineState?.operatorForceCompleted) {
+    throw new Error(`Run ${params.runId} was force-completed and cannot be replayed`);
+  }
+  assertRunNotArchiving(params.runId);
+  assertReplayOutsideTerminalCleanup(existing);
+  if (existing.readOnly) {
+    throw new Error(
+      `Run ${params.runId.slice(0, 8)} is a read-only imported reference and cannot be replayed`,
+    );
+  }
+  if (params.freshDispatch) {
+    if (params.stepName !== PS.DISPATCH) {
+      throw new Error('freshDispatch is valid only when replaying dispatch');
+    }
+    if (existing.transport !== 'native' && !existing.engineState?.flags?.warmSessionReuse) {
+      throw new Error('freshDispatch requires a retained-session handoff run');
+    }
+  }
+}
 
 export async function resolveReplayInputAndOverrides(
   params: RunReplayStepParams,
@@ -90,11 +115,12 @@ export async function resolveReplayInputAndOverrides(
     : normalizeRunner(existing.metrics.runner);
   const replayModel =
     params.model ?? (params.runner ? runnerDefaultModel(replayRunner) : existing.metrics.model);
-  if (hasWorkerRunnerOverride && replayModel && !runnerSupportsModel(replayRunner, replayModel)) {
-    throw new Error(
-      `runner '${replayRunner}' does not support model '${replayModel}' — pick a compatible replay override`,
-    );
-  }
+  const { clearIncompatibleEffort: clearReplayEffort } = assertWorkerReplayCompatibility(
+    hasWorkerRunnerOverride,
+    replayRunner,
+    replayModel,
+    existing.effort,
+  );
   const replaySession =
     params.stepName === PS.REVIEW && !hasReviewerOverride
       ? reviewSessionForReplay(existing, priorReviewSelection)
@@ -120,28 +146,7 @@ export async function resolveReplayInputAndOverrides(
         })
       : priorReviewSelection;
   const startedFromDone = existing.status === 'done';
-  if (existing.output?.closedAt)
-    throw new Error(
-      'Execution was closed after output review; start a fresh run for further validation',
-    );
-  if (existing.engineState?.operatorForceCompleted) {
-    throw new Error(`Run ${params.runId} was force-completed and cannot be replayed`);
-  }
-  assertRunNotArchiving(params.runId);
-  assertReplayOutsideTerminalCleanup(existing);
-  if (existing.readOnly) {
-    throw new Error(
-      `Run ${params.runId.slice(0, 8)} is a read-only imported reference and cannot be replayed`,
-    );
-  }
-  if (params.freshDispatch) {
-    if (params.stepName !== PS.DISPATCH) {
-      throw new Error('freshDispatch is valid only when replaying dispatch');
-    }
-    if (existing.transport !== 'native' && !existing.engineState?.flags?.warmSessionReuse) {
-      throw new Error('freshDispatch requires a retained-session handoff run');
-    }
-  }
+  assertReplayRunEligible(existing, params);
   // Replaying a cancelled run is supported (e.g. resuming ci-watch on an
   // update-branch run). Cancelling released the node, so the graph may have
   // re-queued its work. Claim-aware reclaim revokes any exclusive queue
@@ -157,6 +162,7 @@ export async function resolveReplayInputAndOverrides(
       hasWorkerRunnerOverride,
       replayRunner,
       replayModel,
+      clearReplayEffort,
       replaySession,
       recoveredFix,
       replayReviewSelection,

@@ -57,6 +57,39 @@ export interface CommitReplayStateInput {
   assertNativeReplayCurrent: () => void;
 }
 
+function applyReviewWorkspaceReplayOutputs(
+  runId: string,
+  existing: Run,
+  replayStepName: string,
+): void {
+  if (existing.reviewWorkspace && replayStepName === PS.MONITOR) {
+    const monitor = getRun(runId)?.steps.find((step) => step.name === PS.MONITOR);
+    updateRunStep(runId, PS.MONITOR, {
+      outputs: { ...monitor?.outputs, reviewArtifactReplay: true },
+    });
+  }
+  if (existing.reviewWorkspace && replayStepName === PS.DISPATCH) {
+    updateRun(runId, {
+      reviewWorkspace: { ...existing.reviewWorkspace, executionStoppedAt: undefined },
+    });
+    const dispatch = getRun(runId)?.steps.find((step) => step.name === PS.DISPATCH);
+    updateRunStep(runId, PS.DISPATCH, {
+      outputs: {
+        ...dispatch?.outputs,
+        retainedReviewResume: {
+          commandId: randomUUID(),
+          requestedAt: new Date().toISOString(),
+          reason: existing.error ?? 'Operator requested continuation of this retained review.',
+        },
+      },
+    });
+    const monitor = getRun(runId)?.steps.find((step) => step.name === PS.MONITOR);
+    updateRunStep(runId, PS.MONITOR, {
+      outputs: { ...monitor?.outputs, reviewArtifactReplay: undefined },
+    });
+  }
+}
+
 /**
  * Reset target and subsequent steps, partition decisions, reset metrics and
  * agent contexts, record replayed failures and usage receipts, and apply the
@@ -355,6 +388,7 @@ export function commitReplayState(input: CommitReplayStateInput): void {
         }
       : {}),
     metrics: resetMetrics,
+    ...(plan.clearReplayEffort ? { effort: undefined } : {}),
     agentContexts: resetAgentContexts,
     monitorState: undefined,
     activeTaskFile: activeFixTaskFile,
@@ -365,30 +399,5 @@ export function commitReplayState(input: CommitReplayStateInput): void {
     },
     recoveryAttempts: [...(existing.recoveryAttempts ?? []), attempt],
   });
-  if (existing.reviewWorkspace && plan.replayStepName === PS.MONITOR) {
-    const monitor = getRun(params.runId)?.steps.find((step) => step.name === PS.MONITOR);
-    updateRunStep(params.runId, PS.MONITOR, {
-      outputs: { ...monitor?.outputs, reviewArtifactReplay: true },
-    });
-  }
-  if (existing.reviewWorkspace && plan.replayStepName === PS.DISPATCH) {
-    updateRun(params.runId, {
-      reviewWorkspace: { ...existing.reviewWorkspace, executionStoppedAt: undefined },
-    });
-    const dispatch = getRun(params.runId)?.steps.find((step) => step.name === PS.DISPATCH);
-    updateRunStep(params.runId, PS.DISPATCH, {
-      outputs: {
-        ...dispatch?.outputs,
-        retainedReviewResume: {
-          commandId: randomUUID(),
-          requestedAt: new Date().toISOString(),
-          reason: existing.error ?? 'Operator requested continuation of this retained review.',
-        },
-      },
-    });
-    const monitor = getRun(params.runId)?.steps.find((step) => step.name === PS.MONITOR);
-    updateRunStep(params.runId, PS.MONITOR, {
-      outputs: { ...monitor?.outputs, reviewArtifactReplay: undefined },
-    });
-  }
+  applyReviewWorkspaceReplayOutputs(params.runId, existing, plan.replayStepName);
 }
