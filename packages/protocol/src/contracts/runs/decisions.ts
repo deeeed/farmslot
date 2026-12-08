@@ -229,6 +229,10 @@ export interface RunDecision {
   createdAt: string;
   resolvedAt?: string;
   resolvedAction?: RetrospectiveResolvedAction | (string & {});
+  /** Authenticated principal that resolved this decision; gateway-derived, never client-supplied. */
+  resolvedByPrincipalId?: string;
+  /** Identity generation of the resolving principal; omission means zero. */
+  resolvedByPrincipalGeneration?: number;
   /** Authoritative human policy waiver, stamped only by the gateway. */
   evidenceAttestation?: EvidencePolicyAttestation;
   /** The gate's reason when an adopted human publication resolved it. */

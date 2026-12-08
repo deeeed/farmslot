@@ -284,6 +284,62 @@ test('foreign ownership, another PR and QA are rejected before publication', asy
   assert.equal((await f.state()).posts, 0);
 });
 
+test('delegated service-principal run publishes under the gate-approving principal and rejects foreign or mismatched generations (FSR-12)', async () => {
+  const f = await fixture();
+  const original = structuredClone(f.input.run.reviewResult!);
+  const decisionId = 'gate-approve-by-alice';
+  f.input.run.createdByPrincipalId = 'farm-automation';
+  f.input.run.nativeOwnerPrincipalId = 'farm-automation';
+  f.input.run.decisions.push({
+    id: decisionId,
+    type: 'engine_review_posting',
+    title: 'Review',
+    description: '',
+    actions: [],
+    createdAt: new Date().toISOString(),
+    resolvedAt: new Date().toISOString(),
+    resolvedAction: 'post',
+    resolvedByPrincipalId: 'alice',
+    resolvedByPrincipalGeneration: 1,
+    payload: { kind: 'review', prNumber: 42, repo: 'example/app', ...original },
+  });
+  f.input.run.reviewPublication = {
+    gate: {
+      decisionId,
+      publication: {
+        ownerId: 'alice',
+        ownerGeneration: 1,
+        pr: f.input.pr,
+        requested: true,
+        policy: {
+          enabled: true,
+          source: 'request',
+          teamId: 'alice-team',
+          account: f.input.account,
+        },
+      },
+    },
+    checkedAt: new Date().toISOString(),
+  };
+
+  await assert.rejects(publishWorkspaceReview({ ...f.input, ownerId: 'bob' }), /owner/);
+  await assert.rejects(
+    publishWorkspaceReview({ ...f.input, ownerId: 'alice', ownerGeneration: 0 }),
+    /owner/,
+  );
+  assert.equal((await f.state()).posts, 0);
+
+  const receipt = await publishWorkspaceReview({
+    ...f.input,
+    ownerId: 'alice',
+    ownerGeneration: 1,
+  });
+  assert.equal(receipt.state, 'published');
+  assert.equal(receipt.ownerId, 'alice');
+  assert.equal(receipt.ownerGeneration, 1);
+  assert.equal((await f.state()).posts, 1);
+});
+
 test('self-authored PR uses a comment event instead of prohibited self-approval', async () => {
   const f = await fixture({ author: 'reviewer' });
   assert.equal((await publishWorkspaceReview(f.input)).event, 'COMMENT');
