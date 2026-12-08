@@ -3153,8 +3153,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         {
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'ANTIGRAVITY-MISMATCH-1',
-          runner: 'antigravity',
+          ticketOrPr: 'CLAUDE-ACP-MISMATCH-1',
+          runner: 'claude-acp',
           autoDispatch: false,
         },
         { kind: 'principal', principalId: 'arthur' },
@@ -3175,8 +3175,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         {
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'ANTIGRAVITY-TMUX-1',
-          runner: 'antigravity',
+          ticketOrPr: 'CLAUDE-ACP-TMUX-1',
+          runner: 'claude-acp',
           transport: 'tmux',
           autoDispatch: false,
         },
@@ -3197,8 +3197,8 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
         dispatchQueueAdd({
           flowType: 'dev',
           project: 'farmslot-farm',
-          ticketOrPr: 'ANTIGRAVITY-RPC-MISMATCH',
-          runner: 'antigravity',
+          ticketOrPr: 'CLAUDE-ACP-RPC-MISMATCH',
+          runner: 'claude-acp',
           mode: 'autonomous',
         }),
     ),
@@ -3216,12 +3216,41 @@ test('native-only runners fail fast at enqueue time with actionable native-owner
     {
       flowType: 'dev',
       project: 'farmslot-farm',
-      ticketOrPr: 'ANTIGRAVITY-OWNER-OK',
-      runner: 'antigravity',
+      ticketOrPr: 'CLAUDE-ACP-OWNER-OK',
+      runner: 'claude-acp',
       autoDispatch: false,
     },
     { kind: 'principal', principalId: 'farm-automation' },
   );
   assert.equal(accepted.transport, 'native');
   removeItem(accepted.id);
+
+  // Antigravity supports both tmux and explicit native transport.
+  const agyTmux = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'ANTIGRAVITY-TMUX-OK',
+      runner: 'antigravity',
+      transport: 'tmux',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'arthur' },
+  );
+  assert.equal(agyTmux.transport, 'tmux');
+  removeItem(agyTmux.id);
+
+  const agyNative = addItem(
+    {
+      flowType: 'dev',
+      project: 'farmslot-farm',
+      ticketOrPr: 'ANTIGRAVITY-NATIVE-OK',
+      runner: 'antigravity',
+      transport: 'native',
+      autoDispatch: false,
+    },
+    { kind: 'principal', principalId: 'farm-automation' },
+  );
+  assert.equal(agyNative.transport, 'native');
+  removeItem(agyNative.id);
 });

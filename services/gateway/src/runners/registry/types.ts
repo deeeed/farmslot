@@ -174,7 +174,7 @@ export interface RunnerSessionContinuation {
 export type RunnerLaunchPaths = Partial<
   Pick<
     Awaited<ReturnType<typeof loadSlotVars>>,
-    'claudePath' | 'cursorPath' | 'grokPath' | 'piPath'
+    'claudePath' | 'cursorPath' | 'grokPath' | 'piPath' | 'antigravityPath'
   >
 >;
 
