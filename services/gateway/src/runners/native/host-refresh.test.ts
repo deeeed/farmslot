@@ -12,6 +12,7 @@ import {
   type NativeSessionCreateParams,
   type NativeSessionInfo,
   type Run,
+  type RunStatus,
 } from '@farmslot/protocol';
 
 import { makeRun } from '../../run-engine/test-fixtures.js';
@@ -27,11 +28,12 @@ const context = (
   role: AgentContext['role'],
   sessionId: string,
   executionNodeId = 'local',
+  status: AgentContext['status'] = 'idle',
 ): AgentContext => ({
   id: `${role}-${sessionId}`,
   role,
   label: role,
-  status: 'idle',
+  status,
   slotId: 'macwork-mmt-2',
   runId: 'run',
   nativeSession: {
@@ -281,4 +283,207 @@ test('refreshGatewayLocalNativeHost warms the replacement host and re-hydrates i
   );
   assert.equal(created[0].approvalMode, 'bypass');
   assert.deepEqual(rehydratedIds, ['copilot-c8c9669e', 'chat-2']);
+});
+
+test('primary/dev/fix-bug workers in post-monitor phases or complete status release so a reviewer can refresh a stale host', () => {
+  const postMonitorStatuses: readonly RunStatus[] = [
+    'reviewing',
+    'fixing',
+    'review-failed',
+    'reconciling',
+    'completing',
+    'human-gating',
+    'needs-decision',
+    'ci-watching',
+  ];
+  for (const status of postMonitorStatuses) {
+    const postMonitorRun = run(
+      { id: '33334444-6d2f-4cad-80f9-a60766346929', status },
+      {
+        agentContexts: [
+          context('fix-bug', 'fix-bug-worker', 'local', 'working'),
+          context('dev', 'dev-worker', 'local', 'waiting'),
+          context('primary', 'primary-worker', 'local', 'idle'),
+          context('fix-bug', 'remote-fix-bug', 'macpro', 'working'),
+          context('review', 'remote-reviewer', 'macpro', 'launching'),
+        ],
+      },
+    );
+
+    assert.equal(
+      needingAPerson([postMonitorRun], ['fix-bug-worker', 'dev-worker', 'primary-worker']).size,
+      0,
+      `expected post-monitor status ${status} to release primary/dev/fix-bug workers`,
+    );
+    assert.deepEqual(
+      nodeReleasedSessions([postMonitorRun], 'macpro', 'farm-automation'),
+      ['remote-fix-bug', 'remote-reviewer'],
+      `expected post-monitor status ${status} to release remote worker on macpro`,
+    );
+    assert.deepEqual(
+      nodeLaunchRelease([postMonitorRun], 'macpro', 'farm-automation', NATIVE_WORKER_ENSURE, {
+        sessionId: 'remote-reviewer',
+      }),
+      ['remote-fix-bug'],
+      `expected reviewer ensure in ${status} to release the run's own idle worker`,
+    );
+  }
+
+  const completedInMonitor = run(
+    { id: '55556666-6d2f-4cad-80f9-a60766346929', status: 'monitoring' },
+    {
+      agentContexts: [
+        context('fix-bug', 'done-worker', 'local', 'complete'),
+        context('dev', 'done-remote-worker', 'macpro', 'complete'),
+      ],
+    },
+  );
+  assert.equal(needingAPerson([completedInMonitor], ['done-worker']).size, 0);
+  assert.deepEqual(nodeReleasedSessions([completedInMonitor], 'macpro', 'farm-automation'), [
+    'done-remote-worker',
+  ]);
+});
+
+test('incomplete primary/dev/fix-bug workers in worker/monitor phases still keep the host', () => {
+  const workerPhaseStatuses: readonly RunStatus[] = [
+    'created',
+    'grading',
+    'writing-task',
+    'slot-finding',
+    'preparing',
+    'dispatching',
+    'monitoring',
+    'paused',
+    'blocked',
+  ];
+  for (const status of workerPhaseStatuses) {
+    const activeRun = run(
+      { id: '77778888-6d2f-4cad-80f9-a60766346929', status },
+      {
+        agentContexts: [
+          context('dev', 'dev-worker', 'local', 'working'),
+          context('primary', 'primary-worker', 'local', 'idle'),
+          context('fix-bug', 'fix-bug-worker', 'macpro', 'blocked'),
+        ],
+      },
+    );
+    assert.deepEqual(
+      [...needingAPerson([activeRun], ['dev-worker', 'primary-worker'])],
+      [
+        ['dev-worker', 'dev worker of run 77778888'],
+        ['primary-worker', 'primary worker of run 77778888'],
+      ],
+      `expected status ${status} to keep incomplete local workers`,
+    );
+    assert.deepEqual(
+      nodeReleasedSessions([activeRun], 'macpro', 'farm-automation'),
+      [],
+      `expected status ${status} to keep incomplete remote worker`,
+    );
+  }
+});
+
+test('ci-fix keeps the host while ci-watching, paused, or blocked and incomplete, and releases once complete or outside CI phases', () => {
+  for (const status of ['ci-watching', 'paused', 'blocked'] as const) {
+    const activeCiFix = run(
+      { id: '99990000-6d2f-4cad-80f9-a60766346929', status },
+      { agentContexts: [context('ci-fix', 'ci-fixer', 'macpro', 'working')] },
+    );
+    assert.deepEqual(
+      [...sessionsNeedingAPerson([activeCiFix], [{ id: 'ci-fixer' }], 'macpro')],
+      [['ci-fixer', 'ci-fix worker of run 99990000']],
+    );
+    assert.deepEqual(nodeReleasedSessions([activeCiFix], 'macpro', 'farm-automation'), []);
+  }
+
+  const completedCiFix = run(
+    { id: '99990001-6d2f-4cad-80f9-a60766346929', status: 'ci-watching' },
+    {
+      agentContexts: [
+        context('dev', 'dev-worker', 'macpro', 'working'),
+        context('ci-fix', 'ci-fixer-done', 'macpro', 'complete'),
+      ],
+    },
+  );
+  assert.equal(
+    sessionsNeedingAPerson(
+      [completedCiFix],
+      [{ id: 'dev-worker' }, { id: 'ci-fixer-done' }],
+      'macpro',
+    ).size,
+    0,
+  );
+  assert.deepEqual(nodeReleasedSessions([completedCiFix], 'macpro', 'farm-automation'), [
+    'dev-worker',
+    'ci-fixer-done',
+  ]);
+
+  // While ci-watching with an active ci-fix, the finished dev worker releases while ci-fix stays kept.
+  const ciWatchingMixed = run(
+    { id: '99990002-6d2f-4cad-80f9-a60766346929', status: 'ci-watching' },
+    {
+      agentContexts: [
+        context('dev', 'dev-worker', 'macpro', 'working'),
+        context('ci-fix', 'ci-fixer-active', 'macpro', 'working'),
+      ],
+    },
+  );
+  assert.deepEqual(nodeReleasedSessions([ciWatchingMixed], 'macpro', 'farm-automation'), [
+    'dev-worker',
+  ]);
+
+  const nonCiPhase = run(
+    { id: '99990003-6d2f-4cad-80f9-a60766346929', status: 'reviewing' },
+    { agentContexts: [context('ci-fix', 'stale-ci-fixer', 'macpro', 'idle')] },
+  );
+  assert.deepEqual(nodeReleasedSessions([nonCiPhase], 'macpro', 'farm-automation'), [
+    'stale-ci-fixer',
+  ]);
+});
+
+test('refreshGatewayLocalNativeHost refreshes when a reviewing or reconciling run only holds an idle primary worker', async () => {
+  const idleWorker = makeNativeSession({
+    id: 'fix-bug-1',
+    workerManaged: true,
+    nativeSessionId: 'thread-fix-bug-1',
+  });
+
+  for (const status of ['reviewing', 'reconciling'] as const) {
+    const activeRun = run(
+      { id: 'aaaa1111-6d2f-4cad-80f9-a60766346929', status },
+      { agentContexts: [context('fix-bug', 'fix-bug-1', 'local', 'working')] },
+    );
+    let warmCount = 0;
+    const client: RefreshAndRehydrateClient = {
+      refreshStaleHost: async (policy) => {
+        const kept = policy ? await policy([idleWorker]) : new Map<string, string>();
+        if (kept.size > 0) {
+          return {
+            refreshed: false,
+            busy: [...kept.entries()].map(([id, reason]) => `${id} (${reason})`),
+          };
+        }
+        return { refreshed: true, busy: [] };
+      },
+      warm: async () => {
+        warmCount += 1;
+      },
+      create: async () => {
+        throw new Error('worker sessions are resumed by the run loop, not rehydrated on startup');
+      },
+    };
+
+    const result = await refreshGatewayLocalNativeHost(client, {
+      workerKeepPolicy: async (workers) => sessionsNeedingAPerson([activeRun], workers),
+      onLog: () => {},
+    });
+    assert.deepEqual(result, {
+      refreshed: true,
+      busy: [],
+      warmed: true,
+      rehydrateAttempted: 0,
+      rehydrated: 0,
+    });
+    assert.equal(warmCount, 1);
+  }
 });
