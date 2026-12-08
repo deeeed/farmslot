@@ -19,11 +19,11 @@ import { buildArtifactUrlResolver } from '@farmslot/review-dispatch';
 import '../diff-viewer/diff-review.js';
 
 import { isolatedArtifactHtml } from '../../utils/artifact-html.js';
+import { readArtifactErrorMessage } from '../../utils/artifact-http-error.js';
 import { type ArtifactKind, artifactKind } from '../../utils/artifact-kind.js';
 import { rewriteMarkdownArtifactUrls } from '../../utils/artifact-markdown.js';
 import { gatewayHttpFetch } from '../../utils/gateway-origin.js';
 import { putCapped } from '../../utils/markdown.js';
-import { renderSafeHtml } from '../../utils/safe-html.js';
 import {
   clampSidebarWidth,
   SIDEBAR_PANEL_FIELD,
@@ -39,6 +39,14 @@ import {
 import { DiffTestFilterController } from './diff-test-filter-controller.js';
 import { GatewayMediaDocument, gatewayMediaSrc, gatewayVideoSrc } from './gateway-media-src.js';
 import { loadLightboxEvidence } from './media-lightbox-evidence-source.js';
+import {
+  clearTextPreviewCacheEntry,
+  mediaLightboxHtmlStyles,
+  renderHtmlLightboxItem,
+  renderJsonLightboxItem,
+  renderLightboxLoadError,
+  renderMarkdownLightboxItem,
+} from './media-lightbox-html.js';
 import {
   isVideoLightboxItem,
   lightboxReportArtifactResolver,
@@ -214,6 +222,7 @@ export class MediaLightbox extends MediaLightboxState {
     this._panX = 0;
     this._panY = 0;
     this._panning = false;
+    this._htmlMode = 'preview';
   }
 
   private _close() {
@@ -1625,7 +1634,7 @@ export class MediaLightbox extends MediaLightboxState {
     (retained !== undefined
       ? Promise.resolve(retained)
       : gatewayHttpFetch(url).then(async (r) => {
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          if (!r.ok) throw new Error(await readArtifactErrorMessage(r));
           if (expectedDiffHash) {
             const bytes = new Uint8Array(await r.arrayBuffer());
             return verifyExpectedDiffBytes(bytes, expectedDiffHash, expectedDiffUntrackedFiles);
@@ -1740,74 +1749,65 @@ export class MediaLightbox extends MediaLightboxState {
     );
   }
 
+  private _retryTextPreview(url: string, kind: MediaLightboxTextPreviewKind, cacheKey = url): void {
+    clearTextPreviewCacheEntry(
+      {
+        mdCache: this._mdCache,
+        mediaDocuments: this._mediaDocuments,
+        htmlBodies: this._htmlBodies,
+        htmlKeys: this._htmlKeys,
+        htmlPending: this._htmlPending,
+      },
+      cacheKey,
+      kind,
+    );
+    this._mdCacheVersion += 1;
+    this._ensureTextPreview(url, kind, cacheKey);
+  }
+
   private _renderHtmlItem(item: LightboxItem) {
     void this._mdCacheVersion;
     this._ensureTextPreview(item.url, 'html');
-    const entry = this._mdCache.get(item.url);
-    return html`<div class="ml-html-shell">
-      ${this._renderReportClaims(item)}
-      <div class="ml-toolbar">
-        <span class="ml-count">${item.path}</span>
-        <a class="ml-btn" href=${gatewayMediaSrc(item.url)} download=${item.path.split('/').pop()}
-          >Download HTML</a
-        >
-      </div>
-      ${entry?.status === 'ok'
-        ? html`<iframe
-            class="ml-html-frame"
-            title=${item.path}
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
-            referrerpolicy="no-referrer"
-            .srcdoc=${entry.data}
-          ></iframe>`
-        : entry?.status === 'err'
-          ? html`<div class="ml-fallback ml-broken">Failed to load: ${entry.error}</div>`
-          : html`<div class="ml-fallback">Loading report…</div>`}
-    </div>`;
+    return renderHtmlLightboxItem({
+      item,
+      entry: this._mdCache.get(item.url),
+      rawSource: this._htmlBodies.get(item.url),
+      mode: this._htmlMode,
+      downloadHref: gatewayMediaSrc(item.url),
+      reportClaims: this._renderReportClaims(item),
+      onModeChange: (mode) => {
+        this._htmlMode = mode;
+      },
+      onRetry: () => this._retryTextPreview(item.url, 'html'),
+    });
   }
 
   private _renderMarkdownItem(item: LightboxItem) {
     void this._mdCacheVersion; // touch to keep render reactive to cache updates
     this._ensureTextPreview(item.url, 'markdown');
-    const entry = this._mdCache.get(item.url);
-    return html`
-      <div class="ml-md-shell">
-        ${this._renderReportClaims(item)}
-        <div class="ml-toolbar ml-md-toolbar">
-          <span class="ml-count">${item.path}</span>
-          <a class="ml-btn" href=${gatewayMediaSrc(item.url)} target="_blank" rel="noopener"
-            >Open raw</a
-          >
-        </div>
-        <div class="ml-md-body">
-          ${entry?.status === 'loading' || !entry
-            ? html`<div class="ml-fallback">Loading…</div>`
-            : entry.status === 'err'
-              ? html`<div class="ml-fallback ml-broken">Failed to load: ${entry.error}</div>`
-              : html`<div
-                  class="ml-md-content"
-                  @click=${(event: MouseEvent) => {
-                    const anchor = (event.target as Element).closest('a');
-                    if (!anchor) return;
-                    const index = this.items.findIndex(
-                      (candidate) => new URL(candidate.url, location.href).href === anchor.href,
-                    );
-                    if (index < 0) return;
-                    event.preventDefault();
-                    this.dispatchEvent(
-                      new CustomEvent('lightbox-navigate', {
-                        detail: { index },
-                        bubbles: true,
-                        composed: true,
-                      }),
-                    );
-                  }}
-                >
-                  ${renderSafeHtml(entry.data, { allowBlobUrls: true, allowTargetAttr: true })}
-                </div>`}
-        </div>
-      </div>
-    `;
+    return renderMarkdownLightboxItem({
+      item,
+      entry: this._mdCache.get(item.url),
+      rawHref: gatewayMediaSrc(item.url),
+      reportClaims: this._renderReportClaims(item),
+      onRetry: () => this._retryTextPreview(item.url, 'markdown'),
+      onAnchorClick: (event) => {
+        const anchor = (event.target as Element).closest('a');
+        if (!anchor) return;
+        const index = this.items.findIndex(
+          (candidate) => new URL(candidate.url, location.href).href === anchor.href,
+        );
+        if (index < 0) return;
+        event.preventDefault();
+        this.dispatchEvent(
+          new CustomEvent('lightbox-navigate', {
+            detail: { index },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+      },
+    });
   }
 
   private async _refreshLog(url: string): Promise<void> {
@@ -1894,24 +1894,12 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
   private _renderJsonItem(item: LightboxItem) {
     void this._mdCacheVersion;
     this._ensureTextPreview(item.url, 'json');
-    const entry = this._mdCache.get(item.url);
-    return html`
-      <div class="ml-md-shell">
-        <div class="ml-toolbar ml-md-toolbar">
-          <span class="ml-count">${item.path}</span>
-          <a class="ml-btn" href=${gatewayMediaSrc(item.url)} target="_blank" rel="noopener"
-            >Open raw</a
-          >
-        </div>
-        <div class="ml-md-body">
-          ${entry?.status === 'loading' || !entry
-            ? html`<div class="ml-fallback">Loading…</div>`
-            : entry.status === 'err'
-              ? html`<div class="ml-fallback ml-broken">Failed to load: ${entry.error}</div>`
-              : html`<pre class="ml-json-content">${entry.data}</pre>`}
-        </div>
-      </div>
-    `;
+    return renderJsonLightboxItem({
+      item,
+      entry: this._mdCache.get(item.url),
+      rawHref: gatewayMediaSrc(item.url),
+      onRetry: () => this._retryTextPreview(item.url, 'json'),
+    });
   }
 
   private _renderDiffItem(item: LightboxItem) {
@@ -1946,7 +1934,9 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
           ${entry?.status === 'loading' || !entry
             ? html`<div class="ml-fallback">Loading…</div>`
             : entry.status === 'err'
-              ? html`<div class="ml-fallback ml-broken">Failed to load: ${entry.error}</div>`
+              ? renderLightboxLoadError(entry.error, () =>
+                  this._retryTextPreview(item.url, 'diff', cacheKey),
+                )
               : split.hiddenCount === 0
                 ? html`<diff-review .diff=${text} .filename=${item.path}></diff-review>`
                 : split.visible.length > 0
@@ -2171,7 +2161,7 @@ ${this._logText || (this._logError ? '' : this._logLoading ? 'Loading…' : 'Log
     `;
   }
 
-  static styles = [mediaLightboxStyles, acceptancePanelStyles];
+  static styles = [mediaLightboxStyles, mediaLightboxHtmlStyles, acceptancePanelStyles];
 }
 
 declare global {
