@@ -366,6 +366,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   availableCommands?: NativeSessionAdvertisedCommand[];
   /** Optional bounded system prompt and/or detected workspace instruction files. */
   instructions?: NativeSessionInstructions;
+  /** Set when the session's running host is on an older runtime and will refresh on idle. */
+  hostUpdatePending?: boolean;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {
@@ -583,6 +585,8 @@ export interface NativeSessionExecutionNode {
   homeDirectory?: string;
   /** Present rows cannot launch, even when they retain a previous home value. */
   unavailableReason?: string;
+  /** True when this node's running native host is on an older runtime and will refresh on idle. */
+  hostUpdatePending?: boolean;
 }
 export interface NativeSessionCatalogResult {
   executionNodes?: NativeSessionExecutionNode[];

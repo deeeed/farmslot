@@ -32,6 +32,11 @@ import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { subscribeHost } from './conversation-ipc.js';
 import {
+  annotateSkewedConversationUpdate,
+  annotateSkewedReadOrList,
+  findRefreshBusyReasons,
+} from './host-drain.js';
+import {
   assertNativeHostRuntime,
   NATIVE_HOST_START_TIMEOUT_MS,
   nativeHostRunsCurrentRuntime,
@@ -151,6 +156,7 @@ export const NATIVE_HOST_START_LIMITS: NativeHostStartLimits = {
 interface RefreshScope {
   policy?: NativeHostRefreshPolicy;
   perLaunch: boolean;
+  allowAllIdleRunners?: boolean;
 }
 
 /** A launch waited for another refresh; its release list may no longer match the runs. */
@@ -211,6 +217,7 @@ export class NativeSessionClient {
   metadata() {
     let supportsStandaloneDelegation = true;
     let supportsWorkerCompaction = true;
+    let hostUpdatePending = false;
     const file = join(this.root, 'host.json');
     if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
       try {
@@ -219,6 +226,7 @@ export class NativeSessionClient {
         if (alive(host.pid) && existsSync(host.socket)) {
           supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
           supportsWorkerCompaction = host.supportsWorkerCompaction === true;
+          hostUpdatePending = !nativeHostRunsCurrentRuntime(host);
         }
       } catch {
         // Corrupt private metadata must not leak credential-bearing JSON parse errors.
@@ -227,7 +235,12 @@ export class NativeSessionClient {
         });
       }
     }
-    return { homeDirectory: homedir(), supportsStandaloneDelegation, supportsWorkerCompaction };
+    return {
+      homeDirectory: homedir(),
+      supportsStandaloneDelegation,
+      supportsWorkerCompaction,
+      ...(hostUpdatePending ? { hostUpdatePending: true } : {}),
+    };
   }
   workerStateDirectory(owner: string, sessionId: string): string {
     return join(this.root, 'workers', createHash('sha256').update(owner).digest('hex'), sessionId);
@@ -251,17 +264,19 @@ export class NativeSessionClient {
       throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
         code: 'NATIVE_SOURCE_UNAVAILABLE',
       });
+    const skewed = !nativeHostRunsCurrentRuntime(host);
     return subscribeHost(
       host,
       { method: 'subscribe', owner, id, after, leaseId, generation },
-      deliver,
+      skewed ? (update) => deliver(annotateSkewedConversationUpdate(update, true)) : deliver,
     );
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
     const host = this.existingHost();
     if (host.conversationStreaming !== 1)
       throw new Error('Native host upgrade required for passive session metadata');
-    return requestHost(host, { method: 'inspect', owner, id });
+    const result = await requestHost<NativeSessionInfo>(host, { method: 'inspect', owner, id });
+    return annotateSkewedReadOrList('inspect', result, !nativeHostRunsCurrentRuntime(host));
   }
   async commandStatus(
     owner: string,
@@ -466,26 +481,34 @@ export class NativeSessionClient {
    */
   refreshStaleHost(
     policy?: NativeHostRefreshPolicy,
+    options?: { allowAllIdleRunners?: boolean },
   ): Promise<{ refreshed: boolean; busy: string[] }> {
-    if (policy) return this.refreshUnder(policy);
-    this.refreshing ??= this.refreshOnce({ policy: this.refreshPolicy, perLaunch: false }).finally(
-      () => {
-        this.refreshing = undefined;
-      },
-    );
+    if (policy) return this.refreshUnder(policy, options);
+    this.refreshing ??= this.refreshOnce({
+      policy: this.refreshPolicy,
+      perLaunch: false,
+      allowAllIdleRunners: options?.allowAllIdleRunners,
+    }).finally(() => {
+      this.refreshing = undefined;
+    });
     return this.refreshing;
   }
 
   /** A refresh under one launch's own policy, from a fresh census, never another's result. */
   private async refreshUnder(
     policy: NativeHostRefreshPolicy,
+    options?: { allowAllIdleRunners?: boolean },
   ): Promise<{ refreshed: boolean; busy: string[] }> {
     if (this.refreshing) {
       // A refresh's outcome belongs to the caller that asked for it; a failure only ends this wait.
       while (this.refreshing) await this.refreshing.catch(() => undefined);
       return { refreshed: false, busy: [STALE_RELEASE_LIST] };
     }
-    this.refreshing = this.refreshOnce({ policy, perLaunch: true }).finally(() => {
+    this.refreshing = this.refreshOnce({
+      policy,
+      perLaunch: true,
+      allowAllIdleRunners: options?.allowAllIdleRunners,
+    }).finally(() => {
       this.refreshing = undefined;
     });
     return this.refreshing;
@@ -580,20 +603,7 @@ export class NativeSessionClient {
     if (await retireIdleNativeHost(this.root, host)) return { refreshed: true, busy: [] };
     if (!policy) return { refreshed: false, busy: [] };
     const live = await this.liveSessionsOf(host);
-    const kept = await policy(live);
-    const busy = live.flatMap((session) => {
-      // A live runner (processStopped unset) whose session isn't idle is busy, whatever its
-      // state: a closed or failed one still has a process to reconcile.
-      const reason =
-        session.state !== 'idle'
-          ? session.state
-          : session.approvalModePending
-            ? 'approval mode change pending'
-            : session.contextCompactions?.some((row) => row.status === 'pending')
-              ? 'compacting'
-              : kept.get(session.id);
-      return reason ? [`${session.id} (${reason})`] : [];
-    });
+    const busy = await findRefreshBusyReasons(host, live, await policy(live));
     if (busy.length) return this.busy(host, busy, scope);
     if (this.idleStopLimits) {
       // The unfenced stop of an older host relies on this process's admission lock alone, and a
@@ -609,7 +619,7 @@ export class NativeSessionClient {
           scope,
         );
       const { maxRunners } = this.idleStopLimits;
-      if (live.length > maxRunners)
+      if (!scope.allowAllIdleRunners && live.length > maxRunners)
         return this.busy(
           host,
           [
@@ -772,7 +782,7 @@ export class NativeSessionClient {
       )
         throw new Error('Native host returned a different account profile binding');
     }
-    return result;
+    return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
   }
   create(
     owner: string,

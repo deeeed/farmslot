@@ -102,6 +102,7 @@ test('daemon bounds transient reconnects, registers once and preserves auth refu
         declaration = undefined;
         async startObservation() {}
         stopObservation() {}
+        dispose() {}
         observationReceipt() {
           return undefined;
         }
