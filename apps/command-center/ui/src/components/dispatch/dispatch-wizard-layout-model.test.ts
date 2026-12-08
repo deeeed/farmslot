@@ -65,7 +65,7 @@ test('buildExecutionSummaryParts renders concise summary chips including overrid
       explicitSlot: false,
       reviewCount: 0,
     }),
-    ['Claude', 'opus', 'medium', 'Farmslot Chat', 'Full Prepare'],
+    ['Claude', 'opus', 'medium', 'Chat', 'Full Prepare'],
   );
 
   assert.deepEqual(

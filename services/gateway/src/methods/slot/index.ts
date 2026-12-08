@@ -16,6 +16,7 @@ export {
   slotSoftRefresh,
   validateHarnessRoot,
 } from './helpers.js';
+export { slotClaimManual, slotReleaseManual } from './manual-reservation.js';
 export { slotPrepare } from './prepare.js';
 export {
   buildDevServerPortCleanup,

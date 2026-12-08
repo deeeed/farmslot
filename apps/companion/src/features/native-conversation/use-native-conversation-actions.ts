@@ -62,6 +62,7 @@ interface ActionExecutionContext {
   refs: ConversationSharedRefs;
   assertCurrentControls: AssertControlsFn;
   mutate: MutateFn;
+  setBusy: (value: boolean) => void;
   setError: (value: string) => void;
 }
 
@@ -277,6 +278,67 @@ function runCancelQueued(ctx: ActionExecutionContext, commandId: string) {
   });
 }
 
+async function runEditQueued(
+  ctx: ActionExecutionContext,
+  commandId: string,
+  text: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.conn.client || !ctx.writable || ctx.refs.mutation.current) {
+    return { ok: false, error: 'Session controls are currently busy.' };
+  }
+  if (!text.trim()) {
+    return { ok: false, error: 'Message cannot be empty.' };
+  }
+  const { conn, storageKey, target, drafts, refs, assertCurrentControls } = ctx;
+  refs.mutation.current = true;
+  ctx.setBusy(true);
+  try {
+    await conversationStorage.transition(storageKey, async () => {
+      assertCurrentControls('exact');
+      await conn.client!.request(
+        Methods.NATIVE_SESSION_EDIT_QUEUED,
+        { ...target, commandId, text },
+        30_000,
+      );
+      const pending = drafts.pendingRef.current;
+      if (pending?.commandId === commandId) {
+        const updated = { ...pending, text };
+        drafts.pendingRef.current = updated;
+        if (refs.alive.current) drafts.setPending(updated);
+        await drafts.persist(drafts.draftRef.current, updated, drafts.responsesRef.current);
+      }
+    });
+    return { ok: true };
+  } catch (cause) {
+    return { ok: false, error: errorMessage(cause) };
+  } finally {
+    refs.mutation.current = false;
+    if (refs.alive.current && refs.currentStorageKey.current === storageKey) {
+      ctx.setBusy(false);
+      await refs.refreshRef.current();
+    }
+  }
+}
+
+function runSteerAllQueued(ctx: ActionExecutionContext, commandIds?: readonly string[]) {
+  return ctx.mutate(async () => {
+    if (
+      ctx.streaming.session?.workerManaged ||
+      !ctx.streaming.session?.capabilities.steerAllQueued
+    ) {
+      return;
+    }
+    await ctx.conn.client!.request(
+      Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+      {
+        ...ctx.target,
+        ...(commandIds?.length ? { commandIds: [...commandIds] } : {}),
+      },
+      30_000,
+    );
+  });
+}
+
 export function useNativeConversationActions(input: UseNativeConversationActionsInput) {
   const {
     conn,
@@ -327,6 +389,7 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     refs,
     assertCurrentControls,
     mutate,
+    setBusy,
     setError,
   };
 
@@ -352,6 +415,12 @@ export function useNativeConversationActions(input: UseNativeConversationActions
 
   /** Removes a queued message from the host; reconciling its receipt restores local draft text. */
   const cancelQueued = (commandId: string) => runCancelQueued(ctx, commandId);
+
+  /** Updates an actively queued message's text in place on the host. */
+  const editQueued = (commandId: string, text: string) => runEditQueued(ctx, commandId, text);
+
+  /** Coalesces all queued follow-ups in FIFO order and steers them together. */
+  const steerAllQueued = (commandIds?: readonly string[]) => runSteerAllQueued(ctx, commandIds);
 
   /** Edit: the host removes the local queued message, and reconciling its receipt restores the text. */
   const edit = () => {
@@ -383,6 +452,8 @@ export function useNativeConversationActions(input: UseNativeConversationActions
     retry,
     edit,
     cancelQueued,
+    editQueued,
+    steerAllQueued,
     respond,
     stop,
   };

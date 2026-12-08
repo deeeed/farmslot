@@ -2,6 +2,7 @@ import type {
   WorkGraphActivateParams,
   WorkGraphAddEdgeParams,
   WorkGraphAddNodeParams,
+  WorkGraphAddNodesBatchParams,
   WorkGraphAttachRunParams,
   WorkGraphCreateParams,
   WorkGraphGateResolveParams,
@@ -10,9 +11,11 @@ import type {
   WorkGraphPauseParams,
   WorkGraphRemoveEdgeParams,
   WorkGraphRemoveNodeParams,
+  WorkGraphReorderLaneParams,
   WorkGraphRetryParams,
   WorkGraphSchedulerTickParams,
   WorkGraphUpdateNodeParams,
+  WorkGraphUpsertEdgeParams,
 } from '@farmslot/protocol';
 
 import { currentSessionOriginator, workAuthorshipNotice } from '../security/work-originator.js';
@@ -20,6 +23,7 @@ import {
   activateWorkGraph,
   addWorkGraphEdge,
   addWorkGraphNode,
+  addWorkGraphNodesBatch,
   attachWorkGraphRun,
   createWorkGraph,
   gateResolve,
@@ -28,9 +32,11 @@ import {
   pauseWorkGraph,
   removeWorkGraphEdge,
   removeWorkGraphNode,
+  reorderWorkGraphLane,
   retryWorkGraph,
   schedulerTick,
   updateWorkGraphNode,
+  upsertWorkGraphEdge,
   workGraphRecordOriginator,
 } from '../work-graph/store.js';
 
@@ -40,12 +46,18 @@ export const workGraphGet = (params: WorkGraphGetParams) => getWorkGraph(params)
 export const workGraphList = (params: WorkGraphListRpcParams = {}) => listWorkGraphs(params);
 export const workGraphAddNode = (params: WorkGraphAddNodeParams) =>
   addWorkGraphNode(params, currentSessionOriginator());
+export const workGraphAddNodesBatch = (params: WorkGraphAddNodesBatchParams) =>
+  addWorkGraphNodesBatch(params, currentSessionOriginator());
 export const workGraphAddEdge = (params: WorkGraphAddEdgeParams) =>
   addWorkGraphEdge(params, currentSessionOriginator());
+export const workGraphUpsertEdge = (params: WorkGraphUpsertEdgeParams) =>
+  upsertWorkGraphEdge(params, currentSessionOriginator());
 export const workGraphRemoveNode = (params: WorkGraphRemoveNodeParams) =>
   removeWorkGraphNode(params, currentSessionOriginator());
 export const workGraphRemoveEdge = (params: WorkGraphRemoveEdgeParams) =>
   removeWorkGraphEdge(params, currentSessionOriginator());
+export const workGraphReorderLane = (params: WorkGraphReorderLaneParams) =>
+  reorderWorkGraphLane(params, currentSessionOriginator());
 export const workGraphUpdateNode = async (params: WorkGraphUpdateNodeParams) => {
   const previous = workGraphRecordOriginator(params.graphId);
   const originator = currentSessionOriginator();

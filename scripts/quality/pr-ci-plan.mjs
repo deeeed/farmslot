@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-import { commandCenterPrTasks } from './lib/pr-ci-command-center-tasks.mjs';
+import { commandCenterPrTasks, pinnedParityTests } from './lib/pr-ci-command-center-tasks.mjs';
 import { isMainModule } from './lib/step-timing.mjs';
 import { ownerOf, readGraph, selectAffectedTests } from './affected-tests.mjs';
 import { ciParitySteps } from './ci-local.mjs';
@@ -139,13 +139,8 @@ export function createPrPlan({
     );
   const parity = ciParitySteps(changed, root);
   // Keep external-input guards in the plan even when imports cannot express their
-  // template trigger. The gateway shard then owns the forced file exactly once.
-  for (const [label] of parity) {
-    if (label === 'static review execution guard')
-      selected.push('services/gateway/src/review/static-review-execution.test.ts');
-    if (label === 'deterministic receipt guard')
-      selected.push('packages/agent-runtime/test/deterministic-checks.test.cjs');
-  }
+  // template trigger. The owning suite shard then runs each forced file exactly once.
+  selected.push(...pinnedParityTests(parity, eligible));
   selected = [...new Set(selected)];
   // The source graph already classified files. Without that metadata, estimate
   // serial execution rather than rereading sources or assuming concurrency.

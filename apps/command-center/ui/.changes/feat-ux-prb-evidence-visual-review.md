@@ -1,1 +1,0 @@
-- Add 1-tap Blink compare mode (`B` shortcut + instant Before/After flip) in Command Center Media Lightbox and a header AC Progress & Quick-Jump Story Strip with `[` / `]` keyboard navigation in Evidence Reviewer.

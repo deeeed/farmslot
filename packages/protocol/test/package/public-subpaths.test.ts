@@ -303,6 +303,8 @@ for (const [name, actual, expected] of [
       check: Methods.SLOT_CHECK,
       prepare: Methods.SLOT_PREPARE,
       release: Methods.SLOT_RELEASE,
+      claimManual: Methods.SLOT_CLAIM_MANUAL,
+      releaseManual: Methods.SLOT_RELEASE_MANUAL,
       parked: Methods.SLOT_PARKED,
       recycle: Methods.SLOT_RECYCLE,
       refresh: Methods.SLOT_REFRESH,

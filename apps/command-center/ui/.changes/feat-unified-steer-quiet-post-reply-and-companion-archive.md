@@ -1,1 +1,0 @@
-- Unify Steer + Queue across all interruptible runners, add 1-click Steer on queued follow-ups, render a fresh live quiet-mode pill below assistant replies when post-reply tools keep running, and reuse `@farmslot/protocol`'s `isArchivableRun`.

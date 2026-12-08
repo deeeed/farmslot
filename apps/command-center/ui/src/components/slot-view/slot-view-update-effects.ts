@@ -12,6 +12,7 @@ import { restoreSlotViewActivityFromUrl } from './slot-view-url-effects.js';
 /** Reset slot-local state before render when navigating to a different slot. */
 export function prepareSlotViewSlotChange(view: SlotView): void {
   view._fileUrlReady = false;
+  view._unpinnedWorkspaceRunId = null;
   view._cancelResourceRestoreRetry();
   view._resetRecipePanelState();
   view._dismissedReviewDrawerKey = '';
@@ -54,6 +55,20 @@ export function handleSlotViewWillUpdate(view: SlotView, changed: Map<string, un
   view._prevSlotId = view.slotId;
 }
 
+function syncSlotViewLinkedRunWorkspace(view: SlotView, changed: Map<string, unknown>): void {
+  if (!changed.has('_linkedRun')) return;
+  if (view._linkedRun?.id && view._linkedRun.id !== view._unpinnedWorkspaceRunId) {
+    view._unpinnedWorkspaceRunId = null;
+  }
+  if (
+    (changed.get('_linkedRun') as { id?: string } | null)?.id !== view._linkedRun?.id &&
+    view._isLive
+  ) {
+    view._workspaceReads.clear();
+    void view._beginLiveRecovery();
+  }
+}
+
 export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unknown>): void {
   // Auto-focus new file input when prompt opens
   if (changed.has('_newFilePrompt') && view._newFilePrompt) {
@@ -75,14 +90,7 @@ export function handleSlotViewUpdated(view: SlotView, changed: Map<string, unkno
       void refreshSlotViewDrafts(view);
     }
   }
-  if (
-    changed.has('_linkedRun') &&
-    (changed.get('_linkedRun') as { id?: string } | null)?.id !== view._linkedRun?.id &&
-    view._isLive
-  ) {
-    view._workspaceReads.clear();
-    void view._beginLiveRecovery();
-  }
+  syncSlotViewLinkedRunWorkspace(view, changed);
   // Sync URL-backed local state
   if (
     (changed.has('_activity') ||

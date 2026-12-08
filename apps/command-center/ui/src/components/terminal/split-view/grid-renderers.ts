@@ -8,6 +8,7 @@ import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { hashParams } from '../../../utils/url-state.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import { resolveSplitViewContextSelection } from '../split-view-context-model.js';
 import {
@@ -28,6 +29,7 @@ import {
 } from './attention-model.js';
 import {
   addSlotSelector,
+  closeAllDisplayedPanes,
   closeNativePane,
   handleLayoutChange,
   handlePaneExpand,
@@ -64,7 +66,9 @@ function renderNativeGridPane(
     data-pane-attention=${attention.kind}
   >
     <header class="native-pane-header">
-      <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}">${info.badge}</span>
+      <span class="session-kind-badge ${info.isCopilot ? 'copilot' : 'native'}"
+        >${info.isCopilot ? nothing : renderChatGlyph(10)}${info.badge}</span
+      >
       <span class="native-pane-status" style="--pane-status-color:${info.statusColor}">
         <span class="native-pane-status-dot"></span>${info.statusLabel}
       </span>
@@ -152,6 +156,7 @@ export function renderSplitViewToolbar(
   max: number,
 ) {
   const attentionCtx = buildAttentionLookupContext(host);
+  const displayedCount = Math.min(allPanesCount, max);
   return html`
     <div class="toolbar">
       <span class="toolbar-label">Sessions</span>
@@ -214,6 +219,17 @@ export function renderSplitViewToolbar(
       <button class="layout-btn" @click=${() => showActiveRuns(host)}>Active Runs</button>
       <button class="layout-btn" @click=${() => showPinnedSlots(host)}>Pinned</button>
       <button class="layout-btn" @click=${() => openWatchlist(host)}>Watchlist</button>
+      ${displayedCount > 0
+        ? html`<button
+            type="button"
+            class="layout-btn danger"
+            data-testid="sessions-close-all"
+            title="Close all displayed session panes (Alt+Shift+W)"
+            @click=${() => closeAllDisplayedPanes(host)}
+          >
+            Close all (${displayedCount})
+          </button>`
+        : nothing}
       <div class="layout-btns">
         ${(['auto', '1x1', '2x1', '2x2', '3x2', '4x2'] as LayoutMode[]).map(
           (l) => html`

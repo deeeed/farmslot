@@ -41,6 +41,11 @@ test('an idle slot with empty parking and no saved workspace shows no unknown fi
   assert.doesNotMatch(text, /unknown|Unowned|Fetch time/i);
 });
 
+test('a disabled slot with unprobed parkedWork does not render Parked work unknown', () => {
+  const text = cardText(idleSlot({ enabled: false, lifecycle: 'disabled', parkedWork: undefined }));
+  assert.doesNotMatch(text, /Parked work unknown/i);
+});
+
 function observed(overrides: Partial<SlotWorkspace> = {}): SlotWorkspace {
   return {
     epoch: 1,
@@ -124,6 +129,40 @@ test('the table reserves a fixed-width Behind cell that clips', async () => {
     assert.ok(rule.includes(declaration), `.behind-cell needs ${declaration}`);
 });
 
+test('machine-group list view scrolls wide slot tables inside the card instead of overflowing', async () => {
+  const [{ MachineGroup }, { fleetCanvasStyles }] = await Promise.all([
+    import('./machine-group.js'),
+    import('./fleet-canvas-styles.js'),
+  ]);
+  const groupCss = (
+    Array.isArray(MachineGroup.styles) ? MachineGroup.styles : [MachineGroup.styles]
+  )
+    .map((sheet) => String(sheet))
+    .join('');
+  const hostRule = groupCss.match(/:host\s*\{([^}]*)\}/)?.[1] ?? '';
+  const cardRule = groupCss.match(/\.group\s*\{([^}]*)\}/)?.[1] ?? '';
+  const scrollRule = groupCss.match(/\.slot-table-scroll\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(hostRule.includes('min-width: 0'), ':host needs min-width: 0');
+  assert.ok(cardRule.includes('min-width: 0'), '.group needs min-width: 0');
+  for (const declaration of ['max-width: 100%', 'overflow-x: auto']) {
+    assert.ok(scrollRule.includes(declaration), `.slot-table-scroll needs ${declaration}`);
+  }
+
+  const canvasCss = String(fleetCanvasStyles);
+  const canvasHostRule = canvasCss.match(/:host\s*\{([^}]*)\}/)?.[1] ?? '';
+  const canvasRule = canvasCss.match(/\.canvas\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(canvasHostRule.includes('min-width: 0'), 'fleet-canvas :host needs min-width: 0');
+  assert.ok(canvasRule.includes('min-width: 0'), 'fleet-canvas .canvas needs min-width: 0');
+
+  const group = new MachineGroup();
+  group.machine = 'runner-a';
+  group.viewMode = 'list';
+  group.onlineMachines = new Set(['runner-a']);
+  group.slots = [idleSlot({ slot: 'runner-a-1' })];
+  const rendered = litText(group.render());
+  assert.match(rendered, /<div class="slot-table-scroll">[\s\S]*<table class="slot-table">/);
+});
+
 test('slot-card renders Ask Co-Pilot only for unhealthy slots with farm access', () => {
   const unhealthy = idleSlot({
     health: { ssh: 'FAIL', device: '-', devserver: '-', cdp: 'FAIL', fixtures: 'OK' },
@@ -168,4 +207,114 @@ test('machine-group renders Ask Co-Pilot on yellow, red, or offline machines wit
   } finally {
     gateway.workspaceAccess = undefined;
   }
+});
+
+test('slot-card shows New session strictly on unused ready slots and never on busy, held, blocked, or disabled slots', () => {
+  // Unused ready slot -> shows New session
+  const readyText = cardText(idleSlot());
+  assert.match(readyText, /slot-new-session/);
+  assert.match(readyText, /New session/);
+
+  const disallowed: Array<[string, SlotStatus]> = [
+    ['busy', idleSlot({ lifecycle: 'busy', phase: 'working', currentRunId: 'run-1' })],
+    ['held (ci-watch)', idleSlot({ lifecycle: 'held', phase: 'ci-watch' })],
+    ['manual lifecycle', idleSlot({ lifecycle: 'manual' })],
+    ['disabled', idleSlot({ lifecycle: 'disabled', enabled: false })],
+    ['ready but enabled=false', idleSlot({ lifecycle: 'ready', enabled: false })],
+    ['ready with currentRunId', idleSlot({ lifecycle: 'ready', currentRunId: 'run-2' })],
+    ['ready with working agent', idleSlot({ lifecycle: 'ready', agent: 'working' })],
+    [
+      'ready but blocked (SSH FAIL)',
+      idleSlot({
+        lifecycle: 'ready',
+        health: { ssh: 'FAIL', device: '-', devserver: '-', cdp: '-', fixtures: 'OK' },
+      }),
+    ],
+    ['ready with repoBlocker', idleSlot({ lifecycle: 'ready', repoBlocker: 'dirty worktree' })],
+    [
+      'manually reserved',
+      idleSlot({
+        lifecycle: 'held',
+        manualReservation: {
+          sessionId: 'sess-manual-1',
+          executionNodeId: 'local',
+          claimedAt: '2026-12-07T09:00:00.000Z',
+        },
+      }),
+    ],
+  ];
+
+  for (const [label, slot] of disallowed) {
+    assert.doesNotMatch(
+      cardText(slot),
+      /slot-new-session/,
+      `New session must not render for ${label}`,
+    );
+  }
+});
+
+test('slot-card renders Manual badge, Open session, and Release actions for manually reserved slots', () => {
+  const reserved = idleSlot({
+    lifecycle: 'held',
+    phase: null,
+    manualReservation: {
+      sessionId: 'sess-manual-abcdef12',
+      executionNodeId: 'local',
+      claimedAt: '2026-12-07T09:00:00.000Z',
+      note: 'debugging test',
+    },
+  });
+  const text = cardText(reserved);
+  assert.match(text, /slot-manual-badge/);
+  assert.match(text, /Manual · sess-man…/);
+  assert.match(text, /slot-open-session/);
+  assert.match(text, /Open session/);
+  assert.match(text, /slot-release-manual/);
+  assert.match(text, /Release/);
+  assert.doesNotMatch(text, /slot-new-session/);
+});
+
+test('machine-group list view surfaces New session on ready slots and Manual actions on reserved slots', async () => {
+  const { MachineGroup } = await import('./machine-group.js');
+  const group = new MachineGroup();
+  group.machine = 'runner-a';
+  group.viewMode = 'list';
+  group.onlineMachines = new Set(['runner-a']);
+  group.slots = [
+    idleSlot({ slot: 'runner-a-1' }),
+    idleSlot({
+      slot: 'runner-a-2',
+      lifecycle: 'held',
+      manualReservation: {
+        sessionId: 'sess-row-9',
+        executionNodeId: 'runner-a',
+        claimedAt: '2026-12-07T09:00:00.000Z',
+      },
+    }),
+  ];
+  const rendered = litText(group.render()).replace(/\s+/g, ' ');
+  assert.match(rendered, /slot-new-session/);
+  assert.match(rendered, /slot-manual-badge/);
+  assert.match(rendered, /Manual · sess-row-9/);
+  assert.match(rendered, /slot-open-session/);
+  assert.match(rendered, /slot-release-manual/);
+});
+
+test('slot-manual-session-modal falls back cleanly when the slot runner is outside the picker catalog', async () => {
+  const { SlotManualSessionModal } = await import('./slot-manual-session-modal.js');
+  class TestModal extends SlotManualSessionModal {
+    sync(): void {
+      this.willUpdate();
+    }
+  }
+  const modal = new TestModal();
+  modal.launchSlot = idleSlot({
+    slot: 'runner-a-scripted',
+    runner: 'scripted',
+    model: 'scripted-v1',
+  });
+  modal.sync();
+  const rendered = litText(modal.render()).replace(/\s+/g, ' ');
+  assert.match(rendered, /New session on runner-a-scripted/);
+  assert.match(rendered, /review-dispatch-picker/);
 });

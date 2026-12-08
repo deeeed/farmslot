@@ -180,8 +180,8 @@ test('a launch paused before reservation prevents host retirement', async () => 
       readFileSync(binary, 'utf8').replace(
         "if (process.argv.includes('--version')) {",
         `if (process.argv.includes('--version')) {
-        const gateFs = require('node:fs'); gateFs.writeFileSync('version-entered', '');
-        while (!gateFs.existsSync('version-release')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+        const gateFs = require('node:fs'); gateFs.writeFileSync(${JSON.stringify(join(fixture.cwd, 'version-entered'))}, '');
+        while (!gateFs.existsSync(${JSON.stringify(join(fixture.cwd, 'version-release'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
       `,
       ),
     );

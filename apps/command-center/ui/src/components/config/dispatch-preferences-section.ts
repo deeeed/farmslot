@@ -1,4 +1,4 @@
-import { html, LitElement } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -8,13 +8,18 @@ import {
 } from '../../resource-cache.js';
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 import {
+  ACCOUNT_PROFILES_PREF_CHANGED,
+  ACCOUNT_PROFILES_PREF_KEY,
   DISPATCH_TRANSPORT_PREF_CHANGED,
   DISPATCH_TRANSPORT_PREF_KEY,
   type PreferredDispatchTransport,
   readPreferredDispatchTransportSource,
+  readShowAccountProfiles,
   resolveDispatchPreferenceScope,
   writePreferredDispatchTransport,
+  writeShowAccountProfiles,
 } from '../../utils/ui-preferences-storage.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 
 interface TransportOption {
   readonly id: PreferredDispatchTransport;
@@ -25,8 +30,8 @@ interface TransportOption {
 const TRANSPORT_OPTIONS: readonly TransportOption[] = [
   {
     id: 'native',
-    label: 'Farmslot Chat',
-    description: 'Structured messages, tools, and approvals inside Farmslot.',
+    label: 'Chat',
+    description: 'Farmslot Chat: structured messages, tools, and approvals inside Farmslot.',
   },
   {
     id: 'tmux',
@@ -39,6 +44,7 @@ const TRANSPORT_OPTIONS: readonly TransportOption[] = [
 export class DispatchPreferencesSection extends LitElement {
   @state() private _savedTransport: PreferredDispatchTransport | null = null;
   @state() private _savedScope: 'scoped' | 'client' | 'none' = 'none';
+  @state() private _showAccountProfiles = false;
   @state() private _scopeKey: string | undefined = undefined;
   private _unsubResource?: () => void;
 
@@ -55,6 +61,7 @@ export class DispatchPreferencesSection extends LitElement {
     const saved = readPreferredDispatchTransportSource(scopeKey);
     this._savedTransport = saved.transport;
     this._savedScope = saved.scope;
+    this._showAccountProfiles = readShowAccountProfiles(scopeKey);
   }
 
   private _onPrefChanged = () => {
@@ -62,7 +69,11 @@ export class DispatchPreferencesSection extends LitElement {
   };
 
   private _onStorage = (event: StorageEvent) => {
-    if (!event.key || event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY)) {
+    if (
+      !event.key ||
+      event.key.startsWith(DISPATCH_TRANSPORT_PREF_KEY) ||
+      event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)
+    ) {
       this._syncPreference();
     }
   };
@@ -72,6 +83,7 @@ export class DispatchPreferencesSection extends LitElement {
     this._syncPreference();
     this._unsubResource = subscribeResourceCache(() => this._syncPreference());
     window.addEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
+    window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
     window.addEventListener('storage', this._onStorage);
   }
 
@@ -80,11 +92,17 @@ export class DispatchPreferencesSection extends LitElement {
     this._unsubResource?.();
     this._unsubResource = undefined;
     window.removeEventListener(DISPATCH_TRANSPORT_PREF_CHANGED, this._onPrefChanged);
+    window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this._onPrefChanged);
     window.removeEventListener('storage', this._onStorage);
   }
 
   selectTransport(transport: PreferredDispatchTransport): void {
     writePreferredDispatchTransport(transport, this._scopeKey);
+    this._syncPreference();
+  }
+
+  setShowAccountProfiles(enabled: boolean): void {
+    writeShowAccountProfiles(enabled, this._scopeKey);
     this._syncPreference();
   }
 
@@ -108,6 +126,9 @@ export class DispatchPreferencesSection extends LitElement {
           flex-shrink: 0;
         }
         dispatch-preferences-section .dp-segment-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
           border: 1px solid transparent;
           border-radius: 3px;
           background: transparent;
@@ -165,11 +186,30 @@ export class DispatchPreferencesSection extends LitElement {
                     title=${option.description}
                     @click=${() => this.selectTransport(option.id)}
                   >
-                    ${option.label}
+                    ${option.id === 'native' ? renderChatGlyph(12) : nothing}${option.label}
                   </button>
                 `,
               )}
             </div>
+          </div>
+          <div class="cp-auto-card-head cp-feature-row" data-testid="cc-settings-account-profiles">
+            <div>
+              <div class="cp-auto-title">Show multi-account runner profiles</div>
+              <div class="cp-auto-subtitle">
+                Always show the Account profile selector in Dispatch and New Session even when using
+                the node default account. Auto-appears automatically once a named profile exists.
+              </div>
+            </div>
+            <label class="cp-switch-row">
+              <input
+                type="checkbox"
+                data-testid="cc-settings-show-account-profiles"
+                .checked=${this._showAccountProfiles}
+                @change=${(event: Event) =>
+                  this.setShowAccountProfiles((event.target as HTMLInputElement).checked)}
+              />
+              ${this._showAccountProfiles ? 'Enabled' : 'Disabled'}
+            </label>
           </div>
         </div>
       </div>

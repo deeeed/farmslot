@@ -73,6 +73,7 @@ async function skillReview(f: Fixture) {
   await writeFile(path.join(root, 'repositories', cacheKey + '.json'), cacheIdentity);
   f.run.domain = 'perps';
   f.run.reviewContext = { freshChain: true, reviewLineages: [null] };
+  f.run.repeatReviewContext = undefined;
   f.run.reviewWorkspace!.support = {
     path: path.join(f.root, 'support'),
     sha256: 'f'.repeat(64),
@@ -426,5 +427,58 @@ test('skill review progress reads the round checklist', async () => {
     assert.equal(progress.taskDir, folder);
     assert.equal(progress.checklistPath, path.join(folder, 'CHECKLIST.md'));
     assert.equal(progress.markdown, ROUND_CHECKLIST);
+  });
+});
+
+test('a repeat skill review writes prior-review.json, states effective PR round, and applies round-3+ advisory convergence', async () => {
+  await withReviewWorkspaceTaskFixture(async (f) => {
+    const priorContext = structuredClone(f.run.repeatReviewContext!);
+    priorContext.generation = 3;
+    const { deps, folder } = await skillReview(f);
+    f.run.reviewContext = undefined;
+    f.run.repeatReviewContext = priorContext;
+    const task = await materializeReviewWorkspaceTask(f.run.id, f.subject, deps);
+    const text = await readFile(task.taskFile, 'utf8');
+    assert.match(text, /Round: r1 \(cold\) \(PR review round 3\)/);
+    assert.match(text, /inputs\/prior-review\.json/);
+    assert.match(text, /Recheck its unresolved findings against the current diff/);
+    assert.match(text, /Round 3 convergence policy/);
+    assert.deepEqual(
+      JSON.parse(await readFile(path.join(f.task, 'inputs/prior-review.json'), 'utf8')),
+      priorContext,
+    );
+
+    const acceptedAt = accept(f);
+    await finishRound(folder, acceptedAt, {
+      verdict: 'REQUEST_CHANGES',
+      commit: f.subject.headSha,
+    });
+    // Replace line comments with advisory-only severities (case-insensitive).
+    await writeFile(
+      path.join(folder, 'artifacts/line-comments.json'),
+      JSON.stringify({
+        comments: [
+          { path: 'src/a.ts', line: 3, body: 'Optional naming tweak.', severity: 'NIT' },
+          { path: 'src/a.ts', line: 3, body: 'Minor style note.', severity: 'Minor' },
+        ],
+      }),
+    );
+    const downgraded = await readReviewWorkspaceCompletion(f.run.id, deps);
+    assert(downgraded?.result);
+    assert.equal(downgraded.result.recommendation, 'COMMENT');
+    assert(downgraded.result.reviewInputArtifactPaths?.includes('inputs/prior-review.json'));
+
+    // With any blocking severity present, REQUEST_CHANGES is preserved.
+    await writeFile(
+      path.join(folder, 'artifacts/line-comments.json'),
+      JSON.stringify({
+        comments: [
+          { path: 'src/a.ts', line: 3, body: 'Optional naming tweak.', severity: 'nit' },
+          { path: 'src/a.ts', line: 3, body: 'Must guard null.', severity: 'must_fix' },
+        ],
+      }),
+    );
+    const keptBlocking = await readReviewWorkspaceCompletion(f.run.id, deps);
+    assert.equal(keptBlocking?.result?.recommendation, 'REQUEST_CHANGES');
   });
 });

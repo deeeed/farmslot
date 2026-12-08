@@ -29,8 +29,10 @@ export function snapshotSession(
       : {}),
     capabilities: {
       ...record.info.capabilities,
-      // A host property, not the runner's: this host removes any session's queued input.
+      // A host property, not the runner's: this host manages any session's queued input.
       cancelQueued: true,
+      editQueued: true,
+      steerAllQueued: true,
       ...(record.info.workerManaged ? { approvalModes: undefined } : {}),
       ...(unavailable ? { resume: false, resumeUnavailableReason: unavailable } : {}),
     },
@@ -126,6 +128,62 @@ export function updateConversation(
     page.hasMore = false;
     journal.commit(page);
   }
+}
+
+function eventsInScope(
+  events: NativeSessionEvent[],
+  scopeStart: number,
+  scopeEnd: number,
+): NativeSessionEvent[] {
+  if (!events.length || scopeEnd <= scopeStart) return [];
+  if (events[0]!.sequence === 1 && events[events.length - 1]!.sequence === events.length) {
+    return events.slice(scopeStart, scopeEnd);
+  }
+  return events.filter((event) => event.sequence > scopeStart && event.sequence <= scopeEnd);
+}
+
+/**
+ * Populate the single active conversation journal once after a linear journal replay. Earlier
+ * worker lease/generation windows had zero listeners during replay and are built on demand by
+ * `openConversation()`.
+ */
+export function hydrateReplayedConversation(
+  state: Pick<ManagerState, 'conversationGeneration'>,
+  record: ConversationRecordSlice,
+): void {
+  const lease = record.info.workerLeaseId ?? '';
+  const key = lease ? JSON.stringify([lease, record.info.generation]) : '';
+  const page: NativeSessionReadResult = lease
+    ? record.workerHistory.read(
+        lease,
+        record.events,
+        [...record.pendingRequests.values()],
+        undefined,
+        1,
+        record.info.generation,
+      )
+    : {
+        session: snapshotSession(record),
+        events: [],
+        cursor: record.events.length,
+        hasMore: false,
+        commands: Array.from(record.commands.recentValues(), toPublicCommandReceipt),
+        pendingRequests: [...record.pendingRequests.values()],
+      };
+  const scopeStart = page.scope?.startAfter ?? 0;
+  const scopeEnd = page.scope?.endAt ?? record.events.length;
+  const scopedEvents = eventsInScope(record.events, scopeStart, scopeEnd);
+  const seedOpeningPrompt =
+    scopedEvents.length > 0 && scopedEvents[0]!.sequence > scopeStart + 1
+      ? extractOpeningPromptFromEvents(scopedEvents)
+      : undefined;
+  const journal = new NativeConversationJournal(state.conversationGeneration, seedOpeningPrompt);
+  page.session = snapshotSession({ info: page.session });
+  page.events = scopedEvents;
+  page.cursor = page.scope?.endAt ?? record.events.length;
+  page.hasMore = false;
+  journal.commit(page);
+  record.conversations.set(key, journal);
 }
 
 export function openConversation(

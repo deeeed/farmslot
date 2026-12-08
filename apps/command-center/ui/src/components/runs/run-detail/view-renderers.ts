@@ -70,6 +70,7 @@ import {
 } from './evidence-renderers.js';
 import { buildComparisonContext, openOutputReport } from './evidence-review-controller.js';
 import { postureGateStateForRender, selectPostureGateChoice } from './posture-controller.js';
+import { buildPriorRecipeReplayOptions } from './prior-recipe-replay-controller.js';
 import { handleRecipeRunArtifacts } from './recipe-controller.js';
 import { copyRunnerSessionCommand, openRunnerSessionOnHostForRun } from './session-controller.js';
 import { loadSelectedStepProgress } from './sync-controller.js';
@@ -235,6 +236,8 @@ export function renderRunDetailHost(host: RunDetailHost) {
     acceptanceRowHeld: host._acceptanceRowRunId !== null,
     acceptanceEvidenceLinks: host.acceptanceEvidenceLinks,
     acceptanceEvidenceLinksError: host.acceptanceEvidenceLinksError,
+    priorFamilyProof: host.priorFamilyProof,
+    replayPriorRecipe: host.run ? buildPriorRecipeReplayOptions(host, host.run) : undefined,
     acceptanceEvidenceHref: host._acceptanceEvidenceHref,
     acceptanceEvidenceOpen: host._openAcceptanceEvidence,
     openRecipeProof: host._openRecipeProof,

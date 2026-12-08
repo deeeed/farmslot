@@ -110,6 +110,7 @@ test('the daemon advertises conditional writes and answers a refused write with 
         declaration = undefined;
         async startObservation() {}
         stopObservation() {}
+        dispose() {}
         observationReceipt() {
           return undefined;
         }

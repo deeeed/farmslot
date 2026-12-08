@@ -7,7 +7,10 @@ import {
   type RunCreateParams,
 } from '@farmslot/protocol';
 
-import { principalOwnerStamp } from '../security/work-originator.js';
+import { matchesPrincipalOwner, principalOwnerStamp } from '../security/work-originator.js';
+
+export const MISSING_OWNED_PR_TEAM_MESSAGE =
+  'Publication needs an owned PR team mapped to this project/repository';
 
 interface Authority {
   teams: (ownerId: string) => readonly PRTeamProfile[];
@@ -16,6 +19,11 @@ interface Authority {
 let authority: Authority | undefined;
 export function setDirectPublicationAuthority(value: Authority): void {
   authority = value;
+}
+
+export function assertDirectPublicationAuthorized(ownerId: string, generation?: number): void {
+  if (!authority) throw new Error('PR publication authority is unavailable');
+  authority.authorize(ownerId, generation);
 }
 
 type Request = Pick<
@@ -56,7 +64,7 @@ export function selectDirectReviewPublication(
   if (request.publishReview === false) return selection({ enabled: false, source: 'request' });
   const matches = teams.filter(
     (team) =>
-      team.ownerId === ownerId &&
+      matchesPrincipalOwner(team, ownerId) &&
       team.config.account.host.toLowerCase() === 'github.com' &&
       team.config.repositories.some(
         (repo) =>
@@ -106,8 +114,7 @@ export function selectDirectReviewPublication(
   });
   const source = resolved.sources.publication ?? 'built-in';
   if (resolved.review.publishReview !== true) return selection({ enabled: false, source });
-  if (!team)
-    throw new Error('Publication needs an owned PR team mapped to this project/repository');
+  if (!team) throw new Error(MISSING_OWNED_PR_TEAM_MESSAGE);
   return selection({
     enabled: true,
     source,

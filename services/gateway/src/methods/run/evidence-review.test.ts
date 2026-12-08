@@ -112,10 +112,23 @@ const run: Run = {
   updatedAt: '2026-10-15T00:00:00Z',
 };
 test('a finished current run with no execution returns a typed missing selection, without backfilling history', async () => {
-  const source = await readRunRecordedEvidence(
-    { ...run, status: 'done', recordedEvidenceContractVersion: 1 },
-    undefined,
-  );
+  const runWithCriteria: Run = {
+    ...run,
+    status: 'done',
+    recordedEvidenceContractVersion: 1,
+    ticketData: {
+      source: 'manual',
+      title: 'Feature',
+      description: '',
+      affectedArea: '',
+      stepsToReproduce: [],
+      screenshots: [],
+      labels: [],
+      comments: [],
+      acceptanceCriteria: ['App renders updated state'],
+    },
+  };
+  const source = await readRunRecordedEvidence(runWithCriteria, undefined);
   assert.equal(source.failureCode, 'evidence-selection-missing');
   assert.match(source.errors.join(' '), /Re-run the recipe/);
   assert.equal(
@@ -123,14 +136,21 @@ test('a finished current run with no execution returns a typed missing selection
     0,
   );
   assert.deepEqual(
-    (
-      await readRunRecordedEvidence(
-        { ...run, status: 'monitoring', recordedEvidenceContractVersion: 1 },
-        undefined,
-      )
-    ).errors,
+    (await readRunRecordedEvidence({ ...runWithCriteria, status: 'monitoring' }, undefined)).errors,
     [],
   );
+  // Runs with 0 registered criteria or non-recipe follow-up flows do not emit missing-selection errors.
+  const zeroCriteria = await readRunRecordedEvidence(
+    { ...run, status: 'done', recordedEvidenceContractVersion: 1 },
+    undefined,
+  );
+  assert.equal(zeroCriteria.failureCode, undefined);
+  assert.deepEqual(zeroCriteria.errors, []);
+  for (const flowType of ['pr-complete', 'review-pr', 'update-branch'] as const) {
+    const followUp = await readRunRecordedEvidence({ ...runWithCriteria, flowType }, undefined);
+    assert.equal(followUp.failureCode, undefined);
+    assert.deepEqual(followUp.errors, []);
+  }
 });
 test('local and remote review transport share the canonical input without original-media transfer', async (t) => {
   const group = await fixture(t);
@@ -593,4 +613,46 @@ test('historical output-review with recordedRecipeRunId reads the saved bundle a
   assert.deepEqual(historical.errors, []);
   assert.equal(historical.input?.claims?.recipeRunId, claims.recipeRunId);
   assert.equal(historical.artifactPrefix, 'artifacts/proof/');
+});
+
+test('server-side readRunRecordedEvidence deduplicates missing core Recipe v1 file errors', async (t) => {
+  remote = false;
+  const taskDir = await mkdtemp(path.join(os.tmpdir(), 'gateway-evidence-dedupe-'));
+  t.after(() => rm(taskDir, { recursive: true, force: true }));
+  await mkdir(path.join(taskDir, 'artifacts'), { recursive: true });
+  await writeFile(path.join(taskDir, 'artifacts/recipe.json'), JSON.stringify({ version: 1 }));
+  const brokenRun: Run = {
+    ...run,
+    id: randomUUID(),
+    recordedEvidenceContractVersion: 1,
+    taskFile: path.join(taskDir, 'TASK.md'),
+  };
+  await retainFixtureTask(taskDir, brokenRun, await runBundleStore(true));
+  const brokenGroup: RecipeRunArtifactGroup = {
+    id: 'current-artifacts',
+    label: 'Broken root',
+    groupKind: 'current-artifacts',
+    promoted: false,
+    status: 'unknown',
+    artifactRoot: path.join(await retainedRunTaskDirectory(brokenRun), 'artifacts'),
+    artifactBundle: brokenRun.artifactBundle,
+    artifactManifest: null,
+    source: 'recipe-run-artifacts',
+    selectionReason: 'latest-run',
+    isStale: false,
+    recipeRunId: null,
+    recipeJson: null,
+    recipeQualityArtifact: null,
+    qualityReport: null,
+    workerLearnings: null,
+  };
+  const review = await readRunRecordedEvidence(brokenRun, brokenGroup);
+  const summaryErrors = review.errors.filter((message) => message.includes('summary.json'));
+  const traceErrors = review.errors.filter((message) => message.includes('trace.json'));
+  const manifestErrors = review.errors.filter((message) =>
+    message.includes('artifact-manifest.json'),
+  );
+  assert.equal(summaryErrors.length, 1);
+  assert.equal(traceErrors.length, 1);
+  assert.equal(manifestErrors.length, 1);
 });

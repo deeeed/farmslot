@@ -1,1 +1,0 @@
-- feat(protocol): add `slot.captureScreenshot` RPC method, `SlotMethods.captureScreenshot`, and typed `SlotCaptureScreenshotParams`/`SlotCaptureScreenshotResult` contracts.

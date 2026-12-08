@@ -174,6 +174,82 @@ export async function readWorkspaceText(root: string, relative: string): Promise
   }
 }
 
+export async function readWorkspaceFileHandle(
+  handle: FileHandle,
+  displayPath: string,
+): Promise<NativeWorkspaceReadResult> {
+  const info = await handle.stat();
+  if (!info.isFile()) throw new Error('Select a regular file');
+  const media = workspaceMediaInfo(displayPath);
+  if (media?.mediaKind === 'audio' || media?.mediaKind === 'video') {
+    return {
+      path: displayPath,
+      content: '',
+      mimeType: media.mimeType,
+      mediaKind: media.mediaKind,
+      sizeBytes: info.size,
+      truncated: false,
+      totalLines: 0,
+    };
+  }
+  if (media?.mediaKind === 'image') {
+    if (info.size > WORKSPACE_IMAGE_LIMIT) {
+      throw new Error('Image exceeds 4 MB preview limit');
+    }
+    if (info.size <= WORKSPACE_INLINE_IMAGE_LIMIT) {
+      const bytes = await readBoundedBytes(handle, WORKSPACE_INLINE_IMAGE_LIMIT);
+      if (bytes) {
+        return {
+          path: displayPath,
+          content: bytes.toString('base64'),
+          encoding: 'base64',
+          mimeType: media.mimeType,
+          mediaKind: 'image',
+          sizeBytes: bytes.length,
+          truncated: false,
+          totalLines: 0,
+        };
+      }
+      const refreshed = await handle.stat();
+      if (refreshed.size > WORKSPACE_IMAGE_LIMIT) {
+        throw new Error('Image exceeds 4 MB preview limit');
+      }
+      return {
+        path: displayPath,
+        content: '',
+        mimeType: media.mimeType,
+        mediaKind: 'image',
+        sizeBytes: refreshed.size,
+        truncated: false,
+        totalLines: 0,
+      };
+    }
+    return {
+      path: displayPath,
+      content: '',
+      mimeType: media.mimeType,
+      mediaKind: 'image',
+      sizeBytes: info.size,
+      truncated: false,
+      totalLines: 0,
+    };
+  }
+  const { text, sizeBytes } = await decodeUtf8FromHandle(handle, info.size);
+  if (media?.mediaKind === 'svg') {
+    return {
+      path: displayPath,
+      content: text,
+      encoding: 'utf8',
+      mimeType: media.mimeType,
+      mediaKind: 'svg',
+      sizeBytes,
+      truncated: false,
+      totalLines: countTextLines(text),
+    };
+  }
+  return { path: displayPath, content: text };
+}
+
 export async function readWorkspaceFile(
   root: string,
   relative: string,
@@ -184,76 +260,7 @@ export async function readWorkspaceFile(
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error('Select a regular file');
-    const media = workspaceMediaInfo(relative);
-    if (media?.mediaKind === 'audio' || media?.mediaKind === 'video') {
-      return {
-        path: relative,
-        content: '',
-        mimeType: media.mimeType,
-        mediaKind: media.mediaKind,
-        sizeBytes: info.size,
-        truncated: false,
-        totalLines: 0,
-      };
-    }
-    if (media?.mediaKind === 'image') {
-      if (info.size > WORKSPACE_IMAGE_LIMIT) {
-        throw new Error('Image exceeds 4 MB preview limit');
-      }
-      if (info.size <= WORKSPACE_INLINE_IMAGE_LIMIT) {
-        const bytes = await readBoundedBytes(handle, WORKSPACE_INLINE_IMAGE_LIMIT);
-        if (bytes) {
-          return {
-            path: relative,
-            content: bytes.toString('base64'),
-            encoding: 'base64',
-            mimeType: media.mimeType,
-            mediaKind: 'image',
-            sizeBytes: bytes.length,
-            truncated: false,
-            totalLines: 0,
-          };
-        }
-        const refreshed = await handle.stat();
-        if (refreshed.size > WORKSPACE_IMAGE_LIMIT) {
-          throw new Error('Image exceeds 4 MB preview limit');
-        }
-        return {
-          path: relative,
-          content: '',
-          mimeType: media.mimeType,
-          mediaKind: 'image',
-          sizeBytes: refreshed.size,
-          truncated: false,
-          totalLines: 0,
-        };
-      }
-      return {
-        path: relative,
-        content: '',
-        mimeType: media.mimeType,
-        mediaKind: 'image',
-        sizeBytes: info.size,
-        truncated: false,
-        totalLines: 0,
-      };
-    }
-    const { text, sizeBytes } = await decodeUtf8FromHandle(handle, info.size);
-    if (media?.mediaKind === 'svg') {
-      return {
-        path: relative,
-        content: text,
-        encoding: 'utf8',
-        mimeType: media.mimeType,
-        mediaKind: 'svg',
-        sizeBytes,
-        truncated: false,
-        totalLines: countTextLines(text),
-      };
-    }
-    return { path: relative, content: text };
+    return await readWorkspaceFileHandle(handle, relative);
   } finally {
     await handle.close();
   }

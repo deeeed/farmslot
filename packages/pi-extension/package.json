@@ -1,6 +1,6 @@
 {
   "name": "@farmslot/pi-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Thin, optional Farmslot extension for pi (pi-farmslot-v1): compaction task-anchor hook, structured task/mark tools, and opt-in bounded read-only explore subagent",
   "type": "module",
   "main": "./dist/index.js",

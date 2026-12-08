@@ -93,4 +93,100 @@ export const nativeSessionAnalyticsStyles = css`
     flex-shrink: 0;
     font-variant-numeric: tabular-nums;
   }
+  .analytics-section-heading {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: ${unsafeCSS(colors.textMuted)};
+  }
+  .analytics-lifetime-grid {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-variant-numeric: tabular-nums;
+  }
+  .analytics-lifetime-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .analytics-lifetime-row dt {
+    color: ${unsafeCSS(colors.textSecondary)};
+    margin: 0;
+  }
+  .analytics-lifetime-row dd {
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-weight: 600;
+    margin: 0;
+    text-align: right;
+  }
+  /* Quiet inline top-of-timeline history loader banner */
+  .earlier-history-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: rgba(255, 255, 255, 0.025);
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-variant-numeric: tabular-nums;
+  }
+  .earlier-history-label {
+    color: ${unsafeCSS(colors.textSecondary)};
+  }
+  .earlier-history-error {
+    color: ${unsafeCSS(colors.statusFail)};
+  }
+  .earlier-history-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .earlier-history-btn {
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgCard)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .earlier-history-btn:hover:not(:disabled) {
+    border-color: ${unsafeCSS(colors.accent)};
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  /* Subtle inline horizontal compaction divider */
+  article.compaction {
+    margin: 10px 0;
+  }
+  .compaction-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-variant-numeric: tabular-nums;
+  }
+  .compaction-divider::before,
+  .compaction-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: ${unsafeCSS(colors.bgCardHover)};
+  }
+  .compaction-divider-label {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 `;

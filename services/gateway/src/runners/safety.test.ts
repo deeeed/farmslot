@@ -60,6 +60,7 @@ describe('runnerDefaultSafetyTier (ADR-023 §3: policy, not capability)', () => 
     assert.equal(runnerDefaultSafetyTier('codex'), 'sandboxed');
     assert.equal(runnerDefaultSafetyTier('opencode'), 'sandboxed');
     assert.equal(runnerDefaultSafetyTier('cursor'), 'sandboxed');
+    assert.equal(runnerDefaultSafetyTier('antigravity'), 'sandboxed');
     assert.equal(runnerDefaultSafetyTier('scripted'), 'sandboxed');
     assert.equal(runnerDefaultSafetyTier('none'), 'sandboxed');
   });
@@ -104,6 +105,17 @@ describe('runnerFlagsForTier', () => {
     ]);
     assert.deepEqual(runnerFlagsForTier('codex', 'dangerous'), [
       '--dangerously-bypass-approvals-and-sandbox',
+    ]);
+  });
+
+  it('antigravity: sandboxed uses --sandbox, full-auto adds --dangerously-skip-permissions, dangerous drops --sandbox', () => {
+    assert.deepEqual(runnerFlagsForTier('antigravity', 'sandboxed'), ['--sandbox']);
+    assert.deepEqual(runnerFlagsForTier('antigravity', 'full-auto'), [
+      '--sandbox',
+      '--dangerously-skip-permissions',
+    ]);
+    assert.deepEqual(runnerFlagsForTier('antigravity', 'dangerous'), [
+      '--dangerously-skip-permissions',
     ]);
   });
 

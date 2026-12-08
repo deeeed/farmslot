@@ -1,0 +1,1 @@
+- Use macOS `sysctl net.inet.tcp.pcbcount` as a sound kernel-wide upper bound when unprivileged `netstat` returns empty output, avoiding false `unknown` TCP warnings while failing closed if `pcbcount` is unreadable.

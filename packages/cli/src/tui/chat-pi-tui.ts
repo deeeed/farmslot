@@ -1637,7 +1637,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
         if (navEpoch === startEpoch) {
           notice =
             result.session.terminalReason ??
-            `Co-Pilot is ${result.session.status}; no active native session returned`;
+            `Co-Pilot is ${result.session.status}; no active Farmslot Chat session returned`;
         }
         return;
       }

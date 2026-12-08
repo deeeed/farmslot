@@ -13,6 +13,7 @@ import { tmuxWorkerRefsMatch } from '@farmslot/protocol';
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import {
   nativeSessionHref,
   type NativeSessionPaneRef,
@@ -24,7 +25,7 @@ import {
   workerTitle,
 } from '../split-view-model.js';
 
-import type { SessionAttentionStatus } from './attention-model.js';
+import { classifyTmuxWorkerAttention, type SessionAttentionStatus } from './attention-model.js';
 import {
   closeWorkerPane,
   endWorkerSession,
@@ -122,7 +123,7 @@ export function renderNativeSessionCard(
     class="worker-chip ${live ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
     data-native-session=${session.id}
   >
-    <span class="session-kind-badge native">Native</span>
+    <span class="session-kind-badge native">${renderChatGlyph(10)}Chat</span>
     <div class="worker-chip-title" title=${title}>
       ${title} ${renderCardAttentionBadge(attention)}
     </div>
@@ -204,11 +205,10 @@ function renderSessionCard(
     !gateway.isGlobalAdmin || !worker?.canEndSession || !worker.pid || Boolean(host._endingSession);
   // A paced reread still blocks the action, but native disabling would drop focus.
   const endDisabled = cannotEnd || !host._workerInventoryVerified || !host.workerQuery.actable;
+  const attention = classifyTmuxWorkerAttention(worker);
   return html`<div
     data-session=${ref.session}
-    class="worker-chip ${worker ? 'live' : 'stale'} ${worker?.status.requiresAttention
-      ? 'needs-attention'
-      : ''}"
+    class="worker-chip ${worker ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
   >
     <button
       class="worker-chip-btn ${watched ? 'pinned' : ''}"
@@ -217,7 +217,9 @@ function renderSessionCard(
     >
       ${watched ? '★' : '☆'}
     </button>
-    <div class="worker-chip-title" title=${title}>${title}</div>
+    <div class="worker-chip-title" title=${title}>
+      ${title} ${renderCardAttentionBadge(attention)}
+    </div>
     <div class="worker-chip-meta" title=${description}>
       ${ref.nodeId} · ${worker?.status.label ?? 'Unavailable'} · ${worker?.cwd ?? ''}
     </div>

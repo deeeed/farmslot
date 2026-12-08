@@ -165,7 +165,7 @@ test('pinned native session sidebar display resolves live status, Co-Pilot route
     nativeNodeParam: 'mini',
   });
   assert.equal(standalone.displayLabel, 'codex · farmslot');
-  assert.equal(standalone.badge, 'Native');
+  assert.equal(standalone.badge, 'Chat');
   assert.equal(standalone.statusLabel, 'running');
   assert.equal(standalone.href, '#native?sessionId=sess-live-1234&executionNodeId=mini');
   assert.equal(standalone.selected, true);

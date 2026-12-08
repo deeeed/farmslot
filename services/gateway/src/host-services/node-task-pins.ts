@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isRecord } from '@farmslot/protocol';
 
 import { execLocal, isLocal } from '../core/exec.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { loadPoolConfigs } from '../fleet/state.js';
@@ -90,7 +91,9 @@ let program: Promise<string> | undefined;
 async function execute(target: NodePinTarget, payload: NodePinRequest): Promise<unknown> {
   program ??= readFile(new URL('../runs/task-pins.cjs', import.meta.url), 'utf8');
   const source = `${await program}\nconst input = JSON.parse(process.argv[1]);\n(input.op === 'inspect' ? inspectTaskPins(input) : input.op === 'stage' ? stageTaskPins(input) : input.op === 'share' ? shareTaskPins(input) : purgeTaskPins(input.root,input.result)).then(value => process.stdout.write(JSON.stringify(value))).catch(error => { console.error(error.message); process.exitCode=1; });`;
-  const nodeCommand = `node -e ${shellQuote(source)} ${shellQuote(JSON.stringify(payload))}`;
+  const nodeCommand = farmNodeCommand(
+    `-e ${shellQuote(source)} ${shellQuote(JSON.stringify(payload))}`,
+  );
   const local = isLocal(target.host, target.machine);
   const command = local
     ? nodeCommand

@@ -1,1 +1,0 @@
-- Add `GatewayVoiceSttCapability` and `VoiceTranscribeResult` protocol types and expose optional `voiceStt` capability metadata on `GatewayStatusResult` and `GatewayAuthConnectResult`.

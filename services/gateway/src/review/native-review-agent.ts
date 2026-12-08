@@ -75,7 +75,7 @@ import { unwatchContext } from '../tasks/watcher.js';
 
 import { finishReviewCleanup } from './cleanup.js';
 import { logRecommendationCorrection, readReviewFeedback } from './feedback.js';
-import { interdiffFallback, interdiffReviewScope } from './interdiff.js';
+import { interdiffFallback } from './interdiff.js';
 import {
   continueNativeReviewCompletion,
   NativeReviewPassWithoutSignalError,
@@ -87,6 +87,7 @@ import {
   withNativeReviewMutation,
   withNativeReviewOperation,
 } from './native-review-operation.js';
+import { buildNativeReviewScopePrefix } from './native-review-scope.js';
 import { watchNativeReviewCompletion } from './native-review-wake.js';
 import { refuseReviewerApprovals } from './native-reviewer-approvals.js';
 import {
@@ -98,8 +99,6 @@ import {
 import { startProgressWatcher } from './progress.js';
 import {
   applyTerminalReviewSignal,
-  continuationReviewScope,
-  deltaFallbackReviewScope,
   isLiveNativeReviewer,
   nativeReviewerContextPrefix,
   persistReviewOutputArtifacts,
@@ -652,51 +651,31 @@ async function runNativeReviewAttempt(
         );
         // What this document gives the reviewer; a pass records it (F42).
         await noteReviewInputsAtLaunch(runId);
+        const policyRound = reviewPolicyRound(getRun(runId), roundId);
         // The re-review scopes name commit ranges; a comparison replay's work is not in commits.
         const workingTreeNote = uncommittedWork
           ? workingTreeReviewScope(snapshot.snapshot.headSha ?? null)
           : '';
-        template = retained
-          ? (snapshot.snapshot.interdiff
-              ? interdiffReviewScope(
-                  snapshot.snapshot.interdiff,
-                  `${taskDir}/${delta?.rangeDiffPath}`,
-                  input.rereview?.priorIssues ??
-                    original.repeatReviewContext?.unresolvedFindings ??
-                    [],
-                )
-              : continuationReviewScope({
-                  priorHeadSha: retained.lastReviewedHeadSha,
-                  currentHeadSha: snapshot.snapshot.headSha,
-                  priorArtifactDir: `${retained.taskDir}/${reviewArtifactDir(retained.lastLoopNumber, retained.artifactScope)}`,
-                })) +
-            workingTreeNote +
-            template
-          : fallback
-            ? (snapshot.snapshot.interdiff
-                ? interdiffReviewScope(
-                    snapshot.snapshot.interdiff,
-                    `${taskDir}/${delta?.rangeDiffPath ?? snapshot.snapshot.diffPath}`,
-                    input.rereview?.priorIssues ??
-                      original.repeatReviewContext?.unresolvedFindings ??
-                      [],
-                    'cold',
-                  )
-                : deltaFallbackReviewScope({
-                    reason: fallback.detail,
-                    comparedRanges: comparedRanges!,
-                    rangeDiffPath: delta?.rangeDiffPath && `${taskDir}/${delta.rangeDiffPath}`,
-                    deltaUnavailable: delta?.deltaUnavailable,
-                    priorIssues: input.rereview!.priorIssues,
-                  })) +
-              workingTreeNote +
-              template
-            : (original.engineState?.evalExperiment?.blind?.proof
-                ? `Judge the frozen proof output below against every ordered AC. The implementation is supplied input, not the worker's contribution. Read its exact QA base..head context and the recorded evidence files under ${taskDir}. Judge recipe quality, evidence fit, failures, missing coverage and each AC. Read recorded CI/receipts only. Never run tests, builds, recipes, installs or probes, and never request a product fix or worker retry.\n\nFrozen proof package:\n${await readProofOutput(original)}\n\n`
-                : original.engineState?.evalExperiment
-                  ? `Review the frozen first-output patch in ${taskDir}/${snapshot.snapshot.diffPath}, including its uncommitted and untracked source.\n\n`
-                  : `## COLD review range\n\nReview the complete PR diff ${snapshot.snapshot.baseSha}..${snapshot.snapshot.headSha} in ${taskDir}/${snapshot.snapshot.diffPath}.\n\n`) +
-              template;
+        const evalProofOutput =
+          !retained && !fallback && original.engineState?.evalExperiment?.blind?.proof
+            ? await readProofOutput(original)
+            : null;
+        template =
+          buildNativeReviewScopePrefix({
+            taskDir,
+            snapshot: snapshot.snapshot,
+            policyRound,
+            workingTreeNote,
+            retained,
+            fallback,
+            comparedRanges,
+            rangeDiffPath: delta?.rangeDiffPath,
+            deltaUnavailable: delta?.deltaUnavailable,
+            priorIssues:
+              input.rereview?.priorIssues ?? original.repeatReviewContext?.unresolvedFindings ?? [],
+            evalProofOutput,
+            isEvalExperiment: Boolean(original.engineState?.evalExperiment),
+          }) + template;
         admit();
         await writeTextFileOnSlot(
           vars,

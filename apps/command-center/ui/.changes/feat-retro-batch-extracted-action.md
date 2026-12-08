@@ -1,1 +1,0 @@
-- feat(retrospective): render resolved retrospective decisions with distinct badges and labels for `'batch-extracted'`, `'accept'`, `'rework'`, and `'dismiss'` in Family Observability, pipeline decision tooltips, and assessment outcomes.

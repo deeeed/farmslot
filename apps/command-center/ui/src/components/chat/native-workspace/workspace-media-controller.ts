@@ -41,7 +41,7 @@ export class WorkspaceMediaState {
   }
 
   private keyFor(target: MediaTarget, source: NativeWorkspaceReadResult): string {
-    return `${target.scopeKey}\u001f${source.path}\u001f${source.sizeBytes ?? ''}\u001f${source.encoding ?? ''}`;
+    return `${target.scopeKey}\u001f${source.externalSource ? 'ext' : 'ws'}\u001f${source.path}\u001f${source.sizeBytes ?? ''}\u001f${source.encoding ?? ''}`;
   }
 
   private baseUrl(target: MediaTarget, source: NativeWorkspaceReadResult): string {
@@ -50,6 +50,7 @@ export class WorkspaceMediaState {
       executionNodeId: target.executionNodeId,
       path: source.path,
       worker: target.worker,
+      external: Boolean(source.externalSource),
     });
   }
 

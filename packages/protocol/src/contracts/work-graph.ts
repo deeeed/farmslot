@@ -1,3 +1,5 @@
+import type { BacklogCreateInput } from './backlog.js';
+
 export type WorkGraphStatus =
   | 'planning'
   | 'active'
@@ -81,6 +83,10 @@ export interface WorkGraph {
   title: string;
   source: WorkGraphSource;
   tags?: string[];
+  /** Marks this graph as pinned in workspace selectors. */
+  pinned?: boolean;
+  /** Designates this graph as the default live workspace graph for the named project. */
+  defaultForProject?: string;
   status: WorkGraphStatus;
   defaultFailurePolicy: NodeFailurePolicy;
   scheduler: SchedulerLease;
@@ -110,6 +116,10 @@ export interface WorkNode {
   supersededFamilyIds?: string[];
   baseRef?: string;
   upstreamBaseNodeIds?: string[];
+  /** Optional execution slot pin for drag-and-drop slot swimlanes (omitted = auto pool). */
+  pinnedSlotId?: string;
+  /** Relative priority/order within a swimlane (lower runs earlier). */
+  laneOrder?: number;
   waitingOn: WaitingReason[];
   onFailure?: NodeFailurePolicy;
   updatedAt: string;
@@ -128,16 +138,31 @@ export interface WorkNodeReference {
   updatedAt?: string;
 }
 
+/**
+ * Canonical stacked-PR unlock trigger for `published` edges: `'pr-opened'`
+ * unlocks the downstream node as soon as the upstream node has an open pushed PR
+ * (including while the parent run is parked in `ci-watching`) and inherits the
+ * parent's pushed head branch as its stack base.
+ */
+export type PublishedEdgeTrigger = 'pr-opened';
+
 export type EdgeCondition =
   | { kind: 'family-done'; outcome?: 'success' | 'terminal' }
   | { kind: 'merged'; targetRef?: string }
   /**
    * The upstream run has a PR whose head branch is pushed to origin. This is the
    * stack edge: the downstream node branches from that head and targets it.
+   * Defaults to unlocking on PR open (`trigger: 'pr-opened'`), including while
+   * the parent run is parked in `ci-watching`.
    */
-  | { kind: 'published' }
+  | { kind: 'published'; trigger?: PublishedEdgeTrigger }
   | { kind: 'manual'; gateId: string }
   | { kind: 'reference-status'; status?: WorkReferenceStatus };
+
+/** Returns true when an edge condition unlocks a stacked child on upstream PR open. */
+export function isStackUnlockCondition(condition: EdgeCondition): boolean {
+  return condition.kind === 'published';
+}
 
 export type UnlockAction =
   | { kind: 'enqueue' }
@@ -157,6 +182,8 @@ export interface GraphGateResolution {
 export interface EdgeEvidence {
   mergeSha?: string;
   prNumber?: number;
+  /** Pushed head branch of the upstream PR inherited as stack base. */
+  headBranch?: string;
   referenceStatus?: WorkReferenceStatus;
   referenceRef?: string;
   manualResolution?: GraphGateResolution;
@@ -206,12 +233,22 @@ export interface WorkGraphSnapshot {
 
 export interface WorkGraphProjection extends WorkGraphSnapshot {}
 
+export const WORK_GRAPH_ERROR_CODES = {
+  CYCLE: 'WORK_GRAPH_CYCLE',
+  INVALID_PARAMS: 'INVALID_PARAMS',
+} as const;
+
+export type WorkGraphErrorCode =
+  (typeof WORK_GRAPH_ERROR_CODES)[keyof typeof WORK_GRAPH_ERROR_CODES];
+
 export interface WorkGraphCreateInput {
   id?: string;
   project: string;
   title: string;
   source?: WorkGraphSource;
   tags?: string[];
+  pinned?: boolean;
+  defaultForProject?: string;
   defaultFailurePolicy?: NodeFailurePolicy;
 }
 
@@ -225,6 +262,18 @@ export interface WorkGraphAddNodeInput {
   onFailure?: NodeFailurePolicy;
 }
 
+export interface WorkGraphBatchNodeInput extends Omit<WorkGraphAddNodeInput, 'graphId'> {
+  pinnedSlotId?: string;
+  laneOrder?: number;
+  /** Optional inline backlog creation payload for bulk ticket intake. */
+  createBacklog?: Omit<BacklogCreateInput, 'project'> & { project?: string };
+}
+
+export interface WorkGraphAddNodesBatchInput {
+  graphId: string;
+  items: WorkGraphBatchNodeInput[];
+}
+
 export interface WorkGraphAddEdgeInput {
   graphId: string;
   fromNodeId: string;
@@ -234,6 +283,37 @@ export interface WorkGraphAddEdgeInput {
   blocks?: WorkEdgeBlocks;
   required?: boolean;
   unlock?: UnlockAction;
+}
+
+export interface WorkGraphUpsertEdgeSpec {
+  id?: string;
+  fromNodeId: string;
+  toNodeId: string;
+  condition: EdgeCondition;
+  blocks?: WorkEdgeBlocks;
+  required?: boolean;
+  unlock?: UnlockAction;
+}
+
+export interface WorkGraphUpsertEdgeInput {
+  graphId: string;
+  edge: WorkGraphUpsertEdgeSpec;
+}
+
+export interface WorkGraphRemoveEdgeInput {
+  graphId: string;
+  edgeId?: string;
+  fromNodeId?: string;
+  toNodeId?: string;
+  blocks?: WorkEdgeBlocks;
+}
+
+export interface WorkGraphReorderLaneInput {
+  graphId: string;
+  /** Target slot to pin nodes to, or `null` to unpin back to the project pool. */
+  slotId: string | null;
+  /** Ordered backlog node IDs in this lane (first runs highest priority). */
+  orderedNodeIds: string[];
 }
 
 export interface WorkGraphUpdateNodeInput {
@@ -252,4 +332,6 @@ export interface WorkGraphListParams {
   status?: WorkGraphStatus;
   tags?: string[];
   includeArchived?: boolean;
+  pinnedOnly?: boolean;
+  defaultForProject?: string;
 }

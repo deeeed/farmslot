@@ -74,6 +74,21 @@ function CopilotTerminalBanner({ notice }: { notice: CopilotTerminalNotice }) {
   );
 }
 
+function CopilotChatButton({ disabled, onPress }: { disabled: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      testID="companion-copilot-native"
+      accessibilityRole="button"
+      disabled={disabled}
+      style={[styles.button, disabled && styles.buttonDisabled]}
+      onPress={onPress}
+    >
+      <Ionicons name="chatbubble-outline" size={15} color={colors.bgBase} />
+      <Text style={styles.buttonText}>Chat</Text>
+    </Pressable>
+  );
+}
+
 export function CopilotScreen({
   viewModel: vm,
   actions,
@@ -173,8 +188,8 @@ export function CopilotScreen({
       <Text style={styles.status}>{copilotStatusLine(vm.runtime, vm.connected, vm.loading)}</Text>
       {vm.statusPill ? <CopilotStatusPillBadge pill={vm.statusPill} /> : null}
       <Text style={styles.hint}>
-        Start the configured Co-Pilot in Command Center, then follow its native conversation here.
-        Existing terminals remain on the Sessions page.
+        Start the configured Co-Pilot in Command Center, then follow its Farmslot Chat conversation
+        here. Existing terminals remain on the Sessions page.
       </Text>
       {vm.opsDock && !vm.opsDock.isEmpty ? (
         <CopilotOpsDock
@@ -228,15 +243,7 @@ export function CopilotScreen({
       {vm.runtime?.terminalReason ? (
         <Text style={styles.hint}>{vm.runtime.terminalReason}</Text>
       ) : null}
-      <Pressable
-        testID="companion-copilot-native"
-        accessibilityRole="button"
-        disabled={!vm.connected}
-        style={[styles.button, !vm.connected && styles.buttonDisabled]}
-        onPress={openNative}
-      >
-        <Text style={styles.buttonText}>Native conversations</Text>
-      </Pressable>
+      <CopilotChatButton disabled={!vm.connected} onPress={openNative} />
       {vm.error ? (
         <Pressable
           testID="companion-copilot-retry"

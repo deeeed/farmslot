@@ -52,11 +52,8 @@ import { labelWithRef } from '../shared/item-ref.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SlotChoiceChangeDetail } from '../shared/slot-choice-list.js';
 import {
-  applyWorkInventorySort,
   focusWorkInventoryRow,
   nextSortState,
-  parseWorkInventorySort,
-  renderWorkInventoryBackButton,
   renderWorkInventoryRow,
   renderWorkInventoryTable,
   renderWorkInventoryTableHead,
@@ -65,6 +62,13 @@ import {
 } from '../shared/work-inventory-table.js';
 import { filterSlotsByGlobalFilters } from '../terminal/split-view-model.js';
 
+import {
+  renderWorkGraphEdgeBadge,
+  renderWorkGraphInventoryHeader,
+  renderWorkGraphLegend,
+  renderWorkGraphSwitcherBar,
+  workGraphCanvasBarStyles,
+} from './work-graph-canvas-bar.js';
 import {
   buildWorkGraphExecutionOverlay,
   type SlotExecutionView,
@@ -77,18 +81,13 @@ import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
   sortWorkGraphInventory,
-  WORK_GRAPH_SORT_KEYS,
   workGraphInventoryStats,
   type WorkGraphSortDirection,
   type WorkGraphSortKey,
 } from './work-graph-panel-model.js';
 import { workGraphPanelStyles } from './work-graph-panel-styles.js';
+import { buildWorkGraphUrlHash, readWorkGraphUrlState } from './work-graph-url-state.js';
 
-const WORK_GRAPH_PROJECT_PARAM = 'workGraphProject';
-const WORK_GRAPH_GRAPH_PARAM = 'graph';
-const WORK_GRAPH_NODE_PARAM = 'node';
-const WORK_GRAPH_SORT_PARAM = 'wgSort';
-const WORK_GRAPH_SORT_DIRECTION_PARAM = 'wgDirection';
 const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] = [
   { key: 'status', label: 'Status', width: '88px', testId: 'work-graph-sort-status' },
   {
@@ -104,13 +103,6 @@ const WORK_GRAPH_INVENTORY_COLUMNS: WorkInventoryColumnDef<WorkGraphSortKey>[] =
   { key: 'blocked', label: 'Blocked', width: '72px', testId: 'work-graph-sort-blocked' },
   { key: 'updated', label: 'Updated', width: '96px', testId: 'work-graph-sort-updated' },
 ];
-const WORK_GRAPH_SORT_URL = {
-  sortParam: WORK_GRAPH_SORT_PARAM,
-  directionParam: WORK_GRAPH_SORT_DIRECTION_PARAM,
-  validKeys: WORK_GRAPH_SORT_KEYS,
-  defaultKey: 'updated' as const,
-  defaultDirection: 'desc' as const,
-};
 const WORK_GRAPH_DISPATCH_CONFIG_CONTROLS: DispatchConfigEditorControls = {
   template: true,
   runnerModelEffort: true,
@@ -182,7 +174,7 @@ export class WorkGraphPanel extends LitElement {
     }
   };
 
-  static styles = [workGraphPanelStyles, workInventoryTableStyles];
+  static styles = [workGraphPanelStyles, workInventoryTableStyles, workGraphCanvasBarStyles];
 
   connectedCallback() {
     super.connectedCallback();
@@ -223,10 +215,7 @@ export class WorkGraphPanel extends LitElement {
     const filtered = this.selectedProject
       ? graphs.filter((graph) => graph.graph.project === this.selectedProject)
       : graphs;
-    const { selectedId } = resolveWorkGraphSelection(
-      filtered.map((graph) => graph.graph.id),
-      this.selectedGraphId,
-    );
+    const { selectedId } = resolveWorkGraphSelection(filtered, this.selectedGraphId);
     if (selectedId !== this.selectedGraphId) this.selectedGraphId = selectedId;
     const nodeKeys = new Set(
       graphs.flatMap((graph) => graph.nodes.map((node) => this.nodeKey(graph, node.id))),
@@ -237,11 +226,12 @@ export class WorkGraphPanel extends LitElement {
 
   private hydrateSelectedNodeFromUrl(nodeKeys: Set<string>): void {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    const graphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
-    const nodeId = params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '';
-    const key = graphId && nodeId ? `${graphId}:${nodeId}` : '';
+    const urlState = readWorkGraphUrlState();
+    if (!urlState) return;
+    const key =
+      urlState.rawGraphId && urlState.rawNodeId
+        ? `${urlState.rawGraphId}:${urlState.rawNodeId}`
+        : '';
     if (key && nodeKeys.has(key)) this.selectedNodeKey = key;
   }
 
@@ -254,14 +244,12 @@ export class WorkGraphPanel extends LitElement {
 
   private applyUrlStateFromHash() {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    this.selectedProject = params.get(WORK_GRAPH_PROJECT_PARAM)?.trim() ?? '';
-    const rawGraphId = params.get(WORK_GRAPH_GRAPH_PARAM)?.trim() ?? '';
-    const rawNodeId = params.get(WORK_GRAPH_NODE_PARAM)?.trim() ?? '';
-    const sort = parseWorkInventorySort(params, WORK_GRAPH_SORT_URL);
-    this.sortKey = sort.key;
-    this.sortDirection = sort.direction;
+    const urlState = readWorkGraphUrlState();
+    if (!urlState) return;
+    this.selectedProject = urlState.selectedProject;
+    const { rawGraphId, rawNodeId } = urlState;
+    this.sortKey = urlState.sortKey;
+    this.sortDirection = urlState.sortDirection;
     // Before graphs hydrate, keep raw URL selection and never rewrite the hash.
     if (!this.authoritativeGraphs || this.activeGraphs().length === 0) {
       this.selectedGraphId = rawGraphId;
@@ -270,7 +258,7 @@ export class WorkGraphPanel extends LitElement {
     }
     const filtered = this.filteredActiveGraphs();
     const resolved = resolveWorkGraphHashSelection({
-      filteredGraphIds: filtered.map((graph) => graph.graph.id),
+      filteredGraphs: filtered,
       rawGraphId,
       rawNodeId,
       nodeExists: (graphId, nodeId) =>
@@ -288,15 +276,12 @@ export class WorkGraphPanel extends LitElement {
 
   private writeUrlState() {
     if (typeof location === 'undefined') return;
-    const { route, params } = parseHashRoute();
-    if (route !== 'work-graphs') return;
-    if (this.selectedProject) params.set(WORK_GRAPH_PROJECT_PARAM, this.selectedProject);
-    else params.delete(WORK_GRAPH_PROJECT_PARAM);
+    if (!readWorkGraphUrlState()) return;
     // Saved or pending observations cannot confirm that a selected graph or node is gone.
     const filtered = this.filteredActiveGraphs();
     const resolved = this.authoritativeGraphs
       ? resolveWorkGraphHashSelection({
-          filteredGraphIds: filtered.map((graph) => graph.graph.id),
+          filteredGraphs: filtered,
           rawGraphId: this.selectedGraphId,
           rawNodeId: this.selectedNodeKey.split(':')[1] ?? '',
           nodeExists: (graphId, nodeId) =>
@@ -313,21 +298,14 @@ export class WorkGraphPanel extends LitElement {
     if (resolved.selectedNodeKey !== this.selectedNodeKey) {
       this.selectedNodeKey = resolved.selectedNodeKey;
     }
-    const graphId = this.selectedGraphId;
-    const nodeId = this.selectedNodeKey.startsWith(`${graphId}:`)
-      ? this.selectedNodeKey.slice(graphId.length + 1)
-      : '';
-    if (graphId) params.set(WORK_GRAPH_GRAPH_PARAM, graphId);
-    else params.delete(WORK_GRAPH_GRAPH_PARAM);
-    if (graphId && nodeId) params.set(WORK_GRAPH_NODE_PARAM, nodeId);
-    else params.delete(WORK_GRAPH_NODE_PARAM);
-    applyWorkInventorySort(
-      params,
-      { key: this.sortKey, direction: this.sortDirection },
-      WORK_GRAPH_SORT_URL,
-    );
-    const next = buildHash(route, params);
-    if (location.hash !== next) navigateHash(next, 'replace');
+    const next = buildWorkGraphUrlHash({
+      selectedProject: this.selectedProject,
+      selectedGraphId: this.selectedGraphId,
+      selectedNodeKey: this.selectedNodeKey,
+      sortKey: this.sortKey,
+      sortDirection: this.sortDirection,
+    });
+    if (next && location.hash !== next) navigateHash(next, 'replace');
   }
 
   private setInventorySort(key: WorkGraphSortKey) {
@@ -358,10 +336,7 @@ export class WorkGraphPanel extends LitElement {
     const graphs = this.activeGraphs().filter(
       (graph) => !project || graph.graph.project === project,
     );
-    const { selectedId } = resolveWorkGraphSelection(
-      graphs.map((graph) => graph.graph.id),
-      this.selectedGraphId,
-    );
+    const { selectedId } = resolveWorkGraphSelection(graphs, this.selectedGraphId);
     this.selectedGraphId = selectedId;
     if (this.selectedNodeKey) {
       const nodeGraphId = this.selectedNodeKey.split(':')[0] ?? '';
@@ -483,11 +458,6 @@ export class WorkGraphPanel extends LitElement {
     return `${prefix}${condition}`;
   }
 
-  private diagramEdgeLabel(edge: WorkEdge): string {
-    if (edge.blocks !== 'completion') return '';
-    return edge.unlock.kind === 'rebase-onto' ? 'complete after rebase' : 'complete after gate';
-  }
-
   private unlockLabel(edge: WorkEdge): string {
     if (edge.unlock.kind === 'rebase-onto') return `unlock: rebase ${edge.unlock.flow}`;
     return `unlock: ${edge.unlock.kind}`;
@@ -529,22 +499,6 @@ export class WorkGraphPanel extends LitElement {
 
   private selectedNode(graph: WorkGraphProjection): WorkNode | null {
     return graph.nodes.find((node) => this.isSelectedNode(graph, node.id)) ?? null;
-  }
-
-  private renderLegend() {
-    return html`
-      <div class="legend" aria-label="Work graph status legend">
-        <span class="legend-chip" style=${`color:${colors.statusOk}`}
-          ><span class="dot"></span>unlocked</span
-        >
-        <span class="legend-chip" style=${`color:${colors.statusWarn}`}
-          ><span class="dot"></span>waiting</span
-        >
-        <span class="legend-chip" style=${`color:${colors.statusFail}`}
-          ><span class="dot"></span>attention</span
-        >
-      </div>
-    `;
   }
 
   private renderDiagramNode(
@@ -638,7 +592,7 @@ export class WorkGraphPanel extends LitElement {
               completion/rebase blockers.
             </div>
           </div>
-          ${this.renderLegend()}
+          ${renderWorkGraphLegend()}
         </div>
         <div class="diagram-scroll" aria-label=${`Dependency diagram for ${graph.graph.title}`}>
           <svg
@@ -665,10 +619,9 @@ export class WorkGraphPanel extends LitElement {
                 <text class="stage-label" x=${stage.x} y="24">${stage.label}</text>
               `,
             )}
-            ${layout.edges.map(({ edge, d, labelX, labelY }) => {
+            ${layout.edges.map(({ edge, d, badge }) => {
               const color = this.colorForStatus(edge.status);
               const selected = selectedNode === edge.fromNodeId || selectedNode === edge.toNodeId;
-              const label = this.diagramEdgeLabel(edge);
               return svg`
                 <path
                   class="edge"
@@ -678,11 +631,19 @@ export class WorkGraphPanel extends LitElement {
                   stroke-width=${selected ? '3' : '2'}
                   stroke-dasharray=${edge.blocks === 'completion' ? '8 4' : edge.status === 'pending' ? '6 4' : 'none'}
                   marker-end=${`url(#${markerId})`}
-                ></path>
-                ${label ? svg`<text class="edge-label" x=${labelX} y=${labelY} text-anchor="middle" fill=${color}>${label}</text>` : nothing}
+                ><title>${badge.tooltip}</title></path>
               `;
             })}
             ${layout.nodes.map((node) => this.renderDiagramNode(graph, node, backlogById, overlay))}
+            ${layout.edges.map((layoutEdge) => {
+              const { edge } = layoutEdge;
+              const selected = selectedNode === edge.fromNodeId || selectedNode === edge.toNodeId;
+              return renderWorkGraphEdgeBadge({
+                layoutEdge,
+                color: this.colorForStatus(edge.status),
+                dimmed: Boolean(selectedNode && !selected),
+              });
+            })}
           </svg>
         </div>
       </div>
@@ -1295,7 +1256,7 @@ export class WorkGraphPanel extends LitElement {
     `;
   }
 
-  private renderGraph(graph: WorkGraphProjection) {
+  private renderGraph(graph: WorkGraphProjection, graphs: WorkGraphProjection[]) {
     const backlogById = this.backlogById();
     const overlay = buildWorkGraphExecutionOverlay({
       graph,
@@ -1307,23 +1268,31 @@ export class WorkGraphPanel extends LitElement {
     const stats = this.graphStats(overlay);
     return html`
       <section class="graph">
-        <div class="graph-head">
-          <div>
-            <div class="title">${graph.graph.title}</div>
-            <div class="meta">
-              ${graph.graph.id} · ${graph.graph.project} · updated ${graph.graph.updatedAt}
+        <div>
+          ${renderWorkGraphSwitcherBar({
+            graphs,
+            selectedGraph: graph,
+            onSelectGraph: (graphId) => this.selectGraph(graphId),
+            onOpenInventory: () => this.backToInventory(),
+          })}
+          <div class="graph-head">
+            <div>
+              <div class="title">${graph.graph.title}</div>
+              <div class="meta">
+                ${graph.graph.id} · ${graph.graph.project} · updated ${graph.graph.updatedAt}
+              </div>
+              <div class="stat-row" aria-label="Graph node status summary">
+                <span class="stat good">${stats.good} unlocked</span>
+                <span class="stat warn">${stats.warn} waiting/running</span>
+                <span class="stat bad">${stats.bad} attention</span>
+              </div>
             </div>
-            <div class="stat-row" aria-label="Graph node status summary">
-              <span class="stat good">${stats.good} unlocked</span>
-              <span class="stat warn">${stats.warn} waiting/running</span>
-              <span class="stat bad">${stats.bad} attention</span>
+            <div class="badges">
+              <span class=${`badge ${graph.graph.status}`}>${graph.graph.status}</span>
+              <span class="badge">${graph.nodes.length} nodes</span>
+              <span class="badge">${graph.edges.length} edges</span>
+              ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
             </div>
-          </div>
-          <div class="badges">
-            <span class=${`badge ${graph.graph.status}`}>${graph.graph.status}</span>
-            <span class="badge">${graph.nodes.length} nodes</span>
-            <span class="badge">${graph.edges.length} edges</span>
-            ${(graph.graph.tags ?? []).map((tag) => html`<span class="badge">#${tag}</span>`)}
           </div>
         </div>
         <div class="graph-body">
@@ -1359,11 +1328,15 @@ export class WorkGraphPanel extends LitElement {
     });
   }
 
-  private renderInventory(graphs: WorkGraphProjection[]) {
+  private renderInventory(graphs: WorkGraphProjection[], activeGraphId: string) {
     const sorted = sortWorkGraphInventory(graphs, this.sortKey, this.sortDirection);
     return html`
       <section class="inventory-panel" data-testid="work-graph-inventory">
-        <h2 class="inventory-title">Graph inventory (${sorted.length})</h2>
+        ${renderWorkGraphInventoryHeader({
+          count: sorted.length,
+          activeGraphId,
+          onReturnToCanvas: (graphId) => this.selectGraph(graphId),
+        })}
         ${renderWorkInventoryTable({
           columns: WORK_GRAPH_INVENTORY_COLUMNS,
           head: renderWorkInventoryTableHead({
@@ -1390,27 +1363,16 @@ export class WorkGraphPanel extends LitElement {
     const graphs = this.selectedProject
       ? allGraphs.filter((graph) => graph.graph.project === this.selectedProject)
       : allGraphs;
-    const graphIds = graphs.map((graph) => graph.graph.id);
     const { selectedId } = this.authoritativeGraphs
-      ? resolveWorkGraphSelection(graphIds, this.selectedGraphId)
+      ? resolveWorkGraphSelection(graphs, this.selectedGraphId)
       : { selectedId: this.selectedGraphId };
     const effectiveSelectedId = selectedId || this.selectedGraphId;
     const selectedGraph = graphs.find((graph) => graph.graph.id === effectiveSelectedId) ?? null;
-    // Inventory is canonical when nothing is selected, the operator asked for
-    // Back, or multi-graph browse has no pick yet. Single-graph auto-select
-    // opens the canvas but keeps a visible back affordance.
     const showCanvas = Boolean(selectedGraph) && !this.showInventoryList;
     const body =
       showCanvas && selectedGraph
-        ? html`
-            ${renderWorkInventoryBackButton({
-              label: '← Back to graph inventory',
-              testId: 'work-inventory-back',
-              onBack: () => this.backToInventory(),
-            })}
-            ${this.renderGraph(selectedGraph)}
-          `
-        : this.renderInventory(graphs);
+        ? this.renderGraph(selectedGraph, graphs)
+        : this.renderInventory(graphs, selectedGraph?.graph.id ?? '');
 
     return html`
       <div class="header">

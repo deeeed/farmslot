@@ -1673,3 +1673,79 @@ test('rejects retained traces that no longer match their recipe or artifact attr
     ),
   );
 });
+
+test('validateRecipeWithManifest rejects empty switch.equals and switch.value while deferring templates', () => {
+  const switchManifest = manifest(
+    'switch',
+    {
+      type: 'object',
+      required: ['value', 'equals'],
+      properties: {
+        value: { type: 'string' },
+        equals: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    ['match'],
+  );
+
+  const emptyEquals = validateRecipeWithManifest(
+    recipe({
+      choose: {
+        action: 'switch',
+        value: 'ready',
+        equals: '',
+        intent: 'Branch on the preparation state.',
+        cases: { match: 'done' },
+        default: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    }),
+    switchManifest,
+  );
+  assert.equal(emptyEquals.status, 'invalid');
+  assert.ok(
+    emptyEquals.findings.some(
+      (finding) =>
+        finding.code === 'recipe.invalid_switch' && finding.path === 'workflow.nodes.choose.equals',
+    ),
+  );
+
+  const whitespaceValue = validateRecipeWithManifest(
+    recipe({
+      choose: {
+        action: 'switch',
+        value: '   ',
+        equals: 'ready',
+        intent: 'Branch on the preparation state.',
+        cases: { match: 'done' },
+        default: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    }),
+    switchManifest,
+  );
+  assert.equal(whitespaceValue.status, 'invalid');
+  assert.ok(
+    whitespaceValue.findings.some(
+      (finding) =>
+        finding.code === 'recipe.invalid_switch' && finding.path === 'workflow.nodes.choose.value',
+    ),
+  );
+
+  const templated = validateRecipeWithManifest(
+    recipe({
+      choose: {
+        action: 'switch',
+        value: '{{params.mode}}',
+        equals: 'warm',
+        intent: 'Branch on the requested mode.',
+        cases: { match: 'done' },
+        default: 'done',
+      },
+      done: { action: 'end', status: 'pass' },
+    }),
+    switchManifest,
+  );
+  assert.equal(templated.status, 'valid');
+});

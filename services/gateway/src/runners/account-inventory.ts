@@ -2,6 +2,7 @@ import type { RunnerAccountInventory, RunnerProviderAccount } from '@farmslot/pr
 
 import type { loadSlotVars } from '../core/config.js';
 import { execOnSlot } from '../core/exec.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { withMachineEnv } from '../core/project-env.js';
 import { shellExpressionForRemotePath } from '../core/remote-paths.js';
 import { shellQuote } from '../core/tmux.js';
@@ -57,7 +58,10 @@ export async function probeCredentialStore(
   spec: CredentialStoreSpec,
 ): Promise<RunnerAccountInventory> {
   try {
-    const command = `node -e ${shellQuote(INVENTORY_SCRIPT)} ${shellQuote(JSON.stringify(spec))} ${shellExpressionForRemotePath(spec.binary)}`;
+    const command = farmNodeCommand(
+      `-e ${shellQuote(INVENTORY_SCRIPT)} ${shellQuote(JSON.stringify(spec))} ${shellExpressionForRemotePath(spec.binary)}`,
+      vars,
+    );
     const result = await execOnSlot(vars, withMachineEnv(command, vars), {
       cwd: '/',
       timeout: 10000,

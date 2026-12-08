@@ -2,6 +2,7 @@ import { memo, useCallback } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { nativeDeliveryLabel } from '@farmslot/protocol/client-cache';
+import { canSteerAllQueuedFollowUps } from '@farmslot/protocol/native-session-models/queued-followups';
 
 import type { CompanionDraftAttachment } from '../../../lib/native-attachments';
 import type { NativeDisplayMode } from '../../../lib/native-display-mode';
@@ -103,6 +104,12 @@ function ComposerStatusBanners({
         hideLocalPending={vm.pendingText !== undefined}
         onSteer={vm.canStop ? composerState.handleStop : undefined}
         onCancel={composerState.handleCancelQueued}
+        onEdit={composerState.handleEditQueued}
+        onSteerAll={
+          canSteerAllQueuedFollowUps(vm.session, vm.queuedFollowUps ?? [], vm.requests)
+            ? composerState.handleSteerAllQueued
+            : undefined
+        }
       />
       {composerState.composer.showInterruptUnavailableNote ? (
         <Text testID="companion-native-interrupt-unavailable" style={styles.composerNote}>

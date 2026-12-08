@@ -17,6 +17,8 @@ export const SlotMethods = {
   check: Methods.SLOT_CHECK,
   prepare: Methods.SLOT_PREPARE,
   release: Methods.SLOT_RELEASE,
+  claimManual: Methods.SLOT_CLAIM_MANUAL,
+  releaseManual: Methods.SLOT_RELEASE_MANUAL,
   parked: Methods.SLOT_PARKED,
   recycle: Methods.SLOT_RECYCLE,
   refresh: Methods.SLOT_REFRESH,
@@ -345,6 +347,11 @@ export interface RecipeRerunParams {
   slotId: string;
   recipeArtifactPath?: string;
   recipeRunId?: string;
+  /**
+   * Optional family/ancestor run id whose `recipe.json` and recipe libraries should
+   * be staged onto the slot when the target run has no local recipe yet (0 LLM).
+   */
+  sourceRunId?: string;
   playbackSlowMs?: number;
   recordVideo?: boolean;
   /**

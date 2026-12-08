@@ -1,5 +1,6 @@
 import type { SlotVars } from '../core/config.js';
 import { execOnSlot, isDisconnectedRemote } from '../core/exec.js';
+import { farmNodeCommand } from '../core/farm-node.js';
 import { shellQuote } from '../core/tmux.js';
 
 export function isReplaySlotDisconnected(vars: SlotVars): boolean {
@@ -156,9 +157,12 @@ process.stdout.write(JSON.stringify({ removed, lost }));
 
   const result = await execOnSlot(
     vars,
-    `node -e ${shellQuote(script)} ${shellQuote(refusedStatus)} ${files
-      .map((file) => shellQuote(`${workerTaskDir}/${file}`))
-      .join(' ')}`,
+    farmNodeCommand(
+      `-e ${shellQuote(script)} ${shellQuote(refusedStatus)} ${files
+        .map((file) => shellQuote(`${workerTaskDir}/${file}`))
+        .join(' ')}`,
+      vars,
+    ),
     vars.remoteRepo,
   );
   const relative = (file: unknown): string => String(file).slice(`${workerTaskDir}/`.length);

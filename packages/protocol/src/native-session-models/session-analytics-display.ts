@@ -2,18 +2,67 @@ import {
   formatContextTokens,
   type NativeContextFillMetrics,
 } from '../client-cache/native-context-meter.js';
-import type { NativeSessionSubagentMetric } from '../rpc/native-session.js';
+import type {
+  NativeSessionCompactionEvent,
+  NativeSessionSubagentMetric,
+} from '../rpc/native-session.js';
 
-import type { NativeSessionAnalytics } from './session-analytics.js';
+import type {
+  NativeSessionAnalytics,
+  NativeSessionCompactionSummary,
+} from './session-analytics.js';
 import { formatAnalyticsDuration, formatAnalyticsUsd } from './session-analytics-pricing.js';
 
 export interface NativeSessionAnalyticsDisplay {
   costText: string;
   costSourceLabel: string;
   tokenItems: Array<{ label: string; value: string }>;
+  totalTurns: number;
+  totalUserMessages: number;
+  totalAssistantMessages: number;
+  compactionCount: number;
+  compactionTokensReclaimed: number;
+  latestCompaction?: NativeSessionCompactionSummary;
   compactionText?: string;
   subagentHeading?: string;
   subagentUsageNote?: string;
+}
+
+/**
+ * Format an inline timeline compaction divider label:
+ * `Context compacted (auto) · 148k → 32k tokens`, falling back to `Context compacted`.
+ */
+export function formatCompactionDividerText(
+  compaction: NativeSessionCompactionEvent | undefined,
+): string {
+  const triggerPart =
+    compaction?.trigger === 'auto'
+      ? 'Context compacted (auto)'
+      : compaction?.trigger === 'manual'
+        ? 'Context compacted (manual)'
+        : 'Context compacted';
+  const pre =
+    typeof compaction?.preTokens === 'number' &&
+    Number.isFinite(compaction.preTokens) &&
+    compaction.preTokens >= 0
+      ? compaction.preTokens
+      : undefined;
+  const post =
+    typeof compaction?.postTokens === 'number' &&
+    Number.isFinite(compaction.postTokens) &&
+    compaction.postTokens >= 0
+      ? compaction.postTokens
+      : undefined;
+  if (pre !== undefined && post !== undefined) {
+    return `${triggerPart} · ${formatContextTokens(pre)} → ${formatContextTokens(post)} tokens`;
+  }
+  if (pre !== undefined) {
+    return `${triggerPart} · from ${formatContextTokens(pre)} tokens`;
+  }
+  if (post !== undefined) {
+    return `${triggerPart} · to ${formatContextTokens(post)} tokens`;
+  }
+  return triggerPart;
 }
 
 /** Format the compact pill label shared by Command Center and Companion headers. */
@@ -125,6 +174,12 @@ export function formatNativeSessionAnalyticsDisplay(
     costText,
     costSourceLabel,
     tokenItems,
+    totalTurns: analytics.totalTurns,
+    totalUserMessages: analytics.totalUserMessages,
+    totalAssistantMessages: analytics.totalAssistantMessages,
+    compactionCount: analytics.compactionCount,
+    compactionTokensReclaimed: analytics.compactionTokensReclaimed,
+    ...(analytics.latestCompaction ? { latestCompaction: analytics.latestCompaction } : {}),
     ...(compactionText ? { compactionText } : {}),
     ...(subagentHeading ? { subagentHeading } : {}),
     ...(subagentUsageNote ? { subagentUsageNote } : {}),

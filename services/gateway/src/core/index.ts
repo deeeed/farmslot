@@ -48,6 +48,7 @@ export {
   slotFilesReadInProcess,
 } from './exec.js';
 export { farmCacheFile } from './farm-cache.js';
+export { farmNodeCommand, farmNodeResolveSnippet } from './farm-node.js';
 export {
   expandDispatchCmd,
   expandHook,

@@ -5,6 +5,7 @@ import type {
   AcceptanceCriterionRef,
   AcceptanceEvidenceLink,
   AcceptanceStatusLedger,
+  PriorFamilyProof,
   PRStatus,
   RecipeRunArtifactGroup,
   Run,
@@ -16,6 +17,7 @@ import type {
 
 import type { LightboxItem } from '../shared/media-lightbox-types.js';
 
+import type { PriorRecipeReplayState } from './run-detail/prior-recipe-replay-controller.js';
 import { RUN_OUTPUT_SCOPE } from './run-detail-model.js';
 import type { RunPostureGateState } from './run-detail-posture-gate-renderers.js';
 import type { RunPostureStatusState } from './run-detail-posture-renderers.js';
@@ -47,6 +49,10 @@ export abstract class RunDetailState extends LitElement {
   @state() acceptanceEvidenceLinks: AcceptanceEvidenceLink[] | null = null;
   /** Why the evidence manifest behind that fallback could not be read. */
   @state() acceptanceEvidenceLinksError: string | null = null;
+  /** Read-only family proof hint when strict publish-gate inheritance does not qualify. */
+  @state() priorFamilyProof: PriorFamilyProof | null = null;
+  @state() _priorRecipeReplay: PriorRecipeReplayState | null = null;
+  _priorRecipeReplayUnsub?: () => void;
   @state() liveTimeoutPrStatus: PRStatus | null = null;
   @state() liveTimeoutPrStatusRefreshing = false;
   @state() liveTimeoutPrStatusFailed = false;

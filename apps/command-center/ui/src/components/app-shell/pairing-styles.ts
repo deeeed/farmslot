@@ -181,19 +181,22 @@ const PAIRING_PANEL_CSS = `
         font-weight: 700;
         overflow-wrap: anywhere;
       }
-      farm-app .pairing-access {
+      farm-app .pairing-access,
+      farm-app .pairing-authority-advanced {
         border: 1px solid ${colors.bgCardHover};
         border-radius: 8px;
         margin-bottom: 16px;
         padding: 10px;
       }
-      farm-app .pairing-access summary {
+      farm-app .pairing-access summary,
+      farm-app .pairing-authority-advanced summary {
         color: ${colors.textPrimary};
         cursor: pointer;
         font-size: ${fonts.sizeSm};
         font-weight: 800;
       }
-      farm-app .pairing-access[open] summary {
+      farm-app .pairing-access[open] summary,
+      farm-app .pairing-authority-advanced[open] summary {
         margin-bottom: 8px;
       }
       farm-app .pairing-access-list {

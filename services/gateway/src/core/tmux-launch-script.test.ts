@@ -41,7 +41,7 @@ test('real pi launch exceeds the old tmux limit; script respawns stay bounded fo
       `pi launch bytes=${Buffer.byteLength(launch)}, old tmux argv bytes=${Buffer.byteLength(oldCommand)}, old quoted argument bytes=${Buffer.byteLength(oldArgument)}`,
     );
     assert.ok(Buffer.byteLength(oldArgument) > 16_384);
-    assert.match(launch, /node -e/);
+    assert.match(launch, /"\$_fs_node" -e/);
     assert.match(launch, /installed bundle identity differs/);
 
     await respawnTmuxWindowWithCommand(vars, 'fixture:dev', launch, {

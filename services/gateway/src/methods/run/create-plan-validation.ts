@@ -40,6 +40,10 @@ import { assertTicketRefMatchesProjectRepo, validateTicketRef } from '../dispatc
 import { applyComparisonBranchPolicy } from './comparison-branch-policy.js';
 import { assertDuplicateRunAllowed, type RunCreateInternalOptions } from './create-types.js';
 import {
+  assertRunnerEffortCompatible,
+  validateReviewSequenceCompatibility,
+} from './runner-compat-validation.js';
+import {
   buildLocalDevRef,
   isInternalArtifactOnlyEvalTicket,
   isManualBacklogRef,
@@ -226,7 +230,17 @@ export async function resolveRunnerModelAndFollowUp(
     if (strictModel && (!params.model || params.model === 'unknown')) {
       params = { ...params, model: strictModel };
     }
+    assertRunnerEffortCompatible({
+      label: 'runner',
+      runnerDisplay: params.runner ?? normalizedRunner,
+      normalizedRunner,
+      model: params.model,
+      effort: params.effort,
+      remediation:
+        'omit effort or pick a compatible value in the dispatch UI or fix the call site.',
+    });
   }
+  validateReviewSequenceCompatibility(params.reviewSequence);
   // Auto-link follow-up flows to the prior fix-bug/dev/feature run on the same
   // PR/ticket so materializeInheritedContext can copy artifacts (notably
   // recipe.json — see family-context.ts FAMILY_ARTIFACT_SPECS). UI dispatches

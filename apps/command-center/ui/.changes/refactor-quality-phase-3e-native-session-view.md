@@ -1,1 +1,0 @@
-- Decompose `components/chat/native-session-view.ts` (4,919 LOC) into a thin Lit host shell (`<= 350 LOC`) plus cohesive `<= 450 LOC` state, model, lifecycle/history/session/composer/card effects, and renderer modules under `components/chat/native-session-view/`, moving interactive card receipt storage into `utils/native-session-card-receipts.ts`.

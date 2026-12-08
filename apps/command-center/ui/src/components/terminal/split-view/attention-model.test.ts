@@ -306,6 +306,67 @@ test('classifyTmuxWorkerAttention and classifySlotAttention handle attention and
   assert.equal(classifyTmuxWorkerAttention(makeWorker('w-run')).kind, 'working');
   assert.equal(classifyTmuxWorkerAttention(undefined).kind, 'idle');
 
+  // Idle runner hook (e.g. hook Stop) must not raise red needs-input.
+  const idleHook = classifyTmuxWorkerAttention(
+    makeWorker('w-idle-hook', {
+      status: {
+        label: 'hook Stop',
+        source: 'hook',
+        confidence: 'high',
+        state: 'idle',
+        requiresAttention: true,
+        attentionReason: 'idle',
+      },
+    }),
+  );
+  assert.equal(idleHook.kind, 'idle');
+
+  // Observability-degraded is an amber stalled state, not red needs-input.
+  const degraded = classifyTmuxWorkerAttention(
+    makeWorker('w-degraded', {
+      status: {
+        label: 'observability liveness lapsed',
+        source: 'hook',
+        confidence: 'low',
+        state: 'stale',
+        stale: true,
+        requiresAttention: true,
+        attentionReason: 'observability-degraded',
+      },
+    }),
+  );
+  assert.equal(degraded.kind, 'stalled');
+  assert.equal(degraded.label, 'Observability degraded');
+  assert.equal(degraded.detail, 'observability liveness lapsed');
+
+  // Bare interactive tmux shell without explicit requiresAttention never triggers needs-input.
+  for (const label of ['zsh in tmux', 'bash in tmux', 'sh in tmux', 'fish in tmux']) {
+    const bareShell = classifyTmuxWorkerAttention(
+      makeWorker('w-shell', {
+        status: {
+          label,
+          source: 'tmux',
+          confidence: 'medium',
+          state: 'waiting',
+        },
+      }),
+    );
+    assert.equal(bareShell.kind, 'idle', `${label} should classify as idle`);
+  }
+
+  // Non-shell tmux process in waiting state still surfaces needs-input.
+  const waitingAgent = classifyTmuxWorkerAttention(
+    makeWorker('w-agent', {
+      status: {
+        label: 'codex in tmux',
+        source: 'tmux',
+        confidence: 'medium',
+        state: 'waiting',
+      },
+    }),
+  );
+  assert.equal(waitingAgent.kind, 'needs-input');
+
   const slot = makeSlot('node-a-1', { lifecycle: 'busy', phase: 'review-gate' });
   assert.equal(classifySlotAttention(slot, []).kind, 'needs-input');
   assert.equal(

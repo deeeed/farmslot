@@ -1,1 +1,0 @@
-- Add optional `name` on `NativeSessionInfo` and `NativeSessionCreateParams`, `native.session.rename` RPC (`Methods.NATIVE_SESSION_RENAME`), and shared `normalizeNativeSessionName` validation (ADR-074).

@@ -587,3 +587,27 @@ test('Command Center UI changes schedule the bundle-budget gate in PR plans', as
   const taskIds = plan.jobs.flatMap(({ tasks }) => tasks.map(({ id }) => id));
   assert.ok(taskIds.includes('command-center-ui-bundle-budget'));
 });
+
+test('UI, desktop, companion and protocol surface changes pin view-link contract gate and test', async () => {
+  const { createPrPlan } = await import('./pr-ci-plan.mjs');
+  const { workspaceTestCatalog } = await import('./workspace-test-targets.mjs');
+  const root = process.cwd();
+  const workspaces = workspaceTestCatalog(root);
+  for (const file of [
+    'apps/command-center/ui/src/components/plan/execution-plan-panel.ts',
+    'apps/command-center-desktop/src/view-links.mjs',
+    'apps/companion/src/features/native-files/use-native-file-controller.ts',
+    'packages/protocol/src/surfaces/view-links.ts',
+  ]) {
+    const plan = createPrPlan({ root, workspaces, selected: [], changed: [file] });
+    const taskIds = plan.jobs.flatMap(({ tasks }) => tasks.map(({ id }) => id));
+    assert.ok(
+      taskIds.includes('guard-view-link contract'),
+      `${file} must run guard-view-link contract`,
+    );
+    assert.ok(
+      plan.selected.includes('apps/command-center/ui/src/utils/view-link-contract.test.ts'),
+      `${file} must pin view-link-contract.test.ts`,
+    );
+  }
+});

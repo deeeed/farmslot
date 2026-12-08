@@ -85,12 +85,14 @@ export function buildNativeWorkspaceMediaUrl(params: {
   executionNodeId: string;
   path: string;
   worker?: NativeWorkerControlTarget;
+  external?: boolean;
 }): string {
   const query = new URLSearchParams({
     sessionId: params.sessionId,
     executionNodeId: params.executionNodeId || 'local',
     path: params.path,
   });
+  if (params.external) query.set('external', '1');
   if (params.worker) {
     query.set('runId', params.worker.runId);
     query.set('contextId', params.worker.contextId);

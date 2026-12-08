@@ -19,6 +19,7 @@ import { Methods } from '../rpc/registry.js';
 
 import { canActOn } from './held-data.js';
 import type { ResourceReadStamp } from './keys.js';
+import { buildStandaloneTimelineEntry } from './native-conversation-history.js';
 import { type ResourceQuery, resourceQuery, type ResourceReadMethod } from './registry.js';
 import { terminalLinesFromText } from './terminal-text.js';
 import type { ResourceQueryState, ResourceReadResult } from './types.js';
@@ -168,7 +169,16 @@ function sameTurnUsage(a: NativeTurnUsage | undefined, b: NativeTurnUsage | unde
 
 export interface NativeTimelineEntry {
   key: number;
-  kind: 'user' | 'assistant' | 'thinking' | 'tool' | 'resolution' | 'plan' | 'status' | 'changes';
+  kind:
+    | 'user'
+    | 'assistant'
+    | 'thinking'
+    | 'tool'
+    | 'resolution'
+    | 'plan'
+    | 'status'
+    | 'changes'
+    | 'compaction';
   event: NativeSessionEvent;
   text: string;
   usage?: NativeTurnUsage;
@@ -396,29 +406,6 @@ export function nativeTimeline(
         add(entry, event);
         plans.set(identity, entry);
       }
-    } else if (
-      event.type === 'turn.changes' &&
-      event.changes &&
-      // A turn that changed nothing adds no row; one whose changes are unavailable says why.
-      (event.changes.files.length || event.changes.unavailable)
-    ) {
-      add(
-        { key: event.sequence, kind: 'changes', event, text: nativeTurnChangesText(event.changes) },
-        event,
-      );
-    } else if (event.type === 'approval.resolved' && event.request) {
-      add(
-        {
-          key: event.sequence,
-          kind: 'resolution',
-          event,
-          text:
-            event.data?.automatic === true && event.data?.decision === 'approve'
-              ? `Automatically approved${event.data.approvalMode === 'bypass' ? ' (bypass)' : ''}: ${event.request.title}`
-              : nativeResolutionText(event.request, event.response),
-        },
-        event,
-      );
     } else if (['turn.completed', 'session.closed', 'error'].includes(event.type)) {
       const terminal = event.type === 'turn.completed' || event.type === 'session.closed';
       const recorded = terminal ? turnUsage.get(turnKey) : undefined;
@@ -441,6 +428,9 @@ export function nativeTimeline(
         ...(recorded?.events ?? []),
       );
       if (terminal) lastStatusByTurn.set(turnKey, entry);
+    } else {
+      const standalone = buildStandaloneTimelineEntry(event, nativeResolutionText);
+      if (standalone) add(standalone, event);
     }
   }
   // Attach usage reported for a turn still in progress onto its latest assistant entry.
@@ -1040,7 +1030,7 @@ export function nativeDeliveryLabel(receipt?: NativeCommandReceipt): string {
     return receipt.steered ? 'Interrupting turn to send next' : 'Queued for the next turn';
   }
   if (receipt.outcome === 'interrupted') return 'Interrupted';
-  if (receipt.outcome === 'cancelled') return 'Removed';
+  if (receipt.outcome === 'cancelled') return receipt.mergedIntoCommandId ? 'Merged' : 'Removed';
   if (receipt.steered && receipt.state === 'accepted') return 'Added to the running turn';
   switch (receipt.state) {
     case 'pending':
@@ -1082,7 +1072,7 @@ export function nativeMessageShown(events: NativeSessionEvent[], commandId: stri
  * receipt decides, not the client's events: those may no longer hold a delivered prompt.
  */
 export function nativeMessageDropped(receipt?: NativeCommandReceipt): boolean {
-  return receipt?.state === 'failed' && !receipt.submitted;
+  return receipt?.state === 'failed' && !receipt.submitted && !receipt.mergedIntoCommandId;
 }
 
 /**

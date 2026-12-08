@@ -23,6 +23,8 @@ export interface EditorLinkTarget {
   editor: EditorId;
   cwd: string;
   relativePath?: string;
+  /** Absolute file path outside `cwd` (bypasses workspace joining when set). */
+  absolutePath?: string;
   line?: number;
   host?: string;
 }
@@ -84,11 +86,16 @@ export function encodeEditorUriPath(absolutePath: string): string {
 
 /** Builds a `cursor://` or `vscode://` deep link for a local or SSH-remote path/file. */
 export function buildEditorUrl(target: EditorLinkTarget): string {
-  const joinedPath = joinWorkspaceFilePath(target.cwd, target.relativePath);
+  const joinedPath = target.absolutePath?.trim()
+    ? target.absolutePath.trim().replace(/\\/g, '/')
+    : joinWorkspaceFilePath(target.cwd, target.relativePath);
   if (!joinedPath) return '';
   const encodedPath = encodeEditorUriPath(joinedPath);
   const { scheme } = getEditorOption(target.editor);
-  const hasFile = Boolean(target.relativePath?.trim() && target.relativePath.trim() !== '.');
+  const hasFile = Boolean(
+    target.absolutePath?.trim() ||
+    (target.relativePath?.trim() && target.relativePath.trim() !== '.'),
+  );
   const line =
     hasFile && target.line && Number.isFinite(target.line) && target.line > 0
       ? `:${Math.floor(target.line)}`

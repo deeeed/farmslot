@@ -92,6 +92,7 @@ import {
   invalidateMachinePoolSnapshot,
   observeMachinePoolSnapshot,
 } from './machine-pool-snapshot.js';
+import { manualReservationTransformField } from './manual-reservation.js';
 import { enrichSlotHostLoad, getAllMachineHealth } from './node-health.js';
 import { getActiveResources, getCachedSlotResources } from './resource-manager.js';
 
@@ -454,6 +455,7 @@ interface RawSlot {
   slot_epoch?: number;
   cleanup_run_id?: string | null;
   handoff_run_id?: string | null;
+  manual_reservation?: unknown;
   workspace_recovery?: { id: string } | null;
   slot: string;
   machine?: string;
@@ -570,11 +572,7 @@ export function statusRowLifecycle(raw: {
 }
 
 function transformSlot(raw: RawSlot): SlotStatus {
-  // A claim-created row (claimSlotStatusIf on a slot with no status row yet)
-  // carries only ownership fields until the next fleet refresh hydrates it —
-  // RawSlot's optionality reflects that, so every default here is
-  // compiler-enforced and UI consumers (sorters calling localeCompare,
-  // health chips) never see undefined.
+  // Claim-created rows may carry only ownership fields until the next fleet refresh hydrates them.
   const health: SlotHealth = {
     ssh: raw.ssh ?? HEALTH_UNKNOWN,
     device: raw.dev ?? HEALTH_UNKNOWN,
@@ -585,6 +583,7 @@ function transformSlot(raw: RawSlot): SlotStatus {
   const { lifecycle, phase, warm } = statusRowLifecycle(raw);
   return {
     slot: raw.slot,
+    ...manualReservationTransformField(raw.manual_reservation),
     ...(raw.workspace_error ? { workspaceError: raw.workspace_error } : {}),
     machine: raw.machine ?? '',
     platform: raw.platform ?? '',

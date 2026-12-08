@@ -605,3 +605,392 @@ test('counter: a compaction outside the call and token span still counts', () =>
   );
   assert.equal(usage.compactions, 2);
 });
+
+test('native/acp: raw file-path and shell titles normalize to canonical kinds and _meta tool names', async () => {
+  const file = await jsonl('acp-normalized.journal', [
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 1,
+        at: t(1),
+        nativeId: 'c1',
+        tool: { name: 'File temp/tasks/run-1/recipe.json', kind: 'file-read' },
+        data: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'c1',
+          title: 'File temp/tasks/run-1/recipe.json',
+          kind: 'read',
+        },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 2,
+        at: t(2),
+        nativeId: 'c2',
+        tool: {
+          name: 'cd "/Users/dev/workspace" && yarn test --watch=false && echo done',
+          kind: 'command',
+        },
+        data: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'c2',
+          title: 'cd "/Users/dev/workspace" && yarn test --watch=false && echo done',
+          kind: 'execute',
+        },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 3,
+        at: t(3),
+        nativeId: 'c3',
+        tool: { name: 'Edit src/app.ts', kind: 'file-edit' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'c3', kind: 'edit' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 4,
+        at: t(4),
+        nativeId: 'c4',
+        tool: { name: 'Search symbol', kind: 'search' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'c4', kind: 'search' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 5,
+        at: t(5),
+        nativeId: 'c5',
+        tool: { name: 'Fetch https://example.com', kind: 'web' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'c5', kind: 'fetch' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 6,
+        at: t(6),
+        nativeId: 'c6',
+        tool: { name: 'Think through plan', kind: 'other' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'c6', kind: 'think' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 7,
+        at: t(7),
+        nativeId: 'c7',
+        tool: { name: 'Read /tmp/foo.ts', kind: 'file-read' },
+        data: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'c7',
+          kind: 'read',
+          _meta: { claudeCode: { toolName: 'Read' } },
+        },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 8,
+        at: t(8),
+        nativeId: 'c8',
+        tool: { name: 'Run shell', kind: 'command' },
+        data: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'c8',
+          kind: 'execute',
+          _meta: { toolName: 'run_shell' },
+        },
+      },
+    },
+    {
+      // Bare filename title on an ACP event with no kind must still normalize to 'other'.
+      event: {
+        type: 'tool.started',
+        sequence: 9,
+        at: t(9),
+        nativeId: 'c9',
+        tool: { name: 'README.md' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'c9', title: 'README.md' },
+      },
+    },
+    {
+      // Invalid/long _meta.toolName falls back to canonical kind instead of leaking.
+      event: {
+        type: 'tool.started',
+        sequence: 10,
+        at: t(10),
+        nativeId: 'c10',
+        tool: { name: 'Delete old.ts', kind: 'file-edit' },
+        data: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'c10',
+          kind: 'delete',
+          _meta: { toolName: 'rm -rf /tmp/old.ts' },
+        },
+      },
+    },
+  ]);
+  const usage = await measureToolUsage({ runner: 'antigravity', sessionPath: file });
+  assert.deepEqual(usage.toolCallsByName, {
+    'file-read': 1,
+    command: 1,
+    'file-edit': 2,
+    search: 1,
+    web: 1,
+    think: 1,
+    Read: 1,
+    run_shell: 1,
+    other: 1,
+  });
+});
+
+test('native/acp: late kind on tool.completed upgrades generic started calls without clobbering canonical names', async () => {
+  const file = await jsonl('acp-late-kind.journal', [
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 1,
+        at: t(1),
+        nativeId: 'late-1',
+        tool: { name: 'Terminal' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'late-1', title: 'Terminal' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.completed',
+        sequence: 2,
+        at: t(2),
+        nativeId: 'late-1',
+        tool: { name: 'Terminal: npm test', kind: 'command' },
+        data: { sessionUpdate: 'tool_call_update', toolCallId: 'late-1', kind: 'execute' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 3,
+        at: t(3),
+        nativeId: 'late-2',
+        tool: { name: 'Runner tool', kind: 'other' },
+        data: { sessionUpdate: 'tool_call', toolCallId: 'late-2' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.completed',
+        sequence: 4,
+        at: t(4),
+        nativeId: 'late-2',
+        tool: { name: 'Inspect files', kind: 'file-read' },
+        data: { sessionUpdate: 'tool_call_update', toolCallId: 'late-2', kind: 'read' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        sequence: 5,
+        at: t(5),
+        nativeId: 'claude-1',
+        tool: { name: 'Bash', kind: 'command' },
+        data: { type: 'tool_use', id: 'claude-1', name: 'Bash' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.completed',
+        sequence: 6,
+        at: t(6),
+        nativeId: 'claude-1',
+        tool: { name: 'Claude tool' },
+        data: { type: 'tool_result', tool_use_id: 'claude-1' },
+      },
+    },
+  ]);
+  const usage = await measureToolUsage({ runner: 'native', sessionPath: file });
+  assert.deepEqual(usage.toolCallsByName, {
+    command: 1,
+    'file-read': 1,
+    Bash: 1,
+  });
+});
+
+test('native: preserves non-ACP canonical identifiers and normalizes non-identifier titles', async () => {
+  const file = await jsonl('native-mixed-names.journal', [
+    {
+      event: {
+        type: 'tool.started',
+        at: t(1),
+        nativeId: 'a',
+        tool: { name: 'Bash', kind: 'command' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(2),
+        nativeId: 'b',
+        tool: { name: 'Read', kind: 'file-read' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(3),
+        nativeId: 'c',
+        tool: { name: 'Edit', kind: 'file-edit' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(4),
+        nativeId: 'd',
+        tool: { name: 'commandExecution', kind: 'command' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(5),
+        nativeId: 'e',
+        tool: { name: 'fileChange', kind: 'file-edit' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(6),
+        nativeId: 'f',
+        tool: { name: 'imageView', kind: 'other' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(7),
+        nativeId: 'g',
+        tool: { name: 'mcp__server__list_items' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(8),
+        nativeId: 'h',
+        tool: { name: 'cd /repo && git status', kind: 'command' },
+      },
+    },
+    {
+      event: {
+        type: 'tool.started',
+        at: t(9),
+        nativeId: 'i',
+        tool: { name: 'temp/tasks/123/recipe.json', kind: 'file-read' },
+      },
+    },
+    { event: { type: 'tool.started', at: t(10), nativeId: 'j', tool: { name: 'x'.repeat(80) } } },
+    { event: { type: 'tool.started', at: t(11), nativeId: 'k', tool: {} } },
+  ]);
+  const usage = await measureToolUsage({ runner: 'native', sessionPath: file });
+  assert.deepEqual(usage.toolCallsByName, {
+    Bash: 1,
+    Read: 1,
+    Edit: 1,
+    commandExecution: 1,
+    fileChange: 1,
+    imageView: 1,
+    mcp__server__list_items: 1,
+    command: 1,
+    'file-read': 1,
+    other: 1,
+    unknown: 1,
+  });
+});
+
+test('antigravity: 18-step ACP run with 360 unique raw command/file titles stays compact and keeps all steps', async () => {
+  const stepCount = 18;
+  const stepMarks: ChecklistMark[] = Array.from({ length: stepCount }, (_, index) => ({
+    stepNumber: index + 1,
+    label: `${index + 1}. Checklist step ${index + 1}`,
+    checkedAt: new Date(Date.UTC(2026, 10, 15, 13, index + 1, 0)).toISOString(),
+  }));
+  const kinds = [
+    [
+      'execute',
+      'command',
+      (i: number) =>
+        `cd "/Users/dev/worktree" && yarn test --filter step-${i} && echo "${'x'.repeat(120)}"`,
+    ],
+    ['read', 'file-read', (i: number) => `File temp/tasks/run-34fb6b7f/step-${i}/recipe.json`],
+    ['edit', 'file-edit', (i: number) => `Edit packages/example/src/module-${i}.ts`],
+    ['search', 'search', (i: number) => `Search pattern_${i} in packages/example`],
+  ] as const;
+  const records: unknown[] = [{ info: { nativeSessionId: 'agy-18', model: 'gemini-4-neon-high' } }];
+  let seq = 0;
+  for (let step = 0; step < stepCount; step++) {
+    for (let j = 0; j < 20; j++) {
+      const idx = step * 20 + j;
+      const [rawKind, toolKind, makeTitle] = kinds[j % kinds.length]!;
+      const at = new Date(Date.UTC(2026, 10, 15, 13, step, j + 1)).toISOString();
+      records.push({
+        event: {
+          type: 'tool.started',
+          sequence: ++seq,
+          at,
+          nativeId: `call-${idx}`,
+          tool: { name: makeTitle(idx), kind: toolKind },
+          data: {
+            sessionUpdate: 'tool_call',
+            toolCallId: `call-${idx}`,
+            title: makeTitle(idx),
+            kind: rawKind,
+          },
+        },
+      });
+    }
+    records.push({
+      event: {
+        type: 'turn.completed',
+        sequence: ++seq,
+        at: new Date(Date.UTC(2026, 10, 15, 13, step, 50)).toISOString(),
+        usage: {
+          tokens: {
+            inputTokens: 1000,
+            outputTokens: 100,
+            cachedReadTokens: 0,
+            totalTokens: 1100,
+          },
+        },
+      },
+    });
+  }
+  const file = await jsonl('antigravity-18-steps.journal', records);
+  const usage = await measureToolUsage({
+    runner: 'antigravity',
+    sessionPath: file,
+    marks: stepMarks,
+  });
+  assert.equal(usage.toolCalls, 360);
+  assert.deepEqual(usage.toolCallsByName, {
+    command: 90,
+    'file-read': 90,
+    'file-edit': 90,
+    search: 90,
+  });
+  assert.equal(usage.steps.filter((step) => step.stepNumber !== undefined).length, 18);
+  assert.equal(usage.stepsUnavailable, undefined);
+  assert.ok(
+    Buffer.byteLength(JSON.stringify(usage), 'utf8') < 16 * 1024,
+    'normalized 18-step ACP usage stays well below the 64 KB remote receipt limit',
+  );
+});

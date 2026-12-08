@@ -1,1 +1,0 @@
-- Prune stale `packages/slot-config/src/config.ts:as-unknown` baseline entry from `apps/command-center/scripts/type-escape-baseline.json` after eliminating the type escape during Wave 9A-1 decomposition.

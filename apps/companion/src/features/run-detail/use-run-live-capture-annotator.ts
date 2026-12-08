@@ -104,7 +104,7 @@ export function useRunLiveCaptureAnnotator({
         throw new Error('Gateway is offline. Copy or draft to Co-Pilot instead.');
       }
       if (!run || !liveNativeTarget) {
-        throw new Error('Active native agent session is no longer available.');
+        throw new Error('Active Farmslot Chat agent session is no longer available.');
       }
       const target: NativeSessionTargetParams = {
         sessionId: liveNativeTarget.binding.sessionId,

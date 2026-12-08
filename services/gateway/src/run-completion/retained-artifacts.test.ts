@@ -658,3 +658,25 @@ test('detail reads reuse the recipe groups of a retained bundle until the run or
   assert.equal(availability(second), 'available');
   assert.equal(availability(await retainedRecipeRunGroups(edited)), 'missing');
 });
+
+test('retainedRecipeRunGroups never fabricates a synthetic current-artifacts group when zero recipes ran', async () => {
+  const seededDir = await mkdtemp(path.join(root, 'seeded-only-'));
+  await mkdir(path.join(seededDir, 'artifacts'), { recursive: true });
+  const seededTaskFile = path.join(seededDir, 'TASK.md');
+  await writeFile(seededTaskFile, '# Follow-up task\n');
+  await writeFile(
+    path.join(seededDir, 'artifacts/recipe.json'),
+    JSON.stringify({ version: 1, name: 'seeded-recipe', steps: [] }),
+  );
+  const seededRun = makeRun({ taskFile: seededTaskFile, slotId: undefined });
+  await retainRunFixture(seededRun);
+  assert.deepEqual(await retainedRecipeRunGroups(seededRun), []);
+
+  const emptyDir = await mkdtemp(path.join(root, 'empty-artifacts-'));
+  await mkdir(path.join(emptyDir, 'artifacts'), { recursive: true });
+  const emptyTaskFile = path.join(emptyDir, 'TASK.md');
+  await writeFile(emptyTaskFile, '# Empty follow-up task\n');
+  const emptyRun = makeRun({ taskFile: emptyTaskFile, slotId: undefined });
+  await retainRunFixture(emptyRun);
+  assert.deepEqual(await retainedRecipeRunGroups(emptyRun), []);
+});

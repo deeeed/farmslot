@@ -31,10 +31,17 @@ function setOrDeleteParam(params: URLSearchParams, key: string, value: string | 
   else params.delete(key);
 }
 
+export function isBacklogUrlRoute(route: string, params: URLSearchParams): boolean {
+  if (route === 'backlog') return true;
+  if (route !== 'plan') return false;
+  const tab = params.get('tab');
+  return !tab || tab === 'queue';
+}
+
 export function applyUrlStateFromHash(host: BacklogPanelHost): boolean {
   if (typeof location === 'undefined') return false;
   const { route, params } = parseHashRoute();
-  if (route !== 'backlog') return false;
+  if (!isBacklogUrlRoute(route, params)) return false;
   const project = params.get(BACKLOG_PROJECT_PARAM);
   host._project = project?.trim() || 'all';
   host._statuses = parseBacklogStatusFilter(params.get(BACKLOG_STATUS_PARAM));
@@ -58,7 +65,7 @@ export function applyUrlStateFromHash(host: BacklogPanelHost): boolean {
 export function writeUrlState(host: BacklogPanelHost): void {
   if (typeof location === 'undefined') return;
   const { route, params } = parseHashRoute();
-  if (route !== 'backlog') return;
+  if (!isBacklogUrlRoute(route, params)) return;
   const hasSelected = Boolean(host._selectedItemId);
   setOrDeleteParam(params, BACKLOG_PROJECT_PARAM, host._project === 'all' ? null : host._project);
   setOrDeleteParam(params, BACKLOG_STATUS_PARAM, serializeBacklogStatusFilter(host._statuses));

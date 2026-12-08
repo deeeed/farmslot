@@ -45,8 +45,11 @@ export const copilotStyles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   button: {
+    alignItems: 'center',
     backgroundColor: colors.accent,
     borderRadius: radii.md,
+    flexDirection: 'row',
+    gap: spacing.xs + 2,
     marginTop: spacing.lg,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.md,

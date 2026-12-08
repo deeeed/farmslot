@@ -1,1 +1,0 @@
-- Add expandable folder/file directory tree, live multi-term search, file-type filters, key-file shortcuts, and Expand all / Collapse all controls across the Slot Inspector `Files` tab and the Run `Files` screen (Tree default with optional Grid toggle), powered by `@farmslot/protocol/artifact-tree`.

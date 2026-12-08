@@ -24,7 +24,7 @@ import {
 export function applyRoadmapUrlState(host: RoadmapPanelHost): void {
   if (typeof location === 'undefined') return;
   const { route, params } = parseHashRoute();
-  if (!isRoadmapRoute(route)) return;
+  if (!isRoadmapRoute(route, params)) return;
   const selectedParam = params.get(ROADMAP_ITEM_PARAM)?.trim() ?? '';
   host._selectedId =
     selectedParam ||
@@ -48,7 +48,7 @@ export function applyRoadmapUrlState(host: RoadmapPanelHost): void {
 export function writeRoadmapUrlState(host: RoadmapPanelHost): void {
   if (typeof location === 'undefined') return;
   const { route, params } = parseHashRoute();
-  if (!isRoadmapRoute(route)) return;
+  if (!isRoadmapRoute(route, params)) return;
   if (host._selectedId) params.set(ROADMAP_ITEM_PARAM, host._selectedId);
   else params.delete(ROADMAP_ITEM_PARAM);
   if (host._selectedId && host._editorMode === 'edit') params.set(ROADMAP_MODE_PARAM, 'edit');
@@ -87,6 +87,7 @@ export function navigateToWorkerTerminal(worker: RoadmapRefineResult['tmuxWorker
   params.delete(ROADMAP_PROMOTE_PARAM);
   params.delete(ROADMAP_DRAFT_PARAM);
   params.delete(ROADMAP_DRAFT_MODE_PARAM);
+  params.delete('tab');
   params.set('worker', encodeWorkerRouteParam(worker));
   navigateHash(buildHash('terminal', params));
 }

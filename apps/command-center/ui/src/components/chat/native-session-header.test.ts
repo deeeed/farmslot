@@ -14,6 +14,8 @@ import { renderNativeReadStatus } from './native-read-status-view.js';
 import {
   isCopilotNativeSession,
   isLiveNativeSessionState,
+  isNativeSessionHostUpdatePending,
+  NATIVE_HOST_UPDATE_PENDING_NOTICE,
   nativeSessionFilterPills,
   renderNativeSessionHeader,
 } from './native-session-header.js';
@@ -116,7 +118,7 @@ test('a connected native ownership refusal is visible and never presented as rec
     refresh() {},
   };
   const output = litText(renderNativeReadStatus(context, 100_001));
-  assert.match(output, /Native access denied/);
+  assert.match(output, /Chat access denied/);
   assert.match(output, /replacement identity at a reused id/);
   assert.doesNotMatch(output, /Reconnecting|>Retry</);
 });
@@ -615,6 +617,9 @@ test('renders live subagents pill, active strip, and popover details for running
       sessionAnalytics: {
         hasData: true,
         turnsWithUsage: 1,
+        totalTurns: 1,
+        totalUserMessages: 1,
+        totalAssistantMessages: 1,
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
@@ -622,6 +627,7 @@ test('renders live subagents pill, active strip, and popover details for running
         reasoningTokens: 0,
         totalTokens: 0,
         compactionCount: 0,
+        compactionTokensReclaimed: 0,
         totalTokensReclaimed: 0,
         costSource: 'unavailable',
         subagentCount: 3,
@@ -691,6 +697,9 @@ test('renders live subagents pill, active strip, and popover details for running
       sessionAnalytics: {
         hasData: true,
         turnsWithUsage: 1,
+        totalTurns: 1,
+        totalUserMessages: 1,
+        totalAssistantMessages: 1,
         inputTokens: 0,
         outputTokens: 0,
         cacheReadTokens: 0,
@@ -698,6 +707,7 @@ test('renders live subagents pill, active strip, and popover details for running
         reasoningTokens: 0,
         totalTokens: 0,
         compactionCount: 0,
+        compactionTokensReclaimed: 0,
         totalTokensReclaimed: 0,
         costSource: 'unavailable',
         subagentCount: 1,
@@ -770,4 +780,81 @@ test('renders inline session rename button, edit input, and validation error in 
   assert.match(editing, /data-testid="native-session-rename-save"/);
   assert.match(editing, /data-testid="native-session-rename-error"/);
   assert.match(editing, /already in use/);
+});
+
+test('native session header renders a subtle notice when hostUpdatePending is set and omits it otherwise', () => {
+  const base = {
+    sessions: [],
+    selectedId: 'session-1',
+    selectedNodeId: 'node-a',
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: false,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: () => 'session-1',
+  };
+
+  const withoutNotice = litText(renderNativeSessionHeader({ ...base, hostUpdatePending: false }));
+  assert.doesNotMatch(withoutNotice, /native-host-update-pending/);
+  assert.doesNotMatch(withoutNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  const withNotice = litText(renderNativeSessionHeader({ ...base, hostUpdatePending: true }));
+  assert.match(withNotice, /data-testid="native-host-update-pending"/);
+  assert.match(withNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  const worker = makeWorkerTarget(
+    makeNativeSession('session-1', { executionNodeId: 'node-a', state: 'running' }),
+    'Reviewer',
+  );
+  const compactWithNotice = litText(
+    renderNativeSessionHeader({ ...base, compact: true, worker, hostUpdatePending: true }),
+  );
+  assert.match(compactWithNotice, /data-testid="native-host-update-pending"/);
+  assert.match(compactWithNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'running',
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({ state: 'running', executionNodeId: 'node-a' }, [
+      { executionNodeId: 'node-a', hostUpdatePending: true },
+    ]),
+    true,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({ state: 'running', executionNodeId: 'node-b' }, [
+      { executionNodeId: 'node-a', hostUpdatePending: true },
+    ]),
+    false,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'closed',
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'idle',
+      processStopped: true,
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    false,
+  );
 });

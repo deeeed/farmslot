@@ -1,1 +1,0 @@
-- Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict DOMPurify `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy.

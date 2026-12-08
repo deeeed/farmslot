@@ -196,3 +196,64 @@ test('lockfiles prepare rewrote for a drifted PR branch reach the prepare step o
   const result = await prepareRun();
   assert.deepEqual(result.outputs?.lockfilesRewritten, ['yarn.lock']);
 });
+
+test('find-slot replay of an unpublished unstarted run recreates the branch on a new slot after park timeout', async () => {
+  run.engineState!.prepareBranch = {
+    slotId: 'prior-slot',
+    branch: run.branch!,
+    started: true,
+  };
+  run.recoveryAttempts = [
+    {
+      id: 'retry-find-slot',
+      attempt: 1,
+      stepName: 'find-slot',
+      startedAt: run.updatedAt,
+      status: 'started',
+      triggeredBy: 'operator',
+    },
+  ];
+  assert.equal((await prepareRun()).outputs?.success, true);
+  assert.equal(branchHead, base);
+  assert.deepEqual(persistedIntents, [false, true]);
+});
+
+test('find-slot replay refuses a missing branch once the worker may have started', async () => {
+  run.engineState!.prepareBranch = {
+    slotId: 'prior-slot',
+    branch: run.branch!,
+    started: true,
+  };
+  run.metrics.runnerSessionId = 'session-started';
+  run.recoveryAttempts = [
+    {
+      id: 'retry-find-slot-started',
+      attempt: 1,
+      stepName: 'find-slot',
+      startedAt: run.updatedAt,
+      status: 'started',
+      triggeredBy: 'operator',
+    },
+  ];
+  await assert.rejects(prepareRun(), /Replay cannot preserve/);
+});
+
+test('prepare replay refuses missing branch for PR-bound flows even before worker launch', async () => {
+  run.flowType = 'pr-complete';
+  run.engineState!.prepareBranch = {
+    slotId: vars.slotId,
+    branch: run.branch!,
+    started: true,
+  };
+  run.recoveryAttempts = [
+    {
+      id: 'retry-pr-bound',
+      attempt: 1,
+      stepName: 'prepare',
+      startedAt: run.updatedAt,
+      status: 'started',
+      triggeredBy: 'operator',
+    },
+  ];
+  await assert.rejects(prepareRun(), /Replay cannot preserve/);
+});

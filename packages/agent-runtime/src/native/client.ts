@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync } from 'node:fs';
-import { open, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,11 +25,17 @@ import type {
   NativeSessionRequester,
   NativeSessionResponse,
   NativeSessionSendResult,
+  NativeSessionSteerAllQueuedResult,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { subscribeHost } from './conversation-ipc.js';
+import {
+  annotateSkewedConversationUpdate,
+  annotateSkewedReadOrList,
+  findRefreshBusyReasons,
+} from './host-drain.js';
 import {
   assertNativeHostRuntime,
   NATIVE_HOST_START_TIMEOUT_MS,
@@ -40,6 +46,7 @@ import {
 } from './host-runtime.js';
 import { nativeHostUnavailableError } from './host-unavailable.js';
 import { type HostIdentity, type HostRequest, requestHost } from './ipc.js';
+import { readJournalOwner } from './journal-owner.js';
 import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import {
   alive,
@@ -149,6 +156,7 @@ export const NATIVE_HOST_START_LIMITS: NativeHostStartLimits = {
 interface RefreshScope {
   policy?: NativeHostRefreshPolicy;
   perLaunch: boolean;
+  allowAllIdleRunners?: boolean;
 }
 
 /** A launch waited for another refresh; its release list may no longer match the runs. */
@@ -170,47 +178,12 @@ const NATIVE_WORK_METHODS: readonly string[] = [
   ...NATIVE_ADMISSION_METHODS,
   'send',
   'steer',
+  'steerAllQueued',
   'setApprovalMode',
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_COMPACT,
 ];
-
-/** A session journal's owner, from its first line (the session's info record). */
-async function journalOwner(file: string): Promise<string | undefined> {
-  let handle;
-  try {
-    handle = await open(file, 'r');
-  } catch (error) {
-    // Removed since the directory was read: nothing to count.
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
-    throw error;
-  }
-  try {
-    const lines = handle.readLines({ start: 0 });
-    for await (const line of lines) {
-      lines.close();
-      let record: unknown;
-      try {
-        record = JSON.parse(line);
-      } catch (error) {
-        // A torn first line has no session in it yet, as the host's own reader treats it.
-        if (error instanceof SyntaxError) return undefined;
-        throw error;
-      }
-      if (!record || typeof record !== 'object' || !('info' in record)) return undefined;
-      const info: unknown = record.info;
-      return info && typeof info === 'object' && 'ownerPrincipalId' in info
-        ? typeof info.ownerPrincipalId === 'string'
-          ? info.ownerPrincipalId
-          : undefined
-        : undefined;
-    }
-    return undefined;
-  } finally {
-    await handle.close();
-  }
-}
 
 /** The same client is usable by gateway and execution-node services. */
 export class NativeSessionClient {
@@ -244,6 +217,7 @@ export class NativeSessionClient {
   metadata() {
     let supportsStandaloneDelegation = true;
     let supportsWorkerCompaction = true;
+    let hostUpdatePending = false;
     const file = join(this.root, 'host.json');
     if (existsSync(file) && existsSync(join(this.root, 'ready.json'))) {
       try {
@@ -252,6 +226,7 @@ export class NativeSessionClient {
         if (alive(host.pid) && existsSync(host.socket)) {
           supportsStandaloneDelegation = host.supportsStandaloneDelegation === true;
           supportsWorkerCompaction = host.supportsWorkerCompaction === true;
+          hostUpdatePending = !nativeHostRunsCurrentRuntime(host);
         }
       } catch {
         // Corrupt private metadata must not leak credential-bearing JSON parse errors.
@@ -260,7 +235,12 @@ export class NativeSessionClient {
         });
       }
     }
-    return { homeDirectory: homedir(), supportsStandaloneDelegation, supportsWorkerCompaction };
+    return {
+      homeDirectory: homedir(),
+      supportsStandaloneDelegation,
+      supportsWorkerCompaction,
+      ...(hostUpdatePending ? { hostUpdatePending: true } : {}),
+    };
   }
   workerStateDirectory(owner: string, sessionId: string): string {
     return join(this.root, 'workers', createHash('sha256').update(owner).digest('hex'), sessionId);
@@ -284,17 +264,19 @@ export class NativeSessionClient {
       throw Object.assign(new Error('Native host upgrade required for conversation streaming'), {
         code: 'NATIVE_SOURCE_UNAVAILABLE',
       });
+    const skewed = !nativeHostRunsCurrentRuntime(host);
     return subscribeHost(
       host,
       { method: 'subscribe', owner, id, after, leaseId, generation },
-      deliver,
+      skewed ? (update) => deliver(annotateSkewedConversationUpdate(update, true)) : deliver,
     );
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
     const host = this.existingHost();
     if (host.conversationStreaming !== 1)
       throw new Error('Native host upgrade required for passive session metadata');
-    return requestHost(host, { method: 'inspect', owner, id });
+    const result = await requestHost<NativeSessionInfo>(host, { method: 'inspect', owner, id });
+    return annotateSkewedReadOrList('inspect', result, !nativeHostRunsCurrentRuntime(host));
   }
   async commandStatus(
     owner: string,
@@ -499,26 +481,34 @@ export class NativeSessionClient {
    */
   refreshStaleHost(
     policy?: NativeHostRefreshPolicy,
+    options?: { allowAllIdleRunners?: boolean },
   ): Promise<{ refreshed: boolean; busy: string[] }> {
-    if (policy) return this.refreshUnder(policy);
-    this.refreshing ??= this.refreshOnce({ policy: this.refreshPolicy, perLaunch: false }).finally(
-      () => {
-        this.refreshing = undefined;
-      },
-    );
+    if (policy) return this.refreshUnder(policy, options);
+    this.refreshing ??= this.refreshOnce({
+      policy: this.refreshPolicy,
+      perLaunch: false,
+      allowAllIdleRunners: options?.allowAllIdleRunners,
+    }).finally(() => {
+      this.refreshing = undefined;
+    });
     return this.refreshing;
   }
 
   /** A refresh under one launch's own policy, from a fresh census, never another's result. */
   private async refreshUnder(
     policy: NativeHostRefreshPolicy,
+    options?: { allowAllIdleRunners?: boolean },
   ): Promise<{ refreshed: boolean; busy: string[] }> {
     if (this.refreshing) {
       // A refresh's outcome belongs to the caller that asked for it; a failure only ends this wait.
       while (this.refreshing) await this.refreshing.catch(() => undefined);
       return { refreshed: false, busy: [STALE_RELEASE_LIST] };
     }
-    this.refreshing = this.refreshOnce({ policy, perLaunch: true }).finally(() => {
+    this.refreshing = this.refreshOnce({
+      policy,
+      perLaunch: true,
+      allowAllIdleRunners: options?.allowAllIdleRunners,
+    }).finally(() => {
       this.refreshing = undefined;
     });
     return this.refreshing;
@@ -539,7 +529,7 @@ export class NativeSessionClient {
       if (!present.has(name)) this.journalOwners.delete(name);
     for (const name of names)
       if (!this.journalOwners.has(name)) {
-        const owner = await journalOwner(join(directory, name));
+        const owner = await readJournalOwner(join(directory, name));
         if (owner) this.journalOwners.set(name, owner);
       }
     const live: NativeSessionInfo[] = [];
@@ -613,20 +603,7 @@ export class NativeSessionClient {
     if (await retireIdleNativeHost(this.root, host)) return { refreshed: true, busy: [] };
     if (!policy) return { refreshed: false, busy: [] };
     const live = await this.liveSessionsOf(host);
-    const kept = await policy(live);
-    const busy = live.flatMap((session) => {
-      // A live runner (processStopped unset) whose session isn't idle is busy, whatever its
-      // state: a closed or failed one still has a process to reconcile.
-      const reason =
-        session.state !== 'idle'
-          ? session.state
-          : session.approvalModePending
-            ? 'approval mode change pending'
-            : session.contextCompactions?.some((row) => row.status === 'pending')
-              ? 'compacting'
-              : kept.get(session.id);
-      return reason ? [`${session.id} (${reason})`] : [];
-    });
+    const busy = await findRefreshBusyReasons(host, live, await policy(live));
     if (busy.length) return this.busy(host, busy, scope);
     if (this.idleStopLimits) {
       // The unfenced stop of an older host relies on this process's admission lock alone, and a
@@ -642,7 +619,7 @@ export class NativeSessionClient {
           scope,
         );
       const { maxRunners } = this.idleStopLimits;
-      if (live.length > maxRunners)
+      if (!scope.allowAllIdleRunners && live.length > maxRunners)
         return this.busy(
           host,
           [
@@ -805,7 +782,7 @@ export class NativeSessionClient {
       )
         throw new Error('Native host returned a different account profile binding');
     }
-    return result;
+    return annotateSkewedReadOrList(request.method, result, !nativeHostRunsCurrentRuntime(host));
   }
   create(
     owner: string,
@@ -1056,6 +1033,19 @@ export class NativeSessionClient {
   /** An older host refuses this as an unknown method. */
   cancelCommand(owner: string, id: string, commandId: string) {
     return this.call<NativeCommandReceipt>({ method: 'cancelCommand', owner, id, commandId });
+  }
+  /** An older host refuses this as an unknown method. */
+  editQueued(owner: string, id: string, commandId: string, text: string) {
+    return this.call<NativeCommandReceipt>({ method: 'editQueued', owner, id, commandId, text });
+  }
+  /** An older host refuses this as an unknown method. */
+  steerAllQueued(owner: string, id: string, commandIds?: string[]) {
+    return this.call<NativeSessionSteerAllQueuedResult>({
+      method: 'steerAllQueued',
+      owner,
+      id,
+      ...(commandIds ? { commandIds } : {}),
+    });
   }
   respond(owner: string, id: string, requestId: string, response: NativeSessionResponse) {
     return this.call<void>({ method: 'respond', owner, id, requestId, response });

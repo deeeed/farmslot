@@ -1,1 +1,0 @@
-- Add opt-in gateway compressed voice dictation (`VoiceDictationController`) to the native chat composer when gateway voice STT is enabled and browser `MediaRecorder` is available.

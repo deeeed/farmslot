@@ -5,6 +5,12 @@ import type { BacklogItem, BacklogStatus, Run } from '@farmslot/protocol';
 import { DEFAULT_CODEX_MODEL } from '@farmslot/protocol';
 import { createReviewDispatchCatalog } from '@farmslot/review-dispatch';
 
+import type { BacklogPanelHost } from './backlog-panel/types.js';
+import {
+  applyUrlStateFromHash,
+  isBacklogUrlRoute,
+  writeUrlState,
+} from './backlog-panel/url-state.js';
 import {
   applyBacklogRefineItemRefresh,
   backlogCandidateExecution,
@@ -487,4 +493,70 @@ test('refinement choice value highlights Custom when customMode is set', () => {
   assert.equal(refinementChoiceValue('', options, true), CUSTOM_REFINEMENT_CHOICE);
   assert.equal(refinementChoiceValue('my-fork', options, true), CUSTOM_REFINEMENT_CHOICE);
   assert.equal(refinementChoiceValue('my-fork', options, false), CUSTOM_REFINEMENT_CHOICE);
+});
+
+test('backlog URL state reads and writes inside #plan queue tab without dropping tab param', (t) => {
+  assert.equal(isBacklogUrlRoute('backlog', new URLSearchParams()), true);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams()), true);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=queue')), true);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=graph')), false);
+  assert.equal(isBacklogUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
+  assert.equal(isBacklogUrlRoute('runs', new URLSearchParams()), false);
+
+  const saved = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const loc = { hash: '#plan?tab=queue&backlogProject=alpha&item=bl_42&projects=demo' };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: loc });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState(_data: unknown, _title: string, nextHash: string) {
+        loc.hash = nextHash;
+      },
+      pushState(_data: unknown, _title: string, nextHash: string) {
+        loc.hash = nextHash;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  const host = {
+    _project: 'all',
+    _statuses: new Set(DEFAULT_BACKLOG_STATUS_FILTER),
+    _selectedItemId: '',
+    _selectedItemMode: 'view',
+    _createPanelOpen: false,
+    _slotSelectorOpen: false,
+    _dispatchConfigOpen: false,
+    _specViewerOpen: false,
+    _runnerPickerOpen: false,
+    _sortKey: 'updated',
+    _sortDirection: 'desc',
+  } as unknown as BacklogPanelHost;
+
+  applyUrlStateFromHash(host);
+  assert.equal(host._project, 'alpha');
+  assert.equal(host._selectedItemId, 'bl_42');
+
+  host._project = 'beta';
+  host._selectedItemMode = 'edit';
+  writeUrlState(host);
+  const written = new URLSearchParams(loc.hash.split('?')[1]);
+  assert.equal(loc.hash.split('?')[0], '#plan');
+  assert.equal(written.get('tab'), 'queue');
+  assert.equal(written.get('backlogProject'), 'beta');
+  assert.equal(written.get('item'), 'bl_42');
+  assert.equal(written.get('mode'), 'edit');
+  assert.equal(written.get('projects'), 'demo');
+
+  // Does not overwrite hash when #plan is on another tab.
+  loc.hash = '#plan?tab=graph&graph=wg_1';
+  writeUrlState(host);
+  assert.equal(loc.hash, '#plan?tab=graph&graph=wg_1');
 });

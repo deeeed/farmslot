@@ -39,6 +39,13 @@ import {
 } from './d07-domains.js';
 import { canonicalResourceJson, type ResourceKey } from './keys.js';
 import { nativeHistoryParams, nativeObservationDependencies } from './native-history.js';
+import {
+  nativeWorkspaceReadParams,
+  validateWorkspacePath,
+  workspaceDependenciesFor,
+  workspaceParams,
+  workspaceRetentionGroupsFor,
+} from './workspace-params.js';
 
 export interface ResourceQueryRetention {
   readonly maxEntries: number;
@@ -218,78 +225,6 @@ function workerInventoryParams(params: unknown): Record<string, unknown> {
   };
 }
 
-function validateWorkspacePath(value: unknown): void {
-  if (
-    value !== undefined &&
-    (typeof value !== 'string' ||
-      value.startsWith('/') ||
-      value.replace(/\\/g, '/').split('/').includes('..'))
-  )
-    throw new Error('Workspace path must stay relative');
-}
-
-function workspaceParams(params: unknown): Record<string, unknown> {
-  if (!params || typeof params !== 'object' || Array.isArray(params))
-    throw new Error('Workspace query requires parameters');
-  const value = params as Record<string, unknown>;
-  const allowed = [
-    'slotId',
-    'runId',
-    'path',
-    'depth',
-    'includeIgnored',
-    'base',
-    'head',
-    'target',
-    'includeUntracked',
-    'oldPath',
-    'ref',
-    'sessionId',
-    'executionNodeId',
-    'worker',
-  ];
-  if (Object.keys(value).some((key) => !allowed.includes(key)))
-    throw new Error('Workspace observations do not accept commands or owner keys');
-  if (value.slotId) {
-    requiredId(value, 'slotId');
-    if (
-      value.sessionId !== undefined ||
-      value.executionNodeId !== undefined ||
-      value.worker !== undefined
-    )
-      throw new Error('Slot workspace cannot carry native selectors');
-    if (value.runId !== undefined) requiredId(value, 'runId');
-  } else {
-    requiredId(value, 'sessionId');
-    if (value.runId !== undefined)
-      throw new Error('Native run identity belongs in its exact worker pin');
-    if (value.executionNodeId !== undefined) requiredId(value, 'executionNodeId');
-    if (value.executionNodeId === '*') throw new Error('Native workspace requires an exact node');
-    if (value.worker !== undefined) {
-      const worker = value.worker;
-      const fields = ['runId', 'contextId', 'generation', 'leaseId'];
-      if (
-        !worker ||
-        typeof worker !== 'object' ||
-        Array.isArray(worker) ||
-        Object.keys(worker).some((key) => !fields.includes(key))
-      )
-        throw new Error('Invalid pinned workspace worker');
-      for (const field of fields) requiredId(worker, field);
-    }
-  }
-  validateWorkspacePath(value.path);
-  if (value.includeUntracked !== undefined && typeof value.includeUntracked !== 'boolean')
-    throw new Error('includeUntracked must be a boolean');
-  if (value.includeUntracked && value.target !== 'worktree')
-    throw new Error('includeUntracked requires a worktree diff');
-  return {
-    ...value,
-    // Absent and false read the same diff, so they share one identity.
-    includeUntracked: value.includeUntracked || undefined,
-    ...(value.sessionId ? { executionNodeId: value.executionNodeId ?? 'local' } : {}),
-  };
-}
 function gitShowFields(value: Record<string, unknown>): Record<string, unknown> {
   if (value.paths === undefined) return value;
   if (
@@ -337,36 +272,16 @@ function gitShowWorkspaceParams(input: unknown): Record<string, unknown> {
 }
 
 function workspaceDependencies(params: unknown, nativeReaderId?: string): ResourceKey[] {
-  const value = workspaceParams(params);
-  if (value.slotId)
-    return [
-      {
-        family: 'workspace',
-        slotId: String(value.slotId),
-        ...(value.runId ? { runId: String(value.runId) } : {}),
-      },
-      { family: 'slot', slotId: String(value.slotId) },
-      ...(value.runId ? [{ family: 'run' as const, runId: String(value.runId) }] : []),
-    ];
-  if (!nativeReaderId)
-    throw new Error('Native workspace query requires authenticated reader identity');
-  return [
-    {
-      family: 'workspace',
-      ownerId: nativeReaderId,
-      nodeId: String(value.executionNodeId),
-      sessionId: String(value.sessionId),
-      ...(value.worker ? { contextId: canonicalResourceJson(value.worker) } : {}),
-    },
-  ];
+  return workspaceDependenciesFor(workspaceParams(params), nativeReaderId);
 }
 function workspaceRetentionGroups(params: unknown): string[] {
-  const value = workspaceParams(params);
-  return value.slotId
-    ? [`slot:${value.slotId}`, ...(value.runId ? [`run:${value.runId}`] : [])]
-    : [
-        `native:${value.executionNodeId}:${value.sessionId}:${canonicalResourceJson(value.worker ?? null)}`,
-      ];
+  return workspaceRetentionGroupsFor(workspaceParams(params));
+}
+function nativeWorkspaceReadDependencies(params: unknown, nativeReaderId?: string): ResourceKey[] {
+  return workspaceDependenciesFor(nativeWorkspaceReadParams(params), nativeReaderId);
+}
+function nativeWorkspaceReadRetentionGroups(params: unknown): string[] {
+  return workspaceRetentionGroupsFor(nativeWorkspaceReadParams(params));
 }
 const workspaceDefinition: ResourceQueryDefinition = {
   live: true,
@@ -1086,7 +1001,12 @@ export const RESOURCE_QUERY_DEFINITIONS = {
   },
   [Methods.GIT_BRANCH_DIFF]: workspaceDefinition,
   [Methods.NATIVE_SESSION_WORKSPACE_LIST]: workspaceDefinition,
-  [Methods.NATIVE_SESSION_WORKSPACE_READ]: workspaceDefinition,
+  [Methods.NATIVE_SESSION_WORKSPACE_READ]: {
+    ...workspaceDefinition,
+    normalizeParams: nativeWorkspaceReadParams,
+    dependencies: nativeWorkspaceReadDependencies,
+    retentionGroups: nativeWorkspaceReadRetentionGroups,
+  },
   [Methods.NATIVE_SESSION_WORKSPACE_CHANGES]: workspaceDefinition,
   [Methods.NATIVE_SESSION_WORKSPACE_DIFF]: { ...workspaceDefinition, maxBytes: 5 * mb },
 
@@ -1678,6 +1598,24 @@ export interface ResourceQuery<T = unknown> {
 function readDefinition(method: ResourceReadMethod, params: unknown): ResourceQueryDefinition {
   const definition: ResourceQueryDefinition = RESOURCE_QUERY_DEFINITIONS[method];
   if (!definition) throw new Error(`Unregistered resource read: ${method}`);
+  if (
+    method === Methods.NATIVE_SESSION_WORKSPACE_READ &&
+    params &&
+    typeof params === 'object' &&
+    Reflect.get(params, 'allowExternal') === true
+  ) {
+    // External file previews are never persisted offline or bound to the session cwd watcher.
+    return {
+      ...definition,
+      persisted: false,
+      live: false,
+      requiresObservedRead: false,
+      requiresWorkspaceRead: false,
+      normalizeParams: nativeWorkspaceReadParams,
+      dependencies: () => [],
+      retentionGroups: nativeWorkspaceReadRetentionGroups,
+    };
+  }
   if (
     (method !== Methods.GIT_DIFF && method !== Methods.GIT_SHOW) ||
     !params ||

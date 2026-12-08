@@ -2,12 +2,17 @@ import type { OkResult } from '../contracts/index.js';
 import type { Run } from '../contracts/runs.js';
 import type {
   GraphGateResolution,
+  WorkEdge,
   WorkGraphAddEdgeInput,
   WorkGraphAddNodeInput,
+  WorkGraphAddNodesBatchInput,
   WorkGraphCreateInput,
   WorkGraphListParams,
   WorkGraphProjection,
+  WorkGraphRemoveEdgeInput,
+  WorkGraphReorderLaneInput,
   WorkGraphUpdateNodeInput,
+  WorkGraphUpsertEdgeInput,
 } from '../contracts/work-graph.js';
 
 import { Methods } from './registry.js';
@@ -17,9 +22,12 @@ export const WorkGraphMethods = {
   get: Methods.WORK_GRAPH_GET,
   list: Methods.WORK_GRAPH_LIST,
   addNode: Methods.WORK_GRAPH_ADD_NODE,
+  addNodesBatch: Methods.WORK_GRAPH_ADD_NODES_BATCH,
   addEdge: Methods.WORK_GRAPH_ADD_EDGE,
+  upsertEdge: Methods.WORK_GRAPH_UPSERT_EDGE,
   removeNode: Methods.WORK_GRAPH_REMOVE_NODE,
   removeEdge: Methods.WORK_GRAPH_REMOVE_EDGE,
+  reorderLane: Methods.WORK_GRAPH_REORDER_LANE,
   updateNode: Methods.WORK_GRAPH_UPDATE_NODE,
   activate: Methods.WORK_GRAPH_ACTIVATE,
   pause: Methods.WORK_GRAPH_PAUSE,
@@ -51,9 +59,22 @@ export interface WorkGraphAddNodeResult {
   graph: WorkGraphProjection;
 }
 
+export interface WorkGraphAddNodesBatchParams extends WorkGraphAddNodesBatchInput {}
+export interface WorkGraphAddNodesBatchResult {
+  graph: WorkGraphProjection;
+  createdNodeIds: string[];
+}
+
 export interface WorkGraphAddEdgeParams extends WorkGraphAddEdgeInput {}
 export interface WorkGraphAddEdgeResult {
   graph: WorkGraphProjection;
+}
+
+export interface WorkGraphUpsertEdgeParams extends WorkGraphUpsertEdgeInput {}
+export interface WorkGraphUpsertEdgeResult {
+  graph: WorkGraphProjection;
+  edge: WorkEdge;
+  created: boolean;
 }
 
 export interface WorkGraphRemoveNodeParams {
@@ -64,12 +85,16 @@ export interface WorkGraphRemoveNodeResult {
   graph: WorkGraphProjection;
 }
 
-export interface WorkGraphRemoveEdgeParams {
-  graphId: string;
-  edgeId: string;
-}
+export interface WorkGraphRemoveEdgeParams extends WorkGraphRemoveEdgeInput {}
 export interface WorkGraphRemoveEdgeResult {
   graph: WorkGraphProjection;
+}
+
+export interface WorkGraphReorderLaneParams extends WorkGraphReorderLaneInput {}
+export interface WorkGraphReorderLaneResult {
+  graph: WorkGraphProjection;
+  slotId: string | null;
+  orderedNodeIds: string[];
 }
 
 export interface WorkGraphUpdateNodeParams extends WorkGraphUpdateNodeInput {}

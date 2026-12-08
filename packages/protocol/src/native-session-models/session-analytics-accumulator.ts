@@ -6,6 +6,13 @@ import type {
   NativeTurnUsage,
 } from '../rpc/native-session.js';
 
+import {
+  applyTurnCompletedCounters,
+  foldCompactionEvent,
+  recordAssistantTurn,
+  turnKeyForEvent,
+} from './session-analytics-lifetime.js';
+
 export const NATIVE_ANALYTICS_MAX_SUBAGENTS = 24;
 const NATIVE_ANALYTICS_MAX_TURN_KEYS = 32;
 const SUBAGENT_LABEL_MAX_CHARS = 64;
@@ -152,6 +159,11 @@ export function createEmptySessionAnalyticsAccumulator(): NativeSessionAnalytics
   return {
     lastSequence: 0,
     turnsWithUsage: 0,
+    totalTurns: 0,
+    totalUserMessages: 0,
+    totalAssistantMessages: 0,
+    compactionCount: 0,
+    compactionTokensReclaimed: 0,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -169,6 +181,10 @@ export function hasNativeSessionAnalyticsAccumulatorData(
   if (!acc) return false;
   return (
     acc.turnsWithUsage > 0 ||
+    (acc.totalTurns ?? 0) > 0 ||
+    (acc.totalUserMessages ?? 0) > 0 ||
+    (acc.totalAssistantMessages ?? 0) > 0 ||
+    (acc.compactionCount ?? 0) > 0 ||
     acc.totalTokens > 0 ||
     acc.reportedCostUsd !== undefined ||
     acc.localFree === true ||
@@ -219,11 +235,11 @@ function foldUsageEvent(
   const usage = event.usage;
   if (!usage) {
     const advanced = { ...base, lastSequence: event.sequence };
-    return event.type === 'turn.completed' ? settleRunningSubagents(advanced, event) : advanced;
+    if (event.type !== 'turn.completed') return advanced;
+    return settleRunningSubagents(applyTurnCompletedCounters(advanced, event), event);
   }
   const parsed = parseTurnUsageValues(usage);
-  const rawTurnId = event.commandId ?? event.turnId;
-  const turnKey = rawTurnId ? `${event.generation}:${rawTurnId}` : undefined;
+  const turnKey = turnKeyForEvent(event);
   const alreadyRecorded =
     event.type === 'turn.completed' &&
     Boolean(turnKey) &&
@@ -268,7 +284,8 @@ function foldUsageEvent(
     const updated = existing.includes(turnKey) ? existing : [...existing, turnKey];
     next.usageTurnKeys = updated.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
   }
-  return event.type === 'turn.completed' ? settleRunningSubagents(next, event) : next;
+  if (event.type !== 'turn.completed') return next;
+  return settleRunningSubagents(applyTurnCompletedCounters(next, event), event);
 }
 
 function settleRunningSubagents(
@@ -392,6 +409,25 @@ export function foldNativeSessionAnalyticsEvent(
 ): NativeSessionAnalyticsAccumulator {
   const base = accumulator ?? createEmptySessionAnalyticsAccumulator();
   if (event.sequence <= base.lastSequence) return base;
+  if (event.type === 'command.submitted') {
+    return {
+      ...base,
+      sessionId: event.sessionId || base.sessionId,
+      lastSequence: event.sequence,
+      totalUserMessages: (base.totalUserMessages ?? 0) + 1,
+    };
+  }
+  if (event.type === 'text.delta' && event.text) {
+    return {
+      ...base,
+      sessionId: event.sessionId || base.sessionId,
+      lastSequence: event.sequence,
+      ...recordAssistantTurn(base, event, false),
+    };
+  }
+  if (event.type === 'context.compacted') {
+    return foldCompactionEvent(base, event);
+  }
   if (event.type === 'turn.usage' || event.type === 'turn.completed') {
     return foldUsageEvent(base, event);
   }

@@ -87,7 +87,7 @@ const NAV_KEYWORDS: Partial<Record<ShellRoute, readonly string[]>> = {
 const NAV_SUBTITLES: Partial<Record<ShellRoute, string>> = {
   copilot: 'Chat with the farm Co-Pilot agent',
   fleet: 'Live fleet slots and machine status',
-  terminal: 'Native and terminal agent sessions',
+  terminal: 'Farmslot Chat and terminal agent sessions',
   devices: 'Connected phones and simulators',
   dispatch: 'Launch a new run onto a slot',
   plan: 'AFK execution plan and autonomous queue',

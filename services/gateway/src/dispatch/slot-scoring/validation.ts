@@ -220,6 +220,8 @@ export function validateSlot(
 ): string | null {
   if (slot.lifecycle === 'disabled' || slot.enabled === false)
     return slot.repoBlocker ?? 'Slot is disabled';
+  if (slot.manualReservation)
+    return `Slot is reserved by manual session ${slot.manualReservation.sessionId}`;
   if (slot.lifecycle === 'manual') return 'Slot is in manual mode';
   if (slot.agent === 'working' && !options?.allowWorking) return 'Agent is working';
   if (slot.lifecycle === 'busy') return `Slot is busy (${slot.phase ?? 'unknown'})`;

@@ -59,18 +59,15 @@ export function buildLocalCommandPath(
   };
 
   add(path.join(homeDir, '.asdf', 'shims'));
-  for (const dir of (basePath ?? '').split(path.delimiter)) {
-    add(dir);
-  }
-  for (const dir of androidPlatformToolsDirs(env, homeDir)) {
-    add(dir);
-  }
+  for (const dir of (basePath ?? '').split(path.delimiter)) add(dir);
+  for (const dir of androidPlatformToolsDirs(env, homeDir)) add(dir);
   return entries.join(path.delimiter);
 }
 
 const LOCAL_ENV = {
   ...PROCESS_ENV_NO_FORCE_COLOR,
   PATH: buildLocalCommandPath(PROCESS_ENV_NO_FORCE_COLOR.PATH, PROCESS_ENV_NO_FORCE_COLOR),
+  FARMSLOT_NODE_BIN: process.execPath,
 };
 
 /** In-process task libraries inherit the same boot-time environment as local commands. */
@@ -436,6 +433,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   extraFarmRoots?: readonly string[];
   /** Optional caller-supplied durable node-link command identity for write fencing. */
   commandId?: string;
+  /** Override the extra node-link admission/queueing headroom beyond `timeout`. */
+  admissionGraceMs?: number;
 }
 
 // ─── execOnSlot ───

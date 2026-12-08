@@ -81,9 +81,9 @@ import {
 import { isRunArchiving } from '../../run-lifecycle/archive-fence.js';
 import { reapSlotBrowserSession } from '../../run-lifecycle/browser-session-reap.js';
 import { canCollectRecipeArtifacts } from '../../run-lifecycle/recipe-artifacts.js';
+import { settleParkedBranch } from '../../run-lifecycle/slot-release-policy.js';
 import { slotTeardownBlocker } from '../../run-lifecycle/slot-teardown.js';
 import {
-  dropParkedBranch,
   ownsRunBranch,
   parkRunBranchCommits,
   parksBranchCommits,
@@ -1255,13 +1255,11 @@ async function slotReleaseImpl(
     });
     idleBranchAfterRelease = idleReset.linkedWorktree ? idleReset.trackingBranch : defaultBranch;
     step('git', slotIdleResetStepDetail(idleReset, defaultBranch));
-    if (parked) {
-      const kept = await dropParkedBranch(parked, vars, execOnSlot);
+    if (parked)
       step(
         'git',
-        `Parked ${parked.commits.length} unpushed commit(s) of ${parked.branch} at ${parked.ref}${kept ? `; ${kept}` : '; branch dropped'}`,
+        await settleParkedBranch(parked, parkOwner, vars, execOnSlot, publicationStatusForRun),
       );
-    }
 
     // Automatic recovery stays cold. Explicit manual recovery keeps its recycle policy.
     if (options?.workspaceRecovery?.skipRecycle) {

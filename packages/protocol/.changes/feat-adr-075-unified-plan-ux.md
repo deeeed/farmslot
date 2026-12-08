@@ -1,1 +1,0 @@
-- Add pure ADR-075 Phase 3 execution-plan projections in `@farmslot/protocol` (`buildSlotMultiplexerSummary`, `buildAfkDigest`, and `AFK_MODE_DEFAULTS`) exported from both `@farmslot/protocol` and `@farmslot/protocol/client-cache`.

@@ -12,9 +12,10 @@ import {
 import { github } from '../integrations/github-client.js';
 import { GitHubHttpError } from '../integrations/github-errors.js';
 import { resolvePRSourceAccount } from '../pr-monitoring/github-account.js';
+import { samePrincipalOwner } from '../security/work-originator.js';
 
 import { locatePublicationComments } from './diff-comments.js';
-import { selectedReviewResult } from './selection.js';
+import { approvedReviewDecision, selectedReviewResult } from './selection.js';
 import { markReviewedFilesViewed } from './viewed-files.js';
 
 export type { ReviewPublicationReceipt } from '@farmslot/protocol';
@@ -56,6 +57,39 @@ export function publishWorkspaceReview(
   return flight;
 }
 
+function assertReviewPublicationOwnerMatchesRun(
+  run: Run,
+  ownerId: string,
+  ownerGeneration?: number,
+): void {
+  const owners = [
+    run.createdByPrincipalId,
+    run.nativeOwnerPrincipalId,
+    run.prWork?.review?.ownerId,
+  ].filter(Boolean);
+  if (!owners.length) throw new Error('Review publication owner does not match the run');
+  if (owners.every((owner) => owner === ownerId)) return;
+  const gate = run.reviewPublication?.gate;
+  const candidate = { ownerId, ownerGeneration };
+  if (gate && samePrincipalOwner(gate.publication, candidate)) {
+    const decision = approvedReviewDecision(run);
+    if (
+      decision?.id === gate.decisionId &&
+      decision.resolvedByPrincipalId &&
+      samePrincipalOwner(
+        {
+          ownerId: decision.resolvedByPrincipalId,
+          ownerGeneration: decision.resolvedByPrincipalGeneration,
+        },
+        candidate,
+      )
+    ) {
+      return;
+    }
+  }
+  throw new Error('Review publication owner does not match the run');
+}
+
 async function publishOnce(input: PublishWorkspaceReviewInput): Promise<ReviewPublicationReceipt> {
   const { run, pr, account, ownerId } = input;
   assertMonitoredPRIdentity(pr);
@@ -67,13 +101,7 @@ async function publishOnce(input: PublishWorkspaceReviewInput): Promise<ReviewPu
     !run.reviewWorkspaceSubject
   )
     throw new Error('Only a completed workspace static review can be published');
-  const owners = [
-    run.createdByPrincipalId,
-    run.nativeOwnerPrincipalId,
-    run.prWork?.review?.ownerId,
-  ].filter(Boolean);
-  if (!owners.length || owners.some((owner) => owner !== ownerId))
-    throw new Error('Review publication owner does not match the run');
+  assertReviewPublicationOwnerMatchesRun(run, ownerId, input.ownerGeneration);
   const ref = parseGitHubRef(run.ticketOrPr);
   if (!ref || ref.repo.toLowerCase() !== pr.repo.toLowerCase() || ref.number !== pr.number)
     throw new Error('Publication PR differs from the original review request');

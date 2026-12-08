@@ -10,7 +10,6 @@ import {
   isNodeLinkCommand,
   isNodeLinkGrant,
   isNodeLinkReceipt,
-  NODE_EXEC_CLOSEOUT_MS,
   NODE_LINK_LIMITS,
   NODE_LINK_RECEIPT_RETENTION_MS,
   type NodeLinkAuthority,
@@ -24,7 +23,6 @@ import {
   type NodeLinkTarget,
 } from '@farmslot/protocol';
 import { farmslotHome } from '@farmslot/protocol/node/farmslot-home';
-import { TASK_RUNTIME_CLOSEOUT_MS } from '@farmslot/slot-config/task-runtime';
 
 import { assertCleanupCurrent, cleanupSignal, isInCleanupScope } from '../core/cleanup-scope.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
@@ -32,6 +30,11 @@ import { currentSessionOriginator } from '../security/work-originator.js';
 import { type ConnectedNode, getNode } from './machine-registry.js';
 import { authorizeNodeLinkIntentGrant } from './node-link-authorize-retry.js';
 import { usesNodeLink } from './node-link-policy.js';
+import {
+  closeoutWaitMs,
+  commandRpcTimeoutMs,
+  NODE_LINK_CANCEL_RPC_TIMEOUT_MS,
+} from './node-link-timeouts.js';
 import {
   awaitOwedCloseout,
   NodeExecUnconfirmedError,
@@ -63,14 +66,6 @@ interface NodeLinkIntent {
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-
-function operationCloseoutMs(request: NodeLinkOperationRequest): number {
-  return request.operation === 'process.run'
-    ? (request.input.closeoutTimeoutMs ?? NODE_EXEC_CLOSEOUT_MS)
-    : request.operation === 'task.runtime'
-      ? TASK_RUNTIME_CLOSEOUT_MS
-      : 0;
-}
 
 export function createNodeLinkCommandId(timeoutMs = 60_000): string {
   return `nl1:${Date.now() + timeoutMs}:${randomUUID()}`;
@@ -338,23 +333,19 @@ async function invokeUnqueued(
       const abort = () => {
         if (!dispatched || cancelling) return;
         cancelling = sendNodeRequest(node, 'node.link.cancel', intent.command, {
-          timeout: 5000,
+          timeout: NODE_LINK_CANCEL_RPC_TIMEOUT_MS,
           requireSameConnection: true,
         }).then(
           async (outcome) => {
             if (!isNodeLinkReceipt(outcome) || outcome.commandId !== intent.command.commandId)
               throw unconfirmed(undefined);
             if (outcome.closeoutConfirmed) return outcome;
-            // The cancellation ACK records intent. The original operation still owns teardown.
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {
               return await Promise.race([
                 response!,
                 new Promise<never>((_resolve, reject) => {
-                  timer = setTimeout(
-                    () => reject(unconfirmed(undefined)),
-                    operationCloseoutMs(request) + 5000,
-                  );
+                  timer = setTimeout(() => reject(unconfirmed(undefined)), closeoutWaitMs(request));
                 }),
               ]);
             } finally {
@@ -376,7 +367,7 @@ async function invokeUnqueued(
             ? { command: intent.command, priority: 'control' as const }
             : intent.command;
         response = sendNodeRequest(node, 'node.link.command', commandPayload, {
-          timeout: (invocation.timeoutMs ?? 60_000) + operationCloseoutMs(request) + 5000,
+          timeout: commandRpcTimeoutMs(invocation.timeoutMs, request),
           requireSameConnection: true,
           onRequestId: (id) => {
             dispatched = true;

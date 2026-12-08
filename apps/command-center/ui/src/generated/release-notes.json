@@ -1,11 +1,11 @@
 {
-  "version": "0.37.0",
-  "date": "2026-12-02",
+  "version": "0.39.0",
+  "date": "2026-12-08",
   "items": [
-    "feat: add contextual \"Ask Co-Pilot\" handoff buttons on `#decisions` cards and unhealthy `#fleet` machine, slot, and resource cards using structured sanitized prompts over `copilot-prompt-request`",
-    "Replace native `<select>` dropdowns on `#copilot` and native session views with a reusable dark-themed `<sleek-select>` modal picker, fix `#copilot` dark-mode link and control contrast, and add a smart `<native-workspace-picker>` modal with single-node auto-selection, multi-node filter pills, and first-class arbitrary custom folder support",
-    "feat: add collapsible Live Active Operations & Decision Dock (`<copilot-ops-dock>`) inside Command Center Always-On Co-Pilot, reading cached runs and decisions via `resource-cache` with audited quick-action confirmation, inspect links, and Ask Co-Pilot prompt handoff",
-    "feat: add Always-On Orchestrator Co-Pilot preset button (`Local Sparks · DeepSeek V4.1 Flash`), autostart safety tier selector, offline provider policy and fallback target inputs, and live fallback/skipped status badges",
-    "Hide closed and failed standalone native sessions by default in Sessions and add a compact \"Show closed (N)\" toggle to reveal them on demand"
+    "Collapsible L1–L5 maturity guide table and quick level-up tutorial, rich level/capability tooltips, and inline efficiency context on the Farm Integration Maturity page (`#config/maturity`)",
+    "Inline backward history loading (`Load earlier` / `Jump to start`) at the top of `#native` and compact timelines with `scrollHeight`-delta scroll preservation, `context.compacted` horizontal dividers, and Lifetime lane stats inside the Session Inspector popover",
+    "Open active Work Graphs directly on the Dependency Map canvas with an inline plan switcher and `All plans` toggle, upgrade DAG edges to collision-free semantic pill badges (`↳ Stack`, `🔀 Rebase`, `⏳ Merge`, `→ After`), and embed the collapsible `? How Plan & AFK work` workflow and edge cheat-sheet guide inside `#plan` (ADR-077 Phase 1)",
+    "`Close all (N)` button and `Alt+Shift+W` shortcut in the Sessions split-view toolbar, accurate `Needs input` filtering for bare tmux shells and idle hooks, and specific truncated alert reasons inline with full tooltip details",
+    "Carry global `projects` and `machines` filters across Command Center route navigations unless explicitly overridden, remember and restore each sidebar section's last-visited URL state (with re-click active-section reset), persist Backlog/Work Graph/Roadmap URL state inside `#plan` tabs, and persist `#fleet` search (`q`), `#drops` search (`q`), and `#finetune` tab (`tab`) via canonical URL parameters"
   ]
 }

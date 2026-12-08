@@ -26,7 +26,9 @@ export function renderSlotViewSidebarInfo(view: SlotView) {
       <span class="sv-info-key">Project</span>
       <span class="sv-info-val">${slot.project}</span>
       <span class="sv-info-key">Branch</span>
-      <span class="sv-info-val">${slot.branch || 'main'}</span>
+      <span class="sv-info-val"
+        >${view._git?.repository === false ? 'no git' : slot.branch || 'main'}</span
+      >
       <span class="sv-info-key">Agent</span>
       <span class="sv-info-val">${slot.agent}</span>
       <span class="sv-info-key">Enabled</span>

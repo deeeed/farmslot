@@ -66,12 +66,12 @@ function makeContext(
   };
 }
 
-test('dispatch interface control labels tmux as CLI Terminal and native as Farmslot Chat', () => {
+test('dispatch interface control labels tmux as CLI Terminal and native as compact Chat with glyph', () => {
   const tmuxHtml = litText(renderDispatchWizardPrimaryControls(makeContext({ transport: 'tmux' })));
   assert.match(tmuxHtml, /id="worker-interface-label"[^>]*>\s*Interface\s*</);
   assert.doesNotMatch(tmuxHtml, /Worker interface/i);
   assert.match(tmuxHtml, /data-transport="tmux"[\s\S]*CLI Terminal/);
-  assert.match(tmuxHtml, /data-transport="native"[\s\S]*Farmslot Chat/);
+  assert.match(tmuxHtml, /data-transport="native"[\s\S]*<svg[\s\S]*Chat/);
   assert.match(tmuxHtml, /official CLI inside a tmux terminal session/);
 
   const nativeHtml = litText(
@@ -79,7 +79,7 @@ test('dispatch interface control labels tmux as CLI Terminal and native as Farms
   );
   assert.match(
     nativeHtml,
-    /same official runner with structured messages, tools, and approvals inside Farmslot/,
+    /Farmslot Chat: run the same official runner with structured messages, tools, and approvals inside Farmslot/,
   );
 });
 
@@ -146,7 +146,7 @@ function makeViewContext(
     advancedExpanded: false,
     hasCustomOptions: false,
     toggleAdvanced: () => undefined,
-    summaryParts: ['Claude', 'default model', 'Farmslot Chat', 'Full Prepare'],
+    summaryParts: ['Claude', 'default model', 'Chat', 'Full Prepare'],
     projectFilter: '',
     setProjectFilter: () => undefined,
     hydrating: false,

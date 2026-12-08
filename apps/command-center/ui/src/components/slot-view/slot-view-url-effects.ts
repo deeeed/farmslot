@@ -12,7 +12,10 @@ import {
 
 import type { SlotView } from './slot-view.js';
 import { committedReviewFileDiffRequest } from './slot-view-branch-model.js';
-import { isSlotViewContextPinUnresolved } from './slot-view-linked-run-model.js';
+import {
+  isSlotViewContextPinUnresolved,
+  slotViewWorkspaceReadRunId,
+} from './slot-view-linked-run-model.js';
 import { loadSlotViewGitFileContent } from './slot-view-live-effects.js';
 import {
   branchDiffKey,
@@ -53,6 +56,12 @@ export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
   // won't re-run (slotId didn't change), so we must restore the file here.
   if (view._fileUrlReady) {
     const requestedRunId = requestedRunFromHash();
+    const rePinningUnpinnedRun = Boolean(
+      requestedRunId && requestedRunId === view._unpinnedWorkspaceRunId,
+    );
+    if (requestedRunId) {
+      view._unpinnedWorkspaceRunId = null;
+    }
     if (
       (requestedRunId && requestedRunId !== view._linkedRun?.id) ||
       isSlotViewContextPinUnresolved({
@@ -73,6 +82,10 @@ export function handleSlotViewHashChange(view: SlotViewHashChangeTarget): void {
       view._saveLayout();
     }
     void view._refreshLinkedRun(view._linkedRun?.status ?? null);
+    if (rePinningUnpinnedRun && view._isLive && view._linkedRun?.id === requestedRunId) {
+      view._workspaceReads.clear();
+      void view._beginLiveRecovery();
+    }
   }
 }
 
@@ -150,6 +163,7 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
       | '_activeFile'
       | '_activeResourceId'
       | '_linkedRun'
+      | '_unpinnedWorkspaceRunId'
       | '_sidebarOpen'
       | '_activity'
       | '_resourcePanelOpen'
@@ -168,12 +182,21 @@ export type SlotViewUrlSyncTarget = Pick<SlotView, 'slotId' | 'isConnected'> &
   >;
 
 /** Update URL hash with current local slot-view state (replaceState to avoid history spam) */
-export function syncSlotViewUrlState(view: SlotViewUrlSyncTarget, contextId?: string): void {
+export function syncSlotViewUrlState(
+  view: SlotViewUrlSyncTarget,
+  contextId?: string,
+  options?: { clearRunPin?: boolean },
+): void {
   // Late file/run reads from a departing slot must not overwrite the next view.
   if (!view.isConnected || !isSlotViewHashForSlot(view.slotId)) return;
   const fileForUrl = view._activeFile;
   const resourceForUrl = view._activeResourceId || requestedResourceFromHash();
-  const runForUrl = view._linkedRun?.id ?? requestedRunFromHash() ?? undefined;
+  const runForUrl = options?.clearRunPin
+    ? undefined
+    : (slotViewWorkspaceReadRunId(view) ?? requestedRunFromHash() ?? undefined);
+  const contextForUrl = options?.clearRunPin
+    ? undefined
+    : (contextId ?? getSlotViewHashParam('contextId') ?? undefined);
   // Internal state is the single source of truth. Earlier sync calls from
   // _refreshLinkedRun/_refreshRecipeRuns happen before connectedCallback
   // restores history state, so connectedCallback hydrates _historyOpen /
@@ -183,7 +206,7 @@ export function syncSlotViewUrlState(view: SlotViewUrlSyncTarget, contextId?: st
     activity: view._sidebarOpen && view._activity === 'info' ? 'info' : undefined,
     tab: view._sidebarOpen && view._activity === 'changes' ? 'diff' : undefined,
     runId: runForUrl,
-    contextId: contextId ?? getSlotViewHashParam('contextId') ?? undefined,
+    contextId: contextForUrl,
     sessionView: browserViewState.get(slotSessionField),
     file: fileForUrl,
     resource: view._resourcePanelOpen ? (resourceForUrl ?? '') : '',
@@ -202,6 +225,11 @@ export function syncSlotViewUrlState(view: SlotViewUrlSyncTarget, contextId?: st
   if (location.hash !== newHash) {
     navigateHash(newHash, 'replace');
   }
+}
+
+/** Remove URL run/context pins while preserving all other slot-view hash parameters. */
+export function clearSlotViewPinnedRunUrl(view: SlotViewUrlSyncTarget): void {
+  syncSlotViewUrlState(view, undefined, { clearRunPin: true });
 }
 
 /** Read ?file= from current hash and open it. */

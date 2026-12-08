@@ -129,11 +129,11 @@ for (const symlinked of [false, true]) {
       // Execute only the verified installer argv, never the following model launch.
       const tokens = parse(launch.command);
       const start = tokens.findIndex(
-        (token, index) => token === 'node' && tokens[index + 1] === '-e',
+        (token, index) => token === '-e' && index > 0 && typeof tokens[index + 1] === 'string',
       );
       assert.notEqual(start, -1);
       const args = [];
-      for (const token of tokens.slice(start + 1)) {
+      for (const token of tokens.slice(start)) {
         if (typeof token !== 'string') break;
         args.push(token);
       }

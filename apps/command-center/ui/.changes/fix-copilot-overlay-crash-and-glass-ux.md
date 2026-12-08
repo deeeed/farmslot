@@ -1,1 +1,0 @@
-- Style the Command Center Co-Pilot overlay as a floating translucent frosted-glass panel over a light dismissible scrim with transparent chat host background and `min-height: 0` viewport fit so the underlying screen remains visible and responsive at all viewport heights.

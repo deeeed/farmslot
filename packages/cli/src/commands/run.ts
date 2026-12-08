@@ -1545,7 +1545,7 @@ export function registerRunCommand(program: Command): void {
     )
     .option('--harness-profile <id>', 'Built-in harness profile id (e.g. pi-stock, pi-farmslot-v1)')
     .option('--model <name>', 'Model override')
-    .option('--transport <name>', 'Worker transport: tmux (default) or native')
+    .option('--transport <name>', 'Worker transport: tmux (default) or native (Farmslot Chat)')
     .option(
       '--scripted-scenario <name>',
       'Scripted scenario for runner=scripted (success, failure, timeout)',

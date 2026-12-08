@@ -1,1 +1,0 @@
-- Add shared `@farmslot/protocol/format`, `@farmslot/protocol/native-session-models/*`, `@farmslot/protocol/unified-diff`, `@farmslot/protocol/configuration-resources`, and `@farmslot/protocol/recipe` runner UI option helpers to deduplicate cross-app formatting, native session display/streaming/artifact/slash-command models, configuration reads, and unified diff parsing.

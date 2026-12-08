@@ -1,0 +1,183 @@
+import path from 'node:path';
+
+export interface ExternalFileDenylistOptions {
+  /** Home directory on the target execution node, used to expand `~` and match home-relative paths. */
+  homeDir?: string;
+}
+
+export interface ExternalFileDenylistResult {
+  blocked: boolean;
+  reason?: string;
+}
+
+const ALLOWED_ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
+const BLOCKED_SEGMENTS = new Set(['.git', '.ssh', '.gnupg', '.aws', '.kube', '.docker', '.azure']);
+const BLOCKED_EXACT_FILENAMES = new Set(['.netrc', '.npmrc', '.pypirc']);
+const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.jks', '.keystore'] as const;
+const BLOCKED_KEY_PREFIXES = ['id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa'] as const;
+const BLOCKED_HOME_SUBTREES: ReadonlyArray<{ parts: readonly string[]; label: string }> = [
+  { parts: ['.config', 'gh'], label: '~/.config/gh' },
+  { parts: ['.config', 'op'], label: '~/.config/op' },
+  { parts: ['.config', 'hub'], label: '~/.config/hub' },
+  { parts: ['library', 'keychains'], label: '~/Library/Keychains' },
+];
+const BLOCKED_ETC_FILES = new Set([
+  '/etc/shadow',
+  '/etc/shadow-',
+  '/etc/gshadow',
+  '/etc/gshadow-',
+  '/etc/master.passwd',
+  '/etc/sudoers',
+]);
+const BLOCKED_ETC_PREFIXES = ['/etc/sudoers.d/', '/etc/ssh/'] as const;
+
+/** Normalize an absolute or `~`-prefixed POSIX path; returns null if invalid or unexpandable. */
+export function normalizeExternalPath(rawPath: string, homeDir?: string): string | null {
+  if (typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return null;
+  let expanded = trimmed;
+  if (trimmed === '~' || trimmed.startsWith('~/')) {
+    const cleanHome = homeDir?.trim();
+    if (!cleanHome || !cleanHome.startsWith('/') || cleanHome.includes('\0')) return null;
+    const normalizedHome = path.posix.normalize(cleanHome).replace(/\/+$/, '') || '/';
+    expanded = trimmed === '~' ? normalizedHome : `${normalizedHome}/${trimmed.slice(2)}`;
+  }
+  if (!expanded.startsWith('/')) return null;
+  const normalized = path.posix.normalize(expanded);
+  return normalized.startsWith('/') ? normalized : null;
+}
+
+function stripPrivatePrefix(lowerPath: string): string {
+  return lowerPath.startsWith('/private/') ? lowerPath.slice('/private'.length) : lowerPath;
+}
+
+function matchesSubtree(
+  segments: readonly string[],
+  startIndex: number,
+  parts: readonly string[],
+): boolean {
+  if (segments.length < startIndex + parts.length) return false;
+  for (let i = 0; i < parts.length; i++) {
+    if (segments[startIndex + i] !== parts[i]) return false;
+  }
+  return true;
+}
+
+function checkHomeSubtrees(
+  lowerSegments: readonly string[],
+  homeDir?: string,
+): ExternalFileDenylistResult | null {
+  const candidateOffsets: number[] = [];
+  if (homeDir) {
+    const normalizedHome = normalizeExternalPath(homeDir);
+    if (normalizedHome) {
+      const homeParts = normalizedHome
+        .split('/')
+        .filter(Boolean)
+        .map((part) => part.toLowerCase());
+      if (homeParts.length > 0 && matchesSubtree(lowerSegments, 0, homeParts)) {
+        candidateOffsets.push(homeParts.length);
+      }
+    }
+  }
+  // Defense-in-depth for standard POSIX/macOS user homes even if homeDir differs or is omitted.
+  if ((lowerSegments[0] === 'users' || lowerSegments[0] === 'home') && lowerSegments.length >= 2) {
+    candidateOffsets.push(2);
+  } else if (lowerSegments[0] === 'root') {
+    candidateOffsets.push(1);
+  }
+  for (const offset of candidateOffsets) {
+    for (const subtree of BLOCKED_HOME_SUBTREES) {
+      if (matchesSubtree(lowerSegments, offset, subtree.parts)) {
+        return { blocked: true, reason: `sensitive directory ${subtree.label}` };
+      }
+    }
+  }
+  return null;
+}
+
+function checkSystemPaths(lowerNormalized: string): ExternalFileDenylistResult | null {
+  const canonical = stripPrivatePrefix(lowerNormalized);
+  if (BLOCKED_ETC_FILES.has(canonical)) {
+    return { blocked: true, reason: `sensitive system file ${canonical}` };
+  }
+  for (const prefix of BLOCKED_ETC_PREFIXES) {
+    if (canonical === prefix.slice(0, -1) || canonical.startsWith(prefix)) {
+      return { blocked: true, reason: `sensitive system directory ${prefix.slice(0, -1)}` };
+    }
+  }
+  return null;
+}
+
+function checkBasename(base: string): ExternalFileDenylistResult | null {
+  if (!base) return null;
+  if (BLOCKED_EXACT_FILENAMES.has(base)) {
+    return { blocked: true, reason: `sensitive credential file ${base}` };
+  }
+  if ((base === '.env' || base.startsWith('.env.')) && !ALLOWED_ENV_TEMPLATES.has(base)) {
+    return { blocked: true, reason: `environment secret file ${base}` };
+  }
+  for (const ext of BLOCKED_EXTENSIONS) {
+    if (base.endsWith(ext)) {
+      return { blocked: true, reason: `key or certificate file (*${ext})` };
+    }
+  }
+  for (const prefix of BLOCKED_KEY_PREFIXES) {
+    if (
+      base === prefix ||
+      base.startsWith(`${prefix}.`) ||
+      base.startsWith(`${prefix}_`) ||
+      base.startsWith(`${prefix}-`)
+    ) {
+      return { blocked: true, reason: `SSH key file (${prefix}*)` };
+    }
+  }
+  if (base.includes('credentials') || base.includes('secrets')) {
+    return { blocked: true, reason: `sensitive filename (${base})` };
+  }
+  return null;
+}
+
+/**
+ * Checks a single path against the external-file sensitive-path denylist.
+ * Callers MUST run this on both the lexical path and the realpath-resolved canonical path.
+ */
+export function checkExternalFileDenylist(
+  candidatePath: string,
+  options: ExternalFileDenylistOptions = {},
+): ExternalFileDenylistResult {
+  const normalized = normalizeExternalPath(candidatePath, options.homeDir);
+  if (!normalized) {
+    return { blocked: true, reason: 'invalid external file path' };
+  }
+  const lowerNormalized = normalized.toLowerCase();
+  const sysCheck = checkSystemPaths(lowerNormalized);
+  if (sysCheck) return sysCheck;
+
+  const lowerSegments = lowerNormalized.split('/').filter(Boolean);
+  for (const segment of lowerSegments) {
+    if (BLOCKED_SEGMENTS.has(segment)) {
+      return { blocked: true, reason: `sensitive directory ${segment}` };
+    }
+  }
+  const homeCheck = checkHomeSubtrees(lowerSegments, options.homeDir);
+  if (homeCheck) return homeCheck;
+
+  const base = lowerSegments.at(-1) ?? '';
+  const baseCheck = checkBasename(base);
+  if (baseCheck) return baseCheck;
+
+  return { blocked: false };
+}
+
+/** Checks both the lexical path and the realpath-resolved canonical path against the denylist. */
+export function checkExternalFilePathAndRealpath(
+  lexicalPath: string,
+  canonicalPath: string,
+  options: ExternalFileDenylistOptions = {},
+): ExternalFileDenylistResult {
+  const lexical = checkExternalFileDenylist(lexicalPath, options);
+  if (lexical.blocked) return lexical;
+  return checkExternalFileDenylist(canonicalPath, options);
+}

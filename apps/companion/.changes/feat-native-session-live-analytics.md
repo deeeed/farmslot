@@ -1,1 +1,0 @@
-- Upgrade Companion native conversation context pill and modal sheet to display live session cost, cache efficiency, token breakdown, compaction savings, and subagent analytics from `@farmslot/protocol` with zero native dependency changes.

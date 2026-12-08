@@ -133,7 +133,7 @@ export function classifyNativeSessionAttention(
     return {
       kind: 'needs-input',
       label: 'Failed',
-      detail: session.error || 'Native session failed',
+      detail: session.error || 'Chat session failed',
     };
   }
   if (session.state === 'running' || session.state === 'starting') {
@@ -153,7 +153,7 @@ export function classifyNativeSessionAttention(
     return {
       kind: 'working',
       label: liveness?.label ?? 'Running',
-      detail: liveness?.detail ?? `Native session ${session.state}`,
+      detail: liveness?.detail ?? `Chat session ${session.state}`,
     };
   }
   return { kind: 'idle', label: session.state };
@@ -290,12 +290,31 @@ export function classifyRunAttention(
   return { kind: 'idle', label: run.status };
 }
 
+const BARE_TMUX_SHELL_LABEL_RE = /^(?:zsh|bash|sh|fish) in tmux$/i;
+
+function isBareTmuxShellStatus(status: TmuxWorkerSummary['status']): boolean {
+  return (
+    status.source === 'tmux' &&
+    !status.requiresAttention &&
+    BARE_TMUX_SHELL_LABEL_RE.test(status.label.trim())
+  );
+}
+
 export function classifyTmuxWorkerAttention(
   worker: TmuxWorkerSummary | undefined,
 ): SessionAttentionStatus {
   if (!worker) return { kind: 'idle', label: 'Unavailable' };
   const { status } = worker;
-  if (status.requiresAttention && status.attentionReason !== 'stale-signal') {
+  if (status.attentionReason === 'observability-degraded') {
+    return { kind: 'stalled', label: 'Observability degraded', detail: status.label };
+  }
+  if (status.state === 'stale' || status.stale || status.attentionReason === 'stale-signal') {
+    return { kind: 'stalled', label: 'Stalled', detail: status.label };
+  }
+  if (status.attentionReason === 'idle') {
+    return { kind: 'idle', label: status.label };
+  }
+  if (status.requiresAttention) {
     return {
       kind: 'needs-input',
       label: status.attentionReason === 'waiting' ? 'Needs input' : 'Needs attention',
@@ -303,10 +322,10 @@ export function classifyTmuxWorkerAttention(
     };
   }
   if (status.state === 'waiting') {
+    if (isBareTmuxShellStatus(status)) {
+      return { kind: 'idle', label: status.label };
+    }
     return { kind: 'needs-input', label: 'Needs input', detail: status.label };
-  }
-  if (status.state === 'stale' || status.stale || status.attentionReason === 'stale-signal') {
-    return { kind: 'stalled', label: 'Stalled', detail: status.label };
   }
   if (status.state === 'active') {
     return { kind: 'working', label: status.label };

@@ -1,9 +1,9 @@
 import { html, nothing } from 'lit';
 
+import { Methods } from '@farmslot/protocol';
 import { checklistProgressView, slotSessionView } from '@farmslot/review-dispatch';
 
 import '../chat/native-session-view.js';
-import '../shared/hydrating-placeholder.js';
 
 import { gateway } from '../../gateway-client.js';
 import { getState } from '../../state.js';
@@ -29,6 +29,13 @@ import {
   requestedRunFromHash,
   slotSessionField,
 } from './slot-view-url-state.js';
+import {
+  renderSlotFilesSkeleton,
+  renderSlotViewSidebarSourceEmpty,
+  renderSlotViewSidebarWorkspaceAbsence,
+} from './slot-view-workspace-absence.js';
+
+export { renderSlotFilesSkeleton } from './slot-view-workspace-absence.js';
 
 export interface SlotViewBodyRenderContext {
   hasResources: boolean;
@@ -83,6 +90,10 @@ export function renderSlotViewAgentContexts(view: SlotView) {
 export function renderSlotViewSidebarFiles(view: SlotView) {
   if ((view._wsLoading || view._wsError) && !view._entries.length)
     return renderSlotFilesSkeleton(view._wsError, () => void view._reloadTree());
+  if (!view._entries.length) {
+    const absence = renderSlotViewSidebarWorkspaceAbsence(view, Methods.FS_LIST);
+    if (absence) return absence;
+  }
   return html`<file-tree
     .actionsDisabled=${view._isLive && !view._workspaceReads.ready}
     .entries=${view._entries}
@@ -100,13 +111,7 @@ export function renderSlotViewSidebarFiles(view: SlotView) {
 
 export function renderSlotViewSidebarSource(view: SlotView) {
   const git = view._git;
-  if (!git) {
-    return html`<div
-      style="padding: ${spacing.lg}; color: ${colors.textMuted}; font-size: ${fonts.sizeSm}"
-    >
-      No git data
-    </div>`;
-  }
+  if (!git || git.repository === false) return renderSlotViewSidebarSourceEmpty(view, git);
   return html`<git-changes
     .actionsDisabled=${view._isLive && !view._workspaceReads.ready}
     .changes=${git.changes}
@@ -916,18 +921,4 @@ export function renderSlotViewBody(view: SlotView, { hasResources }: SlotViewBod
       </div>
     </div>
   `;
-}
-
-export function renderSlotFilesSkeleton(error = '', retry?: () => void) {
-  return html`<farm-hydrating message="Workspace files" .error=${error} @retry=${retry}
-    ><div style="display:grid;gap:12px;min-height:340px">
-      <farm-skeleton width="45%"></farm-skeleton>${Array.from(
-        { length: 7 },
-        (_, index) =>
-          html`<div style=${`padding-left:${(index % 3) * 12}px`}>
-            <farm-skeleton kind="row" width="80%"></farm-skeleton>
-          </div>`,
-      )}
-    </div></farm-hydrating
-  >`;
 }

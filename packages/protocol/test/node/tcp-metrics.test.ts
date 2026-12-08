@@ -231,3 +231,72 @@ test('darwin collectTcpMetrics uses lsof fallback without falsely reporting ok o
   assert.equal(bothFailed.severity, 'unknown');
   if (bothFailed.severity === 'unknown') assert.match(bothFailed.error, /lsof denied/);
 });
+
+test('darwin collectTcpMetrics uses sysctl pcbcount upper bound when netstat is unreadable', async () => {
+  const lsofSample = [
+    'COMMAND     PID   USER   FD   TYPE DEVICE SIZE/OFF NODE NAME',
+    'node        101 deeeed   14u  IPv4 0x1    0t0      TCP 127.0.0.1:49200->127.0.0.1:7777 (ESTABLISHED)',
+    'node        101 deeeed   15u  IPv4 0x2    0t0      TCP 127.0.0.1:49201->127.0.0.1:7777 (TIME_WAIT)',
+  ].join('\n');
+
+  const makeRunner =
+    (range: string, pcbCount: string | Error) =>
+    async (command: string, args: readonly string[]) => {
+      if (command === '/usr/sbin/sysctl' && args.includes('net.inet.tcp.pcbcount')) {
+        if (pcbCount instanceof Error) throw pcbCount;
+        return pcbCount;
+      }
+      if (command === '/usr/sbin/sysctl') return range;
+      if (command === '/usr/sbin/netstat') return '';
+      if (command === '/bin/ps') return '101 node\n';
+      if (command === '/usr/sbin/lsof') return lsofSample;
+      throw new Error(`unexpected command: ${command}`);
+    };
+
+  // Low kernel PCB count guarantees ESTABLISHED + TIME_WAIT is below warning threshold -> ok.
+  const healthy = await collectTcpMetrics(
+    'darwin',
+    makeRunner('49152\n65535\n', '240\n'),
+    2_000_000,
+  );
+  assert.equal(healthy.severity, 'ok');
+  if (healthy.severity !== 'unknown') {
+    assert.equal(healthy.total, 240);
+    assert.equal(healthy.pcbCount, 240);
+    assert.equal(healthy.established, 1);
+    assert.equal(healthy.timeWait, 1);
+    assert.deepEqual(healthy.topProcesses, [{ pid: 101, command: 'node', connections: 2 }]);
+    assert.equal(
+      formatTcpSnapshotDetail(healthy),
+      '240 kernel TCP PCBs (1 ESTABLISHED + 1 TIME_WAIT observed via lsof), ephemeral range 16384; top owners: node pid 101: 2',
+    );
+  }
+
+  // Elevated kernel PCB count surfaces warning/critical even when lsof sees only a small subset.
+  const warning = await collectTcpMetrics('darwin', makeRunner('40000\n40009\n', '5\n'), 2_100_000);
+  assert.equal(warning.severity, 'warning');
+  if (warning.severity !== 'unknown') {
+    assert.equal(warning.total, 5);
+    assert.equal(warning.pcbCount, 5);
+  }
+
+  const critical = await collectTcpMetrics(
+    'darwin',
+    makeRunner('40000\n40009\n', '8\n'),
+    2_200_000,
+  );
+  assert.equal(critical.severity, 'critical');
+  if (critical.severity !== 'unknown') {
+    assert.equal(critical.total, 8);
+    assert.equal(critical.pcbCount, 8);
+  }
+
+  // Unreadable pcbcount fails closed to severity: 'unknown'.
+  const unreadable = await collectTcpMetrics(
+    'darwin',
+    makeRunner('49152\n65535\n', new Error('sysctl denied')),
+    2_300_000,
+  );
+  assert.equal(unreadable.severity, 'unknown');
+  if (unreadable.severity === 'unknown') assert.equal(unreadable.partial, true);
+});

@@ -3,15 +3,16 @@ import { html, nothing, type TemplateResult } from 'lit';
 import type { NativeSessionInfo } from '@farmslot/protocol';
 import { nativeSessionSupportsSteer } from '@farmslot/protocol/client-cache';
 import {
-  formatNativeQueuedAttachmentCount,
-  formatNativeQueuedTruncatedNotice,
-  NATIVE_QUEUED_LEGACY_HINT,
   type NativeQueuedFollowUp,
   resolveNativeQueuedFollowUps,
-  summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
 export { type NativeQueuedFollowUp, resolveNativeQueuedFollowUps };
+export {
+  type QueuedFollowUpEditState,
+  renderQueuedFollowUpsStrip,
+  type RenderQueuedFollowUpsStripOptions,
+} from './native-queued-controls-ui.js';
 
 export interface CommandCenterComposerAction {
   kind: 'send' | 'steer' | 'queue';
@@ -154,137 +155,6 @@ export function resolveCommandCenterComposerState(
     stopAction,
     showInterruptUnavailableNote: !interruptible,
   };
-}
-
-const QUEUED_ORIGIN_CHIP_STYLE =
-  'font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;border:1px solid rgba(255,255,255,0.16);color:#94a3b8;flex-shrink:0;';
-const QUEUED_ATTACHMENT_CHIP_STYLE =
-  'font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.08);color:#cbd5e1;flex-shrink:0;';
-const QUEUED_SUMMARY_STYLE =
-  'display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;min-width:0;';
-const QUEUED_BODY_STYLE =
-  'margin:6px 0 0;padding-top:6px;border-top:1px solid rgba(99,102,241,0.25);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow-y:auto;font-family:inherit;user-select:text;line-height:1.45;';
-const QUEUED_TRUNCATED_STYLE = 'margin-top:4px;font-size:11px;opacity:0.75;';
-
-function renderQueuedActionButtons(
-  item: NativeQueuedFollowUp,
-  disabled: boolean,
-  onCancel: (item: NativeQueuedFollowUp) => void,
-  onSteer: ((item: NativeQueuedFollowUp) => void) | undefined,
-): TemplateResult {
-  return html`${item.steerable && onSteer
-    ? html`<button
-        type="button"
-        class="queued-steer"
-        data-testid="native-queued-steer"
-        title="Interrupts the current turn and sends this message"
-        ?disabled=${disabled}
-        @click=${() => onSteer(item)}
-      >
-        Steer
-      </button>`
-    : nothing}${item.cancelable
-    ? html`<button
-        type="button"
-        class="queued-cancel"
-        data-testid="native-queued-edit"
-        ?disabled=${disabled}
-        @click=${() => onCancel(item)}
-      >
-        ${item.editable ? 'Edit' : 'Cancel'}
-      </button>`
-    : nothing}`;
-}
-
-function renderQueuedFollowUpItem(
-  item: NativeQueuedFollowUp,
-  disabled: boolean,
-  onCancel: (item: NativeQueuedFollowUp) => void,
-  onSteer?: (item: NativeQueuedFollowUp) => void,
-): TemplateResult {
-  const preview = summarizeNativeQueuedFollowUp(item);
-  const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
-  const hasFullText = Boolean(item.text?.trim());
-  const originChip = !item.isLocal
-    ? html`<span
-        class="queued-origin"
-        data-testid="native-queued-origin"
-        style=${QUEUED_ORIGIN_CHIP_STYLE}
-        >Other client</span
-      >`
-    : nothing;
-
-  if (hasFullText) {
-    return html`<div
-      class="queued-item"
-      data-testid="native-queued-item"
-      style="align-items:flex-start;"
-    >
-      <details
-        class="queued-details"
-        data-testid="native-queued-details"
-        style="flex:1;min-width:0;"
-      >
-        <summary style=${QUEUED_SUMMARY_STYLE} title="Click to inspect full queued prompt">
-          <span class="queued-badge">Queued</span>
-          ${originChip}
-          <span class="queued-preview">${preview}</span>
-          ${attachmentPill
-            ? html`<span
-                class="queued-attachments"
-                data-testid="native-queued-attachments"
-                style=${QUEUED_ATTACHMENT_CHIP_STYLE}
-                >${attachmentPill}</span
-              >`
-            : nothing}
-          <span class="queued-meta">${item.deliveryLabel}</span>
-        </summary>
-        <pre class="queued-body" data-testid="native-queued-full-text" style=${QUEUED_BODY_STYLE}>
-${item.text}</pre
-        >
-        ${item.textTruncated
-          ? html`<div
-              class="queued-truncated"
-              data-testid="native-queued-truncated"
-              style=${QUEUED_TRUNCATED_STYLE}
-            >
-              ${formatNativeQueuedTruncatedNotice()}
-            </div>`
-          : nothing}
-      </details>
-      ${renderQueuedActionButtons(item, disabled, onCancel, onSteer)}
-    </div>`;
-  }
-
-  return html`<div class="queued-item" data-testid="native-queued-item">
-    <span class="queued-badge">Queued</span>
-    ${!item.isLocal && item.attachmentCount > 0 ? originChip : nothing}
-    <span
-      class="queued-preview"
-      title=${!item.isLocal && item.attachmentCount === 0 ? NATIVE_QUEUED_LEGACY_HINT : nothing}
-      >${preview}</span
-    >
-    <span class="queued-meta">${item.deliveryLabel}</span>
-    ${renderQueuedActionButtons(item, disabled, onCancel, onSteer)}
-  </div>`;
-}
-
-export function renderQueuedFollowUpsStrip(options: {
-  items: readonly NativeQueuedFollowUp[];
-  disabled: boolean;
-  onCancel: (item: NativeQueuedFollowUp) => void;
-  onSteer?: (item: NativeQueuedFollowUp) => void;
-}): TemplateResult | typeof nothing {
-  const { items, disabled, onCancel, onSteer } = options;
-  if (!items.length) return nothing;
-  return html`<div
-    class="queued-strip"
-    role="status"
-    aria-live="polite"
-    data-testid="native-queued-strip"
-  >
-    ${items.map((item) => renderQueuedFollowUpItem(item, disabled, onCancel, onSteer))}
-  </div>`;
 }
 
 export function renderComposerActionButton(

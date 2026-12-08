@@ -38,7 +38,7 @@ export function QuickAsksSettingsSection({
         title="Quick Asks"
         footer={
           storageError ??
-          'Customize one-tap contextual prompts across Co-Pilot, Native Sessions, and Terminal Workers.'
+          'Customize one-tap contextual prompts across Co-Pilot, Farmslot Chat, and Terminal Workers.'
         }
       >
         <SettingsActionRow

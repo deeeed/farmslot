@@ -5,8 +5,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-import { type FSWatcher, watch } from 'chokidar';
-
 import {
   type AgentContext,
   type AgentRole,
@@ -41,6 +39,7 @@ import {
 } from '../resources/node-file-observations.js';
 import { publishProgressResources } from '../resources/run-changes.js';
 import { getRun, listRuns } from '../runs/store.js';
+import { type FSWatcher, watchGatewayPath as watch } from '../utils/chokidar-options.js';
 
 import { ACCEPTANCE_STATUS_FILENAME, acceptanceStatusPathFor } from './acceptance-status.js';
 import { hashChecklistCheckboxes } from './checklist-hash.js';

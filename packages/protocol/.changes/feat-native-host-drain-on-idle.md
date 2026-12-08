@@ -1,0 +1,1 @@
+- Add optional `hostUpdatePending` field to `NativeSessionInfo` and `NativeSessionExecutionNode` so UIs can surface pending native host runtime refreshes without breaking older clients.

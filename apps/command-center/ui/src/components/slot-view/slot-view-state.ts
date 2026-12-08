@@ -37,6 +37,7 @@ import {
 } from '../workspace/recipe-runner-options-model.js';
 import { WorkspaceReads } from '../workspace/workspace-reads.js';
 
+import { slotViewWorkspaceReadRunId } from './slot-view-linked-run-model.js';
 import { type CheckResult, type EditorId, type GitData, type OpenFile } from './slot-view-model.js';
 import type { SlotViewRecipeEvidenceResult } from './slot-view-recipe-helpers.js';
 import type { SlotViewResizeType } from './slot-view-resize-effects.js';
@@ -192,6 +193,7 @@ export abstract class SlotViewState extends LitElement {
   @state() _revealLine = 0;
   @state() _showInlineComments = false;
   @state() _linkedRun: Run | null = null;
+  @state() _unpinnedWorkspaceRunId: string | null = null;
   @state() _linkedRunCurrent = false;
   @state() _linkedRunReadError = '';
   @state() _runCommandError = '';
@@ -319,7 +321,7 @@ export abstract class SlotViewState extends LitElement {
       const branchError = this._workspaceReads?.errorFor(Methods.GIT_BRANCH_DIFF);
       if (branchError && !this._branchDiffLoading) this._branchDiffError = branchError;
     },
-    () => this._linkedRun?.id,
+    () => slotViewWorkspaceReadRunId(this),
     () => {
       this._liveEntries = [];
       this._pinnedEntries = [];

@@ -7,6 +7,7 @@ import {
   hashRoute,
   hashSearch,
   navigateHash,
+  navigationHash,
   parseHashRoute,
   prepareNavigationLink,
   readViewChoice,
@@ -106,4 +107,47 @@ test('context-configured view choices round-trip, omit defaults and preserve unr
   assert.equal(readViewChoice(context, closed), 'closed');
   assert.equal(readViewChoice(context, '#runs?slowest=open'), 'closed');
   assert.equal(viewChoiceHash(context, 'open', '#runs?tab=history'), '#runs?tab=history');
+});
+
+test('navigationHash carries global projects and machines filters across routes unless overridden', () => {
+  assert.equal(
+    navigationHash('#runs', '#fleet?projects=alpha&machines=box1'),
+    '#runs?projects=alpha&machines=box1',
+  );
+  assert.equal(
+    navigationHash('#runs?runsTab=all', '#fleet?projects=alpha&machines=box1&panels=sidebar'),
+    '#runs?runsTab=all&panels=sidebar&projects=alpha&machines=box1',
+  );
+  // Explicit destination filter wins while unspecified global filter is still inherited.
+  assert.equal(
+    navigationHash('#runs?projects=beta', '#fleet?projects=alpha&machines=box1'),
+    '#runs?projects=beta&machines=box1',
+  );
+  // Explicit empty filter parameter is respected and never overwritten by source.
+  assert.equal(
+    navigationHash('#runs?projects=&machines=', '#fleet?projects=alpha&machines=box1'),
+    '#runs?projects=&machines=',
+  );
+  // Authoritative filter writers can opt out of inheriting global filters when clearing.
+  assert.equal(
+    navigationHash('#fleet', '#fleet?projects=alpha&machines=box1&panels=sidebar', {
+      inheritGlobalFilters: false,
+    }),
+    '#fleet?panels=sidebar',
+  );
+});
+
+test('prepareNavigationLink carries global filters and supports destination overrides without mutating sourceHref', () => {
+  const currentUrl = 'http://localhost:5175/#fleet?projects=alpha&machines=box1&panels=sidebar';
+  const nav = prepareNavigationLink('#runs', undefined, currentUrl);
+  assert.ok(nav);
+  assert.equal(nav.sourceHref, '#runs');
+  assert.equal(new URL(nav.appliedHref).hash, '#runs?panels=sidebar&projects=alpha&machines=box1');
+  const restored = prepareNavigationLink(nav.appliedHref, nav, currentUrl, '#runs?runsTab=all');
+  assert.ok(restored);
+  assert.equal(restored.sourceHref, '#runs');
+  assert.equal(
+    new URL(restored.appliedHref).hash,
+    '#runs?runsTab=all&panels=sidebar&projects=alpha&machines=box1',
+  );
 });

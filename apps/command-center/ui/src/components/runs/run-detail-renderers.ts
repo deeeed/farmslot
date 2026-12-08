@@ -20,6 +20,7 @@ import {
   modelsMatch,
   normalizeRunTags,
   observedReviewSessionContinuity,
+  type PriorFamilyProof,
   type PRStatus,
   resolveRunSlotId,
   reviewChainForRun,
@@ -50,6 +51,7 @@ import { formatUsageCost } from '../../utils/review-gate-display.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { viewDetails } from '../../utils/view-state.js';
 import type { AcceptanceEvidenceOpen } from '../progress-tracker/acceptance-panel.js';
+import type { PriorFamilyProofReplayOptions } from '../progress-tracker/acceptance-panel-helpers.js';
 import type {
   ArtifactBrowserItem,
   ArtifactBrowserView,
@@ -124,20 +126,15 @@ export interface RunDetailViewContext {
   /** The viewed session's spend so far (task.progress `liveSpend`). */
   liveSpend: TaskLiveSpend | null;
   taskProgressNotice?: ProgressReadNotice;
-  /** The run's acceptance ledger (ADR-060), rendered beside the pipeline progress. */
   evidenceModel?: EvidenceReviewModel | null;
   acceptanceStatus: AcceptanceStatusLedger | null;
-  /** Registered criteria from the task dir, including any still without a verdict. */
   acceptanceCriteria: AcceptanceCriterionRef[] | null;
-  /** Why the ledger could not be read, when it could not. */
   acceptanceStatusError: string | null;
-  /** Hold the collapsed criteria row from write-task until the task's first read settles. */
   acceptanceRowHeld: boolean;
-  /** Manifest-linked criteria when the run has no ledger; never a verdict. */
   acceptanceEvidenceLinks: AcceptanceEvidenceLink[] | null;
-  /** Why the evidence manifest behind that fallback could not be read. */
   acceptanceEvidenceLinksError: string | null;
-  /** Link builder for a task-dir relative evidence path in the ledger panel. */
+  priorFamilyProof?: PriorFamilyProof | null;
+  replayPriorRecipe?: PriorFamilyProofReplayOptions;
   acceptanceEvidenceHref: (evidencePath: string) => string;
   /** Opens a clicked acceptance evidence file in the evidence lightbox. */
   openRecipeProof?: (traceIndex: number) => void;
@@ -632,12 +629,7 @@ export function renderReviewChain(run: Run): unknown {
 export function renderRunDetailView(ctx: RunDetailViewContext) {
   const backToRuns = ctx.embedded
     ? nothing
-    : html`<div
-        class="back"
-        @click=${() => {
-          navigateHash(runInventoryHashFromDetail());
-        }}
-      >
+    : html`<div class="back" @click=${() => navigateHash(runInventoryHashFromDetail())}>
         &lt; Back to runs
       </div>`;
   if (!ctx.run) {
@@ -1148,6 +1140,8 @@ export function renderRunDetailView(ctx: RunDetailViewContext) {
         .acceptanceRowHeld=${ctx.acceptanceRowHeld}
         .acceptanceEvidenceLinks=${ctx.acceptanceEvidenceLinks}
         .acceptanceEvidenceLinksError=${ctx.acceptanceEvidenceLinksError}
+        .priorFamilyProof=${ctx.priorFamilyProof}
+        .replayPriorRecipe=${ctx.replayPriorRecipe}
         .acceptanceEvidenceHref=${ctx.acceptanceEvidenceHref}
         .acceptanceEvidenceOpen=${ctx.acceptanceEvidenceOpen}
         .selectedStepName=${ctx.selectedStep?.name}

@@ -1,1 +1,0 @@
-- Add collapsible pinned "Started with" opening prompt banner at the top of evicted native session timelines, backwards-compatible lazy opening-prompt resolution for older gateways, and an optional "Instructions" disclosure pill in the session identity bar when instruction sources or a system prompt are present.

@@ -51,7 +51,6 @@ import {
   readReviewWorkspaceProgress,
   reviewWorkspaceProgressLocation,
 } from '../review-workspaces/task.js';
-import { inheritedAcceptanceView } from '../run-completion/inherited-acceptance-view.js';
 import { loadProjectVarsOrNull } from '../run-engine/project-vars.js';
 import { getRun, listRuns } from '../runs/store.js';
 import {
@@ -81,9 +80,7 @@ import { generateTaskSchema } from '../tasks/writer.js';
 
 // The watcher imports this module, and the acceptance source pulls in the run-engine graph.
 const loadWatcher = lazyImport(() => import('../tasks/watcher.js'));
-const loadInheritedAcceptance = lazyImport(
-  () => import('../run-completion/inherited-acceptance.js'),
-);
+const loadPriorFamilyProof = lazyImport(() => import('../run-completion/prior-family-proof.js'));
 
 export interface TaskProgressReadOptions {
   /** Set only by the shared observed-read dispatch, never by domain params. */
@@ -726,26 +723,15 @@ async function attachAcceptanceStatus(
       run.ticketData?.acceptanceCriteria ?? [],
       run.acceptanceRegistration,
     );
-    if (run.parentRunId) {
-      try {
-        const { readInheritedAcceptanceSource } = await loadInheritedAcceptance();
-        const inherited = await readInheritedAcceptanceSource(run);
-        if (inherited) read.ledger = inheritedAcceptanceView(inherited, read.ledger);
-      } catch (error) {
-        // This display read must preserve ordinary progress. No inherited
-        // verdict is added, and completion still performs full qualification.
-        read.error = [
-          read.error,
-          `Inherited acceptance: ${error instanceof Error ? error.message : String(error)}`,
-        ]
-          .filter(Boolean)
-          .join('\n');
-      }
-    }
   }
+  const priorFamilyProof =
+    run && (run.parentRunId || run.flowType === 'pr-complete') && read.criteria.length > 0
+      ? await (await loadPriorFamilyProof()).enrichAcceptanceDisplayWithFamilyProof(run, read)
+      : undefined;
   if (read.criteria.length > 0) result.acceptanceCriteria = read.criteria;
   if (read.ledger) result.acceptanceStatus = read.ledger;
   if (read.error) result.acceptanceStatusError = read.error;
+  if (priorFamilyProof) result.priorFamilyProof = priorFamilyProof;
   // Explicitly retained historical links remain separate from verdicts. Current
   // readers never derive new acceptance relationships from manifest covers.
   if (read.source) result.acceptanceSource = read.source;

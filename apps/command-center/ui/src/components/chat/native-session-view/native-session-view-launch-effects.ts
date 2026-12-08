@@ -142,6 +142,22 @@ export async function toggleFullscreen(host: NativeSessionViewState): Promise<vo
   }
 }
 
+function resolveExternalClickPath(rawPath: string, cwd: string): string | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) return null;
+  if (isAbsolutePath(trimmed) || trimmed.startsWith('~/')) return trimmed;
+  if (trimmed.split('/').includes('..') && isAbsolutePath(cwd)) {
+    const stack = cwd.replace(/\\/g, '/').split('/').filter(Boolean);
+    for (const part of trimmed.replace(/\\/g, '/').split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') stack.pop();
+      else stack.push(part);
+    }
+    return stack.length > 0 ? `/${stack.join('/')}` : null;
+  }
+  return null;
+}
+
 export function handleOpenFile(
   host: NativeSessionViewState,
   event: CustomEvent<ChatOpenFileDetail>,
@@ -155,7 +171,18 @@ export function handleOpenFile(
       ? workspaceRelativeFilePath(splitFilePathPosition(resolvePathLinkTarget(path, cwd)).path, cwd)
       : path.replace(/^(?:\.\/)+/, '');
   if (!relative || relative === '.' || relative.split('/').includes('..')) {
-    host.error = `${path} is outside this conversation's workspace (${cwd}).`;
+    const externalTarget = resolveExternalClickPath(path, cwd);
+    if (!externalTarget) {
+      host.error = `${path} is outside this conversation's workspace (${cwd}).`;
+      return;
+    }
+    host.error = '';
+    host.workspace = true;
+    void host.updateComplete.then(() =>
+      host.renderRoot
+        .querySelector('native-workspace')
+        ?.openExternalPath(externalTarget, line ?? 0),
+    );
     return;
   }
   host.workspace = true;

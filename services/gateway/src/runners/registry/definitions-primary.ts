@@ -183,7 +183,8 @@ export const CODEX_RUNNER_DEFINITION: RunnerDefinition = {
   ownSandboxTiers: ['sandboxed', 'full-auto'],
   defaultSafetyTier: 'sandboxed',
   defaultModel: DEFAULT_CODEX_MODEL,
-  acceptsEffort: (model, effort) => codexReasoningEfforts(model).some((value) => value === effort),
+  acceptsEffort: (model, effort) =>
+    codexReasoningEfforts(model).some((value) => value === effort.trim().toLowerCase()),
   acceptsModel: (model) => model === 'unknown' || !CLAUDE_MODEL_PREFIXES.test(model),
   observabilityScope: 'event-driven',
   observabilityHeartbeatMs: 5000,

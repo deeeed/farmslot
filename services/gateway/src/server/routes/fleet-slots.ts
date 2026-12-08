@@ -13,6 +13,7 @@ import {
   type SlotAutoRefreshParams,
   type SlotCaptureScreenshotParams,
   type SlotCheckParams,
+  type SlotClaimManualParams,
   type SlotCleanupParams,
   type SlotFixtureRefreshParams,
   type SlotMonitorParams,
@@ -20,6 +21,7 @@ import {
   type SlotPrepareStatusParams,
   type SlotRecycleParams,
   type SlotRefreshParams,
+  type SlotReleaseManualParams,
   type SlotReleaseParams,
   type SlotReopenParams,
   type SlotShowParams,
@@ -48,6 +50,7 @@ import {
   slotAutoRefresh,
   slotCaptureScreenshot,
   slotCheck,
+  slotClaimManual,
   slotFixtureRefresh,
   slotMonitor,
   slotOpenEditor,
@@ -56,6 +59,7 @@ import {
   slotRecycle,
   slotRefresh,
   slotRelease,
+  slotReleaseManual,
   slotReopen,
   slotShow,
   slotSoftRefresh,
@@ -64,6 +68,7 @@ import { slotParked } from '../../methods/slot/parked.js';
 import { slotActionList, slotActionRun } from '../../methods/slot-actions.js';
 import { taskProgress } from '../../methods/task.js';
 import { upstreamObservers } from '../../resources/upstream-observers.js';
+import { authorizeGatewayMethod } from '../../security/authorization.js';
 
 import type { DomainRouteTable } from './types.js';
 
@@ -105,6 +110,18 @@ export const fleetSlotsRoutes: DomainRouteTable = {
   [Methods.SLOT_CHECK]: (p, { emit }) => slotCheck(p as SlotCheckParams, emit),
   [Methods.SLOT_PREPARE]: (p, { emit }) => slotPrepare(p as SlotPrepareParams, emit),
   [Methods.SLOT_RELEASE]: (p, { emit }) => slotRelease(p as SlotReleaseParams, emit),
+  [Methods.SLOT_CLAIM_MANUAL]: (p, { authRuntime, state, emit }) =>
+    slotClaimManual(
+      p as SlotClaimManualParams,
+      authorizeGatewayMethod(authRuntime, state, Methods.SLOT_CLAIM_MANUAL),
+      emit,
+    ),
+  [Methods.SLOT_RELEASE_MANUAL]: (p, { authRuntime, state, emit }) =>
+    slotReleaseManual(
+      p as SlotReleaseManualParams,
+      authorizeGatewayMethod(authRuntime, state, Methods.SLOT_RELEASE_MANUAL),
+      emit,
+    ),
   [Methods.SLOT_PARKED]: (p, { emit }) => slotParked(p, emit),
   [Methods.SLOT_RECYCLE]: (p, { emit }) => slotRecycle(p as SlotRecycleParams, emit),
   [Methods.SLOT_REFRESH]: (p, { emit }) => slotRefresh(p as SlotRefreshParams, emit),

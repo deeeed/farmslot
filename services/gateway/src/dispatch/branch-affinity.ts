@@ -50,6 +50,7 @@ function matchesAffinitySlot(
   if (
     slot.project !== project ||
     slot.missingFromPool ||
+    Boolean(slot.manualReservation) ||
     (allow && !allow.has(slot.slot)) ||
     slot.lifecycle !== 'held' ||
     slot.agent === 'working'

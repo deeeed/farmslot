@@ -1,1 +1,0 @@
-- Add direct Open / Go action to `ClipBanner` and explicit Open / Open in app + Copy actions on `ClipboardScreen` link cards, with safe in-app routing for allowlisted Farmslot deep links (including Command Center `#slot` / `#run` hash links and pre-filled Co-Pilot draft handoffs without auto-sending).

@@ -1,7 +1,6 @@
 import type { WorkGraphProjection } from '@farmslot/protocol';
 
 import {
-  resolveSelectedRowId,
   sortInventoryRows,
   type WorkInventorySortDirection,
 } from '../shared/work-inventory-table.js';
@@ -24,6 +23,47 @@ export interface WorkGraphInventoryStats {
   active: number;
   blocked: number;
   progress: number;
+}
+
+const AUTO_OPEN_STATUS_RANK: Record<string, number> = {
+  active: 0,
+  running: 0,
+  waiting: 0,
+  'needs-attention': 0,
+  planning: 1,
+  paused: 1,
+  failed: 2,
+  done: 3,
+  completed: 3,
+  archived: 4,
+};
+
+export function workGraphAutoOpenRank(status: string): number {
+  return AUTO_OPEN_STATUS_RANK[status] ?? 5;
+}
+
+/**
+ * Order graphs for direct-canvas auto-open and the inline switcher:
+ * live graphs (`active`/`running`/`waiting`/`needs-attention`) first, then
+ * `planning`/`paused`, then `failed`, then `done`/`completed`/`archived`,
+ * breaking ties by most recently updated timestamp (then id).
+ */
+export function orderWorkGraphsForAutoOpen(
+  graphs: readonly WorkGraphProjection[],
+): WorkGraphProjection[] {
+  return [...graphs].sort((a, b) => {
+    const rankDiff = workGraphAutoOpenRank(a.graph.status) - workGraphAutoOpenRank(b.graph.status);
+    if (rankDiff !== 0) return rankDiff;
+    const updatedDiff = b.graph.updatedAt.localeCompare(a.graph.updatedAt);
+    if (updatedDiff !== 0) return updatedDiff;
+    return a.graph.id.localeCompare(b.graph.id);
+  });
+}
+
+export function pickBestActiveWorkGraph(
+  graphs: readonly WorkGraphProjection[],
+): WorkGraphProjection | null {
+  return orderWorkGraphsForAutoOpen(graphs)[0] ?? null;
 }
 
 export function workGraphInventoryStats(graph: WorkGraphProjection): WorkGraphInventoryStats {
@@ -86,18 +126,33 @@ export function sortWorkGraphInventory(
   );
 }
 
+function isGraphProjectionList(
+  items: readonly WorkGraphProjection[] | readonly string[],
+): items is readonly WorkGraphProjection[] {
+  return items.length > 0 && typeof items[0] !== 'string';
+}
+
 /**
- * Resolve selected graph id. A single remaining graph auto-selects, but callers
- * must still render the inventory/back affordance (see inventoryRetainsListAffordance).
+ * Resolve selected graph id directly onto the best active graph whenever at
+ * least one graph is available (no mandatory inventory-first click). Callers
+ * still provide an explicit `All plans (N)` toggle to browse the full table.
  */
 export function resolveWorkGraphSelection(
-  graphIds: readonly string[],
+  graphsOrIds: readonly WorkGraphProjection[] | readonly string[],
   selectedId: string,
 ): { selectedId: string; autoSelected: boolean } {
-  const next = resolveSelectedRowId(graphIds, selectedId, { autoSelectSingle: true });
-  // Single remaining graph is always auto-selected for list/back affordance.
-  const autoSelected = graphIds.length === 1 && next === graphIds[0];
-  return { selectedId: next, autoSelected };
+  if (graphsOrIds.length === 0) return { selectedId: '', autoSelected: false };
+  if (isGraphProjectionList(graphsOrIds)) {
+    if (selectedId && graphsOrIds.some((graph) => graph.graph.id === selectedId)) {
+      return { selectedId, autoSelected: false };
+    }
+    const best = pickBestActiveWorkGraph(graphsOrIds);
+    return { selectedId: best?.graph.id ?? '', autoSelected: Boolean(best) };
+  }
+  if (selectedId && graphsOrIds.includes(selectedId)) {
+    return { selectedId, autoSelected: false };
+  }
+  return { selectedId: graphsOrIds[0] ?? '', autoSelected: true };
 }
 
 export function defaultWorkGraphSortDirection(key: WorkGraphSortKey): WorkGraphSortDirection {
@@ -112,14 +167,16 @@ export function defaultWorkGraphSortDirection(key: WorkGraphSortKey): WorkGraphS
  * while the canvas shows a different resolved graph.
  */
 export function resolveWorkGraphHashSelection(options: {
-  filteredGraphIds: readonly string[];
+  filteredGraphIds?: readonly string[];
+  filteredGraphs?: readonly WorkGraphProjection[];
   rawGraphId: string;
   rawNodeId?: string;
   nodeExists?: (graphId: string, nodeId: string) => boolean;
 }): { selectedGraphId: string; selectedNodeKey: string; changed: boolean } {
+  const candidates = options.filteredGraphs ?? options.filteredGraphIds ?? [];
   // While graphs are still hydrating, keep the raw URL selection intact so a
   // microtask rewrite cannot delete deep-link params before data arrives.
-  if (options.filteredGraphIds.length === 0) {
+  if (candidates.length === 0) {
     const rawNodeId = options.rawNodeId?.trim() ?? '';
     return {
       selectedGraphId: options.rawGraphId,
@@ -127,10 +184,7 @@ export function resolveWorkGraphHashSelection(options: {
       changed: false,
     };
   }
-  const { selectedId, autoSelected } = resolveWorkGraphSelection(
-    options.filteredGraphIds,
-    options.rawGraphId,
-  );
+  const { selectedId, autoSelected } = resolveWorkGraphSelection(candidates, options.rawGraphId);
   let selectedNodeKey = '';
   const rawNodeId = options.rawNodeId?.trim() ?? '';
   if (selectedId && rawNodeId) {
@@ -142,8 +196,6 @@ export function resolveWorkGraphHashSelection(options: {
   const changed =
     selectedId !== options.rawGraphId ||
     Boolean(rawNodeId && !selectedNodeKey) ||
-    // Auto-selected single graph still counts as a resolution change when the
-    // raw URL had no graph id.
     (autoSelected && !options.rawGraphId && Boolean(selectedId));
   return { selectedGraphId: selectedId, selectedNodeKey, changed };
 }

@@ -8,8 +8,78 @@ import {
 } from '@farmslot/protocol';
 import {
   formatContextBreakdownLine,
+  formatContextTokens,
   type NativeContextFillMetrics,
+  type NativeHistoryWindowSummary,
 } from '@farmslot/protocol/client-cache';
+
+function formatInspectorCompactionTimestamp(iso: string | undefined): string | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return undefined;
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatInspectorCompactionValue(
+  analytics: NativeSessionAnalytics | null | undefined,
+): string {
+  const count = analytics?.compactionCount ?? 0;
+  if (count <= 0) return '0';
+  const parts = [String(count)];
+  const reclaimed = analytics?.compactionTokensReclaimed ?? analytics?.totalTokensReclaimed ?? 0;
+  if (reclaimed > 0) {
+    parts.push(`${formatContextTokens(reclaimed)} reclaimed`);
+  }
+  const latestAt = formatInspectorCompactionTimestamp(analytics?.latestCompaction?.at);
+  if (latestAt) parts.push(`last ${latestAt}`);
+  return parts.join(' · ');
+}
+
+function formatInspectorHistoryValue(historyWindow: NativeHistoryWindowSummary): string {
+  if (historyWindow.windowed && historyWindow.earliestLoadedSequence !== undefined) {
+    return `showing from #${historyWindow.earliestLoadedSequence} of ${historyWindow.totalEvents}`;
+  }
+  return 'full history loaded';
+}
+
+function renderLifetimeStatsSection(
+  analytics: NativeSessionAnalytics | null | undefined,
+  historyWindow: NativeHistoryWindowSummary | null | undefined,
+): TemplateResult | typeof nothing {
+  if (!analytics && !historyWindow) return nothing;
+  const totalTurns = analytics?.totalTurns ?? 0;
+  const userMessages = analytics?.totalUserMessages ?? 0;
+  const assistantMessages = analytics?.totalAssistantMessages ?? 0;
+  return html`<div class="analytics-section" data-testid="native-analytics-lifetime">
+    <div class="analytics-section-heading">Lifetime lane stats</div>
+    <dl class="analytics-lifetime-grid">
+      <div class="analytics-lifetime-row">
+        <dt>Total turns</dt>
+        <dd data-testid="native-inspector-total-turns">${totalTurns}</dd>
+      </div>
+      <div class="analytics-lifetime-row">
+        <dt>Total compactions</dt>
+        <dd data-testid="native-inspector-total-compactions">
+          ${formatInspectorCompactionValue(analytics)}
+        </dd>
+      </div>
+      <div class="analytics-lifetime-row">
+        <dt>Messages</dt>
+        <dd data-testid="native-inspector-messages">
+          ${`${userMessages} user · ${assistantMessages} assistant`}
+        </dd>
+      </div>
+      ${historyWindow
+        ? html`<div class="analytics-lifetime-row">
+            <dt>History loaded</dt>
+            <dd data-testid="native-inspector-history">
+              ${formatInspectorHistoryValue(historyWindow)}
+            </dd>
+          </div>`
+        : nothing}
+    </dl>
+  </div>`;
+}
 
 function renderAnalyticsSections(analytics: NativeSessionAnalytics): TemplateResult {
   const view = formatNativeSessionAnalyticsDisplay(analytics);
@@ -82,11 +152,28 @@ function renderAnalyticsSections(analytics: NativeSessionAnalytics): TemplateRes
 export function renderContextFillPill(options: {
   metrics: NativeContextFillMetrics | null | undefined;
   analytics?: NativeSessionAnalytics | null;
+  historyWindow?: NativeHistoryWindowSummary | null;
   open: boolean;
   onToggle: () => void;
 }): TemplateResult | typeof nothing {
-  const { metrics, analytics, open, onToggle } = options;
-  const label = formatSessionAnalyticsPillLabel(metrics, analytics);
+  const { metrics, analytics, historyWindow, open, onToggle } = options;
+  const baseLabel = formatSessionAnalyticsPillLabel(metrics, analytics);
+  const hasInspectorStats =
+    Boolean(
+      analytics &&
+      (analytics.totalTurns > 0 ||
+        analytics.compactionCount > 0 ||
+        analytics.totalUserMessages > 0 ||
+        analytics.totalAssistantMessages > 0),
+    ) || Boolean(historyWindow?.windowed);
+  // Keep main header chrome clean: never put raw turn/compaction counters in the top bar when
+  // no context fill or token/cost telemetry exists yet — show a compact on-demand inspector button.
+  const hasPrimaryTelemetry = Boolean(
+    metrics ||
+    (analytics &&
+      (analytics.totalTokens > 0 || analytics.compactCostLabel || analytics.compactSubagentLabel)),
+  );
+  const label = hasPrimaryTelemetry ? baseLabel : hasInspectorStats ? 'Stats' : undefined;
   if (!label) return nothing;
   const tone = metrics?.tone ?? 'ok';
   const summary = [
@@ -102,8 +189,8 @@ export function renderContextFillPill(options: {
     data-testid="native-context-meter-toggle"
     aria-expanded=${open ? 'true' : 'false'}
     aria-haspopup="dialog"
-    aria-label=${`${summary || label}. Click for session analytics and context actions.`}
-    title=${summary || label}
+    aria-label=${`${summary || 'Session inspector'}. Click for session analytics and context actions.`}
+    title=${summary || 'Session inspector'}
     @click=${onToggle}
   >
     ${metrics
@@ -119,6 +206,7 @@ export function renderContextFillPopover(options: {
   open: boolean;
   metrics: NativeContextFillMetrics | null | undefined;
   analytics?: NativeSessionAnalytics | null;
+  historyWindow?: NativeHistoryWindowSummary | null;
   canCompact: boolean;
   compactPending?: boolean;
   canNewSessionHere: boolean;
@@ -130,6 +218,7 @@ export function renderContextFillPopover(options: {
     open,
     metrics,
     analytics,
+    historyWindow,
     canCompact,
     compactPending,
     canNewSessionHere,
@@ -138,7 +227,8 @@ export function renderContextFillPopover(options: {
     onNewSessionHere,
   } = options;
   const hasAnalytics = Boolean(analytics?.hasData);
-  if (!open || (!metrics && !hasAnalytics)) return nothing;
+  const hasHistory = Boolean(historyWindow);
+  if (!open || (!metrics && !hasAnalytics && !hasHistory)) return nothing;
   const breakdownLine = formatContextBreakdownLine(metrics?.breakdown);
   const advice =
     metrics?.tone === 'critical'
@@ -151,7 +241,7 @@ export function renderContextFillPopover(options: {
       ? 'Context & session analytics'
       : metrics
         ? 'Context window'
-        : 'Session analytics';
+        : 'Session inspector';
 
   return html`<aside
     class="context-popover"
@@ -178,6 +268,7 @@ export function renderContextFillPopover(options: {
         Close
       </button>
     </div>
+    ${renderLifetimeStatsSection(analytics, historyWindow)}
     ${metrics
       ? html`<div class="context-popover-track" aria-hidden="true">
             <div class="context-popover-fill" style=${`width:${metrics.fillPercent}%`}></div>

@@ -3,10 +3,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveLockstepCohort } from './lib/lockstep-cohort.mjs';
 import { loadWorkspacePackages } from './lib/workspace-utils.mjs';
 import { readChangelogWithFragments } from './changelog-fragments.mjs';
 import { parseChangelog } from './parse-changelog.mjs';
-import { resolveReleaseGroup } from './release-groups.mjs';
+import { publishableWorkspaces, resolveReleaseGroup } from './release-groups.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // Maintenance must be explicitly labeled. Operator features such as "Hide tests"
@@ -54,25 +55,50 @@ function dedupeSummaries(workspaces) {
   }
 }
 
-export function buildProposal({ groupId, bump = 'patch' }) {
+export function buildProposal({ groupId, bump = 'patch', repoRoot: customRoot, cohortSeeds = [] }) {
+  const root = customRoot ?? repoRoot;
   const group = resolveReleaseGroup(groupId);
-  const packages = loadWorkspacePackages(repoRoot);
+  const packages = loadWorkspacePackages(root);
+  const groupWorkspaces =
+    groupId === 'npm' && customRoot
+      ? publishableWorkspaces(path.join(root, 'packages'))
+      : group.workspaces;
   const workspaces = {};
 
-  for (const dir of group.workspaces) {
+  for (const dir of groupWorkspaces) {
     const pkg = packages.get(dir);
     if (!pkg) throw new Error(`Workspace not found: ${dir}`);
-    const changelogPath = path.join(repoRoot, dir, 'CHANGELOG.md');
-    const { content } = readChangelogWithFragments(path.join(repoRoot, dir));
+    const changelogPath = path.join(root, dir, 'CHANGELOG.md');
+    const { content } = readChangelogWithFragments(path.join(root, dir));
     const parsed = parseChangelog(changelogPath, content);
     workspaces[dir] = buildWorkspaceProposal(dir, parsed.unreleased);
   }
 
   dedupeSummaries(workspaces);
 
+  if (groupId === 'npm') {
+    const selectedBumps = new Map();
+    for (const [dir, entry] of Object.entries(workspaces)) {
+      if (entry.include.length > 0) selectedBumps.set(dir, bump);
+    }
+    const cohort = resolveLockstepCohort(packages, selectedBumps, { cohortSeeds });
+    for (const dir of cohort.propagatedDirs) {
+      if (!workspaces[dir]) continue;
+      const dependsOn = [...(cohort.triggeredBy.get(dir) ?? [])]
+        .map((depDir) => packages.get(depDir)?.name)
+        .filter(Boolean)
+        .sort();
+      workspaces[dir].lockstep = {
+        bump: cohort.bumpsByDir.get(dir),
+        dependsOn,
+      };
+    }
+  }
+
   return {
     group: groupId,
     bump,
+    ...(cohortSeeds.length > 0 ? { cohortSeeds: [...cohortSeeds] } : {}),
     createdAt: new Date().toISOString(),
     workspaces,
   };
@@ -86,6 +112,11 @@ function printProposalSummary(proposal) {
     for (const line of entry.include) console.log(`    - ${line}`);
     console.log(`  defer (${entry.defer.length}):`);
     for (const line of entry.defer) console.log(`    - ${line}`);
+    if (entry.lockstep) {
+      console.log(
+        `  lockstep (${entry.lockstep.bump}): depends on ${entry.lockstep.dependsOn.join(', ')}`,
+      );
+    }
     console.log(`  operatorSummary:`);
     for (const line of entry.operatorSummary) console.log(`    * ${line}`);
   }

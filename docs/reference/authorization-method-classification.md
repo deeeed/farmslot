@@ -174,6 +174,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.catalog`                | native-owner         |                                                                                    |
 | `native.session.close`                  | native-owner         |                                                                                    |
 | `native.session.create`                 | native-owner         |                                                                                    |
+| `native.session.editQueued`             | native-owner         |                                                                                    |
 | `native.session.ensure`                 | native-owner         |                                                                                    |
 | `native.session.interrupt`              | native-owner         |                                                                                    |
 | `native.session.list`                   | native-owner         |                                                                                    |
@@ -182,6 +183,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `native.session.respond`                | native-owner         |                                                                                    |
 | `native.session.send`                   | native-owner         |                                                                                    |
 | `native.session.setApprovalMode`        | native-owner         |                                                                                    |
+| `native.session.steerAllQueued`         | native-owner         |                                                                                    |
 | `native.session.subscribe`              | native-owner         |                                                                                    |
 | `native.session.turn.diff`              | native-owner         |                                                                                    |
 | `native.session.unsubscribe`            | native-owner         |                                                                                    |
@@ -342,6 +344,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `slot.autoRefresh`                      | admin                |                                                                                    |
 | `slot.captureScreenshot`                | admin                |                                                                                    |
 | `slot.check`                            | admin                |                                                                                    |
+| `slot.claimManual`                      | admin                |                                                                                    |
 | `slot.cleanup`                          | admin                |                                                                                    |
 | `slot.fixtureRefresh`                   | admin                |                                                                                    |
 | `slot.monitor`                          | admin                |                                                                                    |
@@ -352,6 +355,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `slot.recycle`                          | admin                |                                                                                    |
 | `slot.refresh`                          | admin                |                                                                                    |
 | `slot.release`                          | admin                |                                                                                    |
+| `slot.releaseManual`                    | admin                |                                                                                    |
 | `slot.reopen`                           | admin                |                                                                                    |
 | `slot.show`                             | admin                |                                                                                    |
 | `slot.softRefresh`                      | admin                |                                                                                    |
@@ -401,6 +405,7 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.activate`                    | admin                |                                                                                    |
 | `workGraph.addEdge`                     | admin                |                                                                                    |
 | `workGraph.addNode`                     | admin                |                                                                                    |
+| `workGraph.addNodesBatch`               | admin                |                                                                                    |
 | `workGraph.attachRun`                   | admin                |                                                                                    |
 | `workGraph.create`                      | admin                |                                                                                    |
 | `workGraph.gateResolve`                 | admin                |                                                                                    |
@@ -409,8 +414,10 @@ The table is normative; unlisted or unproven methods are admin-only. Native-owne
 | `workGraph.pause`                       | admin                |                                                                                    |
 | `workGraph.removeEdge`                  | admin                |                                                                                    |
 | `workGraph.removeNode`                  | admin                |                                                                                    |
+| `workGraph.reorderLane`                 | admin                |                                                                                    |
 | `workGraph.retry`                       | admin                |                                                                                    |
 | `workGraph.schedulerTick`               | admin                |                                                                                    |
 | `workGraph.updateNode`                  | admin                |                                                                                    |
+| `workGraph.upsertEdge`                  | admin                |                                                                                    |
 | `workspace.metro.subscribe`             | admin                |                                                                                    |
 | `workspace.metro.unsubscribe`           | admin                |                                                                                    |

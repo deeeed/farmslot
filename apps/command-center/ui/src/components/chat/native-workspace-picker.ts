@@ -971,7 +971,7 @@ export class NativeWorkspacePicker extends LitElement {
                       ? `Filter across ${state.availableNodes.length} connected nodes or launch in any folder.`
                       : state.autoSelectedNodeId
                         ? `Pick a workspace or any folder on ${customTargetNode?.label ?? state.autoSelectedNodeId}.`
-                        : 'Choose where to run this native session.'}
+                        : 'Choose where to run this chat session.'}
                   </p>
                 </div>
                 <button
@@ -1345,7 +1345,7 @@ export class NativeWorkspacePicker extends LitElement {
                     </div>
 
                     <div class="footer">
-                      <span>Launch a native session in any directory on the node.</span>
+                      <span>Launch a Farmslot Chat session in any directory on the node.</span>
                       <div class="footer-actions">
                         <button type="button" class="btn" @click=${() => this.closeModal(true)}>
                           Cancel

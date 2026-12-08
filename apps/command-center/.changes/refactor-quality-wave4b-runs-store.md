@@ -1,1 +1,0 @@
-- Prune removed `services/gateway/src/runs/store.ts:as-any` entry from `apps/command-center/scripts/type-escape-baseline.json` after eliminating legacy `as any` casts during Wave 4B-2 decomposition.

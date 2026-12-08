@@ -37,6 +37,11 @@ export const STEPS = [
     'cached panel read guard tests',
     ['node', '--test', 'scripts/quality/check-cached-panel-reads.test.mjs'],
   ],
+  ['view-link contract', ['yarn', 'quality:view-links']],
+  [
+    'view-link contract guard tests',
+    ['node', '--test', 'scripts/quality/check-view-link-contract.test.mjs'],
+  ],
   ['large-file ratchet', ['yarn', 'quality:large-files']],
   ['type-escape lint', ['yarn', 'lint:type-escapes']],
   ['companion structure', ['yarn', '--cwd', 'apps/companion', 'quality:structure:ci']],

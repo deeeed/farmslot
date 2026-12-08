@@ -1,0 +1,1 @@
+- Add `NativeHostDrainMonitor` and queued-command upgrade safety checks in native host admission and refresh so stale native hosts retire cleanly once all live sessions are idle with no queued input, and annotate live sessions and host metadata with `hostUpdatePending` while runtime skew is active.

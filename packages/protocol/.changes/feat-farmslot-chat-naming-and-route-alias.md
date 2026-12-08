@@ -1,0 +1,1 @@
+- Register `#chat` and `#chat/...` as backward-compatible route aliases for `#native` in `normalizeViewRoutePath` so shared view links and Companion deep links validate and normalize seamlessly.

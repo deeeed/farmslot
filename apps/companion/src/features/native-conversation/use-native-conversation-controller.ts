@@ -118,6 +118,8 @@ function assembleControllerActions(input: {
     retry: actions.retry,
     edit: actions.edit,
     cancelQueued: actions.cancelQueued,
+    editQueued: actions.editQueued,
+    steerAllQueued: actions.steerAllQueued,
     respond: actions.respond,
     reportFollow,
     setDraft: drafts.setDraftAction,

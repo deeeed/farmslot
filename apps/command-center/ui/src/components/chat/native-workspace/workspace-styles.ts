@@ -320,6 +320,27 @@ export const nativeWorkspaceStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     white-space: nowrap;
   }
+  .preview-external-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .preview-external-badge.slot {
+    background: ${unsafeCSS(colors.accent)}22;
+    border: 1px solid ${unsafeCSS(colors.accent)}55;
+    color: ${unsafeCSS(colors.accent)};
+  }
+  .preview-external-badge.external {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #f59e0b;
+  }
   .preview-actions {
     display: flex;
     flex-wrap: wrap;

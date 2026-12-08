@@ -39,14 +39,17 @@ test('stale live-run links preserve retained groups and refuse only timed eviden
     recipeRunId: 'live-run:previous',
     includeRecordedEvidence: true,
   });
-  assert.equal(result.recipeRuns.length, 2);
+  assert.equal(result.recipeRuns.length, 1);
   assert.equal(
     result.recipeRuns.find((group) => group.id === result.selectedRecipeRunId)?.promoted,
     true,
   );
   assert.equal(result.recordedEvidence?.input, undefined);
   assert.match(result.recordedEvidence?.errors.join(' ') ?? '', /no longer available/);
-  const valid = await runRecipeRunsForRun({ runId: run.id, recipeRunId: 'current-artifacts' });
-  assert.equal(valid.selectedRecipeRunId, 'current-artifacts');
+  const valid = await runRecipeRunsForRun({
+    runId: run.id,
+    recipeRunId: result.selectedRecipeRunId!,
+  });
+  assert.equal(valid.selectedRecipeRunId, result.selectedRecipeRunId);
   assert.deepEqual(valid.recipeRuns, result.recipeRuns);
 });

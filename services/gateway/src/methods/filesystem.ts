@@ -49,6 +49,14 @@ import {
   serveBufferWithRange,
   serveLocalFileWithRange,
 } from './filesystem/range-serving.js';
+import {
+  assertArtifactPathSafe,
+  assertResolvedPathWithinBase,
+  formatRunArtifactError,
+  isPathWithinBase,
+  openLocalReadHandle,
+  resolveOrServeReviewWorkspaceArtifact,
+} from './filesystem/run-artifact-live-view.js';
 
 // The run store imports this module, and test module mocks replace these modules with
 // partial exports, so they are not static imports.
@@ -121,11 +129,6 @@ export function invalidateRecipeRunGroupCache(runId: string): void {
   }
 }
 
-function isPathWithinBase(targetPath: string, basePath: string): boolean {
-  const relativePath = path.relative(path.resolve(basePath), path.resolve(targetPath));
-  return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
-}
-
 // Best-effort fast-fail for obvious traversal. This is not the confinement
 // guarantee: the acting open uses O_NOFOLLOW and the opened handle. Race-free
 // whole-path containment requires openat2(RESOLVE_BENEATH/RESOLVE_IN_ROOT),
@@ -162,14 +165,6 @@ function translateNoFollowError(error: unknown, relPath: string): never {
     throw translated;
   }
   throw error;
-}
-
-async function openLocalReadHandle(targetPath: string, relPath: string) {
-  try {
-    return await open(targetPath, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch (error) {
-    translateNoFollowError(error, relPath);
-  }
 }
 
 function resolveLocalRepoTargetPath(repoPath: string, rel: string): string {
@@ -271,31 +266,6 @@ async function getCachedRecipeRunGroups(
     promise,
   });
   return promise;
-}
-
-function isResolvedPathWithinBase(targetPath: string, basePath: string): boolean {
-  const normalizedTargetPath = targetPath.replaceAll('\\', '/');
-  const normalizedBasePath = basePath.replaceAll('\\', '/');
-  return (
-    normalizedTargetPath === normalizedBasePath ||
-    normalizedTargetPath.startsWith(`${normalizedBasePath}/`)
-  );
-}
-
-async function assertResolvedPathWithinBase(
-  targetPath: string,
-  basePath: string,
-  resolvePath: (inputPath: string) => Promise<string>,
-): Promise<void> {
-  const [resolvedTargetPath, resolvedBasePath] = await Promise.all([
-    resolvePath(targetPath),
-    resolvePath(basePath),
-  ]);
-  if (!isResolvedPathWithinBase(resolvedTargetPath, resolvedBasePath)) {
-    const error = new Error('Path traversal not allowed');
-    (error as NodeJS.ErrnoException).code = 'EACCES';
-    throw error;
-  }
 }
 
 async function assertLocalSlot(slotId: string): Promise<void> {
@@ -894,11 +864,7 @@ export async function resolveRetainedRunArtifact(
   selectors: URLSearchParams,
   metadataOnly = false,
 ) {
-  if (
-    path.isAbsolute(requested) ||
-    requested.split(/[\\/]/u).some((part) => part === '..' || part === '.')
-  )
-    throw Object.assign(new Error('Path traversal not allowed'), { code: 'EACCES' });
+  assertArtifactPathSafe(requested);
   const runId = run.id;
   const { retainedRunTaskDirectory, runBundleStoreFor, selectedRetainedRecipeGroup } =
     await loadRetainedArtifacts();
@@ -1010,6 +976,28 @@ export async function serveRunArtifactRequest(
     await serveRunArtifact(req, res, isIssue ? 'issue' : undefined, grants);
 }
 
+async function resolveRunArtifactEntry(
+  req: IncomingMessage,
+  res: ServerResponse,
+  run: Run,
+  requested: string,
+  selectors: URLSearchParams,
+  media: RunArtifactMediaAccess | undefined,
+  runsDir?: string,
+) {
+  if (media && media !== 'issue') return resolveGrantedRunArtifact(run.id, requested, selectors);
+  return resolveOrServeReviewWorkspaceArtifact({
+    req,
+    res,
+    run,
+    requested,
+    selectors,
+    media,
+    runsDir,
+    resolveRetained: () => resolveRetainedRunArtifact(run, requested, selectors, media === 'issue'),
+  });
+}
+
 // Serve a file relative to a run's task artifact directory.
 // URL: /api/run-artifact?runId=X&path=Y[&recipeRunId=Z]  (path is relative to task dir or selected recipe-run artifact root)
 export async function serveRunArtifact(
@@ -1018,6 +1006,7 @@ export async function serveRunArtifact(
   media?: RunArtifactMediaAccess,
   grants = runArtifactMediaGrants,
 ): Promise<void> {
+  let run: Run | undefined;
   try {
     const url = new URL(req.url!, `http://${req.headers.host}`);
     const runId = url.searchParams.get('runId');
@@ -1027,14 +1016,9 @@ export async function serveRunArtifact(
       res.end('Missing runId or path');
       return;
     }
-    if (
-      path.isAbsolute(requested) ||
-      requested.split(/[\\/]/u).some((part) => part === '..' || part === '.')
-    ) {
-      throw Object.assign(new Error('Path traversal not allowed'), { code: 'EACCES' });
-    }
-    const { getRun } = await loadRunStore();
-    const run = getRun(runId);
+    assertArtifactPathSafe(requested);
+    const store = await loadRunStore();
+    run = store.getRun(runId);
     if (!run) throw new Error('Run not found.');
     if (media && !mimeForPath(requested).startsWith('video/')) {
       res.writeHead(400);
@@ -1105,10 +1089,16 @@ export async function serveRunArtifact(
         return;
       }
     }
-    const resolved =
-      media && media !== 'issue'
-        ? await resolveGrantedRunArtifact(runId, requested, url.searchParams)
-        : await resolveRetainedRunArtifact(run, requested, url.searchParams, media === 'issue');
+    const resolved = await resolveRunArtifactEntry(
+      req,
+      res,
+      run,
+      requested,
+      url.searchParams,
+      media,
+      store.runsDirectory?.(),
+    );
+    if (!resolved) return;
     const { entry, ref, artifactPath } = resolved;
     const mime = mimeForPath(artifactPath);
     if (media) {
@@ -1162,11 +1152,8 @@ export async function serveRunArtifact(
       res.destroy(error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    const message = error instanceof Error ? error.message : String(error);
-    res.writeHead(
-      error instanceof Error && 'code' in error && error.code === 'EACCES' ? 403 : 404,
-      { 'Content-Type': 'text/plain' },
-    );
+    const { statusCode, message } = formatRunArtifactError(error, run);
+    res.writeHead(statusCode, { 'Content-Type': 'text/plain' });
     res.end(message);
   }
 }

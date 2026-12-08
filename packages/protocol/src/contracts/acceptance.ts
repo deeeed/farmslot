@@ -21,6 +21,24 @@ export interface InheritedAcceptanceProvenance {
   ledgerHash: string;
 }
 
+/**
+ * Read-only display hint pointing to an earlier run in the same PR/family that
+ * recorded passing acceptance proof when strict publish-gate inheritance does
+ * not qualify. Never grants gate or publication authority.
+ */
+export interface PriorFamilyProof {
+  runId: string;
+  headSha?: string;
+  provenCount: number;
+  totalCount: number;
+  hasRecipe: boolean;
+  /**
+   * True when the ancestor has a stageable `recipe.json` and the project configures
+   * deterministic recipe replay (`hooks.recipe_run` or hosted `recipe` provider).
+   */
+  canReplay?: boolean;
+}
+
 /** Provisional task transport; the gateway independently revalidates its parent. */
 export interface TaskInheritedAcceptanceReference extends InheritedAcceptanceProvenance {
   schemaVersion: 1;

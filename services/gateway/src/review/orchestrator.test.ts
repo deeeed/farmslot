@@ -1219,6 +1219,7 @@ const fakeVars = { remoteRepo: '/repo' } as any;
 
 interface ScriptedDepsOptions {
   reviewVerdicts: Array<'pass' | 'issues' | 'incomplete'>;
+  reviewIssues?: ReviewIssue[][];
   workerAlive?: boolean;
   relaunchOk?: boolean;
   fixSignals?: Array<WorkerSignal | undefined>; // undefined = timeout
@@ -1372,6 +1373,7 @@ function buildDeps(opts: ScriptedDepsOptions): { deps: ReviewRetryDeps; calls: C
       calls.rereviews.push(rereview);
       calls.reviewAgent += 1;
       const scripted = opts.reviewVerdicts[reviewIdx] ?? 'issues';
+      const scriptedIssues = opts.reviewIssues?.[reviewIdx] ?? ISSUES;
       reviewIdx += 1;
       // 'incomplete' models readReviewFeedback's placeholder result when the
       // reviewer exits without writing feedback: verdict 'pass' + incomplete.
@@ -1392,7 +1394,7 @@ function buildDeps(opts: ScriptedDepsOptions): { deps: ReviewRetryDeps; calls: C
               },
             }
           : {}),
-        issues: verdict === 'pass' ? [] : ISSUES,
+        issues: verdict === 'pass' ? [] : scriptedIssues,
         timeline: [
           {
             kind: loopNumber > 1 ? 're-review' : 'review',
@@ -1492,6 +1494,11 @@ test('resolveReviewMaxRetries keeps extra-review on the project cap', () => {
 test('runReviewRetryLoop: exhausts retries when every re-review still finds issues', async () => {
   const { deps, calls } = buildDeps({
     reviewVerdicts: ['issues', 'issues', 'issues'],
+    reviewIssues: [
+      [{ file: 'a.ts', line: 2, description: 'follow-up 1' }],
+      [{ file: 'a.ts', line: 3, description: 'follow-up 2' }],
+      [{ file: 'a.ts', line: 4, description: 'follow-up 3' }],
+    ],
     fixSignals: [
       { status: 'complete', timestamp: new Date().toISOString() },
       { status: 'complete', timestamp: new Date().toISOString() },
@@ -2870,6 +2877,10 @@ test('runReviewRetryLoop: forwards a fresh baseline to waitForWorkerSignal on ev
   // N+1 would short-circuit on the previous iteration's signal.
   const { deps, calls } = buildDeps({
     reviewVerdicts: ['issues', 'issues', 'pass'],
+    reviewIssues: [
+      [{ file: 'a.ts', line: 2, description: 'remaining issue 1' }],
+      [{ file: 'a.ts', line: 3, description: 'remaining issue 2' }],
+    ],
     fixSignals: [
       { status: 'complete', timestamp: new Date().toISOString() },
       { status: 'complete', timestamp: new Date().toISOString() },
@@ -3360,4 +3371,92 @@ test('runReviewRetryLoop: a deferred fix stops only after its active-worker wait
   assert.equal(calls.relaunches, 1);
   assert.equal(calls.sendFeedback, 1);
   assert.equal(calls.reviewAgent, 0);
+});
+
+test('runReviewRetryLoop: stops automatic retries on moving-goalpost churn and honors operator override', async () => {
+  const fixed = (): WorkerSignal => ({ status: 'complete', timestamp: new Date().toISOString() });
+  const { deps, calls } = buildDeps({
+    reviewVerdicts: ['issues', 'issues', 'issues'],
+    reviewIssues: [
+      [{ file: 'src/b.ts', line: 2, severity: 'major', description: 'issue in b' }],
+      [{ file: 'src/c.ts', line: 3, severity: 'major', description: 'issue in c' }],
+      [{ file: 'src/d.ts', line: 4, severity: 'major', description: 'issue in d' }],
+    ],
+    fixSignals: [fixed(), fixed(), fixed()],
+  });
+
+  const stalled = await runReviewRetryLoop({
+    ...baseArgs,
+    maxRetries: 3,
+    reviewResult: {
+      verdict: 'issues',
+      issues: [{ file: 'src/a.ts', line: 1, severity: 'major', description: 'issue in a' }],
+    },
+    retryCount: 0,
+    deps,
+  });
+  assert.equal(stalled.verdict, 'issues');
+  assert.equal(stalled.retryCount, 2, 'stops after 2 fix passes once 3 disjoint rounds accumulate');
+  assert.equal(calls.sendFeedback, 2);
+  assert.equal(calls.reviewAgent, 2);
+  assert.match(stalled.reason ?? '', /moving-goalpost/i);
+  assert.match(stalled.reason ?? '', /src\/a\.ts -> src\/b\.ts -> src\/c\.ts/);
+  assert.equal(stalled.feedbackSent, false);
+  assert.equal(stalled.recoveryContinuationPending, true);
+  assert.equal('maxRetriesExhausted' in stalled, false);
+
+  // Explicit operator Continue Fixing runs one override pass, then pauses again if churn persists.
+  const override = buildDeps({
+    reviewVerdicts: ['issues', 'issues'],
+    reviewIssues: [
+      [{ file: 'src/d.ts', line: 4, severity: 'major', description: 'issue in d' }],
+      [{ file: 'src/e.ts', line: 5, severity: 'major', description: 'issue in e' }],
+    ],
+    fixSignals: [fixed(), fixed()],
+  });
+  const resumed = await runReviewRetryLoop({
+    ...baseArgs,
+    maxRetries: 5,
+    reviewResult: {
+      verdict: 'issues',
+      issues: stalled.issues ?? [],
+    },
+    priorAttempts: stalled.attempts,
+    retryCount: stalled.retryCount,
+    operatorRequested: true,
+    deps: override.deps,
+  });
+  assert.equal(override.calls.sendFeedback, 1, 'operator override delivers one fix pass');
+  assert.equal(override.calls.reviewAgent, 1, 'subsequent automatic pass stops on churn again');
+  assert.match(resumed.reason ?? '', /moving-goalpost/i);
+  assert.match(resumed.reason ?? '', /src\/b\.ts -> src\/c\.ts -> src\/d\.ts/);
+});
+
+test('runReviewRetryLoop: stops automatic retries when consecutive fix passes leave identical findings', async () => {
+  const fixed = (): WorkerSignal => ({ status: 'complete', timestamp: new Date().toISOString() });
+  const { deps, calls } = buildDeps({
+    reviewVerdicts: ['issues', 'issues', 'issues'],
+    reviewIssues: [
+      [{ file: 'src/a.ts', line: 10, severity: 'major', description: 'unchanged bug' }],
+      [{ file: 'src/a.ts', line: 10, severity: 'major', description: 'unchanged bug' }],
+      [{ file: 'src/a.ts', line: 10, severity: 'major', description: 'unchanged bug' }],
+    ],
+    fixSignals: [fixed(), fixed(), fixed()],
+  });
+
+  const stalled = await runReviewRetryLoop({
+    ...baseArgs,
+    maxRetries: 3,
+    reviewResult: {
+      verdict: 'issues',
+      issues: [{ file: 'src/a.ts', line: 1, severity: 'major', description: 'initial bug' }],
+    },
+    retryCount: 0,
+    deps,
+  });
+  assert.equal(stalled.retryCount, 2);
+  assert.equal(calls.sendFeedback, 2);
+  assert.equal(calls.reviewAgent, 2);
+  assert.match(stalled.reason ?? '', /did not change/i);
+  assert.equal(stalled.recoveryContinuationPending, true);
 });
