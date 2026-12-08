@@ -1,0 +1,1 @@
+- Recognize `agy`, `cursor-agent`, `pi`, `grok`, and `opencode` tmux panes as active agent panes in live tmux worker listings.

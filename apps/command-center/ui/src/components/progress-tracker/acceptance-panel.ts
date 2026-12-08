@@ -52,6 +52,7 @@ import {
   renderAcceptanceClaimList,
 } from './acceptance-claim-list.js';
 import {
+  type PriorFamilyProofReplayOptions,
   priorFamilyProofStyles,
   renderEvidencePackageStatus,
   renderPriorFamilyProofNotice,
@@ -687,11 +688,9 @@ export function renderAcceptancePanel(
     error?: string | null;
     /** Manifest links for a run with no ledger; labelled as such, never a verdict. */
     evidenceLinks?: ReadonlyArray<AcceptanceEvidenceLink>;
-    /** Why the manifest behind the fallback could not be read; shown muted. */
     evidenceLinksError?: string | null;
-    /** Read-only family proof hint when strict publish-gate inheritance does not qualify. */
     priorFamilyProof?: PriorFamilyProof | null;
-    /** Render unassessed (`status === null`) rows as calm `Not run` instead of red `✕ Not proven`. */
+    replayPriorRecipe?: PriorFamilyProofReplayOptions | null;
     unassessedAsNotRun?: boolean;
   } = {},
 ): TemplateResult | typeof nothing {
@@ -776,6 +775,7 @@ export function renderAcceptancePanel(
       ${renderPriorFamilyProofNotice(
         options.priorFamilyProof,
         hasAcceptance && model.summary.proven >= model.summary.total,
+        options.replayPriorRecipe,
       )}
       ${renderAcceptanceClaimList(
         acceptanceClaimRows({

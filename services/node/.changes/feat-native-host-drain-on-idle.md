@@ -1,0 +1,1 @@
+- Arm an automatic drain-on-idle monitor when `NativeNodeSessions` detects native host version skew so the stale host retires cleanly once all live sessions become idle with no queued commands, and dispose the monitor on node shutdown.

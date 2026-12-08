@@ -121,6 +121,29 @@ export const nativeSessionStyles = css`
     background: rgba(99, 102, 241, 0.2);
     color: ${unsafeCSS(colors.textPrimary)};
   }
+  .host-update-pending-strip {
+    display: flex;
+    align-items: center;
+    padding: 4px 10px;
+    background: rgba(99, 102, 241, 0.06);
+    border-bottom: 1px solid rgba(99, 102, 241, 0.18);
+  }
+  .host-update-pending-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: ${unsafeCSS(colors.textSecondary)};
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    line-height: 1.3;
+  }
+  .host-update-pending-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: ${unsafeCSS(colors.accentHover)};
+    opacity: 0.85;
+    flex-shrink: 0;
+  }
   .bar a,
   .bar a:visited {
     display: inline-flex;

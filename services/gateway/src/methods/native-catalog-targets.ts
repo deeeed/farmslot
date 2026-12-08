@@ -24,6 +24,28 @@ export interface StandaloneCatalogTargets {
   contextMachines: Map<string, string>;
 }
 
+function applyNodeMetadataResult(row: NativeSessionExecutionNode, result: unknown): void {
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    !('homeDirectory' in result) ||
+    typeof result.homeDirectory !== 'string' ||
+    !isAbsolute(result.homeDirectory)
+  )
+    throw new GatewayMethodError(
+      'NATIVE_SOURCE_UNAVAILABLE',
+      'Execution node did not report an absolute home directory',
+    );
+  row.homeDirectory = result.homeDirectory;
+  if ('hostUpdatePending' in result && result.hostUpdatePending === true)
+    row.hostUpdatePending = true;
+  if (!('supportsStandaloneDelegation' in result) || result.supportsStandaloneDelegation !== true)
+    throw new GatewayMethodError(
+      'NATIVE_SOURCE_UNAVAILABLE',
+      'Refresh the native host for standalone admin sessions',
+    );
+}
+
 /** Homes are node metadata reads, not native-host launches or username-derived guesses. */
 export async function standaloneCatalogTargets(
   reader: Principal,
@@ -63,26 +85,7 @@ export async function standaloneCatalogTargets(
             'NATIVE_SOURCE_UNAVAILABLE',
             'Execution node changed while reading its home',
           );
-        if (
-          !result ||
-          typeof result !== 'object' ||
-          !('homeDirectory' in result) ||
-          typeof result.homeDirectory !== 'string' ||
-          !isAbsolute(result.homeDirectory)
-        )
-          throw new GatewayMethodError(
-            'NATIVE_SOURCE_UNAVAILABLE',
-            'Execution node did not report an absolute home directory',
-          );
-        row.homeDirectory = result.homeDirectory;
-        if (
-          !('supportsStandaloneDelegation' in result) ||
-          result.supportsStandaloneDelegation !== true
-        )
-          throw new GatewayMethodError(
-            'NATIVE_SOURCE_UNAVAILABLE',
-            'Refresh the native host for standalone admin sessions',
-          );
+        applyNodeMetadataResult(row, result);
         return {
           row,
           owner,

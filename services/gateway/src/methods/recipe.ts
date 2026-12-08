@@ -91,6 +91,10 @@ import type { RunResourcePostureReconciler } from '../runtime-capabilities/postu
 import { withRunSources, withSlotSources } from '../sources/runtime.js';
 
 import { runHealthCheck, runUnlockHook } from './slot/check.js';
+import {
+  ensureSlotRecipeReadyForRerun,
+  promoteAndRetainRecipeRerun,
+} from './recipe-rerun-promote.js';
 import { getRuntimeCapabilityRegistry } from './runtime-capabilities.js';
 
 type EmitFn = (event: string, payload: unknown) => void;
@@ -1633,29 +1637,21 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 async function executeRecipeRerunJob(args: {
   emit: EmitFn;
   run: NonNullable<ReturnType<typeof getRun>>;
-  runId: string;
-  slotId: string;
   requestId: string;
   abortController: AbortController;
-  recipeArtifactPath?: string;
-  recipeRunId?: string;
-  playbackSlowMs?: number;
-  recordVideo?: boolean;
-  target?: RuntimeCapabilityTarget;
+  params: RecipeRerunParams;
 }): Promise<void> {
+  const { emit, run, requestId, abortController } = args;
   const {
-    emit,
-    run,
     runId,
     slotId,
-    requestId,
-    abortController,
     recipeArtifactPath,
     recipeRunId,
+    sourceRunId,
     playbackSlowMs,
     recordVideo,
     target,
-  } = args;
+  } = args.params;
   const startTime = Date.now();
   let slotRecipeRunArtifactsDir = '';
   const active = activeReruns.get(slotId)!;
@@ -1691,21 +1687,14 @@ async function executeRecipeRerunJob(args: {
       recordVideo,
       target,
     );
-    const slotRecipePath = built.recipePath;
-    if (!slotRecipePath) {
-      throw new Error(
-        'Cannot resolve recipe path from task file or requested recipe artifact path',
-      );
-    }
-
-    emitRecipeRerunStream(emit, requestId, 'Preflight: verifying recipe.json on slot...\n');
-    const fileCheck = await execOnSlot(
+    await ensureSlotRecipeReadyForRerun({
+      run,
       slotVars,
-      `test -f ${shellExpressionForRemotePath(slotRecipePath)} && echo ok || echo missing`,
-    );
-    if (fileCheck.stdout.trim() !== 'ok') {
-      throw new Error(`recipe.json not found on slot at ${slotRecipePath}`);
-    }
+      workerTaskDir: built.taskDir,
+      slotRecipePath: built.recipePath,
+      sourceRunId,
+      onProgress: (line) => emitRecipeRerunStream(emit, requestId, line),
+    });
 
     slotRecipeRunArtifactsDir = built.artifactRoot;
 
@@ -1909,6 +1898,16 @@ async function executeRecipeRerunJob(args: {
       );
     }
 
+    await promoteAndRetainRecipeRerun({
+      runId,
+      requestId,
+      slotVars,
+      workerTaskDir: built.taskDir,
+      artifactRoot: slotRecipeRunArtifactsDir,
+      emit,
+      onProgress: (line) => emitRecipeRerunStream(emit, requestId, line),
+    });
+
     complete({ exitCode: result.exitCode, artifactRoot: slotRecipeRunArtifactsDir });
     console.log(
       `[recipe] rerun ${requestId} complete: exit=${result.exitCode} (${Date.now() - startTime}ms)`,
@@ -1945,8 +1944,7 @@ async function recipeRerunWithSources(
   params: RecipeRerunParams,
   emit: EmitFn,
 ): Promise<ScriptActionResult> {
-  const { runId, slotId, recipeArtifactPath, recipeRunId, playbackSlowMs, recordVideo, target } =
-    params;
+  const { runId, slotId, target } = params;
 
   const run = getRun(runId);
   if (!run) throw new Error(`Run not found: ${runId}`);
@@ -1998,15 +1996,9 @@ async function recipeRerunWithSources(
   void executeRecipeRerunJob({
     emit,
     run,
-    runId,
-    slotId,
     requestId,
     abortController,
-    recipeArtifactPath,
-    recipeRunId,
-    playbackSlowMs,
-    recordVideo,
-    ...(target ? { target } : {}),
+    params,
   });
 
   return { requestId };

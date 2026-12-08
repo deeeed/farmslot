@@ -41,6 +41,7 @@ import {
   acceptancePanelStyles,
   renderAcceptancePanel,
 } from '../progress-tracker/acceptance-panel.js';
+import type { PriorFamilyProofReplayOptions } from '../progress-tracker/acceptance-panel-helpers.js';
 import {
   renderSpentSoFar,
   spentSoFarStyles,
@@ -119,6 +120,7 @@ export class RunPipeline extends LitElement {
   @property({ attribute: false }) acceptanceEvidenceLinks?: AcceptanceEvidenceLink[] | null;
   @property({ attribute: false }) acceptanceEvidenceLinksError?: string | null;
   @property({ attribute: false }) priorFamilyProof?: PriorFamilyProof | null;
+  @property({ attribute: false }) replayPriorRecipe?: PriorFamilyProofReplayOptions | null;
   @property({ attribute: false }) acceptanceEvidenceHref?: (evidencePath: string) => string;
   @property({ attribute: false }) acceptanceEvidenceOpen?: (open: AcceptanceEvidenceOpen) => void;
   @property() selectedStepName?: string;
@@ -515,6 +517,7 @@ export class RunPipeline extends LitElement {
         ),
       ...(this.acceptanceEvidenceHref ? { evidenceHref: this.acceptanceEvidenceHref } : {}),
       ...(this.acceptanceEvidenceOpen ? { openEvidence: this.acceptanceEvidenceOpen } : {}),
+      ...(this.replayPriorRecipe ? { replayPriorRecipe: this.replayPriorRecipe } : {}),
     });
   }
 

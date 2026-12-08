@@ -1,8 +1,10 @@
+import { join } from 'node:path';
+
 import { NATIVE_CHECKPOINT_WAIT_MS } from '../checkpoint.js';
 
 import { dropCheckpoints, finishTurnChanges } from './checkpoints.js';
 import { appendSessionEvent } from './events.js';
-import { persistRecord } from './journal.js';
+import { persistRecord, writeSummary } from './journal.js';
 import { ownedRecord } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
 
@@ -48,6 +50,7 @@ export async function closeSession(
       throw new Error('Native process cleanup is unconfirmed; close outcome is unknown');
     cancelQueuedCommands(state, record);
     await dropCheckpoints(state, record, appendEvent);
+    writeSummary(state, record, join(state.root, `${record.info.id}.journal`));
     state.attachments.cleanupSession(record.info.id);
     return;
   }

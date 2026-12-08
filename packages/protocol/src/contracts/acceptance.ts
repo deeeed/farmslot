@@ -32,6 +32,11 @@ export interface PriorFamilyProof {
   provenCount: number;
   totalCount: number;
   hasRecipe: boolean;
+  /**
+   * True when the ancestor has a stageable `recipe.json` and the project configures
+   * deterministic recipe replay (`hooks.recipe_run` or hosted `recipe` provider).
+   */
+  canReplay?: boolean;
 }
 
 /** Provisional task transport; the gateway independently revalidates its parent. */

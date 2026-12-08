@@ -58,7 +58,9 @@ export function renderFileSearchResults(view: SlotView) {
     return html`<div class="sv-search-status">
       ${view._fileIndex.length > 0
         ? `${view._fileIndex.length} files indexed`
-        : 'Loading file index...'}
+        : view._git?.repository === false
+          ? 'File index unavailable (not a git repository)'
+          : 'Loading file index...'}
     </div>`;
   }
   if (view._fileSearchResults.length === 0) {

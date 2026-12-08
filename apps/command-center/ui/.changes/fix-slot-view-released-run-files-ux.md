@@ -1,0 +1,1 @@
+- Replace the misleading `"No files"` / `"No git data"` empty state in Slot View when workspace reads return an expected absence (such as a retired run that released the slot or still-arming watches) with a clear status notice and a one-click `Show live slot files` or `Retry` action.

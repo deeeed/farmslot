@@ -33,7 +33,10 @@ import {
 import { renderContextFillPopover } from '../native-context-meter-ui.js';
 import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
 import { renderEarlierHistoryBanner } from '../native-history-banner-ui.js';
-import { renderNativeSessionHeader } from '../native-session-header.js';
+import {
+  renderHostUpdatePendingNotice,
+  renderNativeSessionHeader,
+} from '../native-session-header.js';
 import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
@@ -357,14 +360,16 @@ function renderHeaderOrCompactStatus(
     Boolean(host.readUnavailableSince) ||
     host.historyObservation.status === 'stale' ||
     headerContext.unsupported;
-  if (!showCompactStatus) return nothing;
-  return html`<native-read-status
-    .context=${{
-      ...headerContext,
-      selected: Boolean(host.selectedId),
-      sessionState: session?.state,
-    }}
-  ></native-read-status>`;
+  if (!showCompactStatus && !headerContext.hostUpdatePending) return nothing;
+  return html`${showCompactStatus
+    ? html`<native-read-status
+        .context=${{
+          ...headerContext,
+          selected: Boolean(host.selectedId),
+          sessionState: session?.state,
+        }}
+      ></native-read-status>`
+    : nothing}${renderHostUpdatePendingNotice(headerContext.hostUpdatePending)}`;
 }
 
 function renderStatusBanners(host: NativeSessionViewState) {

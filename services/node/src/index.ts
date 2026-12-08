@@ -1213,7 +1213,7 @@ async function handleRequest(
 }
 
 async function shutdown(): Promise<void> {
-  nativeSessions.stopObservation();
+  nativeSessions.dispose();
   if (disposed) return;
   console.log('Shutting down node...');
   disposed = true;

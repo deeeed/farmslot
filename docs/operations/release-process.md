@@ -54,6 +54,7 @@ Effects:
 - Reads each workspace's `.changes/` fragments as part of `## Unreleased`, writes them into the changelog and deletes the fragment files
 - A release cut by hand (editing `package.json` and `CHANGELOG.md` directly) runs `yarn release:fold <workspace>...` first, so the fragments move into `## Unreleased` and are not shipped again in the next release
 - Moves included bullets verbatim into `## X.Y.Z - YYYY-MM-DD`
+- For `npm` cuts, automatically propagates lockstep `patch` bumps (preserving any explicit `minor`/`major` bump) to transitive publishable (`!private`) `workspace:*` dependents with an alignment changelog note, and prints `yarn workspace <pkg> npm publish` commands in topological dependency order
 - Writes `release-notes.json` for UI surfaces
 - Syncs `PROTOCOL_VERSION` when `packages/protocol` is in the group, and the protocol version line of `apps/docs/docs/reference/gateway-api.generated.md` with it (the changelog guard counts that file as release-only)
 

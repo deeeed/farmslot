@@ -4,7 +4,10 @@ All notable changes to `@farmslot/skills` are tracked here.
 
 ## Unreleased
 
+## 0.15.1 - 2026-12-08
+
 - Active-development baseline; add user-facing changes here before release or package publication.
+- Align published workspace dependency ranges with the `@farmslot/protocol@0.95.0` cohort (`@farmslot/protocol@0.95.0`, `@farmslot/agent-runtime@0.53.0`).
 
 ## 0.15.0 - 2026-12-07
 

@@ -5,8 +5,15 @@ import {
   releasedSessionsPolicy,
   withNativeHostRefreshPolicy,
 } from '@farmslot/agent-runtime/native/client';
+import {
+  DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
+  NativeHostDrainMonitor,
+} from '@farmslot/agent-runtime/native/host-drain';
 import { NATIVE_NODE_REFRESH_MAX_RUNNERS } from '@farmslot/agent-runtime/native/host-runtime';
-import { isNativeHostUnavailableError } from '@farmslot/agent-runtime/native/host-unavailable';
+import {
+  isNativeHostUnavailableError,
+  NATIVE_HOST_VERSION_SKEW,
+} from '@farmslot/agent-runtime/native/host-unavailable';
 import {
   canonicalTrustedExecutablesDigest,
   EMPTY_TRUSTED_EXECUTABLES_DIGEST,
@@ -29,15 +36,22 @@ import {
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
+export interface NativeNodeSessionsOptions {
+  drainPollIntervalMs?: number;
+  warmAfterDrain?: boolean;
+}
+
 /** The daemon owns routing; its detached native host survives daemon/gateway disconnects. */
 export class NativeNodeSessions {
   readonly declaration?: NativeExecutionNodeDeclaration;
   private readonly client: NativeSessionClient;
+  private readonly drainMonitor: NativeHostDrainMonitor;
 
   constructor(
     machine: string,
     owner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID,
     root = currentFarmPaths('node').state.nativeSessions,
+    options: NativeNodeSessionsOptions = {},
   ) {
     if (owner?.trim()) {
       if (!machine || machine === 'local')
@@ -68,6 +82,25 @@ export class NativeNodeSessions {
       undefined,
       { maxRunners: NATIVE_NODE_REFRESH_MAX_RUNNERS },
     );
+    this.drainMonitor = new NativeHostDrainMonitor(this.client, {
+      pollIntervalMs: options.drainPollIntervalMs ?? DEFAULT_NATIVE_HOST_DRAIN_POLL_MS,
+      warmAfterRetire: options.warmAfterDrain ?? true,
+    });
+  }
+
+  get drainMonitorArmed(): boolean {
+    return this.drainMonitor.isArmed;
+  }
+
+  /** Stop the periodic idle-drain monitor without tearing down active observations. */
+  stopDrainMonitor(): void {
+    this.drainMonitor.disarm();
+  }
+
+  /** Full daemon shutdown cleanup: stops observations, streams, and the idle-drain monitor. */
+  dispose(): void {
+    this.drainMonitor.dispose();
+    this.stopObservation();
   }
 
   /** Before registration, refresh only a fully stopped host; a busy host keeps its sessions. */
@@ -75,6 +108,7 @@ export class NativeNodeSessions {
     if (!this.declaration) return;
     try {
       await this.client.warm();
+      this.drainMonitor.disarm();
     } catch (error) {
       if (isNativeHostUnavailableError(error)) {
         // The host did not become ready in time. Register anyway: each launch starts or waits
@@ -86,13 +120,13 @@ export class NativeNodeSessions {
       if (
         !(error instanceof Error) ||
         !('code' in error) ||
-        error.code !== 'NATIVE_HOST_VERSION_SKEW'
+        error.code !== NATIVE_HOST_VERSION_SKEW
       )
         throw error;
-      // Keep reads and cleanup available. New admissions are refused until a launch carrying
-      // the gateway's release list finds every live session idle and released, or a later
-      // node start finds every runner stopped; never kill a busy reviewer to deploy.
+      // Keep reads and cleanup available. Arm the drain-on-idle monitor so once every live
+      // session finishes its turn and has no queued commands, the stale host retires cleanly.
       console.warn(error.message);
+      this.drainMonitor.arm();
     }
   }
 
@@ -319,7 +353,21 @@ export class NativeNodeSessions {
             parseNativeSessionRequester(value.requester),
             executable || resolveExecutable ? { executable, resolveExecutable } : undefined,
           );
-    if (value.hostRelease === undefined) return route();
+    const execute = async () => {
+      try {
+        return await (value.hostRelease === undefined
+          ? route()
+          : withNativeHostRefreshPolicy(
+              releasedSessionsPolicy(owner, new Set(value.hostRelease as string[])),
+              route,
+            ));
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === NATIVE_HOST_VERSION_SKEW)
+          this.drainMonitor.arm();
+        throw error;
+      }
+    };
+    if (value.hostRelease === undefined) return execute();
     if (
       !Array.isArray(value.hostRelease) ||
       !value.hostRelease.every((id) => typeof id === 'string')
@@ -328,9 +376,6 @@ export class NativeNodeSessions {
         code: 'INVALID_PARAMS',
       });
     // A launch to a host on another runtime refreshes it, stopping only released idle sessions.
-    return withNativeHostRefreshPolicy(
-      releasedSessionsPolicy(owner, new Set(value.hostRelease)),
-      route,
-    );
+    return execute();
   }
 }
