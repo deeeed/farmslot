@@ -1,1 +1,0 @@
-- Add fingerprinted Vite entry asset detection (`ui-update-check`) with throttled focus/visibility (5 min) and periodic (15 min) polling (auto-disabled in Vite dev mode), plus a compact top-bar `<ui-update-pill>` reload pill in `<fleet-summary-bar>` when a newer Command Center UI build is available.

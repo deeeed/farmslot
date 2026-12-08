@@ -16,6 +16,7 @@ import { getResourceWorkspaceKey } from '../../resource-cache.js';
 import { getState, subscribe } from '../../state.js';
 import { colors, fonts } from '../../styles/theme-tokens.js';
 import { buildHash, hashParams, navigateHash } from '../../utils/url-state.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 import type { ChoicePicker } from '../shared/choice-picker.js';
 import { planningChoiceStyles, renderChoiceButtons } from '../shared/planning-controls.js';
 import { canActOn, ResourceQueryController } from '../shared/resource-query-controller.js';
@@ -76,6 +77,14 @@ export class TerminalLaunchView extends LitElement {
         gap: 8px;
         margin-bottom: 16px;
         font-size: 12px;
+      }
+      .machine-meta {
+        margin-bottom: 12px;
+        font-size: 12px;
+        color: ${unsafeCSS(colors.textSecondary)};
+      }
+      .machine-meta span {
+        color: ${unsafeCSS(colors.textPrimary)};
       }
       button {
         font: inherit;
@@ -181,12 +190,14 @@ export class TerminalLaunchView extends LitElement {
   }
   render() {
     const params = this.params;
+    const singleMachine =
+      this.machines.length === 1 && (!this.machine || this.machine === this.machines[0]!.machine);
     return html`
       <div class="toolbar">
         <a href="#terminal">← Sessions</a>
         ${renderChoiceButtons({
           options: ['native', 'tmux'],
-          labels: { native: 'Farmslot Chat', tmux: 'CLI Terminal' },
+          labels: { native: html`${renderChatGlyph(11)} Chat`, tmux: 'CLI Terminal' },
           value: this.transport,
           testId: 'terminal-launch-transport',
           disabled: this.busy,
@@ -200,19 +211,23 @@ export class TerminalLaunchView extends LitElement {
             .initialExecutionNodeId=${params.get('executionNodeId') ?? ''}
           ></native-session-view>`
         : html` <div class="terminal-form">
-            <label
-              >Machine<choice-picker
-                data-testid="terminal-launch-machine"
-                .value=${this.machine}
-                .disabled=${this.busy || !canActOn(this.nodes.state)}
-                @change=${(event: Event) =>
-                  this.navigate('tmux', (event.target as ChoicePicker).value)}
-              >
-                ${this.machines.map(
-                  (node) => html`<option value=${node.machine}>${node.machine}</option>`,
-                )}
-              </choice-picker></label
-            >
+            ${singleMachine
+              ? html`<div class="machine-meta" data-testid="terminal-launch-machine-meta">
+                  Machine: <span>${this.machines[0]!.machine}</span>
+                </div>`
+              : html`<label
+                  >Machine<choice-picker
+                    data-testid="terminal-launch-machine"
+                    .value=${this.machine}
+                    .disabled=${this.busy || !canActOn(this.nodes.state)}
+                    @change=${(event: Event) =>
+                      this.navigate('tmux', (event.target as ChoicePicker).value)}
+                  >
+                    ${this.machines.map(
+                      (node) => html`<option value=${node.machine}>${node.machine}</option>`,
+                    )}
+                  </choice-picker></label
+                >`}
             <div class="notice" role="status" aria-live="polite">
               ${this.error || this.nodes.state.error?.message || this.unavailableReason}
             </div>

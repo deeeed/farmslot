@@ -10,6 +10,7 @@ import type {
   ExecutionTemplateSourceRoot,
   ProjectExecutionTemplatesConfig,
 } from './execution-templates.js';
+import { invalidRecipeLibraryRoutingField } from './knowledge-destination.js';
 import type {
   PRExecutionProfile,
   PRSlotExecutionProfile,
@@ -234,6 +235,8 @@ export interface ProjectRecipeLibrary {
   owner: string;
   revision?: string;
   domains?: string[];
+  repo?: string;
+  knowledge_path?: string;
 }
 
 function normalizeRecipeDomain(value: string | undefined): string | undefined {
@@ -383,12 +386,8 @@ export function validateProjectRecipeConfig(value: unknown): asserts value is Pr
       if (!string(library.source) && !root(library.source)) fail(`libraries[${index}].source`);
       if (library.revision !== undefined && !string(library.revision))
         fail(`libraries[${index}].revision`);
-      if (
-        library.domains !== undefined &&
-        (!Array.isArray(library.domains) || !library.domains.every((entry) => string(entry)))
-      ) {
-        fail(`libraries[${index}].domains`);
-      }
+      const invalidRoutingField = invalidRecipeLibraryRoutingField(library);
+      if (invalidRoutingField) fail(`libraries[${index}].${invalidRoutingField}`);
       const name = library.name as string;
       if (names.has(name)) fail(`libraries[${index}].name, duplicate ${name}`);
       names.add(name);

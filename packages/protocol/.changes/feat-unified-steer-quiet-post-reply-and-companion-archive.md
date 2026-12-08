@@ -1,1 +1,0 @@
-- Export `nativeSessionSupportsSteer` and `isArchivableRun`, enable interrupt-backed steer availability in `nativeSteerAvailable`, and render an interrupting delivery label for queued steered receipts.

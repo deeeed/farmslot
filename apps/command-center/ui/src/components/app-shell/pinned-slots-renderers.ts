@@ -12,6 +12,7 @@ import {
   pinnedWorkerReadError,
   resolvePinnedNativeSessionDisplay,
 } from '../app-shell-nav-model.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 import { renderRunTitle } from '../shared/run-title.js';
 
 import { filteredPinnedSlots, resolvePinnedSlotShortcutView } from './pinned-slots-model.js';
@@ -84,8 +85,10 @@ export function renderPinnedNativeSessionShortcut(
             <span class="fa-active-run-ticket">${view.displayLabel}</span>
             <span
               class="fa-active-run-flow"
-              style=${view.isCopilot ? '--flow-color:#818cf8' : '--flow-color:#34d399'}
-              >${view.badge}</span
+              style=${view.isCopilot
+                ? '--flow-color:#818cf8'
+                : '--flow-color:#34d399;display:inline-flex;align-items:center;gap:3px'}
+              >${view.isCopilot ? nothing : renderChatGlyph(9)}${view.badge}</span
             >
           </div>
           <div class="fa-active-run-summary">${view.summary}</div>

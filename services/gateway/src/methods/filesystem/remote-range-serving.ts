@@ -25,6 +25,7 @@ export async function serveRemoteRange(
   mime: string,
   maxBytes: number,
   requestOverride?: Request,
+  extraHeaders?: Record<string, string | number>,
 ): Promise<boolean> {
   if (!req.headers.range) return false;
   const node = requestOverride ? undefined : getNode(file.machine);
@@ -64,6 +65,7 @@ export async function serveRemoteRange(
   }
   res.writeHead(206, {
     ...byteServingHeaders(mime, length),
+    ...(extraHeaders ?? {}),
     'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
     'X-Farmslot-Transfer-Mode': 'range',
     'X-Farmslot-Read-Chunk-Count': String(chunks.length),

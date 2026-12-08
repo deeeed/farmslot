@@ -1,5 +1,12 @@
-import type { SlotStatus, TmuxWorkerSummary, TmuxWorkerWatchEntry } from '@farmslot/protocol';
+import type {
+  RunListRow,
+  SlotStatus,
+  TmuxWorkerSummary,
+  TmuxWorkerWatchEntry,
+} from '@farmslot/protocol';
+import { hasUnsettledRunExecution } from '@farmslot/protocol';
 
+import { getResourceCache } from '../../../resource-cache.js';
 import { getState } from '../../../state.js';
 import { parseHashRoute } from '../../../utils/url-state.js';
 import {
@@ -10,6 +17,7 @@ import {
   isSessionsRoute,
   layoutCapacity,
   type LayoutMode,
+  type NativeSessionPaneRef,
   reconcileTerminalWatchlist,
   selectWorkspaceRuns,
   type TerminalPane,
@@ -20,6 +28,7 @@ import {
   workerTitle,
 } from '../split-view-model.js';
 
+import type { AttentionLookupContext, NativeSessionActivityHint } from './attention-model.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 export function isOnSessionsRoute(): boolean {
@@ -137,4 +146,47 @@ export function splitPaneKey(pane: TerminalPane): string {
   if (pane.type === 'run') return `run:${pane.runId}`;
   if (pane.type === 'worker') return `worker:${pane.ref.nodeId}:${pane.ref.target}`;
   return `slot:${pane.slotId || pane.index}`;
+}
+
+export function readCachedNativeActivity(
+  ref: Pick<NativeSessionPaneRef, 'sessionId' | 'executionNodeId'>,
+): NativeSessionActivityHint | undefined {
+  const data = getResourceCache()?.conversations?.peek?.({
+    sessionId: ref.sessionId,
+    executionNodeId: ref.executionNodeId,
+  })?.data;
+  if (!data) return undefined;
+  return {
+    pendingRequestsCount: data.pendingRequests?.length ?? 0,
+    events: data.events,
+    lastEventAt: data.lastEventAt,
+  };
+}
+
+export function filteredActiveRuns(host: TerminalSplitViewHost): RunListRow[] {
+  const { projects, machines } = host._globalFilters;
+  const slots = getState().fleet?.slots ?? [];
+  const slotMachine = new Map(slots.map((slot) => [slot.slot, slot.machine]));
+  return host._runs.filter((run) => {
+    if (!hasUnsettledRunExecution(run)) return false;
+    if (projects.length > 0 && !projects.includes(run.project)) return false;
+    if (machines.length > 0) {
+      const machine =
+        run.reviewWorkspace?.machine ?? (run.slotId ? slotMachine.get(run.slotId) : undefined);
+      if (machine && !machines.includes(machine)) return false;
+    }
+    return true;
+  });
+}
+
+export function buildAttentionLookupContext(host: TerminalSplitViewHost): AttentionLookupContext {
+  return {
+    slots: getState().fleet?.slots ?? [],
+    runs: host._runs,
+    nativeSessions: host._nativeSessions,
+    copilotSession: host._copilotSession,
+    tmuxWorkers: host._tmuxWorkers,
+    nativeActivity: readCachedNativeActivity,
+    nowMs: host._attentionNow,
+  };
 }

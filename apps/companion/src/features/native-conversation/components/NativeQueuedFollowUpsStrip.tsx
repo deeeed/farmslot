@@ -1,5 +1,5 @@
 import { memo, useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 
 import {
   formatNativeQueuedAttachmentCount,
@@ -9,7 +9,18 @@ import {
   summarizeNativeQueuedFollowUp,
 } from '@farmslot/protocol/native-session-models/queued-followups';
 
-import { colors, fonts, radii, spacing } from '../../../lib/theme';
+import { colors } from '../../../lib/theme';
+
+import { queuedStripStyles as styles } from './NativeQueuedFollowUpsStrip.styles';
+
+export type QueuedEditResult = { ok: true } | { ok: false; error: string };
+
+export interface QueuedEditState {
+  commandId: string;
+  draft: string;
+  saving: boolean;
+  error: string;
+}
 
 export interface NativeQueuedFollowUpsStripProps {
   items: readonly NativeQueuedFollowUp[];
@@ -18,6 +29,8 @@ export interface NativeQueuedFollowUpsStripProps {
   hideLocalPending?: boolean;
   onSteer?: (item: NativeQueuedFollowUp) => void;
   onCancel: (item: NativeQueuedFollowUp) => void;
+  onEdit?: (item: NativeQueuedFollowUp, text: string) => Promise<QueuedEditResult>;
+  onSteerAll?: (items: readonly NativeQueuedFollowUp[]) => void;
 }
 
 export function toggleQueuedFollowUpExpanded(
@@ -27,70 +40,263 @@ export function toggleQueuedFollowUpExpanded(
   return { ...current, [commandId]: !current[commandId] };
 }
 
+function QueuedFollowUpInlineEditor({
+  item,
+  editState,
+  onChangeDraft,
+  onSave,
+  onCancelEdit,
+}: {
+  item: NativeQueuedFollowUp;
+  editState: QueuedEditState;
+  onChangeDraft: (text: string) => void;
+  onSave: () => void;
+  onCancelEdit: () => void;
+}) {
+  const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
+  const saveDisabled = editState.saving || !editState.draft.trim();
+  return (
+    <View testID="companion-native-queued-item" style={styles.card}>
+      <View style={styles.headerRow}>
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>EDITING</Text>
+        </View>
+        {!item.isLocal ? (
+          <View testID="companion-native-queued-origin" style={styles.originChip}>
+            <Text style={styles.originChipText}>Other client</Text>
+          </View>
+        ) : null}
+        {attachmentPill ? (
+          <View testID="companion-native-queued-attachments" style={styles.attachmentChip}>
+            <Text style={styles.attachmentChipText}>{attachmentPill}</Text>
+          </View>
+        ) : null}
+      </View>
+      <TextInput
+        testID="companion-native-queued-edit-input"
+        accessibilityLabel="Edit queued follow-up"
+        multiline
+        editable={!editState.saving}
+        value={editState.draft}
+        onChangeText={onChangeDraft}
+        placeholder="Edit queued prompt…"
+        placeholderTextColor={colors.textMuted}
+        style={styles.editInput}
+      />
+      {editState.error ? (
+        <Text testID="companion-native-queued-edit-error" style={styles.editError}>
+          {editState.error}
+        </Text>
+      ) : null}
+      <View style={styles.footerRow}>
+        <Text style={styles.metaText}>{item.deliveryLabel}</Text>
+        <View style={styles.actionsRow}>
+          <Pressable
+            testID="companion-native-queued-edit-save"
+            accessibilityRole="button"
+            accessibilityLabel="Save"
+            accessibilityState={{ disabled: saveDisabled }}
+            disabled={saveDisabled}
+            style={[styles.steerButton, saveDisabled && styles.disabled]}
+            onPress={onSave}
+          >
+            <Text style={styles.steerButtonText}>{editState.saving ? 'Saving…' : 'Save'}</Text>
+          </Pressable>
+          <Pressable
+            testID="companion-native-queued-edit-cancel"
+            accessibilityRole="button"
+            accessibilityLabel="Cancel edit"
+            accessibilityState={{ disabled: editState.saving }}
+            disabled={editState.saving}
+            style={[styles.cancelButton, editState.saving && styles.disabled]}
+            onPress={onCancelEdit}
+          >
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function QueuedFollowUpPreviewHeader({
+  item,
+  preview,
+  attachmentPill,
+  hasFullText,
+  expanded,
+  onToggle,
+}: {
+  item: NativeQueuedFollowUp;
+  preview: string;
+  attachmentPill: string | undefined;
+  hasFullText: boolean;
+  expanded: boolean;
+  onToggle: (commandId: string) => void;
+}) {
+  if (hasFullText) {
+    return (
+      <Pressable
+        testID="companion-native-queued-toggle"
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        accessibilityLabel="Toggle queued prompt preview"
+        style={styles.headerRow}
+        onPress={() => onToggle(item.commandId)}
+      >
+        <View style={styles.badge}>
+          <Text style={styles.badgeText}>QUEUED</Text>
+        </View>
+        {!item.isLocal ? (
+          <View testID="companion-native-queued-origin" style={styles.originChip}>
+            <Text style={styles.originChipText}>Other client</Text>
+          </View>
+        ) : null}
+        <Text numberOfLines={1} style={styles.preview}>
+          {preview}
+        </Text>
+        {attachmentPill ? (
+          <View testID="companion-native-queued-attachments" style={styles.attachmentChip}>
+            <Text style={styles.attachmentChipText}>{attachmentPill}</Text>
+          </View>
+        ) : null}
+        <Text style={styles.chevron}>{expanded ? '▾' : '▸'}</Text>
+      </Pressable>
+    );
+  }
+  return (
+    <View style={styles.headerRow}>
+      <View style={styles.badge}>
+        <Text style={styles.badgeText}>QUEUED</Text>
+      </View>
+      {!item.isLocal && item.attachmentCount > 0 ? (
+        <View testID="companion-native-queued-origin" style={styles.originChip}>
+          <Text style={styles.originChipText}>Other client</Text>
+        </View>
+      ) : null}
+      <Text numberOfLines={1} style={styles.preview}>
+        {preview}
+      </Text>
+    </View>
+  );
+}
+
+function QueuedFollowUpActions({
+  item,
+  disabled,
+  showInlineEdit,
+  onSteer,
+  onCancel,
+  onEditStart,
+}: {
+  item: NativeQueuedFollowUp;
+  disabled: boolean;
+  showInlineEdit: boolean;
+  onSteer?: (item: NativeQueuedFollowUp) => void;
+  onCancel: (item: NativeQueuedFollowUp) => void;
+  onEditStart?: (item: NativeQueuedFollowUp) => void;
+}) {
+  const cancelLabel = !showInlineEdit && item.editable ? 'Edit' : 'Cancel';
+  return (
+    <View style={styles.actionsRow}>
+      {item.steerable && onSteer ? (
+        <Pressable
+          testID="companion-native-queued-strip-steer"
+          accessibilityRole="button"
+          accessibilityLabel="Steer"
+          accessibilityHint="Interrupts the current turn and sends this message"
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          style={[styles.steerButton, disabled && styles.disabled]}
+          onPress={() => onSteer(item)}
+        >
+          <Text style={styles.steerButtonText}>Steer</Text>
+        </Pressable>
+      ) : null}
+      {showInlineEdit ? (
+        <Pressable
+          testID="companion-native-queued-strip-edit"
+          accessibilityRole="button"
+          accessibilityLabel="Edit"
+          accessibilityHint="Edit queued message in place"
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          style={[styles.cancelButton, disabled && styles.disabled]}
+          onPress={() => onEditStart?.(item)}
+        >
+          <Text style={styles.cancelButtonText}>Edit</Text>
+        </Pressable>
+      ) : null}
+      {item.cancelable ? (
+        <Pressable
+          testID="companion-native-queued-strip-cancel"
+          accessibilityRole="button"
+          accessibilityLabel={cancelLabel}
+          accessibilityState={{ disabled }}
+          disabled={disabled}
+          style={[styles.cancelButton, disabled && styles.disabled]}
+          onPress={() => onCancel(item)}
+        >
+          <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 export function QueuedFollowUpRow({
   item,
   expanded,
   disabled,
+  editState,
   onToggle,
   onSteer,
   onCancel,
+  onEditStart,
+  onEditDraftChange,
+  onEditSave,
+  onEditCancel,
 }: {
   item: NativeQueuedFollowUp;
   expanded: boolean;
   disabled: boolean;
+  editState?: QueuedEditState;
   onToggle: (commandId: string) => void;
   onSteer?: (item: NativeQueuedFollowUp) => void;
   onCancel: (item: NativeQueuedFollowUp) => void;
+  onEditStart?: (item: NativeQueuedFollowUp) => void;
+  onEditDraftChange?: (text: string) => void;
+  onEditSave?: () => void;
+  onEditCancel?: () => void;
 }) {
+  if (editState && editState.commandId === item.commandId) {
+    return (
+      <QueuedFollowUpInlineEditor
+        item={item}
+        editState={editState}
+        onChangeDraft={onEditDraftChange ?? (() => {})}
+        onSave={onEditSave ?? (() => {})}
+        onCancelEdit={onEditCancel ?? (() => {})}
+      />
+    );
+  }
+
   const preview = summarizeNativeQueuedFollowUp(item);
   const attachmentPill = formatNativeQueuedAttachmentCount(item.attachmentCount);
   const hasFullText = Boolean(item.text?.trim());
   const isLegacyFallback = !hasFullText && !item.isLocal && item.attachmentCount === 0;
+  const showInlineEdit = item.inlineEditable && Boolean(onEditStart);
 
   return (
     <View testID="companion-native-queued-item" style={styles.card}>
-      {hasFullText ? (
-        <Pressable
-          testID="companion-native-queued-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          accessibilityLabel="Toggle queued prompt preview"
-          style={styles.headerRow}
-          onPress={() => onToggle(item.commandId)}
-        >
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>QUEUED</Text>
-          </View>
-          {!item.isLocal ? (
-            <View testID="companion-native-queued-origin" style={styles.originChip}>
-              <Text style={styles.originChipText}>Other client</Text>
-            </View>
-          ) : null}
-          <Text numberOfLines={1} style={styles.preview}>
-            {preview}
-          </Text>
-          {attachmentPill ? (
-            <View testID="companion-native-queued-attachments" style={styles.attachmentChip}>
-              <Text style={styles.attachmentChipText}>{attachmentPill}</Text>
-            </View>
-          ) : null}
-          <Text style={styles.chevron}>{expanded ? '▾' : '▸'}</Text>
-        </Pressable>
-      ) : (
-        <View style={styles.headerRow}>
-          <View style={styles.badge}>
-            <Text style={styles.badgeText}>QUEUED</Text>
-          </View>
-          {!item.isLocal && item.attachmentCount > 0 ? (
-            <View testID="companion-native-queued-origin" style={styles.originChip}>
-              <Text style={styles.originChipText}>Other client</Text>
-            </View>
-          ) : null}
-          <Text numberOfLines={1} style={styles.preview}>
-            {preview}
-          </Text>
-        </View>
-      )}
+      <QueuedFollowUpPreviewHeader
+        item={item}
+        preview={preview}
+        attachmentPill={attachmentPill}
+        hasFullText={hasFullText}
+        expanded={expanded}
+        onToggle={onToggle}
+      />
       {hasFullText && expanded ? (
         <View testID="companion-native-queued-full-text" style={styles.body}>
           <Text selectable style={styles.fullText}>
@@ -110,35 +316,14 @@ export function QueuedFollowUpRow({
       ) : null}
       <View style={styles.footerRow}>
         <Text style={styles.metaText}>{item.deliveryLabel}</Text>
-        <View style={styles.actionsRow}>
-          {item.steerable && onSteer ? (
-            <Pressable
-              testID="companion-native-queued-strip-steer"
-              accessibilityRole="button"
-              accessibilityLabel="Steer"
-              accessibilityHint="Interrupts the current turn and sends this message"
-              accessibilityState={{ disabled }}
-              disabled={disabled}
-              style={[styles.steerButton, disabled && styles.disabled]}
-              onPress={() => onSteer(item)}
-            >
-              <Text style={styles.steerButtonText}>Steer</Text>
-            </Pressable>
-          ) : null}
-          {item.cancelable ? (
-            <Pressable
-              testID="companion-native-queued-strip-cancel"
-              accessibilityRole="button"
-              accessibilityLabel={item.editable ? 'Edit' : 'Cancel'}
-              accessibilityState={{ disabled }}
-              disabled={disabled}
-              style={[styles.cancelButton, disabled && styles.disabled]}
-              onPress={() => onCancel(item)}
-            >
-              <Text style={styles.cancelButtonText}>{item.editable ? 'Edit' : 'Cancel'}</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        <QueuedFollowUpActions
+          item={item}
+          disabled={disabled}
+          showInlineEdit={showInlineEdit}
+          onSteer={onSteer}
+          onCancel={onCancel}
+          onEditStart={onEditStart}
+        />
       </View>
     </View>
   );
@@ -146,7 +331,7 @@ export function QueuedFollowUpRow({
 
 /**
  * Compact composer strip listing host-confirmed queued follow-up messages (including prompts
- * queued from other clients) with tap-to-expand full prompt inspection before Steer or Cancel.
+ * queued from other clients) with tap-to-expand preview, inline editing, and `Steer all (N)`.
  */
 export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStrip({
   items,
@@ -154,160 +339,112 @@ export const NativeQueuedFollowUpsStrip = memo(function NativeQueuedFollowUpsStr
   hideLocalPending = false,
   onSteer,
   onCancel,
+  onEdit,
+  onSteerAll,
 }: NativeQueuedFollowUpsStripProps) {
   const [expandedById, setExpandedById] = useState<Readonly<Record<string, boolean>>>({});
+  const [editState, setEditState] = useState<QueuedEditState | undefined>();
 
   const handleToggle = useCallback((commandId: string) => {
     setExpandedById((current) => toggleQueuedFollowUpExpanded(current, commandId));
   }, []);
 
+  const handleEditStart = useCallback((item: NativeQueuedFollowUp) => {
+    if (!item.inlineEditable) return;
+    setEditState({
+      commandId: item.commandId,
+      draft: item.text ?? '',
+      saving: false,
+      error: '',
+    });
+  }, []);
+
+  const handleEditDraftChange = useCallback((draft: string) => {
+    setEditState((current) => (current ? { ...current, draft, error: '' } : current));
+  }, []);
+
+  const handleEditCancel = useCallback(() => {
+    setEditState(undefined);
+  }, []);
+
+  const handleEditSave = useCallback(async () => {
+    if (!editState || editState.saving || !onEdit) return;
+    const target = items.find((entry) => entry.commandId === editState.commandId);
+    if (!target) {
+      setEditState(undefined);
+      return;
+    }
+    if (!editState.draft.trim()) {
+      setEditState((current) =>
+        current ? { ...current, error: 'Message cannot be empty.' } : current,
+      );
+      return;
+    }
+    setEditState((current) => (current ? { ...current, saving: true, error: '' } : current));
+    const result = await onEdit(target, editState.draft);
+    if (result.ok) {
+      setEditState(undefined);
+    } else {
+      setEditState((current) =>
+        current && current.commandId === target.commandId
+          ? { ...current, saving: false, error: result.error }
+          : current,
+      );
+    }
+  }, [editState, items, onEdit]);
+
   const visibleItems = hideLocalPending ? items.filter((item) => !item.isLocal) : items;
-  if (!visibleItems.length) return null;
+  const showQueueHeader = items.length >= 2 && Boolean(onSteerAll);
+  if (!visibleItems.length && !showQueueHeader) return null;
+
+  const activeEdit =
+    editState && visibleItems.some((item) => item.commandId === editState.commandId)
+      ? editState
+      : undefined;
 
   return (
     <View testID="companion-native-queued-strip" style={styles.strip}>
+      {items.length >= 2 && onSteerAll ? (
+        <View testID="companion-native-queued-header" style={styles.queueHeader}>
+          <Text style={styles.queueHeaderCount}>{items.length} queued follow-ups</Text>
+          <Pressable
+            testID="companion-native-queued-steer-all"
+            accessibilityRole="button"
+            accessibilityLabel={`Steer all (${items.length})`}
+            accessibilityHint="Interrupt current turn and send all queued messages together"
+            accessibilityState={{ disabled: disabled || Boolean(activeEdit?.saving) }}
+            disabled={disabled || Boolean(activeEdit?.saving)}
+            style={[
+              styles.steerButton,
+              (disabled || Boolean(activeEdit?.saving)) && styles.disabled,
+            ]}
+            onPress={() => {
+              setEditState(undefined);
+              onSteerAll(items);
+            }}
+          >
+            <Text style={styles.steerButtonText}>Steer all ({items.length})</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {visibleItems.map((item) => (
         <QueuedFollowUpRow
           key={item.commandId}
           item={item}
           expanded={Boolean(expandedById[item.commandId])}
-          disabled={disabled}
+          disabled={disabled || Boolean(activeEdit?.saving)}
+          editState={activeEdit}
           onToggle={handleToggle}
           onSteer={onSteer}
           onCancel={onCancel}
+          onEditStart={onEdit ? handleEditStart : undefined}
+          onEditDraftChange={handleEditDraftChange}
+          onEditSave={() => {
+            void handleEditSave();
+          }}
+          onEditCancel={handleEditCancel}
         />
       ))}
     </View>
   );
-});
-
-const styles = StyleSheet.create({
-  strip: { gap: spacing.xs },
-  card: {
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.accent + '66',
-    backgroundColor: colors.accent + '18',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 2,
-    gap: spacing.xs,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-  },
-  badge: {
-    borderRadius: radii.pill,
-    backgroundColor: colors.accent + '36',
-    paddingHorizontal: spacing.xs + 2,
-    paddingVertical: 1,
-    flexShrink: 0,
-  },
-  badgeText: {
-    color: colors.accent,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.4,
-  },
-  originChip: {
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: spacing.xs + 2,
-    paddingVertical: 1,
-    flexShrink: 0,
-  },
-  originChipText: {
-    color: colors.textMuted,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  attachmentChip: {
-    borderRadius: radii.pill,
-    backgroundColor: colors.bgCardHover,
-    paddingHorizontal: spacing.xs + 2,
-    paddingVertical: 1,
-    flexShrink: 0,
-  },
-  attachmentChipText: {
-    color: colors.textSecondary,
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  preview: {
-    flex: 1,
-    minWidth: 0,
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '500',
-  },
-  chevron: {
-    color: colors.textMuted,
-    fontSize: fonts.sizeXs,
-    flexShrink: 0,
-  },
-  body: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.accent + '44',
-    paddingTop: spacing.xs + 2,
-    gap: spacing.xs,
-  },
-  fullText: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    lineHeight: 18,
-  },
-  legacyHint: {
-    color: colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  mutedText: {
-    color: colors.textMuted,
-    fontSize: 11,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  metaText: {
-    flex: 1,
-    color: colors.textMuted,
-    fontSize: 11,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-  },
-  steerButton: {
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.accent + '88',
-    backgroundColor: colors.accent + '2e',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-  },
-  steerButtonText: {
-    color: colors.accent,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  cancelButton: {
-    borderRadius: radii.sm,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.bgCard,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-  },
-  cancelButtonText: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  disabled: { opacity: 0.45 },
 });

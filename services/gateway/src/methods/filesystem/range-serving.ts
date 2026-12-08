@@ -24,6 +24,7 @@ const MIME_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
   '.bmp': 'image/bmp',
   '.pdf': 'application/pdf',
   '.mp4': 'video/mp4',
@@ -32,6 +33,11 @@ const MIME_TYPES: Record<string, string> = {
   '.webm': 'video/webm',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.opus': 'audio/opus',
 };
 
 type ByteRange = {
@@ -105,12 +111,14 @@ export function sendUnsatisfiableRange(
   res: ServerResponse,
   size: number,
   cacheControl = 'no-cache',
+  extraHeaders?: Record<string, string | number>,
 ): void {
   res.writeHead(416, {
     'Content-Type': 'text/plain',
     'Content-Range': `bytes */${size}`,
     'Accept-Ranges': 'bytes',
     'Cache-Control': cacheControl,
+    ...(extraHeaders ?? {}),
   });
   res.end('Requested Range Not Satisfiable');
 }
@@ -152,6 +160,7 @@ export function serveLocalFileWithRange(
   mime: string,
   size: number,
   cacheControl = 'no-cache',
+  extraHeaders?: Record<string, string | number>,
 ): void {
   const pipeOpenedFile = (options?: { start?: number; end?: number }) => {
     const stream = file.createReadStream({ ...options, autoClose: false });
@@ -173,7 +182,7 @@ export function serveLocalFileWithRange(
   const range = parseRequestByteRange(req, size);
   if (range === 'unsatisfiable') {
     void file.close();
-    sendUnsatisfiableRange(res, size, cacheControl);
+    sendUnsatisfiableRange(res, size, cacheControl, extraHeaders);
     return;
   }
   if (range) {
@@ -181,12 +190,17 @@ export function serveLocalFileWithRange(
     res.writeHead(206, {
       ...byteServingHeaders(mime, length),
       'Cache-Control': cacheControl,
+      ...(extraHeaders ?? {}),
       'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
     });
     pipeOpenedFile({ start: range.start, end: range.end });
     return;
   }
 
-  res.writeHead(200, { ...byteServingHeaders(mime, size), 'Cache-Control': cacheControl });
+  res.writeHead(200, {
+    ...byteServingHeaders(mime, size),
+    'Cache-Control': cacheControl,
+    ...(extraHeaders ?? {}),
+  });
   pipeOpenedFile();
 }

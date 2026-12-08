@@ -1,0 +1,1 @@
+- Unify the Docs site logo, favicon, Open Graph social card (`farmslot-social-card.png`), and carbon/indigo visual theme with the Farmslot Monolith F brand identity.

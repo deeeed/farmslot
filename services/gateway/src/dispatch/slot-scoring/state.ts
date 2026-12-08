@@ -27,7 +27,10 @@ const COMPANION_PREPARE_PROFILES = new Set([
 ]);
 
 export function isFreeSlot(
-  slot: Pick<SlotStatus, 'missingFromPool' | 'lifecycle' | 'agent' | 'enabled'>,
+  slot: Pick<
+    SlotStatus,
+    'missingFromPool' | 'lifecycle' | 'agent' | 'enabled' | 'manualReservation'
+  >,
 ): boolean {
   // Ghost slots (status-file entries absent from live pools) can never be
   // dispatched — selecting one fails run creation with SLOT_NOT_FOUND.
@@ -35,6 +38,7 @@ export function isFreeSlot(
   // A slot disabled in its pool can still read `ready` until the next refresh, e.g. right after a
   // release writes its lifecycle; `enabled` already says it is held.
   if (slot.enabled === false) return false;
+  if (slot.manualReservation) return false;
   if (slot.lifecycle !== 'ready') return false;
   return slot.agent !== 'working';
 }
@@ -112,6 +116,7 @@ export function isReplaceableWarmSlot(
 ): boolean {
   return (
     !slot.missingFromPool &&
+    !slot.manualReservation &&
     slot.lifecycle === 'ready' &&
     slot.agent === 'working' &&
     (!slot.currentRunId || !activeOwnerIds.has(slot.currentRunId)) &&

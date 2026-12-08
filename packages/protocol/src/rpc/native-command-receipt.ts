@@ -11,8 +11,10 @@ export interface NativeCommandReceipt {
   queued?: boolean;
   /** Added to the running turn; it completes with that turn. */
   steered?: true;
-  /** `cancelled`: removed from the queue by `native.session.cancel` before submission. */
+  /** `cancelled`: removed from the queue by `native.session.cancel` or `native.session.steerAllQueued` before submission. */
   outcome?: 'completed' | 'failed' | 'interrupted' | 'cancelled';
+  /** Set when cancelled as part of `native.session.steerAllQueued`, naming the combined steer command. */
+  mergedIntoCommandId?: string;
   structuredResult?: NativeStructuredResult;
   /**
    * Bounded preview of the queued prompt text (up to 4 KiB UTF-8).

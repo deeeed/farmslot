@@ -24,7 +24,7 @@ const GRANT_LIFETIME_MS = 15 * 60 * 1000;
 const GRANT_TOKEN_RE = /^(\d{1,16})\.([a-f0-9]{64})\.([\w-]{43})$/u;
 
 const DROP_ARTIFACT_CONTENT_CSP_BASE =
-  "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; script-src 'unsafe-inline'";
+  "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; script-src 'unsafe-inline'";
 
 export function dropArtifactContentCsp(): string {
   return `${DROP_ARTIFACT_CONTENT_CSP_BASE}; frame-ancestors ${allowedGatewayFrameAncestors().join(' ')}`;
@@ -194,7 +194,7 @@ function renderViewerHtml(drop: DropItem, contentSrc: string, markdownText?: str
   ) {
     bodyHtml = `<main class="img-wrap"><img class="img-view" src="${escapeHtml(contentSrc)}" alt="${escapeHtml(title)}" /></main>`;
   } else {
-    bodyHtml = `<iframe class="frame" sandbox="allow-scripts" src="${escapeHtml(contentSrc)}" title="${escapeHtml(title)}"></iframe>`;
+    bodyHtml = `<iframe class="frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${escapeHtml(contentSrc)}" title="${escapeHtml(title)}"></iframe>`;
   }
 
   return `<!doctype html>
@@ -242,6 +242,34 @@ function sendPlain(res: ServerResponse, status: number, message: string): void {
     'X-Content-Type-Options': 'nosniff',
   });
   res.end(message);
+}
+
+function sendDropViewerShell(
+  req: IncomingMessage,
+  res: ServerResponse,
+  drop: DropItem,
+  bytes: Buffer,
+  namespace: DropRouteNamespace,
+  grants: DropArtifactGrants,
+): void {
+  const artifact = drop.artifact!;
+  const contentToken = grants.issueToken(drop.id, artifact.sha256, 'content');
+  const grantParam = namespace === 'clips' ? CLIP_GRANT_PARAM : DROP_GRANT_PARAM;
+  const contentSrc = `/api/${namespace}/${encodeURIComponent(drop.id)}/content?${grantParam}=${encodeURIComponent(contentToken)}`;
+  const markdownText =
+    artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
+  const htmlBytes = Buffer.from(renderViewerHtml(drop, contentSrc, markdownText), 'utf8');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': String(htmlBytes.byteLength),
+    'Content-Security-Policy': DROP_ARTIFACT_VIEWER_CSP,
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  if (req.method === 'HEAD') res.end();
+  else res.end(htmlBytes);
 }
 
 export async function serveDropHttpRequest(
@@ -358,23 +386,8 @@ export async function serveDropHttpRequest(
   }
 
   // Viewer shell route (`/drops/:idOrSlug` or legacy `/clips/:idOrSlug`): issue a fresh
-  // short-lived content grant so the sandboxed `<iframe sandbox="allow-scripts">` can load its bytes.
-  const contentToken = grants.issueToken(drop.id, drop.artifact.sha256, 'content');
-  const grantParam = route.namespace === 'clips' ? CLIP_GRANT_PARAM : DROP_GRANT_PARAM;
-  const contentSrc = `/api/${route.namespace}/${encodeURIComponent(drop.id)}/content?${grantParam}=${encodeURIComponent(contentToken)}`;
-  const markdownText =
-    drop.artifact.contentType === 'text/markdown' ? bytes.toString('utf8') : undefined;
-  const html = renderViewerHtml(drop, contentSrc, markdownText);
-  const htmlBytes = Buffer.from(html, 'utf8');
-  res.writeHead(200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Content-Length': String(htmlBytes.byteLength),
-    'Content-Security-Policy': DROP_ARTIFACT_VIEWER_CSP,
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'private, no-store',
-    'Referrer-Policy': 'no-referrer',
-  });
-  if (req.method === 'HEAD') res.end();
-  else res.end(htmlBytes);
+  // short-lived content grant so the sandboxed
+  // `<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox">` can load its bytes.
+  sendDropViewerShell(req, res, drop, bytes, route.namespace, grants);
 }
 export const serveClipHttpRequest = serveDropHttpRequest;

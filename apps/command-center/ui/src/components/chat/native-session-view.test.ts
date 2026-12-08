@@ -2865,6 +2865,7 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
       commands: [],
       pendingRequests: [],
       historyBefore: 20,
+      omissions: [{ anchorSequence: 25, after: 26, through: 30 }],
       truncated: true,
       retainedBytes: 128,
       historyRead: { pageReadCount: 0, pageAfters: [] },
@@ -2906,4 +2907,301 @@ test('compact embedded worker layout hides duplicate run/identity bars, keeps Sa
   await Reflect.get(connectView, 'connect').call(connectView);
   assert.equal(Reflect.get(connectView, 'selectedId'), session.id);
   assert.equal(Reflect.get(connectView, 'selectedNodeId'), session.executionNodeId);
+});
+
+test('handleOpenFile routes out-of-workspace links to native-workspace.openExternalPath', async () => {
+  const { handleOpenFile } =
+    await import('./native-session-view/native-session-view-launch-effects.js');
+  const openedInternal: Array<[string, number]> = [];
+  const openedExternal: Array<[string, number]> = [];
+  const fakeWorkspace = {
+    openPath: (filePath: string, line: number) => openedInternal.push([filePath, line]),
+    openExternalPath: (filePath: string, line: number) => openedExternal.push([filePath, line]),
+  };
+  const host = {
+    session: { cwd: '/Users/dev/project-a' },
+    workspaceAllowed: true,
+    workspace: false,
+    error: '',
+    updateComplete: Promise.resolve(true),
+    renderRoot: {
+      querySelector: (selector: string) => (selector === 'native-workspace' ? fakeWorkspace : null),
+    },
+  };
+
+  // Out-of-workspace absolute path opens drawer and delegates to openExternalPath.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '/Users/dev/project-b/temp/trace.json', line: 17 },
+    }),
+  );
+  await host.updateComplete;
+  assert.equal(host.workspace, true);
+  assert.equal(host.error, '');
+  assert.deepEqual(openedExternal, [['/Users/dev/project-b/temp/trace.json', 17]]);
+  assert.deepEqual(openedInternal, []);
+
+  // Out-of-workspace home-relative path preserves ~/... for gateway expansion on execution node.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '~/logs/run.log', line: 5 },
+    }),
+  );
+  await host.updateComplete;
+  assert.deepEqual(openedExternal, [
+    ['/Users/dev/project-b/temp/trace.json', 17],
+    ['~/logs/run.log', 5],
+  ]);
+
+  // In-workspace path continues to use openPath with relative path.
+  handleOpenFile(
+    host as unknown as Parameters<typeof handleOpenFile>[0],
+    new CustomEvent('chat-open-file', {
+      detail: { path: '/Users/dev/project-a/src/index.ts', line: 9 },
+    }),
+  );
+  await host.updateComplete;
+  assert.deepEqual(openedInternal, [['src/index.ts', 9]]);
+});
+
+test('NativeSessionView renders inline compaction divider, top-of-timeline Load earlier banner (without Read saved output), and scrollHeight preservation on prepend', async () => {
+  const session: NativeSessionInfo = {
+    id: 'sess-inline-hist',
+    generation: 'gen-1',
+    hostPid: 1,
+    runner: 'codex',
+    nativeSessionId: 'native-hist',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    accountContextId: 'acct',
+    cwd: '/repo',
+    executable: 'codex',
+    version: '1.0.0',
+    model: 'gpt-5.4',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'idle',
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: false,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  const liveEvents: NativeSessionEvent[] = [
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 401,
+      at: '2026-12-08T00:05:00.000Z',
+      type: 'command.submitted',
+      commandId: 'c-401',
+      text: 'Recent turn prompt',
+    },
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 402,
+      at: '2026-12-08T00:05:01.000Z',
+      type: 'context.compacted',
+      commandId: 'c-401',
+      compaction: {
+        trigger: 'auto',
+        boundaryId: 'b-auto-1',
+        preTokens: 148_000,
+        postTokens: 32_000,
+      },
+    },
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 403,
+      at: '2026-12-08T00:05:02.000Z',
+      type: 'text.delta',
+      commandId: 'c-401',
+      text: 'Recent assistant reply',
+    },
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 404,
+      at: '2026-12-08T00:05:03.000Z',
+      type: 'turn.completed',
+      commandId: 'c-401',
+      status: 'completed',
+    },
+  ];
+  const earlierEvents: NativeSessionEvent[] = [
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 201,
+      at: '2026-12-08T00:02:00.000Z',
+      type: 'command.submitted',
+      commandId: 'c-201',
+      text: 'Earlier turn prompt',
+    },
+    {
+      sessionId: session.id,
+      generation: session.generation,
+      sequence: 202,
+      at: '2026-12-08T00:02:02.000Z',
+      type: 'text.delta',
+      commandId: 'c-201',
+      text: 'Earlier assistant reply',
+    },
+  ];
+
+  let listener: ((state: NativeConversationState) => void) | undefined;
+  const loadEarlierCalls: Array<{ sessionId: string; limit?: number }> = [];
+  const loadFromStartCalls: string[] = [];
+
+  const initialState: NativeConversationState = {
+    status: 'ready',
+    observedAt: Date.now(),
+    earliestLoadedSequence: 401,
+    data: {
+      session,
+      events: liveEvents,
+      cursor: 404,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+      historyBefore: 400,
+      truncated: true,
+      retainedBytes: 512,
+      historyRead: { pageReadCount: 0, pageAfters: [] },
+      analytics: {
+        sessionId: session.id,
+        lastSequence: 404,
+        turnsWithUsage: 0,
+        totalTurns: 50,
+        totalUserMessages: 50,
+        totalAssistantMessages: 50,
+        compactionCount: 2,
+        compactionTokensReclaimed: 232_000,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        subagentCount: 0,
+      },
+    },
+  };
+
+  const view = new NativeSessionView();
+  view.connected = true;
+  view.selectedId = session.id;
+  view.selectedNodeId = 'local';
+  Object.defineProperty(view, 'isConnected', { value: true, configurable: true });
+  const fakeTimelineEl = { scrollHeight: 800, scrollTop: 120, clientHeight: 400 };
+  Object.defineProperty(view, 'renderRoot', {
+    value: {
+      querySelector: (selector: string) => (selector === '.timeline' ? fakeTimelineEl : null),
+      querySelectorAll: () => [],
+    },
+    configurable: true,
+  });
+  let resolveUpdate: (() => void) | undefined;
+  Object.defineProperty(view, 'updateComplete', {
+    get: () =>
+      new Promise<boolean>((resolve) => {
+        resolveUpdate = () => resolve(true);
+      }),
+    configurable: true,
+  });
+  view.fixture = {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [session] }),
+    read: async () => ({
+      session,
+      events: liveEvents,
+      cursor: 404,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+    conversations: {
+      observe(_target, cb) {
+        listener = cb;
+        cb(initialState);
+        return () => {
+          listener = undefined;
+        };
+      },
+      read: () => initialState,
+      retry: () => {},
+      readPage: async () => {},
+      readSessionFromHost: async () => session,
+      dismissHistory: () => {},
+      loadEarlier: async (target, limit) => {
+        loadEarlierCalls.push({ sessionId: target.sessionId, limit });
+        listener?.({
+          ...initialState,
+          prependedEvents: earlierEvents,
+          earliestLoadedSequence: 201,
+          loadingEarlier: false,
+        });
+      },
+      loadFromStart: async (target) => {
+        loadFromStartCalls.push(target.sessionId);
+      },
+    },
+  };
+
+  view.observeHistory();
+  const fullMarkup = litText(view.render());
+
+  // Inline compaction divider renders with normalized label on timeline entries.
+  const compactionEntry = view.timeline().find((entry) => entry.kind === 'compaction');
+  assert.ok(compactionEntry, 'expected compaction timeline entry');
+  const compactionMarkup = litText(view.renderEntry(compactionEntry, session));
+  assert.match(compactionMarkup, /data-testid="native-compaction-divider"/);
+  assert.match(compactionMarkup, /Context compacted \(auto\) · 148k → 32k tokens/);
+
+  // Top-of-timeline inline history banner renders without forcing "Read saved output" dialog.
+  assert.match(fullMarkup, /data-testid="native-earlier-history-banner"/);
+  assert.match(fullMarkup, /Showing recent history \(from event #401 of 404\)/);
+  assert.match(fullMarkup, /data-testid="native-load-earlier"/);
+  assert.match(fullMarkup, /data-testid="native-jump-to-start"/);
+  assert.doesNotMatch(fullMarkup, /data-testid="native-read-saved-output"/);
+
+  // Compact mode also renders the top-of-timeline banner without forcing "Read saved output".
+  view.compact = true;
+  const compactMarkup = litText(view.render());
+  assert.match(compactMarkup, /data-testid="native-earlier-history-banner"/);
+  assert.doesNotMatch(compactMarkup, /data-testid="native-read-saved-output"/);
+  view.compact = false;
+
+  // On-demand Session Inspector popover opens to show lifetime lane stats.
+  view.contextPopoverOpen = true;
+  const inspectorMarkup = litText(view.render());
+  assert.match(inspectorMarkup, /data-testid="native-analytics-lifetime"/);
+  assert.match(inspectorMarkup, /data-testid="native-inspector-total-turns">50</);
+  assert.match(
+    inspectorMarkup,
+    /data-testid="native-inspector-total-compactions">\s*2 · 232k reclaimed/,
+  );
+  assert.match(inspectorMarkup, /50 user · 50 assistant/);
+  assert.match(inspectorMarkup, /showing from #401 of 404/);
+
+  // Prepending earlier events preserves scroll position via scrollHeight delta.
+  const { loadEarlierHistory } =
+    await import('./native-session-view/native-session-view-history-effects.js');
+  loadEarlierHistory(view, 200);
+  assert.deepEqual(loadEarlierCalls, [{ sessionId: session.id, limit: 200 }]);
+  assert.equal(view.transcript.events[0]?.sequence, 201);
+  // Simulate DOM growth of +650px when earlier messages mount before updateComplete resolves.
+  fakeTimelineEl.scrollHeight = 1450;
+  resolveUpdate?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(fakeTimelineEl.scrollTop, 120 + (1450 - 800));
 });

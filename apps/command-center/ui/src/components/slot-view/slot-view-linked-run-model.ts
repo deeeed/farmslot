@@ -8,6 +8,29 @@ export function isSlotViewTerminalRunStatus(status: string | null | undefined): 
   return status !== null && status !== undefined && isTerminalRunStatus(status as RunStatus);
 }
 
+/** Run id that scopes slot workspace reads, or undefined once explicitly unpinned to live slot. */
+export function slotViewWorkspaceReadRunId(view: {
+  _linkedRun?: { id?: string } | null;
+  _unpinnedWorkspaceRunId?: string | null;
+}): string | undefined {
+  const runId = view._linkedRun?.id;
+  if (!runId || runId === view._unpinnedWorkspaceRunId) return undefined;
+  return runId;
+}
+
+/** Shared `fs.read` params scoped to the slot and its active workspace read run, if any. */
+export function slotViewFileReadParams(
+  view: {
+    slotId: string;
+    _linkedRun?: { id?: string } | null;
+    _unpinnedWorkspaceRunId?: string | null;
+  },
+  path: string,
+): { slotId: string; path: string; runId?: string } {
+  const runId = slotViewWorkspaceReadRunId(view);
+  return { slotId: view.slotId, path, ...(runId ? { runId } : {}) };
+}
+
 /** Explicit native URLs must resolve exactly, without the legacy role fallback. */
 export function isSlotViewContextPinUnresolved(params: {
   run: Run | null;

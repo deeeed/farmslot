@@ -2,9 +2,11 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { validateDevelopmentSource } from './ui-source.mjs';
-import { validViewRoute } from './view-links.mjs';
+import { sanitizeShareableViewRoute } from './view-links.mjs';
 
 export const DEFAULT_SHORTCUT = 'CommandOrControl+Shift+Space';
+
+const CREDENTIAL_VIEW_QUERY_PARAMETERS = new Set(['connect', 'token', 'password', 'code']);
 
 export function validateShortcut(value) {
   if (typeof value !== 'string' || value.length > 120 || /[\r\n\0]/.test(value))
@@ -13,7 +15,15 @@ export function validateShortcut(value) {
 }
 
 export function savedRoute(value) {
-  return validViewRoute(value) ? value : '#fleet';
+  if (typeof value !== 'string' || !value.startsWith('#')) return '#fleet';
+  const queryIndex = value.indexOf('?');
+  if (queryIndex >= 0) {
+    const params = new URLSearchParams(value.slice(queryIndex + 1));
+    for (const key of params.keys()) {
+      if (CREDENTIAL_VIEW_QUERY_PARAMETERS.has(key)) return '#fleet';
+    }
+  }
+  return sanitizeShareableViewRoute(value, { allowUnknownSafeParams: true }) ?? '#fleet';
 }
 
 export function restoreBounds(bounds, displays) {

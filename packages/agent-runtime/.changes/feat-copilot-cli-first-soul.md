@@ -1,1 +1,0 @@
-- Allow strictly allowlisted per-session CLI routing environment overrides (`FARMSLOT_HOME`, `FARMSLOT_URL`) on native `ensure` requests so Co-Pilot launches target the local gateway without mutating gateway-wide `process.env`.

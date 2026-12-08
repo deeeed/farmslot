@@ -106,12 +106,13 @@ import { refreshBranches } from './methods/dispatch.js';
 import { assertPressureAdmissionConfigValid } from './methods/dispatch/pressure-admission.js';
 import { assertDispatchPressureAdmissionEnvValid } from './methods/dispatch/pressure-admission-control.js';
 import { isFreeSlot } from './methods/dispatch/slot-scoring.js';
-import { serveFile, serveRunArtifactRequest } from './methods/filesystem.js';
+import { serveRunArtifactRequest } from './methods/filesystem.js';
 import { fleetHealthRefresh, isFleetCheckedAtStale, isFleetRefreshDue } from './methods/fleet.js';
 import {
   startGatewayUpdateObservation,
   wakeGatewayUpdateObservation,
 } from './methods/gateway-status.js';
+import { tryDispatchWorkspaceHttpFile } from './methods/native-workspace-file.js';
 import { fetchPRList } from './methods/pr.js';
 import {
   startPRDetailObservations,
@@ -846,7 +847,7 @@ async function main(): Promise<void> {
 
   const serveHttpResource = (
     res: ServerResponse,
-    resource: 'file' | 'run-artifact' | 'voice-transcribe' | 'clip',
+    resource: 'file' | 'native-workspace-file' | 'run-artifact' | 'voice-transcribe' | 'clip',
     serve: () => Promise<void>,
   ): void => {
     void serve().catch((err: unknown) => {
@@ -894,13 +895,12 @@ async function main(): Promise<void> {
       });
       return;
     }
-    // Serve raw files: /api/file?slotId=X&path=Y
-    if (req.url?.startsWith('/api/file?')) {
-      recordGatewayHttpRoute('http.file');
-      serveHttpResource(res, 'file', async () => {
-        if (await authorizeHttpRequest({ runtime: gatewayAuthRuntime, req, res, resource: 'file' }))
-          await serveFile(req, res);
-      });
+    // Serve slot files (/api/file?) and native session workspace media (/api/native-workspace-file?)
+    if (
+      tryDispatchWorkspaceHttpFile(req, res, gatewayAuthRuntime, recordGatewayHttpRoute, (r, fn) =>
+        serveHttpResource(res, r, fn),
+      )
+    ) {
       return;
     }
     // Serve run artifacts: /api/run-artifact?runId=X&path=Y (relative to task artifacts dir)

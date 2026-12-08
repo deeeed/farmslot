@@ -4,6 +4,7 @@ import { property, state } from 'lit/decorators.js';
 import type { ArtifactKind } from '../../utils/artifact-kind.js';
 import type { MdFetchEntry } from '../../utils/markdown.js';
 
+import type { HtmlPreviewMode } from './media-lightbox-html.js';
 import type { ImageCompareBlinkSide, ImageCompareLayout } from './media-lightbox-model.js';
 import type { LightboxItem, LightboxPair } from './media-lightbox-types.js';
 
@@ -40,6 +41,7 @@ export abstract class MediaLightboxState extends LitElement {
   @state() protected _imageCompareLayout: ImageCompareLayout = 'slider';
   @state() protected _blinkSide: ImageCompareBlinkSide = 'before';
   @state() protected _kindFilter: ArtifactKind | 'all' = 'all';
+  @state() protected _htmlMode: HtmlPreviewMode = 'preview';
   @state() protected _mdCacheVersion = 0; // bumped to trigger re-render when _mdCache updates
   @state() protected _videoTime = 0;
   @state() protected _videoDuration = 0;

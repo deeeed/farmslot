@@ -54,7 +54,33 @@ export const splitViewLayoutStyles = css`
   .slot-selector-group {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
+  }
+
+  .pane-attention-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .pane-attention-dot.needs-input {
+    background: ${unsafeCSS(colors.statusFail)};
+    box-shadow: 0 0 0 2px ${unsafeCSS(colors.statusFail)}33;
+    animation: pane-attention-pulse 2s ease-in-out infinite;
+  }
+
+  .pane-attention-dot.stalled {
+    background: ${unsafeCSS(colors.statusWarn)};
+  }
+
+  .pane-attention-dot.working {
+    background: ${unsafeCSS(colors.statusOk)};
+  }
+
+  .pane-attention-dot.idle {
+    background: ${unsafeCSS(colors.textMuted)};
+    opacity: 0.55;
   }
 
   .close-slot-btn {
@@ -103,6 +129,12 @@ export const splitViewLayoutStyles = css`
     border-color: ${unsafeCSS(colors.accent)};
   }
 
+  .layout-btn.danger:hover {
+    color: ${unsafeCSS(colors.statusFail)};
+    border-color: ${unsafeCSS(colors.statusFail)}66;
+    background: ${unsafeCSS(colors.statusFail)}14;
+  }
+
   .grid {
     flex: 1;
     display: grid;
@@ -125,6 +157,19 @@ export const splitViewLayoutStyles = css`
     flex-direction: column;
     min-height: 0;
     min-width: 0;
+    border-radius: ${unsafeCSS(radii.md)};
+  }
+
+  .split-pane[data-pane-attention='needs-input'] {
+    box-shadow:
+      inset 0 2px 0 ${unsafeCSS(colors.statusFail)},
+      0 0 0 1px ${unsafeCSS(colors.statusFail)}88;
+  }
+
+  .split-pane[data-pane-attention='stalled'] {
+    box-shadow:
+      inset 0 2px 0 ${unsafeCSS(colors.statusWarn)},
+      0 0 0 1px ${unsafeCSS(colors.statusWarn)}77;
   }
 
   .pane-slot[hidden] {
@@ -147,6 +192,39 @@ export const splitViewLayoutStyles = css`
     background: ${unsafeCSS(colors.bgSurface)};
     border: 1px solid #262642;
     border-radius: ${unsafeCSS(radii.md)};
+  }
+
+  .native-grid-pane[data-pane-attention='needs-input'] {
+    border-color: ${unsafeCSS(colors.statusFail)}aa;
+    box-shadow: inset 0 2px 0 ${unsafeCSS(colors.statusFail)};
+  }
+
+  .native-grid-pane[data-pane-attention='stalled'] {
+    border-color: ${unsafeCSS(colors.statusWarn)}aa;
+    box-shadow: inset 0 2px 0 ${unsafeCSS(colors.statusWarn)};
+  }
+
+  .pane-attention-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pane-attention-badge.needs-input {
+    background: ${unsafeCSS(colors.statusFail)}22;
+    color: #ff8a8a;
+    border: 1px solid ${unsafeCSS(colors.statusFail)}66;
+  }
+
+  .pane-attention-badge.stalled {
+    background: ${unsafeCSS(colors.statusWarn)}20;
+    color: ${unsafeCSS(colors.statusWarn)};
+    border: 1px solid ${unsafeCSS(colors.statusWarn)}66;
   }
 
   .native-pane-header {
@@ -214,5 +292,23 @@ export const splitViewLayoutStyles = css`
     color: ${unsafeCSS(colors.textMuted)};
     font-family: ${unsafeCSS(fonts.mono)};
     font-size: ${unsafeCSS(fonts.sizeSm)};
+  }
+
+  @keyframes pane-attention-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.55;
+      transform: scale(0.9);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pane-attention-dot.needs-input {
+      animation: none;
+    }
   }
 `;

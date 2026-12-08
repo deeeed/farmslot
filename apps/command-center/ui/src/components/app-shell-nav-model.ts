@@ -104,10 +104,12 @@ export function navItemTitle(item: Pick<ShellNavItem, 'label' | 'shortcut'>): st
   return item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
 }
 
-/** Alias `#sessions` and `#sessions/<slot>` onto the canonical `'terminal'` route id. */
+/** Alias `#sessions` / `#sessions/<slot>` onto `'terminal'` and `#chat` / `#chat/...` onto `'native'`. */
 export function normalizeShellHashPath(hashPath: string): string {
   if (hashPath === 'sessions') return 'terminal';
   if (hashPath.startsWith('sessions/')) return `terminal/${hashPath.slice('sessions/'.length)}`;
+  if (hashPath === 'chat') return 'native';
+  if (hashPath.startsWith('chat/')) return `native/${hashPath.slice('chat/'.length)}`;
   return hashPath;
 }
 
@@ -199,7 +201,7 @@ export interface PinnedNativeSessionDisplay {
   statusLabel: string;
   statusColor: string;
   needsAttention: boolean;
-  badge: 'Co-Pilot' | 'Native';
+  badge: 'Co-Pilot' | 'Chat';
   href: string;
   selected: boolean;
   isCopilot: boolean;
@@ -255,7 +257,7 @@ export function resolvePinnedNativeSessionDisplay(
       ? 'Co-Pilot'
       : session
         ? defaultNativeSessionPinLabel(session, false)
-        : `Native ${pin.nativeSessionId.slice(0, 8)}`);
+        : `Chat ${pin.nativeSessionId.slice(0, 8)}`);
   const statusLabel = isCopilot
     ? (session?.state ?? copilot!.status)
     : (session?.state ?? 'offline');
@@ -270,7 +272,7 @@ export function resolvePinnedNativeSessionDisplay(
   const selected =
     (isCopilot && context.route === 'copilot' && !context.nativeSessionParam) ||
     ((context.route === 'native' || context.route === 'copilot') && matchesSelectedTarget);
-  const badge: 'Co-Pilot' | 'Native' = isCopilot ? 'Co-Pilot' : 'Native';
+  const badge: 'Co-Pilot' | 'Chat' = isCopilot ? 'Co-Pilot' : 'Chat';
   const summary =
     isCopilot && copilot
       ? [copilot.runner, copilot.model].filter(Boolean).join(' · ') || 'Co-Pilot'

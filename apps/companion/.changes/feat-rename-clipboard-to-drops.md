@@ -1,1 +1,0 @@
-- Add canonical `/drops` route and rename Companion's Drops screen, Advanced menu entry, live toast banner, and link parser (`clip-link`) to **Drops** while keeping `/clipboard` and `/clips/:slug` links working cleanly with zero native dependency changes.

@@ -17,6 +17,7 @@ export const GATEWAY_HTTP_METHODS = [
   'http.health',
   'http.metrics',
   'http.file',
+  'http.native-workspace-file',
   'http.run-artifact',
   'http.clip',
   'http.voice-transcribe',

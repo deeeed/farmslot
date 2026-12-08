@@ -288,7 +288,7 @@ export function selectPinnedNativeSessionPanes(
 
 export interface NativePaneHeaderInfo {
   title: string;
-  badge: 'Co-Pilot' | 'Native';
+  badge: 'Co-Pilot' | 'Chat';
   statusLabel: string;
   statusColor: string;
   href: string;
@@ -326,18 +326,18 @@ export function resolveNativePaneHeaderInfo(
     ? ['Co-Pilot', copilot?.runner, copilot?.model].filter(Boolean).join(' · ')
     : session
       ? `${nativeSessionTitle(session)} · ${session.cwd.split('/').filter(Boolean).at(-1) || session.id.slice(0, 8)}`
-      : ref.label || `Native ${ref.sessionId.slice(0, 8)}`;
+      : ref.label || `Chat ${ref.sessionId.slice(0, 8)}`;
   const pinLabel = isCopilot
     ? 'Co-Pilot'
     : session
       ? defaultNativeSessionPinLabel(session, false)
-      : ref.label || `Native ${ref.sessionId.slice(0, 8)}`;
+      : ref.label || `Chat ${ref.sessionId.slice(0, 8)}`;
   const href = isCopilot
     ? '#copilot'
     : nativeSessionHref({ id: ref.sessionId, executionNodeId: ref.executionNodeId });
   return {
     title,
-    badge: isCopilot ? 'Co-Pilot' : 'Native',
+    badge: isCopilot ? 'Co-Pilot' : 'Chat',
     statusLabel,
     statusColor,
     href,
@@ -584,7 +584,7 @@ export function nativeSessionSearchText(
   >,
 ): string {
   return [
-    'native',
+    'farmslot chat native',
     session.name,
     session.runner,
     session.observedModel,
@@ -599,9 +599,9 @@ export function nativeSessionSearchText(
 }
 
 export function sessionsEmptyMessage(transport: SessionTransportFilter): string {
-  if (transport === 'native') return 'No native sessions match these filters.';
+  if (transport === 'native') return 'No Farmslot Chat sessions match these filters.';
   if (transport === 'tmux') return 'No tmux sessions match these filters.';
-  return 'No native or tmux sessions match these filters.';
+  return 'No Farmslot Chat or tmux sessions match these filters.';
 }
 
 export function isFarmslotWorker(worker: TmuxWorkerSummary): boolean {

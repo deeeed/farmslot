@@ -1,0 +1,1 @@
+- Enforce intermediate directory symlink rejection (`noSymlinks: true`) and regular-file validation on node `fs.stat` and `fs.readChunk` so remote native workspace media streaming matches local symlink confinement.

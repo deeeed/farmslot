@@ -1,0 +1,1 @@
+- Regenerate gateway RPC reference documentation to include `slot.claimManual` and `slot.releaseManual`.

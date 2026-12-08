@@ -21,6 +21,8 @@ import type {
   WorkerPaneFilter,
 } from '../split-view-model.js';
 
+import type { SessionAttentionFilter } from './attention-model.js';
+
 export const waitForCurrentWorkerInventory = () => false;
 
 export interface TerminalSplitViewHost {
@@ -45,6 +47,9 @@ export interface TerminalSplitViewHost {
   _workerPaneFilter: WorkerPaneFilter;
   _transportFilter: SessionTransportFilter;
   _showClosedNative: boolean;
+  _sessionsCatalogExpanded: boolean;
+  _attentionFilter: SessionAttentionFilter;
+  _attentionNow?: number;
   _nativeSessions: NativeSessionInfo[];
   _copilotSession: CopilotRuntimeSession | null;
   _localGatewayMachine?: string;

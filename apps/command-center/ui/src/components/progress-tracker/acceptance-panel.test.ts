@@ -799,3 +799,191 @@ test('evidencePending hides focus buttons and inline screenshot thumbnails', () 
   );
   assert.doesNotMatch(text, /criterion-evidence-AC-1|acceptance-proof-thumb|<img/);
 });
+
+test('non-recipe follow-up runs render neutral Not run rows, calm Not run package status, and clickable priorFamilyProof notice', () => {
+  const model = createEvidenceReviewModel({
+    contractVersion: 1,
+    noRecipeExpected: true,
+    criteria: [
+      { id: 'AC-1', text: 'First follow-up criterion' },
+      { id: 'AC-2', text: 'Second follow-up criterion' },
+    ],
+  });
+  const inputs = acceptancePanelInputs({
+    run: { flowType: 'pr-complete', decisions: [], engineState: undefined },
+    evidenceModel: model,
+    acceptanceCriteria: [
+      { id: 'AC-1', text: 'First follow-up criterion' },
+      { id: 'AC-2', text: 'Second follow-up criterion' },
+    ],
+    priorFamilyProof: {
+      runId: 'abcdef12-3456-7890-abcd-ef1234567890',
+      headSha: '9876543210fedcba9876543210fedcba98765432',
+      provenCount: 2,
+      totalCount: 2,
+      hasRecipe: true,
+    },
+  });
+  assert.ok(inputs);
+  assert.equal(inputs.unassessedAsNotRun, true);
+  const { ledger: panelLedger, ...options } = inputs;
+  const text = litText(renderAcceptancePanel(panelLedger, options));
+  assert.match(text, /data-state=untestable[^>]*>Not run</);
+  assert.doesNotMatch(text, /✕ Not proven/);
+  assert.match(text, /data-status=Not run/);
+  assert.match(text, /data-tone=info/);
+  assert.doesNotMatch(text, /Refresh the gate package/);
+  assert.match(text, /acceptance-prior-family-proof/);
+  assert.match(text, /#runs\?run=abcdef12-3456-7890-abcd-ef1234567890/);
+  assert.match(text, /abcdef12 @ 9876543/);
+  assert.match(text, /\(2\/2\)/);
+});
+
+test('active publish gate keeps red Not proven badge for unassessed criteria', () => {
+  const inputs = acceptancePanelInputs({
+    run: {
+      flowType: 'dev',
+      decisions: [
+        {
+          id: 'gate-1',
+          type: 'engine_human_gate',
+          title: 'Publish',
+          description: '',
+          actions: [],
+          createdAt: '2026-11-01T00:00:00Z',
+          payload: {
+            kind: 'ready',
+            repo: 'owner/repo',
+            prNumber: 1,
+            branch: 'feat/test',
+            workerReport: '',
+            diffStat: { files: 1, additions: 1, deletions: 0 },
+          },
+        },
+      ],
+      engineState: undefined,
+    },
+    acceptanceCriteria: [{ id: 'AC-1', text: 'Unproven gate criterion' }],
+  });
+  assert.ok(inputs);
+  assert.equal(inputs.unassessedAsNotRun, undefined);
+  const { ledger: panelLedger, ...options } = inputs;
+  const text = litText(renderAcceptancePanel(panelLedger, options));
+  assert.match(text, /data-state=issue[^>]*>✕ Not proven</);
+});
+
+test('Replay prior recipe (0 LLM) button renders when replayable with recipe_run and dispatches click with ancestor runId', () => {
+  const replayedSourceIds: string[] = [];
+  const tpl = renderAcceptancePanel(ledger([]), {
+    criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+    unassessedAsNotRun: true,
+    priorFamilyProof: {
+      runId: 'ancestor-1111-2222-3333-444455556666',
+      headSha: 'abc1234567890',
+      provenCount: 1,
+      totalCount: 1,
+      hasRecipe: true,
+      canReplay: true,
+    },
+    replayPriorRecipe: {
+      onReplay: (sourceRunId) => {
+        replayedSourceIds.push(sourceRunId);
+      },
+    },
+  });
+  const text = litText(tpl);
+  assert.match(text, /data-testid="acceptance-replay-prior-recipe"/);
+  assert.match(text, /Replay prior recipe \(0 LLM\)/);
+  const clicks = litBindings(tpl, '@click=');
+  assert.equal(clicks.length, 1);
+  (clicks[0] as () => void)();
+  assert.deepEqual(replayedSourceIds, ['ancestor-1111-2222-3333-444455556666']);
+});
+
+test('Replay prior recipe (0 LLM) button is hidden when recipe_run is unavailable, hasRecipe is false, or all criteria are already proven', () => {
+  const noop = { onReplay: () => undefined };
+  const noHookText = litText(
+    renderAcceptancePanel(ledger([]), {
+      criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+      priorFamilyProof: {
+        runId: 'ancestor-1',
+        provenCount: 1,
+        totalCount: 1,
+        hasRecipe: true,
+      },
+      replayPriorRecipe: noop,
+    }),
+  );
+  assert.doesNotMatch(noHookText, /acceptance-replay-prior-recipe/);
+
+  const noRecipeText = litText(
+    renderAcceptancePanel(ledger([]), {
+      criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+      priorFamilyProof: {
+        runId: 'ancestor-1',
+        provenCount: 1,
+        totalCount: 1,
+        hasRecipe: false,
+        canReplay: true,
+      },
+      replayPriorRecipe: { ...noop, recipeRunSupported: true },
+    }),
+  );
+  assert.doesNotMatch(noRecipeText, /acceptance-replay-prior-recipe/);
+
+  const allProvenText = litText(
+    renderAcceptancePanel(ledger([criterion({ id: 'AC-1', verdict: 'proven' })]), {
+      criteria: [{ id: 'AC-1', text: 'Already proven' }],
+      priorFamilyProof: {
+        runId: 'ancestor-1',
+        provenCount: 1,
+        totalCount: 1,
+        hasRecipe: true,
+        canReplay: true,
+      },
+      replayPriorRecipe: noop,
+    }),
+  );
+  assert.doesNotMatch(allProvenText, /acceptance-replay-prior-recipe/);
+  assert.doesNotMatch(allProvenText, /acceptance-prior-family-proof/);
+});
+
+test('Replay prior recipe notice shows running feedback and inline error state', () => {
+  const runningText = litText(
+    renderAcceptancePanel(ledger([]), {
+      criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+      priorFamilyProof: {
+        runId: 'ancestor-1',
+        provenCount: 1,
+        totalCount: 1,
+        hasRecipe: true,
+        canReplay: true,
+      },
+      replayPriorRecipe: {
+        running: true,
+        onReplay: () => undefined,
+      },
+    }),
+  );
+  assert.match(runningText, /Replaying prior recipe…/);
+
+  const errorText = litText(
+    renderAcceptancePanel(ledger([]), {
+      criteria: [{ id: 'AC-1', text: 'Follow-up criterion' }],
+      priorFamilyProof: {
+        runId: 'ancestor-1',
+        provenCount: 1,
+        totalCount: 1,
+        hasRecipe: true,
+        canReplay: true,
+      },
+      replayPriorRecipe: {
+        running: false,
+        error: 'Slot slot-1 is not warm',
+        onReplay: () => undefined,
+      },
+    }),
+  );
+  assert.match(errorText, /acceptance-prior-replay-error/);
+  assert.match(errorText, /Slot slot-1 is not warm/);
+});

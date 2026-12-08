@@ -5,6 +5,7 @@ import { buildContextFillMetrics } from '../src/client-cache/native-context-mete
 import {
   accumulateNativeSessionAnalytics,
   deriveNativeSessionAnalytics,
+  formatCompactionDividerText,
   formatNativeSessionAnalyticsDisplay,
   formatSessionAnalyticsPillLabel,
   formatSubagentMetricDetail,
@@ -382,4 +383,203 @@ test('bounds stored subagents to 24 and folds deltas onto cumulative accumulator
   });
   assert.equal(formatSessionAnalyticsPillLabel(contextFill, derived), '42% · $0.15');
   assert.equal(formatSessionAnalyticsPillLabel(null, derived), '33k · $0.15');
+});
+
+test('extracts role, prompt preview, and model for invoke_subagent and Agent calls', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'tool.started', {
+      nativeId: 'sa-pascal',
+      at: '2026-12-07T00:00:10.000Z',
+      tool: {
+        name: 'invoke_subagent',
+        input: {
+          TypeName: 'research',
+          Role: 'Codebase Researcher',
+          Model: 'flash',
+          Prompt: 'Inspect workspace media rendering and range streaming endpoints.',
+        },
+      },
+    }),
+    ev(2, 'tool.started', {
+      nativeId: 'sa-inherit',
+      at: '2026-12-07T00:00:12.000Z',
+      tool: {
+        name: 'invoke_subagent',
+        input: {
+          TypeName: 'image-generator',
+          Role: 'Image Generator',
+          Model: 'inherit',
+          Prompt: 'Generate a crisp monochrome icon.',
+        },
+      },
+    }),
+    ev(3, 'tool.completed', {
+      nativeId: 'sa-pascal',
+      at: '2026-12-07T00:00:28.000Z',
+      tool: { name: 'invoke_subagent', status: 'completed' },
+    }),
+  ];
+
+  const analytics = deriveNativeSessionAnalytics({ session: baseSession, events });
+  assert.equal(analytics.subagentCount, 2);
+  assert.equal(analytics.subagents.length, 2);
+
+  const first = analytics.subagents[0]!;
+  assert.equal(first.label, 'Codebase Researcher');
+  assert.equal(first.status, 'completed');
+  assert.equal(first.model, 'flash');
+  assert.equal(
+    first.description,
+    'Inspect workspace media rendering and range streaming endpoints.',
+  );
+  assert.equal(first.elapsedMs, 18_000);
+
+  const second = analytics.subagents[1]!;
+  assert.equal(second.label, 'Image Generator');
+  assert.equal(second.status, 'running');
+  assert.equal(second.model, undefined);
+  assert.equal(second.description, 'Generate a crisp monochrome icon.');
+
+  // Interrupting a turn settles orphaned running subagents as failed so UI pills never stick forever,
+  // while leaving subagents from another generation untouched.
+  const interrupted = deriveNativeSessionAnalytics({
+    session: baseSession,
+    events: [
+      ...events,
+      ev(4, 'tool.started', {
+        nativeId: 'sa-other-gen',
+        at: '2026-12-07T00:00:15.000Z',
+        generation: 'gen-2',
+        tool: {
+          name: 'invoke_subagent',
+          input: { Role: 'Other Gen Worker' },
+        },
+      }),
+      ev(5, 'turn.completed', {
+        at: '2026-12-07T00:00:32.000Z',
+        generation: 'gen-1',
+        status: 'interrupted',
+      }),
+    ],
+  });
+  assert.equal(interrupted.subagents[1]?.status, 'failed');
+  assert.equal(interrupted.subagents[1]?.elapsedMs, 20_000);
+  assert.equal(interrupted.subagents[2]?.status, 'running');
+});
+
+test('tracks lifetime turns, user/assistant messages, and deduplicated context.compacted across eviction', () => {
+  const earlyEvents: NativeSessionEvent[] = [
+    ev(1, 'command.submitted', { commandId: 'c1', text: 'First question' }),
+    ev(2, 'text.delta', { commandId: 'c1', text: 'Part 1 ' }),
+    ev(3, 'text.delta', { commandId: 'c1', text: 'Part 2' }),
+    ev(4, 'turn.completed', { commandId: 'c1', status: 'completed' }),
+    ev(5, 'context.compacted', {
+      at: '2026-12-07T00:01:00.000Z',
+      nativeId: 'b-shared',
+      compaction: {
+        trigger: 'manual',
+        boundaryId: 'b-shared',
+        preTokens: 148_000,
+        postTokens: 32_000,
+      },
+    }),
+    ev(6, 'command.submitted', { commandId: 'c2', text: 'Tool-only turn' }),
+    ev(7, 'turn.completed', { commandId: 'c2', status: 'completed' }),
+    ev(8, 'context.compacted', {
+      at: '2026-12-07T00:02:00.000Z',
+      nativeId: 'b-auto',
+      compaction: {
+        trigger: 'auto',
+        boundaryId: 'b-auto',
+        preTokens: 120_000,
+        postTokens: 40_000,
+      },
+    }),
+  ];
+
+  // Accumulate from sequence 1 (simulating server journal accumulator before 400-row eviction).
+  const seed = accumulateNativeSessionAnalytics(earlyEvents);
+  assert.equal(seed.totalTurns, 2);
+  assert.equal(seed.totalUserMessages, 2);
+  assert.equal(seed.totalAssistantMessages, 2);
+  assert.equal(seed.compactionCount, 2);
+  assert.equal(seed.compactionTokensReclaimed, 196_000);
+
+  // Derive after eviction (only seq 405..407 remain in active tail), with session.contextCompactions
+  // containing BOTH the shared boundary `b-shared` (must NOT double-count!) and a legacy record `b-legacy`.
+  const derived = deriveNativeSessionAnalytics({
+    session: {
+      ...baseSession,
+      id: 'sess-1',
+      contextCompactions: [
+        {
+          operationId: 'op-shared',
+          lineageId: 'lin-1',
+          packetDigest: 'd1',
+          nativeSessionId: 'ns-1',
+          focusSha256: 'f1',
+          status: 'confirmed',
+          requestedAt: '2026-12-07T00:00:58.000Z',
+          evidence: {
+            nativeSessionId: 'ns-1',
+            boundaryId: 'b-shared',
+            completedAt: '2026-12-07T00:01:00.000Z',
+            preTokens: 148_000,
+            postTokens: 32_000,
+          },
+        },
+        {
+          operationId: 'op-legacy',
+          lineageId: 'lin-1',
+          packetDigest: 'd2',
+          nativeSessionId: 'ns-1',
+          focusSha256: 'f2',
+          status: 'confirmed',
+          requestedAt: '2026-12-07T00:03:00.000Z',
+          evidence: {
+            nativeSessionId: 'ns-1',
+            boundaryId: 'b-legacy',
+            completedAt: '2026-12-07T00:03:02.000Z',
+            preTokens: 90_000,
+            postTokens: 30_000,
+          },
+        },
+      ],
+    },
+    cumulative: seed,
+    events: [
+      ev(405, 'command.submitted', { commandId: 'c99', text: 'Late turn' }),
+      ev(406, 'text.delta', { commandId: 'c99', text: 'Late reply' }),
+      ev(407, 'turn.completed', { commandId: 'c99', status: 'completed' }),
+    ],
+  });
+
+  assert.equal(derived.hasData, true);
+  assert.equal(derived.totalTurns, 3);
+  assert.equal(derived.totalUserMessages, 3);
+  assert.equal(derived.totalAssistantMessages, 3);
+  // 2 event compactions (`b-shared`, `b-auto`) + 1 distinct legacy record (`b-legacy`) = 3 (never 4!).
+  assert.equal(derived.compactionCount, 3);
+  assert.equal(derived.compactionTokensReclaimed, 256_000);
+  assert.equal(derived.totalTokensReclaimed, 256_000);
+  assert.equal(derived.latestCompaction?.boundaryId, 'b-legacy');
+
+  const display = formatNativeSessionAnalyticsDisplay(derived);
+  assert.equal(display.totalTurns, 3);
+  assert.equal(display.totalUserMessages, 3);
+  assert.equal(display.totalAssistantMessages, 3);
+  assert.equal(display.compactionCount, 3);
+  assert.equal(display.compactionTokensReclaimed, 256_000);
+  assert.equal(display.latestCompaction?.boundaryId, 'b-legacy');
+
+  // Divider text formatting covers full token metadata, partial metadata, and clean fallback.
+  assert.equal(
+    formatCompactionDividerText({ trigger: 'auto', preTokens: 148_000, postTokens: 32_000 }),
+    'Context compacted (auto) · 148k → 32k tokens',
+  );
+  assert.equal(
+    formatCompactionDividerText({ trigger: 'manual', preTokens: 9_000 }),
+    'Context compacted (manual) · from 9k tokens',
+  );
+  assert.equal(formatCompactionDividerText(undefined), 'Context compacted');
 });

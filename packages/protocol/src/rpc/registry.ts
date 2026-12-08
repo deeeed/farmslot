@@ -39,6 +39,8 @@ export const Methods = {
   SLOT_CHECK: 'slot.check',
   SLOT_PREPARE: 'slot.prepare',
   SLOT_RELEASE: 'slot.release',
+  SLOT_CLAIM_MANUAL: 'slot.claimManual',
+  SLOT_RELEASE_MANUAL: 'slot.releaseManual',
   SLOT_PARKED: 'slot.parked',
   SLOT_RECYCLE: 'slot.recycle',
   SLOT_REFRESH: 'slot.refresh',
@@ -86,15 +88,17 @@ export const Methods = {
   BACKLOG_CLOSE_SHIPPED: 'backlog.closeShipped',
   BACKLOG_REFINE: 'backlog.refine',
   BACKLOG_REFINEMENT_SESSION_GET: 'backlog.refinementSession.get',
-
   // Work Graph
   WORK_GRAPH_CREATE: 'workGraph.create',
   WORK_GRAPH_GET: 'workGraph.get',
   WORK_GRAPH_LIST: 'workGraph.list',
   WORK_GRAPH_ADD_NODE: 'workGraph.addNode',
+  WORK_GRAPH_ADD_NODES_BATCH: 'workGraph.addNodesBatch',
   WORK_GRAPH_ADD_EDGE: 'workGraph.addEdge',
+  WORK_GRAPH_UPSERT_EDGE: 'workGraph.upsertEdge',
   WORK_GRAPH_REMOVE_NODE: 'workGraph.removeNode',
   WORK_GRAPH_REMOVE_EDGE: 'workGraph.removeEdge',
+  WORK_GRAPH_REORDER_LANE: 'workGraph.reorderLane',
   WORK_GRAPH_UPDATE_NODE: 'workGraph.updateNode',
   WORK_GRAPH_ACTIVATE: 'workGraph.activate',
   WORK_GRAPH_PAUSE: 'workGraph.pause',
@@ -102,7 +106,6 @@ export const Methods = {
   WORK_GRAPH_ATTACH_RUN: 'workGraph.attachRun',
   WORK_GRAPH_GATE_RESOLVE: 'workGraph.gateResolve',
   WORK_GRAPH_SCHEDULER_TICK: 'workGraph.schedulerTick',
-
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',
@@ -160,6 +163,8 @@ export const Methods = {
   NATIVE_SESSION_RESPOND: 'native.session.respond',
   NATIVE_SESSION_INTERRUPT: 'native.session.interrupt',
   NATIVE_SESSION_CANCEL: 'native.session.cancel',
+  NATIVE_SESSION_EDIT_QUEUED: 'native.session.editQueued',
+  NATIVE_SESSION_STEER_ALL_QUEUED: 'native.session.steerAllQueued',
   NATIVE_SESSION_CLOSE: 'native.session.close',
   NATIVE_SESSION_CATALOG: 'native.session.catalog',
   NATIVE_SESSION_WORKSPACE_LIST: 'native.session.workspace.list',
@@ -472,14 +477,11 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
-
   // Node Health
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',
-
   // Screen Thumbnails
   SCREEN_THUMBNAIL: 'screen.thumbnail',
-
   // Recipe
   RECIPE_RERUN: 'recipe.rerun',
   RECIPE_CANCEL: 'recipe.cancel',
@@ -488,12 +490,10 @@ export const Methods = {
   RECIPE_PROJECT_HOOK_RUN: 'recipe.projectHookRun',
   RUN_RECIPE_RUNS_FOR_SLOT: 'run.recipeRunsForSlot',
   RUN_RECIPE_RUNS_FOR_RUN: 'run.recipeRunsForRun',
-
   // Runner model catalogs and the operator's visible defaults.
   RUNNER_MODEL_CATALOG: 'runner.modelCatalog',
   RUNNER_VISIBLE_MODELS_GET: 'runner.visibleModels.get',
   RUNNER_VISIBLE_MODELS_SET: 'runner.visibleModels.set',
-
   // Shared Drops hub for live HTML boards, markdown, links, and copy-ready snippets (legacy aliases: clip.*).
   DROP_PUSH: 'drop.push',
   DROP_LIST: 'drop.list',

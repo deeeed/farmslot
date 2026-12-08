@@ -1,4 +1,4 @@
-import { css, html, nothing, unsafeCSS } from 'lit';
+import { css, html, nothing, type TemplateResult, unsafeCSS } from 'lit';
 
 import { colors, fonts, radii } from '../../styles/theme-tokens.js';
 
@@ -10,6 +10,9 @@ export const planningChoiceStyles = css`
     gap: 4px;
   }
   .choice-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 2px 8px;
     border-radius: ${unsafeCSS(radii.lg)};
     border-color: ${unsafeCSS(colors.bgCard)};
@@ -42,7 +45,7 @@ export function renderChoiceButtons<T extends string>(input: {
   options: readonly T[];
   value: T;
   onSelect: (value: T) => void;
-  labels?: Partial<Record<T, string>>;
+  labels?: Partial<Record<T, string | TemplateResult>>;
   /** A heading starts each run of options that share a group. */
   groups?: Partial<Record<T, string>>;
   /** Small secondary text inside an option. */
@@ -50,7 +53,7 @@ export function renderChoiceButtons<T extends string>(input: {
   testId?: string;
   disabled?: boolean;
 }) {
-  const labels: Partial<Record<T, string>> = input.labels ?? {};
+  const labels: Partial<Record<T, string | TemplateResult>> = input.labels ?? {};
   const groups: Partial<Record<T, string>> = input.groups ?? {};
   const hints: Partial<Record<T, string>> = input.hints ?? {};
   return html`<div

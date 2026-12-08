@@ -112,10 +112,10 @@ Respect the selected validation depth. A static review reads retained source, te
 
 ### FSR-11. Restore persistent view choices through the URL
 
-- Applies to a person's persistent view choices: filters, sorting, selected entity, tabs, expanded panels and review rounds.
-- Inspect round-trip through the shared context-configured URL mechanism. Omit defaults; reload and Back/Forward restore the chosen view before paint. Keep ephemeral interaction state and private or unsaved form content out of the URL.
-- Contradicted by a persistent choice missing from the URL, a duplicate per-view mechanism, encoded defaults, restoration after paint, or private/unsaved form content in the URL.
-- Failure: F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794).
+- Applies to a person's persistent view choices: filters, sorting, selected entity, tabs, expanded panels, review rounds, and shareable deep links across Command Center, Desktop, and Companion.
+- Inspect round-trip through the shared context-configured URL mechanism (`url-state.ts` / `view-state.ts`). Register every route and URL query parameter in `packages/protocol/src/surfaces/view-links.ts` (`view-links-schema.ts` / `view-state.ts`) so Desktop `desktop:copy-current-link` and Companion deep links stay in sync, keep parameter names identical across Command Center and Companion (zero drift), avoid raw `location.hash` / `history.pushState` / `history.replaceState` bypasses outside the canonical URL helpers, and verify with `yarn quality:view-links` (`scripts/quality/check-view-link-contract.mjs`). Omit defaults; reload and Back/Forward restore the chosen view before paint. Keep ephemeral interaction state and private or unsaved form content out of the URL.
+- Contradicted by a persistent choice missing from the URL, an unregistered route or query parameter missing from `packages/protocol/src/surfaces/view-links.ts`, drifted parameter names between Command Center and Companion, a raw `location.hash` or `history.pushState`/`history.replaceState` write outside the canonical URL helpers, a duplicate per-view mechanism, encoded defaults, restoration after paint, or private/unsaved form content in the URL.
+- Failure: F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794). Unregistered routes/parameters and Companion parameter drift broke Desktop `desktop:copy-current-link` until enforced by `yarn quality:view-links`.
 
 <a id="fsr-12"></a>
 

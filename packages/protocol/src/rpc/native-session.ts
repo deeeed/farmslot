@@ -18,6 +18,13 @@ import type { NativeSessionAdvertisedCommand } from './native-session-commands.j
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
 export {
+  NATIVE_QUEUED_EDIT_MAX_BYTES,
+  type NativeSessionEditQueuedParams,
+  type NativeSessionEditQueuedResult,
+  type NativeSessionSteerAllQueuedParams,
+  type NativeSessionSteerAllQueuedResult,
+} from './native-queued.js';
+export {
   type NativeSessionAnalyticsAccumulator,
   type NativeSessionSubagentMetric,
   type NativeTurnTokens,
@@ -91,6 +98,10 @@ export interface NativeSessionCapabilities {
   structuredResultSchemas?: NativeResultSchema[];
   /** Set by the host: `native.session.cancel` removes a queued message. Absent on older hosts. */
   cancelQueued?: boolean;
+  /** Set by the host: `native.session.editQueued` updates a queued message in place. Absent on older hosts. */
+  editQueued?: boolean;
+  /** Set by the host: `native.session.steerAllQueued` coalesces and steers all queued messages. Absent on older hosts. */
+  steerAllQueued?: boolean;
   /** Set by the adapter: a send with `delivery: 'steer'` can join the running turn. */
   steer?: boolean;
   /** Set by the adapter/host: attachment kinds accepted on `native.session.send`. */
@@ -355,6 +366,8 @@ export interface NativeSessionInfo extends Partial<NativeProcessExitEvidence> {
   availableCommands?: NativeSessionAdvertisedCommand[];
   /** Optional bounded system prompt and/or detected workspace instruction files. */
   instructions?: NativeSessionInstructions;
+  /** Set when the session's running host is on an older runtime and will refresh on idle. */
+  hostUpdatePending?: boolean;
   state: 'starting' | 'idle' | 'waiting' | 'running' | 'closing' | 'closed' | 'failed';
 }
 export const NativeSessionEventTypes = {
@@ -374,9 +387,18 @@ export const NativeSessionEventTypes = {
   TURN_USAGE: 'turn.usage',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
+  CONTEXT_COMPACTED: 'context.compacted',
   SESSION_CLOSED: 'session.closed',
   ERROR: 'error',
 } as const;
+
+/** Normalized compaction metadata carried on `context.compacted` session events. */
+export interface NativeSessionCompactionEvent {
+  trigger: 'auto' | 'manual';
+  boundaryId?: string;
+  preTokens?: number;
+  postTokens?: number;
+}
 
 /** What a tool call does, normalized by the runner adapter. Absent: an older host, or unknown. */
 export type NativeToolKind = 'command' | 'file-edit' | 'file-read' | 'search' | 'web' | 'other';
@@ -483,6 +505,8 @@ export interface NativeSessionEvent {
   structuredResult?: NativeStructuredResult;
   /** On `turn.usage` and `turn.completed`: what the runner reported the turn used. */
   usage?: NativeTurnUsage;
+  /** On `context.compacted`: normalized compaction metadata across runners. */
+  compaction?: NativeSessionCompactionEvent;
   /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
   attachments?: NativeChatAttachmentRef[];
   /** On `session.started`: advertised slash commands and skills when known at startup. */
@@ -561,6 +585,8 @@ export interface NativeSessionExecutionNode {
   homeDirectory?: string;
   /** Present rows cannot launch, even when they retain a previous home value. */
   unavailableReason?: string;
+  /** True when this node's running native host is on an older runtime and will refresh on idle. */
+  hostUpdatePending?: boolean;
 }
 export interface NativeSessionCatalogResult {
   executionNodes?: NativeSessionExecutionNode[];
@@ -575,8 +601,17 @@ export interface NativeSessionCatalogResult {
   }>;
 }
 export interface NativeWorkspacePathParams extends NativeSessionTargetParams {
-  /** Relative to the session's recorded working directory. */
+  /** Relative to the session's recorded working directory, or absolute/`~/...` when `allowExternal` is true. */
   path: string;
+  /** Opt-in read-only external file preview (registered slot repo or admin + bypass session). */
+  allowExternal?: boolean;
+}
+export interface NativeWorkspaceExternalSource {
+  kind: 'slot' | 'external';
+  /** Registered slot id when `kind === 'slot'`, or a sanitized external label when `kind === 'external'`. */
+  label: string;
+  /** Canonical slot repository root when `kind === 'slot'`. */
+  root?: string;
 }
 export interface NativeWorkspaceListResult {
   entries: Array<{ path: string; name: string; directory: boolean }>;
@@ -598,9 +633,25 @@ export interface NativeSessionTurnDiffResult {
   path: string;
   diff: string;
 }
+export type NativeWorkspaceMediaKind = 'image' | 'svg' | 'audio' | 'video';
+
 export interface NativeWorkspaceReadResult {
   path: string;
   content: string;
+  /** Omitted or `'utf8'` for text/SVG files; `'base64'` for inline raster images. */
+  encoding?: 'utf8' | 'base64';
+  /** MIME type set for previewable media files (images, SVG, audio, video). */
+  mimeType?: string;
+  /** Media classification for previewable binary/vector assets. */
+  mediaKind?: NativeWorkspaceMediaKind;
+  /** Raw byte length on disk when supplied by the host. */
+  sizeBytes?: number;
+  /** Whether `content` was truncated (false for complete reads and media metadata). */
+  truncated?: boolean;
+  /** Line count when known (0 for binary media). */
+  totalLines?: number;
+  /** Present when the file was previewed read-only outside the session workspace. */
+  externalSource?: NativeWorkspaceExternalSource;
 }
 export interface NativeWorkspaceDiffResult {
   path: string;

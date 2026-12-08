@@ -19,9 +19,10 @@ import {
   NATIVE_SOURCE_UNAVAILABLE,
   preservedNativeHostCode,
 } from './host-unavailable.js';
+import { decodeQueuedEditText, decodeSteerAllCommandIds } from './ipc-decoders.js';
 import { NATIVE_PROFILE_METHODS, routeNativeProfile } from './profile-service.js';
 import { nativeWorkspaceChanges, nativeWorkspaceDiff, nativeWorkspaceList } from './workspace.js';
-import { readWorkspaceText } from './workspace-files.js';
+import { readWorkspaceFile } from './workspace-files.js';
 
 export { parseNativeSessionRequester } from './requester.js';
 
@@ -30,7 +31,9 @@ export class NativeSessionMethodError extends Error {
     readonly code:
       | 'INVALID_PARAMS'
       | 'NATIVE_SESSION_ERROR'
+      | 'NATIVE_SESSION_BUSY'
       | 'NOT_FOUND'
+      | 'ALREADY_CONSUMED'
       | typeof NATIVE_HOST_UNAVAILABLE
       | typeof NATIVE_HOST_VERSION_SKEW
       | typeof NATIVE_SOURCE_UNAVAILABLE,
@@ -148,6 +151,75 @@ export interface NativeSessionRouteOptions {
   resolveExecutable?: (runner: string) => Promise<string | undefined> | string | undefined;
 }
 
+const QUEUED_OR_LIFECYCLE_METHODS = new Set<string>([
+  Methods.NATIVE_SESSION_INTERRUPT,
+  Methods.NATIVE_SESSION_CANCEL,
+  Methods.NATIVE_SESSION_EDIT_QUEUED,
+  Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
+  Methods.NATIVE_SESSION_CLOSE,
+]);
+
+function toNativeSessionMethodError(error: unknown): NativeSessionMethodError {
+  if (error instanceof NativeSessionMethodError) return error;
+  const code = (error as { code?: string }).code;
+  const message = (error as Error).message;
+  if (
+    code === 'NOT_FOUND' ||
+    code === 'ALREADY_CONSUMED' ||
+    code === 'INVALID_PARAMS' ||
+    code === 'NATIVE_SESSION_BUSY'
+  ) {
+    return new NativeSessionMethodError(code, message);
+  }
+  const preserved = preservedNativeHostCode(error);
+  if (preserved) return new NativeSessionMethodError(preserved, message);
+  return new NativeSessionMethodError('NATIVE_SESSION_ERROR', message);
+}
+
+async function routeQueuedOrLifecycleMethod(
+  client: NativeSessionClient,
+  principal: string,
+  method: string,
+  p: Record<string, unknown>,
+): Promise<unknown> {
+  switch (method) {
+    case Methods.NATIVE_SESSION_INTERRUPT:
+      await client.interrupt(principal, string(p, 'sessionId'));
+      return { interrupted: true };
+    case Methods.NATIVE_SESSION_CANCEL:
+      return {
+        receipt: await client.cancelCommand(
+          principal,
+          string(p, 'sessionId'),
+          string(p, 'commandId'),
+        ),
+      };
+    case Methods.NATIVE_SESSION_EDIT_QUEUED:
+      return {
+        receipt: await client.editQueued(
+          principal,
+          string(p, 'sessionId'),
+          string(p, 'commandId'),
+          decodeQueuedEditText(p.text),
+        ),
+      };
+    case Methods.NATIVE_SESSION_STEER_ALL_QUEUED:
+      return await client.steerAllQueued(
+        principal,
+        string(p, 'sessionId'),
+        decodeSteerAllCommandIds(p.commandIds),
+      );
+    case Methods.NATIVE_SESSION_CLOSE:
+      await client.close(principal, string(p, 'sessionId'));
+      return {
+        closed: true,
+        session: (await client.read(principal, string(p, 'sessionId'))).session,
+      };
+    default:
+      throw new Error('Unknown native session method');
+  }
+}
+
 export async function routeNativeSession(
   client: NativeSessionClient,
   principal: string,
@@ -192,6 +264,8 @@ export async function routeNativeSession(
       return await routeNativeProfile(client, principal, method, p, {
         resolveExecutable: options?.resolveExecutable,
       });
+    if (QUEUED_OR_LIFECYCLE_METHODS.has(method))
+      return await routeQueuedOrLifecycleMethod(client, principal, method, p);
     switch (method) {
       case Methods.NATIVE_SESSION_WORKSPACE_LIST:
       case Methods.NATIVE_SESSION_WORKSPACE_READ:
@@ -230,7 +304,7 @@ export async function routeNativeSession(
             result = await nativeWorkspaceList(session.cwd, path);
           else if (method === Methods.NATIVE_SESSION_WORKSPACE_DIFF)
             result = { path, diff: await nativeWorkspaceDiff(session.cwd, path) };
-          else result = { path, content: await readWorkspaceText(session.cwd, path) };
+          else result = await readWorkspaceFile(session.cwd, path);
         }
         // File reads await the OS. Refuse their result if a handoff won during that await.
         if (session.workerManaged) await inspect();
@@ -385,37 +459,10 @@ export async function routeNativeSession(
         await client.respond(principal, string(p, 'sessionId'), string(p, 'requestId'), response);
         return { responded: true };
       }
-      case Methods.NATIVE_SESSION_INTERRUPT:
-        await client.interrupt(principal, string(p, 'sessionId'));
-        return { interrupted: true };
-      case Methods.NATIVE_SESSION_CANCEL:
-        return {
-          receipt: await client.cancelCommand(
-            principal,
-            string(p, 'sessionId'),
-            string(p, 'commandId'),
-          ),
-        };
-      case Methods.NATIVE_SESSION_CLOSE:
-        await client.close(principal, string(p, 'sessionId'));
-        return {
-          closed: true,
-          session: (await client.read(principal, string(p, 'sessionId'))).session,
-        };
       default:
         throw new Error('Unknown native session method');
     }
   } catch (error) {
-    if (error instanceof NativeSessionMethodError) throw error;
-    if ((error as { code?: string }).code === 'NOT_FOUND')
-      throw new NativeSessionMethodError('NOT_FOUND', (error as Error).message);
-    if ((error as { code?: string }).code === 'INVALID_PARAMS')
-      throw new NativeSessionMethodError('INVALID_PARAMS', (error as Error).message);
-    // A host that never answered is the caller's to wait out: flattening its code
-    // here leaves "nothing was sent" indistinguishable from a request that may have
-    // been served, and the caller refuses instead of waiting.
-    const preserved = preservedNativeHostCode(error);
-    if (preserved) throw new NativeSessionMethodError(preserved, (error as Error).message);
-    throw new NativeSessionMethodError('NATIVE_SESSION_ERROR', (error as Error).message);
+    throw toNativeSessionMethodError(error);
   }
 }

@@ -10,6 +10,7 @@ import {
   listPinnedWorkspaces,
 } from '../../../utils/pinned-slots.js';
 import {
+  saveTerminalSessionsCatalogExpanded,
   saveTerminalTransportFilter,
   saveTerminalWorkerFilter,
 } from '../../../utils/terminal-split-storage.js';
@@ -30,13 +31,14 @@ import {
   type WorkerPaneFilter,
 } from '../split-view-model.js';
 
+import type { SessionAlertItem, SessionAttentionFilter } from './attention-model.js';
 import {
   refreshActiveRuns,
   saveSplitViewPreferences,
   saveSplitViewWatchItems,
   syncNativeAndCopilotQueries,
 } from './persistence-controller.js';
-import { maxSplitSlots, watchEntries } from './selectors.js';
+import { isOnSessionsRoute, maxSplitSlots, watchEntries } from './selectors.js';
 import type { TerminalSplitViewHost } from './types.js';
 
 export function openRunPane(host: TerminalSplitViewHost, runId: string): void {
@@ -104,6 +106,68 @@ export async function showPinnedSlots(host: TerminalSplitViewHost): Promise<void
   } catch (err) {
     console.warn('[terminal-split-view] failed to open pinned slots', err);
   }
+}
+
+export function closeAllDisplayedPanes(host: TerminalSplitViewHost): void {
+  host._selectedRuns = [];
+  host._selectedSlots = [];
+  host._selectedWorkers = [];
+  host._selectedNativeSessions = [];
+  host._expandedPane = null;
+  saveSplitViewPreferences(host);
+  syncNativeAndCopilotQueries(host);
+}
+
+function isEditableNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const el = node as { tagName?: string; isContentEditable?: boolean };
+  const tag = el.tagName?.toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || Boolean(el.isContentEditable);
+}
+
+function deepActiveElement(): unknown {
+  if (typeof document === 'undefined') return null;
+  let active: { shadowRoot?: { activeElement?: unknown } | null } | null = document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement as typeof active;
+  }
+  return active;
+}
+
+function isEditableEventTarget(event: KeyboardEvent): boolean {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  if (path.some(isEditableNode)) return true;
+  return isEditableNode(event.target) || isEditableNode(deepActiveElement());
+}
+
+export function isCloseAllPanesShortcut(
+  event: Pick<KeyboardEvent, 'altKey' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'key' | 'code'>,
+): boolean {
+  return (
+    event.altKey &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    (event.code === 'KeyW' || event.key.toLowerCase() === 'w')
+  );
+}
+
+export function handleSplitViewKeyDown(host: TerminalSplitViewHost, event: KeyboardEvent): boolean {
+  if (!host.isConnected || !isOnSessionsRoute()) return false;
+  if (!isCloseAllPanesShortcut(event)) return false;
+  if (isEditableEventTarget(event)) return false;
+  const max = maxSplitSlots(host);
+  const displayedCount = Math.min(
+    host._selectedNativeSessions.length +
+      host._selectedRuns.length +
+      host._selectedWorkers.length +
+      host._selectedSlots.slice(0, max).length,
+    max,
+  );
+  if (displayedCount === 0) return false;
+  event.preventDefault();
+  closeAllDisplayedPanes(host);
+  return true;
 }
 
 export function openWatchlist(host: TerminalSplitViewHost): void {
@@ -204,6 +268,67 @@ export function setTransportFilter(
   host._transportFilter = filter;
   saveTerminalTransportFilter(filter);
   syncNativeAndCopilotQueries(host);
+}
+
+export function setSessionsCatalogExpanded(host: TerminalSplitViewHost, expanded: boolean): void {
+  host._sessionsCatalogExpanded = expanded;
+  saveTerminalSessionsCatalogExpanded(expanded);
+}
+
+export function toggleSessionsCatalog(host: TerminalSplitViewHost, currentlyOpen: boolean): void {
+  if (currentlyOpen) {
+    setSessionsCatalogExpanded(host, false);
+    host._attentionFilter = 'all';
+    if (host._workerSearch.trim().length > 0) host._workerSearch = '';
+    return;
+  }
+  setSessionsCatalogExpanded(host, true);
+}
+
+export function toggleAttentionFilter(
+  host: TerminalSplitViewHost,
+  filter: SessionAttentionFilter,
+): void {
+  host._attentionFilter = host._attentionFilter === filter ? 'all' : filter;
+}
+
+export function openSlotPane(host: TerminalSplitViewHost, slotId: string): void {
+  const realSelectedSlots = host._selectedSlots.filter(Boolean);
+  const existingCount =
+    host._selectedNativeSessions.length +
+    host._selectedRuns.length +
+    host._selectedWorkers.length +
+    realSelectedSlots.length;
+  if (host._layout === '1x1' && existingCount >= 1 && !realSelectedSlots.includes(slotId)) {
+    host._layout = 'auto';
+  }
+  const max = maxSplitSlots(host);
+  host._selectedSlots = [slotId, ...realSelectedSlots.filter((id) => id !== slotId)].slice(0, max);
+  let remaining = Math.max(0, max - host._selectedSlots.length);
+  host._selectedNativeSessions = host._selectedNativeSessions.slice(0, remaining);
+  remaining = Math.max(0, remaining - host._selectedNativeSessions.length);
+  host._selectedRuns = host._selectedRuns.slice(0, remaining);
+  remaining = Math.max(0, remaining - host._selectedRuns.length);
+  host._selectedWorkers = host._selectedWorkers.slice(0, remaining);
+  host._expandedPane = null;
+  saveSplitViewPreferences(host);
+}
+
+export function openAlertItem(host: TerminalSplitViewHost, item: SessionAlertItem): void {
+  const { target } = item;
+  if (target.kind === 'native') {
+    toggleNativePane(host, target.ref);
+    return;
+  }
+  if (target.kind === 'worker') {
+    openWorkerPane(host, target.ref);
+    return;
+  }
+  if (target.hasReviewWorkspace) {
+    openRunPane(host, target.runId);
+  } else if (target.slotId) {
+    openSlotPane(host, target.slotId);
+  }
 }
 
 export function openWorkerPane(host: TerminalSplitViewHost, ref: TmuxWorkerRef): void {

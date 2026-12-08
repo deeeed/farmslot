@@ -1,34 +1,63 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { inventoryShowsBackAffordance } from '../shared/work-inventory-table.js';
+import type { WorkGraphProjection } from '@farmslot/protocol';
 
 import {
   resolveWorkGraphHashSelection,
   resolveWorkGraphSelection,
 } from './work-graph-panel-model.js';
+import {
+  buildWorkGraphUrlHash,
+  isWorkGraphUrlRoute,
+  readWorkGraphUrlState,
+} from './work-graph-url-state.js';
+
+function makeGraph(
+  id: string,
+  status: WorkGraphProjection['graph']['status'],
+  updatedAt: string,
+): WorkGraphProjection {
+  return {
+    graph: {
+      id,
+      version: 1,
+      project: 'acme-app',
+      title: `Plan ${id}`,
+      source: { kind: 'manual' },
+      status,
+      defaultFailurePolicy: 'isolate',
+      scheduler: {},
+      createdAt: updatedAt,
+      updatedAt,
+    },
+    nodes: [],
+    edges: [],
+    gates: [],
+    ledger: [],
+  };
+}
 
 /**
- * Rendered selection/canvas/Back contract for Work Graph inventory
- * (AC names work-graph-panel.test.ts).
+ * Direct-canvas + inline switcher + explicit inventory toggle contract for WorkGraphPanel.
  */
-function workGraphInventoryView(state: {
-  filteredGraphIds: string[];
+function workGraphCanvasView(state: {
+  filteredGraphs: WorkGraphProjection[];
   selectedGraphId: string;
   showInventoryList: boolean;
 }) {
-  // Production renders Back whenever the canvas is open (no retainList gate).
-  const showCanvas = Boolean(state.selectedGraphId) && !state.showInventoryList;
-  const showBack = showCanvas;
+  const { selectedId, autoSelected } = resolveWorkGraphSelection(
+    state.filteredGraphs,
+    state.selectedGraphId,
+  );
+  const showCanvas = Boolean(selectedId) && !state.showInventoryList;
   return {
+    selectedId,
+    autoSelected,
     showCanvas,
-    showBack,
-    // Narrow-style replacement is not required for graphs; Back returns to table.
-    backAffordanceModel: inventoryShowsBackAffordance({
-      hasSelection: Boolean(state.selectedGraphId),
-      narrowViewport: true,
-      forceList: state.showInventoryList,
-    }),
+    showInlineSwitcher: showCanvas,
+    showInventoryToggle: showCanvas,
+    showInventoryTable: !showCanvas,
   };
 }
 
@@ -82,40 +111,112 @@ test('work-graph hash selection keeps node only when it belongs to the resolved 
   assert.equal(staleNode.changed, true);
 });
 
-test('single-graph auto-selection opens canvas with Back affordance to inventory', () => {
-  const { selectedId, autoSelected } = resolveWorkGraphSelection(['wg_solo'], '');
-  assert.equal(selectedId, 'wg_solo');
-  assert.equal(autoSelected, true);
-  const open = workGraphInventoryView({
-    filteredGraphIds: ['wg_solo'],
-    selectedGraphId: selectedId,
+test('single-graph auto-selection opens directly onto canvas with inline switcher and inventory toggle', () => {
+  const solo = makeGraph('wg_solo', 'active', '2026-12-08T08:00:00.000Z');
+  const open = workGraphCanvasView({
+    filteredGraphs: [solo],
+    selectedGraphId: '',
     showInventoryList: false,
   });
+  assert.equal(open.selectedId, 'wg_solo');
+  assert.equal(open.autoSelected, true);
   assert.equal(open.showCanvas, true);
-  assert.equal(open.showBack, true);
+  assert.equal(open.showInlineSwitcher, true);
+  assert.equal(open.showInventoryToggle, true);
 
-  const afterBack = workGraphInventoryView({
-    filteredGraphIds: ['wg_solo'],
-    selectedGraphId: selectedId,
+  const toggledToInventory = workGraphCanvasView({
+    filteredGraphs: [solo],
+    selectedGraphId: open.selectedId,
     showInventoryList: true,
   });
-  assert.equal(afterBack.showCanvas, false);
-  assert.equal(afterBack.showBack, false);
+  assert.equal(toggledToInventory.showCanvas, false);
+  assert.equal(toggledToInventory.showInventoryTable, true);
 });
 
-test('multi-graph inventory selection opens canvas and Back returns to table', () => {
-  const open = workGraphInventoryView({
-    filteredGraphIds: ['wg_a', 'wg_b'],
-    selectedGraphId: 'wg_b',
+test('multi-graph opens directly onto best active graph without mandatory inventory click, and supports explicit inventory toggle', () => {
+  const completed = makeGraph('wg_done', 'done', '2026-12-08T10:00:00.000Z');
+  const active = makeGraph('wg_active', 'active', '2026-12-08T09:00:00.000Z');
+
+  // Landing with no prior selection immediately opens the active graph canvas.
+  const initial = workGraphCanvasView({
+    filteredGraphs: [completed, active],
+    selectedGraphId: '',
     showInventoryList: false,
   });
-  assert.equal(open.showCanvas, true);
-  assert.equal(open.showBack, true);
+  assert.equal(initial.selectedId, 'wg_active');
+  assert.equal(initial.autoSelected, true);
+  assert.equal(initial.showCanvas, true);
+  assert.equal(initial.showInlineSwitcher, true);
 
-  const list = workGraphInventoryView({
-    filteredGraphIds: ['wg_a', 'wg_b'],
-    selectedGraphId: 'wg_b',
+  // Switching via inline switcher keeps the canvas open on the newly picked graph.
+  const switched = workGraphCanvasView({
+    filteredGraphs: [completed, active],
+    selectedGraphId: 'wg_done',
+    showInventoryList: false,
+  });
+  assert.equal(switched.selectedId, 'wg_done');
+  assert.equal(switched.autoSelected, false);
+  assert.equal(switched.showCanvas, true);
+
+  // Clicking All plans (N) explicitly opens the full inventory list.
+  const inventory = workGraphCanvasView({
+    filteredGraphs: [completed, active],
+    selectedGraphId: 'wg_done',
     showInventoryList: true,
   });
-  assert.equal(list.showCanvas, false);
+  assert.equal(inventory.showCanvas, false);
+  assert.equal(inventory.showInventoryTable, true);
+});
+
+test('work-graph URL state reads and writes inside #plan graph tab without dropping tab param', () => {
+  assert.equal(isWorkGraphUrlRoute('work-graphs', new URLSearchParams()), true);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=graph')), true);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams()), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=queue')), false);
+  assert.equal(isWorkGraphUrlRoute('plan', new URLSearchParams('tab=ideas')), false);
+
+  const parsed = readWorkGraphUrlState(
+    '#plan?tab=graph&workGraphProject=alpha&graph=wg_1&node=n_2&wgSort=title&wgDirection=asc',
+  );
+  assert.deepEqual(parsed, {
+    selectedProject: 'alpha',
+    rawGraphId: 'wg_1',
+    rawNodeId: 'n_2',
+    sortKey: 'title',
+    sortDirection: 'asc',
+  });
+  assert.equal(readWorkGraphUrlState('#plan?tab=ideas&graph=wg_1'), null);
+
+  const next = buildWorkGraphUrlHash(
+    {
+      selectedProject: 'beta',
+      selectedGraphId: 'wg_2',
+      selectedNodeKey: 'wg_2:n_5',
+      sortKey: 'updated',
+      sortDirection: 'desc',
+    },
+    '#plan?tab=graph&projects=demo&graph=wg_1',
+  );
+  assert.ok(next);
+  assert.equal(next.split('?')[0], '#plan');
+  const params = new URLSearchParams(next.split('?')[1]);
+  assert.equal(params.get('tab'), 'graph');
+  assert.equal(params.get('projects'), 'demo');
+  assert.equal(params.get('workGraphProject'), 'beta');
+  assert.equal(params.get('graph'), 'wg_2');
+  assert.equal(params.get('node'), 'n_5');
+
+  assert.equal(
+    buildWorkGraphUrlHash(
+      {
+        selectedProject: '',
+        selectedGraphId: 'wg_2',
+        selectedNodeKey: '',
+        sortKey: 'updated',
+        sortDirection: 'desc',
+      },
+      '#plan?tab=queue',
+    ),
+    null,
+  );
 });

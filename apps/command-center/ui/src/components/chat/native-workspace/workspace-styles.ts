@@ -59,6 +59,7 @@ export const nativeWorkspaceStyles = css`
     background: ${unsafeCSS(colors.bgSurface)};
     border-bottom: 1px solid #1e1e36;
     flex-shrink: 0;
+    min-width: 0;
   }
   .ws-title {
     font-weight: 600;
@@ -97,13 +98,19 @@ export const nativeWorkspaceStyles = css`
   .ws-header-right {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     margin-left: auto;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
   .ws-editor-open {
     color: ${unsafeCSS(colors.textSecondary)};
     white-space: nowrap;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .ws-icon-btn {
     padding: 3px 6px;
@@ -291,10 +298,11 @@ export const nativeWorkspaceStyles = css`
     border-bottom: 1px solid #1e1e36;
     flex-shrink: 0;
     flex-wrap: wrap;
+    min-width: 0;
   }
   .preview-path {
-    min-width: 0;
-    flex: 1;
+    min-width: 72px;
+    flex: 1 1 120px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -312,11 +320,35 @@ export const nativeWorkspaceStyles = css`
     font-size: ${unsafeCSS(fonts.sizeXs)};
     white-space: nowrap;
   }
+  .preview-external-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .preview-external-badge.slot {
+    background: ${unsafeCSS(colors.accent)}22;
+    border: 1px solid ${unsafeCSS(colors.accent)}55;
+    color: ${unsafeCSS(colors.accent)};
+  }
+  .preview-external-badge.external {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #f59e0b;
+  }
   .preview-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
     flex-shrink: 0;
+    max-width: 100%;
   }
 
   .viewer pierre-file-view,

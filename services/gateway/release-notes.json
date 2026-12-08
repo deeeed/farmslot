@@ -1,11 +1,11 @@
 {
-  "version": "0.40.0",
-  "date": "2026-12-02",
+  "version": "0.42.0",
+  "date": "2026-12-08",
   "items": [
-    "Update the pinned `fs-review-pr` checklist SHA-256 digest in review prompt golden fixtures",
-    "feat: support opt-in always-on Co-Pilot with configurable safety tier (defaulting to dangerous), local Sparks DeepSeek preset, skip/fallback unavailability policy, and project/log-aware orchestrator bootstrap brief",
-    "Bound historical run, PR/review, role inventory, prepare/recipe step outputs, and per-section sizes in `bootstrap.md` so Always-On Co-Pilot starts cleanly without reading megabytes of historical logs",
-    "fast-path diagnostic RPC recipes (`operator.snapshot`, `run.contextBundle`, `run.recoveryProposal`), latency guardrails, and an on-demand `fs-copilot` skill reference to the Always-On Co-Pilot bootstrap brief",
-    "Tighten Co-Pilot cold-boot startup guidance, embed ready-to-run typed gateway RPC instructions, deduplicate project topology entries, and compact slot entries into single-line summaries in `bootstrap.md`"
+    "Pre-fetch linked Jira ticket context into frozen `artifacts/ticket-context.md` review-pr bundles on the gateway with credential redaction and fail-open timeout handling",
+    "Implement cycle-safe interactive work-graph mutations (`workGraph.upsertEdge`, `workGraph.removeEdge` by edge ID or endpoints with live unlock recalculation, atomic `workGraph.reorderLane` slot pinning/ordering, and atomic `workGraph.addNodesBatch`), `WorkGraph.pinned` / single-default `defaultForProject` handling, and stacked-PR `pr-opened` evidence (`headBranch`) while parents are parked in `ci-watching`",
+    "review convergence guards: inject round-aware blocking and convergence guidance (`reviewConvergenceGuidance`) into review prompts and workspace bundles, propagate `repeatReviewContext` and round-3+ advisory-only convergence to skill-driven `review-pr` runs, and detect moving-goalpost and stuck-identical-finding retry loops in `runReviewRetryLoop`",
+    "Seed cold review-workspace bare mirrors from matching local slot checkouts on the same execution machine before fetching exact review commits from `origin`, avoiding cold-fetch timeouts on large repositories without creating `objects/info/alternates` coupling",
+    "Separate operator-waiting run statuses (`blocked`, `human-gating`, `needs-decision`) from passive wait states (`paused`, `ci-watching`) and `manual` slot lifecycles in tmux worker correlation, prevent bare interactive shells (`zsh`/`bash`/`sh`/`fish`) from inheriting fallback `waiting` state without an explicit fresh agent signal, and scope `activityHint` to the located worker pane rather than sibling shells"
   ]
 }

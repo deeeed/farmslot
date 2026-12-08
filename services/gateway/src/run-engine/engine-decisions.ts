@@ -42,7 +42,7 @@ import {
   updateRun,
   updateRunStep,
 } from '../runs/store.js';
-import { samePrincipalOwner } from '../security/work-originator.js';
+import { samePrincipalOwner, stampDecisionResolver } from '../security/work-originator.js';
 
 import { pendingDecisionForRun } from './decision-projection.js';
 import {
@@ -103,10 +103,7 @@ export function hasEngineDecisionWaiter(decisionId: string): boolean {
   return engineDecisionResolvers.has(decisionId);
 }
 
-/**
- * Records a stored decision's resolution and persists it. Callers record it before waking the
- * decision's waiter, so a resolved card never stays pending in the run.
- */
+/** Record a decision's resolution before waking its waiter so no resolved card stays pending. */
 export function recordDecisionResolution(
   runId: string,
   decisionId: string,
@@ -116,6 +113,7 @@ export function recordDecisionResolution(
   if (!decision) return;
   decision.resolvedAt = new Date().toISOString();
   decision.resolvedAction = actionId;
+  stampDecisionResolver(decision);
   updateRun(runId, { decisions: getRun(runId)!.decisions });
 }
 

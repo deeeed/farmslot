@@ -6,6 +6,14 @@ All notable changes to `@farmslot/adapter-rn` (published as `@farmslot/expo-reci
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.31.43 - 2026-12-08
+
+- Route iOS `ui.swipe`, `ui.pan`, `ui.drag`, and `ui.long_press` through `agent-device` synthesized XCTest gestures instead of shelling out to `idb` (removing the unused `idbPath` option from `AgentDeviceUiTransportOptions`), avoiding Xcode 27 `SimulatorKit.framework` failures. iOS gesture `duration_ms` must be 16–10000 ms and `hold_ms` must be 1–10000 ms.
+
+## 0.31.42 - 2026-12-07
+
+- Align workspace dependency range with `@farmslot/protocol@^0.94.0`, `@farmslot/agent-runtime@^0.52.0`, and `@farmslot/recipe-runner@^0.52.10`.
+
 ## 0.31.41 - 2026-12-02
 
 - Pass `FARMSLOT_AGENT_DEVICE_SESSION` and `FARMSLOT_AGENT_DEVICE_STATE_DIR` through the recipe run environment (without mutating `process.env`) when running through the agent-device UI transport.

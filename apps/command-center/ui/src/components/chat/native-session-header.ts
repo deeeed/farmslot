@@ -2,11 +2,13 @@ import { html, nothing, type TemplateResult } from 'lit';
 
 import type {
   NativeSessionAnalytics,
+  NativeSessionExecutionNode,
   NativeSessionInfo,
   NativeSessionLivenessSummary,
 } from '@farmslot/protocol';
 import type {
   NativeContextFillMetrics,
+  NativeHistoryWindowSummary,
   NativeWork,
   ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
@@ -23,6 +25,8 @@ import { renderContextFillPill } from './native-context-meter-ui.js';
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
+import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
+import { renderSubagentsPill } from './native-subagents-ui.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 export interface NativeSessionCopilotTarget {
@@ -53,6 +57,40 @@ export function nativeSessionFilterPills(
     { id: 'active', label: 'Active', count: activeCount },
     { id: 'all', label: 'All', count: sessions.length },
   ];
+}
+
+export const NATIVE_HOST_UPDATE_PENDING_NOTICE =
+  'Host update pending — refreshes automatically after this turn';
+
+export function isNativeSessionHostUpdatePending(
+  session:
+    | Pick<NativeSessionInfo, 'state' | 'processStopped' | 'executionNodeId' | 'hostUpdatePending'>
+    | undefined,
+  executionNodes?: readonly Pick<
+    NativeSessionExecutionNode,
+    'executionNodeId' | 'hostUpdatePending'
+  >[],
+): boolean {
+  if (!session || !isLiveNativeSessionState(session.state) || session.processStopped) return false;
+  if (session.hostUpdatePending) return true;
+  return Boolean(
+    executionNodes?.some(
+      (node) => node.executionNodeId === session.executionNodeId && node.hostUpdatePending,
+    ),
+  );
+}
+
+export function renderHostUpdatePendingNotice(hostUpdatePending?: boolean) {
+  if (!hostUpdatePending) return nothing;
+  return html`<div class="host-update-pending-strip" data-testid="native-host-update-pending">
+    <span
+      class="host-update-pending-pill"
+      role="status"
+      title="This session is running on an older native host runtime and will refresh automatically once idle."
+      ><span class="host-update-pending-dot" aria-hidden="true"></span
+      >${NATIVE_HOST_UPDATE_PENDING_NOTICE}</span
+    >
+  </div>`;
 }
 
 interface NativeSessionHeaderContext {
@@ -94,9 +132,22 @@ interface NativeSessionHeaderContext {
   onToggleArtifacts?: () => void;
   contextFill?: NativeContextFillMetrics | null;
   sessionAnalytics?: NativeSessionAnalytics | null;
+  historyWindow?: NativeHistoryWindowSummary | null;
   contextPopoverOpen?: boolean;
   onToggleContextPopover?: () => void;
+  subagentsPopoverOpen?: boolean;
+  onToggleSubagentsPopover?: () => void;
+  canRename?: boolean;
+  renameOpen?: boolean;
+  renameDraft?: string;
+  renameSaving?: boolean;
+  renameError?: string;
+  onStartRename?: () => void;
+  onRenameInput?: (value: string) => void;
+  onSaveRename?: () => void;
+  onCancelRename?: () => void;
   livenessSummary?: NativeSessionLivenessSummary | null;
+  hostUpdatePending?: boolean;
   omissionNotice?: string;
   onReadSavedOutput?: () => void;
   detailsPopover?: TemplateResult | typeof nothing;
@@ -165,7 +216,7 @@ function renderHeaderTargetControls(
         compact
         searchable
         mode="modal"
-        heading="Switch native session"
+        heading="Switch Chat"
         description="Resume an existing session or start a new one."
         searchPlaceholder="Search sessions by runner, folder, or node…"
         activeFilter="active"
@@ -184,7 +235,7 @@ function renderHeaderTargetControls(
         <option
           value=""
           data-filter="active"
-          data-subtitle="Start a new native session"
+          data-subtitle="Start a new Farmslot Chat session"
           .selected=${!ctx.selectedId}
         >
           Existing sessions
@@ -218,8 +269,50 @@ function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
   return renderContextFillPill({
     metrics: ctx.contextFill,
     analytics: ctx.sessionAnalytics,
+    historyWindow: ctx.historyWindow,
     open: Boolean(ctx.contextPopoverOpen),
     onToggle: ctx.onToggleContextPopover,
+  });
+}
+
+function renderHeaderSubagentsPill(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+) {
+  if (!session || !ctx.onToggleSubagentsPopover) return nothing;
+  return renderSubagentsPill({
+    subagents: ctx.sessionAnalytics?.subagents,
+    sessionState: session.state,
+    open: Boolean(ctx.subagentsPopoverOpen),
+    onToggle: ctx.onToggleSubagentsPopover,
+  });
+}
+
+function renderHeaderRenameControl(
+  ctx: NativeSessionHeaderContext,
+  session: NativeSessionInfo | undefined,
+) {
+  if (
+    !session ||
+    !ctx.canRename ||
+    !ctx.onStartRename ||
+    !ctx.onRenameInput ||
+    !ctx.onSaveRename ||
+    !ctx.onCancelRename
+  ) {
+    return nothing;
+  }
+  return renderNativeSessionRenameControl({
+    currentName: session.name,
+    open: Boolean(ctx.renameOpen),
+    draft: ctx.renameDraft ?? '',
+    saving: ctx.renameSaving,
+    error: ctx.renameError,
+    disabled: ctx.busy || !ctx.connected,
+    onStart: ctx.onStartRename,
+    onInput: ctx.onRenameInput,
+    onSave: ctx.onSaveRename,
+    onCancel: ctx.onCancelRename,
   });
 }
 
@@ -305,7 +398,7 @@ function renderHeaderUtilityButtons(
             : nothing}
         </button>`
       : nothing}
-    ${renderHeaderContextPill(ctx)}
+    ${renderHeaderSubagentsPill(ctx, session)} ${renderHeaderContextPill(ctx)}
     <button data-testid="native-fullscreen" @click=${ctx.toggleFullscreen}>
       ${ctx.fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
     </button>`;
@@ -339,6 +432,7 @@ function renderCompactWorkerHeader(
         ${ctx.detailsPopover ?? nothing} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
     </div>
+    ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;
 }
 
@@ -361,7 +455,7 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       : '';
   return html`
     <div class="bar">
-      ${renderHeaderTargetControls(ctx, session)}
+      ${renderHeaderTargetControls(ctx, session)} ${renderHeaderRenameControl(ctx, session)}
       ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
         ? html`<native-session-liveness-pill
             .sessionState=${session.state}
@@ -381,5 +475,6 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
       ${renderSavedJournalButton(ctx)} ${renderHeaderUtilityButtons(ctx, session)}
     </div>
     <native-read-status .context=${status}></native-read-status>
+    ${renderHostUpdatePendingNotice(ctx.hostUpdatePending)}
   `;
 }

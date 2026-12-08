@@ -26,9 +26,9 @@ import {
   isImageArtifact,
   resolveDropShareViewerUrl,
 } from './clipboard-panel-model.js';
+import { DropsSearchUrlController } from './clipboard-panel-url-state.js';
 
-// Keep querying clip.list on the wire for zero-downtime rolling deploys against older gateways;
-// Methods.DROP_LIST is registered on new gateways and clients can switch once all gateways run this release.
+// Keep querying clip.list on the wire for zero-downtime rolling deploys against older gateways.
 const dropsQuery = resourceQuery<ClipListResult>(Methods.CLIP_LIST, {});
 
 @customElement('clipboard-panel')
@@ -310,6 +310,7 @@ export class ClipboardPanel extends LitElement {
   `;
 
   private readonly dropsController = new ResourceQueryController<ClipListResult>(this);
+  private readonly searchUrl = new DropsSearchUrlController(this, (q) => (this.searchQuery = q));
   private grantAbort: AbortController | undefined;
   private grantKey = '';
 
@@ -353,11 +354,7 @@ export class ClipboardPanel extends LitElement {
   protected override willUpdate(): void {
     const selected = this.resolveViewState().selected;
     const nextKey = selected?.artifact ? `${selected.id}:${selected.artifact.sha256}` : '';
-    if (nextKey !== this.grantKey) {
-      this.artifactGrant = null;
-      this.artifactError = '';
-      this.frameBlockedByCsp = false;
-    }
+    if (nextKey !== this.grantKey) this.resetGrantState();
   }
 
   protected override updated(): void {
@@ -384,23 +381,25 @@ export class ClipboardPanel extends LitElement {
     return { drops, sources, activeSource, filtered, selected };
   }
 
+  private resetGrantState(): void {
+    this.artifactGrant = null;
+    this.artifactError = '';
+    this.frameBlockedByCsp = false;
+  }
+
   private ensureGrantLoaded(drop: DropItem | undefined): void {
     if (!drop?.artifact) {
       this.grantAbort?.abort();
       this.grantAbort = undefined;
       this.grantKey = '';
-      if (this.artifactGrant !== null) this.artifactGrant = null;
-      if (this.artifactError !== '') this.artifactError = '';
-      if (this.frameBlockedByCsp) this.frameBlockedByCsp = false;
+      this.resetGrantState();
       return;
     }
     const nextKey = `${drop.id}:${drop.artifact.sha256}`;
     if (this.grantKey === nextKey) return;
     this.grantAbort?.abort();
     this.grantKey = nextKey;
-    if (this.artifactGrant !== null) this.artifactGrant = null;
-    if (this.artifactError !== '') this.artifactError = '';
-    if (this.frameBlockedByCsp) this.frameBlockedByCsp = false;
+    this.resetGrantState();
     const abort = new AbortController();
     this.grantAbort = abort;
     void loadDropArtifactGrant(drop, abort.signal)
@@ -521,7 +520,7 @@ export class ClipboardPanel extends LitElement {
                   </div>`
                 : html`<iframe
                     class="frame"
-                    sandbox="allow-scripts"
+                    sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
                     src=${this.artifactGrant.contentUrl}
                     title=${title}
                   ></iframe>`
@@ -550,6 +549,7 @@ export class ClipboardPanel extends LitElement {
               .value=${this.searchQuery}
               @input=${(event: Event) => {
                 this.searchQuery = (event.target as HTMLInputElement).value;
+                this.searchUrl.sync(this.searchQuery);
               }}
             />
             <div class="pills">

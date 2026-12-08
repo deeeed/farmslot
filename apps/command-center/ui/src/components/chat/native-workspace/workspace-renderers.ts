@@ -1,8 +1,11 @@
 import { html, nothing } from 'lit';
 
+import type { NativeWorkspaceExternalSource } from '@farmslot/protocol';
+
 import { type EditorId, EDITORS, getEditorOption } from '../../../utils/editor-links.js';
 import type { FileEntry } from '../../workspace/file-tree.js';
 
+import { isBinaryMediaPath, isSvgPath, type WorkspaceSvgView } from './workspace-media.js';
 import {
   changeStatusColor,
   countContentLines,
@@ -295,24 +298,130 @@ export interface PreviewToolbarContext {
   display: 'source' | 'diff';
   line: number;
   markdownView: 'rendered' | 'raw';
+  svgView: WorkspaceSvgView;
   sidebarCollapsed: boolean;
   copiedPath: boolean;
+  isExternal?: boolean;
+  externalSource?: NativeWorkspaceExternalSource;
+  editorLabel?: string;
+  canOpenEditor?: boolean;
+  editorTargetTitle?: string;
   sourceContent?: string;
+  sourceMediaKind?: 'image' | 'svg' | 'audio' | 'video';
+  sourceMimeType?: string;
+  sourceSizeBytes?: number;
   diffStat?: DiffStat;
   onToggleSidebar: () => void;
   onCopyPath: () => void;
+  onOpenEditor?: () => void;
   onSelectDisplay: (display: 'source' | 'diff') => void;
   onSelectMarkdownView: (mode: 'rendered' | 'raw') => void;
+  onSelectSvgView: (mode: WorkspaceSvgView) => void;
+}
+
+function formatPreviewSourceMeta(ctx: PreviewToolbarContext, isBinaryMedia: boolean): string {
+  if (ctx.display !== 'source') return '';
+  if (isBinaryMedia) {
+    return [
+      ctx.sourceMimeType,
+      ctx.sourceSizeBytes !== undefined ? formatByteSize(ctx.sourceSizeBytes) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  if (ctx.sourceContent === undefined) return '';
+  return `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`;
+}
+
+function renderPreviewModeToggles(ctx: PreviewToolbarContext, isBinaryMedia: boolean) {
+  const showMarkdownToggle =
+    ctx.display === 'source' && isMarkdownPath(ctx.selected) && !(ctx.line > 0);
+  const showSvgToggle =
+    ctx.display === 'source' &&
+    (ctx.sourceMediaKind === 'svg' || isSvgPath(ctx.selected)) &&
+    !(ctx.line > 0);
+  const showDiffToggle = !isBinaryMedia && !ctx.isExternal;
+  return html`
+    ${showDiffToggle
+      ? html`<div class="ws-segmented" role="group" aria-label="File view mode">
+          <button
+            aria-pressed=${ctx.display === 'source'}
+            data-testid="workspace-source"
+            @click=${() => ctx.onSelectDisplay('source')}
+          >
+            Source
+          </button>
+          <button
+            aria-pressed=${ctx.display === 'diff'}
+            data-testid="workspace-diff"
+            @click=${() => ctx.onSelectDisplay('diff')}
+          >
+            Diff
+          </button>
+        </div>`
+      : nothing}
+    ${showMarkdownToggle
+      ? html`<div class="ws-segmented" role="group" aria-label="Markdown view mode">
+          <button
+            aria-pressed=${ctx.markdownView === 'rendered'}
+            data-testid="workspace-markdown-rendered"
+            @click=${() => ctx.onSelectMarkdownView('rendered')}
+          >
+            Rendered
+          </button>
+          <button
+            aria-pressed=${ctx.markdownView === 'raw'}
+            data-testid="workspace-markdown-raw"
+            @click=${() => ctx.onSelectMarkdownView('raw')}
+          >
+            Raw
+          </button>
+        </div>`
+      : nothing}
+    ${showSvgToggle
+      ? html`<div class="ws-segmented" role="group" aria-label="SVG view mode">
+          <button
+            aria-pressed=${ctx.svgView === 'preview'}
+            data-testid="workspace-svg-preview"
+            @click=${() => ctx.onSelectSvgView('preview')}
+          >
+            Preview
+          </button>
+          <button
+            aria-pressed=${ctx.svgView === 'source'}
+            data-testid="workspace-svg-source"
+            @click=${() => ctx.onSelectSvgView('source')}
+          >
+            Source
+          </button>
+        </div>`
+      : nothing}
+  `;
+}
+
+function renderExternalBadge(ctx: PreviewToolbarContext) {
+  if (!ctx.isExternal && !ctx.externalSource) return nothing;
+  const isSlot = ctx.externalSource?.kind === 'slot';
+  const label = isSlot ? `Slot: ${ctx.externalSource!.label}` : 'External · read-only';
+  const title = isSlot
+    ? `Read-only preview from registered slot ${ctx.externalSource!.label}`
+    : 'Read-only preview of external file outside this workspace';
+  return html`<span
+    class="preview-external-badge ${isSlot ? 'slot' : 'external'}"
+    data-testid="workspace-external-badge"
+    title=${title}
+    >${label}</span
+  >`;
 }
 
 export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
   const { dir, base } = splitFilePath(ctx.selected);
-  const showMarkdownToggle =
-    ctx.display === 'source' && isMarkdownPath(ctx.selected) && ctx.line <= 0;
-  const sourceMeta =
-    ctx.display === 'source' && ctx.sourceContent !== undefined
-      ? `${countContentLines(ctx.sourceContent)}L · ${formatByteSize(utf8ByteLength(ctx.sourceContent))}`
-      : '';
+  const isBinaryMedia =
+    ctx.sourceMediaKind === 'image' ||
+    ctx.sourceMediaKind === 'audio' ||
+    ctx.sourceMediaKind === 'video' ||
+    isBinaryMediaPath(ctx.selected);
+  const sourceMeta = formatPreviewSourceMeta(ctx, isBinaryMedia);
   return html`<div class="preview-bar">
     <button
       class="ws-icon-btn"
@@ -325,6 +434,7 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
     </button>
     ${ctx.selected
       ? html`
+          ${renderExternalBadge(ctx)}
           <span class="preview-path" title=${ctx.selected}>
             ${dir ? html`<span class="preview-dir">${dir}</span>` : nothing}<span
               class="preview-name"
@@ -345,48 +455,25 @@ export function renderPreviewToolbar(ctx: PreviewToolbarContext) {
               </span>`
             : nothing}
           <div class="preview-actions">
+            ${ctx.isExternal && ctx.canOpenEditor && ctx.onOpenEditor
+              ? html`<button
+                  class="ws-icon-btn"
+                  data-testid="workspace-external-open-editor"
+                  title=${ctx.editorTargetTitle ?? `Open ${ctx.selected} in editor`}
+                  @click=${ctx.onOpenEditor}
+                >
+                  Open in ${ctx.editorLabel ?? 'Editor'}
+                </button>`
+              : nothing}
             <button
               class="ws-icon-btn ${ctx.copiedPath ? 'copied' : ''}"
               data-testid="workspace-copy-path"
-              title="Copy relative file path"
+              title=${ctx.isExternal ? 'Copy file path' : 'Copy relative file path'}
               @click=${ctx.onCopyPath}
             >
               ${ctx.copiedPath ? 'Copied' : 'Copy'}
             </button>
-            <div class="ws-segmented" role="group" aria-label="File view mode">
-              <button
-                aria-pressed=${ctx.display === 'source'}
-                data-testid="workspace-source"
-                @click=${() => ctx.onSelectDisplay('source')}
-              >
-                Source
-              </button>
-              <button
-                aria-pressed=${ctx.display === 'diff'}
-                data-testid="workspace-diff"
-                @click=${() => ctx.onSelectDisplay('diff')}
-              >
-                Diff
-              </button>
-            </div>
-            ${showMarkdownToggle
-              ? html`<div class="ws-segmented" role="group" aria-label="Markdown view mode">
-                  <button
-                    aria-pressed=${ctx.markdownView === 'rendered'}
-                    data-testid="workspace-markdown-rendered"
-                    @click=${() => ctx.onSelectMarkdownView('rendered')}
-                  >
-                    Rendered
-                  </button>
-                  <button
-                    aria-pressed=${ctx.markdownView === 'raw'}
-                    data-testid="workspace-markdown-raw"
-                    @click=${() => ctx.onSelectMarkdownView('raw')}
-                  >
-                    Raw
-                  </button>
-                </div>`
-              : nothing}
+            ${renderPreviewModeToggles(ctx, isBinaryMedia)}
           </div>
         `
       : html`<span class="preview-meta">Preview</span>`}

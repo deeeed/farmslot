@@ -24,6 +24,14 @@ export type NativeProfileBlocker = Extract<
   { kind: 'blocked' }
 >;
 
+export function isNativeProfileSelectionVisible(
+  supported: boolean,
+  profileCount: number,
+  selected: boolean,
+): boolean {
+  return (supported && profileCount > 0) || selected;
+}
+
 interface NativeProfileObservationInput {
   node: string;
   supported: boolean;

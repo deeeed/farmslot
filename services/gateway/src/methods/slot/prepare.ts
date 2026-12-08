@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { open as fsOpen, stat as fsStat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { type FSWatcher, watch as chokidarWatch } from 'chokidar';
-
 import {
   DEFAULT_BRANCH,
   isTerminalRunStatus,
@@ -84,6 +82,7 @@ import { NativeWorkerOperationUncertainError } from '../../runners/native/worker
 import { getRun, getRunWithArchived } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { withSlotSources } from '../../sources/runtime.js';
+import { type FSWatcher, watchGatewayPath as chokidarWatch } from '../../utils/chokidar-options.js';
 
 import { runFixtureSync } from './fixtures.js';
 import {

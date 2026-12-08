@@ -7,6 +7,7 @@ import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 import { litText } from '../../testing/lit-text.js';
 
 import { renderContextFillPill, renderContextFillPopover } from './native-context-meter-ui.js';
+import { renderEarlierHistoryBanner } from './native-history-banner-ui.js';
 
 test('renderContextFillPill hides cleanly when no metrics exist and renders tone + percentage when present', () => {
   assert.equal(
@@ -189,4 +190,148 @@ test('renderContextFillPill and renderContextFillPopover display live session co
   assert.match(popover, /data-testid="native-analytics-subagents"/);
   assert.match(popover, /usage not reported by runner/);
   assert.match(popover, /Audit API routes/);
+});
+
+test('on-demand Session Inspector exposes lifetime lane stats and unobtrusive trigger even without token usage', () => {
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'codex', model: 'gpt-5.4' },
+    events: [
+      {
+        sessionId: 's2',
+        sequence: 1,
+        generation: 'g1',
+        at: '2026-12-08T00:00:01.000Z',
+        type: 'command.submitted',
+        commandId: 'c1',
+        text: 'First prompt',
+      },
+      {
+        sessionId: 's2',
+        sequence: 2,
+        generation: 'g1',
+        at: '2026-12-08T00:00:02.000Z',
+        type: 'text.delta',
+        commandId: 'c1',
+        text: 'First reply',
+      },
+      {
+        sessionId: 's2',
+        sequence: 3,
+        generation: 'g1',
+        at: '2026-12-08T00:00:03.000Z',
+        type: 'turn.completed',
+        commandId: 'c1',
+        status: 'completed',
+      },
+    ],
+  });
+
+  // Main header bar stays clean (no turn/compaction counters in pill), while exposing a compact Stats trigger.
+  const pill = litText(
+    renderContextFillPill({
+      metrics: null,
+      analytics,
+      historyWindow: {
+        scopeStart: 0,
+        earliestLoadedSequence: 201,
+        totalEvents: 500,
+        windowed: true,
+        loadingEarlier: false,
+      },
+      open: false,
+      onToggle: () => {},
+    }),
+  );
+  assert.match(pill, /data-testid="native-context-meter-toggle"/);
+  assert.match(pill, />Stats</);
+  assert.doesNotMatch(pill, /turns|compaction/i);
+
+  // Clicking opens the on-demand popover with Lifetime lane stats (including Total compactions = 0).
+  const popover = litText(
+    renderContextFillPopover({
+      open: true,
+      metrics: null,
+      analytics,
+      historyWindow: {
+        scopeStart: 0,
+        earliestLoadedSequence: 201,
+        totalEvents: 500,
+        windowed: true,
+        loadingEarlier: false,
+      },
+      canCompact: true,
+      canNewSessionHere: false,
+      onClose: () => {},
+      onCompact: () => {},
+      onNewSessionHere: () => {},
+    }),
+  );
+  assert.match(popover, /data-testid="native-analytics-lifetime"/);
+  assert.match(popover, /Lifetime lane stats/);
+  assert.match(popover, /Total turns/);
+  assert.match(popover, /data-testid="native-inspector-total-turns">1</);
+  assert.match(popover, /Total compactions/);
+  assert.match(popover, /data-testid="native-inspector-total-compactions">\s*0\s*</);
+  assert.match(popover, /1 user · 1 assistant/);
+  assert.match(popover, /showing from #201 of 500/);
+
+  const fullHistoryPopover = litText(
+    renderContextFillPopover({
+      open: true,
+      metrics: null,
+      analytics,
+      historyWindow: {
+        scopeStart: 0,
+        earliestLoadedSequence: 1,
+        totalEvents: 3,
+        windowed: false,
+        loadingEarlier: false,
+      },
+      canCompact: true,
+      canNewSessionHere: false,
+      onClose: () => {},
+      onCompact: () => {},
+      onNewSessionHere: () => {},
+    }),
+  );
+  assert.match(fullHistoryPopover, /full history loaded/);
+});
+
+test('renderEarlierHistoryBanner renders inline Load earlier / Jump to start controls only when windowed', () => {
+  assert.equal(
+    litText(
+      renderEarlierHistoryBanner({
+        historyWindow: {
+          scopeStart: 0,
+          earliestLoadedSequence: 1,
+          totalEvents: 50,
+          windowed: false,
+          loadingEarlier: false,
+        },
+        onLoadEarlier: () => {},
+        onJumpToStart: () => {},
+      }),
+    ),
+    '',
+  );
+
+  const windowed = litText(
+    renderEarlierHistoryBanner({
+      historyWindow: {
+        scopeStart: 0,
+        earliestLoadedSequence: 401,
+        totalEvents: 820,
+        windowed: true,
+        loadingEarlier: false,
+      },
+      onLoadEarlier: () => {},
+      onJumpToStart: () => {},
+    }),
+  );
+  assert.match(windowed, /data-testid="native-earlier-history-banner"/);
+  assert.match(windowed, /Showing recent history \(from event #401 of 820\)/);
+  assert.match(windowed, /data-testid="native-load-earlier"/);
+  assert.match(windowed, /Load earlier/);
+  assert.match(windowed, /data-testid="native-jump-to-start"/);
+  assert.match(windowed, /Jump to start/);
 });

@@ -7,6 +7,7 @@ import {
 } from '@farmslot/protocol';
 import {
   appendNativePage,
+  mergePrependedConversationEvents,
   nativeCommandLockSettled,
   type NativeConversationCache,
   type NativeConversationState,
@@ -111,9 +112,24 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
   const changed = (state: NativeConversationState) => {
     if (!host.isConnected || revision !== host.revision) return;
     const before = host.timeline().length;
+    const previousEvents = host.transcript.events;
+    const prevEarliest = previousEvents[0]?.sequence;
+    const timelineEl = host.renderRoot?.querySelector<HTMLElement>('.timeline');
+    const beforeScrollHeight = timelineEl?.scrollHeight ?? 0;
+    const beforeScrollTop = timelineEl?.scrollTop ?? 0;
     const page = state.data;
     applyObservedApprovalState(host, state, page);
-    host.transcript = { events: page?.events ?? [], cursor: page?.cursor ?? 0 };
+    const mergedEvents = mergePrependedConversationEvents(
+      state.prependedEvents,
+      page?.events ?? [],
+    );
+    const nextEarliest = mergedEvents[0]?.sequence;
+    const prependedOlder =
+      prevEarliest !== undefined &&
+      nextEarliest !== undefined &&
+      nextEarliest < prevEarliest &&
+      previousEvents.length > 0;
+    host.transcript = { events: mergedEvents, cursor: page?.cursor ?? 0 };
     host.historyScope = page?.scope;
     host.receipts = page?.commands ?? [];
     host.requests = page?.pendingRequests ?? [];
@@ -128,7 +144,22 @@ export function observeNativeHistory(host: NativeSessionViewState): void {
         void cache?.resolveOpeningPrompt?.(target);
       }
     }
-    host.followTimeline(before);
+    if (prependedOlder) {
+      const scrollToStart = host.scrollToStartAfterLoad;
+      host.scrollToStartAfterLoad = false;
+      host.follow = { following: false, unseen: 0 };
+      void host.updateComplete.then(() => {
+        const el = host.renderRoot?.querySelector<HTMLElement>('.timeline');
+        if (!el) return;
+        if (scrollToStart) {
+          el.scrollTop = 0;
+        } else if (el.scrollHeight > beforeScrollHeight) {
+          el.scrollTop = beforeScrollTop + (el.scrollHeight - beforeScrollHeight);
+        }
+      });
+    } else {
+      host.followTimeline(before);
+    }
     refreshConflictingApprovalHistory(host);
   };
   host.historyStop = conversations
@@ -303,11 +334,37 @@ export function readSavedPage(host: NativeSessionViewState, after?: number): voi
     after ??
     data?.omissions?.[0]?.after ??
     Math.max(data?.scope?.startAfter ?? 0, (data?.historyBefore ?? 200) - 200);
-  void getResourceCache()
-    ?.conversations?.readPage(host.historyTarget, start)
-    .catch((error) => {
-      host.error = error instanceof Error ? error.message : String(error);
-    });
+  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
+  void conversations?.readPage(host.historyTarget, start).catch((error) => {
+    host.error = error instanceof Error ? error.message : String(error);
+  });
+}
+
+export function loadEarlierHistory(host: NativeSessionViewState, limit?: number): void {
+  if (!host.historyTarget) return;
+  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
+  if (!conversations?.loadEarlier) {
+    readSavedPage(host);
+    return;
+  }
+  host.scrollToStartAfterLoad = false;
+  void conversations.loadEarlier(host.historyTarget, limit).catch((error) => {
+    host.error = error instanceof Error ? error.message : String(error);
+  });
+}
+
+export function loadHistoryFromStart(host: NativeSessionViewState): void {
+  if (!host.historyTarget) return;
+  const conversations = host.fixture?.conversations ?? getResourceCache()?.conversations;
+  if (!conversations?.loadFromStart) {
+    readSavedPage(host, host.historyScope?.startAfter ?? 0);
+    return;
+  }
+  host.scrollToStartAfterLoad = true;
+  void conversations.loadFromStart(host.historyTarget).catch((error) => {
+    host.scrollToStartAfterLoad = false;
+    host.error = error instanceof Error ? error.message : String(error);
+  });
 }
 
 export function toggleTurnDiff(host: NativeSessionViewState, sequence: number, path: string): void {

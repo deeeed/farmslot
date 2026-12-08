@@ -2,6 +2,7 @@ import {
   nativeDeliveryLabel,
   nativeMessageCancelable,
   nativeMessageShown,
+  nativeSteerAvailable,
 } from '../client-cache/index.js';
 import type {
   NativeCommandReceipt,
@@ -13,6 +14,8 @@ import { truncateUtf8Text } from './session-origin.js';
 
 /** Maximum UTF-8 byte length for active queued prompt previews on `NativeCommandReceipt`. */
 export const NATIVE_QUEUED_TEXT_MAX_BYTES = 4 * 1024;
+/** Separator inserted between queued prompt texts when coalesced by `steerAllQueued`. */
+export const NATIVE_QUEUED_COALESCE_SEPARATOR = '\n\n---\n\n';
 /** Maximum characters shown on a single-line collapsed queued follow-up preview. */
 export const NATIVE_QUEUED_PREVIEW_MAX_CHARS = 110;
 /** Legacy fallback label when a remote host predates queued receipt text previews. */
@@ -30,6 +33,8 @@ export interface NativeQueuedFollowUp {
   cancelable: boolean;
   /** True only when canceling returns the queued message text back to the composer draft. */
   editable: boolean;
+  /** True when the host supports editing this queued follow-up's prompt text in place. */
+  inlineEditable: boolean;
   /** True when interrupting the active turn will run this queued follow-up now. */
   steerable: boolean;
   isLocal: boolean;
@@ -111,6 +116,105 @@ export function summarizeNativeQueuedFollowUp(
   return NATIVE_QUEUED_FALLBACK_LABEL;
 }
 
+/** Coalesce queued prompt texts in FIFO order for `native.session.steerAllQueued`. */
+export function coalesceNativeQueuedTexts(texts: readonly string[]): string {
+  const nonEmpty = texts.filter((part) => part.trim().length > 0);
+  if (nonEmpty.length === 0) return '';
+  if (nonEmpty.length === 1) return nonEmpty[0];
+  return nonEmpty.join(NATIVE_QUEUED_COALESCE_SEPARATOR);
+}
+
+/**
+ * Whether `Steer all (N)` can be invoked right now: standalone session with `steerAllQueued`
+ * support, at least 2 active queued follow-ups, none already interrupting, and steer available.
+ */
+export function canSteerAllQueuedFollowUps(
+  session: Pick<NativeSessionInfo, 'state' | 'capabilities' | 'workerManaged'> | undefined,
+  items: readonly NativeQueuedFollowUp[],
+  pendingRequests: readonly unknown[] = [],
+): boolean {
+  if (!session || session.workerManaged || !session.capabilities.steerAllQueued) return false;
+  if (items.length < 2) return false;
+  if (items.some((item) => item.deliveryLabel === 'Interrupting turn to send next')) return false;
+  return nativeSteerAvailable(session, pendingRequests);
+}
+
+function resolveQueuedItemText(
+  receipt: NativeCommandReceipt,
+  matchingLocal: ResolveNativeQueuedFollowUpsInput['localCommand'] | undefined,
+  isLocal: boolean,
+): { text?: string; textTruncated: boolean; attachmentCount: number } {
+  const localText = isLocal && matchingLocal ? matchingLocal.text : undefined;
+  // Non-truncated host receipt text is authoritative so cross-client edits appear immediately.
+  // For truncated (>4 KiB) receipts, keep the untruncated local text only while it still matches
+  // the host prefix so a stale local copy can never overwrite another client's >4 KiB edit.
+  let text: string | undefined;
+  let textTruncated = false;
+  if (receipt.text !== undefined && !receipt.textTruncated) {
+    text = receipt.text;
+  } else if (
+    localText !== undefined &&
+    (receipt.text === undefined || localText.startsWith(receipt.text))
+  ) {
+    text = localText;
+  } else {
+    text = receipt.text;
+    textTruncated = Boolean(receipt.textTruncated);
+  }
+  const attachmentCount =
+    (isLocal && matchingLocal ? (matchingLocal.attachments?.length ?? 0) : undefined) ??
+    receipt.attachmentCount ??
+    0;
+  return { text, textTruncated, attachmentCount };
+}
+
+function buildNativeQueuedFollowUp(
+  session: NonNullable<ResolveNativeQueuedFollowUpsInput['session']>,
+  receipt: NativeCommandReceipt,
+  matchingLocal: ResolveNativeQueuedFollowUpsInput['localCommand'] | undefined,
+  hasSteeredQueued: boolean,
+  isFirst: boolean,
+): NativeQueuedFollowUp {
+  const isLocal = matchingLocal?.commandId === receipt.commandId;
+  const { text, textTruncated, attachmentCount } = resolveQueuedItemText(
+    receipt,
+    matchingLocal,
+    isLocal,
+  );
+  // Worker-managed sessions can contain gateway-issued instructions that reject cancellation,
+  // so only expose cancel for non-local queued receipts on standalone sessions.
+  const cancelable =
+    (isLocal || !session.workerManaged) && nativeMessageCancelable(session, receipt);
+  const editable = isLocal && matchingLocal?.origin !== 'card';
+  const inlineEditable = Boolean(
+    session.capabilities.editQueued &&
+    !session.workerManaged &&
+    cancelable &&
+    !receipt.steered &&
+    typeof text === 'string' &&
+    text.trim().length > 0 &&
+    !textTruncated,
+  );
+  // Only the first non-steered queued message is guaranteed to drain next on interrupt.
+  const steerable =
+    session.state === 'running' &&
+    Boolean(session.capabilities.interrupt) &&
+    !hasSteeredQueued &&
+    isFirst;
+  return {
+    commandId: receipt.commandId,
+    ...(text !== undefined ? { text } : {}),
+    textTruncated,
+    attachmentCount,
+    deliveryLabel: nativeDeliveryLabel(receipt),
+    cancelable,
+    editable,
+    inlineEditable,
+    steerable,
+    isLocal,
+  };
+}
+
 /**
  * Derive host-confirmed queued follow-up messages in host insertion order so Command Center and
  * Companion both display real queued prompt previews without mislabeling unconfirmed/steered sends
@@ -135,39 +239,17 @@ export function resolveNativeQueuedFollowUps(
   const hasSteeredQueued = queuedReceipts.some((receipt) => receipt.steered);
 
   for (const receipt of queuedReceipts) {
-    if (seen.has(receipt.commandId)) {
-      continue;
-    }
+    if (seen.has(receipt.commandId)) continue;
     seen.add(receipt.commandId);
-    const isLocal = matchingLocal?.commandId === receipt.commandId;
-    const text = (isLocal && matchingLocal ? matchingLocal.text : undefined) ?? receipt.text;
-    const textTruncated = Boolean(!isLocal && receipt.textTruncated);
-    const attachmentCount =
-      (isLocal && matchingLocal ? (matchingLocal.attachments?.length ?? 0) : undefined) ??
-      receipt.attachmentCount ??
-      0;
-    // Worker-managed sessions can contain gateway-issued instructions that reject cancellation,
-    // so only expose cancel for non-local queued receipts on standalone sessions.
-    const cancelable =
-      (isLocal || !session.workerManaged) && nativeMessageCancelable(session, receipt);
-    const editable = isLocal && matchingLocal?.origin !== 'card';
-    // Only the first non-steered queued message is guaranteed to drain next on interrupt.
-    const steerable =
-      session.state === 'running' &&
-      Boolean(session.capabilities.interrupt) &&
-      !hasSteeredQueued &&
-      items.length === 0;
-    items.push({
-      commandId: receipt.commandId,
-      ...(text !== undefined ? { text } : {}),
-      textTruncated,
-      attachmentCount,
-      deliveryLabel: nativeDeliveryLabel(receipt),
-      cancelable,
-      editable,
-      steerable,
-      isLocal,
-    });
+    items.push(
+      buildNativeQueuedFollowUp(
+        session,
+        receipt,
+        matchingLocal,
+        hasSteeredQueued,
+        items.length === 0,
+      ),
+    );
   }
 
   return items;

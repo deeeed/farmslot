@@ -1,0 +1,1 @@
+- Regenerate gateway RPC reference documentation to include `native.session.editQueued` and `native.session.steerAllQueued`.

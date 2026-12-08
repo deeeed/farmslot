@@ -1,1 +1,0 @@
-- Delegate interactive card summary/seeding, execution plan filtering/labels, decision type labels, ops-dock sorting, and native run progress view-model logic to shared `@farmslot/protocol` and `@farmslot/review-dispatch` helpers.

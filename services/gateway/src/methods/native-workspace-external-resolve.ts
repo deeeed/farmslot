@@ -1,0 +1,361 @@
+import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+import {
+  FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS,
+  type NativeSessionInfo,
+  type NativeWorkspaceExternalSource,
+  type Principal,
+} from '@farmslot/protocol';
+
+import { loadSlotVars } from '../core/config.js';
+import { GatewayMethodError } from '../core/method-error.js';
+import { workspacePath } from '../core/workspace-files.js';
+import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
+import { getNode } from '../fleet/machine-registry.js';
+import { sendNodeRequest } from '../fleet/node-rpc.js';
+import { nativeSessionManager } from '../runners/native/manager.js';
+import { resolveNativeExecutionNode } from '../runners/native/node.js';
+import { isAdminPrincipal } from '../security/authorization.js';
+import {
+  checkExternalFileDenylist,
+  checkExternalFilePathAndRealpath,
+  normalizeExternalPath,
+} from '../security/external-file-denylist.js';
+
+export interface RegisteredSlotRoot {
+  slotId: string;
+  root: string;
+}
+
+export interface ExternalWorkspaceResolution {
+  displayPath: string;
+  localTarget?: string;
+  remoteFile?: { machine: string; root: string; relPath: string };
+  externalSource: NativeWorkspaceExternalSource;
+}
+
+export type ExternalSessionSummary = Pick<
+  NativeSessionInfo,
+  'id' | 'cwd' | 'executionNodeId' | 'approvalMode' | 'workerManaged'
+>;
+
+export interface ExternalWorkspaceDeps {
+  listSlotRoots?: (executionNodeId: string, homeDir?: string) => Promise<RegisteredSlotRoot[]>;
+  resolveHomeDir?: (executionNodeId: string, owner?: string) => Promise<string | undefined>;
+  remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>;
+  resolveSession?: (
+    principal: Principal,
+    params: Record<string, unknown>,
+    allowWorkers: boolean,
+  ) => Promise<{
+    session: ExternalSessionSummary;
+    owner: string;
+    revalidate?: () => Promise<void>;
+  }>;
+}
+
+const NON_ADMIN_EXTERNAL_MSG =
+  'External file preview outside registered slots requires admin authority and a Bypass / yolo session.';
+const NON_BYPASS_EXTERNAL_MSG =
+  'Switch session to Bypass / yolo mode (or open a file inside this workspace or a registered slot) to preview external files.';
+
+export function mapExternalFsError(error: unknown): never {
+  if (error instanceof GatewayMethodError) throw error;
+  const errno = error as NodeJS.ErrnoException;
+  const code = errno?.code;
+  if (code === 'ENOENT' || code === 'ENOTDIR') {
+    throw new GatewayMethodError('NOT_FOUND', 'File not found');
+  }
+  if (code === 'EACCES' || code === 'EPERM' || code === 'ELOOP' || code === 'AUTH_FORBIDDEN') {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', errno.message || 'Access denied');
+  }
+  throw new GatewayMethodError(
+    'NATIVE_SESSION_ERROR',
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+export function createExternalRemoteRequester(
+  machine: string,
+  remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>,
+) {
+  const node = remoteRequest ? undefined : getNode(machine);
+  if (!remoteRequest && !node) {
+    throw new GatewayMethodError('NATIVE_SOURCE_UNAVAILABLE', `Node ${machine} is offline`);
+  }
+  return (method: string, params: unknown) =>
+    remoteRequest
+      ? remoteRequest(machine, method, params)
+      : sendNodeRequest(node!, method, params, { timeout: FILE_TRANSFER_CHUNK_RPC_TIMEOUT_MS });
+}
+
+async function defaultResolveHomeDir(
+  executionNodeId: string,
+  owner?: string,
+): Promise<string | undefined> {
+  if (executionNodeId === 'local') {
+    return nativeSessionManager.metadata().homeDirectory || homedir();
+  }
+  const node = owner
+    ? resolveNativeExecutionNode(owner, executionNodeId)
+    : getNode(executionNodeId);
+  if (!node) return undefined;
+  try {
+    const meta = (await sendNodeRequest(
+      node,
+      'native.session.metadata',
+      { owner: owner ?? node.nativeSessions?.ownerPrincipalId },
+      { timeout: 5_000, requireSameConnection: true },
+    )) as { homeDirectory?: string };
+    if (typeof meta?.homeDirectory === 'string' && meta.homeDirectory.startsWith('/')) {
+      return meta.homeDirectory;
+    }
+  } catch (error) {
+    // Fall back to fs.realpath on ~ for nodes that do not expose native metadata.
+    console.debug(
+      '[native-workspace-external] native.session.metadata unavailable, falling back to fs.realpath:',
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  try {
+    const resolved = (await sendNodeRequest(
+      node,
+      'fs.realpath',
+      { root: '~', relPath: '.' },
+      { timeout: 5_000 },
+    )) as { path?: string };
+    if (typeof resolved?.path === 'string' && resolved.path.startsWith('/')) {
+      return resolved.path;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export async function listRegisteredSlotRootsForNode(
+  executionNodeId: string,
+  homeDir?: string,
+): Promise<RegisteredSlotRoot[]> {
+  const snapshot = readMachinePoolSnapshot();
+  const machines =
+    executionNodeId === 'local'
+      ? snapshot.localMachines.filter((m) => snapshot.resolvedByMachine.get(m)?.ok)
+      : snapshot.resolvedByMachine.get(executionNodeId)?.ok
+        ? [executionNodeId]
+        : [];
+  const results: RegisteredSlotRoot[] = [];
+  const seen = new Set<string>();
+  for (const machine of machines) {
+    for (const { pool } of snapshot.entriesByMachine.get(machine) ?? []) {
+      for (const slot of Array.isArray(pool.slots) ? pool.slots : []) {
+        if (!slot.id || !slot.repo || seen.has(slot.id)) continue;
+        seen.add(slot.id);
+        const vars = await loadSlotVars(slot.id, snapshot.poolBySlot.get(slot.id) ?? []);
+        const rawRoot = slot.repo.startsWith('~') ? slot.repo : vars.remoteRepo;
+        const normalized = normalizeExternalPath(rawRoot, homeDir);
+        if (normalized) {
+          results.push({ slotId: slot.id, root: normalized });
+        }
+      }
+    }
+  }
+  return results.sort((a, b) => b.root.length - a.root.length);
+}
+
+function relativeInsideRoot(root: string, target: string): string | null {
+  const rel = path.posix.relative(root, target);
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) {
+    return null;
+  }
+  return rel;
+}
+
+async function tryResolveLocalSlotMatch(
+  normalizedPath: string,
+  slots: readonly RegisteredSlotRoot[],
+): Promise<ExternalWorkspaceResolution | null> {
+  for (const slot of slots) {
+    let canonicalRoot: string;
+    try {
+      canonicalRoot = await realpath(slot.root);
+    } catch {
+      continue;
+    }
+    const rel =
+      relativeInsideRoot(slot.root, normalizedPath) ??
+      relativeInsideRoot(canonicalRoot, normalizedPath);
+    if (!rel) continue;
+    try {
+      const target = await workspacePath(canonicalRoot, rel);
+      return {
+        displayPath: target,
+        localTarget: target,
+        externalSource: { kind: 'slot', label: slot.slotId, root: canonicalRoot },
+      };
+    } catch (error) {
+      return mapExternalFsError(error);
+    }
+  }
+  return null;
+}
+
+function tryResolveRemoteSlotMatch(
+  machine: string,
+  normalizedPath: string,
+  slots: readonly RegisteredSlotRoot[],
+): ExternalWorkspaceResolution | null {
+  for (const slot of slots) {
+    const rel = relativeInsideRoot(slot.root, normalizedPath);
+    if (!rel) continue;
+    const parts = rel.split('/').filter((part) => part && part !== '.');
+    if (
+      parts.length === 0 ||
+      parts.some((part) => part === '..' || part.toLowerCase() === '.git')
+    ) {
+      throw new GatewayMethodError('AUTH_FORBIDDEN', 'Path outside slot workspace is not allowed');
+    }
+    return {
+      displayPath: normalizedPath,
+      remoteFile: { machine, root: slot.root, relPath: parts.join('/') },
+      externalSource: { kind: 'slot', label: slot.slotId, root: slot.root },
+    };
+  }
+  return null;
+}
+
+async function resolveCanonicalExternalPath(
+  executionNodeId: string,
+  normalizedPath: string,
+  remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>,
+): Promise<string> {
+  if (executionNodeId === 'local') {
+    try {
+      return await realpath(normalizedPath);
+    } catch (error) {
+      return mapExternalFsError(error);
+    }
+  }
+  const request = createExternalRemoteRequester(executionNodeId, remoteRequest);
+  try {
+    const resolved = (await request('fs.realpath', {
+      root: '/',
+      relPath: normalizedPath.replace(/^\/+/, ''),
+    })) as { path?: string };
+    if (!resolved?.path || !resolved.path.startsWith('/')) {
+      throw new GatewayMethodError('NOT_FOUND', 'File not found');
+    }
+    return resolved.path;
+  } catch (error) {
+    return mapExternalFsError(error);
+  }
+}
+
+async function resolveLayer2ExternalTarget(params: {
+  principal: Principal;
+  session: ExternalSessionSummary;
+  normalizedPath: string;
+  homeDir?: string;
+  remoteRequest?: (machine: string, method: string, params: unknown) => Promise<unknown>;
+}): Promise<ExternalWorkspaceResolution> {
+  const { principal, session, normalizedPath, homeDir, remoteRequest } = params;
+  if (!isAdminPrincipal(principal)) {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', NON_ADMIN_EXTERNAL_MSG);
+  }
+  if (session.approvalMode !== 'bypass') {
+    throw new GatewayMethodError('AUTH_FORBIDDEN', NON_BYPASS_EXTERNAL_MSG);
+  }
+  if (normalizedPath === '/') {
+    throw new GatewayMethodError('INVALID_PARAMS', 'Select a regular file');
+  }
+  const lexical = checkExternalFileDenylist(normalizedPath, { homeDir });
+  if (lexical.blocked) {
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      `Path is blocked by sensitive-file protection (${lexical.reason})`,
+    );
+  }
+  const canonicalPath = await resolveCanonicalExternalPath(
+    session.executionNodeId,
+    normalizedPath,
+    remoteRequest,
+  );
+  const canonical = checkExternalFilePathAndRealpath(normalizedPath, canonicalPath, { homeDir });
+  if (canonical.blocked) {
+    throw new GatewayMethodError(
+      'AUTH_FORBIDDEN',
+      `Path is blocked by sensitive-file protection (${canonical.reason})`,
+    );
+  }
+  if (canonicalPath === '/') {
+    throw new GatewayMethodError('INVALID_PARAMS', 'Select a regular file');
+  }
+  if (session.executionNodeId === 'local') {
+    return {
+      displayPath: canonicalPath,
+      localTarget: canonicalPath,
+      externalSource: { kind: 'external', label: 'External file' },
+    };
+  }
+  return {
+    displayPath: canonicalPath,
+    remoteFile: {
+      machine: session.executionNodeId,
+      root: path.posix.dirname(canonicalPath),
+      relPath: path.posix.basename(canonicalPath),
+    },
+    externalSource: { kind: 'external', label: 'External file' },
+  };
+}
+
+/**
+ * Resolves an out-of-workspace path using the two-layer security model:
+ * - Layer 1: Registered slot repo on `session.executionNodeId` (all approval modes, confined + no symlinks).
+ * - Layer 2: Admin principal + `session.approvalMode === 'bypass'` + lexical & realpath denylist.
+ */
+export async function resolveExternalWorkspaceTarget(params: {
+  principal: Principal;
+  session: ExternalSessionSummary;
+  rawPath: string;
+  owner?: string;
+  deps?: ExternalWorkspaceDeps;
+}): Promise<ExternalWorkspaceResolution> {
+  const { principal, session, rawPath, owner, deps = {} } = params;
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0') || trimmed.includes('\\')) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'Invalid external file path');
+  }
+  if (!trimmed.startsWith('/') && !trimmed.startsWith('~/') && trimmed !== '~') {
+    throw new GatewayMethodError(
+      'INVALID_PARAMS',
+      'External path must be absolute or home-relative',
+    );
+  }
+  const homeDir = await (deps.resolveHomeDir ?? defaultResolveHomeDir)(
+    session.executionNodeId,
+    owner,
+  );
+  const normalizedPath = normalizeExternalPath(trimmed, homeDir);
+  if (!normalizedPath) {
+    throw new GatewayMethodError('INVALID_PARAMS', 'Unable to resolve external file path');
+  }
+  const slots = await (deps.listSlotRoots ?? listRegisteredSlotRootsForNode)(
+    session.executionNodeId,
+    homeDir,
+  );
+  const slotMatch =
+    session.executionNodeId === 'local'
+      ? await tryResolveLocalSlotMatch(normalizedPath, slots)
+      : tryResolveRemoteSlotMatch(session.executionNodeId, normalizedPath, slots);
+  if (slotMatch) return slotMatch;
+
+  return resolveLayer2ExternalTarget({
+    principal,
+    session,
+    normalizedPath,
+    homeDir,
+    remoteRequest: deps.remoteRequest,
+  });
+}

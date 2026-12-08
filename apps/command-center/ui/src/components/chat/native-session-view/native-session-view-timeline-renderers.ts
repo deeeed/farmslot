@@ -2,18 +2,20 @@ import { html, nothing } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { repeat } from 'lit/directives/repeat.js';
 
-import type { NativeCommandReceipt, NativeSessionInfo, NativeTurnUsage } from '@farmslot/protocol';
+import type {
+  NativeSessionAnalytics,
+  NativeSessionInfo,
+  NativeTurnUsage,
+} from '@farmslot/protocol';
 import {
+  buildNativeHistoryWindowSummary,
   NATIVE_FOLLOW_LATEST,
   type NativeContextFillMetrics,
   nativeConversationOmissionNotice,
-  nativeDeliveryLabel,
   nativeFollowLabel,
   nativeFollowScrolled,
+  type NativeHistoryWindowSummary,
   nativeImplementableKey,
-  nativeMessageCancelable,
-  nativeMessagePreview,
-  nativeMessageShown,
   nativePlanOpen,
   nativeSendLabel,
   nativeSteerAvailable,
@@ -21,15 +23,20 @@ import {
   resolveNativeSessionContextFill,
 } from '@farmslot/protocol/client-cache';
 
+import '../native-subagents-ui.js';
+
 import { renderConversationArtifactsDrawer } from '../native-artifacts-drawer.js';
-import { renderMessageAttachments } from '../native-attachments.js';
 import {
   resolveCommandCenterComposerState,
   resolveNativeQueuedFollowUps,
 } from '../native-composer-actions.js';
 import { renderContextFillPopover } from '../native-context-meter-ui.js';
 import { buildNativeDisplayRowsForMode, renderQuietTurnPill } from '../native-display-mode.js';
-import { renderNativeSessionHeader } from '../native-session-header.js';
+import { renderEarlierHistoryBanner } from '../native-history-banner-ui.js';
+import {
+  renderHostUpdatePendingNotice,
+  renderNativeSessionHeader,
+} from '../native-session-header.js';
 import { renderOpeningPromptCard } from '../native-session-origin-ui.js';
 import {
   isThinkingRowStreaming,
@@ -44,17 +51,23 @@ import {
 
 import {
   buildHeaderContext,
+  renderActiveSubagentsStripIfPresent,
   renderRunStripIfLinked,
   renderSavedPageDialog,
   renderSessionIdentityBar,
+  renderSubagentsPopoverIfPresent,
   renderWorkspacePane,
   resolveCachedSessionAnalytics,
   SAVED_PAGE_STYLE,
 } from './native-session-view-chrome-renderers.js';
 import { toggleQuietTurn } from './native-session-view-composer-effects.js';
 import { renderSessionComposer } from './native-session-view-composer-renderers.js';
-import { renderMessageBody } from './native-session-view-entry-renderers.js';
-import { readSavedPage } from './native-session-view-history-effects.js';
+import { renderPendingLocalCommand } from './native-session-view-entry-renderers.js';
+import {
+  loadEarlierHistory,
+  loadHistoryFromStart,
+  readSavedPage,
+} from './native-session-view-history-effects.js';
 import { renderNewSessionView } from './native-session-view-launch-renderers.js';
 import {
   computeCanResume,
@@ -151,39 +164,6 @@ function renderTimelineRow(
   );
 }
 
-function renderPendingLocalCommand(
-  host: NativeSessionViewState,
-  session: NativeSessionInfo,
-  lastReceipt: NativeCommandReceipt | undefined,
-) {
-  if (!host.localCommand || nativeMessageShown(host.transcript.events, host.localCommand.commandId))
-    return nothing;
-  return html`<article class="user">
-    <span class="meta">You · ${nativeDeliveryLabel(lastReceipt)}</span>
-    <div class="text">
-      ${renderMessageAttachments(host.localCommand.attachments, host.sentAttachmentPreviews)}
-      ${host.localCommand.text
-        ? renderMessageBody(
-            host,
-            host.localCommand.text,
-            nativeMessagePreview(host.localCommand.text),
-            host.localCommand.commandId,
-          )
-        : nothing}
-    </div>
-    ${nativeMessageCancelable(session, lastReceipt)
-      ? html`<button
-          class="message-toggle"
-          data-testid="native-edit"
-          ?disabled=${!host.connected || !host.inputAllowed || host.busy}
-          @click=${() => host.editQueued()}
-        >
-          Edit
-        </button>`
-      : nothing}
-  </article>`;
-}
-
 function renderJumpLatestButton(host: NativeSessionViewState) {
   const label = nativeFollowLabel(host.follow);
   return label
@@ -200,8 +180,11 @@ function renderJumpLatestButton(host: NativeSessionViewState) {
     : nothing;
 }
 
-function renderTimelineOpeningPrompt(host: NativeSessionViewState) {
-  return renderOpeningPromptCard({
+function renderTimelineOpeningPrompt(
+  host: NativeSessionViewState,
+  historyWindow: NativeHistoryWindowSummary | null,
+) {
+  return html`${renderOpeningPromptCard({
     openingPrompt: host.historyObservation.data?.openingPrompt,
     events: host.transcript.events,
     historyBefore: host.historyObservation.data?.historyBefore,
@@ -209,8 +192,12 @@ function renderTimelineOpeningPrompt(host: NativeSessionViewState) {
     onToggle: () => {
       host.openingPromptOpen = !host.openingPromptOpen;
     },
-    onReadEarlier: () => readSavedPage(host, host.historyScope?.startAfter ?? 0),
-  });
+    onReadEarlier: () => loadHistoryFromStart(host),
+  })}${renderEarlierHistoryBanner({
+    historyWindow,
+    onLoadEarlier: () => loadEarlierHistory(host),
+    onJumpToStart: () => loadHistoryFromStart(host),
+  })}`;
 }
 
 function renderActiveSessionBody(
@@ -218,6 +205,8 @@ function renderActiveSessionBody(
   session: NativeSessionInfo,
   rows: readonly NativeTimelineRow[],
   contextFill: NativeContextFillMetrics | null,
+  sessionAnalytics: NativeSessionAnalytics | null,
+  historyWindow: NativeHistoryWindowSummary | null,
 ) {
   const displayRows = buildNativeDisplayRowsForMode(rows, {
     mode: host.displayMode,
@@ -280,7 +269,7 @@ function renderActiveSessionBody(
             );
           }}
         >
-          ${renderTimelineOpeningPrompt(host)}
+          ${renderTimelineOpeningPrompt(host, historyWindow)}
           ${keyed(
             `${host.selectedNodeId}:${host.selectedId}`,
             repeat(
@@ -312,6 +301,7 @@ function renderActiveSessionBody(
             : nothing}
           <div class="jump-anchor">${renderJumpLatestButton(host)}</div>
         </div>
+        ${renderActiveSubagentsStripIfPresent(host, session, sessionAnalytics)}
         ${renderSessionComposer(host, {
           session,
           composerState,
@@ -343,14 +333,17 @@ function resolveSessionContextFill(
 
 function renderHistoryNotice(host: NativeSessionViewState) {
   if (!host.compact || host.worker) return nothing;
-  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
-  if (!omissionNotice) return nothing;
-  return html`<div class="native-history-notice" role="status">
-    ${omissionNotice}
-    <button data-testid="native-read-saved-output" @click=${() => readSavedPage(host)}>
-      Read saved output
-    </button>
-  </div>`;
+  const notice = nativeConversationOmissionNotice(host.historyObservation.data, {
+    inlineHistorySupported: true,
+  });
+  return notice
+    ? html`<div class="native-history-notice" role="status">
+        ${notice}
+        <button data-testid="native-read-saved-output" @click=${() => readSavedPage(host)}>
+          Read saved output
+        </button>
+      </div>`
+    : nothing;
 }
 
 function renderHeaderOrCompactStatus(
@@ -367,14 +360,16 @@ function renderHeaderOrCompactStatus(
     Boolean(host.readUnavailableSince) ||
     host.historyObservation.status === 'stale' ||
     headerContext.unsupported;
-  if (!showCompactStatus) return nothing;
-  return html`<native-read-status
-    .context=${{
-      ...headerContext,
-      selected: Boolean(host.selectedId),
-      sessionState: session?.state,
-    }}
-  ></native-read-status>`;
+  if (!showCompactStatus && !headerContext.hostUpdatePending) return nothing;
+  return html`${showCompactStatus
+    ? html`<native-read-status
+        .context=${{
+          ...headerContext,
+          selected: Boolean(host.selectedId),
+          sessionState: session?.state,
+        }}
+      ></native-read-status>`
+    : nothing}${renderHostUpdatePendingNotice(headerContext.hostUpdatePending)}`;
 }
 
 function renderStatusBanners(host: NativeSessionViewState) {
@@ -402,9 +397,19 @@ function renderMainContent(
   session: NativeSessionInfo | undefined,
   rows: readonly NativeTimelineRow[],
   contextFill: NativeContextFillMetrics | null,
+  sessionAnalytics: NativeSessionAnalytics | null,
+  historyWindow: NativeHistoryWindowSummary | null,
 ) {
   if (host.creating) return renderNewSessionView(host);
-  if (session) return renderActiveSessionBody(host, session, rows, contextFill);
+  if (session)
+    return renderActiveSessionBody(
+      host,
+      session,
+      rows,
+      contextFill,
+      sessionAnalytics,
+      historyWindow,
+    );
   return html`<p class="empty">
     ${host.selectedId ? 'Loading saved session…' : 'Connect to the gateway to choose a runner.'}
   </p>`;
@@ -421,6 +426,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
   const artifacts = session ? getCachedArtifacts(host, host.timeline(), sessionScope) : [];
   const contextFill = resolveSessionContextFill(host, session, sessionScope);
   const sessionAnalytics = resolveCachedSessionAnalytics(host, session);
+  const historyWindow = buildNativeHistoryWindowSummary(host.historyObservation) ?? null;
   host.implementKey =
     session && implementable
       ? nativeImplementableKey(session, rows, host.requests, Boolean(host.localCommand))
@@ -433,6 +439,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
     contextFill,
     readError,
     sessionAnalytics,
+    historyWindow,
   );
   return html`
     ${SAVED_PAGE_STYLE} ${renderSavedPageDialog(host)} ${renderHistoryNotice(host)}
@@ -449,6 +456,7 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
       open: host.contextPopoverOpen,
       metrics: contextFill,
       analytics: sessionAnalytics,
+      historyWindow,
       canCompact: Boolean(session && host.canSend),
       compactPending: host.busy,
       canNewSessionHere: Boolean(session && !host.worker && !host.fixedTarget && !host.compact),
@@ -462,7 +470,8 @@ export function renderNativeSessionView(host: NativeSessionViewState) {
         if (session) host.startNewSessionHere(session);
       },
     })}
+    ${renderSubagentsPopoverIfPresent(host, session, sessionAnalytics)}
     ${renderRunStripIfLinked(host)} ${renderStatusBanners(host)}
-    ${renderMainContent(host, session, rows, contextFill)}
+    ${renderMainContent(host, session, rows, contextFill, sessionAnalytics, historyWindow)}
   `;
 }

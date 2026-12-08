@@ -1,4 +1,4 @@
-import { css, html, LitElement, unsafeCSS } from 'lit';
+import { html, LitElement } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 
 import {
@@ -32,6 +32,8 @@ import {
   type ResourceStatusUpdatedPayload,
   type ResourceWatchSetEnabledResult,
   type RunListRow,
+  type SlotManualReservation,
+  type SlotReleaseManualResult,
   type SlotResource,
   type SlotStatus,
   sourceObservationAge,
@@ -54,13 +56,14 @@ import {
   isHydrating,
   subscribe,
 } from '../../state.js';
-import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { progressReadNotice } from '../../utils/progress-read-status.js';
 import { navigateHash } from '../../utils/url-state.js';
 import { readStored } from '../shared/read-current.js';
 import { heldDataIsSaved, ResourceQueryController } from '../shared/resource-query-controller.js';
 import type { SlotPendingWork } from '../work-graph/work-graph-execution-overlay.js';
 
+import { fleetCanvasStyles } from './fleet-canvas-styles.js';
 import { EMPTY_FLEET_SLOTS, FleetCanvasSyncCache } from './fleet-canvas-sync-cache.js';
 import {
   type FleetCanvasGroupBy,
@@ -77,6 +80,7 @@ import {
   renderLazyResourceCleanupPreview,
   renderLazyResourceGroups,
   renderLazySlotActionsModal,
+  renderLazySlotManualSessionModal,
 } from './fleet-lazy-panels.js';
 import {
   fleetReleaseScope,
@@ -85,12 +89,21 @@ import {
 } from './fleet-release-scope.js';
 import { fleetSeatsQuery } from './fleet-seats-query.js';
 import { renderFleetSkeleton } from './fleet-skeleton.js';
+import {
+  computeFleetStatusCounts,
+  type FleetQuickStatusFilter,
+  fleetStatusFilterStyles,
+  matchesFleetSearch,
+  matchesFleetStatusFilter,
+  renderFleetStatusFilterBar,
+} from './fleet-status-filter.js';
 import type { MachinePauseBusyAction } from './machine-pause-dialog.js';
 import {
   machinePauseShouldRefetch,
   sortMachinePauseRecords,
 } from './machine-pause-dialog-model.js';
 import { cleanupExecutionTargets, cleanupTargetsRemainEligible } from './machine-pressure-model.js';
+import type { DirtyManualReleasePrompt } from './slot-manual-session-modal.js';
 
 export interface ResourceEntry {
   slotId: string;
@@ -120,9 +133,13 @@ export class FleetCanvas extends LitElement {
   @state() private now = Date.now();
   private fleetAgeTimer?: ReturnType<typeof setInterval>;
   @state() private groupBy: FleetCanvasGroupBy = 'machine';
+  @state() private statusFilter: FleetQuickStatusFilter = 'all';
   @state() private filterProjects: string[] = [];
   @state() private filterMachines: string[] = [];
   @state() private search = '';
+  @state() private manualLaunchSlot?: SlotStatus;
+  @state() private dirtyManualRelease?: DirtyManualReleasePrompt;
+  @state() private manualActionError = '';
   /** Table rows chosen for the bulk release. */
   @state() private selectedSlotIds: ReadonlySet<string> = new Set();
   @state() private onlineMachines: Set<string> = new Set();
@@ -170,6 +187,7 @@ export class FleetCanvas extends LitElement {
   private _machinePauseEventTimer?: ReturnType<typeof setTimeout>;
   private _pressureHistoryRefreshTimer?: ReturnType<typeof setTimeout>;
   private _resourcePressureRecoveryTimer?: ReturnType<typeof setTimeout>;
+  private _searchUrlTimer?: ReturnType<typeof setTimeout>;
   private unsub?: () => void;
   private _unsubConnState?: () => void;
   private _unsubNodeHealth?: () => void;
@@ -189,178 +207,7 @@ export class FleetCanvas extends LitElement {
     if (changed && result.status === 'ready') this.scheduleResourcePressureRecoveryRefresh();
   });
 
-  static styles = css`
-    :host {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      overflow: hidden;
-    }
-    /* Wraps rather than clips, so the bulk release stays reachable in a narrow pane. */
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.md)};
-      padding: ${unsafeCSS(spacing.md)} ${unsafeCSS(spacing.xl)};
-      flex-shrink: 0;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
-    }
-    .toolbar input {
-      background: ${unsafeCSS(colors.bgInput)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      border-radius: 4px;
-      padding: 3px 8px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      outline: none;
-    }
-    .toolbar input:focus {
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .toolbar input {
-      width: 140px;
-    }
-    .toggle-group {
-      display: flex;
-      gap: 1px;
-    }
-    .toggle-btn {
-      background: ${unsafeCSS(colors.bgInput)};
-      color: ${unsafeCSS(colors.textMuted)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      padding: 3px 8px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      cursor: pointer;
-    }
-    .toggle-btn {
-      border-radius: 0;
-    }
-    .toggle-btn:first-child {
-      border-radius: 4px 0 0 4px;
-    }
-    .toggle-btn:last-child {
-      border-radius: 0 4px 4px 0;
-    }
-    .toggle-btn.active {
-      background: ${unsafeCSS(colors.accent)};
-      color: #fff;
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    /* One line at a stable width (border-box), so a selection count never rewraps the toolbar. */
-    .fleet-refresh-trigger {
-      border-radius: 4px;
-      white-space: nowrap;
-      min-width: 43ch;
-    }
-    /* Always present at a fixed width, so the reason coming or going never moves anything. */
-    .fleet-release-hint {
-      margin-left: auto;
-      width: 34ch;
-      min-height: 1.4em;
-      line-height: 1.4;
-      text-align: right;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      color: ${unsafeCSS(colors.textMuted)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-    .fleet-refresh-trigger.has-eligible {
-      color: ${unsafeCSS(colors.accent)};
-      border-color: ${unsafeCSS(colors.accent)}88;
-    }
-    .fleet-refresh-trigger.has-eligible:hover:not(:disabled) {
-      background: ${unsafeCSS(colors.accent)}22;
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .fleet-refresh-trigger:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-    .canvas {
-      flex: 1;
-      overflow-y: auto;
-      padding: ${unsafeCSS(spacing.xl)};
-      display: flex;
-      flex-direction: column;
-      gap: ${unsafeCSS(spacing.xl)};
-    }
-    .empty {
-      color: ${unsafeCSS(colors.textMuted)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeMd)};
-      text-align: center;
-      padding: ${unsafeCSS(spacing.xxxl)};
-    }
-    .rehydrating-banner {
-      color: ${unsafeCSS(colors.statusWarn)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-    /* Toolbar notices share the leftover width on one line, so one coming or going never changes
-       the toolbar's height. */
-    .toolbar > .rehydrating-banner {
-      flex: 1 1 0;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .progress-read-retry {
-      flex: none;
-    }
-    .resource-controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.sm)};
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
-      background: ${unsafeCSS(colors.bgSurface)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-    .resource-controls button {
-      background: ${unsafeCSS(colors.bgInput)};
-      color: ${unsafeCSS(colors.textMuted)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      border-radius: 4px;
-      padding: 3px 8px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      cursor: pointer;
-    }
-    .resource-controls button:hover:not(:disabled) {
-      color: ${unsafeCSS(colors.accent)};
-      border-color: ${unsafeCSS(colors.accent)};
-    }
-    .resource-controls button.danger:hover:not(:disabled) {
-      color: ${unsafeCSS(colors.statusFail)};
-      border-color: ${unsafeCSS(colors.statusFail)};
-    }
-    .resource-controls button:disabled {
-      opacity: 0.4;
-      cursor: not-allowed;
-    }
-    .resource-flash-ok {
-      color: ${unsafeCSS(colors.statusOk)};
-    }
-    .resource-flash-err {
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-    .resource-watch-note {
-      flex-basis: 100%;
-      color: ${unsafeCSS(colors.textMuted)};
-      line-height: 1.45;
-    }
-  `;
+  static styles = [fleetCanvasStyles, fleetStatusFilterStyles];
 
   connectedCallback() {
     super.connectedCallback();
@@ -438,6 +285,7 @@ export class FleetCanvas extends LitElement {
   }
 
   private _readUrlParams() {
+    this.clearSearchUrlTimer();
     const next = fleetCanvasUrlStateFromHash(location.hash);
     if (this.groupBy !== next.groupBy) {
       this.groupBy = next.groupBy;
@@ -447,22 +295,83 @@ export class FleetCanvas extends LitElement {
       }
     }
     if (this.viewMode !== next.viewMode) this.viewMode = next.viewMode;
+    if (this.statusFilter !== next.statusFilter) this.statusFilter = next.statusFilter;
+    if (this.search !== next.search) this.search = next.search;
     if (next.fleetRefreshOpen !== this.fleetRefreshOpen) {
       this.fleetRefreshOpen = next.fleetRefreshOpen;
       if (next.fleetRefreshOpen) void fleetLazyPanels.load('fleet-refresh-modal');
     }
   }
 
-  private _writeUrlParams() {
+  private _writeUrlParams(mode: 'push' | 'replace' = 'push') {
     // Mutate the existing query in place so we don't clobber sibling params (the global
     // filter bar writes `projects=` and `machines=` into this same hash).
     const next = fleetCanvasUrlStateHash({
       groupBy: this.groupBy,
       viewMode: this.viewMode,
       fleetRefreshOpen: this.fleetRefreshOpen,
+      statusFilter: this.statusFilter,
+      search: this.search,
     });
     if (next && location.hash !== next) {
-      navigateHash(next, 'push');
+      navigateHash(next, mode);
+    }
+  }
+
+  private clearSearchUrlTimer() {
+    if (this._searchUrlTimer) {
+      clearTimeout(this._searchUrlTimer);
+      this._searchUrlTimer = undefined;
+    }
+  }
+
+  private setSearch(value: string) {
+    this.search = value;
+    this.clearSearchUrlTimer();
+    if (!value.trim()) {
+      this._writeUrlParams('replace');
+      return;
+    }
+    this._searchUrlTimer = setTimeout(() => {
+      this._searchUrlTimer = undefined;
+      this._writeUrlParams('replace');
+    }, 150);
+  }
+
+  private setStatusFilter(filter: FleetQuickStatusFilter) {
+    this.statusFilter = filter;
+    this._writeUrlParams();
+  }
+
+  private openManualLaunch(slot: SlotStatus) {
+    this.manualActionError = '';
+    this.dirtyManualRelease = undefined;
+    void fleetLazyPanels.load('slot-manual-session-modal');
+    this.manualLaunchSlot = slot;
+  }
+
+  private async handleReleaseManual(slot: SlotStatus, reservation: SlotManualReservation) {
+    this.manualActionError = '';
+    try {
+      const result = await gateway.request<SlotReleaseManualResult>(Methods.SLOT_RELEASE_MANUAL, {
+        slotId: slot.slot,
+        expectedSessionId: reservation.sessionId,
+      });
+      if (!result.released) {
+        if (result.dirty) {
+          void fleetLazyPanels.load('slot-manual-session-modal');
+          this.manualLaunchSlot = undefined;
+          this.dirtyManualRelease = {
+            slotId: slot.slot,
+            sessionId: reservation.sessionId,
+            detail: result.dirtyDetail || result.reason || 'Uncommitted local changes detected',
+          };
+        } else {
+          this.manualActionError = result.reason || `Could not release ${slot.slot}`;
+        }
+      }
+    } catch (err) {
+      this.manualActionError = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -485,6 +394,7 @@ export class FleetCanvas extends LitElement {
     this.fleetAgeTimer = undefined;
     this.clearPressureHistoryRefresh();
     this.clearResourcePressureRecoveryRefresh();
+    this.clearSearchUrlTimer();
     super.disconnectedCallback();
     this.unsub?.();
     this._unsubConnState?.();
@@ -1007,16 +917,22 @@ export class FleetCanvas extends LitElement {
 
   private get filteredSlots(): SlotStatus[] {
     let result = this.resourceScopedSlots;
-    if (this.search) {
-      const q = this.search.toLowerCase();
-      result = result.filter(
-        (s) =>
-          s.slot.toLowerCase().includes(q) ||
-          s.branch.toLowerCase().includes(q) ||
-          (s.taskId?.toLowerCase().includes(q) ?? false),
+    if (this.statusFilter !== 'all') {
+      result = result.filter((s) =>
+        matchesFleetStatusFilter(s, this.statusFilter, this.slotDecisions.get(s.slot) ?? 0),
       );
     }
+    if (this.search) {
+      result = result.filter((s) => matchesFleetSearch(s, this.search));
+    }
     return result;
+  }
+
+  private get statusFilterCounts() {
+    const searchScoped = this.search
+      ? this.resourceScopedSlots.filter((s) => matchesFleetSearch(s, this.search))
+      : this.resourceScopedSlots;
+    return computeFleetStatusCounts(searchScoped, this.slotDecisions);
   }
 
   private get resourceScopedSlots(): SlotStatus[] {
@@ -1377,11 +1293,21 @@ export class FleetCanvas extends LitElement {
               list
             </button>
           </div>
+          ${renderFleetStatusFilterBar({
+            active: this.statusFilter,
+            counts: this.statusFilterCounts,
+            onChange: (filter) => this.setStatusFilter(filter),
+          })}
           <input
             type="text"
-            placeholder="search slots..."
-            @input=${(e: Event) => (this.search = (e.target as HTMLInputElement).value)}
+            data-testid="fleet-search-input"
+            .value=${this.search}
+            placeholder="Filter slots, projects, branches…"
+            @input=${(e: Event) => this.setSearch((e.target as HTMLInputElement).value)}
           />
+          ${this.manualActionError
+            ? html`<span role="alert" class="resource-flash-err">${this.manualActionError}</span>`
+            : ''}
           ${this.renderFleetRefreshTrigger()} ${this.renderProgressReadStatus()}
           ${heldDataIsSaved(this.fleetObservation)
             ? html`<span
@@ -1437,6 +1363,15 @@ export class FleetCanvas extends LitElement {
 
   private renderFleetModals() {
     return html`
+      ${renderLazySlotManualSessionModal({
+        launchSlot: this.manualLaunchSlot,
+        dirtyRelease: this.dirtyManualRelease,
+        onClose: () => {
+          this.manualLaunchSlot = undefined;
+          this.dirtyManualRelease = undefined;
+        },
+        host: this,
+      })}
       ${renderLazySlotActionsModal({
         slotId: this.actionsModalSlotId,
         onClose: () => {
@@ -1534,6 +1469,14 @@ export class FleetCanvas extends LitElement {
           @slot-actions-open=${(e: CustomEvent) => {
             void fleetLazyPanels.load('slot-actions-modal');
             this.actionsModalSlotId = e.detail.slotId;
+          }}
+          @slot-new-session=${(e: CustomEvent<{ slot: SlotStatus }>) => {
+            this.openManualLaunch(e.detail.slot);
+          }}
+          @slot-release-manual=${(
+            e: CustomEvent<{ slot: SlotStatus; reservation: SlotManualReservation }>,
+          ) => {
+            void this.handleReleaseManual(e.detail.slot, e.detail.reservation);
           }}
         ></machine-group>
       `,

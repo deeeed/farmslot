@@ -3,7 +3,7 @@
   "id": "farmslot",
   "source": {
     "repository": "deeeed/farmslot",
-    "revision": "sha256:5139c7114670ff5fe9c2a902311aa53faa22491eb378dd1a57824a19d900c14c"
+    "revision": "sha256:9b851780c22285c54e1735aeade33d953f1524a6311bf39eedb8190f89b6bc17"
   },
   "families": [
     {
@@ -222,7 +222,7 @@
       "rules": [
         {
           "label": "Restore persistent view choices through the URL",
-          "why": "F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794)."
+          "why": "F386's run-detail panels did not update the URL and sharing could not carry the selected options. F341's missing artifact URL state was corrected in [#1794](https://github.com/deeeed/farmslot/pull/1794). Unregistered routes/parameters and Companion parameter drift broke Desktop `desktop:copy-current-link` until enforced by `yarn quality:view-links`."
         }
       ]
     },

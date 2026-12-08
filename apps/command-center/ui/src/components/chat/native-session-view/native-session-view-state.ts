@@ -26,6 +26,7 @@ import type {
   QuickAskContext,
   RunCreateParams,
   RunListRow,
+  SlotStatus,
   TaskProgressResult,
   TaskProgressStructured,
 } from '@farmslot/protocol';
@@ -66,6 +67,7 @@ import { nativeWorkerViewControl, type NativeWorkerViewTarget } from '../native-
 import type { NativeSessionApi } from '../native-workspace.js';
 import { VoiceDictationController } from '../voice-dictation-controller.js';
 
+import type { ManualSlotClosePromptState } from './native-session-manual-slot-close.js';
 import type {
   ApprovalAcknowledgement,
   ArtifactsCacheEntry,
@@ -118,12 +120,14 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() creating = false;
   @state() profile?: NativeProfileInfo;
   @state() profileReady = true;
+  @state() showAccountProfiles = false;
   profileNodeId = 'local';
   executionPicker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   @state() mode: 'default' | 'plan' = 'default';
   @state() approvalMode: NativeApprovalMode = 'ask';
   @state() cwd = '';
   @state() customCwd = false;
+  @state() sessionName = '';
   @state() prompt = '';
   launchUrlRestored = false;
   globalStop?: () => void;
@@ -213,6 +217,27 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() artifactsDrawerOpen = false;
   /** Whether the context window fill popover is open. */
   @state() contextPopoverOpen = false;
+  /** Whether the session subagents popover is open. */
+  @state() subagentsPopoverOpen = false;
+  /** Inline header rename editor state for standalone native sessions. */
+  @state() renameOpen = false;
+  @state() renameDraft = '';
+  @state() renameSaving = false;
+  @state() renameError = '';
+  /** Explicit prompt-first close confirmation when this session backs a manual slot reservation (ADR-076). */
+  @state() manualClosePrompt?: ManualSlotClosePromptState;
+  /** Optional fleet slots override for isolated tests. */
+  @property({ attribute: false }) fleetSlotsOverride?: readonly SlotStatus[];
+  /** Active inline editor state for a queued follow-up item (scoped by view revision). */
+  @state() queuedEdit?: {
+    revision: number;
+    commandId: string;
+    draft: string;
+    saving: boolean;
+    error: string;
+  };
+  /** View revision currently executing `steerAllQueued`, preventing stale state across session switches. */
+  @state() steeringAllRevision?: number;
   /** Whether the pinned opening prompt card is expanded. */
   @state() openingPromptOpen = false;
   /** Whether the optional session instructions disclosure is expanded. */
@@ -238,6 +263,8 @@ export abstract class NativeSessionViewState extends LitElement {
   // so the default test globs apply.
   readonly testFilter = new DiffTestFilterController(this);
   @state() follow: NativeFollow = NATIVE_FOLLOW_LATEST;
+  /** True when the user clicked `Jump to start` so the next prepend scrolls to the top of the timeline. */
+  scrollToStartAfterLoad = false;
   /** The selection the timeline DOM was last rendered for. */
   renderedRevision = -1;
   workEvents?: NativeSessionEvent[];

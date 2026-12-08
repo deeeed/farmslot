@@ -1,1 +1,0 @@
-- Refresh Command Center code-quality documentation to link to the canonical root `CODE_QUALITY.md` and prune tracked PR evidence dumps.

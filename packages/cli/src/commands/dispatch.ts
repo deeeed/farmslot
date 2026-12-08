@@ -189,7 +189,7 @@ export function registerDispatchCommand(program: Command): void {
       '--review-sequence-context <json>',
       'Lineage provenance aligned with review sequence rows',
     )
-    .option('--transport <name>', 'Worker transport: tmux or native')
+    .option('--transport <name>', 'Worker transport: tmux or native (Farmslot Chat)')
     .option('--mode <mode>', 'Run mode (interactive, autonomous, validation)')
     .option('--execution-template <id>', 'Exact execution-template id')
     .option('--domain <name>', 'Domain overlay carried by the dispatch')

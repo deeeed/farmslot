@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LayoutChangeEvent,
@@ -106,6 +107,13 @@ export function SegmentedControl<T extends string>({
               onChange(option.value);
             }}
           >
+            {option.icon ? (
+              <Ionicons
+                name={option.icon}
+                size={compact ? 11 : 13}
+                color={selected ? colors.bgBase : colors.textSecondary}
+              />
+            ) : null}
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
@@ -148,6 +156,8 @@ const styles = StyleSheet.create({
   option: {
     alignItems: 'center',
     flex: 1,
+    flexDirection: 'row',
+    gap: 4,
     justifyContent: 'center',
     minWidth: 0,
     paddingHorizontal: spacing.sm,

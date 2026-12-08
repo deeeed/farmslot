@@ -431,3 +431,14 @@ test('dispatch renders capability strip chips from gateway harnessProfile metada
   assert.match(claudeHtml, />Compaction</);
   assert.match(claudeHtml, />MCP</);
 });
+
+test('review-dispatch-picker supports compact attribute for progressive disclosure', () => {
+  const picker = new ReviewDispatchPicker();
+  picker.compact = true;
+  assert.equal(picker.compact, true);
+  assert.match(ReviewDispatchPicker.styles.cssText, /:host\(\[compact\]\)\s*\.model-effort/);
+  assert.match(
+    ReviewDispatchPicker.styles.cssText,
+    /:host\(\[compact\]\)\s*\.harness-capability-strip/,
+  );
+});

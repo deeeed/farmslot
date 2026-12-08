@@ -1,1 +1,0 @@
-- Decompose `components/chat/native-interactive-card.ts` (2,622 LOC) into a thin Lit custom element shell (`<= 300 LOC`) plus cohesive, strictly acyclic style, model, action, lightbox, and card-mode renderer submodules under `components/chat/native-interactive-card/`.

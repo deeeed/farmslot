@@ -642,10 +642,13 @@ test('unified Sessions helpers filter standalone native sessions, deduplicate ac
 
   assert.equal(nativeSessionTitle(all[0]!), 'claude · claude-sonnet-4');
   assert.equal(nativeSessionHref(all[1]!), '#native?sessionId=older&executionNodeId=mini');
-  assert.match(nativeSessionSearchText(all[1]!), /native codex gpt-5 mini idle/);
-  assert.equal(sessionsEmptyMessage('native'), 'No native sessions match these filters.');
+  assert.match(nativeSessionSearchText(all[1]!), /farmslot chat native codex gpt-5 mini idle/);
+  assert.equal(sessionsEmptyMessage('native'), 'No Farmslot Chat sessions match these filters.');
   assert.equal(sessionsEmptyMessage('tmux'), 'No tmux sessions match these filters.');
-  assert.equal(sessionsEmptyMessage('all'), 'No native or tmux sessions match these filters.');
+  assert.equal(
+    sessionsEmptyMessage('all'),
+    'No Farmslot Chat or tmux sessions match these filters.',
+  );
 
   // Closed and failed standalone native sessions are hidden by default and opt-in via includeClosed.
   assert.equal(isLiveNativeSession({ state: 'running' }), true);
@@ -823,7 +826,7 @@ test('inline native session grid panes parse, toggle, remove, cap, and resolve l
     state: 'running',
   } as NativeSessionInfo;
   const liveHeader = resolveNativePaneHeaderInfo(paneB, [liveSession], copilotActive);
-  assert.equal(liveHeader.badge, 'Native');
+  assert.equal(liveHeader.badge, 'Chat');
   assert.equal(liveHeader.statusLabel, 'running');
   assert.equal(liveHeader.href, '#native?sessionId=sess-b&executionNodeId=mini');
   assert.equal(liveHeader.title, 'codex · gpt-5 · mobile');
@@ -851,7 +854,7 @@ test('inline native session grid panes parse, toggle, remove, cap, and resolve l
     restartedCopilot,
   );
   assert.equal(staleCopilotHeader.isCopilot, false);
-  assert.equal(staleCopilotHeader.badge, 'Native');
+  assert.equal(staleCopilotHeader.badge, 'Chat');
   assert.equal(staleCopilotHeader.href, '#native?sessionId=sess-cp&executionNodeId=local');
 
   // Shared URL state (`nativePanes`) round-trips, rejects malformed entries, and preserves existing metadata.

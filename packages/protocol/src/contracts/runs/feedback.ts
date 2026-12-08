@@ -157,7 +157,8 @@ export interface KnowledgeDestination {
   repo: string;
   path: string;
   library?: string;
-  source: 'vars.knowledge_destination' | 'static_review';
+  domain?: string;
+  source: 'vars.knowledge_destination' | 'recipe_library' | 'static_review';
   /** `vars.knowledge_clients`: evidence repo → client, whose rules file is `<base>.<client>.md`. */
   clients?: Record<string, string>;
 }

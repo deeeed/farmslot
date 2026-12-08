@@ -1,0 +1,1 @@
+- Evict older front events from the bounded native conversation projection before recording mid-message omissions on live streaming `text.delta` and `thinking.delta` chunks, preventing premature truncation of active assistant responses in long multi-turn sessions.

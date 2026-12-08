@@ -683,6 +683,14 @@
       "surface": "rpc-only",
       "note": "Opt-in native runner session; use farmslot rpc with an owning principal and execution node."
     },
+    "native.session.editQueued": {
+      "surface": "rpc-only",
+      "note": "Updates an actively queued follow-up prompt in place while preserving FIFO order and staged attachments."
+    },
+    "native.session.steerAllQueued": {
+      "surface": "rpc-only",
+      "note": "Coalesces active queued follow-ups in FIFO order and delivers one combined steer turn."
+    },
     "native.session.catalog": {
       "surface": "rpc-only",
       "note": "Owned agent workspace session; available in Copilot and farmslot rpc."
@@ -1415,6 +1423,10 @@
       "command": "farmslot slot",
       "note": "Owned slots refuse before source sync and health hooks unless `slot check --force` is explicit."
     },
+    "slot.claimManual": {
+      "surface": "rpc-only",
+      "note": "Atomically reserves a ready slot and spawns a standalone native session rooted at the slot repo (ADR-076 Phase 1); use `farmslot rpc slot.claimManual` until promoted to a typed subcommand."
+    },
     "slot.cleanup": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
@@ -1455,6 +1467,10 @@
     "slot.release": {
       "surface": "typed-command",
       "command": "farmslot slot"
+    },
+    "slot.releaseManual": {
+      "surface": "rpc-only",
+      "note": "Releases an active manual slot reservation after closing its linked native session and verifying baseline cleanliness (ADR-076 Phase 1); use `farmslot rpc slot.releaseManual` until promoted to a typed subcommand."
     },
     "slot.reopen": {
       "surface": "typed-command",
@@ -1642,6 +1658,10 @@
       "surface": "typed-command",
       "command": "farmslot graph add-node"
     },
+    "workGraph.addNodesBatch": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "workGraph.attachRun": {
       "surface": "typed-command",
       "command": "farmslot graph attach-run"
@@ -1674,6 +1694,10 @@
       "surface": "typed-command",
       "command": "farmslot graph remove-node"
     },
+    "workGraph.reorderLane": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
     "workGraph.retry": {
       "surface": "typed-command",
       "command": "farmslot graph retry"
@@ -1683,6 +1707,10 @@
       "command": "farmslot graph tick"
     },
     "workGraph.updateNode": {
+      "surface": "rpc-only",
+      "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
+    },
+    "workGraph.upsertEdge": {
       "surface": "rpc-only",
       "note": "Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted."
     },

@@ -28,6 +28,7 @@ export {
 };
 
 export {
+  formatCompactionDividerText,
   formatNativeSessionAnalyticsDisplay,
   formatSessionAnalyticsPillLabel,
   formatSubagentMetricDetail,
@@ -48,11 +49,16 @@ export interface NativeSessionCompactionSummary {
   preTokens?: number;
   postTokens?: number;
   at?: string;
+  trigger?: 'auto' | 'manual';
+  boundaryId?: string;
 }
 
 export interface NativeSessionAnalytics {
   hasData: boolean;
   turnsWithUsage: number;
+  totalTurns: number;
+  totalUserMessages: number;
+  totalAssistantMessages: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -62,6 +68,7 @@ export interface NativeSessionAnalytics {
   cacheHitRatePercent?: number;
   cacheEfficiencyTone?: NativeSessionCacheEfficiencyTone;
   compactionCount: number;
+  compactionTokensReclaimed: number;
   totalTokensReclaimed: number;
   latestCompaction?: NativeSessionCompactionSummary;
   costUsd?: number;
@@ -80,17 +87,27 @@ export interface NativeSessionAnalytics {
   compactSummaryLine?: string;
 }
 
-function summarizeCompactions(records: readonly NativeContextCompactionRecord[] | undefined): {
+function summarizeCompactions(
+  records: readonly NativeContextCompactionRecord[] | undefined,
+  acc: NativeSessionAnalyticsAccumulator,
+): {
   compactionCount: number;
   totalTokensReclaimed: number;
   latestCompaction?: NativeSessionCompactionSummary;
 } {
-  if (!records?.length) return { compactionCount: 0, totalTokensReclaimed: 0 };
-  let compactionCount = 0;
-  let totalTokensReclaimed = 0;
-  let latestCompaction: NativeSessionCompactionSummary | undefined;
-  for (const record of records) {
+  let compactionCount = acc.compactionCount ?? 0;
+  let totalTokensReclaimed = acc.compactionTokensReclaimed ?? 0;
+  let latestCompaction: NativeSessionCompactionSummary | undefined = acc.latestCompaction
+    ? { ...acc.latestCompaction }
+    : undefined;
+  const seenBoundaryIds = new Set<string>(acc.compactionBoundaryIds ?? []);
+  if (acc.latestCompaction?.boundaryId) seenBoundaryIds.add(acc.latestCompaction.boundaryId);
+
+  for (const record of records ?? []) {
     if (record.status !== 'confirmed') continue;
+    const boundaryId = record.evidence?.boundaryId?.trim() || undefined;
+    if (boundaryId && seenBoundaryIds.has(boundaryId)) continue;
+    if (boundaryId) seenBoundaryIds.add(boundaryId);
     compactionCount += 1;
     const pre = finiteNonNegative(record.evidence?.preTokens);
     const post = finiteNonNegative(record.evidence?.postTokens);
@@ -103,6 +120,8 @@ function summarizeCompactions(records: readonly NativeContextCompactionRecord[] 
         ...(pre !== undefined ? { preTokens: Math.round(pre) } : {}),
         ...(post !== undefined ? { postTokens: Math.round(post) } : {}),
         ...(at ? { at } : {}),
+        trigger: 'manual',
+        ...(boundaryId ? { boundaryId } : {}),
       };
     }
   }
@@ -204,8 +223,11 @@ export function deriveNativeSessionAnalytics(input: {
   );
   const model = input.session?.observedModel ?? input.session?.model;
   const cache = resolveCacheEfficiency(acc);
-  const compactions = summarizeCompactions(input.session?.contextCompactions);
+  const compactions = summarizeCompactions(input.session?.contextCompactions, acc);
   const cost = resolveCost(acc, model);
+  const totalTurns = acc.totalTurns ?? 0;
+  const totalUserMessages = acc.totalUserMessages ?? 0;
+  const totalAssistantMessages = acc.totalAssistantMessages ?? 0;
   const subagents = acc.subagents ?? [];
   const subagentTotals = summarizeSubagentTotals(subagents);
   const compactTokensLabel =
@@ -231,11 +253,17 @@ export function deriveNativeSessionAnalytics(input: {
     acc.totalTokens > 0 ||
     cost.costSource !== 'unavailable' ||
     compactions.compactionCount > 0 ||
-    acc.subagentCount > 0;
+    acc.subagentCount > 0 ||
+    totalTurns > 0 ||
+    totalUserMessages > 0 ||
+    totalAssistantMessages > 0;
 
   return {
     hasData,
     turnsWithUsage: acc.turnsWithUsage,
+    totalTurns,
+    totalUserMessages,
+    totalAssistantMessages,
     inputTokens: Math.round(acc.inputTokens),
     outputTokens: Math.round(acc.outputTokens),
     cacheReadTokens: Math.round(acc.cacheReadTokens),
@@ -244,6 +272,7 @@ export function deriveNativeSessionAnalytics(input: {
     totalTokens: Math.round(acc.totalTokens),
     ...cache,
     compactionCount: compactions.compactionCount,
+    compactionTokensReclaimed: compactions.totalTokensReclaimed,
     totalTokensReclaimed: compactions.totalTokensReclaimed,
     ...(compactions.latestCompaction ? { latestCompaction: compactions.latestCompaction } : {}),
     ...(cost.costUsd !== undefined ? { costUsd: cost.costUsd } : {}),

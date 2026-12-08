@@ -1,1 +1,0 @@
-- Upgrade Companion Clipboard with kind and lane/source filter pills, search, artifact cards (`HTML`/`SVG`/`MD`/`IMG` badges, tags, attribution, Copy link), and an in-app sandboxed WebView artifact viewer modal without adding native dependencies.

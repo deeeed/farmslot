@@ -8,6 +8,7 @@ import {
   SHELL_NAV_ITEMS,
   type ShellNavItem,
 } from '../app-shell-nav-model.js';
+import { renderFarmslotBrandLockup, renderFarmslotMarkSvg } from '../shared/brand-mark.js';
 
 import { renderAccountControl, renderDraftNotice } from './account-renderers.js';
 import { openVersionDetails } from './modals-controller.js';
@@ -57,6 +58,7 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
         ? 'fa-nav-btn--alpha'
         : ''}"
       href="#${item.route}"
+      data-sidebar-section=${item.route}
       title="${navItemTitle(item)}"
     >
       <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
@@ -82,13 +84,34 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
   );
   return html`
     <nav>
-      <button
-        class="fa-nav-toggle"
-        title="${host._sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}"
-        @click=${() => host.toggleSidebar()}
+      <div
+        style="display:flex;flex-direction:${host._sidebarExpanded
+          ? 'row'
+          : 'column'};align-items:center;justify-content:${host._sidebarExpanded
+          ? 'space-between'
+          : 'center'};gap:${host._sidebarExpanded ? '6px' : '4px'};padding:${host._sidebarExpanded
+          ? '2px 8px 6px'
+          : '2px 0 4px'};width:100%;"
       >
-        ${host._sidebarExpanded ? '\u00AB' : '\u00BB'}
-      </button>
+        <a
+          href="#fleet"
+          title="Farmslot Command Center"
+          style="display:inline-flex;align-items:center;text-decoration:none;border-radius:8px;padding:2px;"
+        >
+          ${host._sidebarExpanded
+            ? renderFarmslotBrandLockup(22, 'fs-sidebar')
+            : renderFarmslotMarkSvg(26, 'fs-sidebar')}
+        </a>
+        <button
+          type="button"
+          class="fa-nav-toggle"
+          style=${host._sidebarExpanded ? 'margin:0;padding:0 8px;' : 'margin:0;'}
+          title="${host._sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'}"
+          @click=${() => host.toggleSidebar()}
+        >
+          ${host._sidebarExpanded ? '«' : '»'}
+        </button>
+      </div>
       <button
         type="button"
         class="fa-palette-trigger"

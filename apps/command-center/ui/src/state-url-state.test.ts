@@ -7,6 +7,7 @@ import {
   parseFiltersFromHash,
   parseRunsHashState,
   runsHashWithState,
+  writeFiltersToHash,
   writeRunsHashState,
 } from './state-url-state.js';
 
@@ -145,4 +146,37 @@ test('selecting another run or closing detail drops run-owned progress expansion
 test('refreshing the same run retains its progress expansion choices', () => {
   const hash = '#runs?run=current&subtasks=%21current%3Aworker&stepDetails=current%3A6';
   assert.equal(runsHashWithState({ run: 'current' }, hash), hash);
+});
+
+test('writeFiltersToHash clears projects and machines without re-injecting prior global filters', (t) => {
+  const old = new Map(
+    ['location', 'history'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  const location = {
+    hash: '#fleet?projects=alpha&machines=box1&panels=sidebar&sidebarWidth=300',
+  };
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: location });
+  Object.defineProperty(globalThis, 'history', {
+    configurable: true,
+    value: {
+      replaceState(_state: unknown, _title: string, hash: string) {
+        location.hash = hash;
+      },
+      pushState(_state: unknown, _title: string, hash: string) {
+        location.hash = hash;
+      },
+    },
+  });
+  t.after(() => {
+    for (const [key, descriptor] of old) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  writeFiltersToHash({ projects: ['alpha'], machines: [] });
+  assert.equal(location.hash, '#fleet?panels=sidebar&sidebarWidth=300&projects=alpha');
+
+  writeFiltersToHash({ projects: [], machines: [] });
+  assert.equal(location.hash, '#fleet?panels=sidebar&sidebarWidth=300');
 });

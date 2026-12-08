@@ -24,6 +24,7 @@ import { useConnectionStore } from '../../store/connection';
 import { heldConnectionCurrent } from '../../store/held-connection';
 
 import {
+  isNativeProfileSelectionVisible,
   type NativeProfileBlocker,
   nativeProfileObservationView,
   readNativeProfileSelection,
@@ -149,7 +150,7 @@ export function useNativeProfileSelection(input: {
   });
   return {
     viewModel: {
-      visible: input.supported || !!selected,
+      visible: isNativeProfileSelectionVisible(input.supported, profiles.length, !!selected),
       profiles,
       selected,
       status: observed.status,

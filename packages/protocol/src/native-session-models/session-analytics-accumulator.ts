@@ -6,9 +6,17 @@ import type {
   NativeTurnUsage,
 } from '../rpc/native-session.js';
 
+import {
+  applyTurnCompletedCounters,
+  foldCompactionEvent,
+  recordAssistantTurn,
+  turnKeyForEvent,
+} from './session-analytics-lifetime.js';
+
 export const NATIVE_ANALYTICS_MAX_SUBAGENTS = 24;
 const NATIVE_ANALYTICS_MAX_TURN_KEYS = 32;
 const SUBAGENT_LABEL_MAX_CHARS = 64;
+const SUBAGENT_DESCRIPTION_MAX_CHARS = 160;
 
 const SUBAGENT_EXACT_NAMES = new Set([
   'agent',
@@ -42,10 +50,14 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function truncateLabel(text: string): string {
+function truncateText(text: string, maxChars: number): string {
   const collapsed = text.replace(/\s+/g, ' ').trim();
-  if (collapsed.length <= SUBAGENT_LABEL_MAX_CHARS) return collapsed;
-  return `${collapsed.slice(0, SUBAGENT_LABEL_MAX_CHARS - 1).trimEnd()}…`;
+  if (collapsed.length <= maxChars) return collapsed;
+  return `${collapsed.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function truncateLabel(text: string): string {
+  return truncateText(text, SUBAGENT_LABEL_MAX_CHARS);
 }
 
 /** True when a normalized tool event represents a subagent invocation across runners. */
@@ -60,13 +72,40 @@ function extractSubagentLabel(tool: NativeSessionTool | undefined): string {
   const input = asRecord(tool?.input);
   const candidate =
     nonEmptyString(tool?.title) ??
-    nonEmptyString(input?.description) ??
     nonEmptyString(input?.role) ??
+    nonEmptyString(input?.Role) ??
+    nonEmptyString(input?.name) ??
+    nonEmptyString(input?.description) ??
     nonEmptyString(input?.subagent_type) ??
+    nonEmptyString(input?.TypeName) ??
     nonEmptyString(input?.prompt) ??
+    nonEmptyString(input?.Prompt) ??
     nonEmptyString(tool?.name) ??
     'Subagent';
   return truncateLabel(candidate);
+}
+
+function extractSubagentModel(event: NativeSessionEvent): string | undefined {
+  const input = asRecord(event.tool?.input);
+  const output = asRecord(event.tool?.output);
+  const raw =
+    nonEmptyString(output?.model) ?? nonEmptyString(input?.model) ?? nonEmptyString(input?.Model);
+  if (!raw || raw.toLowerCase() === 'inherit') return undefined;
+  return truncateLabel(raw);
+}
+
+function extractSubagentDescription(
+  tool: NativeSessionTool | undefined,
+  label: string,
+): string | undefined {
+  const input = asRecord(tool?.input);
+  const raw =
+    nonEmptyString(input?.description) ??
+    nonEmptyString(input?.prompt) ??
+    nonEmptyString(input?.Prompt);
+  if (!raw) return undefined;
+  const bounded = truncateText(raw, SUBAGENT_DESCRIPTION_MAX_CHARS);
+  return bounded === label ? undefined : bounded;
 }
 
 function extractSubagentUsage(
@@ -120,6 +159,11 @@ export function createEmptySessionAnalyticsAccumulator(): NativeSessionAnalytics
   return {
     lastSequence: 0,
     turnsWithUsage: 0,
+    totalTurns: 0,
+    totalUserMessages: 0,
+    totalAssistantMessages: 0,
+    compactionCount: 0,
+    compactionTokensReclaimed: 0,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -137,6 +181,10 @@ export function hasNativeSessionAnalyticsAccumulatorData(
   if (!acc) return false;
   return (
     acc.turnsWithUsage > 0 ||
+    (acc.totalTurns ?? 0) > 0 ||
+    (acc.totalUserMessages ?? 0) > 0 ||
+    (acc.totalAssistantMessages ?? 0) > 0 ||
+    (acc.compactionCount ?? 0) > 0 ||
     acc.totalTokens > 0 ||
     acc.reportedCostUsd !== undefined ||
     acc.localFree === true ||
@@ -185,10 +233,13 @@ function foldUsageEvent(
   event: NativeSessionEvent,
 ): NativeSessionAnalyticsAccumulator {
   const usage = event.usage;
-  if (!usage) return { ...base, lastSequence: event.sequence };
+  if (!usage) {
+    const advanced = { ...base, lastSequence: event.sequence };
+    if (event.type !== 'turn.completed') return advanced;
+    return settleRunningSubagents(applyTurnCompletedCounters(advanced, event), event);
+  }
   const parsed = parseTurnUsageValues(usage);
-  const rawTurnId = event.commandId ?? event.turnId;
-  const turnKey = rawTurnId ? `${event.generation}:${rawTurnId}` : undefined;
+  const turnKey = turnKeyForEvent(event);
   const alreadyRecorded =
     event.type === 'turn.completed' &&
     Boolean(turnKey) &&
@@ -233,7 +284,30 @@ function foldUsageEvent(
     const updated = existing.includes(turnKey) ? existing : [...existing, turnKey];
     next.usageTurnKeys = updated.slice(-NATIVE_ANALYTICS_MAX_TURN_KEYS);
   }
-  return next;
+  if (event.type !== 'turn.completed') return next;
+  return settleRunningSubagents(applyTurnCompletedCounters(next, event), event);
+}
+
+function settleRunningSubagents(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const list = base.subagents;
+  if (!list?.some((item) => item.status === 'running')) return base;
+  const terminalStatus: NativeSessionSubagentMetric['status'] =
+    event.status === 'failed' || event.status === 'interrupted' ? 'failed' : 'completed';
+  const genPrefix = event.generation ? `${event.generation}:` : '';
+  const settled = list.map((item) => {
+    if (item.status !== 'running') return item;
+    if (genPrefix && item.id.includes(':') && !item.id.startsWith(genPrefix)) return item;
+    const elapsedMs = computeElapsedMs(item.startedAt, event.at, item.elapsedMs);
+    return {
+      ...item,
+      status: terminalStatus,
+      ...(elapsedMs !== undefined ? { elapsedMs } : {}),
+    };
+  });
+  return { ...base, subagents: settled };
 }
 
 function upsertSubagent(
@@ -255,27 +329,37 @@ function upsertSubagent(
   };
 }
 
-function foldSubagentEvent(
+function foldSubagentStarted(
   base: NativeSessionAnalyticsAccumulator,
   event: NativeSessionEvent,
+  id: string,
+  existingIdx: number,
+  list: NativeSessionSubagentMetric[],
 ): NativeSessionAnalyticsAccumulator {
-  const rawId = event.nativeId?.trim() || `seq-${event.sequence}`;
-  const id = event.generation ? `${event.generation}:${rawId}` : rawId;
-  const list = [...(base.subagents ?? [])];
-  const existingIdx = list.findIndex((item) => item.id === id);
+  if (!isSubagentToolCall(event.tool)) return { ...base, lastSequence: event.sequence };
+  const existing = existingIdx >= 0 ? list[existingIdx]! : undefined;
+  const label = extractSubagentLabel(event.tool);
+  const model = extractSubagentModel(event) ?? existing?.model;
+  const description = extractSubagentDescription(event.tool, label) ?? existing?.description;
+  const started: NativeSessionSubagentMetric = {
+    ...(existing ?? {}),
+    id,
+    label,
+    status: 'running',
+    ...(event.at ? { startedAt: event.at } : {}),
+    ...(model ? { model } : {}),
+    ...(description ? { description } : {}),
+  };
+  return upsertSubagent(base, event, started, existingIdx, list);
+}
 
-  if (event.type === 'tool.started') {
-    if (!isSubagentToolCall(event.tool)) return { ...base, lastSequence: event.sequence };
-    const started: NativeSessionSubagentMetric = {
-      ...(existingIdx >= 0 ? list[existingIdx]! : {}),
-      id,
-      label: extractSubagentLabel(event.tool),
-      status: 'running',
-      ...(event.at ? { startedAt: event.at } : {}),
-    };
-    return upsertSubagent(base, event, started, existingIdx, list);
-  }
-
+function foldSubagentCompleted(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+  id: string,
+  existingIdx: number,
+  list: NativeSessionSubagentMetric[],
+): NativeSessionAnalyticsAccumulator {
   const matchedExisting = existingIdx >= 0 ? list[existingIdx] : undefined;
   if (!matchedExisting && !isSubagentToolCall(event.tool)) {
     return { ...base, lastSequence: event.sequence };
@@ -287,16 +371,35 @@ function foldSubagentEvent(
       : 'completed';
   const elapsedMs = computeElapsedMs(matchedExisting?.startedAt, event.at, event.durationMs);
   const childUsage = extractSubagentUsage(event);
+  const label = matchedExisting?.label ?? extractSubagentLabel(event.tool);
+  const model = extractSubagentModel(event) ?? matchedExisting?.model;
+  const description = matchedExisting?.description ?? extractSubagentDescription(event.tool, label);
   const updated: NativeSessionSubagentMetric = {
     id,
-    label: matchedExisting?.label ?? extractSubagentLabel(event.tool),
+    label,
     status,
     ...(matchedExisting?.startedAt ? { startedAt: matchedExisting.startedAt } : {}),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     ...(childUsage?.tokens !== undefined ? { tokens: childUsage.tokens } : {}),
     ...(childUsage?.costUsd !== undefined ? { costUsd: childUsage.costUsd } : {}),
+    ...(model ? { model } : {}),
+    ...(description ? { description } : {}),
   };
   return upsertSubagent(base, event, updated, existingIdx, list);
+}
+
+function foldSubagentEvent(
+  base: NativeSessionAnalyticsAccumulator,
+  event: NativeSessionEvent,
+): NativeSessionAnalyticsAccumulator {
+  const rawId = event.nativeId?.trim() || `seq-${event.sequence}`;
+  const id = event.generation ? `${event.generation}:${rawId}` : rawId;
+  const list = [...(base.subagents ?? [])];
+  const existingIdx = list.findIndex((item) => item.id === id);
+  if (event.type === 'tool.started') {
+    return foldSubagentStarted(base, event, id, existingIdx, list);
+  }
+  return foldSubagentCompleted(base, event, id, existingIdx, list);
 }
 
 /** Fold one committed native session event into an accumulator without double-counting sequences. */
@@ -306,6 +409,25 @@ export function foldNativeSessionAnalyticsEvent(
 ): NativeSessionAnalyticsAccumulator {
   const base = accumulator ?? createEmptySessionAnalyticsAccumulator();
   if (event.sequence <= base.lastSequence) return base;
+  if (event.type === 'command.submitted') {
+    return {
+      ...base,
+      sessionId: event.sessionId || base.sessionId,
+      lastSequence: event.sequence,
+      totalUserMessages: (base.totalUserMessages ?? 0) + 1,
+    };
+  }
+  if (event.type === 'text.delta' && event.text) {
+    return {
+      ...base,
+      sessionId: event.sessionId || base.sessionId,
+      lastSequence: event.sequence,
+      ...recordAssistantTurn(base, event, false),
+    };
+  }
+  if (event.type === 'context.compacted') {
+    return foldCompactionEvent(base, event);
+  }
   if (event.type === 'turn.usage' || event.type === 'turn.completed') {
     return foldUsageEvent(base, event);
   }

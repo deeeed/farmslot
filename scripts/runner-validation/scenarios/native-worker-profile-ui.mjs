@@ -125,7 +125,11 @@ export async function runScenario({
     // Hash-only navigation retains the form draft. Reload through the browser
     // and verify the displayed task before any submission.
     const previousPage = inspect().page;
-    cdp('eval', 'dispatch', 'location.reload();return true;');
+    cdp(
+      'eval',
+      'dispatch',
+      `for(const k of Object.keys(localStorage)){if(k.startsWith('farmslot:dispatch-advanced-open'))localStorage.removeItem(k);}location.reload();return true;`,
+    );
     await wait(inspect, (state) => state.page !== previousPage && state.catalogReady, timeoutMs);
     cdp(
       'eval',
@@ -138,6 +142,11 @@ export async function runScenario({
       timeoutMs,
     );
     clickRunner(report.runner);
+    cdp(
+      'eval',
+      'dispatch',
+      "const t=document.querySelector('dispatch-wizard')?.shadowRoot?.querySelector('[data-testid=dispatch-advanced-toggle]');if(t?.getAttribute('aria-expanded')==='false')t.click();return true;",
+    );
     if (model) cdp('select', 'dispatch', pickerPath + '[data-testid=review-dispatch-model]', model);
     click(
       "Array.from(root.querySelector('slot-prepare-options').shadowRoot.querySelectorAll('button')).find(e=>e.textContent.trim()==='Skip Prepare')",

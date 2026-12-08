@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { Principal, Run } from '@farmslot/protocol';
+import type { Principal, Run, RunDecision } from '@farmslot/protocol';
 
 import type { GatewayAuthRuntime, GatewayAuthSession } from './auth.js';
 import { systemWorkPrincipal } from './principal-resolver.js';
@@ -73,6 +73,24 @@ export function principalOwnerKey(owner: PrincipalOwner): string {
 export function principalOwnerStamp(ownerId: string): Pick<PrincipalOwner, 'ownerGeneration'> {
   const generation = principalOwnerGeneration(ownerId);
   return generation > 0 ? { ownerGeneration: generation } : {};
+}
+
+/** Stamp gateway-derived resolution authorship from the active session originator. */
+export function stampDecisionResolver(
+  decision: Pick<RunDecision, 'resolvedByPrincipalId' | 'resolvedByPrincipalGeneration'>,
+): void {
+  const originator = currentSessionOriginator();
+  if (originator.kind !== 'principal') {
+    delete decision.resolvedByPrincipalId;
+    delete decision.resolvedByPrincipalGeneration;
+    return;
+  }
+  decision.resolvedByPrincipalId = originator.principalId;
+  if (originator.principalGeneration) {
+    decision.resolvedByPrincipalGeneration = originator.principalGeneration;
+  } else {
+    delete decision.resolvedByPrincipalGeneration;
+  }
 }
 
 export function samePrincipalOwner(left: PrincipalOwner, right: PrincipalOwner): boolean {

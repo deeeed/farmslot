@@ -55,6 +55,12 @@ function resetStorageScope(host: NativeSessionViewState, scope: string): void {
   host.collapsedVerboseTools = new Set();
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
+  host.subagentsPopoverOpen = false;
+  host.renameOpen = false;
+  host.renameDraft = '';
+  host.renameSaving = false;
+  host.renameError = '';
+  host.sessionName = '';
   host.openingPromptOpen = false;
   host.instructionsOpen = false;
   host.retainedContextFill = undefined;
@@ -349,6 +355,12 @@ export function selectSession(
   host.collapsedVerboseTools = new Set();
   host.artifactsDrawerOpen = false;
   host.contextPopoverOpen = false;
+  host.subagentsPopoverOpen = false;
+  host.renameOpen = false;
+  host.renameDraft = '';
+  host.renameSaving = false;
+  host.renameError = '';
+  host.sessionName = '';
   host.openingPromptOpen = false;
   host.instructionsOpen = false;
   host.retainedContextFill = undefined;

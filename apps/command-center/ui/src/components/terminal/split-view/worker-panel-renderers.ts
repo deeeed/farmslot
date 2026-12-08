@@ -4,31 +4,35 @@ import { repeat } from 'lit/directives/repeat.js';
 import { sourceObservationAge } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import {
   encodeWorkerTerminalRef,
-  isCopilotSessionActive,
-  nativeSessionSearchText,
-  partitionStandaloneNativeSessions,
   sessionsEmptyMessage,
   type SessionTransportFilter,
   type WorkerPaneFilter,
 } from '../split-view-model.js';
 
-import { setTransportFilter, setWorkerPaneFilter } from './pane-actions-controller.js';
+import type { SessionAlertItem, SessionsAttentionSummary } from './attention-model.js';
+import { type CatalogViewData, collectCatalogViewData } from './catalog-view-model.js';
 import {
-  filteredWorkers,
-  matchesWorkerSearch,
-  watchEntries,
-  workerFilterCounts,
-} from './selectors.js';
+  openAlertItem,
+  setTransportFilter,
+  setWorkerPaneFilter,
+  toggleAttentionFilter,
+  toggleSessionsCatalog,
+} from './pane-actions-controller.js';
 import type { TerminalSplitViewHost } from './types.js';
 import {
+  renderAttentionRunCard,
   renderLiveWorker,
   renderNativeSessionCard,
   renderPinnedCopilotCard,
   renderWatchEntry,
 } from './worker-card-renderers.js';
+
+const SESSIONS_TOGGLE_TOOLTIP =
+  'Browse active Farmslot Chat conversations and tmux terminals. Tile Farmslot Chat sessions inline next to terminals, pin to the sidebar, or collapse this list for more room.';
 
 function renderWorkerReadStatus(host: TerminalSplitViewHost) {
   const state = host._workerObservation;
@@ -71,7 +75,7 @@ function transportButtonLabel(
   tmuxCount: number,
 ): string {
   if (transport === 'all') return showNative ? `All ${nativeCount + tmuxCount}` : 'All';
-  if (transport === 'native') return showNative ? `Native ${nativeCount}` : 'Native';
+  if (transport === 'native') return showNative ? `Chat ${nativeCount}` : 'Chat';
   return `Tmux ${tmuxCount}`;
 }
 
@@ -84,6 +88,123 @@ function workerFilterLabel(
   return `All tmux ${counts.all}`;
 }
 
+function renderHealthChips(
+  host: TerminalSplitViewHost,
+  summary: SessionsAttentionSummary,
+  readErrorSummary: string | undefined,
+  isDrawerOpen: boolean,
+) {
+  return html`
+    <div class="sessions-health-chips">
+      ${!isDrawerOpen && readErrorSummary
+        ? html`<button
+            type="button"
+            class="sessions-status-chip error"
+            data-testid="sessions-bar-error"
+            title=${readErrorSummary}
+            @click=${() => toggleSessionsCatalog(host, false)}
+          >
+            <span aria-hidden="true">!</span>
+            Read error
+          </button>`
+        : nothing}
+      ${summary.needsInputCount > 0
+        ? html`<button
+            type="button"
+            class="sessions-status-chip needs-input ${host._attentionFilter === 'needs-input'
+              ? 'active'
+              : ''}"
+            data-testid="sessions-chip-needs-input"
+            aria-pressed=${host._attentionFilter === 'needs-input' ? 'true' : 'false'}
+            title="Show sessions waiting for input, approval, or decision"
+            @click=${() => toggleAttentionFilter(host, 'needs-input')}
+          >
+            <span class="attention-dot needs-input" aria-hidden="true"></span>
+            Needs input (${summary.needsInputCount})
+          </button>`
+        : nothing}
+      ${summary.stalledCount > 0
+        ? html`<button
+            type="button"
+            class="sessions-status-chip stalled ${host._attentionFilter === 'stalled'
+              ? 'active'
+              : ''}"
+            data-testid="sessions-chip-stalled"
+            aria-pressed=${host._attentionFilter === 'stalled' ? 'true' : 'false'}
+            title="Show stalled or stale sessions"
+            @click=${() => toggleAttentionFilter(host, 'stalled')}
+          >
+            <span class="attention-dot stalled" aria-hidden="true"></span>
+            Stalled (${summary.stalledCount})
+          </button>`
+        : nothing}
+      ${summary.runningCount > 0
+        ? html`<span
+            class="sessions-status-badge running"
+            data-testid="sessions-chip-running"
+            title="Actively running sessions"
+          >
+            <span class="attention-dot working" aria-hidden="true"></span>
+            Running (${summary.runningCount})
+          </span>`
+        : nothing}
+    </div>
+  `;
+}
+
+const ALERT_DETAIL_MAX_CHARS = 36;
+
+function truncateAlertReason(text: string, maxChars = ALERT_DETAIL_MAX_CHARS): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function alertChipDetail(item: SessionAlertItem): string | undefined {
+  const detail = item.status.detail?.replace(/\s+/g, ' ').trim();
+  if (!detail) return undefined;
+  const label = item.status.label.replace(/\s+/g, ' ').trim();
+  if (detail.toLowerCase() === label.toLowerCase()) return undefined;
+  return detail;
+}
+
+function alertChipText(item: SessionAlertItem): string {
+  const base = `${item.title} · ${item.status.label}`;
+  const detail = alertChipDetail(item);
+  return detail ? `${base} — ${truncateAlertReason(detail)}` : base;
+}
+
+function alertChipTitle(item: SessionAlertItem): string {
+  const detail = alertChipDetail(item);
+  return detail
+    ? `${item.title} · ${item.status.label} — ${detail} (click to tile)`
+    : `${item.title} · ${item.status.label} (click to tile)`;
+}
+
+function renderAlertStrip(host: TerminalSplitViewHost, alerts: readonly SessionAlertItem[]) {
+  if (alerts.length === 0) return nothing;
+  return html`
+    <div class="sessions-alert-strip" data-testid="sessions-alert-strip">
+      ${repeat(
+        alerts,
+        (item) => item.id,
+        (item) => html`
+          <button
+            type="button"
+            class="sessions-alert-chip ${item.status.kind}"
+            data-alert-id=${item.id}
+            title=${alertChipTitle(item)}
+            @click=${() => openAlertItem(host, item)}
+          >
+            <span aria-hidden="true">${item.status.kind === 'needs-input' ? '✋' : '⚠'}</span>
+            <span>${alertChipText(item)}</span>
+          </button>
+        `,
+      )}
+    </div>
+  `;
+}
+
 function renderWorkerFilterRow(
   host: TerminalSplitViewHost,
   opts: {
@@ -92,21 +213,12 @@ function renderWorkerFilterRow(
     nativeCount: number;
     tmuxCount: number;
     closedNativeCount: number;
+    attentionCount: number;
     counts: Record<WorkerPaneFilter, number>;
   },
 ) {
   return html`
     <div class="worker-filter-row">
-      <input
-        class="worker-search"
-        type="search"
-        aria-label="Search sessions"
-        placeholder="Search native & tmux sessions, machines, folders…"
-        .value=${host._workerSearch}
-        @input=${(event: Event) => {
-          host._workerSearch = (event.target as HTMLInputElement).value;
-        }}
-      />
       ${(['all', 'native', 'tmux'] as SessionTransportFilter[]).map(
         (transport) => html`
           <button
@@ -114,10 +226,28 @@ function renderWorkerFilterRow(
             data-testid=${`sessions-transport-${transport}`}
             @click=${() => setTransportFilter(host, transport)}
           >
-            ${transportButtonLabel(transport, opts.showNative, opts.nativeCount, opts.tmuxCount)}
+            ${transport === 'native' ? renderChatGlyph(11) : nothing}${transportButtonLabel(
+              transport,
+              opts.showNative,
+              opts.nativeCount,
+              opts.tmuxCount,
+            )}
           </button>
         `,
       )}
+      ${opts.attentionCount > 0
+        ? html`<button
+            type="button"
+            class="worker-filter-btn attention ${host._attentionFilter === 'attention'
+              ? 'active'
+              : ''}"
+            data-testid="sessions-filter-attention"
+            aria-pressed=${host._attentionFilter === 'attention' ? 'true' : 'false'}
+            @click=${() => toggleAttentionFilter(host, 'attention')}
+          >
+            Attention (${opts.attentionCount})
+          </button>`
+        : nothing}
       ${opts.showNative && opts.closedNativeCount > 0
         ? html`
             <button
@@ -149,109 +279,106 @@ function renderWorkerFilterRow(
   `;
 }
 
-function copilotMatchesWorkerSearch(host: TerminalSplitViewHost, copilotActive: boolean): boolean {
-  if (!copilotActive || !host._copilotSession) return false;
-  return matchesWorkerSearch(
-    host._workerSearch,
-    [
-      'co-pilot',
-      'copilot',
-      'native',
-      host._copilotSession.runner,
-      host._copilotSession.model,
-      host._copilotSession.status,
-    ]
-      .filter(Boolean)
-      .join(' '),
-  );
-}
-
-export function renderWorkerPanel(host: TerminalSplitViewHost) {
-  const entries = watchEntries(host);
-  const liveWorkers = filteredWorkers(host);
-  const counts = workerFilterCounts(host);
-  const watched = new Set(host._workerWatchItems.map((item) => encodeWorkerTerminalRef(item.ref)));
-  const liveUnwatched = liveWorkers.filter(
-    (worker) => !watched.has(encodeWorkerTerminalRef(worker.ref)),
-  );
-  const copilotActive = isCopilotSessionActive(host._copilotSession);
-  const { active: activeNative, closed: closedNative } = partitionStandaloneNativeSessions(
-    host._nativeSessions,
-    host._globalFilters,
-    host._copilotSession,
-    host._localGatewayMachine,
-  );
-  const standaloneNative = host._showClosedNative
-    ? [...activeNative, ...closedNative]
-    : activeNative;
-  const matchingNative = standaloneNative.filter((session) =>
-    matchesWorkerSearch(host._workerSearch, nativeSessionSearchText(session)),
-  );
-  const copilotMatches = copilotMatchesWorkerSearch(host, copilotActive);
-  const showNative = host._transportFilter !== 'tmux';
-  const showTmux = host._transportFilter !== 'native';
-  const nativeCount = standaloneNative.length + (copilotActive ? 1 : 0);
-  const tmuxCount = counts.all;
-  const visibleNativeCount = showNative ? matchingNative.length + (copilotMatches ? 1 : 0) : 0;
-  const visibleTmuxCount = showTmux ? entries.length + liveUnwatched.length : 0;
-  const matchingCount = visibleNativeCount + (showTmux ? liveWorkers.length : 0);
+function renderCatalogDrawer(host: TerminalSplitViewHost, view: CatalogViewData) {
+  const hasVisibleCards =
+    (view.showNative && (view.copilotMatches || view.matchingNative.length > 0)) ||
+    (view.showTmux &&
+      (view.visibleWatchEntries.length > 0 || view.visibleLiveUnwatched.length > 0)) ||
+    view.matchingAttentionRuns.length > 0;
 
   return html`
-    <details class="worker-panel" open>
-      <summary class="worker-panel-header">
-        <div>
-          <div class="worker-panel-title">
-            ${host._showClosedNative ? 'Sessions (Active + Closed)' : 'Active Sessions'} ·
-            ${matchingCount} matching
-          </div>
-          <div class="worker-panel-hint">
-            Browse active native conversations and tmux terminals. Tile native sessions inline next
-            to terminals, pin to the sidebar, or collapse this list for more room.
-          </div>
-        </div>
-      </summary>
-      ${showTmux ? renderWorkerReadStatus(host) : nothing}
+    <div id="sessions-catalog-drawer" class="sessions-drawer" data-testid="sessions-catalog-drawer">
+      ${view.showTmux ? renderWorkerReadStatus(host) : nothing}
       ${renderWorkerFilterRow(host, {
-        showNative,
-        showTmux,
-        nativeCount,
-        tmuxCount,
-        closedNativeCount: closedNative.length,
-        counts,
+        showNative: view.showNative,
+        showTmux: view.showTmux,
+        nativeCount: view.nativeCount,
+        tmuxCount: view.tmuxCount,
+        closedNativeCount: view.closedNativeCount,
+        attentionCount: view.summary.attentionCount,
+        counts: view.counts,
       })}
       ${host._workerListError ? html`<div class="worker-error">${host._workerListError}</div>` : ''}
       ${host._endSessionError
         ? html`<div class="worker-error" role="alert">${host._endSessionError}</div>`
         : ''}
       <div class="worker-list">
-        ${visibleNativeCount === 0 && visibleTmuxCount === 0
+        ${!hasVisibleCards
           ? html`<div class="worker-empty">${sessionsEmptyMessage(host._transportFilter)}</div>`
           : ''}
-        ${showNative && copilotMatches && host._copilotSession
-          ? renderPinnedCopilotCard(host, host._copilotSession)
+        ${repeat(
+          view.matchingAttentionRuns,
+          ({ run }) => `attention-run:${run.id}`,
+          ({ run, attention }) => renderAttentionRunCard(host, run, attention),
+        )}
+        ${view.showNative && view.copilotMatches && host._copilotSession
+          ? renderPinnedCopilotCard(host, host._copilotSession, view.copilotAttention)
           : nothing}
-        ${showNative
+        ${view.showNative
           ? repeat(
-              matchingNative,
-              (session) => `${session.executionNodeId}:${session.id}`,
-              (session) => renderNativeSessionCard(host, session),
+              view.matchingNative,
+              ({ session }) => `${session.executionNodeId}:${session.id}`,
+              ({ session, attention }) => renderNativeSessionCard(host, session, attention),
             )
           : nothing}
-        ${showTmux
+        ${view.showTmux
           ? repeat(
-              entries,
+              view.visibleWatchEntries,
               (entry) => encodeWorkerTerminalRef(entry.ref),
               (entry) => renderWatchEntry(host, entry),
             )
           : nothing}
-        ${showTmux
+        ${view.showTmux
           ? repeat(
-              liveUnwatched,
+              view.visibleLiveUnwatched,
               (worker) => encodeWorkerTerminalRef(worker.ref),
               (worker) => renderLiveWorker(host, worker),
             )
           : nothing}
       </div>
-    </details>
+    </div>
+  `;
+}
+
+export function renderWorkerPanel(host: TerminalSplitViewHost) {
+  const view = collectCatalogViewData(host);
+  const labelPrefix = host._showClosedNative ? 'Sessions (Active + Closed)' : 'Sessions';
+  const countText = view.isFiltered
+    ? `${view.matchingCount}/${view.totalCount}`
+    : `${view.totalCount}`;
+
+  return html`
+    <section class="worker-panel" data-catalog-expanded=${view.isDrawerOpen ? 'true' : 'false'}>
+      <div class="sessions-bar">
+        <button
+          type="button"
+          class="sessions-catalog-toggle"
+          data-testid="sessions-catalog-toggle"
+          aria-expanded=${view.isDrawerOpen ? 'true' : 'false'}
+          aria-controls=${view.isDrawerOpen ? 'sessions-catalog-drawer' : nothing}
+          title=${SESSIONS_TOGGLE_TOOLTIP}
+          @click=${() => toggleSessionsCatalog(host, view.isDrawerOpen)}
+        >
+          <span class="sessions-toggle-caret" aria-hidden="true"
+            >${view.isDrawerOpen ? '▾' : '▸'}</span
+          >
+          <span class="worker-panel-title">${labelPrefix} · ${countText}</span>
+        </button>
+        <input
+          class="worker-search"
+          type="search"
+          aria-label="Search sessions"
+          placeholder="Search sessions, machines, folders…"
+          .value=${host._workerSearch}
+          @input=${(event: Event) => {
+            host._workerSearch = (event.target as HTMLInputElement).value;
+          }}
+        />
+        ${renderHealthChips(host, view.summary, view.readErrorSummary, view.isDrawerOpen)}
+      </div>
+      ${view.isDrawerOpen
+        ? renderCatalogDrawer(host, view)
+        : renderAlertStrip(host, view.summary.untiledAlerts)}
+    </section>
   `;
 }

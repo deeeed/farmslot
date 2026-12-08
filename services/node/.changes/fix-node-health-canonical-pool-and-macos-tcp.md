@@ -1,0 +1,1 @@
+- Prefer canonical `<machine>.json` over auxiliary pool files (such as `canary-<machine>.json`) when probing node provider CLI health so stale canary pins do not shadow the machine's active pool.

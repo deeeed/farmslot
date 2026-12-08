@@ -84,16 +84,12 @@ const NODE_ADMISSION_METHODS: readonly string[] = [
 const NODE_WORK_METHODS: readonly string[] = [
   ...NODE_ADMISSION_METHODS,
   Methods.NATIVE_SESSION_SEND,
+  Methods.NATIVE_SESSION_STEER_ALL_QUEUED,
   Methods.NATIVE_SESSION_SET_APPROVAL_MODE,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STEER,
 ];
-
-/**
- * How long the gateway waits for a node's answer. Any request may first wait for a host that is
- * starting, up to the client's start timeout. On a node that refreshes its host, a launch or
- * message may wait for that refresh first: up to 6 idle runners stopped, then a host start.
- */
+/** How long the gateway waits for a node's answer (host start or host refresh + start). */
 export function nativeNodeSessionTimeout(method: string, refreshesHost: boolean): number {
   if (method === NATIVE_WORKER_COMPACT) return 185_000;
   return refreshesHost && NODE_WORK_METHODS.includes(method)

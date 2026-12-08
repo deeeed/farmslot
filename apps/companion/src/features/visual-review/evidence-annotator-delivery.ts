@@ -90,7 +90,7 @@ export function resolveEvidenceWorkerSendAvailability(input: {
   if (hasUnsupportedNativeOnlyWorker(input.run)) {
     return {
       canSend: false,
-      disabledReason: `Run ${input.run.id} uses a native worker without terminal steering. Copy or draft to Co-Pilot instead.`,
+      disabledReason: `Run ${input.run.id} uses a Farmslot Chat worker without terminal steering. Copy or draft to Co-Pilot instead.`,
     };
   }
   if (!input.commandsReady) {
@@ -135,7 +135,7 @@ export async function sendUniversalVisualFeedbackToWorker(params: {
   }
   if (hasUnsupportedNativeOnlyWorker(run)) {
     throw new Error(
-      `Run ${run.id} uses a native worker without terminal steering. Copy or draft to Co-Pilot instead.`,
+      `Run ${run.id} uses a Farmslot Chat worker without terminal steering. Copy or draft to Co-Pilot instead.`,
     );
   }
   await params.client.request(Methods.TERMINAL_SEND, {

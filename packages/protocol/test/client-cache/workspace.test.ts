@@ -148,3 +148,38 @@ test('an opened snapshot evicts older content in the shared budget, unless it ex
   });
   assert.equal(workspaceRetentionEvictions(query, { ...saved, bytes: 21 }, [], 20), undefined);
 });
+
+test('external native workspace reads are non-persisted and strictly validated', () => {
+  const ext = resourceQuery(
+    'native.session.workspace.read',
+    { sessionId: 's1', path: '/tmp/runs/trace.json', allowExternal: true },
+    'native-owner',
+  );
+  assert.equal(ext.persisted, false);
+  assert.equal(ext.live, false);
+  assert.equal(ext.requiresObservedRead, undefined);
+  assert.deepEqual(ext.dependencies, []);
+
+  const normal = resourceQuery(
+    'native.session.workspace.read',
+    { sessionId: 's1', path: 'src/index.ts' },
+    'native-owner',
+  );
+  assert.equal(normal.persisted, true);
+  assert.equal(normal.live, true);
+
+  assert.throws(() =>
+    resourceQuery(
+      'native.session.workspace.read',
+      { sessionId: 's1', path: 'relative.txt', allowExternal: true },
+      'native-owner',
+    ),
+  );
+  assert.throws(() =>
+    resourceQuery(
+      'native.session.workspace.read',
+      { slotId: 'slot-1', path: '/tmp/trace.json', allowExternal: true },
+      'native-owner',
+    ),
+  );
+});

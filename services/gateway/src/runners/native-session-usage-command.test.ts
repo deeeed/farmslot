@@ -1211,3 +1211,229 @@ test('native Pi accounting with empty liteLlmPrices keeps verified quotes and le
   assert.ok('output' in legacyRow && typeof legacyRow.output === 'string');
   assert.doesNotMatch(legacyRow.output, /cost_usd=/);
 });
+
+test('receipt compaction trims verbose toolCallsByName before dropping checklist steps', async (t) => {
+  const f = await fixture(t);
+  const budget = 64 * 1024;
+  const at = (minute: number, second = 0) =>
+    new Date(Date.UTC(2026, 10, 19, 0, minute, second)).toISOString();
+  const marks = Array.from({ length: 18 }, (_, index) => ({
+    stepNumber: index + 1,
+    label: `${index + 1}. Checklist step ${index + 1}`,
+    checkedAt: at(index + 1, 0),
+  }));
+  const noisyNames = Array.from(
+    { length: 65 },
+    (_, index) => `mcp__workspace_server__inspect_very_verbose_checklist_target_${index + 1}`,
+  );
+  const sessionPath = path.join(f.root, 'noisy-steps.jsonl');
+  const toolRecords = marks.flatMap((_mark, stepIndex) =>
+    noisyNames.map((name, toolIndex) => ({
+      type: 'response_item',
+      timestamp: at(stepIndex, (toolIndex % 55) + 1),
+      payload: { type: 'function_call', name, call_id: `${stepIndex}-${toolIndex}` },
+    })),
+  );
+  await writeFile(
+    sessionPath,
+    [
+      { type: 'session_meta', payload: { id: 'noisy-steps' } },
+      { type: 'turn_context', timestamp: at(0, 0), payload: { model: 'gpt-5.5' } },
+      ...toolRecords,
+      {
+        type: 'event_msg',
+        timestamp: at(18, 0),
+        payload: {
+          type: 'token_count',
+          info: { total_token_usage: { input_tokens: 500, output_tokens: 100, total_tokens: 600 } },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n') + '\n',
+  );
+
+  // Confirm unrestricted receipt actually exceeds the 64 KB remote receipt limit.
+  const unrestrictedArgv = forcedSessionUsageArgv('noisy', 'codex', sessionPath, modulePath, marks);
+  const unrestricted = await execute(process.execPath, unrestrictedArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: 4 * budget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(unrestricted.stdout, 'utf8') > budget);
+
+  // (a) forcedSessionUsageArgv without parentChecklistMarks keeps all 18 steps cleanly.
+  const forcedArgv = forcedSessionUsageArgv('noisy', 'codex', sessionPath, modulePath, marks, {
+    maxBytes: budget,
+  });
+  const forced = await execute(process.execPath, forcedArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: budget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(forced.stdout, 'utf8') <= budget);
+  const forcedUsage = parseSessionUsageOutput(forced.stdout, {
+    runner: 'codex',
+    runnerSessionId: 'noisy-steps',
+    runnerSessionPath: sessionPath,
+  });
+  assert.equal(forcedUsage.totalTokens, 600);
+  assert.equal(forcedUsage.toolUsage?.toolCalls, toolRecords.length);
+  assert.equal(
+    forcedUsage.toolUsage?.steps.filter((step) => step.stepNumber !== undefined).length,
+    18,
+  );
+  assert.equal(forcedUsage.toolUsage?.stepsUnavailable, undefined);
+  assert.equal(
+    forcedUsage.toolUsage?.steps.reduce((sum, step) => sum + step.toolCalls, 0),
+    toolRecords.length,
+  );
+  for (const step of forcedUsage.toolUsage?.steps ?? []) {
+    assert.equal(
+      Object.values(step.toolCallsByName).reduce((sum, count) => sum + count, 0),
+      step.toolCalls,
+      'compacted per-step toolCallsByName preserves exact per-step call totals',
+    );
+  }
+
+  // (b) nativeSessionUsageArgv with identical parentChecklistMarks also keeps all 18 steps.
+  const nativeArgv = nativeSessionUsageArgv(
+    [
+      {
+        ...f.request('codex'),
+        runnerSessionId: 'noisy-steps',
+        sessionPath,
+        nativeSession: undefined,
+        checklistMarks: marks,
+        parentChecklistMarks: marks,
+      },
+    ],
+    modulePath,
+    budget,
+  );
+  const nativeResult = await execute(process.execPath, nativeArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: budget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(nativeResult.stdout, 'utf8') <= budget);
+  const [nativeRow] = JSON.parse(nativeResult.stdout) as Array<{ output?: string }>;
+  assert.ok(nativeRow?.output);
+  const nativeUsage = parseSessionUsageOutput(nativeRow.output, {
+    runner: 'codex',
+    runnerSessionId: 'noisy-steps',
+    runnerSessionPath: sessionPath,
+  });
+  assert.equal(
+    nativeUsage.toolUsage?.steps.filter((step) => step.stepNumber !== undefined).length,
+    18,
+  );
+  assert.equal(nativeUsage.toolUsage?.stepsUnavailable, undefined);
+  assert.equal(nativeUsage.toolUsage?.toolCalls, toolRecords.length);
+
+  // (b2) Subtask collapse whose parent steps still exceed budget keeps the proven parent steps
+  // by trimming per-step toolCallsByName rather than falling back to totalsOnly.
+  const parentSubset = [marks[5]!, marks[11]!, marks[17]!];
+  const subsetBudget = 16 * 1024;
+  const subsetArgv = forcedSessionUsageArgv('subset', 'codex', sessionPath, modulePath, marks, {
+    maxBytes: subsetBudget,
+    parentChecklistMarks: parentSubset,
+  });
+  const subsetResult = await execute(process.execPath, subsetArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: subsetBudget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(subsetResult.stdout, 'utf8') <= subsetBudget);
+  const subsetUsage = parseSessionUsageOutput(subsetResult.stdout, {
+    runner: 'codex',
+    runnerSessionId: 'noisy-steps',
+    runnerSessionPath: sessionPath,
+  });
+  assert.deepEqual(
+    subsetUsage.toolUsage?.steps.flatMap((step) => (step.title ? [step.title] : [])),
+    parentSubset.map((mark) => mark.label),
+  );
+  assert.equal(subsetUsage.toolUsage?.stepsUnavailable, undefined);
+  assert.equal(subsetUsage.toolUsage?.toolCalls, toolRecords.length);
+
+  // (c) Extreme top-level toolCallsByName (> budget on its own) still preserves all 18 steps
+  // by dropping per-step maps and capping top-level names with an exact total count.
+  const extremePath = path.join(f.root, 'extreme-top-names.jsonl');
+  const extremeRecords = Array.from({ length: 275 }, (_, index) => ({
+    type: 'response_item',
+    timestamp: at(index % 18, 10),
+    payload: {
+      type: 'function_call',
+      name: `cd "/Users/dev/worktree/project" && run_long_command_${index}_${'z'.repeat(260)}`,
+      call_id: `ext-${index}`,
+    },
+  }));
+  await writeFile(
+    extremePath,
+    [
+      { type: 'session_meta', payload: { id: 'extreme' } },
+      { type: 'turn_context', timestamp: at(0, 0), payload: { model: 'gpt-5.5' } },
+      ...extremeRecords,
+      {
+        type: 'event_msg',
+        timestamp: at(18, 0),
+        payload: {
+          type: 'token_count',
+          info: { total_token_usage: { input_tokens: 90, output_tokens: 10, total_tokens: 100 } },
+        },
+      },
+    ]
+      .map((record) => JSON.stringify(record))
+      .join('\n') + '\n',
+  );
+  const extremeArgv = forcedSessionUsageArgv('extreme', 'codex', extremePath, modulePath, marks, {
+    maxBytes: budget,
+  });
+  const extreme = await execute(process.execPath, extremeArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: budget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(extreme.stdout, 'utf8') <= budget);
+  const extremeUsage = parseSessionUsageOutput(extreme.stdout, {
+    runner: 'codex',
+    runnerSessionId: 'extreme',
+    runnerSessionPath: extremePath,
+  });
+  assert.equal(
+    extremeUsage.toolUsage?.steps.filter((step) => step.stepNumber !== undefined).length,
+    18,
+  );
+  assert.equal(extremeUsage.toolUsage?.stepsUnavailable, undefined);
+  assert.equal(extremeUsage.toolUsage?.toolCalls, 275);
+  assert.equal(
+    Object.values(extremeUsage.toolUsage?.toolCallsByName ?? {}).reduce((sum, n) => sum + n, 0),
+    275,
+  );
+  assert.ok(Object.keys(extremeUsage.toolUsage?.toolCallsByName ?? {}).length <= 17);
+
+  // (d) Tight budget where even empty-map steps cannot fit still falls back cleanly to totalsOnly.
+  const tinyBudget = 2048;
+  const tinyArgv = forcedSessionUsageArgv('tiny', 'codex', extremePath, modulePath, marks, {
+    maxBytes: tinyBudget,
+  });
+  const tiny = await execute(process.execPath, tinyArgv.slice(1), {
+    encoding: 'utf8',
+    maxBuffer: tinyBudget,
+    env: { ...process.env, HOME: f.root },
+  });
+  assert.ok(Buffer.byteLength(tiny.stdout, 'utf8') <= tinyBudget);
+  const tinyUsage = parseSessionUsageOutput(tiny.stdout, {
+    runner: 'codex',
+    runnerSessionId: 'extreme',
+    runnerSessionPath: extremePath,
+  });
+  assert.deepEqual(tinyUsage.toolUsage?.steps, []);
+  assert.match(tinyUsage.toolUsage?.stepsUnavailable ?? '', /exceeds the remote receipt limit/);
+  assert.equal(tinyUsage.toolUsage?.toolCalls, 275);
+  assert.equal(
+    Object.values(tinyUsage.toolUsage?.toolCallsByName ?? {}).reduce((sum, n) => sum + n, 0),
+    275,
+  );
+});

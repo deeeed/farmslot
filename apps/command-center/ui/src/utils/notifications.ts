@@ -20,6 +20,15 @@ export const OPEN_COPILOT_OVERLAY_EVENT = 'farmslot-open-copilot-overlay';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export const NOTIFICATION_PERMISSION_META: Readonly<
+  Record<NotificationPermissionState, { label: string; tone: 'ok' | 'fail' | 'warn' }>
+> = {
+  granted: { label: 'Granted', tone: 'ok' },
+  denied: { label: 'Blocked', tone: 'fail' },
+  default: { label: 'Not enabled', tone: 'warn' },
+  unsupported: { label: 'Unsupported', tone: 'warn' },
+};
+
 export interface AttentionAlertPreferences {
   attentionEnabled: boolean;
   sound: boolean;
@@ -229,6 +238,22 @@ function handleNotificationClick(route: string): void {
   navigateHash(route);
 }
 
+const NOTIFICATION_ICON_SELECTORS = [
+  'link[rel="apple-touch-icon"]',
+  'link[rel="icon"][href$=".ico"]',
+  'link[rel="icon"]',
+] as const;
+
+function resolveNotificationIconUrl(): string {
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    for (const selector of NOTIFICATION_ICON_SELECTORS) {
+      const link = document.querySelector<HTMLLinkElement>(selector);
+      if (link?.href) return link.href;
+    }
+  }
+  return '/favicon.ico';
+}
+
 export function notify(title: string, options?: NotifyOptions): void {
   const preferences = getNotificationPreferences();
 
@@ -270,7 +295,7 @@ export function notify(title: string, options?: NotifyOptions): void {
   const n = new Notification(title, {
     body: options?.body,
     tag: options?.tag,
-    icon: '/favicon.ico',
+    icon: resolveNotificationIconUrl(),
   });
 
   if (options?.route) {

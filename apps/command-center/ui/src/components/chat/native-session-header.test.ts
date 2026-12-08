@@ -14,10 +14,16 @@ import { renderNativeReadStatus } from './native-read-status-view.js';
 import {
   isCopilotNativeSession,
   isLiveNativeSessionState,
+  isNativeSessionHostUpdatePending,
+  NATIVE_HOST_UPDATE_PENDING_NOTICE,
   nativeSessionFilterPills,
   renderNativeSessionHeader,
 } from './native-session-header.js';
 import { renderSessionLivenessPill } from './native-session-liveness-ui.js';
+import {
+  renderActiveSubagentsStripContent,
+  renderSubagentsPopoverContent,
+} from './native-subagents-ui.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
 
 test('a superseded history read shows Refreshing history rather than a source error', () => {
@@ -112,7 +118,7 @@ test('a connected native ownership refusal is visible and never presented as rec
     refresh() {},
   };
   const output = litText(renderNativeReadStatus(context, 100_001));
-  assert.match(output, /Native access denied/);
+  assert.match(output, /Chat access denied/);
   assert.match(output, /replacement identity at a reused id/);
   assert.doesNotMatch(output, /Reconnecting|>Retry</);
 });
@@ -565,4 +571,290 @@ test('compact embedded worker header collapses into a single toolbar with inline
   );
   assert.match(fullHeader, /data-testid="native-read-saved-output"/);
   assert.match(fullHeader, /Read saved output/);
+});
+
+test('renders live subagents pill, active strip, and popover details for running and completed subagents', () => {
+  const runningSession = makeNativeSession('sess-sub', { state: 'running' });
+  const nowMs = Date.parse('2026-12-07T00:01:00.000Z');
+  const subagents = [
+    {
+      id: 'g1:s1',
+      label: 'Image Generator',
+      status: 'running' as const,
+      startedAt: '2026-12-07T00:00:42.000Z',
+      model: 'flash',
+      description: 'Render monochrome brand mark.',
+    },
+    {
+      id: 'g1:s2',
+      label: 'Codebase Researcher',
+      status: 'running' as const,
+      startedAt: '2026-12-07T00:00:18.000Z',
+    },
+    {
+      id: 'g1:s3',
+      label: 'Audit Runner',
+      status: 'completed' as const,
+      elapsedMs: 72_000,
+      tokens: 14_000,
+      costUsd: 0.03,
+    },
+  ];
+  const headerRunning = litText(
+    renderNativeSessionHeader({
+      sessions: [runningSession],
+      selectedId: runningSession.id,
+      selectedNodeId: runningSession.executionNodeId,
+      session: runningSession,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      sessionAnalytics: {
+        hasData: true,
+        turnsWithUsage: 1,
+        totalTurns: 1,
+        totalUserMessages: 1,
+        totalAssistantMessages: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        compactionCount: 0,
+        compactionTokensReclaimed: 0,
+        totalTokensReclaimed: 0,
+        costSource: 'unavailable',
+        subagentCount: 3,
+        subagents,
+        hasSubagentUsage: true,
+      },
+      subagentsPopoverOpen: false,
+      onToggleSubagentsPopover() {},
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+    }),
+  );
+  assert.match(headerRunning, /data-testid="native-subagents-pill"/);
+  assert.match(headerRunning, /data-state=running/);
+  assert.match(headerRunning, /2 subagents running/);
+
+  const stripText = litText(
+    renderActiveSubagentsStripContent({
+      running: subagents.slice(0, 2),
+      nowMs,
+      onInspect() {},
+    }),
+  );
+  assert.match(stripText, /data-testid="native-active-subagents-strip"/);
+  assert.match(stripText, /Image Generator/);
+  assert.match(stripText, /18s/);
+  assert.match(stripText, /Codebase Researcher/);
+  assert.match(stripText, /42s/);
+
+  const popoverText = litText(
+    renderSubagentsPopoverContent({
+      subagents,
+      sessionState: 'running',
+      nowMs,
+      onClose() {},
+    }),
+  );
+  assert.match(popoverText, /data-testid="native-subagents-popover"/);
+  assert.match(popoverText, /Subagents \(3\)/);
+  assert.match(popoverText, /Running · 18s/);
+  assert.match(popoverText, /Done · 1m 12s/);
+  assert.match(popoverText, /flash/);
+  assert.match(popoverText, /Render monochrome brand mark\./);
+  assert.match(popoverText, /14k tok/);
+  assert.match(popoverText, /\$0\.03/);
+
+  // An idle session with an orphaned running subagent never pulses or renders an active strip.
+  const idleSession = makeNativeSession('sess-idle-orphan', { state: 'idle' });
+  const orphanedRunning = [subagents[0]!];
+  const headerIdle = litText(
+    renderNativeSessionHeader({
+      sessions: [idleSession],
+      selectedId: idleSession.id,
+      selectedNodeId: idleSession.executionNodeId,
+      session: idleSession,
+      connected: true,
+      caughtUp: true,
+      busy: false,
+      workspace: false,
+      workspaceAllowed: true,
+      taskHistory: false,
+      fullscreen: false,
+      requestCount: 0,
+      sessionAnalytics: {
+        hasData: true,
+        turnsWithUsage: 1,
+        totalTurns: 1,
+        totalUserMessages: 1,
+        totalAssistantMessages: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        compactionCount: 0,
+        compactionTokensReclaimed: 0,
+        totalTokensReclaimed: 0,
+        costSource: 'unavailable',
+        subagentCount: 1,
+        subagents: orphanedRunning,
+        hasSubagentUsage: false,
+      },
+      subagentsPopoverOpen: false,
+      onToggleSubagentsPopover() {},
+      toggleFullscreen() {},
+      select() {},
+      refresh() {},
+      toggleWorkspace() {},
+      sessionChoice: (item) => item.id,
+    }),
+  );
+  assert.match(headerIdle, /data-state=idle/);
+  assert.match(headerIdle, /1 subagent/);
+  assert.doesNotMatch(headerIdle, /running/);
+});
+
+test('renders inline session rename button, edit input, and validation error in standalone header', () => {
+  const unnamed = makeNativeSession('sess-rename', { state: 'idle' });
+  const baseCtx = {
+    sessions: [unnamed],
+    selectedId: unnamed.id,
+    selectedNodeId: unnamed.executionNodeId,
+    session: unnamed,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    canRename: true,
+    onStartRename() {},
+    onRenameInput() {},
+    onSaveRename() {},
+    onCancelRename() {},
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
+  };
+
+  const idleUnnamed = litText(renderNativeSessionHeader({ ...baseCtx, renameOpen: false }));
+  assert.match(idleUnnamed, /data-testid="native-session-rename-btn"/);
+  assert.match(idleUnnamed, /Name session/);
+
+  const idleNamed = litText(
+    renderNativeSessionHeader({
+      ...baseCtx,
+      session: { ...unnamed, name: 'release-qa' },
+      renameOpen: false,
+    }),
+  );
+  assert.match(idleNamed, /release-qa/);
+
+  const editing = litText(
+    renderNativeSessionHeader({
+      ...baseCtx,
+      renameOpen: true,
+      renameDraft: 'sparks',
+      renameError: 'Session name "sparks" is already in use',
+    }),
+  );
+  assert.match(editing, /data-testid="native-session-rename-input"/);
+  assert.match(editing, /data-testid="native-session-rename-save"/);
+  assert.match(editing, /data-testid="native-session-rename-error"/);
+  assert.match(editing, /already in use/);
+});
+
+test('native session header renders a subtle notice when hostUpdatePending is set and omits it otherwise', () => {
+  const base = {
+    sessions: [],
+    selectedId: 'session-1',
+    selectedNodeId: 'node-a',
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: false,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: () => 'session-1',
+  };
+
+  const withoutNotice = litText(renderNativeSessionHeader({ ...base, hostUpdatePending: false }));
+  assert.doesNotMatch(withoutNotice, /native-host-update-pending/);
+  assert.doesNotMatch(withoutNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  const withNotice = litText(renderNativeSessionHeader({ ...base, hostUpdatePending: true }));
+  assert.match(withNotice, /data-testid="native-host-update-pending"/);
+  assert.match(withNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  const worker = makeWorkerTarget(
+    makeNativeSession('session-1', { executionNodeId: 'node-a', state: 'running' }),
+    'Reviewer',
+  );
+  const compactWithNotice = litText(
+    renderNativeSessionHeader({ ...base, compact: true, worker, hostUpdatePending: true }),
+  );
+  assert.match(compactWithNotice, /data-testid="native-host-update-pending"/);
+  assert.match(compactWithNotice, new RegExp(NATIVE_HOST_UPDATE_PENDING_NOTICE));
+
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'running',
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({ state: 'running', executionNodeId: 'node-a' }, [
+      { executionNodeId: 'node-a', hostUpdatePending: true },
+    ]),
+    true,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({ state: 'running', executionNodeId: 'node-b' }, [
+      { executionNodeId: 'node-a', hostUpdatePending: true },
+    ]),
+    false,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'closed',
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isNativeSessionHostUpdatePending({
+      state: 'idle',
+      processStopped: true,
+      executionNodeId: 'node-a',
+      hostUpdatePending: true,
+    }),
+    false,
+  );
 });

@@ -1,1 +1,0 @@
-- Decompose `packages/agent-runtime/src/native/manager.ts` into single-responsibility modules under `packages/agent-runtime/src/native/manager/` with a thin `NativeSessionManager` facade, preserving all public exports and runtime behavior.

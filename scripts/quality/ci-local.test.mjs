@@ -171,6 +171,22 @@ test('offline read analysis follows its client, protocol and tooling inputs', ()
   assert.equal(selected(null), true);
 });
 
+test('view-link contract guard follows UI, desktop, companion, protocol surface and tooling inputs', () => {
+  const selected = (files) =>
+    ciParitySteps(files, process.cwd()).some(([name]) => name === 'view-link contract');
+  assert.equal(selected(['services/gateway/src/runners/registry-safe-send.test.ts']), false);
+  for (const file of [
+    'apps/command-center/ui/src/components/plan/execution-plan-panel.ts',
+    'apps/command-center-desktop/src/main.mjs',
+    'apps/companion/src/features/native-files/use-native-file-controller.ts',
+    'packages/protocol/src/surfaces/view-links.ts',
+    'scripts/quality/check-view-link-contract.mjs',
+  ]) {
+    assert.equal(selected([file]), true, file);
+  }
+  assert.equal(selected(null), true);
+});
+
 test('ciParitySteps excludes symlinks from explicit prettier arguments', (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'ci-local-symlink-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

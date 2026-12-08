@@ -16,6 +16,7 @@ for (const [runner, expected] of [
   ['pi', ['--session', 'saved-session']],
   ['cursor', ['--resume', 'saved-session']],
   ['grok', ['--resume', 'saved-session']],
+  ['antigravity', ['--resume', 'saved-session']],
 ] as const) {
   test(`${runner} launches the exact saved session through its shared adapter`, () => {
     assert.deepEqual(runnerSessionContinuationArgs(runner, 'saved-session'), expected);

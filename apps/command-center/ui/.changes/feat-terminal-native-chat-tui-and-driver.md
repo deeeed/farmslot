@@ -1,1 +1,0 @@
-- Surface custom native session names in the Command Center native session selector, header, pinned labels, and split-view session titles/search.

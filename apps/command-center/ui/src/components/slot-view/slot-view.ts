@@ -237,7 +237,6 @@ export class SlotView extends SlotViewRecipePresenter {
   );
   readonly _progressQuery = new ResourceQueryController<TaskProgressResult>(this, (state) => {
     this._progressObservation = state;
-
     applySlotViewTaskProgress(this);
   });
   readonly _resourcesQuery = new ResourceQueryController<ResourceListResult>(this, () =>
@@ -563,7 +562,6 @@ export class SlotView extends SlotViewRecipePresenter {
   // one watched resource is still up. Recycle is the right tool for busy slots.
   // Note: raw `released` is mapped to `ready` by mapLifecycleAndPhase before
   // reaching the UI, so checking `ready` covers both shapes.
-  //
   async _openEditor() {
     await openSlotViewEditor(this);
   }
@@ -985,6 +983,7 @@ export class SlotView extends SlotViewRecipePresenter {
           ? renderSlotPreparePreconditionStrip({
               slot,
               slotBranch: this._git?.branch ?? slot?.branch,
+              isGitRepository: this._git?.repository !== false,
               activePrepareLabel:
                 this._activePrepare &&
                 (this._activePrepare.running || this._activePrepare.exitCode !== null)

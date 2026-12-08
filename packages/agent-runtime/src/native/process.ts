@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { NativeProcessExitEvidence } from '@farmslot/protocol';
 
+import { resolveRunnerLaunchCommand } from './node-entrypoint.js';
 import { NativeProcessTree, type ProcessIdentity } from './process-tree.js';
 import type { NativeProcessSandbox } from './review-sandbox.js';
 import { NativeStderrCapture } from './stderr.js';
@@ -50,6 +51,24 @@ function withoutBase64Payloads(value: unknown): unknown {
  * runner did not take it. Any other failure (exit, timeout) leaves acceptance unknown.
  */
 export class NativeRequestRefused extends Error {}
+
+function buildRegisteredLaunchArgs(
+  identity: string,
+  executable: string,
+  args: string[],
+  processSandbox?: NativeProcessSandbox,
+): string[] {
+  const launch = resolveRunnerLaunchCommand(executable, args);
+  return [
+    '-e',
+    registeredLaunch,
+    '--',
+    identity,
+    ...(processSandbox ? [processSandbox.executable, ...processSandbox.args] : []),
+    launch.command,
+    ...launch.args,
+  ];
+}
 
 export class JsonLineProcess {
   readonly child: ChildProcessWithoutNullStreams;
@@ -104,17 +123,7 @@ export class JsonLineProcess {
     const identity = `farmslot-native-${randomUUID()}`;
     this.child = spawn(
       process.execPath,
-      [
-        '-e',
-        registeredLaunch,
-        '--',
-        identity,
-        ...(options.processSandbox
-          ? [options.processSandbox.executable, ...options.processSandbox.args]
-          : []),
-        executable,
-        ...args,
-      ],
+      buildRegisteredLaunchArgs(identity, executable, args, options.processSandbox),
       {
         cwd: options.cwd,
         env: options.env,

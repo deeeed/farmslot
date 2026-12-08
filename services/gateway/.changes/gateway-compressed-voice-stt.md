@@ -1,1 +1,0 @@
-- Add opt-in compressed voice dictation endpoint (`POST /api/voice/transcribe`, disabled by default behind `FARMSLOT_VOICE_STT_ENABLED=1`) with streaming byte cap, MIME allowlist validation, and pluggable `openai-compatible`, `echobridge`, and `whisper-cli` provider adapters, plus public `voiceStt` capability summary on `gateway.status` and `auth.connect`.

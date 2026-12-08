@@ -1,1 +1,0 @@
-- Remove orphaned `chat-history-modal.ts` and `run-selector-styles.ts` modules and prune the unused `@xterm/addon-web-links` dependency.

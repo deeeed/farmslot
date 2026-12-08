@@ -52,7 +52,13 @@ export async function runSlotViewGitAction(
   method: SlotViewGitActionMethod,
   path: string,
 ): Promise<void> {
-  if (!view._isLive || view._isRecoveryBlocked || !view._workspaceReads.ready) return;
+  if (
+    !view._isLive ||
+    view._isRecoveryBlocked ||
+    !view._workspaceReads.ready ||
+    view._git?.repository === false
+  )
+    return;
   try {
     await gateway.request(method, { slotId: view.slotId, path });
     // The existing workspace source publishes after the git writer becomes visible.

@@ -25,6 +25,7 @@ import './native-profiles.js';
 
 import type { QuickAsksChangedDetail } from '../../utils/quick-asks.js';
 
+import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
 import {
   dispatchCompactPrompt,
   isResponseDisabled,
@@ -75,9 +76,11 @@ import { renderApprovalModeControl } from './native-session-view/native-session-
 import {
   connectNativeSessionView,
   disconnectNativeSessionView,
+  handleAccountProfilesStorage,
   handleQuickAsksChanged,
   handleUpdated,
   handleWillUpdate,
+  syncAccountProfilesPref,
 } from './native-session-view/native-session-view-lifecycle-effects.js';
 import {
   computeFoldIsOpen,
@@ -118,8 +121,10 @@ import type { NativeInteractiveCardSubmitDetail } from './native-interactive-car
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
+import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
 import { nativeSessionStyles } from './native-session-styles.js';
 import type { NativeSlashCommandSpec } from './native-slash-commands.js';
+import { nativeSubagentsStyles } from './native-subagents-ui.js';
 
 export type { NativeSessionFixture } from './native-session-view/native-session-view-types.js';
 
@@ -131,6 +136,9 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionCompactStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
+    nativeSessionRenameStyles,
+    nativeSubagentsStyles,
+    manualSlotCloseStyles,
   ];
 
   private readonly fullscreenChanged = () => {
@@ -145,6 +153,12 @@ export class NativeSessionView extends NativeSessionViewState {
   private readonly onQuickAsksChanged = (event: CustomEvent<QuickAsksChangedDetail>) => {
     handleQuickAsksChanged(this, event);
   };
+  private readonly onAccountProfilesPrefChanged = () => {
+    syncAccountProfilesPref(this);
+  };
+  private readonly onStoragePrefChanged = (event: StorageEvent) => {
+    handleAccountProfilesStorage(this, event);
+  };
 
   private get lifecycleListeners() {
     return {
@@ -152,6 +166,8 @@ export class NativeSessionView extends NativeSessionViewState {
       fullscreenChanged: this.fullscreenChanged,
       onWindowKeyDown: this.onWindowKeyDown,
       onQuickAsksChanged: this.onQuickAsksChanged,
+      onAccountProfilesPrefChanged: this.onAccountProfilesPrefChanged,
+      onStoragePrefChanged: this.onStoragePrefChanged,
     };
   }
 

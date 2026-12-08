@@ -1,1 +1,0 @@
-- Add `NativeQueuedFollowUpsStrip` to the Companion native conversation composer using shared `@farmslot/protocol/native-session-models/queued-followups` helpers so prompts queued from other clients show their real preview with tap-to-expand full text, origin/attachment chips, truncation notice, and Steer/Cancel actions.

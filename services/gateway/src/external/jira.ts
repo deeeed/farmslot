@@ -19,6 +19,54 @@ export interface JiraConfig {
   apiTokenEnv?: string; // env var name for token (default: JIRA_API_TOKEN)
 }
 
+export interface FetchedJiraIssue extends Partial<RunTicketData> {
+  status?: string;
+}
+
+interface JiraFetchOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+async function fetchWithAbortTimeout(
+  url: string,
+  init: RequestInit,
+  opts?: JiraFetchOptions,
+): Promise<Response> {
+  const timeoutMs = opts?.timeoutMs;
+  const externalSignal = opts?.signal;
+  if (!timeoutMs && !externalSignal) {
+    return fetch(url, init);
+  }
+  const controller = new AbortController();
+  const onExternalAbort = () => {
+    controller.abort(
+      externalSignal?.reason ?? new DOMException('The operation was aborted', 'AbortError'),
+    );
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs) {
+    timer = setTimeout(() => {
+      controller.abort(
+        new DOMException('The operation was aborted due to timeout', 'TimeoutError'),
+      );
+    }, timeoutMs);
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 interface JiraIssue {
   key: string;
   fields: {
@@ -32,16 +80,23 @@ interface JiraIssue {
   };
 }
 
-export async function fetchJiraComments(issueKey: string, config: JiraConfig): Promise<string[]> {
+export async function fetchJiraComments(
+  issueKey: string,
+  config: JiraConfig,
+  opts?: JiraFetchOptions,
+): Promise<string[]> {
   const { email, token } = resolveJiraAuth(config);
   if (!email || !token) return [];
 
   const auth = Buffer.from(`${email}:${token}`).toString('base64');
-  const url = `${config.baseUrl}/rest/api/3/issue/${issueKey}/comment?maxResults=10&orderBy=-created`;
+  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const url = `${baseUrl}/rest/api/3/issue/${issueKey}/comment?maxResults=10&orderBy=-created`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
-  });
+  const res = await fetchWithAbortTimeout(
+    url,
+    { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' } },
+    opts,
+  );
 
   if (!res.ok) {
     console.warn(`[jira] failed to fetch comments for ${issueKey}: ${res.status}`);
@@ -69,8 +124,8 @@ export async function fetchJiraComments(issueKey: string, config: JiraConfig): P
 export async function fetchJiraIssue(
   issueKey: string,
   config: JiraConfig,
-  opts?: { includeComments?: boolean },
-): Promise<Partial<RunTicketData>> {
+  opts?: { includeComments?: boolean; timeoutMs?: number; signal?: AbortSignal },
+): Promise<FetchedJiraIssue> {
   // Resolve credentials: project env vars → MCP config fallback
   const { email, token } = resolveJiraAuth(config);
   if (!email || !token) {
@@ -79,11 +134,14 @@ export async function fetchJiraIssue(
   }
 
   const auth = Buffer.from(`${email}:${token}`).toString('base64');
-  const url = `${config.baseUrl}/rest/api/3/issue/${issueKey}?fields=summary,description,status,issuetype,labels,components,attachment`;
+  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const url = `${baseUrl}/rest/api/3/issue/${issueKey}?fields=summary,description,status,issuetype,labels,components,attachment`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
-  });
+  const res = await fetchWithAbortTimeout(
+    url,
+    { headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' } },
+    opts,
+  );
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -109,21 +167,25 @@ export async function fetchJiraIssue(
     .filter((a) => a.mimeType.startsWith('image/'))
     .map((a) => a.filename);
 
-  const result: Partial<RunTicketData> = {
+  const result: FetchedJiraIssue = {
     source: 'jira',
     issueType: issue.fields.issuetype?.name,
+    ...(issue.fields.status?.name ? { status: issue.fields.status.name } : {}),
     title: issue.fields.summary,
     description,
     acceptanceCriteria: ac,
-    affectedArea: area || issue.fields.components.map((c) => c.name).join(', '),
+    affectedArea: area || (issue.fields.components ?? []).map((c) => c.name).join(', '),
     stepsToReproduce: sectionItems(steps),
     screenshots,
-    labels: issue.fields.labels,
+    labels: issue.fields.labels ?? [],
     jiraKey: issueKey,
   };
 
   if (opts?.includeComments !== false) {
-    const comments = await fetchJiraComments(issueKey, config);
+    const comments = await fetchJiraComments(issueKey, config, {
+      timeoutMs: opts?.timeoutMs,
+      signal: opts?.signal,
+    });
     if (comments.length > 0) {
       result.comments = comments;
     }

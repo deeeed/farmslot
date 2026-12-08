@@ -7,7 +7,7 @@ unlisted: true
 
 This advanced reference is generated from `@farmslot/protocol` capability metadata plus TSDoc comments on protocol interfaces. Do not edit it by hand. For public onboarding, start with [Gateway API capability surface](./gateway-api.md). This raw table is intentionally unlisted because some low-level methods still have generated summaries while public-safe capability grouping and TSDoc coverage mature.
 
-Protocol version: `0.93.0`
+Protocol version: `0.95.0`
 
 ## WebSocket frame shape
 
@@ -220,6 +220,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.catalog`                | native           | bounded-write | —                                  | —                                  | Native Session Catalog gateway method.                |
 | `native.session.close`                  | native           | bounded-write | —                                  | —                                  | Native Session Close gateway method.                  |
 | `native.session.create`                 | native           | bounded-write | —                                  | —                                  | Native Session Create gateway method.                 |
+| `native.session.editQueued`             | native           | bounded-write | —                                  | —                                  | Native Session EditQueued gateway method.             |
 | `native.session.ensure`                 | native           | bounded-write | —                                  | —                                  | Native Session Ensure gateway method.                 |
 | `native.session.interrupt`              | native           | bounded-write | —                                  | —                                  | Native Session Interrupt gateway method.              |
 | `native.session.list`                   | native           | read-only     | —                                  | —                                  | Native Session List gateway method.                   |
@@ -228,6 +229,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `native.session.respond`                | native           | bounded-write | —                                  | —                                  | Native Session Respond gateway method.                |
 | `native.session.send`                   | native           | bounded-write | —                                  | —                                  | Native Session Send gateway method.                   |
 | `native.session.setApprovalMode`        | native           | bounded-write | —                                  | —                                  | Native Session SetApprovalMode gateway method.        |
+| `native.session.steerAllQueued`         | native           | bounded-write | —                                  | —                                  | Native Session SteerAllQueued gateway method.         |
 | `native.session.subscribe`              | native           | bounded-write | —                                  | —                                  | Native Session Subscribe gateway method.              |
 | `native.session.turn.diff`              | native           | bounded-write | —                                  | —                                  | Native Session Turn Diff gateway method.              |
 | `native.session.unsubscribe`            | native           | bounded-write | —                                  | —                                  | Native Session Unsubscribe gateway method.            |
@@ -387,6 +389,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `slot.autoRefresh`                      | slot             | bounded-write | —                                  | —                                  | Slot AutoRefresh gateway method.                      |
 | `slot.captureScreenshot`                | slot             | bounded-write | —                                  | —                                  | Slot CaptureScreenshot gateway method.                |
 | `slot.check`                            | slot             | bounded-write | `SlotCheckParams`                  | `SlotCheckResult`                  | Slot Check gateway method.                            |
+| `slot.claimManual`                      | slot             | bounded-write | —                                  | —                                  | Slot ClaimManual gateway method.                      |
 | `slot.cleanup`                          | slot             | bounded-write | —                                  | —                                  | Slot Cleanup gateway method.                          |
 | `slot.fixtureRefresh`                   | slot             | bounded-write | —                                  | —                                  | Slot FixtureRefresh gateway method.                   |
 | `slot.monitor`                          | slot             | bounded-write | —                                  | —                                  | Slot Monitor gateway method.                          |
@@ -397,6 +400,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `slot.recycle`                          | slot             | lifecycle     | —                                  | —                                  | Slot Recycle gateway method.                          |
 | `slot.refresh`                          | slot             | bounded-write | —                                  | —                                  | Slot Refresh gateway method.                          |
 | `slot.release`                          | slot             | lifecycle     | —                                  | —                                  | Slot Release gateway method.                          |
+| `slot.releaseManual`                    | slot             | lifecycle     | —                                  | —                                  | Slot ReleaseManual gateway method.                    |
 | `slot.reopen`                           | slot             | bounded-write | —                                  | —                                  | Slot Reopen gateway method.                           |
 | `slot.show`                             | slot             | bounded-write | —                                  | —                                  | Slot Show gateway method.                             |
 | `slot.softRefresh`                      | slot             | bounded-write | —                                  | —                                  | Slot SoftRefresh gateway method.                      |
@@ -443,6 +447,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.activate`                    | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Activate gateway method.                    |
 | `workGraph.addEdge`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddEdge gateway method.                     |
 | `workGraph.addNode`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNode gateway method.                     |
+| `workGraph.addNodesBatch`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNodesBatch gateway method.               |
 | `workGraph.attachRun`                   | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AttachRun gateway method.                   |
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |
@@ -451,9 +456,11 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.pause`                       | workGraph        | lifecycle     | —                                  | —                                  | WorkGraph Pause gateway method.                       |
 | `workGraph.removeEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveEdge gateway method.                  |
 | `workGraph.removeNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveNode gateway method.                  |
+| `workGraph.reorderLane`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph ReorderLane gateway method.                 |
 | `workGraph.retry`                       | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Retry gateway method.                       |
 | `workGraph.schedulerTick`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph SchedulerTick gateway method.               |
 | `workGraph.updateNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpdateNode gateway method.                  |
+| `workGraph.upsertEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpsertEdge gateway method.                  |
 | `worker.session.history.get`            | worker           | read-only     | —                                  | —                                  | Worker Session History Get gateway method.            |
 | `worker.session.history.subscribe`      | worker           | bounded-write | —                                  | —                                  | Worker Session History Subscribe gateway method.      |
 | `worker.session.history.unsubscribe`    | worker           | bounded-write | —                                  | —                                  | Worker Session History Unsubscribe gateway method.    |

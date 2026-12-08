@@ -7,6 +7,7 @@ import { DEFAULT_CODEX_EFFORT } from '@farmslot/protocol';
 import { fixture } from '../../test/native-filesystem-fixture.mjs';
 
 import { codexNativeAdapter } from './codex.js';
+import { codexShellEnvironmentPolicy } from './codex-args.js';
 import { nativeRunnerDefinitions } from './registry.js';
 
 test('source policy omits legacy writable cwd, pins exact output roots and refuses unconfirmed profile', async () => {
@@ -35,6 +36,8 @@ test('source policy omits legacy writable cwd, pins exact output roots and refus
         `projects={${JSON.stringify(f.root)}={trust_level="untrusted"}}`,
         '--config',
         'features.hooks=false',
+        '--config',
+        codexShellEnvironmentPolicy([]),
         'app-server',
       ]);
       const request = messages.find((message) => message.method === 'thread/start').params;

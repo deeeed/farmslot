@@ -62,10 +62,20 @@ export interface SlotHealth {
   fixtures: string; // OK | 2/3 | -
 }
 
+export interface SlotManualReservation {
+  sessionId: string;
+  executionNodeId: string;
+  principalId?: string;
+  claimedAt: string;
+  note?: string;
+}
+
 export interface SlotStatus {
   workspace?: SlotWorkspace;
   parkedWork?: SlotParkedWorkSummary;
   workspaceError?: string;
+  /** Active manual interactive session reservation that blocks automated dispatch. */
+  manualReservation?: SlotManualReservation | null;
   /** Current ownership topology, independent of cached Git observations. */
   slotEpoch?: number;
   cleanupRunId?: string | null;
@@ -256,6 +266,8 @@ export interface NodeTcpSnapshot {
   established: number;
   timeWait: number;
   total: number;
+  /** Kernel-wide TCP PCB count used as an upper bound when macOS netstat is unprivileged. */
+  pcbCount?: number;
   ephemeralFirst: number;
   ephemeralLast: number;
   ephemeralCapacity: number;

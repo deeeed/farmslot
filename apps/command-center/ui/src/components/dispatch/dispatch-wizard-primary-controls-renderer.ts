@@ -7,10 +7,16 @@ import '../shared/review-dispatch-picker.js';
 import '../shared/slot-prepare-options.js';
 
 import { colors } from '../../styles/theme-tokens.js';
+import type { EffortLevel } from '../../utils/runner-options.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
 import { DISPATCH_HELP } from './dispatch-wizard-help.js';
+import {
+  buildExecutionSummaryParts,
+  filterDispatchProjects,
+} from './dispatch-wizard-layout-model.js';
 
 type DispatchMode = 'interactive' | 'autonomous';
 
@@ -36,6 +42,14 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   nativeCatalogError: string;
   nativeProfileControl: unknown;
   setTransport: (transport: 'tmux' | 'native') => void;
+  transportFallbackNotice?: string;
+  transportPreferenceHint?: string;
+  advancedExpanded?: boolean;
+  hasCustomOptions?: boolean;
+  toggleAdvanced?: () => void;
+  summaryParts?: readonly string[];
+  projectFilter?: string;
+  setProjectFilter?: (value: string) => void;
   ticketId: string;
   matchingProject: boolean;
   issueType: string;
@@ -48,6 +62,9 @@ export interface DispatchWizardPrimaryControlsRenderContext {
   selectedDispatchApp: string | undefined;
   interstitialContent: unknown;
   taskTemplateSelector: unknown;
+  recipeCompatibilityControl?: unknown;
+  publicationReviewControl?: unknown;
+  replayEntryPoint?: unknown;
   executionPicker: ReviewDispatchViewModel;
   harnessProfiles?: Readonly<Record<string, HarnessProfile>>;
   executionChanged: () => void;
@@ -70,69 +87,138 @@ export interface DispatchWizardPrimaryControlsRenderContext {
 export function renderDispatchWizardPrimaryControls(
   ctx: DispatchWizardPrimaryControlsRenderContext,
 ) {
+  const advancedExpanded = ctx.advancedExpanded === true;
+  const selection = ctx.executionPicker.selection;
+  const summaryParts =
+    ctx.summaryParts ??
+    buildExecutionSummaryParts({
+      runner: selection?.runner ?? 'claude',
+      model: selection?.model ?? '',
+      effort: (selection?.effort ?? '') as EffortLevel,
+      transport: ctx.transport,
+      flowType: ctx.flowType,
+      skipPrepare: ctx.skipPrepare,
+      prepareProfile: ctx.prepareProfile,
+      domain: '',
+      selectedSlotOverride: '',
+      explicitSlot: false,
+      reviewCount: 0,
+    });
+
   return html`
-    ${renderTicketInput(ctx)} ${ctx.interstitialContent} ${renderFlowSelector(ctx)}
-    ${renderProjectSelector(ctx)} ${renderAppSelector(ctx)} ${ctx.taskTemplateSelector}
-    ${ctx.workflowControls}
-    <section class="config-group" data-testid="dispatch-execution-options">
-      <div class="section-label" data-testid="dispatch-execution-summary">
-        Execution options · ${ctx.executionPicker.selection!.runner} /
-        ${ctx.executionPicker.selection!.model ?? 'default model'}
-      </div>
-      ${renderRunnerModelConfig(ctx)}
-      ${html`<div>
-          <div
-            class="section-label"
-            id="worker-interface-label"
-            title=${DISPATCH_HELP.interface.text}
-          >
-            Interface
-          </div>
-          <div
-            class="pill-row"
-            role="group"
-            aria-labelledby="worker-interface-label"
-            data-testid="dispatch-transport"
-          >
-            <button
-              type="button"
-              class="pill ${ctx.transport === 'tmux' ? 'selected' : ''}"
-              data-transport="tmux"
-              aria-pressed=${ctx.transport === 'tmux'}
-              ?disabled=${ctx.terminalWorkerAvailable === false}
-              title=${ctx.terminalWorkerAvailable === false
-                ? 'CLI Terminal is not supported for this runner'
-                : 'Run the official runner CLI inside a tmux terminal session'}
-              @click=${() => ctx.setTransport('tmux')}
-            >
-              CLI Terminal
-            </button>
-            <button
-              type="button"
-              class="pill ${ctx.transport === 'native' ? 'selected' : ''}"
-              data-transport="native"
-              aria-pressed=${ctx.transport === 'native'}
-              ?disabled=${!ctx.nativeWorkerAvailable}
-              title=${ctx.nativeWorkerAvailable
-                ? 'Run the same official runner with structured messages, tools, and approvals inside Farmslot'
-                : 'Farmslot Chat workers are unavailable for this runner'}
-              @click=${() => ctx.setTransport('native')}
-            >
-              Farmslot Chat
-            </button>
-          </div>
+    <div class="dispatch-card" data-testid="dispatch-work-target">
+      ${renderTicketInput(ctx)} ${renderFlowSelector(ctx)} ${renderProjectSelector(ctx)}
+      ${ctx.workflowControls} ${ctx.interstitialContent}
+    </div>
+    <section class="config-group execution-profile-card" data-testid="dispatch-execution-options">
+      <div class="execution-summary-bar">
+        <div class="execution-summary-text" data-testid="dispatch-execution-summary">
+          <span class="execution-summary-label">Execution</span>
+          ${summaryParts.map(
+            (part, idx) => html`
+              <span
+                class="execution-summary-chip ${idx === 0 ? 'execution-summary-chip--accent' : ''}"
+                >${part}</span
+              >
+            `,
+          )}
         </div>
-        ${ctx.nativeCatalogError
-          ? html`<p class="section-help" role="status">${ctx.nativeCatalogError}</p>`
-          : nothing}
-        <p class="section-help" data-testid="dispatch-interface-help">
-          ${ctx.transport === 'native'
-            ? 'Runs the same official runner with structured messages, tools, and approvals inside Farmslot, using its own login and model.'
-            : 'Runs the selected runner’s official CLI inside a tmux terminal session, using its own login and model.'}
-        </p>
-        ${ctx.transport === 'native' ? ctx.nativeProfileControl : nothing}`}
+        <button
+          type="button"
+          class="advanced-toggle-btn"
+          data-testid="dispatch-advanced-toggle"
+          aria-expanded=${String(advancedExpanded)}
+          @click=${() => ctx.toggleAdvanced?.()}
+        >
+          ${ctx.hasCustomOptions && !advancedExpanded
+            ? html`<span class="advanced-custom-badge">Custom</span>`
+            : nothing}
+          ${advancedExpanded ? 'Hide options ▴' : 'Customize options ▾'}
+        </button>
+      </div>
+      ${renderRunnerModelConfig(ctx, !advancedExpanded)} ${renderInterfaceControls(ctx)}
+      ${advancedExpanded ? renderAdvancedDrawer(ctx) : nothing}
     </section>
-    ${renderPrepareToggle(ctx)} ${renderInteractiveDevProfile(ctx)}
+  `;
+}
+
+function renderInterfaceControls(ctx: DispatchWizardPrimaryControlsRenderContext) {
+  return html`
+    <div class="execution-interface-row">
+      <div class="execution-interface-head">
+        <div
+          class="section-label"
+          id="worker-interface-label"
+          title=${DISPATCH_HELP.interface.text}
+        >
+          Interface
+        </div>
+        <span class="interface-client-hint" data-testid="dispatch-interface-hint">
+          ${ctx.transportPreferenceHint || 'Default for this client'}
+        </span>
+      </div>
+      <div
+        class="pill-row"
+        role="group"
+        aria-labelledby="worker-interface-label"
+        data-testid="dispatch-transport"
+      >
+        <button
+          type="button"
+          class="pill ${ctx.transport === 'native' ? 'selected' : ''}"
+          data-transport="native"
+          aria-pressed=${ctx.transport === 'native'}
+          ?disabled=${!ctx.nativeWorkerAvailable}
+          title=${ctx.nativeWorkerAvailable
+            ? 'Farmslot Chat: run the same official runner with structured messages, tools, and approvals inside Farmslot'
+            : 'Farmslot Chat workers are unavailable for this runner'}
+          @click=${() => ctx.setTransport('native')}
+        >
+          ${renderChatGlyph(12)} Chat
+        </button>
+        <button
+          type="button"
+          class="pill ${ctx.transport === 'tmux' ? 'selected' : ''}"
+          data-transport="tmux"
+          aria-pressed=${ctx.transport === 'tmux'}
+          ?disabled=${ctx.terminalWorkerAvailable === false}
+          title=${ctx.terminalWorkerAvailable === false
+            ? 'CLI Terminal is not supported for this runner'
+            : 'Run the official runner CLI inside a tmux terminal session'}
+          @click=${() => ctx.setTransport('tmux')}
+        >
+          CLI Terminal
+        </button>
+      </div>
+      ${ctx.transportFallbackNotice
+        ? html`<p
+            class="interface-fallback-note"
+            role="status"
+            data-testid="dispatch-transport-fallback"
+          >
+            ${ctx.transportFallbackNotice}
+          </p>`
+        : nothing}
+      ${ctx.nativeCatalogError
+        ? html`<p class="section-help" role="status">${ctx.nativeCatalogError}</p>`
+        : nothing}
+      <p class="section-help" data-testid="dispatch-interface-help">
+        ${ctx.transport === 'native'
+          ? 'Runs the same official runner with structured messages, tools, and approvals inside Farmslot, using its own login and model.'
+          : 'Runs the selected runner’s official CLI inside a tmux terminal session, using its own login and model.'}
+      </p>
+      ${ctx.transport === 'native' ? ctx.nativeProfileControl : nothing}
+    </div>
+  `;
+}
+
+function renderAdvancedDrawer(ctx: DispatchWizardPrimaryControlsRenderContext) {
+  return html`
+    <div class="dispatch-advanced-drawer" data-testid="dispatch-advanced-drawer">
+      ${renderPrepareToggle(ctx)} ${renderAppSelector(ctx)} ${ctx.taskTemplateSelector}
+      ${renderInteractiveDevProfile(ctx)} ${ctx.recipeCompatibilityControl ?? nothing}
+      ${ctx.publicationReviewControl ?? nothing} ${ctx.replayEntryPoint ?? nothing}
+    </div>
   `;
 }
 
@@ -183,6 +269,7 @@ function renderFlowSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
         ${FLOW_OPTIONS.map(
           (option) => html`
             <button
+              type="button"
               class="pill ${ctx.flowType === option.type ? 'selected' : ''}"
               data-testid=${`dispatch-flow-${option.type}`}
               @click=${() => ctx.selectFlowType(option.type)}
@@ -197,28 +284,59 @@ function renderFlowSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
 }
 
 function renderProjectSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
+  const filterQuery = ctx.projectFilter ?? '';
+  const filtered = filterDispatchProjects(ctx.availableProjects, ctx.project, filterQuery);
   return html`
     <div>
-      <div class="section-label" title=${DISPATCH_HELP.project.text}>
-        Project${ctx.autoProject
-          ? html` <span style="color:${colors.accent}; text-transform:none; letter-spacing:normal"
-              >auto</span
-            >`
-          : ''}
+      <div class="project-section-head">
+        <div class="section-label" title=${DISPATCH_HELP.project.text}>
+          Project${ctx.autoProject
+            ? html` <span style="color:${colors.accent}; text-transform:none; letter-spacing:normal"
+                >auto</span
+              >`
+            : ''}
+        </div>
+        ${filtered.showFilter
+          ? html`<input
+              class="project-filter-input"
+              data-testid="dispatch-project-filter"
+              type="search"
+              aria-label="Filter projects"
+              placeholder=${`Filter projects (${filtered.totalCount})…`}
+              .value=${filterQuery}
+              @input=${(event: InputEvent) =>
+                ctx.setProjectFilter?.((event.target as HTMLInputElement).value)}
+            />`
+          : nothing}
       </div>
-      <div class="pill-row">
-        ${ctx.availableProjects.map(
-          (project) => html`
+      ${filtered.visibleProjects.length === 0 && filterQuery.trim()
+        ? html`<div class="project-filter-empty">
+            <span>No projects match "${filterQuery.trim()}".</span>
             <button
-              class="pill ${ctx.project === project ? 'selected' : ''}"
-              data-testid=${`dispatch-project-${project}`}
-              @click=${() => ctx.selectProject(project)}
+              type="button"
+              class="pill pill--compact"
+              @click=${() => ctx.setProjectFilter?.('')}
             >
-              ${project}
+              Clear filter
             </button>
-          `,
-        )}
-      </div>
+          </div>`
+        : html`<div class="pill-row ${filtered.showFilter ? 'pill-row--compact' : ''}">
+            ${filtered.visibleProjects.map(
+              (project) => html`
+                <button
+                  type="button"
+                  class="pill ${filtered.showFilter ? 'pill--compact' : ''} ${ctx.project ===
+                  project
+                    ? 'selected'
+                    : ''}"
+                  data-testid=${`dispatch-project-${project}`}
+                  @click=${() => ctx.selectProject(project)}
+                >
+                  ${project}
+                </button>
+              `,
+            )}
+          </div>`}
     </div>
   `;
 }
@@ -232,6 +350,7 @@ function renderAppSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
         ${ctx.projectApps.map(
           (app) => html`
             <button
+              type="button"
               class="pill ${ctx.selectedDispatchApp === app ? 'selected' : ''}"
               title=${app}
               @click=${() => ctx.setApp(app)}
@@ -245,12 +364,16 @@ function renderAppSelector(ctx: DispatchWizardPrimaryControlsRenderContext) {
   `;
 }
 
-function renderRunnerModelConfig(ctx: DispatchWizardPrimaryControlsRenderContext) {
+function renderRunnerModelConfig(
+  ctx: DispatchWizardPrimaryControlsRenderContext,
+  compact: boolean,
+) {
   return html`<review-dispatch-picker
     .viewModel=${ctx.executionPicker}
     .harnessProfiles=${ctx.harnessProfiles}
     .review=${ctx.flowType === 'review-pr'}
     .discover=${ctx.discoverModels !== false}
+    ?compact=${compact}
     @review-dispatch-change=${ctx.executionChanged}
     @review-dispatch-status-change=${ctx.executionChanged}
   ></review-dispatch-picker>`;
@@ -260,7 +383,7 @@ function renderPrepareToggle(ctx: DispatchWizardPrimaryControlsRenderContext) {
   if (ctx.flowType === 'review-pr') return nothing;
   const profiles = ctx.prepareProfiles;
   return html`
-    <div class="config-group" style="margin-top: 4px" title=${DISPATCH_HELP.prepare.text}>
+    <div class="config-group" title=${DISPATCH_HELP.prepare.text}>
       ${profiles.length > 0 ? html`<div class="section-label">Prepare</div>` : nothing}
       <slot-prepare-options
         variant="dispatch"
@@ -288,6 +411,7 @@ function renderInteractiveDevProfile(ctx: DispatchWizardPrimaryControlsRenderCon
       <div class="section-label" title=${DISPATCH_HELP.interactive.text}>Interactive dev</div>
       <div class="pill-row">
         <button
+          type="button"
           class="pill ${ctx.devInteractiveProfile === 'lightweight' ? 'selected' : ''}"
           title="Skip review and human gate by default; finish through operator actions."
           @click=${() => ctx.setDevInteractiveProfile('lightweight')}
@@ -295,6 +419,7 @@ function renderInteractiveDevProfile(ctx: DispatchWizardPrimaryControlsRenderCon
           Lightweight
         </button>
         <button
+          type="button"
           class="pill ${ctx.devInteractiveProfile === 'reviewed' ? 'selected' : ''}"
           title="Run the normal review checkpoints for this dev task."
           @click=${() => ctx.setDevInteractiveProfile('reviewed')}

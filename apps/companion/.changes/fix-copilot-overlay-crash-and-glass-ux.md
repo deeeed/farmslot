@@ -1,1 +1,0 @@
-- Fix Companion Co-Pilot overlay crash when mounted outside a screen navigator (`useSafeIsFocused`, `useSafeFocusEffect`, `LocalViewStateProvider`, and `CopilotOverlayErrorBoundary`), restore touch/scroll handling inside `<Modal>` with `<GestureHandlerRootView>` and a sibling backdrop, and style the overlay as a translucent floating glass modal card.

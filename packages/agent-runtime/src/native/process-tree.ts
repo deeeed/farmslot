@@ -17,26 +17,26 @@ export interface ProcessJournalEntry {
 
 /** Process observations belong to one native generation, including delta journal writes. */
 export function journalProcesses(
-  entries: readonly ProcessJournalEntry[],
+  entries: Iterable<ProcessJournalEntry>,
 ): ProcessIdentity[] | undefined {
   let generation: string | undefined;
   let processes: ProcessIdentity[] | undefined;
+  let identities: Map<string, ProcessIdentity> | undefined;
   for (const entry of entries) {
     if (entry.info) {
-      if (generation !== entry.info.generation) processes = undefined;
+      if (generation !== entry.info.generation) processes = identities = undefined;
       generation = entry.info.generation;
     }
-    processes = entry.processes ?? processes;
+    if (entry.processes !== undefined) {
+      processes = entry.processes;
+      identities = undefined;
+    }
     if (entry.processesAdded) {
-      const identities = new Map(
-        (processes ?? []).map((process) => [`${process.pid}:${process.identity}`, process]),
-      );
-      for (const process of entry.processesAdded)
-        identities.set(`${process.pid}:${process.identity}`, process);
-      processes = [...identities.values()];
+      identities ??= new Map((processes ?? []).map((p) => [`${p.pid}:${p.identity}`, p]));
+      for (const p of entry.processesAdded) identities.set(`${p.pid}:${p.identity}`, p);
     }
   }
-  return processes;
+  return identities ? [...identities.values()] : processes;
 }
 const columns = 'pid=,ppid=,pgid=,lstart=';
 // The standalone supervisor retains its synchronous startup boundary.

@@ -153,8 +153,11 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
 
   assert.equal(normalizeShellHashPath('sessions'), 'terminal');
   assert.equal(normalizeShellHashPath('sessions/macwork-mm-1'), 'terminal/macwork-mm-1');
+  assert.equal(normalizeShellHashPath('chat'), 'native');
+  assert.equal(normalizeShellHashPath('chat/sess-1'), 'native/sess-1');
   assert.equal(normalizeShellHashPath('terminal'), 'terminal');
   assert.equal(normalizeShellHashPath('terminal/macwork-mm-1'), 'terminal/macwork-mm-1');
+  assert.equal(normalizeShellHashPath('native'), 'native');
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 

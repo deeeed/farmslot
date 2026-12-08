@@ -1,1 +1,0 @@
-- Deduplicate redundant `local` workspace pills and counts in `<native-workspace-picker>` when a connected named host node covers identical slot workspaces.

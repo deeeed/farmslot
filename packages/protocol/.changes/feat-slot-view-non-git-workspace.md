@@ -1,0 +1,1 @@
+- Add optional `repository?: boolean` field on `GitStatusResult` (`false` when the workspace directory is not inside a git work tree; omitted or `true` for normal git repositories).

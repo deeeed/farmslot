@@ -24,6 +24,7 @@ import {
   maybeResetPostureGate,
   resetPostureGate,
 } from './posture-controller.js';
+import { resetPriorRecipeReplay } from './prior-recipe-replay-controller.js';
 import { resetRecipeRuns } from './recipe-controller.js';
 import type { RunDetailHost } from './types.js';
 
@@ -96,6 +97,8 @@ function resetRunViewState(host: RunDetailHost, workspaceKey: string | undefined
   host.acceptanceStatusError = null;
   host.acceptanceEvidenceLinks = null;
   host.acceptanceEvidenceLinksError = null;
+  host.priorFamilyProof = null;
+  resetPriorRecipeReplay(host);
   host.selectedStepProgress = null;
   host.siblings = [];
   resetRecipeRuns(host);
@@ -258,6 +261,7 @@ export function acceptProgressObservation(host: RunDetailHost): void {
   host.acceptanceStatusError = ledger.error;
   host.acceptanceEvidenceLinks = data?.acceptanceEvidenceLinks ?? null;
   host.acceptanceEvidenceLinksError = data?.acceptanceEvidenceLinksError ?? null;
+  host.priorFamilyProof = data?.priorFamilyProof ?? null;
   host._taskProgressLoading = Boolean(
     host.run &&
     runHasTaskSource(host.run) &&

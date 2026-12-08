@@ -5,7 +5,6 @@ import {
   modelQuestionsOffByRunner,
   type ModelQuestionsSwitch,
 } from '@farmslot/agent-runtime/native/model-questions';
-import { opencodeEnvironment } from '@farmslot/agent-runtime/native/opencode';
 import {
   codexWorkspaceTrustConfig,
   nativeRunnerDefinitions,
@@ -45,6 +44,21 @@ import {
   withBlindTrialBoundary,
 } from '../evals/blind-git.js';
 
+import {
+  buildAntigravityDispatchCommand,
+  buildAntigravityLaunch,
+  buildAntigravityRefinementCommand,
+  resolveAntigravityBinary,
+} from './antigravity-launch.js';
+import {
+  buildDispatchRunnerArgs,
+  buildOpenCodeUntrustedRefinementCommand,
+  buildScriptedRunnerLaunch,
+  dispatchCmdIsRunnerAware,
+  formatExpandedTaskPrompt,
+  type ScriptedCommandLaunchConfig,
+  withArgvTaskPromptPlaceholder,
+} from './launch-dispatch-helpers.js';
 import { nodeModelCatalogs } from './model-catalog.js';
 import {
   assertRunnerTransport,
@@ -277,6 +291,13 @@ export function resolveGrokBinary(preferred?: string | null): string {
   if (preferred && preferred.trim()) return preferred.trim();
   return 'grok';
 }
+
+export {
+  buildAntigravityLaunch,
+  resolveAntigravityBinary,
+  type ScriptedCommandLaunchConfig,
+  withArgvTaskPromptPlaceholder,
+};
 
 export function resolvePiBinary(preferred?: string | null): string {
   if (preferred && preferred.trim()) return preferred.trim();
@@ -521,6 +542,7 @@ export function interactiveRunnerExecutable(options: {
   const runnerId = options.runner.trim();
   const binary = options.binary || machineRunnerPath(runnerId, options.machine);
   const resolver: Record<string, (preferred?: string | null) => string> = {
+    antigravity: resolveAntigravityBinary,
     codex: resolveCodexBinary,
     cursor: resolveCursorAgentBinary,
     grok: resolveGrokBinary,
@@ -612,20 +634,7 @@ export function buildInteractiveRefinementRunnerCommand(options: {
     return `${shellQuote(binary)}${isolated}${flags}${modelFlag}${resume ? ` ${resume}` : ''} ${promptArg}`;
   }
   if (runnerId === 'opencode' && options.workspaceTrust === 'untrusted') {
-    const environment = opencodeEnvironment({
-      cwd: options.repo,
-      executable: binary,
-      safetyTier: options.safetyTier,
-      modelQuestions: options.modelQuestions,
-      filesystemPolicy: {
-        readOnlyRoots: [options.repo, ...(options.reviewReadOnlyRoots ?? [])],
-        writableRoots: [path.posix.dirname(options.promptPath)],
-      },
-    });
-    const prefix = Object.entries(environment)
-      .map(([key, value]) => `${key}=${shellQuote(value)}`)
-      .join(' ');
-    return `${prefix} ${shellQuote(binary)}${modelFlag} --prompt ${promptArg}`;
+    return buildOpenCodeUntrustedRefinementCommand(binary, modelFlag, promptArg, options);
   }
   if (runnerId === 'pi') {
     const executionMachine = options.machineName ?? options.machine?.machine;
@@ -679,10 +688,36 @@ export function buildInteractiveRefinementRunnerCommand(options: {
       gatewayRunnerObservabilityInstallCommand('pi', options.repo),
     );
   }
-  const flags = safetyFlags ? ` ${safetyFlags}` : '';
-  const effortFlag = runnerId === 'claude' ? runnerEffortFlag('claude', options.effort) : '';
+  return buildFallbackRefinementCommand({
+    runnerId,
+    binary,
+    questionsArgs,
+    reviewFlags,
+    safetyFlags,
+    modelFlag,
+    effort: options.effort,
+    resume,
+    promptArg,
+  });
+}
+
+function buildFallbackRefinementCommand(options: {
+  runnerId: string;
+  binary: string;
+  questionsArgs: string;
+  reviewFlags: string;
+  safetyFlags: string;
+  modelFlag: string;
+  effort?: string;
+  resume: string;
+  promptArg: string;
+}): string {
+  if (options.runnerId === 'antigravity') return buildAntigravityRefinementCommand(options);
+  const flags = options.safetyFlags ? ` ${options.safetyFlags}` : '';
+  const effortFlag =
+    options.runnerId === 'claude' ? runnerEffortFlag('claude', options.effort) : '';
   // Claude's list-valued switch goes ahead of the review and safety options, never before the prompt.
-  return `${shellQuote(binary || runnerId)}${questionsArgs}${reviewFlags ? ` ${reviewFlags}` : ''}${flags}${modelFlag}${effortFlag}${resume ? ` ${resume}` : ''} ${promptArg}`;
+  return `${shellQuote(options.binary || options.runnerId)}${options.questionsArgs}${options.reviewFlags ? ` ${options.reviewFlags}` : ''}${flags}${options.modelFlag}${effortFlag}${options.resume ? ` ${options.resume}` : ''} ${options.promptArg}`;
 }
 
 /** Runners whose persisted sessions can be resumed via buildRunnerSessionReloadCommand. */
@@ -810,6 +845,16 @@ export function buildRunnerSessionReloadCommand(
       : command;
   const machineVars = blindMachineVars(vars, runner, model, opts.blindTrialBoundary);
 
+  const wrapReload = (command: string): string =>
+    withMachineEnv(
+      withTaskRecipeTrustEnvironment(
+        blind(withModelQuestionsEnvironment(command, runner, opts.modelQuestions)),
+        repo,
+        opts.taskDir,
+      ),
+      machineVars,
+    );
+
   if (runner === 'claude') {
     const installCommand = buildRunnerObservabilityInstallCommand(
       vars,
@@ -828,19 +873,12 @@ export function buildRunnerSessionReloadCommand(
     const settingsFallback = buildClaudeObservabilityFallbackCommand(
       claudeObservabilitySettingsPath(repo, opts.runtimeDir ?? '.agent'),
     );
-    return withMachineEnv(
-      withTaskRecipeTrustEnvironment(
-        blind(
-          withRunnerObservabilityInstall(
-            `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags}${modelFlag}${effortFlag}${modelQuestionsArgs(runner, opts.modelQuestions)}${settingsFlag} ${resume}${initialPrompt}`,
-            installCommand,
-            settingsFallback,
-          ),
-        ),
-        repo,
-        opts.taskDir,
+    return wrapReload(
+      withRunnerObservabilityInstall(
+        `cd ${shellExpressionForRemotePath(repo)} && ${CLAUDE_WORKER_ENV_UNSET} && ${claudePath}${flags}${modelFlag}${effortFlag}${modelQuestionsArgs(runner, opts.modelQuestions)}${settingsFlag} ${resume}${initialPrompt}`,
+        installCommand,
+        settingsFallback,
       ),
-      machineVars,
     );
   }
 
@@ -850,10 +888,7 @@ export function buildRunnerSessionReloadCommand(
       runner,
       repo,
       opts.runtimeDir,
-      {
-        accountLabel: opts.codexAccountLabel,
-        authSource: opts.codexAuthSource,
-      },
+      { accountLabel: opts.codexAccountLabel, authSource: opts.codexAuthSource },
     );
     const modelFlag = runnerModelFlag(model);
     const effortFlag = codexReasoningEffortFlag(opts.effort, model);
@@ -863,90 +898,91 @@ export function buildRunnerSessionReloadCommand(
     const codexHomeSetup = buildCodexHomeSetup(repo, opts.runtimeDir ?? '.agent', {
       resumeSessionId: sessionId,
     });
-    return withMachineEnv(
-      withTaskRecipeTrustEnvironment(
-        blind(
-          withRunnerObservabilityInstall(
-            `unset CLAUDECODE && cd ${shellQuote(repo)} && ${codexHomeSetup} && ${resolveCodexBinary(
-              vars.codexPath,
-            )}${CODEX_PLUGIN_HOOK_ARGS} ${resumeArgs[0]}${flags}${effortFlag}${workerConfigFlags}${modelFlag} ${renderSessionContinuationArgs(resumeArgs.slice(1))}${initialPrompt}`,
-            installCommand,
-          ),
-        ),
-        repo,
-        opts.taskDir,
+    return wrapReload(
+      withRunnerObservabilityInstall(
+        `unset CLAUDECODE && cd ${shellQuote(repo)} && ${codexHomeSetup} && ${resolveCodexBinary(
+          vars.codexPath,
+        )}${CODEX_PLUGIN_HOOK_ARGS} ${resumeArgs[0]}${flags}${effortFlag}${workerConfigFlags}${modelFlag} ${renderSessionContinuationArgs(resumeArgs.slice(1))}${initialPrompt}`,
+        installCommand,
       ),
-      machineVars,
     );
   }
 
-  if (runner === 'grok') {
-    const installCommand = buildRunnerObservabilityInstallCommand(
-      vars,
-      runner,
+  const secondary = buildSecondaryRunnerReloadCommand({
+    vars,
+    runner,
+    model,
+    sessionId,
+    repo,
+    tier,
+    resume,
+    initialPrompt,
+    opts,
+  });
+  if (secondary) return wrapReload(secondary);
+  throw new Error(`Runner '${runner}' does not support persisted session reload`);
+}
+
+function buildSecondaryRunnerReloadCommand(input: {
+  vars: Awaited<ReturnType<typeof loadSlotVars>>;
+  runner: string;
+  model: string | null | undefined;
+  sessionId: string;
+  repo: string;
+  tier: SafetyTier;
+  resume: string;
+  initialPrompt: string;
+  opts: RunnerSessionReloadOptions;
+}): string | null {
+  const { vars, runner, model, sessionId, repo, tier, resume, initialPrompt, opts } = input;
+  if (runner === 'antigravity') {
+    return buildAntigravityLaunch({
+      binary: resolveAntigravityBinary(vars.antigravityPath),
+      model,
+      effort: opts.effort,
+      prompt: opts.initialPrompt,
       repo,
-      opts.runtimeDir,
-    );
-    const modelFlag = runnerModelFlag(model);
-    const effortFlag = runnerEffortFlag('grok', opts.effort);
+      safetyTier: tier,
+      resumeSessionId: sessionId,
+    });
+  }
+  const installCommand = buildRunnerObservabilityInstallCommand(
+    vars,
+    runner,
+    repo,
+    opts.runtimeDir,
+  );
+  if (runner === 'grok') {
     const flagList = runnerFlagsForTier(runner, tier);
     const flags = flagList.length ? ` ${flagList.join(' ')}` : '';
-    return withMachineEnv(
-      withTaskRecipeTrustEnvironment(
-        blind(
-          withModelQuestionsEnvironment(
-            withRequiredRunnerInstall(
-              `cd ${shellQuote(repo)} && ${resolveGrokBinary(
-                vars.grokPath,
-              )}${flags}${effortFlag}${modelFlag} ${resume}${initialPrompt}`,
-              installCommand,
-            ),
-            runner,
-            opts.modelQuestions,
-          ),
-        ),
-        repo,
-        opts.taskDir,
-      ),
-      machineVars,
+    return withRequiredRunnerInstall(
+      `cd ${shellQuote(repo)} && ${resolveGrokBinary(vars.grokPath)}${flags}${runnerEffortFlag('grok', opts.effort)}${runnerModelFlag(model)} ${resume}${initialPrompt}`,
+      installCommand,
     );
   }
-
-  if (runner === 'pi' || runner === 'cursor') {
-    const command =
-      runner === 'pi'
-        ? `${buildPiLaunch({
-            binary: resolvePiBinary(vars.piPath),
-            model,
-            repo,
-            runtimeDir: opts.runtimeDir,
-            slotId: vars.slotId,
-            machine: vars.machine,
-            safetyTier: tier,
-            effort: opts.effort,
-            taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
-            harnessProfileId: opts.harnessProfileId,
-          })} ${resume}${initialPrompt}`
-        : `cd ${shellQuote(repo)} && ${shellQuote(resolveCursorAgentBinary(vars.cursorPath))} --trust --workspace ${shellQuote(repo)} ${runnerFlagsForTier(runner, tier).map(shellQuote).join(' ')}${runnerModelFlag(model)} ${resume}${initialPrompt}`;
-    return withMachineEnv(
-      withTaskRecipeTrustEnvironment(
-        blind(
-          withModelQuestionsEnvironment(
-            withRequiredRunnerInstall(
-              command,
-              buildRunnerObservabilityInstallCommand(vars, runner, repo, opts.runtimeDir),
-            ),
-            runner,
-            opts.modelQuestions,
-          ),
-        ),
-        repo,
-        opts.taskDir,
-      ),
-      machineVars,
+  if (runner === 'pi') {
+    const launch = buildPiLaunch({
+      binary: resolvePiBinary(vars.piPath),
+      model,
+      repo,
+      runtimeDir: opts.runtimeDir,
+      slotId: vars.slotId,
+      machine: vars.machine,
+      safetyTier: tier,
+      effort: opts.effort,
+      taskFile: opts.taskDir ? path.posix.join(opts.taskDir, 'TASK.md') : undefined,
+      harnessProfileId: opts.harnessProfileId,
+    });
+    return withRequiredRunnerInstall(`${launch} ${resume}${initialPrompt}`, installCommand);
+  }
+  if (runner === 'cursor') {
+    const flags = runnerFlagsForTier(runner, tier).map(shellQuote).join(' ');
+    return withRequiredRunnerInstall(
+      `cd ${shellQuote(repo)} && ${shellQuote(resolveCursorAgentBinary(vars.cursorPath))} --trust --workspace ${shellQuote(repo)} ${flags}${runnerModelFlag(model)} ${resume}${initialPrompt}`,
+      installCommand,
     );
   }
-  throw new Error(`Runner '${runner}' does not support persisted session reload`);
+  return null;
 }
 
 export function assertRunnerLaunchPrerequisites(
@@ -1099,98 +1135,6 @@ export function wrapWorkerShellCommand(
         expandTemplate(value, context.vars, context.projectVars, { domain: domain ?? '' }),
     },
   );
-}
-
-/**
- * Argv-prompt runners (Cursor) put the task on the launch line via `{task_prompt}`.
- * Pool templates that only expand `{runner_path} {safety_flags}` drop it, so
- * review respawns an idle TUI. Insert the placeholder next to the runner
- * invocation — not after a trailing `printf` / `;` command.
- */
-export function withArgvTaskPromptPlaceholder(dispatchCmd: string): string {
-  if (dispatchCmd.includes('{task_prompt}')) return dispatchCmd;
-  if (dispatchCmd.includes('{safety_flags}')) {
-    return dispatchCmd.replace('{safety_flags}', '{safety_flags} {task_prompt}');
-  }
-  const runnerPlaceholder = dispatchCmd.match(/\{(?:runner_path|cursor_path|runner)\}/);
-  if (runnerPlaceholder?.[0]) {
-    return dispatchCmd.replace(runnerPlaceholder[0], `${runnerPlaceholder[0]} {task_prompt}`);
-  }
-  return `${dispatchCmd} {task_prompt}`;
-}
-
-/**
- * Detect whether the pool's dispatch_cmd is runner-aware — i.e. it already
- * references the runner binary via {runner_path}, {runner}, or a
- * runner-specific placeholder such as {codex_path}/{opencode_path}/{cursor_path}/{grok_path}.
- *
- * Consumers never branch on this directly — it's absorbed into
- * {@link buildLaunchCommand} so every call site gets identical semantics.
- */
-function dispatchCmdIsRunnerAware(dispatchCmd: string | undefined | null, runner: string): boolean {
-  if (!dispatchCmd) return false;
-  if (dispatchCmd.includes('{runner_path}') || dispatchCmd.includes('{runner}')) {
-    return true;
-  }
-  if (runner === 'codex' && dispatchCmd.includes('{codex_path}')) return true;
-  if (runner === 'opencode' && dispatchCmd.includes('{opencode_path}')) return true;
-  if (runner === 'cursor' && dispatchCmd.includes('{cursor_path}')) return true;
-  if (runner === 'grok' && dispatchCmd.includes('{grok_path}')) return true;
-  if (runner === 'pi' && dispatchCmd.includes('{pi_path}')) return true;
-  return false;
-}
-
-export interface ScriptedCommandLaunchConfig {
-  command: string;
-  timeoutMs?: number;
-  cwd?: string;
-}
-
-function buildScriptedRunnerLaunch(options: {
-  repo: string;
-  projectName: string;
-  taskDir: string;
-  scripted: ScriptedRunnerConfig;
-  command?: ScriptedCommandLaunchConfig;
-  supportDir: string;
-  farmDir: string;
-}): string {
-  const scenario = options.scripted.mode === 'scenario';
-  const base = [
-    ...(scenario
-      ? [
-          'FARMSLOT_ROOT="$PWD"',
-          'FARMSLOT_ENABLE_SCRIPTED_SCENARIOS=1',
-          'node',
-          '"$PWD/packages/cli/bin/farmslot.mjs"',
-        ]
-      : []),
-    'scripted-runner',
-    '--task-dir',
-    shellQuote(options.taskDir),
-  ];
-  if (options.scripted.mode === 'scenario') {
-    base.push('--mode', 'scenario', '--scenario', options.scripted.scenario);
-    if (options.scripted.promptScenario)
-      base.push('--prompt-scenario', options.scripted.promptScenario);
-    if (options.scripted.stepDelayMs !== undefined) {
-      base.push('--step-delay-ms', String(options.scripted.stepDelayMs));
-    }
-  } else {
-    if (!options.command) {
-      throw new Error(`scripted command mode requires a resolved project commandRef`);
-    }
-    base.push('--mode', 'command', '--project', shellQuote(options.projectName));
-    base.push('--command-ref', shellQuote(options.scripted.commandRef));
-    const timeoutMs = options.scripted.timeoutMs ?? options.command.timeoutMs;
-    if (timeoutMs !== undefined) base.push('--timeout-ms', String(timeoutMs));
-  }
-  if (!scenario) {
-    const script =
-      'farm="$1"; support="$2"; shift 2; export FARMSLOT_POOL_DIR="${FARMSLOT_POOL_DIR:-$farm/pool}"; export FARMSLOT_ROOT="$support"; source "$support/scripts/lib/resolve-farmslot-cli.sh" && exec "$FARMSLOT_CLI" "$@"';
-    return `cd ${shellQuote(options.repo)} && bash -c ${shellQuote(script)} farmslot-scripted ${shellExpressionForRemotePath(options.farmDir)} ${shellExpressionForRemotePath(options.supportDir)} ${base.join(' ')}`;
-  }
-  return `cd ${shellQuote(options.repo)} && ${base.join(' ')}`;
 }
 
 export interface BuildLaunchOptions {
@@ -1349,16 +1293,13 @@ export function buildLaunchCommand(
   // binary during `{runner_path}` expansion, which is where every runner expects
   // its flags. Placeholders present in the template win, so nothing duplicates.
   const cmdHasEffortPlaceholder = hasDispatchCmd && vars.dispatchCmd.includes('{effort}');
-  const dispatchRunnerArgs = [
-    // Grok only: codex injects its own reasoning-effort config flag after
-    // expansion, and cursor has no effort flag at all.
-    runner === 'grok' && !cmdHasEffortPlaceholder
-      ? runnerEffortFlag('grok', resolvedEffort).trim()
-      : '',
-    cmdHasModelPlaceholder ? '' : modelFlag.trim(),
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const dispatchRunnerArgs = buildDispatchRunnerArgs(
+    runner,
+    resolvedEffort,
+    modelFlag,
+    cmdHasEffortPlaceholder,
+    cmdHasModelPlaceholder,
+  );
   const expanded = hasDispatchCmd
     ? expandDispatchCmd(
         { ...vars, dispatchCmd: dispatchCmdForExpand },
@@ -1366,7 +1307,7 @@ export function buildLaunchCommand(
           runner,
           model: model ?? undefined,
           taskFile: opts.taskFile,
-          taskPrompt: injectQuotedArgvPrompt ? shellQuote(launchPrompt) : launchPrompt,
+          taskPrompt: formatExpandedTaskPrompt(runner, launchPrompt, injectQuotedArgvPrompt),
           effort: resolvedEffort,
           safetyFlags: safetyFlagsString,
           ...(runner === 'claude' ? {} : { runnerArgs: dispatchRunnerArgs }),
@@ -1540,31 +1481,18 @@ export function buildLaunchCommand(
     );
   }
 
-  if (runner === 'pi') {
-    const installCommand = buildRunnerObservabilityInstallCommand(
-      vars,
-      runner,
-      repo,
-      opts.runtimeDir,
-      { supportDir: opts.supportDir },
-    );
+  if (runner === 'pi' || runner === 'antigravity') {
     return withRecipeTrust(
-      withRequiredRunnerInstall(
-        buildPiLaunch({
-          binary: resolvePiBinary(vars.piPath),
-          model,
-          repo,
-          runtimeDir: opts.runtimeDir,
-          slotId: vars.slotId,
-          machine: vars.machine,
-          safetyTier: tier,
-          effort: opts.effort,
-          taskFile: opts.taskFile,
-          harnessProfileId: opts.harnessProfileId,
-          piExtensionPath: opts.piExtensionPath,
-        }),
-        installCommand,
-      ),
+      buildPiOrAntigravityLaunch({
+        vars,
+        runner,
+        model,
+        expanded,
+        launchPrompt,
+        repo,
+        tier,
+        opts,
+      }),
     );
   }
 
@@ -1577,6 +1505,54 @@ export function buildLaunchCommand(
     );
   }
   return withRecipeTrust(`unset CLAUDECODE && ${expanded}`);
+}
+
+function buildPiOrAntigravityLaunch(input: {
+  vars: Awaited<ReturnType<typeof loadSlotVars>>;
+  runner: 'pi' | 'antigravity';
+  model: string | null | undefined;
+  expanded: string;
+  launchPrompt: string;
+  repo: string;
+  tier: SafetyTier;
+  opts: BuildLaunchOptions;
+}): string {
+  const { vars, runner, model, expanded, launchPrompt, repo, tier, opts } = input;
+  if (runner === 'antigravity') {
+    return buildAntigravityDispatchCommand({
+      dispatchCmd: vars.dispatchCmd,
+      antigravityPath: vars.antigravityPath,
+      expanded,
+      model,
+      effort: opts.effort,
+      prompt: launchPrompt,
+      repo,
+      safetyTier: tier,
+    });
+  }
+  const installCommand = buildRunnerObservabilityInstallCommand(
+    vars,
+    runner,
+    repo,
+    opts.runtimeDir,
+    { supportDir: opts.supportDir },
+  );
+  return withRequiredRunnerInstall(
+    buildPiLaunch({
+      binary: resolvePiBinary(vars.piPath),
+      model,
+      repo,
+      runtimeDir: opts.runtimeDir,
+      slotId: vars.slotId,
+      machine: vars.machine,
+      safetyTier: tier,
+      effort: opts.effort,
+      taskFile: opts.taskFile,
+      harnessProfileId: opts.harnessProfileId,
+      piExtensionPath: opts.piExtensionPath,
+    }),
+    installCommand,
+  );
 }
 
 function injectCodexReasoningEffortFlag(

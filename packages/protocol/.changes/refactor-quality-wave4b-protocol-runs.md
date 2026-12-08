@@ -1,1 +1,0 @@
-- refactor(protocol): decompose `contracts/runs.ts` into cohesive domain contract modules under `contracts/runs/` while preserving 100% of public exports from `@farmslot/protocol` and `@farmslot/protocol/contracts/runs`.

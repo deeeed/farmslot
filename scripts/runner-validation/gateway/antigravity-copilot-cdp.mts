@@ -542,8 +542,9 @@ try {
       if (attempt === 2) throw err;
     }
   }
-
-  // Wait for model catalog buttons with display names to appear
+  await page.evaluate(
+    `(() => { const t = ${findInShadow('[data-testid=dispatch-advanced-toggle]')}; if (t?.getAttribute('aria-expanded') === 'false') t.click(); })()`,
+  );
   const modelButtonSelector = `[data-testid="review-dispatch-model-${nonDefaultModel}"]`;
   await page.waitForSelector(modelButtonSelector, { timeoutMs: 30_000 });
   const modelButtonText = await page.evaluate<string>(
@@ -554,7 +555,6 @@ try {
     `Expected model picker display name "${expectedLabel}", got "${modelButtonText}"`,
   );
   await clickStable(modelButtonSelector);
-
   // Verify unsupported controls are disabled/absent in Dispatch Wizard
   const dispatchControlState = await page.evaluate<{
     summary: string;
@@ -574,7 +574,7 @@ try {
       effortAllDisabledOrAbsent: effortButtons.every((b) => b.disabled),
     };
   })()`);
-  assert(dispatchControlState.summary.includes('antigravity'));
+  assert(dispatchControlState.summary.toLowerCase().includes('antigravity'));
   assert(dispatchControlState.summary.includes(nonDefaultModel));
   assert.equal(
     dispatchControlState.tmuxDisabled,

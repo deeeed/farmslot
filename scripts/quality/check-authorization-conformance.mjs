@@ -195,6 +195,8 @@ const nativeOwnerMethods = new Set([
   'native.session.respond',
   'native.session.interrupt',
   'native.session.cancel',
+  'native.session.editQueued',
+  'native.session.steerAllQueued',
   'native.session.close',
   'native.session.workspace.list',
   'native.session.workspace.read',
@@ -261,11 +263,9 @@ if (write) {
     process.exit(1);
   }
 }
-
 console.log(
   `Authorization conformance guard passed (${classifications.length} routed/registry methods; ${normalizedEntries.length} operator methods).`,
 );
-
 function registryMethods() {
   const source = readFileSync(registryPath, 'utf8');
   const file = ts.createSourceFile(registryPath, source, ts.ScriptTarget.Latest, true);

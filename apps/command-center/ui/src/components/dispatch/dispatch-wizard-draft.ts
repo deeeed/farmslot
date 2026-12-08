@@ -2,6 +2,7 @@ import type {
   DevInteractiveProfile,
   FlowType,
   PoolConfig,
+  ProjectConfig,
   TaskTemplateSelection,
   WorkerTemplateOption,
 } from '@farmslot/protocol';
@@ -12,6 +13,7 @@ import {
   resolveQaProfileId,
   selectedTemplateMode as sharedSelectedTemplateMode,
   selectQaProfile,
+  workspacePolicyMachines,
 } from '@farmslot/protocol';
 
 import type { EffortLevel } from '../../utils/runner-options.js';
@@ -182,4 +184,98 @@ export function parseQaInputOverrides(
   if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs))
     throw new Error('QA inputs must be a JSON object');
   return inputs as Record<string, import('@farmslot/protocol').QaInput>;
+}
+
+export function availableReviewMachines(input: {
+  pools: ReadonlyArray<PoolConfig>;
+  project: string;
+  machineFilters: ReadonlyArray<string>;
+}): string[] {
+  return [
+    ...new Set(
+      input.pools
+        .filter(
+          (pool) =>
+            pool.reviewWorkspaces &&
+            (pool.project === input.project ||
+              pool.slots.some((slot) => slot.project === input.project)) &&
+            (!input.machineFilters.length || input.machineFilters.includes(pool.machine)),
+        )
+        .map((pool) => pool.machine),
+    ),
+  ];
+}
+
+export function resolveReviewWorkspaceMachine(input: {
+  reviewMachine: string;
+  project: string;
+  projectConfigs: ReadonlyArray<ProjectConfig>;
+  machineFilters: ReadonlyArray<string>;
+  reviewMachines: ReadonlyArray<string>;
+}): string {
+  if (input.reviewMachine.trim()) return input.reviewMachine.trim();
+  if (input.machineFilters.length === 1) return input.machineFilters[0];
+  const configured = input.projectConfigs.find((project) => project.name === input.project)
+    ?.workflowDefaults?.['review-pr']?.execution;
+  const policy =
+    configured && 'workspacePolicy' in configured ? configured.workspacePolicy : undefined;
+  if (
+    policy?.kind === 'exact' &&
+    (!input.machineFilters.length || input.machineFilters.includes(policy.machine))
+  ) {
+    return policy.machine;
+  }
+  if (policy && !input.machineFilters.length) return '';
+  return (
+    (policy?.kind === 'pool'
+      ? input.reviewMachines.find((machine) =>
+          (workspacePolicyMachines(policy) ?? input.reviewMachines).includes(machine),
+        )
+      : undefined) ??
+    input.reviewMachines[0] ??
+    ''
+  );
+}
+
+export function resolveWorkflowSelectionError(input: {
+  flowType: FlowType | null;
+  configurationError: string;
+  machineFilters: ReadonlyArray<string>;
+  workspaceMachine: string;
+  validateQa: () => void;
+}): string | null {
+  if (input.flowType === 'qa') {
+    try {
+      input.validateQa();
+      return null;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+  if (input.configurationError) return input.configurationError;
+  if (input.flowType !== 'review-pr') return null;
+  if (input.machineFilters.length > 1 && !input.workspaceMachine)
+    return 'Choose a review machine from the active machine filter.';
+  if (
+    input.machineFilters.length &&
+    input.workspaceMachine &&
+    !input.machineFilters.includes(input.workspaceMachine)
+  )
+    return 'Review machine is outside the active machine filter.';
+  return null;
+}
+
+/** Resolved QA preset shown beside static review rounds; runtime QA is a separate flow. */
+export function effectiveQaPresetTitle(
+  projectConfigs: ReadonlyArray<ProjectConfig>,
+  projectName: string,
+  qaProfileId: string,
+): string | null | undefined {
+  const project = projectConfigs.find((entry) => entry.name === projectName);
+  if (!project) return undefined;
+  const config = project.qa;
+  if (!config?.profiles.length) return null;
+  const selection = qaDispatchReview(config, qaProfileId, project.workflowDefaults);
+  const preset = config.profiles.find((profile) => profile.id === selection.qaProfileId);
+  return preset?.title ?? 'Choose a QA profile';
 }

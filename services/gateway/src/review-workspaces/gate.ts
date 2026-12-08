@@ -2,21 +2,163 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   isTerminalRunStatus,
+  type ProjectConfig,
   type ReviewGatePayload,
   reviewPublicationPolicyForRun,
   type Run,
+  type RunDecision,
 } from '@farmslot/protocol';
 
 import { loadProjectConfig } from '../fleet/state.js';
-import { captureDirectReviewPublication } from '../review-publication/direct.js';
+import {
+  assertDirectPublicationAuthorized,
+  captureDirectReviewPublication,
+  MISSING_OWNED_PR_TEAM_MESSAGE,
+} from '../review-publication/direct.js';
 import { selectedReviewResult } from '../review-publication/selection.js';
 import { findLatestResolvedDecision } from '../run-engine/decision-replay.js';
 import { createEngineDecision } from '../run-engine/engine-decisions.js';
 import { supersedeStaleHumanGateDecisions } from '../run-engine/gate-policy.js';
 import { readReviewWorkspaceWorker } from '../runners/native/review-workspace.js';
 import { getRun, persistRunNow, updateRun } from '../runs/store.js';
+import { readCredentialStoreSnapshot } from '../security/credential-store.js';
+import { isGenerationZeroPrincipal } from '../security/native-node.js';
+import { configuredLocalNativeOwner } from '../security/native-owner.js';
+import {
+  type PrincipalOwner,
+  runWithPrincipalOwner,
+  samePrincipalOwner,
+} from '../security/work-originator.js';
 
 import { readReviewWorkspaceCompletion } from './task.js';
+
+function policyOwnerForRun(run: Run): PrincipalOwner | undefined {
+  return (
+    run.reviewPublication?.gate?.publication ?? run.prWork?.review ?? run.reviewPublication?.direct
+  );
+}
+
+function decisionApproverOwner(decision: RunDecision): PrincipalOwner | undefined {
+  if (!decision.resolvedByPrincipalId) return undefined;
+  return {
+    ownerId: decision.resolvedByPrincipalId,
+    ...(decision.resolvedByPrincipalGeneration
+      ? { ownerGeneration: decision.resolvedByPrincipalGeneration }
+      : {}),
+  };
+}
+
+function isServiceNativeOwnerFallbackEligible(
+  nativeOwnerId: string | undefined,
+  approver: PrincipalOwner,
+): nativeOwnerId is string {
+  if (!nativeOwnerId || nativeOwnerId === approver.ownerId) return false;
+  const configured = configuredLocalNativeOwner();
+  if (!configured || nativeOwnerId !== configured) return false;
+  const principals = readCredentialStoreSnapshot().principals;
+  return (
+    isGenerationZeroPrincipal(principals, nativeOwnerId) &&
+    principals.some(
+      (principal) => principal.id === nativeOwnerId && principal.subject.type === 'service',
+    )
+  );
+}
+
+function captureDirectPublicationForOwner(
+  run: Run,
+  projectConfig: ProjectConfig | null,
+  action: 'post' | 'dismiss',
+  owner: PrincipalOwner,
+  policy: ReturnType<typeof reviewPublicationPolicyForRun>,
+  policyOwner: PrincipalOwner | undefined,
+) {
+  const reuseTeamId =
+    action === 'post' && policy?.teamId && policyOwner && samePrincipalOwner(policyOwner, owner)
+      ? policy.teamId
+      : undefined;
+  return runWithPrincipalOwner(owner, () =>
+    captureDirectReviewPublication(
+      {
+        flowType: 'review-pr',
+        project: run.project,
+        ticketOrPr: run.ticketOrPr,
+        publishReview: action === 'post',
+        ...(reuseTeamId ? { reviewTeamId: reuseTeamId } : {}),
+      },
+      projectConfig,
+      owner.ownerId,
+    ),
+  );
+}
+
+function captureGateReviewPublication(
+  run: Run,
+  decision: RunDecision,
+  action: 'post' | 'dismiss',
+  projectConfig: ProjectConfig | null,
+) {
+  const policy = reviewPublicationPolicyForRun(run);
+  const policyOwner = policyOwnerForRun(run);
+  const approver = decisionApproverOwner(decision);
+  const nativeOwner = run.nativeOwnerPrincipalId
+    ? { ownerId: run.nativeOwnerPrincipalId }
+    : undefined;
+  if (!approver) {
+    if (!nativeOwner) throw new Error('Review publication needs an authorized account');
+    return captureDirectPublicationForOwner(
+      run,
+      projectConfig,
+      action,
+      nativeOwner,
+      policy,
+      policyOwner,
+    );
+  }
+  if (action === 'dismiss') {
+    return captureDirectPublicationForOwner(
+      run,
+      projectConfig,
+      action,
+      approver,
+      policy,
+      policyOwner,
+    );
+  }
+  try {
+    return captureDirectPublicationForOwner(
+      run,
+      projectConfig,
+      action,
+      approver,
+      policy,
+      policyOwner,
+    );
+  } catch (approverError) {
+    // Only fall back to a distinct generation-0 configured service native owner (e.g. a shared
+    // automation principal) when the approving principal is still authorized and simply owns no
+    // PR team for this repository. Never cross-use another human principal's PR team (FSR-12).
+    if (
+      !(approverError instanceof Error) ||
+      approverError.message !== MISSING_OWNED_PR_TEAM_MESSAGE ||
+      !isServiceNativeOwnerFallbackEligible(run.nativeOwnerPrincipalId, approver)
+    ) {
+      throw approverError;
+    }
+    runWithPrincipalOwner(approver, () => assertDirectPublicationAuthorized(approver.ownerId));
+    try {
+      return captureDirectPublicationForOwner(
+        run,
+        projectConfig,
+        action,
+        nativeOwner!,
+        policy,
+        policyOwner,
+      );
+    } catch {
+      throw approverError;
+    }
+  }
+}
 
 export function waitingAtReviewGate(run: Run): boolean {
   return run.decisions.some(
@@ -38,7 +180,6 @@ export async function holdWorkspaceReview(runId: string) {
       throw new Error('Review result is unavailable');
     const result = run.reviewResult;
     const subject = run.reviewWorkspaceSubject;
-    const policy = reviewPublicationPolicyForRun(run);
     const payload: ReviewGatePayload = {
       kind: 'review',
       repo: subject.repository,
@@ -115,16 +256,11 @@ export async function holdWorkspaceReview(runId: string) {
         }
       }
       if (action === 'post') selectedReviewResult(acceptedRun);
-      const selected = captureDirectReviewPublication(
-        {
-          flowType: 'review-pr',
-          project: run.project,
-          ticketOrPr: run.ticketOrPr,
-          publishReview: action === 'post',
-          ...(action === 'post' && policy?.teamId ? { reviewTeamId: policy.teamId } : {}),
-        },
+      const selected = captureGateReviewPublication(
+        run,
+        decision,
+        action as 'post' | 'dismiss',
         await loadProjectConfig(run.project),
-        run.nativeOwnerPrincipalId!,
       );
       if (!selected || (action === 'post' && !selected.policy.enabled))
         throw new Error('Review publication needs an authorized account');

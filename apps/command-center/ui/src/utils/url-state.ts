@@ -1,6 +1,9 @@
 import { viewStateParams, viewTextField } from '@farmslot/protocol';
 
-import { inheritSidebarViewState } from './sidebar-view-state.js';
+import {
+  type InheritShellViewStateOptions,
+  inheritSidebarViewState,
+} from './sidebar-view-state.js';
 
 export interface HashRouteState {
   route: string;
@@ -40,9 +43,13 @@ export function buildHash(route: string, params: URLSearchParams = new URLSearch
   return `#${route}${query ? `?${query}` : ''}`;
 }
 
-export function navigationHash(destination: string, currentHash = location.hash): string {
+export function navigationHash(
+  destination: string,
+  currentHash = location.hash,
+  options?: InheritShellViewStateOptions,
+): string {
   const { route, params } = parseHashRoute(destination);
-  return buildHash(route, inheritSidebarViewState(params, hashParams(currentHash)));
+  return buildHash(route, inheritSidebarViewState(params, hashParams(currentHash), options));
 }
 
 export interface NavigationLinkState {
@@ -55,6 +62,7 @@ export function prepareNavigationLink(
   href: string | null,
   previous: NavigationLinkState | undefined,
   currentUrl = location.href,
+  destinationHashOverride?: string,
 ): NavigationLinkState | null {
   if (!href) return null;
   const sourceHref = previous?.appliedHref === href ? previous.sourceHref : href;
@@ -67,7 +75,7 @@ export function prepareNavigationLink(
     !target.hash
   )
     return null;
-  target.hash = navigationHash(target.hash, current.hash);
+  target.hash = navigationHash(destinationHashOverride ?? target.hash, current.hash);
   return { sourceHref, appliedHref: target.href };
 }
 
@@ -76,8 +84,9 @@ export function navigateHash(
   destination: string,
   mode: 'assign' | 'push' | 'replace' | 'replace-route' = 'assign',
   state: unknown = null,
+  options?: InheritShellViewStateOptions,
 ): void {
-  const next = navigationHash(destination);
+  const next = navigationHash(destination, location.hash, options);
   if (next === location.hash) return;
   if (mode === 'assign') {
     location.hash = next;

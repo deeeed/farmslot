@@ -1,5 +1,4 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,6 +10,11 @@ import { assertNotPendingFlowArtifact } from '../core/artifact-destination.js';
 import { type AssertionNode, parseAssertionNode } from '../core/assertions.js';
 import { assertRecipeActive, recipeAbortError, RecipeExecutionError } from '../core/failure.js';
 import {
+  fileExistsWithinRoot,
+  locateAbsolutePathInRoots,
+  locateReadableFile,
+} from '../core/file-roots.js';
+import {
   asNumber,
   asOptionalString,
   asString,
@@ -18,12 +22,7 @@ import {
   isRecord,
   normalizeRelativePath,
 } from '../core/json.js';
-import {
-  copyFileWithinRoots,
-  isPathWithin,
-  readFileWithinRoot,
-  statFileWithinRoot,
-} from '../core/path.js';
+import { copyFileWithinRoots, readFileWithinRoot, statFileWithinRoot } from '../core/path.js';
 import type { ActionExecutionContext, ActionHandler } from '../core/types.js';
 
 export { recipeExecutionSignal, withRecipeExecutionSignal } from '../core/execution-signal.js';
@@ -102,9 +101,10 @@ function defineAssertFileAdapter(): ActionHandler {
     action: 'assert_file',
     async execute(node, context) {
       const filePath = asString(node.path, 'assert_file.path');
-      const stats = await statFileWithinRoot(context.projectRoot, filePath);
+      const target = await locateReadableFile(filePath, context, 'assert_file');
+      const stats = await statFileWithinRoot(target.root, target.path);
       if (node.contains != null) {
-        const content = (await readFileWithinRoot(context.projectRoot, filePath)).toString('utf-8');
+        const content = (await readFileWithinRoot(target.root, target.path)).toString('utf-8');
         const expected = asString(node.contains, 'assert_file.contains');
         const observation = {
           path: filePath,
@@ -131,7 +131,8 @@ function defineAssertJsonAdapter(): ActionHandler {
     action: 'assert_json',
     async execute(node, context) {
       const filePath = asString(node.path, 'assert_json.path');
-      const content = (await readFileWithinRoot(context.projectRoot, filePath)).toString('utf-8');
+      const target = await locateReadableFile(filePath, context, 'assert_json');
+      const content = (await readFileWithinRoot(target.root, target.path)).toString('utf-8');
       const document: unknown = JSON.parse(content);
       const assertion = parseAssertionNode(node.assert, 'assert_json.assert');
       assertAssertion(document, assertion, `JSON ${filePath}`);
@@ -330,7 +331,9 @@ async function resolveArtifactEntry(
 ): Promise<RecipeArtifactManifestEntry> {
   const raw = isRecord(value) ? value.path : value;
   const absolute = typeof raw === 'string' && path.isAbsolute(raw);
-  const located = absolute ? await locateAbsoluteArtifact(raw, context) : undefined;
+  const located = absolute
+    ? await locateAbsolutePathInRoots(raw, context, 'index_artifacts')
+    : undefined;
   const entry = parseArtifactEntry(
     located ? (isRecord(value) ? { ...value, path: located.path } : located.path) : value,
     context.nodeId,
@@ -347,36 +350,6 @@ async function resolveArtifactEntry(
     );
   }
   return entry;
-}
-
-async function locateAbsoluteArtifact(
-  candidate: string,
-  context: ActionExecutionContext,
-): Promise<{ root: 'artifacts' | 'project'; path: string }> {
-  const real = await realpath(candidate);
-  // The attempt directory may sit inside the project; the more specific root wins.
-  for (const [root, directory] of [
-    ['artifacts', context.artifactsDir],
-    ['project', context.projectRoot],
-  ] as const) {
-    const rootReal = await realpath(directory);
-    if (isPathWithin(rootReal, real) && real !== rootReal)
-      return { root, path: path.relative(rootReal, real) };
-  }
-  throw new Error(
-    `index_artifacts path ${candidate} is outside the project root and RECIPE_ARTIFACTS_DIR.`,
-  );
-}
-
-async function fileExistsWithinRoot(root: string, relativePath: string): Promise<boolean> {
-  try {
-    await statFileWithinRoot(root, relativePath);
-    return true;
-  } catch (error) {
-    // Only absence selects the other root; escapes and unreadable files still fail the node.
-    if (isRecord(error) && error.code === 'ENOENT') return false;
-    throw error;
-  }
 }
 
 function parseArtifactEntry(value: unknown, nodeId: string): RecipeArtifactManifestEntry {

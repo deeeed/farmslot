@@ -18,27 +18,23 @@ import type {
 import { isHeldForResultDecision } from '@farmslot/protocol';
 import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
-import '../queue/dispatch-queue-panel.js';
 import '../shared/execution-template-picker.js';
 import '../shared/hydrating-placeholder.js';
 
 import type { EffortLevel } from '../../utils/runner-options.js';
 
 import {
-  renderComparisonFlowPanel,
-  renderComparisonModeIndicator,
+  renderActiveComparisonBanner,
   renderProfileFitBanner,
   renderReplayEntryPoint,
-  renderVariantInput,
 } from './dispatch-wizard-banners-renderer.js';
-import { renderDispatchCandidateSelection } from './dispatch-wizard-candidates-renderer.js';
+import { renderDispatchContextRail } from './dispatch-wizard-context-rail-renderer.js';
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
 import { renderDispatchHelp } from './dispatch-wizard-help.js';
-import { renderDispatchPressurePanel } from './dispatch-wizard-pressure-renderer.js';
 import { renderDispatchWizardPrimaryControls } from './dispatch-wizard-primary-controls-renderer.js';
 import { renderPublicationReviewConfig } from './dispatch-wizard-publication-review-renderer.js';
 
-interface DispatchWizardViewContext {
+export interface DispatchWizardViewContext {
   discoverModels?: boolean;
   transport: 'tmux' | 'native';
   terminalWorkerAvailable?: boolean;
@@ -46,6 +42,14 @@ interface DispatchWizardViewContext {
   nativeCatalogError: string;
   nativeProfileControl: unknown;
   setTransport: (transport: 'tmux' | 'native') => void;
+  transportFallbackNotice?: string;
+  transportPreferenceHint?: string;
+  advancedExpanded: boolean;
+  hasCustomOptions: boolean;
+  toggleAdvanced: () => void;
+  summaryParts: readonly string[];
+  projectFilter: string;
+  setProjectFilter: (value: string) => void;
   hydrating: boolean;
   bootstrapFailed: boolean;
   connectionStale: boolean;
@@ -57,10 +61,12 @@ interface DispatchWizardViewContext {
   flowType: FlowType | null;
   autoProject: string;
   project: string;
+  reviewMachine: string;
   selectedSlotOverride: string;
   explicitSlot: boolean;
   allowAutomaticSlot: boolean;
   selectedSlotPlatform: string;
+  allProjectSlots: readonly SlotStatus[];
   projectApps: readonly string[];
   selectedDispatchApp: string | undefined;
   templateOptions: readonly WorkerTemplateOption[];
@@ -84,6 +90,7 @@ interface DispatchWizardViewContext {
   comparisonLane: boolean;
   comparisonFamilyId: string;
   comparisonParentRunId: string;
+  comparisonBaselineLabel: string;
   variantPreview: string;
   comparisonBranchHint: string | null;
   comparisonFlow: boolean;
@@ -132,7 +139,6 @@ interface DispatchWizardViewContext {
   setDevInteractiveProfile: (profile: DevInteractiveProfile) => void;
   openEvals: () => void;
   enterComparisonFlow: () => void;
-  enterNormalFlow: () => void;
   openComparisonPicker: () => void;
   onSelectBaselineRun: (run: RunListRow) => void;
   setComparePickerOpen: (open: boolean) => void;
@@ -167,22 +173,85 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
   if (ctx.hydrating && ctx.availableProjects.length === 0) {
     return html`<farm-hydrating message="Loading dispatch options…"></farm-hydrating>`;
   }
-  const comparisonBaselineSelected = Boolean(ctx.comparisonParentRunId);
-  const showDispatchForm = !ctx.comparisonFlow || comparisonBaselineSelected;
+  const rehydrating = ctx.hydrating || ctx.bootstrapFailed || ctx.connectionStale;
+  return html`
+    ${renderDispatchHeader(ctx)} ${renderRehydratingBanner(ctx)}
+    <div class="body ${rehydrating ? 'rehydrating' : ''}">
+      <div class="dispatch-layout" data-testid="dispatch-layout">
+        ${renderDispatchMainColumn(ctx)}
+        ${renderDispatchContextRail({
+          flowType: ctx.flowType,
+          project: ctx.project,
+          runner: ctx.runner,
+          transport: ctx.transport,
+          reviewMachine: ctx.reviewMachine,
+          selectedSlotOverride: ctx.selectedSlotOverride,
+          allowAutomaticSlot: ctx.allowAutomaticSlot,
+          loadingCandidates: ctx.loadingCandidates,
+          candidateRefreshFailed: ctx.candidateRefreshFailed,
+          candidates: ctx.candidates,
+          dispatchableCandidates: ctx.dispatchableCandidates,
+          allProjectSlots: ctx.allProjectSlots,
+          nudgeIntents: ctx.nudgeIntents,
+          nudgeIntentVersion: ctx.nudgeIntentVersion,
+          sameTaskSlot: ctx.sameTaskSlot,
+          candidateDispatchable: ctx.candidateDispatchable,
+          pressureOverrideAvailable: ctx.pressureOverrideAvailable,
+          slotSummaryLabel: ctx.slotSummaryLabel,
+          selectSlot: ctx.selectSlot,
+          refreshSlots: ctx.refreshSlots,
+          setNudgeIntent: ctx.setNudgeIntent,
+          beginPressureOverride: ctx.beginPressureOverride,
+          selectedPressureDecision: ctx.selectedPressureDecision,
+          pressureOverrideConfirmed: ctx.pressureOverrideConfirmed,
+          pressureOverrideReason: ctx.pressureOverrideReason,
+          setPressureOverrideConfirmed: ctx.setPressureOverrideConfirmed,
+          setPressureOverrideReason: ctx.setPressureOverrideReason,
+          refreshPressureDecision: ctx.refreshPressureDecision,
+          queueItems: ctx.queueItems,
+        })}
+      </div>
+    </div>
+  `;
+}
+
+function renderDispatchHeader(ctx: DispatchWizardViewContext) {
+  const comparing = ctx.comparisonFlow || ctx.comparisonLane;
   return html`
     <div class="header">
       <span class="header-title">Dispatch</span>
+      <div class="header-actions">
+        <button
+          type="button"
+          class="header-btn ${comparing ? 'active' : ''}"
+          data-testid="dispatch-compare-toggle"
+          aria-pressed=${String(comparing)}
+          title="Run a second runner or model on the same ticket/branch side-by-side"
+          @click=${() => (comparing ? ctx.exitComparisonMode() : ctx.enterComparisonFlow())}
+        >
+          ${comparing ? 'Comparing against a run' : 'Compare against a run'}
+        </button>
+        ${renderDispatchHelp()}
+      </div>
     </div>
-    ${renderRehydratingBanner(ctx)}
-    <div
-      class="body ${ctx.hydrating || ctx.bootstrapFailed || ctx.connectionStale
-        ? 'rehydrating'
-        : ''}"
-    >
-      ${renderDispatchHelp()}
-      ${renderComparisonFlowPanel({
+  `;
+}
+
+function renderDispatchMainColumn(ctx: DispatchWizardViewContext) {
+  const comparisonBaselineSelected = Boolean(ctx.comparisonParentRunId || ctx.comparisonLane);
+  const showDispatchForm = !ctx.comparisonFlow || comparisonBaselineSelected;
+  return html`
+    <div class="dispatch-main" data-testid="dispatch-main">
+      ${renderActiveComparisonBanner({
         comparisonFlow: ctx.comparisonFlow,
-        comparisonBaselineSelected,
+        comparisonLane: ctx.comparisonLane,
+        familyId: ctx.comparisonFamilyId,
+        parentRunId: ctx.comparisonParentRunId,
+        baselineLabel: ctx.comparisonBaselineLabel,
+        variantPreview: ctx.variantPreview,
+        variantInput: ctx.variantInput,
+        variantCollision: ctx.variantCollision,
+        branchHint: ctx.comparisonBranchHint,
         pickerOpen: ctx.comparePickerOpen,
         pickerSearch: ctx.comparePickerSearch,
         pickerRuns: ctx.comparisonPickerRuns,
@@ -191,12 +260,12 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
         pickerError: ctx.comparisonPickerError,
         pickerSavedAge: ctx.comparisonPickerSavedAge,
         retryPicker: ctx.retryComparisonPicker,
-        enterComparisonFlow: ctx.enterComparisonFlow,
-        enterNormalFlow: ctx.enterNormalFlow,
         openComparisonPicker: ctx.openComparisonPicker,
         onSelectBaselineRun: ctx.onSelectBaselineRun,
         setPickerOpen: ctx.setComparePickerOpen,
         setPickerSearch: ctx.setComparePickerSearch,
+        exitComparisonMode: ctx.exitComparisonMode,
+        setVariantInput: ctx.setVariantInput,
       })}
       ${showDispatchForm
         ? html`
@@ -208,6 +277,14 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
               nativeCatalogError: ctx.nativeCatalogError,
               nativeProfileControl: ctx.nativeProfileControl,
               setTransport: ctx.setTransport,
+              transportFallbackNotice: ctx.transportFallbackNotice,
+              transportPreferenceHint: ctx.transportPreferenceHint,
+              advancedExpanded: ctx.advancedExpanded,
+              hasCustomOptions: ctx.hasCustomOptions,
+              toggleAdvanced: ctx.toggleAdvanced,
+              summaryParts: ctx.summaryParts,
+              projectFilter: ctx.projectFilter,
+              setProjectFilter: ctx.setProjectFilter,
               ticketId: ctx.ticketId,
               matchingProject: ctx.matchingProject,
               issueType: ctx.issueType,
@@ -218,27 +295,27 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
               project: ctx.project,
               projectApps: ctx.projectApps,
               selectedDispatchApp: ctx.selectedDispatchApp,
-              interstitialContent: html`
-                ${renderReplayEntryPoint({ flowType: ctx.flowType, openEvals: ctx.openEvals })}
-                ${renderComparisonModeIndicator({
-                  comparisonLane: ctx.comparisonLane,
-                  familyId: ctx.comparisonFamilyId,
-                  parentRunId: ctx.comparisonParentRunId,
-                  variantPreview: ctx.variantPreview,
-                  branchHint: ctx.comparisonBranchHint,
-                  exitComparisonMode: ctx.exitComparisonMode,
-                })}
-                ${renderProfileFitBanner({
-                  profileFit: ctx.profileFitSuggestion,
-                  prepareProfile: ctx.prepareProfile,
-                  explicitSlot: ctx.explicitSlot,
-                  applySuggestedPrepareProfile: ctx.applySuggestedPrepareProfile,
-                })}
-              `,
+              interstitialContent: renderProfileFitBanner({
+                profileFit: ctx.profileFitSuggestion,
+                prepareProfile: ctx.prepareProfile,
+                explicitSlot: ctx.explicitSlot,
+                applySuggestedPrepareProfile: ctx.applySuggestedPrepareProfile,
+              }),
               taskTemplateSelector:
                 ctx.flowType === 'review-pr' || ctx.flowType === 'qa'
                   ? nothing
                   : renderTaskTemplateSelector(ctx),
+              recipeCompatibilityControl: ctx.recipeCompatibilityControl,
+              publicationReviewControl: renderPublicationReviewConfig({
+                enabled: ctx.publicationReviewsEnabled,
+                viewModel: ctx.reviewPicker,
+                qaPreset: ctx.publicationReviewQaPreset,
+                changed: ctx.reviewsChanged,
+              }),
+              replayEntryPoint: renderReplayEntryPoint({
+                flowType: ctx.flowType,
+                openEvals: ctx.openEvals,
+              }),
               executionPicker: ctx.executionPicker,
               harnessProfiles: ctx.harnessProfiles,
               executionChanged: ctx.executionChanged,
@@ -254,61 +331,12 @@ export function renderDispatchWizardView(ctx: DispatchWizardViewContext) {
               selectFlowType: ctx.selectFlowType,
               selectProject: ctx.selectProject,
               setApp: ctx.setApp,
-
               setPrepareOptions: ctx.setPrepareOptions,
               setDevInteractiveProfile: ctx.setDevInteractiveProfile,
             })}
-            ${renderVariantInput({
-              comparisonLane: ctx.comparisonLane,
-              variantCollision: ctx.variantCollision,
-              variantInput: ctx.variantInput,
-              setVariantInput: ctx.setVariantInput,
-            })}
-            ${ctx.recipeCompatibilityControl ?? nothing}
-            ${renderPublicationReviewConfig({
-              enabled: ctx.publicationReviewsEnabled,
-              viewModel: ctx.reviewPicker,
-              qaPreset: ctx.publicationReviewQaPreset,
-              changed: ctx.reviewsChanged,
-            })}
-            ${ctx.flowType === 'review-pr'
-              ? nothing
-              : renderDispatchCandidateSelection({
-                  project: ctx.project,
-                  slotOverride: ctx.selectedSlotOverride,
-                  loadingCandidates: ctx.loadingCandidates,
-                  candidateRefreshFailed: ctx.candidateRefreshFailed,
-                  candidates: ctx.candidates,
-                  dispatchableCandidates: ctx.dispatchableCandidates,
-                  nudgeIntents: ctx.nudgeIntents,
-                  nudgeIntentVersion: ctx.nudgeIntentVersion,
-                  sameTaskSlot: ctx.sameTaskSlot,
-                  candidateDispatchable: ctx.candidateDispatchable,
-                  pressureOverrideAvailable: ctx.pressureOverrideAvailable,
-                  slotSummaryLabel: ctx.slotSummaryLabel,
-                  selectSlot: ctx.selectSlot,
-                  allowAutomaticSlot: ctx.allowAutomaticSlot,
-                  refreshSlots: ctx.refreshSlots,
-                  setNudgeIntent: ctx.setNudgeIntent,
-                  beginPressureOverride: ctx.beginPressureOverride,
-                })}
-            ${ctx.flowType === 'review-pr'
-              ? nothing
-              : renderDispatchPressurePanel({
-                  decision: ctx.selectedPressureDecision,
-                  overrideConfirmed: ctx.pressureOverrideConfirmed,
-                  overrideReason: ctx.pressureOverrideReason,
-                  setOverrideConfirmed: ctx.setPressureOverrideConfirmed,
-                  setOverrideReason: ctx.setPressureOverrideReason,
-                  refreshDecision: ctx.refreshPressureDecision,
-                })}
             ${renderActionFooter(ctx)}
           `
         : nothing}
-      <dispatch-queue-panel
-        .items=${ctx.queueItems}
-        .panelTitle=${'Dispatch Queue'}
-      ></dispatch-queue-panel>
     </div>
   `;
 }
@@ -385,6 +413,7 @@ function renderTaskTemplateSelector(ctx: DispatchWizardViewContext) {
         ${ctx.templateOptions.map(
           (option) => html`
             <button
+              type="button"
               class="pill ${ctx.selectedTaskTemplateFileName === option.fileName ? 'selected' : ''}"
               title=${option.fileName}
               aria-disabled=${ctx.templateOptionsLoading}
@@ -405,8 +434,9 @@ function renderTaskTemplateSelector(ctx: DispatchWizardViewContext) {
 
 function renderActionFooter(ctx: DispatchWizardViewContext) {
   return html`
-    <div class="actions">
+    <div class="actions actions--sticky" data-testid="dispatch-actions">
       <button
+        type="button"
         class="btn primary"
         data-testid="dispatch-submit"
         ?disabled=${ctx.dispatchBlocked()}
@@ -416,6 +446,7 @@ function renderActionFooter(ctx: DispatchWizardViewContext) {
         ${ctx.dispatching ? 'Dispatching...' : 'Dispatch'}
       </button>
       <button
+        type="button"
         class="btn"
         data-testid="dispatch-queue"
         ?disabled=${ctx.queueBlocked()}

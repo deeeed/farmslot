@@ -1,1 +1,0 @@
-- Automatically show a delta-aware What's New modal after Companion OTA updates using bundle-embedded `.changes/*.md` notes (suppressing silent hotfixes with no new items), and add a What's New button in Settings → OTA Updates to view current OTA and native release notes anytime.

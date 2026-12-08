@@ -1,1 +1,0 @@
-- Resolve `adb` across `PATH`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard macOS/Linux/Windows Android SDK `platform-tools` directories, and Homebrew/local bin directories in `gateway.doctor` so launchd/systemd gateways detect connected Android devices even when `PATH` omits Android SDK `platform-tools`, and surface actionable SDK/PATH hints when `adb` is unavailable.

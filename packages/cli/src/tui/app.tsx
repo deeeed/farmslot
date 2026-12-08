@@ -327,7 +327,7 @@ export function App({
     if (surface === 'fleet' && key.return && fleetVm) {
       const row = fleetVm.rows[cursor];
       if (!row) return;
-      setNotice(`looking up native chat for ${row.slot}…`);
+      setNotice(`looking up Chat for ${row.slot}…`);
       void (async () => {
         const loaded = await refreshNativeSessions();
         if (!loaded) return;
@@ -337,7 +337,7 @@ export function App({
             loaded.slotBySessionKey.get(`${s.executionNodeId}:${s.id}`) === row.slot,
         );
         if (matching.length === 0) {
-          setNotice(`no active native chat session on slot ${row.slot}`);
+          setNotice(`no active Chat session on slot ${row.slot}`);
           return;
         }
         setNotice('');
@@ -796,7 +796,7 @@ export function App({
           </Text>
           {chatPickerEntries.length === 0 ? (
             <Text dimColor>
-              no native sessions found (press `n` to create one or `farmslot chat new --name lead`)
+              no Farmslot Chat sessions (press `n` to create or `farmslot chat new --name lead`)
             </Text>
           ) : (
             (() => {

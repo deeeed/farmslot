@@ -47,6 +47,7 @@ import { isLocal } from '../core/locality.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { observedProjectSourceContext } from '../sources/runtime.js';
 
+import { inspectKnowledgeDestinationMaturity } from './knowledge-destination-maturity.js';
 import {
   loadPoolConfigs,
   observedProjectPackRoot,
@@ -152,46 +153,6 @@ function hasDeclaredRecipeExampleVar(vars: unknown): boolean {
   return Object.entries(vars).some(
     ([key, value]) => /^recipe_example/i.test(key) && hasNonEmptyString(value),
   );
-}
-
-/** Strip embedded URL credentials (e.g. `https://user:token@host/org/repo`) before exposing or caching. */
-function sanitizeRepoIdentity(repo: string): string {
-  const trimmed = repo.trim();
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      parsed.username = '';
-      parsed.password = '';
-      return parsed.toString();
-    } catch {
-      return trimmed.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1');
-    }
-  }
-  return trimmed;
-}
-
-function isValidKnowledgeDestination(vars: unknown): {
-  configured: boolean;
-  malformed: boolean;
-  summary?: string;
-} {
-  if (
-    !isPlainRecord(vars) ||
-    !('knowledge_destination' in vars) ||
-    vars.knowledge_destination === undefined
-  ) {
-    return { configured: false, malformed: false };
-  }
-  const dest = vars.knowledge_destination;
-  if (!isPlainRecord(dest)) return { configured: false, malformed: true };
-  if (hasNonEmptyString(dest.repo) && hasNonEmptyString(dest.path)) {
-    return {
-      configured: true,
-      malformed: false,
-      summary: `${sanitizeRepoIdentity(dest.repo)}:${dest.path.trim()}`,
-    };
-  }
-  return { configured: false, malformed: true };
 }
 
 function validateHostedRecipeDeclaration(rawRecipe: unknown): { valid: boolean; error?: string } {
@@ -800,11 +761,15 @@ async function evaluateLearnings(
     missing.push(`# Learnings v1 missing in ${withoutLearnings.join(', ')}`);
   }
 
-  const knowledgeDest = isValidKnowledgeDestination(raw?.vars);
+  const knowledgeDest = inspectKnowledgeDestinationMaturity(raw);
   if (knowledgeDest.configured) {
-    present.push(`vars.knowledge_destination (${knowledgeDest.summary})`);
+    present.push(
+      knowledgeDest.presentLabel ?? `vars.knowledge_destination (${knowledgeDest.summary})`,
+    );
   } else if (knowledgeDest.malformed) {
-    missing.push('valid vars.knowledge_destination ({ repo, path })');
+    missing.push(
+      knowledgeDest.malformedLabel ?? 'valid vars.knowledge_destination ({ repo, path })',
+    );
   } else {
     missing.push('vars.knowledge_destination');
   }

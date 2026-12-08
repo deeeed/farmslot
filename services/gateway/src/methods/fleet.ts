@@ -56,6 +56,7 @@ import {
   isFleetCheckedAtStale,
   isFleetRefreshDue,
 } from '../fleet/freshness.js';
+import { manualReservationRefreshFields } from '../fleet/manual-reservation.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { activeSlotPhaseForRun, slotOwnershipFieldsForRun } from '../fleet/slot-ownership.js';
 import {
@@ -363,6 +364,7 @@ interface PreviousSlotStatus {
   repo_blocker?: string;
   repo_observed_at?: string;
   workspace_recovery?: unknown;
+  manual_reservation?: unknown;
   parked_work?: unknown;
   lifecycle?: string | null;
   phase?: string | null;
@@ -870,10 +872,7 @@ export function buildRefreshSlotRow(r: SlotCheckResult, prev: PreviousSlotStatus
     // Written by prepare, read from the slot runtime dir; a probe refresh knows
     // nothing about it and must not erase it.
     ...(prev.readiness !== undefined ? { readiness: prev.readiness } : {}),
-    // Teardown bookkeeping written next to the phase it describes. Dropping it
-    // while the phase survives strands the slot: without the token the
-    // teardown's own finalize CAS refuses, and without the stamp the
-    // reconciler cannot tell a dead release from a live one.
+    // Preserve teardown bookkeeping written next to the phase it describes.
     ...(phase === SLOT_PHASE_RELEASING
       ? {
           [SLOT_RELEASING_SINCE]: prev.releasing_since ?? null,
@@ -887,6 +886,7 @@ export function buildRefreshSlotRow(r: SlotCheckResult, prev: PreviousSlotStatus
     // The idle sweep's window for a run-less prepare scope: a refresh must not restart it.
     ...(prev.idle_prepare_scope ? { idle_prepare_scope: prev.idle_prepare_scope } : {}),
     ...(r.resources ? { resources: r.resources } : {}),
+    ...manualReservationRefreshFields(prev, r.mode),
   };
 }
 

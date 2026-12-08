@@ -66,7 +66,7 @@ export function useNativeFileController(
   const observation = useResourceQuery(query);
   const markdown = route ? isMarkdownPreviewFile(route.location.path) : false;
   const [view, setView] = useViewChoice(
-    viewChoiceField<'rendered' | 'raw'>('nativeFileMarkdown', 'rendered', ['rendered', 'raw']),
+    viewChoiceField<'rendered' | 'raw'>('nativeMarkdownView', 'rendered', ['rendered', 'raw']),
   );
   const [selectable, setSelectable] = useViewChoice(
     viewToggleField('panels', 'native-file-select', false),

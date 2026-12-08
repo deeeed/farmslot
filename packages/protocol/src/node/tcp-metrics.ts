@@ -21,7 +21,70 @@ const runCommand: TcpCommandRunner = (command, args) =>
   });
 
 export function formatTcpSnapshotDetail(tcp: NodeTcpSnapshot): string {
-  return `${tcp.total} connections (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT), ephemeral range ${tcp.ephemeralCapacity}; top owners: ${tcp.topProcesses.map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`).join(', ') || 'unavailable'}`;
+  const owners =
+    tcp.topProcesses
+      .map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`)
+      .join(', ') || 'unavailable';
+  if (tcp.pcbCount !== undefined) {
+    return `${tcp.total} kernel TCP PCBs (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT observed via lsof), ephemeral range ${tcp.ephemeralCapacity}; top owners: ${owners}`;
+  }
+  return `${tcp.total} connections (${tcp.established} ESTABLISHED + ${tcp.timeWait} TIME_WAIT), ephemeral range ${tcp.ephemeralCapacity}; top owners: ${owners}`;
+}
+
+function parseDarwinPcbCount(output: string): number | null {
+  const trimmed = output.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const count = Number(trimmed);
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
+function resolveDarwinFallbackTcpMetrics(
+  range: string,
+  lsofOutput: string,
+  pcbCountRaw: string | null,
+): NodeTcpMetrics {
+  const partial = parseDarwinLsofTcpMetrics(range, lsofOutput);
+  // Surface pressure alerts immediately if the current-user lsof subset already breaches thresholds.
+  if (partial.severity === 'warning' || partial.severity === 'critical') {
+    return partial;
+  }
+  const pcbCount = pcbCountRaw === null ? null : parseDarwinPcbCount(pcbCountRaw);
+  // net.inet.tcp.pcbcount counts all kernel TCP PCBs across all users and states (including
+  // TIME_WAIT), so max(lsof.total, pcbCount) is a sound upper bound with zero false greens.
+  if (pcbCount !== null) {
+    const total = Math.max(partial.total, pcbCount);
+    const severity =
+      total >= partial.criticalThreshold
+        ? 'critical'
+        : total >= partial.warningThreshold
+          ? 'warning'
+          : 'ok';
+    return {
+      ...partial,
+      total,
+      pcbCount,
+      severity,
+    };
+  }
+  const partialOwners =
+    partial.topProcesses
+      .map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`)
+      .join(', ') || 'unavailable';
+  return {
+    severity: 'unknown',
+    partial: true,
+    established: partial.established,
+    timeWait: partial.timeWait,
+    total: partial.total,
+    ephemeralFirst: partial.ephemeralFirst,
+    ephemeralLast: partial.ephemeralLast,
+    ephemeralCapacity: partial.ephemeralCapacity,
+    warningThreshold: partial.warningThreshold,
+    criticalThreshold: partial.criticalThreshold,
+    topProcesses: partial.topProcesses,
+    error: `Partial TCP census via lsof (${partial.total} observed: ${partial.established} ESTABLISHED + ${partial.timeWait} TIME_WAIT, ephemeral range ${partial.ephemeralCapacity}; partial top owners: ${partialOwners}); kernel TIME_WAIT table unavailable without elevated privileges`,
+    collectedAt: partial.collectedAt,
+  };
 }
 
 function parseEphemeralRange(range: string): [number, number] {
@@ -221,33 +284,14 @@ export function collectTcpMetrics(
             }
           }
         }
-        const lsofOutput = await runner('/usr/sbin/lsof', ['-nP', '-iTCP']);
-        const partial = parseDarwinLsofTcpMetrics(range, lsofOutput);
-        // Unprivileged lsof only sees open current-user descriptors (missing kernel TIME_WAIT and
-        // other users' sockets). Surface pressure alerts if the subset already breaches thresholds,
-        // otherwise stay unknown while preserving the partial observed counts and top owners.
-        if (partial.severity === 'warning' || partial.severity === 'critical') {
-          return partial;
-        }
-        const partialOwners =
-          partial.topProcesses
-            .map((owner) => `${owner.command} pid ${owner.pid}: ${owner.connections}`)
-            .join(', ') || 'unavailable';
-        return {
-          severity: 'unknown',
-          partial: true,
-          established: partial.established,
-          timeWait: partial.timeWait,
-          total: partial.total,
-          ephemeralFirst: partial.ephemeralFirst,
-          ephemeralLast: partial.ephemeralLast,
-          ephemeralCapacity: partial.ephemeralCapacity,
-          warningThreshold: partial.warningThreshold,
-          criticalThreshold: partial.criticalThreshold,
-          topProcesses: partial.topProcesses,
-          error: `Partial TCP census via lsof (${partial.total} observed: ${partial.established} ESTABLISHED + ${partial.timeWait} TIME_WAIT, ephemeral range ${partial.ephemeralCapacity}; partial top owners: ${partialOwners}); kernel TIME_WAIT table unavailable without elevated privileges`,
-          collectedAt: partial.collectedAt,
-        };
+        const [lsofOutput, pcbCountRaw] = await Promise.all([
+          runner('/usr/sbin/lsof', ['-nP', '-iTCP']),
+          runner('/usr/sbin/sysctl', ['-n', 'net.inet.tcp.pcbcount']).then(
+            (stdout) => stdout,
+            () => null,
+          ),
+        ]);
+        return resolveDarwinFallbackTcpMetrics(range, lsofOutput, pcbCountRaw);
       }
       const [range, sockets] = await Promise.all([
         runner('cat', ['/proc/sys/net/ipv4/ip_local_port_range']),

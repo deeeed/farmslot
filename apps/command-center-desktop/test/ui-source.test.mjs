@@ -52,7 +52,7 @@ test('profiles isolate identity and remember the source when falling back to bun
     assert.notEqual(validation[key], dev[key]);
   }
   assert.equal(validation.development, true);
-  for (const key of ['name', 'scheme', 'icon']) assert.notEqual(prod[key], dev[key]);
+  for (const key of ['name', 'scheme', 'icon', 'trayIcon']) assert.notEqual(prod[key], dev[key]);
   assert.throws(() => desktopProfile('invalid'));
   assert.equal(createPreferencesStore(directory).load().development.enabled, false);
   const store = createPreferencesStore(directory, true);

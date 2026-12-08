@@ -17,11 +17,12 @@ import {
 } from '../src/client-cache/native-history.js';
 import { createMemoryResourceStore } from '../src/client-cache/store.js';
 import type { ResourceCacheConnection } from '../src/client-cache/types.js';
-import type {
-  NativeConversationUpdate,
-  NativeSessionDeltaPayload,
-  NativeSessionReadResult,
-  NativeSessionSubscribeParams,
+import {
+  NATIVE_CONVERSATION_LIMITS,
+  type NativeConversationUpdate,
+  type NativeSessionDeltaPayload,
+  type NativeSessionReadResult,
+  type NativeSessionSubscribeParams,
 } from '../src/rpc/native-session.js';
 
 const target = { sessionId: 'session', executionNodeId: 'mini' };
@@ -190,6 +191,68 @@ test('bounded active text retains the prefix and exposes its original journal co
   snapshot = reduceNativeConversation(snapshot, reset);
   assert.equal(snapshot.events[0].text, 'durable prefix');
   assert.equal(snapshot.cursor, 30);
+});
+
+test('streaming text and thinking deltas evict older history before recording mid-message omissions', () => {
+  const maxBytes = NATIVE_CONVERSATION_LIMITS.projectionBytes;
+  const turnEvent = (
+    sequence: number,
+    commandId: string,
+    type: 'text.delta' | 'thinking.delta' | 'turn.completed',
+    text?: string,
+  ): Extract<NativeSessionDeltaPayload, { kind: 'delta' }> => ({
+    ...delta(sequence, text),
+    page: {
+      cursor: sequence,
+      events: [{ ...delta(sequence, text).page.events[0], commandId, type, text }],
+    },
+  });
+
+  let snapshot = reduceNativeConversation(undefined, initial);
+  let seq = 0;
+  for (let turn = 1; turn <= 8; turn++) {
+    snapshot = reduceNativeConversation(
+      snapshot,
+      turnEvent(++seq, `turn-${turn}`, 'text.delta', 'h'.repeat(100_000)),
+    );
+  }
+  assert.equal(snapshot.historyBefore, 0);
+  assert.ok(snapshot.retainedBytes > maxBytes - 60_000);
+
+  const thinkA = 't'.repeat(30_000);
+  const thinkB = 'u'.repeat(40_000);
+  const textA = 'a'.repeat(60_000);
+  const textB = 'b'.repeat(60_000);
+  const cardBlock = '\n```farmslot-card\n{"kind":"summary","status":"ok"}\n```';
+
+  snapshot = reduceNativeConversation(
+    snapshot,
+    turnEvent(++seq, 'turn-new', 'thinking.delta', thinkA),
+  );
+  snapshot = reduceNativeConversation(
+    snapshot,
+    turnEvent(++seq, 'turn-new', 'thinking.delta', thinkB),
+  );
+  snapshot = reduceNativeConversation(snapshot, turnEvent(++seq, 'turn-new', 'text.delta', textA));
+  snapshot = reduceNativeConversation(snapshot, turnEvent(++seq, 'turn-new', 'text.delta', textB));
+  snapshot = reduceNativeConversation(
+    snapshot,
+    turnEvent(++seq, 'turn-new', 'text.delta', cardBlock),
+  );
+  snapshot = reduceNativeConversation(snapshot, turnEvent(++seq, 'turn-new', 'turn.completed'));
+
+  assert.ok(snapshot.historyBefore > 0);
+  assert.equal(snapshot.omissions?.length ?? 0, 0);
+  assert.ok(snapshot.retainedBytes <= maxBytes);
+  const thinkingEvent = snapshot.events.find(
+    (event) => event.commandId === 'turn-new' && event.type === 'thinking.delta',
+  );
+  const assistantEvent = snapshot.events.find(
+    (event) => event.commandId === 'turn-new' && event.type === 'text.delta',
+  );
+  assert.equal(thinkingEvent?.text, thinkA + thinkB);
+  assert.equal(assistantEvent?.text, textA + textB + cardBlock);
+  assert.ok(assistantEvent?.text?.endsWith('\n```'));
 });
 
 test('two views share one logical subscription, initial-before-live, pause and reconnect never send commands', async () => {

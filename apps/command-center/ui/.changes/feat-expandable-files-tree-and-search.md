@@ -1,1 +1,0 @@
-- Upgrade `<artifact-browser>` with shared `@farmslot/protocol/artifact-tree` directory tree logic, folder/file visual separation, file type badges, Expand all / Collapse all controls, and auto-reveal of selected paths; replace Slot View's truncated 12-card recipe artifact list with `<artifact-browser>`.

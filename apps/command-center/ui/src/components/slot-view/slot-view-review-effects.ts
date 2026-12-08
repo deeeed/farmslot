@@ -163,7 +163,7 @@ function prReads(view: SlotView): SlotPRReads {
 }
 
 export async function detectSlotViewPR(view: SlotView) {
-  if (!view._isLive) return;
+  if (!view._isLive || (view._git ?? view._liveGitData)?.repository === false) return;
   const epoch = view._recoveryEpoch;
   const since = Date.now();
   const reads = prReads(view);
@@ -198,7 +198,7 @@ const latestBranchDiff = new WeakMap<
 >();
 
 export async function loadSlotViewBranchDiff(view: SlotView) {
-  if (!view._isLive) return;
+  if (!view._isLive || (view._git ?? view._liveGitData)?.repository === false) return;
   // The recovery epoch is a global reconnect counter — it does NOT change on
   // slot switch, and slot identity alone is not A→B→A safe. The generation
   // ticket stales any completion from an earlier visit; the token stales an

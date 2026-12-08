@@ -43,14 +43,13 @@ function releasePendingStartup(scope: readonly Run[], admission: string): void {
   for (const run of scope) pendingStartups.delete(startupKey(run.id, admission));
 }
 
+export { reviewConvergenceGuidance } from './convergence-guidance.js';
 export { reviewRoundAdmissionId } from '@farmslot/protocol';
 
 /**
  * The launch time a review attempt's round is admitted under. A review context
- * is created with this time as its `startedAt`, which nothing rewrites (the
- * reviewer's own mark start rewrites `attemptStartedAt`). Relaunching or
- * recovering that same context, for example after a gateway restart before its
- * reviewer started, keys on it again and reuses the round it already reserved.
+ * keeps this time as `startedAt` (never rewritten by mark start), so relaunching
+ * or recovering that context keys on it again and reuses its reserved round.
  */
 export function reviewLaunchStartedAt(
   context: Pick<AgentContext, 'startedAt'> | undefined,

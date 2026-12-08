@@ -1,12 +1,11 @@
 {
-  "version": "0.15.0",
-  "date": "2026-12-03",
+  "version": "0.16.0",
+  "date": "2026-12-08",
   "items": [
-    "Photo/screenshot library picker, device file picker, and Android Share Sheet intake (Share → Farmslot) routing shared screenshots, files, and text directly into Co-Pilot, plus @siteed/audio-studio 4.0.0 stable.",
-    "Sandboxed visual HTML explainer cards in native conversations with fullscreen preview and tap-to-annotate feedback dispatch.",
-    "Quiet, Standard, and Verbose conversation display modes with composer slash commands (/quiet, /standard, /verbose, /visual, /compact) and a Conversation Artifacts drawer indexing interactive cards.",
-    "Live Context Fill meter pill and action sheet in native conversations with exact token breakdown, one-tap Compact, and prefilled New session here actions.",
-    "Opt-in gateway compressed voice dictation (Auto, Gateway, and On-device selector in Settings) with automatic on-device fallback when offline or disabled.",
-    "Co-Pilot session deduplication across all runtime states with inline terminalReason banners and direct routing from /native to the Co-Pilot tab."
+    "Remove orphaned `use-terminal-control-keys` and `useConnectedRefresh` modules and prune unused pure-JS/dev dependencies (`@gorhom/bottom-sheet`, `@types/mdast`) without touching native modules",
+    "1-tap live slot screenshot capture from the Unified Slot View (composer, HUD, and Slot inspector) straight into `ImageAnnotatorModal` with direct attach-and-send, draft handoff, and inline unavailable fallback actions",
+    "Promote unified `Plan` (`Queue` | `Graph` | `Ideas`) to a first-class Companion tab with the Slot Multiplexer Strip, AFK Mode switch, AFK Digest card, and 1-tap restore/open actions for 0-slot parked runs (zero native dependencies; ships via OTA)",
+    "Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Drops`) into Companion via a persisted Zustand store (`farmslot:feature-flags:v1`) with Settings switches and reset-to-defaults, hiding disabled tabs/surfaces and falling back to a lightweight Compact Quick Actions sheet when Co-Pilot Overlay is disabled",
+    "Upgrade Companion Clipboard with kind and lane/source filter pills, search, artifact cards (`HTML`/`SVG`/`MD`/`IMG` badges, tags, attribution, Copy link), and an in-app sandboxed WebView artifact viewer modal without adding native dependencies"
   ]
 }

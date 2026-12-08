@@ -1,0 +1,1 @@
+- Add optional `canReplay` on `PriorFamilyProof` to indicate when a qualified family ancestor has a stageable `recipe.json` and the project supports deterministic recipe replay, and add optional `sourceRunId` on `RecipeRerunParams` for zero-LLM family recipe staging.

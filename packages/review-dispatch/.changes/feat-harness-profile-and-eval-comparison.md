@@ -1,1 +1,0 @@
-- Propagate gateway `harnessProfile` metadata through `ReviewDispatchRunnerOption` and catalog merge helpers.

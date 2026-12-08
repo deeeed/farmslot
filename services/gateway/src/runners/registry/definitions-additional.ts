@@ -318,8 +318,6 @@ export function buildClaudeAcpDefinition(claude: RunnerDefinition): RunnerDefini
 }
 
 export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
-  // Terminal capabilities fail closed; the native ACP adapter owns launch, progress, cancellation, and resume.
-  ...NONE_RUNNER_DEFINITION,
   id: 'antigravity',
   harnessProfile: {
     id: 'antigravity-official',
@@ -337,9 +335,14 @@ export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
   // The native journal is the transcript: the ACP adapter records each turn's usage there.
   sessionUsageProvider: runnerSessionUsageProviders.get('antigravity') ?? null,
   reviewResumeEnvironment: () => ['HOME', 'FARMSLOT_AGY_EXECUTABLE'],
-  sessionContinuation: { native: true, terminal: null },
+  sessionContinuation: {
+    native: true,
+    terminal: {
+      args: (sessionId) => ['--resume', sessionId],
+      workspace: 'current',
+    },
+  },
   nativeTransport: 'acp',
-  nativeOnly: true,
   nativeChoices: {
     models: [],
     modes: ['default', 'plan'],
@@ -352,8 +355,36 @@ export const ANTIGRAVITY_RUNNER_DEFINITION: RunnerDefinition = {
     flatCatalog: true,
     strictAccountCatalog: true,
   },
+  defaultLaunchMode: 'interactive',
+  headlessPrintExecutables: ['agy'],
+  headlessPrintFlags: ['-p', '--print', '--prompt'],
+  headlessPrintPath: 'antigravityPath',
   processMatchers: ['(^|/)agy($| )'],
-  flagsByTier: { sandboxed: [], 'full-auto': [], dangerous: [] },
+  supportsInteractivePrompt: true,
+  supportsInitialPromptArg: true,
+  needsPostLaunchPrompt: false,
+  resolvesPreTaskLaunchBlockers: false,
+  supportsTmuxNudges: true,
+  interruptKeys: ['C-c'],
+  continueCommand: null,
+  contextResetCommand: null,
+  persistsSessionFiles: false,
+  sessionArchive: 'none',
+  sessionPortability: 'workspace',
+  gracefulExit: null,
+  retainedSessionHandoff: 'resume-with-prompt',
+  supportsExactSessionDelivery: false,
+  requiresBusyComposerPoll: false,
+  promptSubmitKey: 'Enter',
+  flagsByTier: {
+    sandboxed: ['--sandbox'],
+    'full-auto': ['--sandbox', '--dangerously-skip-permissions'],
+    dangerous: ['--dangerously-skip-permissions'],
+  },
+  ownSandboxTiers: ['sandboxed', 'full-auto'],
+  defaultSafetyTier: 'sandboxed',
   defaultModel: null,
   acceptsModel: (model) => model === 'unknown' || (model?.trim().length ?? 0) > 0,
+  observabilityScope: 'pane-only',
+  mobileKeyProfile: null,
 };

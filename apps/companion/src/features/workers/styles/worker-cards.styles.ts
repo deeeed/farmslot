@@ -65,10 +65,13 @@ export const workerCardsStyles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   nativeBadge: {
+    alignItems: 'center',
     backgroundColor: colors.statusOk + '14',
     borderColor: colors.statusOk + '55',
     borderRadius: radii.lg,
     borderWidth: 1,
+    flexDirection: 'row',
+    gap: 3,
     paddingHorizontal: spacing.sm,
     paddingVertical: 2,
   },

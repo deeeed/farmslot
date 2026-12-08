@@ -446,6 +446,7 @@ function slotResetFields(warm: boolean): Record<string, unknown> {
     current_variant: null,
     agent_contexts: null,
     handoff_run_id: null,
+    manual_reservation: null,
   };
 }
 
@@ -638,17 +639,13 @@ export async function resetSlot(slotId: string, warm = false): Promise<void> {
   // `resetSlotIf` under its own epoch guard, so nothing legitimate resets
   // through the fence.
   //
-  // Checked and written in ONE conditional update, not read-then-write: a
-  // release that fenced the slot between those two steps had its fence
-  // overwritten by the unconditional write that followed. `resetSlotIf` also
-  // fires the reset listeners only when the write actually applied, which is
-  // what a separate pre-write loop got wrong — it ended warm reviewer sessions
-  // for a reset that was then refused.
+  // Checked and written in ONE conditional update, not read-then-write.
   const applied = await resetSlotIf(
     slotId,
     (slot) =>
       slot.phase !== SLOT_PHASE_RELEASING &&
-      !(slot.lifecycle === 'held' && slot.phase === 'occupied'),
+      !(slot.lifecycle === 'held' && slot.phase === 'occupied') &&
+      !slot.manual_reservation,
     warm,
   );
   if (!applied) {

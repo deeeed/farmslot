@@ -23,6 +23,7 @@ import { captureHelperPath } from './commands/capture-helper-path.js';
 import { exec, resolveExecPoolDir } from './commands/exec.js';
 import { ExecRequests } from './commands/exec-requests.js';
 import {
+  dispatchNodeFsMediaRead,
   fsCheckIgnore,
   fsDelete,
   fsExists,
@@ -32,12 +33,10 @@ import {
   fsMkdir,
   fsRead,
   fsReadBase64,
-  fsReadChunk,
   fsReadFiles,
   fsReadText,
   fsRealpath,
   fsRename,
-  fsStat,
   fsWatchStart,
   fsWatchStop,
   fsWatchStopAll,
@@ -881,12 +880,14 @@ async function handleRequest(
         break;
       }
 
-      case 'fs.readChunk': {
-        const root = requireString(params, 'root');
-        const relPath = requireString(params, 'relPath');
-        const offset = requireNumber(params, 'offset');
-        const length = requireNumber(params, 'length');
-        const result = await fsReadChunk({ root, relPath, offset, length });
+      case 'fs.readChunk':
+      case 'fs.stat': {
+        const result = await dispatchNodeFsMediaRead(
+          frame.method,
+          params,
+          requireString,
+          requireNumber,
+        );
         sendResponse(frame.id, true, result);
         break;
       }
@@ -910,14 +911,6 @@ async function handleRequest(
         const root = requireString(params, 'root');
         const relPath = requireString(params, 'relPath');
         const result = await fsHash({ root, relPath });
-        sendResponse(frame.id, true, result);
-        break;
-      }
-
-      case 'fs.stat': {
-        const root = requireString(params, 'root');
-        const relPath = requireString(params, 'relPath');
-        const result = await fsStat({ root, relPath });
         sendResponse(frame.id, true, result);
         break;
       }
@@ -1220,7 +1213,7 @@ async function handleRequest(
 }
 
 async function shutdown(): Promise<void> {
-  nativeSessions.stopObservation();
+  nativeSessions.dispose();
   if (disposed) return;
   console.log('Shutting down node...');
   disposed = true;

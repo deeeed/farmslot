@@ -404,6 +404,8 @@ async function renderConversation(
     retry: noAsyncAction,
     edit: noAsyncAction,
     cancelQueued: noAsyncAction,
+    editQueued: async () => ({ ok: true as const }),
+    steerAllQueued: noAsyncAction,
     respond: noAsyncAction,
     reportFollow: noAction,
     setDraft: noAction,

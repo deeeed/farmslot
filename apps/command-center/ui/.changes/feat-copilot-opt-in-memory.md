@@ -1,1 +1,0 @@
-- Add a `Memory (MEMORY.md)` tab inside the Command Center Co-Pilot Soul & Memory modal with a one-click Opt-in Memory toggle, live 4 KB budget bar, direct editor, Clear/Save actions, and `bootstrap.md` refresh status banners.
