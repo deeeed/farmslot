@@ -3139,3 +3139,385 @@ test('in-memory intent index avoids per-command readdir and skips re-reading une
     { code: 'ENOENT' },
   );
 });
+
+test(
+  'capacity pressure evicts oldest settled and released intents while retaining uncertain and pending-release intents',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'node-link-capacity-evict-')));
+    const previousHome = process.env.FARMSLOT_HOME;
+    process.env.FARMSLOT_HOME = root;
+    const machine = 'node-link-capacity-evict';
+    const { principal } = await linkedNode(t, root, machine);
+    t.after(async () => {
+      if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+      else process.env.FARMSLOT_HOME = previousHome;
+      await rm(root, { recursive: true, force: true });
+    });
+    const { createHash } = await import('node:crypto');
+    const { createNodeLinkCommandId, getNodeLinkIntentIndexStatsForTests } =
+      await import('./node-link.js');
+    const directory = path.join(root, 'node-link-intents', machine);
+    await mkdir(directory, { recursive: true });
+    const now = Date.now();
+    const target = { nodeId: machine, resourceId: 'workspace' };
+    const authority = {
+      requester: { principalId: 'operator', generation: 1 },
+      executor: principal,
+      grantId: 'capacity-evict',
+      approvalId: 'capacity-evict',
+      approval: 'framework' as const,
+    };
+    const intentFileFor = (commandId: string) =>
+      path.join(directory, `${createHash('sha256').update(commandId).digest('hex')}.json`);
+
+    const makeIntent = (
+      commandId: string,
+      expiresAt: number,
+      extra: {
+        sent: boolean;
+        receipt?: Record<string, unknown>;
+        observationReleasePending?: boolean;
+      },
+    ) => ({
+      command: {
+        commandId,
+        operation: 'file.write',
+        input: { root, relPath: 'seeded.txt', content: 'x', expectedHash: null },
+        target,
+        authority,
+        expiresAt,
+      },
+      grant: { target, authority, expiresAt, operations: ['file.write'], root },
+      ...extra,
+    });
+
+    const records: Array<{ file: string; payload: Record<string, unknown> }> = [];
+    const retainedIds: string[] = [];
+
+    // 5 uncertain intents with no receipt (1 day old, expired) — must NEVER be evicted.
+    const oldExpired = now - 24 * 60 * 60_000;
+    for (let i = 0; i < 5; i++) {
+      const commandId = `nl1:${oldExpired}:uncertain-no-receipt-${i}`;
+      retainedIds.push(commandId);
+      records.push({
+        file: intentFileFor(commandId),
+        payload: makeIntent(commandId, oldExpired, { sent: true }),
+      });
+    }
+    // 5 uncertain intents with OUTCOME_UNKNOWN receipt (closeoutConfirmed: false) — must NEVER be evicted.
+    for (let i = 0; i < 5; i++) {
+      const commandId = `nl1:${oldExpired}:uncertain-unknown-${i}`;
+      retainedIds.push(commandId);
+      records.push({
+        file: intentFileFor(commandId),
+        payload: makeIntent(commandId, oldExpired, {
+          sent: true,
+          observationReleasePending: false,
+          receipt: {
+            commandId,
+            digest: 'a'.repeat(64),
+            operation: 'file.write',
+            target,
+            authority,
+            expiresAt: oldExpired,
+            admittedAt: oldExpired - 1000,
+            settledAt: oldExpired - 500,
+            state: 'failed',
+            closeoutConfirmed: false,
+            error: { code: 'OUTCOME_UNKNOWN', message: 'Interrupted before closeout.' },
+          },
+        }),
+      });
+    }
+    // 10 settled intents with observationReleasePending: true — must NEVER be evicted.
+    const futureExpiry = now + 60_000;
+    for (let i = 0; i < 10; i++) {
+      const commandId = `nl1:${futureExpiry}:pending-release-${i}`;
+      retainedIds.push(commandId);
+      records.push({
+        file: intentFileFor(commandId),
+        payload: makeIntent(commandId, futureExpiry, {
+          sent: true,
+          observationReleasePending: true,
+          receipt: {
+            commandId,
+            digest: 'b'.repeat(64),
+            operation: 'file.write',
+            target,
+            authority,
+            expiresAt: futureExpiry,
+            admittedAt: now - 120_000,
+            settledAt: now - 120_000 + i,
+            state: 'completed',
+            closeoutConfirmed: true,
+            result: { ok: true },
+          },
+        }),
+      });
+    }
+    // 5 custom non-deadline settled intents — must NEVER be evicted.
+    for (let i = 0; i < 5; i++) {
+      const commandId = `custom-non-deadline-${i}`;
+      retainedIds.push(commandId);
+      records.push({
+        file: intentFileFor(commandId),
+        payload: makeIntent(commandId, futureExpiry, {
+          sent: true,
+          observationReleasePending: false,
+          receipt: {
+            commandId,
+            digest: 'c'.repeat(64),
+            operation: 'file.write',
+            target,
+            authority,
+            expiresAt: futureExpiry,
+            admittedAt: now - 120_000,
+            settledAt: now - 120_000 + i,
+            state: 'completed',
+            closeoutConfirmed: true,
+            result: { ok: true },
+          },
+        }),
+      });
+    }
+    // 4,071 settled & released deadline-bearing intents still inside 5-min retention window:
+    // - 0..199: admission deadline already passed 30s ago (Tier 0 — evicted first).
+    // - 200..4070: admission deadline still in future (Tier 1 — oldest settledAt evicted first).
+    const recentExpired = now - 30_000;
+    const settledIds: string[] = [];
+    for (let i = 0; i < 4071; i++) {
+      const expiresAt = i < 200 ? recentExpired : futureExpiry;
+      const settledAt = i < 200 ? now - 60_000 + i : now - 50_000 + i;
+      const commandId = `nl1:${expiresAt}:settled-${i}`;
+      settledIds.push(commandId);
+      records.push({
+        file: intentFileFor(commandId),
+        payload: makeIntent(commandId, expiresAt, {
+          sent: true,
+          observationReleasePending: false,
+          receipt: {
+            commandId,
+            digest: 'd'.repeat(64),
+            operation: 'file.write',
+            target,
+            authority,
+            expiresAt,
+            admittedAt: settledAt - 10,
+            settledAt,
+            state: 'completed',
+            closeoutConfirmed: true,
+            result: { ok: true },
+          },
+        }),
+      });
+    }
+    assert.equal(records.length, 4096);
+    for (let start = 0; start < records.length; start += 64) {
+      await Promise.all(
+        records
+          .slice(start, start + 64)
+          .map((record) => writeFile(record.file, JSON.stringify(record.payload))),
+      );
+    }
+
+    const receipt = await invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'after-eviction.txt', content: 'admitted', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target,
+        authority,
+        root,
+        assertCurrent: () => undefined,
+      },
+    );
+    assert.equal(receipt.state, 'completed');
+    assert.equal(receipt.closeoutConfirmed, true);
+    assert.equal(await readFile(path.join(root, 'after-eviction.txt'), 'utf8'), 'admitted');
+
+    const stats = getNodeLinkIntentIndexStatsForTests(directory);
+    assert.ok(stats);
+    assert.equal(
+      stats.evictedCount,
+      1024,
+      'should evict down to 75% headroom (3072) before admission',
+    );
+    assert.equal(stats.indexedCount, 3073, '3072 retained + 1 newly admitted command');
+
+    // All uncertain, pending-release, and custom non-deadline intents must remain on disk.
+    for (const commandId of retainedIds) {
+      assert.ok(
+        existsSync(intentFileFor(commandId)),
+        `non-evictable intent ${commandId} must remain`,
+      );
+    }
+    // All 200 expired-deadline settled intents + oldest 824 unexpired settled intents must be evicted.
+    assert.equal(
+      existsSync(intentFileFor(settledIds[0]!)),
+      false,
+      'oldest expired settled evicted',
+    );
+    assert.equal(existsSync(intentFileFor(settledIds[199]!)), false, 'all expired settled evicted');
+    assert.equal(
+      existsSync(intentFileFor(settledIds[200]!)),
+      false,
+      'oldest unexpired settled evicted',
+    );
+    assert.equal(
+      existsSync(intentFileFor(settledIds[1023]!)),
+      false,
+      '1024th oldest settled evicted',
+    );
+    // Newer settled intents must still be retained for idempotent replay.
+    assert.equal(
+      existsSync(intentFileFor(settledIds[1024]!)),
+      true,
+      '1025th settled intent retained',
+    );
+    assert.equal(
+      existsSync(intentFileFor(settledIds[4070]!)),
+      true,
+      'newest settled intent retained',
+    );
+
+    // Subsequent command uses the freed headroom without triggering another eviction or readdir.
+    const secondReceipt = await invokeNodeLink(
+      {
+        operation: 'file.write',
+        input: { root, relPath: 'headroom-write.txt', content: 'fast', expectedHash: null },
+      },
+      {
+        commandId: createNodeLinkCommandId(),
+        target,
+        authority,
+        root,
+        assertCurrent: () => undefined,
+      },
+    );
+    assert.equal(secondReceipt.state, 'completed');
+    const statsAfterSecond = getNodeLinkIntentIndexStatsForTests(directory);
+    assert.ok(statsAfterSecond);
+    assert.equal(statsAfterSecond.evictedCount, 1024);
+    assert.equal(statsAfterSecond.readdirCount, stats.readdirCount);
+    assert.equal(statsAfterSecond.indexedCount, 3074);
+  },
+);
+
+test(
+  'directory full of uncertain and pending-release intents fails closed with CAPACITY without evicting them',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(
+      await mkdtemp(path.join(tmpdir(), 'node-link-capacity-uncertain-')),
+    );
+    const previousHome = process.env.FARMSLOT_HOME;
+    process.env.FARMSLOT_HOME = root;
+    const machine = 'node-link-capacity-uncertain';
+    const { principal } = await linkedNode(t, root, machine);
+    t.after(async () => {
+      if (previousHome === undefined) delete process.env.FARMSLOT_HOME;
+      else process.env.FARMSLOT_HOME = previousHome;
+      await rm(root, { recursive: true, force: true });
+    });
+    const { createHash } = await import('node:crypto');
+    const { createNodeLinkCommandId, getNodeLinkIntentIndexStatsForTests } =
+      await import('./node-link.js');
+    const directory = path.join(root, 'node-link-intents', machine);
+    await mkdir(directory, { recursive: true });
+    const now = Date.now();
+    const oldExpired = now - 24 * 60 * 60_000;
+    const futureExpiry = now + 60_000;
+    const target = { nodeId: machine, resourceId: 'workspace' };
+    const authority = {
+      requester: { principalId: 'operator', generation: 1 },
+      executor: principal,
+      grantId: 'capacity-uncertain',
+      approvalId: 'capacity-uncertain',
+      approval: 'framework' as const,
+    };
+
+    for (let start = 0; start < 4096; start += 64) {
+      await Promise.all(
+        Array.from({ length: 64 }, (_, offset) => {
+          const i = start + offset;
+          const isPendingRelease = i >= 4000;
+          const expiresAt = isPendingRelease ? futureExpiry : oldExpired;
+          const commandId = `nl1:${expiresAt}:${isPendingRelease ? 'pending-release' : 'uncertain'}-${i}`;
+          const payload = isPendingRelease
+            ? {
+                command: {
+                  commandId,
+                  operation: 'file.write',
+                  input: { root, relPath: 'pending.txt', content: 'x', expectedHash: null },
+                  target,
+                  authority,
+                  expiresAt,
+                },
+                grant: { target, authority, expiresAt, operations: ['file.write'], root },
+                sent: true,
+                observationReleasePending: true,
+                receipt: {
+                  commandId,
+                  digest: 'e'.repeat(64),
+                  operation: 'file.write',
+                  target,
+                  authority,
+                  expiresAt,
+                  admittedAt: now - 60_000,
+                  settledAt: now - 60_000 + i,
+                  state: 'completed',
+                  closeoutConfirmed: true,
+                  result: { ok: true },
+                },
+              }
+            : {
+                command: {
+                  commandId,
+                  operation: 'file.write',
+                  input: { root, relPath: 'uncertain.txt', content: 'x', expectedHash: null },
+                  target,
+                  authority,
+                  expiresAt,
+                },
+                grant: { target, authority, expiresAt, operations: ['file.write'], root },
+                sent: true,
+              };
+          return writeFile(
+            path.join(directory, `${createHash('sha256').update(commandId).digest('hex')}.json`),
+            JSON.stringify(payload),
+          );
+        }),
+      );
+    }
+
+    await assert.rejects(
+      invokeNodeLink(
+        {
+          operation: 'file.write',
+          input: { root, relPath: 'must-not-write.txt', content: 'no', expectedHash: null },
+        },
+        {
+          commandId: createNodeLinkCommandId(),
+          target,
+          authority,
+          root,
+          assertCurrent: () => undefined,
+        },
+      ),
+      (error: unknown) =>
+        error instanceof NodeLinkFailure &&
+        error.code === 'CAPACITY' &&
+        error.details?.admitted === false,
+    );
+
+    const stats = getNodeLinkIntentIndexStatsForTests(directory);
+    assert.ok(stats);
+    assert.equal(stats.evictedCount, 0, 'must never evict uncertain or pending-release intents');
+    assert.equal(stats.indexedCount, 4096);
+    assert.equal((await readdir(directory)).length, 4096);
+    await assert.rejects(readFile(path.join(root, 'must-not-write.txt')), { code: 'ENOENT' });
+  },
+);
