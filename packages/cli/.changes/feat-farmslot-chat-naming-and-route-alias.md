@@ -1,0 +1,1 @@
+- Replace ambiguous user-facing `"Native"` labels with `"Farmslot Chat"` (and compact `"Chat"` badges) across `farmslot chat`, `--transport` help text, and TUI notices while preserving `--transport native` and all internal RPC names.

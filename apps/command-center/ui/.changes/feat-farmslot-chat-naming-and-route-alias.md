@@ -1,0 +1,1 @@
+- Replace ambiguous user-facing `"Native"` chrome with compact `"Chat"` labels and a monochrome inline SVG chat-bubble glyph across Command Center navigation, Sessions split view, Co-Pilot, Dispatch, Settings, and Launch controls (retaining `"Farmslot Chat"` in explanatory tooltips, help, and empty states), and alias `#chat` routes onto `#native`.

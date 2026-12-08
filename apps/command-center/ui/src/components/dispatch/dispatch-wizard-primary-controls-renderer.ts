@@ -8,6 +8,7 @@ import '../shared/slot-prepare-options.js';
 
 import { colors } from '../../styles/theme-tokens.js';
 import type { EffortLevel } from '../../utils/runner-options.js';
+import { renderChatGlyph } from '../shared/chat-icon.js';
 import type { SlotPrepareOptionsChangeDetail } from '../shared/slot-prepare-options.js';
 
 import type { PrepareProfileOption } from './dispatch-wizard-draft.js';
@@ -169,11 +170,11 @@ function renderInterfaceControls(ctx: DispatchWizardPrimaryControlsRenderContext
           aria-pressed=${ctx.transport === 'native'}
           ?disabled=${!ctx.nativeWorkerAvailable}
           title=${ctx.nativeWorkerAvailable
-            ? 'Run the same official runner with structured messages, tools, and approvals inside Farmslot'
+            ? 'Farmslot Chat: run the same official runner with structured messages, tools, and approvals inside Farmslot'
             : 'Farmslot Chat workers are unavailable for this runner'}
           @click=${() => ctx.setTransport('native')}
         >
-          Farmslot Chat
+          ${renderChatGlyph(12)} Chat
         </button>
         <button
           type="button"

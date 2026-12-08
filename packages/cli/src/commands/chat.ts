@@ -226,7 +226,7 @@ export async function startCopilotSession(
     throw formatCopilotStartError(
       new Error(
         result.session.terminalReason ??
-          'Gateway did not return a native session for Co-Pilot after start.',
+          'Gateway did not return a Farmslot Chat session for Co-Pilot after start.',
       ),
       result.session,
     );
@@ -583,7 +583,7 @@ export async function waitForChatTurn(
       observation.status === 'unsupported' ||
       (observation.error && observation.status !== 'ready')
     ) {
-      lastError = new Error(observation.error?.message ?? 'Native conversation unavailable');
+      lastError = new Error(observation.error?.message ?? 'Farmslot Chat conversation unavailable');
       wake?.();
     }
   });
@@ -808,7 +808,7 @@ function formatSessionStatusCell(s: ChatSessionSummary): { plain: string; styled
 }
 
 export function renderSessionTable(sessions: ChatSessionSummary[]): string {
-  if (sessions.length === 0) return dim('No native sessions found.');
+  if (sessions.length === 0) return dim('No Farmslot Chat sessions found.');
   const table = new TableRenderer();
   table
     .addColumn('NAME')
@@ -979,7 +979,7 @@ async function launchChatTui(
         throw err;
       }
       // If we already have initialSession, continue with it.
-      if (!initialSession) throw new Error('Unable to list native sessions from gateway');
+      if (!initialSession) throw new Error('Unable to list Farmslot Chat sessions from gateway');
     }
 
     if (!initialSession && initialTarget) {
@@ -1080,7 +1080,7 @@ function selectedNodeOption(cmd: Command): string | undefined {
 export function registerChatCommand(program: Command): void {
   const chat = program
     .command('chat')
-    .description('Interactive native session TUI and structured native session driver (ADR-074)')
+    .description('Interactive Farmslot Chat TUI and structured session driver (ADR-074)')
     .argument('[target]', 'Session name, UUID, unique UUID prefix, or `copilot`')
     .option('--node <id>', 'Filter/target a specific execution node')
     .option('--start', 'Start Co-Pilot in safe mode if stopped when targeting `copilot`')
@@ -1106,7 +1106,7 @@ export function registerChatCommand(program: Command): void {
 
   chat
     .command('list')
-    .description('List active native sessions (or all with --all)')
+    .description('List active Farmslot Chat sessions (or all with --all)')
     .option('--all', 'Include closed and failed sessions')
     .action(async (opts: { all?: boolean }, cmd: Command) => {
       const ctx = resolveContext(cmd);
@@ -1136,7 +1136,7 @@ export function registerChatCommand(program: Command): void {
 
   chat
     .command('new')
-    .description('Create a new native session (optionally named and/or attached)')
+    .description('Create a new Farmslot Chat session (optionally named and/or attached)')
     .option('--name <alias>', 'Assign a friendly single-line session name')
     .option('--cwd <dir>', 'Working directory (default: current directory)')
     .option(
@@ -1194,7 +1194,7 @@ export function registerChatCommand(program: Command): void {
 
   chat
     .command('rename')
-    .description('Set or clear a friendly name on a native session')
+    .description('Set or clear a friendly name on a Farmslot Chat session')
     .argument('<target>', 'Session name, UUID, or unique UUID prefix')
     .argument('[name]', 'New friendly session name (omit when using --clear)')
     .option('--clear', 'Remove the custom session name')
@@ -1241,7 +1241,7 @@ export function registerChatCommand(program: Command): void {
 
   chat
     .command('send')
-    .description('Deliver a prompt atomically to a native session')
+    .description('Deliver a prompt atomically to a Farmslot Chat session')
     .argument('<target>', 'Session name, UUID, or unique UUID prefix')
     .option('--message <text>', 'Prompt text to send')
     .option('--message-file <path>', 'Read prompt text from file (or - for stdin)')

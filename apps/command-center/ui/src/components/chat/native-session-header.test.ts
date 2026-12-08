@@ -118,7 +118,7 @@ test('a connected native ownership refusal is visible and never presented as rec
     refresh() {},
   };
   const output = litText(renderNativeReadStatus(context, 100_001));
-  assert.match(output, /Native access denied/);
+  assert.match(output, /Chat access denied/);
   assert.match(output, /replacement identity at a reused id/);
   assert.doesNotMatch(output, /Reconnecting|>Retry</);
 });

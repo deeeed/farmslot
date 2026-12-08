@@ -4,6 +4,7 @@ import { repeat } from 'lit/directives/repeat.js';
 import { sourceObservationAge } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import { heldDataIsSaved } from '../../shared/resource-query-controller.js';
 import {
   encodeWorkerTerminalRef,
@@ -31,7 +32,7 @@ import {
 } from './worker-card-renderers.js';
 
 const SESSIONS_TOGGLE_TOOLTIP =
-  'Browse active native conversations and tmux terminals. Tile native sessions inline next to terminals, pin to the sidebar, or collapse this list for more room.';
+  'Browse active Farmslot Chat conversations and tmux terminals. Tile Farmslot Chat sessions inline next to terminals, pin to the sidebar, or collapse this list for more room.';
 
 function renderWorkerReadStatus(host: TerminalSplitViewHost) {
   const state = host._workerObservation;
@@ -74,7 +75,7 @@ function transportButtonLabel(
   tmuxCount: number,
 ): string {
   if (transport === 'all') return showNative ? `All ${nativeCount + tmuxCount}` : 'All';
-  if (transport === 'native') return showNative ? `Native ${nativeCount}` : 'Native';
+  if (transport === 'native') return showNative ? `Chat ${nativeCount}` : 'Chat';
   return `Tmux ${tmuxCount}`;
 }
 
@@ -225,7 +226,12 @@ function renderWorkerFilterRow(
             data-testid=${`sessions-transport-${transport}`}
             @click=${() => setTransportFilter(host, transport)}
           >
-            ${transportButtonLabel(transport, opts.showNative, opts.nativeCount, opts.tmuxCount)}
+            ${transport === 'native' ? renderChatGlyph(11) : nothing}${transportButtonLabel(
+              transport,
+              opts.showNative,
+              opts.nativeCount,
+              opts.tmuxCount,
+            )}
           </button>
         `,
       )}

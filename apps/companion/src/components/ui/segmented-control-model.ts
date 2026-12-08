@@ -1,6 +1,9 @@
+export type SegmentedControlIconName = 'chatbubble-outline';
+
 export interface SegmentedControlOption<T extends string = string> {
   value: T;
   label: string;
+  icon?: SegmentedControlIconName;
   testID?: string;
   accessibilityLabel?: string;
 }

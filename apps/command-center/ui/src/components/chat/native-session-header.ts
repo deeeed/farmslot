@@ -216,7 +216,7 @@ function renderHeaderTargetControls(
         compact
         searchable
         mode="modal"
-        heading="Switch native session"
+        heading="Switch Chat"
         description="Resume an existing session or start a new one."
         searchPlaceholder="Search sessions by runner, folder, or node…"
         activeFilter="active"
@@ -235,7 +235,7 @@ function renderHeaderTargetControls(
         <option
           value=""
           data-filter="active"
-          data-subtitle="Start a new native session"
+          data-subtitle="Start a new Farmslot Chat session"
           .selected=${!ctx.selectedId}
         >
           Existing sessions

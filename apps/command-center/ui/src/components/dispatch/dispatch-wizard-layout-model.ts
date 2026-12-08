@@ -67,7 +67,7 @@ export function formatRunnerLabel(runner: string): string {
 }
 
 export function formatTransportLabel(transport: 'tmux' | 'native'): string {
-  return transport === 'native' ? 'Farmslot Chat' : 'CLI Terminal';
+  return transport === 'native' ? 'Chat' : 'CLI Terminal';
 }
 
 export function buildExecutionSummaryParts(input: ExecutionSummaryInput): string[] {

@@ -39,7 +39,7 @@ export function nativeReadStatus(ctx: NativeReadStatusContext) {
     state === 'unsupported'
       ? 'Update the gateway to read history.'
       : denied
-        ? 'Native access denied'
+        ? 'Chat access denied'
         : state === 'unavailable'
           ? ctx.connected
             ? 'Unavailable · Retry'
@@ -58,7 +58,7 @@ export function nativeReadStatus(ctx: NativeReadStatusContext) {
                       ? `Live${ctx.sessionState ? ` · ${ctx.sessionState}` : ''}`
                       : 'Ready';
   const age = denied
-    ? (ctx.readError ?? 'This account is not authorized for this native workspace.')
+    ? (ctx.readError ?? 'This account is not authorized for this Farmslot Chat workspace.')
     : ctx.observedAt === undefined
       ? ctx.selected
         ? 'No history read yet'

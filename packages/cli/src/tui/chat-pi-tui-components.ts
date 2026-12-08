@@ -350,7 +350,7 @@ export class ChatPickerListComponent implements Component {
     if (this.allEntries.length === 0) {
       return [
         ansi.dim(
-          '  No native sessions found. Press `n` to create a new session, or `r` to refresh.',
+          '  No Farmslot Chat sessions found. Press `n` to create a new session, or `r` to refresh.',
         ),
       ];
     }

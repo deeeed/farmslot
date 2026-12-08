@@ -199,7 +199,7 @@ test('evidence worker send availability handles offline, detached, terminal, and
     run: nativeWithoutRegistration,
   });
   assert.equal(nativeBlocked.canSend, false);
-  assert.match(nativeBlocked.disabledReason ?? '', /native worker/u);
+  assert.match(nativeBlocked.disabledReason ?? '', /Farmslot Chat worker/u);
   assert.equal(isRetrySafeWorkerRun(nativeWithoutRegistration), false);
 
   const closedNativeWithoutRegistration: EvidenceDeliveryRun = {

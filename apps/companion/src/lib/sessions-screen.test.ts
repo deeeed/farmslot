@@ -433,7 +433,7 @@ test('buildSessionListItems switches cleanly between All, Native, and Tmux with 
       totalNodeCount: 1,
       filteredNodeCount: 0,
     }),
-    'No standalone native sessions reported.',
+    'No standalone Farmslot Chat sessions reported.',
   );
 });
 
@@ -448,7 +448,7 @@ test('buildSessionReadObservations merges active session observations into one l
       nativeObservation,
       hasNativeQuery: true,
     }).map((item) => item.label),
-    ['workers', 'native sessions'],
+    ['workers', 'Chat sessions'],
   );
 
   assert.deepEqual(
@@ -468,7 +468,7 @@ test('buildSessionReadObservations merges active session observations into one l
       nativeObservation,
       hasNativeQuery: true,
     }).map((item) => item.label),
-    ['native sessions'],
+    ['Chat sessions'],
   );
 
   assert.deepEqual(

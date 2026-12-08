@@ -625,6 +625,8 @@ test('plan, drops, aliases and newly registered view parameters validate and san
     '#drops?drop=drop-123',
     '#sessions',
     '#sessions/slot-1',
+    '#chat',
+    '#chat?sessionId=sess-1&executionNodeId=local',
     '#clipboard',
     '#violations',
     '#slot/slot-1?session=host',
@@ -640,6 +642,11 @@ test('plan, drops, aliases and newly registered view parameters validate and san
   assert.equal(
     sanitizeShareableViewRoute('#sessions/slot-1?session=host'),
     '#terminal/slot-1?session=host',
+  );
+  assert.equal(sanitizeShareableViewRoute('#chat'), '#native');
+  assert.equal(
+    sanitizeShareableViewRoute('#chat?sessionId=sess-1&executionNodeId=local'),
+    '#native?sessionId=sess-1&executionNodeId=local',
   );
   assert.equal(sanitizeShareableViewRoute('#clipboard?drop=drop-1'), '#drops?drop=drop-1');
   assert.equal(sanitizeShareableViewRoute('#violations'), '#intelligence');
@@ -840,6 +847,10 @@ test('Desktop view links round-trip into Companion Expo Router paths and strip p
     [
       'farmslot://view/#native?sessionId=sess-1&executionNodeId=node-2&nativeFile=src%2Fapp.ts&nativeFileView=source&nativeMarkdownView=raw',
       '/native-file?sessionId=sess-1&executionNodeId=node-2&path=src%2Fapp.ts&nativeMarkdownView=raw',
+    ],
+    [
+      'farmslot://view/#chat?sessionId=sess-1&executionNodeId=node-2',
+      '/native?sessionId=sess-1&executionNodeId=node-2',
     ],
     ['farmslot://view/#decisions?gate=dec-9', '/decision/dec-9'],
     ['farmslot://view/#decisions?projects=core', '/(tabs)/inbox?projects=core'],

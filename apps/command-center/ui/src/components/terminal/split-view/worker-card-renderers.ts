@@ -13,6 +13,7 @@ import { tmuxWorkerRefsMatch } from '@farmslot/protocol';
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { defaultNativeSessionPinLabel } from '../../../utils/pinned-slots.js';
+import { renderChatGlyph } from '../../shared/chat-icon.js';
 import {
   nativeSessionHref,
   type NativeSessionPaneRef,
@@ -122,7 +123,7 @@ export function renderNativeSessionCard(
     class="worker-chip ${live ? 'live' : 'stale'} ${cardAttentionClass(attention)}"
     data-native-session=${session.id}
   >
-    <span class="session-kind-badge native">Native</span>
+    <span class="session-kind-badge native">${renderChatGlyph(10)}Chat</span>
     <div class="worker-chip-title" title=${title}>
       ${title} ${renderCardAttentionBadge(attention)}
     </div>
