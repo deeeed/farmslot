@@ -1,0 +1,1 @@
+- Render unassessed criteria on non-recipe follow-up runs as neutral `Not run` badges (reserving red `✕ Not proven` for failed/missing/weak verdicts or active publish gates), style calm `Not run` package status, and surface clickable read-only `Previously proven on <run> @ <sha> (N/M)` family proof notices in the acceptance panel.

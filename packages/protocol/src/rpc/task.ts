@@ -83,6 +83,11 @@ export interface TaskProgressResult {
    * ledger error: `acceptanceStatusError` keeps that meaning.
    */
   acceptanceEvidenceLinksError?: string;
+  /**
+   * Read-only hint pointing to an earlier run in the same family/PR that recorded
+   * passing acceptance proof when strict publish-gate inheritance does not qualify.
+   */
+  priorFamilyProof?: import('../contracts/index.js').PriorFamilyProof;
   /** Live tokens, cost, compactions and tool calls of the viewed agent session. */
   liveSpend?: TaskLiveSpend;
   /** Present instead of `structured` when the read asked for `summary`. */

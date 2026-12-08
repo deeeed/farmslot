@@ -16,6 +16,7 @@ import {
 } from '@farmslot/protocol';
 
 import {
+  acceptanceClaimLabel,
   type AcceptanceClaimRow,
   acceptanceClaimRows,
   anotherReviewRoundParams,
@@ -1306,3 +1307,56 @@ for (const combined of [false, true])
     });
     assert.equal(hard.acceptFindings, null);
   });
+
+test('acceptanceClaimRows distinguishes neutral Not run from red Not proven verdicts', () => {
+  const claims: PublicationGateClaim[] = [
+    { id: 'AC-1', text: 'Not executed on follow-up', status: null },
+    {
+      id: 'AC-2',
+      text: 'Failed check',
+      status: {
+        id: 'AC-2',
+        text: 'Failed check',
+        verdict: 'failed',
+        evidence: [],
+        recipeNodes: [],
+      },
+    },
+    {
+      id: 'AC-3',
+      text: 'Missing check',
+      status: {
+        id: 'AC-3',
+        text: 'Missing check',
+        verdict: 'missing',
+        evidence: [],
+        recipeNodes: [],
+      },
+    },
+    {
+      id: 'AC-4',
+      text: 'Weak check',
+      status: { id: 'AC-4', text: 'Weak check', verdict: 'weak', evidence: [], recipeNodes: [] },
+    },
+  ];
+  const followUp = acceptanceClaimRows({ claims, unassessedAsNotRun: true });
+  assert.deepEqual(
+    followUp.map((row) => [row.state, row.tone, acceptanceClaimLabel(row)]),
+    [
+      ['Not run', 'untestable', 'Not run'],
+      ['Not proven', 'issue', '✕ Not proven'],
+      ['Not proven', 'issue', '✕ Not proven'],
+      ['Not proven', 'issue', '✕ Not proven'],
+    ],
+  );
+  const gate = acceptanceClaimRows({ claims });
+  assert.deepEqual(
+    gate.map((row) => [row.state, row.tone, acceptanceClaimLabel(row)]),
+    [
+      ['Not proven', 'issue', '✕ Not proven'],
+      ['Not proven', 'issue', '✕ Not proven'],
+      ['Not proven', 'issue', '✕ Not proven'],
+      ['Not proven', 'issue', '✕ Not proven'],
+    ],
+  );
+});

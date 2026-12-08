@@ -799,3 +799,75 @@ test('evidencePending hides focus buttons and inline screenshot thumbnails', () 
   );
   assert.doesNotMatch(text, /criterion-evidence-AC-1|acceptance-proof-thumb|<img/);
 });
+
+test('non-recipe follow-up runs render neutral Not run rows, calm Not run package status, and clickable priorFamilyProof notice', () => {
+  const model = createEvidenceReviewModel({
+    contractVersion: 1,
+    noRecipeExpected: true,
+    criteria: [
+      { id: 'AC-1', text: 'First follow-up criterion' },
+      { id: 'AC-2', text: 'Second follow-up criterion' },
+    ],
+  });
+  const inputs = acceptancePanelInputs({
+    run: { flowType: 'pr-complete', decisions: [], engineState: undefined },
+    evidenceModel: model,
+    acceptanceCriteria: [
+      { id: 'AC-1', text: 'First follow-up criterion' },
+      { id: 'AC-2', text: 'Second follow-up criterion' },
+    ],
+    priorFamilyProof: {
+      runId: 'abcdef12-3456-7890-abcd-ef1234567890',
+      headSha: '9876543210fedcba9876543210fedcba98765432',
+      provenCount: 2,
+      totalCount: 2,
+      hasRecipe: true,
+    },
+  });
+  assert.ok(inputs);
+  assert.equal(inputs.unassessedAsNotRun, true);
+  const { ledger: panelLedger, ...options } = inputs;
+  const text = litText(renderAcceptancePanel(panelLedger, options));
+  assert.match(text, /data-state=untestable[^>]*>Not run</);
+  assert.doesNotMatch(text, /✕ Not proven/);
+  assert.match(text, /data-status=Not run/);
+  assert.match(text, /data-tone=info/);
+  assert.doesNotMatch(text, /Refresh the gate package/);
+  assert.match(text, /acceptance-prior-family-proof/);
+  assert.match(text, /#runs\?run=abcdef12-3456-7890-abcd-ef1234567890/);
+  assert.match(text, /abcdef12 @ 9876543/);
+  assert.match(text, /\(2\/2\)/);
+});
+
+test('active publish gate keeps red Not proven badge for unassessed criteria', () => {
+  const inputs = acceptancePanelInputs({
+    run: {
+      flowType: 'dev',
+      decisions: [
+        {
+          id: 'gate-1',
+          type: 'engine_human_gate',
+          title: 'Publish',
+          description: '',
+          actions: [],
+          createdAt: '2026-11-01T00:00:00Z',
+          payload: {
+            kind: 'ready',
+            repo: 'owner/repo',
+            prNumber: 1,
+            branch: 'feat/test',
+            workerReport: '',
+            diffStat: { files: 1, additions: 1, deletions: 0 },
+          },
+        },
+      ],
+      engineState: undefined,
+    },
+    acceptanceCriteria: [{ id: 'AC-1', text: 'Unproven gate criterion' }],
+  });
+  assert.ok(inputs);
+  assert.equal(inputs.unassessedAsNotRun, undefined);
+  const { ledger: panelLedger, ...options } = inputs;
+  const text = litText(renderAcceptancePanel(panelLedger, options));
+  assert.match(text, /data-state=issue[^>]*>✕ Not proven</);
+});
