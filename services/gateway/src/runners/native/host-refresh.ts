@@ -5,32 +5,58 @@ import {
   refreshAndRehydrateStaleHost,
 } from '@farmslot/agent-runtime/native';
 import {
+  type AgentContext,
   type AgentRole,
   isTerminalRunStatus,
   Methods,
   type NativeSessionInfo,
   type Run,
+  type RunStatus,
 } from '@farmslot/protocol';
 
 /**
- * Roles whose idle session waits for a person after a refresh: the run's own worker gets the
- * monitor's resume decision, and a CI fix has no automatic resume. A reviewer resumes on its
- * own at its next round, and a review fix through the review loop.
+ * Primary worker roles whose idle session waits for a person while the run is still in a
+ * dispatch/monitor-owned phase (the monitor's resume decision). Once the run moves past
+ * monitor (reviewing, fixing, reconciling, completing, human-gating, needs-decision,
+ * ci-watching, review-failed) or the worker context itself is complete, stopping its idle
+ * process no longer blocks on a person: review-fix and operator instructions resume the saved
+ * conversation on demand.
  */
-const ROLES_RESUMED_BY_A_PERSON: ReadonlySet<AgentRole> = new Set([
-  'primary',
-  'dev',
-  'fix-bug',
-  'ci-fix',
+const PRIMARY_WORKER_ROLES: ReadonlySet<AgentRole> = new Set(['primary', 'dev', 'fix-bug']);
+
+const PRIMARY_WORKER_KEEP_STATUSES: ReadonlySet<RunStatus> = new Set([
+  'created',
+  'grading',
+  'writing-task',
+  'slot-finding',
+  'preparing',
+  'dispatching',
+  'monitoring',
+  'paused',
+  'blocked',
 ]);
+
+/** Run statuses where an incomplete `ci-fix` worker has no automatic resume and keeps the host. */
+const CI_FIX_KEEP_STATUSES: ReadonlySet<RunStatus> = new Set(['ci-watching', 'paused', 'blocked']);
+
+function workerKeepReason(run: Run, context: AgentContext): string | undefined {
+  if (run.reviewWorkspaceTarget) return `static review workspace of run ${run.id.slice(0, 8)}`;
+  if (context.status === 'complete') return undefined;
+  if (PRIMARY_WORKER_ROLES.has(context.role) && PRIMARY_WORKER_KEEP_STATUSES.has(run.status))
+    return `${context.role} worker of run ${run.id.slice(0, 8)}`;
+  if (context.role === 'ci-fix' && CI_FIX_KEEP_STATUSES.has(run.status))
+    return `${context.role} worker of run ${run.id.slice(0, 8)}`;
+  return undefined;
+}
 
 /**
  * Idle sessions on one execution node (the gateway's own by default) a host refresh must not
  * stop, with the reason. A refresh stops idle runners and their next use resumes the saved
  * identity: on their own for warm reviewers, review fixes and worker messages; from the user's
- * own surface for Command Center chat and the Co-Pilot. An active run's static review workspace
- * (operator replay) and its own worker (the monitor's resume decision) would wait for a person
- * instead, so they keep the host.
+ * own surface for Command Center chat and the Co-Pilot. Active running turns are always
+ * protected by the host drain check; an active run's static review workspace (operator replay)
+ * and a worker still in its monitor/CI-fix phase would wait for a person instead, so they keep
+ * the host.
  */
 export function sessionsNeedingAPerson(
   runs: readonly Run[],
@@ -45,10 +71,8 @@ export function sessionsNeedingAPerson(
       const binding = context.nativeSession;
       if (!binding || !live.has(binding.sessionId)) continue;
       if ((binding.executionNodeId ?? 'local') !== executionNodeId) continue;
-      if (run.reviewWorkspaceTarget)
-        kept.set(binding.sessionId, `static review workspace of run ${run.id.slice(0, 8)}`);
-      else if (ROLES_RESUMED_BY_A_PERSON.has(context.role))
-        kept.set(binding.sessionId, `${context.role} worker of run ${run.id.slice(0, 8)}`);
+      const reason = workerKeepReason(run, context);
+      if (reason) kept.set(binding.sessionId, reason);
     }
   }
   return kept;
