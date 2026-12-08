@@ -1,11 +1,9 @@
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import {
-  expandTilde,
   type FileWatchHandle,
   type FileWatchOptions,
   watchFile,
@@ -502,36 +500,7 @@ export async function fsRealpath(params: NodeFsPathParams): Promise<{ path: stri
   return { path: await realpath(target) };
 }
 
-// Gateway calls this to check which entries under `repoPath` are gitignored.
-// Pipes names via stdin (not a shell string) so filenames containing quotes,
-// spaces, `$`, backticks, etc. cannot inject shell — the prior `bash -c` path
-// interpolated names into single quotes and broke on any filename containing
-// a `'`.
-export async function fsCheckIgnore(params: {
-  repoPath: string;
-  names: string[];
-}): Promise<{ ignored: string[] }> {
-  if (params.names.length === 0) return { ignored: [] };
-  const cwd = expandTilde(params.repoPath);
-  return new Promise((resolve) => {
-    const proc = spawn('git', ['check-ignore', '--stdin'], {
-      cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    proc.stdout.on('data', (d: Buffer) => {
-      stdout += d.toString();
-    });
-    proc.on('close', () => {
-      resolve({ ignored: stdout.trim().split('\n').filter(Boolean) });
-    });
-    proc.on('error', () => {
-      resolve({ ignored: [] });
-    });
-    proc.stdin.write(params.names.join('\n'));
-    proc.stdin.end();
-  });
-}
+export { fsCheckIgnore } from './fs-ignore.js';
 
 export async function fsExists(params: NodeFsPathParams): Promise<{ exists: boolean }> {
   // Keep confinement failures actionable, while preserving the historical

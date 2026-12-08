@@ -614,7 +614,7 @@ export interface NativeWorkspaceExternalSource {
   root?: string;
 }
 export interface NativeWorkspaceListResult {
-  entries: Array<{ path: string; name: string; directory: boolean }>;
+  entries: Array<{ path: string; name: string; directory: boolean; ignored?: boolean }>;
   truncated: boolean;
 }
 export interface NativeWorkspaceChangesResult {

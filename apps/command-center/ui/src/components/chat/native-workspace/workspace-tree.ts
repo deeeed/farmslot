@@ -46,6 +46,7 @@ export function toFileEntries(entries: NativeWorkspaceListResult['entries']): Fi
     name: entry.name,
     path: entry.path,
     type: entry.directory ? 'directory' : 'file',
+    ...(entry.ignored ? { ignored: true } : {}),
   }));
 }
 

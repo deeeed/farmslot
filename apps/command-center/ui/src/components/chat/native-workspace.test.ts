@@ -590,3 +590,58 @@ test('external media URL appends external=1 for /api/native-workspace-file', asy
   });
   assert.doesNotMatch(internalUrl, /external=1/);
 });
+
+test('Files tab preserves gitignored metadata from workspace.list into file-tree entries', async () => {
+  const { toFileEntries } = await import('./native-workspace/workspace-tree.js');
+  const { expandWorkspaceDirectory, fetchWorkspaceDirectory } =
+    await import('./native-workspace/workspace-io.js');
+  const { litBinding } = await import('../../testing/lit-text.js');
+
+  const mapped = toFileEntries([
+    { path: '.task', name: '.task', directory: true, ignored: true },
+    { path: 'src', name: 'src', directory: true },
+    { path: 'debug.log', name: 'debug.log', directory: false, ignored: true },
+    { path: 'README.md', name: 'README.md', directory: false },
+  ]);
+  assert.deepEqual(mapped, [
+    { name: '.task', path: '.task', type: 'directory', ignored: true },
+    { name: 'src', path: 'src', type: 'directory' },
+    { name: 'debug.log', path: 'debug.log', type: 'file', ignored: true },
+    { name: 'README.md', path: 'README.md', type: 'file' },
+  ]);
+
+  const view = makeWorkspace(async (_method, params) => {
+    const reqPath = (params as { path: string }).path;
+    if (reqPath === '.task') {
+      return {
+        entries: [{ path: '.task/run.json', name: 'run.json', directory: false, ignored: true }],
+        truncated: false,
+      };
+    }
+    return {
+      entries: [
+        { path: '.task', name: '.task', directory: true, ignored: true },
+        { path: 'README.md', name: 'README.md', directory: false },
+      ],
+      truncated: false,
+    };
+  });
+  Object.assign(view, { tab: 'files', directory: '.' });
+
+  const ctx = Reflect.get(view, 'ioContext').call(view);
+  await fetchWorkspaceDirectory(ctx, '.');
+  await expandWorkspaceDirectory(ctx, '.task');
+
+  const rendered = view.render();
+  const treeEntries = litBinding(rendered, '.entries=') as Array<{
+    path: string;
+    ignored?: boolean;
+    children?: Array<{ path: string; ignored?: boolean }>;
+  }>;
+  assert.equal(treeEntries[0]?.path, '.task');
+  assert.equal(treeEntries[0]?.ignored, true);
+  assert.equal(treeEntries[0]?.children?.[0]?.path, '.task/run.json');
+  assert.equal(treeEntries[0]?.children?.[0]?.ignored, true);
+  assert.equal(treeEntries[1]?.path, 'README.md');
+  assert.equal(treeEntries[1]?.ignored, undefined);
+});

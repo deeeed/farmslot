@@ -1,4 +1,4 @@
-import { execFile as execFileCallback } from 'node:child_process';
+import { execFile as execFileCallback, spawn } from 'node:child_process';
 import { opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -67,6 +67,47 @@ export async function git(
   }
 }
 
+function checkGitIgnored(cwd: string, paths: readonly string[]): Promise<Set<string>> {
+  if (paths.length === 0) return Promise.resolve(new Set());
+  return new Promise((resolve) => {
+    const proc = spawn(
+      'git',
+      [
+        '--no-optional-locks',
+        '-c',
+        'core.quotePath=false',
+        '-c',
+        'core.fsmonitor=false',
+        'check-ignore',
+        '--stdin',
+        '-z',
+      ],
+      { cwd, stdio: ['pipe', 'pipe', 'pipe'], timeout: 15_000, env: gitEnvironment() },
+    );
+    const chunks: Buffer[] = [];
+    let inputFailed = false;
+    // Git exits immediately outside a repository before reading stdin.
+    proc.stdin.on('error', () => {
+      inputFailed = true;
+    });
+    proc.stdout.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    proc.on('close', (code) => {
+      if (inputFailed || (code !== 0 && code !== 1)) {
+        resolve(new Set());
+        return;
+      }
+      const stdout = Buffer.concat(chunks).toString('utf8');
+      resolve(new Set(stdout.split('\0').filter(Boolean)));
+    });
+    proc.on('error', () => {
+      resolve(new Set());
+    });
+    proc.stdin.end(`${paths.join('\0')}\0`);
+  });
+}
+
 export async function nativeWorkspaceList(
   cwd: string,
   relative: string,
@@ -85,6 +126,13 @@ export async function nativeWorkspaceList(
       name: entry.name,
       directory: entry.isDirectory(),
     });
+  }
+  const ignored = await checkGitIgnored(
+    cwd,
+    entries.map((entry) => entry.path),
+  );
+  for (const entry of entries) {
+    if (ignored.has(entry.path)) entry.ignored = true;
   }
   entries.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
   return { entries, truncated };

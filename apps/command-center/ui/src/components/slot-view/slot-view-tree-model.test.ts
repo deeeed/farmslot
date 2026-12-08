@@ -43,3 +43,19 @@ test('updateSlotViewTreeChildren updates nested directory children without mutat
     children: [],
   });
 });
+
+test('updateSlotViewTreeChildren preserves ignored flag on parent and expanded children', () => {
+  const entries: FileEntry[] = [
+    { name: 'dist', path: 'dist', type: 'directory', ignored: true },
+    { name: 'src', path: 'src', type: 'directory' },
+  ];
+  const children: FileEntry[] = [
+    { name: 'bundle.js', path: 'dist/bundle.js', type: 'file', ignored: true },
+  ];
+
+  const next = updateSlotViewTreeChildren(entries, 'dist', children);
+
+  assert.equal(next[0]?.ignored, true);
+  assert.equal(next[0]?.children?.[0]?.ignored, true);
+  assert.equal(next[1]?.ignored, undefined);
+});

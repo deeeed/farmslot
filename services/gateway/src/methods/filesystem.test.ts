@@ -815,16 +815,33 @@ test('fsList survives Git exiting before it consumes a large stdin request', asy
 test('fsList keeps Git ignore annotations and no-match results', async (t) => {
   await withLocalSlot(t, async ({ slotId, repoDir }) => {
     execFileSync('git', ['init', '-q', '-b', 'main', repoDir]);
-    await mkdir(path.join(repoDir, 'ignored'));
+    await mkdir(path.join(repoDir, 'ignored', 'sub'), { recursive: true });
+    await writeFile(path.join(repoDir, 'ignored', 'nested.txt'), 'secret');
+    await writeFile(path.join(repoDir, 'ignored', 'sub', 'deep.txt'), 'deep');
     await mkdir(path.join(repoDir, 'visible'));
-    await writeFile(path.join(repoDir, '.gitignore'), 'ignored/\n');
+    await writeFile(path.join(repoDir, 'café.log'), 'unicode');
+    await writeFile(path.join(repoDir, '.gitignore'), 'ignored/\n*.log\n');
     const filtered = await fsList({ slotId, path: '.' });
     assert.equal(
       filtered.entries.some((entry) => entry.name === 'ignored'),
       false,
     );
+    assert.equal(
+      filtered.entries.some((entry) => entry.name === 'café.log'),
+      false,
+    );
     const annotated = await fsList({ slotId, path: '.', includeIgnored: true });
     assert.equal(annotated.entries.find((entry) => entry.name === 'ignored')?.ignored, true);
+    assert.equal(annotated.entries.find((entry) => entry.name === 'café.log')?.ignored, true);
+    assert.equal(annotated.entries.find((entry) => entry.name === 'visible')?.ignored, undefined);
+
+    const nested = await fsList({ slotId, path: 'ignored', includeIgnored: true });
+    assert.equal(nested.entries.find((entry) => entry.name === 'nested.txt')?.ignored, true);
+    assert.equal(nested.entries.find((entry) => entry.name === 'sub')?.ignored, true);
+
+    const deep = await fsList({ slotId, path: 'ignored/sub', includeIgnored: true });
+    assert.equal(deep.entries.find((entry) => entry.name === 'deep.txt')?.ignored, true);
+
     await writeFile(path.join(repoDir, '.gitignore'), '');
     const unmatched = await fsList({ slotId, path: '.' });
     assert.ok(unmatched.entries.some((entry) => entry.name === 'ignored'));

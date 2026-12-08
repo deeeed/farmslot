@@ -424,3 +424,29 @@ test('dispatchNodeFsMediaRead forwards noSymlinks for fs.stat and fs.readChunk',
     (error: NodeJS.ErrnoException) => error.code === 'EACCES',
   );
 });
+
+test('fsCheckIgnore marks ignored dirs, nested files, and unicode names and returns empty outside git', async (t) => {
+  const { fsCheckIgnore } = await import('./fs.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'farmslot-node-ignore-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await mkdir(path.join(root, 'dist', 'sub'), { recursive: true });
+  await writeFile(path.join(root, 'dist', 'sub', 'a.js'), '');
+  await writeFile(path.join(root, 'café.log'), '');
+  await writeFile(path.join(root, 'README.md'), '');
+
+  // Outside a git repo: clean empty result without throwing.
+  assert.deepEqual(
+    await fsCheckIgnore({ repoPath: root, names: ['dist', 'café.log', 'README.md'] }),
+    { ignored: [] },
+  );
+
+  execFileSync('git', ['init', '-q', root]);
+  await writeFile(path.join(root, '.gitignore'), 'dist/\n*.log\n');
+
+  const res = await fsCheckIgnore({
+    repoPath: root,
+    names: ['dist', 'dist/sub', 'dist/sub/a.js', 'café.log', 'README.md'],
+  });
+  assert.deepEqual(res.ignored, ['dist', 'dist/sub', 'dist/sub/a.js', 'café.log']);
+});

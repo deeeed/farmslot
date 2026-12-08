@@ -1,14 +1,15 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import { viewListField } from '@farmslot/protocol';
 
 import { gitStatusColor as sharedGitStatusColor } from '../../styles/git-status.js';
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../utils/view-state.js';
 import { AVAILABLE_AFTER_REFRESH } from '../shared/read-notice-delay.js';
 
 import { renderFileTreeEntryIcon } from './file-tree-icons.js';
+import { fileTreeStyles } from './file-tree-styles.js';
 
 export interface FileEntry {
   name: string;
@@ -48,138 +49,7 @@ export class FileTree extends LitElement {
     ),
   ]);
 
-  static styles = css`
-    .ctx-item[aria-disabled='true'] {
-      opacity: 0.5;
-      cursor: default;
-    }
-    :host {
-      display: block;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      user-select: none;
-      overflow-y: auto;
-    }
-
-    :host::-webkit-scrollbar {
-      width: 6px;
-    }
-    :host::-webkit-scrollbar-thumb {
-      background: ${unsafeCSS(colors.textMuted)};
-      border-radius: 3px;
-    }
-
-    .row {
-      display: flex;
-      align-items: center;
-      height: 24px;
-      padding-right: ${unsafeCSS(spacing.md)};
-      cursor: pointer;
-      white-space: nowrap;
-      border-radius: ${unsafeCSS(radii.sm)};
-      transition: background 0.1s;
-    }
-    .row:hover {
-      background: rgba(99, 102, 241, 0.1);
-    }
-    .row.selected {
-      background: rgba(99, 102, 241, 0.2);
-    }
-
-    .indicator {
-      width: 14px;
-      flex-shrink: 0;
-      text-align: center;
-      font-size: 10px;
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .entry-icon {
-      flex-shrink: 0;
-      margin-right: 5px;
-    }
-    .entry-icon.dir-icon {
-      color: #818cf8;
-    }
-
-    .name {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .name.dir {
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-weight: 500;
-    }
-    .name.file {
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-    .row.ignored .name,
-    .row.ignored .indicator,
-    .row.ignored .entry-icon {
-      opacity: 0.4;
-    }
-
-    .git-badge {
-      margin-left: auto;
-      padding-left: ${unsafeCSS(spacing.md)};
-      font-size: 10px;
-      font-weight: 700;
-      flex-shrink: 0;
-    }
-
-    .size {
-      padding-left: ${unsafeCSS(spacing.md)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-      flex-shrink: 0;
-    }
-
-    .ctx-menu {
-      position: fixed;
-      z-index: 1000;
-      min-width: 160px;
-      background: ${unsafeCSS(colors.bgCard)};
-      border: 1px solid #2a2a44;
-      border-radius: 6px;
-      padding: 4px 0;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    }
-
-    .ctx-item {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 5px 12px;
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.textSecondary)};
-      cursor: pointer;
-      white-space: nowrap;
-    }
-
-    .ctx-item:hover {
-      background: rgba(99, 102, 241, 0.15);
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-
-    .ctx-item.danger:hover {
-      background: rgba(255, 68, 68, 0.15);
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-
-    .ctx-sep {
-      height: 1px;
-      background: #2a2a44;
-      margin: 4px 0;
-    }
-
-    .ctx-hint {
-      color: ${unsafeCSS(colors.textMuted)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      margin-left: auto;
-      padding-left: 16px;
-    }
-  `;
+  static styles = fileTreeStyles;
 
   updated(changed: Map<string, unknown>) {
     if (changed.has('selectedPath') && this.selectedPath) {
@@ -310,7 +180,8 @@ export class FileTree extends LitElement {
     return null;
   }
 
-  private _gitColor(entry: FileEntry): string {
+  private _gitColor(entry: FileEntry, isIgnored = false): string {
+    if (isIgnored) return '';
     const status = this._getStatus(entry);
     if (!status) return '';
     return `color: ${gitStatusColor(status)}`;
@@ -341,7 +212,7 @@ export class FileTree extends LitElement {
     );
   }
 
-  private _renderEntries(entries: FileEntry[], depth: number): unknown[] {
+  private _renderEntries(entries: FileEntry[], depth: number, ancestorIgnored = false): unknown[] {
     const sorted = [...entries].sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
       return a.name.localeCompare(b.name);
@@ -351,13 +222,17 @@ export class FileTree extends LitElement {
       const indent = depth * 14 + 4;
       const isDir = entry.type === 'directory';
       const expanded = this.expandAll || this.expandedPaths.has(entry.path);
+      const isIgnored = ancestorIgnored || entry.ignored === true;
+      const rowTitle = isIgnored ? `${entry.path} (git ignored)` : entry.path;
 
       return html`
         <div
-          class="row ${!isDir && this.selectedPath === entry.path ? 'selected' : ''} ${entry.ignored
-            ? 'ignored'
+          class="row ${!isDir && this.selectedPath === entry.path ? 'selected' : ''} ${isIgnored
+            ? 'ignored git-ignored'
             : ''}"
           data-path=${entry.path}
+          data-git-ignored=${isIgnored ? 'true' : nothing}
+          title=${rowTitle}
           style="padding-left: ${indent}px"
           @click=${() => (isDir ? this._toggleDir(entry.path) : this._selectFile(entry.path))}
           @dblclick=${() => {
@@ -373,7 +248,7 @@ export class FileTree extends LitElement {
         >
           <span class="indicator">${isDir ? (expanded ? '\u25BE' : '\u25B8') : ''}</span>
           ${renderFileTreeEntryIcon(isDir, expanded, entry.name)}
-          <span class="name ${isDir ? 'dir' : 'file'}" style="${this._gitColor(entry)}"
+          <span class="name ${isDir ? 'dir' : 'file'}" style="${this._gitColor(entry, isIgnored)}"
             >${entry.name}</span
           >
           ${this._gitBadge(entry)}
@@ -382,7 +257,7 @@ export class FileTree extends LitElement {
             : nothing}
         </div>
         ${isDir && expanded && entry.children
-          ? this._renderEntries(entry.children, depth + 1)
+          ? this._renderEntries(entry.children, depth + 1, isIgnored)
           : nothing}
       `;
     });
