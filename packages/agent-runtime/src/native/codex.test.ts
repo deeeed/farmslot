@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -71,4 +71,54 @@ test('Codex app-server maps reasoning deltas to thinking.delta and command outpu
       .map((event) => event.text),
     ['All tests pass.'],
   );
+});
+
+test('Codex app-server passes shell_environment_policy when filesystemPolicy is provided', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'farmslot-codex-shell-env-'));
+  const sourceDir = join(root, 'source');
+  const taskDir = join(root, 'task');
+  await mkdir(sourceDir);
+  await mkdir(taskDir);
+  const argsPath = join(root, 'spawned-args.json');
+  const executable = join(root, 'codex');
+  await writeFile(
+    executable,
+    `#!${process.execPath}
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(argsPath)}, JSON.stringify(process.argv.slice(2)));
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({id:m.id,result:{serverInfo:{name:'codex',version:'0.166.0'}}});
+  if (m.method === 'thread/start') return send({id:m.id,result:{thread:{id:'thread-1'},model:'gpt-5.4',activePermissionProfile:{id:'farmslot-read-only-source'}}});
+});
+`,
+    { mode: 0o700 },
+  );
+  let session: NativeAdapterSession | undefined;
+  t.after(async () => {
+    await session?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  session = await codexNativeAdapter.start(
+    {
+      cwd: sourceDir,
+      executable,
+      filesystemPolicy: {
+        readOnlyRoots: [sourceDir],
+        writableRoots: [taskDir],
+      },
+      shellEnvironmentNames: ['FARMSLOT_SIGNAL_ATTEMPT_ID', 'REVIEW_SUPPORT_DIR', 'GH_TOKEN'],
+    },
+    () => {},
+  );
+  const spawnedArgs = JSON.parse(await readFile(argsPath, 'utf8')) as string[];
+  const policyIndex = spawnedArgs.findIndex((arg) => arg.startsWith('shell_environment_policy='));
+  assert(policyIndex > 0, 'expected --config shell_environment_policy=... in spawned argv');
+  assert.equal(spawnedArgs[policyIndex - 1], '--config');
+  const policy = spawnedArgs[policyIndex];
+  assert(policy.includes('"FARMSLOT_SIGNAL_ATTEMPT_ID"'));
+  assert(policy.includes('"REVIEW_SUPPORT_DIR"'));
+  assert(!policy.includes('"GH_TOKEN"'));
+  assert(policy.includes('set={ZDOTDIR="/var/empty"}'));
 });
