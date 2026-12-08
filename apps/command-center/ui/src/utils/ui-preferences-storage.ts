@@ -21,6 +21,8 @@ export const EDITOR_PREF_KEY = 'farmslot:preferred-editor';
 export const DISPATCH_TRANSPORT_PREF_KEY = 'farmslot:preferred-dispatch-transport';
 export const DISPATCH_TRANSPORT_PREF_CHANGED = 'farmslot:preferred-dispatch-transport-changed';
 export const DISPATCH_ADVANCED_OPEN_PREF_KEY = 'farmslot:dispatch-advanced-open';
+export const ACCOUNT_PROFILES_PREF_KEY = 'farmslot:show-account-profiles';
+export const ACCOUNT_PROFILES_PREF_CHANGED = 'farmslot-account-profiles-pref-changed';
 export const REVIEW_NAV_WIDTH_KEY = 'farmslot:evidence-review-nav-width';
 export const NATIVE_WORKSPACE_NAV_WIDTH_KEY = 'farmslot:native-workspace-nav-width';
 
@@ -99,6 +101,34 @@ export function writeDispatchAdvancedOpen(open: boolean, scopeKey?: string): boo
     scopedStorageKey(DISPATCH_ADVANCED_OPEN_PREF_KEY, scopeKey),
     open ? 'true' : 'false',
   );
+}
+
+export function accountProfilesStorageKey(scopeKey?: string): string {
+  return scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey);
+}
+
+export function readShowAccountProfiles(scopeKey?: string): boolean {
+  const scoped = scopeKey?.trim()
+    ? safeLsGet(scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey))
+    : null;
+  if (scoped === 'true') return true;
+  if (scoped === 'false') return false;
+  return safeLsGet(ACCOUNT_PROFILES_PREF_KEY) === 'true';
+}
+
+export function writeShowAccountProfiles(enabled: boolean, scopeKey?: string): boolean {
+  const saved = safeLsSet(
+    scopedStorageKey(ACCOUNT_PROFILES_PREF_KEY, scopeKey),
+    enabled ? 'true' : 'false',
+  );
+  if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent(ACCOUNT_PROFILES_PREF_CHANGED, {
+        detail: { enabled, scopeKey: scopeKey?.trim() || undefined },
+      }),
+    );
+  }
+  return saved;
 }
 
 export function readPreferredEditor(): PreferredEditorId | null {

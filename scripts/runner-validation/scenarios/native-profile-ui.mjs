@@ -37,24 +37,41 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     );
   const view =
     "const v=document.querySelector('native-session-view');const r=v?.shadowRoot;const p=r?.querySelector('native-profiles')?.shadowRoot;";
+  const configView =
+    "const c=document.querySelector('config-panel');const s=c?.querySelector('config-native-profiles-section');const p=s?.querySelector('native-profiles')?.shadowRoot;";
   const inspect = () =>
     cdp(
       'eval',
       'native',
       view +
-        `return {
+        `const sel=p?.querySelector('[data-testid="native-profile"]');return {
     connected:v?.api?.connectionState==='connected',
     page:performance.timeOrigin,
     catalogReady:!!v?.catalog,
     creating:!!r?.querySelector('[data-testid="native-create"]'),
     createDisabled:r?.querySelector('[data-testid="native-create"]')?.disabled,
-    selected:p?.querySelector('select')?.value,
-    selectionDisabled:p?.querySelector('select')?.disabled,
+    selected:sel?.value,
+    selectionDisabled:sel?.disabled,
+    manageLinkHref:p?.querySelector('[data-testid="native-profiles-manage-link"]')?.getAttribute('href'),
     mutationPending:p?.host.mutating,
     signedOut:p?.querySelector('[data-testid="native-profile-status"]')?.textContent.includes('signed-out'),
     sessionId:v?.session?.id,
     messageDisabled:r?.querySelector('[data-testid="native-message"]')?.disabled,
     errors:[...(r?.querySelectorAll('[role="alert"]')??[]),...(p?.querySelectorAll('[role="alert"]')??[])].map(e=>e.textContent.trim())
+  };`,
+    );
+  const inspectConfig = () =>
+    cdp(
+      'eval',
+      'config',
+      configView +
+        `const sel=p?.querySelector('[data-testid="native-profile"]');return {
+    mounted:!!p,
+    selected:sel?.value,
+    selectionDisabled:sel?.disabled,
+    mutationPending:p?.host.mutating,
+    signedOut:p?.querySelector('[data-testid="native-profile-status"]')?.textContent.includes('signed-out'),
+    errors:[...(p?.querySelectorAll('[role="alert"]')??[])].map(e=>e.textContent.trim())
   };`,
     );
   const click = (selector, profile = false) =>
@@ -72,9 +89,34 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     if(!e.contains(hit))throw new Error('Control is covered: '+${JSON.stringify(selector)});
     e.click();return true;`,
     );
+  const clickConfig = (selector, profile = false) =>
+    cdp(
+      'eval',
+      'config',
+      configView +
+        `
+    const e=${profile ? 'p' : 's'}?.querySelector(${JSON.stringify(selector)});
+    if(!e || e.disabled || !e.getClientRects().length) throw new Error('Control unavailable: '+${JSON.stringify(selector)});
+    e.scrollIntoView({block:'center'});
+    const rect=e.getBoundingClientRect(), x=rect.x+rect.width/2, y=rect.y+rect.height/2;
+    let hit=document.elementFromPoint(x,y);
+    while(hit?.shadowRoot){const next=hit.shadowRoot.elementFromPoint(x,y);if(!next||next===hit)break;hit=next;}
+    if(!e.contains(hit))throw new Error('Control is covered: '+${JSON.stringify(selector)});
+    e.click();return true;`,
+    );
+  const ensureAdvancedOpen = () =>
+    cdp(
+      'eval',
+      'native',
+      view +
+        `const d=r?.querySelector('[data-testid="native-advanced"]');if(d&&!d.open)d.querySelector('summary').click();return true;`,
+    );
   const field = (name, profile = false) =>
     `native-session-view >>> ${profile ? 'native-profiles >>> ' : ''}[data-testid="${name}"]`;
+  const configField = (name) =>
+    `config-panel config-native-profiles-section native-profiles >>> [data-testid="${name}"]`;
   const choose = (id) => cdp('select', 'native', field('native-profile', true), id);
+  const chooseConfig = (id) => cdp('select', 'config', configField('native-profile'), id);
   const profiles = () => rpc(Methods.NATIVE_PROFILE_LIST).profiles;
   try {
     assert.equal(process.env.FARMSLOT_GATEWAY, 'ws://127.0.0.1:18777');
@@ -97,61 +139,68 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     );
     click('[data-testid="native-new"]');
     await wait(inspect, (state) => state.creating && state.createDisabled === false, timeoutMs);
+    ensureAdvancedOpen();
     choose(authenticatedId);
     await wait(
       inspect,
       (state) => state.selected === authenticatedId && !state.createDisabled,
       timeoutMs,
     );
+    assert.ok(
+      inspect().manageLinkHref?.startsWith('#config'),
+      'Non-manageable profile selector omitted Config management link',
+    );
     click('[data-testid="native-new"]');
+    ensureAdvancedOpen();
     await wait(inspect, (state) => state.selected === '' && !state.createDisabled, timeoutMs);
     report.checks.push(
       'New session clears the previous profile selection in both form and request state',
     );
-    choose(authenticatedId);
-    await wait(
-      inspect,
-      (state) => state.selected === authenticatedId && !state.createDisabled,
-      timeoutMs,
+    // Profile management (Add / Remove) lives under Config -> Machine -> Runner accounts.
+    cdp('goto', 'config');
+    await wait(inspectConfig, (state) => state.mounted, timeoutMs);
+    cdp(
+      'eval',
+      'config',
+      configView +
+        `const d=s?.querySelector('[data-testid="config-native-profiles"]');if(d&&!d.open)d.querySelector('summary').click();return true;`,
     );
-    click('details:last-of-type > summary', true);
-    cdp('fill', 'native', field('native-profile-name', true), 'Invalid profile label');
-    click('[data-testid="native-profile-add"]', true);
+    clickConfig('[data-testid="config-native-profiles-runner-claude"]');
+    chooseConfig(authenticatedId);
+    await wait(inspectConfig, (state) => state.selected === authenticatedId, timeoutMs);
+    clickConfig('details:last-of-type > summary', true);
+    cdp('fill', 'config', configField('native-profile-name'), 'Invalid profile label');
+    clickConfig('[data-testid="native-profile-add"]', true);
     await wait(
-      inspect,
+      inspectConfig,
       (state) =>
         state.errors.some((error) => error.includes('Profile label must')) &&
-        !state.createDisabled &&
         !state.selectionDisabled,
       timeoutMs,
     );
-    assert.equal(inspect().selected, authenticatedId);
+    assert.equal(inspectConfig().selected, authenticatedId);
     report.checks.push('Rejected profile registration restores the previous ready selection');
-    cdp('fill', 'native', field('native-profile-name', true), profileId);
-    click('[data-testid="native-profile-add"]', true);
+    cdp('fill', 'config', configField('native-profile-name'), profileId);
+    clickConfig('[data-testid="native-profile-add"]', true);
     if (mode === PROFILE_UI_MODES.PENDING_WRITE) {
-      const pending = inspect();
+      const pending = inspectConfig();
       assert.equal(
         pending.selectionDisabled,
         true,
         'Profile selection stayed enabled during registration',
       );
       assert.equal(
-        pending.createDisabled,
-        true,
-        'Session creation stayed enabled during registration',
-      );
-      assert.equal(
         profiles().some((profile) => profile.id === profileId),
         false,
         'Expected the injected registration delay before the real RPC',
       );
-      report.checks.push(
-        'Pending profile registration blocks stale selection and session creation',
-      );
+      report.checks.push('Pending profile registration blocks stale selection in Config');
     }
-    await wait(inspect, (state) => state.selected === profileId && state.signedOut, timeoutMs);
-    assert.equal(inspect().createDisabled, true, 'Signed-out profile enabled session creation');
+    await wait(
+      inspectConfig,
+      (state) => state.selected === profileId && state.signedOut,
+      timeoutMs,
+    );
     const added = profiles().find((profile) => profile.id === profileId);
     assert.ok(added, 'UI add did not persist a profile');
     assert.equal(added.runner, 'claude');
@@ -160,8 +209,8 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     assert.equal(fs.existsSync(added.directory), true);
     const login = cdp(
       'eval',
-      'native',
-      view +
+      'config',
+      configView +
         `return {command:p.querySelector('[data-testid="native-profile-login-command"]')?.textContent};`,
     );
     assert.ok(
@@ -169,40 +218,45 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
       'Login command omitted selected profile directory',
     );
     report.checks.push(
-      'UI add persists distinct signed-out profile; creation disabled; login command targets its directory',
+      'Config UI add persists distinct signed-out profile; login command targets its directory',
     );
-    click('[data-testid="native-profile-remove"]', true);
+    clickConfig('[data-testid="native-profile-remove"]', true);
     if (mode === PROFILE_UI_MODES.PENDING_WRITE) {
-      const pending = inspect();
+      const pending = inspectConfig();
       assert.equal(
         pending.selectionDisabled,
         true,
         'Profile selection stayed enabled during removal',
       );
-      assert.equal(pending.createDisabled, true, 'Session creation stayed enabled during removal');
       assert.equal(
         profiles().some((profile) => profile.id === profileId),
         true,
         'Expected the injected removal delay before the real RPC',
       );
-      report.checks.push('Pending profile removal blocks stale selection and session creation');
+      report.checks.push('Pending profile removal blocks stale selection in Config');
     }
     await wait(
       () => profiles().some((profile) => profile.id === profileId),
       (exists) => !exists,
       timeoutMs,
     );
-    await wait(inspect, (state) => state.selected === '' && !state.createDisabled, timeoutMs);
+    await wait(inspectConfig, (state) => state.selected === '', timeoutMs);
     assert.equal(
       fs.existsSync(added.directory),
       true,
       'Profile removal deleted native login directory',
     );
     report.checks.push(
-      'UI removal deletes mapping, retains directory and restores default selection',
+      'Config UI removal deletes mapping, retains directory and restores default selection',
     );
 
+    cdp('goto', 'native');
+    await wait(inspect, (state) => state.connected && state.catalogReady, timeoutMs);
+
     if (mode === PROFILE_UI_MODES.FULL) {
+      click('[data-testid="native-new"]');
+      await wait(inspect, (state) => state.creating && state.createDisabled === false, timeoutMs);
+      ensureAdvancedOpen();
       choose(authenticatedId);
       await wait(
         inspect,
@@ -329,13 +383,27 @@ export async function runScenario({ outDir, timeoutMs = 120000, via }) {
     report.error = error.message;
     try {
       report.lastUi = inspect();
-    } catch (inspectionError) {
-      report.inspectionError = inspectionError.message;
+    } catch {
+      try {
+        report.lastUi = inspectConfig();
+      } catch (inspectionError) {
+        report.inspectionError = inspectionError.message;
+      }
     }
   } finally {
     try {
       if (mode === PROFILE_UI_MODES.PENDING_WRITE)
-        await wait(inspect, (state) => !state.mutationPending, timeoutMs);
+        await wait(
+          () => {
+            try {
+              return inspect();
+            } catch {
+              return inspectConfig();
+            }
+          },
+          (state) => !state.mutationPending,
+          timeoutMs,
+        );
       if (sessionId) {
         rpc(Methods.NATIVE_SESSION_CLOSE, { sessionId });
         assert.equal(rpc(Methods.NATIVE_SESSION_READ, { sessionId }).session.processStopped, true);

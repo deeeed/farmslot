@@ -185,6 +185,8 @@ function renderLaunchAdvanced(host: NativeSessionViewState) {
             .executionNodeId=${host.executionNodeId}
             .runner=${host.runner}
             .disabled=${host.busy || !host.connected}
+            .manageable=${false}
+            .showWhenEmpty=${host.showAccountProfiles}
             @native-profile-change=${(event: CustomEvent<NativeProfileSelection>) => {
               const selected = event.detail;
               if (selected.executionNodeId !== host.executionNodeId) return;
