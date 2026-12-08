@@ -71,6 +71,7 @@ import {
 import { renderNewSessionView } from './native-session-view-launch-renderers.js';
 import {
   computeCanResume,
+  computeCanResumeSend,
   computeCanStop,
   getCachedArtifacts,
 } from './native-session-view-model.js';
@@ -231,12 +232,15 @@ function renderActiveSessionBody(
     (item) => item.status === 'uploading',
   );
   const canStop = computeCanStop(host, session);
+  const canResume = computeCanResume(host, session);
+  const canResumeSend = computeCanResumeSend(host, session);
   const composerState = resolveCommandCenterComposerState({
     session,
     draft: host.draft,
     hasAttachments: (host.draftAttachments?.length ?? 0) > 0,
     uploadingAttachments,
     canSend: host.canSend,
+    canResumeSend,
     canStop,
     steerAvailable: nativeSteerAvailable(session, host.requests),
     localSlashReady,
@@ -310,7 +314,7 @@ function renderActiveSessionBody(
           slashMatches,
           contextFill,
           lastReceipt,
-          canResume: computeCanResume(host, session),
+          canResume,
         })}
       </section>
       ${renderWorkspacePane(host, session)}

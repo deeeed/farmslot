@@ -227,6 +227,34 @@ test('non-interruptible running session hides Stop and exposes interrupt unavail
   assert.equal(state.showInterruptUnavailableNote, true);
 });
 
+test('closed resumable session exposes Resume & Send enabled when draft is present', () => {
+  const empty = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'closed' }),
+    draft: '',
+    canSend: false,
+    canResumeSend: true,
+    canStop: false,
+    steerAvailable: false,
+    sendLabel: '',
+  });
+  assert.equal(empty.primaryAction?.label, 'Resume & Send');
+  assert.equal(empty.primaryAction?.disabled, true);
+  assert.match(empty.placeholder, /Resume conversation/);
+
+  const withDraft = resolveCommandCenterComposerState({
+    session: makeSession({ state: 'closed' }),
+    draft: 'Pick up where we left off',
+    canSend: false,
+    canResumeSend: true,
+    canStop: false,
+    steerAvailable: false,
+    sendLabel: '',
+  });
+  assert.equal(withDraft.primaryAction?.label, 'Resume & Send');
+  assert.equal(withDraft.primaryAction?.disabled, false);
+  assert.equal(withDraft.shortcutHint, 'Ctrl/⌘ + Enter to resume & send');
+});
+
 test('resolveNativeQueuedFollowUps waits for host queued receipts and preserves host queue order', () => {
   const session = makeSession({ state: 'running' });
   const events: NativeSessionEvent[] = [];

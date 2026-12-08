@@ -24,6 +24,8 @@ import {
   findRefreshBusyReasons,
   type NativeHostDrainClient,
   NativeHostDrainMonitor,
+  type RefreshAndRehydrateClient,
+  refreshAndRehydrateStaleHost,
 } from './host-drain.js';
 import type { HostIdentity } from './ipc.js';
 import { NativeWorkerHistory } from './worker-history.js';
@@ -523,4 +525,111 @@ test('skewed session annotations mark only live sessions on skewed hosts', () =>
   const annotatedDelta = annotateSkewedConversationUpdate(delta, true);
   assert.equal(annotatedDelta.kind, 'delta');
   assert.equal(annotatedDelta.page.session?.hostUpdatePending, true);
+});
+
+test('refreshAndRehydrateStaleHost respects workerKeepPolicy and re-hydrates only resumable standalone sessions', async () => {
+  const copilot = sessionFixture({
+    id: 'copilot-1',
+    name: 'copilot',
+    state: 'idle',
+    nativeSessionId: 'native-copilot-1',
+  });
+  const warmReviewer = sessionFixture({
+    id: 'reviewer-1',
+    workerManaged: true,
+    state: 'idle',
+    nativeSessionId: 'native-reviewer-1',
+  });
+  const devWorker = sessionFixture({
+    id: 'dev-1',
+    workerManaged: true,
+    state: 'idle',
+    nativeSessionId: 'native-dev-1',
+  });
+  const unresumable = sessionFixture({
+    id: 'no-resume-1',
+    state: 'idle',
+    nativeSessionId: '',
+  });
+
+  const created: Array<{ owner: string; params: NativeSessionCreateParams }> = [];
+  const rehydratedHooks: string[] = [];
+  let live: NativeSessionInfo[] = [copilot, devWorker];
+  let warmCalls = 0;
+
+  const client: RefreshAndRehydrateClient = {
+    refreshStaleHost: async (policy) => {
+      const kept = policy ? await policy(live) : new Map<string, string>();
+      if (kept.size > 0) {
+        return {
+          refreshed: false,
+          busy: [...kept.entries()].map(([id, reason]) => `${id} (${reason})`),
+        };
+      }
+      return { refreshed: true, busy: [] };
+    },
+    warm: async () => {
+      warmCalls += 1;
+    },
+    create: async (owner, params) => {
+      created.push({ owner, params });
+      return sessionFixture({
+        id: copilot.id,
+        generation: 'gen-2',
+        state: 'idle',
+        nativeSessionId: params.resumeSessionId ?? '',
+      });
+    },
+  };
+
+  const workerKeepPolicy = async (workers: NativeSessionInfo[]) => {
+    const kept = new Map<string, string>();
+    for (const worker of workers) {
+      if (worker.id === 'dev-1') kept.set(worker.id, 'dev worker of run 12345678');
+    }
+    return kept;
+  };
+
+  // Kept active worker blocks retirement.
+  const blockedByWorker = await refreshAndRehydrateStaleHost(client, {
+    workerKeepPolicy,
+    onLog: () => undefined,
+  });
+  assert.equal(blockedByWorker.refreshed, false);
+  assert.deepEqual(blockedByWorker.busy, ['dev-1 (dev worker of run 12345678)']);
+  assert.equal(warmCalls, 0);
+  assert.equal(created.length, 0);
+
+  // Non-resumable standalone session also blocks retirement.
+  live = [copilot, unresumable];
+  const blockedByStandalone = await refreshAndRehydrateStaleHost(client, {
+    workerKeepPolicy,
+    onLog: () => undefined,
+  });
+  assert.equal(blockedByStandalone.refreshed, false);
+  assert.deepEqual(blockedByStandalone.busy, [
+    'no-resume-1 (session cannot be automatically resumed)',
+  ]);
+  assert.equal(warmCalls, 0);
+
+  // Released warm reviewer + resumable standalone/Co-Pilot -> retires, warms, re-hydrates only standalone/Co-Pilot.
+  live = [copilot, warmReviewer];
+  const refreshed = await refreshAndRehydrateStaleHost(client, {
+    workerKeepPolicy,
+    onRehydrated: (session) => {
+      rehydratedHooks.push(session.id);
+    },
+    onLog: () => undefined,
+  });
+  assert.deepEqual(refreshed, {
+    refreshed: true,
+    busy: [],
+    warmed: true,
+    rehydrateAttempted: 1,
+    rehydrated: 1,
+  });
+  assert.equal(warmCalls, 1);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].params.resumeSessionId, 'native-copilot-1');
+  assert.deepEqual(rehydratedHooks, ['copilot-1']);
 });

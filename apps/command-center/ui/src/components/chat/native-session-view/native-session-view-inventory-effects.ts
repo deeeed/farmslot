@@ -409,7 +409,12 @@ export function selectSession(
     safeLsSet(host.key('selected-node'), executionNodeId);
   }
   host.loadLocal();
-  if (host.fixedTarget && !host.compact && parseHashRoute().route === 'copilot') {
+  if (
+    host.fixedTarget &&
+    !host.compact &&
+    typeof location !== 'undefined' &&
+    parseHashRoute().route === 'copilot'
+  ) {
     const copilotParams = hashParams();
     if (id) {
       copilotParams.set('sessionId', id);

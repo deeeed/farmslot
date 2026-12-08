@@ -1,0 +1,1 @@
+- Enable Resume conversation and seamless Resume & Send actions for closed/failed resumable `fixedTarget` (Co-Pilot) sessions in Command Center while keeping compact split-view tiles read-only, routing Co-Pilot resumes through `copilot.start({ mode: 'resume' })` to preserve conversation identity and history.

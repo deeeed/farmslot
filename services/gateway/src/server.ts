@@ -40,6 +40,7 @@ import {
 import { tryDispatchNext } from './backlog/dispatch-queue.js';
 import { autoDispatchBacklogReady, listBacklogItems } from './backlog/store.js';
 import { ChatActionRejectError } from './chat/chat-actions.js';
+import { getCopilotRuntime } from './copilot-runtime/controller.js';
 import { GatewayInternalError, GatewayMethodError } from './core/method-error.js';
 import { setSlotUpdateHook } from './core/state.js';
 import { noteNodeFrame, unregisterByWs } from './fleet/machine-registry.js';
@@ -111,6 +112,7 @@ import {
 } from './resources/workspace-read.js';
 import { handleReviewFsChanged } from './review/orchestrator.js';
 import { invalidateReviewProgressForMachine } from './review/progress.js';
+import { refreshGatewayLocalNativeHost } from './runners/native/host-refresh.js';
 import { nativeSessionManager } from './runners/native/manager.js';
 import { resolveNativeExecutionNode } from './runners/native/node.js';
 import { onPtyExit, unsubscribeAllPty } from './runtime/pty-stream.js';
@@ -603,21 +605,16 @@ export function initServerGlobals(): void {
   // reconnects.
   startScreenRelaunchWatcher();
 
-  // A deploy can leave the gateway-local native host on the previous runtime: refresh it, and
-  // start the current one when that stopped it, before observing it. A busy host keeps running
+  // A deploy can leave the gateway-local native host on the previous runtime: refresh it,
+  // start the current one when that stopped it, and immediately re-hydrate any gracefully
+  // retired idle standalone/Co-Pilot sessions before observing it. A busy host keeps running
   // and refreshes at a later launch. Tests never touch the operator's host: every test runner
   // context counts, as for the backlog store (node --test sets 'child-v8').
   const nativeRefresh = process.env.NODE_TEST_CONTEXT
     ? Promise.resolve()
-    : nativeSessionManager
-        .refreshStaleHost()
-        .then(async ({ refreshed, busy }) => {
-          if (refreshed) {
-            await nativeSessionManager.warm();
-            console.log('[native] refreshed the local host onto the current runtime');
-          } else if (busy.length)
-            console.warn(`[native] local host refresh waits for: ${busy.join('; ')}`);
-        })
+    : refreshGatewayLocalNativeHost(nativeSessionManager, {
+        onRehydrated: (session) => getCopilotRuntime().onNativeSessionRehydrated(session),
+      })
         // Startup goes on without it: launches retry the refresh, and observation reports
         // an unavailable host rather than blocking the gateway.
         .catch((error: unknown) => console.error('[native] local host refresh failed:', error));

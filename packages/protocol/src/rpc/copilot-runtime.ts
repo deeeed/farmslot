@@ -220,7 +220,7 @@ export interface CopilotConfigureResult {
 }
 
 export interface CopilotStartParams {
-  mode?: 'start' | 'reconnect' | 'rotate';
+  mode?: 'start' | 'reconnect' | 'rotate' | 'resume';
   /** Optional reason recorded when rotating (`mode: 'rotate'`). */
   reason?: string;
   runner?: string;

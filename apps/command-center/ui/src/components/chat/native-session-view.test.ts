@@ -3205,3 +3205,139 @@ test('NativeSessionView renders inline compaction divider, top-of-timeline Load 
   await Promise.resolve();
   assert.equal(fakeTimelineEl.scrollTop, 120 + (1450 - 800));
 });
+
+test('fixedTarget (Co-Pilot) sessions expose Resume conversation and Resume & Send when closed/failed while compact split tiles stay read-only', async () => {
+  stored.clear();
+  const { computeCanResume, computeCanResumeSend } =
+    await import('./native-session-view/native-session-view-model.js');
+  const closedCopilot: NativeSessionInfo = {
+    id: 'copilot-c8c9669e',
+    executionNodeId: 'local',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    mode: 'default',
+    approvalMode: 'bypass',
+    cwd: '/Users/me/farmslot',
+    state: 'closed',
+    processPid: 4242,
+    processStopped: true,
+    recovery: 'Native host refreshed while idle. Resume to continue this session.',
+    generation: 'gen-1',
+    version: '1.0.0',
+    hostPid: 1234,
+    executable: '/usr/local/bin/codex',
+    accountMode: 'native',
+    nativeSessionId: 'native-copilot-thread-1',
+    accountContextId: 'acct-1',
+    ownerPrincipalId: 'principal-1',
+    capabilities: {
+      modes: ['default', 'plan'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      resume: true,
+      steer: false,
+      interrupt: true,
+    },
+  };
+  const resumedCopilot: NativeSessionInfo = {
+    ...closedCopilot,
+    state: 'idle',
+    processStopped: false,
+    recovery: undefined,
+    generation: 'gen-2',
+  };
+
+  const ensureCalls: Array<{ resume?: NativeSessionInfo } | undefined> = [];
+  const sentRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const view = new NativeSessionView();
+  Object.defineProperty(view, 'isConnected', { value: true });
+  view.fixedTarget = true;
+  view.ensureSession = async (options) => {
+    ensureCalls.push(options);
+    return resumedCopilot;
+  };
+  view.fixture = {
+    catalog: async () => ({ runners: [], contexts: [] }),
+    list: async () => ({ sessions: [] }),
+    read: async () => ({
+      session: resumedCopilot,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    }),
+  };
+  view.api = {
+    async request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+      sentRequests.push({ method, params: params ?? {} });
+      return {
+        commandId: params?.commandId ?? 'cmd-1',
+        state: 'accepted',
+        submitted: true,
+        accepted: true,
+      } as T;
+    },
+  };
+  Reflect.set(view, 'storageScope', 'fixture');
+  Reflect.set(view, 'connected', true);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'selectedId', closedCopilot.id);
+  Reflect.set(view, 'selectedNodeId', 'local');
+  Reflect.set(view, 'session', closedCopilot);
+  Reflect.set(view, 'historyObservation', {
+    status: 'ready',
+    data: {
+      session: closedCopilot,
+      events: [],
+      cursor: 0,
+      hasMore: false,
+      commands: [],
+      pendingRequests: [],
+    },
+  });
+
+  // 1. Full Co-Pilot (fixedTarget=true, compact=false) exposes Resume conversation and Resume & Send.
+  assert.equal(computeCanResume(view, closedCopilot), true);
+  assert.equal(computeCanResumeSend(view, closedCopilot), true);
+  const fullClosedMarkup = litText(view.render());
+  assert.match(fullClosedMarkup, /data-testid="native-resume"/);
+  assert.match(fullClosedMarkup, /Resume conversation/);
+  assert.match(fullClosedMarkup, /Resume &amp; Send|Resume & Send/);
+
+  // 2. Co-Pilot overlay drawer (fixedTarget=true, compact=true, ensureSession wired) also allows Resume.
+  view.compact = true;
+  assert.equal(computeCanResume(view, closedCopilot), true);
+
+  // 3. Compact split-view tile (compact=true without ensureSession) still omits Resume.
+  const compactTile = new NativeSessionView();
+  compactTile.compact = true;
+  compactTile.fixedTarget = true;
+  assert.equal(computeCanResume(compactTile, closedCopilot), false);
+  compactTile.fixedTarget = false;
+  assert.equal(computeCanResume(compactTile, closedCopilot), false);
+
+  // 4. Clicking Resume conversation calls ensureSession({ resume }) preserving Co-Pilot identity.
+  view.compact = false;
+  await view.create(closedCopilot);
+  assert.equal(ensureCalls.length, 1);
+  assert.equal(ensureCalls[0]?.resume?.id, closedCopilot.id);
+  assert.equal(ensureCalls[0]?.resume?.nativeSessionId, closedCopilot.nativeSessionId);
+  assert.equal(view.selectedId, closedCopilot.id);
+  assert.equal(view.session?.state, 'idle');
+  assert.equal(sentRequests.length, 0);
+
+  // 5. Typing a message on a closed Co-Pilot session and hitting Send resumes and delivers seamlessly.
+  Reflect.set(view, 'session', closedCopilot);
+  Reflect.set(view, 'caughtUp', true);
+  Reflect.set(view, 'draft', 'Continue checking fleet health');
+  await view.send();
+  assert.equal(ensureCalls.length, 2);
+  assert.equal(ensureCalls[1]?.resume?.id, closedCopilot.id);
+  assert.equal(sentRequests.length, 1);
+  assert.equal(sentRequests[0]?.method, Methods.NATIVE_SESSION_SEND);
+  assert.equal(sentRequests[0]?.params.sessionId, closedCopilot.id);
+  assert.equal(sentRequests[0]?.params.text, 'Continue checking fleet health');
+});

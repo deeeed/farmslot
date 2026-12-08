@@ -87,7 +87,9 @@ export abstract class NativeSessionViewState extends LitElement {
   @property({ attribute: false }) fixture?: NativeSessionFixture;
   @property({ attribute: false }) worker?: NativeWorkerViewTarget;
   /** A configured singleton uses this launch policy, with the same composer and receipts. */
-  @property({ attribute: false }) ensureSession?: () => Promise<NativeSessionInfo>;
+  @property({ attribute: false }) ensureSession?: (options?: {
+    resume?: NativeSessionInfo;
+  }) => Promise<NativeSessionInfo>;
   @property({ type: Boolean }) fixedTarget = false;
   @property({ type: Boolean, reflect: true }) compact = false;
   @property({ attribute: false }) quickAskContext?: QuickAskContext;
@@ -432,7 +434,10 @@ export abstract class NativeSessionViewState extends LitElement {
   abstract poll(): Promise<void>;
   abstract select(id: string, executionNodeId?: string): void;
   abstract selectRouted(id: string, executionNodeId?: string): void;
-  abstract create(resume?: NativeSessionInfo): Promise<void>;
+  abstract create(
+    resume?: NativeSessionInfo,
+    resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
+  ): Promise<void>;
   abstract send(delivery?: 'steer'): Promise<void>;
   abstract deliver(
     command: LocalCommand,

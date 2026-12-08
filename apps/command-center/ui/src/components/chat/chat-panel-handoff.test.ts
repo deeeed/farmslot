@@ -291,3 +291,26 @@ test('ops dock Ask prepares an unsent draft and never auto-submits into Co-Pilot
   assert.equal(prepared, 'Inspect blocked run-42 before deciding.');
   assert.equal(submits, 0);
 });
+
+test('ChatPanel.ensureSession routes resume requests to copilot.start({ mode: "resume" }) and cold starts to sandboxed', async () => {
+  const panel = new ChatPanel();
+  const query = Reflect.get(panel, 'runtimeQuery');
+  query.requireFresh = async () => undefined;
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const fakeNative = { id: 'copilot-c8c9669e', executionNodeId: 'local', state: 'idle' };
+  Object.assign(gateway, {
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      return { session: { status: 'running' }, nativeSession: fakeNative };
+    },
+  });
+  const ensureSession = Reflect.get(panel, 'ensureSession') as (options?: {
+    resume?: Record<string, unknown>;
+  }) => Promise<unknown>;
+  await ensureSession();
+  await ensureSession({ resume: { id: 'copilot-c8c9669e', nativeSessionId: 'thread-1' } });
+  assert.deepEqual(calls, [
+    { method: 'copilot.start', params: { safetyTier: 'sandboxed' } },
+    { method: 'copilot.start', params: { mode: 'resume' } },
+  ]);
+});

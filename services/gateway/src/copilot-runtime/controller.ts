@@ -81,6 +81,21 @@ import { inspectCopilotCheckout } from './live-fix-policy.js';
 import { appendCopilotMemory, readCopilotMemory, writeCopilotMemory } from './memory.js';
 import { buildCopilotWorkloadSnapshot, type WorkloadResourceInput } from './resource-policy.js';
 import {
+  applyResumedCopilotSession,
+  assertCopilotNative,
+  canAdoptRehydratedCopilotSession,
+  executeCopilotNativeResume,
+  isActiveNativeTurn,
+  isBusyNativeError,
+  isNotFoundError,
+  isObservationChanged,
+  isRetiredReconcileStale,
+  isSourceUnavailableError,
+  resolveCopilotResumeTarget,
+  sameCheckout,
+  sameDirtyPaths,
+} from './resume.js';
+import {
   type CopilotAuditRecord,
   CopilotRuntimeStore,
   type PersistedCopilotRuntime,
@@ -94,6 +109,7 @@ type CopilotNative = Pick<
   'ensure' | 'inspect' | 'commandStatus' | 'send' | 'close'
 > & {
   read?: NativeSessionClient['read'];
+  create?: NativeSessionClient['create'];
 };
 const RECONCILE_MS = 5_000;
 /** Snapshot attempts an action makes while checkout writes keep superseding them. */
@@ -508,7 +524,11 @@ export class CopilotRuntimeController {
     resumePendingRollover?: PersistedPendingRollover,
   ): Promise<CopilotStartResult> {
     if (this.startPromise) return this.startPromise;
-    this.startPromise = this.startOnce(params, localAutostart, authorize, resumePendingRollover)
+    const work =
+      params.mode === 'resume' && !localAutostart && !resumePendingRollover
+        ? this.resumeOnce(authorize)
+        : this.startOnce(params, localAutostart, authorize, resumePendingRollover);
+    this.startPromise = work
       .catch(async (error) => {
         if (this.disposed) throw error;
         if (this.persisted?.session.status === 'starting') {
@@ -523,6 +543,47 @@ export class CopilotRuntimeController {
         this.startPromise = undefined;
       });
     return this.startPromise;
+  }
+  private async commitResumed(owner: string, resumed: NativeSessionInfo): Promise<void> {
+    applyResumedCopilotSession(this.persisted!, resumed, this.timestamp(), this.workload(true));
+    this.watchNative(owner);
+    await this.persist();
+    this.scheduleNextHygieneDeadline();
+    this.emitRuntime();
+  }
+  private async resumeOnce(authorize: () => void): Promise<CopilotStartResult> {
+    const { session } = await this.actionStatus();
+    this.legacyCandidates = await this.tmux.listCandidates(COPILOT_TMUX_SESSION);
+    const owner = this.owner();
+    const sessionId = resolveCopilotResumeTarget(
+      this.persisted,
+      owner,
+      this.legacyCandidates.length,
+      this.legacyReason(),
+    );
+    const startStopSeq = this.stopSequence;
+    const resumed = await executeCopilotNativeResume({
+      native: this.native,
+      owner,
+      sessionId,
+      authorize,
+      isAborted: () => this.disposed || this.stopSequence !== startStopSeq,
+    });
+    this.operatorStopped = false;
+    this.clearAutoRecoveryTimer();
+    await this.commitResumed(owner, resumed);
+    await this.audit('reconnect', {
+      runner: resumed.runner,
+      model: resumed.model,
+      sessionId: resumed.id,
+      resumed: true,
+    });
+    return { session, nativeSession: resumed, reused: true, reconnected: true };
+  }
+  async onNativeSessionRehydrated(resumed: NativeSessionInfo): Promise<void> {
+    if (this.disposed || !this.initialized || this.isStopping() || this.rollingOver) return;
+    if (!canAdoptRehydratedCopilotSession(this.persisted, resumed, this.operatorStopped)) return;
+    await this.commitResumed(resumed.ownerPrincipalId, resumed);
   }
   private async startOnce(
     params: CopilotStartParams,
@@ -1302,13 +1363,7 @@ export class CopilotRuntimeController {
     return this.isStopping() || this.persisted?.stoppedNativeSessionId === id;
   }
   private assertNative(info: NativeSessionInfo, owner: string, id: string): void {
-    if (
-      info.workerManaged ||
-      info.ownerPrincipalId !== owner ||
-      info.id !== id ||
-      info.executionNodeId !== 'local'
-    )
-      throw new Error('Co-Pilot native source identity changed');
+    assertCopilotNative(info, owner, id);
   }
   private applyCommandObservation(observed: NativeCommandObservation): void {
     const session = this.persisted!.session;
@@ -1375,6 +1430,15 @@ export class CopilotRuntimeController {
     });
     return this.reconciling;
   }
+  private isRetiredStale(expected: string): boolean {
+    return isRetiredReconcileStale(
+      this.disposed,
+      this.isStopping(),
+      this.rollingOver,
+      this.persisted,
+      expected,
+    );
+  }
   private async reconcileOnce(): Promise<void> {
     const session = this.persisted?.session;
     if (!session?.nativeSession) {
@@ -1398,13 +1462,7 @@ export class CopilotRuntimeController {
           this.persisted!.nativeOwnerPrincipalId!,
           expected,
         );
-        if (
-          this.disposed ||
-          this.isStopping() ||
-          this.rollingOver ||
-          this.persisted?.session.nativeSession?.sessionId !== expected
-        )
-          return;
+        if (this.isRetiredStale(expected)) return;
         session.status = resumed ? 'failed' : 'stopped';
         if (resumed) session.terminalReason = this.resumedReason();
         await this.persist();
@@ -2075,62 +2133,4 @@ export function getCopilotRuntime(): CopilotRuntimeController {
 }
 export function setCopilotRuntimeForTests(controller: CopilotRuntimeController | null): void {
   runtimeController = controller;
-}
-
-function isObservationChanged(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'RESOURCE_OBSERVATION_CHANGED';
-}
-
-function isNotFoundError(error: unknown): boolean {
-  return Boolean(
-    error && typeof error === 'object' && 'code' in error && error.code === 'NOT_FOUND',
-  );
-}
-
-function isBusyNativeError(error: unknown): boolean {
-  return Boolean(
-    error && typeof error === 'object' && 'code' in error && error.code === 'NATIVE_SESSION_BUSY',
-  );
-}
-
-function isSourceUnavailableError(error: unknown): boolean {
-  return Boolean(
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    error.code === 'NATIVE_SOURCE_UNAVAILABLE',
-  );
-}
-
-function isActiveNativeTurn(
-  info: NativeSessionInfo,
-  pendingRequests: readonly NativeSessionEvent[],
-  commands: readonly NativeCommandReceipt[] = [],
-): boolean {
-  return (
-    ['starting', 'running', 'waiting', 'closing'].includes(info.state) ||
-    pendingRequests.length > 0 ||
-    commands.some((command) => command.queued === true || command.state === 'pending')
-  );
-}
-
-/** The parts of a checkout snapshot a status read reports and a dangerous launch binds. */
-function sameCheckout(a: CopilotCheckoutIdentity, b: CopilotCheckoutIdentity): boolean {
-  return (
-    a.path === b.path &&
-    a.branch === b.branch &&
-    a.head === b.head &&
-    sameDirtyPaths(a.dirtyPaths, b.dirtyPaths)
-  );
-}
-
-function sameDirtyPaths(
-  current: readonly string[],
-  approved: readonly string[] | undefined,
-): boolean {
-  return (
-    Array.isArray(approved) &&
-    current.length === approved.length &&
-    current.every((file, index) => file === approved[index])
-  );
 }
