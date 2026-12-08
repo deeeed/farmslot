@@ -115,7 +115,7 @@ export class NativeConversationJournal {
       : undefined;
   }
   private page?: NativeConversationPage;
-  private recent: NativeSessionEvent[] = [];
+  private recent: Array<{ event: NativeSessionEvent; bytes: number }> = [];
   private recentBytes = 0;
   private projection: ProjectionEntry[] = [];
   private projectionBytes = 0;
@@ -190,67 +190,77 @@ export class NativeConversationJournal {
     return () => this.listeners.delete(listener);
   }
 
+  private appendRecent(event: NativeSessionEvent, bytes: number): void {
+    this.recent.push({ event, bytes });
+    this.recentBytes += bytes;
+    while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
+      this.recentBytes -= this.recent.shift()!.bytes;
+  }
+
+  private appendProjectionEvent(event: NativeSessionEvent, eventBytes: number): void {
+    const last = this.projection.at(-1);
+    const sameSegment =
+      (event.type === 'text.delta' || event.type === 'thinking.delta') &&
+      last?.event.type === event.type &&
+      event.commandId === last.event.commandId &&
+      event.generation === last.event.generation;
+    if (sameSegment) {
+      // Account for only this delta. Stringifying the cumulative prefix on every token
+      // makes a long response quadratic even when its transport contains only deltas.
+      const nextDuration = event.durationMs ?? last.event.durationMs;
+      const durationDelta =
+        event.durationMs === undefined
+          ? 0
+          : last.event.durationMs === undefined
+            ? encodedBytes({ durationMs: event.durationMs }) - 1
+            : String(event.durationMs).length - String(last.event.durationMs).length;
+      const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
+      if (last.omission || last.bytes + added >= MAX_PROJECTION) {
+        last.omission ??= {
+          anchorSequence: last.event.sequence,
+          after: last.lastSequence,
+          through: event.sequence,
+        };
+        last.omission.through = event.sequence;
+        last.lastSequence = event.sequence;
+      } else {
+        last.event = {
+          ...last.event,
+          text: (last.event.text ?? '') + (event.text ?? ''),
+          ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
+        };
+        last.lastSequence = event.sequence;
+        last.bytes += added;
+        this.projectionBytes += added;
+      }
+    } else if (event.type === 'tool.output.delta') {
+      this.applyToolOutputDeltaEvent(event);
+    } else {
+      this.projection.push({ event, bytes: eventBytes, lastSequence: event.sequence });
+      this.projectionBytes += eventBytes;
+    }
+    while (
+      (this.projectionBytes > MAX_PROJECTION ||
+        this.projection.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
+      this.projection.length
+    ) {
+      const removed = this.projection.shift()!;
+      this.projectionBytes -= removed.bytes;
+      this.historyBefore = removed.lastSequence;
+    }
+  }
+
   commit(page: NativeSessionReadResult): void {
     const scopeStart = page.scope?.startAfter ?? 0;
     this.initHistoryBefore(page, scopeStart);
+    let lastSequence = this.sequence;
     for (const event of page.events) {
-      if (event.sequence <= this.sequence) continue;
+      if (event.sequence <= lastSequence) continue;
+      lastSequence = event.sequence;
       this.capturePinnedMetadata(event, scopeStart);
-      this.recent.push(event);
-      this.recentBytes += encodedBytes(event);
-      while (this.recent.length > MAX_REPLAY || this.recentBytes > MAX_PROJECTION)
-        this.recentBytes -= encodedBytes(this.recent.shift()!);
-      const last = this.projection.at(-1);
-      const sameSegment =
-        (event.type === 'text.delta' || event.type === 'thinking.delta') &&
-        last?.event.type === event.type &&
-        event.commandId === last.event.commandId &&
-        event.generation === last.event.generation;
-      if (sameSegment) {
-        // Account for only this delta. Stringifying the cumulative prefix on every token
-        // makes a long response quadratic even when its transport contains only deltas.
-        const nextDuration = event.durationMs ?? last.event.durationMs;
-        const durationDelta =
-          event.durationMs === undefined
-            ? 0
-            : last.event.durationMs === undefined
-              ? encodedBytes({ durationMs: event.durationMs }) - 1
-              : String(event.durationMs).length - String(last.event.durationMs).length;
-        const added = encodedBytes(event.text ?? '') - 2 + durationDelta;
-        if (last.omission || last.bytes + added >= MAX_PROJECTION) {
-          last.omission ??= {
-            anchorSequence: last.event.sequence,
-            after: last.lastSequence,
-            through: event.sequence,
-          };
-          last.omission.through = event.sequence;
-          last.lastSequence = event.sequence;
-        } else {
-          last.event = {
-            ...last.event,
-            text: (last.event.text ?? '') + (event.text ?? ''),
-            ...(nextDuration !== undefined ? { durationMs: nextDuration } : {}),
-          };
-          last.lastSequence = event.sequence;
-          last.bytes += added;
-          this.projectionBytes += added;
-        }
-      } else if (event.type === 'tool.output.delta') {
-        this.applyToolOutputDeltaEvent(event);
-      } else {
-        const bytes = encodedBytes(event);
-        this.projection.push({ event, bytes, lastSequence: event.sequence });
-        this.projectionBytes += bytes;
-      }
-      while (
-        (this.projectionBytes > MAX_PROJECTION ||
-          this.projection.length > NATIVE_CONVERSATION_LIMITS.projectionRows) &&
-        this.projection.length
-      ) {
-        const removed = this.projection.shift()!;
-        this.projectionBytes -= removed.bytes;
-        this.historyBefore = removed.lastSequence;
-      }
+      const eventBytes = encodedBytes(event);
+      this.appendRecent(event, eventBytes);
+      this.appendProjectionEvent(event, eventBytes);
     }
     this.page =
       this.page &&
@@ -301,7 +311,7 @@ export class NativeConversationJournal {
       generation: page.session.generation,
       sequence: page.cursor,
     };
-    const minimum = this.recent[0]?.sequence ?? page.cursor + 1;
+    const minimum = this.recent[0]?.event.sequence ?? page.cursor + 1;
     if (
       after &&
       after.executionNodeId === cursor.executionNodeId &&
@@ -315,7 +325,12 @@ export class NativeConversationJournal {
       const update: NativeConversationUpdate = {
         kind: 'replay',
         cursor,
-        page: { ...page, events: this.recent.filter((event) => event.sequence > after.sequence) },
+        page: {
+          ...page,
+          events: this.recent
+            .filter((entry) => entry.event.sequence > after.sequence)
+            .map((entry) => entry.event),
+        },
       };
       if (encodedBytes(update) <= MAX_FRAME - 1024) return update;
     }
