@@ -106,10 +106,7 @@ export interface DefaultRouteInput {
 }
 
 export function resolveDefaultRouteForEmptyHash(input: DefaultRouteInput): ShellRoute {
-  if (input.isGlobalAdmin) {
-    return input.featureFlags.copilot ? 'copilot' : 'fleet';
-  }
-  if (input.isDesktop) return 'fleet';
+  if (input.isGlobalAdmin || input.isDesktop) return 'fleet';
   const env = (import.meta as ImportMetaWithEnv).env ?? {};
   const devGatewayPort = env.DEV ? env.VITE_FARMSLOT_DEV_GATEWAY_PORT : undefined;
   const stored = readStoredGatewayConnectionHints();

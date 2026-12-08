@@ -91,6 +91,12 @@ test('buildCommandPaletteItems creates categorized quick actions, nav, active ru
   assert.ok(dropsNav?.keywords.includes('clipboard'));
   assert.ok(dropsNav?.keywords.includes('clip'));
 
+  // Navigation items lead with Fleet and keep demoted Co-Pilot and Dispatch routes reachable.
+  const navItems = items.filter((i) => i.category === 'Navigation');
+  assert.equal(navItems[0]?.id, 'nav:fleet');
+  assert.ok(navItems.some((i) => i.id === 'nav:copilot' && i.href === '#copilot'));
+  assert.ok(navItems.some((i) => i.id === 'nav:dispatch' && i.href === '#dispatch'));
+
   // Alpha routes hidden when alphaEnabled is false
   assert.equal(
     items.some((i) => i.id === 'nav:backlog'),

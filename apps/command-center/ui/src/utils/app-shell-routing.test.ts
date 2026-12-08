@@ -3,7 +3,17 @@ import test from 'node:test';
 
 import type { FeatureFlagsMap } from '@farmslot/protocol';
 
-import { isDevCaptureHash, resolveShellHashState } from './app-shell-routing.js';
+import {
+  GATEWAY_CANDIDATES_STORAGE_KEY,
+  GATEWAY_SOURCE_STORAGE_KEY,
+  GATEWAY_URL_STORAGE_KEY,
+} from '../gateway-url.js';
+
+import {
+  isDevCaptureHash,
+  resolveDefaultRouteForEmptyHash,
+  resolveShellHashState,
+} from './app-shell-routing.js';
 
 const ALL_ENABLED_FLAGS: FeatureFlagsMap = {
   copilot: true,
@@ -197,4 +207,118 @@ test('resolveShellHashState closes Co-Pilot overlay on full copilot, dev capture
     defaultRoute: 'fleet',
   });
   assert.equal(noAccess.closeCopilotOverlay, true);
+});
+
+test('resolveDefaultRouteForEmptyHash defaults global admins and desktop to fleet while preserving onboarding for unconfigured non-admin browsers', () => {
+  assert.equal(
+    resolveDefaultRouteForEmptyHash({
+      featureFlags: ALL_ENABLED_FLAGS,
+      isGlobalAdmin: true,
+      isDesktop: false,
+    }),
+    'fleet',
+  );
+  assert.equal(
+    resolveDefaultRouteForEmptyHash({
+      featureFlags: { ...ALL_ENABLED_FLAGS, copilot: false },
+      isGlobalAdmin: true,
+      isDesktop: false,
+    }),
+    'fleet',
+  );
+  assert.equal(
+    resolveDefaultRouteForEmptyHash({
+      featureFlags: ALL_ENABLED_FLAGS,
+      isGlobalAdmin: false,
+      isDesktop: true,
+    }),
+    'fleet',
+  );
+
+  const prevLocation = globalThis.location;
+  const prevStorage = globalThis.localStorage;
+  const store = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  Object.defineProperty(globalThis, 'location', {
+    value: { host: 'farmslot.io', protocol: 'https:', hash: '' },
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: fakeStorage,
+    configurable: true,
+  });
+  try {
+    // Unconfigured non-admin web browser with only implicit gateway discovery routes to onboarding.
+    assert.equal(
+      resolveDefaultRouteForEmptyHash({
+        featureFlags: ALL_ENABLED_FLAGS,
+        isGlobalAdmin: false,
+        isDesktop: false,
+      }),
+      'onboarding',
+    );
+
+    // Once a gateway URL is stored, non-admin web browser lands on fleet.
+    store.set(GATEWAY_URL_STORAGE_KEY, 'wss://gw.example.com/ws');
+    store.set(GATEWAY_CANDIDATES_STORAGE_KEY, JSON.stringify(['wss://gw.example.com/ws']));
+    store.set(GATEWAY_SOURCE_STORAGE_KEY, 'stored');
+    assert.equal(
+      resolveDefaultRouteForEmptyHash({
+        featureFlags: ALL_ENABLED_FLAGS,
+        isGlobalAdmin: false,
+        isDesktop: false,
+      }),
+      'fleet',
+    );
+  } finally {
+    Object.defineProperty(globalThis, 'location', { value: prevLocation, configurable: true });
+    Object.defineProperty(globalThis, 'localStorage', { value: prevStorage, configurable: true });
+  }
+});
+
+test('resolveShellHashState lands empty hash on fleet and keeps #copilot and #dispatch directly reachable', () => {
+  const emptyFleet = resolveShellHashState({
+    currentHash: '',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(emptyFleet.route, 'fleet');
+  assert.equal(emptyFleet.closeCopilotOverlay, undefined);
+
+  const directDispatch = resolveShellHashState({
+    currentHash: '#dispatch',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(directDispatch.route, 'dispatch');
+  assert.equal(directDispatch.closeCopilotOverlay, undefined);
+
+  const directCopilot = resolveShellHashState({
+    currentHash: '#copilot',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(directCopilot.route, 'copilot');
+  assert.equal(directCopilot.closeCopilotOverlay, true);
 });

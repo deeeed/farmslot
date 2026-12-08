@@ -56,36 +56,65 @@ export type ShellRoute =
   | 'slot'
   | 'dev';
 
+export type ShellNavSection = 'primary' | 'secondary';
+
 export interface ShellNavItem {
   route: ShellRoute;
   icon: string;
   label: string;
+  section: ShellNavSection;
   shortcut?: string;
   maturity?: 'alpha';
 }
 
 export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
-  { route: 'onboarding', icon: '*', label: 'Setup' },
-  { route: 'copilot', icon: '✦', label: 'Co-Pilot' },
-  { route: 'fleet', icon: '#', label: 'Fleet' },
-  { route: 'terminal', icon: '>', label: 'Sessions' },
-  { route: 'devices', icon: '=', label: 'Devices' },
-  { route: 'dispatch', icon: '!', label: 'Dispatch' },
-  { route: 'plan', icon: '≡', label: 'Plan' },
-  { route: 'roadmap', icon: 'r', label: 'Roadmap', maturity: 'alpha' },
-  { route: 'backlog', icon: '+', label: 'Backlog', maturity: 'alpha' },
-  { route: 'work-graphs', icon: 'g', label: 'Graphs', maturity: 'alpha' },
-  { route: 'prs', icon: '&', label: 'PRs' },
-  { route: 'decisions', icon: '?', label: 'Decisions' },
-  { route: 'runs', icon: '@', label: 'Runs' },
-  { route: 'drops', icon: '[]', label: 'Drops' },
-  { route: 'intelligence', icon: 'i', label: 'Intelligence', maturity: 'alpha' },
-  { route: 'analytics', icon: '^', label: 'Analytics', maturity: 'alpha' },
-  { route: 'evals', icon: '$', label: 'Evals', maturity: 'alpha' },
-  { route: 'finetune', icon: '%', label: 'Finetune', maturity: 'alpha' },
-  { route: 'config', icon: '~', label: 'Config' },
-  { route: 'doctor', icon: '+', label: 'Doctor' },
+  { route: 'onboarding', icon: '*', label: 'Setup', section: 'primary' },
+  { route: 'fleet', icon: '#', label: 'Fleet', section: 'primary' },
+  { route: 'terminal', icon: '>', label: 'Sessions', section: 'primary' },
+  { route: 'plan', icon: '≡', label: 'Plan', section: 'primary' },
+  { route: 'runs', icon: '@', label: 'Runs', section: 'primary' },
+  { route: 'prs', icon: '&', label: 'PRs', section: 'primary' },
+  { route: 'decisions', icon: '?', label: 'Decisions', section: 'primary' },
+  { route: 'devices', icon: '=', label: 'Devices', section: 'primary' },
+  { route: 'drops', icon: '[]', label: 'Drops', section: 'primary' },
+  { route: 'copilot', icon: '✦', label: 'Co-Pilot', section: 'secondary' },
+  { route: 'dispatch', icon: '!', label: 'Dispatch', section: 'secondary' },
+  { route: 'roadmap', icon: 'r', label: 'Roadmap', section: 'secondary', maturity: 'alpha' },
+  { route: 'backlog', icon: '+', label: 'Backlog', section: 'secondary', maturity: 'alpha' },
+  { route: 'work-graphs', icon: 'g', label: 'Graphs', section: 'secondary', maturity: 'alpha' },
+  {
+    route: 'intelligence',
+    icon: 'i',
+    label: 'Intelligence',
+    section: 'secondary',
+    maturity: 'alpha',
+  },
+  { route: 'analytics', icon: '^', label: 'Analytics', section: 'secondary', maturity: 'alpha' },
+  { route: 'evals', icon: '$', label: 'Evals', section: 'secondary', maturity: 'alpha' },
+  { route: 'finetune', icon: '%', label: 'Finetune', section: 'secondary', maturity: 'alpha' },
+  { route: 'config', icon: '~', label: 'Config', section: 'secondary' },
+  { route: 'doctor', icon: '+', label: 'Doctor', section: 'secondary' },
 ];
+
+export interface VisibleShellNavSections {
+  primary: ShellNavItem[];
+  secondary: ShellNavItem[];
+}
+
+export function visibleShellNavSections(
+  connection: string,
+  flags: Readonly<FeatureFlagsMap>,
+): VisibleShellNavSections {
+  const primary: ShellNavItem[] = [];
+  const secondary: ShellNavItem[] = [];
+  for (const item of SHELL_NAV_ITEMS) {
+    if (item.route === 'onboarding' && connection === 'connected') continue;
+    if (!isShellRouteEnabled(item.route, flags)) continue;
+    if (item.section === 'secondary') secondary.push(item);
+    else primary.push(item);
+  }
+  return { primary, secondary };
+}
 
 export const SHELL_ALPHA_ROUTES: ReadonlySet<string> = new Set(
   SHELL_NAV_ITEMS.filter((item) => item.maturity === 'alpha').map((item) => item.route),
