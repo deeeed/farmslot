@@ -14,6 +14,7 @@ import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
 
 import type { WorkGraphLayoutEdge } from './work-graph-layout.js';
 import { orderWorkGraphsForAutoOpen } from './work-graph-panel-model.js';
+import type { WorkGraphCanvasViewMode } from './work-graph-url-state.js';
 
 export const workGraphCanvasBarStyles = css`
   .canvas-switcher-bar {
@@ -36,6 +37,13 @@ export const workGraphCanvasBarStyles = css`
     flex: 1 1 260px;
   }
 
+  .canvas-switcher-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: ${unsafeCSS(spacing.sm)};
+  }
+
   .canvas-switcher-label {
     color: ${unsafeCSS(colors.textMuted)};
     font-size: 10px;
@@ -45,9 +53,9 @@ export const workGraphCanvasBarStyles = css`
   }
 
   .canvas-switcher-select {
-    min-width: 240px;
-    max-width: 440px;
-    flex: 0 1 360px;
+    min-width: 220px;
+    max-width: 380px;
+    flex: 0 1 320px;
     background: ${unsafeCSS(colors.bgInput)};
     color: ${unsafeCSS(colors.textPrimary)};
     border: 1px solid ${unsafeCSS(colors.accent)}44;
@@ -65,6 +73,34 @@ export const workGraphCanvasBarStyles = css`
     outline: none;
   }
 
+  .canvas-view-toggle {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    border-radius: 999px;
+    background: ${unsafeCSS(colors.bgInput)};
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .canvas-view-btn {
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: ${unsafeCSS(colors.textSecondary)};
+    padding: 4px 10px;
+    font: inherit;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .canvas-view-btn.active {
+    background: ${unsafeCSS(colors.accent)};
+    color: ${unsafeCSS(colors.bgBase)};
+  }
+
   .canvas-inventory-toggle {
     display: inline-flex;
     align-items: center;
@@ -79,6 +115,11 @@ export const workGraphCanvasBarStyles = css`
     font-weight: 700;
     cursor: pointer;
     white-space: nowrap;
+  }
+
+  .canvas-inventory-toggle.accent {
+    border-color: ${unsafeCSS(colors.accent)}88;
+    color: ${unsafeCSS(colors.accent)};
   }
 
   .canvas-inventory-toggle:hover {
@@ -100,7 +141,7 @@ export const workGraphCanvasBarStyles = css`
   }
 
   .edge-badge-group {
-    cursor: default;
+    cursor: pointer;
   }
 
   .edge-badge-bg {
@@ -121,7 +162,11 @@ export const workGraphCanvasBarStyles = css`
 export function renderWorkGraphSwitcherBar(options: {
   graphs: readonly WorkGraphProjection[];
   selectedGraph: WorkGraphProjection;
+  viewMode: WorkGraphCanvasViewMode;
+  quickDropOpen: boolean;
   onSelectGraph: (graphId: string) => void;
+  onSelectViewMode: (mode: WorkGraphCanvasViewMode) => void;
+  onToggleQuickDrop: () => void;
   onOpenInventory: () => void;
 }): TemplateResult {
   const ordered = orderWorkGraphsForAutoOpen(options.graphs);
@@ -151,15 +196,55 @@ export function renderWorkGraphSwitcherBar(options: {
             `,
           )}
         </select>
+
+        <div
+          class="canvas-view-toggle"
+          role="tablist"
+          aria-label="Work graph canvas mode"
+          data-testid="work-graph-view-toggle"
+        >
+          <button
+            type="button"
+            role="tab"
+            class=${`canvas-view-btn ${options.viewMode === 'swimlanes' ? 'active' : ''}`}
+            aria-selected=${options.viewMode === 'swimlanes' ? 'true' : 'false'}
+            data-testid="work-graph-view-swimlanes"
+            @click=${() => options.onSelectViewMode('swimlanes')}
+          >
+            Swimlanes (Slots)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class=${`canvas-view-btn ${options.viewMode === 'dag' ? 'active' : ''}`}
+            aria-selected=${options.viewMode === 'dag' ? 'true' : 'false'}
+            data-testid="work-graph-view-dag"
+            @click=${() => options.onSelectViewMode('dag')}
+          >
+            Dependency Map (DAG)
+          </button>
+        </div>
       </div>
-      <button
-        type="button"
-        class="canvas-inventory-toggle"
-        data-testid="work-graph-inventory-toggle"
-        @click=${options.onOpenInventory}
-      >
-        All plans (${options.graphs.length})
-      </button>
+
+      <div class="canvas-switcher-right">
+        <button
+          type="button"
+          class=${`canvas-inventory-toggle ${options.quickDropOpen ? 'accent' : ''}`}
+          aria-expanded=${options.quickDropOpen ? 'true' : 'false'}
+          data-testid="work-graph-quick-drop-toggle"
+          @click=${options.onToggleQuickDrop}
+        >
+          ${options.quickDropOpen ? 'Hide Quick Drop' : '+ Quick Drop'}
+        </button>
+        <button
+          type="button"
+          class="canvas-inventory-toggle"
+          data-testid="work-graph-inventory-toggle"
+          @click=${options.onOpenInventory}
+        >
+          All plans (${options.graphs.length})
+        </button>
+      </div>
     </div>
   `;
 }
@@ -206,8 +291,9 @@ export function renderWorkGraphEdgeBadge(options: {
   layoutEdge: WorkGraphLayoutEdge;
   color: string;
   dimmed: boolean;
+  onSelect?: () => void;
 }): SVGTemplateResult {
-  const { layoutEdge, color, dimmed } = options;
+  const { layoutEdge, color, dimmed, onSelect } = options;
   const { badge, labelX, labelY } = layoutEdge;
   const rx = badge.height / 2;
   const x = Math.round(labelX - badge.width / 2);
@@ -218,6 +304,7 @@ export function renderWorkGraphEdgeBadge(options: {
       data-testid=${`work-graph-edge-badge-${layoutEdge.edge.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`}
       data-badge-kind=${badge.kind}
       opacity=${dimmed ? '0.28' : '1'}
+      @click=${() => onSelect?.()}
     >
       <title>${badge.tooltip}</title>
       <rect
