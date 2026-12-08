@@ -4,6 +4,7 @@ import type { RecoveryPhase } from '../../utils/reconnect.js';
 
 import { renderSlotViewPanelStyles } from './slot-view-panel-styles.js';
 import { renderSlotViewShellStyles } from './slot-view-shell-styles.js';
+import { renderSlotViewWorkspaceAbsenceStyles } from './slot-view-workspace-absence.js';
 import { renderSlotViewWorkspaceStyles } from './slot-view-workspace-styles.js';
 
 export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
@@ -12,6 +13,7 @@ export function renderSlotViewStyles(recoveryPhase: RecoveryPhase) {
       ${renderSlotViewShellStyles()}
       ${renderSlotViewWorkspaceStyles()}
       ${renderSlotViewPanelStyles(recoveryPhase)}
+      ${renderSlotViewWorkspaceAbsenceStyles()}
     </style>
   `;
 }

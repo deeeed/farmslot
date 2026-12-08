@@ -20,6 +20,7 @@ import {
   slotViewReadRefused,
   slotViewSaveRefusal,
 } from './slot-view-edit-model.js';
+import { slotViewFileReadParams } from './slot-view-linked-run-model.js';
 
 /** The pause in typing before an autosave. */
 export const SLOT_VIEW_AUTOSAVE_PAUSE_MS = 1500;
@@ -313,10 +314,9 @@ export function scheduleSlotViewAutosave(view: SlotView, path: string): void {
 
 /** The shared `fs.read` query a slot view's workspace read observes for this path. */
 export function slotViewFileQuery(view: SlotView, path: string) {
-  const runId = view._linkedRun?.id;
   return resourceQuery<FsReadResult>(
     Methods.FS_READ,
-    { slotId: view.slotId, path, ...(runId ? { runId } : {}) },
+    slotViewFileReadParams(view, path),
     getResourceNativeOwnerId(),
   );
 }
