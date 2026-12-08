@@ -385,9 +385,18 @@ export const NativeSessionEventTypes = {
   TURN_USAGE: 'turn.usage',
   TURN_COMPLETED: 'turn.completed',
   TURN_CHANGES: 'turn.changes',
+  CONTEXT_COMPACTED: 'context.compacted',
   SESSION_CLOSED: 'session.closed',
   ERROR: 'error',
 } as const;
+
+/** Normalized compaction metadata carried on `context.compacted` session events. */
+export interface NativeSessionCompactionEvent {
+  trigger: 'auto' | 'manual';
+  boundaryId?: string;
+  preTokens?: number;
+  postTokens?: number;
+}
 
 /** What a tool call does, normalized by the runner adapter. Absent: an older host, or unknown. */
 export type NativeToolKind = 'command' | 'file-edit' | 'file-read' | 'search' | 'web' | 'other';
@@ -494,6 +503,8 @@ export interface NativeSessionEvent {
   structuredResult?: NativeStructuredResult;
   /** On `turn.usage` and `turn.completed`: what the runner reported the turn used. */
   usage?: NativeTurnUsage;
+  /** On `context.compacted`: normalized compaction metadata across runners. */
+  compaction?: NativeSessionCompactionEvent;
   /** On `command.submitted` / `command.accepted`: safe metadata for sent attachments. */
   attachments?: NativeChatAttachmentRef[];
   /** On `session.started`: advertised slash commands and skills when known at startup. */

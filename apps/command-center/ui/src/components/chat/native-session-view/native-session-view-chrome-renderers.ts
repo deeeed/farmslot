@@ -10,6 +10,7 @@ import {
 import {
   type NativeContextFillMetrics,
   nativeConversationOmissionNotice,
+  type NativeHistoryWindowSummary,
   nativeObservationQuery,
   nativeTimeline,
 } from '@farmslot/protocol/client-cache';
@@ -342,9 +343,12 @@ export function buildHeaderContext(
   contextFill: NativeContextFillMetrics | null,
   readError: string,
   sessionAnalytics?: NativeSessionAnalytics | null,
+  historyWindow?: NativeHistoryWindowSummary | null,
 ) {
   const livenessSummary = resolveCachedLivenessSummary(host, session);
-  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data);
+  const omissionNotice = nativeConversationOmissionNotice(host.historyObservation.data, {
+    inlineHistorySupported: true,
+  });
   return {
     compact: host.compact,
     worker: host.worker,
@@ -419,6 +423,7 @@ export function buildHeaderContext(
     },
     contextFill,
     sessionAnalytics,
+    historyWindow,
     contextPopoverOpen: host.contextPopoverOpen,
     onToggleContextPopover: () => {
       host.contextPopoverOpen = !host.contextPopoverOpen;

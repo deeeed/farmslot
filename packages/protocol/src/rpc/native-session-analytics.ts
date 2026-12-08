@@ -72,6 +72,15 @@ export interface NativeSessionSubagentMetric {
   description?: string;
 }
 
+/** Latest compaction folded into `NativeSessionAnalyticsAccumulator`. */
+export interface NativeSessionLatestCompaction {
+  at?: string;
+  trigger?: 'auto' | 'manual';
+  boundaryId?: string;
+  preTokens?: number;
+  postTokens?: number;
+}
+
 /**
  * Lightweight cumulative session analytics pinned on `NativeConversationJournal` so live totals
  * survive 400-row projection eviction. Older hosts omit this; clients gracefully fall back to
@@ -86,6 +95,20 @@ export interface NativeSessionAnalyticsAccumulator {
   lastSequence: number;
   /** Count of usage-bearing LLM steps/turns folded into this accumulator. */
   turnsWithUsage: number;
+  /** Lifetime count of `turn.completed` events, regardless of usage reporting. */
+  totalTurns?: number;
+  /** Lifetime count of `command.submitted` user messages. */
+  totalUserMessages?: number;
+  /** Lifetime count of turns that produced assistant text or `turn.completed`. */
+  totalAssistantMessages?: number;
+  /** Lifetime count of `context.compacted` events folded into this accumulator. */
+  compactionCount?: number;
+  /** Cumulative tokens reclaimed across folded `context.compacted` events. */
+  compactionTokensReclaimed?: number;
+  /** Latest folded `context.compacted` event metadata. */
+  latestCompaction?: NativeSessionLatestCompaction;
+  /** Bounded recent compaction boundary IDs already folded (for deduping with `session.contextCompactions`). */
+  compactionBoundaryIds?: string[];
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -103,4 +126,8 @@ export interface NativeSessionAnalyticsAccumulator {
   lastTokensPerSecond?: number;
   /** Bounded recent turn keys that already recorded `turn.usage`, preventing `turn.completed` double-count. */
   usageTurnKeys?: string[];
+  /** Bounded recent turn keys that already incremented `totalAssistantMessages` via `text.delta`. */
+  assistantTurnKeys?: string[];
+  /** True when the current unkeyed turn has already produced `text.delta`. */
+  activeTurnHasAssistantText?: boolean;
 }

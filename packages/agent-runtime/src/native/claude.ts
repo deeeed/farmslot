@@ -24,11 +24,10 @@ import {
 } from './claude-headless.js';
 import {
   extractClaudeCommands,
-  formatClaudeCompactionNotice,
-  isInteractiveCompactCommand,
   mergeAdvertisedCommands,
   optionalCommandsField,
 } from './commands.js';
+import { handleClaudeCompactBoundary } from './compaction-events.js';
 import { JsonLineProcess } from './process.js';
 import type { NativeAdapter, NativeEventInput } from './types.js';
 
@@ -260,21 +259,17 @@ export const claudeNativeAdapter: NativeAdapter = {
       if (message.type === 'system') {
         if (message.subtype === 'init' && !sessionId) {
           recordCommands(extractClaudeCommands(message));
-        } else if (
-          message.subtype === 'compact_boundary' &&
-          commandId &&
-          isInteractiveCompactCommand(activeCommandText)
-        ) {
-          const evidence = claudeCompactionBoundary(message, nativeSessionId);
-          if (!evidence) return;
-          for (const [text, pendingId] of pendingCommands) {
-            if (pendingId !== commandId) continue;
-            pendingCommands.delete(text);
-            publish({ type: 'command.accepted', commandId, text });
-            break;
-          }
-          startTurn();
-          publish({ type: 'text.delta', text: formatClaudeCompactionNotice(evidence) });
+        } else if (message.subtype === 'compact_boundary') {
+          handleClaudeCompactBoundary({
+            message,
+            nativeSessionId,
+            commandId,
+            activeCommandText,
+            pendingCommands,
+            claudeCompactionBoundary,
+            startTurn,
+            publish,
+          });
         }
         return;
       }
