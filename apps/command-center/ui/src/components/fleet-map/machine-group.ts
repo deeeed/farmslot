@@ -120,8 +120,10 @@ export class MachineGroup extends LitElement {
     css`
       :host {
         display: block;
+        min-width: 0;
       }
       .group {
+        min-width: 0;
         background: ${unsafeCSS(colors.bgSurface)};
         border: 1px solid ${unsafeCSS(colors.bgCard)};
         border-radius: ${unsafeCSS(radii.lg)};
@@ -267,6 +269,10 @@ export class MachineGroup extends LitElement {
         color: ${unsafeCSS(colors.accent)};
       }
       /* ─── List View ─── */
+      .slot-table-scroll {
+        max-width: 100%;
+        overflow-x: auto;
+      }
       .slot-table {
         width: 100%;
         border-collapse: collapse;
@@ -877,40 +883,42 @@ ${deployHint}"
     const chosen = this.slots.filter((s) => this.selectedSlotIds.has(s.slot)).length;
     const all = chosen > 0 && chosen === this.slots.length;
     return html`
-      <table class="slot-table">
-        <thead>
-          <tr>
-            <th class="select-cell">
-              <input
-                type="checkbox"
-                aria-label="Select all slots on ${this.machine}"
-                .checked=${all}
-                .indeterminate=${chosen > 0 && !all}
-                @change=${(e: Event) =>
-                  this.emitSelection(
-                    this.slots.map((s) => s.slot),
-                    (e.target as HTMLInputElement).checked,
-                  )}
-              />
-            </th>
-            <th>Slot</th>
-            <th>State</th>
-            <th>Flow</th>
-            <th>Ticket</th>
-            <th>Summary</th>
-            <th>Lane</th>
-            <th>Identity</th>
-            <th>Progress</th>
-            <th>Model</th>
-            <th>Branch</th>
-            <th>Behind</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          ${this.slots.map((s) => this.renderListRow(s))}
-        </tbody>
-      </table>
+      <div class="slot-table-scroll">
+        <table class="slot-table">
+          <thead>
+            <tr>
+              <th class="select-cell">
+                <input
+                  type="checkbox"
+                  aria-label="Select all slots on ${this.machine}"
+                  .checked=${all}
+                  .indeterminate=${chosen > 0 && !all}
+                  @change=${(e: Event) =>
+                    this.emitSelection(
+                      this.slots.map((s) => s.slot),
+                      (e.target as HTMLInputElement).checked,
+                    )}
+                />
+              </th>
+              <th>Slot</th>
+              <th>State</th>
+              <th>Flow</th>
+              <th>Ticket</th>
+              <th>Summary</th>
+              <th>Lane</th>
+              <th>Identity</th>
+              <th>Progress</th>
+              <th>Model</th>
+              <th>Branch</th>
+              <th>Behind</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${this.slots.map((s) => this.renderListRow(s))}
+          </tbody>
+        </table>
+      </div>
     `;
   }
 
