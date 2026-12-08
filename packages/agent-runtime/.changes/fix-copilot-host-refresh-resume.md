@@ -1,0 +1,1 @@
+- Extract shared `refreshAndRehydrateStaleHost` and `standaloneResumeKeepReason` helpers in `@farmslot/agent-runtime/native` so both remote drain monitors and gateway startup refreshes automatically warm the replacement host and re-hydrate idle resumable standalone/Co-Pilot sessions.

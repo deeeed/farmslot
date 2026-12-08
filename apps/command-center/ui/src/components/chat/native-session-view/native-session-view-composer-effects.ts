@@ -28,6 +28,7 @@ import { runSessionAction } from './native-session-view-action-effects.js';
 import { uploadDraftAttachment } from './native-session-view-card-attachment-effects.js';
 import {
   applyMessageContextPrefix,
+  computeCanResumeSend,
   currentVoiceComposerScope,
   isLaunchReady,
 } from './native-session-view-model.js';
@@ -102,7 +103,7 @@ export function openQuickAsksSettings(): void {
 
 export function canSubmitPrompt(host: NativeSessionViewState): boolean {
   return host.selectedId
-    ? Boolean(host.session && host.canSend)
+    ? Boolean(host.session && (host.canSend || computeCanResumeSend(host, host.session)))
     : Boolean(host.connected && !host.busy && (host.ensureSession || isLaunchReady(host)));
 }
 
@@ -239,9 +240,20 @@ export async function sendNativeMessage(
   const hasAttachments = currentAttachments.length > 0;
   const slashResult = handleLocalSlashDispatch(host);
   if (slashResult.handled) return;
-  if (!host.canSend || (!hasDraft && !hasAttachments) || !host.session) return;
+  const needsResume = !host.canSend && computeCanResumeSend(host, host.session);
+  if ((!host.canSend && !needsResume) || (!hasDraft && !hasAttachments) || !host.session) return;
   if (currentAttachments.some((item) => item.status === 'uploading')) {
     host.error = 'Wait for attachments to finish uploading before sending.';
+    return;
+  }
+  if (needsResume) {
+    const promptText = slashResult.skipContextPrefix
+      ? slashResult.promptText
+      : applyMessageContextPrefix(host, slashResult.promptText);
+    await host.create(host.session, {
+      text: promptText,
+      attachments: [...currentAttachments],
+    });
     return;
   }
   const uploadedRefs: NativeChatAttachmentRef[] = [];

@@ -355,13 +355,26 @@ export function computeCanResume(
 ): boolean {
   return Boolean(
     !host.worker &&
-    !host.fixedTarget &&
-    !host.compact &&
+    (!host.compact || (host.fixedTarget && Boolean(host.ensureSession))) &&
     session &&
     session.capabilities.resume &&
     session.nativeSessionId &&
     ['closed', 'failed'].includes(session.state) &&
     (!session.processPid || session.processStopped),
+  );
+}
+
+export function computeCanResumeSend(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+): boolean {
+  return Boolean(
+    computeCanResume(host, session) &&
+    host.connected &&
+    host.historyCurrent &&
+    !host.invalidDelivery &&
+    !host.busy &&
+    !host.localCommand,
   );
 }
 

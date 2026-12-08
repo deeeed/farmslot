@@ -18,6 +18,15 @@ export { NativeSessionClient, observeExistingNativeHost } from './client.js';
 export { cursorNativeAdapter } from './cursor.js';
 export { grokNativeAdapter } from './grok.js';
 export {
+  buildDrainRehydrateLaunch,
+  drainIdleKeepReason,
+  type RefreshAndRehydrateClient,
+  type RefreshAndRehydrateOptions,
+  type RefreshAndRehydrateResult,
+  refreshAndRehydrateStaleHost,
+  standaloneResumeKeepReason,
+} from './host-drain.js';
+export {
   DEFAULT_JOURNAL_TAIL_CHUNK_BYTES,
   forEachJournalLineReverse,
   forEachJournalLineReverseSync,

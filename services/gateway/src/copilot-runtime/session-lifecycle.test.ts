@@ -804,3 +804,90 @@ test('reconnecting -> stopped auto-recovery is loop-safe and stops retrying afte
   const audit = await readFile(path.join(home, 'copilot-runtime', 'audit.jsonl'), 'utf8');
   assert.match(audit, /"action":"auto-recovery".*"skipped":true/);
 });
+
+test('copilot.start({ mode: "resume" }) resumes a host-refreshed closed Co-Pilot in place preserving its UUID and history', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-mode-resume-'));
+  const { controller, native } = testController({ home, checkout: process.cwd() });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  const started = await controller.start();
+  const id = started.session.nativeSession!.sessionId;
+  const sendsBefore = native.sentCommands.length;
+
+  // Simulate a stale native host refresh that closed the idle Co-Pilot session.
+  const current = native.sessions.get(id)!;
+  native.sessions.set(id, {
+    ...current,
+    state: 'closed',
+    processStopped: true,
+    recovery: 'Native host refreshed while idle. Resume to continue this session.',
+  });
+  native.publish();
+  const deadline = Date.now() + 2_000;
+  while (controller.currentSession()?.status !== 'stopped') {
+    assert(Date.now() < deadline, 'controller did not settle stopped after host refresh');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+
+  // Operator explicitly resumes Co-Pilot -> keeps same UUID, does not replay bootstrap, clears stoppedNativeSessionId.
+  const resumed = await controller.start({ mode: 'resume' });
+  assert.equal(resumed.session.status, 'running');
+  assert.equal(resumed.session.nativeSession?.sessionId, id);
+  assert.equal(resumed.nativeSession?.id, id);
+  assert.equal(resumed.nativeSession?.state, 'idle');
+  assert.equal(resumed.reused, true);
+  assert.equal(resumed.reconnected, true);
+  assert.equal(native.sentCommands.length, sendsBefore, 'resume must not replay bootstrap prompt');
+
+  // Subsequent status/reconcile keeps Co-Pilot running (never trips retiredNativeResumed).
+  const status = await controller.status();
+  assert.equal(status.session.status, 'running');
+  assert.equal(status.session.terminalReason, undefined);
+  assert.equal(status.session.nativeSession?.sessionId, id);
+  await controller.stop();
+});
+
+test('onNativeSessionRehydrated adopts a host-refresh re-hydrated Co-Pilot session and ignores operator-stopped sessions', async (t) => {
+  const home = await mkdtemp(path.join(tmpdir(), 'copilot-rehydrated-'));
+  const { controller, native } = testController({ home, checkout: process.cwd() });
+  t.after(async () => {
+    await controller.dispose();
+    await rm(home, { recursive: true, force: true });
+  });
+  const started = await controller.start();
+  const id = started.session.nativeSession!.sessionId;
+
+  // Simulate reconcile observing the brief closed state during gateway startup refresh.
+  const current = native.sessions.get(id)!;
+  native.sessions.set(id, {
+    ...current,
+    state: 'closed',
+    processStopped: true,
+    recovery: 'Native host refreshed while idle. Resume to continue this session.',
+  });
+  native.publish();
+  const waitStopped = Date.now() + 2_000;
+  while (controller.currentSession()?.status !== 'stopped') {
+    assert(Date.now() < waitStopped, 'controller did not observe closed state');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+
+  // Startup refresh finishes re-hydrating the session and notifies the controller.
+  const rehydrated = await native.create(current.ownerPrincipalId, {
+    runner: current.runner,
+    cwd: current.cwd,
+    resumeSessionId: current.nativeSessionId,
+  });
+  await controller.onNativeSessionRehydrated(rehydrated);
+  assert.equal(controller.currentSession()?.status, 'running');
+  assert.equal(controller.currentSession()?.terminalReason, undefined);
+  assert.equal((await controller.status()).session.status, 'running');
+
+  // Explicit operator stop must NOT be overridden by a rehydration callback.
+  await controller.stop();
+  assert.equal(controller.currentSession()?.status, 'stopped');
+  await controller.onNativeSessionRehydrated(rehydrated);
+  assert.equal(controller.currentSession()?.status, 'stopped');
+});

@@ -357,11 +357,10 @@ export class ChatPanel extends LitElement {
     this.configurationDirty = false;
     this.safetyTierTouched = false;
   }
-  private readonly ensureSession = async (): Promise<NativeSessionInfo> => {
+  private readonly ensureSession = async (opt?: { resume?: NativeSessionInfo }) => {
     const owns = await this.ownerGuard();
-    const result = await gateway.request<CopilotStartResult>(Methods.COPILOT_START, {
-      safetyTier: 'sandboxed',
-    });
+    const p: CopilotStartParams = opt?.resume ? { mode: 'resume' } : { safetyTier: 'sandboxed' };
+    const result = await gateway.request<CopilotStartResult>(Methods.COPILOT_START, p);
     if (!owns()) throw new Error('Co-Pilot account changed');
     if (!result.nativeSession)
       throw new Error('The gateway did not return a Co-Pilot chat session');

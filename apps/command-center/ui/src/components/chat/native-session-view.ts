@@ -119,6 +119,7 @@ import { renderNativeSessionView } from './native-session-view/native-session-vi
 import type { LocalCommand } from './native-session-view/native-session-view-types.js';
 import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
+import type { DraftNativeAttachment } from './native-attachments.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
 import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
@@ -267,8 +268,11 @@ export class NativeSessionView extends NativeSessionViewState {
   selectRouted(id: string, executionNodeId = 'local') {
     selectRoutedSession(this, id, executionNodeId);
   }
-  create(resume?: NativeSessionInfo) {
-    return createNativeSession(this, resume);
+  create(
+    resume?: NativeSessionInfo,
+    resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
+  ) {
+    return createNativeSession(this, resume, resumeDraft);
   }
   send(delivery?: 'steer') {
     return sendNativeMessage(this, delivery);

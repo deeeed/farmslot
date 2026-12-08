@@ -1,4 +1,9 @@
-import { NATIVE_WORKER_ENSURE } from '@farmslot/agent-runtime/native';
+import {
+  NATIVE_WORKER_ENSURE,
+  type RefreshAndRehydrateClient,
+  type RefreshAndRehydrateResult,
+  refreshAndRehydrateStaleHost,
+} from '@farmslot/agent-runtime/native';
 import {
   type AgentRole,
   isTerminalRunStatus,
@@ -101,4 +106,36 @@ export async function gatewayNativeRefreshPolicy(
   if (!sessions.length) return new Map();
   const { getAllRuns } = await import('../../runs/store.js');
   return sessionsNeedingAPerson(getAllRuns(), sessions);
+}
+
+/**
+ * Refresh the gateway-local stale native host on startup, warm the replacement host, and
+ * immediately re-hydrate any gracefully retired idle resumable standalone/Co-Pilot sessions.
+ */
+export async function refreshGatewayLocalNativeHost(
+  client: RefreshAndRehydrateClient,
+  options: {
+    workerKeepPolicy?: (sessions: NativeSessionInfo[]) => Promise<ReadonlyMap<string, string>>;
+    onRehydrated?: (session: NativeSessionInfo) => Promise<void> | void;
+    onLog?: (level: 'info' | 'warn', message: string) => void;
+  } = {},
+): Promise<RefreshAndRehydrateResult> {
+  const log =
+    options.onLog ??
+    ((level, message) => {
+      if (level === 'warn') console.warn(message);
+      else console.log(message);
+    });
+  const result = await refreshAndRehydrateStaleHost(client, {
+    workerKeepPolicy: options.workerKeepPolicy ?? gatewayNativeRefreshPolicy,
+    warmAfterRetire: true,
+    onRehydrated: options.onRehydrated,
+    onLog: log,
+  });
+  if (result.refreshed && result.warmed && result.rehydrateAttempted === 0) {
+    log('info', '[native] refreshed the local host onto the current runtime');
+  } else if (!result.refreshed && result.busy.length) {
+    log('warn', `[native] local host refresh waits for: ${result.busy.join('; ')}`);
+  }
+  return result;
 }

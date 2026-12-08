@@ -49,6 +49,7 @@ export interface CommandCenterComposerInput {
   hasAttachments?: boolean;
   uploadingAttachments?: boolean;
   canSend: boolean;
+  canResumeSend?: boolean;
   canStop: boolean;
   steerAvailable: boolean;
   localSlashReady?: boolean;
@@ -73,6 +74,7 @@ export function resolveCommandCenterComposerState(
   const hasDraft = Boolean(input.draft.trim()) || Boolean(input.hasAttachments);
   const uploading = Boolean(input.uploadingAttachments);
   const localSlashReady = Boolean(input.localSlashReady);
+  const resumeSend = !input.canSend && Boolean(input.canResumeSend);
   const nativeMidTurnSteer = Boolean(input.session?.capabilities.steer);
   const steerable = nativeSessionSupportsSteer(input.session);
   const interruptible = Boolean(input.session?.capabilities.interrupt);
@@ -81,20 +83,22 @@ export function resolveCommandCenterComposerState(
     ? steerable
       ? 'Steer or queue message…'
       : 'Queue next message…'
-    : 'Message to agent…';
+    : resumeSend
+      ? 'Resume conversation and send a message…'
+      : 'Message to agent…';
 
   if (!turnActive) {
-    const label = input.sendLabel || 'Send';
+    const label = resumeSend ? 'Resume & Send' : input.sendLabel || 'Send';
     return {
       turnActive: false,
       placeholder,
-      shortcutHint: 'Ctrl/⌘ + Enter to send',
+      shortcutHint: resumeSend ? 'Ctrl/⌘ + Enter to resume & send' : 'Ctrl/⌘ + Enter to send',
       primaryAction: {
         kind: 'send',
         label,
         ariaLabel: label,
         testId: 'native-send',
-        disabled: (!input.canSend && !localSlashReady) || !hasDraft || uploading,
+        disabled: (!input.canSend && !resumeSend && !localSlashReady) || !hasDraft || uploading,
       },
       secondaryAction: null,
       stopAction: null,

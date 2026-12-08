@@ -31,30 +31,30 @@ function validateLaunchSessionName(
   return true;
 }
 
+function canStartResume(host: NativeSessionViewState): boolean {
+  if (host.busy || host.worker || !host.connected || !host.historyCurrent) return false;
+  if (host.compact && !(host.fixedTarget && host.ensureSession)) return false;
+  return true;
+}
+
 function canStartCreate(
   host: NativeSessionViewState,
   resume: NativeSessionInfo | undefined,
   firstPrompt: string,
   pendingNewAttachments: readonly DraftNativeAttachment[],
 ): boolean {
-  if (host.busy || (host.fixedTarget && resume)) return false;
+  if (resume) return canStartResume(host);
+  if (host.busy || host.worker || !host.connected) return false;
   if (
-    !resume &&
-    ((!firstPrompt && !pendingNewAttachments.length) ||
-      (!host.ensureSession && !isLaunchReady(host)))
+    (!firstPrompt && !pendingNewAttachments.length) ||
+    (!host.ensureSession && !isLaunchReady(host))
   ) {
     return false;
   }
-  if (
-    host.worker ||
-    !host.connected ||
-    (resume && !host.historyCurrent) ||
-    (!resume && !host.ensureSession && !host.fixture && !host.catalogCurrent)
-  ) {
+  if (!host.ensureSession && !host.fixture && !host.catalogCurrent) {
     return false;
   }
   if (
-    !resume &&
     !host.ensureSession &&
     (!host.profileReady || (host.profile && host.profileNodeId !== host.executionNodeId))
   ) {
@@ -64,7 +64,7 @@ function canStartCreate(
   const target = host.catalog?.executionNodes?.find(
     (node) => node.executionNodeId === host.executionNodeId,
   );
-  if (!resume && target?.unavailableReason) {
+  if (target?.unavailableReason) {
     host.error = target.unavailableReason;
     return false;
   }
@@ -242,9 +242,14 @@ function shouldReportCreateError(
 export async function createNativeSession(
   host: NativeSessionViewState,
   resume?: NativeSessionInfo,
+  resumeDraft?: { text: string; attachments?: DraftNativeAttachment[] },
 ): Promise<void> {
-  const firstPrompt = resume ? '' : applyMessageContextPrefix(host, host.prompt);
-  const pendingNewAttachments = resume ? [] : [...(host.newSessionAttachments ?? [])];
+  const firstPrompt = resume
+    ? (resumeDraft?.text ?? '')
+    : applyMessageContextPrefix(host, host.prompt);
+  const pendingNewAttachments = resume
+    ? [...(resumeDraft?.attachments ?? [])]
+    : [...(host.newSessionAttachments ?? [])];
   if (!canStartCreate(host, resume, firstPrompt, pendingNewAttachments)) return;
   const attempt = { token: Symbol('native first-message intent') };
   host.creatingAttempt = attempt;
@@ -256,7 +261,7 @@ export async function createNativeSession(
   const params = buildCreateSessionParams(host, resume);
   try {
     const result = host.ensureSession
-      ? { session: await host.ensureSession() }
+      ? { session: await host.ensureSession(resume ? { resume } : undefined) }
       : await host.api.request<{ session: NativeSessionInfo }>(
           Methods.NATIVE_SESSION_CREATE,
           params,
@@ -266,6 +271,9 @@ export async function createNativeSession(
     ) {
       return;
     }
+    // Detach draft attachments before select() revokes their preview URLs so resume-and-send
+    // can upload them and preserve previews in the conversation timeline.
+    if (resume && pendingNewAttachments.length) host.draftAttachments = [];
     if (host.fixedTarget) host.select(result.session.id, result.session.executionNodeId);
     else host.selectRouted(result.session.id, result.session.executionNodeId);
     host.sessionName = '';
@@ -273,6 +281,10 @@ export async function createNativeSession(
     host.session = result.session;
     host.busy = true;
     if (firstPrompt || pendingNewAttachments.length) {
+      if (resume) {
+        host.draft = '';
+        safeLsRemove(host.sessionKey(`draft:${result.session.id}`));
+      }
       const delivered = await deliverCreatedFirstPrompt(
         host,
         result.session,

@@ -2,6 +2,7 @@ import type {
   CopilotCheckoutIdentity,
   CopilotWorkloadSnapshot,
   NativeCommandObservation,
+  NativeSessionCreateParams,
   NativeSessionEnsureParams,
   NativeSessionEvent,
   NativeSessionInfo,
@@ -203,6 +204,33 @@ export class FakeCopilotNative {
     };
     this.sessions.set(info.id, info);
     return { ...info };
+  }
+  async create(
+    owner: string,
+    params: NativeSessionCreateParams,
+    _requester?: NativeSessionRequester,
+    _executable?: string,
+  ): Promise<NativeSessionInfo> {
+    const previous = params.resumeSessionId
+      ? [...this.sessions.values()].find(
+          (entry) =>
+            entry.ownerPrincipalId === owner && entry.nativeSessionId === params.resumeSessionId,
+        )
+      : undefined;
+    if (previous) {
+      const resumed: NativeSessionInfo = {
+        ...previous,
+        generation: `resumed-${++this.launches}`,
+        state: 'idle',
+        processStopped: false,
+        error: undefined,
+        recovery: undefined,
+      };
+      this.sessions.set(resumed.id, resumed);
+      this.publish();
+      return { ...resumed };
+    }
+    throw new Error('FakeCopilotNative.create only supports resuming an existing session');
   }
   async inspect(owner: string, id: string): Promise<NativeSessionInfo> {
     this.inspections++;
