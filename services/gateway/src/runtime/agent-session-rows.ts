@@ -75,6 +75,24 @@ export function upsertSessionUsage(
   return updated;
 }
 
+function mergedReceiptDurationMs(
+  previous: RunnerSessionUsage,
+  receipt: RunnerSessionUsage,
+  best: RunnerSessionUsage,
+  startedAt: string | null,
+  differentDeltaWindow: boolean,
+): number | null | undefined {
+  if (differentDeltaWindow) return best.durationMs;
+  if (!startedAt) return previous.durationMs ?? receipt.durationMs ?? null;
+  return Math.max(
+    0,
+    Math.max(
+      Date.parse(previous.completedAt ?? previous.measuredAt),
+      Date.parse(receipt.completedAt ?? receipt.measuredAt),
+    ) - Date.parse(startedAt),
+  );
+}
+
 function mergeUsageReceipt(
   previous: RunnerSessionUsage,
   receipt: RunnerSessionUsage,
@@ -172,6 +190,7 @@ function mergeUsageReceipt(
     costReason: best.costReason,
     pricingScope: best.pricingScope,
     providerReportedCostUsd: best.providerReportedCostUsd,
+    modelUsage: best.modelUsage,
     outcome: receipt.outcome ?? previous.outcome,
     captureGaps: best.captureGaps ?? [],
     role: previous.role ?? receipt.role,
@@ -188,17 +207,7 @@ function mergeUsageReceipt(
       best.runnerSessionPath ?? receipt.runnerSessionPath ?? previous.runnerSessionPath,
     startedAt: differentDeltaWindow ? best.startedAt : startedAt,
     completedAt: differentDeltaWindow ? best.completedAt : completedAt,
-    durationMs: differentDeltaWindow
-      ? best.durationMs
-      : startedAt
-        ? Math.max(
-            0,
-            Math.max(
-              Date.parse(previous.completedAt ?? previous.measuredAt),
-              Date.parse(receipt.completedAt ?? receipt.measuredAt),
-            ) - Date.parse(startedAt),
-          )
-        : (previous.durationMs ?? receipt.durationMs ?? null),
+    durationMs: mergedReceiptDurationMs(previous, receipt, best, startedAt, differentDeltaWindow),
   };
 }
 

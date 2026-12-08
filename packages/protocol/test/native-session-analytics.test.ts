@@ -5,6 +5,7 @@ import { buildContextFillMetrics } from '../src/client-cache/native-context-mete
 import {
   accumulateNativeSessionAnalytics,
   deriveNativeSessionAnalytics,
+  estimateNativeSessionCostUsd,
   formatCompactionDividerText,
   formatNativeSessionAnalyticsDisplay,
   formatSessionAnalyticsPillLabel,
@@ -12,6 +13,7 @@ import {
   NATIVE_ANALYTICS_MAX_SUBAGENTS,
   type NativeSessionEvent,
   type NativeSessionInfo,
+  resolveNativeSessionModelRates,
 } from '../src/index.js';
 
 function ev(
@@ -582,4 +584,134 @@ test('tracks lifetime turns, user/assistant messages, and deduplicated context.c
     'Context compacted (manual) · from 9k tokens',
   );
   assert.equal(formatCompactionDividerText(undefined), 'Context compacted');
+});
+
+test('resolves verified Cursor, Claude 5, Codex 5.3, Composer 2.5, and Grok 4.x reference rates while leaving unverified fast/auto models unpriced', () => {
+  // Specific 5.5 keys must match before 5 so opus-5-5 gets $4/$20 while opus-5 gets $5/$25.
+  assert.deepEqual(resolveNativeSessionModelRates('claude-opus-5-5-high'), {
+    input: 4,
+    output: 20,
+    cacheRead: 0.4,
+    cacheWrite: 5,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('claude-opus-5-thinking-high'), {
+    input: 5,
+    output: 25,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('claude-sonnet-5-5-high'), {
+    input: 2,
+    output: 10,
+    cacheRead: 0.2,
+    cacheWrite: 2.5,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('claude-sonnet-5-thinking-high'), {
+    input: 2,
+    output: 10,
+    cacheRead: 0.2,
+    cacheWrite: 2.5,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('composer-2.5'), {
+    input: 0.5,
+    output: 2.5,
+    cacheRead: 0.2,
+    cacheWrite: 0.5,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('composer-2.5-fast'), {
+    input: 3,
+    output: 15,
+    cacheRead: 0.5,
+    cacheWrite: 3,
+  });
+  assert.deepEqual(resolveNativeSessionModelRates('gpt-5.3-codex-high'), {
+    input: 1.75,
+    output: 14,
+    cacheRead: 0.175,
+    cacheWrite: 1.75,
+  });
+  for (const grokModel of ['cursor-grok-4.6-high', 'grok-4.7-build', 'grok-4.5']) {
+    assert.deepEqual(resolveNativeSessionModelRates(grokModel), {
+      input: 2,
+      output: 6,
+      cacheRead: 0.5,
+      cacheWrite: 2,
+    });
+  }
+
+  // Unverified fast-mode variants, auto, and unknown future minor versions stay unpriced.
+  for (const unpriced of [
+    'auto',
+    'gpt-5.6-sol-high-fast',
+    'gpt-5.3-codex-fast',
+    'grok-4.7-build-fast',
+    'cursor-grok-4.6-high-fast',
+    'claude-opus-5-9',
+  ]) {
+    assert.equal(resolveNativeSessionModelRates(unpriced), undefined, unpriced);
+    assert.equal(
+      estimateNativeSessionCostUsd(unpriced, {
+        inputTokens: 1_000_000,
+        outputTokens: 100_000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      }),
+      undefined,
+      unpriced,
+    );
+  }
+});
+
+test('sums multi-turn Grok turn.completed per-turn USD costs without cumulative overwrite', () => {
+  const events: NativeSessionEvent[] = [
+    ev(1, 'turn.completed', {
+      commandId: 'c1',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 1_000_000,
+          outputTokens: 10_000,
+          totalTokens: 1_010_000,
+          cachedReadTokens: 800_000,
+          thoughtTokens: 4_000,
+        },
+        cost: { amount: 1.047798, currency: 'USD' },
+        costUsd: 1.047798,
+        modelUsage: {
+          'grok-4.7-build': {
+            inputTokens: 1_000_000,
+            outputTokens: 10_000,
+            cacheRead: 800_000,
+            reasoningOutputTokens: 4_000,
+            totalTokens: 1_010_000,
+            modelCalls: 12,
+            costUsd: 1.047798,
+            providerReportedCostUsd: 1.047798,
+          },
+        },
+      },
+    }),
+    ev(2, 'turn.completed', {
+      commandId: 'c2',
+      status: 'completed',
+      usage: {
+        tokens: {
+          inputTokens: 500_000,
+          outputTokens: 5_000,
+          totalTokens: 505_000,
+          cachedReadTokens: 400_000,
+        },
+        cost: { amount: 0.5, currency: 'USD' },
+        costUsd: 0.5,
+      },
+    }),
+  ];
+  const analytics = deriveNativeSessionAnalytics({
+    session: { runner: 'grok', model: 'grok-4.7-build' },
+    events,
+  });
+  assert.equal(analytics.turnsWithUsage, 2);
+  assert.equal(analytics.totalTokens, 1_515_000);
+  assert.equal(analytics.costSource, 'reported');
+  assert.ok(Math.abs((analytics.costUsd ?? 0) - 1.547798) < 1e-9);
 });

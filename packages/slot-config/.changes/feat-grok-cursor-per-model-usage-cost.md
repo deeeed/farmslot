@@ -1,0 +1,1 @@
+- Extract exact per-model token and USD cost (`costUsdTicks / 1e10`) from Grok Build `updates.jsonl` with run-window filtering, `costIsPartial` subtotal handling, and `unified.jsonl` fallback; upgrade Cursor usage extraction to support both `json` and `stream-json` formats with `reasoningTokens` and per-model reference rate-card pricing.

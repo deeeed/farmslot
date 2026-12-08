@@ -1,7 +1,9 @@
+import { mergeToolUsage, type ToolUsage } from '@farmslot/agent-runtime/tool-usage';
 import {
   primaryRoleForFlow,
   type Run,
   type RunnerSessionUsage,
+  type SessionModelUsage,
   type SessionToolUsage,
 } from '@farmslot/protocol';
 
@@ -40,6 +42,112 @@ function parseToolUsage(lines: string[]): Pick<RunnerSessionUsage, 'toolUsage' |
   return { toolUsage: value as SessionToolUsage };
 }
 
+function finiteNonNegative(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function parseModelUsageEntry(value: unknown): SessionModelUsage | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const inputTokens = finiteNonNegative(row.inputTokens);
+  const outputTokens = finiteNonNegative(row.outputTokens);
+  const totalTokens = finiteNonNegative(row.totalTokens);
+  if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined)
+    return null;
+  const cacheCreation = finiteNonNegative(row.cacheCreation);
+  const cacheRead = finiteNonNegative(row.cacheRead);
+  const reasoningOutputTokens = finiteNonNegative(row.reasoningOutputTokens);
+  const modelCalls = finiteNonNegative(row.modelCalls);
+  const costUsd = row.costUsd === null ? null : finiteNonNegative(row.costUsd);
+  const providerReportedCostUsd = finiteNonNegative(row.providerReportedCostUsd);
+  return {
+    inputTokens,
+    outputTokens,
+    ...(cacheCreation !== undefined ? { cacheCreation } : {}),
+    ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(reasoningOutputTokens !== undefined ? { reasoningOutputTokens } : {}),
+    totalTokens,
+    ...(modelCalls !== undefined ? { modelCalls } : {}),
+    ...(costUsd !== undefined ? { costUsd } : {}),
+    ...(providerReportedCostUsd !== undefined ? { providerReportedCostUsd } : {}),
+  };
+}
+
+/** The accounting module's `model_usage=` JSON line; absent when runner omits per-model stats. */
+function parseModelUsage(lines: string[]): Pick<RunnerSessionUsage, 'modelUsage'> {
+  const line = lines.find((candidate) => candidate.startsWith('model_usage='));
+  if (!line) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line.slice('model_usage='.length));
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const modelUsage: Record<string, SessionModelUsage> = {};
+  for (const [modelId, entry] of Object.entries(raw)) {
+    const trimmed = modelId.trim();
+    if (!trimmed) continue;
+    const parsed = parseModelUsageEntry(entry);
+    if (parsed) modelUsage[trimmed] = parsed;
+  }
+  return Object.keys(modelUsage).length ? { modelUsage } : {};
+}
+
+/** Merges per-model usage maps across sessions when every session reported one. */
+export function mergeModelUsage(
+  usages: readonly RunnerSessionUsage[],
+): Record<string, SessionModelUsage> | undefined {
+  if (!usages.length || !usages.every((usage) => usage.modelUsage)) return undefined;
+  const merged = new Map<
+    string,
+    {
+      inputTokens: number;
+      outputTokens: number;
+      cacheCreation?: number;
+      cacheRead?: number;
+      reasoningOutputTokens?: number;
+      totalTokens: number;
+      modelCalls?: number;
+      costUsd: number | null;
+      providerReportedCostUsd?: number;
+    }
+  >();
+  for (const usage of usages) {
+    for (const [modelId, entry] of Object.entries(usage.modelUsage ?? {})) {
+      const existing = merged.get(modelId);
+      if (!existing) {
+        merged.set(modelId, { ...entry, costUsd: entry.costUsd ?? null });
+        continue;
+      }
+      existing.inputTokens += entry.inputTokens;
+      existing.outputTokens += entry.outputTokens;
+      if (entry.cacheCreation !== undefined)
+        existing.cacheCreation = (existing.cacheCreation ?? 0) + entry.cacheCreation;
+      if (entry.cacheRead !== undefined)
+        existing.cacheRead = (existing.cacheRead ?? 0) + entry.cacheRead;
+      if (entry.reasoningOutputTokens !== undefined)
+        existing.reasoningOutputTokens =
+          (existing.reasoningOutputTokens ?? 0) + entry.reasoningOutputTokens;
+      existing.totalTokens += entry.totalTokens;
+      if (entry.modelCalls !== undefined)
+        existing.modelCalls = (existing.modelCalls ?? 0) + entry.modelCalls;
+      existing.costUsd =
+        existing.costUsd != null && entry.costUsd != null
+          ? Number((existing.costUsd + entry.costUsd).toFixed(10))
+          : null;
+      if (entry.providerReportedCostUsd !== undefined) {
+        existing.providerReportedCostUsd = Number(
+          ((existing.providerReportedCostUsd ?? 0) + entry.providerReportedCostUsd).toFixed(10),
+        );
+      }
+    }
+  }
+  if (!merged.size) return undefined;
+  return Object.fromEntries([...merged.entries()].sort(([a], [b]) => a.localeCompare(b)));
+}
+
 export function parseSessionUsageOutput(
   stdout: string,
   seed: Pick<
@@ -68,6 +176,7 @@ export function parseSessionUsageOutput(
     totalTokens: parseNumberLine(lines, 'total_tokens='),
     costUsd: parseNumberLine(lines, 'cost_usd='),
     ...(providerReportedCostUsd === null ? {} : { providerReportedCostUsd }),
+    ...parseModelUsage(lines),
     ...(parseStringLine(lines, 'cost_reason=')
       ? { costStatus: 'unpriced', costReason: parseStringLine(lines, 'cost_reason=') ?? undefined }
       : {}),
@@ -156,4 +265,62 @@ export function workspaceUsageMetrics(run: Run): Run['metrics'] {
 export function usesReviewChainSessionTotal(run: Pick<Run, 'repeatReviewContext'>): boolean {
   const continuity = run.repeatReviewContext?.session?.continuity;
   return continuity === 'resumed' || continuity === 'resume-unconfirmed';
+}
+
+export function remoteReceiptDetailLimited(usage: RunnerSessionUsage): boolean {
+  return usage.captureGaps?.includes(REMOTE_USAGE_DETAIL_NOTE) ?? false;
+}
+
+/** Sums the sessions' tool usage only when every session reported it. */
+export function totalToolUsage(usages: RunnerSessionUsage[]): ToolUsage | null {
+  const counted = usages.map((usage) => usage.toolUsage);
+  if (!counted.every((usage) => usage !== undefined)) return null;
+  const combined = mergeToolUsage(counted);
+  if (
+    combined &&
+    usages.some((usage) => remoteReceiptDetailLimited(usage) && !usage.toolUsage?.steps.length)
+  )
+    return {
+      ...combined,
+      steps: [],
+      toolCallsBeforeFirstMark: null,
+      stepsUnavailable: REMOTE_USAGE_DETAIL_NOTE,
+    };
+  return combined;
+}
+
+/** Rolls up measured worker session receipts into a single run-level summary. */
+export function combineWorkerSessionUsages(usages: RunnerSessionUsage[]): RunnerSessionUsage {
+  const total = (field: keyof RunnerSessionUsage): number | null => {
+    const values = usages.map((usage) => usage[field]);
+    return values.every((value) => typeof value === 'number')
+      ? values.reduce((sum, value) => sum + value, 0)
+      : null;
+  };
+  const cost = total('costUsd');
+  const reportedCharges = usages.flatMap((usage) =>
+    usage.providerReportedCostUsd === undefined ? [] : [usage.providerReportedCostUsd],
+  );
+  const toolUsage = totalToolUsage(usages);
+  return {
+    ...usages[0],
+    modelUsage: mergeModelUsage(usages),
+    toolUsage: toolUsage ?? undefined,
+    toolUsageError: toolUsage
+      ? undefined
+      : usages.find((usage) => usage.toolUsageError)?.toolUsageError,
+    turns: total('turns'),
+    inputTokens: total('inputTokens'),
+    outputTokens: total('outputTokens'),
+    cacheCreation: total('cacheCreation'),
+    cacheRead: total('cacheRead'),
+    totalTokens: total('totalTokens'),
+    costUsd: cost == null ? null : Number(cost.toFixed(10)),
+    providerReportedCostUsd: reportedCharges.length
+      ? Number(reportedCharges.reduce((sum, charge) => sum + charge, 0).toFixed(10))
+      : undefined,
+    costStatus: cost == null ? 'unpriced' : 'estimated',
+    costReason:
+      cost == null ? usages.find((usage) => usage.costUsd == null)?.costReason : undefined,
+  };
 }

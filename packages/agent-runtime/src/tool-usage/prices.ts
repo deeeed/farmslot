@@ -17,12 +17,14 @@ export interface OpenaiPricing {
 // Conservative/optional estimates. If the model doesn't match any entry we omit
 // cost_usd rather than inventing a value.
 export const CLAUDE_PRICING: Record<string, ClaudePricing> = {
-  // Company LiteLLM catalog, USD per million tokens.
+  // Published standard-tier rates, USD per million tokens.
   'claude-opus-5-5': { input: 4, output: 20, cache_write: 5, cache_read: 0.4 },
   'claude-sonnet-5-5': { input: 2, output: 10, cache_write: 2.5, cache_read: 0.2 },
   // Anthropic's published rate card for prompts of 100K tokens or fewer ($0.50 / $2.50 above);
   // 5-minute cache writes are 1.25x input and cache reads 0.1x.
   'claude-haiku-5-5': { input: 0.1, output: 0.5, cache_write: 0.125, cache_read: 0.01 },
+  'claude-opus-5': { input: 5, output: 25, cache_write: 6.25, cache_read: 0.5 },
+  'claude-sonnet-5': { input: 2, output: 10, cache_write: 2.5, cache_read: 0.2 },
   'claude-opus-4-6': { input: 15.0, output: 75.0, cache_write: 18.75, cache_read: 1.5 },
   'claude-sonnet-4-6': { input: 3.0, output: 15.0, cache_write: 3.75, cache_read: 0.3 },
   'claude-haiku-4-5': { input: 0.8, output: 4.0, cache_write: 1.0, cache_read: 0.08 },
@@ -30,7 +32,7 @@ export const CLAUDE_PRICING: Record<string, ClaudePricing> = {
 
 export const OPENAI_PRICING: Record<string, OpenaiPricing> = {
   // https://developers.openai.com/api/docs/pricing
-  // Standard short-context rates, USD per 1M tokens. Checked 2026-11-18.
+  // Standard short-context rates, USD per 1M tokens. Checked 2026-12-08.
   // GPT-5.6 Sol is the published promotional rate through 2026-11-30.
   'gpt-6.2-astra': { input: 8.0, cached_input: 0.4, output: 40.0 },
   'gpt-6.2-sol': { input: 2.0, cached_input: 0.1, output: 10.0 },
@@ -43,7 +45,16 @@ export const OPENAI_PRICING: Record<string, OpenaiPricing> = {
   'gpt-5.6': { input: 4.0, cached_input: 0.4, output: 20.0 }, // bare alias → Sol
   'gpt-5.5': { input: 5.0, cached_input: 0.5, output: 30.0 },
   'gpt-5.4': { input: 2.5, cached_input: 0.25, output: 15.0 },
+  'gpt-5.3-codex': { input: 1.75, cached_input: 0.175, output: 14.0 },
 };
+
+/**
+ * Look up standard-tier OpenAI rates for a Codex/OpenAI model, leaving `-fast` variants unpriced.
+ */
+export function openaiModelPricing(model: string | undefined): OpenaiPricing | undefined {
+  if (!model || model === 'unknown' || /(?:^|-)fast(?:-|$)/i.test(model)) return undefined;
+  return Object.entries(OPENAI_PRICING).find(([key]) => model.startsWith(key))?.[1];
+}
 
 /**
  * OpenAI counts cached tokens inside input. They bill at the cached rate when the model

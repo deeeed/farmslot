@@ -255,7 +255,7 @@ function foldUsageEvent(
   if (usage.local === true) next.localFree = true;
   else if (usage.local === false) next.localFree = false;
 
-  if (parsed.acpUsdCost !== undefined) {
+  if (parsed.acpUsdCost !== undefined && parsed.perTurnCostUsd === undefined) {
     // ACP `usage_update.cost` is cumulative for the session — replace, never sum.
     next.reportedCostUsd = parsed.acpUsdCost;
     next.reportedCostMode = 'cumulative';
@@ -269,11 +269,7 @@ function foldUsageEvent(
     next.cacheWriteTokens += parsed.cacheWrite;
     next.reasoningTokens += parsed.reasoning;
     next.totalTokens += parsed.total;
-    if (
-      parsed.acpUsdCost === undefined &&
-      parsed.perTurnCostUsd !== undefined &&
-      next.reportedCostMode !== 'cumulative'
-    ) {
+    if (parsed.perTurnCostUsd !== undefined && next.reportedCostMode !== 'cumulative') {
       next.reportedCostUsd = (next.reportedCostUsd ?? 0) + parsed.perTurnCostUsd;
       next.reportedCostMode = 'summed';
     }

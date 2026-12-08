@@ -499,6 +499,253 @@ test('runSessionUsage extracts Grok usage by joining summary to unified log', as
   assert.match(out, /total_tokens=230/);
 });
 
+test('runSessionUsage extracts multi-turn and multi-model Grok updates.jsonl usage and exact costUsdTicks', async () => {
+  const home = makeTmpDir();
+  const sessionDir = path.join(home, '.grok', 'sessions', 'repo', 'grok-v106');
+  mkdirSync(sessionDir, { recursive: true });
+  writeFileSync(
+    path.join(sessionDir, 'summary.json'),
+    JSON.stringify({ info: { id: 'grok-v106', cwd: home }, current_model_id: 'grok-4.7-fallback' }),
+  );
+  writeFileSync(
+    path.join(sessionDir, 'updates.jsonl'),
+    [
+      {
+        timestamp: 1796712000,
+        method: '_x.ai/session/update',
+        params: {
+          sessionId: 'grok-v106',
+          update: {
+            sessionUpdate: 'turn_completed',
+            usage: {
+              inputTokens: 1_592_178,
+              outputTokens: 11_459,
+              totalTokens: 1_603_637,
+              cachedReadTokens: 1_470_208,
+              cacheCreationTokens: 0,
+              reasoningTokens: 6_517,
+              modelCalls: 23,
+              costUsdTicks: 10_477_980_000,
+              modelUsage: {
+                'grok-4.7-build': {
+                  inputTokens: 1_500_000,
+                  outputTokens: 10_000,
+                  totalTokens: 1_510_000,
+                  cachedReadTokens: 1_400_000,
+                  cacheCreationTokens: 0,
+                  reasoningTokens: 6_000,
+                  modelCalls: 20,
+                  costUsdTicks: 10_000_000_000,
+                },
+                'grok-4.7-mini': {
+                  inputTokens: 92_178,
+                  outputTokens: 1_459,
+                  totalTokens: 93_637,
+                  cachedReadTokens: 70_208,
+                  cacheCreationTokens: 0,
+                  reasoningTokens: 517,
+                  modelCalls: 3,
+                  costUsdTicks: 477_980_000,
+                },
+              },
+            },
+          },
+          _meta: { eventId: 'ev-1', agentTimestampMs: 1796712000123 },
+        },
+      },
+      {
+        timestamp: 1796712100,
+        method: '_x.ai/session/update',
+        params: {
+          sessionId: 'grok-v106',
+          update: {
+            sessionUpdate: 'turn_completed',
+            usage: {
+              inputTokens: 500_000,
+              outputTokens: 5_000,
+              totalTokens: 505_000,
+              cachedReadTokens: 400_000,
+              cacheCreationTokens: 100,
+              reasoningTokens: 2_000,
+              modelCalls: 5,
+              costUsdTicks: 3_000_000_000,
+              modelUsage: {
+                'grok-4.7-build': {
+                  inputTokens: 500_000,
+                  outputTokens: 5_000,
+                  totalTokens: 505_000,
+                  cachedReadTokens: 400_000,
+                  cacheCreationTokens: 100,
+                  reasoningTokens: 2_000,
+                  modelCalls: 5,
+                  costUsdTicks: 3_000_000_000,
+                },
+              },
+            },
+          },
+          _meta: { eventId: 'ev-2', agentTimestampMs: 1796712100456 },
+        },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join('\n') + '\n',
+  );
+
+  const out = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-grok-updates',
+      action: 'total',
+      forcedPath: sessionDir,
+      forcedRunner: 'grok',
+    }),
+  );
+
+  assert.match(out, /turns=2\n/);
+  assert.match(out, /model=grok-4\.7-build\n/);
+  assert.match(out, /input_tokens=2092178\n/);
+  assert.match(out, /output_tokens=16459\n/);
+  assert.match(out, /cache_creation=100\n/);
+  assert.match(out, /cache_read=1870208\n/);
+  assert.match(out, /reasoning_output_tokens=8517\n/);
+  assert.match(out, /total_tokens=2108637\n/);
+  assert.match(out, /cost_usd=1\.3477980000\n/);
+  assert.match(out, /provider_reported_cost_usd=1\.3477980000\n/);
+  const modelUsageLine = out.split('\n').find((line) => line.startsWith('model_usage='));
+  assert.ok(modelUsageLine, out);
+  assert.deepEqual(JSON.parse(modelUsageLine.slice('model_usage='.length)), {
+    'grok-4.7-build': {
+      inputTokens: 2_000_000,
+      outputTokens: 15_000,
+      cacheCreation: 100,
+      cacheRead: 1_800_000,
+      reasoningOutputTokens: 8_000,
+      totalTokens: 2_015_000,
+      modelCalls: 25,
+      costUsd: 1.3,
+      providerReportedCostUsd: 1.3,
+    },
+    'grok-4.7-mini': {
+      inputTokens: 92_178,
+      outputTokens: 1_459,
+      cacheCreation: 0,
+      cacheRead: 70_208,
+      reasoningOutputTokens: 517,
+      totalTokens: 93_637,
+      modelCalls: 3,
+      costUsd: 0.047798,
+      providerReportedCostUsd: 0.047798,
+    },
+  });
+});
+
+test('runSessionUsage records Grok costIsPartial subtotal without claiming complete cost_usd', async () => {
+  const home = makeTmpDir();
+  const sessionDir = path.join(home, '.grok', 'sessions', 'repo', 'grok-partial');
+  mkdirSync(sessionDir, { recursive: true });
+  writeFileSync(
+    path.join(sessionDir, 'summary.json'),
+    JSON.stringify({ info: { id: 'grok-partial', cwd: home }, current_model_id: 'grok-4.7-build' }),
+  );
+  writeFileSync(
+    path.join(sessionDir, 'updates.jsonl'),
+    JSON.stringify({
+      timestamp: 1796712200,
+      method: '_x.ai/session/update',
+      params: {
+        sessionId: 'grok-partial',
+        update: {
+          sessionUpdate: 'turn_completed',
+          usage: {
+            inputTokens: 10_000,
+            outputTokens: 500,
+            totalTokens: 10_500,
+            costUsdTicks: 2_500_000_000,
+            costIsPartial: true,
+            modelUsage: {
+              'grok-4.7-build': {
+                inputTokens: 10_000,
+                outputTokens: 500,
+                totalTokens: 10_500,
+                modelCalls: 2,
+                costUsdTicks: 2_500_000_000,
+              },
+            },
+          },
+        },
+      },
+    }) + '\n',
+  );
+
+  const out = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-grok-partial',
+      action: 'total',
+      forcedPath: sessionDir,
+      forcedRunner: 'grok',
+    }),
+  );
+
+  assert.doesNotMatch(out, /^cost_usd=/m);
+  assert.match(out, /provider_reported_cost_usd=0\.2500000000\n/);
+  assert.match(out, /cost_reason=Grok reported partial cost \(costIsPartial=true\)\n/);
+  const modelUsageLine = out.split('\n').find((line) => line.startsWith('model_usage='));
+  assert.ok(modelUsageLine, out);
+  assert.deepEqual(JSON.parse(modelUsageLine.slice('model_usage='.length))['grok-4.7-build'], {
+    inputTokens: 10_000,
+    outputTokens: 500,
+    cacheCreation: 0,
+    cacheRead: 0,
+    reasoningOutputTokens: 0,
+    totalTokens: 10_500,
+    modelCalls: 2,
+    costUsd: null,
+    providerReportedCostUsd: 0.25,
+  });
+});
+
+test('runSessionUsage falls back to unified.jsonl when Grok updates.jsonl has no turn_completed usage', async () => {
+  const home = makeTmpDir();
+  const sessionDir = path.join(home, '.grok', 'sessions', 'repo', 'grok-fallback');
+  const logDir = path.join(home, '.grok', 'logs');
+  mkdirSync(sessionDir, { recursive: true });
+  mkdirSync(logDir, { recursive: true });
+  writeFileSync(
+    path.join(sessionDir, 'summary.json'),
+    JSON.stringify({ info: { id: 'grok-fallback', cwd: home }, current_model_id: 'grok-4.6' }),
+  );
+  writeFileSync(
+    path.join(sessionDir, 'updates.jsonl'),
+    JSON.stringify({
+      timestamp: 1796712300,
+      method: '_x.ai/session/update',
+      params: { sessionId: 'grok-fallback', update: { sessionUpdate: 'auto_compact_completed' } },
+    }) + '\n',
+  );
+  writeFileSync(
+    path.join(logDir, 'unified.jsonl'),
+    JSON.stringify({
+      sid: 'grok-fallback',
+      msg: 'shell.turn.inference_done',
+      ctx: { prompt_tokens: 400, completion_tokens: 25, cached_prompt_tokens: 100 },
+    }) + '\n',
+  );
+
+  const out = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-grok-fallback',
+      action: 'total',
+      forcedPath: sessionDir,
+      forcedRunner: 'grok',
+    }),
+  );
+
+  assert.match(out, /model=grok-4\.6\n/);
+  assert.match(out, /total_tokens=425\n/);
+});
+
 // ─── Grok auto-discovery ──────────────────────────────────────────────────────
 
 test('runSessionUsage auto-discovers the newest Grok session by repo path', async () => {
@@ -584,6 +831,160 @@ test('runSessionUsage extracts Cursor usage from headless JSON stdout', async ()
   assert.match(out, /cache_creation=8/);
   assert.match(out, /cache_read=12/);
   assert.match(out, /total_tokens=340/);
+});
+
+test('runSessionUsage prices Cursor JSON and stream-json transcripts per model while keeping fast/auto unpriced', async () => {
+  const home = makeTmpDir();
+  const singleJson = path.join(home, 'cursor-opus.json');
+  writeFileSync(
+    singleJson,
+    JSON.stringify({
+      type: 'result',
+      model: 'claude-opus-5-5-high',
+      usage: {
+        inputTokens: 1_000_000,
+        outputTokens: 100_000,
+        cacheReadTokens: 500_000,
+        cacheWriteTokens: 200_000,
+        reasoningTokens: 40_000,
+      },
+    }),
+  );
+
+  const opusOut = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-cursor-opus',
+      action: 'total',
+      forcedPath: singleJson,
+      forcedRunner: 'cursor',
+    }),
+  );
+  // 1M * $4 + 0.1M * $20 + 0.5M * $0.40 + 0.2M * $5 = $7.20
+  assert.match(opusOut, /model=claude-opus-5-5-high\n/);
+  assert.match(opusOut, /reasoning_output_tokens=40000\n/);
+  assert.match(opusOut, /cost_usd=7\.2000000000\n/);
+  const opusModelLine = opusOut.split('\n').find((line) => line.startsWith('model_usage='));
+  assert.ok(opusModelLine, opusOut);
+  assert.deepEqual(JSON.parse(opusModelLine.slice('model_usage='.length)), {
+    'claude-opus-5-5-high': {
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      cacheCreation: 200_000,
+      cacheRead: 500_000,
+      reasoningOutputTokens: 40_000,
+      totalTokens: 1_100_000,
+      modelCalls: 1,
+      costUsd: 7.2,
+    },
+  });
+
+  // NDJSON stream-json: model on system/init, final usage on result.
+  const streamResult = path.join(home, 'cursor-stream-result.jsonl');
+  writeFileSync(
+    streamResult,
+    [
+      { type: 'system', subtype: 'init', model: 'cursor-grok-4.6-high' },
+      {
+        type: 'result',
+        usage: {
+          inputTokens: 500_000,
+          outputTokens: 100_000,
+          cacheReadTokens: 200_000,
+          cacheWriteTokens: 0,
+          reasoningTokens: 25_000,
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const grokCursorOut = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-cursor-stream',
+      action: 'total',
+      forcedPath: streamResult,
+      forcedRunner: 'cursor',
+    }),
+  );
+  // 0.5M * $2 + 0.1M * $6 + 0.2M * $0.50 = $1.70
+  assert.match(grokCursorOut, /model=cursor-grok-4\.6-high\n/);
+  assert.match(grokCursorOut, /cost_usd=1\.7000000000\n/);
+
+  // NDJSON stream-json: model_call fallback without a result row (multi-model).
+  const streamModelCalls = path.join(home, 'cursor-stream-calls.jsonl');
+  writeFileSync(
+    streamModelCalls,
+    [
+      { type: 'system', subtype: 'init', model: 'composer-2.5' },
+      {
+        type: 'usage',
+        subtype: 'model_call',
+        model: 'composer-2.5',
+        usage: { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0 },
+      },
+      {
+        type: 'usage',
+        subtype: 'model_call',
+        model: 'composer-2.5-fast',
+        usage: { inputTokens: 500_000, outputTokens: 50_000, cacheReadTokens: 0 },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const callsOut = await withHome(home, () =>
+    runSessionUsage({
+      repo: home,
+      slotId: 'slot-cursor-calls',
+      action: 'total',
+      forcedPath: streamModelCalls,
+      forcedRunner: 'cursor',
+    }),
+  );
+  // composer-2.5: 1M * $0.50 + 0.1M * $2.50 = $0.75
+  // composer-2.5-fast: 0.5M * $3 + 0.05M * $15 = $2.25 -> total $3.00
+  assert.match(callsOut, /turns=2\n/);
+  assert.match(callsOut, /model=composer-2\.5\n/);
+  assert.match(callsOut, /cost_usd=3\.0000000000\n/);
+  const callsModelLine = callsOut.split('\n').find((line) => line.startsWith('model_usage='));
+  assert.ok(callsModelLine, callsOut);
+  assert.equal(
+    JSON.parse(callsModelLine.slice('model_usage='.length))['composer-2.5'].costUsd,
+    0.75,
+  );
+  assert.equal(
+    JSON.parse(callsModelLine.slice('model_usage='.length))['composer-2.5-fast'].costUsd,
+    2.25,
+  );
+
+  // Unverified -fast variant and auto must stay unpriced with explicit cost_reason.
+  for (const unpricedModel of ['gpt-5.6-sol-high-fast', 'auto']) {
+    const unpricedPath = path.join(home, `cursor-${unpricedModel}.json`);
+    writeFileSync(
+      unpricedPath,
+      JSON.stringify({
+        type: 'result',
+        model: unpricedModel,
+        usage: { inputTokens: 100_000, outputTokens: 10_000 },
+      }),
+    );
+    const unpricedOut = await withHome(home, () =>
+      runSessionUsage({
+        repo: home,
+        slotId: `slot-${unpricedModel}`,
+        action: 'total',
+        forcedPath: unpricedPath,
+        forcedRunner: 'cursor',
+      }),
+    );
+    assert.doesNotMatch(unpricedOut, /^cost_usd=/m, unpricedModel);
+    assert.match(
+      unpricedOut,
+      new RegExp(`cost_reason=No reference API price for model ${unpricedModel}`),
+    );
+  }
 });
 
 // ─── Snapshot / report round-trip ─────────────────────────────────────────────

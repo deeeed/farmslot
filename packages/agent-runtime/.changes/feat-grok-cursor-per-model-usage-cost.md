@@ -1,0 +1,1 @@
+- Add optional `extensionNotification` hook to `AcpAdapterConfig` and fold Grok Build's `_x.ai/session/update` (`turn_completed`) tokens, exact USD cost (`costUsdTicks / 1e10`), and per-model usage into `turn.completed`; extend canonical Claude/OpenAI pricing tables with `claude-opus-5`, `claude-sonnet-5`, and `gpt-5.3-codex` while guarding `-fast` models from mispricing.

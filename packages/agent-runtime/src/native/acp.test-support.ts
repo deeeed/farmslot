@@ -56,6 +56,15 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
   if(text==='meta-usage')return result(prompt,{stopReason:'end_turn',_meta:{usage:{inputTokens:5,outputTokens:2,totalTokens:7}}});
   if(text==='partial-usage')return result(prompt,{stopReason:'end_turn',usage:{inputTokens:5}});
+  if(text==='grok-turn-usage'){
+   send({method:'_x.ai/session/update',params:{sessionId:'other-session',update:{sessionUpdate:'turn_completed',usage:{inputTokens:999,outputTokens:999,totalTokens:1998,costUsdTicks:99900000000}}}});
+   send({method:'_x.ai/session/update',params:{sessionId:session,update:{sessionUpdate:'turn_completed',usage:{inputTokens:1592178,outputTokens:11459,totalTokens:1603637,cachedReadTokens:1470208,cacheCreationTokens:0,reasoningTokens:6517,modelCalls:23,costUsdTicks:10477980000,modelUsage:{'grok-4.7-build':{inputTokens:1500000,outputTokens:10000,totalTokens:1510000,cachedReadTokens:1400000,cacheCreationTokens:0,reasoningTokens:6000,modelCalls:20,costUsdTicks:10000000000},'grok-4.7-mini':{inputTokens:92178,outputTokens:1459,totalTokens:93637,cachedReadTokens:70208,cacheCreationTokens:0,reasoningTokens:517,modelCalls:3,costUsdTicks:477980000}}}}}});
+   return result(prompt,{stopReason:'end_turn'});
+  }
+  if(text==='grok-partial-usage'){
+   send({method:'_x.ai/session/update',params:{sessionId:session,update:{sessionUpdate:'turn_completed',usage:{inputTokens:200,outputTokens:50,totalTokens:250,cachedReadTokens:100,reasoningTokens:20,costUsdTicks:1250000000,costIsPartial:true,modelUsage:{'grok-4.7-build':{inputTokens:200,outputTokens:50,totalTokens:250,cachedReadTokens:100,reasoningTokens:20,modelCalls:2,costUsdTicks:1250000000}}}}}});
+   return result(prompt,{stopReason:'end_turn'});
+  }
   if(text==='late-file-diff'){
    update({sessionUpdate:'tool_call',toolCallId:'late-edit',title:'Edit existing file',kind:'edit',status:'in_progress',content:[{type:'diff',path:'/work/existing.txt',oldText:'before\\n',newText:'optimistic\\n'}]});
    update({sessionUpdate:'tool_call_update',toolCallId:'late-edit',status:'completed'});
