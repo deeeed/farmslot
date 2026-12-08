@@ -7,9 +7,18 @@ import {
   type NativeApprovalMode,
   type NativeSessionInfo,
   resolveQuickAsksForContext,
+  type SlotStatus,
 } from '@farmslot/protocol';
 
+import { getState } from '../../../state.js';
 import { safeLsSet } from '../../../utils/storage.js';
+import { navigateHash } from '../../../utils/url-state.js';
+import {
+  resolveEffectiveLauncherMode,
+  resolveSlotForLaunchChoice,
+  type UnifiedLauncherLaunchResult,
+  type UnifiedLauncherMode,
+} from '../../shared/unified-session-launcher-model.js';
 import { renderAttachButton, renderComposerAttachmentStrip } from '../native-attachments.js';
 import type { NativeProfileSelection } from '../native-profiles.js';
 import type { NativeWorkspacePickDetail } from '../native-workspace-picker.js';
@@ -238,37 +247,93 @@ function renderLaunchAdvanced(host: NativeSessionViewState) {
   </details>`;
 }
 
+function resolveLaunchTargetSlot(host: NativeSessionViewState): SlotStatus | undefined {
+  if (host.fixedTarget || host.worker || host.customCwd) return undefined;
+  const choices = resolveLaunchChoices(host);
+  const selectedKey = resolveLaunchSelectionKey(host);
+  const selected = choices.find((choice) => choice.key === selectedKey);
+  const slots = host.fleetSlotsOverride ?? getState().fleet?.slots ?? [];
+  return resolveSlotForLaunchChoice(selected, slots);
+}
+
+function renderSlotModeSwitcher(
+  host: NativeSessionViewState,
+  slot: SlotStatus,
+  effectiveMode: UnifiedLauncherMode,
+) {
+  return html`<div class="unified-launcher-header">
+    <div
+      class="unified-launcher-tabs"
+      role="tablist"
+      aria-label="Session launch mode"
+      data-testid="unified-launcher-mode-tabs"
+    >
+      <button
+        type="button"
+        role="tab"
+        class="unified-launcher-tab"
+        data-testid="unified-launcher-tab-chat"
+        aria-selected=${String(effectiveMode === 'chat')}
+        ?disabled=${host.busy}
+        @click=${() => {
+          host.launchMode = 'chat';
+          host.error = '';
+        }}
+      >
+        Freeform Chat
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="unified-launcher-tab"
+        data-testid="unified-launcher-tab-flow"
+        aria-selected=${String(effectiveMode === 'flow')}
+        ?disabled=${host.busy}
+        @click=${() => {
+          host.launchMode = 'flow';
+          host.error = '';
+        }}
+      >
+        Run Flow
+      </button>
+    </div>
+    <span class="unified-launcher-slot-pill">${slot.slot} · ${slot.project}</span>
+  </div>`;
+}
+
+function renderLaunchWorkspacePicker(host: NativeSessionViewState) {
+  return html`<label
+    >Where to run<native-workspace-picker
+      data-testid="native-context"
+      .choices=${resolveLaunchChoices(host)}
+      .catalogNodes=${host.catalog?.executionNodes ?? []}
+      .unavailableNodes=${host.unavailableNodes}
+      .sessions=${host.sessions}
+      .value=${resolveLaunchSelectionKey(host)}
+      .executionNodeId=${host.executionNodeId}
+      .cwd=${host.cwd}
+      .customCwd=${host.customCwd}
+      ?disabled=${host.busy}
+      @change=${(event: Event) => {
+        const detail = (event as CustomEvent<NativeWorkspacePickDetail | null>).detail;
+        if (detail?.kind === 'custom' && detail.executionNodeId) {
+          chooseCustomLaunch(host, detail.executionNodeId, detail.cwd);
+          return;
+        }
+        const value =
+          detail?.key ?? (event.target as (HTMLElement & { value?: string }) | null)?.value ?? '';
+        chooseLaunch(host, value);
+      }}
+    >
+      ${renderLaunchSummaryText(host)}
+    </native-workspace-picker></label
+  >`;
+}
+
 function renderLaunchControls(host: NativeSessionViewState) {
   if (host.fixedTarget) return nothing;
   return html`<div class="launch-controls">
-      <label
-        >Where to run<native-workspace-picker
-          data-testid="native-context"
-          .choices=${resolveLaunchChoices(host)}
-          .catalogNodes=${host.catalog?.executionNodes ?? []}
-          .unavailableNodes=${host.unavailableNodes}
-          .sessions=${host.sessions}
-          .value=${resolveLaunchSelectionKey(host)}
-          .executionNodeId=${host.executionNodeId}
-          .cwd=${host.cwd}
-          .customCwd=${host.customCwd}
-          ?disabled=${host.busy}
-          @change=${(event: Event) => {
-            const detail = (event as CustomEvent<NativeWorkspacePickDetail | null>).detail;
-            if (detail?.kind === 'custom' && detail.executionNodeId) {
-              chooseCustomLaunch(host, detail.executionNodeId, detail.cwd);
-              return;
-            }
-            const value =
-              detail?.key ??
-              (event.target as (HTMLElement & { value?: string }) | null)?.value ??
-              '';
-            chooseLaunch(host, value);
-          }}
-        >
-          ${renderLaunchSummaryText(host)}
-        </native-workspace-picker></label
-      >
+      ${renderLaunchWorkspacePicker(host)}
       ${host.customCwd
         ? html`<label
             >Directory on ${host.executionNodeId}<input
@@ -312,12 +377,36 @@ function renderLaunchControls(host: NativeSessionViewState) {
 }
 
 export function renderNewSessionView(host: NativeSessionViewState) {
+  const slot = resolveLaunchTargetSlot(host);
+  const target = slot
+    ? ({ kind: 'slot', slot } as const)
+    : ({ kind: 'folder', executionNodeId: host.executionNodeId, cwd: host.cwd } as const);
+  const effectiveMode = resolveEffectiveLauncherMode(target, host.launchMode);
+
+  if (slot && effectiveMode === 'flow') {
+    return html`<section class="new-session" data-testid="native-flow-launcher">
+      ${renderSlotModeSwitcher(host, slot, effectiveMode)}
+      <div class="launch-controls">${renderLaunchWorkspacePicker(host)}</div>
+      <unified-session-launcher
+        .target=${target}
+        .executionPicker=${host.executionPicker}
+        .initialMode=${'flow'}
+        .hideModeTabs=${true}
+        .disabled=${host.busy || !host.connected}
+        @unified-launcher-launched=${(event: CustomEvent<UnifiedLauncherLaunchResult>) => {
+          if (event.detail.kind === 'run') navigateHash(`run/${event.detail.runId}`);
+        }}
+      ></unified-session-launcher>
+    </section>`;
+  }
+
   return html`<section
     class="new-session ${host.dragOver ? 'drag-over' : ''}"
     @dragover=${(event: DragEvent) => handleComposerDragOver(host, event)}
     @dragleave=${(event: DragEvent) => handleComposerDragLeave(host, event)}
     @drop=${(event: DragEvent) => handleComposerDrop(host, event, true)}
   >
+    ${slot ? renderSlotModeSwitcher(host, slot, effectiveMode) : nothing}
     <label class="launch-prompt"
       >What would you like to work on?
       ${renderComposerAttachmentStrip(host.newSessionAttachments ?? [], (id) =>

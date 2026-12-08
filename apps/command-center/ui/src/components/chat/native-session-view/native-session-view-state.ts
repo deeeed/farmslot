@@ -53,6 +53,7 @@ import { getQuickAskConfig } from '../../../utils/quick-asks.js';
 import { browserViewState, viewBinding, ViewStateBindings } from '../../../utils/view-state.js';
 import { DiffTestFilterController } from '../../shared/diff-test-filter-controller.js';
 import { ResourceQueryController } from '../../shared/resource-query-controller.js';
+import type { UnifiedLauncherMode } from '../../shared/unified-session-launcher-model.js';
 import type { DraftNativeAttachment } from '../native-attachments.js';
 import type { NativeDisplayMode } from '../native-display-mode.js';
 import { readNativeDisplayMode } from '../native-display-mode.js';
@@ -129,6 +130,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() customCwd = false;
   @state() sessionName = '';
   @state() prompt = '';
+  @state() launchMode: UnifiedLauncherMode = 'chat';
   launchUrlRestored = false;
   globalStop?: () => void;
   @state() transcript: NativeTranscript = { events: [], cursor: 0 };

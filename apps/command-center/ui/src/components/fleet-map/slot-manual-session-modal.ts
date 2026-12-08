@@ -1,23 +1,18 @@
 import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-import {
-  Methods,
-  type NativeApprovalMode,
-  type SlotClaimManualResult,
-  type SlotReleaseManualResult,
-  type SlotStatus,
-} from '@farmslot/protocol';
-import {
-  DEFAULT_REVIEW_DISPATCH_CATALOG,
-  ReviewDispatchViewModel,
-} from '@farmslot/review-dispatch';
+import { Methods, type SlotReleaseManualResult, type SlotStatus } from '@farmslot/protocol';
+import type { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
 
-import '../shared/review-dispatch-picker.js';
+import '../shared/unified-session-launcher.js';
 
 import { gateway } from '../../gateway-client.js';
 import { colors, fonts, radii, shadows, spacing } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
+import {
+  createLauncherExecutionPicker,
+  type UnifiedLauncherLaunchResult,
+} from '../shared/unified-session-launcher-model.js';
 
 import { nativeSessionHrefForReservation } from './slot-manual-session-ui.js';
 
@@ -32,12 +27,7 @@ export class SlotManualSessionModal extends LitElement {
   @property({ attribute: false }) launchSlot?: SlotStatus;
   @property({ attribute: false }) dirtyRelease?: DirtyManualReleasePrompt;
 
-  private executionPicker = new ReviewDispatchViewModel({
-    context: { allowedActions: ['chat'] },
-  });
-  @state() private sessionName = '';
-  @state() private note = '';
-  @state() private approvalMode: NativeApprovalMode = 'ask';
+  private executionPicker: ReviewDispatchViewModel = createLauncherExecutionPicker(undefined);
   @state() private busy = false;
   @state() private error = '';
   private lastLaunchSlotId = '';
@@ -54,7 +44,9 @@ export class SlotManualSessionModal extends LitElement {
       padding: ${unsafeCSS(spacing.lg)};
     }
     .dialog {
-      width: min(500px, 100%);
+      width: min(560px, 100%);
+      max-height: calc(100vh - 32px);
+      overflow-y: auto;
       background: ${unsafeCSS(colors.bgSurface)};
       border: 1px solid ${unsafeCSS(colors.bgCardHover)};
       border-radius: ${unsafeCSS(radii.lg)};
@@ -80,42 +72,6 @@ export class SlotManualSessionModal extends LitElement {
       color: ${unsafeCSS(colors.textSecondary)};
       margin: 0 0 ${unsafeCSS(spacing.lg)} 0;
       line-height: 1.5;
-    }
-    .picker-section {
-      margin-bottom: ${unsafeCSS(spacing.md)};
-    }
-    .field-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: ${unsafeCSS(spacing.md)};
-      margin-bottom: ${unsafeCSS(spacing.md)};
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      margin-bottom: ${unsafeCSS(spacing.md)};
-    }
-    .field label {
-      font-size: 10px;
-      color: ${unsafeCSS(colors.textMuted)};
-      text-transform: uppercase;
-      letter-spacing: 0.4px;
-    }
-    .field input,
-    .field select {
-      background: ${unsafeCSS(colors.bgInput)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      border: 1px solid ${unsafeCSS(colors.bgCardHover)};
-      border-radius: 4px;
-      padding: 6px 8px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      outline: none;
-    }
-    .field input:focus,
-    .field select:focus {
-      border-color: ${unsafeCSS(colors.accent)};
     }
     .dirty-detail {
       background: ${unsafeCSS(colors.bgCard)};
@@ -172,25 +128,11 @@ export class SlotManualSessionModal extends LitElement {
   protected override willUpdate(): void {
     if (this.launchSlot && this.launchSlot.slot !== this.lastLaunchSlotId) {
       this.lastLaunchSlotId = this.launchSlot.slot;
-      const knownRunner = DEFAULT_REVIEW_DISPATCH_CATALOG.runners.some(
-        (runner) => runner.id === this.launchSlot?.runner,
-      );
-      this.executionPicker = new ReviewDispatchViewModel({
-        context: {
-          allowedActions: ['chat'],
-          ...(knownRunner && this.launchSlot.runner
-            ? {
-                defaults: {
-                  runner: this.launchSlot.runner,
-                  ...(this.launchSlot.model ? { model: this.launchSlot.model } : {}),
-                },
-              }
-            : {}),
-        },
+      this.executionPicker = createLauncherExecutionPicker({
+        kind: 'slot',
+        slot: this.launchSlot,
       });
-      this.sessionName = this.launchSlot.slot;
-      this.note = '';
-      this.approvalMode = 'ask';
+      this.busy = false;
       this.error = '';
     } else if (!this.launchSlot) {
       this.lastLaunchSlotId = '';
@@ -203,28 +145,15 @@ export class SlotManualSessionModal extends LitElement {
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
   }
 
-  private async confirmLaunch(e: Event) {
-    e.preventDefault();
-    if (!this.launchSlot || this.busy) return;
-    this.busy = true;
-    this.error = '';
-    try {
-      const selected = this.executionPicker.toSelection();
-      const result = await gateway.request<SlotClaimManualResult>(Methods.SLOT_CLAIM_MANUAL, {
-        slotId: this.launchSlot.slot,
-        runner: selected.runner || undefined,
-        model: selected.model || undefined,
-        effort: selected.effort || undefined,
-        name: this.sessionName.trim() || undefined,
-        note: this.note.trim() || undefined,
-        approvalMode: this.approvalMode,
-      });
-      this.busy = false;
-      this.emitClose();
+  private handleLaunched(result: UnifiedLauncherLaunchResult) {
+    this.busy = false;
+    this.emitClose();
+    if (result.kind === 'slot-chat') {
       navigateHash(nativeSessionHrefForReservation(result.reservation));
-    } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
-      this.busy = false;
+      return;
+    }
+    if (result.kind === 'run') {
+      navigateHash(`run/${result.runId}`);
     }
   }
 
@@ -268,87 +197,32 @@ export class SlotManualSessionModal extends LitElement {
           if (e.key === 'Escape') this.emitClose();
         }}
       >
-        <form
+        <div
           class="dialog"
           role="dialog"
           aria-modal="true"
           aria-label="New manual session on ${slot.slot}"
           @click=${(e: Event) => e.stopPropagation()}
-          @submit=${(e: Event) => void this.confirmLaunch(e)}
         >
-          <div class="kicker">Manual Slot Reservation</div>
+          <div class="kicker">Slot Launcher</div>
           <h2 class="title">New session on ${slot.slot}</h2>
           <p class="subtitle">
-            Reserves <strong>${slot.slot}</strong> (${slot.project} · ${slot.machine}) so automated
-            dispatch and queues skip it until you release the hold.
+            Start a freeform chat reservation or launch a configured flow pinned to
+            <strong>${slot.slot}</strong> (${slot.project} · ${slot.machine}).
           </p>
-          <div class="picker-section">
-            <review-dispatch-picker
-              .viewModel=${this.executionPicker}
-              .discover=${false}
-              .disabled=${this.busy}
-              @review-dispatch-change=${() => {
-                this.error = '';
-                this.requestUpdate();
-              }}
-            ></review-dispatch-picker>
-          </div>
-          <div class="field-grid">
-            <div class="field">
-              <label for="manual-session-name">Session name</label>
-              <input
-                id="manual-session-name"
-                type="text"
-                .value=${this.sessionName}
-                ?disabled=${this.busy}
-                @input=${(e: Event) => (this.sessionName = (e.target as HTMLInputElement).value)}
-              />
-            </div>
-            <div class="field">
-              <label for="manual-approval">Approval mode</label>
-              <select
-                id="manual-approval"
-                .value=${this.approvalMode}
-                ?disabled=${this.busy}
-                @change=${(e: Event) =>
-                  (this.approvalMode = (e.target as HTMLSelectElement).value as NativeApprovalMode)}
-              >
-                <option value="ask">ask</option>
-                <option value="bypass">bypass</option>
-              </select>
-            </div>
-          </div>
-          <div class="field">
-            <label for="manual-note">Note (optional)</label>
-            <input
-              id="manual-note"
-              type="text"
-              placeholder="Why this slot is reserved..."
-              .value=${this.note}
-              ?disabled=${this.busy}
-              @input=${(e: Event) => (this.note = (e.target as HTMLInputElement).value)}
-            />
-          </div>
-          ${this.error ? html`<div class="error" role="alert">${this.error}</div>` : nothing}
-          <div class="actions">
-            <button
-              type="button"
-              class="btn"
-              ?disabled=${this.busy}
-              @click=${() => this.emitClose()}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="btn btn--primary"
-              data-testid="slot-manual-launch-confirm"
-              ?disabled=${this.busy}
-            >
-              ${this.busy ? 'Launching…' : 'Launch session'}
-            </button>
-          </div>
-        </form>
+          <unified-session-launcher
+            .target=${{ kind: 'slot', slot }}
+            .executionPicker=${this.executionPicker}
+            .showCancel=${true}
+            .submitTestId=${'slot-manual-launch-confirm'}
+            @unified-launcher-busy-change=${(e: CustomEvent<{ busy: boolean }>) => {
+              this.busy = e.detail.busy;
+            }}
+            @unified-launcher-cancel=${() => this.emitClose()}
+            @unified-launcher-launched=${(e: CustomEvent<UnifiedLauncherLaunchResult>) =>
+              this.handleLaunched(e.detail)}
+          ></unified-session-launcher>
+        </div>
       </div>
     `;
   }

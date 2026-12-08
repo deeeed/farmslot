@@ -16,6 +16,7 @@ import type { NativeTimelineEntry } from '@farmslot/protocol/client-cache';
 
 import '../shared/review-dispatch-picker.js';
 import '../shared/sleek-select.js';
+import '../shared/unified-session-launcher.js';
 import './chat-message.js';
 import './native-interactive-card.js';
 import '../diff-viewer/pierre-views.js';
@@ -24,6 +25,7 @@ import './native-workspace-picker.js';
 import './native-profiles.js';
 
 import type { QuickAsksChangedDetail } from '../../utils/quick-asks.js';
+import { unifiedLauncherModeTabStyles } from '../shared/unified-session-launcher-styles.js';
 
 import { manualSlotCloseStyles } from './native-session-view/native-session-manual-slot-close.js';
 import {
@@ -139,6 +141,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionRenameStyles,
     nativeSubagentsStyles,
     manualSlotCloseStyles,
+    unifiedLauncherModeTabStyles,
   ];
 
   private readonly fullscreenChanged = () => {
