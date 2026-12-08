@@ -266,6 +266,8 @@ export interface NodeTcpSnapshot {
   established: number;
   timeWait: number;
   total: number;
+  /** Kernel-wide TCP PCB count used as an upper bound when macOS netstat is unprivileged. */
+  pcbCount?: number;
   ephemeralFirst: number;
   ephemeralLast: number;
   ephemeralCapacity: number;

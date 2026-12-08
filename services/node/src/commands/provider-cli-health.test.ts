@@ -201,3 +201,42 @@ test('confirmed drift survives a later sample timeout until successful requalifi
   assert.equal(verified.status, 'verified');
   assert.equal(verified.confirmedMismatch, undefined);
 });
+
+test('canonical <machine>.json takes precedence over alphabetically earlier auxiliary pools', async (t) => {
+  const root = await fixture(t);
+  const canaryRoot = path.join(root, 'provider-old');
+  const primaryRoot = path.join(root, 'provider-current');
+  await writeFile(
+    path.join(root, 'canary-host.json'),
+    JSON.stringify({ machine: 'host', env: { TOOL_PACKAGE_ROOT: canaryRoot } }),
+  );
+  await writeFile(
+    path.join(root, 'host.json'),
+    JSON.stringify({ machine: 'host', env: { TOOL_PACKAGE_ROOT: primaryRoot } }),
+  );
+  const probed: string[] = [];
+  const probe = async (selectedRoot: string): Promise<ProviderCliHealth> => {
+    probed.push(selectedRoot);
+    return {
+      root: selectedRoot,
+      packageName: 'fixture',
+      expectedVersion: selectedRoot === primaryRoot ? '2.0.0' : '1.0.0',
+      ok: selectedRoot === primaryRoot,
+      status: selectedRoot === primaryRoot ? 'verified' : 'version-mismatch',
+      checkedAt: new Date().toISOString(),
+      binaries: [],
+    };
+  };
+
+  const health = await collectProviderCliHealth('host', probe);
+  assert.deepEqual(probed, [primaryRoot]);
+  assert.equal(health[0]?.ok, true);
+  assert.equal(health[0]?.root, primaryRoot);
+
+  // Removing canonical host.json falls back to the remaining matching pool file.
+  await rm(path.join(root, 'host.json'));
+  const fallback = await collectProviderCliHealth('host', probe);
+  assert.deepEqual(probed, [primaryRoot, canaryRoot]);
+  assert.equal(fallback[0]?.ok, false);
+  assert.equal(fallback[0]?.root, canaryRoot);
+});
