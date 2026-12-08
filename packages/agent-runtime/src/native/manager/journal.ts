@@ -19,12 +19,12 @@ import type {
 } from '@farmslot/protocol';
 
 import type { NativeConversationJournal } from '../conversation.js';
-import { journalProcesses } from '../process-tree.js';
-import { durableWrite, privateDirectory, readJournal, readJson } from '../storage.js';
+import { journalProcesses, type ProcessJournalEntry } from '../process-tree.js';
+import { durableWrite, forEachJournalLineSync, privateDirectory, readJson } from '../storage.js';
 import type { NativeEventInput } from '../types.js';
 import { NativeWorkerHistory } from '../worker-history.js';
 
-import { updateConversation } from './conversation-view.js';
+import { hydrateReplayedConversation, updateConversation } from './conversation-view.js';
 import {
   type JournalEntry,
   type ManagerState,
@@ -49,18 +49,39 @@ export function summaryPath(state: Pick<ManagerState, 'root'>, journal: string):
   return join(state.root, 'summaries', `${basename(journal, '.journal')}.json`);
 }
 
+function isSettledState(info: NativeSessionInfo, pendingCount: number): boolean {
+  return (
+    ['closed', 'failed'].includes(info.state) && info.processStopped === true && pendingCount === 0
+  );
+}
+
+function createDormantSessionRecord(
+  state: ManagerState,
+  journal: string,
+  info: NativeSessionInfo,
+  context: Record<string, string>,
+): SessionRecord {
+  const record: SessionRecord = {
+    workerHistory: new NativeWorkerHistory(),
+    conversations: new Map(),
+    info,
+    context,
+    commands: new NativeCommandReceipts(),
+    events: [],
+    pendingRequests: new Map(),
+    sending: false,
+  };
+  state.dormant.set(record, journal);
+  return record;
+}
+
 /**
  * A settled session (closed or failed, its process confirmed stopped, nothing pending) needs
  * only its identity until something reads it, so host startup records that summary instead of
  * replaying the whole journal on every start.
  */
 export function writeSummary(state: ManagerState, record: SessionRecord, journal: string): void {
-  if (
-    !['closed', 'failed'].includes(record.info.state) ||
-    record.info.processStopped !== true ||
-    record.pendingRequests.size
-  )
-    return;
+  if (!isSettledState(record.info, record.pendingRequests.size) || !existsSync(journal)) return;
   privateDirectory(join(state.root, 'summaries'));
   durableWrite(summaryPath(state, journal), {
     version: 1,
@@ -96,24 +117,44 @@ export function dormantRecord(state: ManagerState, journal: string): SessionReco
     !info ||
     !context ||
     info.id !== basename(journal, '.journal') ||
-    !['closed', 'failed'].includes(info.state) ||
-    info.processStopped !== true
+    !isSettledState(info, 0)
   )
     return undefined;
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
-  const record: SessionRecord = {
-    workerHistory: new NativeWorkerHistory(),
-    conversations: new Map(),
-    info,
-    context,
-    commands: new NativeCommandReceipts(),
-    events: [],
-    pendingRequests: new Map(),
-    sending: false,
-  };
-  state.dormant.set(record, journal);
-  return record;
+  return createDormantSessionRecord(state, journal, info, context);
+}
+
+export type JournalScanResult =
+  | { status: 'empty' }
+  | { status: 'settled'; record: SessionRecord }
+  | { status: 'unsettled' };
+
+/**
+ * Lightweight startup scan when no current summary exists. Streams lines once tracking only
+ * final identity, context, and pending requests so settled journals become dormant immediately
+ * without retaining events or building worker/conversation projections.
+ */
+export function scanSettledJournalSummary(state: ManagerState, path: string): JournalScanResult {
+  let info: NativeSessionInfo | undefined;
+  let context: Record<string, string> | undefined;
+  let pending: NativeSessionEvent[] = [];
+  const lines = forEachJournalLineSync(path, (line) => {
+    const entry = JSON.parse(line) as JournalEntry;
+    if (entry.info !== undefined) info = entry.info;
+    if (entry.context !== undefined) context = entry.context;
+    if (entry.pending !== undefined) pending = entry.pending;
+  });
+  if (!lines) return { status: 'empty' };
+  if (!info || !context) throw new Error('Native journal has no durable session identity');
+  if (info.executionNodeId !== state.executionNodeId)
+    throw new Error('Native journal belongs to another execution node');
+  if (!isSettledState(info, pending.length) || info.id !== basename(path, '.journal')) {
+    return { status: 'unsettled' };
+  }
+  const record = createDormantSessionRecord(state, path, info, context);
+  writeSummary(state, record, path);
+  return { status: 'settled', record };
 }
 
 /** Replay a dormant session's journal into its record, the first time anything reads it. */
@@ -131,41 +172,36 @@ export function hydrateRecord(state: ManagerState, record: SessionRecord): Sessi
 
 /** Replay one journal into a record, recording what was persisted; undefined for an empty one. */
 export function replayJournal(state: ManagerState, path: string): SessionRecord | undefined {
-  const entries = readJournal(path).map((line) => JSON.parse(line) as JournalEntry);
-  if (!entries.length) return undefined;
   let info: NativeSessionInfo | undefined;
   let context: Record<string, string> | undefined;
-  const processes = journalProcesses(entries);
+  const processEntries: ProcessJournalEntry[] = [];
   let pending: NativeSessionEvent[] = [];
   const commands = new NativeCommandReceipts();
   const events: NativeSessionEvent[] = [];
   const workerHistory = new NativeWorkerHistory();
   const conversations = new Map<string, NativeConversationJournal>();
-  for (const entry of entries) {
+  const lines = forEachJournalLineSync(path, (line) => {
+    const entry = JSON.parse(line) as JournalEntry;
+    if (entry.info || entry.processes !== undefined || entry.processesAdded) {
+      processEntries.push({
+        ...(entry.info ? { info: { generation: entry.info.generation } } : {}),
+        ...(entry.processes !== undefined ? { processes: entry.processes } : {}),
+        ...(entry.processesAdded ? { processesAdded: entry.processesAdded } : {}),
+      });
+    }
     workerHistory.observe(entry);
     info = entry.info ?? info;
     context = entry.context ?? context;
     pending = entry.pending ?? pending;
     for (const command of entry.commands ?? []) commands.set(command.commandId, command);
     if (entry.event) events.push(entry.event);
-    if (info)
-      updateConversation(
-        state,
-        {
-          info,
-          events,
-          commands,
-          pendingRequests: new Map(pending.map((event) => [event.request!.id, event])),
-          workerHistory,
-          conversations,
-        },
-        entry.event,
-        Boolean(entry.info || entry.commands || entry.pending),
-      );
-  }
+  });
+  if (!lines) return undefined;
   if (!info || !context) throw new Error('Native journal has no durable session identity');
   if (info.executionNodeId !== state.executionNodeId)
     throw new Error('Native journal belongs to another execution node');
+  const processes = journalProcesses(processEntries);
+  const pendingRequests = new Map(pending.map((event) => [event.request!.id, event]));
   const record: SessionRecord = {
     workerHistory,
     conversations,
@@ -174,9 +210,10 @@ export function replayJournal(state: ManagerState, path: string): SessionRecord 
     processes,
     commands,
     events,
-    pendingRequests: new Map(pending.map((event) => [event.request!.id, event])),
+    pendingRequests,
     sending: false,
   };
+  hydrateReplayedConversation(state, record);
   state.persisted.set(record, {
     info: JSON.stringify(info),
     context: JSON.stringify(context),
@@ -221,7 +258,8 @@ export function persistRecord(
     !entry.processesAdded
   )
     return;
-  const fd = openSync(join(state.root, `${record.info.id}.journal`), 'a', 0o600);
+  const journal = join(state.root, `${record.info.id}.journal`);
+  const fd = openSync(journal, 'a', 0o600);
   try {
     writeFileSync(fd, `${JSON.stringify(entry)}\n`);
     fsyncSync(fd);
@@ -235,6 +273,11 @@ export function persistRecord(
   if (entry.info || entry.commands || entry.pending)
     durableWrite(join(state.root, 'metadata.json'), { revision: randomUUID() });
   updateConversation(state, record, event, Boolean(entry.info || entry.commands || entry.pending));
+  if (isSettledState(record.info, record.pendingRequests.size)) {
+    writeSummary(state, record, journal);
+  } else if (entry.info || entry.pending) {
+    rmSync(summaryPath(state, journal), { force: true });
+  }
 }
 
 export function sessionRecord(state: ManagerState, owner: string, id: string): SessionRecord {
@@ -256,6 +299,12 @@ export function loadPersistedSessions(
     const dormant = dormantRecord(state, path);
     if (dormant) {
       state.sessions.set(dormant.info.id, dormant);
+      continue;
+    }
+    const scanned = scanSettledJournalSummary(state, path);
+    if (scanned.status === 'empty') continue;
+    if (scanned.status === 'settled') {
+      state.sessions.set(scanned.record.info.id, scanned.record);
       continue;
     }
     const record = replayJournal(state, path);

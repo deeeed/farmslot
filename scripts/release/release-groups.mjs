@@ -28,6 +28,7 @@ export function publishableWorkspaces(root = packagesDir) {
     const deps = Object.keys({
       ...(pkg.dependencies ?? {}),
       ...(pkg.peerDependencies ?? {}),
+      ...(pkg.optionalDependencies ?? {}),
     }).filter((name) => name.startsWith('@farmslot/'));
     manifests.push({ name: pkg.name, dir: `packages/${dir.name}`, deps });
   }

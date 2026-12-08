@@ -3,28 +3,27 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  appendWorkspaceCutWrites,
+  assertPendingBulletsCovered,
+  planNpmCohortCut,
+} from './lib/cut-planner.mjs';
+import { resolveLockstepCohort } from './lib/lockstep-cohort.mjs';
 import { GATEWAY_API_DOC } from './lib/release-only.mjs';
-import { loadWorkspacePackages, readJson } from './lib/workspace-utils.mjs';
+import { loadWorkspacePackages } from './lib/workspace-utils.mjs';
 import { readChangelogWithFragments } from './changelog-fragments.mjs';
 import { buildProposal, optionValue } from './curate-changelog.mjs';
 import {
-  applyChangelogCut,
   bumpSemver,
   compareSemver,
   parseBullets,
   unreleasedMeaningfulBullets,
 } from './parse-changelog.mjs';
-import { resolveReleaseGroup } from './release-groups.mjs';
+import { publishableWorkspaces, resolveReleaseGroup } from './release-groups.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const VALID_BUMPS = new Set(['patch', 'minor', 'major']);
 const PROTOCOL_VERSION_SOURCE = 'packages/protocol/src/version.ts';
-
-const RELEASE_NOTES_TARGETS = {
-  'apps/command-center/ui': 'apps/command-center/ui/src/generated/release-notes.json',
-  'services/gateway': 'services/gateway/release-notes.json',
-  'apps/companion': 'apps/companion/src/generated/release-notes.json',
-};
 
 export function parseCutArgs(argv) {
   const bump = optionValue(argv, '--bump') ?? 'patch';
@@ -46,15 +45,20 @@ function loadProposal(proposalPath) {
   return JSON.parse(readFileSync(absolute, 'utf8'));
 }
 
-function validateProposal(proposal, groupId) {
+export function validateProposal(proposal, groupId, options = {}) {
+  const root = options.repoRoot ?? repoRoot;
   const group = resolveReleaseGroup(groupId);
+  const groupWorkspaces =
+    groupId === 'npm' && options.repoRoot
+      ? publishableWorkspaces(path.join(root, 'packages'))
+      : group.workspaces;
   if (proposal.group !== groupId) {
     throw new Error(`Proposal group '${proposal.group}' does not match '${groupId}'`);
   }
   if (!VALID_BUMPS.has(proposal.bump)) {
     throw new Error(`Proposal bump '${proposal.bump}' must be patch, minor, or major`);
   }
-  const allowed = new Set(group.workspaces);
+  const allowed = new Set(groupWorkspaces);
   const proposalDirs = Object.keys(proposal.workspaces ?? {});
   const unknown = proposalDirs.filter((dir) => !allowed.has(dir));
   if (unknown.length > 0) {
@@ -62,9 +66,24 @@ function validateProposal(proposal, groupId) {
       `Proposal workspaces [${unknown.join(', ')}] are not in release group '${groupId}'`,
     );
   }
-  for (const dir of group.workspaces) {
-    if (!proposal.workspaces[dir]) {
+  for (const dir of groupWorkspaces) {
+    const entry = proposal.workspaces[dir];
+    if (!entry) {
       throw new Error(`Proposal missing required workspace entry: ${dir}`);
+    }
+    if (entry.bump !== undefined && !VALID_BUMPS.has(entry.bump)) {
+      throw new Error(`Proposal bump '${entry.bump}' for ${dir} must be patch, minor, or major`);
+    }
+  }
+  if (proposal.cohortSeeds !== undefined) {
+    if (!Array.isArray(proposal.cohortSeeds)) {
+      throw new Error('Proposal cohortSeeds must be an array of workspace directories');
+    }
+    const invalidSeeds = proposal.cohortSeeds.filter((dir) => !allowed.has(dir));
+    if (invalidSeeds.length > 0) {
+      throw new Error(
+        `Proposal cohortSeeds [${invalidSeeds.join(', ')}] are not in release group '${groupId}'`,
+      );
     }
   }
   if (groupId === 'npm' && proposal.workspaces['packages/protocol']?.include?.length > 0) {
@@ -72,7 +91,7 @@ function validateProposal(proposal, groupId) {
       (dir) => dir !== 'packages/protocol',
     );
     const pendingHosted = hostedOnly.filter((dir) => {
-      const { content } = readChangelogWithFragments(path.join(repoRoot, dir));
+      const { content } = readChangelogWithFragments(path.join(root, dir));
       return unreleasedMeaningfulBullets(content).length > 0;
     });
     if (pendingHosted.length > 0) {
@@ -140,11 +159,7 @@ export function proposalCutDisposition(changelogContent, include, defer = []) {
   const pendingCount = include.filter((bullet) => pending.has(bullet)).length;
   if (pendingCount === include.length) {
     // The cut deletes every fragment, so a note merged after curation must not be left out.
-    const covered = new Set([...include, ...defer]);
-    if ([...pending].some((bullet) => !covered.has(bullet)))
-      throw new Error(
-        'Release proposal does not cover every Unreleased bullet (one merged after curation?); curate again',
-      );
+    assertPendingBulletsCovered(changelogContent, include, defer);
     return 'cut';
   }
   if (pendingCount > 0) {
@@ -155,99 +170,190 @@ export function proposalCutDisposition(changelogContent, include, defer = []) {
   throw new Error('Release proposal does not match the current changelog');
 }
 
-function planCut(proposal) {
-  const packages = loadWorkspacePackages(repoRoot);
-  const date = new Date().toISOString().slice(0, 10);
-  const versionByDir = new Map();
-  const writes = [];
-  const commitParts = [];
+function resolveNextVersion(root, dir, pkg, bump) {
+  let nextVersion = bumpSemver(pkg.version, bump);
+  if (dir === 'packages/protocol') {
+    const versionSource = readFileSync(path.join(root, PROTOCOL_VERSION_SOURCE), 'utf8');
+    nextVersion = resolveProtocolPackageVersion(
+      pkg.version,
+      bump,
+      protocolVersionFromSource(versionSource),
+    );
+  }
+  return nextVersion;
+}
+
+function classifyProposalWorkspaces({ root, packages, proposal, log }) {
+  const selectedBumps = new Map();
+  const directEntries = new Map();
+  const idleEntries = new Map();
+  const alreadyCutDirs = new Set();
 
   for (const [dir, entry] of Object.entries(proposal.workspaces)) {
     const pkg = packages.get(dir);
     if (!pkg) throw new Error(`Unknown workspace: ${dir}`);
-    if (!entry.include?.length) {
-      console.log(`[skip] ${dir} — no bullets to release`);
-      continue;
+    if (entry.bump !== undefined && !VALID_BUMPS.has(entry.bump)) {
+      throw new Error(`Proposal bump '${entry.bump}' for ${dir} must be patch, minor, or major`);
     }
-    const changelogPath = path.join(repoRoot, dir, 'CHANGELOG.md');
-    // Each PR's fragment joins the Unreleased section; the cut writes them in and deletes them.
-    const { content, fragments } = readChangelogWithFragments(path.join(repoRoot, dir));
-    if (proposalCutDisposition(content, entry.include, entry.defer) === 'already-cut') {
-      console.log(`[skip] ${dir} — proposal already cut`);
-      continue;
-    }
-    let nextVersion = bumpSemver(pkg.version, proposal.bump);
-    if (dir === 'packages/protocol') {
-      const versionSource = readFileSync(path.join(repoRoot, PROTOCOL_VERSION_SOURCE), 'utf8');
-      nextVersion = resolveProtocolPackageVersion(
-        pkg.version,
-        proposal.bump,
-        protocolVersionFromSource(versionSource),
-      );
-    }
-    versionByDir.set(dir, nextVersion);
-
-    const nextChangelog = applyChangelogCut(content, {
-      version: nextVersion,
-      date,
-      include: entry.include,
-      defer: entry.defer,
-    });
-    writes.push({ path: changelogPath, content: nextChangelog });
-    for (const fragment of fragments) writes.push({ path: fragment, remove: true });
-    console.log(`[plan] ${dir}/CHANGELOG.md → ${nextVersion}`);
-
-    const pkgPath = path.join(repoRoot, dir, 'package.json');
-    const pkgJson = readJson(pkgPath);
-    pkgJson.version = nextVersion;
-    writes.push({ path: pkgPath, content: `${JSON.stringify(pkgJson, null, 2)}\n` });
-    console.log(`[plan] ${pkg.name} → ${nextVersion}`);
-    commitParts.push(`${path.basename(dir)}@${nextVersion}`);
-
-    const notesTarget = RELEASE_NOTES_TARGETS[dir];
-    if (notesTarget && entry.operatorSummary?.length) {
-      const absolute = path.join(repoRoot, notesTarget);
-      mkdirSync(path.dirname(absolute), { recursive: true });
-      writes.push({
-        path: absolute,
-        content: `${JSON.stringify({ version: nextVersion, date, items: entry.operatorSummary }, null, 2)}\n`,
-      });
-      console.log(`[plan] ${notesTarget}`);
-    }
-  }
-
-  if (proposal.workspaces['packages/protocol']) {
-    const protocolVersion = versionByDir.get('packages/protocol');
-    if (protocolVersion) {
-      const plan = planProtocolVersion({
-        versionSource: readFileSync(path.join(repoRoot, PROTOCOL_VERSION_SOURCE), 'utf8'),
-        gatewayDoc: readFileSync(path.join(repoRoot, GATEWAY_API_DOC), 'utf8'),
-        protocolVersion,
-      });
-      for (const write of plan) {
-        writes.push({ path: path.join(repoRoot, write.path), content: write.content });
-        console.log(`[plan] ${write.label}`);
+    const defer = entry.defer ?? [];
+    if (entry.include?.length) {
+      // Each PR's fragment joins the Unreleased section; the cut writes them in and deletes them.
+      const { content, fragments } = readChangelogWithFragments(path.join(root, dir));
+      if (proposalCutDisposition(content, entry.include, defer) === 'already-cut') {
+        log(`[skip] ${dir} — proposal already cut`);
+        alreadyCutDirs.add(dir);
+        continue;
       }
-      if (plan.length === 0) console.log(`[skip] PROTOCOL_VERSION already ${protocolVersion}`);
+      selectedBumps.set(dir, entry.bump ?? proposal.bump);
+      directEntries.set(dir, {
+        content,
+        fragments,
+        include: entry.include,
+        defer,
+        operatorSummary: entry.operatorSummary,
+      });
+    } else if (entry.bump) {
+      const { content, fragments } = readChangelogWithFragments(path.join(root, dir));
+      assertPendingBulletsCovered(content, [], defer);
+      selectedBumps.set(dir, entry.bump);
+      directEntries.set(dir, {
+        content,
+        fragments,
+        include: [],
+        defer,
+        operatorSummary: entry.operatorSummary,
+      });
+    } else {
+      idleEntries.set(dir, { defer, operatorSummary: entry.operatorSummary });
     }
   }
 
-  return { writes, commitParts };
+  return { selectedBumps, directEntries, idleEntries, alreadyCutDirs };
 }
 
-function applyCut(proposal, dryRun) {
-  const { writes, commitParts } = planCut(proposal);
-  if (!dryRun) {
-    for (const write of writes) {
-      if (write.remove) rmSync(write.path);
-      else writeFileSync(write.path, write.content, 'utf8');
+export function planCut(proposal, options = {}) {
+  const root = options.repoRoot ?? repoRoot;
+  const date = options.date ?? new Date().toISOString().slice(0, 10);
+  const log = options.log ?? ((line) => console.log(line));
+  const packages = loadWorkspacePackages(root);
+  const versionByDir = new Map();
+  const writes = [];
+  const commitParts = [];
+  const plannedPackages = [];
+
+  const { selectedBumps, directEntries, idleEntries, alreadyCutDirs } = classifyProposalWorkspaces({
+    root,
+    packages,
+    proposal,
+    log,
+  });
+
+  let publishCommands = [];
+
+  if (proposal.group === 'npm') {
+    publishCommands = planNpmCohortCut({
+      root,
+      date,
+      log,
+      packages,
+      proposal,
+      selectedBumps,
+      directEntries,
+      idleEntries,
+      alreadyCutDirs,
+      resolveNextVersion,
+      versionByDir,
+      writes,
+      commitParts,
+      plannedPackages,
+    });
+  } else {
+    for (const dir of Object.keys(proposal.workspaces)) {
+      if (!selectedBumps.has(dir)) {
+        if (!alreadyCutDirs.has(dir)) log(`[skip] ${dir} — no bullets to release`);
+        continue;
+      }
+      const pkg = packages.get(dir);
+      const bump = selectedBumps.get(dir);
+      const direct = directEntries.get(dir);
+      const nextVersion = resolveNextVersion(root, dir, pkg, bump);
+      const include =
+        direct.include.length > 0 ? direct.include : [`Cut ${pkg.name}@${nextVersion} release.`];
+      versionByDir.set(dir, nextVersion);
+
+      appendWorkspaceCutWrites({
+        root,
+        dir,
+        pkg,
+        bump,
+        nextVersion,
+        date,
+        content: direct.content,
+        fragments: direct.fragments,
+        include,
+        defer: direct.defer,
+        operatorSummary: direct.operatorSummary,
+        lockstep: false,
+        triggeredBy: [],
+        writes,
+        commitParts,
+        plannedPackages,
+        log,
+      });
+    }
+
+    if (proposal.group === 'hosted-cc' && versionByDir.has('packages/protocol')) {
+      const affected = resolveLockstepCohort(packages, new Map(), {
+        cohortSeeds: ['packages/protocol'],
+      });
+      if (affected.orderedDirs.length > 0) {
+        log(
+          `[note] packages/protocol bumped to ${versionByDir.get('packages/protocol')}; when publishing to npm, cut the npm group with cohortSeeds: ["packages/protocol"] to align ${affected.orderedDirs.length} publishable workspace:* dependent(s).`,
+        );
+      }
     }
   }
-  if (commitParts.length > 0) {
-    console.log(`\nSuggested commit: chore(release): cut ${commitParts.join(', ')}`);
-  } else {
-    console.log('\nNo release changes planned.');
+
+  const protocolVersion = versionByDir.get('packages/protocol');
+  if (protocolVersion) {
+    const plan = planProtocolVersion({
+      versionSource: readFileSync(path.join(root, PROTOCOL_VERSION_SOURCE), 'utf8'),
+      gatewayDoc: readFileSync(path.join(root, GATEWAY_API_DOC), 'utf8'),
+      protocolVersion,
+    });
+    for (const write of plan) {
+      writes.push({ path: path.join(root, write.path), content: write.content });
+      log(`[plan] ${write.label}`);
+    }
+    if (plan.length === 0) log(`[skip] PROTOCOL_VERSION already ${protocolVersion}`);
   }
+
+  return { writes, commitParts, plannedPackages, publishCommands };
+}
+
+export function applyCut(proposal, dryRun, options = {}) {
+  const log = options.log ?? ((line) => console.log(line));
+  const result = planCut(proposal, { ...options, log });
+  if (!dryRun) {
+    for (const write of result.writes) {
+      if (write.remove) {
+        rmSync(write.path);
+      } else {
+        mkdirSync(path.dirname(write.path), { recursive: true });
+        writeFileSync(write.path, write.content, 'utf8');
+      }
+    }
+  }
+  if (result.publishCommands.length > 0) {
+    log('\nPublish order (topological):');
+    for (const command of result.publishCommands) log(`  ${command}`);
+  }
+  if (result.commitParts.length > 0) {
+    log(`\nSuggested commit: chore(release): cut ${result.commitParts.join(', ')}`);
+  } else {
+    log('\nNo release changes planned.');
+  }
+  return result;
 }
 
 function main() {

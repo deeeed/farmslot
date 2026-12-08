@@ -1,0 +1,1 @@
+- Fix native host startup timeout and O(N^2) journal replay on large journals by streaming settled journals into dormant summaries on startup, writing summaries when sessions settle, replacing quadratic `processesAdded` tracking with linear map updates, and building replayed conversation projections once per journal instead of per entry.

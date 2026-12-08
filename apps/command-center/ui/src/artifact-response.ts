@@ -1,5 +1,6 @@
 import { readStoredArtifactResponse } from '@farmslot/protocol/client-cache';
 
+import { readArtifactErrorMessage } from './utils/artifact-http-error.js';
 import { gatewayHttpFetch, gatewayHttpOrigin } from './utils/gateway-origin.js';
 import { notificationTray } from './utils/notification-tray.js';
 import { gateway } from './gateway-client.js';
@@ -59,7 +60,11 @@ export async function readVerifiedArtifactPreview(
       key,
       async () => {
         const response = await gatewayHttpFetch(url, { signal });
-        if (!response.ok || !response.body) throw Error(`File unavailable (${response.status}).`);
+        if (!response.ok)
+          throw Error(
+            await readArtifactErrorMessage(response, `File unavailable (${response.status}).`),
+          );
+        if (!response.body) throw Error(`File unavailable (${response.status}).`);
         const reader = response.body.getReader();
         const chunks: Uint8Array[] = [];
         let total = 0;
