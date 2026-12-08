@@ -87,6 +87,7 @@ Reference: [Product Roadmap](../ROADMAP.md) | [ADR implementation status](../ref
 | [074](074-terminal-native-chat-tui-and-session-driver.md)         | Terminal Native Chat TUI, Renameable Sessions, and Structured Driver                | Proposed |
 | [075](075-slot-multiplexing-and-unified-execution-plan.md)        | Single-Laptop Slot Multiplexing and Unified Execution Plan                          | Accepted |
 | [076](076-first-class-workspaces-and-slot-manual-reservations.md) | First-Class Workspaces, Manual Slot Reservations, and Standalone-to-Farm Graduation | Accepted |
+| [077](077-visual-plan-workbench-and-stacked-prs.md)               | Visual Plan Workbench, Slot Swimlanes, and Stacked PR Execution                     | Accepted |
 
 ADR-071 has an Accepted [persistent client store amendment](071-gateway-change-notifications.md#amendment-1-2026-10-20-persistent-client-store)
 and a Proposed [offline-first reads amendment](071-gateway-change-notifications.md#amendment-2-2026-11-02-offline-first-reads).

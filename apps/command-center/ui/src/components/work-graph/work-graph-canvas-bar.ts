@@ -1,0 +1,242 @@
+import {
+  css,
+  html,
+  nothing,
+  svg,
+  type SVGTemplateResult,
+  type TemplateResult,
+  unsafeCSS,
+} from 'lit';
+
+import type { WorkGraphProjection } from '@farmslot/protocol';
+
+import { colors, fonts, spacing } from '../../styles/theme-tokens.js';
+
+import type { WorkGraphLayoutEdge } from './work-graph-layout.js';
+import { orderWorkGraphsForAutoOpen } from './work-graph-panel-model.js';
+
+export const workGraphCanvasBarStyles = css`
+  .canvas-switcher-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: ${unsafeCSS(spacing.sm)};
+    padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.xl)};
+    border-bottom: 1px solid ${unsafeCSS(colors.bgCard)};
+    background: #0b1220;
+  }
+
+  .canvas-switcher-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: ${unsafeCSS(spacing.sm)};
+    min-width: 0;
+    flex: 1 1 260px;
+  }
+
+  .canvas-switcher-label {
+    color: ${unsafeCSS(colors.textMuted)};
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  .canvas-switcher-select {
+    min-width: 240px;
+    max-width: 440px;
+    flex: 0 1 360px;
+    background: ${unsafeCSS(colors.bgInput)};
+    color: ${unsafeCSS(colors.textPrimary)};
+    border: 1px solid ${unsafeCSS(colors.accent)}44;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font: inherit;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .canvas-switcher-select:hover,
+  .canvas-switcher-select:focus-visible {
+    border-color: ${unsafeCSS(colors.accent)};
+    outline: none;
+  }
+
+  .canvas-inventory-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid ${unsafeCSS(colors.bgCardHover)};
+    background: ${unsafeCSS(colors.bgInput)};
+    color: ${unsafeCSS(colors.textSecondary)};
+    font: inherit;
+    font-size: ${unsafeCSS(fonts.sizeXs)};
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .canvas-inventory-toggle:hover {
+    border-color: ${unsafeCSS(colors.accent)}88;
+    color: ${unsafeCSS(colors.textPrimary)};
+  }
+
+  .inventory-head-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: ${unsafeCSS(spacing.sm)};
+    margin-bottom: ${unsafeCSS(spacing.md)};
+  }
+
+  .inventory-head-row .inventory-title {
+    margin: 0;
+  }
+
+  .edge-badge-group {
+    cursor: default;
+  }
+
+  .edge-badge-bg {
+    fill: #0b1220;
+    fill-opacity: 0.96;
+    stroke-width: 1;
+  }
+
+  .edge-badge-text {
+    font-size: 9.5px;
+    font-weight: 700;
+    font-family: ${unsafeCSS(fonts.mono)};
+    dominant-baseline: central;
+    pointer-events: none;
+  }
+`;
+
+export function renderWorkGraphSwitcherBar(options: {
+  graphs: readonly WorkGraphProjection[];
+  selectedGraph: WorkGraphProjection;
+  onSelectGraph: (graphId: string) => void;
+  onOpenInventory: () => void;
+}): TemplateResult {
+  const ordered = orderWorkGraphsForAutoOpen(options.graphs);
+  return html`
+    <div class="canvas-switcher-bar" data-testid="work-graph-switcher-bar">
+      <div class="canvas-switcher-left">
+        <span class="canvas-switcher-label">Active plan</span>
+        <select
+          class="canvas-switcher-select"
+          aria-label="Switch active work graph"
+          data-testid="work-graph-switcher"
+          .value=${options.selectedGraph.graph.id}
+          @change=${(event: Event) => {
+            const nextId = (event.target as HTMLSelectElement).value;
+            if (nextId) options.onSelectGraph(nextId);
+          }}
+        >
+          ${ordered.map(
+            (candidate) => html`
+              <option
+                value=${candidate.graph.id}
+                ?selected=${candidate.graph.id === options.selectedGraph.graph.id}
+              >
+                ${candidate.graph.title} (${candidate.graph.status} · ${candidate.nodes.length}
+                nodes)
+              </option>
+            `,
+          )}
+        </select>
+      </div>
+      <button
+        type="button"
+        class="canvas-inventory-toggle"
+        data-testid="work-graph-inventory-toggle"
+        @click=${options.onOpenInventory}
+      >
+        All plans (${options.graphs.length})
+      </button>
+    </div>
+  `;
+}
+
+export function renderWorkGraphInventoryHeader(options: {
+  count: number;
+  activeGraphId: string;
+  onReturnToCanvas: (graphId: string) => void;
+}): TemplateResult {
+  return html`
+    <div class="inventory-head-row">
+      <h2 class="inventory-title">All plans (${options.count})</h2>
+      ${options.activeGraphId
+        ? html`<button
+            type="button"
+            class="canvas-inventory-toggle"
+            data-testid="work-graph-inventory-toggle"
+            @click=${() => options.onReturnToCanvas(options.activeGraphId)}
+          >
+            Return to active canvas
+          </button>`
+        : nothing}
+    </div>
+  `;
+}
+
+export function renderWorkGraphLegend(): TemplateResult {
+  return html`
+    <div class="legend" aria-label="Work graph status legend">
+      <span class="legend-chip" style=${`color:${colors.statusOk}`}
+        ><span class="dot"></span>unlocked</span
+      >
+      <span class="legend-chip" style=${`color:${colors.statusWarn}`}
+        ><span class="dot"></span>waiting</span
+      >
+      <span class="legend-chip" style=${`color:${colors.statusFail}`}
+        ><span class="dot"></span>attention</span
+      >
+    </div>
+  `;
+}
+
+export function renderWorkGraphEdgeBadge(options: {
+  layoutEdge: WorkGraphLayoutEdge;
+  color: string;
+  dimmed: boolean;
+}): SVGTemplateResult {
+  const { layoutEdge, color, dimmed } = options;
+  const { badge, labelX, labelY } = layoutEdge;
+  const rx = badge.height / 2;
+  const x = Math.round(labelX - badge.width / 2);
+  const y = Math.round(labelY - badge.height / 2);
+  return svg`
+    <g
+      class="edge-badge-group"
+      data-testid=${`work-graph-edge-badge-${layoutEdge.edge.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`}
+      data-badge-kind=${badge.kind}
+      opacity=${dimmed ? '0.28' : '1'}
+    >
+      <title>${badge.tooltip}</title>
+      <rect
+        class="edge-badge-bg"
+        x=${x}
+        y=${y}
+        width=${badge.width}
+        height=${badge.height}
+        rx=${rx}
+        stroke=${color}
+        stroke-opacity="0.65"
+      ></rect>
+      <text
+        class="edge-badge-text"
+        x=${labelX}
+        y=${labelY}
+        text-anchor="middle"
+        fill=${color}
+      >${badge.text}</text>
+    </g>
+  `;
+}
