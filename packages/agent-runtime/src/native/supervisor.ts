@@ -311,12 +311,20 @@ async function cleanup(): Promise<void> {
   // A removed home may already be re-created by a new owner; never journal into it or
   // release a lock that is no longer ours.
   if (homeRemoved) return;
+  const gracefulStop = stopping && !failure;
   for (const { path, info } of records)
-    appendDurable(path, { info: { ...info, processStopped: true } });
+    appendDurable(path, {
+      info: { ...info, processStopped: true },
+      ...(gracefulStop && info.state === 'idle' ? { gracefulHostStop: true } : {}),
+    });
   durableWrite(join(root, 'cleanup.json'), {
     hostPid: child.pid,
     state: 'complete',
+    ...(gracefulStop ? { graceful: true } : {}),
     ...(failure ? { error: failure } : {}),
   });
+  // On a graceful retirement, remove host.json before releasing the lock so passive
+  // observers see a clean host-absent state rather than a dead supervisor PID.
+  if (gracefulStop) rmSync(join(root, 'host.json'), { force: true });
   rmSync(lock, { recursive: true });
 }

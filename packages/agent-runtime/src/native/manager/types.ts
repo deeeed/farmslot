@@ -55,6 +55,8 @@ export interface JournalEntry {
   commands?: StoredCommand[];
   pending?: NativeSessionEvent[];
   event?: NativeSessionEvent;
+  /** Set by the supervisor when an idle runner was stopped cleanly for a host refresh. */
+  gracefulHostStop?: boolean;
 }
 
 export interface SessionRecord {
@@ -66,6 +68,8 @@ export interface SessionRecord {
   adapter?: NativeAdapterSession;
   startup?: Promise<NativeAdapterSession>;
   startupAbort?: AbortController;
+  /** True when the last persisted record was stopped cleanly while idle for a host refresh. */
+  gracefulHostStop?: boolean;
   /** An uncertain initial journal write cannot become a successful retry in this host. */
   reservationError?: Error;
   workerLeaseError?: Error;

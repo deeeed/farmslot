@@ -58,8 +58,9 @@ test('a host on an older runtime whose live sessions are idle refreshes; they wa
     assert.notEqual(after.pid, before.pid);
     assert.equal(after.runtimeVersion, RUNTIME_VERSION);
     const restored = await client.inspect('owner', session.id);
-    assert.equal(restored.state, 'failed');
-    assert.match(restored.recovery ?? '', /explicitly resume the saved native identity/);
+    assert.equal(restored.state, 'closed');
+    assert.equal(restored.error, undefined);
+    assert.match(restored.recovery ?? '', /Native host refreshed while idle/);
     assert.equal(restored.nativeSessionId, saved.nativeSessionId);
     assert.ok(readFileSync(journal).length > 0, 'the stopped session keeps its journal');
     // Its next use resumes the saved identity on the new host.
@@ -241,7 +242,7 @@ test('an older host without the idle-runner fence is still stopped once its sess
     assert.deepEqual(await client.refreshStaleHost(), { refreshed: true, busy: [] });
     await client.warm();
     assert.notEqual(readJson<HostIdentity>(join(fixture.root, 'host.json')).pid, before.pid);
-    assert.equal((await client.inspect('owner', session.id)).state, 'failed');
+    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
   } finally {
     await stopNativeStack(fixture);
   }
@@ -406,7 +407,7 @@ test('a legacy host without any upgrade fence is still stopped once its sessions
     assert.deepEqual(await client.refreshStaleHost(), { refreshed: true, busy: [] });
     await client.warm();
     assert.notEqual(readJson<HostIdentity>(hostFile).pid, before.pid);
-    assert.equal((await client.inspect('owner', session.id)).state, 'failed');
+    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
     assert.ok(readFileSync(journal).length > 0, 'the stopped session keeps its journal');
   } finally {
     await stopNativeStack(fixture);
@@ -491,7 +492,7 @@ test('a node launch refreshes an older-runtime host whose idle sessions the gate
     const after = readJson<HostIdentity>(join(fixture.root, 'host.json'));
     assert.notEqual(after.pid, before.pid);
     assert.equal(after.runtimeVersion, RUNTIME_VERSION);
-    assert.equal((await client.inspect('owner', session.id)).state, 'failed');
+    assert.equal((await client.inspect('owner', session.id)).state, 'closed');
     await client.close('owner', launched.id);
   } finally {
     await stopNativeStack(fixture);

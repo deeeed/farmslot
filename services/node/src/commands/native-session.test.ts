@@ -232,6 +232,101 @@ test('drain-on-idle retires the stale host once idle and immediately re-warms th
   assert.equal(service.drainMonitorArmed, false);
 });
 
+test('drain-on-idle retires stale host, warms replacement, and re-hydrates idle standalone sessions', async (t) => {
+  const { NativeSessionClient } = await import('@farmslot/agent-runtime/native');
+  const { NATIVE_HOST_VERSION_SKEW } =
+    await import('@farmslot/agent-runtime/native/host-unavailable');
+  let skewed = true;
+  let warmCalls = 0;
+  const order: string[] = [];
+  const idleStandalone = {
+    id: 'session-standalone-1',
+    name: 'harness-neon',
+    generation: 'gen-1',
+    hostPid: 1234,
+    runner: 'codex',
+    nativeSessionId: 'native-thread-1',
+    nativeSessionHasInput: true,
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'node-a',
+    accountContextId: 'native-node:["node-a","owner"]',
+    cwd: '/tmp/workspace',
+    executable: '/usr/bin/codex',
+    version: '1.0.0',
+    mode: 'default' as const,
+    approvalMode: 'bypass' as const,
+    accountMode: 'native' as const,
+    capabilities: {
+      modes: ['default' as const],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+    state: 'idle' as const,
+  };
+
+  t.mock.method(NativeSessionClient.prototype, 'metadata', () => ({
+    homeDirectory: os.homedir(),
+    supportsStandaloneDelegation: true,
+    supportsWorkerCompaction: true,
+    ...(skewed ? { hostUpdatePending: true } : {}),
+  }));
+  t.mock.method(NativeSessionClient.prototype, 'liveSessions', async () =>
+    skewed ? [idleStandalone] : [],
+  );
+  t.mock.method(
+    NativeSessionClient.prototype,
+    'refreshStaleHost',
+    async (
+      policy?: (sessions: (typeof idleStandalone)[]) => Promise<ReadonlyMap<string, string>>,
+    ) => {
+      const kept = policy ? await policy([idleStandalone]) : new Map();
+      assert.equal(kept.size, 0);
+      order.push('retire');
+      skewed = false;
+      return { refreshed: true, busy: [] };
+    },
+  );
+  t.mock.method(NativeSessionClient.prototype, 'warm', async () => {
+    warmCalls += 1;
+    if (warmCalls === 1) {
+      throw Object.assign(new Error('Native host runtime version skew'), {
+        code: NATIVE_HOST_VERSION_SKEW,
+      });
+    }
+    order.push('warm');
+  });
+  t.mock.method(
+    NativeSessionClient.prototype,
+    'create',
+    async (owner: string, params: { resumeSessionId?: string }, _req?: unknown, exec?: string) => {
+      order.push(`rehydrate:${owner}:${params.resumeSessionId}:${exec}`);
+      return idleStandalone;
+    },
+  );
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'log', () => {});
+
+  const service = new NativeNodeSessions('node-a', 'owner', '/unused-native-test', {
+    drainPollIntervalMs: 15,
+  });
+  t.after(() => service.dispose());
+
+  await service.prepareRuntime();
+  assert.equal(service.drainMonitorArmed, true);
+
+  const deadline = Date.now() + 2_000;
+  while ((service.drainMonitorArmed || order.length < 3) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.deepEqual(order, ['retire', 'warm', 'rehydrate:owner:native-thread-1:/usr/bin/codex']);
+  assert.equal(service.drainMonitorArmed, false);
+});
+
 test('native target metadata reports hostUpdatePending only when a ready host is skewed', async (t) => {
   const { RUNTIME_VERSION } = await import('@farmslot/agent-runtime/version');
   const { currentRuntimeBuild, currentRuntimeEnvFingerprint } =
