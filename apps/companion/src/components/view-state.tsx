@@ -25,6 +25,7 @@ import { Platform } from 'react-native';
 import {
   createViewStateContext,
   mergeViewStateParams,
+  viewListField,
   type ViewStateContext,
   type ViewStateField,
   type ViewStateHistory,
@@ -36,6 +37,12 @@ import {
 import { bindViewStateFilters } from './view-state-filters';
 
 const ViewState = createContext<ViewStateContext | undefined>(undefined);
+const globalProjectField = viewListField('projects', [], 'csv');
+const globalMachineField = viewListField('machines', [], 'csv');
+
+function globalFilterKey(params: URLSearchParams): string {
+  return `${globalProjectField.read(params).join(',')}\0${globalMachineField.read(params).join(',')}`;
+}
 
 /** Each screen owns one local route context, shared by all of its display controls. */
 export function ViewStateProvider({ children }: PropsWithChildren) {
@@ -53,10 +60,20 @@ export function ViewStateProvider({ children }: PropsWithChildren) {
     >();
   const incoming = viewStateSearchParams(params);
   const source = incoming.toString();
+  const incomingGlobalKey = globalFilterKey(incoming);
   const current = useRef({ source, params: incoming });
   const listeners = useRef(new Set<() => void>());
   const routePattern = useRef(`/${segments.join('/')}`);
   routePattern.current = `/${segments.join('/')}`;
+  const lastObservedGlobalKey = useRef<string | null>(null);
+  const lastWrittenGlobalKey = useRef<string | null>(null);
+  const pendingInboundGlobal = useRef(true);
+  if (lastObservedGlobalKey.current !== incomingGlobalKey) {
+    lastObservedGlobalKey.current = incomingGlobalKey;
+    if (incomingGlobalKey !== lastWrittenGlobalKey.current) {
+      pendingInboundGlobal.current = true;
+    }
+  }
   if (current.current.source !== source) current.current = { source, params: incoming };
   const state = useMemo(
     () =>
@@ -65,6 +82,7 @@ export function ViewStateProvider({ children }: PropsWithChildren) {
         write(next, history) {
           const patch = viewStateRoutePatch(current.current.params, next);
           current.current.params = next;
+          lastWrittenGlobalKey.current = globalFilterKey(next);
           // Native Back returns to the screen with its selected options. Web choices
           // also get browser history entries; typing replaces the current entry.
           if (Platform.OS === 'web' && history === 'push')
@@ -85,7 +103,9 @@ export function ViewStateProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     if (!focused) return;
     stopFilters.current?.();
-    stopFilters.current = bindViewStateFilters(state);
+    const globalSync = pendingInboundGlobal.current ? 'inbound' : 'focus';
+    pendingInboundGlobal.current = false;
+    stopFilters.current = bindViewStateFilters(state, { globalSync });
   }, [focused, state]);
   useEffect(() => () => stopFilters.current?.(), []);
   return <ViewState.Provider value={state}>{children}</ViewState.Provider>;
