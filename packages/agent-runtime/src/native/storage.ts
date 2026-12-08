@@ -2,12 +2,14 @@ import { execFileSync } from 'node:child_process';
 import {
   closeSync,
   constants,
+  fstatSync,
   fsyncSync,
   ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   type Stats,
   writeFileSync,
@@ -16,6 +18,96 @@ import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import type { ProcessIdentity } from './process-tree.js';
+
+const JOURNAL_SCAN_CHUNK_BYTES = 256 * 1024;
+const NEWLINE_BYTE = 0x0a;
+
+function readChunkSync(fd: number, buffer: Buffer, length: number, position: number): number {
+  let filled = 0;
+  while (filled < length) {
+    const read = readSync(fd, buffer, filled, length - filled, position + filled);
+    if (read <= 0) break;
+    filled += read;
+  }
+  return filled;
+}
+
+/** Drop any incomplete trailing bytes after the final newline; returns the valid byte length. */
+function truncateIncompleteJournalTailSync(fd: number, fileSize: number): number {
+  let offset = fileSize;
+  const chunk = Buffer.allocUnsafe(Math.min(JOURNAL_SCAN_CHUNK_BYTES, Math.max(fileSize, 1)));
+  while (offset > 0) {
+    const start = Math.max(0, offset - chunk.length);
+    const filled = readChunkSync(fd, chunk, offset - start, start);
+    const newline = chunk.subarray(0, filled).lastIndexOf(NEWLINE_BYTE);
+    if (newline !== -1) {
+      const validEnd = start + newline + 1;
+      if (validEnd < fileSize) {
+        ftruncateSync(fd, validEnd);
+        fsyncSync(fd);
+      }
+      return validEnd;
+    }
+    offset = start;
+  }
+  if (fileSize > 0) {
+    ftruncateSync(fd, 0);
+    fsyncSync(fd);
+  }
+  return 0;
+}
+
+function flushJournalLine(
+  carry: Buffer[],
+  segment: Buffer,
+  visitor: (line: string) => void,
+): number {
+  if (!carry.length) {
+    if (!segment.length) return 0;
+    visitor(segment.toString('utf8'));
+    return 1;
+  }
+  if (segment.length) carry.push(segment);
+  const raw = carry.length === 1 ? carry[0]! : Buffer.concat(carry);
+  carry.length = 0;
+  if (!raw.length) return 0;
+  visitor(raw.toString('utf8'));
+  return 1;
+}
+
+/**
+ * Drop only an incomplete final write and stream every non-empty JSONL line in order using bounded
+ * chunk reads, avoiding materializing large journals into a single string/array.
+ */
+export function forEachJournalLineSync(path: string, visitor: (line: string) => void): number {
+  const fd = openSync(path, 'r+');
+  try {
+    const validEnd = truncateIncompleteJournalTailSync(fd, fstatSync(fd).size);
+    if (validEnd === 0) return 0;
+    const chunk = Buffer.allocUnsafe(Math.min(JOURNAL_SCAN_CHUNK_BYTES, validEnd));
+    const carry: Buffer[] = [];
+    let offset = 0;
+    let count = 0;
+    while (offset < validEnd) {
+      const bytesRead = readSync(fd, chunk, 0, Math.min(chunk.length, validEnd - offset), offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+      let start = 0;
+      while (start < bytesRead) {
+        const newline = chunk.indexOf(NEWLINE_BYTE, start);
+        if (newline === -1 || newline >= bytesRead) {
+          carry.push(Buffer.from(chunk.subarray(start, bytesRead)));
+          break;
+        }
+        count += flushJournalLine(carry, chunk.subarray(start, newline), visitor);
+        start = newline + 1;
+      }
+    }
+    return count;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** Drop only an incomplete final write before any recovery reader or writer proceeds. */
 export function readJournal(path: string): string[] {
