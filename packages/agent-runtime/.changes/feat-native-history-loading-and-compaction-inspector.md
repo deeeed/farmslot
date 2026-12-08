@@ -1,0 +1,1 @@
+- Emit normalized `context.compacted` native session events across Claude (`system:compact_boundary` auto and interactive `/compact`), Codex (`item/completed` for `contextCompaction`, excluded from generic tool calls), Pi (`auto_compaction_end` and `compaction` during and between turns), and confirmed worker compaction (`compactWorkerSession`).

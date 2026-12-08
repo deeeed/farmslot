@@ -262,6 +262,8 @@ export abstract class NativeSessionViewState extends LitElement {
   // so the default test globs apply.
   readonly testFilter = new DiffTestFilterController(this);
   @state() follow: NativeFollow = NATIVE_FOLLOW_LATEST;
+  /** True when the user clicked `Jump to start` so the next prepend scrolls to the top of the timeline. */
+  scrollToStartAfterLoad = false;
   /** The selection the timeline DOM was last rendered for. */
   renderedRevision = -1;
   workEvents?: NativeSessionEvent[];

@@ -20,6 +20,7 @@ import {
 } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import { buildCodexTurnInput } from './attachment-delivery.js';
+import { handleCodexNonMessageItem } from './compaction-events.js';
 import { modelQuestionsOffByRunner } from './model-questions.js';
 import { nativeChecklist } from './plan.js';
 import { JsonLineProcess, NativeRequestRefused } from './process.js';
@@ -307,21 +308,20 @@ export const codexNativeAdapter: NativeAdapter = {
                 plan: { kind: 'proposal', text: proposal },
               });
             if (!['userMessage', 'agentMessage', 'reasoning', 'plan'].includes(itemType)) {
-              const tool = {
-                name: itemType,
-                input: item.command ?? item.arguments ?? item.changes,
-                output: item.aggregatedOutput ?? item.result,
-                status: optionalString(item.status),
-                ...codexToolKind(itemType, item),
-              };
-              const itemId = wireString(item.id);
-              if (message.method === 'item/started') pendingTools.set(itemId, tool);
-              else pendingTools.delete(itemId);
-              publish({
-                type: message.method === 'item/started' ? 'tool.started' : 'tool.completed',
-                nativeId: itemId,
-                tool,
-                data: item,
+              handleCodexNonMessageItem({
+                method,
+                itemType,
+                item,
+                itemId: wireString(item.id),
+                pendingTools,
+                tool: {
+                  name: itemType,
+                  input: item.command ?? item.arguments ?? item.changes,
+                  output: item.aggregatedOutput ?? item.result,
+                  status: optionalString(item.status),
+                  ...codexToolKind(itemType, item),
+                },
+                publish,
               });
             }
             break;

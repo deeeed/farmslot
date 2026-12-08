@@ -1,0 +1,1 @@
+- Add inline backward history loading (`Load earlier` / `Jump to start`) at the top of `#native` and compact timelines with `scrollHeight`-delta scroll preservation, render `context.compacted` events as subtle horizontal dividers, keep `"Read saved output"` strictly for mid-message omissions, and expose Lifetime lane stats inside the on-demand Session Inspector popover.

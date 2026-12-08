@@ -7,6 +7,7 @@ import type {
 } from '@farmslot/protocol';
 import type {
   NativeContextFillMetrics,
+  NativeHistoryWindowSummary,
   NativeWork,
   ResourceQueryState,
 } from '@farmslot/protocol/client-cache';
@@ -96,6 +97,7 @@ interface NativeSessionHeaderContext {
   onToggleArtifacts?: () => void;
   contextFill?: NativeContextFillMetrics | null;
   sessionAnalytics?: NativeSessionAnalytics | null;
+  historyWindow?: NativeHistoryWindowSummary | null;
   contextPopoverOpen?: boolean;
   onToggleContextPopover?: () => void;
   subagentsPopoverOpen?: boolean;
@@ -231,6 +233,7 @@ function renderHeaderContextPill(ctx: NativeSessionHeaderContext) {
   return renderContextFillPill({
     metrics: ctx.contextFill,
     analytics: ctx.sessionAnalytics,
+    historyWindow: ctx.historyWindow,
     open: Boolean(ctx.contextPopoverOpen),
     onToggle: ctx.onToggleContextPopover,
   });

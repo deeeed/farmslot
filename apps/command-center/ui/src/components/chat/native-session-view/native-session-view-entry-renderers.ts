@@ -1,10 +1,19 @@
 import { html, nothing } from 'lit';
 
-import type { NativeSessionInfo, NativeTurnUsage, RunCreateParams } from '@farmslot/protocol';
+import type {
+  NativeCommandReceipt,
+  NativeSessionInfo,
+  NativeTurnUsage,
+  RunCreateParams,
+} from '@farmslot/protocol';
 import {
+  nativeDeliveryLabel,
   nativeEntryPreview,
   nativeImplementableKey,
+  nativeMessageCancelable,
   type NativeMessagePreview,
+  nativeMessagePreview,
+  nativeMessageShown,
   nativeMessageToggleLabel,
   nativePlanCopyLabel,
   nativePlanStepMark,
@@ -261,6 +270,15 @@ export function renderTimelineEntry(
       body = host.renderPlan(entry, planOpen);
     } else if (entry.kind === 'changes') {
       body = renderTurnChangesEntry(host, entry);
+    } else if (entry.kind === 'compaction') {
+      body = html`<div
+        class="compaction-divider"
+        role="separator"
+        data-testid="native-compaction-divider"
+        data-trigger=${entry.event.compaction?.trigger ?? 'auto'}
+      >
+        <span class="compaction-divider-label">${entry.text}</span>
+      </div>`;
     } else {
       body = renderMessageEntryContent(
         host,
@@ -277,5 +295,38 @@ export function renderTimelineEntry(
     ?hidden=${hidden}
   >
     ${body}
+  </article>`;
+}
+
+export function renderPendingLocalCommand(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo,
+  lastReceipt: NativeCommandReceipt | undefined,
+) {
+  if (!host.localCommand || nativeMessageShown(host.transcript.events, host.localCommand.commandId))
+    return nothing;
+  return html`<article class="user">
+    <span class="meta">You · ${nativeDeliveryLabel(lastReceipt)}</span>
+    <div class="text">
+      ${renderMessageAttachments(host.localCommand.attachments, host.sentAttachmentPreviews)}
+      ${host.localCommand.text
+        ? renderMessageBody(
+            host,
+            host.localCommand.text,
+            nativeMessagePreview(host.localCommand.text),
+            host.localCommand.commandId,
+          )
+        : nothing}
+    </div>
+    ${nativeMessageCancelable(session, lastReceipt)
+      ? html`<button
+          class="message-toggle"
+          data-testid="native-edit"
+          ?disabled=${!host.connected || !host.inputAllowed || host.busy}
+          @click=${() => host.editQueued()}
+        >
+          Edit
+        </button>`
+      : nothing}
   </article>`;
 }

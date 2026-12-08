@@ -13,6 +13,7 @@ export * from './held-data.js';
 export * from './keys.js';
 export * from './native-context-meter.js';
 export * from './native-conversation.js';
+export * from './native-conversation-history.js';
 export * from './native-history.js';
 export * from './native-profile-read-issue.js';
 export * from './network-cost.js';

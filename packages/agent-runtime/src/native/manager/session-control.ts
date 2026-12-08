@@ -10,9 +10,12 @@ import {
   normalizeNativeSessionName,
 } from '@farmslot/protocol';
 
+import { buildWorkerCompactionEvent } from '../compaction-events.js';
+
 import { assertAccountCurrent, assertAdmissionOpen } from './admission.js';
 import { toPassiveCommandReceipt, toPublicCommandReceipt } from './command-receipts.js';
 import { openConversation, snapshotSession } from './conversation-view.js';
+import { appendSessionEvent } from './events.js';
 import { persistRecord, sessionRecord } from './journal.js';
 import { ownedRecord, reconcileMissingProcess } from './process-liveness.js';
 import type { ManagerState, SessionRecord } from './types.js';
@@ -333,6 +336,7 @@ export async function compactWorkerSession(
     result.evidence = evidence;
     result.status = 'confirmed';
     persistRecord(state, record);
+    appendSessionEvent(state, record, buildWorkerCompactionEvent(evidence));
   } catch (error) {
     // The provider may have compacted. Keep uncertainty; never resend this operation.
     assertWorkerLease(state, owner, id, generation, leaseId, true);

@@ -18,6 +18,7 @@ import { PI_THINKING_LEVELS } from '@farmslot/protocol/contracts/runs';
 import { acpObject as piObject } from './acp-rpc.js';
 import { buildPiPromptPayload } from './attachment-delivery.js';
 import { startPiCommandDiscovery } from './commands.js';
+import { handlePiOutOfBandMessage } from './compaction-events.js';
 import {
   piDeclaredAttachments,
   piOptionalRecord,
@@ -363,13 +364,7 @@ export const piNativeAdapter: NativeAdapter = {
       buildPiNativeArgs(options),
       (message) => {
         const type = message.type;
-        if (type === 'extension_ui_request') {
-          const method = message.method;
-          // Extension dialogs have no native surface yet; answer so Pi does not wait.
-          if (['select', 'confirm', 'input', 'editor'].includes(String(method)))
-            rpc.write({ type: 'extension_ui_response', id: message.id, cancelled: true });
-          return;
-        }
+        if (handlePiOutOfBandMessage(message, (payload) => rpc.write(payload), publish)) return;
         if (!command || !RUN_EVENTS.has(String(type))) return;
         accept();
         switch (type) {
