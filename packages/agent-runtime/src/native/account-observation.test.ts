@@ -114,8 +114,9 @@ test('signed-out, malformed, API and missing identity cannot become stable subsc
 
 const fixture = `#!/usr/bin/env node
 const fs=require('node:fs');
+const path=require('node:path');
 const mode=process.env.PROBE_MODE;
-const record=value=>fs.appendFileSync('calls.jsonl',JSON.stringify(value)+'\\n');
+const record=value=>fs.appendFileSync(path.join(__dirname,'calls.jsonl'),JSON.stringify(value)+'\\n');
 record({argv:process.argv.slice(2),profile:process.env.CURSOR_CONFIG_DIR??process.env.CLAUDE_CONFIG_DIR,claudeContext:process.env.CLAUDECODE??null});
 if(process.argv.includes('--version')){if(mode==='bad-version'){process.stderr.write(process.env.PROBE_SECRET);process.exit(2)}console.log('probe-fixture 1.0');process.exit(0)}
 if(process.argv.includes('status')){

@@ -1,0 +1,1 @@
+- Open active Work Graphs directly on the Dependency Map canvas with an inline plan switcher and `All plans` toggle, upgrade DAG edges to collision-free semantic pill badges (`↳ Stack`, `🔀 Rebase`, `⏳ Merge`, `→ After`), and embed the collapsible `? How Plan & AFK work` workflow and edge cheat-sheet guide inside `#plan` (ADR-077 Phase 1).

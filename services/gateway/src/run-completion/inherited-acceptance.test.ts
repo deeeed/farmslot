@@ -14,10 +14,13 @@ import { fakeGitHubService } from '../integrations/github-test-fixtures.js';
 await import('../runtime/mock-pty.test-support.js');
 const store = await import('../runs/store.js');
 let parent: Run | undefined;
+let extraRuns: Run[] = [];
 mock.module('../runs/store.js', {
   namedExports: {
     ...store,
-    getRunWithArchived: async (id: string) => (parent?.id === id ? parent : undefined),
+    getRunWithArchived: async (id: string) =>
+      parent?.id === id ? parent : extraRuns.find((run) => run.id === id),
+    getAllRunsWithArchived: async () => [...(parent ? [parent] : []), ...extraRuns],
   },
 });
 const githubModule = await import('../integrations/github-client.js');
@@ -80,6 +83,7 @@ async function fixture(
   createdComments = 0;
   patchedComments = 0;
   refuseCommentWrite = false;
+  extraRuns = [];
   const root = await mkdtemp(path.join(os.tmpdir(), 'parent-acceptance-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const childDir = path.join(root, 'child');
@@ -481,3 +485,78 @@ for (const action of ['fixture.gtm_state', 'task.read_text']) {
     assert.equal(await readInheritedAcceptanceSource(f.child), null);
   });
 }
+
+test('multi-hop pr-complete chain (dev -> pr-complete #1 -> pr-complete #2) inherits original approved proof', async (t) => {
+  const f = await fixture(t);
+  assert.ok(parent);
+  const middle = makeRun({
+    id: randomUUID(),
+    flowType: 'pr-complete',
+    status: 'done',
+    parentRunId: parent.id,
+    project: 'example',
+    ticketOrPr: 'owner/repo#210',
+    prNumber: 210,
+  });
+  extraRuns = [middle];
+  const grandChild = { ...f.child, parentRunId: middle.id };
+  const proof = await readInheritedAcceptanceSource(grandChild);
+  assert.ok(proof);
+  assert.equal(proof.run.id, parent.id);
+  assert.equal(proof.provenance.parentRunId, parent.id);
+});
+
+test('parentRunId ancestor cycle terminates cleanly with null', async (t) => {
+  const f = await fixture(t);
+  const hopAId = randomUUID();
+  const hopBId = randomUUID();
+  const hopA = makeRun({
+    id: hopAId,
+    flowType: 'pr-complete',
+    status: 'done',
+    parentRunId: hopBId,
+    project: 'example',
+    ticketOrPr: 'owner/repo#210',
+    prNumber: 210,
+  });
+  const hopB = makeRun({
+    id: hopBId,
+    flowType: 'pr-complete',
+    status: 'done',
+    parentRunId: hopAId,
+    project: 'example',
+    ticketOrPr: 'owner/repo#210',
+    prNumber: 210,
+  });
+  parent = undefined;
+  extraRuns = [hopA, hopB];
+  const proof = await readInheritedAcceptanceSource({ ...f.child, parentRunId: hopAId });
+  assert.equal(proof, null);
+});
+
+test('pr-complete run without parentRunId finds qualified ancestor by familyId or PR number newest first', async (t) => {
+  const f = await fixture(t);
+  assert.ok(parent);
+  parent.familyId = 'family-shared';
+  parent.updatedAt = '2026-10-16T00:05:00Z';
+  const unapprovedNewer = makeRun({
+    id: randomUUID(),
+    familyId: 'family-shared',
+    flowType: 'pr-complete',
+    status: 'done',
+    project: 'example',
+    ticketOrPr: 'owner/repo#210',
+    prNumber: 210,
+    updatedAt: '2026-10-16T01:00:00Z',
+  });
+  extraRuns = [unapprovedNewer];
+  const dashboardChild = { ...f.child, familyId: 'family-shared', parentRunId: undefined };
+  const proof = await readInheritedAcceptanceSource(dashboardChild);
+  assert.ok(proof);
+  assert.equal(proof.run.id, parent.id);
+  // Also works via matching PR number even when familyId differs.
+  const prOnlyChild = { ...f.child, familyId: 'separate-family', parentRunId: undefined };
+  const prProof = await readInheritedAcceptanceSource(prOnlyChild);
+  assert.ok(prProof);
+  assert.equal(prProof.run.id, parent.id);
+});

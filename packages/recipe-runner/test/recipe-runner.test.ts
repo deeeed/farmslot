@@ -5737,3 +5737,208 @@ test('extracts browser extension ids from CDP targets', () => {
   );
   assert.equal(extensionIdFromTarget({ url: 'https://example.test' }), undefined);
 });
+
+test('preflight rejects empty switch.equals and param defaults resolving to empty switch.value', async () => {
+  const tempRoot = await createTempRoot();
+  try {
+    const runner = createRecipeRunner({
+      actionManifest: coreActionManifest,
+      adapters: createStandardCoreAdapters(),
+    });
+    const makeSwitchRecipe = (
+      switchNode: Record<string, unknown>,
+      paramsSchema?: Record<string, unknown>,
+    ) =>
+      recipeDocument(
+        {
+          choose: {
+            action: 'switch',
+            intent: 'Choose the requested preparation branch.',
+            cases: { match: 'yes' },
+            default: 'no',
+            ...switchNode,
+          },
+          yes: { action: 'end', status: 'pass' },
+          no: { action: 'end', status: 'pass' },
+        },
+        paramsSchema ? { paramsSchema } : undefined,
+      );
+
+    await assert.rejects(
+      runner.preflight({
+        recipeDocument: makeSwitchRecipe({ value: 'ready', equals: '' }),
+        artifactsDir: path.join(tempRoot, 'artifacts-empty-equals'),
+        projectRoot: tempRoot,
+      }),
+      /switch\.equals must be a non-empty string/u,
+    );
+
+    await assert.rejects(
+      runner.preflight({
+        recipeDocument: makeSwitchRecipe(
+          { value: '{{params.mode}}', equals: 'warm' },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { mode: { type: 'string', default: '' } },
+          },
+        ),
+        artifactsDir: path.join(tempRoot, 'artifacts-empty-default'),
+        projectRoot: tempRoot,
+      }),
+      /Recipe node choose: switch\.value must be a non-empty string/u,
+    );
+
+    await assert.rejects(
+      runner.preflight({
+        recipeDocument: makeSwitchRecipe(
+          { value: '{{params.mode}}', equals: 'warm' },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { mode: { type: 'string', default: 'warm' } },
+          },
+        ),
+        params: { mode: '   ' },
+        artifactsDir: path.join(tempRoot, 'artifacts-whitespace-param'),
+        projectRoot: tempRoot,
+      }),
+      /Recipe node choose: switch\.value must be a non-empty string/u,
+    );
+
+    // Output templates remain deferred until runtime when the producing node executes.
+    const deferredPlan = await runner.preflight({
+      recipeDocument: recipeDocument({
+        probe: { action: 'wait', ms: 0, intent: 'Produce a runtime value.', next: 'choose' },
+        choose: {
+          action: 'switch',
+          value: '{{outputs.probe.durationMs}}',
+          equals: '0',
+          intent: 'Branch on runtime output.',
+          cases: { match: 'done' },
+          default: 'done',
+        },
+        done: { action: 'end', status: 'pass' },
+      }),
+      artifactsDir: path.join(tempRoot, 'artifacts-output-template'),
+      projectRoot: tempRoot,
+    });
+    assert.equal(deferredPlan.nodes.length, 3);
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('assert_json and assert_file resolve artifactsDir paths first, fall back to projectRoot, and keep containment', async () => {
+  const tempRoot = await createTempRoot();
+  const outsideRoot = await createTempRoot();
+  try {
+    await writeJsonFile(path.join(tempRoot, 'shared.json'), { source: 'project' });
+    await writeJsonFile(path.join(tempRoot, 'project-only.json'), { source: 'project-only' });
+    await writeFile(path.join(tempRoot, 'project-only.txt'), 'from-project\n');
+    await writeJsonFile(path.join(outsideRoot, 'outside.json'), { secret: true });
+    const runner = createRecipeRunner({
+      actionManifest: coreActionManifest,
+      adapters: createStandardCoreAdapters(),
+    });
+
+    const runDir = path.join(tempRoot, 'run-artifacts');
+    const result = await runner.run({
+      recipeDocument: recipeDocument({
+        write_artifacts: {
+          action: 'command',
+          cmd: `node -e "const fs=require('node:fs'),p=require('node:path');fs.writeFileSync(p.join(process.env.RECIPE_ARTIFACTS_DIR,'shared.json'),JSON.stringify({source:'artifacts'}));fs.writeFileSync(p.join(process.env.RECIPE_ARTIFACTS_DIR,'run-only.json'),JSON.stringify({ok:true}));fs.writeFileSync(p.join(process.env.RECIPE_ARTIFACTS_DIR,'run-only.txt'),'from-artifacts');"`,
+          intent: 'Write run-local evidence files into RECIPE_ARTIFACTS_DIR.',
+          next: 'check_run_only_json',
+        },
+        check_run_only_json: {
+          action: 'assert_json',
+          path: 'run-only.json',
+          assert: { path: '$.ok', operator: 'eq', value: true },
+          intent: 'Verify JSON written into RECIPE_ARTIFACTS_DIR via a relative path.',
+          next: 'check_shared_prefers_artifacts',
+        },
+        check_shared_prefers_artifacts: {
+          action: 'assert_json',
+          path: 'shared.json',
+          assert: { path: '$.source', operator: 'eq', value: 'artifacts' },
+          intent: 'Verify RECIPE_ARTIFACTS_DIR takes precedence over projectRoot.',
+          next: 'check_project_fallback',
+        },
+        check_project_fallback: {
+          action: 'assert_json',
+          path: 'project-only.json',
+          assert: { path: '$.source', operator: 'eq', value: 'project-only' },
+          intent: 'Verify project-relative JSON still resolves when absent from artifactsDir.',
+          next: 'check_run_file',
+        },
+        check_run_file: {
+          action: 'assert_file',
+          path: 'run-only.txt',
+          intent: 'Verify assert_file resolves run-local files from RECIPE_ARTIFACTS_DIR.',
+          next: 'check_abs_artifact',
+        },
+        check_abs_artifact: {
+          action: 'assert_json',
+          path: path.join(runDir, 'run-only.json'),
+          assert: { path: '$.ok', operator: 'eq', value: true },
+          intent: 'Verify absolute paths inside RECIPE_ARTIFACTS_DIR are accepted.',
+          next: 'done',
+        },
+        done: { action: 'end', status: 'pass' },
+      }),
+      artifactsDir: runDir,
+      projectRoot: tempRoot,
+    });
+    assert.equal(result.status, 'pass');
+
+    // Absolute paths outside both RECIPE_ARTIFACTS_DIR and projectRoot are rejected.
+    const outsideResult = await runner.run({
+      recipeDocument: createSingleActionRecipe({
+        action: 'assert_json',
+        path: path.join(outsideRoot, 'outside.json'),
+        assert: { path: '$.secret', operator: 'eq', value: true },
+      }),
+      artifactsDir: path.join(tempRoot, 'outside-check'),
+      projectRoot: tempRoot,
+    });
+    assert.equal(outsideResult.status, 'fail');
+    const outsideTrace = (await readJsonFile(outsideResult.tracePath)) as Array<{ error?: string }>;
+    assert.match(
+      outsideTrace.find((entry) => entry.error)?.error ?? '',
+      /outside the project root and RECIPE_ARTIFACTS_DIR/u,
+    );
+
+    // Symlink escapes inside RECIPE_ARTIFACTS_DIR are rejected immediately without falling back.
+    const symlinkRunDir = path.join(tempRoot, 'symlink-run');
+    const symlinkResult = await runner.run({
+      recipeDocument: recipeDocument({
+        link_outside: {
+          action: 'command',
+          cmd: `node -e 'require("node:fs").symlinkSync(${JSON.stringify(path.join(outsideRoot, 'outside.json'))}, require("node:path").join(process.env.RECIPE_ARTIFACTS_DIR, "escape.json"))'`,
+          intent: 'Create a symlink escaping RECIPE_ARTIFACTS_DIR.',
+          next: 'check_escape',
+        },
+        check_escape: {
+          action: 'assert_json',
+          path: 'escape.json',
+          assert: { path: '$.secret', operator: 'eq', value: true },
+          intent: 'Reject a symlink escaping RECIPE_ARTIFACTS_DIR.',
+          next: 'done',
+        },
+        done: { action: 'end', status: 'pass' },
+      }),
+      artifactsDir: symlinkRunDir,
+      projectRoot: tempRoot,
+    });
+    assert.equal(symlinkResult.status, 'fail');
+    const symlinkTrace = (await readJsonFile(symlinkResult.tracePath)) as Array<{ error?: string }>;
+    assert.match(
+      symlinkTrace.find((entry) => entry.error)?.error ?? '',
+      /resolves outside its root/u,
+    );
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+    await rm(outsideRoot, { recursive: true, force: true });
+  }
+});

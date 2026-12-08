@@ -4,8 +4,10 @@ import { mock, test } from 'node:test';
 import type { PropertyValues } from 'lit';
 import { isTemplateResult } from 'lit/directive-helpers.js';
 
-import type { PRExecutionProfile, PRSlotExecutionProfile } from '@farmslot/protocol';
+import type { PoolConfig, PRExecutionProfile, PRSlotExecutionProfile } from '@farmslot/protocol';
 import { ReviewDispatchViewModel } from '@farmslot/review-dispatch';
+
+import { litText } from '../../testing/lit-text.js';
 
 mock.module('../../gateway-client.js', { namedExports: { gateway: {} } });
 Object.defineProperty(globalThis, 'location', {
@@ -75,3 +77,67 @@ for (const allowFreshChain of [false, true]) {
     assert.equal(picker.canStartFreshChain, allowFreshChain);
   });
 }
+
+function reviewPool(machine: string, project = 'app-a'): PoolConfig {
+  return {
+    machine,
+    host: 'localhost',
+    sshUser: 'operator',
+    project,
+    platform: 'cli',
+    os: 'darwin',
+    reviewWorkspaces: { maxConcurrent: 2 },
+    slots: [],
+  };
+}
+
+test('hides redundant Review machines checklist when a single review-capable pool is selected', () => {
+  const host = new ExecutionPickerFixture();
+  host.resource = 'workspace';
+  host.project = 'app-a';
+  host.pools = [reviewPool('mac-1')];
+  host.openProfile({
+    ...newPRWorkspaceExecution(),
+    workspacePolicy: { kind: 'exact', machine: 'mac-1' },
+  });
+  const rendered = litText(host.render());
+  assert.doesNotMatch(rendered, /<legend>Review machines<\/legend>/);
+  assert.doesNotMatch(rendered, /pr-review-machine-mac-1/);
+  assert.match(rendered, /Static review runs in an isolated workspace/);
+});
+
+test('shows Review machines checklist for multiple review pools or conflicting/empty single-pool selection', () => {
+  const multi = new ExecutionPickerFixture();
+  multi.resource = 'workspace';
+  multi.project = 'app-a';
+  multi.pools = [reviewPool('mac-1'), reviewPool('mac-2')];
+  multi.openProfile({
+    ...newPRWorkspaceExecution(),
+    workspacePolicy: { kind: 'exact', machine: 'mac-1' },
+  });
+  const multiRendered = litText(multi.render());
+  assert.match(multiRendered, /<legend>Review machines<\/legend>/);
+  assert.match(multiRendered, /pr-review-machine-mac-1/);
+  assert.match(multiRendered, /pr-review-machine-mac-2/);
+
+  const conflict = new ExecutionPickerFixture();
+  conflict.resource = 'workspace';
+  conflict.project = 'app-a';
+  conflict.pools = [reviewPool('mac-1')];
+  conflict.openProfile({
+    ...newPRWorkspaceExecution(),
+    workspacePolicy: { kind: 'exact', machine: 'offline-mac' },
+  });
+  const conflictRendered = litText(conflict.render());
+  assert.match(conflictRendered, /<legend>Review machines<\/legend>/);
+  assert.match(conflictRendered, /offline-mac is unavailable/);
+
+  const unselected = new ExecutionPickerFixture();
+  unselected.resource = 'workspace';
+  unselected.project = 'app-a';
+  unselected.pools = [reviewPool('mac-1')];
+  unselected.openProfile(newPRWorkspaceExecution());
+  const unselectedRendered = litText(unselected.render());
+  assert.match(unselectedRendered, /<legend>Review machines<\/legend>/);
+  assert.match(unselectedRendered, /Select a configured review machine/);
+});

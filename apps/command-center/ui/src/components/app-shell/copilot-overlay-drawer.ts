@@ -24,7 +24,8 @@ const COPILOT_OVERLAY_DRAWER_CSS = `
         position: fixed;
         inset: 0;
         z-index: 45;
-        background: rgba(4, 6, 12, 0.22);
+        background: transparent;
+        pointer-events: none;
         display: flex;
         justify-content: flex-end;
         align-items: stretch;
@@ -37,6 +38,7 @@ const COPILOT_OVERLAY_DRAWER_CSS = `
         box-sizing: border-box;
         display: flex;
         flex-direction: column;
+        pointer-events: auto;
         background: rgba(13, 16, 24, 0.82);
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
@@ -325,22 +327,13 @@ export function renderCopilotOverlayDrawer(host: AppShellHost): TemplateResult {
 
   return html`
     ${renderCopilotOverlayDrawerStyles()}
-    <div
-      class="fa-copilot-overlay-backdrop"
-      data-testid="cc-copilot-overlay-backdrop"
-      @click=${(event: Event) => {
-        if (event.target === event.currentTarget) {
-          setCopilotOverlayOpen(host, false);
-        }
-      }}
-    >
+    <div class="fa-copilot-overlay-backdrop" data-testid="cc-copilot-overlay-backdrop">
       <aside
         class="fa-copilot-overlay-drawer"
         data-testid="cc-copilot-overlay-drawer"
         role="dialog"
         aria-modal="false"
         aria-label="Co-Pilot Overlay"
-        @click=${(event: Event) => event.stopPropagation()}
       >
         ${renderCopilotOverlayHeader(host, overlayContext)}
         ${renderCopilotOverlayQuickAsks(host, overlayContext)}

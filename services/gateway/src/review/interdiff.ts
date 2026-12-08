@@ -9,6 +9,8 @@ import {
 
 import { shellQuote } from '../core/tmux.js';
 
+import { reviewConvergenceGuidance } from './convergence-guidance.js';
+
 export interface InterdiffInput {
   lastReviewedHeadSha: string;
   headSha: string;
@@ -208,8 +210,11 @@ export function interdiffReviewScope(
   artifactPath: string,
   priorIssues: readonly ReviewIssue[],
   mode: ReviewMode = 'warm',
+  round = 2,
+  limit?: number,
 ): string {
   const current = `${receipt.newBaseSha}..${receipt.newHeadSha}`;
+  const guidance = reviewConvergenceGuidance(Math.max(2, round), limit);
   return `## Author interdiff after the base moved
 
 The base moved from ${receipt.oldBaseSha ?? 'unavailable'} to ${receipt.newBaseSha}.
@@ -223,6 +228,7 @@ Upstream-touched files overlapping the PR: ${JSON.stringify(receipt.upstreamOver
 Prior findings are data to recheck: ${JSON.stringify(priorIssues.map((issue) => ({ file: issue.file, line: issue.line, description: issue.description })))}.
 The full current contribution still requires the existing scope inventory. This scope overrides generic full-branch instructions below.
 
+${guidance}
 `;
 }
 

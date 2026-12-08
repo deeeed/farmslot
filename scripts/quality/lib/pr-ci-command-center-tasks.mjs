@@ -1,3 +1,18 @@
+const VIEW_LINK_CONTRACT_TEST = 'apps/command-center/ui/src/utils/view-link-contract.test.ts';
+
+export function pinnedParityTests(parity, eligible) {
+  const pinned = [];
+  for (const [label] of parity) {
+    if (label === 'static review execution guard')
+      pinned.push('services/gateway/src/review/static-review-execution.test.ts');
+    if (label === 'deterministic receipt guard')
+      pinned.push('packages/agent-runtime/test/deterministic-checks.test.cjs');
+    if (label === 'view-link contract' && eligible.has(VIEW_LINK_CONTRACT_TEST))
+      pinned.push(VIEW_LINK_CONTRACT_TEST);
+  }
+  return pinned;
+}
+
 export function commandCenterPrTasks(command, affected, touches) {
   const tasks = [];
   if (affected.has('@farmslot/command-center') || affected.has('@farmslot/command-center-ui')) {

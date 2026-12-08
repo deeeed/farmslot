@@ -1299,3 +1299,145 @@ test('worktree reviewer and shell sessions are managed without fabricating a slo
     true,
   );
 });
+
+test('buildSessionCorrelation separates operator-waiting runs from manual slots and passive waits', () => {
+  const pools: PoolConfig[] = [
+    {
+      machine: 'runner-local',
+      project: 'example-app',
+      platform: 'cli',
+      os: 'darwin',
+      host: 'localhost',
+      sshUser: 'example',
+      slots: [
+        {
+          id: 'slot-manual',
+          enabled: true,
+          mode: 'dispatch',
+          project: 'example-app',
+          repo: '/repo',
+          session: 'slot-manual',
+        },
+        {
+          id: 'slot-ci',
+          enabled: true,
+          mode: 'dispatch',
+          project: 'example-app',
+          repo: '/repo',
+          session: 'slot-ci',
+        },
+        {
+          id: 'slot-paused',
+          enabled: true,
+          mode: 'dispatch',
+          project: 'example-app',
+          repo: '/repo',
+          session: 'slot-paused',
+        },
+        {
+          id: 'slot-decision',
+          enabled: true,
+          mode: 'dispatch',
+          project: 'example-app',
+          repo: '/repo',
+          session: 'slot-decision',
+        },
+      ],
+    },
+  ];
+  const baseSlot = fleet().slots[0];
+  const fleetStatus: FleetStatus = {
+    ...fleet(),
+    slots: [
+      { ...baseSlot, slot: 'slot-manual', lifecycle: 'manual', currentRunId: 'run-manual' },
+      { ...baseSlot, slot: 'slot-ci', lifecycle: 'ready', currentRunId: null },
+      { ...baseSlot, slot: 'slot-paused', lifecycle: 'ready', currentRunId: null },
+      { ...baseSlot, slot: 'slot-decision', lifecycle: 'ready', currentRunId: null },
+    ],
+  };
+  const correlated = buildSessionCorrelation(pools, fleetStatus, [
+    { id: 'run-ci', status: 'ci-watching', slotId: 'slot-ci' } as Run,
+    { id: 'run-paused', status: 'paused', slotId: 'slot-paused' } as Run,
+    { id: 'run-decision', status: 'needs-decision', slotId: 'slot-decision' } as Run,
+  ]).get('runner-local');
+
+  assert.equal(correlated?.get('slot-manual')?.activityHint, 'idle');
+  assert.equal(correlated?.get('slot-ci')?.activityHint, 'idle');
+  assert.equal(correlated?.get('slot-paused')?.activityHint, 'idle');
+  assert.equal(correlated?.get('slot-decision')?.activityHint, 'waiting');
+});
+
+test('bare interactive shells do not inherit waiting state and sibling panes ignore worker activityHint', async () => {
+  const { tmuxWorkerStatusFromPane } = await import('./tmux-workers.js');
+  const observedAt = 2_000_000_000_000;
+
+  for (const command of ['zsh', 'bash', 'sh', 'fish', '/bin/zsh', '-zsh']) {
+    const idleShell = tmuxWorkerStatusFromPane(
+      { session: 's', window: '0', pane: '0', target: '%1', command },
+      observedAt,
+      'waiting',
+    );
+    assert.equal(idleShell.state, 'idle', `${command} without recent change must stay idle`);
+
+    const activeShell = tmuxWorkerStatusFromPane(
+      {
+        session: 's',
+        window: '0',
+        pane: '0',
+        target: '%1',
+        command,
+        lastChangedAt: observedAt - 1_000,
+      },
+      observedAt,
+      'waiting',
+    );
+    assert.equal(activeShell.state, 'active', `${command} with recent change stays active`);
+  }
+
+  // Non-shell agent command still respects waiting activityHint when no fresh signal exists.
+  const waitingAgent = tmuxWorkerStatusFromPane(
+    { session: 's', window: '0', pane: '0', target: '%2', command: 'codex' },
+    observedAt,
+    'waiting',
+  );
+  assert.equal(waitingAgent.state, 'waiting');
+
+  // Fresh hook explicitly reporting waiting still surfaces waiting even if command is zsh.
+  const hookWaiting = tmuxWorkerStatusFromPane(
+    {
+      session: 's',
+      window: '0',
+      pane: '0',
+      target: '%3',
+      command: 'zsh',
+      signals: { hook: { event: 'input-needed', label: 'approval needed', observedAt } },
+    },
+    observedAt,
+    'waiting',
+  );
+  assert.equal(hookWaiting.state, 'waiting');
+  assert.equal(hookWaiting.attentionReason, 'waiting');
+
+  // Sibling panes in a session with a located worker pane do not inherit waiting activityHint.
+  const sibling = tmuxWorkerFromNodePane({
+    nodeId: 'runner-local',
+    observedAt,
+    correlation: {
+      slotId: 'slot-1',
+      runId: 'run-1',
+      activityHint: 'waiting',
+      workerWindow: '0',
+      workerPaneId: '%10',
+    },
+    pane: {
+      session: 'slot-1',
+      window: '1',
+      pane: '1',
+      paneId: '%11',
+      target: 'slot-1:1.%11',
+      command: 'node',
+      lastChangedAt: observedAt - 600_000,
+    },
+  });
+  assert.equal(sibling.status.state, 'idle');
+});

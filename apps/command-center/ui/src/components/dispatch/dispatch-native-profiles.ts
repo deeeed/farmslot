@@ -6,6 +6,21 @@ import type { NativeProfileReference, NativeSessionCatalogResult } from '@farmsl
 
 import '../chat/native-profiles.js';
 
+import {
+  getResourceNativeOwnerId,
+  getResourceWorkspaceKey,
+  subscribeResourceCache,
+} from '../../resource-cache.js';
+import {
+  eligibleDispatchProfileNodes,
+  shouldShowWorkerNodePicker,
+} from '../../utils/progressive-disclosure.js';
+import {
+  ACCOUNT_PROFILES_PREF_CHANGED,
+  ACCOUNT_PROFILES_PREF_KEY,
+  readShowAccountProfiles,
+  resolveDispatchPreferenceScope,
+} from '../../utils/ui-preferences-storage.js';
 import type { NativeProfileSelection } from '../chat/native-profiles.js';
 
 import {
@@ -24,15 +39,20 @@ export class DispatchNativeProfiles extends LitElement {
   @property({ type: Number }) refreshVersion = 0;
   @property({ type: Boolean }) disabled = false;
   @state() private chosenNode = '';
+  @state() private showAccountProfiles = false;
   private profile?: NativeProfileReference;
   private ready = false;
   private pickerKey = '';
+  private unsubResource?: () => void;
 
   static styles = css`
     :host {
       display: block;
-      margin: 10px 0;
+      margin: 0;
       font: inherit;
+    }
+    .node-picker-group {
+      margin: 10px 0;
     }
     label {
       display: grid;
@@ -49,20 +69,78 @@ export class DispatchNativeProfiles extends LitElement {
     p {
       font-size: 12px;
     }
+    .profile-alert,
+    .profile-note {
+      margin: 8px 0;
+    }
   `;
+
+  private syncAccountProfilesPref() {
+    const scopeKey = resolveDispatchPreferenceScope(
+      getResourceNativeOwnerId(),
+      getResourceWorkspaceKey(),
+    );
+    this.showAccountProfiles = readShowAccountProfiles(scopeKey);
+  }
+  private readonly onAccountProfilesPrefChanged = () => {
+    this.syncAccountProfilesPref();
+  };
+  private readonly onStoragePrefChanged = (event: StorageEvent) => {
+    if (!event.key || event.key.startsWith(ACCOUNT_PROFILES_PREF_KEY)) {
+      this.syncAccountProfilesPref();
+    }
+  };
+
+  override connectedCallback() {
+    super.connectedCallback();
+    this.syncAccountProfilesPref();
+    this.unsubResource = subscribeResourceCache(() => this.syncAccountProfilesPref());
+    if (typeof window !== 'undefined') {
+      window.addEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this.onAccountProfilesPrefChanged);
+      window.addEventListener('storage', this.onStoragePrefChanged);
+    }
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.unsubResource?.();
+    this.unsubResource = undefined;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(ACCOUNT_PROFILES_PREF_CHANGED, this.onAccountProfilesPrefChanged);
+      window.removeEventListener('storage', this.onStoragePrefChanged);
+    }
+  }
 
   private slotContext() {
     return this.catalog?.contexts.find((context) => context.slotId === this.slotId);
   }
-  private node() {
-    const context = this.slotContext();
-    return this.slotId ? (context ? nativeContextNode(context) : '') : this.chosenNode;
+  private eligibleNodes(): string[] {
+    return eligibleDispatchProfileNodes(this.catalog, this.project);
   }
-  private supportsProfiles() {
+  private node(): string {
+    if (this.slotId) {
+      const context = this.slotContext();
+      return context ? nativeContextNode(context) : '';
+    }
+    const eligible = this.eligibleNodes();
+    return this.chosenNode || (eligible.length === 1 ? eligible[0] : '');
+  }
+  private publishedExecutionNodeId(): string | undefined {
+    const node = this.node();
+    if (!node) return undefined;
+    if (this.slotId || this.chosenNode || this.profile) return node;
+    return undefined;
+  }
+  private supportsProfiles(): boolean {
     if (this.slotId) return this.slotContext()?.supportsProfiles === true;
+    const node = this.node();
+    if (!node) return false;
     return (
       this.catalog?.contexts.some(
-        (context) => nativeContextNode(context) === this.node() && context.supportsProfiles,
+        (context) =>
+          nativeContextNode(context) === node &&
+          context.supportsProfiles &&
+          (!this.project || context.project === this.project),
       ) === true
     );
   }
@@ -71,7 +149,7 @@ export class DispatchNativeProfiles extends LitElement {
       new CustomEvent<DispatchNativeProfileSelection>('dispatch-native-profile-change', {
         detail: {
           key: dispatchNativeProfileKey(this),
-          executionNodeId: this.node() || undefined,
+          executionNodeId: this.publishedExecutionNodeId(),
           profile: this.profile,
           ready: this.ready && !this.disabled,
         },
@@ -99,22 +177,13 @@ export class DispatchNativeProfiles extends LitElement {
     if (this.profile && !this.supportsProfiles()) this.ready = false;
     this.publish();
   }
-  render() {
-    const node = this.node();
-    const nodes = [
-      ...new Set(
-        (this.catalog?.contexts ?? [])
-          .filter((context) => context.supportsProfiles)
-          .map(nativeContextNode),
-      ),
-    ];
-    const supports = this.supportsProfiles();
-    return html`
+  private renderWorkerNodePicker(eligibleNodes: readonly string[], pickerValue: string) {
+    return html`<div class="node-picker-group">
       <label
         >Worker node
         <select
           data-testid="dispatch-native-node"
-          .value=${node}
+          .value=${pickerValue}
           ?disabled=${this.disabled || !!this.slotId}
           @change=${(event: Event) => {
             this.chosenNode = (event.target as HTMLSelectElement).value;
@@ -123,11 +192,15 @@ export class DispatchNativeProfiles extends LitElement {
             this.publish();
           }}
         >
-          <option value="" .selected=${!node}>Any eligible node · default account</option>
-          ${node && !nodes.includes(node)
-            ? html`<option value=${node} selected>${node} · profiles unavailable</option>`
+          <option value="" .selected=${!pickerValue}>Any eligible node · default account</option>
+          ${pickerValue && !eligibleNodes.includes(pickerValue)
+            ? html`<option value=${pickerValue} selected>
+                ${pickerValue} · profiles unavailable
+              </option>`
             : nothing}
-          ${nodes.map((id) => html`<option value=${id} .selected=${id === node}>${id}</option>`)}
+          ${eligibleNodes.map(
+            (id) => html`<option value=${id} .selected=${id === pickerValue}>${id}</option>`,
+          )}
         </select>
       </label>
       ${this.slotId
@@ -135,11 +208,31 @@ export class DispatchNativeProfiles extends LitElement {
             The selected slot sets the worker node. Choose automatic slot selection to use another
             node.
           </p>`
-        : node
-          ? html`<p>Automatic selection uses eligible slots on ${node}.</p>`
+        : this.chosenNode
+          ? html`<p>Automatic selection uses eligible slots on ${this.chosenNode}.</p>`
           : nothing}
-      ${this.profile && !supports
-        ? html`<p role="alert">
+    </div>`;
+  }
+  render() {
+    const node = this.node();
+    const eligibleNodes = this.eligibleNodes();
+    const supports = this.supportsProfiles();
+    const hasProfileError = Boolean(this.profile && !supports);
+    const showWorkerNodePicker = shouldShowWorkerNodePicker({
+      eligibleNodes,
+      slotId: this.slotId,
+      chosenNode: this.chosenNode,
+      hasProfileError,
+    });
+    const pickerValue = this.slotId ? node : this.chosenNode;
+    const showUnavailableNote =
+      !supports &&
+      Boolean(node) &&
+      (showWorkerNodePicker || this.showAccountProfiles || hasProfileError);
+    return html`
+      ${showWorkerNodePicker ? this.renderWorkerNodePicker(eligibleNodes, pickerValue) : nothing}
+      ${hasProfileError
+        ? html`<p class="profile-alert" role="alert">
             The selected profile is unavailable. Reconnect or choose another worker node.
           </p>`
         : nothing}
@@ -152,6 +245,8 @@ export class DispatchNativeProfiles extends LitElement {
               .runnerOnly=${true}
               .refreshVersion=${this.refreshVersion}
               .disabled=${this.disabled}
+              .manageable=${false}
+              .showWhenEmpty=${this.showAccountProfiles}
               @native-profile-change=${(event: CustomEvent<NativeProfileSelection>) => {
                 const selected = event.detail;
                 if (
@@ -172,8 +267,8 @@ export class DispatchNativeProfiles extends LitElement {
               }}
             ></native-profiles>`,
           )
-        : node
-          ? html`<p>
+        : showUnavailableNote
+          ? html`<p class="profile-note">
               Named profiles are unavailable on this node. Its default account remains available.
             </p>`
           : nothing}

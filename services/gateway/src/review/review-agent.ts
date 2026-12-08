@@ -77,6 +77,7 @@ import { unwatchContext } from '../tasks/watcher.js';
 import { terminalWorkerSignalFromRaw } from '../tasks/worker-signals.js';
 
 import { finishReviewCleanup } from './cleanup.js';
+import { continuationReviewScope, deltaFallbackReviewScope } from './convergence-guidance.js';
 import { logRecommendationCorrection, readReviewFeedback } from './feedback.js';
 import { startProgressWatcher } from './progress.js';
 import { reviewContextPolicyRound, reviewContextRoundId } from './review-round-budget.js';
@@ -195,30 +196,7 @@ export function reviewerResultRelPath(contextId: string): string {
   return `artifacts/review-result.${contextId}.json`;
 }
 
-export function continuationReviewScope(params: {
-  priorHeadSha: string | null;
-  currentHeadSha: string | null;
-  priorArtifactDir: string;
-}): string {
-  const reviewRange =
-    params.priorHeadSha && params.currentHeadSha
-      ? `${params.priorHeadSha}..${params.currentHeadSha}`
-      : 'unavailable';
-  return `## Authoritative continuation scope
-
-This is an incremental continuation of the same review, not a new full-branch review.
-
-- Previous reviewed HEAD: \`${params.priorHeadSha ?? 'unavailable'}\`
-- Current HEAD: \`${params.currentHeadSha ?? 'unavailable'}\`
-- Exact review range: \`${reviewRange}\`
-- Prior review artifacts: \`${params.priorArtifactDir}\`
-
-This scope overrides generic full-branch diff instructions below. When the exact range is
-available, inspect \`${GIT_DIFF_COMMAND} --stat ${reviewRange}\` and \`${GIT_DIFF_COMMAND} ${reviewRange}\` instead of
-\`main...HEAD\`. Recheck the prior findings and validate affected surfaces only. Expand beyond
-that range only when the delta invalidates a prior assumption, and explain why in the report.
-`;
-}
+export { continuationReviewScope, deltaFallbackReviewScope };
 
 /**
  * A comparison replay leaves its work uncommitted, so a re-review's commit range can be empty:
@@ -269,40 +247,6 @@ export function reReviewContinuation(
     : undefined;
 }
 
-/** The delta-scoped COLD fallback's prompt: the lineage's delta and its earlier findings. */
-export function deltaFallbackReviewScope(params: {
-  reason: string;
-  comparedRanges: string[];
-  rangeDiffPath?: string;
-  deltaUnavailable?: string;
-  priorIssues: ReviewIssue[];
-}): string {
-  const [first, second] = params.comparedRanges;
-  const scope = params.rangeDiffPath
-    ? `The branch was rebased since the last review. Review only the branch's own change at the two heads, as \`git range-diff ${first} ${second}\` compares them (saved at \`${params.rangeDiffPath}\`). In its output \`>\` marks a commit new since the review (inspect it with \`git show\`), \`!\` a rewritten commit with its patch difference, and \`=\` an unchanged one. Changes that came only from the base branch are out of scope.`
-    : params.deltaUnavailable
-      ? `The change since the last reviewed head is unavailable (${params.deltaUnavailable}). Review the branch's whole change \`${first}\`.`
-      : `Review only the change since the last reviewed head: inspect \`${GIT_DIFF_COMMAND} --stat ${first}\` and \`${GIT_DIFF_COMMAND} ${first}\`.`;
-  const findings = params.priorIssues.length
-    ? params.priorIssues
-        .map(
-          (issue) => `- ${issue.file}${issue.line ? `:${issue.line}` : ''}: ${issue.description}`,
-        )
-        .join('\n')
-    : '- none recorded';
-  return `## Delta-scoped review in a fresh session
-
-The reviewer session that reviewed this work can't continue (${params.reason}). This fresh session continues the same review; it is not a new full-branch review.
-
-${scope}
-
-This scope overrides generic full-branch diff instructions below. Keep correctness checks on this delta, and expand beyond it only when the delta invalidates an earlier assumption; explain why in the report.
-
-Earlier findings of this review, to recheck against the delta:
-${findings}
-`;
-}
-
 export function workerFixHandoffScope(params: {
   taskDir: string;
   priorLoopNumber: number;
@@ -348,6 +292,7 @@ export function reReviewChecklistPrefix(params: {
       priorHeadSha: params.priorHeadSha ?? null,
       currentHeadSha: params.currentHeadSha ?? null,
       priorArtifactDir,
+      round: Math.max(2, params.loopNumber),
     }),
     workerFixHandoffScope({
       taskDir: params.taskDir,

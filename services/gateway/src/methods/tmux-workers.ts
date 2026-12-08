@@ -64,12 +64,31 @@ const nodeTmuxPaneSnapshots = new Map<
   { observedAt: number; panes: NodeTmuxPane[]; connection?: ConnectedNode }
 >();
 
-const WAITING_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
+const OPERATOR_WAITING_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   'blocked',
-  'paused',
   'human-gating',
-  'ci-watching',
+  'needs-decision',
 ]);
+const PASSIVE_WAIT_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(['paused', 'ci-watching']);
+const BARE_SHELL_COMMANDS = new Set(['zsh', 'bash', 'sh', 'fish']);
+
+function isBareShellCommand(command: string | undefined): boolean {
+  const base = command?.trim().split('/').pop()?.replace(/^-/, '').toLowerCase();
+  return Boolean(base && BARE_SHELL_COMMANDS.has(base));
+}
+
+function fallbackTmuxPaneState(
+  pane: NodeTmuxPane,
+  observedAt: number,
+  activityHint?: TmuxWorkerActivityState,
+): TmuxWorkerActivityState {
+  if (activityHint === 'waiting' && isBareShellCommand(pane.command)) {
+    return pane.lastChangedAt != null && observedAt - pane.lastChangedAt <= PANE_RECENT_CHANGE_MS
+      ? 'active'
+      : 'idle';
+  }
+  return tmuxPaneActivityState(pane, observedAt, activityHint);
+}
 
 function isFresh(signalObservedAt: number | undefined, now: number): boolean {
   return signalObservedAt != null && now - signalObservedAt <= SIGNAL_FRESH_MS;
@@ -240,7 +259,7 @@ export function tmuxWorkerStatusFromPane(
     source: 'tmux',
     confidence: 'medium',
     observedAt,
-    state: tmuxPaneActivityState(pane, observedAt, activityHint),
+    state: fallbackTmuxPaneState(pane, observedAt, activityHint),
   };
 }
 
@@ -253,25 +272,14 @@ interface SlotCorrelation {
   runId?: string;
   familyId?: string;
   activityHint?: TmuxWorkerActivityState;
-  /** Runner id of the correlated run — lets the status surface apply per-runner pane-retirement. */
   runner?: string;
-  /**
-   * ADR-032 Phase 3A: the tmux target/window/pane that actually runs the run's worker (its primary
-   * agent context). A session hosts more than the worker — shell tabs, reviewer panes from other
-   * runs — so the pane-retirement degraded alert must be scoped to the worker pane, or every pane
-   * in the session inherits the runner and a stale shell fabricates a false degraded reading.
-   */
+  /** ADR-032 Phase 3A: primary worker pane locators so sibling shells don't inherit runner/alerts. */
   workerTarget?: string;
   workerWindow?: string;
   workerPaneId?: string;
 }
 
-/**
- * Does this pane belong to the correlated run's worker? Matches on the primary agent context's
- * target/pane/window (whichever the context recorded). When the worker location is unknown the
- * caller falls back to session-wide correlation — the pre-Phase-3A behavior — since we cannot do
- * better than "somewhere in this session".
- */
+/** Matches the worker's primary pane locator, falling back to session-wide when unrecorded. */
 function paneIsWorkerContext(
   pane: NodeTmuxPane,
   correlation: SlotCorrelation | undefined,
@@ -280,11 +288,7 @@ function paneIsWorkerContext(
   const { workerTarget, workerWindow, workerPaneId } = correlation;
   if (!workerTarget && !workerWindow && !workerPaneId) return true;
   if (workerTarget && pane.target === workerTarget) return true;
-  // A recorded tmux pane ID (%N) is the most specific worker locator. Split panes share a
-  // window, so a window-level match would mislabel a sibling pane — when a true pane id is
-  // known, require exact pane-id equality and do NOT fall back to the window. Agent contexts
-  // often persist a numeric pane INDEX ("0") instead, which is not comparable to inventory
-  // %-ids and is not stable across pane churn — treat it as absent and use the window match.
+  // Require exact `%N` pane-id equality when known; numeric pane indices fall back to window match.
   if (workerPaneId && workerPaneId.startsWith('%')) {
     return Boolean(pane.paneId && pane.paneId === workerPaneId);
   }
@@ -292,11 +296,7 @@ function paneIsWorkerContext(
   return false;
 }
 
-/**
- * True only when the correlation names this exact pane (worker target or `%N` pane id). Unlike
- * paneIsWorkerContext there is no session or window fallback: a review context records only its
- * session, and a window holds split siblings, so neither identifies the pane the runner is in.
- */
+/** True only when correlation names this exact pane (target or `%N` pane id); no session/window fallback. */
 function paneIsLocatedWorker(
   pane: NodeTmuxPane,
   correlation: SlotCorrelation | undefined,
@@ -310,7 +310,9 @@ function paneIsLocatedWorker(
 
 function runActivityHint(run: Run | undefined): TmuxWorkerActivityState | undefined {
   if (!run) return undefined;
-  return WAITING_RUN_STATUSES.has(run.status) ? 'waiting' : 'active';
+  if (OPERATOR_WAITING_RUN_STATUSES.has(run.status)) return 'waiting';
+  if (PASSIVE_WAIT_RUN_STATUSES.has(run.status)) return 'idle';
+  return 'active';
 }
 
 function slotActivityHint(
@@ -318,7 +320,8 @@ function slotActivityHint(
 ): TmuxWorkerActivityState | undefined {
   if (!slot?.currentRunId) return undefined;
   if (slot.lifecycle === 'busy') return 'active';
-  if (slot.lifecycle === 'held' || slot.lifecycle === 'manual') return 'waiting';
+  if (slot.lifecycle === 'held') return 'waiting';
+  if (slot.lifecycle === 'manual') return 'idle';
   return undefined;
 }
 
@@ -346,24 +349,17 @@ export function buildSessionCorrelation(
       const runId = fleetSlot?.currentRunId ?? activeRun?.id;
       const familyId = fleetSlot?.currentFamilyId ?? activeRun?.familyId;
       const activityHint = slotActivityHint(fleetSlot) ?? runActivityHint(activeRun);
-      // Runner + worker pane MUST come from the same run the runId points at — sourcing runner from
-      // activeRun while runId points at fleetSlot.currentRunId could label panes with the wrong
-      // runner. Prefer the run whose id === runId; fall back to the slot's active run.
+      // Source runner and worker pane from the run pointed to by runId (prefer exact id match).
       const correlatedRun = (runId ? activeRunById.get(runId) : undefined) ?? activeRun;
       const runner = correlatedRun?.metrics?.runner;
-      // The worker context's role is the flow's PRIMARY role (`dev`, `fix-bug`, `review`, …), not
-      // the literal string `'primary'` — matching `'primary'` never hits a real context and every
-      // pane falls back to session-wide attribution. Resolve the flow's primary role (mirroring
-      // selectAgentContext), keeping the literal `'primary'` alias only as a fallback.
+      // Match the flow's primary role (`dev`/`fix-bug`/`review`, ...) with `'primary'` fallback.
       const primaryFlowRole = correlatedRun
         ? primaryRoleForFlow(correlatedRun.flowType)
         : undefined;
       const workerTargetCtx = correlatedRun?.agentContexts?.find(
         (ctx) => ctx.role === primaryFlowRole || ctx.role === 'primary',
       )?.target;
-      // Only a true tmux pane ID (%N) can be compared against node inventory pane ids. Dispatch
-      // records it in `paneId` (`pane` holds the index); numeric indexes fall back to window
-      // matching in paneIsWorkerContext.
+      // Only a `%N` tmux pane ID compares against inventory; numeric indices fall back to window.
       const workerPaneId = [workerTargetCtx?.paneId, workerTargetCtx?.pane].find((id) =>
         id?.startsWith('%'),
       );
@@ -407,8 +403,8 @@ export function tmuxWorkerFromNodePane(params: {
 }): TmuxWorkerSummary {
   const { nodeId, pane, observedAt, correlation } = params;
   const processRunnerIds = runnerIdsMatchingPaneCommand(pane.command);
-  // linkedRunner tells clients which runner a pane runs, so it needs positive pane identity.
   const linkedRunner = paneIsLocatedWorker(pane, correlation) ? correlation?.runner : undefined;
+  const isWorkerPane = paneIsWorkerContext(pane, correlation);
   return {
     ref: {
       nodeId,
@@ -441,11 +437,10 @@ export function tmuxWorkerFromNodePane(params: {
     status: tmuxWorkerStatusFromPane(
       pane,
       observedAt,
-      correlation?.activityHint,
-      // ADR-032 Phase 3A: only the worker's own pane inherits the runner for pane-retirement
-      // scoping. Other panes in the session (shell tabs, reviewer panes) stay runner-neutral so a
-      // stale non-worker pane cannot raise a false observability-degraded alert.
-      paneIsWorkerContext(pane, correlation) ? correlation?.runner : undefined,
+      isWorkerPane ? correlation?.activityHint : undefined,
+      // ADR-032 Phase 3A: scope runner & activityHint to the worker pane only so sibling shells
+      // cannot raise false degraded or waiting alerts.
+      isWorkerPane ? correlation?.runner : undefined,
     ),
   };
 }

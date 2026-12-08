@@ -10,6 +10,7 @@ import {
   failedRunCancelEffects,
   isTerminalRunStatus,
   Methods,
+  type PriorFamilyProof,
   type Run,
   type RunCancelResult,
   type RunStep,
@@ -111,20 +112,14 @@ export class RunPipeline extends LitElement {
    * With collapsible panels it shows once, at the top of the step progress panel. */
   @property({ attribute: false }) liveSpend?: TaskLiveSpend;
   @property({ attribute: false }) taskProgressNotice?: ProgressReadNotice;
-  /** The run's acceptance ledger (ADR-060); the panel is hidden without one. */
   @property({ attribute: false }) evidenceModel?: EvidenceReviewModel | null;
   @property({ attribute: false }) acceptanceStatus?: AcceptanceStatusLedger | null;
-  /** Registered criteria, so one still awaiting a verdict gets a row of its own. */
   @property({ attribute: false }) acceptanceCriteria?: AcceptanceCriterionRef[] | null;
-  /** Why the ledger could not be read, when it could not. */
   @property({ attribute: false }) acceptanceStatusError?: string | null;
-  /** Manifest-linked criteria for a run with no ledger; shown as evidence linked. */
   @property({ attribute: false }) acceptanceEvidenceLinks?: AcceptanceEvidenceLink[] | null;
-  /** Why the evidence manifest behind that fallback could not be read. */
   @property({ attribute: false }) acceptanceEvidenceLinksError?: string | null;
-  /** Turns a task-dir relative evidence path into a link the host can serve. */
+  @property({ attribute: false }) priorFamilyProof?: PriorFamilyProof | null;
   @property({ attribute: false }) acceptanceEvidenceHref?: (evidencePath: string) => string;
-  /** Opens a clicked acceptance evidence file in the host's viewer. */
   @property({ attribute: false }) acceptanceEvidenceOpen?: (open: AcceptanceEvidenceOpen) => void;
   @property() selectedStepName?: string;
   /** Set by a host that holds the collapsed criteria row while they are on their way. */

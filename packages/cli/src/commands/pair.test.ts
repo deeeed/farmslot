@@ -7,12 +7,14 @@ import {
   type PairingCandidate,
   type PairingCreateResult,
   parseTailscaleDnsNameFromStatus,
+  type PrincipalListResult,
 } from '@farmslot/protocol';
 
 import { stripAnsi } from '../colors.js';
 import { OutputContext } from '../output.js';
 
 let mockedCandidates: PairingCandidate[] = [];
+let mockedPrincipals: PrincipalListResult['principals'] = [];
 let mockedTargetUrl = 'ws://127.0.0.1:7801/ws';
 const recordedCalls: Array<{ method: string; params: unknown }> = [];
 mock.module('../context.js', {
@@ -21,6 +23,7 @@ mock.module('../context.js', {
       client: {
         call: async (method: string, params: unknown) => {
           recordedCalls.push({ method, params });
+          if (method === 'principal.list') return { principals: mockedPrincipals };
           if (method === 'pairing.candidates') return { candidates: mockedCandidates };
           assert.equal(method, 'pairing.create');
           const primary =
@@ -48,6 +51,7 @@ const {
   pairingAuthority,
   pairingCandidatesParamsForTarget,
   registerPairCommand,
+  resolvePairingAuthority,
   selectQrPairingCandidates,
 } = await import('./pair.js');
 
@@ -304,4 +308,95 @@ test('pair CLI omits Command Center line when only ws:// candidates exist', asyn
   const { stdout: plain } = await runHumanPair(t);
   assert.equal(plain.includes('Command Center  https://'), false);
   assert.match(plain, /ws:\/\/192\.168\.1\.12:7801\/ws/u);
+});
+
+function samplePrincipal(
+  id: string,
+  displayName: string,
+  type: 'person' | 'service' | 'node' = 'person',
+  roles: Array<'admin' | 'operator'> = ['admin'],
+): PrincipalListResult['principals'][number] {
+  return {
+    id,
+    subject:
+      type === 'node' ? { type: 'node', displayName, machine: displayName } : { type, displayName },
+    roles: roles.map((role) => ({ role, scope: { kind: 'global' } })),
+  };
+}
+
+test('resolvePairingAuthority auto-selects the sole non-node principal and preserves errors for 0 or multiple', async () => {
+  const single = await resolvePairingAuthority({}, async () => ({
+    principals: [
+      samplePrincipal('owner-1', 'Owner', 'person', ['admin']),
+      samplePrincipal('node-1', 'mac-1', 'node', []),
+    ],
+  }));
+  assert.deepEqual(single, { kind: 'existing-principal', principalId: 'owner-1' });
+
+  await assert.rejects(
+    () =>
+      resolvePairingAuthority({}, async () => ({
+        principals: [
+          samplePrincipal('owner-1', 'Owner', 'person', ['admin']),
+          samplePrincipal('op-2', 'Operator', 'person', ['operator']),
+        ],
+      })),
+    /exactly one/u,
+  );
+
+  await assert.rejects(
+    () =>
+      resolvePairingAuthority({}, async () => ({
+        principals: [samplePrincipal('node-1', 'mac-1', 'node', [])],
+      })),
+    /exactly one/u,
+  );
+
+  await assert.rejects(
+    () =>
+      resolvePairingAuthority({ role: ['operator'] }, async () => ({
+        principals: [samplePrincipal('owner-1', 'Owner', 'person', ['admin'])],
+      })),
+    /exactly one/u,
+  );
+});
+
+test('pair CLI auto-selects sole non-node principal when neither --principal nor --new-service is passed', async (t) => {
+  recordedCalls.length = 0;
+  mockedPrincipals = [
+    samplePrincipal('owner-1', 'Owner', 'person', ['admin']),
+    samplePrincipal('node-1', 'mac-1', 'node', []),
+  ];
+  mockedCandidates = [
+    {
+      gatewayUrl: 'ws://192.168.1.12:7801/ws',
+      profileName: 'macpro (LAN)',
+      kind: 'lan',
+    },
+  ];
+  const prevIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+  Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });
+  let stdout = '';
+  const out = t.mock.method(process.stdout, 'write', (chunk: string | Uint8Array) => {
+    stdout += String(chunk);
+    return true;
+  });
+  const err = t.mock.method(process.stderr, 'write', () => true);
+  const program = new Command().name('farmslot');
+  registerPairCommand(program);
+  try {
+    await program.parseAsync(['node', 'farmslot', 'pair']);
+  } finally {
+    out.mock.restore();
+    err.mock.restore();
+    if (prevIsTTY) Object.defineProperty(process.stdout, 'isTTY', prevIsTTY);
+    else Reflect.deleteProperty(process.stdout, 'isTTY');
+  }
+  assert.equal(recordedCalls[0]?.method, 'principal.list');
+  const createCall = recordedCalls.find((call) => call.method === 'pairing.create');
+  assert.deepEqual((createCall?.params as { authority?: unknown })?.authority, {
+    kind: 'existing-principal',
+    principalId: 'owner-1',
+  });
+  assert.match(stripAnsi(stdout), /ws:\/\/192\.168\.1\.12:7801\/ws/u);
 });

@@ -235,6 +235,7 @@ export function renderRunDetailHost(host: RunDetailHost) {
     acceptanceRowHeld: host._acceptanceRowRunId !== null,
     acceptanceEvidenceLinks: host.acceptanceEvidenceLinks,
     acceptanceEvidenceLinksError: host.acceptanceEvidenceLinksError,
+    priorFamilyProof: host.priorFamilyProof,
     acceptanceEvidenceHref: host._acceptanceEvidenceHref,
     acceptanceEvidenceOpen: host._openAcceptanceEvidence,
     openRecipeProof: host._openRecipeProof,

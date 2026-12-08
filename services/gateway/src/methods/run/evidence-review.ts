@@ -7,6 +7,7 @@ import {
   type RecipeRunArtifactGroup,
   type RecordedEvidencePackageInput,
   RecordedEvidenceReadError,
+  registeredAcceptanceCriteria,
   type Run,
   type RunArtifactBundleRef,
   type RunRecordedEvidenceReview,
@@ -55,14 +56,7 @@ export async function readRunRecordedEvidence(
       errors: ['The recorded run evidence contract is unsupported.'],
     };
   if (!frozen && !recordedRecipeRunId && !group?.artifactRoot)
-    return contractVersion === 1 && TERMINAL_RUN_STATUSES.includes(run.status)
-      ? {
-          artifactPrefix,
-          contractVersion,
-          failureCode: 'evidence-selection-missing',
-          errors: ['No retained recipe execution is available. Re-run the recipe.'],
-        }
-      : { artifactPrefix, contractVersion, errors: [] };
+    return missingSelectionReview(run, artifactPrefix, contractVersion);
   try {
     if (frozen || recordedRecipeRunId) {
       const requestedDecision = frozen?.decisionId
@@ -236,10 +230,7 @@ export async function readRunRecordedEvidence(
       root,
       group.artifactBundle ?? pinnedBundleRef ?? retainedRunBundleRef(run),
     );
-    const errors = result.checks
-      .filter((check) => check.status === 'fail')
-      .map((check) => check.message);
-    errors.push(...reviewValidationErrors(result.input));
+    const errors = dedupePackageReadErrors(result.checks, reviewValidationErrors(result.input));
     const retained =
       errors.length === 0 ? retainedReadyPackage(run, result.input, packagePath) : undefined;
     return {
@@ -275,6 +266,78 @@ export async function readRunRecordedEvidence(
       errors: [error instanceof Error ? error.message : String(error)],
     };
   }
+}
+
+const NON_RECIPE_FOLLOW_UP_FLOWS = new Set(['pr-complete', 'review-pr', 'update-branch']);
+const CORE_RECIPE_FILES = ['summary.json', 'trace.json', 'artifact-manifest.json'] as const;
+
+async function hasQualifiedInheritedAcceptance(run: Run): Promise<boolean> {
+  if (run.flowType !== 'pr-complete' && !run.parentRunId) return false;
+  try {
+    const { readInheritedAcceptanceSource } =
+      await import('../../run-completion/inherited-acceptance.js');
+    return Boolean(await readInheritedAcceptanceSource(run));
+  } catch {
+    return false;
+  }
+}
+
+async function missingSelectionReview(
+  run: Run,
+  artifactPrefix: string,
+  contractVersion: number,
+): Promise<RunRecordedEvidenceReview> {
+  if (
+    contractVersion !== 1 ||
+    !TERMINAL_RUN_STATUSES.includes(run.status) ||
+    NON_RECIPE_FOLLOW_UP_FLOWS.has(run.flowType)
+  )
+    return { artifactPrefix, contractVersion, errors: [] };
+  const criteria = registeredAcceptanceCriteria(
+    run.ticketData?.acceptanceCriteria ?? [],
+    run.acceptanceRegistration,
+  );
+  if (run.flowType !== 'qa' && criteria.length === 0)
+    return { artifactPrefix, contractVersion, errors: [] };
+  if (await hasQualifiedInheritedAcceptance(run))
+    return { artifactPrefix, contractVersion, errors: [] };
+  return {
+    artifactPrefix,
+    contractVersion,
+    failureCode: 'evidence-selection-missing',
+    errors: ['No retained recipe execution is available. Re-run the recipe.'],
+  };
+}
+
+function dedupePackageReadErrors(
+  checks: readonly { status: string; message: string }[],
+  validationErrors: readonly string[],
+): string[] {
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  const missingFiles = new Set<string>();
+  for (const check of checks) {
+    if (check.status !== 'fail' || seen.has(check.message)) continue;
+    seen.add(check.message);
+    errors.push(check.message);
+    for (const file of CORE_RECIPE_FILES) {
+      if (check.message === `Missing required Recipe v1 artifact ${file}.`) {
+        missingFiles.add(file);
+      }
+    }
+  }
+  for (const message of validationErrors) {
+    if (seen.has(message)) continue;
+    const coveredByMissing = [...missingFiles].some(
+      (file) =>
+        message === `Recipe artifact package must include ${file}.` ||
+        message.startsWith(`${file} must be `),
+    );
+    if (coveredByMissing) continue;
+    seen.add(message);
+    errors.push(message);
+  }
+  return errors;
 }
 
 function reviewValidationErrors(input: RecordedEvidencePackageInput): string[] {

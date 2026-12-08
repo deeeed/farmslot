@@ -37,8 +37,8 @@ export function registerResumeProbeRace(variant: ResumeProbeRace) {
           "if (process.argv.includes('--version')) {",
           `if (process.argv.includes('--version')) {
         const probeFs = require('node:fs');
-        probeFs.writeFileSync('version-entered', '');
-        while (!probeFs.existsSync('version-release')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        probeFs.writeFileSync(${JSON.stringify(join(fixture.cwd, 'version-entered'))}, '');
+        while (!probeFs.existsSync(${JSON.stringify(join(fixture.cwd, 'version-release'))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       `,
         ),
       );

@@ -129,6 +129,12 @@ export const splitViewLayoutStyles = css`
     border-color: ${unsafeCSS(colors.accent)};
   }
 
+  .layout-btn.danger:hover {
+    color: ${unsafeCSS(colors.statusFail)};
+    border-color: ${unsafeCSS(colors.statusFail)}66;
+    background: ${unsafeCSS(colors.statusFail)}14;
+  }
+
   .grid {
     flex: 1;
     display: grid;

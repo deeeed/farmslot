@@ -40,15 +40,18 @@ import {
   type WorkGraphActivateParams,
   type WorkGraphAddEdgeParams,
   type WorkGraphAddNodeParams,
+  type WorkGraphAddNodesBatchParams,
   type WorkGraphAttachRunParams,
   type WorkGraphCreateParams,
   type WorkGraphGateResolveParams,
   type WorkGraphPauseParams,
   type WorkGraphRemoveEdgeParams,
   type WorkGraphRemoveNodeParams,
+  type WorkGraphReorderLaneParams,
   type WorkGraphRetryParams,
   type WorkGraphSchedulerTickParams,
   type WorkGraphUpdateNodeParams,
+  type WorkGraphUpsertEdgeParams,
 } from '@farmslot/protocol';
 
 import { analyticsBackfill, analyticsQuery } from '../../methods/analytics.js';
@@ -97,15 +100,18 @@ import {
   workGraphActivate,
   workGraphAddEdge,
   workGraphAddNode,
+  workGraphAddNodesBatch,
   workGraphAttachRun,
   workGraphCreate,
   workGraphGateResolve,
   workGraphPause,
   workGraphRemoveEdge,
   workGraphRemoveNode,
+  workGraphReorderLane,
   workGraphRetry,
   workGraphSchedulerTick,
   workGraphUpdateNode,
+  workGraphUpsertEdge,
 } from '../../methods/work-graph.js';
 
 import { type DomainRouteTable, sourceRpcCaller } from './types.js';
@@ -168,9 +174,13 @@ export const planningRoutes: DomainRouteTable = {
   // Work Graph (workGraph.get and workGraph.list stay directly in route-method.ts)
   [Methods.WORK_GRAPH_CREATE]: (p) => workGraphCreate(p as WorkGraphCreateParams),
   [Methods.WORK_GRAPH_ADD_NODE]: (p) => workGraphAddNode(p as WorkGraphAddNodeParams),
+  [Methods.WORK_GRAPH_ADD_NODES_BATCH]: (p) =>
+    workGraphAddNodesBatch(p as WorkGraphAddNodesBatchParams),
   [Methods.WORK_GRAPH_ADD_EDGE]: (p) => workGraphAddEdge(p as WorkGraphAddEdgeParams),
+  [Methods.WORK_GRAPH_UPSERT_EDGE]: (p) => workGraphUpsertEdge(p as WorkGraphUpsertEdgeParams),
   [Methods.WORK_GRAPH_REMOVE_NODE]: (p) => workGraphRemoveNode(p as WorkGraphRemoveNodeParams),
   [Methods.WORK_GRAPH_REMOVE_EDGE]: (p) => workGraphRemoveEdge(p as WorkGraphRemoveEdgeParams),
+  [Methods.WORK_GRAPH_REORDER_LANE]: (p) => workGraphReorderLane(p as WorkGraphReorderLaneParams),
   [Methods.WORK_GRAPH_UPDATE_NODE]: (p) => workGraphUpdateNode(p as WorkGraphUpdateNodeParams),
   [Methods.WORK_GRAPH_ACTIVATE]: (p) => workGraphActivate(p as WorkGraphActivateParams),
   [Methods.WORK_GRAPH_PAUSE]: (p) => workGraphPause(p as WorkGraphPauseParams),

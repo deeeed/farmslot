@@ -88,15 +88,17 @@ export const Methods = {
   BACKLOG_CLOSE_SHIPPED: 'backlog.closeShipped',
   BACKLOG_REFINE: 'backlog.refine',
   BACKLOG_REFINEMENT_SESSION_GET: 'backlog.refinementSession.get',
-
   // Work Graph
   WORK_GRAPH_CREATE: 'workGraph.create',
   WORK_GRAPH_GET: 'workGraph.get',
   WORK_GRAPH_LIST: 'workGraph.list',
   WORK_GRAPH_ADD_NODE: 'workGraph.addNode',
+  WORK_GRAPH_ADD_NODES_BATCH: 'workGraph.addNodesBatch',
   WORK_GRAPH_ADD_EDGE: 'workGraph.addEdge',
+  WORK_GRAPH_UPSERT_EDGE: 'workGraph.upsertEdge',
   WORK_GRAPH_REMOVE_NODE: 'workGraph.removeNode',
   WORK_GRAPH_REMOVE_EDGE: 'workGraph.removeEdge',
+  WORK_GRAPH_REORDER_LANE: 'workGraph.reorderLane',
   WORK_GRAPH_UPDATE_NODE: 'workGraph.updateNode',
   WORK_GRAPH_ACTIVATE: 'workGraph.activate',
   WORK_GRAPH_PAUSE: 'workGraph.pause',
@@ -104,7 +106,6 @@ export const Methods = {
   WORK_GRAPH_ATTACH_RUN: 'workGraph.attachRun',
   WORK_GRAPH_GATE_RESOLVE: 'workGraph.gateResolve',
   WORK_GRAPH_SCHEDULER_TICK: 'workGraph.schedulerTick',
-
   // Roadmap
   ROADMAP_LIST: 'roadmap.list',
   ROADMAP_GET: 'roadmap.get',
@@ -476,7 +477,6 @@ export const Methods = {
   COPILOT_MEMORY_GET: 'copilot.memory.get',
   COPILOT_MEMORY_SET: 'copilot.memory.set',
   COPILOT_MEMORY_APPEND: 'copilot.memory.append',
-
   // Node Health
   NODE_HEALTH: 'node.health',
   NODE_HEALTH_ALL: 'node.health.all',

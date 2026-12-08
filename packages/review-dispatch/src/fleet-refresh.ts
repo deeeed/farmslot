@@ -540,10 +540,8 @@ export class FleetRefreshViewModel {
 
 /** Both fleet renderers consume only the held bounded inventory summary. */
 export function fleetSlotParkedWork(slot: SlotStatus): string | null {
+  if (slot.enabled === false || slot.lifecycle === 'disabled') return null;
   const count = slot.parkedWork?.count;
-  return count === undefined || count === null
-    ? 'Parked work unknown'
-    : count > 0
-      ? `${count} parked snapshot${count === 1 ? '' : 's'}`
-      : null;
+  if (count === undefined || count === null) return 'Parked work unknown';
+  return count > 0 ? `${count} parked snapshot${count === 1 ? '' : 's'}` : null;
 }

@@ -85,23 +85,29 @@ export function renderDispatchWorkflowControls(ctx: DispatchWorkflowControlsRend
 }
 
 function renderReviewWorkflowControls(ctx: DispatchWorkflowControlsRenderContext) {
+  const showReviewMachinePicker = ctx.reviewMachines.length > 1 || Boolean(ctx.reviewMachine);
   return html`<div class="config-group">
-    <label class="section-label"
-      >Review machine
-      <choice-picker
-        data-testid="dispatch-review-machine"
-        .value=${ctx.reviewMachine}
-        ?disabled=${!ctx.project}
-        @change=${(event: Event) => ctx.setReviewMachine((event.target as HTMLSelectElement).value)}
-      >
-        <option value="">
-          ${ctx.project
-            ? `Automatic · ${ctx.workspaceMachine || 'project default'}`
-            : 'Choose a project first'}
-        </option>
-        ${ctx.reviewMachines.map((machine) => html`<option value=${machine}>${machine}</option>`)}
-      </choice-picker>
-    </label>
+    ${showReviewMachinePicker
+      ? html`<label class="section-label"
+          >Review machine
+          <choice-picker
+            data-testid="dispatch-review-machine"
+            .value=${ctx.reviewMachine}
+            ?disabled=${!ctx.project}
+            @change=${(event: Event) =>
+              ctx.setReviewMachine((event.target as HTMLSelectElement).value)}
+          >
+            <option value="">
+              ${ctx.project
+                ? `Automatic · ${ctx.workspaceMachine || 'project default'}`
+                : 'Choose a project first'}
+            </option>
+            ${ctx.reviewMachines.map(
+              (machine) => html`<option value=${machine}>${machine}</option>`,
+            )}
+          </choice-picker>
+        </label>`
+      : nothing}
     <p class="section-help">Reviews run in a temporary workspace without using an app slot.</p>
     <label
       ><input

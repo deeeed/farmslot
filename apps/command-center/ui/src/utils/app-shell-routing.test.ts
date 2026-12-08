@@ -99,6 +99,7 @@ test('resolveShellHashState bounces onboarding to fleet when already connected',
   });
   assert.equal(connectedOnboarding.route, 'fleet');
   assert.equal(connectedOnboarding.replaceHash, '#fleet');
+  assert.equal(connectedOnboarding.closeCopilotOverlay, undefined);
 
   const disconnectedOnboarding = resolveShellHashState({
     currentHash: '#onboarding',
@@ -109,4 +110,91 @@ test('resolveShellHashState bounces onboarding to fleet when already connected',
   });
   assert.equal(disconnectedOnboarding.route, 'onboarding');
   assert.equal(disconnectedOnboarding.replaceHash, undefined);
+  assert.equal(disconnectedOnboarding.closeCopilotOverlay, true);
+});
+
+test('resolveShellHashState keeps Co-Pilot overlay open across normal farm route navigations', () => {
+  const persistentFarmHashes = [
+    '#fleet',
+    '#runs',
+    '#prs',
+    '#prs?pr=48322',
+    '#plan',
+    '#roadmap',
+    '#backlog',
+    '#work-graphs',
+    '#terminal',
+    '#devices',
+    '#config',
+    '#config/settings?section=quick-asks',
+    '#slot/mm1',
+    '#run/run-123',
+    '#runs/compare?a=r1&b=r2',
+    '#decisions?gate=g-42',
+    '#drops',
+  ];
+
+  for (const currentHash of persistentFarmHashes) {
+    const resolved = resolveShellHashState({
+      currentHash,
+      access: 'farm',
+      connection: 'connected',
+      featureFlags: ALL_ENABLED_FLAGS,
+      defaultRoute: 'fleet',
+    });
+    assert.equal(
+      resolved.closeCopilotOverlay,
+      undefined,
+      `${currentHash} should keep Co-Pilot overlay open`,
+    );
+  }
+});
+
+test('resolveShellHashState closes Co-Pilot overlay on full copilot, dev capture, disabled flag, or non-farm access', () => {
+  const fullCopilot = resolveShellHashState({
+    currentHash: '#copilot',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(fullCopilot.route, 'copilot');
+  assert.equal(fullCopilot.closeCopilotOverlay, true);
+
+  const devCapture = resolveShellHashState({
+    currentHash: '#dev/slot?capture=1',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(devCapture.devCaptureMode, true);
+  assert.equal(devCapture.closeCopilotOverlay, true);
+
+  const flagOffDirect = resolveShellHashState({
+    currentHash: '#runs',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: { ...ALL_ENABLED_FLAGS, copilotOverlay: false },
+    defaultRoute: 'fleet',
+  });
+  assert.equal(flagOffDirect.closeCopilotOverlay, true);
+
+  const flagOffPrefixed = resolveShellHashState({
+    currentHash: '#slot/mm1',
+    access: 'farm',
+    connection: 'connected',
+    featureFlags: { ...ALL_ENABLED_FLAGS, copilotOverlay: false },
+    defaultRoute: 'fleet',
+  });
+  assert.equal(flagOffPrefixed.closeCopilotOverlay, true);
+
+  const noAccess = resolveShellHashState({
+    currentHash: '#fleet',
+    access: 'none',
+    connection: 'disconnected',
+    featureFlags: ALL_ENABLED_FLAGS,
+    defaultRoute: 'fleet',
+  });
+  assert.equal(noAccess.closeCopilotOverlay, true);
 });

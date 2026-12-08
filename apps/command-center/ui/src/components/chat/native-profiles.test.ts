@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 
+import { nothing } from 'lit';
+
 import {
   Methods,
   type NativeProfileInfo,
@@ -49,6 +51,10 @@ const { NativeProfiles } = await import('./native-profiles.js');
 
 /** The private state and methods the test drives. */
 interface Picker {
+  executionNodeId: string;
+  manageable: boolean;
+  showWhenEmpty: boolean;
+  profiles: NativeProfileInfo[];
   selected: string;
   error: string | ResourceQueryError;
   render: InstanceType<typeof NativeProfiles>['render'];
@@ -58,7 +64,7 @@ interface Picker {
 }
 
 // Built from the prototype so no DOM or render cycle is needed.
-function picker() {
+function picker(overrides: Partial<Picker> = {}) {
   const selections: NativeProfileSelection[] = [];
   const view = Object.create(NativeProfiles.prototype) as Picker;
   Object.defineProperty(view, 'isConnected', { value: true });
@@ -71,6 +77,8 @@ function picker() {
     executionNodeId: 'mini',
     runner: 'claude',
     runnerOnly: false,
+    manageable: false,
+    showWhenEmpty: false,
     profiles: [],
     selected: '',
     selectedContextId: '',
@@ -78,12 +86,13 @@ function picker() {
     directory: '',
     revision: 0,
     listCurrent: false,
+    ...overrides,
   });
   return { view, selections };
 }
 
 test('the node default account is ready while the profile list is loading or failing', async () => {
-  const { view, selections } = picker();
+  const { view, selections } = picker({ manageable: true });
   await view.refresh();
   listChanged!({ status: 'loading' });
   assert.deepEqual(selections.at(-1), { profile: undefined, ready: true, executionNodeId: 'mini' });
@@ -226,4 +235,56 @@ test('profile status renders the refresh, blocked reason, and successful read', 
   });
   assert.doesNotMatch(JSON.stringify(view.render()), /claude auth login/);
   assert.equal(selections.at(-1)?.ready, false);
+});
+
+test('progressive disclosure hides empty non-manageable picker while preserving readiness, and gates Add/Remove behind manageable', async () => {
+  const { view, selections } = picker();
+  await view.refresh();
+  listChanged!({ status: 'ready', data: { profiles: [] } });
+  // Readiness fires immediately even though the picker renders nothing.
+  assert.deepEqual(selections.at(-1), { profile: undefined, ready: true, executionNodeId: 'mini' });
+  assert.equal(view.render(), nothing);
+
+  // A list read error while on the default account still keeps the empty non-manageable picker hidden.
+  listChanged!({
+    status: 'error',
+    error: { code: 'unavailable', message: 'Native observation source unavailable' },
+  });
+  assert.equal(selections.at(-1)?.ready, true);
+  assert.equal(view.render(), nothing);
+
+  // Settings opt-in (`showWhenEmpty`) reveals the picker without Add/Remove forms or empty read-feedback.
+  listChanged!({ status: 'ready', data: { profiles: [] } });
+  view.showWhenEmpty = true;
+  const optInMarkup = JSON.stringify(view.render());
+  assert.match(optInMarkup, /Account profile/);
+  assert.match(optInMarkup, /Manage profiles in Config/);
+  assert.match(optInMarkup, /#config\/mini/);
+  assert.doesNotMatch(optInMarkup, /Add another account/);
+  assert.doesNotMatch(optInMarkup, /native-profile-remove/);
+  assert.doesNotMatch(optInMarkup, /read-feedback/);
+
+  // Unknown/local node links to #config root.
+  view.executionNodeId = 'local';
+  assert.match(JSON.stringify(view.render()), /"#config"/);
+  view.executionNodeId = 'mini';
+
+  // Auto-reveals when a named profile exists even with showWhenEmpty = false.
+  view.showWhenEmpty = false;
+  listChanged!({ status: 'ready', data: { profiles: [work] } });
+  const autoRevealMarkup = JSON.stringify(view.render());
+  assert.match(autoRevealMarkup, /Account profile/);
+  assert.match(autoRevealMarkup, /Manage profiles in Config/);
+  assert.doesNotMatch(autoRevealMarkup, /Add another account/);
+  assert.doesNotMatch(autoRevealMarkup, /native-profile-remove/);
+  assert.doesNotMatch(autoRevealMarkup, /read-feedback/);
+
+  // Manageable mode shows Add form and Remove button (when a profile is selected), without the Config link.
+  view.manageable = true;
+  view.selected = work.id;
+  const manageableMarkup = JSON.stringify(view.render());
+  assert.match(manageableMarkup, /Add another account/);
+  assert.match(manageableMarkup, /native-profile-remove/);
+  assert.doesNotMatch(manageableMarkup, /Manage profiles in Config/);
+  assert.doesNotMatch(manageableMarkup, /read-feedback/);
 });

@@ -29,6 +29,7 @@ import {
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
+import './config-native-profiles-section.js';
 import './dispatch-preferences-section.js';
 import './farm-integration-maturity.js';
 import './llm-config.js';
@@ -885,6 +886,10 @@ export class ConfigPanel extends LitElement {
             </div>
           `,
         )}
+        <config-native-profiles-section
+          .machine=${machine}
+          .fleetSlots=${this._fleetSlots}
+        ></config-native-profiles-section>
       </div>
     `;
   }

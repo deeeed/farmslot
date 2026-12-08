@@ -447,6 +447,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.activate`                    | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Activate gateway method.                    |
 | `workGraph.addEdge`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddEdge gateway method.                     |
 | `workGraph.addNode`                     | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNode gateway method.                     |
+| `workGraph.addNodesBatch`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AddNodesBatch gateway method.               |
 | `workGraph.attachRun`                   | workGraph        | bounded-write | —                                  | —                                  | WorkGraph AttachRun gateway method.                   |
 | `workGraph.create`                      | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Create gateway method.                      |
 | `workGraph.gateResolve`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph GateResolve gateway method.                 |
@@ -455,9 +456,11 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `workGraph.pause`                       | workGraph        | lifecycle     | —                                  | —                                  | WorkGraph Pause gateway method.                       |
 | `workGraph.removeEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveEdge gateway method.                  |
 | `workGraph.removeNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph RemoveNode gateway method.                  |
+| `workGraph.reorderLane`                 | workGraph        | bounded-write | —                                  | —                                  | WorkGraph ReorderLane gateway method.                 |
 | `workGraph.retry`                       | workGraph        | bounded-write | —                                  | —                                  | WorkGraph Retry gateway method.                       |
 | `workGraph.schedulerTick`               | workGraph        | bounded-write | —                                  | —                                  | WorkGraph SchedulerTick gateway method.               |
 | `workGraph.updateNode`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpdateNode gateway method.                  |
+| `workGraph.upsertEdge`                  | workGraph        | bounded-write | —                                  | —                                  | WorkGraph UpsertEdge gateway method.                  |
 | `worker.session.history.get`            | worker           | read-only     | —                                  | —                                  | Worker Session History Get gateway method.            |
 | `worker.session.history.subscribe`      | worker           | bounded-write | —                                  | —                                  | Worker Session History Subscribe gateway method.      |
 | `worker.session.history.unsubscribe`    | worker           | bounded-write | —                                  | —                                  | Worker Session History Unsubscribe gateway method.    |

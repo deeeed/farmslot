@@ -14,6 +14,7 @@ import {
 } from '@farmslot/protocol';
 
 import { loadPoolConfigs } from '../fleet/state.js';
+import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 type EventEmitter = (event: string, payload: unknown) => void;
 
@@ -98,11 +99,14 @@ export async function metroSubscribe(
   }
 
   // Watch for changes
-  const watcher = watch(logPath, {
-    persistent: false,
-    ignoreInitial: true,
-    awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
-  });
+  const watcher = watch(
+    logPath,
+    gatewayChokidarOptions({
+      persistent: false,
+      ignoreInitial: true,
+      awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 50 },
+    }),
+  );
 
   watcher.on('change', async () => {
     try {

@@ -120,6 +120,7 @@ export abstract class NativeSessionViewState extends LitElement {
   @state() creating = false;
   @state() profile?: NativeProfileInfo;
   @state() profileReady = true;
+  @state() showAccountProfiles = false;
   profileNodeId = 'local';
   executionPicker = new ReviewDispatchViewModel({ context: { allowedActions: ['chat'] } });
   @state() mode: 'default' | 'plan' = 'default';
