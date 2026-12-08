@@ -102,13 +102,7 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
     )
       return;
     view._liveEntries = retainOpenedChildren(view._liveEntries, fsResult.entries);
-    view._liveGitData = {
-      branch: gitResult.branch,
-      headSha: gitResult.headSha,
-      ahead: gitResult.ahead,
-      behind: gitResult.behind,
-      changes: gitResult.changes,
-    };
+    view._liveGitData = { ...gitResult };
   } catch (err) {
     if (err instanceof WorkspaceReadCancelledError || !isCurrentLiveResult(view, epoch, version))
       return;
@@ -142,10 +136,12 @@ export async function initSlotViewLive(view: SlotView, epoch: number) {
   // Auto-pin task folder if slot is working and has a taskFile
   view._autoPinTaskFolder();
 
-  // Resolve the PR base before loading changed files. Falling back to a stale
-  // local `main` can inflate the source tree far beyond GitHub's PR diff.
-  await view._detectPR();
-  view._loadBranchDiff();
+  if ((view._git ?? view._liveGitData)?.repository !== false) {
+    // Resolve the PR base before loading changed files. Falling back to a stale
+    // local `main` can inflate the source tree far beyond GitHub's PR diff.
+    await view._detectPR();
+    view._loadBranchDiff();
+  }
 
   // Load pinned folder entries if set
   if (view._pinnedFolder) view._loadPinnedEntries();

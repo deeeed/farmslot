@@ -31,6 +31,7 @@ import {
 } from './slot-view-url-state.js';
 import {
   renderSlotFilesSkeleton,
+  renderSlotViewSidebarSourceEmpty,
   renderSlotViewSidebarWorkspaceAbsence,
 } from './slot-view-workspace-absence.js';
 
@@ -110,16 +111,7 @@ export function renderSlotViewSidebarFiles(view: SlotView) {
 
 export function renderSlotViewSidebarSource(view: SlotView) {
   const git = view._git;
-  if (!git) {
-    return (
-      renderSlotViewSidebarWorkspaceAbsence(view, Methods.GIT_STATUS) ??
-      html`<div
-        style="padding: ${spacing.lg}; color: ${colors.textMuted}; font-size: ${fonts.sizeSm}"
-      >
-        No git data
-      </div>`
-    );
-  }
+  if (!git || git.repository === false) return renderSlotViewSidebarSourceEmpty(view, git);
   return html`<git-changes
     .actionsDisabled=${view._isLive && !view._workspaceReads.ready}
     .changes=${git.changes}

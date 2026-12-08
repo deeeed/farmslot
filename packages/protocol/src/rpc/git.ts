@@ -166,6 +166,8 @@ export interface GitStatusResult {
   ahead: number;
   behind: number;
   changes: GitChange[];
+  /** `false` when the workspace directory is not inside a git work tree; omitted or `true` for git repos. */
+  repository?: boolean;
 }
 
 export interface GitDiffResult {

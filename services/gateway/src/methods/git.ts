@@ -1,7 +1,6 @@
 // methods/git.ts — git.status, git.diff, git.log, git.show, git.files, git.stage, git.unstage, git.discard
 import { GIT_DIFF_COMMAND, gitDiffArgs } from '@farmslot/agent-runtime/scripts/git-diff.cjs';
 import {
-  type BranchDiffStatus,
   classifyDiffFile,
   type CommandOutput,
   compileTestFileMatcher,
@@ -28,7 +27,6 @@ import {
   resolveTestFilePatterns,
 } from '@farmslot/protocol';
 
-import { withFarmGitArgv } from '../core/farm-git.js';
 import {
   execArgvOnSlot,
   getProjectFieldRaw,
@@ -43,10 +41,19 @@ import { workspaceReviewGit } from '../review-workspaces/git.js';
 import { loadProjectVarsOrNull } from '../run-engine/project-vars.js';
 import { getRunWithArchived } from '../runs/store.js';
 
+import {
+  execFarmGitArgvOnSlot,
+  GIT_C_LOCALE_ENV,
+  GitCommandError,
+  isNotGitRepositoryError,
+  nonGitBranchDiffResult,
+  nonGitStatusResult,
+  numstatNewPath,
+  parseBranchDiffFiles,
+} from './git-repository.js';
 import { type GitShowPageInput, HOST_GIT_SHOW } from './git-show.js';
 
-const execFarmGitArgvOnSlot: typeof execArgvOnSlot = (vars, argv, options) =>
-  execArgvOnSlot(vars, withFarmGitArgv(argv), options);
+export { numstatNewPath };
 
 async function resolveRepoPath(slotId: string): Promise<string> {
   const pools = await loadPoolConfigs();
@@ -77,7 +84,7 @@ export interface GitExecDeps {
 export async function gitExec(
   slotId: string,
   args: string[],
-  opts?: { maxBuffer?: number },
+  opts?: { maxBuffer?: number; env?: Record<string, string> },
   deps: GitExecDeps = {},
 ): Promise<CommandOutput> {
   if (deps.runCommand) return deps.runCommand(args);
@@ -95,10 +102,15 @@ export async function gitExec(
     {
       cwd: repoPath,
       maxBuffer: opts?.maxBuffer ?? 1024 * 1024,
+      ...(opts?.env ? { env: opts.env } : {}),
     },
   );
   if (result.exitCode !== 0) {
-    throw new Error(result.stderr.trim() || `git exited with code ${result.exitCode}`);
+    throw new GitCommandError(
+      result.stderr.trim() || `git exited with code ${result.exitCode}`,
+      result.exitCode,
+      result.stderr,
+    );
   }
   return { stdout: result.stdout, stderr: result.stderr };
 }
@@ -166,7 +178,7 @@ export async function refreshRemoteBaseRef(
     gitExec(
       slotId,
       ['fetch', '--no-tags', 'origin', `refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      undefined,
+      { env: GIT_C_LOCALE_ENV },
       deps,
     ).then(() => undefined);
   if (Object.keys(deps).length > 0) {
@@ -243,12 +255,18 @@ export async function gitStatus(
 ): Promise<GitStatusResult> {
   // A successful status establishes that this is a readable repository. HEAD
   // may still be absent before its first commit, which is a valid workspace.
-  const porcelainResult = await gitExec(
-    params.slotId,
-    ['status', '--porcelain=v1'],
-    undefined,
-    deps,
-  );
+  let porcelainResult: CommandOutput;
+  try {
+    porcelainResult = await gitExec(
+      params.slotId,
+      ['status', '--porcelain=v1'],
+      { env: GIT_C_LOCALE_ENV },
+      deps,
+    );
+  } catch (error) {
+    if (isNotGitRepositoryError(error)) return nonGitStatusResult();
+    throw error;
+  }
   const [branchResult, headResult, aheadBehindResult] = await Promise.all([
     gitExec(params.slotId, ['branch', '--show-current'], undefined, deps),
     gitExec(params.slotId, ['rev-parse', '--verify', 'HEAD'], undefined, deps).catch(() => ({
@@ -294,7 +312,7 @@ async function resolveRemoteBaseRef(
     return base;
   }
   if (base.startsWith('refs/')) {
-    await gitExec(slotId, ['rev-parse', '--verify', base], undefined, deps);
+    await gitExec(slotId, ['rev-parse', '--verify', base], { env: GIT_C_LOCALE_ENV }, deps);
     return base;
   }
   const remoteRef = base.startsWith('origin/') ? base : `origin/${base}`;
@@ -307,12 +325,13 @@ async function resolveRemoteBaseRef(
     await refreshRemoteBaseRef(slotId, remoteRef, deps).catch(() => undefined);
   }
   try {
-    await gitExec(slotId, ['rev-parse', '--verify', remoteRef], undefined, deps);
+    await gitExec(slotId, ['rev-parse', '--verify', remoteRef], { env: GIT_C_LOCALE_ENV }, deps);
     return remoteRef;
-  } catch {
+  } catch (error) {
+    if (isNotGitRepositoryError(error)) throw error;
     // Offline/local-only worktrees may have no remote-tracking ref yet. The
     // named local branch is a safe read-only fallback for a per-file diff.
-    await gitExec(slotId, ['rev-parse', '--verify', branch], undefined, deps);
+    await gitExec(slotId, ['rev-parse', '--verify', branch], { env: GIT_C_LOCALE_ENV }, deps);
     return branch;
   }
 }
@@ -324,9 +343,15 @@ async function ensureReviewCommitAvailable(
 ): Promise<CommandOutput> {
   const commitRef = `${commit}^{commit}`;
   try {
-    return await gitExec(slotId, ['rev-parse', '--verify', commitRef], undefined, deps);
+    return await gitExec(
+      slotId,
+      ['rev-parse', '--verify', commitRef],
+      { env: GIT_C_LOCALE_ENV },
+      deps,
+    );
   } catch (verificationError) {
-    if (!/^[0-9a-f]{40}$/i.test(commit)) throw verificationError;
+    if (isNotGitRepositoryError(verificationError) || !/^[0-9a-f]{40}$/i.test(commit))
+      throw verificationError;
   }
 
   try {
@@ -682,10 +707,23 @@ export async function gitShowBatch(
   return finish(JSON.parse(result.stdout));
 }
 
-export async function gitFiles(params: GitFilesParams): Promise<GitFilesResult> {
-  const { stdout } = await gitExec(params.slotId, ['ls-files'], { maxBuffer: 10 * 1024 * 1024 });
-  const files = stdout.trim().split('\n').filter(Boolean);
-  return { files };
+export async function gitFiles(
+  params: GitFilesParams,
+  deps: GitExecDeps = {},
+): Promise<GitFilesResult> {
+  try {
+    const { stdout } = await gitExec(
+      params.slotId,
+      ['ls-files'],
+      { maxBuffer: 10 * 1024 * 1024, env: GIT_C_LOCALE_ENV },
+      deps,
+    );
+    const files = stdout.trim().split('\n').filter(Boolean);
+    return { files };
+  } catch (error) {
+    if (isNotGitRepositoryError(error)) return { files: [] };
+    throw error;
+  }
 }
 
 export async function gitStage(params: GitStageParams): Promise<OkResult> {
@@ -701,28 +739,6 @@ export async function gitUnstage(params: GitUnstageParams): Promise<OkResult> {
 export async function gitDiscard(params: GitDiscardParams): Promise<OkResult> {
   await gitExec(params.slotId, ['checkout', '--', params.path]);
   return { ok: true };
-}
-
-/**
- * Normalize a `--numstat` rename path ("old => new" or "pre/{old => new}/post")
- * to the new path. Git quotes pathological names (tabs, braces) in C-style
- * quoting, which never matches these patterns — such rows pass through raw,
- * matching the pre-rename behavior.
- */
-export function numstatNewPath(raw: string): string {
-  const braced = raw.match(/^(.*)\{(.*) => (.*)\}(.*)$/);
-  if (braced) return `${braced[1]}${braced[3]}${braced[4]}`;
-  const plain = raw.match(/^(.*) => (.*)$/);
-  if (plain) return plain[2];
-  return raw;
-}
-
-const VALID_BRANCH_DIFF_STATUSES: BranchDiffStatus[] = ['M', 'A', 'D', 'R'];
-
-function toBranchDiffStatus(char: string): BranchDiffStatus {
-  return VALID_BRANCH_DIFF_STATUSES.includes(char as BranchDiffStatus)
-    ? (char as BranchDiffStatus)
-    : 'M';
 }
 
 export async function gitBranchDiff(
@@ -741,9 +757,15 @@ export async function gitBranchDiff(
     throw new Error('An exact review head requires a base ref');
   }
   const base = params.base || 'main';
-  const baseRef = await resolveRemoteBaseRef(params.slotId, base, deps, {
-    refresh: !params.head && !isWorkspaceObservedRead(),
-  });
+  let baseRef: string;
+  try {
+    baseRef = await resolveRemoteBaseRef(params.slotId, base, deps, {
+      refresh: !params.head && !isWorkspaceObservedRead(),
+    });
+  } catch (error) {
+    if (isNotGitRepositoryError(error)) return nonGitBranchDiffResult(base);
+    throw error;
+  }
 
   if (params.head && params.target === 'worktree') {
     throw new Error('An exact review head cannot be combined with a worktree diff');
@@ -798,84 +820,13 @@ export async function gitBranchDiff(
       : Promise.resolve({ stdout: '', stderr: '' }),
   ]);
 
-  // Parse --numstat: "additions\tdeletions\tpath". Rename rows format the
-  // path as "old => new" or "prefix/{old => new}/suffix" — normalize to the
-  // new path so the --name-status lookup (which uses newPath) finds counts.
-  const statMap = new Map<string, { additions: number; deletions: number }>();
-  for (const line of numstatResult.stdout.split('\n')) {
-    if (!line) continue;
-    const parts = line.split('\t');
-    if (parts.length >= 3) {
-      const add = parseInt(parts[0], 10) || 0;
-      const del = parseInt(parts[1], 10) || 0;
-      const path = numstatNewPath(parts.slice(2).join('\t'));
-      statMap.set(path, { additions: add, deletions: del });
-    }
-  }
-
-  // Parse --name-status: "STATUS\tpath" or "R###\toldpath\tnewpath"
-  const files: GitBranchDiffResult['files'] = [];
-  let totalAdditions = 0;
-  let totalDeletions = 0;
-
-  for (const line of nameStatusResult.stdout.split('\n')) {
-    if (!line) continue;
-    const parts = line.split('\t');
-    const statusStr = parts[0];
-    const statusChar = statusStr[0]; // R100 → R
-
-    if (statusChar === 'R' && parts.length >= 3) {
-      const oldPath = parts[1];
-      const newPath = parts[2];
-      const stats = statMap.get(newPath) ?? { additions: 0, deletions: 0 };
-      totalAdditions += stats.additions;
-      totalDeletions += stats.deletions;
-      files.push({
-        path: newPath,
-        status: 'R',
-        oldPath,
-        additions: stats.additions,
-        deletions: stats.deletions,
-      });
-    } else if (parts.length >= 2) {
-      const path = parts[1];
-      const stats = statMap.get(path) ?? { additions: 0, deletions: 0 };
-      totalAdditions += stats.additions;
-      totalDeletions += stats.deletions;
-      files.push({
-        path,
-        status: toBranchDiffStatus(statusChar),
-        additions: stats.additions,
-        deletions: stats.deletions,
-      });
-    }
-  }
-
-  // Untracked files are invisible to `git diff` but are part of "every change
-  // vs base" in worktree mode. Counts stay 0 — reading each file to count
-  // lines is not worth the exec fan-out.
-  const seen = new Set(files.map((f) => f.path));
-  for (const path of untrackedResult.stdout.split('\n')) {
-    if (!path || seen.has(path)) continue;
-    files.push({ path, status: 'A', additions: 0, deletions: 0 });
-  }
-
-  if (worktree) {
-    const committedPaths = new Set<string>();
-    for (const line of committedResult.stdout.split('\n')) {
-      if (!line) continue;
-      const parts = line.split('\t');
-      // "STATUS\tpath" or "R###\told\tnew" — the new path is the identity.
-      if (parts.length >= 2) committedPaths.add(parts[parts.length - 1]);
-    }
-    for (const file of files) {
-      // A worktree rename lists the file under its new path while the
-      // committed set may know it by the old one — either match counts.
-      file.committed =
-        committedPaths.has(file.path) ||
-        (file.oldPath !== undefined && committedPaths.has(file.oldPath));
-    }
-  }
+  const { files, totalAdditions, totalDeletions } = parseBranchDiffFiles({
+    nameStatusStdout: nameStatusResult.stdout,
+    numstatStdout: numstatResult.stdout,
+    untrackedStdout: untrackedResult.stdout,
+    committedStdout: committedResult.stdout,
+    worktree,
+  });
 
   const testFilePatterns = [...(await diffViewTestPatterns(params, deps))];
   const isTestFile = compileTestFileMatcher(testFilePatterns);
