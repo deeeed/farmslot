@@ -300,21 +300,36 @@ test('machine-group list view surfaces New session on ready slots and Manual act
   assert.match(rendered, /slot-release-manual/);
 });
 
-test('slot-manual-session-modal falls back cleanly when the slot runner is outside the picker catalog', async () => {
+test('slot-manual-session-modal mounts unified-session-launcher and falls back cleanly for unknown runners', async () => {
   const { SlotManualSessionModal } = await import('./slot-manual-session-modal.js');
+  const { UnifiedSessionLauncher } = await import('../shared/unified-session-launcher.js');
   class TestModal extends SlotManualSessionModal {
     sync(): void {
       this.willUpdate();
     }
   }
-  const modal = new TestModal();
-  modal.launchSlot = idleSlot({
+  class TestLauncher extends UnifiedSessionLauncher {
+    sync(): void {
+      this.willUpdate();
+    }
+  }
+  const slot = idleSlot({
     slot: 'runner-a-scripted',
     runner: 'scripted',
     model: 'scripted-v1',
   });
+  const modal = new TestModal();
+  modal.launchSlot = slot;
   modal.sync();
   const rendered = litText(modal.render()).replace(/\s+/g, ' ');
   assert.match(rendered, /New session on runner-a-scripted/);
-  assert.match(rendered, /review-dispatch-picker/);
+  assert.match(rendered, /unified-session-launcher/);
+
+  const launcher = new TestLauncher();
+  launcher.target = { kind: 'slot', slot };
+  launcher.sync();
+  const launcherRendered = litText(launcher.render()).replace(/\s+/g, ' ');
+  assert.match(launcherRendered, /Freeform Chat/);
+  assert.match(launcherRendered, /Run Flow/);
+  assert.match(launcherRendered, /review-dispatch-picker/);
 });
