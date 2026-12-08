@@ -683,9 +683,12 @@ CI fails when a registry method is missing from the matrix or this file is stale
 | `workGraph.get`           | typed-command | `farmslot graph show`         |     |                                                                                                |
 | `workGraph.list`          | typed-command | `farmslot graph list`         |     |                                                                                                |
 | `workGraph.addNode`       | typed-command | `farmslot graph add-node`     |     |                                                                                                |
+| `workGraph.addNodesBatch` | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `workGraph.addEdge`       | typed-command | `farmslot graph add-edge`     |     |                                                                                                |
+| `workGraph.upsertEdge`    | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `workGraph.removeNode`    | typed-command | `farmslot graph remove-node`  |     |                                                                                                |
 | `workGraph.removeEdge`    | typed-command | `farmslot graph remove-edge`  |     |                                                                                                |
+| `workGraph.reorderLane`   | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `workGraph.updateNode`    | rpc-only      |                               |     | Interim: no dedicated typed subcommand yet; use `farmslot rpc <method> [json]` until promoted. |
 | `workGraph.activate`      | typed-command | `farmslot graph activate`     |     |                                                                                                |
 | `workGraph.pause`         | typed-command | `farmslot graph pause`        |     |                                                                                                |

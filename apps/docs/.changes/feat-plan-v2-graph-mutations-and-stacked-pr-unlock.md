@@ -1,0 +1,1 @@
+- Document `workGraph.upsertEdge`, `workGraph.reorderLane`, and `workGraph.addNodesBatch` in the generated gateway API reference.
