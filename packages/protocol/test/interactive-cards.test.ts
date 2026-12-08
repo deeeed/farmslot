@@ -1744,3 +1744,105 @@ test('validates visual cards, clamps height, defaults annotatable, and enforces 
     null,
   );
 });
+
+test('dispatch card parses optional transport, executionTemplateId, and qaProfileId while remaining backward-compatible', () => {
+  const nativeQa = validateInteractiveCard({
+    version: 1,
+    kind: 'dispatch',
+    title: 'Run daily QA',
+    project: 'demo-app',
+    task: 'QA-42',
+    flow: 'qa',
+    transport: 'native',
+    executionTemplateId: 'validation/daily-qa',
+    qaProfileId: 'daily',
+    runner: 'codex',
+    model: 'gpt-5.4',
+    allowDirectDispatch: true,
+  });
+  assert.ok(nativeQa && nativeQa.kind === 'dispatch');
+  assert.equal(nativeQa.transport, 'native');
+  assert.equal(nativeQa.executionTemplateId, 'validation/daily-qa');
+  assert.equal(nativeQa.qaProfileId, 'daily');
+
+  const tmuxCard = validateInteractiveCard({
+    kind: 'dispatch',
+    title: 'Fix bug on tmux',
+    project: 'demo-app',
+    task: 'BUG-7',
+    flow: 'fix-bug',
+    transport: 'tmux',
+  });
+  assert.ok(tmuxCard && tmuxCard.kind === 'dispatch');
+  assert.equal(tmuxCard.transport, 'tmux');
+  assert.equal(tmuxCard.executionTemplateId, undefined);
+  assert.equal(tmuxCard.qaProfileId, undefined);
+
+  // Omitting new optional fields stays 100% valid.
+  const legacyCard = validateInteractiveCard({
+    kind: 'dispatch',
+    title: 'Legacy dispatch',
+    project: 'demo-app',
+    task: 'BUG-8',
+  });
+  assert.ok(legacyCard && legacyCard.kind === 'dispatch');
+  assert.equal('transport' in legacyCard, false);
+  assert.equal('executionTemplateId' in legacyCard, false);
+  assert.equal('qaProfileId' in legacyCard, false);
+
+  // Invalid transport or oversized/wrong-type template & QA profile ids are rejected.
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'dispatch',
+      title: 'Bad transport',
+      transport: 'ssh',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'dispatch',
+      title: 'Empty transport',
+      transport: '   ',
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'dispatch',
+      title: 'Numeric transport',
+      transport: 42,
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'dispatch',
+      title: 'Oversized template',
+      executionTemplateId: 'x'.repeat(161),
+    }),
+    null,
+  );
+  assert.equal(
+    validateInteractiveCard({
+      kind: 'dispatch',
+      title: 'Invalid QA profile type',
+      qaProfileId: 123,
+    }),
+    null,
+  );
+
+  // formatDispatchCardReply includes transport/template/QA profile when present.
+  const reply = formatDispatchCardReply(nativeQa, {
+    project: 'demo-app',
+    task: 'QA-42',
+    flow: 'qa',
+    transport: 'native',
+    executionTemplateId: 'validation/daily-qa',
+    qaProfileId: 'daily',
+    runner: 'codex',
+  });
+  assert.match(reply, /- Transport: native/);
+  assert.match(reply, /- Template: validation\/daily-qa/);
+  assert.match(reply, /- QA profile: daily/);
+});

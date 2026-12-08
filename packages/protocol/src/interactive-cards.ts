@@ -1,4 +1,8 @@
+import type { WorkerTransport } from './contracts/agents.js';
 import { isRunEvidenceVideoArtifact } from './runs/artifact-media.js';
+import { formatDispatchCardReply, parseDispatchCardPayload } from './interactive-cards-dispatch.js';
+
+export { formatDispatchCardReply };
 
 export const INTERACTIVE_CARD_FENCE_TAG = 'farmslot-card';
 export const INTERACTIVE_CARD_VERSION = 1 as const;
@@ -21,7 +25,6 @@ const MAX_OPTION_LABEL_CHARS = 160;
 const MAX_OPTION_DESCRIPTION_CHARS = 400;
 const MAX_BADGE_CHARS = 40;
 const MAX_FIELD_CHARS = 160;
-const MAX_TASK_CHARS = 500;
 const MAX_LINKS = 6;
 const MAX_DEVICE_PANES = 8;
 const MAX_MEDIA_ITEMS = 12;
@@ -77,18 +80,6 @@ const CHOICE_OPTION_KEYS: ReadonlySet<string> = new Set([
   'description',
   'badge',
   'recommended',
-]);
-const DISPATCH_CARD_KEYS: ReadonlySet<string> = new Set([
-  ...ENVELOPE_KEYS,
-  'project',
-  'task',
-  'flow',
-  'machine',
-  'slot',
-  'runner',
-  'model',
-  'effort',
-  'allowDirectDispatch',
 ]);
 const NAVIGATE_CARD_KEYS: ReadonlySet<string> = new Set(ENVELOPE_KEYS);
 const MEDIA_CARD_KEYS: ReadonlySet<string> = new Set([...ENVELOPE_KEYS, 'items', 'openTarget']);
@@ -232,6 +223,9 @@ export interface InteractiveDispatchCard extends InteractiveCardEnvelope {
   runner?: string;
   model?: string;
   effort?: string;
+  transport?: WorkerTransport;
+  executionTemplateId?: string;
+  qaProfileId?: string;
   allowDirectDispatch?: boolean;
 }
 
@@ -383,6 +377,9 @@ export interface InteractiveDispatchSelection {
   runner?: string;
   model?: string;
   effort?: string;
+  transport?: WorkerTransport;
+  executionTemplateId?: string;
+  qaProfileId?: string;
   note?: string;
 }
 
@@ -536,46 +533,7 @@ const CHOICE_CARD_KIND: InteractiveCardKindSpec<InteractiveChoiceCard> = {
 const DISPATCH_CARD_KIND: InteractiveCardKindSpec<InteractiveDispatchCard> = {
   kind: 'dispatch',
   parse(raw, envelope) {
-    if (!hasOnlyKeys(raw, DISPATCH_CARD_KEYS)) return null;
-    const project = readOptionalString(raw, 'project', MAX_FIELD_CHARS);
-    const task = readOptionalString(raw, 'task', MAX_TASK_CHARS);
-    const flow = readOptionalString(raw, 'flow', MAX_FIELD_CHARS);
-    const machine = readOptionalString(raw, 'machine', MAX_FIELD_CHARS);
-    const slot = readOptionalString(raw, 'slot', MAX_FIELD_CHARS);
-    const runner = readOptionalString(raw, 'runner', MAX_FIELD_CHARS);
-    const model = readOptionalString(raw, 'model', MAX_FIELD_CHARS);
-    const effort = readOptionalString(raw, 'effort', MAX_FIELD_CHARS);
-    const allowDirectDispatch = readOptionalBoolean(raw, 'allowDirectDispatch');
-
-    if (
-      !project.ok ||
-      !task.ok ||
-      !flow.ok ||
-      !machine.ok ||
-      !slot.ok ||
-      !runner.ok ||
-      !model.ok ||
-      !effort.ok ||
-      !allowDirectDispatch.ok
-    ) {
-      return null;
-    }
-
-    return {
-      ...envelope,
-      kind: 'dispatch',
-      ...(project.value !== undefined ? { project: project.value } : {}),
-      ...(task.value !== undefined ? { task: task.value } : {}),
-      ...(flow.value !== undefined ? { flow: flow.value } : {}),
-      ...(machine.value !== undefined ? { machine: machine.value } : {}),
-      ...(slot.value !== undefined ? { slot: slot.value } : {}),
-      ...(runner.value !== undefined ? { runner: runner.value } : {}),
-      ...(model.value !== undefined ? { model: model.value } : {}),
-      ...(effort.value !== undefined ? { effort: effort.value } : {}),
-      ...(allowDirectDispatch.value !== undefined
-        ? { allowDirectDispatch: allowDirectDispatch.value }
-        : {}),
-    };
+    return parseDispatchCardPayload(raw, envelope);
   },
 };
 
@@ -1727,33 +1685,6 @@ export function formatChoiceCardReply(
     lines.push(`- ${question.prompt}: ${selected.join(', ')}`);
   }
   return lines.join('\n');
-}
-
-/** Format an operator's dispatch-card confirmation as a concise reply for the native session. */
-export function formatDispatchCardReply(
-  card: InteractiveDispatchCard,
-  selection: InteractiveDispatchSelection,
-): string {
-  const fields: Array<[string, string | undefined]> = [
-    ['Project', selection.project],
-    ['Task', selection.task],
-    ['Flow', selection.flow],
-    ['Runner', selection.runner],
-    ['Model', selection.model],
-    ['Effort', selection.effort],
-    ['Machine', selection.machine],
-    ['Slot', selection.slot],
-    ['Note', selection.note],
-  ];
-  const lines = fields
-    .map(([label, value]) => [label, value?.trim()] as const)
-    .filter((entry): entry is readonly [string, string] => Boolean(entry[1]))
-    .map(([label, value]) => `- ${label}: ${value}`);
-
-  if (lines.length === 0) {
-    return `Dispatch settings — ${card.title}: Confirmed defaults`;
-  }
-  return [`Dispatch settings — ${card.title}`, ...lines].join('\n');
 }
 
 /** Format an operator's review-gate action choice as a structured reply (never silently merges/publishes). */
