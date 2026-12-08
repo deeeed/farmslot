@@ -327,13 +327,11 @@ test('scripts/dev.sh rebuilds only buildable packages/* library deps and skips s
 });
 
 test('scripts/dev.sh rechecks GATEWAY_PORT after dist refresh before exec yarn dev', async (t) => {
-  const f = workspaceFixture(t);
-  const port = await allocateFreePort();
-  const pidFile = path.join(f.root, 'claimer.pid');
-  const readyFile = path.join(f.root, 'claimer.ready');
-
+  let pidFile = null;
+  // Register before workspaceFixture(t): node:test runs t.after hooks in FIFO order,
+  // so terminate the claimer before workspaceFixture removes pidFile.
   t.after(() => {
-    if (existsSync(pidFile)) {
+    if (pidFile && existsSync(pidFile)) {
       const pid = Number(readFileSync(pidFile, 'utf8').trim());
       if (Number.isInteger(pid) && pid > 0) {
         try {
@@ -344,6 +342,11 @@ test('scripts/dev.sh rechecks GATEWAY_PORT after dist refresh before exec yarn d
       }
     }
   });
+
+  const f = workspaceFixture(t);
+  const port = await allocateFreePort();
+  pidFile = path.join(f.root, 'claimer.pid');
+  const readyFile = path.join(f.root, 'claimer.ready');
 
   writeFileSync(
     path.join(f.root, '.env.ports'),
@@ -358,12 +361,29 @@ test('scripts/dev.sh rechecks GATEWAY_PORT after dist refresh before exec yarn d
     [
       "import fs from 'node:fs';",
       "import { createServer } from 'node:net';",
-      `const server = createServer();`,
+      `const parentPid = ${process.pid};`,
+      'const server = createServer();',
+      'let watchdog;',
+      'let failsafe;',
+      'const shutdown = () => {',
+      '  clearInterval(watchdog);',
+      '  clearTimeout(failsafe);',
+      '  server.close();',
+      '  process.exit(0);',
+      '};',
+      'watchdog = setInterval(() => {',
+      '  try {',
+      '    process.kill(parentPid, 0);',
+      '  } catch {',
+      '    shutdown();',
+      '  }',
+      '}, 1000);',
+      'failsafe = setTimeout(shutdown, 65_000);',
+      'failsafe.unref();',
       `server.listen(${port}, '127.0.0.1', () => {`,
       `  fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
       `  fs.writeFileSync(${JSON.stringify(readyFile)}, 'ok');`,
       '});',
-      'setInterval(() => {}, 1000);',
       '',
     ].join('\n'),
   );
