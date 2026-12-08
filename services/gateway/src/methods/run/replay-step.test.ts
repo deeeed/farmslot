@@ -3348,6 +3348,114 @@ for (const closed of [false, true]) {
   });
 }
 
+test('an open accepted native worker is preserved on ordinary dispatch replay, while a closed session restarts cleanly', async (t) => {
+  const previousOwner = process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+  process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = 'pinned-replay-owner';
+  const created = createRun(
+    {
+      flowType: 'dev',
+      project: 'pinned-prepare-absent-project',
+      ticketOrPr: `PROJ-${Date.now() + 99}`,
+      transport: 'native',
+    },
+    { nativeOwnerPrincipalId: 'pinned-replay-owner' },
+  );
+  const dispatchIdx = created.steps.findIndex((step) => step.name === 'dispatch');
+  const monitorIdx = created.steps.findIndex((step) => step.name === 'monitor');
+  updateRun(created.id, {
+    status: 'paused',
+    lane: 'comparison',
+    startRef: {
+      requestedRef: '260bd3a5',
+      resolvedSha: '260bd3a5b20c3f9126510b7b71d0e5527f395b5d',
+    },
+    agentContexts: [
+      {
+        id: 'dev',
+        role: 'dev',
+        label: 'Dev',
+        status: 'working',
+        slotId: null,
+        runId: created.id,
+        nativeSession: {
+          sessionId: 'live-accepted-session',
+          executionNodeId: 'node',
+          ownerPrincipalId: 'pinned-replay-owner',
+          leaseId: 'lease',
+          commandId: 'command',
+          launchRequestedAt: '2026-11-25T10:00:00.000Z',
+          acceptedAt: '2026-11-25T10:00:05.000Z',
+        },
+      },
+    ],
+    steps: created.steps.map((step, index) =>
+      index <= dispatchIdx
+        ? { ...step, status: 'done' }
+        : index === monitorIdx
+          ? { ...step, status: 'running' }
+          : step,
+    ),
+  });
+  t.after(async () => {
+    if (previousOwner === undefined) delete process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID;
+    else process.env.FARMSLOT_NATIVE_OWNER_PRINCIPAL_ID = previousOwner;
+    const current = getRun(created.id);
+    if (!current) return;
+    updateRun(created.id, {
+      agentContexts: current.agentContexts?.map((context) =>
+        context.nativeSession
+          ? {
+              ...context,
+              nativeSession: { ...context.nativeSession, closedAt: new Date().toISOString() },
+            }
+          : context,
+      ),
+    });
+    await evictTestRun(created.id, 'failed');
+  });
+
+  // 1. An open accepted worker on a paused run must NOT be torn down implicitly on plain dispatch replay.
+  const openReplay = await runReplayStep(
+    { runId: created.id, stepName: 'dispatch', triggeredBy: 'operator' },
+    () => {},
+    { startEngine: async () => {} },
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  assert.equal(openReplay instanceof Error ? openReplay.message : undefined, undefined);
+  assert.equal(getRun(created.id)?.recoveryAttempts?.at(-1)?.stepName, 'dispatch');
+  assert.equal(getRun(created.id)?.steps.find((step) => step.name === 'prepare')?.status, 'done');
+
+  // 2. Once host-confirmed closedAt is stamped (e.g. by terminal ENSURE), replaying dispatch
+  //    from reconciling completes cleanly and routes to prepare instead of looping in reconciling.
+  updateRun(created.id, {
+    status: 'reconciling',
+    agentContexts: getRun(created.id)!.agentContexts?.map((context) =>
+      context.nativeSession
+        ? {
+            ...context,
+            status: 'idle',
+            nativeSession: { ...context.nativeSession, closedAt: '2026-11-25T10:05:00.000Z' },
+          }
+        : context,
+    ),
+  });
+  const closedReplay = await runReplayStep(
+    { runId: created.id, stepName: 'dispatch', triggeredBy: 'operator' },
+    () => {},
+    { startEngine: async () => {} },
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  assert.equal(closedReplay instanceof Error ? closedReplay.message : undefined, undefined);
+  const after = getRun(created.id)!;
+  assert.equal(after.recoveryAttempts?.at(-1)?.stepName, 'prepare');
+  assert.equal(after.steps.find((step) => step.name === 'prepare')?.status, 'pending');
+  assert.notEqual(after.status, 'reconciling');
+});
+
 test('a pinned run cannot skip prepare on a replay that re-dispatches, but can on a monitor replay', async (t) => {
   const run = pinnedRunFailedAt('dispatch');
   const monitorRun = pinnedRunFailedAt('monitor');

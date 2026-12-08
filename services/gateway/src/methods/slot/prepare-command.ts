@@ -13,6 +13,11 @@ import { resolveTmuxSession, shellQuote, tmuxShellSnippet } from '../../core/tmu
 import { commandIncludesFarmPath, farmPathsForSlot } from '../../fleet/farm-paths.js';
 import { withoutNodeReconnectWait } from '../../fleet/node-rpc.js';
 import {
+  pendingDeliveryErrorOf,
+  pendingDeliveryErrorOptions,
+  recordPendingDeliveryError,
+} from '../../node-support/delivery-wait.js';
+import {
   buildPrepareIdentityReapCommand,
   buildPreparePlaceholderCommand,
   buildPrepareWindowName,
@@ -26,7 +31,31 @@ import {
 import { resolveWorkspaceRoot } from '../../projects/repo-root.js';
 
 import { recoverPrepareSentinel } from './prepare-sentinel-recovery.js';
-import { DEFAULT_GATEWAY_PORT, sanitizePhaseName } from './shared.js';
+import { DEFAULT_GATEWAY_PORT, type PrepareCommandError, sanitizePhaseName } from './shared.js';
+
+export function createPrepareCommandError(
+  message: string,
+  result: object | undefined,
+  failedCommand: string,
+  failedLogPath: string,
+  extra?: { failedPhase?: string; failureKind?: PrepareCommandError['failureKind'] },
+): PrepareCommandError {
+  const err: PrepareCommandError = new Error(message, pendingDeliveryErrorOptions(result));
+  err.failedCommand = failedCommand;
+  err.failedLogPath = failedLogPath;
+  if (extra?.failedPhase) err.failedPhase = extra.failedPhase;
+  if (extra?.failureKind) err.failureKind = extra.failureKind;
+  return err;
+}
+
+export function preflightRelatedLogs(vars: SlotVars, runtimeDir: string): string[] {
+  return [
+    path.join(vars.remoteRepo, runtimeDir, 'metro.log'),
+    ...(vars.platform === 'ios'
+      ? [path.join(vars.remoteRepo, runtimeDir, 'ios-expo-build.log')]
+      : [path.join(vars.remoteRepo, runtimeDir, 'android-build.log')]),
+  ];
+}
 
 const PREPARE_POLL_WARNING_THROTTLE_MS = 30_000;
 const PREPARE_SENTINEL_POLL_TIMEOUT_MS = 10_000;
@@ -673,7 +702,13 @@ export async function runPrepareCommand(
   const failSetup = async (stage: string, result: import('../../core/exec.js').ExecResult) => {
     const detail = result.stderr || result.stdout || `exit ${result.exitCode}`;
     await appendFile(logPath, `\n[tmux] ${stage} failed: ${detail}\n`);
-    return { stdout: '', stderr: `${stage} failed: ${detail}`, exitCode: result.exitCode || 1 };
+    const failed = {
+      stdout: '',
+      stderr: `${stage} failed: ${detail}`,
+      exitCode: result.exitCode || 1,
+    };
+    const pending = pendingDeliveryErrorOf(result);
+    return pending ? recordPendingDeliveryError(failed, pending) : failed;
   };
 
   const ensureR = await exec(ensureSessionCmd, { cwd: opts?.cwd, timeout: 15_000 });
@@ -744,11 +779,13 @@ export async function runPrepareCommand(
       // a release waiting to stop this prepare must not outwait the delivery.
       if (opts?.signal?.aborted) return { stdout: '', stderr: 'aborted', exitCode: 130 };
       if (!(error instanceof NodeSupportPendingError)) throw error;
-      return failSetup('stage prepare script', {
-        stdout: '',
-        stderr: error.message,
-        exitCode: EXEC_TIMEOUT_EXIT_CODE,
-      });
+      return failSetup(
+        'stage prepare script',
+        recordPendingDeliveryError(
+          { stdout: '', stderr: error.message, exitCode: EXEC_TIMEOUT_EXIT_CODE },
+          error,
+        ),
+      );
     }
   }
   const stageR = await exec(

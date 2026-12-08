@@ -115,6 +115,7 @@ import { executeDispatchStep, executePrepareStep } from './dispatch-lifecycle-st
 import {
   buildDispatchPreviewParamsForRun,
   determineSelectionMethodForRun,
+  interactiveLightweightSkipOutputs,
   resolveCIWatchTerminalPatch,
   resolveRunDispatchRunnerModel,
 } from './dispatch-policy.js';
@@ -187,21 +188,12 @@ import {
   endTerminalTeardown,
   isTerminalTeardownInFlight,
 } from './terminal-teardown-registry.js';
+import { runManagedStepWithTransientRetry } from './transient-step-retry.js';
 import { agentsWithoutExitEvidence } from './worker-exit-evidence.js';
 import { holdRunOnWorkerLeftRunningCard } from './worker-left-running.js';
 type BroadcastFn = (event: string, payload: unknown) => void;
 let broadcastFn: BroadcastFn = () => {};
 let settledBroadcastFn: BroadcastFn = () => {};
-function interactiveLightweightSkipOutputs(step: string): StepIO {
-  return {
-    inputs: { enabled: false, policy: 'interactive-lightweight', step },
-    outputs: {
-      skipped: true,
-      reason: 'interactive-lightweight-policy',
-      source: 'operator-policy',
-    },
-  };
-}
 /**
  * Thrown by MONITOR (or any future step) when a worker self-signals a terminal status
  * (`blocked` / `failed`) without the step itself failing. Carries the step's I/O so the
@@ -2003,14 +1995,20 @@ export function startOrphanReconciler(): void {
 
 // ─── Step execution ───
 
-interface StepIO {
-  inputs?: Record<string, unknown>;
-  outputs?: Record<string, unknown>;
-}
+type StepIO = { inputs?: Record<string, unknown>; outputs?: Record<string, unknown> };
 
 async function executeStep(runId: string, step: string, generation: number): Promise<StepIO> {
   return withRunSessionUsageContext(runId, step, () =>
-    executeStepWithUsage(runId, step, generation),
+    runManagedStepWithTransientRetry({
+      runId,
+      stepName: step,
+      generation,
+      execute: () => executeStepWithUsage(runId, step, generation),
+      getRun,
+      isShuttingDown: isGatewayShuttingDown,
+      updateRunStep,
+      broadcast: broadcastFn,
+    }),
   );
 }
 

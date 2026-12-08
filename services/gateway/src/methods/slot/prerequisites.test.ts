@@ -6,8 +6,13 @@ import { promisify } from 'node:util';
 import type { ExecResult } from '@farmslot/protocol';
 
 import type { SlotVars } from '../../core/index.js';
+import {
+  NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
+} from '../../node-support/delivery-wait.js';
+import { isRetryableTransientStepError } from '../../run-engine/transient-step-retry.js';
 
-import { checkProjectPrerequisites } from './prerequisites.js';
+import { assertPrerequisitesPassed, checkProjectPrerequisites } from './prerequisites.js';
 
 const exec = promisify(execFile);
 const vars: SlotVars = {
@@ -82,4 +87,27 @@ test('failure retains the actionable node path diagnostic', async () => {
     status: 'fail',
     detail: 'missing extension checkout on node, set TERMINAL_EXTENSION_CHECKOUT',
   });
+});
+
+test('pending bundle delivery cause survives checkProjectPrerequisites and assertPrerequisitesPassed without altering CheckStep', async () => {
+  const pending = new NodeSupportPendingError(
+    'node support bundle deadbeef for mini-1 still being delivered after 10000ms',
+  );
+  const step = await checkProjectPrerequisites(
+    vars,
+    { hooks: { prerequisites: 'bash ~/farmslot-node/projects/demo/setup/check.sh' } },
+    undefined,
+    undefined,
+    async (): Promise<ExecResult> => pendingDeliveryTimeoutResult(124, pending),
+  );
+  assert.deepEqual(step, {
+    name: 'prerequisites',
+    status: 'fail',
+    detail: pending.message,
+  });
+  assert.throws(
+    () => assertPrerequisitesPassed(step!),
+    (error: unknown) =>
+      error instanceof Error && error.cause === pending && isRetryableTransientStepError(error),
+  );
 });

@@ -31,6 +31,7 @@ import {
   hasUnresolvedPlaceholders,
   pollSlotResources,
 } from '../fleet/resource-manager.js';
+import { controlWaitOpts } from '../node-support/delivery-wait.js';
 import { resolveRemoteFarmCommand } from '../node-support/remote-command.js';
 import { withSlotSources } from '../sources/runtime.js';
 
@@ -181,9 +182,11 @@ async function executeExpandedCommand(
     }
     // Slot actions call farm scripts too; run them from the bundle that matches
     // this config, not the node's last deploy (ledger F15).
-    const remoteCommand = await resolveRemoteFarmCommand(slotVars, command, {
-      budgetMs: timeoutMs,
-    }).catch((error: unknown) => {
+    const remoteCommand = await resolveRemoteFarmCommand(
+      slotVars,
+      command,
+      controlWaitOpts(timeoutMs),
+    ).catch((error: unknown) => {
       throw new ResourceCommandUnavailableError(
         `Resource command unavailable on ${machine}: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error },

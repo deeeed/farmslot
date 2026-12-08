@@ -4,6 +4,20 @@ import { assertRunnerTransport, normalizeRunner, runnerDefaultModel } from '../r
 
 export { resolveCIWatchChainFlowType } from './ci-watch-chain-flow.js';
 
+export function interactiveLightweightSkipOutputs(step: string): {
+  inputs: Record<string, unknown>;
+  outputs: Record<string, unknown>;
+} {
+  return {
+    inputs: { enabled: false, policy: 'interactive-lightweight', step },
+    outputs: {
+      skipped: true,
+      reason: 'interactive-lightweight-policy',
+      source: 'operator-policy',
+    },
+  };
+}
+
 export function buildDispatchPreviewParamsForRun(
   run: Pick<
     Run,

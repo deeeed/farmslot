@@ -92,3 +92,42 @@ test('artifact replay keeps merge-base dependent commands runnable', () => {
   for (const line of template.split('\n').slice(2, 8)) assert.ok(unpinned.includes(line), line);
   assert.ok(pinned.includes('git diff f6c148ef HEAD -- src'), 'a two-revision diff keeps both');
 });
+
+test('artifact-only comparison guardrails require a local commit before evidence capture and forbid publishing', () => {
+  const template = [
+    '# Task',
+    '',
+    'REPO: /tmp/repo',
+    'BRANCH: feat/eval-candidate',
+    '',
+    '  - **If PR_NUMBER is empty** — create the branch and draft PR:',
+    '    gh pr create --draft',
+    '    Update `PR_NUMBER:` in TASK.md.',
+    '',
+    '- [ ] **8. On approval — commit, push, update PR:**',
+    '  - Run `git push origin HEAD` and `gh pr ready`.',
+    '',
+    'Write completion signal:',
+    '',
+  ].join('\n');
+
+  const rendered = applyArtifactOnlyTaskPolicy(template, { base: 'abc1234' });
+  assert.match(
+    rendered,
+    /Commit your changes locally on the work branch with a Conventional Commit/,
+  );
+  assert.match(rendered, /sourceDirty=false/);
+  assert.match(rendered, /never push/i);
+  assert.doesNotMatch(rendered, /Leave the (?:local )?working-tree diff/i);
+  assert.doesNotMatch(rendered, /ends with local artifacts and working-tree diff only/i);
+
+  // Without a recorded base, the prompt must keep candidate diffs inspectable after the required commit.
+  const withoutBase = applyArtifactOnlyTaskPolicy(template, { base: undefined });
+  assert.match(withoutBase, /record the starting commit \(`git rev-parse HEAD`\)/);
+  assert.match(withoutBase, /git diff <starting-head>\.\.HEAD/);
+  assert.match(
+    withoutBase,
+    /Commit your changes locally on the work branch with a Conventional Commit/,
+  );
+  assert.match(withoutBase, /sourceDirty=false/);
+});

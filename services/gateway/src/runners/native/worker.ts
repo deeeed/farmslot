@@ -78,6 +78,7 @@ import {
   nativeWorkerProfileForRunner,
   nativeWorkerProfileMatches,
 } from './worker-profile.js';
+import { handleTerminalEnsureSession } from './worker-terminal-ensure.js';
 
 function ownedRun(runId: string, reviewAdmission = false) {
   const run = getRun(runId);
@@ -1144,23 +1145,7 @@ export async function dispatchNativeWorker(input: {
     }
   }
   if (info.state === 'closed' || info.state === 'failed') {
-    if (info.processStopped || !info.processPid) {
-      const authError = classifyRunnerAuthRequiredError({
-        errorCode: info.errorCode,
-        errorUserAction: info.errorUserAction,
-        runner: input.runner,
-        node: binding.executionNodeId,
-        profileId: binding.profile?.profileId,
-        accountLabel: binding.accountLabel,
-        detail: info.error,
-      });
-      if (authError) throw authError;
-    }
-    throw new NativeWorkerOperationUncertainError(
-      'launch',
-      'Native worker reservation is terminal. Explicit recovery is required.',
-      undefined,
-    );
+    return handleTerminalEnsureSession({ info, binding, context, runner: input.runner, save });
   }
   if (info.workerLaunchDigest === digest) confirmedDigest = digest;
   await save(

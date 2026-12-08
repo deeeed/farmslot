@@ -1018,6 +1018,127 @@ test('a budget that runs out names the bundle, its phase and the bytes left', as
   );
 });
 
+test('a finalizing delivery with 0 bytes left uses finalizingGraceMs and succeeds; an active upload still times out', async (t) => {
+  resetRemoteFarmCommandCache();
+  const farm = await withTempFarm(t);
+  const vars = farmVars(farm.name, 'mini-x-1');
+  const cmd = `bash ~/farmslot-node/projects/${farm.name}/scripts/h.sh`;
+
+  // 1. All bytes uploaded (0 bytes left), node activation takes longer than budgetMs
+  //    but finishes within finalizingGraceMs -> resolves cleanly without throwing.
+  const base = fakeNode();
+  let releaseActivate!: () => void;
+  const activateGate = new Promise<void>((resolve) => (releaseActivate = resolve));
+  let activateReached!: () => void;
+  const enteredActivate = new Promise<void>((resolve) => (activateReached = resolve));
+  t.after(() => releaseActivate());
+  const staged = new Map<string, string>();
+  const finalizingIo: NodeSupportIo = {
+    ...base.io,
+    writeFile: async (v, filePath, data) => {
+      staged.set(`/bin/sh ${shellExpressionForRemotePath(filePath)}`, data);
+      return base.io.writeFile(v, filePath, data);
+    },
+    exec: async (v, command, ...rest) => {
+      const body = staged.get(command) ?? command;
+      if (body.includes('farmslot-node-support-activate')) {
+        activateReached();
+        await activateGate;
+      }
+      return base.io.exec(v, command, ...rest);
+    },
+  };
+  const pending = resolveRemoteFarmCommand(vars, cmd, {
+    io: finalizingIo,
+    budgetMs: 60,
+    finalizingGraceMs: 400,
+  });
+  await enteredActivate;
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  releaseActivate();
+  const resolved = await pending;
+  assert.match(resolved, /\/support\/[0-9a-f]{64}\//);
+
+  // 1b. Without explicit finalizingGraceMs, even a finalizing delivery at the old 5000ms threshold
+  //     rejects strictly at budgetMs (controlled clock; would fail if implicit >=5000ms grace returned).
+  resetRemoteFarmCommandCache();
+  const baseNoGrace = fakeNode();
+  let releaseNoGrace!: () => void;
+  const noGraceGate = new Promise<void>((resolve) => (releaseNoGrace = resolve));
+  let noGraceActivateReached!: () => void;
+  const enteredNoGraceActivate = new Promise<void>((resolve) => (noGraceActivateReached = resolve));
+  t.after(() => releaseNoGrace());
+  const stagedNoGrace = new Map<string, string>();
+  const noGraceIo: NodeSupportIo = {
+    ...baseNoGrace.io,
+    writeFile: async (v, filePath, data) => {
+      stagedNoGrace.set(`/bin/sh ${shellExpressionForRemotePath(filePath)}`, data);
+      return baseNoGrace.io.writeFile(v, filePath, data);
+    },
+    exec: async (v, command, ...rest) => {
+      const body = stagedNoGrace.get(command) ?? command;
+      if (body.includes('farmslot-node-support-activate')) {
+        noGraceActivateReached();
+        await noGraceGate;
+      }
+      return baseNoGrace.io.exec(v, command, ...rest);
+    },
+  };
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const noGracePending = resolveRemoteFarmCommand(vars, cmd, { io: noGraceIo, budgetMs: 5_000 });
+  await enteredNoGraceActivate;
+  t.mock.timers.tick(5_000);
+  await assert.rejects(
+    noGracePending,
+    (error: unknown) =>
+      error instanceof NodeSupportPendingError &&
+      /still being delivered after 5000ms/.test(error.message),
+  );
+  t.mock.timers.reset();
+  releaseNoGrace();
+
+  // 2. Upload stalled with bytes still left to send -> does NOT extend into finalizingGraceMs.
+  //    Use a second slot on the same cached bundle so we time only the delivery wait, not bundle collection.
+  const stalled = gatedNode();
+  t.after(() => stalled.release());
+  let uploadStartedAt = 0;
+  const timedStalledIo: NodeSupportIo = {
+    ...stalled.io,
+    writeFiles: async (...args) => {
+      if (uploadStartedAt === 0 && args[1].includes('.incoming')) uploadStartedAt = Date.now();
+      return stalled.io.writeFiles(...args);
+    },
+  };
+  await assert.rejects(
+    resolveRemoteFarmCommand(farmVars(farm.name, 'mini-x-2'), cmd, {
+      io: timedStalledIo,
+      budgetMs: 60,
+      finalizingGraceMs: 500,
+    }),
+    (error: unknown) =>
+      error instanceof NodeSupportPendingError &&
+      /still being delivered after 60ms/.test(error.message),
+  );
+  assert.ok(uploadStartedAt > 0, 'upload started before budget expired');
+  assert.ok(
+    Date.now() - uploadStartedAt < 350,
+    'stalled upload must not wait for finalizing grace',
+  );
+
+  // 3. controlWaitOpts preserves full upload budget + 15s grace for 5s and 30s remote slot actions,
+  //    while capping 120s device boots at 120s total so UI/CLI 150s deadlines are never outlasted.
+  const { controlWaitOpts } = await import('./delivery-wait.js');
+  const longBoot = controlWaitOpts(120_000);
+  assert.equal(longBoot.budgetMs + longBoot.finalizingGraceMs, 120_000);
+  assert.equal(longBoot.finalizingGraceMs, 15_000);
+  const defaultAction = controlWaitOpts(30_000);
+  assert.equal(defaultAction.budgetMs, 30_000);
+  assert.equal(defaultAction.finalizingGraceMs, 15_000);
+  const shortControl = controlWaitOpts(5_000);
+  assert.equal(shortControl.budgetMs, 5_000);
+  assert.equal(shortControl.finalizingGraceMs, 15_000);
+});
+
 /** The gated node with its manifest probes counted: a probe means a round trip, not the cache. */
 function countingNode() {
   const node = gatedNode();

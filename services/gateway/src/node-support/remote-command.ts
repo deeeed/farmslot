@@ -28,6 +28,13 @@ import { usesNodeLink } from '../fleet/node-link-policy.js';
 
 import { NODE_SUPPORT_COMMAND_CACHE_MS, wrapNodeSupportReadCommand } from './activation.js';
 import {
+  awaitNodeSupportDelivery,
+  controlWaitOpts,
+  NODE_SUPPORT_FINALIZING_GRACE_MS,
+  NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
+} from './delivery-wait.js';
+import {
   collectNodeSupportBundle,
   ensureNodeSupportBundle,
   loadProjectVarsIfAny,
@@ -222,7 +229,12 @@ const pendingRecords = new Set<Promise<void>>();
  * and a resource command reports itself unavailable, so a pending delivery is
  * never read as a stopped resource.
  */
-export class NodeSupportPendingError extends Error {}
+export {
+  controlWaitOpts,
+  NODE_SUPPORT_FINALIZING_GRACE_MS,
+  NodeSupportPendingError,
+  pendingDeliveryTimeoutResult,
+};
 
 export function hasRemoteFarmRef(
   command: string,
@@ -593,63 +605,19 @@ function forgetDelivery(delivery: Delivery): void {
     machinePublishes.delete(delivery.machineKey);
 }
 
-function describeDelivery(delivery: Delivery): string {
-  const { phase, sentBytes, totalBytes } = delivery.progress;
-  const left = Math.max(0, totalBytes - sentBytes);
-  return `${phase}; ${left} of ${totalBytes} bytes left to send, ${delivery.files} files`;
-}
-
-/**
- * Wait for the delivery to finish or fail, at most until the caller's budget or
- * the delivery's own deadline, whichever comes first.
- */
 async function awaitDelivery(
   delivery: Delivery,
   budgetMs: number | undefined,
   signal: AbortSignal | undefined,
+  explicitFinalizingGraceMs?: number,
 ): Promise<NodeSupportBundleState | null> {
-  const budgetEndsAt = budgetMs === undefined ? Infinity : Date.now() + budgetMs;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    // A cancelled caller stops waiting; the delivery keeps going for the next command.
-    onAbort = () => reject(signal?.reason ?? new Error('node support wait cancelled'));
-    if (signal?.aborted) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-    const arm = () => {
-      const byBudget = budgetEndsAt < delivery.deadlineAt;
-      timer = setTimeout(
-        () => {
-          // A joiner's deadline restarts when its own work begins: keep waiting.
-          if (!byBudget && delivery.deadlineAt > Date.now()) return arm();
-          const bundle = `node support bundle ${delivery.bundle.slice(0, 8)} for ${delivery.slotId}`;
-          if (!byBudget) {
-            // Past its deadline the delivery no longer holds the slot: the next
-            // command starts a fresh one instead of joining a stalled one.
-            forgetDelivery(delivery);
-          }
-          reject(
-            new NodeSupportPendingError(
-              byBudget
-                ? `${bundle} still being delivered after ${budgetMs}ms (${describeDelivery(delivery)})`
-                : `${bundle} was not delivered within its ${delivery.deadlineMs}ms deadline (${describeDelivery(delivery)})`,
-            ),
-          );
-        },
-        Math.max(0, Math.min(budgetEndsAt, delivery.deadlineAt) - Date.now()),
-      );
-    };
-    arm();
-  });
-  try {
-    // A delivery that fails after the wait ended is not lost: the pending
-    // entry clears and the next command on the slot runs it again and gets
-    // the error.
-    return await Promise.race([delivery.promise, expired]);
-  } finally {
-    clearTimeout(timer);
-    if (onAbort) signal?.removeEventListener('abort', onAbort);
-  }
+  return awaitNodeSupportDelivery(
+    delivery,
+    budgetMs,
+    signal,
+    forgetDelivery,
+    explicitFinalizingGraceMs,
+  );
 }
 
 /**
@@ -677,6 +645,8 @@ export async function resolveRemoteFarmCommand(
     supportRoot?: boolean;
     /** Additional discovered node roots eligible for bundle remapping. */
     extraRoots?: readonly string[];
+    /** Override the extra finalizing grace when all bundle bytes are already uploaded (`0 bytes left`). */
+    finalizingGraceMs?: number;
   } = {},
 ): Promise<string> {
   const roots = farmCommandRootsForSlot(vars, options.extraRoots);
@@ -715,6 +685,7 @@ export async function resolveRemoteFarmCommand(
     ensureOnce(vars, projectVars, local, options.io, selectSlot),
     options.budgetMs,
     options.signal,
+    options.finalizingGraceMs,
   );
   if (!state?.hash) return command;
   rememberVerified(cacheKey, vars.slotId, state.supportDir, selectSlot);

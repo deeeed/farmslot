@@ -1,0 +1,2 @@
+- Restart settled or closed native worker contexts cleanly when replaying `dispatch` (and persist `closedAt` when `NATIVE_WORKER_ENSURE` observes a confirmed-stopped terminal session) so blocked native runs do not become trapped in `reconciling`.
+- Retry transient pre-admission `node.link.authorize` `CAPACITY`/`BACKPRESSURE` refusals with bounded backoff, extend support-bundle delivery waits with a bounded finalizing grace when all bytes are already uploaded (`0 bytes left`), and retry transient pre-worker step congestion with backoff inside the step.

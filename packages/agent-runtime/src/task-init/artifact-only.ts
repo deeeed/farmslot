@@ -39,6 +39,33 @@ function stripPublicationLines(markdown: string): string {
     .join('\n');
 }
 
+function buildArtifactOnlyPreamble(replay: ArtifactOnlyReplay): string {
+  const replayBase = replay.base;
+  const hasBase = typeof replayBase === 'string' && replayBase.trim().length > 0;
+  const harnessOverlayGuardrail = replay.ignoredPaths?.length
+    ? `Ignore injected recipe-harness overlay paths when reasoning about the product bug or product diff: ${replay.ignoredPaths.map((entry) => `\`${entry}\``).join(', ')}.`
+    : '';
+  return [
+    '## Artifact-only replay guardrails',
+    '',
+    hasBase
+      ? `This task is an artifact-only comparison replay from \`${replayBase}\`.`
+      : 'This task is an artifact-only comparison replay. No replay base was recorded for it: do not search branches, tags or git history for one.',
+    hasBase
+      ? 'The local `main` branch may be newer than this replay base and may already contain the original fix; do not use `main` as the comparison baseline.'
+      : 'The local `main` branch may already contain the original fix; do not use `main` as the comparison baseline.',
+    hasBase
+      ? `When inspecting candidate changes, compare against the replay base: \`git diff ${replayBase}\` (or \`git diff ${replayBase} -- <paths>\`).`
+      : 'Before editing, record the starting commit (`git rev-parse HEAD`). Before committing, inspect candidate changes with `git status --short` and `git diff`; after making your local commit, compare against that recorded starting commit (`git diff <starting-head>..HEAD`) so committed changes remain visible.',
+    harnessOverlayGuardrail,
+    'Avoid every publication action: no remote pushes, no GitHub PR CLI mutations, no ready/merge/publication state changes.',
+    'Commit your changes locally on the work branch with a Conventional Commit before final validation and evidence capture so recipe provenance records a clean HEAD (`sourceDirty=false`), and never push. The local commit, validation evidence, and artifacts are the output. Stop after writing `artifacts/report.md` and the completion signal.',
+    '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function applyArtifactOnlyTaskPolicy(
   markdown: string,
   replay: ArtifactOnlyReplay | undefined,
@@ -51,28 +78,7 @@ export function applyArtifactOnlyTaskPolicy(
   const repo = taskBlockValue(taskBlockSource, 'REPO') || '<repo-from-task-block>';
   const replayBase = replay.base;
   const hasBase = typeof replayBase === 'string' && replayBase.trim().length > 0;
-  const harnessOverlayGuardrail = replay.ignoredPaths?.length
-    ? `Ignore injected recipe-harness overlay paths when reasoning about the product bug or product diff: ${replay.ignoredPaths.map((entry) => `\`${entry}\``).join(', ')}.`
-    : '';
-  const artifactOnlyPreamble = [
-    '## Artifact-only replay guardrails',
-    '',
-    hasBase
-      ? `This task is an artifact-only comparison replay from \`${replayBase}\`.`
-      : 'This task is an artifact-only comparison replay. No replay base was recorded for it: do not search branches, tags or git history for one.',
-    hasBase
-      ? 'The local `main` branch may be newer than this replay base and may already contain the original fix; do not use `main` as the comparison baseline.'
-      : 'The local `main` branch may already contain the original fix; do not use `main` as the comparison baseline.',
-    hasBase
-      ? `When inspecting candidate changes, compare against the replay base: \`git diff ${replayBase}\` (or \`git diff ${replayBase} -- <paths>\`).`
-      : 'When inspecting candidate changes, read the working tree itself: `git status --short` and `git diff`.',
-    harnessOverlayGuardrail,
-    'Avoid every publication action: no remote pushes, no GitHub PR CLI mutations, no ready/merge/publication state changes.',
-    'Leave the local working-tree diff, validation evidence, and artifacts as the output. Stop after writing `artifacts/report.md` and the completion signal.',
-    '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const artifactOnlyPreamble = buildArtifactOnlyPreamble(replay);
 
   let result = markdown.replace(
     /^(#.+\n)/,
@@ -93,7 +99,7 @@ export function applyArtifactOnlyTaskPolicy(
         '    fi',
         '    git status --short',
         '    ```',
-        '    Leave `PR_NUMBER:` empty. This run ends with local artifacts and working-tree diff only.',
+        '    Leave `PR_NUMBER:` empty. Commit changes locally on this branch (never push); this run ends with local commits and artifacts only.',
         '',
       ].join('\n'),
     ),
@@ -157,9 +163,10 @@ export function applyArtifactOnlyTaskPolicy(
   result = result.replace(
     /- \[ \] \*\*(\d+)\. On approval — commit, push, update PR:\*\*[\s\S]*?(?=\s*Write completion signal:|\n- \[ \] \*\*\d+\.)/g,
     [
-      '- [ ] **$1. Artifact-only completion — leave local evidence only:**',
+      '- [ ] **$1. Artifact-only completion — commit locally and leave local evidence only:**',
+      '  - Commit your changes locally on the work branch with a Conventional Commit before final evidence capture so the tracked working tree is clean (`sourceDirty=false`).',
       '  - Do not push to any remote, use GitHub PR CLI mutation commands, edit/comment on PRs, mark ready, merge, or publish this replay.',
-      '  - Leave the working-tree diff, `artifacts/report.md`, and validation artifacts as the comparison output.',
+      '  - Leave the local commit, `artifacts/report.md`, and validation artifacts as the comparison output.',
       '',
     ].join('\n'),
   );

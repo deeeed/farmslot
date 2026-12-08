@@ -32,6 +32,11 @@ import {
   blockedMonitorProofReady,
   freshBlockedWorkerAttempt,
 } from './blocked-worker-resume.js';
+import {
+  assertNoPendingNativeRecoveryForRestart,
+  isNativeFreshRestartForReplay,
+  resolveNativeDispatchRestart,
+} from './native-dispatch-restart.js';
 import { validateReplayPreflightGuards } from './preflight-guards.js';
 import { readAdoptableTaskSignal } from './signal-adoption.js';
 import { shouldRerouteEvalReplayToPrepare } from './state-helpers.js';
@@ -185,6 +190,13 @@ export async function resolveAndValidateReplayPlan(
       `[run] replay from ${params.stepName} — starting at prepare so eval harness is reinstalled`,
     );
   }
+  const nativeRestart = await resolveNativeDispatchRestart({
+    existing,
+    dispatchIdx,
+    targetIdx,
+    adoptedTaskSignal,
+    skipHostProbe: params.freshDispatch === true || input.hasWorkerRunnerOverride,
+  });
   // A pinned run restarts from prepare when the replay would re-dispatch, so the
   // slot gets its build again; an eval experiment already took the branch above.
   const pinnedRun = !existing.engineState?.evalExperiment && (await runPrepareIsPinned(existing));
@@ -195,7 +207,7 @@ export async function resolveAndValidateReplayPlan(
       liveNativeWorker:
         pinnedRun &&
         replayResumesNativeWorker(existing, {
-          freshDispatch: params.freshDispatch,
+          freshDispatch: params.freshDispatch || nativeRestart.restart,
           workerRunnerOverride: input.hasWorkerRunnerOverride,
         }),
       targetIdx,
@@ -228,22 +240,14 @@ export async function resolveAndValidateReplayPlan(
     );
   }
 
-  const nativeFreshRestart =
-    existing.transport === 'native' &&
-    targetIdx >= 0 &&
-    (params.freshDispatch === true ||
-      input.hasWorkerRunnerOverride ||
-      targetIdx < dispatchIdx ||
-      (prepareIdx >= 0 && targetIdx <= prepareIdx));
-  if (
-    nativeFreshRestart &&
-    existing.agentContexts?.some(
-      (context) =>
-        context.nativeSession?.recovery &&
-        !(context.role === 'review' && Boolean(context.nativeSession.stopUnconfirmedAt)),
-    )
-  )
-    throw new Error('Reconcile the pending native recovery before restarting its task');
+  const nativeFreshRestart = isNativeFreshRestartForReplay(
+    existing,
+    params,
+    nativeRestart.restart,
+    input.hasWorkerRunnerOverride,
+    { targetIdx, dispatchIdx, prepareIdx },
+  );
+  if (nativeFreshRestart) assertNoPendingNativeRecoveryForRestart(existing);
   const step = existing.steps.find((s) => s.name === replayStepName);
   if (!step) throw new Error(`Step not found: ${params.stepName}`);
 
@@ -276,6 +280,7 @@ export async function resolveAndValidateReplayPlan(
     blockedAttempt,
     probeBlockedMonitor,
     nativeFreshRestart,
+    nativeDispatchStoppedBinding: nativeRestart.confirmedStoppedBinding,
     ...guardResult,
   };
 }
