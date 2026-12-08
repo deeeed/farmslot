@@ -109,6 +109,7 @@ mock.module('../utils/pinned-slots.js', {
 });
 
 const { FarmApp } = await import('./app-shell.js');
+const { renderShellSidebar } = await import('./app-shell/sidebar-renderers.js');
 
 function createShellFixture(overrides: Record<string, unknown> = {}) {
   const app = Object.create(FarmApp.prototype) as Record<string, unknown>;
@@ -201,4 +202,53 @@ test('connected account with no workspace access renders styled no-access shell'
   assert.match(rendered, /<style>[\s\S]*\.no-access-shell\s*\{[\s\S]*<\/style>/);
   assert.match(rendered, /This account has no workspace access/);
   assert.match(rendered, /class="connection-card"/);
+});
+
+test('connected sidebar renders Fleet first and separates Co-Pilot and Dispatch into secondary section', () => {
+  const host = createShellFixture({
+    connection: 'connected',
+    shownWorkspaceAccess: 'farm',
+    route: 'fleet',
+    _sidebarExpanded: true,
+    decisionCount: 0,
+    violationCount: 0,
+    runs: [],
+    fleetSlots: [],
+    pinnedSlots: [],
+    pinnedNativeSessionsByKey: new Map(),
+    pinnedCopilotSession: null,
+    tmuxWorkers: [],
+    globalFilters: { projects: [], machines: [] },
+    workerObservation: { status: 'ready' },
+    workerReadDelay: { current: undefined },
+    updateStatus: null,
+    featureFlags: {
+      copilot: true,
+      copilotOverlay: true,
+      devices: true,
+      drops: true,
+      alphaFeatures: false,
+    },
+  });
+
+  const rendered = litText(renderShellSidebar(host as never, 0));
+  const sections = [...rendered.matchAll(/data-sidebar-section=([a-z-]+)/g)].map((m) => m[1]);
+  assert.deepEqual(sections, [
+    'fleet',
+    'terminal',
+    'plan',
+    'runs',
+    'prs',
+    'decisions',
+    'devices',
+    'drops',
+    'copilot',
+    'dispatch',
+    'config',
+    'doctor',
+  ]);
+  const dividerIndex = rendered.indexOf('data-sidebar-divider="secondary"');
+  const dropsIndex = rendered.indexOf('data-sidebar-section=drops');
+  const copilotIndex = rendered.indexOf('data-sidebar-section=copilot');
+  assert.ok(dividerIndex > dropsIndex && dividerIndex < copilotIndex);
 });

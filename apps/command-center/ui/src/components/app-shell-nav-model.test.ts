@@ -15,6 +15,7 @@ import {
   sidebarPreviewSteps,
   sidebarRunRoute,
   sidebarRunSummary,
+  visibleShellNavSections,
 } from './app-shell-nav-model.js';
 
 function run(id: string, status: Run['status'], overrides: Partial<Run> = {}): Run {
@@ -161,14 +162,41 @@ test('nav renames Terminals to Sessions, aliases #sessions to #terminal, and rem
   assert.equal(normalizeShellHashPath('copilot'), 'copilot');
 });
 
-test('Plan route is graduated out of Alpha immediately after Dispatch', () => {
-  const dispatchIndex = SHELL_NAV_ITEMS.findIndex((item) => item.route === 'dispatch');
-  const planIndex = SHELL_NAV_ITEMS.findIndex((item) => item.route === 'plan');
-  assert.ok(dispatchIndex >= 0);
-  assert.equal(planIndex, dispatchIndex + 1);
-  const planItem = SHELL_NAV_ITEMS[planIndex]!;
-  assert.equal(planItem.label, 'Plan');
+test('Fleet is #1 in primary operational nav and Co-Pilot/Dispatch are demoted to secondary', () => {
+  const defaults = defaultFeatureFlags();
+  const connected = visibleShellNavSections('connected', defaults);
+
+  assert.deepEqual(
+    connected.primary.map((item) => item.route),
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'decisions', 'devices', 'drops'],
+  );
+  assert.deepEqual(
+    connected.primary.map((item) => item.label),
+    ['Fleet', 'Sessions', 'Plan', 'Runs', 'PRs', 'Decisions', 'Devices', 'Drops'],
+  );
+  assert.deepEqual(
+    connected.secondary.map((item) => item.route),
+    ['copilot', 'dispatch', 'config', 'doctor'],
+  );
+
+  // Plan remains graduated out of Alpha immediately after Sessions.
+  const planItem = connected.primary.find((item) => item.route === 'plan');
+  assert.ok(planItem);
   assert.equal(planItem.maturity, undefined);
+
+  // When disconnected, Setup appears first in primary before Fleet; once connected it hides.
+  const disconnected = visibleShellNavSections('disconnected', defaults);
+  assert.equal(disconnected.primary[0]?.route, 'onboarding');
+  assert.equal(disconnected.primary[1]?.route, 'fleet');
+
+  // Enabling alpha features appends alpha routes in secondary without disturbing primary order.
+  const withAlpha = visibleShellNavSections('connected', { ...defaults, alphaFeatures: true });
+  assert.deepEqual(
+    withAlpha.primary.map((item) => item.route),
+    ['fleet', 'terminal', 'plan', 'runs', 'prs', 'decisions', 'devices', 'drops'],
+  );
+  assert.ok(withAlpha.secondary.some((item) => item.route === 'roadmap'));
+  assert.ok(withAlpha.secondary.some((item) => item.route === 'evals'));
 });
 
 test('isShellRouteEnabled gates copilot, devices, drops/clipboard, and alpha routes on feature flags', () => {

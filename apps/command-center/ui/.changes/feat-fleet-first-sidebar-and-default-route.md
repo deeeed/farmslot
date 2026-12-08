@@ -1,0 +1,2 @@
+- Reorder the Command Center sidebar so `Fleet` leads the primary operational nav (`Fleet` → `Sessions` → `Plan` → `Runs` → `PRs` → `Decisions` → `Devices` → `Drops`, with `Setup` hidden once connected) and move `Co-Pilot` and `Dispatch` into a cleanly separated secondary section while preserving `#copilot`, `#dispatch`, and `Cmd+K` navigation.
+- Update empty-hash default routing so global admins land on `#fleet` instead of `#copilot` while keeping onboarding routing intact for unconfigured non-admin browsers.

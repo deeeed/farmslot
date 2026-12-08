@@ -1,12 +1,12 @@
 import { html, nothing } from 'lit';
 
 import { COMMAND_CENTER_APP_VERSION } from '../../build-info.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { isLocalhostOrigin } from '../../utils/app-shell-routing.js';
 import {
-  isShellRouteEnabled,
   navItemTitle,
-  SHELL_NAV_ITEMS,
   type ShellNavItem,
+  visibleShellNavSections,
 } from '../app-shell-nav-model.js';
 import { renderFarmslotBrandLockup, renderFarmslotMarkSvg } from '../shared/brand-mark.js';
 
@@ -56,9 +56,10 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
     <a
       class="fa-nav-btn ${host.route === item.route ? 'active' : ''} ${item.maturity === 'alpha'
         ? 'fa-nav-btn--alpha'
-        : ''}"
+        : ''} ${item.section === 'secondary' ? 'fa-nav-btn--secondary' : ''}"
       href="#${item.route}"
       data-sidebar-section=${item.route}
+      data-sidebar-group=${item.section}
       title="${navItemTitle(item)}"
     >
       <span class="fa-nav-icon">${item.icon}</span>${host._sidebarExpanded
@@ -76,13 +77,30 @@ function renderSidebarNavItem(host: AppShellHost, item: ShellNavItem, activeRunC
   `;
 }
 
+function renderSidebarSectionStyles(sidebarExpanded: boolean) {
+  return html`<style>
+    farm-app .fa-nav-divider {
+      height: 1px;
+      flex-shrink: 0;
+      background: ${colors.bgCardHover};
+      width: ${sidebarExpanded ? 'auto' : '24px'};
+      margin: ${sidebarExpanded ? '4px 12px' : '4px 0'};
+      opacity: 0.85;
+    }
+    farm-app .fa-nav-btn--secondary {
+      opacity: 0.85;
+    }
+    farm-app .fa-nav-btn--secondary:hover,
+    farm-app .fa-nav-btn--secondary.active {
+      opacity: 1;
+    }
+  </style>`;
+}
+
 export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
-  const visibleItems = SHELL_NAV_ITEMS.filter(
-    (item) =>
-      (item.route !== 'onboarding' || host.connection !== 'connected') &&
-      isShellRouteEnabled(item.route, host.featureFlags),
-  );
+  const { primary, secondary } = visibleShellNavSections(host.connection, host.featureFlags);
   return html`
+    ${renderSidebarSectionStyles(host._sidebarExpanded)}
     <nav>
       <div
         style="display:flex;flex-direction:${host._sidebarExpanded
@@ -128,7 +146,16 @@ export function renderShellSidebar(host: AppShellHost, activeRunCount: number) {
               <kbd class="fa-palette-trigger-kbd">⌘K</kbd>`
           : html`<span class="fa-palette-trigger-compact-kbd">K</span>`}
       </button>
-      ${visibleItems.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
+      ${primary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
+      ${primary.length > 0 && secondary.length > 0
+        ? html`<div
+            class="fa-nav-divider"
+            role="separator"
+            aria-orientation="horizontal"
+            data-sidebar-divider="secondary"
+          ></div>`
+        : nothing}
+      ${secondary.map((item) => renderSidebarNavItem(host, item, activeRunCount))}
       <div class="fa-sidebar-resize" @pointerdown=${host.onSidebarResizeStart}></div>
       <div style="flex:1"></div>
       ${renderAccountControl(host)} ${renderDraftNotice()} ${renderVersionFooter(host)}
