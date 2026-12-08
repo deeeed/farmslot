@@ -5,6 +5,7 @@ import type {
   AcceptanceCriterionRef,
   AcceptanceEvidenceLink,
   AcceptanceStatusLedger,
+  PriorFamilyProof,
   PRStatus,
   RecipeRunArtifactGroup,
   Run,
@@ -47,6 +48,8 @@ export abstract class RunDetailState extends LitElement {
   @state() acceptanceEvidenceLinks: AcceptanceEvidenceLink[] | null = null;
   /** Why the evidence manifest behind that fallback could not be read. */
   @state() acceptanceEvidenceLinksError: string | null = null;
+  /** Read-only family proof hint when strict publish-gate inheritance does not qualify. */
+  @state() priorFamilyProof: PriorFamilyProof | null = null;
   @state() liveTimeoutPrStatus: PRStatus | null = null;
   @state() liveTimeoutPrStatusRefreshing = false;
   @state() liveTimeoutPrStatusFailed = false;

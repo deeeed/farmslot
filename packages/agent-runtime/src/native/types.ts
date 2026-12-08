@@ -53,6 +53,8 @@ export interface NativeAdapterOptions {
   /** Optional explicit override path for `@farmslot/pi-extension` entry file. */
   piExtensionPath?: string;
   filesystemPolicy?: NativeWorkerFilesystemPolicy;
+  /** Non-secret env variable names that read-only Codex tool shells must inherit. */
+  shellEnvironmentNames?: string[];
   processSandbox?: NativeProcessSandbox;
 }
 export interface NativeAdapterSession {

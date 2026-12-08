@@ -47,7 +47,7 @@ export function validateRecipeDependencyParams(options: {
       });
       if (!isRecord(node)) continue;
       const validation =
-        node.action === 'ui.wait_for' && node.enabled !== undefined
+        (node.action === 'ui.wait_for' && node.enabled !== undefined) || node.action === 'switch'
           ? validateRecipeActionRelationships(node)
           : node.action === 'watch_logs' && options.actionManifest
             ? validateResolvedRecipeActionNode(node, options.actionManifest, {
@@ -58,7 +58,9 @@ export function validateRecipeDependencyParams(options: {
         throw new RecipeResolutionError(
           'RECIPE_PARAMS_INVALID',
           `Recipe node ${nodeId}: ${validation.findings.map((finding) => finding.message).join('; ')}`,
-          'correct the observation parameters before running the recipe',
+          node.action === 'switch'
+            ? 'provide a non-empty string for switch.value and switch.equals'
+            : 'correct the observation parameters before running the recipe',
         );
       }
       if (

@@ -24,7 +24,11 @@ import {
   validateNativeProfileStatus,
 } from '../../lib/native-profile';
 
-import { nativeProfileObservationView, readNativeProfileSelection } from './native-profile-queries';
+import {
+  isNativeProfileSelectionVisible,
+  nativeProfileObservationView,
+  readNativeProfileSelection,
+} from './native-profile-queries';
 
 const profile: NativeProfileInfo = {
   id: 'personal',
@@ -493,4 +497,12 @@ test('the cold configuration blocker remains visible while the cache retries the
   failRead(error);
   await retry.settled;
   assert.deepEqual(view(retrying.statusBlocker).readIssue, blocked.readIssue);
+});
+
+test('runner configuration card stays hidden for empty profiles on default account and visible when profiles exist or one is selected', () => {
+  assert.equal(isNativeProfileSelectionVisible(true, 0, false), false);
+  assert.equal(isNativeProfileSelectionVisible(false, 2, false), false);
+  assert.equal(isNativeProfileSelectionVisible(true, 1, false), true);
+  assert.equal(isNativeProfileSelectionVisible(true, 0, true), true);
+  assert.equal(isNativeProfileSelectionVisible(false, 0, true), true);
 });

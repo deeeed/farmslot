@@ -9,19 +9,17 @@ import { PNG } from 'pngjs';
 import { type UiObserverRef, validateRecipeActionRelationships } from '@farmslot/protocol';
 import {
   type ActionExecutionContext,
-  type GestureAction,
-  gestureDurationMs,
-  gesturePhase,
-  gesturePoints,
-  gestureSegmentDuration,
-  gestureTarget,
-  type RecipeActionPhase,
   RecipeExecutionError,
   type RecipeObservationResult,
   type UiActionTransport,
-  type UiPoint,
   type UiTransportResult,
 } from '@farmslot/recipe-runner';
+
+import {
+  executeNativeGesture,
+  type NativeGestureBackendTarget,
+  resolveGestureTool,
+} from './agent-device-gestures.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -73,6 +71,7 @@ export interface AgentDeviceClientLike {
     scroll(options: Record<string, unknown>): Promise<unknown>;
     swipe(options: Record<string, unknown>): Promise<unknown>;
     pan(options: Record<string, unknown>): Promise<unknown>;
+    longPress?(options: Record<string, unknown>): Promise<unknown>;
   };
   command: {
     back?(options: Record<string, unknown>): Promise<unknown>;
@@ -116,7 +115,6 @@ export interface AgentDeviceUiTransportOptions {
   stateDir?: string;
   client?: AgentDeviceClient;
   gestureCommandRunner?: NativeGestureCommandRunner;
-  idbPath?: string;
   adbPath?: string;
 }
 
@@ -133,7 +131,7 @@ export interface AgentDeviceUiTransport extends UiActionTransport {
   close(): Promise<void>;
 }
 
-type AgentDeviceSelection = {
+export type AgentDeviceSelection = {
   platform: 'ios' | 'android';
   target: 'mobile';
   device?: string;
@@ -149,32 +147,25 @@ export function createAgentDeviceUiTransport(
   let opened = false;
   const gestureCommandRunner = options.gestureCommandRunner ?? defaultGestureCommandRunner();
   let gestureToolPromise: Promise<string> | undefined;
-  let gestureDevicePromise: Promise<string> | undefined;
 
   function gestureTool(): Promise<string> {
-    gestureToolPromise ??= resolveGestureTool(
-      options.platform === 'ios' ? 'idb' : 'adb',
-      options.platform === 'ios' ? options.idbPath : options.adbPath,
-      gestureCommandRunner,
-    ).catch((error: unknown) => {
-      gestureToolPromise = undefined;
-      throw error;
-    });
+    gestureToolPromise ??= resolveGestureTool('adb', options.adbPath, gestureCommandRunner).catch(
+      (error: unknown) => {
+        gestureToolPromise = undefined;
+        throw error;
+      },
+    );
     return gestureToolPromise;
   }
 
-  function gestureDevice(): Promise<string> {
-    gestureDevicePromise ??= (
-      options.platform === 'ios'
-        ? gestureTool().then((tool) =>
-            resolveIosGestureDevice(options.device, tool, gestureCommandRunner),
-          )
-        : Promise.resolve(options.device)
-    ).catch((error: unknown) => {
-      gestureDevicePromise = undefined;
-      throw error;
-    });
-    return gestureDevicePromise;
+  async function nativeGestureBackend(): Promise<NativeGestureBackendTarget> {
+    if (options.platform === 'ios') return { platform: 'ios' };
+    return {
+      platform: 'android',
+      commandRunner: gestureCommandRunner,
+      tool: await gestureTool(),
+      device: options.device,
+    };
   }
 
   async function resolveClient(): Promise<AgentDeviceClient> {
@@ -287,7 +278,7 @@ export function createAgentDeviceUiTransport(
               platform: options.platform,
               commandRunner: gestureCommandRunner,
               tool: gestureTool,
-              device: gestureDevice,
+              device: options.device,
             }),
           );
         case 'ui.scroll': {
@@ -328,9 +319,9 @@ export function createAgentDeviceUiTransport(
             selection,
             action,
             node,
-            gestureCommandRunner,
-            await gestureTool(),
-            await gestureDevice(),
+            await nativeGestureBackend(),
+            (timeoutMs) =>
+              awaitNativeStability(client, options.session, selection, action, timeoutMs),
           );
         case 'ui.wait_for': {
           const startedAt = Date.now();
@@ -447,7 +438,7 @@ async function replaceNativeInput({
   platform: 'ios' | 'android';
   commandRunner: NativeGestureCommandRunner;
   tool: () => Promise<string>;
-  device: () => Promise<string>;
+  device: string;
 }): Promise<unknown> {
   const text = requiredString(node.value ?? node.text, 'ui.set_input.value');
   const testId = optionalString(node.test_id ?? node.testID);
@@ -495,7 +486,7 @@ async function replaceNativeInput({
     timeoutMs: positiveNumber(node.timeout_ms) ?? 10_000,
   });
   const adb = await tool();
-  const serial = await device();
+  const serial = device;
   await commandRunner.execFile(adb, ['-s', serial, 'shell', 'input', 'keyevent', '123'], {
     timeoutMs: 10_000,
   });
@@ -580,221 +571,6 @@ async function nativeInputValue(
   };
 }
 
-async function executeNativeGesture(
-  client: AgentDeviceClient,
-  session: string,
-  selection: AgentDeviceSelection,
-  action: GestureAction,
-  node: Record<string, unknown>,
-  commandRunner: NativeGestureCommandRunner,
-  gestureTool: string,
-  gestureDevice: string,
-): Promise<UiTransportResult> {
-  const start = await resolveNativeGesturePoint(
-    client,
-    session,
-    selection,
-    gestureTarget(node, action),
-  );
-  const durationMs = gestureDurationMs(node, action);
-  const points = gesturePoints(action, node, start).map(roundPoint);
-  if ((action === 'ui.pan' || action === 'ui.drag') && points.length > 2) {
-    throw new Error(
-      `${selection.platform} ${action} cannot stream a multi-point path. Next: use one path point or delta.`,
-    );
-  }
-  const segmentDurationMs = gestureSegmentDuration(durationMs, points);
-  const phases: RecipeActionPhase[] = [];
-  const gestureSelection = { platform: selection.platform, device: gestureDevice };
-  let segments = 0;
-  const startedAtMs = Date.now();
-  phases.push(gesturePhase('start', start, startedAtMs));
-
-  if (action === 'ui.long_press') {
-    await runNativeLongPress(commandRunner, gestureTool, gestureSelection, start, durationMs);
-    segments = 1;
-    phases.push(gesturePhase('move', start, startedAtMs));
-  } else {
-    for (let index = 1; index < points.length; index += 1) {
-      const from = points[index - 1]!;
-      const to = points[index]!;
-      await runNativeSwipe(
-        commandRunner,
-        gestureTool,
-        gestureSelection,
-        from,
-        to,
-        segmentDurationMs,
-      );
-      segments += 1;
-      phases.push(gesturePhase('move', to, startedAtMs));
-    }
-  }
-
-  const end = points.at(-1)!;
-  phases.push(gesturePhase('end', end, startedAtMs));
-  const stability =
-    node.settle === false
-      ? undefined
-      : await awaitNativeStability(
-          client,
-          session,
-          selection,
-          action,
-          positiveNumber(node.timeout_ms) ?? 10_000,
-        );
-  return {
-    kind: 'ui-transport-result',
-    output: {
-      action,
-      resolvedStart: start,
-      resolvedEnd: end,
-      backend: selection.platform === 'ios' ? 'idb-ui' : 'adb-input-swipe',
-      segments,
-      ...stability,
-    },
-    phases,
-  };
-}
-
-async function resolveNativeGesturePoint(
-  client: AgentDeviceClient,
-  session: string,
-  selection: AgentDeviceSelection,
-  target: string | UiPoint,
-): Promise<UiPoint> {
-  if (typeof target !== 'string') return roundPoint(target);
-  const snapshot = await client.capture.snapshot({
-    ...selection,
-    session,
-    interactiveOnly: false,
-    forceFull: true,
-  });
-  const match = snapshot.nodes.find((node) => node.identifier === target);
-  if (!match?.rect) throw new Error(`Gesture target not found or has no coordinates: ${target}`);
-  return roundPoint({
-    x: match.rect.x + match.rect.width / 2,
-    y: match.rect.y + match.rect.height / 2,
-  });
-}
-
-async function runNativeSwipe(
-  runner: NativeGestureCommandRunner,
-  tool: string,
-  selection: { platform: 'ios' | 'android'; device: string },
-  from: UiPoint,
-  to: UiPoint,
-  durationMs: number,
-): Promise<void> {
-  if (selection.platform === 'ios') {
-    await runner.execFile(
-      tool,
-      [
-        'ui',
-        'swipe',
-        String(from.x),
-        String(from.y),
-        String(to.x),
-        String(to.y),
-        '--duration',
-        String(durationMs / 1000),
-        '--udid',
-        selection.device,
-      ],
-      { timeoutMs: durationMs + 10_000 },
-    );
-    return;
-  }
-  await runner.execFile(
-    tool,
-    [
-      '-s',
-      selection.device,
-      'shell',
-      'input',
-      'swipe',
-      String(from.x),
-      String(from.y),
-      String(to.x),
-      String(to.y),
-      String(durationMs),
-    ],
-    { timeoutMs: durationMs + 10_000 },
-  );
-}
-
-async function runNativeLongPress(
-  runner: NativeGestureCommandRunner,
-  tool: string,
-  selection: { platform: 'ios' | 'android'; device: string },
-  point: UiPoint,
-  durationMs: number,
-): Promise<void> {
-  if (selection.platform === 'ios') {
-    await runner.execFile(
-      tool,
-      [
-        'ui',
-        'tap',
-        String(point.x),
-        String(point.y),
-        '--duration',
-        String(durationMs / 1000),
-        '--udid',
-        selection.device,
-      ],
-      { timeoutMs: durationMs + 10_000 },
-    );
-    return;
-  }
-  await runNativeSwipe(runner, tool, selection, point, point, durationMs);
-}
-
-async function resolveGestureTool(
-  command: 'idb' | 'adb',
-  configuredPath: string | undefined,
-  runner: NativeGestureCommandRunner,
-): Promise<string> {
-  const candidate = configuredPath?.trim() || command;
-  if (path.isAbsolute(candidate)) return candidate;
-  const result = await runner.execFile('/usr/bin/which', [candidate], { timeoutMs: 5_000 });
-  const resolved = result.stdout?.trim();
-  if (!resolved || !path.isAbsolute(resolved)) {
-    throw new Error(
-      `Native gesture execution requires ${command}. Next: install ${command} and ensure it is on PATH.`,
-    );
-  }
-  return resolved;
-}
-
-async function resolveIosGestureDevice(
-  device: string,
-  idbPath: string,
-  runner: NativeGestureCommandRunner,
-): Promise<string> {
-  if (isIosUdid(device)) return device;
-  const result = await runner.execFile(idbPath, ['list-targets', '--json'], { timeoutMs: 10_000 });
-  const matches = (result.stdout ?? '')
-    .split(/\r?\n/u)
-    .filter(Boolean)
-    .flatMap((line) => {
-      try {
-        const target = JSON.parse(line) as { name?: unknown; udid?: unknown; state?: unknown };
-        return target.name === device && typeof target.udid === 'string' ? [target] : [];
-      } catch {
-        // idb may mix diagnostic lines into its newline-delimited JSON output.
-        return [];
-      }
-    });
-  const match = matches.find(({ state }) => state === 'Booted') ?? matches[0];
-  if (!match || typeof match.udid !== 'string') {
-    throw new Error(
-      `Native iOS gestures could not resolve simulator ${device}. Next: run idb list-targets and use a listed simulator name or UDID.`,
-    );
-  }
-  return match.udid;
-}
-
 function agentDeviceSelection(platform: 'ios' | 'android', device: string): AgentDeviceSelection {
   if (platform === 'android') return { platform, target: 'mobile', serial: device };
   if (isIosUdid(device)) return { platform, target: 'mobile', udid: device };
@@ -821,10 +597,6 @@ function defaultGestureCommandRunner(): NativeGestureCommandRunner {
       }
     },
   };
-}
-
-function roundPoint(point: UiPoint): UiPoint {
-  return { x: Math.round(point.x), y: Math.round(point.y) };
 }
 
 export function assertAgentDeviceNodeVersion(version: string): void {

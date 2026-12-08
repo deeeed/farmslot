@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
@@ -21,8 +21,9 @@ import {
   getResourceNativeOwnerId,
   subscribeResourceCache,
 } from '../../resource-cache.js';
-import { colors, radii } from '../../styles/theme-tokens.js';
+import { shouldShowAccountProfilePicker } from '../../utils/progressive-disclosure.js';
 
+import { nativeProfilesStyles } from './native-profiles-styles.js';
 import { observeNativeResource } from './native-session-observation.js';
 import type { NativeSessionApi } from './native-workspace.js';
 
@@ -54,6 +55,8 @@ export class NativeProfiles extends LitElement {
   @property({ type: Boolean }) runnerOnly = false;
   @property({ type: Number }) refreshVersion = 0;
   @property({ type: Boolean }) disabled = false;
+  @property({ type: Boolean }) manageable = false;
+  @property({ type: Boolean }) showWhenEmpty = false;
   @state() private profiles: NativeProfileInfo[] = [];
   @state() private selected = '';
   @state() private status?: NativeProfileStatusResult;
@@ -71,98 +74,7 @@ export class NativeProfiles extends LitElement {
   private selectedContextId = '';
   private selectionTimer?: ReturnType<typeof setTimeout>;
 
-  static styles = css`
-    :host {
-      display: block;
-      margin: 12px 0;
-      font: inherit;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    label {
-      display: grid;
-      gap: 6px;
-      margin: 8px 0;
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-    input,
-    button {
-      color: ${unsafeCSS(colors.textPrimary)};
-      background: ${unsafeCSS(colors.bgInput)};
-      border: 1px solid #323252;
-      border-radius: ${unsafeCSS(radii.md)};
-      padding: 7px 10px;
-      font: inherit;
-    }
-    input::placeholder {
-      color: ${unsafeCSS(colors.textSecondary)};
-      opacity: 0.72;
-    }
-    input {
-      width: 100%;
-      box-sizing: border-box;
-    }
-    button {
-      background: ${unsafeCSS(colors.bgCard)};
-      cursor: pointer;
-    }
-    button:hover:not(:disabled) {
-      border-color: ${unsafeCSS(colors.accent)};
-      background: ${unsafeCSS(colors.bgCardHover)};
-    }
-    button:focus-visible,
-    input:focus-visible,
-    summary:focus-visible {
-      outline: 2px solid ${unsafeCSS(colors.accentHover)};
-      outline-offset: 2px;
-    }
-    button:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-    sleek-select {
-      width: 100%;
-    }
-    .row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    .read-feedback {
-      display: grid;
-      grid-template-rows: auto minmax(0, 1fr);
-      gap: 4px;
-      align-items: start;
-      block-size: 6rem;
-      margin-block: 8px;
-    }
-    .read-feedback button {
-      justify-self: start;
-    }
-    .read-feedback p {
-      align-self: stretch;
-      margin: 0;
-      overflow: auto;
-      overflow-wrap: anywhere;
-    }
-    .error {
-      color: #ff9292;
-    }
-    p {
-      font-size: 12px;
-    }
-    pre {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      font-size: 11px;
-    }
-    details {
-      margin-top: 8px;
-    }
-    summary {
-      cursor: pointer;
-    }
-  `;
+  static styles = nativeProfilesStyles;
 
   protected updated(changed: Map<PropertyKey, unknown>) {
     if (changed.has('executionNodeId') || (this.runnerOnly && changed.has('runner'))) {
@@ -398,12 +310,110 @@ export class NativeProfiles extends LitElement {
       this.defaultReadyAfterMutation();
     }
   }
+  private manageConfigHref(): string {
+    const node = this.executionNodeId.trim();
+    return node && node !== 'local' ? `#config/${encodeURIComponent(node)}` : '#config';
+  }
+  private renderReadFeedback(
+    disabled: boolean,
+    error: string,
+    issue: ReturnType<typeof nativeProfileReadIssue>,
+  ) {
+    if (!this.error && !issue) return nothing;
+    return html`<div class="read-feedback">
+      ${this.error
+        ? html`<button
+            data-testid="native-profile-refresh"
+            ?disabled=${disabled}
+            @click=${() => void this.retryProfiles()}
+          >
+            ${issue?.retryLabel ?? 'Retry reading profiles'}
+          </button>`
+        : nothing}
+      ${issue
+        ? html`<p
+            data-testid="native-profile-read-issue"
+            class=${issue.kind === 'blocked' ? 'error' : ''}
+            role=${issue.kind === 'blocked' ? 'alert' : 'status'}
+            tabindex="0"
+          >
+            <strong>${issue.title}</strong><br />
+            ${issue.detail}
+          </p>`
+        : error
+          ? html`<p class="error" role="alert" tabindex="0">${error}</p>`
+          : nothing}
+    </div>`;
+  }
+  private renderProfileStatus() {
+    if (!this.status) return nothing;
+    return html`<p data-testid="native-profile-status" data-stale=${String(!this.statusCurrent)}>
+        ${this.status.account.installed
+          ? `${this.status.account.login} · ${this.status.account.mode}`
+          : 'Native runner is not installed'}${this.status.account.identity?.email
+          ? ` · ${this.status.account.identity.email}`
+          : ''}${this.statusCurrent ? '' : ' · last observed'}
+      </p>
+      <details>
+        <summary>
+          ${this.statusCurrent ? 'Native login' : 'Last observed login command'} on
+          ${this.executionNodeId}
+        </summary>
+        <p>
+          ${this.statusCurrent
+            ? 'Use this command on the selected node to sign in.'
+            : 'Wait for a current profile status before signing in.'}
+          Switching accounts in the same directory keeps this profile and its saved conversations.
+          Refresh to check the current login.
+        </p>
+        <pre data-testid="native-profile-login-command">${this.status.loginCommand}</pre>
+      </details>`;
+  }
+  private renderAddForm(disabled: boolean) {
+    return html`<details>
+      <summary>Add another account</summary>
+      <label
+        >Profile name<input
+          data-testid="native-profile-name"
+          .value=${this.name}
+          ?disabled=${disabled}
+          @input=${(event: Event) => (this.name = (event.target as HTMLInputElement).value)}
+          placeholder="work"
+      /></label>
+      <label
+        >Existing native directory, optional<input
+          data-testid="native-profile-directory"
+          .value=${this.directory}
+          ?disabled=${disabled}
+          @input=${(event: Event) => (this.directory = (event.target as HTMLInputElement).value)}
+      /></label>
+      <button
+        data-testid="native-profile-add"
+        ?disabled=${disabled || !this.runner || !this.name.trim()}
+        @click=${() => void this.add()}
+      >
+        Add profile
+      </button>
+    </details>`;
+  }
   render() {
     const profile = this.profiles.find((item) => item.id === this.selected);
     const disabled = this.disabled || this.busy;
     const error = typeof this.error === 'string' ? this.error : this.error.message;
     const issue = nativeProfileReadIssue(typeof this.error === 'string' ? undefined : this.error);
-    return html` <label
+    if (
+      !this.manageable &&
+      !shouldShowAccountProfilePicker({
+        profilesCount: this.profiles.length,
+        selectedProfileId: this.selected,
+        showAccountProfilesPref: this.showWhenEmpty,
+        hasActiveProfileError: Boolean(this.error || issue),
+      })
+    ) {
+      return nothing;
+    }
+    return html`<div class="profiles-root">
+      <label
         >Account profile<sleek-select
           block
           mode="modal"
@@ -448,41 +458,18 @@ export class NativeProfiles extends LitElement {
           )}
         </sleek-select></label
       >
-      <div class="row">
-        ${profile
-          ? html`<button
+      ${this.manageable && profile
+        ? html`<div class="row">
+            <button
               data-testid="native-profile-remove"
               ?disabled=${disabled}
               @click=${() => void this.removeProfile(profile)}
             >
               Remove profile and close its sessions
-            </button>`
-          : nothing}
-      </div>
-      <div class="read-feedback">
-        ${this.error
-          ? html`<button
-              data-testid="native-profile-refresh"
-              ?disabled=${disabled}
-              @click=${() => void this.retryProfiles()}
-            >
-              ${issue?.retryLabel ?? 'Retry reading profiles'}
-            </button>`
-          : nothing}
-        ${issue
-          ? html`<p
-              data-testid="native-profile-read-issue"
-              class=${issue.kind === 'blocked' ? 'error' : ''}
-              role=${issue.kind === 'blocked' ? 'alert' : 'status'}
-              tabindex="0"
-            >
-              <strong>${issue.title}</strong><br />
-              ${issue.detail}
-            </p>`
-          : error
-            ? html`<p class="error" role="alert" tabindex="0">${error}</p>`
-            : nothing}
-      </div>
+            </button>
+          </div>`
+        : nothing}
+      ${this.renderReadFeedback(disabled, error, issue)}
       ${profile && this.selectedContextId && profile.accountContextId !== this.selectedContextId
         ? html`<p>${profile.directory}</p>
             <button
@@ -493,53 +480,15 @@ export class NativeProfiles extends LitElement {
               Use updated profile
             </button>`
         : nothing}
-      ${this.status
-        ? html`<p data-testid="native-profile-status" data-stale=${String(!this.statusCurrent)}>
-              ${this.status.account.installed
-                ? `${this.status.account.login} · ${this.status.account.mode}`
-                : 'Native runner is not installed'}${this.status.account.identity?.email
-                ? ` · ${this.status.account.identity.email}`
-                : ''}${this.statusCurrent ? '' : ' · last observed'}
-            </p>
-            <details>
-              <summary>
-                ${this.statusCurrent ? 'Native login' : 'Last observed login command'} on
-                ${this.executionNodeId}
-              </summary>
-              <p>
-                ${this.statusCurrent
-                  ? 'Use this command on the selected node to sign in.'
-                  : 'Wait for a current profile status before signing in.'}
-                Switching accounts in the same directory keeps this profile and its saved
-                conversations. Refresh to check the current login.
-              </p>
-              <pre data-testid="native-profile-login-command">${this.status.loginCommand}</pre>
-            </details>`
-        : nothing}
-      <details>
-        <summary>Add another account</summary>
-        <label
-          >Profile name<input
-            data-testid="native-profile-name"
-            .value=${this.name}
-            ?disabled=${disabled}
-            @input=${(event: Event) => (this.name = (event.target as HTMLInputElement).value)}
-            placeholder="work"
-        /></label>
-        <label
-          >Existing native directory, optional<input
-            data-testid="native-profile-directory"
-            .value=${this.directory}
-            ?disabled=${disabled}
-            @input=${(event: Event) => (this.directory = (event.target as HTMLInputElement).value)}
-        /></label>
-        <button
-          data-testid="native-profile-add"
-          ?disabled=${disabled || !this.runner || !this.name.trim()}
-          @click=${() => void this.add()}
-        >
-          Add profile
-        </button>
-      </details>`;
+      ${this.renderProfileStatus()}
+      ${this.manageable
+        ? this.renderAddForm(disabled)
+        : html`<a
+            class="manage-profiles-link"
+            data-testid="native-profiles-manage-link"
+            href=${this.manageConfigHref()}
+            >Manage profiles in Config →</a
+          >`}
+    </div>`;
   }
 }

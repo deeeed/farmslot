@@ -1,5 +1,6 @@
 import { REVIEW_WORKSPACE_LOCK_SCRIPT } from './workspace-node-locks.js';
 import { GIT_SUPERVISOR_SCRIPT, PROCESS_SCRIPT } from './workspace-node-process.js';
+import { REVIEW_WORKSPACE_SEED_SCRIPT } from './workspace-node-seed.js';
 
 export const REVIEW_WORKSPACE_SCRIPT =
   PROCESS_SCRIPT +
@@ -108,6 +109,7 @@ function repairPartialWorktree(previous, ownerPath) {
 }
 ` +
   REVIEW_WORKSPACE_LOCK_SCRIPT +
+  REVIEW_WORKSPACE_SEED_SCRIPT +
   String.raw`
 async function recover(previousPath, key = cacheKey) {
   if (!previousPath) return;
@@ -553,23 +555,18 @@ function finishCleanup() {
     directory(task);
     directory(path.join(task,'artifacts'));
     if (previous?.state !== 'ready') write(receiptPath,{state:'allocating',physicalHeadSha:previous?.physicalHeadSha,operationId:operation.id});
-    // Reinitialization repairs interrupted creation and preserves existing bare-cache objects/refs.
-    if (fs.existsSync(cache)) directory(cache);
-    if (!['config','HEAD','objects'].every((name) => fs.existsSync(path.join(cache,name))))
-      await git(['init','--bare',cache], 'init-cache');
-    directory(cache);
-    if (await git(['--git-dir',cache,'rev-parse','--is-bare-repository']) !== 'true') throw new Error('Review cache is not bare');
-    if (!(await git(['--git-dir',cache,'remote']))) await git(['--git-dir',cache,'remote','add','origin',identity.repositoryUrl], 'configure-cache');
-    if (await git(['--git-dir',cache,'remote','get-url','origin']) !== identity.repositoryUrl) throw new Error('Review cache origin changed');
+    const newlyInitialized = await ensureBareCache();
     if (previous?.state !== 'ready') {
       const contributionBase=input.contributionBaseSha;
       if(contributionBase && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(contributionBase))throw new Error('Invalid frozen contribution base');
       const refs=[['head',identity.headSha],['base',identity.baseSha],...(contributionBase?[['contribution-base',contributionBase]]:[])];
+      await seedCacheFromLocal(newlyInitialized);
       await git(['--git-dir',cache,'fetch','--no-tags','origin',...new Set(refs.map(([,sha])=>sha))], 'fetch');
       for (const [kind,sha] of refs) {
         if (await git(['--git-dir',cache,'rev-parse',sha+'^{commit}']) !== sha) throw new Error('Review ref is not the exact commit');
         await git(['--git-dir',cache,'update-ref','refs/reviews/'+identity.workspaceId+'/'+kind,sha], 'retain-ref');
       }
+      await clearSeedRef();
     }
     if(previousIdentity && previousIdentity.headSha !== identity.baseSha)
       await git(['--git-dir',cache,'merge-base','--is-ancestor',identity.baseSha,identity.headSha], 'verify-review-delta');

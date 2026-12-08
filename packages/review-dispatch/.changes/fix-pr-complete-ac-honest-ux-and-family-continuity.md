@@ -1,0 +1,1 @@
+- Support neutral `Not run` badge presentation in `acceptanceClaimRows` (`unassessedAsNotRun`) for unassessed criteria on non-recipe follow-up runs while reserving red `✕ Not proven` for failed, missing, weak, or publish-gate-blocking criteria.

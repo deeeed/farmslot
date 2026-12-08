@@ -131,24 +131,38 @@ export class GlobalFilterBar extends LitElement {
   render() {
     const projects = this.availableProjects;
     const machines = this.availableMachines;
+    const showProjects = projects.length > 1 || this.selectedProjects.length > 0;
+    const showMachines = machines.length > 1 || this.selectedMachines.length > 0;
+
+    if (!showProjects && !showMachines) {
+      return nothing;
+    }
 
     return html`
       <div class="filter-bar">
-        <span class="label">Projects:</span>
-        ${renderToggleChips({
-          options: projects,
-          selected: this.selectedProjects,
-          onToggle: (project) => this._toggleProject(project),
-          testId: 'global-filter-projects',
-        })}
-        <span class="sep">|</span>
-        <span class="label">Machines:</span>
-        ${renderToggleChips({
-          options: machines,
-          selected: this.selectedMachines,
-          onToggle: (machine) => this._toggleMachine(machine),
-          testId: 'global-filter-machines',
-        })}
+        ${showProjects
+          ? html`
+              <span class="label">Projects:</span>
+              ${renderToggleChips({
+                options: projects,
+                selected: this.selectedProjects,
+                onToggle: (project) => this._toggleProject(project),
+                testId: 'global-filter-projects',
+              })}
+            `
+          : nothing}
+        ${showProjects && showMachines ? html`<span class="sep">|</span>` : nothing}
+        ${showMachines
+          ? html`
+              <span class="label">Machines:</span>
+              ${renderToggleChips({
+                options: machines,
+                selected: this.selectedMachines,
+                onToggle: (machine) => this._toggleMachine(machine),
+                testId: 'global-filter-machines',
+              })}
+            `
+          : nothing}
         ${this.hasFilters
           ? html` <button class="clear-btn" @click=${this._clearAll}>Clear</button> `
           : nothing}

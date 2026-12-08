@@ -1,0 +1,209 @@
+import {
+  EVAL_BENCH_COMPARE,
+  EVAL_BENCH_FILE,
+  EVAL_BENCH_FILTERS,
+  EVAL_BENCH_GROUP_BY,
+  EVAL_BENCH_TAB,
+  EVAL_BENCH_VIEW,
+  EVAL_PACKAGE_GROUP,
+  EVAL_PACKAGE_HARNESS,
+} from './eval-view-state.js';
+import { RUN_VIEW_FIELDS } from './run-view-state.js';
+import { VIEW_STATE_PARAMETERS } from './view-state.js';
+
+// Full-view links preserve navigation state without exposing the app's private
+// loopback origin or accepting connection credentials from an external link.
+export const CANONICAL_VIEW_ROUTES: ReadonlySet<string> = new Set([
+  'fleet',
+  'native',
+  'copilot',
+  'terminal',
+  'devices',
+  'dispatch',
+  'plan',
+  'roadmap',
+  'backlog',
+  'work-graphs',
+  'prs',
+  'decisions',
+  'runs',
+  'runs/compare',
+  'drops',
+  'evals',
+  'finetune',
+  'intelligence',
+  'analytics',
+  'config',
+  'doctor',
+]);
+
+const ENTITY_ROUTE_RE =
+  /^(run|family|slot|terminal|config)\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\/workspace)?$/;
+// Config uses nested paths such as config/pool/macwork and
+// config/flows/fix-bug/interactive/phase/example-farm. Keep every segment
+// constrained to the same identifier grammar used by entity routes.
+const CONFIG_ROUTE_RE =
+  /^config\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}){0,4}$/;
+const OTA_ROUTE_PATH_RE = /^[a-z0-9][a-z0-9_-]{0,63}(?:\/[a-z0-9][a-z0-9_-]{0,63}){0,5}$/;
+const SAFE_VIEW_PARAM_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
+const NON_SHAREABLE_ROUTES = new Set(['onboarding', 'dev']);
+
+/** Normalize legacy/alias hash route paths onto their canonical Command Center route. */
+export function normalizeViewRoutePath(path: string): string {
+  if (path === 'sessions') return 'terminal';
+  if (path.startsWith('sessions/')) return `terminal/${path.slice('sessions/'.length)}`;
+  if (path === 'clipboard') return 'drops';
+  if (path === 'violations') return 'intelligence';
+  return path;
+}
+
+function isKnownViewRoutePath(normalizedPath: string): boolean {
+  return (
+    CANONICAL_VIEW_ROUTES.has(normalizedPath) ||
+    ENTITY_ROUTE_RE.test(normalizedPath) ||
+    CONFIG_ROUTE_RE.test(normalizedPath)
+  );
+}
+
+function isOtaSafeViewRoutePath(normalizedPath: string): boolean {
+  if (NON_SHAREABLE_ROUTES.has(normalizedPath) || normalizedPath.startsWith('dev/')) return false;
+  return OTA_ROUTE_PATH_RE.test(normalizedPath);
+}
+
+// These parameters select views or prefill forms. No link submits a form.
+export const ARTIFACT_BROWSER_PARAMS = [
+  'artifactQuery',
+  'artifactTypes',
+  'artifactFile',
+  'artifactPreview',
+  'artifactSearch',
+  'artifactContent',
+  'artifactLine',
+  'artifactBundle',
+  'artifactContentSha',
+] as const;
+
+/** Private, credential-bearing, dev-only, or transient markers that must never be copied/shared. */
+export const PRIVATE_VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
+  'connect',
+  'token',
+  'password',
+  'code',
+  'draft',
+  'draftMode',
+  'replay',
+  'sharedView',
+]);
+
+export const VIEW_QUERY_PARAMETERS: ReadonlySet<string> = new Set([
+  ...(
+    'cwd custom effort approvalMode a b activity artifact artifactAc artifactRun artifactTrace artifactPhase artifactView assessment backlogProject backlogStatus capture create demo dispatchConfig draft draftMode drop file item resource runId contextId history historyRun host recipeRun recipeDependency ' +
+    'recipeNode recipeArtifact recipeEvidenceMode recipeViewer recipeViewerMode recipeViewerPair review reviewAt reviewCheck reviewDecision reviewDrawer reviewFile reviewRecipe reviewRecording reviewRevision reviewSequence reviewSequenceContext reviewTimeline comment commentFile commentLine commentHead ' +
+    'cmpSort cmpTab diffArtifact diffRun direction evidence evidencePreview family familyId flow flowType focus gate graph intent lane ' +
+    'layout lightboxIndex lightboxRecipeRunId machines modal mode model node panel parentRunId pr prDraft prEditor prHistory prHost project projects ' +
+    'prPane prScope prSection prSort prTab prTarget publicationReviews q refresh qaInputs qaProfileId repo reviewMachine ' +
+    'reviewValidationDepth round run runner runsTab slot slowest sort snapshotBundle snapshotDecision start_ref startRef state status step suggestion tab tag ticket tokens trajectory transport ' +
+    'validationDepth variant view window worker group promote runnerPicker slotSelector spec workGraphProject wgSort wgDirection sharedView sessionId executionNodeId'
+  ).split(' '),
+  ...ARTIFACT_BROWSER_PARAMS,
+  EVAL_BENCH_VIEW.key,
+  EVAL_BENCH_GROUP_BY.key,
+  EVAL_PACKAGE_HARNESS.key,
+  EVAL_PACKAGE_GROUP.key,
+  EVAL_BENCH_COMPARE.key,
+  EVAL_BENCH_TAB.key,
+  EVAL_BENCH_FILE.key,
+  ...Object.values(EVAL_BENCH_FILTERS).map((field) => field.key),
+  RUN_VIEW_FIELDS.panels.key,
+  ...VIEW_STATE_PARAMETERS,
+]);
+
+function parseRawViewRoute(route: unknown): { path: string; query: string } | null {
+  if (
+    typeof route !== 'string' ||
+    route.length > 4096 ||
+    !route.startsWith('#') ||
+    /[\s\\\u0000-\u001f]/.test(route)
+  )
+    return null;
+  const body = route.slice(1);
+  if (body.includes('#')) return null;
+  const parts = body.split('?');
+  if (parts.length > 2) return null;
+  try {
+    decodeURIComponent(route); // Reject malformed escapes before URLSearchParams normalizes them.
+  } catch {
+    return null;
+  }
+  return { path: parts[0] ?? '', query: parts[1] ?? '' };
+}
+
+export function validViewRoute(route: unknown): route is string {
+  const parsed = parseRawViewRoute(route);
+  if (!parsed) return false;
+  const normalizedPath = normalizeViewRoutePath(parsed.path);
+  if (!isKnownViewRoutePath(normalizedPath)) return false;
+  const params = new URLSearchParams(parsed.query);
+  for (const [key, value] of params) {
+    if (!VIEW_QUERY_PARAMETERS.has(key) || /[\u0000-\u001f]/.test(value)) return false;
+  }
+  return true;
+}
+
+export interface SanitizeViewRouteOptions {
+  /**
+   * Permit OTA-newer route segments and safe parameter keys outside the baked allowlist while
+   * still hard-denying private/credential parameters and enforcing strict path/key grammar.
+   */
+  allowUnknownSafeParams?: boolean;
+}
+
+export function sanitizeShareableViewRoute(
+  route: string,
+  options?: SanitizeViewRouteOptions,
+): string | null {
+  const parsed = parseRawViewRoute(route);
+  if (!parsed) return null;
+  const allowUnknown = options?.allowUnknownSafeParams === true;
+  const normalizedPath = normalizeViewRoutePath(parsed.path);
+  const pathAllowed =
+    isKnownViewRoutePath(normalizedPath) ||
+    (allowUnknown && isOtaSafeViewRoutePath(normalizedPath));
+  if (!pathAllowed) return null;
+
+  const incoming = new URLSearchParams(parsed.query);
+  const sanitized = new URLSearchParams();
+  let stripped = false;
+  for (const [key, value] of incoming) {
+    if (/[\u0000-\u001f]/.test(value)) return null;
+    if (PRIVATE_VIEW_QUERY_PARAMETERS.has(key)) {
+      stripped = true;
+      continue;
+    }
+    if (!VIEW_QUERY_PARAMETERS.has(key)) {
+      if (!allowUnknown || !SAFE_VIEW_PARAM_KEY_RE.test(key)) return null;
+    }
+    sanitized.append(key, value);
+  }
+  if (!stripped && normalizedPath === parsed.path) return route;
+  const nextQuery = sanitized.toString();
+  return `#${normalizedPath}${nextQuery ? `?${nextQuery}` : ''}`;
+}
+
+export function withoutSharedViewMarker(route: string): string {
+  const [path, query = ''] = route.split('?');
+  const params = new URLSearchParams(query);
+  if (!params.has('sharedView')) return route;
+  params.delete('sharedView');
+  return `${path}${params.toString() ? `?${params}` : ''}`;
+}
+
+export function viewLinkFromRoute(route: unknown): string | null {
+  return validViewRoute(route) ? `farmslot://view/${withoutSharedViewMarker(route)}` : null;
+}
+
+export function viewRouteFromLink(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith('farmslot://view/')) return null;
+  const route = value.slice('farmslot://view/'.length);
+  return validViewRoute(route) ? route : null;
+}

@@ -28,6 +28,7 @@ import {
 } from './attention-model.js';
 import {
   addSlotSelector,
+  closeAllDisplayedPanes,
   closeNativePane,
   handleLayoutChange,
   handlePaneExpand,
@@ -152,6 +153,7 @@ export function renderSplitViewToolbar(
   max: number,
 ) {
   const attentionCtx = buildAttentionLookupContext(host);
+  const displayedCount = Math.min(allPanesCount, max);
   return html`
     <div class="toolbar">
       <span class="toolbar-label">Sessions</span>
@@ -214,6 +216,17 @@ export function renderSplitViewToolbar(
       <button class="layout-btn" @click=${() => showActiveRuns(host)}>Active Runs</button>
       <button class="layout-btn" @click=${() => showPinnedSlots(host)}>Pinned</button>
       <button class="layout-btn" @click=${() => openWatchlist(host)}>Watchlist</button>
+      ${displayedCount > 0
+        ? html`<button
+            type="button"
+            class="layout-btn danger"
+            data-testid="sessions-close-all"
+            title="Close all displayed session panes (Alt+Shift+W)"
+            @click=${() => closeAllDisplayedPanes(host)}
+          >
+            Close all (${displayedCount})
+          </button>`
+        : nothing}
       <div class="layout-btns">
         ${(['auto', '1x1', '2x1', '2x2', '3x2', '4x2'] as LayoutMode[]).map(
           (l) => html`

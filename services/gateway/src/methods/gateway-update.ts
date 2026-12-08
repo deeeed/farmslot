@@ -10,6 +10,7 @@ import { watch } from 'chokidar';
 import type { CheckoutUpdateOperation, GatewayUpdateParams } from '@farmslot/protocol';
 
 import { farmslotRoot } from '../core/index.js';
+import { gatewayChokidarOptions } from '../utils/chokidar-options.js';
 
 const exec = promisify(execFile);
 async function recordPath(root = farmslotRoot()): Promise<string> {
@@ -116,7 +117,7 @@ export async function watchCheckoutUpdateChanges(
     roots.filter(
       (directory) => !roots.some((other) => other !== directory && within(directory, other)),
     ),
-    { ignoreInitial: true, ignored: (file) => !selected(file) },
+    gatewayChokidarOptions({ ignoreInitial: true, ignored: (file) => !selected(file) }),
   );
   watcher.on('all', (event, file) => {
     if (stopped || !['add', 'change', 'unlink'].includes(event)) return;

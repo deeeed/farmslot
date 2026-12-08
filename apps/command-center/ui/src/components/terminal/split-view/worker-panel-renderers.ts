@@ -151,6 +151,35 @@ function renderHealthChips(
   `;
 }
 
+const ALERT_DETAIL_MAX_CHARS = 36;
+
+function truncateAlertReason(text: string, maxChars = ALERT_DETAIL_MAX_CHARS): string {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function alertChipDetail(item: SessionAlertItem): string | undefined {
+  const detail = item.status.detail?.replace(/\s+/g, ' ').trim();
+  if (!detail) return undefined;
+  const label = item.status.label.replace(/\s+/g, ' ').trim();
+  if (detail.toLowerCase() === label.toLowerCase()) return undefined;
+  return detail;
+}
+
+function alertChipText(item: SessionAlertItem): string {
+  const base = `${item.title} · ${item.status.label}`;
+  const detail = alertChipDetail(item);
+  return detail ? `${base} — ${truncateAlertReason(detail)}` : base;
+}
+
+function alertChipTitle(item: SessionAlertItem): string {
+  const detail = alertChipDetail(item);
+  return detail
+    ? `${item.title} · ${item.status.label} — ${detail} (click to tile)`
+    : `${item.title} · ${item.status.label} (click to tile)`;
+}
+
 function renderAlertStrip(host: TerminalSplitViewHost, alerts: readonly SessionAlertItem[]) {
   if (alerts.length === 0) return nothing;
   return html`
@@ -163,13 +192,11 @@ function renderAlertStrip(host: TerminalSplitViewHost, alerts: readonly SessionA
             type="button"
             class="sessions-alert-chip ${item.status.kind}"
             data-alert-id=${item.id}
-            title=${item.status.detail
-              ? `${item.title}: ${item.status.detail} — click to tile`
-              : `${item.title} — click to tile`}
+            title=${alertChipTitle(item)}
             @click=${() => openAlertItem(host, item)}
           >
             <span aria-hidden="true">${item.status.kind === 'needs-input' ? '✋' : '⚠'}</span>
-            <span>${item.title} · ${item.status.label}</span>
+            <span>${alertChipText(item)}</span>
           </button>
         `,
       )}

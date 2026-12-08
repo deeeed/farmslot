@@ -146,7 +146,10 @@ export function syncShellState(host: AppShellHost, s: AppState): void {
 }
 
 export function connectShellSubscriptions(host: AppShellHost): () => void {
-  const onHashChange = () => applyShellHash(host);
+  const onHashChange = () => {
+    applyShellHash(host);
+    if (host.copilotOverlayOpen) host.requestUpdate();
+  };
   const onWorkspaceNavigation = (event: Event) => {
     if (event instanceof MouseEvent) handleWorkspaceAnchorNavigation(host, event);
   };

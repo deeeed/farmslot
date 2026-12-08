@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { validViewRoute, viewLinkFromRoute, viewRouteFromLink } from '../src/view-links.mjs';
+import {
+  desktopViewLinkFromUrl,
+  resolveCopyCurrentViewLink,
+  validViewRoute,
+  viewLinkFromRoute,
+  viewRouteFromLink,
+} from '../src/view-links.mjs';
 
 test('view links preserve safe navigation state and round trip', () => {
   const route = '#runs?projects=core%2Cmobile&file=src%2Fmain.ts';
@@ -66,4 +72,62 @@ test('view links reject credentials, actions and unknown parameters', () => {
   }
   assert.equal(viewRouteFromLink('farmslot://view/#runs?token=secret'), null);
   assert.equal(viewRouteFromLink('farmslot-dev://view/#runs'), null);
+});
+
+test('desktop copy-current-link supports plan, drops, aliases, strips private params and handles OTA skew', () => {
+  const origin = 'http://127.0.0.1:4321';
+  assert.equal(
+    resolveCopyCurrentViewLink(`${origin}/cc/#plan?tab=graph`, origin),
+    'farmslot://view/#plan?tab=graph',
+  );
+  assert.equal(resolveCopyCurrentViewLink(`${origin}/cc/#drops`, origin), 'farmslot://view/#drops');
+  assert.equal(
+    resolveCopyCurrentViewLink(`${origin}/cc/#drops?drop=drop-42`, origin),
+    'farmslot://view/#drops?drop=drop-42',
+  );
+  assert.equal(
+    resolveCopyCurrentViewLink(`${origin}/cc/#sessions`, origin),
+    'farmslot://view/#terminal',
+  );
+  assert.equal(
+    resolveCopyCurrentViewLink(`${origin}/cc/#sessions/slot-1`, origin),
+    'farmslot://view/#terminal/slot-1',
+  );
+  assert.equal(
+    resolveCopyCurrentViewLink(
+      `${origin}/cc/#runs?run=r1&token=secret&connect=cfg&sharedView=1`,
+      origin,
+    ),
+    'farmslot://view/#runs?run=r1',
+  );
+  assert.equal(
+    resolveCopyCurrentViewLink(
+      `${origin}/cc/#future-view?otaParam=enabled&token=secret`,
+      origin,
+      null,
+      'farmslot-dev',
+    ),
+    'farmslot-dev://view/#future-view?otaParam=enabled',
+  );
+  assert.equal(desktopViewLinkFromUrl(`${origin}/settings`, origin), null);
+});
+
+test('desktop copy-current-link surfaces distinct errors for settings, external URLs and unshareable views', () => {
+  const origin = 'http://127.0.0.1:4321';
+  assert.throws(
+    () => resolveCopyCurrentViewLink(`${origin}/settings`, origin),
+    /Copy link is only available on Command Center views\./,
+  );
+  assert.throws(
+    () => resolveCopyCurrentViewLink('https://evil.example/cc/#fleet', origin),
+    /The current Farmslot view is not available to copy\./,
+  );
+  assert.throws(
+    () => resolveCopyCurrentViewLink(`${origin}/cc/#dev/harness?demo=1`, origin),
+    /This view contains URL parameters that cannot be shared\./,
+  );
+  assert.throws(
+    () => resolveCopyCurrentViewLink(`${origin}/cc/#runs?bad$key=1`, origin),
+    /This view contains URL parameters that cannot be shared\./,
+  );
 });
