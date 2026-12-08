@@ -1,10 +1,9 @@
-import { css, html, LitElement, nothing, unsafeCSS } from 'lit';
+import { html, LitElement, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import {
   Methods,
   type ProjectIntegrationCapabilityStatus,
-  type ProjectIntegrationCheck,
   type ProjectIntegrationLevel,
   type ProjectIntegrationMaturity,
   type ProjectIntegrationMaturityResult,
@@ -12,7 +11,7 @@ import {
 import { resourceQuery, type ResourceQueryStatus } from '@farmslot/protocol/client-cache';
 
 import { gateway } from '../../gateway-client.js';
-import { colors, fonts, radii, spacing } from '../../styles/theme-tokens.js';
+import { colors } from '../../styles/theme-tokens.js';
 import { navigateHash } from '../../utils/url-state.js';
 import {
   capCopilotPrompt,
@@ -21,7 +20,37 @@ import {
 } from '../chat/copilot-handoff-prompts.js';
 import { ResourceQueryController } from '../shared/resource-query-controller.js';
 
+import {
+  CAPABILITY_GUIDE,
+  type CapabilityGuideEntry,
+  formatCapabilityTooltip,
+  formatLevelTooltip,
+  getCapabilityGuide,
+  getLevelGuide,
+  MATURITY_LEVEL_GUIDE,
+  MATURITY_LEVEL_UP_STEPS,
+  type MaturityLevelGuideEntry,
+  type MaturityTutorialStep,
+  renderFarmMaturityGuide,
+} from './farm-integration-maturity-guide.js';
+import { farmIntegrationMaturityStyles } from './farm-integration-maturity-styles.js';
+
+export {
+  CAPABILITY_GUIDE,
+  type CapabilityGuideEntry,
+  formatCapabilityTooltip,
+  formatLevelTooltip,
+  getCapabilityGuide,
+  getLevelGuide,
+  MATURITY_LEVEL_GUIDE,
+  MATURITY_LEVEL_UP_STEPS,
+  type MaturityLevelGuideEntry,
+  type MaturityTutorialStep,
+};
+
 export type CapabilityTone = 'ok' | 'warn' | 'fail' | 'muted';
+
+const SUMMARY_LEVELS: readonly ProjectIntegrationLevel[] = [5, 4, 3, 2, 1];
 
 export function capabilityStatusTone(status: ProjectIntegrationCapabilityStatus): CapabilityTone {
   switch (status) {
@@ -53,14 +82,6 @@ export function levelBadgeTone(level: ProjectIntegrationLevel): CapabilityTone {
   if (level >= 4) return 'ok';
   if (level >= 2) return 'warn';
   return 'fail';
-}
-
-export function formatCapabilityTooltip(check: ProjectIntegrationCheck): string {
-  const parts: string[] = [`${check.label} (L${check.targetLevel}): ${check.summary}`];
-  if (check.present.length > 0) parts.push(`Present: ${check.present.join(', ')}`);
-  if (check.missing.length > 0) parts.push(`Missing: ${check.missing.join(', ')}`);
-  if (check.detail) parts.push(check.detail);
-  return parts.join('\n');
 }
 
 export function hasLevelUpOpportunities(farm: ProjectIntegrationMaturity): boolean {
@@ -95,315 +116,7 @@ export function buildFarmMaturityCopilotPrompt(farm: ProjectIntegrationMaturity)
 
 @customElement('farm-integration-maturity')
 export class FarmIntegrationMaturity extends LitElement {
-  static styles = css`
-    :host {
-      display: block;
-      font-family: ${unsafeCSS(fonts.mono)};
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-
-    .fm-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: ${unsafeCSS(spacing.md)};
-      flex-wrap: wrap;
-      margin-bottom: ${unsafeCSS(spacing.lg)};
-    }
-
-    .fm-title-group {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .fm-title {
-      margin: 0;
-      font-size: ${unsafeCSS(fonts.sizeLg)};
-      color: ${unsafeCSS(colors.textPrimary)};
-    }
-
-    .fm-subtitle {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .fm-header-actions {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.sm)};
-      flex-wrap: wrap;
-    }
-
-    .fm-summary-pill {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      padding: 2px 7px;
-      border-radius: 10px;
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      background: ${unsafeCSS(colors.bgSurface)};
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-
-    .fm-btn {
-      padding: 4px 10px;
-      border-radius: ${unsafeCSS(radii.sm)};
-      border: 1px solid ${unsafeCSS(colors.accent)};
-      background: transparent;
-      color: ${unsafeCSS(colors.accent)};
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      cursor: pointer;
-      transition: background 0.15s;
-    }
-
-    .fm-btn:hover {
-      background: ${unsafeCSS(colors.accent)}22;
-    }
-
-    .fm-btn:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-
-    .fm-btn.secondary {
-      border-color: ${unsafeCSS(colors.bgCard)};
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-
-    .fm-btn.secondary:hover {
-      background: ${unsafeCSS(colors.bgCard)};
-    }
-
-    .fm-list {
-      display: flex;
-      flex-direction: column;
-      gap: ${unsafeCSS(spacing.md)};
-    }
-
-    .fm-card {
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      border-radius: ${unsafeCSS(radii.md)};
-      background: ${unsafeCSS(colors.bgSurface)};
-      padding: ${unsafeCSS(spacing.md)};
-    }
-
-    .fm-card-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: ${unsafeCSS(spacing.md)};
-      flex-wrap: wrap;
-      margin-bottom: ${unsafeCSS(spacing.sm)};
-    }
-
-    .fm-card-identity {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.sm)};
-      flex-wrap: wrap;
-    }
-
-    .fm-project-name {
-      font-size: ${unsafeCSS(fonts.sizeMd)};
-      font-weight: 700;
-      color: ${unsafeCSS(colors.textPrimary)};
-      background: transparent;
-      border: none;
-      padding: 0;
-      font-family: ${unsafeCSS(fonts.mono)};
-      cursor: pointer;
-      text-align: left;
-    }
-
-    .fm-project-name:hover {
-      color: ${unsafeCSS(colors.accent)};
-      text-decoration: underline;
-    }
-
-    .fm-project-name.static {
-      cursor: default;
-    }
-
-    .fm-project-name.static:hover {
-      color: ${unsafeCSS(colors.textPrimary)};
-      text-decoration: none;
-    }
-
-    .fm-level-badge {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-    }
-
-    .fm-level-badge.ok {
-      color: ${unsafeCSS(colors.statusOk)};
-      background: ${unsafeCSS(colors.statusOk)}1a;
-      border-color: ${unsafeCSS(colors.statusOk)}55;
-    }
-
-    .fm-level-badge.warn {
-      color: ${unsafeCSS(colors.statusWarn)};
-      background: ${unsafeCSS(colors.statusWarn)}1a;
-      border-color: ${unsafeCSS(colors.statusWarn)}55;
-    }
-
-    .fm-level-badge.fail {
-      color: ${unsafeCSS(colors.statusFail)};
-      background: ${unsafeCSS(colors.statusFail)}1a;
-      border-color: ${unsafeCSS(colors.statusFail)}55;
-    }
-
-    .fm-slots-meta {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .fm-card-actions {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.sm)};
-    }
-
-    .fm-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: ${unsafeCSS(spacing.sm)};
-      margin: ${unsafeCSS(spacing.sm)} 0;
-    }
-
-    .fm-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-family: ${unsafeCSS(fonts.mono)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      padding: 3px 8px;
-      border-radius: ${unsafeCSS(radii.sm)};
-      border: 1px solid transparent;
-      cursor: pointer;
-      background: ${unsafeCSS(colors.bgInput)};
-    }
-
-    .fm-pill.ok {
-      color: ${unsafeCSS(colors.statusOk)};
-      border-color: ${unsafeCSS(colors.statusOk)}44;
-      background: ${unsafeCSS(colors.statusOk)}12;
-    }
-
-    .fm-pill.warn {
-      color: ${unsafeCSS(colors.statusWarn)};
-      border-color: ${unsafeCSS(colors.statusWarn)}55;
-      background: ${unsafeCSS(colors.statusWarn)}14;
-    }
-
-    .fm-pill.fail {
-      color: ${unsafeCSS(colors.statusFail)};
-      border-color: ${unsafeCSS(colors.statusFail)}55;
-      background: ${unsafeCSS(colors.statusFail)}14;
-    }
-
-    .fm-pill.muted {
-      color: ${unsafeCSS(colors.textMuted)};
-      border-color: ${unsafeCSS(colors.bgCard)};
-      background: ${unsafeCSS(colors.bgInput)};
-    }
-
-    .fm-pack-error {
-      margin: ${unsafeCSS(spacing.sm)} 0;
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      border: 1px solid ${unsafeCSS(colors.statusFail)}66;
-      background: ${unsafeCSS(colors.statusFail)}14;
-      color: ${unsafeCSS(colors.statusFail)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-    }
-
-    .fm-next-steps {
-      margin-top: ${unsafeCSS(spacing.sm)};
-      padding-top: ${unsafeCSS(spacing.sm)};
-      border-top: 1px solid ${unsafeCSS(colors.bgCard)};
-    }
-
-    .fm-next-title {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.textMuted)};
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      margin-bottom: 4px;
-    }
-
-    .fm-next-list {
-      margin: 0;
-      padding-left: 16px;
-      color: ${unsafeCSS(colors.textSecondary)};
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      line-height: 1.5;
-    }
-
-    .fm-all-ready {
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      color: ${unsafeCSS(colors.statusOk)};
-    }
-
-    .fm-details {
-      margin-top: ${unsafeCSS(spacing.sm)};
-      padding: ${unsafeCSS(spacing.sm)} ${unsafeCSS(spacing.md)};
-      border-radius: ${unsafeCSS(radii.sm)};
-      border: 1px solid ${unsafeCSS(colors.bgCard)};
-      background: ${unsafeCSS(colors.bgInput)};
-      display: flex;
-      flex-direction: column;
-      gap: ${unsafeCSS(spacing.sm)};
-    }
-
-    .fm-detail-row {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      font-size: ${unsafeCSS(fonts.sizeXs)};
-      padding-bottom: ${unsafeCSS(spacing.xs)};
-      border-bottom: 1px solid ${unsafeCSS(colors.bgCard)}66;
-    }
-
-    .fm-detail-row:last-child {
-      border-bottom: none;
-      padding-bottom: 0;
-    }
-
-    .fm-detail-head {
-      display: flex;
-      align-items: center;
-      gap: ${unsafeCSS(spacing.sm)};
-      color: ${unsafeCSS(colors.textPrimary)};
-      font-weight: 600;
-    }
-
-    .fm-detail-summary {
-      color: ${unsafeCSS(colors.textSecondary)};
-    }
-
-    .fm-detail-missing {
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-
-    .fm-detail-present {
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .fm-empty,
-    .fm-error {
-      padding: ${unsafeCSS(spacing.xl)};
-      text-align: center;
-      font-size: ${unsafeCSS(fonts.sizeSm)};
-      color: ${unsafeCSS(colors.textMuted)};
-    }
-
-    .fm-error {
-      color: ${unsafeCSS(colors.statusFail)};
-    }
-  `;
+  static styles = farmIntegrationMaturityStyles;
 
   /** Optional single-project scope; omit to render all registered farms. */
   @property() project = '';
@@ -417,6 +130,7 @@ export class FarmIntegrationMaturity extends LitElement {
   @state() private _loading = false;
   @state() private _error = '';
   @state() private _expandedProjects = new Set<string>();
+  @state() private _showGuide = false;
 
   private readonly _query = new ResourceQueryController<ProjectIntegrationMaturityResult>(
     this,
@@ -461,6 +175,10 @@ export class FarmIntegrationMaturity extends LitElement {
     this._expandedProjects = next;
   }
 
+  private _toggleGuide() {
+    this._showGuide = !this._showGuide;
+  }
+
   private _levelUpWithCopilot(farm: ProjectIntegrationMaturity) {
     const prompt = buildFarmMaturityCopilotPrompt(farm);
     dispatchCopilotPromptRequest(this, {
@@ -475,6 +193,8 @@ export class FarmIntegrationMaturity extends LitElement {
       <div class="fm-details" data-testid="farm-maturity-details">
         ${farm.checks.map((check) => {
           const tone = capabilityStatusTone(check.status);
+          const guide = getCapabilityGuide(check.id);
+          const isGap = check.status === 'partial' || check.status === 'missing';
           return html`
             <div class="fm-detail-row">
               <div class="fm-detail-head">
@@ -487,6 +207,15 @@ export class FarmIntegrationMaturity extends LitElement {
                 >
               </div>
               <div class="fm-detail-summary">${check.summary}</div>
+              ${guide
+                ? html`<div
+                    class="fm-detail-why ${isGap ? 'gap' : ''}"
+                    data-testid="farm-detail-why"
+                  >
+                    <span class="fm-detail-why-label">Why it matters:</span>
+                    ${guide.whatItProvides} ${guide.whyItHelps}
+                  </div>`
+                : nothing}
               ${check.missing.length > 0
                 ? html`<div class="fm-detail-missing">Missing: ${check.missing.join(', ')}</div>`
                 : nothing}
@@ -537,6 +266,7 @@ export class FarmIntegrationMaturity extends LitElement {
             <span
               class="fm-level-badge ${levelBadgeTone(farm.level)}"
               data-testid="farm-level-badge"
+              title=${formatLevelTooltip(farm.level)}
             >
               ${farm.levelLabel}
             </span>
@@ -621,13 +351,24 @@ export class FarmIntegrationMaturity extends LitElement {
         </div>
         <div class="fm-header-actions">
           ${farms.length > 0 && !this.project.trim()
-            ? (['L5', 'L4', 'L3', 'L2', 'L1'] as const)
-                .filter((key) => visibleByLevel[key] > 0)
-                .map(
-                  (key) =>
-                    html`<span class="fm-summary-pill">${key}: ${visibleByLevel[key]}</span>`,
-                )
+            ? SUMMARY_LEVELS.filter((level) => visibleByLevel[`L${level}`] > 0).map((level) => {
+                const key = `L${level}` as const;
+                return html`<span
+                  class="fm-summary-pill"
+                  data-testid="farm-summary-level-pill"
+                  title=${formatLevelTooltip(level)}
+                  >${key}: ${visibleByLevel[key]}</span
+                >`;
+              })
             : nothing}
+          <button
+            class="fm-btn secondary"
+            data-testid="farm-maturity-toggle-guide"
+            aria-expanded=${this._showGuide ? 'true' : 'false'}
+            @click=${() => this._toggleGuide()}
+          >
+            ${this._showGuide ? 'Hide guide' : '? How L1–L5 works'}
+          </button>
           <button
             class="fm-btn secondary"
             ?disabled=${this._loading}
@@ -638,6 +379,7 @@ export class FarmIntegrationMaturity extends LitElement {
         </div>
       </div>
 
+      ${this._showGuide ? renderFarmMaturityGuide(levelBadgeTone) : nothing}
       ${this._status === 'stale' && this._result
         ? html`<div
             class="fm-pack-error"
