@@ -146,7 +146,7 @@ export async function observeNativeAccount(
     base.executable = executable;
     env.PATH = `${dirname(executable)}${delimiter}${env.PATH ?? ''}`;
     const context = { cwd: options.cwd, executable, env };
-    const versionContext = versionProbeOptions(env);
+    const versionContext = versionProbeOptions(env, options.cwd);
     let version;
     try {
       version = accountString(

@@ -11,6 +11,7 @@ import {
   hasEnvNodeShebang,
   prependPathEntry,
   resolveRunnerLaunchCommand,
+  versionProbeOptions,
 } from './node-entrypoint.js';
 import type { NativeWorkerLaunch } from './worker-launch.js';
 
@@ -74,6 +75,10 @@ test('hasEnvNodeShebang and resolveRunnerLaunchCommand handle Node scripts and n
   assert.equal(prependPathEntry(`/shim:${nodeBin}:/usr/bin`, nodeBin), `${nodeBin}:/shim:/usr/bin`);
   assert.equal(prependPathEntry(`${nodeBin}:/shim:/usr/bin`, nodeBin), `${nodeBin}:/shim:/usr/bin`);
   assert.equal(prependPathEntry(undefined, nodeBin), nodeBin);
+
+  assert.equal(versionProbeOptions({ PATH: '/shim' }, '/').cwd, '/');
+  assert.equal(versionProbeOptions({ PATH: '/shim' }, root).cwd, tmpdir());
+  assert.equal(versionProbeOptions({ PATH: '/shim' }, '/').env.PATH, `${nodeBin}:/shim`);
 });
 
 test('resolveNativeExecutable isolates --version probes from target repo .nvmrc and broken node shims', async (t) => {

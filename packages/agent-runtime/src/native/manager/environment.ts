@@ -75,7 +75,7 @@ export async function resolveNativeExecutable(
   }
   if (!executable) throw new Error(`Install and log into the native ${binary} runner first`);
   executable = await realpath(executable);
-  const probe = versionProbeOptions(nativeEnvironment(executable, environment));
+  const probe = versionProbeOptions(nativeEnvironment(executable, environment), cwd);
   const launch = resolveRunnerLaunchCommand(executable, ['--version']);
   const result = await exec(launch.command, launch.args, {
     cwd: probe.cwd,
