@@ -1,0 +1,1 @@
+- Reject empty or whitespace-only `switch.value` and `switch.equals` during static recipe validation (`recipe.invalid_switch`) while keeping template values deferred until parameter resolution.
