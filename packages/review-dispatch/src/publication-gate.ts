@@ -40,6 +40,10 @@ import {
 } from '@farmslot/protocol';
 
 import {
+  classifyAcceptanceClaimState,
+  classifyAcceptanceClaimTone,
+} from './acceptance-claim-state.js';
+import {
   canDraftCriterion,
   type CriterionDraft,
   criterionDraftApprovalLabel,
@@ -134,6 +138,8 @@ export function acceptanceClaimRows(
     registration?: AcceptanceRegistration;
     /** The recording the verdicts come from (the evidence model's `recording`). */
     recording?: EvidenceReviewRecording | null;
+    /** Render unassessed (`status === null`) rows as neutral `Not run` instead of red `Not proven`. */
+    unassessedAsNotRun?: boolean;
   },
 ): AcceptanceClaimRow[] {
   const inherited = new Set(
@@ -156,6 +162,7 @@ export function acceptanceClaimRows(
         ...existing.filter((claim) => !registered.some(({ id }) => claim.id === id)),
       ]
     : existing;
+  const unassessedAsNotRun = Boolean(input.unassessedAsNotRun);
   const claims: AcceptanceClaimRow[] = sourceClaims.map((claim) => ({
     source: claim,
     judgment: inherited.has(claim.id)
@@ -163,17 +170,7 @@ export function acceptanceClaimRows(
       : input.judgmentRows?.find((row) => row.claim.id === claim.id),
     id: claim.id,
     text: claim.text,
-    state:
-      claim.status?.verdict === 'untestable'
-        ? 'Skipped'
-        : claim.status?.verdict === 'proven'
-          ? claim.status.proofMode === 'review'
-            ? 'Verified in code'
-            : 'Proven in app'
-          : pending.has(claim.id) ||
-              (claim.status?.verdict === 'awaiting-review' && claim.status.proofMode !== 'review')
-            ? 'Needs your look'
-            : 'Not proven',
+    state: classifyAcceptanceClaimState(claim, pending, unassessedAsNotRun),
     tone: 'pending',
     detail: '',
     pending: pending.has(claim.id),
@@ -199,14 +196,7 @@ export function acceptanceClaimRows(
       };
     } else if (input.registration?.original.some(({ id }) => id === row.id))
       row.origin = { label: 'Original criterion', reference: row.id };
-    row.tone =
-      row.state === 'Proven in app' || row.state === 'Verified in code'
-        ? 'proven'
-        : row.state === 'Skipped'
-          ? 'untestable'
-          : row.state === 'Needs your look'
-            ? 'pending'
-            : 'issue';
+    row.tone = classifyAcceptanceClaimTone(row.state);
     // A verdict from a replaced recording is neither a pass nor a failure of the current one,
     // and there is nothing left to judge on it.
     const recording = inherited ? undefined : input.recording;

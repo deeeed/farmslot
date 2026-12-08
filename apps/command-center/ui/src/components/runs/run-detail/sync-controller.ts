@@ -96,6 +96,7 @@ function resetRunViewState(host: RunDetailHost, workspaceKey: string | undefined
   host.acceptanceStatusError = null;
   host.acceptanceEvidenceLinks = null;
   host.acceptanceEvidenceLinksError = null;
+  host.priorFamilyProof = null;
   host.selectedStepProgress = null;
   host.siblings = [];
   resetRecipeRuns(host);
@@ -258,6 +259,7 @@ export function acceptProgressObservation(host: RunDetailHost): void {
   host.acceptanceStatusError = ledger.error;
   host.acceptanceEvidenceLinks = data?.acceptanceEvidenceLinks ?? null;
   host.acceptanceEvidenceLinksError = data?.acceptanceEvidenceLinksError ?? null;
+  host.priorFamilyProof = data?.priorFamilyProof ?? null;
   host._taskProgressLoading = Boolean(
     host.run &&
     runHasTaskSource(host.run) &&

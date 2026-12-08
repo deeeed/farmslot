@@ -30,7 +30,7 @@ import { readVisualReviewPolicy } from '../run-engine/claim-reviews.js';
 import { codeReviewCertifiesPackage } from '../run-engine/gate-policy.js';
 import type { GateAcceptanceRead } from '../run-engine/gate-prerequisites.js';
 import { readGateRecordedEvidenceSources } from '../run-engine/recorded-evidence-sources.js';
-import { getRunWithArchived } from '../runs/store.js';
+import { getAllRunsWithArchived, getRunWithArchived } from '../runs/store.js';
 import { readFrozenWorkerTerminalContractForRun } from '../tasks/worker-terminal-contract.js';
 
 import {
@@ -59,15 +59,89 @@ export interface InheritedAcceptanceSource extends InheritedAcceptanceCandidate 
   acceptance: GateAcceptanceRead;
 }
 
-/** Select original proof authority; the normal gate still validates every claim. */
-export async function readInheritedAcceptanceCandidate(
+const MAX_INHERITED_ANCESTOR_HOPS = 16;
+
+async function childAllowsInheritedAcceptance(run: Run): Promise<boolean> {
+  const contractText = run.artifactBundle
+    ? await readRetainedRunText(run, WORKER_TERMINAL_CONTRACT_INPUT)
+    : await readFrozenWorkerTerminalContractForRun(run);
+  if (!contractText) return false;
+  const contract: unknown = JSON.parse(contractText);
+  return !(
+    isRecord(contract) &&
+    isRecord(contract.acceptance) &&
+    contract.acceptance.requireFresh === true
+  );
+}
+
+async function collectInheritedAncestorCandidates(
   run: Run,
+  childPr: { repository: string; prNumber: number },
+): Promise<Run[]> {
+  if (run.parentRunId) {
+    const seen = new Set<string>([run.id]);
+    const ancestors: Run[] = [];
+    let cursorId: string | null | undefined = run.parentRunId;
+    for (let hop = 0; hop < MAX_INHERITED_ANCESTOR_HOPS && cursorId; hop++) {
+      if (seen.has(cursorId)) break;
+      seen.add(cursorId);
+      const ancestor = await getRunWithArchived(cursorId);
+      if (!ancestor || ancestor.project !== run.project) break;
+      ancestors.push(ancestor);
+      cursorId = ancestor.parentRunId;
+    }
+    return ancestors;
+  }
+  const allRuns = await getAllRunsWithArchived();
+  return allRuns
+    .filter((candidate) => {
+      if (candidate.id === run.id || candidate.project !== run.project) return false;
+      if (run.familyId && candidate.familyId === run.familyId) return true;
+      if (candidate.prNumber === childPr.prNumber) return true;
+      const candidatePr = reviewPRIdentity(candidate, { requirePRContext: true });
+      return Boolean(
+        candidatePr &&
+        candidatePr.prNumber === childPr.prNumber &&
+        candidatePr.repository.toLowerCase() === childPr.repository.toLowerCase(),
+      );
+    })
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+}
+
+function approvedReadyPrPackage(
+  parent: Run,
+  childPr: { repository: string; prNumber: number },
+): ReadyGatePrPackage | null {
+  const gate = parent.engineState?.publishGate;
+  if (
+    !gate?.approvedPackageHash ||
+    gate.prNumber !== childPr.prNumber ||
+    !['published_draft', 'published_ready'].includes(gate.publicationStatus ?? '') ||
+    parent.prNumber !== childPr.prNumber
+  )
+    return null;
+  const decision = parent.decisions.find(
+    ({ payload, resolvedAt }) =>
+      resolvedAt &&
+      payload?.kind === 'ready' &&
+      payload.prPackage?.packageHash === gate.approvedPackageHash,
+  );
+  const payload = decision?.payload;
+  if (
+    payload?.kind !== 'ready' ||
+    !payload.prPackage?.artifactBundle ||
+    payload.repo?.toLowerCase() !== childPr.repository.toLowerCase()
+  )
+    return null;
+  return payload.prPackage;
+}
+
+async function qualifyInheritedAncestor(
+  parent: Run,
+  run: Run,
+  childPr: { repository: string; prNumber: number },
 ): Promise<InheritedAcceptanceCandidate | null> {
-  if (run.flowType !== 'pr-complete' || !run.parentRunId) return null;
-  if (!registeredAcceptanceCriteria(run.ticketData?.acceptanceCriteria ?? []).length) return null;
-  const childPr = reviewPRIdentity(run, { requirePRContext: true });
-  const parent = await getRunWithArchived(run.parentRunId);
-  if (!childPr || !parent || parent.project !== run.project || parent.id === run.id) return null;
+  if (parent.project !== run.project || parent.id === run.id) return null;
   const parentPr = reviewPRIdentity(parent, { requirePRContext: true });
   if (
     !parentPr ||
@@ -75,37 +149,8 @@ export async function readInheritedAcceptanceCandidate(
     parentPr.prNumber !== childPr.prNumber
   )
     return null;
-  const gate = parent.engineState?.publishGate;
-  const decision = parent.decisions.find(
-    ({ payload, resolvedAt }) =>
-      resolvedAt &&
-      payload?.kind === 'ready' &&
-      payload.prPackage?.packageHash === gate?.approvedPackageHash,
-  );
-  const payload = decision?.payload;
-  if (
-    !gate?.approvedPackageHash ||
-    gate.prNumber !== childPr.prNumber ||
-    !['published_draft', 'published_ready'].includes(gate.publicationStatus ?? '') ||
-    payload?.kind !== 'ready' ||
-    !payload.prPackage ||
-    !payload.prPackage.artifactBundle ||
-    payload.repo?.toLowerCase() !== childPr.repository.toLowerCase() ||
-    parent.prNumber !== childPr.prNumber
-  )
-    return null;
-  const contractText = run.artifactBundle
-    ? await readRetainedRunText(run, WORKER_TERMINAL_CONTRACT_INPUT)
-    : await readFrozenWorkerTerminalContractForRun(run);
-  if (!contractText) return null;
-  const contract: unknown = JSON.parse(contractText);
-  if (
-    isRecord(contract) &&
-    isRecord(contract.acceptance) &&
-    contract.acceptance.requireFresh === true
-  )
-    return null;
-  const prPackage = payload.prPackage;
+  const prPackage = approvedReadyPrPackage(parent, childPr);
+  if (!prPackage?.artifactBundle) return null;
   // Inheritance requires the ledger to be in the approved manifest.
   if (!resolveSelectedEvidenceRef(ACCEPTANCE_STATUS_ARTIFACT, prPackage.evidenceManifest ?? []))
     return null;
@@ -129,6 +174,28 @@ export async function readInheritedAcceptanceCandidate(
       ledgerHash: sha256Text(ledger),
     },
   };
+}
+
+/** Select original proof authority; the normal gate still validates every claim. */
+export async function readInheritedAcceptanceCandidate(
+  run: Run,
+): Promise<InheritedAcceptanceCandidate | null> {
+  if (run.flowType !== 'pr-complete') return null;
+  if (
+    !registeredAcceptanceCriteria(
+      run.ticketData?.acceptanceCriteria ?? [],
+      run.acceptanceRegistration,
+    ).length
+  )
+    return null;
+  const childPr = reviewPRIdentity(run, { requirePRContext: true });
+  if (!childPr || !(await childAllowsInheritedAcceptance(run))) return null;
+  const candidates = await collectInheritedAncestorCandidates(run, childPr);
+  for (const candidate of candidates) {
+    const qualified = await qualifyInheritedAncestor(candidate, run, childPr);
+    if (qualified) return qualified;
+  }
+  return null;
 }
 
 /** Reuse the gate's canonical engine, binding and review assessment. */

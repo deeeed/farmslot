@@ -29,6 +29,7 @@ import type {
   AcceptanceEvidenceLink,
   AcceptanceRegistration,
   AcceptanceStatusLedger,
+  PriorFamilyProof,
   Run,
 } from '@farmslot/protocol';
 import {
@@ -50,6 +51,12 @@ import {
   acceptanceClaimListStyles,
   renderAcceptanceClaimList,
 } from './acceptance-claim-list.js';
+import {
+  priorFamilyProofStyles,
+  renderEvidencePackageStatus,
+  renderPriorFamilyProofNotice,
+  shouldShowUnassessedAsNotRun,
+} from './acceptance-panel-helpers.js';
 
 export interface AcceptanceClaimOverrideEditor {
   claimId: string | null;
@@ -69,6 +76,7 @@ const AC_SUMMARY_PADDING_Y = '4px';
 
 export const acceptancePanelStyles = css`
   ${unsafeCSS(acceptanceClaimListStyles())}
+  ${priorFamilyProofStyles}
   .ac-panel {
     margin: ${unsafeCSS(spacing.sm)} 0;
     border: ${unsafeCSS(AC_BORDER)} solid ${unsafeCSS(colors.bgCardHover)};
@@ -345,13 +353,14 @@ export function acceptanceEvidenceRows(
 
 /** A run's acceptance data as run detail holds it; null means none or not loaded. */
 export interface RunAcceptanceData {
-  run?: Pick<Run, 'acceptanceRegistration'> | null;
+  run?: Pick<Run, 'acceptanceRegistration' | 'flowType' | 'decisions' | 'engineState'> | null;
   evidenceModel?: EvidenceReviewModel | null;
   acceptanceStatus?: AcceptanceStatusLedger | null;
   acceptanceCriteria?: AcceptanceCriterionRef[] | null;
   acceptanceStatusError?: string | null;
   acceptanceEvidenceLinks?: AcceptanceEvidenceLink[] | null;
   acceptanceEvidenceLinksError?: string | null;
+  priorFamilyProof?: PriorFamilyProof | null;
 }
 
 export interface AcceptancePanelInputs {
@@ -362,6 +371,8 @@ export interface AcceptancePanelInputs {
   error?: string;
   evidenceLinks?: ReadonlyArray<AcceptanceEvidenceLink>;
   evidenceLinksError?: string;
+  priorFamilyProof?: PriorFamilyProof;
+  unassessedAsNotRun?: boolean;
 }
 
 /**
@@ -380,6 +391,7 @@ export function acceptancePanelInputs(data: RunAcceptanceData): AcceptancePanelI
   ) {
     return null;
   }
+  const unassessedAsNotRun = shouldShowUnassessedAsNotRun(data);
   return {
     ...(registration
       ? { registration, criteria: [...registration.original, ...registration.derived] }
@@ -396,6 +408,8 @@ export function acceptancePanelInputs(data: RunAcceptanceData): AcceptancePanelI
     ...(data.acceptanceEvidenceLinksError
       ? { evidenceLinksError: data.acceptanceEvidenceLinksError }
       : {}),
+    ...(data.priorFamilyProof ? { priorFamilyProof: data.priorFamilyProof } : {}),
+    ...(unassessedAsNotRun ? { unassessedAsNotRun: true } : {}),
   };
 }
 
@@ -675,6 +689,10 @@ export function renderAcceptancePanel(
     evidenceLinks?: ReadonlyArray<AcceptanceEvidenceLink>;
     /** Why the manifest behind the fallback could not be read; shown muted. */
     evidenceLinksError?: string | null;
+    /** Read-only family proof hint when strict publish-gate inheritance does not qualify. */
+    priorFamilyProof?: PriorFamilyProof | null;
+    /** Render unassessed (`status === null`) rows as calm `Not run` instead of red `✕ Not proven`. */
+    unassessedAsNotRun?: boolean;
   } = {},
 ): TemplateResult | typeof nothing {
   const model =
@@ -755,6 +773,10 @@ export function renderAcceptancePanel(
             evidence manifest unreadable: ${linksError}
           </div>`
         : nothing}
+      ${renderPriorFamilyProofNotice(
+        options.priorFamilyProof,
+        hasAcceptance && model.summary.proven >= model.summary.total,
+      )}
       ${renderAcceptanceClaimList(
         acceptanceClaimRows({
           criterionDrafts: options.criterionDrafts,
@@ -766,6 +788,8 @@ export function renderAcceptancePanel(
           judgmentRows: options.judgments?.rows ?? model.judgmentRows(null),
           pendingVisualClaimIds: model.pendingVisualClaimIds,
           recording: model.recording,
+          unassessedAsNotRun:
+            options.unassessedAsNotRun ?? model.packageStatus?.status === 'Not run',
         }),
         {
           ...options.judgments,
@@ -952,32 +976,7 @@ export function renderAcceptancePanel(
           },
         },
       )}
-      ${model.packageStatus
-        ? html`<div
-            class="ac-package"
-            data-testid="evidence-package-status"
-            data-status=${model.packageStatus.status}
-            data-tone=${model.packageStatus.tone}
-          >
-            <div class="ac-package-heading">
-              <span class="ac-verdict">${model.packageStatus.status}</span>
-              <code>${model.packageStatus.path}</code>
-              <span>${model.packageStatus.summary}</span>
-            </div>
-            ${model.packageStatus.action ? html`<p>${model.packageStatus.action}</p>` : nothing}
-            ${model.packageStatus.issues.length
-              ? html`<details data-testid="evidence-package-details">
-                  <summary>Show details (${model.packageStatus.issues.length} issues)</summary>
-                  <ul>
-                    ${model.packageStatus.issues.map(
-                      (issue) =>
-                        html`<li>${issue.message} <span>(${issue.count} messages)</span></li>`,
-                    )}
-                  </ul>
-                </details>`
-              : nothing}
-          </div>`
-        : nothing}
+      ${renderEvidencePackageStatus(model.packageStatus)}
       ${model.displayWarnings.length
         ? html`<details
             class="ac-note ac-warning-details"

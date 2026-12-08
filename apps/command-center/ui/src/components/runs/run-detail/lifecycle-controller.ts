@@ -5,6 +5,7 @@ import { pendingOutputReview } from '@farmslot/review-dispatch';
 import { gateway } from '../../../gateway-client.js';
 import { getResourceWorkspaceKey } from '../../../resource-cache.js';
 import { getState, subscribe } from '../../../state.js';
+import { isNonRecipeFollowUpFlow } from '../../progress-tracker/acceptance-panel-helpers.js';
 import { subscribeFileTransferStore } from '../../shared/file-transfer-progress-store.js';
 import { readFailureText } from '../../shared/resource-query-controller.js';
 import { linkedRunEvidencePin } from '../run-detail-decision-renderers.js';
@@ -150,6 +151,11 @@ function refreshEvidenceReviewModel(host: RunDetailHost): void {
     visualReviewContext: host._recordedEvidence?.visualReviewContext,
     readErrors: host._recordedEvidence?.errors,
     evidencePending: host.run ? runEvidencePending(host.run) : false,
+    noRecipeExpected: Boolean(
+      host.run &&
+      isNonRecipeFollowUpFlow(host.run.flowType) &&
+      (host.acceptanceCriteria?.length || host.run.acceptanceRegistration),
+    ),
     artifactPrefix: host._recordedEvidence?.artifactPrefix,
     packagePath: host._recordedEvidence?.packagePath,
     ledger: host.acceptanceStatus,

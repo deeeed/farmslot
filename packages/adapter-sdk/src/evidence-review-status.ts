@@ -1,4 +1,8 @@
-import { isRecord, type RecordedEvidencePackageInput } from '@farmslot/protocol';
+import {
+  type AcceptanceStatusLedger,
+  isRecord,
+  type RecordedEvidencePackageInput,
+} from '@farmslot/protocol';
 
 export interface EvidenceReviewIssue {
   message: string;
@@ -8,7 +12,7 @@ export interface EvidenceReviewIssue {
 
 export interface EvidenceReviewPackageStatus {
   reasonCode?: 'evidence-package-unverifiable' | 'evidence-contract-unsupported';
-  status: 'Valid' | 'Legacy' | 'Invalid' | 'Replaced';
+  status: 'Valid' | 'Legacy' | 'Invalid' | 'Replaced' | 'Not run';
   /** Red requires an identified current-contract package, never an unknown read. */
   tone: 'success' | 'info' | 'error';
   /** Relative to the run's artifacts, independent of media transport paths. */
@@ -19,6 +23,100 @@ export interface EvidenceReviewPackageStatus {
 }
 
 const requiredFiles = ['summary.json', 'trace.json', 'artifact-manifest.json'] as const;
+
+function missingPackageFiles(pkg: RecordedEvidencePackageInput | undefined): string[] {
+  if (!pkg) return [];
+  const missingCore = requiredFiles.filter((file) => !pkg.artifactPaths?.includes(file));
+  return [
+    ...missingCore,
+    ...(pkg.recipe && !pkg.artifactPaths?.includes('recipe-resolution.json')
+      ? ['recipe-resolution.json']
+      : []),
+  ];
+}
+
+function missingFileForMessage(missing: readonly string[], message: string): string | undefined {
+  return missing.find(
+    (file) =>
+      message === `Missing required Recipe v1 artifact ${file}.` ||
+      message === `Recipe artifact package must include ${file}.` ||
+      message.startsWith(`${file} must be `),
+  );
+}
+
+/** Avoid repeating identical or per-missing-file validator errors across server and client reads. */
+export function dedupeEvidenceReviewErrors(
+  pkg: RecordedEvidencePackageInput | undefined,
+  readErrors: readonly string[] | undefined,
+  findings: readonly { severity: string; message: string }[],
+): string[] {
+  const base = [...(readErrors ?? [])];
+  const seenMessages = new Set(base);
+  const missing = missingPackageFiles(pkg);
+  const coveredMissingFiles = new Set(
+    base.flatMap((message) => {
+      const file = missingFileForMessage(missing, message);
+      return file ? [file] : [];
+    }),
+  );
+  for (const finding of findings) {
+    if (finding.severity !== 'error' || seenMessages.has(finding.message)) continue;
+    const missingFile = missingFileForMessage(missing, finding.message);
+    if (missingFile && coveredMissingFiles.has(missingFile)) continue;
+    seenMessages.add(finding.message);
+    if (missingFile) coveredMissingFiles.add(missingFile);
+    base.push(finding.message);
+  }
+  return base;
+}
+
+/** True when every verdict in a ledger comes from qualified parent inheritance rather than local proof. */
+export function isAllInheritedLedger(ledger: AcceptanceStatusLedger | null | undefined): boolean {
+  return Boolean(
+    ledger?.criteria.length &&
+    ledger.criteria.every((criterion) => Boolean(criterion.inheritedFrom)),
+  );
+}
+
+export function shouldShowNoRecipeStatus(
+  noRecipeExpected: boolean | undefined,
+  evidencePending: boolean | undefined,
+  ledger: AcceptanceStatusLedger | null | undefined,
+): boolean {
+  return Boolean(noRecipeExpected && !evidencePending && !isAllInheritedLedger(ledger));
+}
+
+export function needsRetainedExecutionPackage(
+  ledger: AcceptanceStatusLedger | null | undefined,
+  pkg: RecordedEvidencePackageInput | undefined,
+  evidencePending: boolean | undefined,
+): boolean {
+  return Boolean(
+    ledger?.schemaVersion === 2 && !pkg && !evidencePending && !isAllInheritedLedger(ledger),
+  );
+}
+
+export function resolveVerdictRecording(
+  ledger: AcceptanceStatusLedger | null | undefined,
+  packagePath: string | undefined,
+  artifactPrefix: string | undefined,
+  replaced: boolean,
+): { label: string; replacedBy?: string } | null {
+  const ledgerRecording = ledger?.criteria
+    .filter(({ inheritedFrom }) => !inheritedFrom)
+    .flatMap(({ evidence }) => evidence ?? [])
+    .map(recipeRecordingLabel)
+    .find(Boolean);
+  const packageRecording = recipeRecordingLabel(packagePath ?? artifactPrefix);
+  if (replaced) {
+    return {
+      label: packageRecording ?? 'Gate recording',
+      replacedBy: ledgerRecording ?? 'a newer recording',
+    };
+  }
+  const label = packageRecording ?? ledgerRecording;
+  return label ? { label } : null;
+}
 
 /** The ledger's mismatch, which a `Replaced` status already explains. */
 export const REPLACED_RECORDING_MESSAGE = 'The task ledger belongs to another recipe execution.';
@@ -42,6 +140,16 @@ export function recipeRecordingLabel(path: string | undefined): string | undefin
   return `Recording ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
+function notRunPackageStatus(path: string): EvidenceReviewPackageStatus {
+  return {
+    status: 'Not run',
+    tone: 'info',
+    path,
+    summary: 'No recipe execution on this follow-up run',
+    issues: [],
+  };
+}
+
 /** Presentation only. Raw reader/validator failures continue to refuse measured proof. */
 export function evidenceReviewPackageStatus(
   pkg: RecordedEvidencePackageInput | undefined,
@@ -50,24 +158,17 @@ export function evidenceReviewPackageStatus(
   contractVersion = 1,
   /** A newer recording replaced this package: its findings belong to old evidence. */
   replacedBy?: string,
+  options?: { noRecipeExpected?: boolean },
 ): EvidenceReviewPackageStatus | null {
-  if (!pkg && !messages.length) return null;
-  const missingCore = pkg ? requiredFiles.filter((file) => !pkg.artifactPaths?.includes(file)) : [];
-  const missing = [
-    ...missingCore,
-    ...(pkg?.recipe && !pkg.artifactPaths?.includes('recipe-resolution.json')
-      ? ['recipe-resolution.json']
-      : []),
-  ];
+  const normalizedPath =
+    (packagePath ?? '.').replace(/^artifacts\//u, '').replace(/\/$/u, '') || '.';
+  if (!pkg && !messages.length)
+    return options?.noRecipeExpected ? notRunPackageStatus(normalizedPath) : null;
+  const missing = missingPackageFiles(pkg);
   const grouped = new Map<string, EvidenceReviewIssue>();
   for (const message of messages) {
     if (replacedBy && message === REPLACED_RECORDING_MESSAGE) continue;
-    const file = missing.find(
-      (file) =>
-        message === `Missing required Recipe v1 artifact ${file}.` ||
-        message === `Recipe artifact package must include ${file}.` ||
-        message.startsWith(`${file} must be `),
-    );
+    const file = missingFileForMessage(missing, message);
     const label = file ? `Missing ${file}` : message;
     const issue = grouped.get(label);
     if (issue) issue.count++;
@@ -103,7 +204,7 @@ export function evidenceReviewPackageStatus(
             : ('evidence-package-unverifiable' as const),
         }
       : {}),
-    path: (packagePath ?? '.').replace(/^artifacts\//u, '').replace(/\/$/u, '') || '.',
+    path: normalizedPath,
     summary: legacy
       ? `Recorded before Recipe v1: not machine-checkable${missing.length ? ` (missing ${missing.join(', ')})` : ''}; media untimed`
       : replacedBy
