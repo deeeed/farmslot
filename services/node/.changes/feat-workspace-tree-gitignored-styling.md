@@ -1,0 +1,1 @@
+- Use NUL-delimited `git check-ignore --stdin -z` with stdin error handling in `fsCheckIgnore` so remote `fs.list` ignore checks match non-ASCII filenames cleanly and survive early exits outside git repositories.

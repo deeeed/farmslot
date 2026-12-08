@@ -1,0 +1,1 @@
+- Add optional `ignored?: boolean` flag to `NativeWorkspaceListResult` entries so native workspace file trees can visually differentiate git-ignored files and directories.

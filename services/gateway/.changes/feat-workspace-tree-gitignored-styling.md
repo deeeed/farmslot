@@ -1,0 +1,1 @@
+- Use NUL-delimited `git check-ignore --stdin -z` in `fsList` and normalize remote relative directory prefixes so ignored files, unicode filenames, and nested children inside ignored directories consistently report `ignored: true`.

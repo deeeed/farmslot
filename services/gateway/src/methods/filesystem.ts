@@ -396,30 +396,37 @@ async function nodeFileRequest(
 function filterGitIgnored(repoPath: string, entries: string[]): Promise<Set<string>> {
   if (entries.length === 0) return Promise.resolve(new Set());
   return new Promise((resolve) => {
-    const proc = spawn('git', ['check-ignore', '--stdin'], {
-      cwd: repoPath,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
+    const args = [
+      '--no-optional-locks',
+      '-c',
+      'core.quotePath=false',
+      '-c',
+      'core.fsmonitor=false',
+      'check-ignore',
+      '--stdin',
+      '-z',
+    ];
+    const proc = spawn('git', args, { cwd: repoPath, stdio: ['pipe', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
     let inputFailed = false;
     // Git can exit before reading stdin. An incomplete query cannot hide any entries.
     proc.stdin.on('error', () => {
       inputFailed = true;
     });
     proc.stdout.on('data', (data: Buffer) => {
-      stdout += data.toString();
+      chunks.push(data);
     });
     proc.on('close', (code) => {
       resolve(
         inputFailed || (code !== 0 && code !== 1)
           ? new Set()
-          : new Set(stdout.trim().split('\n').filter(Boolean)),
+          : new Set(Buffer.concat(chunks).toString('utf8').split('\0').filter(Boolean)),
       );
     });
     proc.on('error', () => {
       resolve(new Set());
     });
-    proc.stdin.end(entries.join('\n'));
+    proc.stdin.end(`${entries.join('\0')}\0`);
   });
 }
 
@@ -531,9 +538,10 @@ async function fsListRemote(
   // Check gitignored entries. Use a structured node RPC rather than a
   // shell-interpolated command so filenames containing quotes, spaces, `$`,
   // or backticks cannot inject into the remote shell.
+  const normalizedDir = params.path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const relDir = !normalizedDir || normalizedDir === '.' ? '' : `${normalizedDir}/`;
   let ignoredSet = new Set<string>();
   if (result.entries.length > 0) {
-    const relDir = params.path === '.' ? '' : params.path + '/';
     const names = result.entries.map((e) => relDir + e.name);
     try {
       const ignoreResult = (await sendNodeRequest(node, 'fs.checkIgnore', { repoPath, names })) as {
@@ -547,7 +555,6 @@ async function fsListRemote(
 
   const entries: FileEntry[] = [];
   for (const e of result.entries) {
-    const relDir = params.path === '.' ? '' : params.path + '/';
     const entryRelPath = relDir + e.name;
     const isIgnored = ignoredSet.has(entryRelPath);
     if (isIgnored && !params.includeIgnored) continue;
