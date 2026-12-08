@@ -297,3 +297,124 @@ test('one missing native boundary retains successful sibling session receipts', 
   assert.match(receipts[0].error ?? '', /task lease boundary/);
   assert.equal(receipts[1].totalTokens, 25);
 });
+
+test('Grok and Cursor per-model usage and costs flow end-to-end into RunnerSessionUsage receipts', async (t) => {
+  const { extractRunnerSessionUsage } = await import('./session-usage.js');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'grok-cursor-receipts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  // Grok exact costUsdTicks + multi-model breakdown
+  await writeFile(
+    path.join(root, 'summary.json'),
+    JSON.stringify({ info: { id: 'grok-e2e', cwd: root }, current_model_id: 'grok-4.7-build' }),
+  );
+  await writeFile(
+    path.join(root, 'updates.jsonl'),
+    JSON.stringify({
+      timestamp: 1796712034,
+      method: '_x.ai/session/update',
+      params: {
+        sessionId: 'grok-e2e',
+        update: {
+          sessionUpdate: 'turn_completed',
+          usage: {
+            inputTokens: 1_592_178,
+            outputTokens: 11_459,
+            totalTokens: 1_603_637,
+            cachedReadTokens: 1_470_208,
+            cacheCreationTokens: 0,
+            reasoningTokens: 6_517,
+            modelCalls: 23,
+            costUsdTicks: 10_477_980_000,
+            modelUsage: {
+              'grok-4.7-build': {
+                inputTokens: 1_592_178,
+                outputTokens: 11_459,
+                totalTokens: 1_603_637,
+                cachedReadTokens: 1_470_208,
+                cacheCreationTokens: 0,
+                reasoningTokens: 6_517,
+                modelCalls: 23,
+                costUsdTicks: 10_477_980_000,
+              },
+            },
+          },
+        },
+      },
+    }) + '\n',
+  );
+
+  const grokReceipt = await extractRunnerSessionUsage({
+    slotId: 'slot-grok-e2e',
+    runner: 'grok',
+    runnerSessionId: 'grok-e2e',
+    runnerSessionPath: root,
+  });
+  assert.equal(grokReceipt.source, 'runner-transcript');
+  assert.equal(grokReceipt.actualModel, 'grok-4.7-build');
+  assert.equal(grokReceipt.totalTokens, 1_603_637);
+  assert.equal(grokReceipt.costUsd, 1.047798);
+  assert.equal(grokReceipt.providerReportedCostUsd, 1.047798);
+  assert.deepEqual(grokReceipt.modelUsage?.['grok-4.7-build'], {
+    inputTokens: 1_592_178,
+    outputTokens: 11_459,
+    cacheCreation: 0,
+    cacheRead: 1_470_208,
+    reasoningOutputTokens: 6_517,
+    totalTokens: 1_603_637,
+    modelCalls: 23,
+    costUsd: 1.047798,
+    providerReportedCostUsd: 1.047798,
+  });
+
+  // Cursor stream-json with verified rate card + unpriced -fast variant
+  const cursorPriced = path.join(root, 'cursor-priced.jsonl');
+  await writeFile(
+    cursorPriced,
+    [
+      { type: 'system', subtype: 'init', model: 'gpt-5.3-codex-high' },
+      {
+        type: 'result',
+        usage: {
+          inputTokens: 1_000_000,
+          outputTokens: 100_000,
+          cacheReadTokens: 200_000,
+          cacheWriteTokens: 0,
+          reasoningTokens: 15_000,
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const cursorReceipt = await extractRunnerSessionUsage({
+    slotId: 'slot-cursor-e2e',
+    runner: 'cursor',
+    runnerSessionId: 'cursor-1',
+    runnerSessionPath: cursorPriced,
+  });
+  // 1M * $1.75 + 0.1M * $14 + 0.2M * $0.175 = $3.185
+  assert.equal(cursorReceipt.actualModel, 'gpt-5.3-codex-high');
+  assert.equal(cursorReceipt.reasoningOutputTokens, 15_000);
+  assert.equal(cursorReceipt.costUsd, 3.185);
+  assert.equal(cursorReceipt.modelUsage?.['gpt-5.3-codex-high']?.costUsd, 3.185);
+
+  const cursorUnpriced = path.join(root, 'cursor-fast.json');
+  await writeFile(
+    cursorUnpriced,
+    JSON.stringify({
+      type: 'result',
+      model: 'gpt-5.6-sol-high-fast',
+      usage: { inputTokens: 100_000, outputTokens: 10_000 },
+    }),
+  );
+  const fastReceipt = await extractRunnerSessionUsage({
+    slotId: 'slot-cursor-fast',
+    runner: 'cursor',
+    runnerSessionId: 'cursor-2',
+    runnerSessionPath: cursorUnpriced,
+  });
+  assert.equal(fastReceipt.costUsd, null);
+  assert.equal(fastReceipt.costStatus, 'unpriced');
+  assert.equal(fastReceipt.modelUsage?.['gpt-5.6-sol-high-fast']?.costUsd, null);
+});

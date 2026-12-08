@@ -5,6 +5,19 @@ import type { SubtaskSource } from '../task.js';
 import type { FlowType } from './flows.js';
 import type { WorkerTerminalDisposition, WorkerTerminalEvidence } from './status.js';
 
+/** Per-model token and USD cost breakdown reported for a session or turn. */
+export interface SessionModelUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreation?: number;
+  cacheRead?: number;
+  reasoningOutputTokens?: number;
+  totalTokens: number;
+  modelCalls?: number;
+  costUsd?: number | null;
+  providerReportedCostUsd?: number;
+}
+
 export interface RunnerSessionUsage {
   /** Lifetime usage could include work before a retained handoff to this run. */
   includesPriorRunLifetime?: true;
@@ -53,6 +66,8 @@ export interface RunnerSessionUsage {
   costUsd?: number | null;
   /** Provider-reported subtotal, including when the complete cost is unknown. */
   providerReportedCostUsd?: number;
+  /** Per-model token and USD cost breakdown, when reported by the runner. */
+  modelUsage?: Record<string, SessionModelUsage>;
   /** Pricing rule used by the gateway for a measured remote tmux Pi transcript. */
   pricingScope?: 'remote-tmux-pi';
   measuredAt: string;

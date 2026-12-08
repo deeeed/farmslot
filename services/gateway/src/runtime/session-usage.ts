@@ -1,11 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import {
-  type ChecklistMark,
-  checklistMarks,
-  mergeToolUsage,
-  type ToolUsage,
-} from '@farmslot/agent-runtime/tool-usage';
+import { type ChecklistMark, checklistMarks } from '@farmslot/agent-runtime/tool-usage';
 import type { AgentContext, Run, RunnerSessionUsage } from '@farmslot/protocol';
 import {
   isMissingProjectConfigError,
@@ -20,7 +15,6 @@ import { shellQuote } from '../core/tmux.js';
 import {
   forcedSessionUsageArgv,
   type LiteLlmRouteRates,
-  REMOTE_USAGE_DETAIL_NOTE,
 } from '../runners/native-session-usage-command.js';
 import { getRunnerSessionUsageProvider } from '../runners/registry.js';
 import { verifiedRunnerSessionArchivePath } from '../runners/session-archive.js';
@@ -37,17 +31,20 @@ import {
   usageLiteLlmEnvironment,
 } from './native-session-usage.js';
 import {
+  combineWorkerSessionUsages,
   parseSessionUsageOutput,
+  remoteReceiptDetailLimited,
   runnerUsageMetrics,
   unavailableRunnerSessionUsage,
   usesReviewChainSessionTotal,
 } from './session-usage-result.js';
 export {
   parseSessionUsageOutput,
+  remoteReceiptDetailLimited,
   runnerUsageMetrics,
   unavailableRunnerSessionUsage,
   usesReviewChainSessionTotal,
-} from './session-usage-result.js';
+};
 
 const REMOTE_RECEIPT_BYTES = 64 * 1024;
 
@@ -378,28 +375,6 @@ export function receiptChecklistMarks(
   );
 }
 
-export function remoteReceiptDetailLimited(usage: RunnerSessionUsage): boolean {
-  return usage.captureGaps?.includes(REMOTE_USAGE_DETAIL_NOTE) ?? false;
-}
-
-/** Sums the sessions' tool usage only when every session reported it. */
-function totalToolUsage(usages: RunnerSessionUsage[]): ToolUsage | null {
-  const counted = usages.map((usage) => usage.toolUsage);
-  if (!counted.every((usage) => usage !== undefined)) return null;
-  const combined = mergeToolUsage(counted);
-  if (
-    combined &&
-    usages.some((usage) => remoteReceiptDetailLimited(usage) && !usage.toolUsage?.steps.length)
-  )
-    return {
-      ...combined,
-      steps: [],
-      toolCallsBeforeFirstMark: null,
-      stepsUnavailable: REMOTE_USAGE_DETAIL_NOTE,
-    };
-  return combined;
-}
-
 /** Completion and family reads share the same worker-only multi-session accounting. */
 export async function extractRunWorkerSessionUsage(
   run: Run,
@@ -511,37 +486,7 @@ export async function extractRunWorkerSessionUsage(
       runner: run.metrics.runner,
       error: failed.error ?? 'Worker session usage is unavailable',
     });
-  const total = (field: keyof RunnerSessionUsage): number | null => {
-    const values = usages.map((usage) => usage[field]);
-    return values.every((value) => typeof value === 'number')
-      ? values.reduce((sum, value) => sum + value, 0)
-      : null;
-  };
-  const cost = total('costUsd');
-  const reportedCharges = usages.flatMap((usage) =>
-    usage.providerReportedCostUsd === undefined ? [] : [usage.providerReportedCostUsd],
-  );
-  const toolUsage = totalToolUsage(usages);
-  return {
-    ...usages[0],
-    toolUsage: toolUsage ?? undefined,
-    toolUsageError: toolUsage
-      ? undefined
-      : usages.find((usage) => usage.toolUsageError)?.toolUsageError,
-    turns: total('turns'),
-    inputTokens: total('inputTokens'),
-    outputTokens: total('outputTokens'),
-    cacheCreation: total('cacheCreation'),
-    cacheRead: total('cacheRead'),
-    totalTokens: total('totalTokens'),
-    costUsd: cost == null ? null : Number(cost.toFixed(10)),
-    providerReportedCostUsd: reportedCharges.length
-      ? Number(reportedCharges.reduce((sum, charge) => sum + charge, 0).toFixed(10))
-      : undefined,
-    costStatus: cost == null ? 'unpriced' : 'estimated',
-    costReason:
-      cost == null ? usages.find((usage) => usage.costUsd == null)?.costReason : undefined,
-  };
+  return combineWorkerSessionUsages(usages);
 }
 
 /** Recover only verified retained native usage, without rewriting stored runs. */

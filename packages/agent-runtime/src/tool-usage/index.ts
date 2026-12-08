@@ -23,6 +23,7 @@ export {
   type ClaudePricing,
   OPENAI_PRICING,
   openaiCostUsd,
+  openaiModelPricing,
   type OpenaiPricing,
 } from './prices.js';
 export type {

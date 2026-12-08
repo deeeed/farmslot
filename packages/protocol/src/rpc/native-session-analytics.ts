@@ -2,6 +2,7 @@
  * Token/usage and cumulative session analytics RPC wire contracts.
  * Kept in a dedicated module so `rpc/native-session.ts` stays focused and bounded.
  */
+import type { SessionModelUsage } from '../contracts/runs/session-usage.js';
 
 /**
  * Token counts a runner reported for one turn, with ACP `Usage` field names. Antigravity counts
@@ -55,6 +56,8 @@ export interface NativeTurnUsage {
   tokensPerSecond?: number;
   elapsedMs?: number;
   local?: boolean;
+  /** Per-model token and USD cost breakdown reported for this turn. */
+  modelUsage?: Record<string, SessionModelUsage>;
 }
 
 /** One bounded subagent tool invocation tracked for live session analytics. */

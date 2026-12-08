@@ -5,7 +5,7 @@
 // in `_call`, completed by `<type>_output` with the same call_id. Token counts are cumulative,
 // so each sample is the increase, priced from the static table by the turn's model. Each
 // context compaction is one top-level `compacted` record.
-import { OPENAI_PRICING, openaiCostUsd } from '../prices.js';
+import { openaiCostUsd, openaiModelPricing } from '../prices.js';
 import {
   type CompactionEvent,
   dropStreamBefore,
@@ -105,9 +105,7 @@ function codexParser(): StreamParser {
         if (!isRecord(usage)) return;
         const total = cumulativeTotal(usage);
         if (total > previous.total) {
-          const prices = model
-            ? Object.entries(OPENAI_PRICING).find(([key]) => model!.startsWith(key))?.[1]
-            : undefined;
+          const prices = openaiModelPricing(model);
           const input = Math.max(0, count(usage.input_tokens) - previous.input);
           const cachedInput = Math.max(0, count(usage.cached_input_tokens) - previous.cachedInput);
           const output = Math.max(0, count(usage.output_tokens) - previous.output);

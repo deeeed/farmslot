@@ -514,6 +514,7 @@ test('OpenAI GPT-5 and GPT-6 rows match the published standard short-context rat
     'gpt-5.6': { input: 4.0, cached_input: 0.4, output: 20.0 },
     'gpt-5.5': { input: 5.0, cached_input: 0.5, output: 30.0 },
     'gpt-5.4': { input: 2.5, cached_input: 0.25, output: 15.0 },
+    'gpt-5.3-codex': { input: 1.75, cached_input: 0.175, output: 14.0 },
   });
 });
 

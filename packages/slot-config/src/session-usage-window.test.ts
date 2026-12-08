@@ -373,3 +373,70 @@ test(
     );
   },
 );
+
+test('Grok run usage counts only updates.jsonl turns inside the run window and deduplicates eventId', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'grok-window-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(root, 'summary.json'),
+    JSON.stringify({ info: { id: 'grok-win-1', cwd: root }, current_model_id: 'grok-4.7-build' }),
+  );
+  const turn = (eventId: string, at: string, inputTokens: number, ticks: number) => ({
+    timestamp: Math.floor(Date.parse(at) / 1000),
+    method: '_x.ai/session/update',
+    params: {
+      sessionId: 'grok-win-1',
+      update: {
+        sessionUpdate: 'turn_completed',
+        usage: {
+          inputTokens,
+          outputTokens: 100,
+          totalTokens: inputTokens + 100,
+          cachedReadTokens: Math.floor(inputTokens / 2),
+          reasoningTokens: 40,
+          modelCalls: 2,
+          costUsdTicks: ticks,
+          modelUsage: {
+            'grok-4.7-build': {
+              inputTokens,
+              outputTokens: 100,
+              totalTokens: inputTokens + 100,
+              cachedReadTokens: Math.floor(inputTokens / 2),
+              reasoningTokens: 40,
+              modelCalls: 2,
+              costUsdTicks: ticks,
+            },
+          },
+        },
+      },
+      _meta: { eventId, agentTimestampMs: Date.parse(at) },
+    },
+  });
+  const warmTurn = turn('ev-warm', '2026-01-02T00:30:00Z', 50_000, 1_500_000_000);
+  await writeFile(
+    path.join(root, 'updates.jsonl'),
+    [
+      turn('ev-prior', '2026-01-01T23:59:00Z', 100_000, 3_000_000_000),
+      warmTurn,
+      warmTurn,
+      turn('ev-later', '2026-01-02T02:00:00Z', 200_000, 6_000_000_000),
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+
+  const output = await runSessionUsage({
+    repo: '',
+    slotId: 'fixture',
+    action: 'total',
+    forcedRunner: 'grok',
+    forcedPath: root,
+    usageWindow,
+  });
+
+  assert.match(output, /turns=1\nmodel=grok-4\.7-build\n/);
+  assert.match(output, /input_tokens=50000\noutput_tokens=100\n/);
+  assert.match(output, /total_tokens=50100\n/);
+  assert.match(output, /cost_usd=0\.1500000000\n/);
+  assert.match(output, /provider_reported_cost_usd=0\.1500000000\n/);
+});

@@ -5,8 +5,6 @@ import {
   type NativeSessionCapabilities,
   type NativeSessionTool,
   type NativeToolKind,
-  type NativeTurnTokens,
-  nativeTurnTokens,
   type NativeTurnUsage,
 } from '@farmslot/protocol';
 import { nativeSubagentIdFromToolCallId } from '@farmslot/protocol/client-cache';
@@ -36,6 +34,12 @@ import {
   selectAcpAuthMethod,
   setAcpConfigOption,
 } from './acp-rpc.js';
+import {
+  type AcpExtensionNotificationHandler,
+  acpTurnTokens,
+  acpUsageUpdate,
+  applyAcpExtensionUsage,
+} from './acp-usage.js';
 import { type AcpPromptCapabilities, buildAcpPromptBlocks } from './attachment-delivery.js';
 import { extractAcpCommands, optionalCommandsField } from './commands.js';
 import { nativeChecklist } from './plan.js';
@@ -87,33 +91,8 @@ function acpToolKind(
   };
 }
 
-function acpCount(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 function isAcpObject(value: unknown): value is AcpObject {
   return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** ACP `Usage` from a `session/prompt` result, at `usage` or `_meta.usage`. */
-function acpTurnTokens(response: AcpObject): NativeTurnTokens | undefined {
-  return (
-    nativeTurnTokens(response.usage) ??
-    (isAcpObject(response._meta) ? nativeTurnTokens(response._meta.usage) : undefined)
-  );
-}
-
-/** Folds one ACP `usage_update` (context window, optional cumulative cost) into the turn's usage. */
-function acpUsageUpdate(usage: NativeTurnUsage, update: AcpObject): NativeTurnUsage {
-  const used = acpCount(update.used);
-  const size = acpCount(update.size);
-  const amount = isAcpObject(update.cost) ? acpCount(update.cost.amount) : undefined;
-  const currency = isAcpObject(update.cost) ? update.cost.currency : undefined;
-  return {
-    ...usage,
-    ...(used !== undefined && size !== undefined ? { context: { used, size } } : {}),
-    ...(amount !== undefined && typeof currency === 'string' ? { cost: { amount, currency } } : {}),
-  };
 }
 
 export interface AcpAdapterConfig {
@@ -138,6 +117,7 @@ export interface AcpAdapterConfig {
   environment?: (options: NativeAdapterOptions) => Record<string, string>;
   modes: Array<'default' | 'plan'>;
   extensionRequest?: (method: string, params: AcpObject) => AcpPendingRequest | undefined;
+  extensionNotification?: AcpExtensionNotificationHandler;
 }
 
 /** A runner may run its tools without asking: inside the host review sandbox, or above the sandboxed tier. */
@@ -266,7 +246,10 @@ export function createAcpAdapter(config: AcpAdapterConfig): NativeAdapter {
             });
             return;
           }
-          if (method !== 'session/update') return;
+          if (method !== 'session/update') {
+            applyAcpExtensionUsage(config, method, params, nativeSessionId, command);
+            return;
+          }
           const update = acpObject(params.update);
           const kind = update.sessionUpdate;
           if (kind === 'available_commands_update') {

@@ -27,14 +27,20 @@ import {
   countToolUsage,
   measureToolUsage,
   type NativeJournal,
-  OPENAI_PRICING,
   openaiCostUsd,
+  openaiModelPricing,
   readNativeJournal,
   toolUsageAdapter,
   type ToolUsageStream,
 } from '@farmslot/agent-runtime/tool-usage';
-import { geminiReferenceCostUsd } from '@farmslot/protocol';
+import {
+  estimateNativeSessionCostUsd,
+  geminiReferenceCostUsd,
+  type SessionModelUsage,
+} from '@farmslot/protocol';
 
+import { summarizeCursorSession } from './cursor-session-usage.mjs';
+import { diffModelUsage, summarizeGrokSession } from './grok-session-usage.mjs';
 import {
   isLiteLlmPriceField,
   normalizeLiteLlmModelInfo,
@@ -88,6 +94,7 @@ interface SessionTotals {
   cost_usd: number | null;
   cost_reason?: string;
   provider_reported_cost_usd?: number;
+  model_usage?: Record<string, SessionModelUsage>;
 }
 
 function emptyTotals(): SessionTotals {
@@ -649,9 +656,7 @@ async function summarizeCodex(
     }
   }
 
-  const prices = Object.entries(OPENAI_PRICING).find(
-    ([k]) => totals.model !== 'unknown' && totals.model.startsWith(k),
-  )?.[1];
+  const prices = openaiModelPricing(totals.model);
   if (prices) {
     totals.cost_usd = openaiCostUsd(prices, {
       input: totals.input_tokens,
@@ -1219,100 +1224,20 @@ async function summarizePi(
 
 // ─── Grok summarizer ──────────────────────────────────────────────────────────
 
-async function summarizeGrok(sessionPath: string, home: string): Promise<SessionTotals> {
-  // sessionPath may be a directory (auto-discovered) or a file inside a session dir.
-  let isDir = false;
-  try {
-    isDir = (await stat(sessionPath)).isDirectory();
-  } catch {
-    // Fall through — treat as file path; parent-dir will be used below.
-  }
-  const sessionDir = isDir ? sessionPath : path.dirname(sessionPath);
-  const summaryPath = path.join(sessionDir, 'summary.json');
-
-  let summaryText: string;
-  try {
-    summaryText = await readFile(summaryPath, 'utf-8');
-  } catch {
-    throw new Error(`ERROR: Grok session summary not found at ${summaryPath}`);
-  }
-  const summary = JSON.parse(summaryText) as Record<string, unknown>;
-  const info = (summary.info as Record<string, unknown>) ?? {};
-  const sessionId = (info.id as string | undefined) ?? path.basename(sessionDir);
-
-  const totals = emptyTotals();
-  totals.model = (summary.current_model_id as string | undefined) ?? 'unknown';
-
-  const logsPath = path.join(home, '.grok', 'logs', 'unified.jsonl');
-  let logsContent: string;
-  try {
-    logsContent = await readFile(logsPath, 'utf-8');
-  } catch {
-    throw new Error(`ERROR: Grok unified log not found at ${logsPath}`);
-  }
-
-  for (const line of logsContent.split('\n')) {
-    if (!line.trim()) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    if (obj.sid !== sessionId || obj.msg !== 'shell.turn.inference_done') continue;
-    const ctx = (obj.ctx as Record<string, unknown>) ?? {};
-    totals.turns += 1;
-    totals.input_tokens += (ctx.prompt_tokens as number) ?? 0;
-    totals.output_tokens += (ctx.completion_tokens as number) ?? 0;
-    totals.cache_read += (ctx.cached_prompt_tokens as number) ?? 0;
-    totals.reasoning_output_tokens += (ctx.reasoning_tokens as number) ?? 0;
-  }
-
-  if (totals.turns === 0) {
-    throw new Error(`ERROR: No Grok inference usage found for session ${sessionId}`);
-  }
-
-  // Grok reports cached_prompt_tokens/reasoning_tokens as detail fields inside
-  // prompt_tokens/completion_tokens, so total is prompt + completion only.
-  totals.total_tokens = totals.input_tokens + totals.output_tokens;
-  return totals;
+async function summarizeGrok(
+  sessionPath: string,
+  home: string,
+  window?: ParsedSessionUsageWindow,
+): Promise<SessionTotals> {
+  return summarizeGrokSession(sessionPath, home, window);
 }
 
 // ─── Cursor summarizer ────────────────────────────────────────────────────────
 
 async function summarizeCursor(filePath: string): Promise<SessionTotals> {
-  let content: string;
-  try {
-    content = await readFile(filePath, 'utf-8');
-  } catch (exc) {
-    throw new Error(
-      `ERROR: Cursor usage requires headless --output-format json stdout: ${(exc as Error).message}`,
-    );
-  }
-  let obj: Record<string, unknown>;
-  try {
-    obj = JSON.parse(content) as Record<string, unknown>;
-  } catch (exc) {
-    throw new Error(
-      `ERROR: Cursor usage requires headless --output-format json stdout: ${(exc as Error).message}`,
-    );
-  }
-  const usage = (obj.usage as Record<string, unknown>) ?? {};
-  if (!Object.keys(usage).length) {
-    throw new Error(
-      'ERROR: Cursor transcript does not contain token usage; capture --output-format json stdout',
-    );
-  }
-  const totals = emptyTotals();
-  totals.model = (obj.model as string | undefined) ?? 'unknown';
-  totals.turns = 1;
-  totals.input_tokens = (usage.inputTokens as number) ?? 0;
-  totals.output_tokens = (usage.outputTokens as number) ?? 0;
-  totals.cache_read = (usage.cacheReadTokens as number) ?? 0;
-  totals.cache_creation = (usage.cacheWriteTokens as number) ?? 0;
-  totals.total_tokens =
-    (usage.totalTokens as number | undefined) ?? totals.input_tokens + totals.output_tokens;
-  return totals;
+  return summarizeCursorSession(filePath, (model, tokens) =>
+    estimateNativeSessionCostUsd(model, tokens),
+  );
 }
 
 // ─── Antigravity summarizer ───────────────────────────────────────────────────
@@ -1407,8 +1332,8 @@ async function summarize(
     return (await summarizePi(sessionPath, environment, liteLlmPrices, parsed, liteLlmRoute))
       .totals;
   if (runner === 'antigravity') return summarizeAntigravity(sessionPath, parsed);
+  if (runner === 'grok') return summarizeGrok(sessionPath, home, parsed);
   if (window) throw new Error('Runner has no run-window accounting provider');
-  if (runner === 'grok') return summarizeGrok(sessionPath, home);
   if (runner === 'cursor') return summarizeCursor(sessionPath);
   throw new Error(`ERROR: Unsupported runner for usage extraction: ${runner}`);
 }
@@ -1470,6 +1395,8 @@ function formatTotals(totals: SessionTotals): string[] {
   if (totals.provider_reported_cost_usd !== undefined)
     lines.push(`provider_reported_cost_usd=${totals.provider_reported_cost_usd.toFixed(10)}`);
   if (totals.cost_reason) lines.push(`cost_reason=${totals.cost_reason}`);
+  if (totals.model_usage && Object.keys(totals.model_usage).length > 0)
+    lines.push(`model_usage=${JSON.stringify(totals.model_usage)}`);
   return lines;
 }
 
@@ -1922,6 +1849,23 @@ async function toolUsageLines(
   }
 }
 
+function diffSessionTotals(current: SessionTotals, base: SessionTotals): SessionTotals {
+  return {
+    cost_reason: current.cost_reason ?? base.cost_reason,
+    model: current.model,
+    turns: current.turns - base.turns,
+    input_tokens: current.input_tokens - base.input_tokens,
+    output_tokens: current.output_tokens - base.output_tokens,
+    cache_creation: current.cache_creation - base.cache_creation,
+    cache_read: current.cache_read - base.cache_read,
+    reasoning_output_tokens: current.reasoning_output_tokens - base.reasoning_output_tokens,
+    total_tokens: current.total_tokens - base.total_tokens,
+    cost_usd:
+      current.cost_usd !== null && base.cost_usd !== null ? current.cost_usd - base.cost_usd : null,
+    model_usage: diffModelUsage(current.model_usage, base.model_usage),
+  };
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
@@ -2021,21 +1965,7 @@ export async function runSessionUsage(params: {
       `Snapshot: ${snapData.session}`,
       `---`,
     ];
-    const diff: SessionTotals = {
-      cost_reason: current.cost_reason ?? base.cost_reason,
-      model: current.model,
-      turns: current.turns - base.turns,
-      input_tokens: current.input_tokens - base.input_tokens,
-      output_tokens: current.output_tokens - base.output_tokens,
-      cache_creation: current.cache_creation - base.cache_creation,
-      cache_read: current.cache_read - base.cache_read,
-      reasoning_output_tokens: current.reasoning_output_tokens - base.reasoning_output_tokens,
-      total_tokens: current.total_tokens - base.total_tokens,
-      cost_usd:
-        current.cost_usd !== null && base.cost_usd !== null
-          ? current.cost_usd - base.cost_usd
-          : null,
-    };
+    const diff = diffSessionTotals(current, base);
     return [...header, ...formatTotals(diff)].join('\n') + '\n';
   }
 
