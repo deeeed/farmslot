@@ -9,12 +9,12 @@ import {
   isNodeLinkReceipt,
   isNodeLinkTerminal,
   NODE_LINK_LIMITS,
-  NODE_LINK_RECEIPT_RETENTION_MS,
   type NodeLinkCommand,
-  nodeLinkCommandDeadline,
   NodeLinkFailure,
   type NodeLinkReceipt,
 } from '@farmslot/protocol';
+
+import { ensureReceiptCapacity, type ReceiptCapacityState } from './receipt-eviction.js';
 
 export interface NodeLinkCommandExecutor {
   /** Recheck current socket, authority and resource fence on every read or admission. */
@@ -64,7 +64,10 @@ const missing = (error: unknown) =>
 export class NodeLinkCommands {
   private readonly active = new Map<string, ActiveCommand>();
   private accepting = true;
-  private lastPrune = 0;
+  private readonly capacityState: ReceiptCapacityState = {
+    lastPruneAt: 0,
+    lastDiagnosticLogAt: 0,
+  };
   private pendingIndex?: Promise<Map<string, string>>;
   private indexWrites: Promise<{ ok: true } | { ok: false; error: unknown }> = Promise.resolve({
     ok: true,
@@ -425,29 +428,29 @@ export class NodeLinkCommands {
     }
   }
 
-  /** Expired terminal envelopes cannot execute again; uncertain receipts are never evicted. */
-  private async pruneSettled(force: boolean): Promise<void> {
-    const now = Date.now();
-    if (!force && now - this.lastPrune < 30_000) return;
-    this.lastPrune = now;
-    for (const entry of await readdir(this.root)) {
-      if (!/^[a-f0-9]{64}\.json$/.test(entry)) continue;
-      const file = path.join(this.root, entry);
-      const value: unknown = JSON.parse(await readFile(file, 'utf8'));
-      if (!isNodeLinkReceipt(value))
-        throw new NodeLinkFailure('RECEIPT_CORRUPT', 'Cannot prune an invalid receipt.');
-      if (
-        nodeLinkCommandDeadline(value.commandId) !== value.expiresAt ||
-        this.active.has(value.commandId) ||
-        !isNodeLinkTerminal(value.state) ||
-        !value.closeoutConfirmed ||
-        !value.settledAt ||
-        Math.max(value.expiresAt, value.settledAt) + NODE_LINK_RECEIPT_RETENTION_MS >= now
-      )
-        continue;
-      await this.indexReceipt(value);
-      await unlink(file);
-    }
+  private clearPendingReceipt(receipt: NodeLinkReceipt): Promise<void> {
+    const write = this.indexWrites.then(async (previous) => {
+      if (!previous.ok) throw previous.error;
+      const index = await this.index();
+      if (!index.has(receipt.commandId)) return;
+      index.delete(receipt.commandId);
+      await this.write(path.join(this.root, 'pending.json'), [...index]);
+    });
+    this.indexWrites = write.then(
+      () => ({ ok: true }) as const,
+      (error: unknown) => ({ ok: false, error }) as const,
+    );
+    return write;
+  }
+
+  /** Expired terminal envelopes are pruned routinely; under capacity pressure, oldest settled receipts evict down to headroom. */
+  private ensureCapacity(): Promise<void> {
+    return ensureReceiptCapacity(this.capacityState, {
+      root: this.root,
+      capacity: this.capacity,
+      isActive: (commandId) => this.active.has(commandId),
+      clearPendingIndex: (receipt) => this.clearPendingReceipt(receipt),
+    });
   }
 
   /** Verifies this command key is neither active nor retained on disk. */
@@ -528,19 +531,7 @@ export class NodeLinkCommands {
         throw new NodeLinkFailure('COMMAND_EXPIRED', 'Command expired before admission.', {
           admitted: false,
         });
-      await this.pruneSettled(
-        (await readdir(this.root)).filter((entry) => /^[a-f0-9]{64}\.json$/.test(entry)).length >=
-          this.capacity,
-      );
-      if (
-        (await readdir(this.root)).filter((entry) => /^[a-f0-9]{64}\.json$/.test(entry)).length >=
-        this.capacity
-      )
-        throw new NodeLinkFailure(
-          'CAPACITY',
-          'Receipt capacity reached; uncertain keys are never evicted.',
-          { admitted: false },
-        );
+      await this.ensureCapacity();
       held.receipt = {
         commandId: command.commandId,
         digest,

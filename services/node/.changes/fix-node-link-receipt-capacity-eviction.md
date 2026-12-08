@@ -1,0 +1,1 @@
+- Evict oldest settled and closeout-confirmed node-link receipts under capacity pressure down to 75% headroom while retaining uncertain, unconfirmed, active, non-terminal, and custom non-deadline receipts.

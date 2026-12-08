@@ -1,12 +1,40 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { type NodeLinkCommand, NodeLinkFailure } from '@farmslot/protocol';
+import { type NodeLinkCommand, NodeLinkFailure, type NodeLinkReceipt } from '@farmslot/protocol';
 
 import { NodeLinkCommands } from './commands.js';
+
+const receiptFile = (root: string, commandId: string): string =>
+  path.join(root, `${createHash('sha256').update(commandId).digest('hex')}.json`);
+
+const receiptFileCount = async (root: string): Promise<number> =>
+  (await readdir(root)).filter((entry) => /^[a-f0-9]{64}\.json$/.test(entry)).length;
+
+const makeStoredReceipt = (
+  overrides: Partial<NodeLinkReceipt> & { commandId: string; expiresAt: number },
+): NodeLinkReceipt => ({
+  digest: 'a'.repeat(64),
+  operation: 'fixture.write',
+  target: { nodeId: 'fixture', resourceId: 'workspace' },
+  authority: {
+    requester: { principalId: 'operator', generation: 1 },
+    executor: { principalId: 'node-fixture', generation: 0 },
+    grantId: 'grant',
+    approvalId: 'approval',
+    approval: 'framework',
+  },
+  admittedAt: overrides.expiresAt - 60_000,
+  state: 'completed',
+  closeoutConfirmed: true,
+  settledAt: overrides.expiresAt - 59_000,
+  result: { ok: true },
+  ...overrides,
+});
 
 const command = (expiresAt = Date.now() + 60_000): NodeLinkCommand => ({
   commandId: 'test-command',
@@ -387,3 +415,377 @@ for (const indexedOther of [false, true]) {
     assert.equal(outcome.closeoutConfirmed, false);
   });
 }
+
+test('at capacity filled with settled confirmed receipts within retention window, evicts oldest down to headroom and admits new command', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'node-link-capacity-evict-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  let effects = 0;
+  const capacity = 8;
+  const broker = new NodeLinkCommands(
+    root,
+    {
+      authorize: () => undefined,
+      execute: async () => {
+        effects += 1;
+        return { effect: effects };
+      },
+    },
+    capacity,
+  );
+
+  // Execute 8 deadline-bearing commands within retention window; oldest settled first.
+  const commands: NodeLinkCommand[] = [];
+  for (let i = 0; i < capacity; i += 1) {
+    const expiresAt = Date.now() + 10 * 60_000;
+    const cmd: NodeLinkCommand = {
+      ...command(expiresAt),
+      commandId: `nl1:${expiresAt}:settled-${i}`,
+    };
+    commands.push(cmd);
+    const receipt = await broker.execute(cmd);
+    assert.equal(receipt.state, 'completed');
+    assert.equal(receipt.closeoutConfirmed, true);
+    t.mock.timers.tick(1_000);
+  }
+  assert.equal(await receiptFileCount(root), capacity);
+
+  // 9th command hits capacity: evicts oldest 2 settled receipts (down to 75% = 6), then admits -> 7 files.
+  const nextExpiry = Date.now() + 10 * 60_000;
+  const ninth: NodeLinkCommand = {
+    ...command(nextExpiry),
+    commandId: `nl1:${nextExpiry}:ninth`,
+  };
+  const ninthReceipt = await broker.execute(ninth);
+  assert.equal(ninthReceipt.state, 'completed');
+  assert.equal(ninthReceipt.closeoutConfirmed, true);
+  assert.equal(effects, 9);
+  assert.equal(await receiptFileCount(root), 7);
+
+  // Oldest 2 were evicted; newest 6 + 9th are preserved.
+  await assert.rejects(broker.receipt(commands[0]!), { code: 'RECEIPT_UNKNOWN' });
+  await assert.rejects(broker.receipt(commands[1]!), { code: 'RECEIPT_UNKNOWN' });
+  for (let i = 2; i < capacity; i += 1) {
+    assert.equal((await broker.receipt(commands[i]!)).state, 'completed');
+  }
+  assert.equal((await broker.receipt(ninth)).state, 'completed');
+
+  // 10th command admits cleanly within restored headroom without further eviction (7 -> 8).
+  const tenthExpiry = Date.now() + 10 * 60_000;
+  const tenth: NodeLinkCommand = {
+    ...command(tenthExpiry),
+    commandId: `nl1:${tenthExpiry}:tenth`,
+  };
+  assert.equal((await broker.execute(tenth)).state, 'completed');
+  assert.equal(await receiptFileCount(root), 8);
+  assert.equal((await broker.receipt(commands[2]!)).state, 'completed');
+});
+
+test('capacity eviction prioritizes expired-deadline settled receipts before unexpired ones and cleans stale pending index entries', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'node-link-capacity-expired-first-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const now = Date.now();
+  const expiredDeadline = now - 30_000; // expired, but still inside 5m retention window
+  const futureDeadline = now + 10 * 60_000;
+
+  const expiredId = `nl1:${expiredDeadline}:expired-but-recent`;
+  const oldestUnexpiredId = `nl1:${futureDeadline}:unexpired-oldest`;
+  const newerUnexpiredId = `nl1:${futureDeadline}:unexpired-newer`;
+
+  await writeFile(
+    receiptFile(root, expiredId),
+    JSON.stringify(
+      makeStoredReceipt({
+        commandId: expiredId,
+        expiresAt: expiredDeadline,
+        settledAt: now - 1_000, // newer settledAt than unexpired-oldest, yet expired!
+      }),
+    ),
+  );
+  await writeFile(
+    receiptFile(root, oldestUnexpiredId),
+    JSON.stringify(
+      makeStoredReceipt({
+        commandId: oldestUnexpiredId,
+        expiresAt: futureDeadline,
+        settledAt: now - 50_000,
+      }),
+    ),
+  );
+  await writeFile(
+    receiptFile(root, newerUnexpiredId),
+    JSON.stringify(
+      makeStoredReceipt({
+        commandId: newerUnexpiredId,
+        expiresAt: futureDeadline,
+        settledAt: now - 20_000,
+      }),
+    ),
+  );
+  // Simulate a stale pending.json entry for the already-settled expired receipt.
+  await writeFile(
+    path.join(root, 'pending.json'),
+    JSON.stringify([[expiredId, JSON.stringify(['fixture', 'other-resource'])]]),
+  );
+
+  // capacity = 3 -> target = min(floor(2.25), 2) = 2 -> evicts exactly 1 receipt (the expired one first).
+  const broker = new NodeLinkCommands(
+    root,
+    { authorize: () => undefined, execute: async () => ({ ok: true }) },
+    3,
+  );
+  const incomingExpiry = now + 10 * 60_000;
+  const incoming: NodeLinkCommand = {
+    ...command(incomingExpiry),
+    commandId: `nl1:${incomingExpiry}:incoming`,
+    target: { nodeId: 'fixture', resourceId: 'fresh-resource' },
+  };
+  assert.equal((await broker.execute(incoming)).state, 'completed');
+
+  await assert.rejects(readFile(receiptFile(root, expiredId)), { code: 'ENOENT' });
+  await readFile(receiptFile(root, oldestUnexpiredId));
+  await readFile(receiptFile(root, newerUnexpiredId));
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, 'pending.json'), 'utf8')), []);
+});
+
+test('at capacity filled with uncertain, unconfirmed, active, or custom-deadline receipts never evicts and throws CAPACITY', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'node-link-capacity-fail-closed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const now = Date.now();
+  const futureExpiry = now + 10 * 60_000;
+  const pastExpiry = now - 24 * 60 * 60_000;
+
+  let releaseActive!: () => void;
+  const activeBlocked = new Promise<void>((resolve) => (releaseActive = resolve));
+  let rejectedCalls = 0;
+  const broker = new NodeLinkCommands(
+    root,
+    {
+      authorize: () => undefined,
+      execute: async (cmd) => {
+        if (cmd.commandId.includes(':active-in-flight')) {
+          await activeBlocked;
+          return { active: true };
+        }
+        rejectedCalls += 1;
+        return { shouldNotRun: true };
+      },
+    },
+    6,
+  );
+
+  // 1) Active in-flight deadline-bearing command on its own resource.
+  const activeCmd: NodeLinkCommand = {
+    ...command(futureExpiry),
+    commandId: `nl1:${futureExpiry}:active-in-flight`,
+    target: { nodeId: 'fixture', resourceId: 'active-res' },
+  };
+  const activeExecution = broker.execute(activeCmd);
+  await broker.admitted(activeCmd);
+
+  // 2..6) Five non-evictable receipts on disk:
+  //   - state: 'unknown', closeoutConfirmed: false
+  //   - state: 'failed' (OUTCOME_UNKNOWN), closeoutConfirmed: false
+  //   - state: 'running', closeoutConfirmed: false (non-terminal)
+  //   - custom non-deadline settled key
+  //   - deadline-mismatched settled key
+  const nonEvictable: NodeLinkReceipt[] = [
+    makeStoredReceipt({
+      commandId: `nl1:${pastExpiry}:uncertain-unknown`,
+      expiresAt: pastExpiry,
+      state: 'unknown',
+      closeoutConfirmed: false,
+      settledAt: pastExpiry,
+      target: { nodeId: 'fixture', resourceId: 'res-1' },
+    }),
+    makeStoredReceipt({
+      commandId: `nl1:${pastExpiry}:uncertain-failed`,
+      expiresAt: pastExpiry,
+      state: 'failed',
+      closeoutConfirmed: false,
+      settledAt: pastExpiry,
+      error: { code: 'OUTCOME_UNKNOWN', message: 'unconfirmed' },
+      target: { nodeId: 'fixture', resourceId: 'res-2' },
+    }),
+    makeStoredReceipt({
+      commandId: `nl1:${pastExpiry}:non-terminal-running`,
+      expiresAt: pastExpiry,
+      state: 'running',
+      closeoutConfirmed: false,
+      settledAt: undefined,
+      target: { nodeId: 'fixture', resourceId: 'res-3' },
+    }),
+    makeStoredReceipt({
+      commandId: 'custom-non-deadline-key',
+      expiresAt: pastExpiry,
+      state: 'completed',
+      closeoutConfirmed: true,
+      settledAt: pastExpiry,
+      target: { nodeId: 'fixture', resourceId: 'res-4' },
+    }),
+    makeStoredReceipt({
+      commandId: `nl1:${pastExpiry}:deadline-mismatch`,
+      expiresAt: futureExpiry,
+      state: 'completed',
+      closeoutConfirmed: true,
+      settledAt: pastExpiry,
+      target: { nodeId: 'fixture', resourceId: 'res-5' },
+    }),
+  ];
+  for (const rec of nonEvictable) {
+    await writeFile(receiptFile(root, rec.commandId), JSON.stringify(rec));
+  }
+  assert.equal(await receiptFileCount(root), 6);
+
+  try {
+    const blockedCmd: NodeLinkCommand = {
+      ...command(futureExpiry),
+      commandId: `nl1:${futureExpiry}:must-reject`,
+      target: { nodeId: 'fixture', resourceId: 'fresh-res' },
+    };
+    await assert.rejects(
+      broker.execute(blockedCmd),
+      (error: unknown) =>
+        error instanceof NodeLinkFailure &&
+        error.code === 'CAPACITY' &&
+        error.message === 'Receipt capacity reached; uncertain keys are never evicted.' &&
+        error.details?.admitted === false,
+    );
+    assert.equal(rejectedCalls, 0);
+    assert.equal(await receiptFileCount(root), 6);
+    for (const rec of nonEvictable) {
+      await readFile(receiptFile(root, rec.commandId));
+    }
+  } finally {
+    releaseActive();
+    await activeExecution;
+  }
+});
+
+test('mixed capacity evicts only oldest settled confirmed receipts and preserves every unconfirmed, active, and custom receipt', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'node-link-capacity-mixed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const now = Date.now();
+  const futureExpiry = now + 10 * 60_000;
+  const pastExpiry = now - 60 * 60_000;
+
+  let releaseActive!: () => void;
+  const activeBlocked = new Promise<void>((resolve) => (releaseActive = resolve));
+  const broker = new NodeLinkCommands(
+    root,
+    {
+      authorize: () => undefined,
+      execute: async (cmd) => {
+        if (cmd.commandId.includes(':active-mixed')) {
+          await activeBlocked;
+          return { active: true };
+        }
+        return { ok: true };
+      },
+    },
+    8,
+  );
+
+  // 1 active command on its own resource.
+  const activeCmd: NodeLinkCommand = {
+    ...command(futureExpiry),
+    commandId: `nl1:${futureExpiry}:active-mixed`,
+    target: { nodeId: 'fixture', resourceId: 'active-res' },
+  };
+  const activeExecution = broker.execute(activeCmd);
+  await broker.admitted(activeCmd);
+
+  // 4 protected receipts (3 unconfirmed/uncertain + 1 custom key).
+  const preservedIds = [
+    `nl1:${pastExpiry}:unconfirmed-failed`,
+    `nl1:${pastExpiry}:unconfirmed-unknown`,
+    `nl1:${pastExpiry}:non-terminal-admitted`,
+    'custom-pinned-settled',
+  ];
+  const protectedReceipts: NodeLinkReceipt[] = [
+    makeStoredReceipt({
+      commandId: preservedIds[0]!,
+      expiresAt: pastExpiry,
+      state: 'failed',
+      closeoutConfirmed: false,
+      settledAt: pastExpiry,
+      error: { code: 'OUTCOME_UNKNOWN', message: 'unconfirmed' },
+      target: { nodeId: 'fixture', resourceId: 'p1' },
+    }),
+    makeStoredReceipt({
+      commandId: preservedIds[1]!,
+      expiresAt: pastExpiry,
+      state: 'unknown',
+      closeoutConfirmed: false,
+      settledAt: pastExpiry,
+      target: { nodeId: 'fixture', resourceId: 'p2' },
+    }),
+    makeStoredReceipt({
+      commandId: preservedIds[2]!,
+      expiresAt: pastExpiry,
+      state: 'admitted',
+      closeoutConfirmed: false,
+      settledAt: undefined,
+      target: { nodeId: 'fixture', resourceId: 'p3' },
+    }),
+    makeStoredReceipt({
+      commandId: preservedIds[3]!,
+      expiresAt: pastExpiry,
+      state: 'completed',
+      closeoutConfirmed: true,
+      settledAt: pastExpiry,
+      target: { nodeId: 'fixture', resourceId: 'p4' },
+    }),
+  ];
+  for (const rec of protectedReceipts) {
+    await writeFile(receiptFile(root, rec.commandId), JSON.stringify(rec));
+  }
+
+  // 3 evictable settled+confirmed deadline-bearing receipts (oldest to newest).
+  const settledIds = [
+    `nl1:${futureExpiry}:settled-oldest`,
+    `nl1:${futureExpiry}:settled-middle`,
+    `nl1:${futureExpiry}:settled-newest`,
+  ];
+  for (const [idx, id] of settledIds.entries()) {
+    await writeFile(
+      receiptFile(root, id),
+      JSON.stringify(
+        makeStoredReceipt({
+          commandId: id,
+          expiresAt: futureExpiry,
+          settledAt: now - (30_000 - idx * 10_000),
+          target: { nodeId: 'fixture', resourceId: `s-${idx}` },
+        }),
+      ),
+    );
+  }
+  assert.equal(await receiptFileCount(root), 8);
+
+  try {
+    // Admission at 8/8 evicts down to target 6 -> removes ONLY the 2 oldest settled receipts.
+    const admittedCmd: NodeLinkCommand = {
+      ...command(futureExpiry),
+      commandId: `nl1:${futureExpiry}:admitted-mixed`,
+      target: { nodeId: 'fixture', resourceId: 'fresh-mixed' },
+    };
+    assert.equal((await broker.execute(admittedCmd)).state, 'completed');
+    assert.equal(await receiptFileCount(root), 7);
+
+    // 2 oldest settled receipts evicted; newest settled receipt preserved.
+    await assert.rejects(readFile(receiptFile(root, settledIds[0]!)), { code: 'ENOENT' });
+    await assert.rejects(readFile(receiptFile(root, settledIds[1]!)), { code: 'ENOENT' });
+    await readFile(receiptFile(root, settledIds[2]!));
+
+    // Every unconfirmed, custom, and active receipt is preserved.
+    for (const id of preservedIds) {
+      await readFile(receiptFile(root, id));
+    }
+    await readFile(receiptFile(root, activeCmd.commandId));
+  } finally {
+    releaseActive();
+    await activeExecution;
+  }
+});
