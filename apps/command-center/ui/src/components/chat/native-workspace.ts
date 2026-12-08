@@ -124,6 +124,7 @@ export class NativeWorkspace extends LitElement {
   @state() private resizing = false;
   @state() private editor: EditorId = readPreferredEditor() ?? 'cursor';
   @state() private copiedPath = false;
+  @state() private copiedCwd = false;
   private revision = 0;
   private mediaState?: WorkspaceMediaState;
   private cache?: NativeWorkspaceCache;
@@ -131,6 +132,7 @@ export class NativeWorkspace extends LitElement {
   private resizeSession?: SplitResizeSession;
   private liveRefreshTimer?: ReturnType<typeof setTimeout>;
   private copiedTimer?: ReturnType<typeof setTimeout>;
+  private copiedCwdTimer?: ReturnType<typeof setTimeout>;
   private stopHighlightListener?: () => void;
   private expandedDirs?: Set<string>;
 
@@ -266,6 +268,7 @@ export class NativeWorkspace extends LitElement {
     this.resizeSession = undefined;
     if (this.liveRefreshTimer !== undefined) clearTimeout(this.liveRefreshTimer);
     if (this.copiedTimer !== undefined) clearTimeout(this.copiedTimer);
+    if (this.copiedCwdTimer !== undefined) clearTimeout(this.copiedCwdTimer);
     this.mediaState?.dispose();
     this.stopHighlightListener?.();
     this.stopHighlightListener = undefined;
@@ -373,6 +376,22 @@ export class NativeWorkspace extends LitElement {
       host: this.sessionHost || undefined,
     });
     if (url) openEditorUrl(url);
+  }
+
+  private async copyCwd() {
+    const cwd = this.sessionCwd?.trim();
+    if (!cwd) return;
+    try {
+      await copyTextToClipboard(cwd);
+      this.copiedCwd = true;
+      if (this.copiedCwdTimer !== undefined) clearTimeout(this.copiedCwdTimer);
+      this.copiedCwdTimer = setTimeout(() => {
+        this.copiedCwd = false;
+        this.copiedCwdTimer = undefined;
+      }, 1600);
+    } catch (error) {
+      this.error = (error as Error).message;
+    }
   }
 
   private async copyPath(path = this.externalPath || this.selected) {
@@ -568,6 +587,9 @@ export class NativeWorkspace extends LitElement {
         isRemoteHost: meta.isRemoteHost,
         editor: this.editor ?? 'cursor',
         editorTargetTitle: meta.editorTargetTitle,
+        sessionCwd: this.sessionCwd,
+        copiedCwd: Boolean(this.copiedCwd),
+        onCopyCwd: () => void this.copyCwd(),
         testFilterControls:
           this.tab === 'changes' ? this.testFilter.renderControls(changeSplit.summary) : nothing,
         onSwitchTab: (tab) => this.switchTab(tab),

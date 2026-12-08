@@ -299,6 +299,10 @@ export function disconnectNativeSessionView(
     clearTimeout(host.artifactHighlightTimer);
     host.artifactHighlightTimer = undefined;
   }
+  if (host.cwdCopyTimer) {
+    clearTimeout(host.cwdCopyTimer);
+    host.cwdCopyTimer = undefined;
+  }
   host.cardReceiptStop?.();
   host.cardReceiptStop = undefined;
   host.removeEventListener('chat-open-file', listeners.openFile);

@@ -5,14 +5,60 @@ import { resolveQuickAsksForContext } from '@farmslot/protocol';
 
 import {
   buildNativeSessionSteerChips,
+  isEditableShortcutTarget,
   isSplitDrawerShortcutKey,
   NATIVE_SESSION_COMPACT_THRESHOLD_PERCENT,
 } from './native-session-steer-model.js';
 
-test('isSplitDrawerShortcutKey matches Cmd+Shift+D and Ctrl+Shift+D only', () => {
+test('isSplitDrawerShortcutKey matches Cmd+Shift+D / Ctrl+Shift+D always and desktop-safe Cmd+D outside editable inputs', () => {
+  const buttonTarget = { tagName: 'BUTTON', isContentEditable: false };
+  const inputTarget = { tagName: 'INPUT', isContentEditable: false };
+  const textareaTarget = { tagName: 'TEXTAREA', isContentEditable: false };
+  const contentEditableTarget = { tagName: 'DIV', isContentEditable: true };
+  const editorDescendant = {
+    tagName: 'SPAN',
+    closest: (selector: string) => (selector.includes('.cm-editor') ? {} : null),
+  };
+
+  // Cmd+Shift+D / Ctrl+Shift+D work everywhere, including inside inputs/editors.
   assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true }), true);
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true, target: textareaTarget }),
+    true,
+  );
   assert.equal(isSplitDrawerShortcutKey({ key: 'D', ctrlKey: true, shiftKey: true }), true);
-  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true }), false);
+
+  // Desktop-safe Cmd+D works when focus is outside editable controls.
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: buttonTarget }), true);
+  assert.equal(isSplitDrawerShortcutKey({ key: 'D', metaKey: true }), true);
+
+  // Cmd+D stays hands-off inside editable inputs, textareas, contenteditable, and code editors.
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: inputTarget }), false);
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: textareaTarget }),
+    false,
+  );
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: contentEditableTarget }),
+    false,
+  );
+  assert.equal(
+    isSplitDrawerShortcutKey({ key: 'd', metaKey: true, target: editorDescendant }),
+    false,
+  );
+  assert.equal(
+    isSplitDrawerShortcutKey({
+      key: 'd',
+      metaKey: true,
+      composedPath: () => [textareaTarget as unknown as EventTarget],
+    }),
+    false,
+  );
+  assert.equal(isEditableShortcutTarget({ target: textareaTarget }), true);
+  assert.equal(isEditableShortcutTarget({ target: buttonTarget }), false);
+
+  // Ctrl+D (without shift), Alt+Cmd+Shift+D, Shift+D, and other keys do not match.
+  assert.equal(isSplitDrawerShortcutKey({ key: 'd', ctrlKey: true, target: buttonTarget }), false);
   assert.equal(isSplitDrawerShortcutKey({ key: 'd', shiftKey: true }), false);
   assert.equal(
     isSplitDrawerShortcutKey({ key: 'd', metaKey: true, shiftKey: true, altKey: true }),

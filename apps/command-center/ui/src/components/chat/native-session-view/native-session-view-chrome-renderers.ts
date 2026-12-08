@@ -34,6 +34,7 @@ import { workspaceRefreshToken } from '../native-workspace/workspace-cache.js';
 
 import {
   cancelSessionRename,
+  copySessionCwd,
   saveSessionRename,
   startSessionRename,
 } from './native-session-view-action-effects.js';
@@ -339,6 +340,21 @@ function buildHeaderRenameContext(
   };
 }
 
+function buildHeaderCwdContext(
+  host: NativeSessionViewState,
+  session: NativeSessionInfo | undefined,
+) {
+  const cwdHomeDirectory = session
+    ? host.catalog?.executionNodes?.find((node) => node.executionNodeId === session.executionNodeId)
+        ?.homeDirectory
+    : undefined;
+  return {
+    cwdHomeDirectory,
+    cwdCopied: host.cwdCopied,
+    onCopyCwd: session?.cwd ? () => void copySessionCwd(host) : undefined,
+  };
+}
+
 export function buildHeaderContext(
   host: NativeSessionViewState,
   session: NativeSessionInfo | undefined,
@@ -453,5 +469,6 @@ export function buildHeaderContext(
       host.compact && host.worker && session
         ? renderCompactSessionDetails(host, session)
         : undefined,
+    ...buildHeaderCwdContext(host, session),
   };
 }

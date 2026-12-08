@@ -10,6 +10,7 @@ import type {
   NativeChatAttachmentRef,
 } from './native-attachment.js';
 import type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
+import type { NativeSessionExecutionNode } from './native-node-dir.js';
 import type {
   NativeSessionAnalyticsAccumulator,
   NativeTurnUsage,
@@ -17,6 +18,12 @@ import type {
 import type { NativeSessionAdvertisedCommand } from './native-session-commands.js';
 
 export type { NativeCommandReceipt, NativeCommandState } from './native-command-receipt.js';
+export type {
+  NativeNodeListDirEntry,
+  NativeNodeListDirParams,
+  NativeNodeListDirResult,
+  NativeSessionExecutionNode,
+} from './native-node-dir.js';
 export {
   NATIVE_QUEUED_EDIT_MAX_BYTES,
   type NativeSessionEditQueuedParams,
@@ -577,16 +584,6 @@ export function nativeRunnerDefaultModel(
 ): string {
   const listed = executionNodeId && option.nodeModels?.[executionNodeId];
   return listed && !listed.includes(option.defaultModel) ? (listed[0] ?? '') : option.defaultModel;
-}
-export interface NativeSessionExecutionNode {
-  executionNodeId: string;
-  label: string;
-  /** Current target home; unknown while unavailable, never a username-derived guess. */
-  homeDirectory?: string;
-  /** Present rows cannot launch, even when they retain a previous home value. */
-  unavailableReason?: string;
-  /** True when this node's running native host is on an older runtime and will refresh on idle. */
-  hostUpdatePending?: boolean;
 }
 export interface NativeSessionCatalogResult {
   executionNodes?: NativeSessionExecutionNode[];

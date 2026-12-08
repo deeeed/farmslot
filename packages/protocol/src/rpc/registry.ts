@@ -145,7 +145,6 @@ export const Methods = {
   TERMINAL_WORKER_SCROLL: 'terminal.worker.scroll',
   TERMINAL_WORKER_RESIZE: 'terminal.worker.resize',
   TERMINAL_WORKER_SNAPSHOT: 'terminal.worker.snapshot',
-
   // Worker session history (read-only transcript projection)
   NATIVE_SESSION_CREATE: 'native.session.create',
   NATIVE_PROFILE_LIST: 'native.profile.list',
@@ -168,6 +167,7 @@ export const Methods = {
   NATIVE_SESSION_STEER_ALL_QUEUED: 'native.session.steerAllQueued',
   NATIVE_SESSION_CLOSE: 'native.session.close',
   NATIVE_SESSION_CATALOG: 'native.session.catalog',
+  NATIVE_NODE_LIST_DIR: 'native.node.listDir',
   NATIVE_SESSION_WORKSPACE_LIST: 'native.session.workspace.list',
   NATIVE_SESSION_WORKSPACE_READ: 'native.session.workspace.read',
   NATIVE_SESSION_WORKSPACE_CHANGES: 'native.session.workspace.changes',

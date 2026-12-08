@@ -13,6 +13,11 @@ import {
 } from '../shared/sleek-picker-model.js';
 
 import {
+  type FolderBrowserApi,
+  renderCustomFolderBrowserSection,
+  renderCustomQuickRootsSection,
+} from './native-workspace-folder-browser.js';
+import {
   extractNativePickerNodes,
   filterWorkspaceChoices,
   formatWorkspaceTriggerSummary,
@@ -45,6 +50,7 @@ export class NativeWorkspacePicker extends LitElement {
   @property() cwd = '';
   @property({ type: Boolean }) customCwd = false;
   @property({ type: Boolean, reflect: true }) disabled = false;
+  @property({ attribute: false }) api?: FolderBrowserApi;
 
   @state() private opened = false;
   @state() private tab: 'workspaces' | 'custom' = 'workspaces';
@@ -884,6 +890,27 @@ export class NativeWorkspacePicker extends LitElement {
     return html`<span class="badge ${toneClass}">${label}</span>`;
   }
 
+  private renderUnavailableEmpty(emptyState: ReturnType<typeof resolveWorkspaceEmptyState> | null) {
+    if (emptyState?.kind !== 'node-unavailable' && emptyState?.kind !== 'all-nodes-unavailable') {
+      return nothing;
+    }
+    return html`<div
+      class="empty empty--unavailable"
+      role="status"
+      data-testid="native-node-unavailable-empty"
+    >
+      <span class="badge badge--warn">Unavailable</span>
+      <span class="empty-unavailable-message">${emptyState.message}</span>
+      ${emptyState.nodeReasons?.length
+        ? html`<ul class="empty-unavailable-list">
+            ${emptyState.nodeReasons.map(
+              (entry) => html`<li><strong>${entry.label}:</strong> ${entry.reason}</li>`,
+            )}
+          </ul>`
+        : nothing}
+    </div>`;
+  }
+
   override render() {
     const state = this.nodeState;
     const summary = formatWorkspaceTriggerSummary(this.choices, state, {
@@ -898,6 +925,9 @@ export class NativeWorkspacePicker extends LitElement {
     const indexByKey = new Map(visibleWorkspaces.map((choice, index) => [choice.key, index]));
     const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
     const customTargetNode = nodeById.get(state.customTargetNodeId);
+    const customCatalogNode = this.catalogNodes.find(
+      (node) => node.executionNodeId === state.customTargetNodeId,
+    );
     const customRoots =
       this.opened && this.tab === 'custom'
         ? suggestCustomFolderRoots(
@@ -1120,24 +1150,7 @@ export class NativeWorkspacePicker extends LitElement {
                       ${visibleWorkspaces.length === 0
                         ? emptyState?.kind === 'node-unavailable' ||
                           emptyState?.kind === 'all-nodes-unavailable'
-                          ? html`<div
-                              class="empty empty--unavailable"
-                              role="status"
-                              data-testid="native-node-unavailable-empty"
-                            >
-                              <span class="badge badge--warn">Unavailable</span>
-                              <span class="empty-unavailable-message">${emptyState.message}</span>
-                              ${emptyState.nodeReasons?.length
-                                ? html`<ul class="empty-unavailable-list">
-                                    ${emptyState.nodeReasons.map(
-                                      (entry) =>
-                                        html`<li>
-                                          <strong>${entry.label}:</strong> ${entry.reason}
-                                        </li>`,
-                                    )}
-                                  </ul>`
-                                : nothing}
-                            </div>`
+                          ? this.renderUnavailableEmpty(emptyState)
                           : html`<div class="empty">
                               <span>${emptyState?.message ?? 'No matching workspaces found.'}</span>
                               ${emptyState?.showCustomFolderAction
@@ -1155,27 +1168,7 @@ export class NativeWorkspacePicker extends LitElement {
                                   </button>`
                                 : nothing}
                             </div>`
-                        : html`${emptyState?.kind === 'node-unavailable' ||
-                          emptyState?.kind === 'all-nodes-unavailable'
-                            ? html`<div
-                                class="empty empty--unavailable"
-                                role="status"
-                                data-testid="native-node-unavailable-empty"
-                              >
-                                <span class="badge badge--warn">Unavailable</span>
-                                <span class="empty-unavailable-message">${emptyState.message}</span>
-                                ${emptyState.nodeReasons?.length
-                                  ? html`<ul class="empty-unavailable-list">
-                                      ${emptyState.nodeReasons.map(
-                                        (entry) =>
-                                          html`<li>
-                                            <strong>${entry.label}:</strong> ${entry.reason}
-                                          </li>`,
-                                      )}
-                                    </ul>`
-                                  : nothing}
-                              </div>`
-                            : nothing}${groupedWorkspaces.map(
+                        : html`${this.renderUnavailableEmpty(emptyState)}${groupedWorkspaces.map(
                             (group) => html`
                               <div class="group-label">${group.name}</div>
                               ${group.choices.map((choice) => {
@@ -1308,35 +1301,29 @@ export class NativeWorkspacePicker extends LitElement {
                         />
                       </div>
 
-                      ${customRoots.length > 0
-                        ? html`<div class="roots-section">
-                            <span class="field-label">Quick roots & recent folders</span>
-                            <div class="root-chips" data-testid="native-custom-root-chips">
-                              ${customRoots.map(
-                                (root) => html`
-                                  <button
-                                    type="button"
-                                    class="root-chip"
-                                    title=${root.path}
-                                    @click=${() => {
-                                      this.customPath = root.path;
-                                      this.customError = '';
-                                      this.renderRoot
-                                        .querySelector<HTMLInputElement>(
-                                          '[data-testid="native-modal-custom-cwd"]',
-                                        )
-                                        ?.focus();
-                                    }}
-                                  >
-                                    <span class="root-chip-kind">${root.kind}</span>
-                                    <span>${root.label}</span>
-                                    <span class="root-chip-path">${root.path}</span>
-                                  </button>
-                                `,
-                              )}
-                            </div>
-                          </div>`
+                      ${customTargetNode?.available && customTargetNode?.customAllowed
+                        ? renderCustomFolderBrowserSection({
+                            executionNodeId: state.customTargetNodeId,
+                            path: this.customPath,
+                            allowedRoots: customCatalogNode?.allowedRoots ?? [],
+                            homeDirectory: customTargetNode.homeDirectory,
+                            api: this.api,
+                            onNavigate: (nextPath) => {
+                              this.customPath = nextPath;
+                              this.customError = '';
+                            },
+                            onSelect: (chosen) => this.confirmCustomFolder(chosen),
+                          })
                         : nothing}
+                      ${renderCustomQuickRootsSection(customRoots, (rootPath) => {
+                        this.customPath = rootPath;
+                        this.customError = '';
+                        this.renderRoot
+                          .querySelector<HTMLInputElement>(
+                            '[data-testid="native-modal-custom-cwd"]',
+                          )
+                          ?.focus();
+                      })}
                       ${this.customError || customUnavailableNotice
                         ? html`<div class="error-banner" role="alert">
                             ${this.customError || customUnavailableNotice}

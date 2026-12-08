@@ -27,11 +27,10 @@ export function nativeLaunchChoices(
   const nodes = catalog.executionNodes ?? [];
   const reason = (id: string) => {
     const node = nodes.find((node) => node.executionNodeId === id);
+    const hasCustomRoot = Boolean(node?.homeDirectory || node?.allowedRoots?.length);
     return (
       node?.unavailableReason ??
-      (!node?.homeDirectory
-        ? 'Execution metadata unavailable. Refresh after the node update.'
-        : null)
+      (!hasCustomRoot ? 'Execution metadata unavailable. Refresh after the node update.' : null)
     );
   };
   const choices: NativeLaunchChoice[] = catalog.contexts.flatMap((context) => {
@@ -70,7 +69,7 @@ export function nativeLaunchChoices(
     choices.push({
       key: `custom:${id}`,
       label: `Custom directory · ${node?.label ?? id}`,
-      cwd: node?.homeDirectory ?? '',
+      cwd: node?.homeDirectory ?? node?.allowedRoots?.[0] ?? '',
       executionNodeId: id,
       project: null,
       slotId: null,

@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path';
+
 import {
   isPickerCatalogModel,
   Methods,
@@ -6,12 +8,13 @@ import {
   type Principal,
 } from '@farmslot/protocol';
 
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, type RawPoolJson } from '../core/config.js';
 import { farmslotRoot, isLocal } from '../core/index.js';
 import { lazyImport } from '../core/lazy-import.js';
 import { readMachinePoolSnapshot } from '../fleet/machine-pool-snapshot.js';
 import { getNode } from '../fleet/machine-registry.js';
 import { nodeModelCatalogs } from '../runners/model-catalog.js';
+import { nativeSessionManager } from '../runners/native/manager.js';
 import { runnerSupportsReadonlyReviewWorkspace } from '../runners/native/review-workspace.js';
 import {
   DEFAULT_COPILOT_RUNNER,
@@ -27,6 +30,7 @@ import { nativeOwnerAssignedMachines } from '../security/native-node.js';
 import { ownsLocalNativeProfile } from '../security/native-owner.js';
 
 import { standaloneCatalogTargets } from './native-catalog-targets.js';
+import { resolveNodeAllowedRoots } from './native-node-dir-roots.js';
 
 // The native session module imports this one (a cycle), and tests mock the originator module.
 const loadNativeSession = lazyImport(() => import('./native-session.js'));
@@ -38,60 +42,103 @@ export {
   nativeWorkspaceList,
 } from '@farmslot/agent-runtime/native/workspace';
 
+async function ownedNativeCatalogTargets(owner: string): Promise<{
+  contexts: NativeSessionCatalogResult['contexts'];
+  contextMachines: Map<string, string>;
+  executionNodes?: NativeSessionExecutionNode[];
+}> {
+  const assigned = nativeOwnerAssignedMachines(readCredentialStoreSnapshot().principals, owner);
+  const ownsLocal = ownsLocalNativeProfile(owner);
+  const contexts: NativeSessionCatalogResult['contexts'] = [
+    ...(ownsLocal
+      ? [{ cwd: farmslotRoot(), label: 'Farmslot checkout', supportsProfiles: true }]
+      : []),
+  ];
+  const contextMachines = new Map<string, string>();
+  const snapshot = readMachinePoolSnapshot();
+  const nodePools = new Map<string, RawPoolJson[]>();
+  const nodeRepos = new Map<string, string[]>();
+  const trackNode = (id: string, pool?: RawPoolJson, repo?: string) => {
+    if (!nodePools.has(id)) nodePools.set(id, []);
+    if (!nodeRepos.has(id)) nodeRepos.set(id, []);
+    if (pool && !nodePools.get(id)!.includes(pool)) nodePools.get(id)!.push(pool);
+    if (repo) nodeRepos.get(id)!.push(repo);
+  };
+  if (ownsLocal) trackNode('local', undefined, farmslotRoot());
+
+  for (const { pool } of snapshot.pools) {
+    const resolved = snapshot.resolvedByMachine.get(pool.machine);
+    if (!resolved?.ok) continue;
+    const machine = resolved.pool;
+    const executionNodeId =
+      isLocal(machine.host, machine.machine) && ownsLocal ? 'local' : pool.machine;
+    if (executionNodeId === 'local' && !ownsLocal) continue;
+    const node = executionNodeId === 'local' ? undefined : getNode(executionNodeId);
+    const remoteAuthorized =
+      executionNodeId === 'local' ||
+      (Boolean(owner) &&
+        assigned.has(executionNodeId) &&
+        node?.nativeSessions?.ownerPrincipalId === owner &&
+        Boolean(node.nativeAuthority?.valid()));
+    if (!remoteAuthorized) continue;
+    trackNode(executionNodeId, pool);
+    for (const slot of Array.isArray(pool.slots) ? pool.slots : []) {
+      if (!slot.repo) continue;
+      const vars = await loadSlotVars(slot.id, snapshot.poolBySlot.get(slot.id) ?? []);
+      contextMachines.set(executionNodeId, pool.machine);
+      trackNode(executionNodeId, pool, vars.remoteRepo);
+      contexts.push({
+        executionNodeId,
+        cwd: vars.remoteRepo,
+        label: slot.id,
+        slotId: slot.id,
+        project: vars.projectName,
+        supportsProfiles:
+          executionNodeId === 'local' || node?.nativeSessions?.supportsProfiles === true,
+      });
+    }
+  }
+
+  const localMeta =
+    ownsLocal && typeof nativeSessionManager.metadata === 'function'
+      ? nativeSessionManager.metadata()
+      : undefined;
+  const localHome =
+    typeof localMeta?.homeDirectory === 'string' && isAbsolute(localMeta.homeDirectory)
+      ? localMeta.homeDirectory
+      : undefined;
+  const executionNodes: NativeSessionExecutionNode[] = [...nodePools].map(([id, pools]) => {
+    const homeDirectory = id === 'local' ? localHome : undefined;
+    const allowedRoots = resolveNodeAllowedRoots({
+      pools,
+      repoPaths: nodeRepos.get(id) ?? [],
+      homeDirectory,
+      includeHome: id === 'local' && Boolean(homeDirectory),
+    });
+    return {
+      executionNodeId: id,
+      label: id,
+      ...(homeDirectory ? { homeDirectory } : {}),
+      ...(allowedRoots.length > 0 ? { allowedRoots } : {}),
+      ...(id === 'local' && localMeta?.hostUpdatePending ? { hostUpdatePending: true } : {}),
+    };
+  });
+  return {
+    contexts,
+    contextMachines,
+    ...(executionNodes.length > 0 ? { executionNodes } : {}),
+  };
+}
+
 export async function nativeCatalog(
   owner: string,
   allowWorkers = true,
   delegatedReader?: Principal,
 ): Promise<NativeSessionCatalogResult> {
-  const assigned = nativeOwnerAssignedMachines(readCredentialStoreSnapshot().principals, owner);
-  let contexts: NativeSessionCatalogResult['contexts'] = [
-    ...(ownsLocalNativeProfile(owner)
-      ? [{ cwd: farmslotRoot(), label: 'Farmslot checkout', supportsProfiles: true }]
-      : []),
-  ];
-  /** Context node id ('local' or a machine) to the pool machine its node catalog is keyed by. */
-  let contextMachines = new Map<string, string>();
-  let executionNodes: NativeSessionExecutionNode[] | undefined;
-  if (delegatedReader) {
-    const targets = await standaloneCatalogTargets(delegatedReader);
-    contexts = targets.contexts;
-    contextMachines = targets.contextMachines;
-    executionNodes = targets.executionNodes;
-  } else {
-    const snapshot = readMachinePoolSnapshot();
-    const ownsLocal = ownsLocalNativeProfile(owner);
-    for (const { pool } of snapshot.pools) {
-      const resolved = snapshot.resolvedByMachine.get(pool.machine);
-      if (!resolved?.ok) continue;
-      const machine = resolved.pool;
-      for (const slot of Array.isArray(pool.slots) ? pool.slots : []) {
-        if (!slot.repo) continue;
-        const executionNodeId =
-          isLocal(machine.host, machine.machine) && ownsLocal ? 'local' : pool.machine;
-        if (executionNodeId === 'local' && !ownsLocal) continue;
-        const node = executionNodeId === 'local' ? undefined : getNode(executionNodeId);
-        if (
-          executionNodeId !== 'local' &&
-          (!owner ||
-            !assigned.has(executionNodeId) ||
-            node?.nativeSessions?.ownerPrincipalId !== owner ||
-            !node.nativeAuthority?.valid())
-        )
-          continue;
-        const vars = await loadSlotVars(slot.id, snapshot.poolBySlot.get(slot.id) ?? []);
-        contextMachines.set(executionNodeId, pool.machine);
-        contexts.push({
-          executionNodeId,
-          cwd: vars.remoteRepo,
-          label: slot.id,
-          slotId: slot.id,
-          project: vars.projectName,
-          supportsProfiles:
-            executionNodeId === 'local' || node?.nativeSessions?.supportsProfiles === true,
-        });
-      }
-    }
-  }
+  const targets = delegatedReader
+    ? await standaloneCatalogTargets(delegatedReader)
+    : await ownedNativeCatalogTargets(owner);
+  const { contexts, contextMachines, executionNodes } = targets;
   return {
     runners: Object.values(KNOWN_RUNNERS)
       .sort(

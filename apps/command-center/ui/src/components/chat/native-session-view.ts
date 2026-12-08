@@ -121,6 +121,7 @@ import type { ChatOpenFileDetail } from './chat-message.js';
 import { nativeSessionAnalyticsStyles } from './native-analytics-styles.js';
 import type { NativeInteractiveCardSubmitDetail } from './native-interactive-card.js';
 import { nativeSessionCompactStyles } from './native-session-compact-styles.js';
+import { nativeSessionCwdChipStyles } from './native-session-cwd-chip.js';
 import { nativeSessionLivenessStyles } from './native-session-liveness-ui.js';
 import { nativeSessionOriginStyles } from './native-session-origin-ui.js';
 import { nativeSessionRenameStyles } from './native-session-rename-ui.js';
@@ -136,6 +137,7 @@ export class NativeSessionView extends NativeSessionViewState {
     nativeSessionStyles,
     nativeSessionAnalyticsStyles,
     nativeSessionCompactStyles,
+    nativeSessionCwdChipStyles,
     nativeSessionLivenessStyles,
     nativeSessionOriginStyles,
     nativeSessionRenameStyles,

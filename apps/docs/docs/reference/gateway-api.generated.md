@@ -211,6 +211,7 @@ Source: `packages/protocol/src/transport/frames.ts`
 | `machine.pause.preview`                 | machine          | lifecycle     | —                                  | —                                  | Machine Pause Preview gateway method.                 |
 | `machine.pause.restore`                 | machine          | lifecycle     | —                                  | —                                  | Machine Pause Restore gateway method.                 |
 | `machine.pause.status`                  | machine          | lifecycle     | —                                  | —                                  | Machine Pause Status gateway method.                  |
+| `native.node.listDir`                   | native           | read-only     | —                                  | —                                  | Native Node ListDir gateway method.                   |
 | `native.profile.add`                    | native           | bounded-write | —                                  | —                                  | Native Profile Add gateway method.                    |
 | `native.profile.list`                   | native           | read-only     | —                                  | —                                  | Native Profile List gateway method.                   |
 | `native.profile.remove`                 | native           | bounded-write | —                                  | —                                  | Native Profile Remove gateway method.                 |

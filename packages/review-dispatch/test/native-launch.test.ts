@@ -92,6 +92,24 @@ test('workspace contexts remain launchable when optional custom-target metadata 
   );
 });
 
+test('custom directories remain available when a node exposes allowedRoots without homeDirectory', () => {
+  const choices = nativeLaunchChoices(
+    {
+      runners: [],
+      executionNodes: [
+        { executionNodeId: 'farm-box', label: 'farm-box', allowedRoots: ['/srv/repos'] },
+      ],
+      contexts: [
+        { label: 'app-1', slotId: 'app-1', cwd: '/srv/repos/app-1', executionNodeId: 'farm-box' },
+      ],
+    },
+    { projects: [], machines: [] },
+  );
+  const custom = choices.find((choice) => choice.key === 'custom:farm-box');
+  assert.equal(custom?.cwd, '/srv/repos');
+  assert.equal(custom?.unavailableReason, null);
+});
+
 test('custom model selections follow the shared catalog permission', () => {
   const runner = {
     id: 'codex',

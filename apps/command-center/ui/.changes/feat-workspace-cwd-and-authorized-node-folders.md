@@ -1,0 +1,3 @@
+- Surface a compact, clickable/copyable `cwd` chip in the native session header and show `sessionCwd` with a copy button in the `Files / Changes` workspace drawer header.
+- Add desktop-safe `⌘D` alias alongside `⌘⇧D` to toggle `Files / Changes` when focus is outside editable inputs or editors.
+- Wire an authorized folder browser powered by `native.node.listDir` into `<native-workspace-picker>`'s Custom Folder tab with drill-down, breadcrumbs, up navigation, and current-folder selection.

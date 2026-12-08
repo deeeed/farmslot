@@ -184,6 +184,7 @@ export const AUTHORIZATION_METHOD_CLASSIFICATION = {
   'machine.pause.preview': { classification: 'admin' },
   'machine.pause.restore': { classification: 'admin' },
   'machine.pause.status': { classification: 'admin' },
+  'native.node.listDir': { classification: 'native-owner' },
   'native.profile.add': { classification: 'native-owner' },
   'native.profile.list': { classification: 'native-owner' },
   'native.profile.remove': { classification: 'native-owner' },

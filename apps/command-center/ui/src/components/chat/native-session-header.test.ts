@@ -11,6 +11,7 @@ import { buildContextFillMetrics } from '@farmslot/protocol/client-cache';
 import { litBinding, litText } from '../../testing/lit-text.js';
 
 import { renderNativeReadStatus } from './native-read-status-view.js';
+import { formatShortCwd } from './native-session-cwd-chip.js';
 import {
   isCopilotNativeSession,
   isLiveNativeSessionState,
@@ -857,4 +858,56 @@ test('native session header renders a subtle notice when hostUpdatePending is se
     }),
     false,
   );
+});
+
+test('header surfaces a clickable shortened cwd chip with full path title and Copied feedback', () => {
+  assert.equal(formatShortCwd('/Users/alex/dev/farmslot'), '~/dev/farmslot');
+  assert.equal(formatShortCwd('/Users/alex', '/Users/alex'), '~');
+  assert.equal(
+    formatShortCwd('/Users/alex/dev/org/worktrees/my-repo', '/Users/alex'),
+    '~/…/worktrees/my-repo',
+  );
+  assert.equal(formatShortCwd('/srv/farm/team/apps/web'), '…/apps/web');
+
+  let copied = 0;
+  const session = makeNativeSession('sess-cwd', {
+    cwd: '/Users/alex/dev/farmslot',
+    state: 'idle',
+  });
+  const baseCtx = {
+    sessions: [session],
+    selectedId: session.id,
+    selectedNodeId: session.executionNodeId,
+    session,
+    connected: true,
+    caughtUp: true,
+    busy: false,
+    workspace: false,
+    workspaceAllowed: true,
+    taskHistory: false,
+    fullscreen: false,
+    requestCount: 0,
+    cwdHomeDirectory: '/Users/alex',
+    onCopyCwd: () => {
+      copied += 1;
+    },
+    toggleFullscreen() {},
+    select() {},
+    refresh() {},
+    toggleWorkspace() {},
+    sessionChoice: (item: Pick<NativeSessionInfo, 'id' | 'executionNodeId'>) => item.id,
+  };
+
+  const idleTpl = renderNativeSessionHeader({ ...baseCtx, cwdCopied: false });
+  const idleText = litText(idleTpl);
+  assert.match(idleText, /data-testid=native-session-cwd-chip/);
+  assert.match(idleText, /title=\/Users\/alex\/dev\/farmslot/);
+  assert.match(idleText, /~\/dev\/farmslot/);
+  assert.doesNotMatch(idleText, /native-session-cwd-copied/);
+  assert.match(idleText, /⌘D/);
+
+  const copiedText = litText(renderNativeSessionHeader({ ...baseCtx, cwdCopied: true }));
+  assert.match(copiedText, /data-testid="native-session-cwd-copied"/);
+  assert.match(copiedText, /Copied/);
+  assert.equal(copied, 0);
 });

@@ -25,6 +25,7 @@ import { renderContextFillPill } from './native-context-meter-ui.js';
 import type { NativeDisplayMode } from './native-display-mode.js';
 import { nativeDisplayModeDescription, nativeDisplayModeLabel } from './native-display-mode.js';
 import type { NativeReadStatusRowContext } from './native-read-status-view.js';
+import { renderSessionCwdChip } from './native-session-cwd-chip.js';
 import { renderNativeSessionRenameControl } from './native-session-rename-ui.js';
 import { renderSubagentsPill } from './native-subagents-ui.js';
 import type { NativeWorkerViewTarget } from './native-worker-target.js';
@@ -151,6 +152,9 @@ interface NativeSessionHeaderContext {
   omissionNotice?: string;
   onReadSavedOutput?: () => void;
   detailsPopover?: TemplateResult | typeof nothing;
+  cwdHomeDirectory?: string;
+  cwdCopied?: boolean;
+  onCopyCwd?: () => void;
 }
 
 function renderSessionOption(ctx: NativeSessionHeaderContext, item: NativeSessionInfo) {
@@ -357,14 +361,14 @@ function renderHeaderUtilityButtons(
           aria-pressed=${ctx.workspace}
           data-testid="native-workspace-toggle"
           title=${ctx.compact
-            ? 'Toggle Files / Changes (⌘⇧D)'
-            : 'Toggle split Files / Changes drawer (⌘⇧D)'}
+            ? 'Toggle Files / Changes (⌘D / ⌘⇧D)'
+            : 'Toggle split Files / Changes drawer (⌘D / ⌘⇧D)'}
           @click=${ctx.toggleWorkspace}
         >
           ${filesLabel}${ctx.requestCount ? ` · ${ctx.requestCount} waiting` : ''}
           ${ctx.compact
             ? nothing
-            : html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘⇧D</kbd>`}
+            : html`<kbd class="drawer-shortcut-kbd" aria-hidden="true">⌘D</kbd>`}
         </button>`
       : nothing}
     ${ctx.onCycleDisplayMode && ctx.displayMode
@@ -428,6 +432,13 @@ function renderCompactWorkerHeader(
       </div>
       <div class="bar-group bar-group--right">
         ${renderSavedJournalButton(ctx)}
+        ${renderSessionCwdChip({
+          cwd: session?.cwd,
+          homeDirectory: ctx.cwdHomeDirectory,
+          copied: ctx.cwdCopied,
+          onCopy: ctx.onCopyCwd,
+          compact: true,
+        })}
         <a class="bar-link" href=${`#run/${ctx.worker!.runId}`}>Task controls</a>
         ${ctx.detailsPopover ?? nothing} ${renderHeaderUtilityButtons(ctx, session)}
       </div>
@@ -456,6 +467,12 @@ export function renderNativeSessionHeader(ctx: NativeSessionHeaderContext) {
   return html`
     <div class="bar">
       ${renderHeaderTargetControls(ctx, session)} ${renderHeaderRenameControl(ctx, session)}
+      ${renderSessionCwdChip({
+        cwd: session?.cwd,
+        homeDirectory: ctx.cwdHomeDirectory,
+        copied: ctx.cwdCopied,
+        onCopy: ctx.onCopyCwd,
+      })}
       ${session && ctx.connected && ctx.caughtUp && ctx.livenessSummary
         ? html`<native-session-liveness-pill
             .sessionState=${session.state}

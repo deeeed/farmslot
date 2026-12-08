@@ -109,6 +109,13 @@ test('a same-host node owner can select its issued machine from the catalog and 
   );
   try {
     const catalog = await nativeCatalog(person.id);
+    assert.deepEqual(catalog.executionNodes, [
+      {
+        executionNodeId: 'macwork',
+        label: 'macwork',
+        allowedRoots: [root],
+      },
+    ]);
     assert.deepEqual(catalog.contexts, [
       {
         executionNodeId: 'macwork',

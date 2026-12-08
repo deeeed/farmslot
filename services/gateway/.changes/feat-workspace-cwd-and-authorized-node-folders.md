@@ -1,0 +1,2 @@
+- Expose `executionNodes` and configurable `allowedRoots` (defaulting to configured repo parent directories plus `homeDirectory` where permitted) in native workspace catalog targets.
+- Add strictly-scoped `native.node.listDir` RPC validating realpath containment within `allowedRoots`, rejecting traversal and unauthorized principals, and hiding dot-directories.
