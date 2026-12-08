@@ -1,1 +1,0 @@
-- Add UI-thread Reanimated collapsible headers, compact header-integrated filter pills, and scroll-away filter strips across Review, Sessions, Plan, Fleet, and Inbox; virtualize Plan on FlashList with a sticky segment bar, add `getItemType` and row memoization across core lists, and switch FilterBar/Settings to atomic Zustand selectors (zero native deps; ships via OTA).

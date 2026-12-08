@@ -1,1 +1,0 @@
-- refactor(companion): decompose `apps/companion/src/app/(tabs)/settings.tsx` (1,447 → 22 LOC) into a thin route wrapper and cohesive `<= 400 LOC` modules under `apps/companion/src/features/settings/` (storage adapter, focused voice/microphone/gateway/screen controllers, section components, modals, and shared styles) with strict behavior preservation.

@@ -1,1 +1,0 @@
-- Pass explicit `shell_environment_policy` config to native Codex read-only workspaces so tool shells retain non-secret workflow environment variables such as `FARMSLOT_SIGNAL_ATTEMPT_ID` even when a node configures `inherit = "core"`.

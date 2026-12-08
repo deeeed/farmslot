@@ -1,11 +1,11 @@
 {
-  "version": "0.38.0",
-  "date": "2026-12-07",
+  "version": "0.39.0",
+  "date": "2026-12-08",
   "items": [
-    "Harden browser security: stop writing plaintext passwords to `document.cookie`, scope non-person auth cookies to `SameSite=Strict` session cookies, centralize HTML rendering behind a strict sanitized `SafeHtml` helper, remove raw `.innerHTML` sinks in `code-viewer`, and add a baseline `object-src 'none'; base-uri 'none'` CSP meta policy",
-    "Remove orphaned `chat-history-modal.ts` and `run-selector-styles.ts` modules and prune the unused `@xterm/addon-web-links` dependency",
-    "Graduate unified `Plan` surface (`Queue` | `Graph` | `Ideas`) out of Alpha with a pinned Slot Multiplexer Strip, AFK Mode toggle, collapsible AFK Digest card, deferred restore/parked run actions, and ADR-075 work-graph multiplex status badges (`Parked · CI watch`, `Restore queued`)",
-    "Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Devices`, `Drops`, `Alpha & experimental screens`) into Command Center navigation, hash route guards, Command Palette, `⌘J` Co-Pilot Overlay, and a new Config > Settings Features panel with dependency hints, reset-to-defaults, remote override hooks, and seamless `farmslot:alpha-features` migration",
-    "a Clipboard & Artifacts view (`#clipboard`) to Command Center UI with kind/lane filters, search, short-lived signed artifact grants, sandboxed `<iframe sandbox=\"allow-scripts\">` preview, and Open in new tab support"
+    "Collapsible L1–L5 maturity guide table and quick level-up tutorial, rich level/capability tooltips, and inline efficiency context on the Farm Integration Maturity page (`#config/maturity`)",
+    "Inline backward history loading (`Load earlier` / `Jump to start`) at the top of `#native` and compact timelines with `scrollHeight`-delta scroll preservation, `context.compacted` horizontal dividers, and Lifetime lane stats inside the Session Inspector popover",
+    "Open active Work Graphs directly on the Dependency Map canvas with an inline plan switcher and `All plans` toggle, upgrade DAG edges to collision-free semantic pill badges (`↳ Stack`, `🔀 Rebase`, `⏳ Merge`, `→ After`), and embed the collapsible `? How Plan & AFK work` workflow and edge cheat-sheet guide inside `#plan` (ADR-077 Phase 1)",
+    "`Close all (N)` button and `Alt+Shift+W` shortcut in the Sessions split-view toolbar, accurate `Needs input` filtering for bare tmux shells and idle hooks, and specific truncated alert reasons inline with full tooltip details",
+    "Carry global `projects` and `machines` filters across Command Center route navigations unless explicitly overridden, remember and restore each sidebar section's last-visited URL state (with re-click active-section reset), persist Backlog/Work Graph/Roadmap URL state inside `#plan` tabs, and persist `#fleet` search (`q`), `#drops` search (`q`), and `#finetune` tab (`tab`) via canonical URL parameters"
   ]
 }

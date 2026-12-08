@@ -1,1 +1,0 @@
-- Keep the Command Center Co-Pilot overlay drawer open and non-blocking across screen navigation (transparent pass-through backdrop with no click-outside dismissal, automatic screen-context updates as routes and hash parameters change, and intentional close retained for `×`, `Esc`, `Cmd/Ctrl+J`, and full-screen `#copilot`).

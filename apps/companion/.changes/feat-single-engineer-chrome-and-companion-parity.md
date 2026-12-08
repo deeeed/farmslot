@@ -1,1 +1,0 @@
-- Hide the Runner configuration card in native conversation setup when no custom runner profiles exist and the node default account is active, while keeping it visible whenever profiles exist or a specific profile is selected.

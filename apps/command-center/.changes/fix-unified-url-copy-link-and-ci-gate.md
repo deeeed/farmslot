@@ -1,1 +1,0 @@
-- Document the unified cross-app URL contract and deterministic `yarn quality:view-links` gate in `apps/command-center/CODE_QUALITY.md`.

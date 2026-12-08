@@ -6,6 +6,17 @@ All notable changes to `@farmslot/gateway` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.42.0 - 2026-12-08
+
+- Pre-fetch linked Jira ticket context into frozen `artifacts/ticket-context.md` review-pr bundles on the gateway with credential redaction and fail-open timeout handling.
+- Implement cycle-safe interactive work-graph mutations (`workGraph.upsertEdge`, `workGraph.removeEdge` by edge ID or endpoints with live unlock recalculation, atomic `workGraph.reorderLane` slot pinning/ordering, and atomic `workGraph.addNodesBatch`), `WorkGraph.pinned` / single-default `defaultForProject` handling, and stacked-PR `pr-opened` evidence (`headBranch`) while parents are parked in `ci-watching`.
+- Add review convergence guards: inject round-aware blocking and convergence guidance (`reviewConvergenceGuidance`) into review prompts and workspace bundles, propagate `repeatReviewContext` and round-3+ advisory-only convergence to skill-driven `review-pr` runs, and detect moving-goalpost and stuck-identical-finding retry loops in `runReviewRetryLoop`.
+- Seed cold review-workspace bare mirrors from matching local slot checkouts on the same execution machine before fetching exact review commits from `origin`, avoiding cold-fetch timeouts on large repositories without creating `objects/info/alternates` coupling.
+- Separate operator-waiting run statuses (`blocked`, `human-gating`, `needs-decision`) from passive wait states (`paused`, `ci-watching`) and `manual` slot lifecycles in tmux worker correlation, prevent bare interactive shells (`zsh`/`bash`/`sh`/`fish`) from inheriting fallback `waiting` state without an explicit fresh agent signal, and scope `activityHint` to the located worker pane rather than sibling shells.
+- Default ephemeral gateway chokidar file watchers to stat-polling on macOS to prevent libuv `uv__fsevents_close` event-loop deadlocks during run teardown.
+- Never fabricate a synthetic `'current-artifacts'` recipe group when zero Recipe v1 root artifacts (`summary.json`, `trace.json`, `artifact-manifest.json`) exist in a retained bundle; suppress false `evidence-selection-missing` errors for non-recipe follow-up flows (`pr-complete`, `review-pr`, `update-branch`), zero-criteria runs, and qualified inherited acceptance; deduplicate server-side missing-file validation errors; walk multi-hop `parentRunId` chains (up to 16 hops with cycle guard) and `(project, familyId)` / `(project, prNumber)` fallbacks for inherited acceptance; and attach read-only `priorFamilyProof` display hints on `task.progress` when strict publish-gate inheritance does not qualify.
+- Clarify in the skill review task step that the round is already started so reviewers do not re-run `mark start`.
+
 ## 0.41.0 - 2026-12-07
 
 - Send baseline Content-Security-Policy, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` headers when serving the Command Center static UI bundle.

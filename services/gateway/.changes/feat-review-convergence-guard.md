@@ -1,1 +1,0 @@
-- Add review convergence guards: inject round-aware blocking and convergence guidance (`reviewConvergenceGuidance`) into review prompts and workspace bundles, propagate `repeatReviewContext` and round-3+ advisory-only convergence to skill-driven `review-pr` runs, and detect moving-goalpost and stuck-identical-finding retry loops in `runReviewRetryLoop`.

@@ -4,6 +4,11 @@
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.27.1 - 2026-12-08
+
+- `fleetSlotParkedWork(slot)` returns `null` for disabled slots (`enabled: false` or `lifecycle: 'disabled'`) instead of `'Parked work unknown'` when `parkedWork` was intentionally not probed.
+- Support neutral `Not run` badge presentation in `acceptanceClaimRows` (`unassessedAsNotRun`) for unassessed criteria on non-recipe follow-up runs while reserving red `✕ Not proven` for failed, missing, weak, or publish-gate-blocking criteria.
+
 ## 0.27.0 - 2026-12-07
 
 - Propagate gateway `harnessProfile` metadata through `ReviewDispatchRunnerOption` and catalog merge helpers.

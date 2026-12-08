@@ -1,1 +1,0 @@
-- Seed cold review-workspace bare mirrors from matching local slot checkouts on the same execution machine before fetching exact review commits from `origin`, avoiding cold-fetch timeouts on large repositories without creating `objects/info/alternates` coupling.

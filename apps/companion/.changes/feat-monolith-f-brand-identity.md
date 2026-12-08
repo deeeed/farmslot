@@ -1,1 +1,0 @@
-- Refresh Companion app icons (`production`, `preview`, `development`), Android adaptive foreground icons, splash backgrounds, and Google Play Store graphics with the unified Farmslot Monolith F brand identity.

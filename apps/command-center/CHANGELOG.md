@@ -6,6 +6,10 @@ All notable changes to `@farmslot/command-center` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.22.1 - 2026-12-08
+
+- Document the unified cross-app URL contract and deterministic `yarn quality:view-links` gate in `apps/command-center/CODE_QUALITY.md`.
+
 ## 0.22.0 - 2026-12-07
 
 - Refresh Command Center code-quality documentation to link to the canonical root `CODE_QUALITY.md` and prune tracked PR evidence dumps.

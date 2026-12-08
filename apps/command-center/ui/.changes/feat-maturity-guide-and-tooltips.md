@@ -1,1 +1,0 @@
-- Add a collapsible L1–L5 maturity guide table and quick level-up tutorial, rich level/capability tooltips, and inline efficiency context to the Farm Integration Maturity page (`#config/maturity`).

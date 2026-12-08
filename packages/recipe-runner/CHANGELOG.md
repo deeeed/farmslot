@@ -6,6 +6,12 @@ All notable changes to `@farmslot/recipe-runner` (published as `@farmslot/recipe
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.52.11 - 2026-12-08
+
+- mm-harness 0.98.0 uses the existing recipe-runner 0.52.9 / protocol 0.93.0 cohort. Removes bundled Perps domain actions and recipes (now loaded from `experimental-metamask-recipe-perps`), propagates `MM_HARNESS_PACKAGE_ROOT` to live adapter scripts, detects and repairs stale Extension builds/webpack caches and stale Mobile Metro bundles on `app.lifecycle restart`, fixes Extension `select_account` via `messengerCall`, adds testnet support to Extension `add_custom`/`remove_custom`, auto-reactivates hidden Extension `home.html` tabs when a dapp tab is focused, adds Mobile `ui.wait_for` `visibility: "native"` + hidden-route exclusion, and honors `selector` on Mobile `ui.scroll`.
+- Validate resolved `switch` nodes during `--plan` / preflight so `paramsSchema` defaults or parameters resolving to empty strings fail before execution.
+- Resolve `assert_json` and `assert_file` relative paths against `RECIPE_ARTIFACTS_DIR` before falling back to `projectRoot` (so a run-local artifact file takes precedence over a same-named checkout file), and accept contained absolute paths inside either root while preserving symlink/root containment.
+
 ## 0.52.10 - 2026-12-07
 
 - Align workspace dependency range with `@farmslot/protocol@^0.94.0`.

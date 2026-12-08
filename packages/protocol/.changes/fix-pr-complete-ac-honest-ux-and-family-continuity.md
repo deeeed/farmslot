@@ -1,1 +1,0 @@
-- Add `PriorFamilyProof` contract and optional `TaskProgressResult.priorFamilyProof` display hint for earlier PR/family acceptance proof when strict publish-gate inheritance does not apply.

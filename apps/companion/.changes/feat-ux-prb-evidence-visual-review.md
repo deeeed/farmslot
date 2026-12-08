@@ -1,1 +1,0 @@
-- Upgrade Companion evidence and visual review with interactive Before/After Curtain Wipe and 1-tap Blink compare modes, an AC-First Story Strip with live verified counts, 1-tap "Annotate & Steer" from fullscreen media and compare modals, and a sticky bottom Decision Action Dock on Decision and Gate Review screens.

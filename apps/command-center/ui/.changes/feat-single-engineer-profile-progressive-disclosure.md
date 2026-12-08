@@ -1,1 +1,0 @@
-- Progressively disclose worker node and multi-account runner profile pickers in Dispatch and New Session for single-engineer and single-node setups, remove empty read-feedback vertical gaps, move profile management (add/remove) into machine Config under Runner accounts, and add a scoped "Show multi-account runner profiles" Settings opt-in.
