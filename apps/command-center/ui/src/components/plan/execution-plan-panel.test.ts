@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { nothing } from 'lit';
+
 import type { QueueItem, RunListRow, SlotStatus } from '@farmslot/protocol';
 
+import {
+  nextPlanGuideOpenState,
+  PLAN_GUIDE_EDGE_CHEAT_SHEET,
+  PLAN_GUIDE_WORKFLOW_STEPS,
+  planGuideToggleLabel,
+  renderExecutionPlanGuide,
+} from './execution-plan-guide.js';
 import {
   AFK_MODE_STORAGE_KEY,
   EXECUTION_PLAN_TABS,
@@ -150,4 +159,59 @@ test('execution plan formatters produce concise human-readable labels', () => {
   assert.equal(parkedCategoryLabel('detachedCiWatch'), 'Detached CI');
   assert.equal(parkedCategoryLabel('needsDecision'), 'Needs Decision');
   assert.equal(parkedCategoryLabel('paused'), 'Paused');
+});
+
+test('embedded Plan & AFK guide defaults collapsed and toggles cleanly with accurate labels', () => {
+  assert.equal(planGuideToggleLabel(false), '? How Plan & AFK work');
+  assert.equal(planGuideToggleLabel(true), 'Hide guide');
+  assert.equal(nextPlanGuideOpenState(false), true);
+  assert.equal(nextPlanGuideOpenState(true), false);
+
+  const collapsed = renderExecutionPlanGuide({ open: false, onClose: () => undefined });
+  assert.equal(collapsed, nothing);
+
+  const expanded = renderExecutionPlanGuide({ open: true, onClose: () => undefined });
+  assert.notEqual(expanded, nothing);
+  const templateMarkup =
+    expanded && typeof expanded === 'object' && 'strings' in expanded
+      ? expanded.strings.join(' ')
+      : '';
+  assert.match(templateMarkup, /data-testid="plan-afk-guide"/);
+  assert.match(templateMarkup, /data-testid="plan-guide-steps"/);
+  assert.match(templateMarkup, /data-testid="plan-guide-edge-table"/);
+  assert.match(templateMarkup, /Relationship/);
+  assert.match(templateMarkup, /When child starts/);
+  assert.match(templateMarkup, /Branch &amp; slot behavior/);
+});
+
+test('embedded Plan & AFK guide documents the 4-step workflow and all 4 edge semantics', () => {
+  assert.deepEqual(
+    PLAN_GUIDE_WORKFLOW_STEPS.map((item) => item.step),
+    [1, 2, 3, 4],
+  );
+  assert.deepEqual(
+    PLAN_GUIDE_WORKFLOW_STEPS.map((item) => item.title),
+    [
+      'Drop or split tickets',
+      'Order slots & dependencies',
+      'Enable AFK slot multiplexing',
+      'Triage the morning digest',
+    ],
+  );
+  for (const step of PLAN_GUIDE_WORKFLOW_STEPS) {
+    assert.ok(step.description.length > 20);
+  }
+
+  assert.deepEqual(
+    PLAN_GUIDE_EDGE_CHEAT_SHEET.map((row) => row.relationship),
+    ['Stacked PR', 'After PR / Review', 'After Merge', 'After Rebase'],
+  );
+  assert.deepEqual(
+    PLAN_GUIDE_EDGE_CHEAT_SHEET.map((row) => row.badge),
+    ['↳ Stack', '→ After', '⏳ Merge', '🔀 Rebase'],
+  );
+  for (const row of PLAN_GUIDE_EDGE_CHEAT_SHEET) {
+    assert.ok(row.whenChildStarts.length > 10);
+    assert.ok(row.branchAndSlotBehavior.length > 10);
+  }
 });
