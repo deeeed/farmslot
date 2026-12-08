@@ -7,6 +7,7 @@ import {
   Events,
   hasUnsettledRunExecution,
   isSchedulerAuthoritativeGraph,
+  isStackUnlockCondition,
   isSuccessfulRun,
   isTerminalRunStatus,
   type NodeFailurePolicy,
@@ -15,19 +16,27 @@ import {
   type Run,
   type RunStack,
   type WaitingReason,
+  WORK_GRAPH_ERROR_CODES,
   type WorkEdge,
   type WorkGraph,
   type WorkGraphActionLedgerEntry,
   type WorkGraphAddEdgeParams,
   type WorkGraphAddNodeParams,
+  type WorkGraphAddNodesBatchParams,
+  type WorkGraphAddNodesBatchResult,
   type WorkGraphAttachRunParams,
   type WorkGraphAttachRunResult,
   type WorkGraphCreateParams,
   type WorkGraphListRpcParams,
   type WorkGraphProjection,
+  type WorkGraphRemoveEdgeParams,
+  type WorkGraphReorderLaneParams,
+  type WorkGraphReorderLaneResult,
   type WorkGraphRetryParams,
   type WorkGraphSnapshot,
   type WorkGraphUpdateNodeParams,
+  type WorkGraphUpsertEdgeParams,
+  type WorkGraphUpsertEdgeResult,
   type WorkNode,
   type WorkNodeReference,
   type WorkReferenceStatus,
@@ -50,6 +59,7 @@ import {
   markBacklogItemReady,
 } from '../backlog/store.js';
 import { isolatedTestPath } from '../core/isolated-test-path.js';
+import { GatewayMethodError } from '../core/method-error.js';
 import { publishPlanningResources } from '../resources/planning-changes.js';
 import { pendingBranchMaintenance } from '../run-engine/branch-maintenance.js';
 import { withRunTransition } from '../run-lifecycle/transition-coordinator.js';
@@ -69,6 +79,22 @@ import {
   attachmentRefusal,
 } from './attach-run.js';
 import {
+  assertNoCycle,
+  assertStackEdge,
+  assertValidEdgeCondition,
+  stackUpstreamId,
+} from './graph-validation.js';
+import {
+  removeWorkGraphEdgeInteractive,
+  upsertWorkGraphEdgeInteractive,
+  type WorkGraphRecord,
+  type WorkGraphStoreRuntime,
+} from './interactive-edges.js';
+import {
+  addWorkGraphNodesBatchInteractive,
+  reorderWorkGraphLaneInteractive,
+} from './interactive-lanes-batch.js';
+import {
   readUpstreamPr,
   retargetStackedPr,
   type StackRetargetResult,
@@ -77,7 +103,6 @@ import {
 } from './stack-retarget.js';
 
 type BroadcastFn = (event: string, payload: unknown) => void;
-type WorkGraphRecord = WorkGraphSnapshot & { originator?: WorkOriginator };
 
 const LEASE_MS = 30_000;
 const graphs = new Map<string, WorkGraphRecord>();
@@ -247,10 +272,16 @@ function normalizeStoredSnapshot(raw: unknown): WorkGraphRecord | null {
   if (!snapshot.graph?.id || snapshot.graph.version !== 1) return null;
   if (!isSafeId(snapshot.graph.id)) return null;
   if (!Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.edges)) return null;
+  const defaultForProject =
+    typeof snapshot.graph.defaultForProject === 'string' && snapshot.graph.defaultForProject.trim()
+      ? snapshot.graph.defaultForProject.trim()
+      : undefined;
   return {
     graph: {
       ...snapshot.graph,
       tags: normalizeRunTags(snapshot.graph.tags),
+      ...(typeof snapshot.graph.pinned === 'boolean' ? { pinned: snapshot.graph.pinned } : {}),
+      ...(defaultForProject ? { defaultForProject } : {}),
       scheduler: snapshot.graph.scheduler ?? {},
       defaultFailurePolicy: snapshot.graph.defaultFailurePolicy ?? 'halt',
     },
@@ -309,64 +340,43 @@ function requireWorkGraphOriginator(snapshot: WorkGraphRecord): WorkOriginator {
   return structuredClone(snapshot.originator);
 }
 
-function wouldCreateCycle(nodes: readonly WorkNode[], edges: readonly WorkEdge[]): string[] {
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const adjacency = new Map<string, string[]>();
-  for (const node of nodes) adjacency.set(node.id, []);
-  for (const edge of edges) {
-    if (!nodeIds.has(edge.fromNodeId) || !nodeIds.has(edge.toNodeId)) {
-      return [edge.id];
-    }
-    adjacency.get(edge.fromNodeId)?.push(edge.toNodeId);
-  }
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const cycle: string[] = [];
-  const visit = (nodeId: string): boolean => {
-    if (visiting.has(nodeId)) {
-      cycle.push(nodeId);
-      return true;
-    }
-    if (visited.has(nodeId)) return false;
-    visiting.add(nodeId);
-    for (const next of adjacency.get(nodeId) ?? []) {
-      if (visit(next)) {
-        cycle.push(nodeId);
-        return true;
-      }
-    }
-    visiting.delete(nodeId);
-    visited.add(nodeId);
-    return false;
-  };
-  for (const node of nodes) {
-    if (visit(node.id)) return cycle.reverse();
-  }
-  return [];
-}
-
-function assertNoCycle(snapshot: WorkGraphSnapshot): void {
-  const cycle = wouldCreateCycle(snapshot.nodes, snapshot.edges);
-  if (cycle.length > 0) throw new Error(`Work graph contains a cycle: ${cycle.join(' -> ')}`);
-}
-
 export async function createWorkGraph(
   params: WorkGraphCreateParams,
   originator: WorkOriginator,
 ): Promise<{ graph: WorkGraphProjection }> {
   return withMutation(async () => {
-    if (!params.project?.trim()) throw new Error('workGraph.create requires project');
+    const projectName = params.project?.trim();
+    if (!projectName) throw new Error('workGraph.create requires project');
     if (!params.title?.trim()) throw new Error('workGraph.create requires title');
+    const defaultForProject = params.defaultForProject?.trim() || undefined;
+    if (defaultForProject && defaultForProject !== projectName) {
+      throw new GatewayMethodError(
+        WORK_GRAPH_ERROR_CODES.INVALID_PARAMS,
+        `defaultForProject (${defaultForProject}) must match graph project (${projectName})`,
+      );
+    }
     const now = new Date().toISOString();
     const id = normalizeId('wg', params.id, params.title);
     if (graphs.has(id)) throw new Error(`Work graph already exists: ${id}`);
+    if (defaultForProject) {
+      for (const existing of graphs.values()) {
+        if (existing.graph.defaultForProject === defaultForProject) {
+          delete existing.graph.defaultForProject;
+          existing.graph.updatedAt = now;
+          await persistNow(existing);
+          emit(existing);
+        }
+      }
+    }
     const graph: WorkGraph = {
       id,
       version: 1,
-      project: params.project.trim(),
+      project: projectName,
       title: params.title.trim(),
       source: params.source ?? { kind: 'manual' },
       ...(normalizeRunTags(params.tags).length ? { tags: normalizeRunTags(params.tags) } : {}),
+      ...(params.pinned ? { pinned: true } : {}),
+      ...(defaultForProject ? { defaultForProject } : {}),
       status: 'planning',
       defaultFailurePolicy: params.defaultFailurePolicy ?? 'halt',
       scheduler: {},
@@ -396,6 +406,9 @@ export function listWorkGraphs(params: WorkGraphListRpcParams = {}): {
     if (params.project && snapshot.graph.project !== params.project) return false;
     if (params.status && snapshot.graph.status !== params.status) return false;
     if (!params.includeArchived && snapshot.graph.status === 'archived') return false;
+    if (params.pinnedOnly && !snapshot.graph.pinned) return false;
+    if (params.defaultForProject && snapshot.graph.defaultForProject !== params.defaultForProject)
+      return false;
     if (tagFilter.length) {
       const graphTags = new Set(normalizeRunTags(snapshot.graph.tags));
       if (!tagFilter.every((tag) => graphTags.has(tag))) return false;
@@ -555,13 +568,11 @@ export async function addWorkGraphEdge(
       throw new Error('workGraph.addEdge requires planning status');
     const fromNode = snapshot.nodes.find((node) => node.id === params.fromNodeId);
     if (!fromNode) throw new Error(`fromNode not found: ${params.fromNodeId}`);
-    if (!snapshot.nodes.some((node) => node.id === params.toNodeId))
-      throw new Error(`toNode not found: ${params.toNodeId}`);
-    if (params.condition.kind === 'reference-status' && !isReferenceNode(fromNode)) {
-      throw new Error('reference-status edges must originate from reference nodes');
-    }
-    const toNode = snapshot.nodes.find((node) => node.id === params.toNodeId)!;
-    if (params.condition.kind === 'published') assertStackEdge(snapshot, fromNode, toNode);
+    const toNode = snapshot.nodes.find((node) => node.id === params.toNodeId);
+    if (!toNode) throw new Error(`toNode not found: ${params.toNodeId}`);
+    assertValidEdgeCondition(params.condition, fromNode);
+    if (isStackUnlockCondition(params.condition))
+      assertStackEdge(snapshot, fromNode, toNode, backlogProject);
     const edge: WorkEdge = {
       id: normalizeId('we', params.id, `${params.fromNodeId}-${params.toNodeId}`),
       graphId: snapshot.graph.id,
@@ -576,8 +587,7 @@ export async function addWorkGraphEdge(
     const candidate = { ...snapshot, edges: [...snapshot.edges, edge] };
     assertNoCycle(candidate);
     snapshot.edges.push(edge);
-    // The published edge is the stack edge: record the base where prepare reads it.
-    if (edge.condition.kind === 'published') toNode.upstreamBaseNodeIds = [fromNode.id];
+    if (isStackUnlockCondition(edge.condition)) toNode.upstreamBaseNodeIds = [fromNode.id];
     snapshot.graph.updatedAt = new Date().toISOString();
     restampWorkGraph(snapshot, originator);
     await persistNow(snapshot);
@@ -586,38 +596,47 @@ export async function addWorkGraphEdge(
   });
 }
 
-export async function removeWorkGraphEdge(
-  params: {
-    graphId: string;
-    edgeId: string;
-  },
+function storeRuntime(): WorkGraphStoreRuntime {
+  return {
+    withMutation,
+    requireGraph,
+    normalizeId,
+    assertBacklogAvailableForNode,
+    restampWorkGraph,
+    persistNow,
+    emit,
+    project,
+    schedulerTick: (params) => schedulerTick(params),
+    referenceStatusToNodeStatus,
+  };
+}
+
+export function upsertWorkGraphEdge(
+  params: WorkGraphUpsertEdgeParams,
+  originator?: WorkOriginator,
+): Promise<WorkGraphUpsertEdgeResult> {
+  return upsertWorkGraphEdgeInteractive(storeRuntime(), params, originator);
+}
+
+export function removeWorkGraphEdge(
+  params: WorkGraphRemoveEdgeParams,
   originator?: WorkOriginator,
 ): Promise<{ graph: WorkGraphProjection }> {
-  return withMutation(async () => {
-    const snapshot = requireGraph(params.graphId);
-    if (snapshot.graph.status !== 'planning') {
-      throw new Error('workGraph.removeEdge requires planning status');
-    }
-    const edgeIndex = snapshot.edges.findIndex((edge) => edge.id === params.edgeId);
-    if (edgeIndex < 0) throw new Error(`Work edge not found: ${params.edgeId}`);
-    const [removed] = snapshot.edges.splice(edgeIndex, 1);
-    if (removed?.condition.kind === 'published') {
-      const toNode = snapshot.nodes.find((node) => node.id === removed.toNodeId);
-      // A second published edge from the same node still holds the base.
-      if (
-        toNode &&
-        toNode.upstreamBaseNodeIds?.[0] === removed.fromNodeId &&
-        !stackUpstreamId(snapshot, toNode)
-      ) {
-        delete toNode.upstreamBaseNodeIds;
-      }
-    }
-    snapshot.graph.updatedAt = new Date().toISOString();
-    restampWorkGraph(snapshot, originator);
-    await persistNow(snapshot);
-    emit(snapshot);
-    return { graph: project(snapshot) };
-  });
+  return removeWorkGraphEdgeInteractive(storeRuntime(), params, originator);
+}
+
+export function reorderWorkGraphLane(
+  params: WorkGraphReorderLaneParams,
+  originator?: WorkOriginator,
+): Promise<WorkGraphReorderLaneResult> {
+  return reorderWorkGraphLaneInteractive(storeRuntime(), params, originator);
+}
+
+export function addWorkGraphNodesBatch(
+  params: WorkGraphAddNodesBatchParams,
+  originator?: WorkOriginator,
+): Promise<WorkGraphAddNodesBatchResult> {
+  return addWorkGraphNodesBatchInteractive(storeRuntime(), params, originator);
 }
 
 export async function removeWorkGraphNode(
@@ -874,42 +893,6 @@ function backlogProject(node: WorkNode): string | undefined {
   return node.backlogItemId ? getBacklogItemSnapshot(node.backlogItemId)?.project : undefined;
 }
 
-function assertStackEdge(snapshot: WorkGraphSnapshot, fromNode: WorkNode, toNode: WorkNode): void {
-  if (!isBacklogNode(fromNode) || !isBacklogNode(toNode)) {
-    throw new Error(
-      'published edges connect backlog nodes: the upstream must be able to open a PR',
-    );
-  }
-  // A branch name only means the same code inside one repository.
-  if (backlogProject(fromNode) !== backlogProject(toNode)) {
-    throw new Error('published edges connect nodes of the same project: a stack shares one repo');
-  }
-  // Only a live published edge holds the base; a leftover field does not.
-  const existing = stackUpstreamId(snapshot, toNode);
-  if (existing && existing !== fromNode.id) {
-    throw new Error(
-      `Work node ${toNode.id} already stacks on ${existing}; a branch has exactly one base`,
-    );
-  }
-}
-
-/**
- * The node this one stacks on. `upstreamBaseNodeIds` alone does not opt in:
- * only a published edge from that node does, so graphs that set the field
- * before stacked runs existed keep their old behaviour.
- */
-function stackUpstreamId(snapshot: WorkGraphSnapshot, node: WorkNode): string | undefined {
-  const upstreamId = node.upstreamBaseNodeIds?.[0];
-  if (!upstreamId) return undefined;
-  const optedIn = snapshot.edges.some(
-    (edge) =>
-      edge.toNodeId === node.id &&
-      edge.fromNodeId === upstreamId &&
-      edge.condition.kind === 'published',
-  );
-  return optedIn ? upstreamId : undefined;
-}
-
 /**
  * The upstream family's PR: its newest run carrying a PR number and a head
  * branch. Only a pushed head can be a stack base: other slots and nodes reach it
@@ -920,13 +903,11 @@ function publishedPrForNode(
   node: WorkNode,
   runs: readonly Run[],
 ): { run: Run & { prNumber: number; branch: string }; merged: boolean } | undefined {
-  if (!node.currentFamilyId) return undefined;
+  const familyId = node.currentFamilyId ?? node.latestRunId;
+  if (!familyId) return undefined;
   const withPr = runs
     .filter(
-      (run) =>
-        (run.familyId === node.currentFamilyId || run.id === node.currentFamilyId) &&
-        !!run.prNumber &&
-        !!run.branch,
+      (run) => (run.familyId === familyId || run.id === familyId) && !!run.prNumber && !!run.branch,
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latest = withPr[0];
@@ -1649,6 +1630,26 @@ function syncNodeFromBacklogQueueRuns(node: WorkNode, runs: readonly Run[]): boo
   return false;
 }
 
+function evaluatePublishedEdge(
+  edge: WorkEdge,
+  from: WorkNode,
+  runs: readonly Run[],
+  now: string,
+): void {
+  const published = publishedPrForNode(from, runs);
+  if (published) {
+    edge.status = 'satisfied';
+    edge.evidence = {
+      prNumber: published.run.prNumber,
+      headBranch: published.run.branch,
+      observedAt: now,
+    };
+  } else {
+    edge.status = 'pending';
+    delete edge.evidence;
+  }
+}
+
 function evaluateEdge(
   edge: WorkEdge,
   snapshot: WorkGraphSnapshot,
@@ -1722,15 +1723,8 @@ function evaluateEdge(
       edge.status = 'pending';
       delete edge.evidence;
     }
-  } else if (edge.condition.kind === 'published') {
-    const published = publishedPrForNode(from, runs);
-    if (published) {
-      edge.status = 'satisfied';
-      edge.evidence = { prNumber: published.run.prNumber, observedAt: now };
-    } else {
-      edge.status = 'pending';
-      delete edge.evidence;
-    }
+  } else if (isStackUnlockCondition(edge.condition)) {
+    evaluatePublishedEdge(edge, from, runs, now);
   } else if (edge.condition.kind === 'merged') {
     const upstreamRuns = runs.filter(
       (run) => run.familyId === from.currentFamilyId || run.id === from.currentFamilyId,

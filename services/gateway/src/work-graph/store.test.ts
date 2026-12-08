@@ -1922,7 +1922,7 @@ test('active graph removal is rejected', async () => {
   );
   await assert.rejects(
     () => workGraph.removeWorkGraphEdge({ graphId, edgeId: 'we_missing' }),
-    /planning status/,
+    /Work edge not found: we_missing/,
   );
 });
 
