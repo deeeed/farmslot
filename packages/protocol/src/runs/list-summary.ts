@@ -127,6 +127,7 @@ function summaryDecisionPayload(
 
 function summaryRunDecision(stored: RunDecision): RunListDecision {
   if (stored.resolvedAt) {
+    const kind = stored.payload?.kind;
     return {
       id: stored.id,
       type: stored.type,
@@ -135,6 +136,8 @@ function summaryRunDecision(stored: RunDecision): RunListDecision {
       createdAt: stored.createdAt,
       resolvedAt: stored.resolvedAt,
       ...(stored.resolvedAction !== undefined ? { resolvedAction: stored.resolvedAction } : {}),
+      // Retain only the tiny gate kind discriminator so recent-family shortcuts still classify resolved gates.
+      ...(kind ? { payload: { kind } as RunListDecisionPayload } : {}),
       actions: [],
       ...(stored.payload ? { payloadTrimmed: Object.keys(stored.payload) } : {}),
     };

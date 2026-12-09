@@ -356,7 +356,7 @@
       "p6-type": {
         "action": "ui.set_input",
         "test_id": "terminal-input-line",
-        "value": "seq 1 80; echo PERF_CDP_BURST_MARKER",
+        "value": "seq 1 80; printf \"PERF_CDP_%s\\n\" \"BURST_OK\"",
         "intent": "Send a burst shell command through Companion's live terminal field.",
         "next": "p6-enter"
       },
@@ -380,7 +380,7 @@
           "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
           "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
           "require_event": "terminal.data",
-          "require_terminal_marker": "PERF_CDP_BURST_MARKER"
+          "require_terminal_marker": "PERF_CDP_BURST_OK"
         },
         "intent": "Finish Terminal window and verify burst marker reached Companion.",
         "next": "report"

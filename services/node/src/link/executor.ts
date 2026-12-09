@@ -249,7 +249,9 @@ export class NodeLinkExecutor {
     this.authorize(command);
     const terminal = this.terminals.get(command.commandId);
     if (!terminal)
-      throw new NodeLinkFailure('TERMINAL_UNAVAILABLE', 'No active attachment for this command.');
+      throw new NodeLinkFailure('TERMINAL_CLOSED', 'No active attachment for this command.', {
+        admitted: false,
+      });
     return terminal;
   }
   resizeTerminal(command: NodeLinkCommand, size: NodeLinkTerminalSize): void {

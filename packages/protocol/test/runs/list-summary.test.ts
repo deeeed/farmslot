@@ -755,4 +755,6 @@ test('runListSummaryRow retains a complete before/after visual pair even behind 
   const paths = extractRunArtifactManifest(summary).map((entry) => entry.path);
   assert.ok(paths.includes('evidence/before-modal.png'));
   assert.ok(paths.includes('evidence/after-modal.png'));
+  // Resolved decision keeps its `payload.kind` discriminator without detail fields.
+  assert.equal(summary.decisions[0]?.payload?.kind, 'ready');
 });

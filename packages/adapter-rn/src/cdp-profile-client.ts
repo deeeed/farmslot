@@ -94,9 +94,9 @@ async function startRuntimeObserver(
       startedAt: now0,
       intervalMs: ${intervalMs},
       rpcStartAt: now0,
-      rpcDroppedStart: typeof globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ : 0,
+      rpcStartSeq: typeof globalThis.__FARMSLOT_RPC_TELEMETRY_SEQ__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_SEQ__ : 0,
       rpcAvailable: rpcRing !== null,
-      terminalTailStart: typeof globalThis.__FARMSLOT_TERMINAL_TAIL__ === 'string' ? globalThis.__FARMSLOT_TERMINAL_TAIL__.length : 0,
+      terminalCharsStart: typeof globalThis.__FARMSLOT_TERMINAL_CHARS__ === 'number' ? globalThis.__FARMSLOT_TERMINAL_CHARS__ : 0,
     };
     state.timer = setInterval(() => {
       const now = Date.now();
@@ -136,11 +136,16 @@ async function stopRuntimeObserver(
     clearInterval(state.timer);
     delete store[${JSON.stringify(captureId)}];
     const rpcRing = Array.isArray(globalThis.__FARMSLOT_RPC_TELEMETRY__) ? globalThis.__FARMSLOT_RPC_TELEMETRY__ : null;
-    const rpcEntries = rpcRing ? rpcRing.filter((e) => e && e.at >= state.rpcStartAt) : [];
-    const droppedNow = typeof globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ : 0;
-    const rpcOverflow = droppedNow > state.rpcDroppedStart;
+    const rpcSeqNow = typeof globalThis.__FARMSLOT_RPC_TELEMETRY_SEQ__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_SEQ__ : 0;
+    const rpcEntries = rpcRing
+      ? rpcRing.filter((e) => e && (typeof e.seq === 'number' ? e.seq > state.rpcStartSeq : e.at >= state.rpcStartAt))
+      : [];
+    const oldestSeq = rpcRing && rpcRing.length > 0 && typeof rpcRing[0]?.seq === 'number' ? rpcRing[0].seq : rpcSeqNow;
+    const rpcOverflow = rpcSeqNow > state.rpcStartSeq && oldestSeq > state.rpcStartSeq + 1;
     const fullTail = typeof globalThis.__FARMSLOT_TERMINAL_TAIL__ === 'string' ? globalThis.__FARMSLOT_TERMINAL_TAIL__ : '';
-    const terminalTail = fullTail.length >= state.terminalTailStart ? fullTail.slice(state.terminalTailStart) : fullTail;
+    const charsNow = typeof globalThis.__FARMSLOT_TERMINAL_CHARS__ === 'number' ? globalThis.__FARMSLOT_TERMINAL_CHARS__ : fullTail.length;
+    const retainedStart = Math.max(0, charsNow - fullTail.length);
+    const terminalTail = charsNow <= state.terminalCharsStart ? '' : fullTail.slice(Math.max(0, state.terminalCharsStart - retainedStart));
     return { lags: state.lags, rpcEntries, rpcAvailable: rpcRing !== null || state.rpcAvailable, rpcOverflow, terminalTail };
   })()`;
   const res = (await socket.call('Runtime.evaluate', {

@@ -218,8 +218,15 @@ export class RunListCollection {
       const servedView: RunListViewMode = page.view === 'summary' ? 'summary' : 'full';
       if (desiredView === 'summary' && page.runs.length > 0 && servedView === 'full') {
         // Negotiate `'full'` for this connection epoch so unchanged rows stay current without
-        // looping full downloads on every refresh; reconnect clears `negotiatedView`.
+        // looping full downloads on every refresh; immediately skip remaining unchanged full rows.
         this.negotiatedView = 'full';
+        const stillNeedsFetch = (id: string) => {
+          const row = this.rows.get(id);
+          const expected = listed.get(id);
+          return !row?.body || row.version !== expected || row.rowView !== 'full';
+        };
+        ask = ask.filter(stillNeedsFetch);
+        missing = missing.filter(stillNeedsFetch);
       }
       page.runs.forEach((run, index) => {
         if (!listed.has(run.id)) return;

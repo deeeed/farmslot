@@ -1,6 +1,38 @@
 import fs from 'node:fs';
 
+import type { Run } from '@farmslot/protocol';
 import type { NativeSessionDeltaPayload } from '@farmslot/protocol';
+
+/**
+ * Representative detail-heavy fields (~220 KB full row, <8 KB in `view: "summary"`) attached to
+ * seeded perf-proof runs so disabling the compact projection fails the 150 KB list RPC budget.
+ */
+export function buildRichPerfRunPatch(index: number): Partial<Run> {
+  const now = new Date().toISOString();
+  const prose = `Perf regression fixture detail paragraph ${index}. `.repeat(900);
+  return {
+    status: 'monitoring',
+    summary: `Perf regression fixture run #${index}`,
+    taskNote: prose,
+    steps: [
+      {
+        name: 'work',
+        status: 'done',
+        startedAt: now,
+        completedAt: now,
+        durationMs: 12_000,
+        detail: prose,
+        outputs: {
+          runner: 'claude',
+          model: 'haiku',
+          verdict: 'pass',
+          diffStat: { files: 4, additions: 90, deletions: 18 },
+          verboseTrace: prose.repeat(2),
+        },
+      },
+    ] as Run['steps'],
+  };
+}
 
 import type { createWebSocketServer } from '../../../../services/gateway/src/server.js';
 

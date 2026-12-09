@@ -169,11 +169,11 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
     code: 'TERMINAL_FALLBACK',
   });
 
-  // Synchronized window must refuse fast-path before admission so sibling panes never receive input.
+  // Even with `synchronize-panes on`, control-mode paste-buffer must confine delivery to pane0 only!
   await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'on']);
-  await assert.rejects(
-    () => writer1.write('SYNC_MUST_FALLBACK\n', { stream: 'shared', n: 6 }, pane0),
-    { code: 'TERMINAL_FALLBACK' },
+  assert.equal(
+    await writer1.write('SYNC_PANE_ZERO_ONLY\n', { stream: 'shared', n: 6 }, pane0),
+    true,
   );
   await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'off']);
 
@@ -228,9 +228,9 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   }
   const log1 = await readFile(pane1File, 'utf8').catch(() => '');
   assert.equal((log0.match(/ONLY_PANE_ZERO/g) ?? []).length, 1);
+  assert.equal((log0.match(/SYNC_PANE_ZERO_ONLY/g) ?? []).length, 1);
   assert.equal((log0.match(/SEQ_SIX/g) ?? []).length, 1);
   assert.equal((log0.match(/SEQ_SEVEN/g) ?? []).length, 1);
-  assert.equal(log0.includes('SYNC_MUST_FALLBACK'), false);
   assert.equal(log1.includes('ONLY_PANE_ZERO'), false);
-  assert.equal(log1.includes('SYNC_MUST_FALLBACK'), false);
+  assert.equal(log1.includes('SYNC_PANE_ZERO_ONLY'), false);
 });

@@ -128,3 +128,62 @@ test('TextChunkBatcher with leadingEdge flushes first echo immediately and coale
   assert.ok(flushed[1]!.startsWith('x0'));
   assert.ok(flushed[1]!.endsWith('x49'));
 });
+
+test('WsResourceChangeCoalescer preserves pushed changedEntity body across same-version revision bumps', () => {
+  const emitted: Array<{
+    changes: Array<{
+      revision: number;
+      kind: string;
+      changedEntity?: { family: string; version: string; entity?: unknown };
+    }>;
+  }> = [];
+  const coalescer = new WsResourceChangeCoalescer((payload) => {
+    emitted.push(payload as (typeof emitted)[number]);
+  }, 20);
+
+  const entityBody = { id: 'slot-1', status: 'idle' };
+  coalescer.enqueue({
+    version: 1,
+    epoch: 'e1',
+    changes: [
+      {
+        key: { family: 'slot', scope: 'entity', id: 'slot-1' },
+        revision: 1,
+        kind: 'updated',
+        changedEntity: { family: 'slot', version: 'v1', entity: entityBody },
+      },
+      {
+        key: { family: 'slot', scope: 'entity', id: 'slot-1' },
+        revision: 2,
+        kind: 'updated',
+        changedEntity: { family: 'slot', version: 'v1' },
+      },
+    ],
+  });
+  coalescer.flush();
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0]!.changes[0]!.revision, 2);
+  assert.deepEqual(emitted[0]!.changes[0]!.changedEntity?.entity, entityBody);
+
+  // Never carry an old body across a version bump or deletion.
+  coalescer.enqueue({
+    version: 1,
+    epoch: 'e1',
+    changes: [
+      {
+        key: { family: 'slot', scope: 'entity', id: 'slot-1' },
+        revision: 3,
+        kind: 'updated',
+        changedEntity: { family: 'slot', version: 'v1', entity: entityBody },
+      },
+      {
+        key: { family: 'slot', scope: 'entity', id: 'slot-1' },
+        revision: 4,
+        kind: 'updated',
+        changedEntity: { family: 'slot', version: 'v2' },
+      },
+    ],
+  });
+  coalescer.flush();
+  assert.equal(emitted[1]!.changes[0]!.changedEntity?.entity, undefined);
+});

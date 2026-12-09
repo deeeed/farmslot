@@ -68,6 +68,7 @@ export function heldDetailWithNewerRow(detail: Run, row: RunListRow): Run {
     ticketData,
     reviewResult,
     reviewWorkspaceSubject,
+    repeatReviewContext,
     detailTrimmed,
     /* eslint-enable @typescript-eslint/no-unused-vars */
     metrics,

@@ -1,6 +1,7 @@
 import { Methods } from '@farmslot/protocol';
 
 export interface DevRpcTelemetryEntry {
+  seq?: number;
   kind: 'res' | 'event';
   method: string;
   bytes: number;
@@ -14,8 +15,9 @@ const MAX_DEV_TERMINAL_TAIL_CHARS = 2048;
 
 interface DevTelemetryHost {
   __FARMSLOT_RPC_TELEMETRY__?: DevRpcTelemetryEntry[];
-  __FARMSLOT_RPC_TELEMETRY_DROPPED__?: number;
+  __FARMSLOT_RPC_TELEMETRY_SEQ__?: number;
   __FARMSLOT_TERMINAL_TAIL__?: string;
+  __FARMSLOT_TERMINAL_CHARS__?: number;
 }
 
 if (typeof __DEV__ !== 'undefined' && __DEV__) {
@@ -23,11 +25,14 @@ if (typeof __DEV__ !== 'undefined' && __DEV__) {
   if (!Array.isArray(host.__FARMSLOT_RPC_TELEMETRY__)) {
     host.__FARMSLOT_RPC_TELEMETRY__ = [];
   }
-  if (typeof host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ !== 'number') {
-    host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ = 0;
+  if (typeof host.__FARMSLOT_RPC_TELEMETRY_SEQ__ !== 'number') {
+    host.__FARMSLOT_RPC_TELEMETRY_SEQ__ = 0;
   }
   if (typeof host.__FARMSLOT_TERMINAL_TAIL__ !== 'string') {
     host.__FARMSLOT_TERMINAL_TAIL__ = '';
+  }
+  if (typeof host.__FARMSLOT_TERMINAL_CHARS__ !== 'number') {
+    host.__FARMSLOT_TERMINAL_CHARS__ = 0;
   }
 }
 
@@ -44,7 +49,10 @@ export function recordDevRpcTelemetry(
     ring = [];
     host.__FARMSLOT_RPC_TELEMETRY__ = ring;
   }
+  const seq = (host.__FARMSLOT_RPC_TELEMETRY_SEQ__ ?? 0) + 1;
+  host.__FARMSLOT_RPC_TELEMETRY_SEQ__ = seq;
   ring.push({
+    seq,
     kind,
     method,
     bytes,
@@ -53,10 +61,7 @@ export function recordDevRpcTelemetry(
     ...(meta?.rowCount !== undefined ? { rowCount: meta.rowCount } : {}),
   });
   if (ring.length > MAX_DEV_RPC_TELEMETRY_ENTRIES) {
-    const dropped = ring.length - MAX_DEV_RPC_TELEMETRY_ENTRIES;
-    ring.splice(0, dropped);
-    host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ =
-      (host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ ?? 0) + dropped;
+    ring.splice(0, ring.length - MAX_DEV_RPC_TELEMETRY_ENTRIES);
   }
 }
 
@@ -66,6 +71,7 @@ export function recordDevTerminalDataChunk(eventName: string, payload: unknown):
   const chunk = (payload as { data?: unknown }).data;
   if (typeof chunk !== 'string' || !chunk) return;
   const host = globalThis as DevTelemetryHost;
+  host.__FARMSLOT_TERMINAL_CHARS__ = (host.__FARMSLOT_TERMINAL_CHARS__ ?? 0) + chunk.length;
   const next = `${host.__FARMSLOT_TERMINAL_TAIL__ ?? ''}${chunk}`;
   host.__FARMSLOT_TERMINAL_TAIL__ =
     next.length > MAX_DEV_TERMINAL_TAIL_CHARS ? next.slice(-MAX_DEV_TERMINAL_TAIL_CHARS) : next;

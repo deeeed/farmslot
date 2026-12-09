@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import {
@@ -73,11 +74,8 @@ export function parseTmuxAttachArgv(argv: readonly string[]): ParsedTmuxAttach |
   };
 }
 
-function encodeHexBytes(text: string): string {
-  const hex = Buffer.from(text, 'utf8').toString('hex');
-  const parts: string[] = [];
-  for (let i = 0; i < hex.length; i += 2) parts.push(hex.slice(i, i + 2));
-  return parts.join(' ');
+function encodeTmuxOctalString(text: string): string {
+  return [...Buffer.from(text, 'utf8')].map((b) => `\\${b.toString(8).padStart(3, '0')}`).join('');
 }
 
 interface ControlPipe {
@@ -235,15 +233,7 @@ async function checkSeqAndPaneSafety(
       return { alreadyDelivered: true, hadStreamOnPane, option };
     }
   }
-  const flags = (
-    await pipe.send(`display-message -p -t ${paneId} "#{pane_synchronized} #{pane_in_mode}"`)
-  ).trim();
-  const [syncFlag, inModeFlag] = flags.split(/\s+/u);
-  if (syncFlag === '1') {
-    throw preAdmissionFallback(
-      'Window has synchronize-panes enabled; use buffer-backed tmux.send.',
-    );
-  }
+  const inModeFlag = (await pipe.send(`display-message -p -t ${paneId} "#{pane_in_mode}"`)).trim();
   if (inModeFlag === '1') {
     await pipe.send(`send-keys -t ${paneId} -X cancel`);
   }
@@ -336,13 +326,26 @@ async function deliverControlWrite(
     );
   }
   if (check.alreadyDelivered) return false;
+  if (payload.includes('\0')) {
+    throw preAdmissionFallback('NUL byte payload uses buffer-backed tmux.send.');
+  }
 
-  const hex = encodeHexBytes(payload);
+  const bufferName = `fs-ctl-${randomUUID().slice(0, 12)}`;
   try {
-    // One simple command per send guarantees a 1:1 %begin/%end confirmation for delivery.
-    await pipe.send(`send-keys -H -t ${paneId} ${hex}`);
+    await pipe.send(`set-buffer -b ${bufferName} "${encodeTmuxOctalString(payload)}"`);
   } catch (error) {
-    // Keys may already have reached tmux; never fall back to a second unconfirmed write.
+    throw preAdmissionFallback(
+      `Tmux control set-buffer failed before admission: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  try {
+    // `paste-buffer -d -r -t %N` delivers only to the addressed pane even with synchronize-panes on.
+    await pipe.send(`paste-buffer -d -r -b ${bufferName} -t ${paneId}`);
+  } catch (error) {
+    // Best-effort buffer cleanup after an uncertain paste; original error is rethrown below.
+    void pipe.send(`delete-buffer -b ${bufferName}`).catch((cleanupError: unknown) => {
+      console.warn(`[tmux-control] delete-buffer cleanup failed: ${String(cleanupError)}`);
+    });
     if (seq) tracker.invalidate(paneId, seq.stream);
     throw new NodeLinkFailure(
       'TERMINAL_WRITE_UNCERTAIN',

@@ -162,7 +162,7 @@ export function RecipeRunControls({
           return;
         }
         if (data.requestId !== requestIdRef.current) return;
-        outputBatcher.push(data.data ?? '');
+        if (data.data) outputBatcher.push(`${data.data}\x1e`);
       });
       const unsubscribeComplete = client.subscribe(Events.SCRIPT_COMPLETE, (payload) => {
         const data = payload as {
@@ -444,7 +444,7 @@ function recipeRequestParams(
 }
 
 function outputLinesFromChunk(chunk: string): string[] {
-  return chunk ? chunk.split('\n') : [];
+  return chunk ? chunk.split('\x1e').flatMap((frame) => (frame ? frame.split('\n') : [])) : [];
 }
 
 function appendLimitedLines(lines: string[], additions: string[]): string[] {

@@ -35,28 +35,50 @@ function isCoalesceablePayload(payload: unknown): payload is ResourceChangedPayl
   return true;
 }
 
+function mergeChangedEntity(
+  existing: ResourceChangeEntry,
+  incoming: ResourceChangeEntry,
+): ResourceChangeEntry['changedEntity'] {
+  if (incoming.kind === 'deleted') return incoming.changedEntity;
+  const inc = incoming.changedEntity;
+  const prev = existing.changedEntity;
+  if (
+    inc &&
+    prev &&
+    inc.entity === undefined &&
+    prev.entity !== undefined &&
+    inc.family === prev.family &&
+    inc.version === prev.version
+  ) {
+    return prev;
+  }
+  return inc;
+}
+
 function mergeChangeEntry(
   existing: ResourceChangeEntry | undefined,
   incoming: ResourceChangeEntry,
 ): ResourceChangeEntry {
   if (!existing) return incoming;
   if (incoming.revision < existing.revision) return existing;
-  if (incoming.revision === existing.revision) {
-    const membershipRevision =
-      incoming.membershipRevision !== undefined && existing.membershipRevision !== undefined
-        ? Math.max(existing.membershipRevision, incoming.membershipRevision)
-        : (incoming.membershipRevision ?? existing.membershipRevision);
-    return {
-      ...existing,
-      ...incoming,
-      ...(membershipRevision !== undefined ? { membershipRevision } : {}),
-    };
-  }
   const membershipRevision =
     incoming.membershipRevision !== undefined && existing.membershipRevision !== undefined
       ? Math.max(existing.membershipRevision, incoming.membershipRevision)
       : (incoming.membershipRevision ?? existing.membershipRevision);
-  return membershipRevision !== undefined ? { ...incoming, membershipRevision } : incoming;
+  const changedEntity = mergeChangedEntity(existing, incoming);
+  if (incoming.revision === existing.revision) {
+    return {
+      ...existing,
+      ...incoming,
+      ...(changedEntity !== undefined ? { changedEntity } : {}),
+      ...(membershipRevision !== undefined ? { membershipRevision } : {}),
+    };
+  }
+  return {
+    ...incoming,
+    ...(changedEntity !== undefined ? { changedEntity } : {}),
+    ...(membershipRevision !== undefined ? { membershipRevision } : {}),
+  };
 }
 
 export class WsResourceChangeCoalescer {

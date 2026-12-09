@@ -71,7 +71,7 @@ import {
 } from '../../../../packages/protocol/src/rpc/auth.js';
 import type { createWebSocketServer } from '../../../../services/gateway/src/server.js';
 
-import { logOutboundFrames } from './native-stream-wire-log.mts';
+import { buildRichPerfRunPatch, logOutboundFrames } from './native-stream-wire-log.mts';
 
 interface StackState {
   root: string;
@@ -517,7 +517,7 @@ function controlRoutes(personId: string): Record<string, Handler> {
         ticketOrPr: `STREAM-${index}`,
         mode: 'interactive',
       });
-      updateRun(run.id, { status: 'monitoring' });
+      updateRun(run.id, buildRichPerfRunPatch(index));
       const updated = getRun(run.id) ?? run;
       broadcastEvent(Events.RUN_UPDATED, { run: updated });
       state.runIds = [...(state.runIds ?? []), run.id];
@@ -651,7 +651,7 @@ async function start() {
         ticketOrPr: `STREAM-${index}`,
         mode: 'interactive',
       });
-      updateRun(run.id, { status: 'monitoring' });
+      updateRun(run.id, buildRichPerfRunPatch(index));
       state.runIds.push(run.id);
     }
   }
