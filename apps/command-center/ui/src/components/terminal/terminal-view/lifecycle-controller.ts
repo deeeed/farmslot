@@ -130,7 +130,7 @@ export async function handleTerminalReconnect(host: TerminalViewHost): Promise<v
     return;
   }
   if (host._retiredTarget) {
-    await enterTerminalPostmortem(host, 'operator opened current slot terminal');
+    await enterTerminalPostmortem(host, 'operator opened current slot terminal', 'operator-open');
     return;
   }
   host._reconnecting = true;

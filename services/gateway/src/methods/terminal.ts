@@ -21,13 +21,13 @@ import {
 
 import {
   resolveAgentTarget,
+  type ResolveAgentTargetOptions,
   selectAgentContext,
   TERMINAL_AGENT_STATUSES,
 } from '../agents/contexts.js';
 import { loadSlotVars } from '../core/config.js';
 import { execArgvOnSlot, execFileArgv, execLocal, execOnSlot } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
-import { readSlotRow } from '../core/state.js';
 import {
   resolveTmuxSession,
   shellQuote,
@@ -35,7 +35,6 @@ import {
   tmuxShellSnippet,
 } from '../core/tmux.js';
 import { getNode } from '../fleet/machine-registry.js';
-import { inspectNodeLinkPrograms } from '../fleet/node-link.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
 import { getSlotLocality } from '../fleet/node-rpc.js';
 import { loadPoolConfigs } from '../fleet/state.js';
@@ -92,8 +91,10 @@ import {
 
 import { terminalDataPayload } from './terminal-frame.js';
 import {
-  nodeLinkTerminalLanding,
-  terminalSlotFence,
+  buildLinkedSlotPtyOptions,
+  createLinkedSessionProbe,
+  ensureLinkedTmuxSession,
+  linkedSlotInputLanding,
   workspaceNodeLinkLanding,
 } from './terminal-linked.js';
 
@@ -158,7 +159,16 @@ export function terminalEventIdentity(params: {
 
 export async function resolveTerminalKey(params: TerminalSubscribeParams): Promise<string> {
   if (isWorkspaceTerminal(params)) return (await resolveWorkspaceTerminal(params)).key;
-  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
+  // Bare-session keys depend solely on slotId (`${slotId}:bare`) — avoid a remote tmux probe.
+  if (params.bareSession === true) return terminalKey(params);
+  // Key derivation only needs role/contextId; skip remote session discovery unless validating an explicit target.
+  const resolved = await resolveAgentOrBareTarget(
+    params.slotId,
+    params,
+    params.target?.trim()
+      ? undefined
+      : { resolveSession: (_slotId, vars) => vars.session || params.slotId },
+  );
   return terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
 }
 
@@ -191,6 +201,7 @@ async function isInteractiveTargetReady(
   slotId: string,
   target: string,
   session: string,
+  nodeLinkLane?: 'control' | 'normal',
 ): Promise<boolean> {
   if (target === session) return true;
   const vars = await loadSlotVars(slotId);
@@ -202,7 +213,7 @@ async function isInteractiveTargetReady(
   const result = await execOnSlot(
     vars,
     tmuxShellSnippet(`display-message -p -t ${shellQuote(target)} '#{window_name}' 2>/dev/null`),
-    { timeout: 5000 },
+    { timeout: 5000, ...(nodeLinkLane ? { nodeLinkLane } : {}) },
   );
   if (result.exitCode !== 0) return false;
   const requestedWindow = requestedWindowName(target);
@@ -228,8 +239,9 @@ async function assertInteractiveTargetReady(
   session: string,
   role?: AgentRole,
   selector?: Parameters<typeof resolveAgentTarget>[1],
+  nodeLinkLane?: 'control' | 'normal',
 ): Promise<void> {
-  if (!(await isInteractiveTargetReady(slotId, target, session))) {
+  if (!(await isInteractiveTargetReady(slotId, target, session, nodeLinkLane))) {
     throw unavailableTerminalTarget(target, role, selector);
   }
 }
@@ -266,12 +278,17 @@ export function unavailableTerminalTarget(
   );
 }
 
-async function resolveBareSession(slotId: string): Promise<{ target: string; session: string }> {
+async function resolveBareSession(
+  slotId: string,
+  options?: ResolveAgentTargetOptions,
+): Promise<{ target: string; session: string }> {
   const vars = await loadSlotVars(slotId);
   // Strict: use the slot's canonical session name (pool `session` field) and let
   // reinit create it. Repo-path discovery can attach to unrelated sessions in the
   // same worktree (e.g. farmslot-demo-banner-ff2) and stream garbage status UI.
-  const session = await resolveTmuxSession(slotId, vars, { strict: true });
+  const session = options?.resolveSession
+    ? await options.resolveSession(slotId, vars)
+    : await resolveTmuxSession(slotId, vars, { strict: true });
   return { target: session, session };
 }
 
@@ -282,6 +299,7 @@ async function resolveBareSession(slotId: string): Promise<{ target: string; ses
 export async function resolveAgentOrBareTarget(
   slotId: string,
   params: { bareSession?: boolean } & Parameters<typeof resolveAgentTarget>[1],
+  options?: ResolveAgentTargetOptions,
 ): Promise<{
   target: string;
   session: string;
@@ -290,13 +308,13 @@ export async function resolveAgentOrBareTarget(
   /** Only ever set by the agent-context branch; bare sessions have no context to read it from. */
   runner?: string;
 }> {
-  if (params?.bareSession === true) return resolveBareSession(slotId);
+  if (params?.bareSession === true) return resolveBareSession(slotId, options);
   // An explicit run pin must never fall through to another run or the slot's current session.
   if (params?.runId && !getRun(params.runId)) {
     throw unavailableTerminalTarget(params?.target ?? slotId, params?.role, params);
   }
   try {
-    return await resolveAgentTarget(slotId, params);
+    return await resolveAgentTarget(slotId, params, options);
   } catch (error) {
     // A removed context is another missing terminal target, not a transport failure.
     if (error instanceof GatewayMethodError && error.code === 'AGENT_CONTEXT_UNAVAILABLE') {
@@ -358,14 +376,16 @@ export async function terminalSubscribe(
     });
     return { key, handler: (_data: TerminalData) => {}, ptyHandler, identity, joined };
   }
-  // Bare-session mode skips agent-context resolution so a postmortem viewer can attach
-  // to the slot's tmux session even after a blocked run's role pane is gone.
   const bare = params.bareSession === true;
-  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
+  const { isLocal: local, sshTarget, machine } = await getSlotLocality(params.slotId);
+  const linked = params.interactive && usesNodeLink(machine);
+  const linkedProbe = linked ? createLinkedSessionProbe(machine, execArgvOnSlot) : undefined;
+  const resolved = await resolveAgentOrBareTarget(
+    params.slotId,
+    params,
+    linkedProbe ? { resolveSession: linkedProbe.resolveSession } : undefined,
+  );
   const target = resolved.target;
-  // In bare mode the original run/role/contextId are intentionally dropped: the postmortem
-  // attaches to the slot's session, not the (gone) role pane. Threading runId through would
-  // route exit events to subscribers of a still-active later run reusing the same id.
   const role = bare ? undefined : resolved.role;
   const contextId = bare ? undefined : resolved.contextId;
   const key = terminalKey({ ...params, role, contextId });
@@ -375,53 +395,51 @@ export async function terminalSubscribe(
     role,
     contextId,
   });
-  const { isLocal: local, sshTarget, machine } = await getSlotLocality(params.slotId);
   console.log(
     `[terminal] subscribe slot=${params.slotId} role=${role ?? '-'} bare=${bare} target=${target} interactive=${params.interactive} local=${local} ssh=${sshTarget || 'none'} cols=${params.cols} rows=${params.rows}`,
   );
-
-  // Interactive PTY mode — local or remote via SSH
   if (params.interactive) {
-    // Ensure the base tmux session exists before attaching to a role/window target.
     const repoDir = await resolveRepoDir(params.slotId);
-    if (usesNodeLink(machine))
-      await ensureLinkedTmuxSession(params.slotId, resolved.session, repoDir);
-    else await reinitTmuxSession(resolved.session, repoDir, sshTarget);
-    await assertInteractiveTargetReady(params.slotId, target, resolved.session, role, params);
-
+    let tmuxBinary: string | undefined;
+    if (linked) {
+      tmuxBinary = (
+        await ensureLinkedTmuxSession(params.slotId, resolved.session, execArgvOnSlot, {
+          cwd: repoDir,
+          tmuxBinary: await linkedProbe!.getTmuxBinary(),
+          nodeLinkLane: 'control',
+          sessionConfirmed: linkedProbe?.isSessionConfirmed(),
+        })
+      ).tmuxBinary;
+    } else await reinitTmuxSession(resolved.session, repoDir, sshTarget);
+    await assertInteractiveTargetReady(
+      params.slotId,
+      target,
+      resolved.session,
+      role,
+      params,
+      linked ? 'control' : undefined,
+    );
     const payload = terminalDataPayload(eventIdentity);
     const ptyHandler: PtyDataHandler = (data: string) => {
       emit('terminal.data', payload(data, Date.now()));
     };
-    const ptyOpts: PtyAttachOptions = {};
-    if (usesNodeLink(machine)) {
-      ptyOpts.nodeId = machine;
-      if (bare) {
-        ptyOpts.assertCurrent = async () => {
-          const current = await resolveAgentOrBareTarget(params.slotId, params);
-          if (current.session !== resolved.session || current.target !== target)
-            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
-        };
-      } else {
-        const row = await readSlotRow(params.slotId);
-        const fence = terminalSlotFence(row);
-        const runId = typeof row?.current_run_id === 'string' ? row.current_run_id : undefined;
-        if (runId && typeof row?.slot_epoch === 'number')
-          ptyOpts.lease = {
-            runId,
-            contextId: contextId ?? 'primary',
-            leaseId: `workspace:${params.slotId}:${row.slot_epoch}`,
-            generation: String(row.slot_epoch),
-          };
-        ptyOpts.assertCurrent = async () => {
-          if (terminalSlotFence(await readSlotRow(params.slotId)) !== fence)
-            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal slot lease changed');
-          const current = await resolveAgentOrBareTarget(params.slotId, params);
-          if (current.session !== resolved.session || current.target !== target)
-            throw new GatewayMethodError('STALE_AUTHORITY', 'Terminal execution target changed');
-        };
-      }
-    } else if (sshTarget) ptyOpts.sshTarget = sshTarget;
+    const ptyOpts: PtyAttachOptions = linked
+      ? await buildLinkedSlotPtyOptions({
+          slotId: params.slotId,
+          machine,
+          bare,
+          session: resolved.session,
+          target,
+          contextId,
+          tmuxBinary: tmuxBinary!,
+          resolveLocalTarget: () =>
+            resolveAgentOrBareTarget(params.slotId, params, {
+              resolveSession: () => resolved.session,
+            }),
+        })
+      : sshTarget
+        ? { sshTarget }
+        : {};
     if (target !== resolved.session) ptyOpts.selectTarget = target;
     const { joined } = await subscribePty(
       key,
@@ -547,23 +565,26 @@ async function terminalInputLanding(params: TerminalInputParams): Promise<InputL
       },
     };
   }
-  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
-  const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
   const machine = await resolveMachine(params.slotId);
   if (machine && usesNodeLink(machine)) {
-    const cleaned = stripClientTerminalReports(params.data);
-    if (!cleaned) return { typesOnce: true, write: () => undefined };
-    await assertInteractiveTargetReady(
-      params.slotId,
-      resolved.target,
-      resolved.session,
-      resolved.role,
-      params,
-    );
-    const worker = { nodeId: machine, session: resolved.session, target: resolved.target };
-    const pty = selectPtyKey(params.slotId, key, hasPty);
-    return nodeLinkTerminalLanding(worker, cleaned, pty, key, slotScrollScope(params.slotId));
+    return linkedSlotInputLanding({
+      slotId: params.slotId,
+      machine,
+      bareSession: params.bareSession,
+      bareKey: terminalKey(params),
+      cleaned: stripClientTerminalReports(params.data),
+      scrollScope: slotScrollScope(params.slotId),
+      resolveTarget: async () => {
+        const resolved = await resolveAgentOrBareTarget(params.slotId, params);
+        const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
+        return { ...resolved, key, ptyKey: selectPtyKey(params.slotId, key, hasPty) };
+      },
+      assertReady: (target, session, role) =>
+        assertInteractiveTargetReady(params.slotId, target, session, role, params),
+    });
   }
+  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
+  const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
   // The slot pane keeps its own record of typed input, read and written on the slot's host.
   const record = tmuxPaneInputRecord(resolved.target, async (command) =>
     execOnSlot(await loadSlotVars(params.slotId), command, { timeout: 5_000, noRetry: true }),
@@ -797,8 +818,7 @@ export async function terminalResize(params: TerminalResizeParams): Promise<stri
     await resizePty(key, params.cols, params.rows);
     return key;
   }
-  const resolved = await resolveAgentOrBareTarget(params.slotId, params);
-  const key = terminalKey({ ...params, role: resolved.role, contextId: resolved.contextId });
+  const key = await resolveTerminalKey(params);
   const ptyKey = selectPtyKey(params.slotId, key, hasPty);
   if (ptyKey) await resizePty(ptyKey, params.cols, params.rows);
   return ptyKey ?? undefined;
@@ -820,7 +840,12 @@ export async function terminalReinit(
     `[terminal] reinit slot=${params.slotId} session=${session} repoDir=${repoDir} ssh=${sshTarget || 'local'}`,
   );
   const ok = usesNodeLink(machine)
-    ? await ensureLinkedTmuxSession(params.slotId, session, repoDir)
+    ? (
+        await ensureLinkedTmuxSession(params.slotId, session, execArgvOnSlot, {
+          cwd: repoDir,
+          nodeLinkLane: 'control',
+        })
+      ).ok
     : await reinitTmuxSession(session, repoDir, sshTarget);
   return { reinitialized: ok };
 }
@@ -888,25 +913,4 @@ export async function terminalSnapshot(
     lines,
     timestamp: Date.now(),
   };
-}
-
-async function ensureLinkedTmuxSession(
-  slotId: string,
-  session: string,
-  cwd?: string,
-): Promise<boolean> {
-  const vars = await loadSlotVars(slotId);
-  const binary = (await inspectNodeLinkPrograms(vars.machine, ['tmux'])).paths.tmux;
-  if (!binary) throw new Error('Tmux is unavailable on this node');
-  const options = { cwd: cwd ?? vars.remoteRepo, timeout: 5000, noRetry: true };
-  const exists = await execArgvOnSlot(vars, [binary, 'has-session', '-t', `=${session}`], options);
-  if (exists.exitCode === 0) return true;
-  if (exists.exitCode !== 1) throw new Error(`Tmux session inspection failed: ${exists.stderr}`);
-  const created = await execArgvOnSlot(
-    vars,
-    [binary, 'new-session', '-d', '-s', session, '-c', options.cwd],
-    options,
-  );
-  if (created.exitCode !== 0) throw new Error(`Tmux session creation failed: ${created.stderr}`);
-  return true;
 }

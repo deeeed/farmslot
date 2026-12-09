@@ -1,0 +1,1 @@
+- Eliminate redundant remote tmux probes and normal-lane queueing on node-link `terminal.subscribe` by reusing a single control-lane `tmux` binary/session probe in the login environment, binding bare-session input to the active linked PTY session, and replacing per-frame remote session rediscovery with an O(1) local pool/lease authority check.

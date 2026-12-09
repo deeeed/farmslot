@@ -1,0 +1,1 @@
+- Align `terminal.subscribe` and `terminal.workerSubscribe` UI request timeouts above the gateway's 15s remote PTY attach budget, distinguish explicit "Open current slot terminal" opens from automatic role-pane exit postmortem banners, and include the sanitized failure reason in `[Failed to subscribe to <target>: <reason>]` terminal output.

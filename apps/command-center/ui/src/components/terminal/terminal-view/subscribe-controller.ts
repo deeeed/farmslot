@@ -8,6 +8,7 @@ import type {
 import { Events, Methods } from '@farmslot/protocol';
 
 import { gateway } from '../../../gateway-client.js';
+import { TERMINAL_SUBSCRIBE_TIMEOUT_MS } from '../../../gateway-request-timeout.js';
 import { subscribe } from '../../../state.js';
 import {
   isRetiredTerminalTargetError,
@@ -91,6 +92,39 @@ function attachWorkerExitSubscription(
   });
 }
 
+const MAX_SUBSCRIBE_ERROR_REASON_CHARS = 160;
+const ANSI_ESCAPE_PATTERN = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const CONTROL_CHARS_PATTERN = /[\x00-\x1f\x7f-\x9f]+/g;
+
+export type BareSessionTransitionTrigger = 'role-pane-exit' | 'operator-open';
+
+export function sanitizeTerminalErrorReason(
+  raw: string,
+  maxChars = MAX_SUBSCRIBE_ERROR_REASON_CHARS,
+): string {
+  const cleaned = raw
+    .replace(ANSI_ESCAPE_PATTERN, '')
+    .replace(CONTROL_CHARS_PATTERN, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+export function formatSubscribeFailureLine(targetLabel: string, rawReason: string): string {
+  const reason = sanitizeTerminalErrorReason(rawReason);
+  return reason
+    ? `[Failed to subscribe to ${targetLabel}: ${reason}]`
+    : `[Failed to subscribe to ${targetLabel}]`;
+}
+
+export function formatBareSessionBanner(trigger: BareSessionTransitionTrigger): string {
+  return trigger === 'role-pane-exit'
+    ? '[Role pane closed — attaching to bare session for postmortem]'
+    : '[Opening current slot terminal]';
+}
+
 function handleSubscribeError(
   host: TerminalViewHost,
   worker: TmuxWorkerRef | null,
@@ -101,7 +135,9 @@ function handleSubscribeError(
   host._retiredTarget = isRetiredTerminalTargetError(err);
   host._log('subscribe FAILED', String(err));
   host._attachPhase = 'idle';
-  host._terminal?.writeln(`\x1b[31m[Failed to subscribe to ${host._targetLabel()}]\x1b[0m`);
+  host._terminal?.writeln(
+    `\x1b[31m${formatSubscribeFailureLine(host._targetLabel(), host._lastSubscribeError)}\x1b[0m`,
+  );
   host._reconnecting = !host._retiredTarget && gateway.connectionState === 'connected';
   host._exited = host._retiredTarget;
   host._recoveryMessage = host._retiredTarget
@@ -186,6 +222,7 @@ function attachStreamListeners(
       void enterTerminalPostmortem(
         host,
         `exit code=${p.exitCode} elapsedMs=${exitDecision.elapsedSinceOk}`,
+        'role-pane-exit',
       );
       return;
     }
@@ -290,7 +327,8 @@ export async function subscribeTerminal(host: TerminalViewHost): Promise<void> {
   }
 
   try {
-    // gateway-client owns the request timeout (15s default). Wrapping a
+    // gateway-client owns the request timeout (TERMINAL_SUBSCRIBE_TIMEOUT_MS,
+    // aligned above the gateway's 15s remote PTY attach budget). Wrapping a
     // shorter UI-side race here would discard a slow-but-successful subscribe
     // without cancelling it, leaving the gateway with an orphan pty handler
     // and the UI stuck on the failure banner.
@@ -317,9 +355,14 @@ export async function subscribeTerminal(host: TerminalViewHost): Promise<void> {
       result = await gateway.request<TerminalWorkerSubscribeResult>(
         Methods.TERMINAL_WORKER_SUBSCRIBE,
         { ...params, worker },
+        TERMINAL_SUBSCRIBE_TIMEOUT_MS,
       );
     } else {
-      await gateway.request(Methods.TERMINAL_SUBSCRIBE, { ...params, interactive: true });
+      await gateway.request(
+        Methods.TERMINAL_SUBSCRIBE,
+        { ...params, interactive: true },
+        TERMINAL_SUBSCRIBE_TIMEOUT_MS,
+      );
     }
     host._log('subscribed OK');
     if (!isCurrent()) return;
@@ -353,7 +396,8 @@ export async function subscribeTerminal(host: TerminalViewHost): Promise<void> {
 // bare-session routing. A pending worker's retry must keep its original context binding.
 export async function enterTerminalPostmortem(
   host: TerminalViewHost,
-  _reason: string,
+  reason: string,
+  trigger: BareSessionTransitionTrigger = 'role-pane-exit',
 ): Promise<void> {
   host._postmortem = true;
   host._retiredTarget = false;
@@ -362,9 +406,8 @@ export async function enterTerminalPostmortem(
   host._recoveryMessage = host._reconnecting
     ? 'Waiting for gateway'
     : 'Opening current slot terminal';
-  host._terminal?.writeln(
-    '\x1b[2m[Role pane closed — attaching to bare session for postmortem]\x1b[0m',
-  );
+  host._log('bare-session', `${trigger}: ${reason}`);
+  host._terminal?.writeln(`\x1b[2m${formatBareSessionBanner(trigger)}\x1b[0m`);
   teardownTerminalStreams(host);
   host._mode = 'none';
   await subscribeTerminal(host);

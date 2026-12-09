@@ -30,6 +30,13 @@ export class GatewayRequestTimeoutError extends Error {
 export const DECISION_RESOLVE_TIMEOUT_MS = 600_000;
 export const DECISION_RESOLVE_SLOW_MS = 15_000;
 
+/**
+ * Remote terminal attachment runs node-link session setup plus up to a 15s PTY start
+ * window on the gateway; keep the UI request budget above that gateway bound so the
+ * gateway settles or reports its own timeout instead of abandoning a live PTY.
+ */
+export const TERMINAL_SUBSCRIBE_TIMEOUT_MS = 30_000;
+
 export interface IdleRequestTimeoutHandle {
   clear(): void;
   extend(): void;

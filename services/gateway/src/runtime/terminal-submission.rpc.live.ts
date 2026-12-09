@@ -110,6 +110,7 @@ test(
       namedExports: {
         onPtyExit: () => {},
         hasPty: () => false,
+        getLinkedPtyTarget: () => undefined,
         ptyExitHandlerCountForTests: noPty,
         subscribePty: noPty,
         unsubscribePty: noPty,

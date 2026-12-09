@@ -109,6 +109,8 @@ export interface PtyAttachOptions {
   assertCurrent?: () => void | Promise<void>;
   lease?: NodeLinkLease;
   nodeId?: string; // configured node-link pilot, including the gateway machine
+  /** Pre-resolved remote tmux binary path for node-link attachments. */
+  tmuxBinary?: string;
   sshTarget?: string; // e.g. "deeeed@mini.local" — if set, PTY goes through SSH
   selectTarget?: string; // optional window/pane target to activate after attaching to the session
 }
@@ -266,6 +268,13 @@ export async function redrawPty(key: string): Promise<void> {
 export function hasPty(key: string, handler?: PtyDataHandler): boolean {
   const session = ptySessions.get(key);
   return session !== undefined && (handler === undefined || session.handlers.has(handler));
+}
+
+export function getLinkedPtyTarget(
+  key: string,
+): { nodeId: string; session: string; target: string; workerPaneId?: string } | undefined {
+  const target = ptySessions.get(key)?.linkedTarget;
+  return target ? { ...target } : undefined;
 }
 
 // Recreate a tmux session for a slot and return true if successful.
@@ -481,6 +490,7 @@ async function attachLinkedPty(
       session,
       selectTarget: opts.selectTarget,
       ...(opts.workerPaneId ? { workerPaneId: opts.workerPaneId } : {}),
+      ...(opts.tmuxBinary ? { tmuxBinary: opts.tmuxBinary } : {}),
       cols,
       rows,
       assertCurrent,

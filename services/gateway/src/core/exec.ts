@@ -422,8 +422,6 @@ function spawnLocalProcess(
   );
 }
 
-// ─── ExecOnSlotOptions ───
-
 export interface ExecOnSlotOptions extends ExecOptions {
   /** Reports a successful local spawn or an accepted transport write. */
   onDispatch?: (node: ConnectedNode | undefined) => void;
@@ -435,6 +433,8 @@ export interface ExecOnSlotOptions extends ExecOptions {
   commandId?: string;
   /** Override the extra node-link admission/queueing headroom beyond `timeout`. */
   admissionGraceMs?: number;
+  nodeLinkLane?: 'control' | 'normal';
+  environment?: 'service' | 'login';
 }
 
 // ─── execOnSlot ───
@@ -546,7 +546,7 @@ export async function execArgvOnSlot(
       slotVars,
       argv,
       { ...opts, cwd: opts.cwd ?? slotVars.remoteRepo, signal },
-      'service',
+      opts.environment ?? 'service',
     );
   }
   return trackCleanupCommand(

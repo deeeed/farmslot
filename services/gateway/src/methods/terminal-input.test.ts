@@ -29,6 +29,7 @@ mock.module('../runtime/pty-stream.js', {
     redrawPty: unexpectedPty,
     reinitTmuxSession: unexpectedPty,
     hasPty: (key: string) => key.startsWith('workspace:'),
+    getLinkedPtyTarget: () => undefined,
   },
 });
 const contexts = await import('../agents/contexts.js');

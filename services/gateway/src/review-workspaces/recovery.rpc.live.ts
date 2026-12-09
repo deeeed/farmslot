@@ -97,6 +97,7 @@ test(
         resizePty: noPty,
         redrawPty: noPty,
         hasPty: () => false,
+        getLinkedPtyTarget: () => undefined,
         reinitTmuxSession: noPty,
       },
     });

@@ -19,6 +19,8 @@ export interface LinkedPtyOptions {
   session: string;
   selectTarget?: string;
   workerPaneId?: string;
+  /** Pre-resolved absolute tmux path on `nodeId` to avoid a duplicate `system.which` round-trip. */
+  tmuxBinary?: string;
   cols: number;
   rows: number;
   lease?: NodeLinkLease;
@@ -146,7 +148,8 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
       'UNSUPPORTED_OPERATION',
       'Node must support numbered terminal input.',
     );
-  const binary = (await inspectNodeLinkPrograms(options.nodeId, ['tmux'])).paths.tmux;
+  const binary =
+    options.tmuxBinary ?? (await inspectNodeLinkPrograms(options.nodeId, ['tmux'])).paths.tmux;
   if (!binary)
     throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Tmux is unavailable on this node.');
   const argv = buildLinkedTmuxArgv(binary, options);
