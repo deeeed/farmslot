@@ -1,0 +1,1 @@
+- Route `ci-watch` inline CI fixes (liveness checks, stopped-worker resume, prompt delivery, restart recovery, and turn-state tracking) and post-completion push-verification nudges through native session controls for `transport: 'native'` runs instead of tmux target resolution.

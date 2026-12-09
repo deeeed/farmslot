@@ -7,6 +7,7 @@ import {
   nativeWorkerLaunchMatchesDigest,
 } from '@farmslot/agent-runtime/native/worker-launch';
 import {
+  type AgentContext,
   isTerminalRunStatus,
   Methods,
   nativeProfileSessionParams,
@@ -15,6 +16,7 @@ import {
   type NativeSessionSendResult,
   type NativeWorkerSessionBinding,
   primaryRoleForFlow,
+  type Run,
 } from '@farmslot/protocol';
 import { resolveEffectiveDomain } from '@farmslot/slot-config';
 
@@ -52,6 +54,22 @@ import {
   NativeWorkerOperationUncertainError,
 } from './worker-error.js';
 import { prepareNativeWorkerLaunch } from './worker-launch.js';
+
+function findActiveNativeFixContext(
+  run: Run,
+  purpose: ResumeNativeWorkerOptions['purpose'] | undefined,
+): AgentContext | null {
+  if (purpose === 'review' || purpose === 'ci-fix') return null;
+  for (const role of ['review-fix', 'ci-fix'] as const) {
+    const fix = selectAgentContext(run, { role });
+    if (fix?.status === 'working' && fix.taskFile === run.activeTaskFile) return fix;
+  }
+  return null;
+}
+
+function isResumeOnlyPurpose(purpose: ResumeNativeWorkerOptions['purpose'] | undefined): boolean {
+  return purpose === 'review-fix' || purpose === 'ci-fix' || purpose === 'handoff';
+}
 
 /** Run Resume preserves a live worker; a stopped worker resumes its exact saved conversation. */
 export async function resumeNativeWorker(
@@ -118,13 +136,7 @@ async function resumeNativeWorkerExclusive(
       context?.nativeCommandText !== completion.text)
   )
     throw new Error('Native reviewer completion instruction changed');
-  const fix = selectAgentContext(run, { role: 'review-fix' });
-  const activeFix =
-    options?.purpose !== 'review' &&
-    fix?.status === 'working' &&
-    fix.taskFile === run.activeTaskFile
-      ? fix
-      : null;
+  const activeFix = findActiveNativeFixContext(run, options?.purpose);
   if (activeFix && resolveNativeContext(run, activeFix)?.owner.id !== context?.id)
     throw new Error('Active native fix no longer owns this worker');
   if (activeFix && !activeFix.nativeCommandText)
@@ -388,7 +400,7 @@ async function resumeNativeWorkerExclusive(
                 contextId: activeFix.id,
                 text: `${activeFix.nativeCommandText}\nContinue this fix pass. Preserve completed work and do not repeat completed steps.`,
               }
-            : options?.purpose === 'review-fix' || options?.purpose === 'handoff'
+            : isResumeOnlyPurpose(options?.purpose)
               ? { resumeOnly: true }
               : {}),
       },
@@ -609,9 +621,12 @@ async function resumeNativeWorkerExclusive(
     throw new Error('Native continuation acceptance is unconfirmed; retry reconciliation');
   if (intent.contextId) {
     await admit();
+    const targetRole =
+      getRun(runId)?.agentContexts?.find((item) => item.id === intent.contextId)?.role ??
+      'review-fix';
     await upsertAgentContext(
       runId,
-      'review-fix',
+      targetRole,
       { id: intent.contextId },
       {
         mirrorIf: (slot) => slot.current_run_id === runId,

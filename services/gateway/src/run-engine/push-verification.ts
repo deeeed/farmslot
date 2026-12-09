@@ -20,18 +20,14 @@ import {
   type Run,
 } from '@farmslot/protocol';
 
-import { resolveAgentTarget, selectAgentContext } from '../agents/contexts.js';
 import { loadSlotVars } from '../core/config.js';
 import { EXEC_TIMEOUT_EXIT_CODE, execOnSlot } from '../core/exec.js';
 import { withFarmGitConfig } from '../core/farm-git.js';
 import { shellQuote } from '../core/tmux.js';
 import { assertRunCommitSignatures } from '../run-completion/commit-signatures.js';
-import { normalizeRunner, sendRunnerInstructionSafely } from '../runners/registry.js';
-import {
-  resolveRunRetainedSessionBinding,
-  retainedSessionSendOption,
-} from '../runners/session-process.js';
 import { getRun } from '../runs/store.js';
+
+import { deliverPublishNudge } from './push-verification-nudge.js';
 
 const WORKER_OWNED_PUSH_FLOWS = new Set(['pr-complete', 'update-branch']);
 // Dev workers commit locally and the publication step performs the push, so a push
@@ -399,41 +395,11 @@ export async function verifyWorkerPushedBranch(
 
   let nudged = false;
   try {
-    const target = await resolveAgentTarget(slotId, { runId, role: 'primary' });
-    const primaryContext = selectAgentContext(run, { role: 'primary' });
-    const retainedSession = resolveRunRetainedSessionBinding(run, primaryContext);
-    const instruction = state.offBranch
-      ? `Your completion signal was received but ${describeOffBranch(branch, state.offBranch)}. ` +
-        `Farmslot verifies and publishes the run branch ${branch}. In ${vars.remoteRepo}: ` +
-        `${offBranchRepair(branch, state.offBranch)}, then ` +
-        // Explicit: the recreated branch has no upstream, and a renamed one can keep a wrong one.
-        `${mode === 'push' ? `publish it with: git push -u origin ${shellQuote(branch)}` : 'commit your task changes on it'}. ` +
-        `Do not rename the run branch: a marker such as DO NOT MERGE belongs in the PR title or description. ` +
-        `Verify with git status before finishing.`
-      : mode === 'push'
-        ? `Your completion signal was received but the branch is not published. In ${vars.remoteRepo}: ` +
-          `stage and commit the changes that belong to your task (leave any unrelated files alone) ` +
-          `with a Conventional Commit message describing the fix, then publish the branch with: git push. ` +
-          `Verify with git status before finishing.`
-        : `Your completion signal was received but ${vars.remoteRepo} still has uncommitted tracked changes. ` +
-          `Work left uncommitted lives only in this slot and is destroyed when the slot is reclaimed. ` +
-          `Stage and commit the tracked changes that belong to your task (leave unrelated untracked leftovers alone) ` +
-          `with a Conventional Commit message. Pushing is not required here. ` +
-          `Verify with git status before finishing.`;
-    nudged = await sendRunnerInstructionSafely(
-      vars,
-      target.target,
-      normalizeRunner(run.metrics.runner),
-      instruction,
-      'push-verification',
-      undefined,
-      // ADR-032 Phase 3A: persist a hook-only degraded hold through the ADR-031 audit.
-      {
-        forceBusyPoll: true,
-        recovery: { runId },
-        ...retainedSessionSendOption(retainedSession),
-      },
-    );
+    nudged = await deliverPublishNudge(run, slotId, vars, branch, mode, {
+      offBranch: state.offBranch,
+      describeOffBranch,
+      offBranchRepair,
+    });
     console.log(
       `[push-verification] run ${runId.slice(0, 8)} — publish nudge ${nudged ? 'delivered' : 'NOT delivered (send deferred/failed)'}`,
     );
