@@ -69,11 +69,15 @@ after(async () => {
 });
 
 const { registerNode, unregisterByWs } = await import('./machine-registry.js');
-const { acceptNodeLinkStream, createNodeLinkCommandId, invokeNodeLink } =
-  await import('./node-link.js');
+const {
+  acceptNodeLinkStream,
+  createNodeLinkCommandId,
+  invokeNodeLink,
+  NODE_LINK_GATEWAY_CONCURRENCY,
+} = await import('./node-link.js');
 const { execThroughNodeLink } = await import('./node-link-process.js');
 const { handleNodeResponse, NodeExecUnconfirmedError } = await import('./node-rpc.js');
-const { terminalResize, terminalSubscribe, terminalUnsubscribe } =
+const { resolveTerminalKey, terminalResize, terminalSubscribe, terminalUnsubscribe } =
   await import('../methods/terminal.js');
 const { makeVars } = await import('../runners/test-fixtures.js');
 
@@ -136,11 +140,36 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
   );
   const activeAgent = agent;
   const grants: NodeLinkGrant[] = [];
+  const commands: Array<{
+    operation: string;
+    priority?: string;
+    argv?: string[];
+    environment?: string;
+    terminal?: unknown;
+  }> = [];
 
   connectedNodeSocket.on('message', async (raw) => {
     const frame = JSON.parse(raw.toString()) as { id: string; method: string; params: unknown };
     if (frame.method === 'node.link.authorize') {
       grants.push(frame.params as NodeLinkGrant);
+    }
+    if (frame.method === 'node.link.command' && frame.params && typeof frame.params === 'object') {
+      const params = frame.params as Record<string, unknown>;
+      const envelopeCommand =
+        'command' in params && params.command && typeof params.command === 'object'
+          ? (params.command as Record<string, unknown>)
+          : params;
+      const input =
+        envelopeCommand.input && typeof envelopeCommand.input === 'object'
+          ? (envelopeCommand.input as Record<string, unknown>)
+          : undefined;
+      commands.push({
+        operation: String(envelopeCommand.operation ?? ''),
+        priority: typeof params.priority === 'string' ? params.priority : undefined,
+        argv: Array.isArray(input?.argv) ? input.argv.map(String) : undefined,
+        environment: typeof input?.environment === 'string' ? input.environment : undefined,
+        terminal: input?.terminal,
+      });
     }
     try {
       let payload = await activeAgent.handle(frame.method, frame.params);
@@ -228,7 +257,7 @@ async function linkedSlotNode(t: TestContext, root: string, machine: string, slo
     remoteRepo: repoDir,
   });
 
-  return { agent: activeAgent, grants, principal, repoDir, vars };
+  return { agent: activeAgent, commands, grants, principal, repoDir, vars };
 }
 
 test(
@@ -536,5 +565,251 @@ test(
     );
     const saved = JSON.parse(await readFile(intentFile, 'utf8')) as { sent: boolean };
     assert.equal(saved.sent, false, 'definitive pre-admission refusal must mark intent unsent');
+  },
+);
+
+test(
+  'bare remote terminal.subscribe uses minimal control-lane commands and zero probes on stream/resize/unsubscribe',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-budget-')));
+    const machine = 'nl-term-budget-node';
+    const slotId = 'nl-term-budget-slot-1';
+    const { commands } = await linkedSlotNode(t, root, machine, slotId);
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    // Resolving a bare terminal key must not invoke any remote command.
+    const bareKey = await resolveTerminalKey({ slotId, bareSession: true });
+    assert.equal(bareKey, `${slotId}:bare`);
+    assert.equal(commands.length, 0);
+
+    let sawOutput!: () => void;
+    const outputReady = new Promise<void>((resolve) => {
+      sawOutput = resolve;
+    });
+    const sub = await terminalSubscribe(
+      { slotId, bareSession: true, interactive: true, cols: 100, rows: 30 },
+      (event, payload) => {
+        if (
+          event === 'terminal.data' &&
+          payload &&
+          typeof payload === 'object' &&
+          'json' in payload &&
+          typeof payload.json === 'string' &&
+          payload.json.includes('FAKE_TMUX_ATTACHED')
+        ) {
+          sawOutput();
+        }
+      },
+    );
+    await outputReady;
+
+    const whichCommands = commands.filter((c) => c.operation === 'system.which');
+    const hasSessionCommands = commands.filter(
+      (c) => c.operation === 'process.run' && c.argv?.includes('has-session'),
+    );
+    const ptyCommands = commands.filter(
+      (c) => c.operation === 'process.run' && c.terminal !== undefined,
+    );
+    assert.equal(whichCommands.length, 1, 'expected a single system.which lookup for tmux');
+    assert.equal(hasSessionCommands.length, 1, 'expected a single tmux has-session probe');
+    assert.equal(
+      hasSessionCommands[0]?.environment,
+      'login',
+      'session probe must run in the same login environment as PTY attach',
+    );
+    assert.equal(ptyCommands.length, 1, 'expected a single linked PTY attachment');
+    assert.equal(
+      commands.length,
+      3,
+      `unexpected extra remote commands: ${JSON.stringify(commands)}`,
+    );
+    for (const cmd of commands) {
+      assert.equal(
+        cmd.priority,
+        'control',
+        `expected interactive subscribe command ${cmd.operation} to use control priority`,
+      );
+    }
+
+    // Resize and bare unsubscribe must not issue additional tmux discovery commands.
+    const countAfterAttach = commands.length;
+    const resizedKey = await terminalResize({ slotId, bareSession: true, cols: 120, rows: 40 });
+    assert.equal(resizedKey, `${slotId}:bare`);
+    await terminalUnsubscribe(
+      { slotId, bareSession: true, interactive: true },
+      sub.handler,
+      sub.ptyHandler,
+    );
+    assert.equal(
+      commands.length,
+      countAfterAttach,
+      'stream delivery, resize, and bare unsubscribe must not run remote tmux discovery',
+    );
+  },
+);
+
+test(
+  'bare remote terminal.subscribe completes promptly while normal node-link concurrency is saturated',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-saturated-')));
+    const machine = 'nl-term-saturated-node';
+    const slotId = 'nl-term-saturated-slot-1';
+    const { agent, principal, repoDir } = await linkedSlotNode(t, root, machine, slotId);
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    // Hold every normal-lane permit in flight on the node so normal-lane requests queue.
+    const originalHandle = agent.handle.bind(agent);
+    const releaseHolders: Array<() => void> = [];
+    let heldCount = 0;
+    let allNormalHeld!: () => void;
+    const normalSaturated = new Promise<void>((resolve) => {
+      allNormalHeld = resolve;
+    });
+    t.mock.method(agent, 'handle', async (method: string, value: unknown) => {
+      if (
+        method === 'node.link.command' &&
+        value &&
+        typeof value === 'object' &&
+        !('priority' in value)
+      ) {
+        const cmd = value as { operation?: string };
+        if (cmd.operation === 'file.read') {
+          heldCount += 1;
+          if (heldCount === NODE_LINK_GATEWAY_CONCURRENCY) allNormalHeld();
+          await new Promise<void>((resolve) => {
+            releaseHolders.push(resolve);
+          });
+        }
+      }
+      return originalHandle(method, value);
+    });
+
+    const fixtureFile = path.join(repoDir, 'probe.txt');
+    await writeFile(fixtureFile, 'ok', 'utf8');
+    const normalHolders = Array.from({ length: NODE_LINK_GATEWAY_CONCURRENCY }, (_, index) =>
+      invokeNodeLink(
+        {
+          operation: 'file.read',
+          input: { root: repoDir, relPath: 'probe.txt' },
+        },
+        {
+          commandId: createNodeLinkCommandId(30_000),
+          target: { nodeId: machine, resourceId: `holder-${index}` },
+          root: repoDir,
+          authority: {
+            requester: { kind: 'system' },
+            executor: principal,
+            grantId: `holder-grant-${index}`,
+            approvalId: `holder-approval-${index}`,
+            approval: 'framework',
+          },
+          assertCurrent: () => undefined,
+        },
+      ),
+    );
+    try {
+      await normalSaturated;
+
+      const sub = await terminalSubscribe(
+        { slotId, bareSession: true, interactive: true, cols: 90, rows: 28 },
+        () => undefined,
+      );
+      try {
+        assert.equal(sub.key, `${slotId}:bare`);
+      } finally {
+        await terminalUnsubscribe(
+          { slotId, bareSession: true, interactive: true },
+          sub.handler,
+          sub.ptyHandler,
+        );
+      }
+    } finally {
+      for (const release of releaseHolders.splice(0)) release();
+      await Promise.allSettled(normalHolders);
+    }
+  },
+);
+
+test(
+  'local authority fence rejects linked bare terminal resize after pool session reconfiguration',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-fence-')));
+    const machine = 'nl-term-fence-node';
+    const slotId = 'nl-term-fence-slot-1';
+    const { repoDir } = await linkedSlotNode(t, root, machine, slotId);
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    const sub = await terminalSubscribe(
+      { slotId, bareSession: true, interactive: true, cols: 90, rows: 28 },
+      () => undefined,
+    );
+    t.after(async () => {
+      await terminalUnsubscribe(
+        { slotId, bareSession: true, interactive: true },
+        sub.handler,
+        sub.ptyHandler,
+      );
+    });
+
+    // Reconfigure the slot's canonical tmux session in the pool file.
+    await writeFile(
+      path.join(suiteRoot, 'pool', `${machine}.json`),
+      JSON.stringify({
+        machine,
+        project: 'fixture-project',
+        platform: 'cli',
+        os: process.platform === 'darwin' ? 'darwin' : 'linux',
+        host: 'remote.invalid',
+        ssh_user: 'fixture',
+        env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
+        slots: [{ id: slotId, repo: repoDir, session: `${slotId}-renamed` }],
+      }),
+    );
+
+    await assert.rejects(
+      terminalResize({ slotId, bareSession: true, cols: 110, rows: 34 }),
+      (error: unknown) =>
+        error instanceof Error && 'code' in error && error.code === 'STALE_AUTHORITY',
+    );
+  },
+);
+
+test(
+  'retired run target fails with TERMINAL_TARGET_RETIRED before contacting an offline linked node',
+  { timeout: 15_000 },
+  async (t) => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'nl-term-retired-')));
+    const machine = 'nl-term-offline-node';
+    const slotId = 'nl-term-offline-slot-1';
+    const repoDir = path.join(root, slotId);
+    await mkdir(repoDir, { recursive: true });
+    t.after(() => rm(root, { recursive: true, force: true }));
+
+    // Pool exists with node-link enabled, but NO node is connected for this machine.
+    await writeFile(
+      path.join(suiteRoot, 'pool', `${machine}.json`),
+      JSON.stringify({
+        machine,
+        project: 'fixture-project',
+        platform: 'cli',
+        os: process.platform === 'darwin' ? 'darwin' : 'linux',
+        host: 'remote.invalid',
+        ssh_user: 'fixture',
+        env: { FARMSLOT_NODE_LINK_ENABLED: '1' },
+        slots: [{ id: slotId, repo: repoDir, session: slotId }],
+      }),
+    );
+
+    await assert.rejects(
+      terminalSubscribe(
+        { slotId, runId: 'run-missing-retired', interactive: true, cols: 100, rows: 30 },
+        () => undefined,
+      ),
+      (error: unknown) =>
+        error instanceof Error && 'code' in error && error.code === 'TERMINAL_TARGET_RETIRED',
+    );
   },
 );

@@ -58,6 +58,7 @@ mock.module('../runtime/pty-stream.js', {
     resizePty: () => {},
     redrawPty: async () => {},
     hasPty: () => false,
+    getLinkedPtyTarget: () => undefined,
     reinitTmuxSession: async () => {
       throw new Error('No terminal in monitor fixture');
     },

@@ -62,6 +62,8 @@ export interface NodeLinkInvocation {
   root?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Opt interactive terminal setup probes into the reserved control lane. */
+  lane?: 'control' | 'normal';
   assertCurrent(): void | Promise<void>;
   onDispatch?(node: ConnectedNode): void;
   onStarted?(command: NodeLinkCommand): void;
@@ -918,6 +920,7 @@ export async function invokeNodeLink(
   if (requestBytes > NODE_LINK_LIMITS.frameBytes - 16 * 1024)
     throw new NodeLinkFailure('FRAME_TOO_LARGE', 'Operation requires bounded chunks.');
   const lane: NodeLinkLane =
+    invocation.lane === 'control' ||
     isInCleanupScope() ||
     request.operation === 'system.which' ||
     (request.operation === 'process.run' && request.input.terminal !== undefined)

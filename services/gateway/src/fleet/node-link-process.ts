@@ -131,6 +131,7 @@ async function executeThroughNodeLink(
       },
       timeoutMs: admissionTimeoutMs,
       signal,
+      ...(options.nodeLinkLane ? { lane: options.nodeLinkLane } : {}),
       assertCurrent: async () => {
         assertCleanupCurrent();
         signal?.throwIfAborted();

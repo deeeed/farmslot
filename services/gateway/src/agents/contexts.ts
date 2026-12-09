@@ -24,7 +24,7 @@ import {
   selectSingleActiveRunForSlot,
   SKIP_ACTIVE_RUN_SELECTION,
 } from '../core/active-run-selection.js';
-import { loadSlotVars } from '../core/config.js';
+import { loadSlotVars, type SlotVars } from '../core/config.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { updateSlotStatus, updateSlotStatusIf } from '../core/state.js';
 import { resolveTmuxSession } from '../core/tmux.js';
@@ -238,30 +238,32 @@ function assertSelectorTargetMatchesRole(selector: AgentContextSelector): void {
   }
 }
 
+export type ResolveAgentTargetOptions = {
+  resolveSession?: (slotId: string, vars: SlotVars) => Promise<string> | string;
+};
+
 export async function resolveAgentTarget(
   slotId: string,
   selector?: AgentContextSelector & { runId?: string | null },
+  options?: ResolveAgentTargetOptions,
 ): Promise<{
   target: string;
   session: string;
   role?: AgentRole;
   contextId?: string;
-  /**
-   * Runner bound to the selected agent context, when one resolved. Contexts on the same slot
-   * can run different runners (a Codex reviewer beside a Claude primary), so callers that act
-   * on the runner must prefer this over the slot-level `runner` field.
-   */
+  /** Runner bound to the selected agent context; callers should prefer this over slot-level runner. */
   runner?: string;
 }> {
+  const resolveSession = (vars: SlotVars) =>
+    options?.resolveSession?.(slotId, vars) ?? resolveTmuxSession(slotId, vars, { strict: true });
   if (selector) assertSelectorTargetMatchesRole(selector);
   if (selector?.target?.trim()) {
     const target = selector.target.trim();
     const targetSession = target.split(':')[0] || target;
     const run = selector.runId ? getRun(selector.runId) : await findActiveRunForSlot(slotId);
     if (run?.transport === 'native') throw new Error('Use native session controls for this worker');
-    // Validate the target session belongs to this slot
     const vars = await loadSlotVars(slotId);
-    const expectedSession = await resolveTmuxSession(slotId, vars, { strict: true });
+    const expectedSession = await resolveSession(vars);
     if (targetSession !== expectedSession) {
       throw new Error(
         `Target session ${targetSession} does not belong to slot ${slotId} (expected ${expectedSession})`,
@@ -278,13 +280,7 @@ export async function resolveAgentTarget(
       ...(context?.runner ? { runner: context.runner } : {}),
     };
   }
-
-  // Explicit selector callers (subscribe with non-primary role, dispatch,
-  // role-targeted nudges, runId-bound calls) want ambiguity to fail loudly.
-  // Implicit/UI-default callers — including terminal-view's `role: 'primary'`
-  // (slot-view passes this whenever no role context is selected) and bare
-  // poll/snapshot/monitor calls — must degrade to "no run" so the downstream
-  // code can fall back to the bare session view instead of throwing.
+  // Explicit selectors fail loudly on ambiguity; implicit/UI-default selectors degrade to bare session.
   const nonPrimaryRole = selector?.role && selector.role !== 'primary';
   const explicitSelector = !!(selector && (selector.runId || selector.contextId || nonPrimaryRole));
   let run: ReturnType<typeof getRun> | null;
@@ -324,9 +320,8 @@ export async function resolveAgentTarget(
       ...(ctx.runner ? { runner: ctx.runner } : {}),
     };
   }
-
   const vars = await loadSlotVars(slotId);
-  const session = await resolveTmuxSession(slotId, vars, { strict: true });
+  const session = await resolveSession(vars);
   const role = ctx?.role ?? selector?.role;
   const contextId = ctx?.id ?? (role ? contextIdFor(role) : undefined);
   // Only construct a role-scoped window target when no context exists (explicit

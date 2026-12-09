@@ -40,6 +40,18 @@ test('isRetryableTerminalSubscribeError treats subscribe timeout as retryable', 
     ),
     true,
   );
+  assert.equal(
+    isRetryableTerminalSubscribeError(
+      new Error('Request terminal.subscribe timed out after 30000ms'),
+    ),
+    true,
+  );
+  assert.equal(
+    isRetryableTerminalSubscribeError(
+      new Error('Request terminal.workerSubscribe timed out after 30000ms'),
+    ),
+    true,
+  );
 });
 
 test('isRetryableTerminalSubscribeError leaves hard subscribe failures non-retryable', () => {
