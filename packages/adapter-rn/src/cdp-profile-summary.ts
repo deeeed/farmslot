@@ -4,7 +4,6 @@ import {
   type FrameMetricSummary,
   type FrameSample,
   lowestWindowedFps,
-  percentile,
   type PerformanceSourceStatus,
   round,
   summarizeFrames,
@@ -70,15 +69,19 @@ export interface RpcTelemetryEntry {
   method: string;
   bytes: number;
   at: number;
+  ok?: boolean;
+  rowCount?: number;
 }
 
 export interface RpcTelemetrySummary {
   status: PerformanceSourceStatus;
   frameCount: number;
   listResponseCount: number;
+  runListRowResponseCount: number;
   totalBytes: number;
   maxResponseBytes: number;
   maxListResponseBytes: number;
+  maxRunListRowResponseBytes: number;
   byMethod: Record<string, RpcMethodStats>;
   unavailableReason?: string;
 }
@@ -113,6 +116,8 @@ export interface CdpProfileBudget {
   max_js_stall_ms?: number;
   max_p95_lag_ms?: number;
   max_list_rpc_bytes?: number;
+  require_run_list_rows?: boolean;
+  require_event?: string;
   max_transition_ms?: number;
   min_sustained_fps?: number;
   require_profile?: boolean;
@@ -144,17 +149,38 @@ export interface CdpProfileWindowSummary {
 
 const IDLE_NAMES = new Set(['(idle)', '(program)', '(root)']);
 
-function applyProfileChunkEvent(
-  event: TraceEvent,
-  acc: {
-    nodesById: Map<number, CpuProfileNode>;
-    samples: number[];
-    timeDeltas: number[];
-    startTime: number;
-    endTime: number;
-    sawProfileData: boolean;
-  },
-): void {
+interface ProfileMergeState {
+  nodesById: Map<number, CpuProfileNode>;
+  /** Per-profile local node ID -> globally unique remapped node ID to prevent multi-runtime collisions. */
+  localToGlobalIds: Map<string, Map<number, number>>;
+  nextGlobalId: number;
+  samples: number[];
+  timeDeltas: number[];
+  startTime: number;
+  endTime: number;
+  sawProfileData: boolean;
+}
+
+function traceProfileKey(event: TraceEvent): string {
+  const rawId: unknown = Reflect.get(event, 'id');
+  const id = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId) : 'default';
+  return `${event.pid ?? 0}:${event.tid ?? 0}:${id}`;
+}
+
+function mapProfileNodeId(acc: ProfileMergeState, profileKey: string, localId: number): number {
+  let table = acc.localToGlobalIds.get(profileKey);
+  if (!table) {
+    table = new Map<number, number>();
+    acc.localToGlobalIds.set(profileKey, table);
+  }
+  const existing = table.get(localId);
+  if (existing !== undefined) return existing;
+  const allocated = acc.nextGlobalId++;
+  table.set(localId, allocated);
+  return allocated;
+}
+
+function applyProfileChunkEvent(event: TraceEvent, acc: ProfileMergeState): void {
   const data = event.args?.data;
   if (!data || typeof data !== 'object') return;
   if (event.name === 'Profile') {
@@ -178,11 +204,24 @@ function applyProfileChunkEvent(
     acc.startTime = Math.min(acc.startTime, event.ts);
     acc.endTime = Math.max(acc.endTime, event.ts);
   }
+  const profileKey = traceProfileKey(event);
   for (const node of chunk.cpuProfile?.nodes ?? []) {
-    if (typeof node?.id === 'number') acc.nodesById.set(node.id, node);
+    if (typeof node?.id !== 'number') continue;
+    const mappedId = mapProfileNodeId(acc, profileKey, node.id);
+    const mappedParent =
+      typeof node.parent === 'number' ? mapProfileNodeId(acc, profileKey, node.parent) : undefined;
+    const mappedChildren = node.children?.map((childId) =>
+      mapProfileNodeId(acc, profileKey, childId),
+    );
+    acc.nodesById.set(mappedId, {
+      ...node,
+      id: mappedId,
+      ...(mappedParent !== undefined ? { parent: mappedParent } : {}),
+      ...(mappedChildren ? { children: mappedChildren } : {}),
+    });
   }
   for (const s of chunk.cpuProfile?.samples ?? []) {
-    if (typeof s === 'number') acc.samples.push(s);
+    if (typeof s === 'number') acc.samples.push(mapProfileNodeId(acc, profileKey, s));
   }
   for (const d of chunk.timeDeltas ?? []) {
     if (typeof d === 'number' && Number.isFinite(d)) acc.timeDeltas.push(Math.max(0, d));
@@ -211,10 +250,12 @@ function normalizeProfileNodes(nodesById: Map<number, CpuProfileNode>): CpuProfi
 export function assembleCpuProfileFromTraceEvents(
   events: readonly TraceEvent[],
 ): CpuProfile | null {
-  const acc = {
+  const acc: ProfileMergeState = {
     nodesById: new Map<number, CpuProfileNode>(),
-    samples: [] as number[],
-    timeDeltas: [] as number[],
+    localToGlobalIds: new Map(),
+    nextGlobalId: 1,
+    samples: [],
+    timeDeltas: [],
     startTime: Number.POSITIVE_INFINITY,
     endTime: 0,
     sawProfileData: false,
@@ -428,38 +469,9 @@ export function summarizeUiFramesFromTraceEvents(events: readonly TraceEvent[]):
   };
 }
 
-export function summarizeJsLoopLags(
-  lagsMs: readonly number[],
-  intervalMs: number,
-): JsLoopSampleSummary {
-  if (lagsMs.length === 0) {
-    return {
-      status: 'unavailable',
-      sampleCount: 0,
-      intervalMs,
-      p50LagMs: null,
-      p95LagMs: null,
-      maxStallMs: null,
-      stallsOver50ms: 0,
-      stallsOver100ms: 0,
-      unavailableReason: 'JS event-loop sampler recorded no ticks during window.',
-    };
-  }
-  const sorted = [...lagsMs].sort((a, b) => a - b);
-  return {
-    status: 'complete',
-    sampleCount: sorted.length,
-    intervalMs,
-    p50LagMs: round(percentile(sorted, 0.5) ?? 0),
-    p95LagMs: round(percentile(sorted, 0.95) ?? 0),
-    maxStallMs: round(sorted[sorted.length - 1] ?? 0),
-    stallsOver50ms: sorted.filter((v) => v >= 50).length,
-    stallsOver100ms: sorted.filter((v) => v >= 100).length,
-  };
-}
-
 export {
   evaluateCdpProfileBudget,
   renderCdpProfileHtmlReport,
+  summarizeJsLoopLags,
   summarizeRpcTelemetry,
 } from './cdp-profile-report.js';

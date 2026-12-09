@@ -284,6 +284,8 @@ async function startTerminals(count: number, nodeSecret: string): Promise<Fixtur
     platform: 'web',
     os: 'macos',
     host: `${FIXTURE_MACHINE}.invalid`,
+    // Enable node-link on both gateway and fixture node so terminal attachments never attempt SSH.
+    ...(useShellFirstPane ? { env: { FARMSLOT_NODE_LINK: '1' } } : {}),
     slots: [
       {
         id: `${FIXTURE_MACHINE}-1`,
@@ -296,6 +298,12 @@ async function startTerminals(count: number, nodeSecret: string): Promise<Fixtur
   };
   await writeFile(path.join(root, 'pool', `${FIXTURE_MACHINE}.json`), `${JSON.stringify(pool)}\n`);
   await mkdir(path.join(root, 'node-pool'), { recursive: true });
+  if (useShellFirstPane) {
+    await writeFile(
+      path.join(root, 'node-pool', `${FIXTURE_MACHINE}.json`),
+      `${JSON.stringify(pool)}\n`,
+    );
+  }
   // The node credential: the node reads FARMSLOT_NODE_TOKEN from the first .env it finds, starting
   // at its working directory, ahead of its environment and of the source checkout's own .env.
   await writeFile(path.join(home, '.env'), `FARMSLOT_NODE_TOKEN=${nodeSecret}\n`, { mode: 0o600 });

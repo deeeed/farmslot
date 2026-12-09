@@ -70,6 +70,12 @@ function parseBudget(raw: unknown): CdpProfileBudget | undefined {
   if (maxTransition !== undefined) budget.max_transition_ms = maxTransition;
   if (minFps !== undefined) budget.min_sustained_fps = minFps;
   if (typeof obj.require_profile === 'boolean') budget.require_profile = obj.require_profile;
+  if (typeof obj.require_run_list_rows === 'boolean') {
+    budget.require_run_list_rows = obj.require_run_list_rows;
+  }
+  if (typeof obj.require_event === 'string' && obj.require_event.trim().length > 0) {
+    budget.require_event = obj.require_event.trim();
+  }
   return Object.keys(budget).length > 0 ? budget : undefined;
 }
 

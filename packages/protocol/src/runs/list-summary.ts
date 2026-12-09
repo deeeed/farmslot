@@ -4,9 +4,20 @@
 // linked tickets, evidence summary + visual/video/diff artifact paths, pending gate badges)
 // while shedding detail-only prose, arbitrary step outputs, resolved decision payloads, and
 // review issue commentary. Full records stay intact on `run.get` / `run.forSlot`.
-import type { PendingDecision, Run, RunDecision, RunDecisionPayload } from '../contracts/runs.js';
+import type {
+  EvidenceManifestEntry,
+  PendingDecision,
+  Run,
+  RunDecision,
+  RunDecisionPayload,
+} from '../contracts/runs.js';
 
-import { listStepArtifactPaths, summarizeRunEvidence } from './evidence-summary.js';
+import {
+  firstRunEvidenceVisualPair,
+  listStepArtifactPaths,
+  runEvidenceArtifacts,
+  summarizeRunEvidence,
+} from './evidence-summary.js';
 import {
   type RunListAgentContext,
   type RunListDecision,
@@ -66,10 +77,17 @@ const SUMMARY_STEP_OUTPUT_KEYS = new Set([
 function summaryStepOutputs(
   outputs: Record<string, unknown> | undefined,
   keptVisualPaths: Set<string>,
+  preferredPairPaths: ReadonlySet<string>,
 ): Record<string, unknown> | undefined {
   if (!outputs) return outputs;
   const candidatePaths = listStepArtifactPaths(outputs);
   const stepPaths = new Set<string>();
+  for (const p of candidatePaths) {
+    if (preferredPairPaths.has(p)) {
+      keptVisualPaths.add(p);
+      stepPaths.add(p);
+    }
+  }
   for (const p of candidatePaths) {
     if (keptVisualPaths.size >= SUMMARY_MAX_ARTIFACT_PATHS) break;
     if (/\.(png|jpe?g|webp|gif)$/i.test(p)) {
@@ -224,6 +242,41 @@ function summaryAgentContexts(
   }));
 }
 
+function summaryRunOutputWithPair(
+  run: Run,
+  keptVisualPaths: ReadonlySet<string>,
+  visualPair: readonly [EvidenceManifestEntry, EvidenceManifestEntry] | undefined,
+): RunListRow['output'] {
+  const baseOutput = listRunOutput(run);
+  if (!visualPair) return baseOutput;
+  const missingPairEntries = visualPair.filter(
+    (entry) =>
+      !keptVisualPaths.has(entry.path) &&
+      !baseOutput?.artifactManifest?.some((existing) => existing.path === entry.path),
+  );
+  if (missingPairEntries.length === 0) return baseOutput;
+  return {
+    ...(baseOutput ?? {
+      workerFinished: run.status === 'done',
+      capturedAt: run.updatedAt,
+      manifestDigest: '',
+    }),
+    artifactManifest: [...(baseOutput?.artifactManifest ?? []), ...missingPairEntries],
+  };
+}
+
+function summaryPrWork(prWork: Run['prWork']): Run['prWork'] {
+  if (!prWork) return undefined;
+  return {
+    kind: prWork.kind,
+    id: prWork.id,
+    sourceId: prWork.sourceId,
+    pr: prWork.pr,
+    headSha: prWork.headSha,
+    ...(prWork.publication ? { publication: prWork.publication } : {}),
+  };
+}
+
 /**
  * Ultra-compact `RunListRow` projection for `run.list({ view: 'summary' })`.
  * Every returned value satisfies `RunListRow` and preserves all list-surface display fields.
@@ -258,9 +311,11 @@ export function runListSummaryRow(run: Run): RunListRow {
     runnerSessionArchives: _rsa,
     ...metrics
   } = run.metrics;
+  const visualPair = firstRunEvidenceVisualPair(runEvidenceArtifacts(run));
+  const preferredPairPaths = new Set(visualPair ? [visualPair[0].path, visualPair[1].path] : []);
   const keptVisualPaths = new Set<string>();
   const steps = run.steps.map(({ inputs, outputs, detail, ...step }) => {
-    const slim = summaryStepOutputs(outputs, keptVisualPaths);
+    const slim = summaryStepOutputs(outputs, keptVisualPaths, preferredPairPaths);
     const detailMax =
       step.status === 'done' || step.status === 'skipped'
         ? SUMMARY_DONE_DETAIL_MAX_CHARS
@@ -294,22 +349,13 @@ export function runListSummaryRow(run: Run): RunListRow {
         capturedAt: run.reviewWorkspaceSubject.capturedAt,
       }
     : undefined;
-  const output = listRunOutput(run);
+  const output = summaryRunOutputWithPair(run, keptVisualPaths, visualPair);
+
+  const slimPrWork = summaryPrWork(prWork);
 
   return {
     ...slimRest,
-    ...(prWork
-      ? {
-          prWork: {
-            kind: prWork.kind,
-            id: prWork.id,
-            sourceId: prWork.sourceId,
-            pr: prWork.pr,
-            headSha: prWork.headSha,
-            ...(prWork.publication ? { publication: prWork.publication } : {}),
-          },
-        }
-      : {}),
+    ...(slimPrWork ? { prWork: slimPrWork } : {}),
     ...(ciWatchState?.lastProgressAt
       ? { ciWatchState: { ...ciWatchState, lastProgressAt: ciWatchState.lastProgressAt } }
       : {}),

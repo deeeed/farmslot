@@ -32,12 +32,7 @@ export function requireInputSequence(value: unknown): TerminalInputSequence {
   return { stream: seq.stream, n: seq.n! };
 }
 
-/** Streams remembered per pane, and panes remembered, besides the record on each pane. */
-const MAX_STREAMS_PER_PANE = 16;
-const MAX_PANES = 512;
-const MAX_STREAM_BINDINGS = MAX_PANES * MAX_STREAMS_PER_PANE;
 /** Throttle stale pane-option GC on already-known streams to at most once per minute per pane. */
-const STALE_RECORD_GC_INTERVAL_MS = 60_000;
 
 /** tmux 3.0 added pane options, where the record is kept. */
 export function tmuxKeepsPaneOptions(version: string): boolean {
@@ -253,7 +248,7 @@ async function recordInputAndMaybeGc(
   seqN: number,
   recordedAt: number,
   hadStreamOnPane: boolean,
-  lastGcAt: Map<string, number>,
+  tracker: PaneInputSequenceTracker,
 ): Promise<void> {
   try {
     await run([
@@ -264,13 +259,7 @@ async function recordInputAndMaybeGc(
       option,
       formatTerminalInputRecord(seqN, recordedAt),
     ]);
-    const previousGcAt = lastGcAt.get(paneId);
-    if (
-      !hadStreamOnPane ||
-      previousGcAt === undefined ||
-      recordedAt - previousGcAt >= STALE_RECORD_GC_INTERVAL_MS
-    ) {
-      lastGcAt.set(paneId, recordedAt);
+    if (tracker.shouldGc(paneId, recordedAt, hadStreamOnPane)) {
       const stale = staleTerminalInputRecords(await run(['show-options', '-p', '-t', paneId]));
       for (const name of stale) await run(['set-option', '-p', '-u', '-t', paneId, name]);
     }
@@ -288,25 +277,9 @@ export function createTerminalInputWriter(
   tracker: PaneInputSequenceTracker = createPaneInputSequenceTracker(),
 ) {
   const chains = new Map<string, Promise<unknown>>();
-  const streamBindings = new Map<string, { paneId: string; lastSeq: number }>();
-  const lastGcAt = new Map<string, number>();
-
-  function streamBindingKey(target: string, stream: string): string {
-    return `${target}\0${stream}`;
-  }
 
   function remember(target: string, paneId: string, seq: TerminalInputSequence): void {
-    const highestPaneSeq = tracker.remember(paneId, seq.stream, seq.n);
-    const key = streamBindingKey(target, seq.stream);
-    const previous = streamBindings.get(key);
-    streamBindings.delete(key);
-    streamBindings.set(key, {
-      paneId: previous?.paneId ?? paneId,
-      lastSeq: Math.max(previous?.lastSeq ?? -1, highestPaneSeq),
-    });
-    if (streamBindings.size > MAX_STREAM_BINDINGS) {
-      streamBindings.delete(streamBindings.keys().next().value!);
-    }
+    tracker.remember(target, paneId, seq.stream, seq.n);
   }
 
   async function typeOnce(
@@ -318,7 +291,7 @@ export function createTerminalInputWriter(
   ): Promise<boolean> {
     if (literal && enter)
       throw new Error('Raw terminal input supplies Enter as a byte, not a named key');
-    const binding = streamBindings.get(streamBindingKey(pane, seq.stream));
+    const binding = tracker.getBinding(pane, seq.stream);
     // Already delivered in memory on this stream's original pane: acknowledge idempotently
     // without re-resolving or typing onto a different active pane.
     if (binding && binding.lastSeq >= seq.n) return false;
@@ -353,7 +326,7 @@ export function createTerminalInputWriter(
     else await run(['send-keys', '-t', paneId, text, ...(enter ? ['Enter'] : [])]);
     const hadStreamOnPane = cachedSeq !== undefined;
     remember(pane, paneId, seq);
-    await recordInputAndMaybeGc(run, paneId, option, seq.n, now(), hadStreamOnPane, lastGcAt);
+    await recordInputAndMaybeGc(run, paneId, option, seq.n, now(), hadStreamOnPane, tracker);
     return true;
   }
 

@@ -1,13 +1,47 @@
 // Budget evaluation, RPC telemetry summary, and HTML rendering for Hermes CDP page profiles.
+import { percentile, round } from '@farmslot/recipe-runner/runtime/cdp-trace';
+
 import type {
+  CdpProfileBudget,
   CdpProfileBudgetFailure,
   CdpProfileWindowSummary,
+  JsLoopSampleSummary,
   RpcMethodStats,
   RpcTelemetryEntry,
   RpcTelemetrySummary,
 } from './cdp-profile-summary.js';
 
 const LIST_RPC_RE = /\.(list|status|overview)$/u;
+
+export function summarizeJsLoopLags(
+  lagsMs: readonly number[],
+  intervalMs: number,
+): JsLoopSampleSummary {
+  if (lagsMs.length === 0) {
+    return {
+      status: 'unavailable',
+      sampleCount: 0,
+      intervalMs,
+      p50LagMs: null,
+      p95LagMs: null,
+      maxStallMs: null,
+      stallsOver50ms: 0,
+      stallsOver100ms: 0,
+      unavailableReason: 'JS event-loop sampler recorded no ticks during window.',
+    };
+  }
+  const sorted = [...lagsMs].sort((a, b) => a - b);
+  return {
+    status: 'complete',
+    sampleCount: sorted.length,
+    intervalMs,
+    p50LagMs: round(percentile(sorted, 0.5) ?? 0),
+    p95LagMs: round(percentile(sorted, 0.95) ?? 0),
+    maxStallMs: round(sorted[sorted.length - 1] ?? 0),
+    stallsOver50ms: sorted.filter((v) => v >= 50).length,
+    stallsOver100ms: sorted.filter((v) => v >= 100).length,
+  };
+}
 
 export function summarizeRpcTelemetry(
   entries: readonly RpcTelemetryEntry[],
@@ -18,9 +52,11 @@ export function summarizeRpcTelemetry(
       status: 'unavailable',
       frameCount: 0,
       listResponseCount: 0,
+      runListRowResponseCount: 0,
       totalBytes: 0,
       maxResponseBytes: 0,
       maxListResponseBytes: 0,
+      maxRunListRowResponseBytes: 0,
       byMethod: {},
       unavailableReason: 'RPC telemetry ring was unavailable on the target runtime.',
     };
@@ -28,16 +64,22 @@ export function summarizeRpcTelemetry(
   const byMethod: Record<string, RpcMethodStats> = {};
   let totalBytes = 0;
   let listResponseCount = 0;
+  let runListRowResponseCount = 0;
   let maxResponseBytes = 0;
   let maxListResponseBytes = 0;
+  let maxRunListRowResponseBytes = 0;
 
   for (const entry of entries) {
     totalBytes += entry.bytes;
-    if (entry.kind === 'res') {
+    if (entry.kind === 'res' && entry.ok !== false) {
       if (entry.bytes > maxResponseBytes) maxResponseBytes = entry.bytes;
       if (LIST_RPC_RE.test(entry.method)) {
         listResponseCount += 1;
         if (entry.bytes > maxListResponseBytes) maxListResponseBytes = entry.bytes;
+      }
+      if (entry.method === 'run.list' && typeof entry.rowCount === 'number' && entry.rowCount > 0) {
+        runListRowResponseCount += 1;
+        if (entry.bytes > maxRunListRowResponseBytes) maxRunListRowResponseBytes = entry.bytes;
       }
     }
     const existing = byMethod[entry.method];
@@ -54,11 +96,61 @@ export function summarizeRpcTelemetry(
     status: 'complete',
     frameCount: entries.length,
     listResponseCount,
+    runListRowResponseCount,
     totalBytes,
     maxResponseBytes,
     maxListResponseBytes,
+    maxRunListRowResponseBytes,
     byMethod,
   };
+}
+
+function evaluateRpcBudget(
+  budget: CdpProfileBudget,
+  rpcTelemetry: RpcTelemetrySummary,
+  inconclusiveReasons: string[],
+  failures: CdpProfileBudgetFailure[],
+): void {
+  if (budget.max_list_rpc_bytes !== undefined) {
+    if (rpcTelemetry.status === 'unavailable') {
+      inconclusiveReasons.push('RPC payload byte telemetry was unavailable.');
+    } else if (budget.require_run_list_rows) {
+      if (rpcTelemetry.runListRowResponseCount === 0) {
+        inconclusiveReasons.push(
+          'No successful row-bearing run.list RPC response was observed during this window.',
+        );
+      } else if (rpcTelemetry.maxRunListRowResponseBytes > budget.max_list_rpc_bytes) {
+        failures.push({
+          metric: 'rpcTelemetry.maxRunListRowResponseBytes',
+          limit: budget.max_list_rpc_bytes,
+          measured: rpcTelemetry.maxRunListRowResponseBytes,
+          detail: `max run.list response ${rpcTelemetry.maxRunListRowResponseBytes} B > budget ${budget.max_list_rpc_bytes} B`,
+        });
+      }
+    } else if (rpcTelemetry.listResponseCount === 0) {
+      inconclusiveReasons.push(
+        'No successful list/status RPC responses were observed during this window (warm-cache hit cannot prove list RPC size budget).',
+      );
+    } else if (rpcTelemetry.maxListResponseBytes > budget.max_list_rpc_bytes) {
+      failures.push({
+        metric: 'rpcTelemetry.maxListResponseBytes',
+        limit: budget.max_list_rpc_bytes,
+        measured: rpcTelemetry.maxListResponseBytes,
+        detail: `max list RPC ${rpcTelemetry.maxListResponseBytes} B > budget ${budget.max_list_rpc_bytes} B`,
+      });
+    }
+  }
+  if (budget.require_event) {
+    if (rpcTelemetry.status === 'unavailable') {
+      inconclusiveReasons.push(
+        `Event telemetry unavailable while verifying "${budget.require_event}".`,
+      );
+    } else if ((rpcTelemetry.byMethod[budget.require_event]?.count ?? 0) === 0) {
+      inconclusiveReasons.push(
+        `App received zero "${budget.require_event}" gateway events during this window.`,
+      );
+    }
+  }
 }
 
 /** Evaluate explicit regression budgets and coverage gaps (never passes inconclusive captures). */
@@ -103,22 +195,7 @@ export function evaluateCdpProfileBudget(
       });
     }
   }
-  if (budget?.max_list_rpc_bytes !== undefined) {
-    if (window.rpcTelemetry.status === 'unavailable') {
-      inconclusiveReasons.push('RPC payload byte telemetry was unavailable.');
-    } else if (window.rpcTelemetry.listResponseCount === 0) {
-      inconclusiveReasons.push(
-        'No list/status RPC responses were observed during this window (warm-cache hit cannot prove list RPC size budget).',
-      );
-    } else if (window.rpcTelemetry.maxListResponseBytes > budget.max_list_rpc_bytes) {
-      failures.push({
-        metric: 'rpcTelemetry.maxListResponseBytes',
-        limit: budget.max_list_rpc_bytes,
-        measured: window.rpcTelemetry.maxListResponseBytes,
-        detail: `max list RPC ${window.rpcTelemetry.maxListResponseBytes} B > budget ${budget.max_list_rpc_bytes} B`,
-      });
-    }
-  }
+  if (budget) evaluateRpcBudget(budget, window.rpcTelemetry, inconclusiveReasons, failures);
   if (budget?.max_transition_ms !== undefined) {
     if (window.transitionMs === undefined) {
       inconclusiveReasons.push('Page transition duration was not recorded for this window.');

@@ -333,3 +333,93 @@ test('evaluateCdpProfileBudget fails on JS stall or oversized list RPC and flags
   assert.ok(html.includes('Hermes CDP Performance Report'));
   assert.ok(html.includes('parseUnifiedDiff'));
 });
+
+test('assembleCpuProfileFromTraceEvents scopes node IDs per profile stream without overwriting earlier stacks', () => {
+  const events: Array<TraceEvent & { id?: string }> = [
+    {
+      name: 'ProfileChunk',
+      cat: 'disabled-by-default-v8.cpu_profiler',
+      pid: 1,
+      tid: 10,
+      id: '0x1',
+      ts: 1_000,
+      args: {
+        data: {
+          cpuProfile: {
+            nodes: [
+              { id: 1, callFrame: { functionName: '(root)', url: '' } },
+              { id: 2, parent: 1, callFrame: { functionName: 'hotRuntimeA', url: 'a.js' } },
+            ],
+            samples: [2, 2],
+          },
+          timeDeltas: [5_000, 5_000],
+        },
+      },
+    },
+    {
+      name: 'ProfileChunk',
+      cat: 'disabled-by-default-v8.cpu_profiler',
+      pid: 1,
+      tid: 20,
+      id: '0x2',
+      ts: 11_000,
+      args: {
+        data: {
+          cpuProfile: {
+            nodes: [
+              { id: 1, callFrame: { functionName: '(root)', url: '' } },
+              { id: 2, parent: 1, callFrame: { functionName: 'hotRuntimeB', url: 'b.js' } },
+            ],
+            samples: [2],
+          },
+          timeDeltas: [4_000],
+        },
+      },
+    },
+  ];
+  const profile = assembleCpuProfileFromTraceEvents(events);
+  assert.ok(profile);
+  const summary = summarizeCpuProfile(profile);
+  const byName = new Map(summary.topHotspots.map((h) => [h.functionName, h.selfMs]));
+  assert.equal(byName.get('hotRuntimeA'), 10);
+  assert.equal(byName.get('hotRuntimeB'), 4);
+});
+
+test('require_run_list_rows ignores failed or empty run.list replies and require_event enforces live events', () => {
+  const rpc = summarizeRpcTelemetry(
+    [
+      { kind: 'res', method: 'run.list', bytes: 120, at: 1, ok: false },
+      { kind: 'res', method: 'run.list', bytes: 250, at: 2, ok: true, rowCount: 0 },
+      { kind: 'res', method: 'fleet.status', bytes: 800, at: 3, ok: true },
+    ],
+    true,
+  );
+  assert.equal(rpc.runListRowResponseCount, 0);
+  const inconclusive = evaluateCdpProfileBudget({
+    id: 'runs-check',
+    startedAtIso: '2026-12-09T00:00:00.000Z',
+    endedAtIso: '2026-12-09T00:00:05.000Z',
+    durationMs: 5000,
+    uiFrames: summarizeUiFramesFromTraceEvents([]),
+    jsLoop: summarizeJsLoopLags([2, 3], 16),
+    jsProfile: {
+      traceMode: 'tracing',
+      coverage: 'complete',
+      dataLossOccurred: false,
+      overflow: false,
+      sampleCount: 5,
+      totalSampledMs: 50,
+      jsBusyMs: 5,
+      totalJsBusyPct: 10,
+      topHotspots: [],
+    },
+    rpcTelemetry: rpc,
+    budget: {
+      max_list_rpc_bytes: 150_000,
+      require_run_list_rows: true,
+      require_event: 'native.session.delta',
+    },
+  });
+  assert.equal(inconclusive.verdict, 'inconclusive');
+  assert.equal(inconclusive.inconclusiveReasons.length, 2);
+});

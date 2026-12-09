@@ -44,6 +44,7 @@ import {
   getErrorMessage,
   isAuthenticationEntry,
   notifySubscribers,
+  recordDevRpcResponseTelemetry,
   recordDevRpcTelemetry,
   rethrowAsync,
 } from './gateway-client-utils';
@@ -736,7 +737,7 @@ export class GatewayClient {
   private handleResponse(frame: ResponseFrame, bytes: number): void {
     const req = this.pending.get(frame.id);
     if (!req) return;
-    recordDevRpcTelemetry('res', req.method, bytes);
+    recordDevRpcResponseTelemetry(req.method, frame, bytes);
     req.received?.(bytes);
     this.pending.delete(frame.id);
     clearTimeout(req.timer);

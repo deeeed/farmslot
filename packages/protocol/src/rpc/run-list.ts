@@ -70,4 +70,6 @@ export interface RunListResult {
    * can change across a gateway restart. Ids page: the version of each row it served, in `runs` order.
    */
   versions?: RunListVersion[];
+  /** Present when the gateway served a specific list projection (`'summary'`); omitted by older gateways. */
+  view?: RunListViewMode;
 }

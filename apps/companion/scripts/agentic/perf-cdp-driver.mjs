@@ -109,10 +109,11 @@ async function main() {
         state.tmuxDir = term.tmuxDir;
         state.tmuxSocket = term.tmuxSocket;
         state.tmuxSession = term.shellSession;
+        // Pass stable `%N` pane ID as `target` so `terminalWorkerSubscribe` matches node-link inventory.
         state.terminalUrl =
           `${scheme}:///terminal/worker?nodeId=${encodeURIComponent(term.machine)}` +
           `&session=${encodeURIComponent(term.shellSession)}` +
-          `&target=${encodeURIComponent(`${term.shellSession}:0.0`)}` +
+          `&target=${encodeURIComponent(term.shellPaneId)}` +
           `&paneId=${encodeURIComponent(term.shellPaneId)}`;
       }
     }
@@ -213,7 +214,25 @@ async function main() {
       ]),
       { env, stdio: 'ignore' },
     );
-    console.log(JSON.stringify({ ok: true, command, session, paneId, marker }));
+    // Confirm the shell pane actually executed the burst and printed the marker.
+    let markerVisible = false;
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      const captured = execFileSync(
+        'tmux',
+        sandboxTmuxArgs(tmuxDir, tmuxSocket, ['capture-pane', '-p', '-t', paneId]),
+        { env, encoding: 'utf8' },
+      );
+      if (captured.includes(marker)) {
+        markerVisible = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!markerVisible) {
+      throw new Error(`Sandbox terminal pane "${paneId}" did not echo burst marker ${marker}.`);
+    }
+    console.log(JSON.stringify({ ok: true, command, session, paneId, marker, markerVisible }));
     return;
   }
 

@@ -147,6 +147,8 @@
               "max_js_stall_ms": { "type": ["number", "string"] },
               "max_p95_lag_ms": { "type": ["number", "string"] },
               "max_list_rpc_bytes": { "type": ["number", "string"] },
+              "require_run_list_rows": { "type": "boolean" },
+              "require_event": { "type": "string" },
               "max_transition_ms": { "type": ["number", "string"] },
               "min_sustained_fps": { "type": ["number", "string"] },
               "require_profile": { "type": "boolean" }

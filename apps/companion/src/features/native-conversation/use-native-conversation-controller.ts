@@ -171,7 +171,13 @@ function useStableControllerActions(inputs: {
   return useMemo(
     () => ({
       creation: ref.current.actions.creationActions,
-      resume: ref.current.actions.resumeActions,
+      resume: {
+        get profiles() {
+          return ref.current.actions.resumeActions.profiles;
+        },
+        resume: () => ref.current.actions.resumeActions.resume(),
+        implement: (plan: string) => ref.current.actions.resumeActions.implement(plan),
+      },
       readSaved: (...args: Parameters<typeof inputs.streaming.readSaved>) =>
         ref.current.streaming.readSaved(...args),
       dismissSaved: () => ref.current.streaming.dismissSaved(),

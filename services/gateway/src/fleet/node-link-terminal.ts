@@ -5,6 +5,7 @@ import {
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
+import { GatewayMethodError } from '../core/method-error.js';
 import { tmuxVerifiedWorkerAttachArgs } from '../core/tmux.js';
 import { currentSessionOriginator } from '../security/work-originator.js';
 
@@ -58,8 +59,8 @@ function directWriteErrorCode(error: unknown): string | undefined {
 
 function createLinkedPtyWriter(
   node: NonNullable<ReturnType<typeof getNode>>,
+  nodeId: string,
   getCommand: () => NodeLinkCommand | undefined,
-  assertCurrent: () => Promise<void>,
   expectedPaneId?: string,
 ): NonNullable<LinkedPty['writeSequenced']> {
   let directWriteUnsupported = node.nodeLink?.terminalWrite !== 1;
@@ -67,7 +68,11 @@ function createLinkedPtyWriter(
     const command = getCommand();
     if (directWriteUnsupported || !command) return false;
     if (Buffer.byteLength(data, 'utf8') > MAX_TERMINAL_DIRECT_WRITE_BYTES) return false;
-    await assertCurrent();
+    // Callers already ran domain authorization (slot/workspace/worker) for this batch; keep
+    // the live node-socket authority check here without repeating a full tmux.panes scan.
+    if (getNode(nodeId) !== node || !node.observationAuthority?.()) {
+      throw new NodeLinkFailure('STALE_SOCKET', 'Terminal node connection changed.');
+    }
     let sent = false;
     try {
       await sendNodeRequest(
@@ -96,6 +101,12 @@ function createLinkedPtyWriter(
         return false;
       }
       if (sent) onDispatched?.();
+      if (code === 'TERMINAL_WRITE_UNCERTAIN') {
+        throw new GatewayMethodError(
+          'TERMINAL_INPUT_UNCERTAIN',
+          'This input may already have reached the terminal: its write ended before confirmation.',
+        );
+      }
       throw error;
     }
   };
@@ -238,7 +249,7 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
     (options.selectTarget && /^%\d+$/u.test(options.selectTarget)
       ? options.selectTarget
       : undefined);
-  const writeSequenced = createLinkedPtyWriter(node, () => command, assertCurrent, expectedPaneId);
+  const writeSequenced = createLinkedPtyWriter(node, options.nodeId, () => command, expectedPaneId);
   return {
     pid: 0,
     write: () => {

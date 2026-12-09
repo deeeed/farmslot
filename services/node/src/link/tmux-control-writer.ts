@@ -5,6 +5,7 @@ import {
   formatTerminalInputRecord,
   NodeLinkFailure,
   parseTerminalInputRecord,
+  staleTerminalInputRecords,
   terminalInputRecordOption,
   type TerminalInputSequence,
 } from '@farmslot/protocol';
@@ -91,12 +92,23 @@ function openTmuxControlPipe(
   onReset: () => void,
 ): { pipe: ControlPipe; initialAttach: Promise<string> } {
   const env = { ...baseEnv };
+  // Preserve any inherited non-default TMUX server socket via explicit `-S <socket>` so
+  // control-mode writes always target the exact same tmux server as the attached PTY and tmux.send.
+  const inheritedSocket = typeof env.TMUX === 'string' ? env.TMUX.split(',')[0]?.trim() : '';
   delete env.TMUX;
-  const child: ChildProcessWithoutNullStreams = spawn(
-    binary,
-    ['-C', 'attach-session', '-f', 'no-output', '-t', `=${session}`],
-    { env, stdio: ['pipe', 'pipe', 'pipe'] },
-  );
+  const args = [
+    ...(inheritedSocket ? ['-S', inheritedSocket] : []),
+    '-C',
+    'attach-session',
+    '-f',
+    'no-output',
+    '-t',
+    `=${session}`,
+  ];
+  const child: ChildProcessWithoutNullStreams = spawn(binary, args, {
+    env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   let stdoutBuffer = '';
   let inBlock = false;
   let blockLines: string[] = [];
@@ -189,21 +201,27 @@ function preAdmissionFallback(message: string): NodeLinkFailure {
 
 async function checkSeqAndPaneSafety(
   pipe: ControlPipe,
+  target: string,
   paneId: string,
   tracker: PaneInputSequenceTracker,
   seq?: TerminalInputSequence,
-): Promise<{ alreadyDelivered: boolean; option?: string }> {
+): Promise<{ alreadyDelivered: boolean; hadStreamOnPane: boolean; option?: string }> {
   let option: string | undefined;
+  let hadStreamOnPane = false;
   if (seq) {
     option = terminalInputRecordOption(seq.stream);
     let prev = tracker.get(paneId, seq.stream);
+    hadStreamOnPane = prev !== undefined;
     if (prev === undefined) {
       const recorded = parseTerminalInputRecord(
         await pipe.send(`show-options -pqv -t ${paneId} ${option}`),
       );
-      if (recorded !== null) prev = tracker.remember(paneId, seq.stream, recorded);
+      if (recorded !== null) prev = tracker.remember(target, paneId, seq.stream, recorded);
     }
-    if (prev !== undefined && prev >= seq.n) return { alreadyDelivered: true, option };
+    if (prev !== undefined && prev >= seq.n) {
+      tracker.remember(target, paneId, seq.stream, prev);
+      return { alreadyDelivered: true, hadStreamOnPane, option };
+    }
   }
   const flags = (
     await pipe.send(`display-message -p -t ${paneId} "#{pane_synchronized} #{pane_in_mode}"`)
@@ -217,19 +235,88 @@ async function checkSeqAndPaneSafety(
   if (inModeFlag === '1') {
     await pipe.send(`send-keys -t ${paneId} -X cancel`);
   }
-  return { alreadyDelivered: false, option };
+  return { alreadyDelivered: false, hadStreamOnPane, option };
+}
+
+async function recordControlReceiptAndMaybeGc(
+  pipe: ControlPipe,
+  paneId: string,
+  option: string,
+  seqN: number,
+  hadStreamOnPane: boolean,
+  tracker: PaneInputSequenceTracker,
+): Promise<void> {
+  const recordedAt = Date.now();
+  try {
+    await pipe.send(
+      `set-option -p -t ${paneId} ${option} "${formatTerminalInputRecord(seqN, recordedAt)}"`,
+    );
+    if (tracker.shouldGc(paneId, recordedAt, hadStreamOnPane)) {
+      const stale = staleTerminalInputRecords(await pipe.send(`show-options -p -t ${paneId}`));
+      for (const name of stale) {
+        await pipe.send(`set-option -p -u -t ${paneId} ${name}`);
+      }
+    }
+  } catch (error) {
+    // Keys are confirmed in the pane: failing here would only cause a duplicate resend.
+    console.warn(
+      `[tmux-control] typed but failed to persist receipt on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+async function resolveControlTargetPane(
+  pipe: ControlPipe,
+  target: string,
+  explicitPaneId: string | undefined,
+  tracker: PaneInputSequenceTracker,
+  seq?: TerminalInputSequence,
+  expectedPaneId?: string,
+): Promise<string> {
+  const binding = seq ? tracker.getBinding(target, seq.stream) : undefined;
+  if (explicitPaneId) {
+    if (binding && binding.paneId !== explicitPaneId) {
+      throw new Error(`Terminal target pane changed from ${binding.paneId} to ${explicitPaneId}`);
+    }
+    if (expectedPaneId && expectedPaneId !== explicitPaneId) {
+      throw preAdmissionFallback(
+        `Pinned pane mismatch: expected ${expectedPaneId}, attached ${explicitPaneId}.`,
+      );
+    }
+    return explicitPaneId;
+  }
+  const resolved = (
+    await pipe.send(`display-message -p -t "${target}" "#{pane_id}"`).catch((error) => {
+      throw preAdmissionFallback(
+        `Could not resolve pane for ${target}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    })
+  ).trim();
+  if (!/^%\d+$/u.test(resolved)) {
+    throw preAdmissionFallback(`Could not resolve pinned pane for ${target}.`);
+  }
+  if (binding && binding.paneId !== resolved) {
+    throw new Error(`Terminal target pane changed from ${binding.paneId} to ${resolved}`);
+  }
+  if (expectedPaneId && expectedPaneId !== resolved) {
+    throw preAdmissionFallback(
+      `Pinned pane mismatch: expected ${expectedPaneId}, resolved ${resolved}.`,
+    );
+  }
+  return resolved;
 }
 
 async function deliverControlWrite(
   pipe: ControlPipe,
+  target: string,
   paneId: string,
   payload: string,
   tracker: PaneInputSequenceTracker,
   seq?: TerminalInputSequence,
 ): Promise<boolean> {
-  let check: { alreadyDelivered: boolean; option?: string };
+  let check: { alreadyDelivered: boolean; hadStreamOnPane: boolean; option?: string };
   try {
-    check = await checkSeqAndPaneSafety(pipe, paneId, tracker, seq);
+    check = await checkSeqAndPaneSafety(pipe, target, paneId, tracker, seq);
   } catch (error) {
     if (error instanceof NodeLinkFailure && error.code === 'TERMINAL_FALLBACK') throw error;
     throw preAdmissionFallback(
@@ -251,17 +338,15 @@ async function deliverControlWrite(
     );
   }
   if (seq && check.option) {
-    tracker.remember(paneId, seq.stream, seq.n);
-    try {
-      await pipe.send(
-        `set-option -p -t ${paneId} ${check.option} "${formatTerminalInputRecord(seq.n, Date.now())}"`,
-      );
-    } catch (error) {
-      // Keys are confirmed in the pane: failing here would only cause a duplicate resend.
-      console.warn(
-        `[tmux-control] typed but failed to persist receipt on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    tracker.remember(target, paneId, seq.stream, seq.n);
+    await recordControlReceiptAndMaybeGc(
+      pipe,
+      paneId,
+      check.option,
+      seq.n,
+      check.hadStreamOnPane,
+      tracker,
+    );
   }
   return true;
 }
@@ -275,7 +360,7 @@ export interface TmuxControlWriter {
  * Persistent `tmux -C attach-session -f no-output` input channel for a linked terminal attachment.
  * Delivers pane-pinned hex bytes (`send-keys -H -t %N`), falls back before admission when
  * `synchronize-panes` is enabled, cancels copy-mode, and shares durable `@farmslot_input_<stream>`
- * pane options and in-memory sequence state with `tmux.send` with zero per-keystroke spawns.
+ * pane options, stream-to-pane bindings, and stale-receipt GC with `tmux.send`.
  */
 export function createTmuxControlWriter(options: {
   binary: string;
@@ -287,12 +372,11 @@ export function createTmuxControlWriter(options: {
 }): TmuxControlWriter {
   const tracker = options.tracker ?? createPaneInputSequenceTracker();
   let activePipe: ControlPipe | undefined;
-  let readyPromise: Promise<{ pipe: ControlPipe; paneId: string }> | undefined;
-  let boundPaneId: string | undefined = options.explicitPaneId;
+  let readyPromise: Promise<ControlPipe> | undefined;
   let closed = false;
   let queue: Promise<unknown> = Promise.resolve();
 
-  const ensureReady = (): Promise<{ pipe: ControlPipe; paneId: string }> => {
+  const ensurePipe = (): Promise<ControlPipe> => {
     if (closed) {
       return Promise.reject(
         new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
@@ -316,16 +400,7 @@ export function createTmuxControlWriter(options: {
       );
       activePipe = pipe;
       await initialAttach;
-      if (!boundPaneId) {
-        const resolved = (
-          await pipe.send(`display-message -p -t "${options.target}" "#{pane_id}"`)
-        ).trim();
-        if (!/^%\d+$/u.test(resolved)) {
-          throw preAdmissionFallback(`Could not resolve pinned pane for ${options.target}.`);
-        }
-        boundPaneId = resolved;
-      }
-      return { pipe, paneId: boundPaneId };
+      return pipe;
     })().catch((error) => {
       readyPromise = undefined;
       if (error instanceof NodeLinkFailure && error.code === 'TERMINAL_FALLBACK') throw error;
@@ -349,18 +424,25 @@ export function createTmuxControlWriter(options: {
     if (expectedPaneId && !/^%\d+$/u.test(expectedPaneId)) {
       throw preAdmissionFallback('Expected pane ID must be a %N pane.');
     }
+    if (seq) {
+      const binding = tracker.getBinding(options.target, seq.stream);
+      if (binding && binding.lastSeq >= seq.n) return false;
+    }
     const payload = prepareLiteralTerminalPayload(text);
     if (!payload) return true;
     if (Buffer.byteLength(payload, 'utf8') > MAX_CONTROL_MODE_PAYLOAD_BYTES) {
       throw preAdmissionFallback('Large terminal paste uses buffer-backed tmux.send.');
     }
-    const { pipe, paneId } = await ensureReady();
-    if (expectedPaneId && expectedPaneId !== paneId) {
-      throw preAdmissionFallback(
-        `Pinned pane mismatch: expected ${expectedPaneId}, attached ${paneId}.`,
-      );
-    }
-    return deliverControlWrite(pipe, paneId, payload, tracker, seq);
+    const pipe = await ensurePipe();
+    const paneId = await resolveControlTargetPane(
+      pipe,
+      options.target,
+      options.explicitPaneId,
+      tracker,
+      seq,
+      expectedPaneId,
+    );
+    return deliverControlWrite(pipe, options.target, paneId, payload, tracker, seq);
   };
 
   return {

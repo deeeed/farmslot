@@ -302,6 +302,7 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
   let writtenTracePath: string | undefined;
   let writtenCpuPath: string | undefined;
   let overflow = false;
+  let writerFinished = false;
   let dataLossReason = ctx.fallbackReason;
   try {
     const observer = await stopRuntimeObserver(ctx.socket, ctx.captureKey).catch(() => ({
@@ -311,15 +312,24 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
     }));
     if (ctx.traceMode === 'tracing') {
       await ctx.socket.call('Tracing.end', {}, 15_000);
-      await Promise.race([
-        ctx.completePromise,
-        new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error('Tracing.tracingComplete timed out')), 15_000),
-        ),
-      ]);
+      let completeTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          ctx.completePromise,
+          new Promise<void>((_, reject) => {
+            completeTimer = setTimeout(
+              () => reject(new Error('Tracing.tracingComplete timed out')),
+              15_000,
+            );
+          }),
+        ]);
+      } finally {
+        if (completeTimer) clearTimeout(completeTimer);
+      }
       if (ctx.traceWriter) {
         overflow = ctx.traceWriter.overflow;
         await ctx.traceWriter.finish();
+        writerFinished = true;
         writtenTracePath = ctx.tracePath;
       }
       cpuProfile = assembleCpuProfileFromTraceEvents(ctx.retainedTraceEvents);
@@ -359,7 +369,7 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
       rpcAvailable: observer.rpcAvailable,
     };
   } finally {
-    if (ctx.traceWriter?.error) ctx.traceWriter.destroy();
+    if (ctx.traceWriter && !writerFinished) ctx.traceWriter.destroy();
     ctx.cleanupListeners();
     ctx.socket.close();
   }

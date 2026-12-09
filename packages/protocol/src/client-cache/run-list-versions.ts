@@ -207,12 +207,16 @@ export class RunListCollection {
       const page = (await this.options.request(pageParams, signal)).data;
       if (signal.aborted) throw new Error('Run list read superseded');
       const served: string[] = [];
+      // Record the projection the gateway actually confirmed; older gateways omit `page.view`
+      // and return full rows even when asked for `view: 'summary'`.
+      const servedView: RunListViewMode = page.view === 'summary' ? 'summary' : 'full';
       page.runs.forEach((run, index) => {
         if (!listed.has(run.id)) return;
         const pageVersion = page.versions?.[index];
         this.put(
           run,
           pageVersion?.id === run.id ? pageVersion.version : (listed.get(run.id) ?? ''),
+          servedView,
         );
         served.push(run.id);
       });
@@ -231,12 +235,12 @@ export class RunListCollection {
     if (!committed) await this.commit([]);
   }
 
-  private put(run: RunListRow, version: string): void {
+  private put(run: RunListRow, version: string, rowView: RunListViewMode): void {
     this.views.clear();
     const projection = runListProjection(run);
     this.rows.set(run.id, {
       version,
-      rowView: this.options.rowView ?? 'full',
+      rowView,
       projection,
       body: run,
       projectionBytes: jsonBytes(projection),

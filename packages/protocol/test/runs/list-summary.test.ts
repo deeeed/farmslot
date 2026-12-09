@@ -440,6 +440,7 @@ test('RunListCollection refetches on full->summary upgrade and bypasses mismatch
           runs: [summaryRun],
           totalCount: 1,
           versions: [{ id: summaryRun.id, version: 'v1' }],
+          view: 'summary' as const,
         },
       };
     },
@@ -593,6 +594,7 @@ test('RunListCollection survives crash mid-migration without mislabeling untouch
             runs: [summary1],
             totalCount: 2,
             versions: [{ id: summary1.id, version: 'v1' }],
+            view: 'summary' as const,
           },
         };
       }
@@ -640,6 +642,7 @@ test('RunListCollection survives crash mid-migration without mislabeling untouch
           runs: [summary2],
           totalCount: 2,
           versions: [{ id: summary2.id, version: 'v1' }],
+          view: 'summary' as const,
         },
       };
     },
@@ -655,4 +658,95 @@ test('RunListCollection survives crash mid-migration without mislabeling untouch
   assert.equal(secondRequests.length, 2);
   assert.deepEqual(secondRequests[1], { ids: [full2.id], view: 'summary' });
   assert.ok(secondCollection.view({ view: 'summary' }));
+});
+
+test('RunListCollection marks rows full when an older gateway omits view and upgrades once supported', async () => {
+  const full1 = runListRow(makeRichRun(3));
+  const summary1 = runListSummaryRow(makeRichRun(3));
+  let gatewayUpgraded = false;
+  const requests: Array<Record<string, unknown>> = [];
+  const collection = new RunListCollection({
+    maxBodyBytes: 2 * 1024 * 1024,
+    rowView: 'summary',
+    async persist() {},
+    async request(params) {
+      requests.push({ ...params });
+      if (params.versions) {
+        return { data: { runs: [], totalCount: 1, versions: [{ id: full1.id, version: 'v1' }] } };
+      }
+      return gatewayUpgraded
+        ? {
+            data: {
+              runs: [summary1],
+              totalCount: 1,
+              versions: [{ id: summary1.id, version: 'v1' }],
+              view: 'summary' as const,
+            },
+          }
+        : {
+            data: {
+              runs: [full1],
+              totalCount: 1,
+              versions: [{ id: full1.id, version: 'v1' }],
+            },
+          };
+    },
+  });
+
+  await collection.refresh({});
+  // Older gateway omitted `view`: rows must NOT be labeled summary.
+  assert.equal(collection.view({ view: 'summary' }), undefined);
+  assert.ok(collection.view({}));
+
+  // After gateway upgrade, unchanged version 'v1' must be re-fetched as summary.
+  gatewayUpgraded = true;
+  await collection.refresh({});
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[3], { ids: [full1.id], view: 'summary' });
+  assert.ok(collection.view({ view: 'summary' }));
+});
+
+test('runListSummaryRow retains a complete before/after visual pair even behind unrelated screenshots or on resolved decisions', () => {
+  const base = makeRichRun(11);
+  const run: Run = {
+    ...base,
+    liveRecipeContext: undefined,
+    steps: [
+      {
+        ...base.steps[0]!,
+        outputs: {
+          artifacts: [
+            { path: 'evidence/extra-1.png', purpose: 'screenshot', sizeBytes: 1000 },
+            { path: 'evidence/extra-2.png', purpose: 'screenshot', sizeBytes: 1000 },
+          ],
+        },
+      },
+    ],
+    decisions: [
+      {
+        id: 'dec-res-visual',
+        type: 'review_gate',
+        title: 'Visual gate',
+        description: 'Done',
+        createdAt: base.createdAt,
+        resolvedAt: base.updatedAt,
+        resolvedAction: 'approve',
+        actions: [],
+        payload: {
+          kind: 'ready',
+          branch: 'feat/perf',
+          prNumber: 511,
+          repo: 'example/farmslot',
+          artifactManifest: [
+            { path: 'evidence/before-modal.png', purpose: 'before screenshot', sizeBytes: 2000 },
+            { path: 'evidence/after-modal.png', purpose: 'after screenshot', sizeBytes: 2100 },
+          ],
+        },
+      },
+    ],
+  };
+  const summary = runListSummaryRow(run);
+  const paths = extractRunArtifactManifest(summary).map((entry) => entry.path);
+  assert.ok(paths.includes('evidence/before-modal.png'));
+  assert.ok(paths.includes('evidence/after-modal.png'));
 });
