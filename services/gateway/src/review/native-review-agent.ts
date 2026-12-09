@@ -32,6 +32,10 @@ import { stackPrBase } from '../run-engine/stack-base.js';
 import { copyTaskFilesToSlot } from '../run-engine/task-sync.js';
 import { captureSessionAtEnd } from '../run-traces/session-capture.js';
 import { assertNativeRunnerAuthReady } from '../runners/native/auth-preflight.js';
+import {
+  isNonFallbackWarmReviewError,
+  isUnadmittedNativeHostSkewFailure,
+} from '../runners/native/host-skew-launch.js';
 import { validateNativeRunner } from '../runners/native/manager.js';
 import { nativeReviewerOwner, nativeReviewerResultSchema } from '../runners/native/review-owner.js';
 import {
@@ -52,7 +56,7 @@ import {
   nativeWorkerProfileForRunner,
 } from '../runners/native/worker-profile.js';
 import { resumeNativeWorker } from '../runners/native/worker-recovery.js';
-import { PromptDeliveryUncertainError, runnerDefaultSafetyTier } from '../runners/registry.js';
+import { runnerDefaultSafetyTier } from '../runners/registry.js';
 import {
   clearRunActiveTaskFile,
   getAllRunsWithArchived,
@@ -262,6 +266,14 @@ async function runOwnedNativeReviewAgent(input: NativeReviewInput): Promise<Revi
     }
     return runNativeReviewAttempt(input, error);
   }
+}
+
+function shouldCancelFailedNativeReviewer(
+  failure: unknown,
+  session: Parameters<typeof isUnadmittedNativeHostSkewFailure>[1],
+): boolean {
+  if (!session || isUnadmittedNativeHostSkewFailure(failure, session)) return false;
+  return !isUncertainReviewerOperation(failure) || failure instanceof NativeReviewResumeFailure;
 }
 
 async function runNativeReviewAttempt(
@@ -866,8 +878,7 @@ async function runNativeReviewAttempt(
           !current ||
           isTerminalRunStatus(current.status) ||
           (current.engineState?.generation ?? 0) !== generation ||
-          error instanceof PromptDeliveryUncertainError ||
-          (error instanceof NativeWorkerOperationUncertainError && error.operation === 'delivery')
+          isNonFallbackWarmReviewError(error)
         )
           throw error;
         const { message, cause } = error as Error;
@@ -1339,8 +1350,8 @@ async function runNativeReviewAttempt(
       | import('../runners/native/stop-unconfirmed.js').ExpectedNativeStopIntent
       | null = null;
     if (
-      (!isUncertainReviewerOperation(failure) || failure instanceof NativeReviewResumeFailure) &&
       context?.nativeSession &&
+      shouldCancelFailedNativeReviewer(failure, context.nativeSession) &&
       currentRunActive
     ) {
       try {

@@ -1,0 +1,1 @@
+- Wait with bounded stepped backoff (reporting active step progress and exiting immediately on cancellation/abort) when native worker launches, resumes, or transfers hit `NATIVE_HOST_VERSION_SKEW` on a draining node host, and treat deterministic skew refusals without marking `nativeWorkerOperationUncertain` or wedging runs in `reconciling`.

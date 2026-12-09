@@ -374,17 +374,13 @@ function matchesRecoverableReviewInfrastructureError(error: unknown, seen: Set<u
       error.details?.admitted === false && RECOVERABLE_SNAPSHOT_NODE_LINK_CODES.has(error.code)
     );
   }
-  // Outside an explicit read-only ReviewSnapshotUnavailableError, only a transport
-  // refusal that proves zero command dispatch (admitted === false) is safe to hold
-  // for replay. Post-dispatch timeouts (NodeRpcTimeoutError), disconnects, and
-  // NodeExecUnconfirmedError may leave an in-flight review mutation running.
+  // Only pre-admission refusals (admitted === false or host version skew) are safe to hold for replay.
+  if (isNativeHostVersionSkewError(error)) return true;
   if (error instanceof NodeExecUnconfirmedError) return false;
   if (error instanceof NodeTransportUnavailableError) return error.admitted === false;
   if (error instanceof AggregateError) {
-    // finishReviewCleanup and native-review-agent attach the authoritative primary
-    // review failure as `cause` and add secondary cleanup/restore errors as sibling
-    // entries. Classify only the primary cause when present so a secondary cleanup
-    // transport error cannot reclassify a definitive reviewer exit as retryable.
+    // Classify only the primary cause when present so a secondary cleanup transport error cannot
+    // reclassify a definitive reviewer exit as retryable.
     if ('cause' in error && error.cause !== undefined) {
       return matchesRecoverableReviewInfrastructureError(error.cause, seen);
     }
@@ -505,7 +501,10 @@ import {
 import { GatewayMethodError } from '../core/method-error.js';
 import { NodeExecUnconfirmedError, NodeTransportUnavailableError } from '../fleet/node-rpc.js';
 import { classifyRunnerAuthRequiredError } from '../runners/native/auth-preflight.js';
-import { NativeWorkerOperationUncertainError } from '../runners/native/worker-error.js';
+import {
+  isNativeHostVersionSkewError,
+  NativeWorkerOperationUncertainError,
+} from '../runners/native/worker-error.js';
 import { PromptDeliveryUncertainError } from '../runners/registry.js';
 
 /** The structured reviewer result that a gateway-accepted fix extends without a new turn. */

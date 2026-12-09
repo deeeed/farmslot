@@ -99,6 +99,7 @@ import {
   wrapWorkerShellCommand,
 } from '../../runners/launch-command.js';
 import { nodeModelCatalogs } from '../../runners/model-catalog.js';
+import { wrapRetainedNativeLaunchError } from '../../runners/native/host-skew-launch.js';
 import {
   assertNativeSlotReplacementOwner,
   dispatchNativeWorker,
@@ -1306,12 +1307,7 @@ export async function dispatchExecute(
     try {
       return await launchNative();
     } catch (error) {
-      if (error instanceof NativeWorkerOperationUncertainError) throw error;
-      throw new NativeWorkerOperationUncertainError(
-        'delivery',
-        'Native worker reconciliation requires attention; existing work is preserved.',
-        error,
-      );
+      throw wrapRetainedNativeLaunchError(error);
     }
   }
   // Prepare refuses a build that does not match. This covers every path that

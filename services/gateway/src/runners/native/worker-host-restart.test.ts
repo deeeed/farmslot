@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 import { NATIVE_WORKER_ENSURE, NATIVE_WORKER_STATE } from '@farmslot/agent-runtime/native';
-import { nativeHostUnavailableError } from '@farmslot/agent-runtime/native/host-unavailable';
+import {
+  NATIVE_HOST_VERSION_SKEW,
+  nativeHostUnavailableError,
+} from '@farmslot/agent-runtime/native/host-unavailable';
 import {
   type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
@@ -34,10 +37,12 @@ let run: Run;
 /** Replies the host gives, in order: a restart, then the host that came back. */
 let hostDown: number;
 let ensureFailure: Error | undefined;
+let ensureFailures: Error[] = [];
 let ensureSnapshot: NativeSessionInfo | undefined;
 let session: NativeSessionInfo | undefined;
 const calls: string[] = [];
 let onProbe: (() => void) | undefined;
+let onSkewSleep: ((ms: number) => void) | undefined;
 mock.module('../../core/index.js', {
   namedExports: {
     ...core,
@@ -108,6 +113,8 @@ mock.module('./node.js', {
       }
       if (method === NATIVE_WORKER_STATE) return { stateDirectory: '/owned/state' };
       if (method === NATIVE_WORKER_ENSURE) {
+        const queued = ensureFailures.shift();
+        if (queued) throw queued;
         if (ensureFailure) throw ensureFailure;
         session = ensureSnapshot ?? hostInfo();
         return { session };
@@ -129,6 +136,23 @@ mock.module('./host-wait.js', {
         now: () => clock,
         sleep: async (ms: number) => {
           clock += ms;
+        },
+      }),
+    retryOnNativeHostVersionSkew: <T>(
+      input: Parameters<typeof hostWait.retryOnNativeHostVersionSkew<T>>[0],
+    ) =>
+      hostWait.retryOnNativeHostVersionSkew({
+        ...input,
+        now: () => clock,
+        sleep: async (ms: number, signal?: AbortSignal) => {
+          if (signal?.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
+          }
+          clock += ms;
+          onSkewSleep?.(ms);
+          if (signal?.aborted) {
+            throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
+          }
         },
       }),
   },
@@ -201,8 +225,10 @@ beforeEach(() => {
   hostDown = 0;
   session = undefined;
   ensureFailure = undefined;
+  ensureFailures = [];
   ensureSnapshot = undefined;
   onProbe = undefined;
+  onSkewSleep = undefined;
 });
 const dispatch = (extra: Partial<Parameters<typeof dispatchNativeWorker>[0]> = {}) =>
   dispatchNativeWorker({
@@ -386,4 +412,114 @@ test('terminal ENSURE stamps closedAt only on processStopped and preserves uncer
       error.operation === 'launch' &&
       error.cause === saveFailure,
   );
+});
+
+const skewRefusal = (busy = '02254faf-1111-2222-3333-444444444444 (running)') =>
+  Object.assign(
+    new Error(
+      `Native host runtime version skew: node 0.53.0 (build 6cb0082e8548), host 0.53.0 (build a82e5f69d26e). Existing sessions remain available; new launches fail until the host is refreshed. Busy: ${busy}.`,
+    ),
+    { code: NATIVE_HOST_VERSION_SKEW },
+  );
+
+test('NATIVE_HOST_VERSION_SKEW waits with backoff, updates step progress, and launches once host drains', async () => {
+  run.steps = [{ name: 'dispatch', status: 'running', startedAt: new Date().toISOString() }];
+  ensureFailures = [skewRefusal(), skewRefusal()];
+  const emitted: Array<{ event: string; payload: unknown }> = [];
+  await assert.rejects(
+    dispatch({
+      hostSkewWaitBudgetMs: 60_000,
+      emit: (event, payload) => {
+        emitted.push({ event, payload });
+      },
+    }),
+    /Reached post-ENSURE boundary/,
+  );
+  assert.equal(ensures(), 3, 'two skew refusals followed by the successful ENSURE');
+  assert.equal(
+    calls.filter((call) => call === 'runtime-ready').length,
+    1,
+    'beforeFreshLaunch runs once, not on every skew retry',
+  );
+  assert.equal(clock, 6_000, 'stepped backoff 2s + 4s');
+  assert.match(
+    run.steps[0]?.detail ?? '',
+    /Waiting for native host refresh on local \(2s\/60s\) \(02254faf-1111-2222-3333-444444444444 \(running\)\)/,
+  );
+  assert.equal(emitted.filter((entry) => entry.event === 'dispatch.step').length, 2);
+});
+
+test('NATIVE_HOST_VERSION_SKEW transitioning into host restart bridges cleanly into host ready wait', async () => {
+  ensureFailures = [skewRefusal(), nativeHostUnavailableError('/root/host.log')];
+  await assert.rejects(dispatch({ hostSkewWaitBudgetMs: 60_000 }), /Reached post-ENSURE boundary/);
+  assert.equal(ensures(), 3, 'skew refusal, restart refusal, then successful launch');
+});
+
+test('skew -> host unavailable -> skew shares one bounded skew budget', async () => {
+  const { NativeWorkerOperationUncertainError } = await import('./worker-error.js');
+  ensureFailures = [skewRefusal(), nativeHostUnavailableError('/root/host.log')];
+  ensureFailure = skewRefusal();
+  await assert.rejects(dispatch({ hostSkewWaitBudgetMs: 6_000 }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error instanceof NativeWorkerOperationUncertainError, false);
+    assert.equal((error as { code?: string }).code, NATIVE_HOST_VERSION_SKEW);
+    return true;
+  });
+  assert.equal(clock, 6_000, 'second skew phase only uses the remaining budget');
+});
+
+test('NATIVE_HOST_VERSION_SKEW timeout fails deterministically without NativeWorkerOperationUncertainError', async () => {
+  const { NativeWorkerOperationUncertainError } = await import('./worker-error.js');
+  const { wrapRetainedNativeLaunchError } = await import('./host-skew-launch.js');
+  ensureFailure = skewRefusal();
+  await assert.rejects(dispatch({ hostSkewWaitBudgetMs: 10_000 }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(
+      error instanceof NativeWorkerOperationUncertainError,
+      false,
+      'deterministic pre-admission skew refusal must never set nativeWorkerOperationUncertain',
+    );
+    assert.equal((error as { code?: string }).code, NATIVE_HOST_VERSION_SKEW);
+    assert.doesNotMatch(error.message, /Native worker launch is unconfirmed/);
+    assert.match(error.message, /remained on an older runtime after waiting 10 s of 10 s/);
+    // Retained dispatch wrapper also preserves the deterministic skew refusal.
+    assert.equal(wrapRetainedNativeLaunchError(error), error);
+    return true;
+  });
+  assert.equal(clock, 10_000);
+});
+
+test('cancellation or AbortSignal during NATIVE_HOST_VERSION_SKEW wait exits immediately without uncertainty', async () => {
+  const { NativeWorkerOperationUncertainError } = await import('./worker-error.js');
+  ensureFailure = skewRefusal();
+  onSkewSleep = () => {
+    run.status = 'cancelled';
+  };
+  await assert.rejects(dispatch({ hostSkewWaitBudgetMs: 60_000 }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error instanceof NativeWorkerOperationUncertainError, false);
+    assert.match(error.message, /no longer admitted/);
+    return true;
+  });
+  assert.equal(ensures(), 1);
+  assert.equal(clock, 2_000);
+
+  // AbortSignal exits before waiting further and is never wrapped as uncertain.
+  run.status = 'dispatching';
+  clock = 0;
+  calls.length = 0;
+  const controller = new AbortController();
+  onSkewSleep = () => {
+    controller.abort(new Error('run aborted during host skew wait'));
+  };
+  await assert.rejects(
+    dispatch({ hostSkewWaitBudgetMs: 60_000, signal: controller.signal }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error instanceof NativeWorkerOperationUncertainError, false);
+      assert.match(error.message, /run aborted during host skew wait/);
+      return true;
+    },
+  );
+  assert.equal(ensures(), 1);
 });

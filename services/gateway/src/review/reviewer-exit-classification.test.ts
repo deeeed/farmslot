@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
+import { NATIVE_HOST_VERSION_SKEW } from '@farmslot/agent-runtime/native/host-unavailable';
 import type { AgentContext, NativeSessionReadResult, Run } from '@farmslot/protocol';
 
 import { GatewayMethodError } from '../core/method-error.js';
@@ -769,4 +770,17 @@ test('readNativeWorkerCommandFailureSummary honors startCursor and maxPages for 
   assert.deepEqual(cursorsSeen, [1000, 1500]);
   assert.equal(summary.turnStarted, false);
   assert.equal(summary.truncated, true);
+});
+
+test('NATIVE_HOST_VERSION_SKEW is a recoverable review infrastructure error, never uncertain', async () => {
+  const skew = Object.assign(
+    new Error(
+      'Native host on worker-node remained on an older runtime after waiting 600 s of 600 s.',
+    ),
+    { code: NATIVE_HOST_VERSION_SKEW },
+  );
+  assert.equal(findUncertainReviewerOperation(skew), undefined);
+  assert.equal(isUncertainReviewerOperation(skew), false);
+  assert.equal(isRecoverableReviewInfrastructureError(skew), true);
+  assert.equal(await nativeReviewerFailure(skew, read), skew);
 });

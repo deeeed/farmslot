@@ -9,6 +9,7 @@ import {
 import {
   isNativeHostNotReadyError,
   isNativeHostReplyUnknownError,
+  isNativeHostVersionSkewError,
   preservedNativeHostCode,
 } from '@farmslot/agent-runtime/native/host-unavailable';
 import {
@@ -26,6 +27,8 @@ import { resolveReviewMode } from '@farmslot/review-dispatch';
 import { isNodeTransportUnavailableError } from '../../fleet/node-rpc.js';
 
 import { classifyRunnerAuthRequiredError } from './auth-preflight.js';
+import { resumeNativeWorkerCallWithSkewWait } from './host-skew-launch.js';
+import { resolveNativeHostSkewWaitBudgetMs } from './host-wait.js';
 import { routeNativeExecution } from './node.js';
 import { fallbackWarmReviewWorkspaceToFreshSession } from './review-workspace-fallback.js';
 import { transferReviewWorkspaceHandoff } from './review-workspace-handoff.js';
@@ -176,6 +179,7 @@ async function reconcileConcurrentResume(
  * retry (and on race conflicts after an uncertain attempt) so a committed resume never fails.
  */
 export async function resumeReviewWorkspaceSession(input: {
+  runId?: string;
   binding: NativeWorkerSessionBinding;
   resumeCommandId: string;
   resumeSessionId: string;
@@ -195,7 +199,7 @@ export async function resumeReviewWorkspaceSession(input: {
   for (;;) {
     input.assertCurrent();
     try {
-      return (await routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_RESUME, {
+      const resumeParams = {
         ...bindingTarget(binding),
         ...nativeProfileSessionParams(binding.profile),
         runner,
@@ -205,7 +209,29 @@ export async function resumeReviewWorkspaceSession(input: {
         generation: fromGeneration,
         commandId: resumeCommandId,
         resumeSessionId,
-      })) as { session: NativeSessionInfo };
+      };
+      if (uncertainAttempt) {
+        return (await routeNativeExecution(
+          binding.ownerPrincipalId,
+          NATIVE_WORKER_RESUME,
+          resumeParams,
+        )) as { session: NativeSessionInfo };
+      }
+      const skewBudgetMs = Math.min(
+        resolveNativeHostSkewWaitBudgetMs(),
+        Math.max(0, deadline - Date.now()),
+      );
+      return await resumeNativeWorkerCallWithSkewWait({
+        runId: input.runId ?? '',
+        owner: binding.ownerPrincipalId,
+        executionNodeId: binding.executionNodeId,
+        method: NATIVE_WORKER_RESUME,
+        params: resumeParams,
+        budgetMs: skewBudgetMs,
+        assertCurrent: input.assertCurrent,
+        checkCancel: input.assertCurrent,
+        route: routeNativeExecution,
+      });
     } catch (error) {
       const uncertainReply =
         isNodeTransportUnavailableError(error) || isNativeHostReplyUnknownError(error);
@@ -329,6 +355,31 @@ export interface ReviewWorkspaceStartInput {
   ) => Promise<AgentContext>;
 }
 
+function ensureReviewWorkspaceSession(
+  input: ReviewWorkspaceStartInput,
+  binding: NativeWorkerSessionBinding,
+): Promise<{ session: NativeSessionInfo }> {
+  const { run, workspace, runner, model, launch, deadline, assertCurrent, route } = input;
+  return resumeNativeWorkerCallWithSkewWait({
+    runId: run.id,
+    owner: binding.ownerPrincipalId,
+    executionNodeId: binding.executionNodeId,
+    method: NATIVE_WORKER_ENSURE,
+    params: {
+      ...bindingTarget(binding),
+      ...nativeProfileSessionParams(binding.profile),
+      runner,
+      model,
+      cwd: workspace.checkoutPath,
+      launch,
+    },
+    budgetMs: Math.min(resolveNativeHostSkewWaitBudgetMs(), Math.max(0, deadline - Date.now())),
+    assertCurrent,
+    checkCancel: assertCurrent,
+    route,
+  });
+}
+
 /**
  * Transfer (when WARM), resume or ensure the native workspace worker.
  * Confirmed WARM resume refusals confirm stop and transition to a fresh COLD-delta reservation.
@@ -353,6 +404,8 @@ export async function startOrResumeReviewWorkspaceWorker(
         binding,
         launch,
         digest,
+        deadline: input.deadline,
+        assertCurrent: input.assertCurrent,
         route,
         saveContext: input.saveContext,
         check,
@@ -375,6 +428,7 @@ export async function startOrResumeReviewWorkspaceWorker(
         ? { session: prepared.continueLive }
         : resumeCommandId && !prepared.continueLive
           ? await resumeReviewWorkspaceSession({
+              runId: run.id,
               binding,
               resumeCommandId,
               resumeSessionId: resumeSessionId!,
@@ -387,14 +441,7 @@ export async function startOrResumeReviewWorkspaceWorker(
               assertCurrent: input.assertCurrent,
               route,
             })
-          : ((await route(binding.ownerPrincipalId, NATIVE_WORKER_ENSURE, {
-              ...bindingTarget(binding),
-              ...nativeProfileSessionParams(binding.profile),
-              runner,
-              model,
-              cwd: workspace.checkoutPath,
-              launch,
-            })) as { session: NativeSessionInfo });
+          : await ensureReviewWorkspaceSession(input, binding);
   } catch (error) {
     const authError = classifyRunnerAuthRequiredError({
       error,
@@ -403,6 +450,7 @@ export async function startOrResumeReviewWorkspaceWorker(
       profileId: binding.profile?.profileId,
     });
     if (authError) throw authError;
+    if (isNativeHostVersionSkewError(error)) throw error;
     if (preservedNativeHostCode(error)) {
       throw new NativeWorkerOperationUncertainError(
         'launch',

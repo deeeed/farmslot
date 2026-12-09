@@ -1,3 +1,7 @@
+import { isNativeHostVersionSkewError } from '@farmslot/agent-runtime/native/host-unavailable';
+
+export { isNativeHostVersionSkewError };
+
 export interface NativeWorkerUncertainTarget {
   contextId?: string;
   leaseId?: string;

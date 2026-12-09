@@ -8,7 +8,10 @@ import {
   type NativeWorkerCancelResult,
   type NativeWorkerLaunch,
 } from '@farmslot/agent-runtime/native';
-import { isNativeHostReplyUnknownError } from '@farmslot/agent-runtime/native/host-unavailable';
+import {
+  isNativeHostReplyUnknownError,
+  isNativeHostVersionSkewError,
+} from '@farmslot/agent-runtime/native/host-unavailable';
 import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import {
   nativeWorkerLaunchDigest,
@@ -74,13 +77,25 @@ export async function observeReviewWorkspaceTransport<T>(
   deadline: number,
   kind: NativeWorkerOperationUncertainError['operation'],
 ): Promise<T> {
+  let uncertainAttempt = false;
   for (;;) {
     assertCurrent();
     try {
       return await operation();
     } catch (error) {
-      if (!isNodeTransportUnavailableError(error) && !isNativeHostReplyUnknownError(error))
+      if (!isNodeTransportUnavailableError(error) && !isNativeHostReplyUnknownError(error)) {
+        // Once an earlier attempt had an uncertain reply, a later skew refusal cannot prove
+        // the first mutation never committed on the host.
+        if (uncertainAttempt && isNativeHostVersionSkewError(error)) {
+          throw new NativeWorkerOperationUncertainError(
+            kind,
+            'Native reviewer launch outcome is unconfirmed after a transport interruption; reservation is retained for reconciliation.',
+            error,
+          );
+        }
         throw error;
+      }
+      uncertainAttempt = true;
       assertCurrent();
       if (Date.now() >= deadline)
         throw new NativeWorkerOperationUncertainError(

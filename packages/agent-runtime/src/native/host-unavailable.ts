@@ -50,6 +50,16 @@ export function isNativeHostReplyUnknownError(error: unknown): boolean {
 }
 
 /**
+ * Admission was deterministically refused before any worker or session mutation was admitted
+ * because the running native host is on an older runtime (or fenced for a runtime upgrade).
+ * Nothing was sent to or started by the host, so callers can wait for drain/refresh and retry,
+ * or fail deterministically without marking the operation uncertain.
+ */
+export function isNativeHostVersionSkewError(error: unknown): boolean {
+  return codeOf(error) === NATIVE_HOST_VERSION_SKEW;
+}
+
+/**
  * The code a native route must rethrow instead of flattening, or undefined for an
  * error that carries neither. Every adapter between a client and its caller has to
  * call this: a route that replaces these codes with a generic one silently turns the
