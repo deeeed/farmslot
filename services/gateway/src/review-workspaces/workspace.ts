@@ -16,7 +16,6 @@ import { execFileArgv, isLocal } from '../core/exec.js';
 import { GatewayMethodError } from '../core/method-error.js';
 import { execNativeNodeArgv, routeNativeExecution } from '../runners/native/node.js';
 import {
-  claimReviewWorkspaceTransfer,
   getAllRuns,
   getAllRunsWithArchived,
   getRun,
@@ -27,23 +26,15 @@ import { workspaceTerminalOperation } from '../runtime/workspace-terminal.js';
 import { assertNativeRunOwner } from '../security/native-worker-owner.js';
 
 import type { ReviewWorkspaceAdmission } from './admission.js';
+import type { ReviewWorkspaceSessionCleanup } from './native-continuity.js';
 import { REVIEW_SKILL_INSTALL_SCRIPT } from './skill-install.js';
 import { useReviewWorkspaceStorage } from './storage-use.js';
 import { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
 import { resolveAllocateSeedPayload } from './workspace-seed.js';
+import { finishWorkspaceTransfer, inheritedAbandonedNativeStates } from './workspace-transfer.js';
 
+export type { ReviewWorkspaceSessionCleanup };
 export { REVIEW_WORKSPACE_SCRIPT } from './workspace-node.js';
-
-export interface ReviewWorkspaceSessionCleanup {
-  runnerSessionId?: string;
-  format?: 'codex-jsonl';
-  path?: string;
-  cwd: string;
-  cwds?: string[];
-  stateDirectory?: string;
-  nativeSessionId?: string;
-  ownerPrincipalId?: string;
-}
 
 interface WorkspaceOptions {
   assertCurrent: () => void | Promise<void>;
@@ -166,6 +157,7 @@ async function executeWorkspace(
       previousTaskPath: binding.continuedFrom?.taskPath,
       ...(binding.continuedFrom
         ? {
+            previousTransport: run.transport,
             previousIdentity: {
               ...identityFor(run, binding, subject),
               runId: binding.continuedFrom.runId,
@@ -286,8 +278,7 @@ export async function allocateReviewWorkspace(
     const trace = initial.repeatReviewContext?.session;
     const retainedCwd =
       trace?.continuity === 'resumed' &&
-      (await import('../runners/registry.js')).getRunnerDefinition(initial.metrics.runner)
-        .sessionContinuation.terminal?.workspace === 'retained';
+      (await import('./continuity.js')).usesRetainedWorkspaceCwd(initial);
     let prior: Run | undefined;
     let baseline: Run | undefined;
     let history: Run[] = [];
@@ -383,6 +374,7 @@ export async function allocateReviewWorkspace(
         : originalBinding.retentionDays !== undefined
           ? { retentionDays: originalBinding.retentionDays }
           : {}),
+      ...inheritedAbandonedNativeStates(originalBinding, prior),
       ...(originalBinding?.retainedAt
         ? { retainedAt: originalBinding.retainedAt, retainedUntil: originalBinding.retainedUntil }
         : {}),
@@ -393,27 +385,17 @@ export async function allocateReviewWorkspace(
     await persistRunNow(ownedRun(runId), 'review workspace allocation identity');
     expectedBinding = binding;
     if (prior) {
-      const { resolveWorkspaceContinuationSource } = await import('./continuity.js');
-      await claimReviewWorkspaceTransfer(
-        prior.id,
-        prior.reviewWorkspace!,
-        { runId, generation: initialGeneration },
-        (candidate) => {
-          if (
-            resolveWorkspaceContinuationSource(
-              assertAllocationCurrent(),
-              candidate.id === baseline!.id ? candidate : baseline!,
-              (id) =>
-                id === candidate.id ? candidate : history.find((previous) => previous.id === id),
-              trace!.reviewId!,
-            ).id !== candidate.id
-          )
-            throw new Error('Review workspace ownership changed before transfer');
-        },
-      );
-      await options.assertCurrent();
-      await removeReviewWorkspaceSkills(prior);
-      await options.assertCurrent();
+      await finishWorkspaceTransfer({
+        prior,
+        baseline: baseline!,
+        history,
+        runId,
+        initialGeneration,
+        reviewId: trace!.reviewId!,
+        assertAllocationCurrent,
+        assertCurrent: options.assertCurrent,
+        removeSkills: removeReviewWorkspaceSkills,
+      });
     }
 
     await executeWorkspace(ownedRun(runId), 'allocate', { ...options, pool: admission.pool });

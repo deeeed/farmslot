@@ -229,7 +229,14 @@ const server = createServer({ allowHalfOpen: true }, (socket) => {
               value = await manager.resumeWorker(p.owner, p.params, p.launch);
               break;
             case NATIVE_WORKER_TRANSFER:
-              value = manager.transferWorker(p.owner, p.id, p.generation, p.leaseId, p.launch);
+              value = manager.transferWorker(
+                p.owner,
+                p.id,
+                p.generation,
+                p.leaseId,
+                p.launch,
+                p.previousFilesystemPolicy,
+              );
               break;
             case NATIVE_WORKER_CANCEL:
               value = await manager.cancelWorker(

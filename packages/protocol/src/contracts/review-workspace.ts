@@ -175,6 +175,15 @@ export interface ReviewWorkspaceBinding {
     startedAt: string;
     pr: import('./pr-monitoring.js').MonitoredPRIdentity;
   };
+  /** Stopped native worker state directories abandoned during fallback on this workspace. */
+  abandonedNativeStates?: Array<{
+    stateDirectory: string;
+    nativeSessionId: string;
+    ownerPrincipalId: string;
+    runner?: string;
+    runnerSessionId?: string;
+    runnerSessionPath?: string;
+  }>;
   /** Node receipt confirms execution files were reclaimed; durable run evidence remains. */
   cleanedAt?: string;
 }

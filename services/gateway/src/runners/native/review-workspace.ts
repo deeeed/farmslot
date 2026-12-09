@@ -1,17 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   NATIVE_WORKER_COMPACT,
-  NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_READ,
-  NATIVE_WORKER_RESUME,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STATE,
   type NativeWorkerCancelResult,
   type NativeWorkerLaunch,
 } from '@farmslot/agent-runtime/native';
+import { isNativeHostReplyUnknownError } from '@farmslot/agent-runtime/native/host-unavailable';
 import { nativeRunnerDefinitions } from '@farmslot/agent-runtime/native/registry';
 import {
   nativeWorkerLaunchDigest,
@@ -23,12 +20,12 @@ import {
   isPiFarmslotHarnessProfileId,
   isRecord,
   isTerminalRunStatus,
-  nativeProfileSessionParams,
-  type NativeSessionInfo,
   type NativeSessionReadResult,
   type NativeWorkerSessionBinding,
+  type ReviewInterdiffReceipt,
   type Run,
 } from '@farmslot/protocol';
+import { resolveReviewMode } from '@farmslot/review-dispatch';
 import { currentProjectSources, sourceWorkerEnvironment } from '@farmslot/slot-config';
 
 import { upsertAgentContext } from '../../agents/contexts.js';
@@ -56,9 +53,14 @@ import {
 } from '../launch-command.js';
 import { reviewerLaunchEnvironmentKeys, runnerSupportsEffort } from '../registry.js';
 
-import { classifyRunnerAuthRequiredError } from './auth-preflight.js';
 import { validateNativeRunner } from './manager.js';
 import { routeNativeExecution } from './node.js';
+import { reconcileWorkspaceFallbackSettlement } from './review-workspace-fallback.js';
+import {
+  resolveInitialReviewWorkspaceContextPatch,
+  workspaceReviewResumeCommandId,
+} from './review-workspace-handoff.js';
+import { startOrResumeReviewWorkspaceWorker } from './review-workspace-resume.js';
 import { assertNativeWorkerSnapshot } from './worker-control.js';
 import { NativeWorkerOperationUncertainError } from './worker-error.js';
 import { inspectNativeWorkerProfile } from './worker-profile.js';
@@ -77,7 +79,8 @@ export async function observeReviewWorkspaceTransport<T>(
     try {
       return await operation();
     } catch (error) {
-      if (!isNodeTransportUnavailableError(error)) throw error;
+      if (!isNodeTransportUnavailableError(error) && !isNativeHostReplyUnknownError(error))
+        throw error;
       assertCurrent();
       if (Date.now() >= deadline)
         throw new NativeWorkerOperationUncertainError(
@@ -138,14 +141,18 @@ function contextFor(run: Run) {
   return run.agentContexts?.find((context) => context.id === CONTEXT_ID);
 }
 
+function workspaceFenceSnapshot(workspace: Run['reviewWorkspace']): string {
+  return JSON.stringify(workspace ? { ...workspace, abandonedNativeStates: undefined } : workspace);
+}
+
 function executionFence(run: Run, allowTerminal = false): () => void {
   const generation = run.engineState?.generation ?? 0;
-  const workspace = JSON.stringify(run.reviewWorkspace);
+  const workspace = workspaceFenceSnapshot(run.reviewWorkspace);
   return () => {
     const current = ownedRun(run.id);
     if (
       (current.engineState?.generation ?? 0) !== generation ||
-      JSON.stringify(current.reviewWorkspace) !== workspace ||
+      workspaceFenceSnapshot(current.reviewWorkspace) !== workspace ||
       (!allowTerminal &&
         (current.reviewWorkspace.cleanedAt ||
           isTerminalRunStatus(current.status) ||
@@ -219,6 +226,7 @@ export async function launchReviewWorkspaceWorker(input: {
   /** Explicit operator continuation, never a new review/session admission. */
   resumeCommandId?: string;
   compaction?: ReviewCompactionPreparation;
+  interdiff?: ReviewInterdiffReceipt;
   deadline: number;
   assertCurrent: () => void | Promise<void>;
 }): Promise<NativeSessionReadResult> {
@@ -250,10 +258,13 @@ export async function launchReviewWorkspaceWorker(input: {
     throw new Error('Selected runner cannot enforce read-only source review');
   validateNativeRunner(runner, model);
   const existingContext = contextFor(ownedRun(run.id));
+  const warmHandoff = !existingContext?.nativeSession && resolveReviewMode({ run }) === 'warm';
   const initialEffort = existingContext?.nativeSession
     ? (existingContext.nativeSession.effort ?? existingContext.effort ?? undefined)
-    : resolveRunnerEffort(runner, run.effort, model, workspace.machine, 'native');
-  if (!runnerSupportsEffort(runner, model, initialEffort))
+    : warmHandoff
+      ? undefined
+      : resolveRunnerEffort(runner, run.effort, model, workspace.machine, 'native');
+  if (!warmHandoff && !runnerSupportsEffort(runner, model, initialEffort))
     throw new Error('Selected static review runner/model does not support this effort');
   if (run.nativeProfile)
     await observeReviewWorkspaceTransport(
@@ -266,49 +277,47 @@ export async function launchReviewWorkspaceWorker(input: {
   let context = contextFor(ownedRun(run.id));
   if (input.resumeCommandId && !context?.nativeSession)
     throw new Error('Static review continuation requires its original native session');
-  // Reuse the bound session's saved effort on retry/resume so a later catalog refresh
-  // cannot change the launch digest and block recovery. Only compute defaults for new sessions.
-  const effort = context?.nativeSession
-    ? (context.nativeSession.effort ?? context.effort ?? undefined)
-    : initialEffort;
-  if (!runnerSupportsEffort(runner, model, effort))
-    throw new Error('Selected static review runner/model does not support this effort');
   if (!context?.nativeSession) {
-    context = await saveContext(
-      run.id,
-      {
-        status: 'launching',
-        reviewId: randomUUID(),
-        runner,
-        model,
-        effort,
-        taskFile: path.posix.join(workspace.taskPath, 'TASK.md'),
-        signalFile: path.posix.join(workspace.taskPath, 'SIGNAL.json'),
-        artifactScope: workspace.artifactPath,
-        nativeCommandText: input.prompt,
-        nativeSession: {
-          sessionId: randomUUID(),
-          leaseId: randomUUID(),
-          commandId: randomUUID(),
-          executionNodeId: workspace.executionNodeId,
-          ownerPrincipalId: run.nativeOwnerPrincipalId,
-          profile: run.nativeProfile,
-          safetyTier: 'sandboxed',
-          effort,
-        },
-      },
-      undefined,
-      assertCurrent,
-    );
+    const patch = await resolveInitialReviewWorkspaceContextPatch({
+      run,
+      workspace,
+      runner,
+      model,
+      initialEffort,
+      prompt: input.prompt,
+      check,
+    });
+    context = await saveContext(run.id, patch, undefined, assertCurrent);
   }
   await check();
   let binding = structuredClone(currentBinding(ownedRun(run.id)));
+  await reconcileWorkspaceFallbackSettlement(run.id, context, binding);
+  // Reuse the bound session's saved effort on retry/resume so a later catalog refresh
+  // cannot change the launch digest and block recovery.
+  const effort = binding.effort ?? context.effort ?? undefined;
+  if (!runnerSupportsEffort(runner, model, effort))
+    throw new Error('Selected static review runner/model does not support this effort');
+  // If an operator replays DISPATCH before the original prompt was accepted (e.g. after a
+  // lost resume reply past deadline), reconcile the saved command/prompt instead of replacing it.
+  const reconcileUnfinishedLaunch = Boolean(
+    input.resumeCommandId &&
+    !binding.acceptedAt &&
+    context.nativeCommandText &&
+    binding.commandId !== input.resumeCommandId &&
+    binding.recovery?.commandId !== input.resumeCommandId &&
+    (binding.handoffFrom || binding.recovery),
+  );
+  const effectivePrompt = reconcileUnfinishedLaunch ? context.nativeCommandText! : input.prompt;
+  const effectiveExplicitResumeId = reconcileUnfinishedLaunch ? undefined : input.resumeCommandId;
+  const resumeCommandId = workspaceReviewResumeCommandId(binding, effectiveExplicitResumeId);
   if (
-    (!input.resumeCommandId &&
-      (binding.closedAt || binding.recovery || context.nativeCommandText !== input.prompt)) ||
-    (input.resumeCommandId &&
+    (!effectiveExplicitResumeId &&
+      (binding.closedAt ||
+        (binding.recovery && binding.recovery.commandId !== resumeCommandId) ||
+        context.nativeCommandText !== effectivePrompt)) ||
+    (effectiveExplicitResumeId &&
       binding.recovery &&
-      binding.recovery.commandId !== input.resumeCommandId)
+      binding.recovery.commandId !== effectiveExplicitResumeId)
   )
     throw new Error('Static review requires explicit recovery or its original materialized prompt');
   if (!binding.stateDirectory) {
@@ -415,104 +424,42 @@ export async function launchReviewWorkspaceWorker(input: {
   );
   binding = structuredClone(context.nativeSession!);
   await check();
-  let resumeSessionId: string | undefined;
-  let continueLive: NativeSessionInfo | undefined;
-  if (input.resumeCommandId) {
-    const saved = (await route(
-      binding.ownerPrincipalId,
-      NATIVE_WORKER_READ,
-      target(binding),
-    )) as NativeSessionReadResult;
-    resumeSessionId = context.runnerSessionId ?? saved.session.nativeSessionId;
-    if (!resumeSessionId || !binding.generation)
-      throw new Error('The exact retained native conversation is unavailable');
-    if (!binding.recovery) {
-      assertNativeWorkerSnapshot(binding, saved);
-      if (!saved.session.processStopped) continueLive = saved.session;
-      else {
-        context = await saveContext(
-          run.id,
-          {
-            nativeSession: {
-              ...binding,
-              recovery: {
-                fromGeneration: binding.generation,
-                commandId: input.resumeCommandId,
-                requestedAt: new Date().toISOString(),
-              },
-            },
-          },
-          binding,
-          assertCurrent,
-        );
-        binding = structuredClone(context.nativeSession!);
-      }
-    }
-  }
-  let created: { session: NativeSessionInfo };
-  try {
-    created =
-      continueLive && continueLive.workerLaunchDigest === digest
-        ? { session: continueLive }
-        : ((await route(
-            binding.ownerPrincipalId,
-            input.resumeCommandId && !continueLive ? NATIVE_WORKER_RESUME : NATIVE_WORKER_ENSURE,
-            {
-              ...target(binding),
-              ...nativeProfileSessionParams(binding.profile),
-              runner,
-              model,
-              cwd: workspace.checkoutPath,
-              launch,
-              ...(input.resumeCommandId && !continueLive
-                ? {
-                    generation: binding.recovery?.fromGeneration ?? binding.generation,
-                    commandId: input.resumeCommandId,
-                    resumeSessionId,
-                  }
-                : {}),
-            },
-          )) as { session: NativeSessionInfo });
-  } catch (error) {
-    const authError = classifyRunnerAuthRequiredError({
-      error,
-      runner,
-      node: binding.executionNodeId,
-      profileId: binding.profile?.profileId,
+  const persist = (
+    id: string,
+    patch: Partial<AgentContext>,
+    expected: NativeWorkerSessionBinding,
+  ) => saveContext(id, patch, expected, assertCurrent);
+  const started = await startOrResumeReviewWorkspaceWorker({
+    run,
+    workspace,
+    context,
+    binding,
+    runner,
+    model,
+    launch,
+    digest,
+    resumeCommandId,
+    explicitResume: Boolean(effectiveExplicitResumeId),
+    interdiff: input.interdiff,
+    deadline: input.deadline,
+    assertCurrent,
+    check,
+    route,
+    saveContext: persist,
+  });
+  if (started.kind === 'fallback-fresh')
+    return launchReviewWorkspaceWorker({
+      ...input,
+      prompt: effectivePrompt,
+      resumeCommandId: effectiveExplicitResumeId,
     });
-    if (authError) throw authError;
-    throw error;
-  }
-  assertNativeWorkerSnapshot({ ...binding, generation: created.session.generation }, {
-    session: created.session,
-  } as NativeSessionReadResult);
-  if (
-    !input.resumeCommandId &&
-    binding.generation &&
-    binding.generation !== created.session.generation
-  )
-    throw new Error('Static review worker generation changed during creation');
-  if (['closed', 'failed'].includes(created.session.state)) {
-    if (created.session.processStopped || !created.session.processPid) {
-      const authError = classifyRunnerAuthRequiredError({
-        errorCode: created.session.errorCode,
-        errorUserAction: created.session.errorUserAction,
-        runner,
-        node: binding.executionNodeId,
-        profileId: binding.profile?.profileId,
-        detail: created.session.error,
-      });
-      if (authError) throw authError;
-    }
-    throw new Error(
-      `Static review native ${runner} session on ${binding.executionNodeId} ${created.session.state}: ${created.session.error || created.session.recovery || 'No startup diagnostic was reported'}`,
-    );
-  }
+  ({ context, binding } = started);
+  const { created, resumeSessionId } = started;
   if (created.session.cwd !== workspace.checkoutPath)
     throw new Error(
       `Static review workspace mismatch: session uses ${JSON.stringify(created.session.cwd)}, expected ${JSON.stringify(workspace.checkoutPath)}`,
     );
-  if (input.resumeCommandId && created.session.nativeSessionId !== resumeSessionId)
+  if (resumeCommandId && created.session.nativeSessionId !== resumeSessionId)
     throw new Error('Static review continuation changed its retained conversation');
   context = await saveContext(
     run.id,
@@ -522,9 +469,9 @@ export async function launchReviewWorkspaceWorker(input: {
         ...binding,
         generation: created.session.generation,
         launchDigest: created.session.workerLaunchDigest === digest ? digest : binding.launchDigest,
-        ...(input.resumeCommandId
+        ...(resumeCommandId
           ? {
-              commandId: input.resumeCommandId,
+              commandId: resumeCommandId,
               acceptedAt: undefined,
               closedAt: undefined,
               recovery: undefined,
@@ -543,7 +490,7 @@ export async function launchReviewWorkspaceWorker(input: {
     runId: run.id,
     preparation: input.compaction,
     providerSessionId: snapshot.session.nativeSessionId ?? '',
-    unfinishedRecovery: Boolean(input.resumeCommandId || receipt),
+    unfinishedRecovery: Boolean(effectiveExplicitResumeId || receipt),
     assertCurrent: async () => {
       await check();
     },
@@ -577,7 +524,7 @@ export async function launchReviewWorkspaceWorker(input: {
       ...target(binding),
       generation: binding.generation,
       commandId: binding.commandId,
-      text: input.prompt,
+      text: effectivePrompt,
     });
   }
   return readReviewWorkspaceWorker(run.id, { deadline: input.deadline });

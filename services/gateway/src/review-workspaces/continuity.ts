@@ -16,7 +16,15 @@ import { incrementalReviewAvailable } from '../run-engine/engine-decisions.js';
 import { runnerSupportsSessionContinuation } from '../runners/registry.js';
 import { runPrincipalOwner, samePrincipalOwner } from '../security/work-originator.js';
 
+import {
+  nativeReviewerMismatches,
+  retainedWorkspaceNativeSession,
+  successorNativeSessionCompatible,
+  usesRetainedWorkspaceCwd,
+} from './native-continuity.js';
 import { reviewWorkspaceExpiry, sameReviewPR } from './retention-policy.js';
+
+export { retainedWorkspaceNativeSession, usesRetainedWorkspaceCwd };
 
 type WorkspaceReviewerRun = Pick<
   Run,
@@ -27,12 +35,17 @@ type WorkspaceReviewerRun = Pick<
   | 'reviewMode'
   | 'prWork'
   | 'transport'
+  | 'nativeProfile'
   | 'nativeOwnerPrincipalId'
   | 'createdByPrincipalId'
   | 'createdByPrincipalGeneration'
   | 'reviewWorkspaceTarget'
   | 'reviewContext'
 > & { metrics: Pick<Run['metrics'], 'runner' | 'model'> };
+
+function isManagedWorkspaceTransport(transport: Run['transport']): transport is 'tmux' | 'native' {
+  return transport === 'tmux' || transport === 'native';
+}
 
 /** Each identity or stopped-reviewer check the retained reviewer fails, by name. */
 function workspaceReviewerMismatches(run: WorkspaceReviewerRun, prior: Run): string[] {
@@ -45,9 +58,16 @@ function workspaceReviewerMismatches(run: WorkspaceReviewerRun, prior: Run): str
     run.nativeOwnerPrincipalId === prior.nativeOwnerPrincipalId &&
     Boolean(owner && priorOwner && samePrincipalOwner(owner, priorOwner));
   const mismatches: string[] = [];
-  if (run.transport !== 'tmux' || prior.transport !== 'tmux') mismatches.push('transport');
+  const sameTransport =
+    isManagedWorkspaceTransport(run.transport) && prior.transport === run.transport;
+  if (!sameTransport) mismatches.push('transport');
   if (prior.reviewWorkspace?.retainedAt && !prior.reviewWorkspace.executionStoppedAt)
     mismatches.push('execution not stopped');
+  if (sameTransport && run.transport === 'native') {
+    for (const issue of nativeReviewerMismatches(run, prior, reviewer)) {
+      if (!mismatches.includes(issue)) mismatches.push(issue);
+    }
+  }
   if (!sameOwner) mismatches.push('owner');
   if (run.project !== prior.project) mismatches.push('project');
   if (prior.reviewWorkspace?.machine !== run.reviewWorkspaceTarget?.machine)
@@ -97,7 +117,15 @@ export function compatibleWorkspaceReviewer(run: WorkspaceReviewerRun, prior: Ru
 export function rereviewWorkspaceReviewer(run: Run) {
   if (!['done', 'failed', 'blocked'].includes(run.status)) return undefined;
   if (run.status === 'blocked' && !run.reviewWorkspace?.executionStoppedAt) return undefined;
-  return matchingWorkspaceReviewer(run, run);
+  const reviewer = matchingWorkspaceReviewer(run, run);
+  if (
+    reviewer &&
+    run.transport === 'native' &&
+    !run.reviewWorkspace?.transferredTo &&
+    !retainedWorkspaceNativeSession(run, run, run)
+  )
+    return undefined;
+  return reviewer;
 }
 
 /** Select the effort before either managed workspace transport starts its reviewer. */
@@ -119,6 +147,58 @@ export function workspaceReviewDispatchEffort(run: Run): string | undefined {
   return undefined;
 }
 
+function successorWorkspaceMatches(
+  run: WorkspaceReviewerRun,
+  source: Run,
+  successor: Run,
+): boolean {
+  const workspace = successor.reviewWorkspace;
+  return (
+    Boolean(workspace?.executionStoppedAt) &&
+    workspace?.continuedFrom?.runId === source.id &&
+    workspace?.workspaceId === source.reviewWorkspace?.workspaceId &&
+    workspace?.checkoutPath === source.reviewWorkspace?.checkoutPath &&
+    workspace?.machine === run.reviewWorkspaceTarget?.machine &&
+    successor.transport === run.transport &&
+    successor.project === run.project &&
+    successor.nativeOwnerPrincipalId === run.nativeOwnerPrincipalId &&
+    sameReviewPR(successor, run)
+  );
+}
+
+function isCompatibleTransferSuccessor(
+  run: WorkspaceReviewerRun,
+  source: Run,
+  successor: Run | undefined,
+  reviewer: NonNullable<Run['agentContexts']>[number],
+): successor is Run {
+  if (!successor || !isTerminalRunStatus(successor.status) || successor.reviewResult) return false;
+  const successorOwner = runPrincipalOwner(successor);
+  const owner = runPrincipalOwner(run);
+  const successorEffort =
+    successor.effort ??
+    (runnerDefersOmittedEffort(run.metrics.runner)
+      ? successor.repeatReviewContext?.session?.effort
+      : null);
+  return (
+    successorWorkspaceMatches(run, source, successor) &&
+    successorNativeSessionCompatible(run, successor, reviewer.nativeSession?.sessionId) &&
+    !successor.decisions?.some((decision) => !decision.resolvedAt) &&
+    !successor.agentContexts?.some(
+      (context) => !['complete', 'failed', 'idle'].includes(context.status),
+    ) &&
+    !Object.values(successor.reviewRoundSettlements ?? {}).some(
+      (settlement) => settlement.kind === 'pending' || settlement.kind === 'verdict',
+    ) &&
+    Boolean(owner && successorOwner && samePrincipalOwner(owner, successorOwner)) &&
+    successor.metrics.runner === run.metrics.runner &&
+    successor.metrics.model === run.metrics.model &&
+    retainedEffortMatches(run.metrics.runner, successorEffort, run.effort) &&
+    successor.repeatReviewContext?.session?.reviewId === reviewer.reviewId &&
+    successor.repeatReviewContext?.session?.priorSessionId === reviewer.runnerSessionId
+  );
+}
+
 /** Follow only stopped, no-verdict transfers; the validated baseline remains unchanged. */
 export function resolveWorkspaceContinuationSource(
   run: WorkspaceReviewerRun,
@@ -134,48 +214,32 @@ export function resolveWorkspaceContinuationSource(
     source.reviewWorkspace?.transferredTo &&
     source.reviewWorkspace.transferredTo.runId !== run.id
   ) {
-    const successorId = source.reviewWorkspace.transferredTo.runId;
-    const successor = read(successorId);
-    const successorOwner = successor && runPrincipalOwner(successor);
-    const owner = runPrincipalOwner(run);
-    const successorEffort =
-      successor?.effort ??
-      (runnerDefersOmittedEffort(run.metrics.runner)
-        ? successor?.repeatReviewContext?.session?.effort
-        : null);
-    if (
-      !successor ||
-      !isTerminalRunStatus(successor.status) ||
-      successor.reviewResult ||
-      successor.decisions?.some((decision) => !decision.resolvedAt) ||
-      !successor.reviewWorkspace?.executionStoppedAt ||
-      successor.reviewWorkspace.continuedFrom?.runId !== source.id ||
-      successor.reviewWorkspace.workspaceId !== source.reviewWorkspace?.workspaceId ||
-      successor.reviewWorkspace.checkoutPath !== source.reviewWorkspace?.checkoutPath ||
-      successor.transport !== 'tmux' ||
-      successor.nativeOwnerPrincipalId !== run.nativeOwnerPrincipalId ||
-      successor.reviewWorkspace.machine !== run.reviewWorkspaceTarget?.machine ||
-      !sameReviewPR(successor, run) ||
-      successor.agentContexts?.some(
-        (context) => !['complete', 'failed', 'idle'].includes(context.status),
-      ) ||
-      Object.values(successor.reviewRoundSettlements ?? {}).some(
-        (settlement) => settlement.kind === 'pending' || settlement.kind === 'verdict',
-      ) ||
-      successor.project !== run.project ||
-      !owner ||
-      !successorOwner ||
-      !samePrincipalOwner(owner, successorOwner) ||
-      successor.metrics.runner !== run.metrics.runner ||
-      successor.metrics.model !== run.metrics.model ||
-      !retainedEffortMatches(run.metrics.runner, successorEffort, run.effort) ||
-      successor.repeatReviewContext?.session?.reviewId !== reviewer.reviewId ||
-      successor.repeatReviewContext.session.priorSessionId !== reviewer.runnerSessionId
-    )
+    const successor = read(source.reviewWorkspace.transferredTo.runId);
+    if (!isCompatibleTransferSuccessor(run, source, successor, reviewer))
       throw new Error('WARM review unavailable: retained workspace is held by its successor');
     source = successor;
   }
   return source;
+}
+
+function workspaceWarmFallbackReason(
+  run: WorkspaceReviewerRun,
+  source: Run,
+): { reason: 'session-resume-unsupported' | 'session-unavailable'; detail: string } | undefined {
+  if (source.reviewWorkspace?.cleanedAt) {
+    return {
+      reason: 'session-unavailable',
+      detail: 'The retained source was reclaimed; reviewing the retained delta in a fresh session.',
+    };
+  }
+  const transport = run.transport === 'native' ? 'native' : 'tmux';
+  if (!runnerSupportsSessionContinuation(run.metrics.runner, transport)) {
+    return {
+      reason: 'session-resume-unsupported',
+      detail: `The runner cannot continue a saved ${transport === 'native' ? 'native' : 'terminal'} session; reviewing the retained delta in a fresh session.`,
+    };
+  }
+  return undefined;
 }
 
 /** Retained identity is required before a WARM workspace review can launch. */
@@ -249,13 +313,8 @@ export function configureWorkspaceContinuity(
     (id) => history.find((candidate) => candidate.id === id),
     context.session.reviewId,
   );
-  let fallbackReason: 'session-resume-unsupported' | 'session-unavailable' | undefined = source
-    .reviewWorkspace?.cleanedAt
-    ? 'session-unavailable'
-    : undefined;
-  if (!fallbackReason && !runnerSupportsSessionContinuation(run.metrics.runner, 'tmux'))
-    fallbackReason = 'session-resume-unsupported';
-  if (fallbackReason) {
+  const fallback = workspaceWarmFallbackReason(run, source);
+  if (fallback) {
     const currentHead = context.currentHeadSha ?? subject?.headSha;
     if (!currentHead) throw new Error('WARM review unavailable: missing current reviewed head');
     context.mode = 'cold';
@@ -270,17 +329,19 @@ export function configureWorkspaceContinuity(
       lastReviewedHeadSha: context.priorReviewedHeadSha,
       effort: reviewer.effort ?? null,
       fallback: {
-        reason: fallbackReason,
-        detail:
-          fallbackReason === 'session-resume-unsupported'
-            ? 'The runner cannot continue a saved terminal session; reviewing the retained delta in a fresh session.'
-            : 'The retained source was reclaimed; reviewing the retained delta in a fresh session.',
+        ...fallback,
         comparedRanges: [`${context.priorReviewedHeadSha}..${currentHead}`],
       },
     };
     return;
   }
-  if (!reviewer?.runnerSessionId)
+  if (
+    !reviewer?.runnerSessionId ||
+    (run.transport === 'native' &&
+      !retainedWorkspaceNativeSession(run, source, prior, (id) =>
+        history.find((candidate) => candidate.id === id),
+      ))
+  )
     throw new Error(
       'WARM review unavailable: retained session is missing, foreign or incompatible',
     );

@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { connect } from 'node:net';
 import { join } from 'node:path';
 
 import {
@@ -17,8 +16,6 @@ import {
 import { isNativeResultSchema } from '@farmslot/protocol/recipe/pipeline-visual-judgments';
 
 import type { NativeAttachmentChunkPayload } from './attachments.js';
-import { RUNNER_AUTH_REQUIRED_CODE } from './auth-error.js';
-import { NATIVE_HOST_VERSION_SKEW } from './host-unavailable.js';
 import {
   decodeAttachmentChunk,
   decodeAttachmentInputs,
@@ -41,8 +38,10 @@ import {
   NATIVE_WORKER_STEER,
   NATIVE_WORKER_TRANSFER,
   NATIVE_WORKER_UPLOAD_ATTACHMENT,
+  type NativeWorkerFilesystemPolicy,
   type NativeWorkerLaunch,
   type NativeWorkerResumeParams,
+  validateNativeWorkerFilesystemPolicy,
 } from './worker-launch.js';
 
 export interface HostIdentity {
@@ -141,6 +140,7 @@ export type HostRequest =
       generation: string;
       leaseId: string;
       launch: NativeWorkerLaunch;
+      previousFilesystemPolicy?: NativeWorkerFilesystemPolicy;
     }
   | {
       method: typeof NATIVE_WORKER_SEND | typeof NATIVE_WORKER_STEER;
@@ -274,6 +274,24 @@ function parseAllowedSessionEnvironment(value: unknown): Record<string, string> 
     parsed[key] = entry;
   }
   return Object.keys(parsed).length > 0 ? parsed : undefined;
+}
+
+function decodeWorkerTransferRequest(
+  target: { owner: string; id: string; generation: string; leaseId: string },
+  p: Record<string, unknown>,
+): HostRequest {
+  return {
+    method: NATIVE_WORKER_TRANSFER,
+    ...target,
+    launch: decodeNativeWorkerLaunch(p.launch),
+    ...(p.previousFilesystemPolicy !== undefined
+      ? {
+          previousFilesystemPolicy: validateNativeWorkerFilesystemPolicy(
+            p.previousFilesystemPolicy,
+          ),
+        }
+      : {}),
+  };
 }
 
 export function decodeRequest(value: unknown): HostRequest {
@@ -470,8 +488,7 @@ export function decodeRequest(value: unknown): HostRequest {
       generation: string(p, 'generation'),
       leaseId: string(p, 'leaseId'),
     };
-    if (method === NATIVE_WORKER_TRANSFER)
-      return { method, ...target, launch: decodeNativeWorkerLaunch(p.launch) };
+    if (method === NATIVE_WORKER_TRANSFER) return decodeWorkerTransferRequest(target, p);
     if (method === NATIVE_WORKER_SEND || method === NATIVE_WORKER_STEER) {
       const attachments = decodeAttachmentInputs(p.attachments);
       return {
@@ -558,46 +575,4 @@ export function decodeRequest(value: unknown): HostRequest {
   }
   throw new Error('Unknown native host method');
 }
-/** One attempt only. A lost reply never causes an implicit mutation retry. */
-export function requestHost<T>(host: HostIdentity, request: HostRequest): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const socket = connect(host.socket);
-    let received = '';
-    socket.setEncoding('utf8');
-    socket.setTimeout(request.method === NATIVE_WORKER_COMPACT ? 180_000 : 45_000, () =>
-      socket.destroy(new Error('Native host reply timed out; mutation outcome is unknown')),
-    );
-    socket.on('error', reject);
-    socket.on('connect', () => socket.end(`${JSON.stringify({ token: host.token, request })}\n`));
-    socket.on('data', (chunk: string) => {
-      received += chunk;
-      if (Buffer.byteLength(received) > 8 * 1024 * 1024)
-        socket.destroy(new Error('Native host reply exceeds limit'));
-    });
-    socket.on('end', () => {
-      try {
-        const result = object(JSON.parse(received));
-        if (typeof result.error === 'string')
-          throw Object.assign(
-            new Error(result.error),
-            result.errorCode === 'NOT_FOUND' ||
-              result.errorCode === 'ALREADY_CONSUMED' ||
-              result.errorCode === 'INVALID_PARAMS' ||
-              result.errorCode === 'NATIVE_SESSION_BUSY' ||
-              result.errorCode === NATIVE_HOST_VERSION_SKEW ||
-              result.errorCode === RUNNER_AUTH_REQUIRED_CODE
-              ? {
-                  code: result.errorCode,
-                  ...(typeof result.userAction === 'string'
-                    ? { userAction: result.userAction }
-                    : {}),
-                }
-              : {},
-          );
-        resolve(result.value as T);
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
-}
+export { requestHost } from './ipc-transport.js';

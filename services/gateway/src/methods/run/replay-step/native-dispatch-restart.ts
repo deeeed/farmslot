@@ -46,6 +46,7 @@ function primaryNativeDispatchBinding(
   const { existing, dispatchIdx, targetIdx, adoptedTaskSignal } = input;
   if (
     existing.transport !== 'native' ||
+    existing.reviewWorkspace ||
     dispatchIdx < 0 ||
     targetIdx !== dispatchIdx ||
     adoptedTaskSignal

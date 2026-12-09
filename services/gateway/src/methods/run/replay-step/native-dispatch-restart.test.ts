@@ -284,3 +284,33 @@ test('resolveNativeDispatchRestart checks host session identity, bounds timeout,
     );
   }
 });
+
+test('resolveNativeDispatchRestart never clears a static review workspace binding on dispatch replay', async () => {
+  const { run, dispatchIdx } = nativeRun({ closedAt: '2026-12-09T00:00:00Z' }, 'done', 'blocked');
+  run.reviewWorkspace = {
+    workspaceId: 'ws-1',
+    machine: 'local',
+    executionNodeId: 'local',
+    checkoutPath: '/owned/runs/ws-1/source',
+    taskPath: '/owned/runs/ws-1/task',
+    artifactPath: '/owned/runs/ws-1/task/artifacts',
+    retainedAt: '2026-12-09T00:00:00Z',
+  };
+  assert.equal(
+    shouldRestartNativeWorkerOnDispatchReplay({
+      existing: run,
+      dispatchIdx,
+      targetIdx: dispatchIdx,
+      adoptedTaskSignal: null,
+    }),
+    false,
+  );
+  const resolved = await resolveNativeDispatchRestart({
+    existing: run,
+    dispatchIdx,
+    targetIdx: dispatchIdx,
+    adoptedTaskSignal: null,
+    probeSession: async () => hostSession(),
+  });
+  assert.equal(resolved.restart, false);
+});

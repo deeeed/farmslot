@@ -131,8 +131,12 @@ mock.module('../core/exec.js', {
     },
   },
 });
-const { workspaceTerminalOperation, resolveWorkspaceTerminal, writeWorkspaceTerminalInput } =
-  await import('./workspace-terminal.js');
+const {
+  workspaceTerminalOperation,
+  resolveWorkspaceTerminal,
+  writeWorkspaceTerminalInput,
+  reviewWorkspaceShellSession,
+} = await import('./workspace-terminal.js');
 beforeEach(() => {
   runnerObserver = observer;
   pools = [];
@@ -390,4 +394,61 @@ test('review terminal refuses duplicate review authorities', async () => {
   await assert.rejects(resolveWorkspaceTerminal({ slotId: '', runId: run.id }), {
     code: 'REVIEW_WORKSPACE_NEEDS_CONFIGURATION',
   });
+});
+
+test('transferred review workspace fences terminal attach, input, and operations', async () => {
+  pools = [reviewPool];
+  const previousTransport = run.transport;
+  const previousTransferredTo = run.reviewWorkspace!.transferredTo;
+  run.transport = 'native';
+  run.reviewWorkspace!.transferredTo = { runId: 'successor-run', generation: 1 };
+  try {
+    await assert.rejects(
+      resolveWorkspaceTerminal({ slotId: '', runId: run.id }),
+      /transferred to run successor-run/,
+    );
+    let wrote = false;
+    await assert.rejects(
+      writeWorkspaceTerminalInput(run, 'ls\n', () => {
+        wrote = true;
+      }),
+      /no longer owned by this run/,
+    );
+    assert.equal(wrote, false);
+    await assert.rejects(
+      workspaceTerminalOperation(run, 'ensure'),
+      /transferred to run successor-run/,
+    );
+  } finally {
+    run.transport = previousTransport;
+    run.reviewWorkspace!.transferredTo = previousTransferredTo;
+  }
+});
+
+test('continued native review runs scope their shell session name to the run', () => {
+  const firstRun: Run = {
+    ...structuredClone(run),
+    id: 'run-first',
+    transport: 'native',
+    reviewWorkspace: { ...structuredClone(run.reviewWorkspace!), continuedFrom: undefined },
+  };
+  const secondRun: Run = {
+    ...structuredClone(run),
+    id: 'run-second',
+    transport: 'native',
+    reviewWorkspace: {
+      ...structuredClone(run.reviewWorkspace!),
+      continuedFrom: {
+        runId: 'run-first',
+        headSha: 'a'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        taskPath: '/owned/runs/ws/task',
+      },
+    },
+  };
+  const firstSession = reviewWorkspaceShellSession(firstRun);
+  const secondSession = reviewWorkspaceShellSession(secondRun);
+  assert.equal(firstSession, `review-shell-${run.reviewWorkspace!.workspaceId}`);
+  assert.notEqual(secondSession, firstSession);
+  assert.ok(secondSession.startsWith(`${firstSession}-`));
 });

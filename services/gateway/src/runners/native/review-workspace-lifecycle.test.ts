@@ -260,15 +260,15 @@ mock.module('./node.js', {
         assert(host);
         assert.equal(params.resumeSessionId, host.nativeSessionId);
         assert.equal(params.leaseId, host.workerLeaseId);
-        if (host.generation === params.generation) {
-          assert.equal(host.processStopped, true);
-          host = {
-            ...host,
-            generation: 'resumed-generation',
-            state: 'idle',
-            processStopped: false,
-          };
-        } else assert.equal(host.generation, 'resumed-generation');
+        if (host.generation !== params.generation)
+          throw new Error('Native worker generation or task lease changed');
+        assert.equal(host.processStopped, true);
+        host = {
+          ...host,
+          generation: 'resumed-generation',
+          state: 'idle',
+          processStopped: false,
+        };
         result = { session: structuredClone(host) };
       } else if (method === NATIVE_WORKER_READ || method === Methods.NATIVE_SESSION_READ) {
         assert(host);
@@ -773,9 +773,9 @@ test('stopped native continuation resumes its exact saved conversation through t
     assertCurrent: () => {},
   });
   const resumes = calls.filter((call) => call.method === NATIVE_WORKER_RESUME);
-  assert.equal(resumes.length, 2);
-  assert.deepEqual(resumes[0].params, resumes[1].params);
+  assert.equal(resumes.length, 1);
   assert.equal(resumes[0].params.resumeSessionId, 'saved-conversation');
+  assert.ok(calls.some((call) => call.method === NATIVE_WORKER_READ));
   assert.equal(run.agentContexts![0].nativeSession!.sessionId, original.sessionId);
   assert.equal(run.agentContexts![0].nativeSession!.leaseId, original.leaseId);
   assert.equal(run.agentContexts![0].nativeSession!.generation, 'resumed-generation');

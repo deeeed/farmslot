@@ -549,6 +549,63 @@ test('slotless rereview repairs retained lineage and starts directly without dis
   );
 });
 
+test('slotless native rereview hands off WARM when the prior native reviewer is stopped', async () => {
+  workspaceIntakeRuns.length = 0;
+  creationOptions.length = 0;
+  const workspace = workspacePrior();
+  const nativeParent: Run = {
+    ...workspace,
+    transport: 'native',
+    reviewWorkspace: {
+      ...workspace.reviewWorkspace!,
+      retainedAt: '2026-11-06T01:05:00Z',
+      executionStoppedAt: '2026-11-06T01:05:01Z',
+    },
+    agentContexts: [
+      {
+        ...workspace.agentContexts![0],
+        nativeSession: {
+          sessionId: '10000000-0000-4000-8000-000000000001',
+          leaseId: '20000000-0000-4000-8000-000000000001',
+          commandId: '30000000-0000-4000-8000-000000000001',
+          generation: 'gen-1',
+          executionNodeId: 'review-node',
+          ownerPrincipalId: 'review-owner',
+          safetyTier: 'sandboxed',
+          effort: 'high',
+          closedAt: '2026-11-06T01:05:01Z',
+        },
+      },
+    ],
+  };
+  runs.set(prior.id, nativeParent);
+  const result = await runRereviewLatestHead({ runId: prior.id });
+  assert.equal(result.mode, 'warm-handoff');
+  assert.equal(workspaceIntakeRuns.length, 0);
+  const child = runs.get(result.runId!)!;
+  assert.equal(child.slotId, null);
+  assert.equal(child.transport, 'native');
+  assert.equal(child.reviewMode, 'warm');
+  assert.equal(creationOptions[0]?.workflowExecution?.transport, 'native');
+});
+
+test('slotless native rereview refuses when the prior native session is unclosed or missing', async () => {
+  const workspace = workspacePrior();
+  runs.set(prior.id, {
+    ...workspace,
+    transport: 'native',
+    reviewWorkspace: {
+      ...workspace.reviewWorkspace!,
+      retainedAt: '2026-11-06T01:05:00Z',
+      executionStoppedAt: '2026-11-06T01:05:01Z',
+    },
+  });
+  await assert.rejects(
+    runRereviewLatestHead({ runId: prior.id }),
+    /no verified retained workspace reviewer/,
+  );
+});
+
 test('concurrent workspace re-review clicks create one unpublished child', async () => {
   runs.set(prior.id, workspacePrior());
   holdMetadata = true;

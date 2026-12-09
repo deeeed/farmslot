@@ -85,6 +85,7 @@ import {
   workspaceReviewDispatchEffort,
 } from './continuity.js';
 import { holdWorkspaceReview, waitingAtReviewGate } from './gate.js';
+import { resolveWorkspaceDispatchRound } from './native-continuity.js';
 import { createReviewWorkspaceProgressPublisher } from './progress.js';
 import { ensureReviewWorkspaceSupport } from './support.js';
 import {
@@ -212,7 +213,7 @@ export async function recordWorkspaceReviewCompletion(
   await recordReviewRoundVerdict(
     runId,
     monitoredWorkspaceReviewRoundId(current, generation),
-    undefined,
+    current.agentContexts?.find((context) => context.id === 'review'),
     () => {
       const run = currentWorkspaceRun(runId, generation);
       reviewResult = bindWorkspaceReviewResult(run, reviewResult);
@@ -1045,13 +1046,13 @@ async function executeOwnedReviewWorkspaceStep(
       const started =
         run.steps.find((entry) => entry.name === PipelineSteps.DISPATCH)?.startedAt ??
         new Date().toISOString();
-      const roundId = workspaceReviewRoundId(run, generation);
+      const { roundGen, roundId } = resolveWorkspaceDispatchRound(run, generation);
       await admitReviewRound(runId, roundId);
-      if (getRun(runId)?.engineState?.workspaceReviewDispatchGeneration !== generation) {
+      if (getRun(runId)?.engineState?.workspaceReviewDispatchGeneration !== roundGen) {
         const admitted = currentWorkspaceRun(runId, generation);
         await persistRunNow(
           updateRun(runId, {
-            engineState: { ...admitted.engineState, workspaceReviewDispatchGeneration: generation },
+            engineState: { ...admitted.engineState, workspaceReviewDispatchGeneration: roundGen },
           }),
           'workspace review round',
         );
@@ -1088,10 +1089,9 @@ async function executeOwnedReviewWorkspaceStep(
         domain: run.domain,
         prompt: task.prompt,
         compaction: task.compaction,
+        interdiff: task.interdiff,
         deadline: Date.parse(started) + config.totalTimeoutMs,
-        assertCurrent: async () => {
-          await admittedRun(runId, generation);
-        },
+        assertCurrent: async () => void (await admittedRun(runId, generation)),
       }).catch(settleFailedLaunch);
       return {
         outputs: {

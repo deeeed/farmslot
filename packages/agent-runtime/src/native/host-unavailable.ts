@@ -9,6 +9,8 @@ export const NATIVE_HOST_UNAVAILABLE = 'NATIVE_HOST_UNAVAILABLE';
 export const NATIVE_SOURCE_UNAVAILABLE = 'NATIVE_SOURCE_UNAVAILABLE';
 /** Admission refused while the loaded host runtime cannot safely serve the new node. */
 export const NATIVE_HOST_VERSION_SKEW = 'NATIVE_HOST_VERSION_SKEW';
+/** The host socket timed out after sending a mutation; whether it committed is unknown. */
+export const NATIVE_HOST_REPLY_UNKNOWN = 'NATIVE_HOST_REPLY_UNKNOWN';
 
 /** A live start that never produced a ready host within its ceiling. */
 export function nativeHostUnavailableError(logPath: string): Error {
@@ -42,6 +44,11 @@ export function isNativeHostNotReadyError(error: unknown): boolean {
   return code === NATIVE_HOST_UNAVAILABLE || code === NATIVE_SOURCE_UNAVAILABLE;
 }
 
+/** A host reply timed out after the mutation was written; reconcile before retrying or falling back. */
+export function isNativeHostReplyUnknownError(error: unknown): boolean {
+  return codeOf(error) === NATIVE_HOST_REPLY_UNKNOWN;
+}
+
 /**
  * The code a native route must rethrow instead of flattening, or undefined for an
  * error that carries neither. Every adapter between a client and its caller has to
@@ -54,10 +61,12 @@ export function preservedNativeHostCode(
   | typeof NATIVE_HOST_UNAVAILABLE
   | typeof NATIVE_SOURCE_UNAVAILABLE
   | typeof NATIVE_HOST_VERSION_SKEW
+  | typeof NATIVE_HOST_REPLY_UNKNOWN
   | undefined {
   const code = codeOf(error);
   if (code === NATIVE_HOST_UNAVAILABLE) return NATIVE_HOST_UNAVAILABLE;
   if (code === NATIVE_SOURCE_UNAVAILABLE) return NATIVE_SOURCE_UNAVAILABLE;
   if (code === NATIVE_HOST_VERSION_SKEW) return NATIVE_HOST_VERSION_SKEW;
+  if (code === NATIVE_HOST_REPLY_UNKNOWN) return NATIVE_HOST_REPLY_UNKNOWN;
   return undefined;
 }

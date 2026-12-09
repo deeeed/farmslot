@@ -1,0 +1,1 @@
+- Add optional `abandonedNativeStates` metadata on `ReviewWorkspaceBinding` so stopped native worker state directories from fallback predecessors remain discoverable for workspace expiry cleanup even if an earlier transferred run record is deleted.

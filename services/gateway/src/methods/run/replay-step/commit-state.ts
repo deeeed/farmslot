@@ -72,15 +72,24 @@ function applyReviewWorkspaceReplayOutputs(
     updateRun(runId, {
       reviewWorkspace: { ...existing.reviewWorkspace, executionStoppedAt: undefined },
     });
+    const priorRetained = existing.steps.find((step) => step.name === PS.DISPATCH)?.outputs
+      ?.retainedReviewResume;
     const dispatch = getRun(runId)?.steps.find((step) => step.name === PS.DISPATCH);
+    const reviewContext = existing.agentContexts?.find((entry) => entry.id === 'review');
+    const unfinishedNativeLaunch =
+      existing.transport === 'native' &&
+      (!reviewContext?.nativeSession ||
+        (!reviewContext.nativeSession.acceptedAt && !reviewContext.nativeSession.closedAt));
     updateRunStep(runId, PS.DISPATCH, {
       outputs: {
         ...dispatch?.outputs,
-        retainedReviewResume: {
-          commandId: randomUUID(),
-          requestedAt: new Date().toISOString(),
-          reason: existing.error ?? 'Operator requested continuation of this retained review.',
-        },
+        retainedReviewResume: unfinishedNativeLaunch
+          ? priorRetained
+          : {
+              commandId: randomUUID(),
+              requestedAt: new Date().toISOString(),
+              reason: existing.error ?? 'Operator requested continuation of this retained review.',
+            },
       },
     });
     const monitor = getRun(runId)?.steps.find((step) => step.name === PS.MONITOR);
