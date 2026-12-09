@@ -125,30 +125,26 @@ export function RecipeRunControls({
     outputRef.current = output;
   }, [output]);
 
-  useEffect(
-    () => () => {
-      runningGuardRef.current = false;
-      unsubscribersRef.current.forEach((unsubscribe) => unsubscribe());
-      unsubscribersRef.current = [];
-    },
-    [],
-  );
-
   const appendLines = useCallback((lines: string[]) => {
     setOutput((current) =>
       current ? { ...current, lines: appendLimitedLines(current.lines, lines) } : current,
     );
   }, []);
-  const outputBatcher = useTextChunkBatcher(
-    (chunk) => appendLines(outputLinesFromChunk(chunk)),
-    50,
-  );
+  const outputBatcher = useTextChunkBatcher((c) => appendLines(outputLinesFromChunk(c)), 50);
 
   const clearSubscriptions = useCallback(() => {
     outputBatcher.clear();
     unsubscribersRef.current.forEach((unsubscribe) => unsubscribe());
     unsubscribersRef.current = [];
   }, [outputBatcher]);
+
+  useEffect(
+    () => () => {
+      runningGuardRef.current = false;
+      clearSubscriptions();
+    },
+    [clearSubscriptions],
+  );
 
   const subscribeToOutput = useCallback(
     (requestIdRef: { current: string }) => {

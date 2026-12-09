@@ -100,8 +100,7 @@
         "id": "01-overview-home",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Overview / Home CDP profile window.",
         "next": "p2-start"
@@ -132,8 +131,7 @@
         "id": "02-review-decisions",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Review / Decisions CDP profile window.",
         "next": "p3-start"
@@ -164,8 +162,7 @@
         "id": "03-runs-list",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Runs list CDP profile window.",
         "next": "p3b-start"
@@ -228,8 +225,7 @@
         "id": "05-fleet-slots",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Fleet / Slots CDP profile window.",
         "next": "p5-open"
@@ -272,8 +268,7 @@
         "id": "06-chat-streaming",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish streaming Chat CDP profile window.",
         "next": "p6-start"

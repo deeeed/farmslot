@@ -148,6 +148,7 @@ export function parseNodeLinkTerminalWrite(value: unknown): {
   command: NodeLinkCommand;
   data: string;
   seq?: TerminalInputSequence;
+  paneId?: string;
 } {
   if (
     !value ||
@@ -173,7 +174,19 @@ export function parseNodeLinkTerminalWrite(value: unknown): {
       );
     }
   }
-  return { command: value.command, data: value.data, ...(seq ? { seq } : {}) };
+  let paneId: string | undefined;
+  if ('paneId' in value && value.paneId !== undefined) {
+    if (typeof value.paneId !== 'string' || !/^%\d+$/u.test(value.paneId)) {
+      throw new NodeLinkFailure('INVALID_PARAMS', 'Terminal write paneId must be a tmux %N pane.');
+    }
+    paneId = value.paneId;
+  }
+  return {
+    command: value.command,
+    data: value.data,
+    ...(seq ? { seq } : {}),
+    ...(paneId ? { paneId } : {}),
+  };
 }
 
 export function parseNodeLinkProcess(value: unknown): NodeLinkProcessInput {

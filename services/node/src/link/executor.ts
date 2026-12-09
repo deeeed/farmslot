@@ -255,12 +255,13 @@ export class NodeLinkExecutor {
   resizeTerminal(command: NodeLinkCommand, size: NodeLinkTerminalSize): void {
     this.activeTerminal(command).resize(size);
   }
-  writeTerminal(
+  async writeTerminal(
     command: NodeLinkCommand,
     data: string,
     seq?: TerminalInputSequence,
-  ): { typed: boolean } {
-    return { typed: this.activeTerminal(command).write(data, seq) };
+    paneId?: string,
+  ): Promise<{ typed: boolean }> {
+    return { typed: await this.activeTerminal(command).write(data, seq, paneId) };
   }
 
   /** Refuse static parent/final symlinks as well as lexical escapes before reusing file adapters. */

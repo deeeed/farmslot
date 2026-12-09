@@ -75,6 +75,7 @@ export interface RpcTelemetryEntry {
 export interface RpcTelemetrySummary {
   status: PerformanceSourceStatus;
   frameCount: number;
+  listResponseCount: number;
   totalBytes: number;
   maxResponseBytes: number;
   maxListResponseBytes: number;

@@ -54,6 +54,7 @@ function createLinkedPtyWriter(
   node: NonNullable<ReturnType<typeof getNode>>,
   getCommand: () => NodeLinkCommand | undefined,
   assertCurrent: () => Promise<void>,
+  expectedPaneId?: string,
 ): NonNullable<LinkedPty['writeSequenced']> {
   let directWriteUnsupported = node.nodeLink?.terminalWrite !== 1;
   return async (data, seq, onDispatched) => {
@@ -65,7 +66,12 @@ function createLinkedPtyWriter(
       await sendNodeRequest(
         node,
         'node.link.terminal.write',
-        { command, data, ...(seq ? { seq } : {}) },
+        {
+          command,
+          data,
+          ...(seq ? { seq } : {}),
+          ...(expectedPaneId ? { paneId: expectedPaneId } : {}),
+        },
         {
           requireSameConnection: true,
           timeout: 5000,
@@ -220,7 +226,12 @@ export async function openLinkedPty(options: LinkedPtyOptions): Promise<LinkedPt
   } finally {
     clearTimeout(timer);
   }
-  const writeSequenced = createLinkedPtyWriter(node, () => command, assertCurrent);
+  const expectedPaneId =
+    options.workerPaneId ??
+    (options.selectTarget && /^%\d+$/u.test(options.selectTarget)
+      ? options.selectTarget
+      : undefined);
+  const writeSequenced = createLinkedPtyWriter(node, () => command, assertCurrent, expectedPaneId);
   return {
     pid: 0,
     write: () => {

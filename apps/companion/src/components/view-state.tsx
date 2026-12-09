@@ -136,17 +136,18 @@ export function ViewStateProvider({ children }: PropsWithChildren) {
     [router, navigation],
   );
   useLayoutEffect(() => {
-    if (lastNotifiedSource.current === source) return;
-    lastNotifiedSource.current = source;
+    // Reconcile inbound route params with the global filter store BEFORE notifying listeners,
+    // so a previously bound filter listener cannot overwrite active store filters with empty params.
+    if (focused) {
+      stopFilters.current?.();
+      const globalSync = pendingInboundGlobal.current ? 'inbound' : 'focus';
+      pendingInboundGlobal.current = false;
+      stopFilters.current = bindViewStateFilters(state, { globalSync });
+    }
+    if (lastNotifiedSource.current === current.current.source) return;
+    lastNotifiedSource.current = current.current.source;
     for (const listener of listeners.current) listener();
-  }, [source]);
-  useLayoutEffect(() => {
-    if (!focused) return;
-    stopFilters.current?.();
-    const globalSync = pendingInboundGlobal.current ? 'inbound' : 'focus';
-    pendingInboundGlobal.current = false;
-    stopFilters.current = bindViewStateFilters(state, { globalSync });
-  }, [focused, state, incomingGlobalKey]);
+  }, [focused, state, incomingGlobalKey, source]);
   useEffect(() => () => stopFilters.current?.(), []);
   return <ViewState.Provider value={state}>{children}</ViewState.Provider>;
 }

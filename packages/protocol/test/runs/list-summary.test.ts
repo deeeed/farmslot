@@ -5,6 +5,7 @@ import {
   applyConversationDeltaEvents,
   conversationJsonBytes,
 } from '../../src/client-cache/native-conversation-events.js';
+import { RunListCollection } from '../../src/client-cache/run-list-versions.js';
 import {
   decisionListSummaryItem,
   extractRunArtifactManifest,
@@ -53,34 +54,84 @@ function makeRichRun(index = 0): Run {
         screenshots: [],
         labels: ['perf'],
       },
-    } as unknown as Run['dispatchRequest'],
+    },
     acceptanceExecutionContract: {
-      version: 1,
-      criteria: [{ id: 'ac-1', text: prose }],
-    } as unknown as Run['acceptanceExecutionContract'],
+      schemaVersion: 1,
+      runId: id,
+      revision: 1,
+      registrationRevision: 1,
+      baseContractHash: 'a'.repeat(64),
+      proofModes: [
+        {
+          id: 'ac-1',
+          text: prose,
+          source: 'task',
+          proofMode: 'state',
+        },
+      ],
+      inheritedCriterionIds: [],
+    },
     acceptanceRegistration: {
-      version: 1,
-      original: [{ id: 'ac-1', text: prose }],
-      appends: [],
-    } as unknown as Run['acceptanceRegistration'],
-    sourcePlan: {
-      resolvedAt: now,
-      sources: [{ id: 's1', ref: 'main', sha: 'a'.repeat(40), notes: prose }],
-    } as unknown as Run['sourcePlan'],
-    taskDebrief: {
-      summary: prose,
-      artifactPath: 'artifacts/debrief.md',
-      capturedAt: now,
-    } as unknown as Run['taskDebrief'],
-    liveRecipeContext: {
-      recipeJson: prose,
-      workerLearnings: prose,
-      artifactManifest: [{ path: 'evidence/live.png', purpose: 'screenshot', sizeBytes: 1000 }],
-    } as unknown as Run['liveRecipeContext'],
+      schemaVersion: 1,
+      runId: id,
+      revision: 1,
+      intake: {
+        kind: 'pr',
+        repo: 'example/farmslot',
+        prNumber: 500 + index,
+        headSha: 'a'.repeat(40),
+      },
+      original: [{ id: 'ac-1', text: prose, source: 'task' }],
+      derived: [],
+      units: [],
+    },
     artifactBundle: {
+      storeId: 'store-1',
       bundleDigest: 'sha256:abc',
-      capturedAt: now,
-    } as unknown as Run['artifactBundle'],
+      taskKey: `task-${index}`,
+      manifestDigest: 'sha256:def',
+    },
+    sourcePlan: {
+      state: 'planned',
+      lock: {
+        schemaVersion: 1,
+        context: { project: 'demo-project', runId: id },
+        generation: 1,
+        declarationRevision: 1,
+        pinRevision: 0,
+        resolvedAt: now,
+        entries: [],
+        packBindings: {},
+        digest: 'sha256:lock',
+      },
+      workerLock: {
+        schemaVersion: 1,
+        context: { project: 'demo-project', runId: id },
+        generation: 1,
+        declarationRevision: 1,
+        pinRevision: 0,
+        resolvedAt: now,
+        entries: [],
+        packBindings: {},
+        digest: 'sha256:worker-lock',
+      },
+      bindings: [],
+    },
+    liveRecipeContext: {
+      source: 'recipe-run-artifacts',
+      recipeRunId: `recipe-${index}`,
+      artifactRoot: '/tmp/artifacts',
+      artifactManifest: [
+        { path: 'evidence/before-home.png', purpose: 'screenshot', sizeBytes: 3000 },
+        { path: 'evidence/after-home.png', purpose: 'screenshot', sizeBytes: 3200 },
+      ],
+      recipeJson: JSON.stringify({ name: 'demo', notes: prose }),
+      recipeQualityArtifact: null,
+      qualityReport: null,
+      workerLearnings: prose,
+      isStale: false,
+      selectionReason: 'latest-run',
+    },
     ticketData: {
       source: 'github',
       title: 'Perf issue',
@@ -151,7 +202,7 @@ function makeRichRun(index = 0): Run {
         resolvedAction: 'approve',
         actions: [{ id: 'approve', label: 'Approve', style: 'primary', description: prose }],
         payload: {
-          kind: 'ready',
+          kind: 'review_gate',
           branch: 'feat/perf',
           prNumber: 500,
           repo: 'example/farmslot',
@@ -165,10 +216,10 @@ function makeRichRun(index = 0): Run {
               unresolvedCount: 0,
               runner: 'codex',
               model: 'gpt-5',
-              issues: [{ file: 'a.ts', description: prose }],
+              issues: [{ severity: 'minor', file: 'a.ts', description: prose }],
             },
           ],
-        } as unknown as Run['decisions'][number]['payload'],
+        },
       },
       {
         id: 'dec-open',
@@ -192,15 +243,14 @@ function makeRichRun(index = 0): Run {
               unresolvedCount: 0,
               runner: 'codex',
               model: 'gpt-5',
-              issues: [{ file: 'b.ts', description: prose }],
+              issues: [{ severity: 'minor', file: 'b.ts', description: prose }],
             },
           ],
-        } as unknown as Run['decisions'][number]['payload'],
+        },
       },
-    ] as Run['decisions'],
+    ],
     engineState: {
-      generation: 2,
-      validationPlan: { summary: prose },
+      openReviewFindings: [{ severity: 'minor', file: 'c.ts', description: prose }],
       publishGate: {
         packageHash: 'pkg-1',
         reviews: [
@@ -213,12 +263,12 @@ function makeRichRun(index = 0): Run {
             source: 'dispatch',
             runner: 'codex',
             model: 'gpt-5',
-            issues: [{ file: 'c.ts', description: prose }],
+            issues: [{ severity: 'minor', file: 'c.ts', description: prose }],
             artifactPaths: ['artifacts/review.md'],
           },
         ],
       },
-    } as unknown as Run['engineState'],
+    } as Run['engineState'],
     output: {
       workerFinished: true,
       capturedAt: now,
@@ -293,11 +343,10 @@ test('decisionListSummaryItem strips heavy payloads and checkSnapshot while keep
       branch: 'feat/perf',
       prNumber: 123,
       repo: 'example/farmslot',
-      diffStat: { files: 2, additions: 10, deletions: 4 },
-      prPackage: { title: 'PR', body: 'y'.repeat(8000) },
+      diffStat: { filesChanged: 2, insertions: 10, deletions: 4, summary: '2 files' },
+      prPackage: { title: 'PR', body: 'y'.repeat(8000), reviewSummary: 'ok', qaChecklist: [] },
       workerReport: 'z'.repeat(8000),
-      gateSummary: { headline: 'Ready', narrative: 'w'.repeat(4000) },
-    } as unknown as PendingDecision['payload'],
+    },
   };
 
   const fullBytes = Buffer.byteLength(JSON.stringify(heavy));
@@ -364,4 +413,73 @@ test('mergeToolOutputDelta keeps exact retainedBytes on both append and tail-tru
 
   const exactBytes = state.events.reduce((sum, ev) => sum + conversationJsonBytes(ev), 0);
   assert.equal(state.retainedBytes, exactBytes);
+});
+
+test('RunListCollection refetches on full->summary upgrade and bypasses mismatched explicit view', async () => {
+  const fullRun = runListRow(makeRichRun(1));
+  const summaryRun = runListSummaryRow(makeRichRun(1));
+  const requests: Array<Record<string, unknown>> = [];
+  const collection = new RunListCollection({
+    maxBodyBytes: 2 * 1024 * 1024,
+    rowView: 'summary',
+    async persist() {},
+    async request(params) {
+      requests.push({ ...params });
+      if (params.versions) {
+        return {
+          data: {
+            runs: [],
+            totalCount: 1,
+            versions: [{ id: fullRun.id, version: 'v1' }],
+          },
+        };
+      }
+      return {
+        data: {
+          runs: [summaryRun],
+          totalCount: 1,
+          versions: [{ id: summaryRun.id, version: 'v1' }],
+        },
+      };
+    },
+  });
+
+  // Hydrate a legacy pre-upgrade full row with the same version 'v1'
+  collection.hydrate({
+    entry: {
+      id: 'run.list:{"versions":true}',
+      data: { totalCount: 1 },
+      observedAt: 1,
+      accessedAt: 1,
+      bytes: 1000,
+    },
+    rows: [
+      {
+        id: fullRun.id,
+        version: 'v1',
+        projection: {
+          id: fullRun.id,
+          project: fullRun.project,
+          flowType: fullRun.flowType,
+          status: fullRun.status,
+          createdAt: fullRun.createdAt,
+          updatedAt: fullRun.updatedAt,
+          ticketOrPr: fullRun.ticketOrPr,
+          summary: fullRun.summary,
+          tags: [],
+        },
+        body: fullRun,
+        bytes: 1000,
+      },
+    ],
+  });
+
+  await collection.refresh({});
+  // Must have re-fetched ids with view='summary' despite unchanged version 'v1'
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], { ids: [fullRun.id], view: 'summary' });
+  // Cached summary collection serves summary/default views, but returns undefined for explicit view='full'
+  assert.ok(collection.view({}));
+  assert.ok(collection.view({ view: 'summary' }));
+  assert.equal(collection.view({ view: 'full' }), undefined);
 });

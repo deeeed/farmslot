@@ -73,9 +73,10 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
       );
     }, []);
     const writeBatcher = useTextChunkBatcher((chunk) => sendMessage('write', chunk), 12, true);
+    const flushWrites = useCallback(() => writeBatcher.flush(), [writeBatcher]);
     const { requestInspection, resolveInspection } = useTerminalInspections(
       sendMessage,
-      writeBatcher.flush,
+      flushWrites,
     );
 
     const flushPendingMessages = useCallback(() => {

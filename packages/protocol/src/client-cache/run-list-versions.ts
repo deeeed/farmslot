@@ -21,6 +21,7 @@ export const RUN_LIST_COLLECTION_ID = resourceQuery(Methods.RUN_LIST, { versions
 /** The owner's own data; the rows hold the version index, projections and bodies. */
 export interface RunListCollectionData {
   totalCount: number;
+  rowView?: RunListViewMode;
   summaryMeta?: RunListResult['summaryMeta'];
   familySummaries?: RunListResult['familySummaries'];
   projectAnalytics?: RunListResult['projectAnalytics'];
@@ -43,6 +44,7 @@ export interface RunListCollectionOptions {
 
 interface HeldRow {
   version: string;
+  rowView: RunListViewMode;
   projection: RunListProjection;
   body?: RunListRow;
   projectionBytes: number;
@@ -119,12 +121,13 @@ export class RunListCollection {
     return this.data !== undefined;
   }
 
-  /** Every id the last version reply listed has its body at the listed version. */
+  /** Every id the last version reply listed has its body at the listed version and view. */
   get complete(): boolean {
     if (!this.listed) return false;
+    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
     for (const [id, version] of this.listed) {
       const row = this.rows.get(id);
-      if (!row?.body || row.version !== version) return false;
+      if (!row?.body || row.version !== version || row.rowView !== desiredView) return false;
     }
     return true;
   }
@@ -172,8 +175,10 @@ export class RunListCollection {
     }
     this.order = versions.map(({ id }) => id);
     this.listed = listed;
+    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
     this.data = {
       totalCount: result.totalCount,
+      rowView: desiredView,
       ...(result.summaryMeta ? { summaryMeta: result.summaryMeta } : {}),
       ...(result.familySummaries ? { familySummaries: result.familySummaries } : {}),
       ...(result.projectAnalytics ? { projectAnalytics: result.projectAnalytics } : {}),
@@ -183,7 +188,7 @@ export class RunListCollection {
     let ask = versions
       .filter(({ id, version }) => {
         const row = this.rows.get(id);
-        return !row?.body || row.version !== version;
+        return !row?.body || row.version !== version || row.rowView !== desiredView;
       })
       .map(({ id }) => id);
     let missing: string[] = [];
@@ -226,6 +231,7 @@ export class RunListCollection {
     const projection = runListProjection(run);
     this.rows.set(run.id, {
       version,
+      rowView: this.options.rowView ?? 'full',
       projection,
       body: run,
       projectionBytes: jsonBytes(projection),
@@ -296,11 +302,13 @@ export class RunListCollection {
       ...(this.data.projectAnalytics ? { includeProjectAnalytics: true } : {}),
     };
     this.observedAt = stored.entry.observedAt;
+    const storedView: RunListViewMode = this.data.rowView ?? 'full';
     for (const row of stored.rows) {
       const projection = row.projection as RunListProjection;
       const projectionBytes = jsonBytes(projection);
       this.rows.set(row.id, {
         version: row.version,
+        rowView: storedView,
         projection,
         ...(row.body === undefined ? {} : { body: row.body as Run }),
         projectionBytes,
@@ -312,9 +320,29 @@ export class RunListCollection {
     return true;
   }
 
+  private collectRunsForView(
+    ids: ReadonlyArray<{ id: string }>,
+    requestedView: RunListViewMode,
+    explicitSummary: boolean,
+  ): RunListRow[] | undefined {
+    const runs: RunListRow[] = [];
+    for (const { id } of ids) {
+      const row = this.rows.get(id);
+      if (!row?.body) continue;
+      if (requestedView === 'full' && row.rowView !== 'full') return undefined;
+      if (explicitSummary && row.rowView !== 'summary') return undefined;
+      runs.push(row.body);
+    }
+    return runs;
+  }
+
   /** A run.list view: rows and totals from projections; undefined when it needs its own read. */
   view(params: RunListParams): RunListResult | undefined {
     if (!this.data) return undefined;
+    const requestedView: RunListViewMode = params.view ?? this.options.rowView ?? 'full';
+    const heldView: RunListViewMode = this.data.rowView ?? 'full';
+    if (requestedView === 'full' && heldView !== 'full') return undefined;
+    if (params.view === 'summary' && heldView !== 'summary') return undefined;
     const key = canonicalResourceJson(params);
     const held = this.views.get(key);
     if (held) return held;
@@ -323,10 +351,8 @@ export class RunListCollection {
       return row ? [row.projection] : [];
     });
     const page = runListPage(projections, params);
-    const runs = page.runs.flatMap(({ id }) => {
-      const body = this.rows.get(id)?.body;
-      return body ? [body] : [];
-    });
+    const runs = this.collectRunsForView(page.runs, requestedView, params.view === 'summary');
+    if (!runs) return undefined;
     if (!params.includeFamilySummaries && !params.includeProjectAnalytics)
       return this.rememberView(key, { runs, totalCount: page.totalCount });
     // Summaries read payload values the list trim drops, so only the gateway computes them.

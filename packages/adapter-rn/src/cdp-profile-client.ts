@@ -338,7 +338,6 @@ export async function startMetroCdpCapture(options: {
     targetId: options.targetId,
     appIdHint: options.appIdHint,
   });
-  const socket = await openCdpSocket(target.webSocketDebuggerUrl!, origin);
   const outDir = path.join(options.artifactsDir, 'cdp-profile');
   await mkdir(outDir, { recursive: true });
   const safeId = options.id.replace(/[^a-zA-Z0-9._-]/gu, '_');
@@ -346,6 +345,7 @@ export async function startMetroCdpCapture(options: {
   const cpuProfilePath = path.join(outDir, `${safeId}.cpuprofile`);
   const captureKey = `${safeId}-${Date.now()}`;
 
+  const socket = await openCdpSocket(target.webSocketDebuggerUrl!, origin);
   const retainedTraceEvents: TraceEvent[] = [];
   let traceWriter: GzipTraceWriter | undefined;
   let dataLossOccurred = false;
@@ -362,7 +362,7 @@ export async function startMetroCdpCapture(options: {
       // Ignore unrequested React DEV UserTiming/TimeStamp spam so it cannot crowd out
       // requested Hermes CPU ProfileChunk and native frame events.
       if (!isRequestedTraceEvent(event)) continue;
-      traceWriter.writeEvent(event);
+      if (!traceWriter.writeEvent(event)) continue;
       if (event.name && RETAINED_TRACE_NAMES.has(event.name)) retainedTraceEvents.push(event);
     }
   });
@@ -371,9 +371,26 @@ export async function startMetroCdpCapture(options: {
     completeResolve?.();
   });
 
-  await startRuntimeObserver(socket, captureKey, loopIntervalMs);
-  const started = await startTracingOrFallback(socket, options.platform, samplingIntervalUs);
-  if (started.traceMode === 'tracing') traceWriter = createBoundedGzipTraceWriter(tracePath);
+  let observerInstalled = false;
+  let started: Awaited<ReturnType<typeof startTracingOrFallback>>;
+  try {
+    await startRuntimeObserver(socket, captureKey, loopIntervalMs);
+    observerInstalled = true;
+    started = await startTracingOrFallback(socket, options.platform, samplingIntervalUs);
+    if (started.traceMode === 'tracing') traceWriter = createBoundedGzipTraceWriter(tracePath);
+  } catch (error) {
+    if (observerInstalled) {
+      await stopRuntimeObserver(socket, captureKey).catch((cleanupError) => {
+        console.warn(
+          `[cdp-profile] startup cleanup stopRuntimeObserver failed: ${String(cleanupError)}`,
+        );
+      });
+    }
+    offData();
+    offComplete();
+    socket.close();
+    throw error;
+  }
 
   let finished = false;
   return {

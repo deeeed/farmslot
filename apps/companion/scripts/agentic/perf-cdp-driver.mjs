@@ -2,9 +2,11 @@
 // Helper driver for `perf-cdp-profile.recipe.json`.
 // Opens Companion screens via platform deep links (iOS simctl or Android adb) and triggers
 // realistic background chat streaming and terminal output bursts against an isolated sandbox
-// gateway (`native-stream-stack.mts`). Never mutates app JS store state directly.
+// gateway (`native-stream-stack.mts`). Never mutates app JS store state directly, and fails
+// closed whenever a required fixture target or workload cannot be verified.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 
 const [command, arg] = process.argv.slice(2);
 const platform = (process.env.PLATFORM ?? 'ios').toLowerCase();
@@ -53,20 +55,44 @@ function writeState(next) {
   writeFileSync(stateFile, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
 }
 
-async function controlPost(route) {
-  if (!controlUrl) return null;
-  const res = await fetch(`${controlUrl.replace(/\/$/, '')}${route}`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Control POST ${route} failed: HTTP ${res.status}`);
+async function controlFetch(route, method = 'GET', signal) {
+  if (!controlUrl) throw new Error('Set NATIVE_STREAM_CONTROL to the sandbox control URL.');
+  const res = await fetch(`${controlUrl.replace(/\/$/, '')}${route}`, { method, signal });
+  if (!res.ok) throw new Error(`Control ${method} ${route} failed: HTTP ${res.status}`);
   return res.json();
+}
+
+function sandboxTmuxArgs(tmuxDir, tmuxSocket, extraArgs) {
+  const args = ['-f', path.join(tmuxDir, 'tmux.conf')];
+  if (tmuxSocket) args.push('-S', tmuxSocket);
+  return [...args, ...extraArgs];
+}
+
+function sandboxTmuxEnv(tmuxDir) {
+  // Always strip inherited TMUX so launching from inside an operator tmux session can never
+  // direct commands to the operator's tmux server.
+  const env = { ...process.env, TMUX_TMPDIR: tmuxDir };
+  delete env.TMUX;
+  return env;
 }
 
 async function main() {
   if (command === 'setup') {
     const state = readState();
-    if (controlUrl && !state.sessionId) {
-      const created = await controlPost('/session');
-      if (created?.sessionId) state.sessionId = created.sessionId;
-      await controlPost('/seed?turns=1').catch(() => undefined);
+    if (!controlUrl) {
+      throw new Error('perf-cdp-driver setup requires NATIVE_STREAM_CONTROL.');
+    }
+    if (!state.sessionId) {
+      const created = await controlFetch('/session', 'POST');
+      if (!created?.sessionId) throw new Error('Sandbox /session did not return a sessionId.');
+      state.sessionId = created.sessionId;
+      await controlFetch('/seed?turns=1', 'POST');
+    }
+    if (!state.runId) {
+      throw new Error('perf-cdp-driver setup requires state.runId from the seeded sandbox.');
+    }
+    if (!state.terminalUrl) {
+      throw new Error('perf-cdp-driver setup requires state.terminalUrl from the seeded sandbox.');
     }
     writeState(state);
     console.log(JSON.stringify({ ok: true, command, state }));
@@ -77,14 +103,15 @@ async function main() {
     const state = readState();
     const route = arg ?? 'runs';
     let url = `${scheme}://${route}`;
-    if (route === 'run-detail' && state.runId) {
+    if (route === 'run-detail') {
+      if (!state.runId) throw new Error('Cannot open run-detail: missing state.runId.');
       url = `${scheme}://run/${encodeURIComponent(state.runId)}`;
-    } else if (route === 'chat' && state.sessionId) {
+    } else if (route === 'chat') {
+      if (!state.sessionId) throw new Error('Cannot open chat: missing state.sessionId.');
       url = `${scheme}:///native?sessionId=${encodeURIComponent(state.sessionId)}&executionNodeId=local`;
-    } else if (route === 'terminal' && state.terminalUrl) {
-      url = state.terminalUrl;
     } else if (route === 'terminal') {
-      url = `${scheme}://workers`;
+      if (!state.terminalUrl) throw new Error('Cannot open terminal: missing state.terminalUrl.');
+      url = state.terminalUrl;
     }
     openUrl(url);
     console.log(JSON.stringify({ ok: true, command, route, url }));
@@ -92,29 +119,65 @@ async function main() {
   }
 
   if (command === 'trigger-chat-stream') {
-    if (controlUrl) {
-      // Fire asynchronously with a short client timeout so the sandbox gateway starts streaming
-      // the turn while this driver exits promptly into the bounded CDP capture window.
-      await fetch(`${controlUrl.replace(/\/$/, '')}/seed?turns=1`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(300),
-      }).catch(() => undefined);
+    const before = await controlFetch('/read', 'GET');
+    const beforeCommands = Number(before?.commands ?? 0);
+    // Start a synthetic streaming turn; abort only on timeout (the server keeps streaming),
+    // never swallow connection/HTTP failures.
+    let triggerError = null;
+    try {
+      await controlFetch('/seed?turns=1', 'POST', AbortSignal.timeout(400));
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'TimeoutError')) triggerError = error;
     }
-    console.log(JSON.stringify({ ok: true, command }));
+    if (triggerError) throw triggerError;
+    // Prove the turn actually started or completed on the sandbox gateway.
+    let verified = false;
+    const deadline = Date.now() + 3_000;
+    while (Date.now() < deadline) {
+      const current = await controlFetch('/read', 'GET');
+      if (current?.state === 'running' || Number(current?.commands ?? 0) > beforeCommands) {
+        verified = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!verified) {
+      throw new Error('Sandbox chat stream did not start after POST /seed?turns=1.');
+    }
+    console.log(JSON.stringify({ ok: true, command, beforeCommands, verified }));
     return;
   }
 
   if (command === 'trigger-terminal-burst') {
-    const tmuxDir = process.env.PERF_CDP_TMUX_DIR;
-    const session = process.env.PERF_CDP_TMUX_SESSION ?? 'scratch-01';
-    if (tmuxDir && existsSync(tmuxDir)) {
-      execFileSync(
-        'tmux',
-        ['-f', `${tmuxDir}/tmux.conf`, 'send-keys', '-t', session, 'seq 1 80', 'Enter'],
-        { env: { ...process.env, TMUX_TMPDIR: tmuxDir }, stdio: 'ignore' },
-      );
+    const state = readState();
+    const tmuxDir = process.env.PERF_CDP_TMUX_DIR ?? state.tmuxDir ?? '';
+    const tmuxSocket = process.env.PERF_CDP_TMUX_SOCKET ?? state.tmuxSocket ?? '';
+    const session = process.env.PERF_CDP_TMUX_SESSION ?? state.tmuxSession ?? 'perf-shell';
+    if (!tmuxDir || !existsSync(tmuxDir)) {
+      throw new Error('Cannot run terminal burst: missing PERF_CDP_TMUX_DIR sandbox directory.');
     }
-    console.log(JSON.stringify({ ok: true, command, session, burst: Boolean(tmuxDir) }));
+    const env = sandboxTmuxEnv(tmuxDir);
+    const paneId = execFileSync(
+      'tmux',
+      sandboxTmuxArgs(tmuxDir, tmuxSocket, ['display-message', '-p', '-t', session, '#{pane_id}']),
+      { env, encoding: 'utf8' },
+    ).trim();
+    if (!/^%\d+$/u.test(paneId)) {
+      throw new Error(`Sandbox tmux session "${session}" did not resolve to a live pane.`);
+    }
+    const marker = `PERF_BURST_${Date.now()}`;
+    execFileSync(
+      'tmux',
+      sandboxTmuxArgs(tmuxDir, tmuxSocket, [
+        'send-keys',
+        '-t',
+        paneId,
+        `seq 1 80; echo ${marker}`,
+        'Enter',
+      ]),
+      { env, stdio: 'ignore' },
+    );
+    console.log(JSON.stringify({ ok: true, command, session, paneId, marker }));
     return;
   }
 

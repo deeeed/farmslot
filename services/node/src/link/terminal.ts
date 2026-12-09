@@ -13,11 +13,13 @@ import { ensureNodePtySpawnHelpersExecutable } from '@farmslot/protocol/node/nod
 import { resolveLoginEnvironment } from '../commands/exec.js';
 import { prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
 
+import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
+
 export interface NodeLinkTerminal {
   result: Promise<ExecResult>;
   resize(size: NodeLinkTerminalSize): void;
-  /** Writes sanitized input directly to the attached PTY stdin, deduped per `(stream, seq.n)`. */
-  write(data: string, seq?: TerminalInputSequence): boolean;
+  /** Writes sanitized input to the pinned terminal target, deduped per `(stream, seq.n)`. */
+  write(data: string, seq?: TerminalInputSequence, expectedPaneId?: string): Promise<boolean>;
 }
 
 /** Bounded sliding-window output flow control (replaces per-chunk stop-and-wait pause/resume). */
@@ -131,25 +133,48 @@ function createTerminalOutputFlow(
   };
 }
 
-function createTerminalDirectWriter(client: pty.IPty, isClosed: () => boolean) {
+function createTerminalDirectWriter(
+  client: pty.IPty,
+  isClosed: () => boolean,
+): {
+  write: NodeLinkTerminal['write'];
+  close(): void;
+} {
   const writtenSeqs = new Map<string, number>();
-  return (text: string, seq?: TerminalInputSequence): boolean => {
-    if (isClosed()) throw new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.');
-    if (seq) {
-      const previous = writtenSeqs.get(seq.stream);
-      if (previous !== undefined && previous >= seq.n) return false;
-    }
-    const payload = prepareLiteralTerminalPayload(text);
-    if (payload) client.write(payload);
-    if (seq) {
-      writtenSeqs.delete(seq.stream);
-      writtenSeqs.set(seq.stream, seq.n);
-      if (writtenSeqs.size > MAX_WRITTEN_STREAMS) {
-        writtenSeqs.delete(writtenSeqs.keys().next().value!);
+  return {
+    async write(text: string, seq?: TerminalInputSequence): Promise<boolean> {
+      if (isClosed())
+        throw new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.');
+      if (seq) {
+        const previous = writtenSeqs.get(seq.stream);
+        if (previous !== undefined && previous >= seq.n) return false;
       }
-    }
-    return true;
+      const payload = prepareLiteralTerminalPayload(text);
+      if (payload) client.write(payload);
+      if (seq) {
+        writtenSeqs.delete(seq.stream);
+        writtenSeqs.set(seq.stream, seq.n);
+        if (writtenSeqs.size > MAX_WRITTEN_STREAMS) {
+          writtenSeqs.delete(writtenSeqs.keys().next().value!);
+        }
+      }
+      return true;
+    },
+    close() {},
   };
+}
+
+function buildTerminalEnv(
+  mode: NodeLinkProcessInput['environment'],
+  login: NodeJS.ProcessEnv,
+): Record<string, string> {
+  const source =
+    mode === 'login' ? { ...process.env, ...login } : { ...process.env, PATH: login.PATH };
+  const env: Record<string, string> = {};
+  for (const [name, value] of Object.entries(source))
+    if (value !== undefined && !['FORCE_COLOR', 'SHLVL', 'PWD', 'OLDPWD', '_'].includes(name))
+      env[name] = value;
+  return env;
 }
 
 /** Owns only the attached client process. Detaching tmux leaves the worker running. */
@@ -163,14 +188,7 @@ export async function openNodeLinkTerminal(
   signal.throwIfAborted();
   const login = await resolveLoginEnvironment();
   signal.throwIfAborted();
-  const environment =
-    input.environment === 'login'
-      ? { ...process.env, ...login }
-      : { ...process.env, PATH: login.PATH };
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(environment))
-    if (value !== undefined && !['FORCE_COLOR', 'SHLVL', 'PWD', 'OLDPWD', '_'].includes(name))
-      env[name] = value;
+  const env = buildTerminalEnv(input.environment, login);
   ensureNodePtySpawnHelpersExecutable(import.meta.url);
   const client = pty.spawn(input.argv[0], input.argv.slice(1), {
     name: 'xterm-256color',
@@ -185,10 +203,15 @@ export async function openNodeLinkTerminal(
   let exited = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   let flow!: ReturnType<typeof createTerminalOutputFlow>;
+  const tmuxAttach = parseTmuxAttachArgv(input.argv);
+  const writer = tmuxAttach
+    ? createTmuxControlWriter({ ...tmuxAttach, env })
+    : createTerminalDirectWriter(client, () => stopped || exited);
   const stop = (message: string) => {
     if (stopped) return;
     stopped = true;
     reason = message;
+    writer.close();
     flow?.clear();
     deliveryAbort.abort(new NodeLinkFailure('TERMINAL_CLOSED', message));
     client.resume();
@@ -224,6 +247,7 @@ export async function openNodeLinkTerminal(
     });
     const exit = client.onExit(({ exitCode }) => {
       exited = true;
+      writer.close();
       data.dispose();
       exit.dispose();
       const finish = () => {
@@ -256,7 +280,6 @@ export async function openNodeLinkTerminal(
     );
   });
   if (signal.aborted) abort();
-  const write = createTerminalDirectWriter(client, () => stopped || exited);
   return {
     result,
     resize: (size) => {
@@ -264,6 +287,12 @@ export async function openNodeLinkTerminal(
         throw new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.');
       client.resize(size.cols, size.rows);
     },
-    write,
+    write: (data, seq, expectedPaneId) => {
+      if (stopped || exited)
+        return Promise.reject(
+          new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.'),
+        );
+      return writer.write(data, seq, expectedPaneId);
+    },
   };
 }

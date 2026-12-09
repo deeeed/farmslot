@@ -89,7 +89,7 @@ export class NodeLinkAgent {
   ): unknown {
     if (method === 'node.link.terminal.write') {
       const req = parseNodeLinkTerminalWrite(value);
-      return this.executor.writeTerminal(req.command, req.data, req.seq);
+      return this.executor.writeTerminal(req.command, req.data, req.seq, req.paneId);
     }
     if (
       !value ||

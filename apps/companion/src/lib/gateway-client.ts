@@ -394,7 +394,9 @@ export class GatewayClient {
           this.resourceCoalescer.flush();
           this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data as string));
         } else if (frame.type === 'event') {
-          recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+          }
           this.handleEvent(frame as EventFrame);
         }
       } catch (error) {

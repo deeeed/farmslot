@@ -17,6 +17,7 @@ export function summarizeRpcTelemetry(
     return {
       status: 'unavailable',
       frameCount: 0,
+      listResponseCount: 0,
       totalBytes: 0,
       maxResponseBytes: 0,
       maxListResponseBytes: 0,
@@ -26,6 +27,7 @@ export function summarizeRpcTelemetry(
   }
   const byMethod: Record<string, RpcMethodStats> = {};
   let totalBytes = 0;
+  let listResponseCount = 0;
   let maxResponseBytes = 0;
   let maxListResponseBytes = 0;
 
@@ -33,8 +35,9 @@ export function summarizeRpcTelemetry(
     totalBytes += entry.bytes;
     if (entry.kind === 'res') {
       if (entry.bytes > maxResponseBytes) maxResponseBytes = entry.bytes;
-      if (LIST_RPC_RE.test(entry.method) && entry.bytes > maxListResponseBytes) {
-        maxListResponseBytes = entry.bytes;
+      if (LIST_RPC_RE.test(entry.method)) {
+        listResponseCount += 1;
+        if (entry.bytes > maxListResponseBytes) maxListResponseBytes = entry.bytes;
       }
     }
     const existing = byMethod[entry.method];
@@ -50,6 +53,7 @@ export function summarizeRpcTelemetry(
   return {
     status: 'complete',
     frameCount: entries.length,
+    listResponseCount,
     totalBytes,
     maxResponseBytes,
     maxListResponseBytes,
@@ -100,6 +104,10 @@ export function evaluateCdpProfileBudget(
   if (budget?.max_list_rpc_bytes !== undefined) {
     if (window.rpcTelemetry.status === 'unavailable') {
       inconclusiveReasons.push('RPC payload byte telemetry was unavailable.');
+    } else if (window.rpcTelemetry.listResponseCount === 0) {
+      inconclusiveReasons.push(
+        'No list/status RPC responses were observed during this window (warm-cache hit cannot prove list RPC size budget).',
+      );
     } else if (window.rpcTelemetry.maxListResponseBytes > budget.max_list_rpc_bytes) {
       failures.push({
         metric: 'rpcTelemetry.maxListResponseBytes',
@@ -109,29 +117,29 @@ export function evaluateCdpProfileBudget(
       });
     }
   }
-  if (
-    budget?.max_transition_ms !== undefined &&
-    window.transitionMs !== undefined &&
-    window.transitionMs > budget.max_transition_ms
-  ) {
-    failures.push({
-      metric: 'transitionMs',
-      limit: budget.max_transition_ms,
-      measured: window.transitionMs,
-      detail: `page transition ${window.transitionMs}ms > budget ${budget.max_transition_ms}ms`,
-    });
+  if (budget?.max_transition_ms !== undefined) {
+    if (window.transitionMs === undefined) {
+      inconclusiveReasons.push('Page transition duration was not recorded for this window.');
+    } else if (window.transitionMs > budget.max_transition_ms) {
+      failures.push({
+        metric: 'transitionMs',
+        limit: budget.max_transition_ms,
+        measured: window.transitionMs,
+        detail: `page transition ${window.transitionMs}ms > budget ${budget.max_transition_ms}ms`,
+      });
+    }
   }
-  if (
-    budget?.min_sustained_fps !== undefined &&
-    window.uiFrames.lowestSustainedFps !== null &&
-    window.uiFrames.lowestSustainedFps < budget.min_sustained_fps
-  ) {
-    failures.push({
-      metric: 'uiFrames.lowestSustainedFps',
-      limit: budget.min_sustained_fps,
-      measured: window.uiFrames.lowestSustainedFps,
-      detail: `lowest sustained FPS ${window.uiFrames.lowestSustainedFps} < budget ${budget.min_sustained_fps}`,
-    });
+  if (budget?.min_sustained_fps !== undefined) {
+    if (window.uiFrames.lowestSustainedFps === null) {
+      inconclusiveReasons.push('Native UI frame timings were unavailable for FPS budget.');
+    } else if (window.uiFrames.lowestSustainedFps < budget.min_sustained_fps) {
+      failures.push({
+        metric: 'uiFrames.lowestSustainedFps',
+        limit: budget.min_sustained_fps,
+        measured: window.uiFrames.lowestSustainedFps,
+        detail: `lowest sustained FPS ${window.uiFrames.lowestSustainedFps} < budget ${budget.min_sustained_fps}`,
+      });
+    }
   }
 
   const verdict =
