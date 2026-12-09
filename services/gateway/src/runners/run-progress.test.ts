@@ -550,3 +550,78 @@ test('a completed handoff canonicalizes a recorded legacy pane before confirming
     'reading never rewrites stored context',
   );
 });
+
+test('native pending approval requests report awaiting-input even when session state still reads running', async () => {
+  const approvalEvent = {
+    sessionId: 'session-1',
+    generation: 'gen-1',
+    sequence: 5,
+    at: '2026-12-09T00:00:00.000Z',
+    type: 'approval.requested' as const,
+    nativeId: 'req-1',
+    request: { id: 'gen-1:req-1', title: 'Allow runner action?', detail: 'Read' },
+  };
+  const session: NativeSessionReadResult['session'] = {
+    id: 'session-1',
+    generation: 'gen-1',
+    workerLeaseId: 'lease-1',
+    ownerPrincipalId: 'owner',
+    executionNodeId: 'local',
+    runner: 'claude',
+    nativeSessionId: 'conv-1',
+    accountContextId: 'account-1',
+    cwd: '/tmp/owned',
+    executable: 'claude',
+    version: '1.0.0',
+    mode: 'default',
+    accountMode: 'native',
+    state: 'running',
+    processPid: 1234,
+    hostPid: 1233,
+    processStopped: false,
+    capabilities: {
+      modes: ['default'],
+      streaming: true,
+      tools: true,
+      approvals: true,
+      questions: true,
+      interrupt: true,
+      resume: true,
+    },
+  };
+  for (const role of ['primary', 'review-fix'] as const) {
+    const run = fixRun('native', 'working');
+    run.status = role === 'primary' ? 'monitoring' : 'fixing';
+    run.agentContexts![0]!.role = role;
+    const pendingProgress = await readRunProgress(run, {
+      native: async (): Promise<NativeSessionReadResult> => ({
+        session,
+        events: [approvalEvent],
+        cursor: 5,
+        hasMore: false,
+        commands: [],
+        pendingRequests: [approvalEvent],
+      }),
+      nativeFixActive: async () => true,
+    });
+    assert.equal(pendingProgress.kind, 'awaiting-input', role);
+    assert.equal(
+      runDecisionWaitingStatus(run, pendingProgress, 'interactive_handoff'),
+      'blocked',
+      role,
+    );
+
+    const resumedProgress = await readRunProgress(run, {
+      native: async (): Promise<NativeSessionReadResult> => ({
+        session,
+        events: [],
+        cursor: 6,
+        hasMore: false,
+        commands: [],
+        pendingRequests: [],
+      }),
+      nativeFixActive: async () => true,
+    });
+    assert.equal(resumedProgress.kind, 'making-progress', role);
+  }
+});

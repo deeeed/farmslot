@@ -124,6 +124,41 @@ function workerHasHandedOff(run: Run): boolean {
   );
 }
 
+async function observeNativeContext(
+  run: Run,
+  context: AgentContext | undefined,
+  source: RunProgressReaders,
+  activeRole: AgentRole | undefined,
+): Promise<RunProgressObservation> {
+  const snapshot = run.reviewWorkspace
+    ? await source.workspace(run.id, { allowGate: true })
+    : await source.native(run.id, context?.role, context?.id);
+  if ((snapshot.pendingRequests?.length ?? 0) > 0) {
+    return { kind: 'awaiting-input', activeRole };
+  }
+  const state = snapshot.session.state;
+  if (state === 'running' && activeRole === 'review-fix') {
+    return {
+      kind:
+        context?.nativeCommandId && (await source.nativeFixActive(run.id, context.nativeCommandId))
+          ? 'making-progress'
+          : 'unproven',
+      activeRole,
+    };
+  }
+  return {
+    kind:
+      state === 'running'
+        ? 'making-progress'
+        : state === 'idle' || nativeWorkerLiveStatus(snapshot) === 'idle'
+          ? 'idle'
+          : state === 'waiting'
+            ? 'awaiting-input'
+            : 'unproven',
+    activeRole,
+  };
+}
+
 async function observeContext(
   run: Run,
   context: AgentContext | undefined,
@@ -140,32 +175,7 @@ async function observeContext(
   )
     return { kind: 'idle', activeRole };
   if (run.transport === 'native' || context?.nativeSession) {
-    const snapshot = run.reviewWorkspace
-      ? await source.workspace(run.id, { allowGate: true })
-      : await source.native(run.id, context?.role, context?.id);
-    const state = snapshot.session.state;
-    if (state === 'running' && activeRole === 'review-fix') {
-      return {
-        kind:
-          state === 'running' &&
-          context?.nativeCommandId &&
-          (await source.nativeFixActive(run.id, context.nativeCommandId))
-            ? 'making-progress'
-            : 'unproven',
-        activeRole,
-      };
-    }
-    return {
-      kind:
-        state === 'running'
-          ? 'making-progress'
-          : state === 'idle' || nativeWorkerLiveStatus(snapshot) === 'idle'
-            ? 'idle'
-            : state === 'waiting'
-              ? 'awaiting-input'
-              : 'unproven',
-      activeRole,
-    };
+    return observeNativeContext(run, context, source, activeRole);
   }
   if (!run.slotId && !run.reviewWorkspace)
     return { kind: context?.target || run.reviewWorkspace ? 'unproven' : 'idle', activeRole };

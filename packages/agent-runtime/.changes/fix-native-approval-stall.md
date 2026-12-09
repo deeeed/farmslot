@@ -1,0 +1,1 @@
+- fix(native): transition session state to `waiting` when `approval.requested` or `question.requested` is pending and restore `running` once all pending requests resolve

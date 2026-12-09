@@ -31,7 +31,9 @@ async function detectNativeViolations(
 ): Promise<MonitorViolation[]> {
   const violations: MonitorViolation[] = [];
   const snapshot = await readNativeWorkerSnapshot(runId, role, contextId);
-  if (snapshot.session.state === 'running') state.lastStructuredProgressAt = now;
+  if (snapshot.session.state === 'running' && !snapshot.pendingRequests.length) {
+    state.lastStructuredProgressAt = now;
+  }
   // Permission/question requests belong to the user. A monitor nudge cannot answer them.
   const question = nativePendingRequestText(snapshot.pendingRequests);
   trackOpenQuestion(state, question, true);

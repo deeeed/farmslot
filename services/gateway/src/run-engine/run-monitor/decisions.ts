@@ -193,8 +193,9 @@ export async function createBlockedDecision(
   // ADR-075: reconcile operator-wait posture when a monitored run enters a
   // `blocked`/`human-gating` decision wait so `waitPolicy: 'free-slot'` (or
   // constrained-machine default) parks the slot without deadlocking synchronous
-  // decision waiters.
-  if (run.slotId) {
+  // decision waiters. A live native worker waiting on a mid-turn approval or
+  // question RPC must keep its session process alive so the operator can answer it.
+  if (run.slotId && !(question && run.transport === 'native')) {
     void import('../resource-posture.js')
       .then(({ reconcileRunPosture }) => reconcileRunPosture({ runId, boundary: 'operator-wait' }))
       .catch((error: unknown) => {
