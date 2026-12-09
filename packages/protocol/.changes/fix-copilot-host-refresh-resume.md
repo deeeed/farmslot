@@ -1,1 +1,0 @@
-- Add `'resume'` mode to `CopilotStartParams['mode']` so Co-Pilot sessions can be explicitly resumed in place without creating a new conversation UUID.

@@ -1,1 +1,0 @@
-- Enable interactive `antigravity` (`agy`) CLI tmux session launch, refinement, session resume (`--resume`), safety tiers (`--sandbox`, `--dangerously-skip-permissions`), and headless print detection while preserving native ACP execution.

@@ -1,11 +1,10 @@
 {
-  "version": "0.16.0",
-  "date": "2026-12-08",
+  "version": "0.17.0",
+  "date": "2026-12-09",
   "items": [
-    "Remove orphaned `use-terminal-control-keys` and `useConnectedRefresh` modules and prune unused pure-JS/dev dependencies (`@gorhom/bottom-sheet`, `@types/mdast`) without touching native modules",
-    "1-tap live slot screenshot capture from the Unified Slot View (composer, HUD, and Slot inspector) straight into `ImageAnnotatorModal` with direct attach-and-send, draft handoff, and inline unavailable fallback actions",
-    "Promote unified `Plan` (`Queue` | `Graph` | `Ideas`) to a first-class Companion tab with the Slot Multiplexer Strip, AFK Mode switch, AFK Digest card, and 1-tap restore/open actions for 0-slot parked runs (zero native dependencies; ships via OTA)",
-    "Wire centralized feature flags (`Co-Pilot`, `Co-Pilot Overlay`, `Drops`) into Companion via a persisted Zustand store (`farmslot:feature-flags:v1`) with Settings switches and reset-to-defaults, hiding disabled tabs/surfaces and falling back to a lightweight Compact Quick Actions sheet when Co-Pilot Overlay is disabled",
-    "Upgrade Companion Clipboard with kind and lane/source filter pills, search, artifact cards (`HTML`/`SVG`/`MD`/`IMG` badges, tags, attribution, Copy link), and an in-app sandboxed WebView artifact viewer modal without adding native dependencies"
+    "Live active-subagent header badge, focus-aware composer progress tray showing runner model, activity phase, and elapsed time, plus resolved/inherited model details in the Session Analytics sheet.",
+    "Major Hermes JS-thread and streaming performance upgrade: summary `run.list` payloads, coalesced `resource.changed` bursts, batched terminal output, virtualized diff lines, isolated PR freshness timers, lazy modals, and eliminated streaming chat re-render storms.",
+    "Deep-link support for Desktop `farmslot://view/#...` links directly to the matching Companion screen while preserving active global `projects` and `machines` filters across tab switches.",
+    "Updated session chrome to compact `Chat` labels with a monochrome chat-bubble icon across Sessions, Co-Pilot, and Conversation headers, and recognized `agy`, `cursor-agent`, `pi`, `grok`, and `opencode` tmux panes as active agents."
   ]
 }

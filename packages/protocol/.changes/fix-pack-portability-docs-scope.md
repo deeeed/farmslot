@@ -1,1 +1,0 @@
-- Narrow pack portability validation to skip human documentation and HTML files (`README*`, `CHANGELOG*`, `docs/**`, `*.html`) and scope multi-project pack repositories to `pack.json`, `projects/**`, and hook-referenced scripts while keeping full portability checks on manifests, project configs, templates, fixtures, scripts, and symlinks.

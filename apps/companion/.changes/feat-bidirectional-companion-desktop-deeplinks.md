@@ -1,1 +1,0 @@
-- Add Expo Router `+native-intent.tsx` handler to open Desktop `farmslot://view/#...` links directly on the matching Companion screen with sanitized parameters and safe fallback, and prevent tab-focus handlers from clobbering active global `projects`/`machines` filters with stale per-tab snapshots.

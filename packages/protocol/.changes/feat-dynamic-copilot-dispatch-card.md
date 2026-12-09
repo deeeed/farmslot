@@ -1,1 +1,0 @@
-- Extend `farmslot-card` `kind: "dispatch"` payload validation and reply formatting with optional backward-compatible `transport` (`native` | `tmux`), `executionTemplateId`, and `qaProfileId` fields.

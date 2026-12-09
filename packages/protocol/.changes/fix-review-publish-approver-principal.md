@@ -1,1 +1,0 @@
-- Add optional gateway-derived `resolvedByPrincipalId` and `resolvedByPrincipalGeneration` fields to `RunDecision` to record the authenticated principal that resolved a decision.

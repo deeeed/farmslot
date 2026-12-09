@@ -1,1 +1,0 @@
-- Coalesce parent assistant `text.delta` and `thinking.delta` segments across interleaved background subagent tool and automatic approval events in `nativeTimeline` and `reduceNativeConversation` so `farmslot-card` blocks (including `visual` HTML cards) stay intact while genuine parent tool calls still split messages.

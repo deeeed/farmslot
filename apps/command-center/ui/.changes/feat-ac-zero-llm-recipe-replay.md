@@ -1,1 +1,0 @@
-- Add a 1-click `Replay prior recipe (0 LLM)` button inside the Acceptance Criteria panel's prior-family-proof notice whenever a replayable family recipe and project `hooks.recipe_run` capability are available, invoking `recipe.rerun` with `sourceRunId`, live running feedback, inline error reporting, and automatic refresh of acceptance and recipe queries on completion.

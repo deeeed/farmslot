@@ -1,2 +1,0 @@
-- Surface the gateway's plain-text error explanation on non-OK artifact responses in `<media-lightbox>` and verified previews (falling back to `HTTP <status>` only for empty or HTML error pages) and add a Retry action on load failures.
-- Add a `Preview | Source` view mode toggle to `<media-lightbox>` HTML artifact previews while preserving the strict script-disabled sandboxed iframe (`referrerpolicy="no-referrer"`, no `allow-same-origin` or `allow-scripts`).

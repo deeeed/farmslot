@@ -6,6 +6,30 @@ All notable changes to `@farmslot/protocol` are tracked here.
 
 - Active-development baseline; add user-facing changes here before release or package publication.
 
+## 0.96.0 - 2026-12-09
+
+- Add optional `canReplay` on `PriorFamilyProof` to indicate when a qualified family ancestor has a stageable `recipe.json` and the project supports deterministic recipe replay, and add optional `sourceRunId` on `RecipeRerunParams` for zero-LLM family recipe staging.
+- Complete bidirectional Companion <-> Command Center view-link route mappings (`/plan`, `/drops`, `/clipboard`, `/copilot`, `/work-graphs`, `/pr-automation`, `/workers`, `/native-file`, `/evidence/:runId`, `/dispatch-queue`) and export `companionRouteFromViewRoute` and `viewRouteFromCompanionLink` from `@farmslot/protocol/surfaces/view-links`.
+- Extend `farmslot-card` `kind: "dispatch"` payload validation and reply formatting with optional backward-compatible `transport` (`native` | `tmux`), `executionTemplateId`, and `qaProfileId` fields.
+- Register `#chat` and `#chat/...` as backward-compatible route aliases for `#native` in `normalizeViewRoutePath` so shared view links and Companion deep links validate and normalize seamlessly.
+- Add optional `SessionModelUsage` (`modelUsage?: Record<string, SessionModelUsage>`) to `RunnerSessionUsage` and `NativeTurnUsage`, sum per-turn `costUsd` across multi-turn native sessions, and extend canonical reference rate cards for `composer-2.5` / `composer-2.5-fast`, `gpt-5.3-codex`, `claude-opus-5` / `claude-sonnet-5`, and `grok-4.5`–`4.7` while keeping unverified `-fast` and `auto` models unpriced.
+- Add optional `hostUpdatePending` field to `NativeSessionInfo` and `NativeSessionExecutionNode` so UIs can surface pending native host runtime refreshes without breaking older clients.
+- Add stacked-PR auto-restack/retarget protocol contracts (`isStackedPrEdge`, `WorkEdge.inheritBranchBase`, `EdgeEvidence.headSha`, `StackedRestackContext`, `QueueRestoreTrigger` & `DetachedWatchDeltaKind` `'restack' | 'retarget-base'`) and `workGraph.proposeStackSplit` RPC contracts (`WorkGraphProposeStackSplitParams`, `WorkGraphStackSplitProposal`, `WorkGraphProposeStackSplitResult`).
+- Add optional `repository?: boolean` field on `GitStatusResult` (`false` when the workspace directory is not inside a git work tree; omitted or `true` for normal git repositories).
+- Add canonical `subagent.started`, `subagent.updated`, `subagent.completed`, and `subagent.failed` native session events, strict spawn-only tool detection, `activeSubagentCount`, inherited parent model resolution, live activity summary formatters, and zero-double-counting subagent token/cost accounting.
+- Add `Methods.NATIVE_NODE_LIST_DIR` (`native.node.listDir`) RPC types (`NativeNodeListDirParams`, `NativeNodeListDirEntry`, `NativeNodeListDirResult`) and optional `allowedRoots` on `NativeSessionExecutionNode` and `PoolConfig`.
+- Add optional `ignored?: boolean` flag to `NativeWorkspaceListResult` entries so native workspace file trees can visually differentiate git-ignored files and directories.
+- Coalesce parent assistant `text.delta` and `thinking.delta` segments across interleaved background subagent tool and automatic approval events in `nativeTimeline` and `reduceNativeConversation` so `farmslot-card` blocks (including `visual` HTML cards) stay intact while genuine parent tool calls still split messages.
+- Add `'resume'` mode to `CopilotStartParams['mode']` so Co-Pilot sessions can be explicitly resumed in place without creating a new conversation UUID.
+- Export shared browser quarantine marker constants (`BROWSER_DETACHED_LAUNCH_UNPROVEN_FILENAME` and `BROWSER_VALIDATION_QUARANTINE_PREFIX`) from `@farmslot/protocol/node/farm-paths`.
+- Use macOS `sysctl net.inet.tcp.pcbcount` as a sound kernel-wide upper bound when unprivileged `netstat` returns empty output, avoiding false `unknown` TCP warnings while failing closed if `pcbcount` is unreadable.
+- Narrow pack portability validation to skip human documentation and HTML files (`README*`, `CHANGELOG*`, `docs/**`, `*.html`) and scope multi-project pack repositories to `pack.json`, `projects/**`, and hook-referenced scripts while keeping full portability checks on manifests, project configs, templates, fixtures, scripts, and symlinks.
+- Add optional gateway-derived `resolvedByPrincipalId` and `resolvedByPrincipalGeneration` fields to `RunDecision` to record the authenticated principal that resolved a decision.
+- Evict older front events from the bounded native conversation projection before recording mid-message omissions on live streaming `text.delta` and `thinking.delta` chunks, preventing premature truncation of active assistant responses in long multi-turn sessions.
+- Add optional `webhooks.allow_fork_prs` boolean to `ProjectConfig` (default `false`) to allow projects to explicitly opt in to legacy GitHub webhook auto-dispatch for external fork pull requests.
+- Tighten `runListRow` to omit detail-only run fields (`dispatchRequest`, acceptance contracts, debriefs, `parkedCommits`, `attemptLog`, `artifactBundle`) and add opt-in `view: 'summary'` projections (`runListSummaryRow`, `decisionListSummaryItem`) for `run.list` and `decision.list`.
+- Support `runListRowView` in the shared client cache, eliminate redundant `'stale'` notifications in `resource-events`, compute O(chunk) exact UTF-8 byte deltas for streaming `tool.output.delta` chunks, and advertise `terminalWrite: 1` on `NodeLinkCapabilities`.
+
 ## 0.95.0 - 2026-12-08
 
 - Add normalized `context.compacted` native session event (`NativeSessionCompactionEvent`), lifetime lane counters (`totalTurns`, `totalUserMessages`, `totalAssistantMessages`, `compactionCount`, `compactionTokensReclaimed`, `latestCompaction`) on `NativeSessionAnalyticsAccumulator` / `deriveNativeSessionAnalytics` / `formatNativeSessionAnalyticsDisplay` with `boundaryId` deduplication against `session.contextCompactions`, inline backward history loading (`loadEarlier` / `loadFromStart`) on `NativeConversationCache`, and `compaction` timeline entries with `formatCompactionDividerText`.
