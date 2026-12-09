@@ -1,0 +1,1 @@
+- Add canonical `subagent.started`, `subagent.updated`, `subagent.completed`, and `subagent.failed` native session events, strict spawn-only tool detection, `activeSubagentCount`, inherited parent model resolution, live activity summary formatters, and zero-double-counting subagent token/cost accounting.

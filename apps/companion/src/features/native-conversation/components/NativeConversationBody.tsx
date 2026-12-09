@@ -13,6 +13,7 @@ import type { NativeConversationComposerModel } from '../use-native-conversation
 import type { ConversationScreenMeta } from '../use-native-conversation-screen-meta';
 import type { NativeConversationTranscriptModel } from '../use-native-conversation-transcript';
 
+import { NativeActiveSubagentsStrip } from './NativeActiveSubagentsStrip';
 import { NativeConversationComposer } from './NativeConversationComposer';
 import { NativeConversationHeader } from './NativeConversationHeader';
 import { NativeConversationModals } from './NativeConversationModals';
@@ -190,29 +191,37 @@ export function NativeConversationBody(body: NativeConversationBodyProps) {
           onSelect={onSelect}
         />
       ) : selected ? (
-        <NativeConversationComposer
-          vm={vm}
-          composerState={composerState}
-          transparentBackground={transparentBackground}
-          displayMode={displayMode}
-          awayFromLatest={!transcript.follow.following}
-          slashNotice={meta.slashNotice}
-          hideQuickAsks={screenProps.hideQuickAsks ?? false}
-          attachDisabled={attachDisabled}
-          captureTriggerAction={capture.captureTriggerAction}
-          liveCaptureDisabled={liveCaptureBaseDisabled || capture.attachOpen}
-          liveSlotCapture={screenProps.liveSlotCapture}
-          recentRecipeFrames={body.recentRecipeFrames}
-          onOpenAttach={capture.openAttach}
-          onTriggerScreenCapture={capture.handleTriggerScreenCapture}
-          onRemoveAttachment={actions.removeAttachment}
-          onRetryAttachment={actions.retryAttachment}
-          onAnnotateAttachment={capture.annotateAttachment}
-          onJumpLatest={transcript.handleJumpToLatest}
-          onOpenVoiceSettings={screenProps.onOpenVoiceSettings}
-          onOpenQuickAsksSettings={screenProps.onOpenQuickAsksSettings}
-          onOpenSlotEvidence={screenProps.onOpenSlotEvidence}
-        />
+        <>
+          <NativeActiveSubagentsStrip
+            subagents={meta.sessionAnalytics?.subagents}
+            activeSubagentCount={meta.sessionAnalytics?.activeSubagentCount}
+            sessionState={vm.session?.state}
+            onPress={meta.openContextMeter}
+          />
+          <NativeConversationComposer
+            vm={vm}
+            composerState={composerState}
+            transparentBackground={transparentBackground}
+            displayMode={displayMode}
+            awayFromLatest={!transcript.follow.following}
+            slashNotice={meta.slashNotice}
+            hideQuickAsks={screenProps.hideQuickAsks ?? false}
+            attachDisabled={attachDisabled}
+            captureTriggerAction={capture.captureTriggerAction}
+            liveCaptureDisabled={liveCaptureBaseDisabled || capture.attachOpen}
+            liveSlotCapture={screenProps.liveSlotCapture}
+            recentRecipeFrames={body.recentRecipeFrames}
+            onOpenAttach={capture.openAttach}
+            onTriggerScreenCapture={capture.handleTriggerScreenCapture}
+            onRemoveAttachment={actions.removeAttachment}
+            onRetryAttachment={actions.retryAttachment}
+            onAnnotateAttachment={capture.annotateAttachment}
+            onJumpLatest={transcript.handleJumpToLatest}
+            onOpenVoiceSettings={screenProps.onOpenVoiceSettings}
+            onOpenQuickAsksSettings={screenProps.onOpenQuickAsksSettings}
+            onOpenSlotEvidence={screenProps.onOpenSlotEvidence}
+          />
+        </>
       ) : null}
     </>
   );

@@ -15,6 +15,13 @@ import path from 'node:path';
 import { validateQaConfig } from '../contracts/qa.js';
 
 import { isLoopbackHost } from './loopback-host.js';
+import {
+  collectDeclaredProjectRuntimePaths,
+  CONTROL_TEST_FILE,
+  inPackManifestScope,
+  isPackDocumentationFile,
+  packManifestScope,
+} from './pack-portability-scope.js';
 import { readPoolFiles } from './slot-by-repo.js';
 
 const PRIVATE_PATH =
@@ -311,9 +318,17 @@ export function validatePackFilePortability(
   content: string,
   machines: readonly string[] = [],
 ): string[] {
-  // Control tests deliberately contain invalid fixtures. They stay in pack hashes,
-  // while admission checks runtime files, templates and ordinary fixture files.
-  if (/(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?|sh|bats|py)$/.test(file)) return [];
+  // Control tests and human documentation/HTML stay in pack hashes,
+  // while admission checks runtime files, configs, templates and fixtures.
+  if (CONTROL_TEST_FILE.test(file) || isPackDocumentationFile(file)) return [];
+  return validatePackTextPortability(file, content, machines);
+}
+
+function validatePackTextPortability(
+  file: string,
+  content: string,
+  machines: readonly string[] = [],
+): string[] {
   const names = new Set<string>();
   const flowErrors: string[] = [];
   if (file.endsWith('.json')) {
@@ -394,11 +409,24 @@ export function validatePackEntries(
   prefix: string,
   machines: readonly string[],
 ): string[] {
+  const scope = packManifestScope(entries);
+  const declared = collectDeclaredProjectRuntimePaths(entries);
   return entries.flatMap(({ rel, content }) => {
     const file = prefix ? `${prefix}/${rel}` : rel;
-    return typeof content === 'string'
-      ? validatePackFilePortability(file, packEntryLinkTarget({ rel, content }), machines)
-      : validatePackBytesPortability(file, content, machines);
+    if (typeof content === 'string') {
+      return validatePackTextPortability(file, packEntryLinkTarget({ rel, content }), machines);
+    }
+    if (scope && !inPackManifestScope(rel, scope)) return [];
+    if (content.includes(0)) return [];
+    if (CONTROL_TEST_FILE.test(rel)) return [];
+    if (
+      !scope?.executedFiles.has(rel) &&
+      !inPackManifestScope(rel, declared) &&
+      isPackDocumentationFile(rel)
+    ) {
+      return [];
+    }
+    return validatePackTextPortability(file, content.toString('utf8'), machines);
   });
 }
 

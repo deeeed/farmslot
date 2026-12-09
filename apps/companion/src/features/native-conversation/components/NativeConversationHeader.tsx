@@ -14,6 +14,7 @@ import { type NativeDisplayMode, nativeDisplayModeLabel } from '../../../lib/nat
 import { colors } from '../../../lib/theme';
 import { nativeStyles as styles } from '../styles/native-conversation.styles';
 
+import { NativeActiveSubagentsBadge } from './NativeActiveSubagentsStrip';
 import { NativeContextFillPill } from './NativeContextMeterSheet';
 import { NativeSessionLivenessPill } from './NativeSessionLivenessPill';
 import { NativeSessionState } from './NativeSessionState';
@@ -106,6 +107,11 @@ function SelectedHeaderControls({
           <Text style={styles.artifactsBadgeText}>Artifacts ({artifactCount})</Text>
         </Pressable>
       ) : null}
+      <NativeActiveSubagentsBadge
+        analytics={sessionAnalytics}
+        sessionState={sessionState}
+        onPress={onOpenContextMeter}
+      />
       <NativeContextFillPill
         metrics={contextFill}
         analytics={sessionAnalytics}

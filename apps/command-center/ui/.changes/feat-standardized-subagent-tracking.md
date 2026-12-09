@@ -1,0 +1,1 @@
+- Render compact live active-subagent progress rows with model, activity phase, and local elapsed duration above the chat composer, highlight active subagent count in the header, and display resolved/inherited models in subagent inspection popovers.

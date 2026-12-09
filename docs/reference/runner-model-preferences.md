@@ -132,12 +132,36 @@ A declared `maxPerMessage` (Pi's Bedrock catalog: 20) is applied per provider
 message; consecutive tool results count as one message, as Pi sends them. Over the
 request cap, images go in batches of a fifth of the cap, so the trimmed prefix (and
 the provider's prompt cache) stays the same until that many more images arrive.
+Multi-frame animated images (animated GIF, APNG, and animated WebP) count by their
+decoded frame count against both `maxPerMessage` and `maxPerRequest`, and single
+animated images exceeding either cap are dropped before count eviction so they do
+not displace fitting static images. Video blocks (`video`, `video_url`, `input_video`,
+or `video/*` MIME payloads) are stripped when a frame cap is active and count toward
+the payload byte cap otherwise. Both terminal workers and native Pi RPC sessions
+(`pi --mode rpc`) enforce these context media and byte limits.
+Total kept encoded image payload bytes are also capped at 12 MiB by default for all
+models (preventing HTTP gateway or provider 413 payload-size rejections even when
+under the image count limit), evicting oldest images in the same 20% batch strategy
+and dropping any single image larger than the cap before count limits apply. When a
+model declares `inputLimits.maxRequestBytes`, non-image request content and JSON
+framing overhead are reserved against it so serialized requests stay under the
+provider body limit. Override the byte cap with `inputLimits.imageBytes` on the
+model or `FARMSLOT_PI_MAX_IMAGE_BYTES` in the environment (`0` disables the byte
+cap).
+Transient HTTP `429` responses on model `POST` requests (such as temporary in-flight
+vision-concurrency limits) back off with exponential jitter up to 60 seconds per
+request (5s initial delay, 30s per-retry ceiling), honoring `Retry-After` /
+`retry-after-ms`, failing fast on `x-should-retry: false`, permanent quota/billing
+errors, or server retry delays longer than the wait budget. Configure with
+`FARMSLOT_PI_429_MAX_WAIT_MS` (`0` disables fetch-level 429 retries),
+`FARMSLOT_PI_429_BASE_DELAY_MS`, and `FARMSLOT_PI_429_MAX_DELAY_MS`.
 `maxImages` is a cap of its own, not a budget against reported limits.
-Each new batch adds a `farmslot-image-cap` entry (dropped and total images) to the
+Each new batch adds a `farmslot-image-cap` entry (dropped and total images, plus
+frame/video counts when multi-frame or video blocks are present) to the
 session; without a TUI (print or JSON mode) it is also logged to stderr as
-`[farmslot-pi] image cap`. A bad `_MAX_IMAGES` or any bad `_MODEL_LIMITS` value
-refuses configuration when the extension loads, even for a source that is not
-configured.
+`[farmslot-pi] image cap`. A bad `FARMSLOT_PI_MAX_IMAGE_BYTES`, `FARMSLOT_PI_429_*`,
+`_MAX_IMAGES`, or any bad `_MODEL_LIMITS` value refuses configuration when the
+extension loads, even for a source that is not configured.
 
 For a comparison budget on a shared provider, use `FARMSLOT_PI_LITELLM_MODEL_LIMITS`,
 a JSON object keyed by exact model ID, for example:

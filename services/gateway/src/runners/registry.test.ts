@@ -1745,6 +1745,10 @@ describe('buildLaunchCommand', () => {
           assert.equal(admitted.includes(endpoint), selected);
         }
         assert.ok(admitted.includes('FARMSLOT_PI_REQUEST_TIMEOUT_MODE'));
+        assert.ok(admitted.includes('FARMSLOT_PI_MAX_IMAGE_BYTES'));
+        assert.ok(admitted.includes('FARMSLOT_PI_429_MAX_WAIT_MS'));
+        assert.ok(admitted.includes('FARMSLOT_PI_429_BASE_DELAY_MS'));
+        assert.ok(admitted.includes('FARMSLOT_PI_429_MAX_DELAY_MS'));
         assert.deepEqual(
           secrets.filter((name) => admitted.includes(name)),
           expected ? [expected] : [],

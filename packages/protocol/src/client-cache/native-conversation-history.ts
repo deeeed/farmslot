@@ -1,4 +1,4 @@
-import { formatCompactionDividerText } from '../native-session-models/session-analytics-display.js';
+import { formatCompactionDividerText } from '../native-session-models/session-analytics-compaction-display.js';
 import type {
   NativeConversationReset,
   NativeSessionEvent,

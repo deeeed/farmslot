@@ -1,7 +1,6 @@
 import { html, nothing } from 'lit';
 
 import {
-  deriveNativeSessionAnalytics,
   Methods,
   type NativeSessionAnalytics,
   type NativeSessionInfo,
@@ -14,6 +13,7 @@ import {
   nativeObservationQuery,
   nativeTimeline,
 } from '@farmslot/protocol/client-cache';
+import { deriveNativeSessionAnalytics } from '@farmslot/protocol/native-session-models/session-analytics-derive';
 
 import {
   getResourceCache,
@@ -217,9 +217,15 @@ export function renderActiveSubagentsStripIfPresent(
   session: NativeSessionInfo,
   sessionAnalytics: NativeSessionAnalytics | null,
 ) {
-  if (!sessionAnalytics?.subagents?.length) return nothing;
+  if (
+    !sessionAnalytics ||
+    (!sessionAnalytics.subagents?.length && !sessionAnalytics.activeSubagentCount)
+  ) {
+    return nothing;
+  }
   return html`<native-active-subagents-strip
     .subagents=${sessionAnalytics.subagents}
+    .activeSubagentCount=${sessionAnalytics.activeSubagentCount}
     .sessionState=${session.state}
     .onInspect=${() => {
       host.subagentsPopoverOpen = true;

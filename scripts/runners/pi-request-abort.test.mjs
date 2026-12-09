@@ -47,7 +47,8 @@ async function checkAbort(extensionUrl, mode) {
     };
     await events.get('input')({ text: 'Synthetic task' }, ctx);
     const input = JSON.parse(readFileSync(path.join(root, 'sessions/session.json'), 'utf8'));
-    assert.equal(input.startupGraceMs, mode === 'idle' ? null : 100 * 2 + 30_000);
+    // Includes 2x request deadline + 60s default 429 retry wait + 30s settlement margin.
+    assert.equal(input.startupGraceMs, mode === 'idle' ? null : 100 * 2 + 60_000 + 30_000);
     for (let attempt = 0; attempt < 2; attempt++) {
       const request = assert.rejects(globalThis.fetch('http://fixture.test/v1/chat/completions'));
       t.mock.timers.tick(100);

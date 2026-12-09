@@ -113,10 +113,39 @@ export default defineConfig({
       output: {
         // Isolate the unconditionally-loaded client-cache runtime into its own
         // cacheable chunk so UI-only deploys preserve its HTTP cache entry and
-        // start-*.js stays compact.
+        // start-*.js stays compact. Keep session-analytics derivation and UI
+        // formatting out of protocol-cache so they load lazily with chat views.
         manualChunks(id) {
-          if (id.includes('/packages/protocol/src/client-cache/')) {
+          if (
+            id.includes('/packages/protocol/src/client-cache/') ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-accumulator.ts',
+            ) ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-subagents.ts',
+            ) ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-subagent-classify.ts',
+            ) ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-subagent-eviction.ts',
+            ) ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-pricing.ts',
+            ) ||
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-compaction-display.ts',
+            )
+          ) {
             return 'protocol-cache';
+          }
+          if (
+            id.includes(
+              '/packages/protocol/src/native-session-models/session-analytics-derive.ts',
+            ) ||
+            id.includes('/packages/protocol/src/native-session-models/session-analytics-format.ts')
+          ) {
+            return 'native-session-analytics';
           }
           return undefined;
         },

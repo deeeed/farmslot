@@ -91,14 +91,87 @@ export const analyticsStyles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  subagentLabel: {
+  subagentLabelGroup: {
     flex: 1,
+    gap: 1,
+  },
+  subagentLabel: {
     color: colors.textPrimary,
     fontSize: fonts.sizeXs,
+  },
+  subagentModel: {
+    color: colors.textMuted,
+    fontSize: 10,
   },
   subagentDetail: {
     ...tabularNums,
     color: colors.textSecondary,
     fontSize: fonts.sizeXs,
+  },
+  activeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colors.statusOk + '88',
+    backgroundColor: colors.statusOk + '1f',
+  },
+  activeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.statusOk,
+  },
+  activeBadgeText: {
+    ...tabularNums,
+    color: colors.statusOk,
+    fontSize: fonts.sizeXs,
+    fontWeight: '700',
+  },
+  activeStrip: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.statusOk + '55',
+    backgroundColor: colors.statusOk + '12',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+    gap: 3,
+  },
+  activeStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  activeStripLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minWidth: 0,
+  },
+  activeStripLabel: {
+    flexShrink: 1,
+    color: colors.textPrimary,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
+  },
+  activeStripModel: {
+    flexShrink: 0,
+    color: colors.textSecondary,
+    fontSize: fonts.sizeXs,
+  },
+  activeStripRight: {
+    ...tabularNums,
+    flexShrink: 0,
+    color: colors.statusOk,
+    fontSize: fonts.sizeXs,
+  },
+  activeStripOverflow: {
+    color: colors.statusOk,
+    fontSize: fonts.sizeXs,
+    fontWeight: '600',
   },
 });

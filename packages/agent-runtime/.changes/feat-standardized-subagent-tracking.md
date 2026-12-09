@@ -1,0 +1,1 @@
+- Track asynchronous and synchronous subagent lifecycles, inherited parent models, live tool activity, and child transcript usage across ACP, Claude (`run_in_background`), Codex (`collabAgentToolCall`), and Pi native adapters, and roll up child transcripts in native journal usage extraction.

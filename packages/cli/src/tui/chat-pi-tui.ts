@@ -70,8 +70,11 @@ import {
 import type { GatewayConnection } from '../gateway-client.js';
 
 import {
+  composeTuiComposerPromptWithSubagents,
   formatTuiAnalyticsHeaderSegments,
+  formatTuiRunningLoaderText,
   resolveLocalNoticeAction,
+  resolveTuiComposerPrompt,
 } from './chat-analytics-view.js';
 import {
   canSubmitChoiceCard,
@@ -277,6 +280,8 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
   // Live observability telemetry tracker & active-only lightweight refresh timer.
   const telemetryTracker = new ChatTelemetryTracker(now);
   let telemetryTimer: ReturnType<typeof setInterval> | undefined;
+  let lastAnalytics: ReturnType<typeof buildChatHeaderViewModel>['analytics'];
+  let lastComposerPromptLabel = '';
   let lastProjectedTurns: ChatTurnSummary[] = [];
   let liveRunningToolRow:
     | {
@@ -950,21 +955,23 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     if (busy && busyLabel) {
       syncLoader(true, sanitizeTerminalText(busyLabel));
     } else if (isRunning && !stoppedCopilot) {
-      const loaderSuffixParts: string[] = [];
-      if (telemetry.activeTool) {
-        loaderSuffixParts.push(
-          `⏳ ${sanitizeTerminalText(telemetry.activeTool.name)} ${formatElapsedDuration(telemetry.activeTool.elapsedMs)}`,
-        );
-      } else if (telemetry.isStreaming && telemetry.tokensPerSecond !== undefined) {
-        const rate = formatTokensPerSecond(telemetry.tokensPerSecond);
-        if (rate) loaderSuffixParts.push(rate);
-      }
-      const suffix = loaderSuffixParts.length > 0 ? ` · ${loaderSuffixParts.join(' · ')}` : '';
-      syncLoader(true, `${runnerLabel} is running…${suffix} (Esc to interrupt)`);
+      syncLoader(true, formatTuiRunningLoaderText(runnerLabel, telemetry));
     } else {
       syncLoader(false, '');
     }
 
+    lastAnalytics = headerVm?.analytics;
+    if (lastComposerPromptLabel)
+      composerPromptText.setText(
+        composeTuiComposerPromptWithSubagents(
+          lastComposerPromptLabel,
+          lastAnalytics,
+          live?.state,
+          now(),
+          ansi,
+          terminal,
+        ),
+      );
     return telemetry;
   }
 
@@ -974,7 +981,7 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
     const live = getLiveSession();
     const stoppedCopilot = isStoppedCopilotView();
     const isRunning = Boolean(live && (live.state === 'running' || live.state === 'starting'));
-    if (!isRunning || stoppedCopilot) {
+    if ((!isRunning && (lastAnalytics?.activeSubagentCount ?? 0) === 0) || stoppedCopilot) {
       syncTelemetryTimer(false);
       return;
     }
@@ -1389,39 +1396,33 @@ export function startChatPiTui(options: ChatPiTuiOptions): ChatPiTuiHandle {
       bannersContainer.addChild(new ChatBannerBox(qLines, ansi.cyan));
     }
 
-    // --- Active-Only Telemetry Timer (never ticks while idle/failed/interrupted) ---
-    syncTelemetryTimer(Boolean(isRunning && !stoppedCopilot));
-
-    // --- Composer prompt label ---
-    if (activeRequest?.type === 'question.requested') {
-      composerPromptText.setText(
-        ansi.boldCyan(`answer ${activeQuestionStep + 1}/${Math.max(1, activeQuestions.length)}>`),
-      );
-    } else if (cardFocusActive && activeInteractiveCard) {
-      composerPromptText.setText(
-        ansi.boldYellow(`[Card Focus: ${activeInteractiveCard.card.kind} · Esc to type]`),
-      );
-    } else if (isRunning || isWaiting) {
-      composerPromptText.setText(ansi.boldYellow('steer/queue>'));
-    } else if (stoppedCopilot) {
-      composerPromptText.setText(ansi.yellow('stopped (/start to launch)>'));
-    } else {
-      composerPromptText.setText(ansi.boldGreen('message>'));
-    }
-
-    // --- Footer ---
-    // Render active notices/errors ahead of keybind hints so short panes never clip errors.
-    const cardHint =
-      cardFocusActive && activeInteractiveCard
-        ? `Card Focus (${activeInteractiveCard.card.kind}) · Esc:return to composer`
-        : activeInteractiveCard && !activeRequest && !stoppedCopilot
-          ? 'Tab/Ctrl+K:card · Enter:send · Shift+Enter:newline · Ctrl+O:mode · Esc:interrupt/sessions · Ctrl+C/D:detach'
-          : 'Enter:send · Shift+Enter:newline · Ctrl+O:mode · Esc:interrupt/sessions · Ctrl+C/D:detach';
-    const footerLines = [
-      ...(notice ? [ansi.magenta(sanitizeTerminalText(notice))] : []),
-      cardFocusActive ? ansi.yellow(cardHint) : ansi.dim(cardHint),
-    ];
-    footerText.setText(footerLines.join('\n'));
+    syncTelemetryTimer(
+      Boolean((isRunning || (lastAnalytics?.activeSubagentCount ?? 0) > 0) && !stoppedCopilot),
+    );
+    const {
+      basePrompt,
+      text: promptText,
+      footer,
+    } = resolveTuiComposerPrompt({
+      questionStep:
+        activeRequest?.type === 'question.requested'
+          ? { current: activeQuestionStep + 1, total: activeQuestions.length }
+          : undefined,
+      cardFocusKind: cardFocusActive ? activeInteractiveCard?.card.kind : undefined,
+      hasInteractiveCard: Boolean(activeInteractiveCard),
+      hasActiveRequest: Boolean(activeRequest),
+      notice,
+      isRunningOrWaiting: isRunning || isWaiting,
+      stoppedCopilot,
+      analytics: lastAnalytics,
+      sessionState: live?.state,
+      nowMs: now(),
+      viewport: terminal,
+      style: ansi,
+    });
+    lastComposerPromptLabel = basePrompt;
+    composerPromptText.setText(promptText);
+    footerText.setText(footer);
 
     if (lastLayoutMode !== 'conversation') {
       lastLayoutMode = 'conversation';

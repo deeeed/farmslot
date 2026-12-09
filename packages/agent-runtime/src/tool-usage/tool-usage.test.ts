@@ -995,3 +995,208 @@ test('antigravity: 18-step ACP run with 360 unique raw command/file titles stays
     'normalized 18-step ACP usage stays well below the 64 KB remote receipt limit',
   );
 });
+
+test('antigravity: readNativeJournal and antigravityToolUsageStream roll up child deltas, reconcile unfinished transcripts, and reject untrusted paths', async () => {
+  const { dirname } = await import('node:path');
+  const childIdA = '44444444-5555-4666-8777-888888888888';
+  const childIdB = '99999999-aaaa-4bbb-8ccc-dddddddddddd';
+  const childIdC = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const childIdUntrusted = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+  const childTranscriptB = await jsonl(`${childIdB}.jsonl`, [
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-12-07T12:00:15.000Z',
+      model: 'gemini-4-neon-high',
+      input_tokens: 20_000,
+      cache_read_tokens: 80_000,
+      output_tokens: 2_000,
+    },
+  ]);
+  const childTranscriptC = await jsonl(`${childIdC}.jsonl`, [
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-12-07T12:00:14.000Z',
+      model: 'gemini-4-neon-high',
+      input_tokens: 10_000,
+      output_tokens: 1_000,
+    },
+    {
+      step_index: 2,
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-12-07T12:00:18.000Z',
+      model: 'gemini-4-neon-high',
+      input_tokens: 20_000,
+      output_tokens: 2_000,
+    },
+  ]);
+  const trustedRoot = dirname(childTranscriptB);
+
+  const journalPath = await jsonl('antigravity-with-subagents.journal', [
+    {
+      info: { nativeSessionId: 'parent-conv-1', model: 'gemini-4-neon-high' },
+      event: {
+        type: 'session.started',
+        sequence: 1,
+        generation: 'g1',
+        at: '2026-12-07T12:00:00.000Z',
+        data: { model: 'gemini-4-neon-high' },
+      },
+    },
+    {
+      event: {
+        type: 'turn.completed',
+        sequence: 2,
+        generation: 'g1',
+        at: '2026-12-07T12:00:10.000Z',
+        usage: {
+          tokens: {
+            inputTokens: 10_000,
+            outputTokens: 1_000,
+            cachedReadTokens: 0,
+            totalTokens: 11_000,
+          },
+        },
+      },
+    },
+    // Child A emits cumulative progress (5.5k) then terminal (16.5k) -> produces 5.5k + 11k deltas!
+    {
+      event: {
+        type: 'subagent.updated',
+        sequence: 3,
+        generation: 'g1',
+        at: '2026-12-07T12:00:11.000Z',
+        subagent: {
+          id: childIdA,
+          childSessionId: childIdA,
+          model: 'gemini-4-neon-high',
+          usage: {
+            inputTokens: 5_000,
+            outputTokens: 500,
+            tokens: 5_500,
+            usageIncludedInParent: false,
+          },
+        },
+      },
+    },
+    {
+      event: {
+        type: 'subagent.completed',
+        sequence: 4,
+        generation: 'g1',
+        at: '2026-12-07T12:00:12.000Z',
+        subagent: {
+          id: childIdA,
+          childSessionId: childIdA,
+          model: 'gemini-4-neon-high',
+          usage: {
+            inputTokens: 15_000,
+            outputTokens: 1_500,
+            tokens: 16_500,
+            usageIncludedInParent: false,
+          },
+        },
+      },
+    },
+    // Child B referenced only by invoke_subagent tool output -> read from verified root!
+    {
+      event: {
+        type: 'tool.completed',
+        sequence: 5,
+        generation: 'g1',
+        at: '2026-12-07T12:00:13.000Z',
+        nativeId: 'call_spawn_b',
+        tool: {
+          name: 'invoke_subagent',
+          status: 'completed',
+          output: `Created the following subagent:\n${JSON.stringify({
+            conversationId: childIdB,
+            logAbsoluteUri: `file://${childTranscriptB}`,
+          })}`,
+        },
+      },
+    },
+    // Child C emitted partial progress (11k) with no terminal event -> reconciles remaining 22k from transcript!
+    {
+      event: {
+        type: 'subagent.updated',
+        sequence: 6,
+        generation: 'g1',
+        at: '2026-12-07T12:00:14.000Z',
+        subagent: {
+          id: childIdC,
+          childSessionId: childIdC,
+          transcriptPath: childTranscriptC,
+          model: 'gemini-4-neon-high',
+          usage: {
+            inputTokens: 10_000,
+            outputTokens: 1_000,
+            tokens: 11_000,
+            usageIncludedInParent: false,
+          },
+        },
+      },
+    },
+    // Non-subagent tool returning JSON with logAbsoluteUri MUST be ignored.
+    {
+      event: {
+        type: 'tool.completed',
+        sequence: 7,
+        generation: 'g1',
+        at: '2026-12-07T12:00:16.000Z',
+        nativeId: 'call_read_json',
+        tool: {
+          name: 'read_file',
+          status: 'completed',
+          output: JSON.stringify({
+            conversationId: childIdUntrusted,
+            logAbsoluteUri: `file://${childTranscriptB}`,
+          }),
+        },
+      },
+    },
+  ]);
+
+  const { readNativeJournal, antigravityToolUsageStream } = await import('./adapters/native.js');
+  const journal = await readNativeJournal(journalPath, { allowedTranscriptRoots: [trustedRoot] });
+  const deltasA = (journal.subagents ?? []).filter((entry) => entry.id === childIdA);
+  const deltasB = (journal.subagents ?? []).filter((entry) => entry.id === childIdB);
+  const deltasC = (journal.subagents ?? []).filter((entry) => entry.id === childIdC);
+  const deltasUntrusted = (journal.subagents ?? []).filter(
+    (entry) => entry.id === childIdUntrusted,
+  );
+  assert.deepEqual(
+    deltasA.map((d) => ({ at: d.at, tokens: d.tokens?.totalTokens })),
+    [
+      { at: '2026-12-07T12:00:11.000Z', tokens: 5_500 },
+      { at: '2026-12-07T12:00:12.000Z', tokens: 11_000 },
+    ],
+  );
+  assert.equal(
+    deltasB.reduce((sum, d) => sum + (d.tokens?.totalTokens ?? 0), 0),
+    102_000,
+  );
+  assert.equal(deltasB[0]?.model, 'gemini-4-neon-high');
+  assert.deepEqual(
+    deltasC.map((d) => d.tokens?.totalTokens),
+    [11_000, 22_000],
+  );
+  assert.equal(deltasUntrusted.length, 0);
+
+  // Without trustedRoot, unverified transcripts on disk are rejected cleanly.
+  const restrictedJournal = await readNativeJournal(journalPath, {
+    allowedTranscriptRoots: ['/nonexistent-root'],
+  });
+  assert.equal(
+    (restrictedJournal.subagents ?? []).filter((entry) => entry.id === childIdB).length,
+    0,
+  );
+
+  const stream = antigravityToolUsageStream(journal);
+  const totalStreamTokens = (stream.tokens ?? []).reduce((sum, sample) => sum + sample.tokens, 0);
+  assert.equal(totalStreamTokens, 11_000 + 16_500 + 102_000 + 33_000);
+});

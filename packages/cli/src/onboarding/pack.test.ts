@@ -192,3 +192,63 @@ test('project add refuses a missing QA flow before registration', (t) => {
   );
   assert.match(result.errors[0], /configure qa.profiles/);
 });
+
+test('validatePackDir allows home-path examples in docs and HTML while rejecting them in pack configs and scripts', (t) => {
+  const root = writePackDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  mkdirSync(join(root, 'projects/example-app-farm/docs'), { recursive: true });
+  writeFileSync(join(root, 'README.md'), 'Clone to ~/example/workspace\n');
+  writeFileSync(join(root, 'docs/guide.md'), 'Example checkout: ~/example/repo\n');
+  writeFileSync(join(root, 'docs/guide.html'), '<pre>cd ~/example/repo</pre>\n');
+  writeFileSync(join(root, 'projects/example-app-farm/README.md'), 'See ~/example/repo\n');
+  writeFileSync(join(root, 'projects/example-app-farm/docs/guide.html'), '<p>~/example</p>\n');
+
+  assert.deepEqual(validatePackDir(root).errors, []);
+
+  writeFileSync(
+    join(root, 'projects/example-app-farm/setup/cli.sh'),
+    '#!/usr/bin/env bash\ncd /Users/operator/repo\n',
+  );
+  const setupResult = validatePackDir(root);
+  assert.equal(setupResult.pack, null);
+  assert.match(setupResult.errors[0], /^projects\/example-app-farm\/setup\/cli\.sh:2: nonportable/);
+
+  writeFileSync(join(root, 'projects/example-app-farm/setup/cli.sh'), '#!/usr/bin/env bash\n');
+  writeFileSync(
+    join(root, 'projects/example-app-farm/project.json'),
+    JSON.stringify({ name: 'example-app-farm', qa: QA, hooks: { setup: 'cd ~/example/repo' } }),
+  );
+  const projectResult = validatePackDir(root);
+  assert.equal(projectResult.pack, null);
+  assert.match(
+    projectResult.errors[0],
+    /^projects\/example-app-farm\/project\.json:1: nonportable/,
+  );
+
+  writeFileSync(
+    join(root, 'projects/example-app-farm/project.json'),
+    JSON.stringify({ name: 'example-app-farm', qa: QA }),
+  );
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify(
+      {
+        ...VALID_PACK,
+        projects: [
+          {
+            dir: 'projects/example-app-farm',
+            platform: 'cli',
+            slots: 1,
+            repo_url: '~/example/repo',
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+  const manifestResult = validatePackDir(root);
+  assert.equal(manifestResult.pack, null);
+  assert.match(manifestResult.errors[0], /^pack\.json:\d+: nonportable/);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
-import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -439,4 +439,173 @@ test('Grok run usage counts only updates.jsonl turns inside the run window and d
   assert.match(output, /total_tokens=50100\n/);
   assert.match(output, /cost_usd=0\.1500000000\n/);
   assert.match(output, /provider_reported_cost_usd=0\.1500000000\n/);
+});
+
+test('Antigravity run usage attributes child transcript and lifecycle deltas to their exact run windows', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'antigravity-subagent-usage-'));
+  const prevHome = process.env.HOME;
+  process.env.HOME = root;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const childId = '55555555-6666-4777-8888-999999999999';
+  const childDir = path.join(root, '.gemini', 'antigravity-cli', 'brain', childId);
+  await mkdir(childDir, { recursive: true });
+  const childTranscript = path.join(childDir, 'transcript.jsonl');
+  await writeFile(
+    childTranscript,
+    [
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-07T00:15:00Z',
+        model: 'gemini-4-neon-high',
+        input_tokens: 100_000,
+        cache_read_tokens: 0,
+        output_tokens: 10_000,
+      },
+      {
+        step_index: 2,
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        created_at: '2026-12-07T00:45:00Z',
+        model: 'gemini-4-neon-high',
+        input_tokens: 50_000,
+        cache_read_tokens: 0,
+        output_tokens: 5_000,
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+  const journalPath = path.join(root, 'parent.journal');
+  await writeFile(
+    journalPath,
+    [
+      {
+        info: { nativeSessionId: 'parent-1', model: 'gemini-4-neon-high' },
+        event: {
+          type: 'session.started',
+          sequence: 1,
+          generation: 'g1',
+          at: '2026-12-07T00:00:00Z',
+          data: { model: 'gemini-4-neon-high' },
+        },
+      },
+      {
+        event: {
+          type: 'turn.completed',
+          sequence: 2,
+          generation: 'g1',
+          at: '2026-12-07T00:10:00Z',
+          usage: {
+            tokens: {
+              inputTokens: 200_000,
+              outputTokens: 20_000,
+              cachedReadTokens: 0,
+              totalTokens: 220_000,
+            },
+          },
+        },
+      },
+      {
+        event: {
+          type: 'tool.completed',
+          sequence: 3,
+          generation: 'g1',
+          at: '2026-12-07T00:12:00Z',
+          nativeId: 'call_spawn_child',
+          tool: {
+            name: 'invoke_subagent',
+            status: 'completed',
+            output: `Created the following subagent:\n${JSON.stringify({
+              conversationId: '55555555-6666-4777-8888-999999999999',
+              logAbsoluteUri: `file://${childTranscript}`,
+            })}`,
+          },
+        },
+      },
+      {
+        event: {
+          type: 'turn.completed',
+          sequence: 4,
+          generation: 'g1',
+          at: '2026-12-07T00:40:00Z',
+          usage: {
+            tokens: {
+              inputTokens: 40_000,
+              outputTokens: 4_000,
+              cachedReadTokens: 0,
+              totalTokens: 44_000,
+            },
+          },
+        },
+      },
+      // Late ACP poll snapshot arrives in Window 2 with cumulative usage for BOTH steps;
+      // receipts must prefer the child transcript's step timestamps over the late poll time.
+      {
+        event: {
+          type: 'subagent.completed',
+          sequence: 5,
+          generation: 'g1',
+          at: '2026-12-07T00:48:00Z',
+          subagent: {
+            id: '55555555-6666-4777-8888-999999999999',
+            childSessionId: '55555555-6666-4777-8888-999999999999',
+            transcriptPath: childTranscript,
+            model: 'gemini-4-neon-high',
+            usage: {
+              inputTokens: 150_000,
+              outputTokens: 15_000,
+              tokens: 165_000,
+              usageIncludedInParent: false,
+            },
+          },
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join('\n') + '\n',
+  );
+
+  // Full session total = parent (240k in + 24k out) + child steps 1+2 (150k in + 15k out) = 390k in + 39k out = 429k.
+  const fullOutput = await runSessionUsage({
+    repo: '',
+    slotId: 'fixture',
+    action: 'total',
+    forcedRunner: 'antigravity',
+    forcedPath: journalPath,
+  });
+  assert.match(fullOutput, /input_tokens=390000\noutput_tokens=39000\n/);
+  assert.match(fullOutput, /total_tokens=429000\n/);
+
+  // Window 1 [00:00, 00:30]: parent turn 1 (220k) + child step 1 (110k) = 330k.
+  const win1Output = await runSessionUsage({
+    repo: '',
+    slotId: 'fixture',
+    action: 'total',
+    forcedRunner: 'antigravity',
+    forcedPath: journalPath,
+    usageWindow: { startedAt: '2026-12-07T00:00:00Z', completedAt: '2026-12-07T00:30:00Z' },
+  });
+  assert.match(win1Output, /input_tokens=300000\noutput_tokens=30000\n/);
+  assert.match(win1Output, /total_tokens=330000\n/);
+
+  // Window 2 [00:30, 01:00]: parent turn 2 (44k) + child step 2 (55k) = 99k (no double-charge from window 1).
+  // Also verify explicit profile `home` parameter resolves child transcripts even when process.env.HOME differs.
+  process.env.HOME = path.join(root, 'other-home');
+  const win2Output = await runSessionUsage({
+    repo: '',
+    slotId: 'fixture',
+    action: 'total',
+    forcedRunner: 'antigravity',
+    forcedPath: journalPath,
+    home: root,
+    usageWindow: { startedAt: '2026-12-07T00:30:00Z', completedAt: '2026-12-07T01:00:00Z' },
+  });
+  assert.match(win2Output, /input_tokens=90000\noutput_tokens=9000\n/);
+  assert.match(win2Output, /total_tokens=99000\n/);
 });
