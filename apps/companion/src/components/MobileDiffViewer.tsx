@@ -8,7 +8,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,7 +20,6 @@ import type { ArtifactHttpHeaders } from '../lib/artifact-url';
 import {
   type DiffFileEntry,
   type DiffFileFilter,
-  type DiffLine,
   filterDiffFiles,
   parseUnifiedDiff,
 } from '../lib/diff';
@@ -30,7 +28,6 @@ import { colors, fonts, radii, spacing, tabularNums } from '../lib/theme';
 
 import { DiffFileSheetModal } from './DiffFileSheetModal';
 import {
-  buildDiffLineSelection,
   type DiffLineSelection,
   diffProgressSummary,
   formatDiffLineClipboardText,
@@ -39,6 +36,7 @@ import {
   nextUnviewedFilePath,
   splitDiffPath,
 } from './mobile-diff-review-model';
+import { DiffFileView, DiffLineRow } from './MobileDiffFileView';
 import { useViewChoice, useViewToggle } from './view-state';
 
 export type { DiffLineSelection } from './mobile-diff-review-model';
@@ -73,6 +71,16 @@ const FILTERS: Array<{ id: DiffFileFilter; label: string }> = [
 ];
 
 const EMPTY_FETCH_HEADERS: ArtifactHttpHeaders = {};
+
+function computeDiffTotals(files: DiffFileEntry[]) {
+  let additions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    additions += file.additions;
+    deletions += file.deletions;
+  }
+  return { additions, deletions };
+}
 
 export function MobileDiffViewer({
   reviewedSource,
@@ -241,13 +249,7 @@ export function MobileDiffViewer({
     setCopyStatus(null);
   }, [selectedFileKey]);
 
-  const totals = files.reduce(
-    (acc, file) => ({
-      additions: acc.additions + file.additions,
-      deletions: acc.deletions + file.deletions,
-    }),
-    { additions: 0, deletions: 0 },
-  );
+  const totals = useMemo(() => computeDiffTotals(files), [files]);
   const filterCounts = useMemo(
     () =>
       FILTERS.reduce<Record<DiffFileFilter, number>>(
@@ -804,236 +806,6 @@ function findDiffFilePath(files: DiffFileEntry[], requestedPath: string): string
     files.find((file) => file.path.endsWith(`/${normalized}`))?.path ??
     files.find((file) => normalized.endsWith(`/${file.path}`))?.path ??
     null
-  );
-}
-
-function DiffFileView({
-  file,
-  viewMode,
-  fullHeight,
-  selectedLine,
-  copyStatus,
-  onSelectLine,
-  onClearSelectedLine,
-  onCopySelectedLine,
-  onSteerLine,
-}: {
-  file: DiffFileEntry;
-  viewMode: 'unified' | 'compact';
-  fullHeight: boolean;
-  selectedLine?: DiffLineSelection | null;
-  copyStatus?: { ref: string; state: 'copied' | 'failed' } | null;
-  onSelectLine?: (selection: DiffLineSelection) => void;
-  onClearSelectedLine?: () => void;
-  onCopySelectedLine?: (selection: DiffLineSelection) => void;
-  onSteerLine?: (selection: DiffLineSelection) => void;
-}) {
-  const { width } = useWindowDimensions();
-  const visibleHunks = useMemo(
-    () =>
-      file.hunks.map((hunk) => ({
-        ...hunk,
-        lines: hunk.lines.filter((line) => viewMode === 'unified' || line.type !== 'context'),
-      })),
-    [file.hunks, viewMode],
-  );
-  const longestLineLength = visibleHunks.reduce(
-    (max, hunk) =>
-      Math.max(
-        max,
-        hunk.header.length,
-        ...hunk.lines.map((line) => line.text.length + String(line.oldLine ?? '').length + 6),
-      ),
-    0,
-  );
-  const codeMinWidth = Math.max(width - spacing.lg * 2, longestLineLength * 7.2 + 104);
-  const selectedLineRef = selectedLine ? formatDiffLineRef(selectedLine) : null;
-  const copyFeedback =
-    selectedLineRef && copyStatus?.ref === selectedLineRef ? copyStatus.state : null;
-
-  return (
-    <View style={[styles.filePanel, fullHeight && styles.filePanelFull]}>
-      <View style={styles.selectedFileHeader}>
-        <View style={styles.selectedTitleBlock}>
-          <Text style={styles.selectedPath} numberOfLines={2}>
-            {file.path}
-          </Text>
-          <View style={styles.selectedDeltaRow}>
-            <Text style={[styles.selectedDeltaBadge, styles.selectedDeltaAdd, tabularNums]}>
-              +{file.additions}
-            </Text>
-            <Text style={[styles.selectedDeltaBadge, styles.selectedDeltaDel, tabularNums]}>
-              -{file.deletions}
-            </Text>
-            <Text style={[styles.selectedDeltaMeta, tabularNums]}>
-              {file.hunks.length} hunk{file.hunks.length === 1 ? '' : 's'}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      {selectedLine && selectedLineRef ? (
-        <View style={styles.lineActionBar} testID="companion-diff-line-action-bar">
-          <View style={styles.lineActionCopy}>
-            <Text style={[styles.lineActionRef, tabularNums]} numberOfLines={1}>
-              {selectedLineRef}
-            </Text>
-            {selectedLine.content ? (
-              <Text style={styles.lineActionSnippet} numberOfLines={1}>
-                {selectedLine.content.trim()}
-              </Text>
-            ) : null}
-          </View>
-          <View style={styles.lineActionButtons}>
-            {onCopySelectedLine ? (
-              <Pressable
-                testID="companion-diff-copy-ref"
-                accessibilityRole="button"
-                accessibilityLabel={`Copy reference ${selectedLineRef}`}
-                style={styles.lineCopyButton}
-                onPress={() => onCopySelectedLine(selectedLine)}
-              >
-                <Text style={styles.lineCopyText}>
-                  {copyFeedback === 'copied'
-                    ? 'Copied ✓'
-                    : copyFeedback === 'failed'
-                      ? 'Copy failed'
-                      : 'Copy ref'}
-                </Text>
-              </Pressable>
-            ) : null}
-            {onSteerLine ? (
-              <Pressable
-                testID="companion-diff-steer-line"
-                accessibilityRole="button"
-                accessibilityLabel={`Ask Agent about ${selectedLineRef}`}
-                style={styles.lineSteerButton}
-                onPress={() => {
-                  triggerSelectionHaptic();
-                  onSteerLine(selectedLine);
-                }}
-              >
-                <Text style={styles.lineSteerText}>Ask Agent</Text>
-              </Pressable>
-            ) : null}
-            {onClearSelectedLine ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Clear selected line"
-                style={styles.lineClearButton}
-                onPress={onClearSelectedLine}
-              >
-                <Text style={styles.lineClearText}>×</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-      ) : null}
-
-      <ScrollView
-        style={[styles.codeScroll, fullHeight && styles.codeScrollFull]}
-        nestedScrollEnabled
-      >
-        <ScrollView
-          horizontal
-          nestedScrollEnabled
-          showsHorizontalScrollIndicator
-          style={styles.codeHorizontalScroll}
-          contentContainerStyle={[styles.codeHorizontalContent, { minWidth: codeMinWidth }]}
-        >
-          <View style={{ minWidth: codeMinWidth }}>
-            {visibleHunks.map((hunk, hunkIndex) => (
-              <View key={`${hunk.header}-${hunkIndex}`} style={styles.hunkBlock}>
-                <Text style={styles.hunkHeader}>{hunk.header}</Text>
-                {hunk.lines.map((line, index) => {
-                  const candidate = onSelectLine ? buildDiffLineSelection(file.path, line) : null;
-                  const isSelected = Boolean(
-                    candidate &&
-                    selectedLine &&
-                    selectedLine.path === candidate.path &&
-                    selectedLine.lineNumber === candidate.lineNumber &&
-                    selectedLine.side === candidate.side &&
-                    selectedLine.content === candidate.content,
-                  );
-                  return (
-                    <DiffLineRow
-                      key={`${hunkIndex}-${index}`}
-                      line={line}
-                      selected={isSelected}
-                      onPress={
-                        candidate && onSelectLine ? () => onSelectLine(candidate) : undefined
-                      }
-                    />
-                  );
-                })}
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      </ScrollView>
-    </View>
-  );
-}
-
-function DiffLineRow({
-  line,
-  target = false,
-  selected = false,
-  onPress,
-}: {
-  line: DiffLine;
-  target?: boolean;
-  selected?: boolean;
-  onPress?: () => void;
-}) {
-  const toneStyle =
-    line.type === 'add'
-      ? styles.lineAdd
-      : line.type === 'del'
-        ? styles.lineDel
-        : line.type === 'meta'
-          ? styles.lineMeta
-          : styles.lineContext;
-  const marker =
-    line.type === 'add' ? '+' : line.type === 'del' ? '-' : line.type === 'meta' ? '·' : ' ';
-  const rowContent = (
-    <>
-      <Text style={[styles.lineNumber, tabularNums]}>{line.oldLine ?? ''}</Text>
-      <Text style={[styles.lineNumber, tabularNums]}>{line.newLine ?? ''}</Text>
-      <Text style={styles.lineMarker}>{marker}</Text>
-      <Text style={styles.lineText}>{line.text || ' '}</Text>
-    </>
-  );
-
-  if (onPress) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ selected }}
-        onPress={onPress}
-        style={[
-          styles.lineRow,
-          toneStyle,
-          target && styles.lineTarget,
-          selected && styles.lineSelected,
-        ]}
-      >
-        {rowContent}
-      </Pressable>
-    );
-  }
-
-  return (
-    <View
-      style={[
-        styles.lineRow,
-        toneStyle,
-        target && styles.lineTarget,
-        selected && styles.lineSelected,
-      ]}
-    >
-      {rowContent}
-    </View>
   );
 }
 

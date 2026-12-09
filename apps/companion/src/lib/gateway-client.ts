@@ -40,6 +40,15 @@ import {
   utf8ByteLength,
 } from '@farmslot/protocol/performance';
 
+import {
+  getErrorMessage,
+  isAuthenticationEntry,
+  notifySubscribers,
+  recordDevRpcResponseTelemetry,
+  recordDevRpcTelemetry,
+  recordDevTerminalDataChunk,
+  rethrowAsync,
+} from './gateway-client-utils';
 import { gatewaySupportsPing } from './gateway-connection-test';
 import { connectionWaitTerminalError } from './gateway-connection-wait';
 import {
@@ -55,6 +64,7 @@ import {
   workspaceAccessFromAuth,
   workspaceAllowsMethod,
 } from './workspace-access';
+import { WsResourceChangeCoalescer } from './ws-resource-coalescer';
 
 export {
   type GatewayConnectionTestResult,
@@ -72,6 +82,7 @@ type EventCallback = (payload: unknown) => void;
 type ConnectionCallback = (state: ConnectionState) => void;
 
 interface PendingRequest {
+  method: string;
   received?: (bytes: number) => void;
   resolve: (payload: unknown) => void;
   reject: (err: Error) => void;
@@ -123,6 +134,9 @@ export class GatewayClient {
   private pending = new Map<string, PendingRequest>();
   private eventSubs = new Map<string, Set<EventCallback>>();
   private connSubs = new Set<ConnectionCallback>();
+  private readonly resourceCoalescer = new WsResourceChangeCoalescer((payload) =>
+    this.dispatchEvent(Events.RESOURCE_CHANGED, payload),
+  );
   private preparingConnection: object | null = null;
   private readonly heartbeatSubs = new Set<(latencyMs: number, completedAt: number) => void>();
   onHeartbeat(callback: (latencyMs: number, completedAt: number) => void): () => void {
@@ -354,6 +368,7 @@ export class GatewayClient {
 
     socket.onclose = (event) => {
       if (this.ws !== socket) return;
+      this.resourceCoalescer.clear();
       this.offlineBaseline?.begin('reconnect');
       if (event.code === 1008) this.clearAuthority();
       this.ws = null;
@@ -378,8 +393,13 @@ export class GatewayClient {
         if (frame.type === 'res' || frame.type === 'event')
           this.offlineBaseline?.received(ev.data as string, frame);
         if (frame.type === 'res') {
+          this.resourceCoalescer.flush();
           this.handleResponse(frame as ResponseFrame, utf8ByteLength(ev.data as string));
         } else if (frame.type === 'event') {
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+            recordDevTerminalDataChunk(frame.event, frame.payload);
+          }
           this.handleEvent(frame as EventFrame);
         }
       } catch (error) {
@@ -628,6 +648,7 @@ export class GatewayClient {
             }, timeout);
 
       this.pending.set(id, {
+        method,
         received,
         resolve: resolve as (v: unknown) => void,
         reject,
@@ -718,6 +739,7 @@ export class GatewayClient {
   private handleResponse(frame: ResponseFrame, bytes: number): void {
     const req = this.pending.get(frame.id);
     if (!req) return;
+    recordDevRpcResponseTelemetry(req.method, frame, bytes);
     req.received?.(bytes);
     this.pending.delete(frame.id);
     clearTimeout(req.timer);
@@ -735,20 +757,20 @@ export class GatewayClient {
   }
 
   private handleEvent(frame: EventFrame): void {
-    if (
-      this.state !== 'connected' ||
-      (this.access !== 'farm' && frame.event !== Events.RESOURCE_CHANGED)
-    )
+    if (frame.event === Events.RESOURCE_CHANGED) {
+      if (this.state !== 'connected') return;
+      this.resourceCoalescer.enqueue(frame.payload);
       return;
-    const subs = this.eventSubs.get(frame.event);
-    if (!subs) return;
-    for (const cb of subs) {
-      try {
-        cb(frame.payload);
-      } catch (error) {
-        rethrowAsync(error);
-      }
     }
+    this.resourceCoalescer.flush();
+    this.dispatchEvent(frame.event, frame.payload);
+  }
+
+  private dispatchEvent(event: string, payload: unknown): void {
+    if (this.state !== 'connected' || (this.access !== 'farm' && event !== Events.RESOURCE_CHANGED))
+      return;
+    const subs = this.eventSubs.get(event);
+    if (subs) notifySubscribers(subs, payload);
   }
 
   private setState(
@@ -760,13 +782,7 @@ export class GatewayClient {
     if (this.state === s && !authorityChanged && this.resourceReason === reason) return;
     this.resourceReason = reason;
     this.state = s;
-    for (const cb of this.connSubs) {
-      try {
-        cb(s);
-      } catch (error) {
-        rethrowAsync(error);
-      }
-    }
+    notifySubscribers(this.connSubs, s);
   }
 
   private scheduleReconnect(): void {
@@ -787,6 +803,7 @@ export class GatewayClient {
   }
 
   private closeCurrentSocket(): void {
+    this.resourceCoalescer.clear();
     const socket = this.ws;
     this.ws = null;
     if (!socket) return;
@@ -835,22 +852,4 @@ export class GatewayClient {
       this.wake();
     }
   };
-}
-
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function rethrowAsync(error: unknown): void {
-  setTimeout(() => {
-    throw error instanceof Error ? error : new Error(String(error));
-  }, 0);
-}
-
-function isAuthenticationEntry(method: string): boolean {
-  return (
-    method === Methods.AUTH_CONNECT ||
-    method === Methods.AUTH_SESSION_EXCHANGE ||
-    method === Methods.AUTH_SESSION_REFRESH
-  );
 }

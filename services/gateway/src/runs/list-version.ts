@@ -5,7 +5,9 @@ import {
   type Run,
   type RunListRow,
   runListRow,
+  runListSummaryRow,
   type RunListVersion,
+  type RunListViewMode,
   trimRunForList,
 } from '@farmslot/protocol';
 import { canonicalResourceJson } from '@farmslot/protocol/client-cache';
@@ -14,6 +16,8 @@ import { runChangeStamp } from '../resources/run-changes.js';
 
 /** A catch-up page stops before the row that would take it past this many UTF-8 JSON bytes. */
 export const RUN_LIST_PAGE_MAX_BYTES = 2 * 1024 * 1024;
+/** Summary catch-up pages stay below the 512 KiB large-RPC response threshold. */
+export const RUN_LIST_SUMMARY_PAGE_MAX_BYTES = 384 * 1024;
 
 interface ListedRun {
   /** The run's resource revision and `updatedAt` when the row was derived. */
@@ -23,6 +27,10 @@ interface ListedRun {
   row: RunListRow;
   /** UTF-8 bytes of the row's JSON, which the catch-up page cap counts. */
   bytes: number;
+  /** Lazily derived compact summary row (`view: 'summary'`), shared across requests. */
+  summaryRow?: RunListRow;
+  /** UTF-8 bytes of `summaryRow`'s JSON. */
+  summaryBytes?: number;
 }
 
 /** A run's served row, its size and its version are derived once per change, not once per read. */
@@ -55,8 +63,14 @@ export function runListVersion(run: Run): string {
 }
 
 /** The row run.list serves for a run. The object is shared between requests: do not change it. */
-export function servedRunListRow(run: Run): RunListRow {
-  return listedRun(run).row;
+export function servedRunListRow(run: Run, view: RunListViewMode = 'full'): RunListRow {
+  const entry = listedRun(run);
+  if (view !== 'summary') return entry.row;
+  if (!entry.summaryRow) {
+    entry.summaryRow = runListSummaryRow(run);
+    entry.summaryBytes = Buffer.byteLength(JSON.stringify(entry.summaryRow));
+  }
+  return entry.summaryRow;
 }
 
 /** Drop a run's row and version. The run store calls this when the run leaves the live set. */
@@ -101,19 +115,25 @@ export function runListVersions(runs: readonly Run[]): RunListVersion[] {
  * it past the byte cap, but its first row is always served, so an oversized row goes alone.
  * Rows, their sizes and their versions come from the same per-change memo as the versions list.
  */
-export function runListIdsPage(runs: readonly Run[]): {
+export function runListIdsPage(
+  runs: readonly Run[],
+  view: RunListViewMode = 'full',
+): {
   runs: RunListRow[];
   versions: RunListVersion[];
 } {
   const page: RunListRow[] = [];
   const pageVersions: RunListVersion[] = [];
+  const maxBytes = view === 'summary' ? RUN_LIST_SUMMARY_PAGE_MAX_BYTES : RUN_LIST_PAGE_MAX_BYTES;
   let bytes = 0;
   for (const run of runs) {
-    const { row, bytes: rowBytes, version } = listedRun(run);
+    const entry = listedRun(run);
+    const row = view === 'summary' ? servedRunListRow(run, 'summary') : entry.row;
+    const rowBytes = view === 'summary' ? (entry.summaryBytes ?? entry.bytes) : entry.bytes;
     bytes += rowBytes;
-    if (page.length > 0 && bytes > RUN_LIST_PAGE_MAX_BYTES) break;
+    if (page.length > 0 && bytes > maxBytes) break;
     page.push(row);
-    pageVersions.push({ id: row.id, version });
+    pageVersions.push({ id: row.id, version: entry.version });
   }
   return { runs: page, versions: pageVersions };
 }

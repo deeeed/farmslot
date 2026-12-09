@@ -141,7 +141,8 @@ export const prDecisionsRoutes: DomainRouteTable = {
     acceptanceEvidenceAnalyze(p as AcceptanceEvidenceAnalyzeParams),
 
   // Decisions
-  [Methods.DECISION_LIST]: () => decisionList(),
+  [Methods.DECISION_LIST]: (p) =>
+    decisionList(p as import('@farmslot/protocol').DecisionListParams | undefined),
   [Methods.DECISION_ADVICE_GET]: (p) => decisionAdviceGet(p as DecisionAdviceGetParams),
   [Methods.DECISION_ADVICE_ANALYZE]: (p) => decisionAdviceAnalyze(p as DecisionAdviceAnalyzeParams),
   [Methods.DECISION_RESOLVE]: async (p, { broadcast }) => {

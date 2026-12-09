@@ -16,9 +16,11 @@ import {
 
 import { NodeLinkExecutor } from './executor.js';
 import {
-  NODE_LINK_OPERATIONS,
+  NODE_LINK_CAPABILITIES,
+  parseNodeLinkCursor,
   parseNodeLinkOperation,
   parseNodeLinkTerminalSize,
+  parseNodeLinkTerminalWrite,
 } from './operations.js';
 import { NodeLinkQueue } from './queue.js';
 import { NodeLinkReplay } from './replay.js';
@@ -54,31 +56,9 @@ interface ProcessStream {
   waiters: Array<{ offset: number; resolve(): void; reject(error: unknown): void }>;
 }
 
-function cursorValue(value: unknown): NodeLinkCursor {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('streamId' in value) ||
-    typeof value.streamId !== 'string' ||
-    !('incarnation' in value) ||
-    typeof value.incarnation !== 'string' ||
-    !('offset' in value) ||
-    typeof value.offset !== 'number' ||
-    !Number.isSafeInteger(value.offset) ||
-    value.offset < 0
-  )
-    throw new NodeLinkFailure('INVALID_CURSOR', 'Invalid node stream cursor.');
-  return { streamId: value.streamId, incarnation: value.incarnation, offset: value.offset };
-}
-
 /** Connection-scoped adapter inside the existing daemon, not another service or socket. */
 export class NodeLinkAgent {
-  readonly capabilities = {
-    commands: 1 as const,
-    streams: 1 as const,
-    priority: 1 as const,
-    operations: NODE_LINK_OPERATIONS,
-  };
+  readonly capabilities = NODE_LINK_CAPABILITIES;
   private readonly executor: NodeLinkExecutor;
   private readonly queue = new NodeLinkQueue();
   private readonly streams = new Map<string, ProcessStream>();
@@ -103,6 +83,29 @@ export class NodeLinkAgent {
     );
   }
 
+  private handleTerminalControl(
+    method: 'node.link.terminal.resize' | 'node.link.terminal.write',
+    value: unknown,
+  ): unknown {
+    if (method === 'node.link.terminal.write') {
+      const req = parseNodeLinkTerminalWrite(value);
+      return this.executor.writeTerminal(req.command, req.data, req.seq, req.paneId);
+    }
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('command' in value) ||
+      !isNodeLinkCommand(value.command) ||
+      !('size' in value)
+    )
+      throw new NodeLinkFailure(
+        'INVALID_PARAMS',
+        'Resize requires its original command and dimensions.',
+      );
+    this.executor.resizeTerminal(value.command, parseNodeLinkTerminalSize(value.size));
+    return { resized: true };
+  }
+
   async handle(method: string, value: unknown): Promise<unknown> {
     if (this.retired) throw new NodeLinkFailure('STALE_SOCKET', 'Node link is retired.');
     await (this.recovery ??= this.executor.commands.recoverInterrupted());
@@ -111,21 +114,8 @@ export class NodeLinkAgent {
       this.pruneStreams(true);
       return this.executor.bind(value);
     }
-    if (method === 'node.link.terminal.resize') {
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        !('command' in value) ||
-        !isNodeLinkCommand(value.command) ||
-        !('size' in value)
-      )
-        throw new NodeLinkFailure(
-          'INVALID_PARAMS',
-          'Resize requires its original command and dimensions.',
-        );
-      this.executor.resizeTerminal(value.command, parseNodeLinkTerminalSize(value.size));
-      return { resized: true };
-    }
+    if (method === 'node.link.terminal.resize' || method === 'node.link.terminal.write')
+      return this.handleTerminalControl(method, value);
     if (
       !isNodeLinkCommand(value) &&
       method !== 'node.link.command' &&
@@ -288,7 +278,7 @@ export class NodeLinkAgent {
         );
       if (value.command.operation !== 'process.run' && value.command.operation !== 'task.runtime')
         throw new NodeLinkFailure('UNSUPPORTED_OPERATION', 'Command has no process stream.');
-      const cursor = cursorValue(value.cursor);
+      const cursor = parseNodeLinkCursor(value.cursor);
       const receipt = await this.executor.commands.receipt(value.command);
       const source = this.source(value.command);
       source.state = receipt.state;

@@ -73,6 +73,7 @@ import {
   requireInputSequence,
   tmuxKeepsPaneOptions,
 } from './commands/terminal-input.js';
+import { sharedPaneInputSequenceTracker } from './commands/terminal-input-tracker.js';
 import { createTerminalScroller } from './commands/terminal-scroll.js';
 import * as tmux from './commands/tmux.js';
 import { startTmuxWorkerWatch, stopTmuxWorkerWatch } from './commands/tmux-worker-watch.js';
@@ -82,7 +83,7 @@ import {
   stopWorkspaceWatch,
 } from './commands/workspace-watch.js';
 import { NodeLinkAgent } from './link/agent.js';
-import { NODE_LINK_OPERATIONS } from './link/operations.js';
+import { NODE_LINK_CAPABILITIES } from './link/operations.js';
 import {
   AUTH_RETRY_DELAY,
   MAX_TRANSPORT_BACKOFF,
@@ -106,7 +107,11 @@ const farmPaths = nodeReportedFarmPaths(
 );
 const nativeSessions = new NativeNodeSessions(MACHINE_NAME);
 const sources = new NodeSources(MACHINE_NAME);
-const sendTerminalInputOnce = createTerminalInputWriter(tmux.tmuxOutput);
+const sendTerminalInputOnce = createTerminalInputWriter(
+  tmux.tmuxOutput,
+  Date.now,
+  sharedPaneInputSequenceTracker,
+);
 const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
 
 const execConnections = new Map<WebSocket, ExecRequests>();
@@ -236,9 +241,7 @@ async function handshake(socket: WebSocket): Promise<void> {
       execCancellation: true,
       taskRuntime: 1,
       conditionalWrites: true,
-      ...(nodeLinkEnabled
-        ? { nodeLink: { commands: 1, streams: 1, priority: 1, operations: NODE_LINK_OPERATIONS } }
-        : {}),
+      ...(nodeLinkEnabled ? { nodeLink: NODE_LINK_CAPABILITIES } : {}),
       terminalInputSequence: tmuxKeepsPaneOptions(tmux.TMUX_VERSION),
       observationCapabilities: {
         workers: 1,

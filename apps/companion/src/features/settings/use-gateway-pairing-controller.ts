@@ -1,6 +1,7 @@
 import { type BarcodeScanningResult, useCameraPermissions } from 'expo-camera';
 import { type Dispatch, type SetStateAction, useState } from 'react';
 import { Alert } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   exchangeGatewayPairingQr,
@@ -32,8 +33,16 @@ interface GatewayPairingControllerOptions {
   onPairingLinkCancelled?: () => void;
 }
 
+type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
+
+const selectPairing = (s: ConnectionState) => ({
+  connect: s.connect,
+  saveProfile: s.saveProfile,
+  setActiveProfile: s.setActiveProfile,
+});
+
 export function useGatewayPairingController(options: GatewayPairingControllerOptions) {
-  const { connect, saveProfile, setActiveProfile } = useConnectionStore();
+  const { connect, saveProfile, setActiveProfile } = useConnectionStore(useShallow(selectPairing));
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [pairingScannerOpen, setPairingScannerOpen] = useState(false);
   const [pairingInProgress, setPairingInProgress] = useState(false);

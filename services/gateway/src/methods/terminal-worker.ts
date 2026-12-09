@@ -26,6 +26,7 @@ import {
   type PtyDataHandler,
   resizePty,
   subscribePty,
+  writeLinkedPty,
   writePty,
 } from '../runtime/pty-stream.js';
 import {
@@ -54,6 +55,7 @@ import {
   captureWorkerTerminal,
   resizeWorkerTerminal,
   scrollWorkerTerminal,
+  sendNodeLinkTerminalInput,
   sendWorkerTerminalInput,
   workerNodeTypesInputOnce,
 } from '../runtime/worker-terminal-stream.js';
@@ -160,6 +162,21 @@ async function workerInputLanding(
   if (!cleaned) return { write: () => undefined, typesOnce: true };
   if (!getNode(worker.nodeId)) throw new Error(`node ${worker.nodeId} is not connected`);
   const typesOnce = workerNodeTypesInputOnce(worker);
+  if (usesNodeLink(worker.nodeId)) {
+    return {
+      write: (dispatched) =>
+        sendNodeLinkTerminalInput({
+          data: cleaned,
+          scrollScope: `worker:${key}`,
+          dispatched,
+          seq,
+          writeDirect: (text, s, onDisp) => writeLinkedPty(key, worker, text, s, onDisp),
+          sendFallback: (text) => sendWorkerTerminalInput(worker, text, dispatched, seq),
+        }),
+      typesOnce,
+      ...(typesOnce ? {} : { record: UNRECORDED_PANE }),
+    };
+  }
   return {
     write: (dispatched) => sendWorkerTerminalInput(worker, cleaned, dispatched, seq),
     typesOnce,

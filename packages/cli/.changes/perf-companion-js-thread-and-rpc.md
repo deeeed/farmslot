@@ -1,0 +1,1 @@
+- Request `view: 'summary'` on `farmslot runs prune` and `farmslot tui` list reads to avoid downloading detail-only run and decision payloads.

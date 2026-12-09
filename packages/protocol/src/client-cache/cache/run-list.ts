@@ -128,7 +128,11 @@ async function readRunListViewImpl(
     };
   }
   // A view whose summaries the version reply cannot answer keeps its own full read.
-  return metrics.request<RunListResult>(Methods.RUN_LIST, params, signal);
+  const requestParams =
+    state.options.runListRowView === 'summary' && params.view === undefined
+      ? { ...params, view: 'summary' as const }
+      : params;
+  return metrics.request<RunListResult>(Methods.RUN_LIST, requestParams, signal);
 }
 
 function recordFallbackTargetsImpl(ctx: RunListContext, replyData: unknown): void {
@@ -225,6 +229,7 @@ export function createRunListController(
       );
     },
     maxBodyBytes: resourceQuery(Methods.RUN_LIST).maxBytes,
+    rowView: state.options.runListRowView,
   });
 
   let runListLoad: { store: ResourceStore; promise: Promise<void> } | undefined;

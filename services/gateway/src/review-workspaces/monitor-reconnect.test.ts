@@ -54,6 +54,7 @@ mock.module('../runtime/pty-stream.js', {
     writePty: () => {
       throw new Error('No terminal in monitor fixture');
     },
+    writeLinkedPty: async () => false,
     resizePty: () => {},
     redrawPty: async () => {},
     hasPty: () => false,

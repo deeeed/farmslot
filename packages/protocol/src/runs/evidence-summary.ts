@@ -346,6 +346,24 @@ function looksLikeRunArtifactPath(value: string): boolean {
   return isRunArtifactMediaPath(value) || /\.(md|json|txt|log|diff|patch)$/i.test(value);
 }
 
+/** Return the first complete before/after visual pair in `entries`, if one exists. */
+export function firstRunEvidenceVisualPair<T extends EvidenceManifestEntry>(
+  entries: readonly T[],
+): [T, T] | undefined {
+  const buckets = new Map<string, { before?: T; after?: T }>();
+  for (const entry of entries) {
+    if (!isRunEvidenceVisualArtifact(entry)) continue;
+    const kind = runEvidenceVisualArtifactKind(entry);
+    if (!kind) continue;
+    const key = runEvidenceVisualPairKey(entry.path);
+    const bucket = buckets.get(key) ?? {};
+    bucket[kind] = entry;
+    buckets.set(key, bucket);
+    if (bucket.before && bucket.after) return [bucket.before, bucket.after];
+  }
+  return undefined;
+}
+
 function countRunEvidenceVisualPairs(entries: EvidenceManifestEntry[]): number {
   const buckets = new Map<
     string,

@@ -9,7 +9,7 @@ import type { RunListRow, SlotStatus } from '@farmslot/protocol';
 import { ConnectionBanner } from '../../components/ConnectionBanner';
 import { FilterBar } from '../../components/FilterBar';
 import { OfflineShown } from '../../components/offline-shown';
-import { useAppUpdates } from '../../hooks/useAppUpdates';
+import { useAppUpdateStatus } from '../../hooks/useAppUpdates';
 import { triggerSelectionHaptic } from '../../lib/haptics';
 import { isStoreScreenshotMode } from '../../lib/store-screenshot-mode';
 import { computeTabBadgeCounts, formatTabBadge } from '../../lib/tab-badges';
@@ -94,15 +94,24 @@ function useTabBadges(farmTabs: boolean): TabBadgeSnapshot {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       if (!farmTabs) return () => {};
+      let scheduled = false;
+      let disposed = false;
       const check = () => {
-        const previous = cacheRef.current.snapshot;
-        const next = getSnapshot();
-        if (next !== previous) onStoreChange();
+        if (scheduled || disposed) return;
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          if (disposed) return;
+          const previous = cacheRef.current.snapshot;
+          const next = getSnapshot();
+          if (next !== previous) onStoreChange();
+        });
       };
       const stopRuns = useRunStore.subscribe(check);
       const stopFleet = useFleetStore.subscribe(check);
       const stopFilters = useFilterStore.subscribe(check);
       return () => {
+        disposed = true;
         stopRuns();
         stopFleet();
         stopFilters();
@@ -128,7 +137,7 @@ export default function TabLayout() {
   const insets = useSafeAreaInsets();
   const access = useWorkspaceRenderAccess();
   const copilotEnabled = useFeatureFlagsStore((s) => s.flags.copilot);
-  const { status: updateStatus } = useAppUpdates();
+  const updateStatus = useAppUpdateStatus();
   const settingsBadge = isStoreScreenshotMode ? null : resolveSettingsTabBadge(updateStatus);
   const farmTabs = isStoreScreenshotMode || access === 'farm';
   const { reviewBadge, planBadge } = useTabBadges(farmTabs);

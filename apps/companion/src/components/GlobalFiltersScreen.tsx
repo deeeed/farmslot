@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import { colors, fonts, radii, spacing } from '../lib/theme';
 import { useFilterStore } from '../store/filters';
@@ -11,7 +12,16 @@ export function GlobalFiltersScreen() {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const { filters, availableProjects, availableMachines, toggleProject, toggleMachine, clearAll } =
-    useFilterStore();
+    useFilterStore(
+      useShallow((s) => ({
+        filters: s.filters,
+        availableProjects: s.availableProjects,
+        availableMachines: s.availableMachines,
+        toggleProject: s.toggleProject,
+        toggleMachine: s.toggleMachine,
+        clearAll: s.clearAll,
+      })),
+    );
   const normalizedQuery = query.trim().toLowerCase();
   const visibleProjects = useMemo(
     () =>

@@ -73,7 +73,10 @@ mock.module('react-native-safe-area-context', {
 mock.module('../components/ConnectionBanner', { namedExports: { ConnectionBanner: Stub } });
 mock.module('../components/FilterBar', { namedExports: { FilterBar: Stub } });
 mock.module('../hooks/useAppUpdates', {
-  namedExports: { useAppUpdates: () => ({ status: mockUpdateStatus }) },
+  namedExports: {
+    useAppUpdates: () => ({ status: mockUpdateStatus }),
+    useAppUpdateStatus: () => mockUpdateStatus,
+  },
 });
 mock.module('./haptics', {
   namedExports: { triggerSelectionHaptic: () => undefined, triggerImpactLight: () => undefined },

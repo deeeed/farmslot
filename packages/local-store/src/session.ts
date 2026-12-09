@@ -1,3 +1,4 @@
+import type { RunListViewMode } from '@farmslot/protocol';
 import {
   createGatewayResourceCache,
   createResourceCacheTransport,
@@ -21,6 +22,7 @@ export interface ResourceIdentityStorage {
 
 export interface StoredResourceCacheOptions {
   contentBudgetBytes?: number;
+  runListRowView?: RunListViewMode;
   client: ResourceClientConnection;
   snapshot(): ResourceConnectionInputs;
   identities: ResourceIdentityStorage;
@@ -38,6 +40,13 @@ const revocations = new Set<ResourceConnectionReason>([
 ]);
 
 /** Platform owners provide storage; queries, reads and invalidation stay in the protocol cache. */
+function cacheSizeOptions(options: StoredResourceCacheOptions) {
+  return {
+    contentBudgetBytes: options.contentBudgetBytes,
+    runListRowView: options.runListRowView,
+  };
+}
+
 export function createStoredResourceCache(
   options: StoredResourceCacheOptions,
 ): GatewayResourceCache {
@@ -167,7 +176,7 @@ export function createStoredResourceCache(
       );
   });
   const cache = createGatewayResourceCache({
-    contentBudgetBytes: options.contentBudgetBytes,
+    ...cacheSizeOptions(options),
     transport,
     openStore: async (metadata) => {
       await identityReady;

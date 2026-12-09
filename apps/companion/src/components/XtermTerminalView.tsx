@@ -11,6 +11,8 @@ import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
 import { clampTerminalScrollLines, type TerminalScrollDirection } from '@farmslot/protocol';
 
+import { useTerminalInspections } from '../hooks/useTerminalInspections';
+import { useTextChunkBatcher } from '../hooks/useTextChunkBatcher';
 import {
   SILENCE_TERMINAL_QUERIES_JS,
   STRIP_CLIENT_TERMINAL_REPORTS_JS,
@@ -55,21 +57,6 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
     const webViewRef = useRef<WebView<object>>(null);
     const readyRef = useRef(false);
     const pendingMessagesRef = useRef<Array<{ type: string; payload: unknown }>>([]);
-    const inspectionId = useRef(0);
-    const inspections = useRef(
-      new Map<number, { resolve: (text: string) => void; timer: ReturnType<typeof setTimeout> }>(),
-    );
-    useEffect(
-      () => () => {
-        // A retired WebView has no buffer for its former owner to inspect.
-        for (const pending of inspections.current.values()) {
-          clearTimeout(pending.timer);
-          pending.resolve('');
-        }
-        inspections.current.clear();
-      },
-      [],
-    );
     const initialTextRef = useRef(initialText);
     initialTextRef.current = initialText;
 
@@ -85,6 +72,12 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
         )}); true;`,
       );
     }, []);
+    const writeBatcher = useTextChunkBatcher((chunk) => sendMessage('write', chunk), 12, true);
+    const flushWrites = useCallback(() => writeBatcher.flush(), [writeBatcher]);
+    const { requestInspection, resolveInspection } = useTerminalInspections(
+      sendMessage,
+      flushWrites,
+    );
 
     const flushPendingMessages = useCallback(() => {
       const pending = pendingMessagesRef.current.splice(0);
@@ -94,25 +87,12 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
     useImperativeHandle(
       ref,
       () => ({
-        reset: (text: string) => sendMessage('reset', text),
-        ...(__DEV__
-          ? {
-              inspect: () =>
-                new Promise<string>((resolve, reject) => {
-                  const id = ++inspectionId.current;
-                  const timer = setTimeout(() => {
-                    inspections.current.delete(id);
-                    reject(new Error('The terminal buffer inspection timed out.'));
-                  }, 3000);
-                  inspections.current.set(id, { resolve, timer });
-                  sendMessage('inspect', id);
-                }),
-            }
-          : {}),
-        write: (text: string) => sendMessage('write', text),
+        reset: (text: string) => (writeBatcher.clear(), sendMessage('reset', text)),
+        ...(__DEV__ ? { inspect: requestInspection } : {}),
+        write: (text: string) => writeBatcher.push(text),
         setStatus: (text: string) => sendMessage('status', text),
       }),
-      [sendMessage],
+      [requestInspection, sendMessage, writeBatcher],
     );
 
     const html = useMemo(() => terminalHtml(), []);
@@ -140,12 +120,7 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
           return;
         }
         if (message.type === 'inspection') {
-          const pending = inspections.current.get(message.id);
-          if (pending) {
-            clearTimeout(pending.timer);
-            inspections.current.delete(message.id);
-            pending.resolve(message.text);
-          }
+          resolveInspection(message.id, message.text);
           return;
         }
         if (message.type === 'ready') {
@@ -181,7 +156,15 @@ export const XtermTerminalView = forwardRef<XtermTerminalViewHandle, XtermTermin
           sendMessage('status', message.message);
         }
       },
-      [flushPendingMessages, onInput, onRemoteScroll, onResize, readOnlyReason, sendMessage],
+      [
+        flushPendingMessages,
+        onInput,
+        onRemoteScroll,
+        onResize,
+        readOnlyReason,
+        resolveInspection,
+        sendMessage,
+      ],
     );
 
     return (

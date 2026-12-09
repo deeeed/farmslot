@@ -1,0 +1,412 @@
+{
+  "$schema": "https://farmslot.io/schemas/recipe-v1.schema.json",
+  "title": "Companion page-by-page Hermes CDP performance profile",
+  "description": "Profiles Companion page by page over Metro CDP (Hermes streaming Tracing / ProfileChunk + iOS BeginFrame/DrawFrame native frames with Profiler fallback, JS event-loop stall sampling, and dev RPC payload byte telemetry) against a seeded sandbox gateway, enforcing JS-stall and RPC-size regression budgets on Overview/Home, Review/Decisions, Runs list, Run detail, Fleet/Slots, Streaming Chat, and Remote Terminal.",
+  "paramsSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "max_js_stall_ms": {
+        "type": "number",
+        "default": 400,
+        "description": "Fail any tab/streaming page window whose worst Hermes JS event-loop stall exceeds this (ms)."
+      },
+      "max_stack_mount_stall_ms": {
+        "type": "number",
+        "default": 700,
+        "description": "Fail a full-screen Stack push window (run-detail, remote-terminal) whose worst Hermes JS stall exceeds this (ms) in DEV builds (RN 0.88 Tracing.start adds ~350-420ms of React 19 DEV Performance Tracks overhead on initial Stack mount)."
+      },
+      "max_p95_lag_ms": {
+        "type": "number",
+        "default": 80,
+        "description": "Fail any page window whose p95 Hermes JS event-loop lag exceeds this (ms)."
+      },
+      "max_list_rpc_bytes": {
+        "type": "number",
+        "default": 150000,
+        "description": "Fail any page window whose largest list/status RPC response exceeds this byte budget."
+      }
+    }
+  },
+  "proofTargets": [
+    {
+      "id": "cdp-hermes-js-budget",
+      "claim": "Every Companion page holds the Hermes JS-stall and RPC payload byte budgets under live CDP profiling.",
+      "proofMode": "state"
+    }
+  ],
+  "workflow": {
+    "entry": "setup-session",
+    "nodes": {
+      "setup-session": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs setup",
+        "intent": "Ensure the seeded sandbox session is ready before profiling.",
+        "next": "warm-runs"
+      },
+      "warm-runs": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open runs",
+        "intent": "Warm up initial tabs lazy bundle before bounded per-page captures.",
+        "next": "warm-run-detail"
+      },
+      "warm-run-detail": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open run-detail",
+        "intent": "Warm up lazy run-detail route module before bounded per-page captures.",
+        "next": "warm-terminal"
+      },
+      "warm-terminal": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open terminal",
+        "intent": "Warm up lazy terminal route module before bounded per-page captures.",
+        "next": "warm-back-runs"
+      },
+      "warm-back-runs": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open runs",
+        "intent": "Return to tabs root before capture 1.",
+        "next": "warm-wait"
+      },
+      "warm-wait": {
+        "action": "wait",
+        "duration_ms": 2000,
+        "intent": "Let initial route hydration settle before capture 1.",
+        "next": "p1-start"
+      },
+      "p1-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "01-overview-home",
+        "title": "Overview / Home",
+        "intent": "Start Hermes CDP capture for Overview / Home.",
+        "next": "p1-open"
+      },
+      "p1-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open advanced",
+        "intent": "Open Overview / Advanced home route.",
+        "next": "p1-verify"
+      },
+      "p1-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-advanced",
+        "visible": true,
+        "intent": "Confirm Companion is displaying Overview / Home.",
+        "next": "p1-wait"
+      },
+      "p1-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Overview / Home steady state and background updates.",
+        "next": "p1-end"
+      },
+      "p1-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "01-overview-home",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_js_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
+        },
+        "intent": "Finish Overview / Home CDP profile window.",
+        "next": "p2-start"
+      },
+      "p2-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "02-review-decisions",
+        "title": "Review / Decisions",
+        "intent": "Start Hermes CDP capture for Review / Decisions.",
+        "next": "p2-open"
+      },
+      "p2-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open inbox",
+        "intent": "Open Review / Decisions inbox screen.",
+        "next": "p2-verify"
+      },
+      "p2-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-inbox",
+        "visible": true,
+        "intent": "Confirm Companion is displaying Review / Decisions inbox.",
+        "next": "p2-wait"
+      },
+      "p2-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Review / Decisions rendering and updates.",
+        "next": "p2-end"
+      },
+      "p2-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "02-review-decisions",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_js_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
+        },
+        "intent": "Finish Review / Decisions CDP profile window.",
+        "next": "p3-start"
+      },
+      "p3-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "03-runs-list",
+        "title": "Runs List",
+        "intent": "Start Hermes CDP capture for Runs list.",
+        "next": "p3-open"
+      },
+      "p3-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open runs",
+        "intent": "Open Runs list screen.",
+        "next": "p3-verify"
+      },
+      "p3-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-review",
+        "visible": true,
+        "intent": "Confirm Companion is displaying the Runs list screen.",
+        "next": "p3-refresh"
+      },
+      "p3-refresh": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs trigger-runs-refresh",
+        "intent": "Seed a fresh run on the gateway before pulling to refresh.",
+        "next": "p3-pull-refresh"
+      },
+      "p3-pull-refresh": {
+        "action": "ui.swipe",
+        "target": "companion-screen-review",
+        "direction": "down",
+        "distance": 320,
+        "duration_ms": 300,
+        "intent": "Pull-to-refresh Runs list to fetch fresh run.list rows.",
+        "next": "p3-wait"
+      },
+      "p3-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Runs list rendering and fresh run.list RPC payload size.",
+        "next": "p3-end"
+      },
+      "p3-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "03-runs-list",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_js_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
+          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}",
+          "require_run_list_rows": true
+        },
+        "intent": "Finish Runs list CDP profile window.",
+        "next": "p3b-start"
+      },
+      "p3b-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "04-run-detail",
+        "title": "Run Detail",
+        "intent": "Start Hermes CDP capture for Run detail.",
+        "next": "p3b-open"
+      },
+      "p3b-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open run-detail",
+        "intent": "Open seeded Run detail screen.",
+        "next": "p3b-verify"
+      },
+      "p3b-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-run-detail",
+        "visible": true,
+        "intent": "Confirm Companion is displaying the Run detail screen.",
+        "next": "p3b-wait"
+      },
+      "p3b-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Run detail rendering.",
+        "next": "p3b-end"
+      },
+      "p3b-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "04-run-detail",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
+        },
+        "intent": "Finish Run detail CDP profile window.",
+        "next": "p4-start"
+      },
+      "p4-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "05-fleet-slots",
+        "title": "Fleet / Slots",
+        "intent": "Start Hermes CDP capture for Fleet / Slots.",
+        "next": "p4-open"
+      },
+      "p4-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open fleet",
+        "intent": "Open Fleet / Slots screen.",
+        "next": "p4-verify"
+      },
+      "p4-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-fleet",
+        "visible": true,
+        "intent": "Confirm Companion is displaying the Fleet / Slots screen.",
+        "next": "p4-wait"
+      },
+      "p4-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Fleet / Slots rendering and status updates.",
+        "next": "p4-end"
+      },
+      "p4-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "05-fleet-slots",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_js_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
+        },
+        "intent": "Finish Fleet / Slots CDP profile window.",
+        "next": "p5-open"
+      },
+      "p5-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open chat",
+        "intent": "Open seeded synthetic Claude chat conversation before streaming capture.",
+        "next": "p5-verify"
+      },
+      "p5-verify": {
+        "action": "ui.wait_for",
+        "test_id": "companion-screen-native",
+        "visible": true,
+        "intent": "Confirm Companion is showing the native Chat screen.",
+        "next": "p5-settle"
+      },
+      "p5-settle": {
+        "action": "wait",
+        "duration_ms": 1000,
+        "intent": "Let chat screen subscribe before starting the live streaming capture.",
+        "next": "p5-start"
+      },
+      "p5-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "06-chat-streaming",
+        "title": "Chat / Conversation (Streaming)",
+        "intent": "Start Hermes CDP capture for live streaming Chat deltas.",
+        "next": "p5-trigger"
+      },
+      "p5-trigger": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs trigger-chat-stream",
+        "intent": "Start live streaming turn deltas during the capture window.",
+        "next": "p5-wait"
+      },
+      "p5-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture streaming conversation delta bursts on Hermes.",
+        "next": "p5-end"
+      },
+      "p5-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "06-chat-streaming",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_js_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
+          "require_event": "native.session.delta"
+        },
+        "intent": "Finish Chat CDP window and confirm live deltas arrived.",
+        "next": "p6-start"
+      },
+      "p6-start": {
+        "action": "app.cdp_profile",
+        "phase": "start",
+        "id": "07-remote-terminal",
+        "title": "Remote Terminal (Typing + Burst)",
+        "intent": "Start Hermes CDP capture for Remote Terminal.",
+        "next": "p6-open"
+      },
+      "p6-open": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs open terminal",
+        "intent": "Open seeded Remote Terminal view.",
+        "next": "p6-verify"
+      },
+      "p6-verify": {
+        "action": "ui.wait_for",
+        "test_id": "terminal-input-line",
+        "visible": true,
+        "intent": "Confirm Remote Terminal input line is visible in Companion.",
+        "next": "p6-type"
+      },
+      "p6-type": {
+        "action": "ui.set_input",
+        "test_id": "terminal-input-line",
+        "value": "seq 1 80; printf \"PERF_CDP_%s\\n\" \"BURST_OK\"",
+        "intent": "Send a burst shell command through Companion's live terminal field.",
+        "next": "p6-enter"
+      },
+      "p6-enter": {
+        "action": "ui.press",
+        "text": "Enter",
+        "intent": "Submit command through Companion's Enter key into node-link PTY.",
+        "next": "p6-wait"
+      },
+      "p6-wait": {
+        "action": "wait",
+        "duration_ms": 5000,
+        "intent": "Capture Remote Terminal streaming output and bridge batching.",
+        "next": "p6-end"
+      },
+      "p6-end": {
+        "action": "app.cdp_profile",
+        "phase": "end",
+        "id": "07-remote-terminal",
+        "budget": {
+          "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
+          "require_event": "terminal.data",
+          "require_terminal_marker": "PERF_CDP_BURST_OK"
+        },
+        "intent": "Finish Terminal window and verify burst marker reached Companion.",
+        "next": "report"
+      },
+      "report": {
+        "action": "app.cdp_profile",
+        "phase": "report",
+        "intent": "Write page-by-page Hermes CDP report and enforce regression budgets.",
+        "next": "check"
+      },
+      "check": {
+        "action": "assert_output",
+        "source": "report",
+        "assert": {
+          "path": "$.verdict",
+          "operator": "eq",
+          "value": "pass"
+        },
+        "proves": ["cdp-hermes-js-budget"],
+        "intent": "Confirm every measured Companion page held its Hermes CDP performance budgets.",
+        "next": "done"
+      },
+      "done": {
+        "action": "end",
+        "status": "pass"
+      }
+    }
+  }
+}

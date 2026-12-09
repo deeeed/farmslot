@@ -65,6 +65,80 @@ function useRetainedLivenessSummary(
   }, [events, lastEventAt]);
 }
 
+function subagentMetricsEqual(
+  a: NativeSessionAnalytics['subagents'],
+  b: NativeSessionAnalytics['subagents'],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.label !== y.label ||
+      x.status !== y.status ||
+      x.tokens !== y.tokens ||
+      x.costUsd !== y.costUsd ||
+      x.elapsedMs !== y.elapsedMs ||
+      x.model !== y.model ||
+      x.description !== y.description
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function tokenTotalsEqual(a: NativeSessionAnalytics, b: NativeSessionAnalytics): boolean {
+  return (
+    a.hasData === b.hasData &&
+    a.totalTurns === b.totalTurns &&
+    a.totalUserMessages === b.totalUserMessages &&
+    a.totalAssistantMessages === b.totalAssistantMessages &&
+    a.inputTokens === b.inputTokens &&
+    a.outputTokens === b.outputTokens &&
+    a.cacheReadTokens === b.cacheReadTokens &&
+    a.cacheWriteTokens === b.cacheWriteTokens &&
+    a.reasoningTokens === b.reasoningTokens &&
+    a.totalTokens === b.totalTokens &&
+    a.costUsd === b.costUsd
+  );
+}
+
+function sessionAnalyticsEqual(a: NativeSessionAnalytics, b: NativeSessionAnalytics): boolean {
+  return (
+    tokenTotalsEqual(a, b) &&
+    a.compactionCount === b.compactionCount &&
+    a.compactionTokensReclaimed === b.compactionTokensReclaimed &&
+    a.latestCompaction?.boundaryId === b.latestCompaction?.boundaryId &&
+    a.latestCompaction?.preTokens === b.latestCompaction?.preTokens &&
+    a.latestCompaction?.postTokens === b.latestCompaction?.postTokens &&
+    a.subagentCount === b.subagentCount &&
+    a.subagentTokensTotal === b.subagentTokensTotal &&
+    a.subagentCostUsdTotal === b.subagentCostUsdTotal &&
+    a.lastTokensPerSecond === b.lastTokensPerSecond &&
+    a.compactSummaryLine === b.compactSummaryLine &&
+    subagentMetricsEqual(a.subagents, b.subagents)
+  );
+}
+
+function useRetainedSessionAnalytics(
+  session: ScreenController['viewModel']['session'],
+  events: ScreenController['viewModel']['events'],
+  cumulative: Parameters<typeof deriveNativeSessionAnalytics>[0]['cumulative'],
+): NativeSessionAnalytics | null {
+  const retainedRef = useRef<NativeSessionAnalytics | null>(null);
+  return useMemo(() => {
+    const next = session ? deriveNativeSessionAnalytics({ session, events, cumulative }) : null;
+    const prev = retainedRef.current;
+    if (prev && next && sessionAnalyticsEqual(prev, next)) {
+      return prev;
+    }
+    retainedRef.current = next;
+    return next;
+  }, [session, events, cumulative]);
+}
+
 /**
  * Owns conversation-level sheet toggles (artifacts, context meter), retained context
  * fill metrics, slash-command notice feedback, and read-observation summaries.
@@ -119,17 +193,7 @@ export function useConversationScreenMeta(params: {
   const historyData = vm.historyObservation.data;
   const cumulativeAnalytics =
     vm.session && historyData?.session.id === vm.session.id ? historyData.analytics : undefined;
-  const sessionAnalytics = useMemo(
-    () =>
-      vm.session
-        ? deriveNativeSessionAnalytics({
-            session: vm.session,
-            events: vm.events,
-            cumulative: cumulativeAnalytics,
-          })
-        : null,
-    [vm.session, vm.events, cumulativeAnalytics],
-  );
+  const sessionAnalytics = useRetainedSessionAnalytics(vm.session, vm.events, cumulativeAnalytics);
 
   const livenessSummary = useRetainedLivenessSummary(
     vm.events,

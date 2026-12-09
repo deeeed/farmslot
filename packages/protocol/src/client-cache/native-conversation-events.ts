@@ -19,22 +19,22 @@ import {
 } from '../rpc/native-session.js';
 
 import { canonicalResourceJson } from './keys.js';
-import {
-  applyToolOutputDelta,
-  MAX_TOOL_OUTPUT_DELTA_BYTES,
-  storedNativeHistoryMatches,
-} from './native-history.js';
+import { storedNativeHistoryMatches } from './native-history.js';
 import {
   computeProtectedProjectionWindow,
   findActivePrefixAfter,
   findCoalesceSegmentIndex,
 } from './native-subagent-coalesce.js';
+import {
+  applyToolOutputDelta,
+  conversationJsonBytes,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+  toolOutputDeltaByteChange,
+} from './tool-output-delta.js';
 
-const encoder = new TextEncoder();
+export { conversationJsonBytes };
+
 const MAX_PROJECTION_BYTES = NATIVE_CONVERSATION_LIMITS.projectionBytes;
-
-export const conversationJsonBytes = (value: unknown): number =>
-  encoder.encode(JSON.stringify(value)).byteLength;
 
 function parseFiniteIso(iso: string | undefined): number | null {
   if (!iso) return null;
@@ -186,7 +186,7 @@ function mergeToolOutputDelta(state: ProjectionState, event: NativeSessionEvent)
     );
     if (updatedTool) {
       const updated = { ...candidate, tool: updatedTool };
-      state.retainedBytes += conversationJsonBytes(updated) - conversationJsonBytes(candidate);
+      state.retainedBytes += toolOutputDeltaByteChange(candidate, updated, event.chunk);
       state.events[idx] = updated;
       state.coalescedThrough[candidate.sequence] = Math.max(
         state.coalescedThrough[candidate.sequence] ?? candidate.sequence,

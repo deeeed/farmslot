@@ -1,7 +1,7 @@
 import { isActiveListRun, normalizeRunTags, type Run } from '../contracts/runs.js';
 import { Methods } from '../rpc/registry.js';
 import type { RunListParams, RunListResult } from '../rpc/run.js';
-import type { RunListRow } from '../runs/list-row.js';
+import type { RunListRow, RunListViewMode } from '../runs/list-row.js';
 import {
   runListPage,
   type RunListProjection,
@@ -21,6 +21,9 @@ export const RUN_LIST_COLLECTION_ID = resourceQuery(Methods.RUN_LIST, { versions
 /** The owner's own data; the rows hold the version index, projections and bodies. */
 export interface RunListCollectionData {
   totalCount: number;
+  rowView?: RunListViewMode;
+  /** Per-row view overrides persisted only while a full<->summary catch-up migration is partial. */
+  rowViews?: Record<string, RunListViewMode>;
   summaryMeta?: RunListResult['summaryMeta'];
   familySummaries?: RunListResult['familySummaries'];
   projectAnalytics?: RunListResult['projectAnalytics'];
@@ -37,10 +40,13 @@ export interface RunListCollectionOptions {
   persist(merge: ResourceRowsMerge): Promise<void>;
   /** Decision 1: the bodies the store keeps, active runs first, then newest. */
   maxBodyBytes: number;
+  /** Optional `view` sent on `{ ids }` catch-up pages (`'summary'` for mobile/compact clients). */
+  rowView?: RunListViewMode;
 }
 
 interface HeldRow {
   version: string;
+  rowView: RunListViewMode;
   projection: RunListProjection;
   body?: RunListRow;
   projectionBytes: number;
@@ -102,6 +108,8 @@ export class RunListCollection {
   private listed?: Map<string, string>;
   private data?: RunListCollectionData;
   private dataFlags: RunListSummaryFlags = {};
+  /** Per-connection-epoch view negotiated with the gateway (falls back to `'full'` on older gateways). */
+  private negotiatedView?: RunListViewMode;
   private inflight?: {
     flags: RunListSummaryFlags;
     promise: Promise<void>;
@@ -117,12 +125,17 @@ export class RunListCollection {
     return this.data !== undefined;
   }
 
-  /** Every id the last version reply listed has its body at the listed version. */
+  private effectiveView(): RunListViewMode {
+    return this.negotiatedView ?? this.options.rowView ?? 'full';
+  }
+
+  /** Every id the last version reply listed has its body at the listed version and effective view. */
   get complete(): boolean {
     if (!this.listed) return false;
+    const desiredView = this.effectiveView();
     for (const [id, version] of this.listed) {
       const row = this.rows.get(id);
-      if (!row?.body || row.version !== version) return false;
+      if (!row?.body || row.version !== version || row.rowView !== desiredView) return false;
     }
     return true;
   }
@@ -170,8 +183,13 @@ export class RunListCollection {
     }
     this.order = versions.map(({ id }) => id);
     this.listed = listed;
+    const desiredView = this.effectiveView();
+    const prevRowView = this.data?.rowView;
+    const prevRowViews = this.data?.rowViews;
     this.data = {
       totalCount: result.totalCount,
+      ...(prevRowView ? { rowView: prevRowView } : {}),
+      ...(prevRowViews ? { rowViews: prevRowViews } : {}),
       ...(result.summaryMeta ? { summaryMeta: result.summaryMeta } : {}),
       ...(result.familySummaries ? { familySummaries: result.familySummaries } : {}),
       ...(result.projectAnalytics ? { projectAnalytics: result.projectAnalytics } : {}),
@@ -181,7 +199,7 @@ export class RunListCollection {
     let ask = versions
       .filter(({ id, version }) => {
         const row = this.rows.get(id);
-        return !row?.body || row.version !== version;
+        return !row?.body || row.version !== version || row.rowView !== desiredView;
       })
       .map(({ id }) => id);
     let missing: string[] = [];
@@ -190,15 +208,33 @@ export class RunListCollection {
     // Rule 4: pages continue after the last served id; ids at or before it that were not served
     // are asked once more, then left for the next version reply.
     while (ask.length > 0) {
-      const page = (await this.options.request({ ids: ask }, signal)).data;
+      const pageParams: RunListParams =
+        desiredView === 'summary' ? { ids: ask, view: 'summary' } : { ids: ask };
+      const page = (await this.options.request(pageParams, signal)).data;
       if (signal.aborted) throw new Error('Run list read superseded');
       const served: string[] = [];
+      // Record the projection the gateway actually confirmed; older gateways omit `page.view`
+      // and return full rows even when asked for `view: 'summary'`.
+      const servedView: RunListViewMode = page.view === 'summary' ? 'summary' : 'full';
+      if (desiredView === 'summary' && page.runs.length > 0 && servedView === 'full') {
+        // Negotiate `'full'` for this connection epoch so unchanged rows stay current without
+        // looping full downloads on every refresh; immediately skip remaining unchanged full rows.
+        this.negotiatedView = 'full';
+        const stillNeedsFetch = (id: string) => {
+          const row = this.rows.get(id);
+          const expected = listed.get(id);
+          return !row?.body || row.version !== expected || row.rowView !== 'full';
+        };
+        ask = ask.filter(stillNeedsFetch);
+        missing = missing.filter(stillNeedsFetch);
+      }
       page.runs.forEach((run, index) => {
         if (!listed.has(run.id)) return;
         const pageVersion = page.versions?.[index];
         this.put(
           run,
           pageVersion?.id === run.id ? pageVersion.version : (listed.get(run.id) ?? ''),
+          servedView,
         );
         served.push(run.id);
       });
@@ -217,11 +253,12 @@ export class RunListCollection {
     if (!committed) await this.commit([]);
   }
 
-  private put(run: RunListRow, version: string): void {
+  private put(run: RunListRow, version: string, rowView: RunListViewMode): void {
     this.views.clear();
     const projection = runListProjection(run);
     this.rows.set(run.id, {
       version,
+      rowView,
       projection,
       body: run,
       projectionBytes: jsonBytes(projection),
@@ -230,8 +267,30 @@ export class RunListCollection {
     });
   }
 
+  private syncPersistedRowViews(): void {
+    if (!this.data) return;
+    const desiredView = this.effectiveView();
+    const nonFull: Record<string, RunListViewMode> = {};
+    let allDesired = true;
+    for (const [id, row] of this.rows) {
+      if (row.rowView !== desiredView) allDesired = false;
+      if (row.rowView !== 'full') nonFull[id] = row.rowView;
+    }
+    if (allDesired) {
+      this.data = { ...this.data, rowView: desiredView };
+      delete this.data.rowViews;
+    } else {
+      const next: RunListCollectionData = { ...this.data };
+      delete next.rowView;
+      if (Object.keys(nonFull).length > 0) next.rowViews = nonFull;
+      else delete next.rowViews;
+      this.data = next;
+    }
+  }
+
   /** Writes `changed`, every row whose stored body the bound now keeps or drops, and deletions. */
   private async commit(changed: readonly string[]): Promise<void> {
+    this.syncPersistedRowViews();
     const ranked = [...this.rows.entries()]
       .filter(([, row]) => row.body)
       .sort(
@@ -292,11 +351,14 @@ export class RunListCollection {
       ...(this.data.projectAnalytics ? { includeProjectAnalytics: true } : {}),
     };
     this.observedAt = stored.entry.observedAt;
+    const storedBaseView: RunListViewMode = this.data.rowView ?? 'full';
+    const storedOverrides = this.data.rowViews;
     for (const row of stored.rows) {
       const projection = row.projection as RunListProjection;
       const projectionBytes = jsonBytes(projection);
       this.rows.set(row.id, {
         version: row.version,
+        rowView: storedOverrides?.[row.id] ?? storedBaseView,
         projection,
         ...(row.body === undefined ? {} : { body: row.body as Run }),
         projectionBytes,
@@ -308,9 +370,37 @@ export class RunListCollection {
     return true;
   }
 
+  private collectRunsForView(
+    ids: ReadonlyArray<{ id: string }>,
+    requestedView: RunListViewMode,
+    explicitSummary: boolean,
+  ): RunListRow[] | undefined {
+    const runs: RunListRow[] = [];
+    for (const { id } of ids) {
+      const row = this.rows.get(id);
+      if (!row?.body) continue;
+      if (requestedView === 'full' && row.rowView !== 'full') return undefined;
+      if (explicitSummary && row.rowView !== 'summary') return undefined;
+      runs.push(row.body);
+    }
+    return runs;
+  }
+
+  private viewAllowsMode(params: RunListParams): RunListViewMode | undefined {
+    if (!this.data) return undefined;
+    const requestedView: RunListViewMode = params.view ?? this.options.rowView ?? 'full';
+    if (!this.data.rowViews) {
+      const heldView: RunListViewMode = this.data.rowView ?? 'full';
+      if (requestedView === 'full' && heldView !== 'full') return undefined;
+      if (params.view === 'summary' && heldView !== 'summary') return undefined;
+    }
+    return requestedView;
+  }
+
   /** A run.list view: rows and totals from projections; undefined when it needs its own read. */
   view(params: RunListParams): RunListResult | undefined {
-    if (!this.data) return undefined;
+    const requestedView = this.viewAllowsMode(params);
+    if (!requestedView || !this.data) return undefined;
     const key = canonicalResourceJson(params);
     const held = this.views.get(key);
     if (held) return held;
@@ -319,10 +409,8 @@ export class RunListCollection {
       return row ? [row.projection] : [];
     });
     const page = runListPage(projections, params);
-    const runs = page.runs.flatMap(({ id }) => {
-      const body = this.rows.get(id)?.body;
-      return body ? [body] : [];
-    });
+    const runs = this.collectRunsForView(page.runs, requestedView, params.view === 'summary');
+    if (!runs) return undefined;
     if (!params.includeFamilySummaries && !params.includeProjectAnalytics)
       return this.rememberView(key, { runs, totalCount: page.totalCount });
     // Summaries read payload values the list trim drops, so only the gateway computes them.
@@ -382,6 +470,7 @@ export class RunListCollection {
     this.rows.clear();
     this.unstoredDeletes.clear();
     this.listed = undefined;
+    this.negotiatedView = undefined;
     this.data = undefined;
     this.dataFlags = {};
     this.resourceState = undefined;
@@ -396,5 +485,6 @@ export class RunListCollection {
     this.inflight?.controller.abort();
     this.inflight = undefined;
     this.listed = undefined;
+    this.negotiatedView = undefined;
   }
 }

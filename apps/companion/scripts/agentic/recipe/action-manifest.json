@@ -129,6 +129,62 @@
         }
       ]
     },
+    "app.cdp_profile": {
+      "description": "Profile the running Hermes JS runtime over Metro CDP (streaming Tracing.start/Tracing.dataCollected with CADisplayLink frames on iOS and Profiler fallback, plus JS event-loop stall sampling and dev RPC byte telemetry). phase=start opens a bounded per-page capture window; phase=end saves <id>-trace.json.gz, <id>.cpuprofile, and <id>-summary.json with ranked JS hotspots and budget verdict; phase=report writes cdp-profile/report.json and report.html and fails if any window broke its budget or was inconclusive.",
+      "adapters": ["ios", "android", "metro"],
+      "execution_capabilities": [],
+      "schema": {
+        "type": "object",
+        "properties": {
+          "phase": { "type": "string", "enum": ["start", "end", "report"] },
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "sampling_interval_us": { "type": "integer", "minimum": 100 },
+          "transition_ms": { "type": ["number", "string"] },
+          "budget": {
+            "type": "object",
+            "properties": {
+              "max_js_stall_ms": { "type": ["number", "string"] },
+              "max_p95_lag_ms": { "type": ["number", "string"] },
+              "max_list_rpc_bytes": { "type": ["number", "string"] },
+              "require_run_list_rows": { "type": "boolean" },
+              "require_event": { "type": "string" },
+              "require_terminal_marker": { "type": "string" },
+              "max_transition_ms": { "type": ["number", "string"] },
+              "min_sustained_fps": { "type": ["number", "string"] },
+              "require_profile": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["phase"],
+        "additionalProperties": false
+      },
+      "examples": [
+        {
+          "action": "app.cdp_profile",
+          "intent": "Start Hermes CDP profiling for the Runs page.",
+          "phase": "start",
+          "id": "runs-list",
+          "title": "Runs List",
+          "next": "end-runs"
+        },
+        {
+          "action": "app.cdp_profile",
+          "intent": "Close the Runs page profile and verify budgets.",
+          "phase": "end",
+          "id": "runs-list",
+          "budget": { "max_js_stall_ms": 250, "max_list_rpc_bytes": 150000 },
+          "next": "report"
+        },
+        {
+          "action": "app.cdp_profile",
+          "intent": "Write the page-by-page CDP flamegraph report.",
+          "phase": "report",
+          "next": "done"
+        }
+      ]
+    },
     "app.performance_capture": {
       "description": "Measure native UI smoothness on the assigned Android device from adb gfxinfo frames. phase=start opens a named window; phase=end closes it and records its frames, lowest sustained FPS, press latencies (for presses in shown_markers, to the end of the last frame that started by two vsyncs after the screen's post-commit [farmslot-perf] shown logcat line) and budget verdict, with failures compared to an optional baseline; phase=report writes the run's report and fails when a window broke its budget or is inconclusive (a coverage gap such as failed polls or overwritten frames). Targets are reported, never failed on.",
       "adapters": ["android"],

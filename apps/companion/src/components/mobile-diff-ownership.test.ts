@@ -36,6 +36,22 @@ mock.module('react-native', {
     Text: primitive('span'),
     TextInput: () => null,
     ScrollView: primitive('div'),
+    FlatList: (props: {
+      data?: unknown[];
+      renderItem?: (info: { item: unknown; index: number }) => React.ReactNode;
+      keyExtractor?: (item: unknown, index: number) => string;
+    }) =>
+      React.createElement(
+        'div',
+        null,
+        (props.data ?? []).map((item, index) =>
+          React.createElement(
+            React.Fragment,
+            { key: props.keyExtractor ? props.keyExtractor(item, index) : String(index) },
+            props.renderItem?.({ item, index }),
+          ),
+        ),
+      ),
     Pressable: (props: { children?: React.ReactNode; onPress?: () => void }) => {
       if (props.onPress) buttons.push({ label: text(props.children), press: props.onPress });
       return React.createElement('button', null, props.children);

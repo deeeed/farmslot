@@ -1,5 +1,5 @@
 import { FlashList, type ListRenderItemInfo } from '@shopify/flash-list';
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 import { Text, View } from 'react-native';
 
 import type {
@@ -240,6 +240,38 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
 }: NativeConversationTranscriptProps) {
   const renderItem = useTranscriptItemRenderer(transcript);
   const hasOriginHeader = Boolean(openingPrompt || instructions);
+  const listHeader = useMemo(
+    () =>
+      profileId || hasOriginHeader ? (
+        <View style={styles.listHeader}>
+          {profileId ? (
+            <Text testID="companion-native-session-profile" style={styles.muted}>
+              Configuration: {profileId}
+            </Text>
+          ) : null}
+          {hasOriginHeader ? (
+            <NativeSessionOriginCard
+              openingPrompt={openingPrompt}
+              events={events ?? []}
+              historyBefore={historyBefore}
+              instructions={instructions}
+              sessionScope={sessionScope ?? ''}
+              onReadEarlier={onReadEarlier}
+            />
+          ) : null}
+        </View>
+      ) : null,
+    [
+      events,
+      hasOriginHeader,
+      historyBefore,
+      instructions,
+      onReadEarlier,
+      openingPrompt,
+      profileId,
+      sessionScope,
+    ],
+  );
 
   return (
     <>
@@ -255,27 +287,7 @@ export const NativeConversationTranscript = memo(function NativeConversationTran
         ItemSeparatorComponent={NativeTranscriptGap}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={
-          profileId || hasOriginHeader ? (
-            <View style={styles.listHeader}>
-              {profileId ? (
-                <Text testID="companion-native-session-profile" style={styles.muted}>
-                  Configuration: {profileId}
-                </Text>
-              ) : null}
-              {hasOriginHeader ? (
-                <NativeSessionOriginCard
-                  openingPrompt={openingPrompt}
-                  events={events ?? []}
-                  historyBefore={historyBefore}
-                  instructions={instructions}
-                  sessionScope={sessionScope ?? ''}
-                  onReadEarlier={onReadEarlier}
-                />
-              ) : null}
-            </View>
-          ) : null
-        }
+        ListHeaderComponent={listHeader}
         onLayout={transcript.onLayout}
         onScroll={transcript.onScroll}
         onScrollBeginDrag={transcript.onScrollBeginDrag}

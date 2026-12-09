@@ -1,0 +1,1 @@
+- Thread optional `runListRowView` through `ResourceCacheOwner` and `createStoredResourceCache` so mobile clients can request summary `run.list` rows on catch-up and fallback reads.

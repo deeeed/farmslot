@@ -282,4 +282,6 @@ export interface PendingDecision {
   createdAt: string;
   runMeta?: RunMeta;
   payload?: RunDecisionPayload;
+  /** Payload or context keys omitted by a summary projection (`decision.list({ view: 'summary' })`). */
+  payloadTrimmed?: string[];
 }

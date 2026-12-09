@@ -12,7 +12,14 @@ import {
 
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { MAX_TERMINAL_DIRECT_WRITE_BYTES } from '../fleet/node-link-terminal.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
+
+import {
+  clearTerminalScrolledScope,
+  hasScrolledPanes,
+  runScrollInOrder,
+} from './terminal-scroll.js';
 
 export type WorkerTerminalDataHandler = (data: TerminalData) => void;
 
@@ -87,6 +94,38 @@ export async function sendWorkerTerminalInput(
     },
     { timeout: 5_000, onRequestId: () => dispatched?.() },
   );
+}
+
+/**
+ * Fast-path node-link input: when not scrolled into tmux copy-mode and an attached node-link PTY
+ * supports `node.link.terminal.write`, streams directly to PTY stdin with zero `tmux` spawns.
+ * Falls back to `tmux.send` whenever scrolled, detached, or connected to an older node.
+ */
+export async function sendNodeLinkTerminalInput(options: {
+  data: string;
+  scrollScope: string;
+  scrollLockKey?: string;
+  dispatched?: () => void;
+  seq?: TerminalInputSequence;
+  writeDirect: (
+    data: string,
+    seq: TerminalInputSequence | undefined,
+    dispatched: (() => void) | undefined,
+  ) => Promise<boolean>;
+  sendFallback: (cleaned: string) => Promise<void>;
+}): Promise<void> {
+  const { data, scrollScope, dispatched, seq, writeDirect, sendFallback } = options;
+  const cleaned = stripClientTerminalReports(data);
+  if (!cleaned) return;
+  await runScrollInOrder(options.scrollLockKey ?? scrollScope, async () => {
+    const scrolled = hasScrolledPanes(scrollScope);
+    if (!scrolled && Buffer.byteLength(cleaned, 'utf8') <= MAX_TERMINAL_DIRECT_WRITE_BYTES) {
+      const wroteDirect = await writeDirect(cleaned, seq, dispatched);
+      if (wroteDirect) return;
+    }
+    await sendFallback(cleaned);
+    if (scrolled) clearTerminalScrolledScope(scrollScope);
+  });
 }
 
 export async function resizeWorkerTerminal(

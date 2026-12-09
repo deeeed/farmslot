@@ -18,11 +18,7 @@ import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { useShownMarker } from '../../hooks/useShownMarker';
 import { canArchiveCompanionRun } from '../../lib/run-archive';
 import { baseStyles } from '../../lib/theme';
-import {
-  isRunInWatchlist,
-  type WatchlistDestinationHref,
-  type WatchlistItem,
-} from '../../store/watchlist-model';
+import { type WatchlistDestinationHref, type WatchlistItem } from '../../store/watchlist-model';
 
 import { FamilyHeader } from './components/FamilyHeader';
 import { RunCard } from './components/RunCard';
@@ -110,6 +106,14 @@ function useRunsListRenderers(controller: RunsController) {
     watchlistItems,
   } = controller;
 
+  const watchedRunIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of watchlistItems) {
+      if (item.kind === 'run' && item.runId) ids.add(item.runId);
+    }
+    return ids;
+  }, [watchlistItems]);
+
   const getItemType = useCallback(
     (item: RunsListRow) =>
       item.kind === 'family'
@@ -139,7 +143,7 @@ function useRunsListRenderers(controller: RunsController) {
           artifactAuthHeaders={artifactAuthHeaders}
           canArchive={canArchiveCompanionRun(item.run, runsActionable)}
           archiving={archivingRunId === item.run.id}
-          watched={isRunInWatchlist(watchlistItems, item.run.id)}
+          watched={watchedRunIds.has(item.run.id)}
           onToggleWatch={handleToggleRunCardWatch}
           onArchive={confirmArchiveRun}
         />
@@ -151,7 +155,7 @@ function useRunsListRenderers(controller: RunsController) {
       gatewayUrl,
       handleToggleRunCardWatch,
       runsActionable,
-      watchlistItems,
+      watchedRunIds,
     ],
   );
 

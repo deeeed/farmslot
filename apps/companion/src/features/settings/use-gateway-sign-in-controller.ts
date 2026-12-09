@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
 
 import { hasAuthErrorCode } from '@farmslot/protocol';
 
@@ -69,10 +70,18 @@ export function scopedSignInInputFor(
   return input;
 }
 
+type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
+
+const selectSignIn = (s: ConnectionState) => ({
+  connect: s.connect,
+  saveProfile: s.saveProfile,
+  setProfileAuth: s.setProfileAuth,
+});
+
 /** Owns Settings profile sign-in serialization, gateway exchange, and save/rollback orchestration. */
 export function useGatewaySignInController(options: GatewaySignInControllerOptions) {
   const { activeProfile, profileName, urlInput, profileKind, setAuthMode } = options;
-  const { connect, saveProfile, setProfileAuth } = useConnectionStore();
+  const { connect, saveProfile, setProfileAuth } = useConnectionStore(useShallow(selectSignIn));
   const trimmedUrlInput = urlInput.trim();
   const activeProfileTargetUrl = activeProfile?.url.trim() ?? '';
   // Active-profile credential state, bound to the profile ID & URL it was typed or loaded for.

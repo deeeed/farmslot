@@ -87,6 +87,19 @@ export async function runInputInOrder(pane: string, operation: () => Promise<voi
  * `terminalInputSequence`) is refused with TERMINAL_INPUT_UNCERTAIN. A record that cannot be read
  * fails the batch untyped, for the client to retry.
  */
+function rememberRemoteFailure(
+  pane: string,
+  seq: TerminalInputSequence,
+  target: InputLanding,
+  error: unknown,
+): void {
+  // An explicit TERMINAL_INPUT_UNCERTAIN means keys may have landed without a pane receipt:
+  // mark recordedWithKeys=false so neither the gateway nor client replays the batch.
+  const unrecorded =
+    error instanceof GatewayMethodError && error.code === 'TERMINAL_INPUT_UNCERTAIN';
+  remember(pane, seq, true, !unrecorded && Boolean(target.recordsOnWrite || target.typesOnce));
+}
+
 export async function writeSequencedInput(
   pane: string,
   seq: TerminalInputSequence | undefined,
@@ -124,7 +137,7 @@ export async function writeSequencedInput(
       remote = true;
     }, seq);
   } catch (error) {
-    if (remote) remember(pane, seq, true, Boolean(target.recordsOnWrite || target.typesOnce));
+    if (remote) rememberRemoteFailure(pane, seq, target, error);
     throw error;
   }
   remember(pane, seq, false);

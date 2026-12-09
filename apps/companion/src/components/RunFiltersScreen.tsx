@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 
 import { FLOW_COLORS, FLOW_LABELS } from '@farmslot/theme';
 
@@ -78,7 +79,18 @@ function ChipRow<T extends string>({
 export function RunFiltersScreen() {
   const insets = useSafeAreaInsets();
   const { filters, setFlow, setLane, setSort, setSearch, setTag, clearAll, activeCount } =
-    useRunFilterStore();
+    useRunFilterStore(
+      useShallow((s) => ({
+        filters: s.filters,
+        setFlow: s.setFlow,
+        setLane: s.setLane,
+        setSort: s.setSort,
+        setSearch: s.setSearch,
+        setTag: s.setTag,
+        clearAll: s.clearAll,
+        activeCount: s.activeCount,
+      })),
+    );
   const count = activeCount();
 
   return (

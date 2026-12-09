@@ -16,6 +16,7 @@ mock.module('./pty-stream.js', {
     unsubscribePty: forbidden,
     unsubscribeAllPty: forbidden,
     writePty: forbidden,
+    writeLinkedPty: async () => false,
     resizePty: forbidden,
     redrawPty: forbidden,
     hasPty: forbidden,

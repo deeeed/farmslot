@@ -40,6 +40,7 @@ import {
   createAgentDeviceUiTransport,
   NATIVE_UI_ACTIONS,
 } from './agent-device-ui-transport.js';
+import { CDP_PROFILE_ACTION, createCdpProfileSession } from './cdp-profile.js';
 import { DEFAULT_EXPO_RECIPE_MANIFEST_PATH, DEFAULT_EXPO_RECIPE_PATH } from './constants.js';
 import { readJsonFile } from './json.js';
 import {
@@ -137,14 +138,15 @@ export async function runExpoRecipeDocument(
   const performance = actions.includes(PERFORMANCE_CAPTURE_ACTION)
     ? createPerformanceCaptureSession({ env: process.env, dryRun: options.dryRun === true })
     : undefined;
+  const cdpProfile = actions.includes(CDP_PROFILE_ACTION)
+    ? createCdpProfileSession({ env: process.env, dryRun: options.dryRun === true })
+    : undefined;
   const adapters = withNodeEvents(
     [
       ...createRedactingCoreAdapters(actions, transport.runtimeCommandEnv),
-      ...createStandardUiAdapters({
-        actions,
-        transport,
-      }),
+      ...createStandardUiAdapters({ actions, transport }),
       ...(performance ? [performance.handler] : []),
+      ...(cdpProfile ? [cdpProfile.handler] : []),
     ],
     performance,
   );
@@ -210,6 +212,7 @@ export async function runExpoRecipeDocument(
     }
     return result;
   } finally {
+    if (cdpProfile) await closeUiTransportQuietly(cdpProfile, 'CDP profile');
     if (performance) await closeUiTransportQuietly(performance, 'Performance capture');
     await closeUiTransportQuietly(transport);
   }

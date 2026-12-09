@@ -25,7 +25,12 @@ import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { CI_SNAPSHOT_TRIM_KEY } from './ci-decision-context.js';
 import { listStepArtifactPaths, summarizeRunEvidence } from './evidence-summary.js';
-import type { RunListDecision, RunListDecisionPayload, RunListRow } from './list-row.js';
+import {
+  type RunListDecision,
+  type RunListDecisionPayload,
+  type RunListRow,
+  stripDetailOnlyRunFields,
+} from './list-row.js';
 
 /** JSON size in UTF-8 bytes above which a single decision payload value is left out of run.list. */
 export const RUN_LIST_PAYLOAD_VALUE_LIMIT = 2048;
@@ -47,7 +52,9 @@ function jsonLargerThan(value: unknown, limit: number): boolean {
   return json.length > limit || (json.length * 3 > limit && utf8ByteLength(json) > limit);
 }
 
-export function trimDecisionForList(decision: RunDecision): RunDecision {
+export function trimDecisionForList<
+  T extends Pick<RunDecision, 'context' | 'payload' | 'payloadTrimmed'>,
+>(decision: T): T {
   const trimmed: string[] = [];
   let context = decision.context;
   if (context?.checkSnapshot !== undefined) {
@@ -72,7 +79,7 @@ export function trimDecisionForList(decision: RunDecision): RunDecision {
 }
 
 /** The run output a list row carries: the file manifest is left out and marked omitted. */
-function listRunOutput(run: Run): Run['output'] {
+export function listRunOutput(run: Run): Run['output'] {
   return run.output?.artifactManifest.length
     ? { ...run.output, artifactManifest: [], artifactManifestOmitted: true }
     : run.output;
@@ -121,7 +128,7 @@ export const LIST_CHECK_NAME_MAX_CHARS = 120;
 /** Longest CI-fix step label a list row keeps; a longer one is cut and ends with an ellipsis. */
 export const LIST_FIX_LABEL_MAX_CHARS = 240;
 
-function capText(text: string, max: number): string {
+export function capText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -203,7 +210,7 @@ function smallOutput(value: unknown): unknown {
  * Each projection is called by name, so the authorization guard can follow run.list's
  * call graph through this function.
  */
-function listStepOutput(key: string, value: unknown): unknown {
+export function listStepOutput(key: string, value: unknown): unknown {
   switch (key) {
     case 'awaitingOperator':
     case 'reason':
@@ -256,7 +263,7 @@ function listStepOutput(key: string, value: unknown): unknown {
 }
 
 /** Whether the list form of a step's outputs left out or reshaped any value. */
-function stepOutputsLost(
+export function stepOutputsLost(
   outputs: Record<string, unknown> | undefined,
   slim: Record<string, unknown> | undefined,
 ): boolean {
@@ -273,7 +280,7 @@ function stepOutputsLost(
  * `value` with only the artifacts at `paths` left, each where it was: an entry as its path,
  * purpose and size, a bare path as itself. Undefined when nothing is left.
  */
-function keptArtifacts(value: unknown, paths: ReadonlySet<string>): unknown {
+export function keptArtifacts(value: unknown, paths: ReadonlySet<string>): unknown {
   if (typeof value === 'string') return paths.has(value) ? value : undefined;
   if (Array.isArray(value)) {
     const kept = value
@@ -319,7 +326,7 @@ export function listStepOutputs(
 }
 
 /** A decision's payload as a list row carries it: the heavy keys of its kind left out. */
-function listDecisionPayload(
+export function listDecisionPayload(
   payload: RunDecisionPayload | undefined,
 ): RunListDecisionPayload | undefined {
   /* eslint-disable @typescript-eslint/no-unused-vars -- each kind names what it leaves out */
@@ -360,15 +367,12 @@ function listDecisionPayload(
  * rows are served.
  */
 export function runListRow(run: Run): RunListRow {
-  // Drop the heavy fields outright (all optional on Run).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { resourcePosture, sessionUsage, visualJudgmentReceipts, templateProvenance, ...rest } =
-    run;
+  const { rest, trimmed: detailOnlyTrimmed } = stripDetailOnlyRunFields(run);
 
   // Agent contexts, metrics, the ticket, the review result, the review subject, decisions and
   // the publish gate leave out only their heavy keys (see list-row.ts). The row says so
   // (`detailTrimmed`) when one held something.
-  const heavy: unknown[] = [];
+  const heavy: unknown[] = detailOnlyTrimmed ? [true] : [];
   const agentContexts = run.agentContexts?.map(
     ({
       pipelineVisualReviewInput,

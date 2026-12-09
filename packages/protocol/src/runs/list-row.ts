@@ -20,6 +20,9 @@ import type {
 
 import type { RunEvidenceSummary } from './evidence-summary.js';
 
+/** Projection depth for list RPCs (`full` preserves standard list rows; `summary` sheds detail-only bloat). */
+export type RunListViewMode = 'full' | 'summary';
+
 // ─── Decisions and engine state ──────────────────────────────────────────────
 //
 // A decision is served as `trimRunForList` serves it (a payload value over
@@ -112,6 +115,25 @@ export type RunListRow = Omit<
   | 'sessionUsage'
   | 'visualJudgmentReceipts'
   | 'templateProvenance'
+  | 'dispatchRequest'
+  | 'acceptanceExecutionContract'
+  | 'acceptanceRegistration'
+  | 'completionAcceptance'
+  | 'sourcePlan'
+  | 'sourceProvenance'
+  | 'claimOverrideReceipts'
+  | 'beforeAttemptAttestations'
+  | 'taskDebrief'
+  | 'priorTaskDebriefs'
+  | 'priorTaskDebriefBundles'
+  | 'parkedCommits'
+  | 'attemptLog'
+  | 'ticketRefreshes'
+  | 'gradedOutput'
+  | 'slotRelease'
+  | 'pressureAdmissionRef'
+  | 'skillsSourceOverride'
+  | 'artifactBundle'
   | 'evidenceSummary'
   | 'agentContexts'
   | 'metrics'
@@ -136,3 +158,87 @@ export type RunListRow = Omit<
   /** Pre-computed at serve time by the gateway; absent on run.get rows. */
   evidenceSummary?: RunEvidenceSummary;
 };
+
+type DetailOnlyRunKeys =
+  | 'resourcePosture'
+  | 'sessionUsage'
+  | 'visualJudgmentReceipts'
+  | 'templateProvenance'
+  | 'dispatchRequest'
+  | 'acceptanceExecutionContract'
+  | 'acceptanceRegistration'
+  | 'completionAcceptance'
+  | 'sourcePlan'
+  | 'sourceProvenance'
+  | 'claimOverrideReceipts'
+  | 'beforeAttemptAttestations'
+  | 'taskDebrief'
+  | 'priorTaskDebriefs'
+  | 'priorTaskDebriefBundles'
+  | 'parkedCommits'
+  | 'attemptLog'
+  | 'ticketRefreshes'
+  | 'gradedOutput'
+  | 'slotRelease'
+  | 'pressureAdmissionRef'
+  | 'skillsSourceOverride'
+  | 'artifactBundle';
+
+/**
+ * Strips heavy optional detail-only / server-only keys no list surface reads.
+ * Reports `trimmed: true` when any non-legacy detail key was present on `run`.
+ */
+export function stripDetailOnlyRunFields(run: Run): {
+  rest: Omit<Run, DetailOnlyRunKeys>;
+  trimmed: boolean;
+} {
+  /* eslint-disable @typescript-eslint/no-unused-vars */
+  const {
+    resourcePosture,
+    sessionUsage,
+    visualJudgmentReceipts,
+    templateProvenance,
+    dispatchRequest,
+    acceptanceExecutionContract,
+    acceptanceRegistration,
+    completionAcceptance,
+    sourcePlan,
+    sourceProvenance,
+    claimOverrideReceipts,
+    beforeAttemptAttestations,
+    taskDebrief,
+    priorTaskDebriefs,
+    priorTaskDebriefBundles,
+    parkedCommits,
+    attemptLog,
+    ticketRefreshes,
+    gradedOutput,
+    slotRelease,
+    pressureAdmissionRef,
+    skillsSourceOverride,
+    artifactBundle,
+    ...rest
+  } = run;
+  /* eslint-enable @typescript-eslint/no-unused-vars */
+  const trimmed =
+    dispatchRequest !== undefined ||
+    acceptanceExecutionContract !== undefined ||
+    acceptanceRegistration !== undefined ||
+    completionAcceptance !== undefined ||
+    sourcePlan !== undefined ||
+    sourceProvenance !== undefined ||
+    claimOverrideReceipts !== undefined ||
+    beforeAttemptAttestations !== undefined ||
+    taskDebrief !== undefined ||
+    priorTaskDebriefs !== undefined ||
+    priorTaskDebriefBundles !== undefined ||
+    parkedCommits !== undefined ||
+    attemptLog !== undefined ||
+    ticketRefreshes !== undefined ||
+    gradedOutput !== undefined ||
+    slotRelease !== undefined ||
+    pressureAdmissionRef !== undefined ||
+    skillsSourceOverride !== undefined ||
+    artifactBundle !== undefined;
+  return { rest, trimmed };
+}

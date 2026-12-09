@@ -24,6 +24,7 @@ mock.module('../runtime/pty-stream.js', {
     writePty: (_key: string, data: string) => {
       sent.push(data);
     },
+    writeLinkedPty: async () => false,
     resizePty: unexpectedPty,
     redrawPty: unexpectedPty,
     reinitTmuxSession: unexpectedPty,

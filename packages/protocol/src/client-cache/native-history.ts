@@ -16,6 +16,7 @@ import type {
   NativeWorkerControlTarget,
 } from '../rpc/native-session.js';
 import { Methods } from '../rpc/registry.js';
+import { utf8ByteLength } from '../utf8-byte-length.js';
 
 import { canActOn } from './held-data.js';
 import type { ResourceReadStamp } from './keys.js';
@@ -26,73 +27,12 @@ import { terminalLinesFromText } from './terminal-text.js';
 import type { ResourceQueryState, ResourceReadResult } from './types.js';
 
 export * from './native-subagent-coalesce.js';
-
-/** Maximum live output tail retained per in-progress tool from `tool.output.delta` chunks. */
-export const MAX_TOOL_OUTPUT_DELTA_BYTES = 32 * 1024;
-
-const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
-
-/** Append a streaming tool output chunk while bounding the retained tail to `maxBytes` UTF-8 bytes. */
-export function appendToolOutputTail(
-  current: string,
-  chunk: string,
-  maxBytes = MAX_TOOL_OUTPUT_DELTA_BYTES,
-): string {
-  if (!chunk) return current;
-  const combined = current + chunk;
-  const encoded = utf8Encoder.encode(combined);
-  if (encoded.byteLength <= maxBytes) return combined;
-  let start = encoded.byteLength - maxBytes;
-  // Advance past UTF-8 continuation bytes (10xxxxxx) so multi-byte code points never split.
-  while (start < encoded.byteLength && (encoded[start] & 0xc0) === 0x80) start++;
-  return utf8Decoder.decode(encoded.subarray(start));
-}
-
-/** Extract existing text from string or structured tool output (`{ stdout, stderr }`, text blocks) without stripping trailing newlines. */
-function initialToolOutputText(output: unknown): string | undefined {
-  if (typeof output === 'string') return output;
-  if (output && typeof output === 'object' && !Array.isArray(output)) {
-    const { stdout, stderr } = output as Record<string, unknown>;
-    const streams = [stdout, stderr].filter(
-      (stream): stream is string => typeof stream === 'string' && stream.length > 0,
-    );
-    if (!streams.length) return undefined;
-    if (streams.length === 1) return streams[0];
-    return streams[0].endsWith('\n')
-      ? `${streams[0]}${streams[1]}`
-      : `${streams[0]}\n${streams[1]}`;
-  }
-  if (!Array.isArray(output)) return undefined;
-  const texts = output.flatMap((block: unknown) => {
-    const value = block && typeof block === 'object' ? (block as Record<string, unknown>) : {};
-    const content =
-      value.content && typeof value.content === 'object'
-        ? (value.content as Record<string, unknown>)
-        : {};
-    const text = typeof value.text === 'string' ? value.text : content.text;
-    return typeof text === 'string' ? [text] : [];
-  });
-  return texts.length ? texts.join('\n') : undefined;
-}
-
-/**
- * Apply one `tool.output.delta` chunk onto an in-progress tool, preserving any structured initial
- * text output (`{ stdout, stderr }` or text blocks) and bounding the live tail to `maxBytes`.
- */
-export function applyToolOutputDelta(
-  tool: NativeSessionTool | undefined,
-  chunk: string,
-  maxBytes = MAX_TOOL_OUTPUT_DELTA_BYTES,
-): NativeSessionTool | undefined {
-  if (!chunk) return undefined;
-  const base = tool?.output === undefined ? '' : (initialToolOutputText(tool.output) ?? '');
-  const nextOutput = appendToolOutputTail(base, chunk, maxBytes);
-  return {
-    ...(tool ?? { name: 'Tool' }),
-    output: nextOutput,
-  };
-}
+export {
+  appendToolOutputTail,
+  applyToolOutputDelta,
+  MAX_TOOL_OUTPUT_DELTA_BYTES,
+} from './tool-output-delta.js';
+import { applyToolOutputDelta, MAX_TOOL_OUTPUT_DELTA_BYTES } from './tool-output-delta.js';
 
 function addCount(a: number | undefined, b: number | undefined): number | undefined {
   if (a === undefined) return b;
@@ -1604,8 +1544,7 @@ export function nativeToolOutputTail(
   const hiddenLines = Math.max(0, allLines.length - maxLines);
   const lines = nativeTailLines(allLines, maxLines);
   const byteTruncated =
-    typeof tool.output === 'string' &&
-    utf8Encoder.encode(tool.output).byteLength >= MAX_TOOL_OUTPUT_DELTA_BYTES;
+    typeof tool.output === 'string' && utf8ByteLength(tool.output) >= MAX_TOOL_OUTPUT_DELTA_BYTES;
   return {
     lines,
     text: lines.join('\n'),

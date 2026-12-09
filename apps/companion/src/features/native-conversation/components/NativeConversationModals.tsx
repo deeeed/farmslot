@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { NativeSessionAnalytics } from '@farmslot/protocol';
@@ -111,8 +112,36 @@ function SavedHistoryModal({
   );
 }
 
-/** Hosts all NativeConversationScreen modal overlays with conditional closed-modal mounting. */
-export function NativeConversationModals(props: NativeConversationModalsProps) {
+function isAnyConversationModalOpen(props: NativeConversationModalsProps): boolean {
+  return Boolean(
+    props.vm.history ||
+    props.artifactsOpen ||
+    props.contextMeterOpen ||
+    props.attachOpen ||
+    props.captureSheetOpen ||
+    props.effectiveAnnotatorTarget,
+  );
+}
+
+function areConversationModalsIdleEqual(
+  prev: NativeConversationModalsProps,
+  next: NativeConversationModalsProps,
+): boolean {
+  if (isAnyConversationModalOpen(prev) || isAnyConversationModalOpen(next)) return false;
+  return (
+    prev.showComposerModals === next.showComposerModals &&
+    prev.activeLiveCapture === next.activeLiveCapture &&
+    prev.annotatingRecipeFrame === next.annotatingRecipeFrame &&
+    prev.onApplyVisualFeedback === next.onApplyVisualFeedback &&
+    prev.onSendLiveCapture === next.onSendLiveCapture &&
+    prev.onSendRecipeFrameFeedback === next.onSendRecipeFrameFeedback
+  );
+}
+
+/** Hosts all NativeConversationScreen modal overlays with idle streaming skip via React.memo. */
+export const NativeConversationModals = memo(function NativeConversationModals(
+  props: NativeConversationModalsProps,
+) {
   const {
     vm,
     actions,
@@ -249,4 +278,4 @@ export function NativeConversationModals(props: NativeConversationModalsProps) {
       ) : null}
     </>
   );
-}
+}, areConversationModalsIdleEqual);
