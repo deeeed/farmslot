@@ -11,6 +11,7 @@ import {
   TERMINAL_STATUSES,
 } from './common.js';
 import { findUnsupportedRecipeTemplates, hasRecipeTemplate } from './template.js';
+import { validateActionSpecificNode } from './workflow-node-actions.js';
 
 const NODE_ID_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const VISUAL_REVIEW_CAPTURE_ACTIONS = new Set(['ui.capture_surface', 'ui.screenshot']);
@@ -46,15 +47,6 @@ const CORE_NODE_FIELDS = new Set([
   'visual_review',
   'retryGroup',
   'retryAttempts',
-]);
-const CALL_NODE_FIELDS = new Set([
-  'action',
-  'intent',
-  'ref',
-  'params',
-  'proves',
-  'next',
-  'claimBindings',
 ]);
 
 const GENERIC_INTENTS = new Set([
@@ -567,38 +559,7 @@ function validateNodeShape(
     );
   }
   collectTargets(ctx, node, path);
-
-  if (action === 'call') {
-    for (const field of Object.keys(node)) {
-      if (!CALL_NODE_FIELDS.has(field)) {
-        addFinding(
-          ctx,
-          'error',
-          'workflow.invalid_call_field',
-          `${path}.${field}`,
-          `Call nodes do not support ${field}.`,
-        );
-      }
-    }
-    if (!isNonEmptyString(node.ref)) {
-      addFinding(
-        ctx,
-        'error',
-        'workflow.invalid_call_ref',
-        `${path}.ref`,
-        'call.ref must be a non-empty recipe id.',
-      );
-    }
-    if (hasOwn(node, 'params') && !isRecord(node.params)) {
-      addFinding(
-        ctx,
-        'error',
-        'workflow.invalid_call_params',
-        `${path}.params`,
-        'call.params must be an object.',
-      );
-    }
-  }
+  validateActionSpecificNode(ctx, nodeId, action, node, path);
 }
 
 export function validateRecipeWorkflowNode(nodeId: string, node: unknown): RecipeValidationResult {

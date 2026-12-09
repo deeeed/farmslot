@@ -364,11 +364,17 @@ function parseArtifactEntry(value: unknown, nodeId: string): RecipeArtifactManif
   const artifactPath = normalizeRelativePath(asString(record.path, 'artifact.path'))
     .split(path.sep)
     .join('/');
+  const declaredNodeId = asOptionalString(record.nodeId, 'artifact.nodeId');
+  if (declaredNodeId !== undefined && declaredNodeId !== nodeId) {
+    throw new Error(
+      `index_artifacts entry nodeId ${declaredNodeId} must match indexing node ${nodeId} or be omitted.`,
+    );
+  }
   return {
     path: artifactPath,
     type: asOptionalString(record.type, 'artifact.type') ?? inferArtifactType(artifactPath),
     label: asOptionalString(record.label, 'artifact.label'),
-    nodeId: asOptionalString(record.nodeId, 'artifact.nodeId') ?? nodeId,
+    nodeId: declaredNodeId ?? nodeId,
     mimeType: asOptionalString(record.mimeType, 'artifact.mimeType'),
     category: asOptionalString(record.category, 'artifact.category'),
     proofTarget: asOptionalString(record.proofTarget, 'artifact.proofTarget'),
