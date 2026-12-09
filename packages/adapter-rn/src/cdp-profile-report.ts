@@ -91,8 +91,10 @@ export function evaluateCdpProfileBudget(
       });
     }
   }
-  if (budget?.max_p95_lag_ms !== undefined && window.jsLoop.p95LagMs !== null) {
-    if (window.jsLoop.p95LagMs > budget.max_p95_lag_ms) {
+  if (budget?.max_p95_lag_ms !== undefined) {
+    if (window.jsLoop.p95LagMs === null) {
+      inconclusiveReasons.push('JS event-loop p95 lag telemetry was unavailable.');
+    } else if (window.jsLoop.p95LagMs > budget.max_p95_lag_ms) {
       failures.push({
         metric: 'jsLoop.p95LagMs',
         limit: budget.max_p95_lag_ms,

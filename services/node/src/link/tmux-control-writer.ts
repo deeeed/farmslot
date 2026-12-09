@@ -10,10 +10,13 @@ import {
 } from '@farmslot/protocol';
 
 import { prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
+import {
+  createPaneInputSequenceTracker,
+  type PaneInputSequenceTracker,
+} from '../commands/terminal-input-tracker.js';
 
-const MAX_CONTROL_MODE_PAYLOAD_BYTES = 1024;
+export const MAX_CONTROL_MODE_PAYLOAD_BYTES = 1024;
 const CONTROL_COMMAND_TIMEOUT_MS = 4_000;
-const MAX_STREAMS = 16;
 const SAFE_TMUX_TARGET_RE = /^[A-Za-z0-9_.:=%-]+$/u;
 
 interface PendingControlReply {
@@ -149,6 +152,13 @@ function openTmuxControlPipe(
       }
     }
   });
+  // Handle stdio stream errors (e.g. EPIPE when child exits mid-write) so the node daemon never crashes.
+  child.stdin.on('error', (err) => teardown(`Tmux control stdin error: ${err.message}`));
+  child.stdout.on('error', (err) => teardown(`Tmux control stdout error: ${err.message}`));
+  child.stderr.on('error', (err) => {
+    // Control-mode stderr is diagnostic only; log and tear down cleanly if the pipe errors.
+    console.warn(`[tmux-control] stderr error: ${err.message}`);
+  });
   child.once('error', (err) => teardown(`Tmux control error: ${err.message}`));
   child.once('exit', () => teardown('Tmux control channel exited.'));
 
@@ -157,13 +167,15 @@ function openTmuxControlPipe(
     initialAttach,
     pipe: {
       send(line) {
-        if (!alive || child.killed) {
+        if (!alive || child.killed || child.stdin.destroyed || !child.stdin.writable) {
           return Promise.reject(
             new NodeLinkFailure('TERMINAL_UNAVAILABLE', 'Tmux control channel is unavailable.'),
           );
         }
         const reply = enqueueWait('Tmux control command timed out.');
-        child.stdin.write(`${line}\n`);
+        child.stdin.write(`${line}\n`, (err) => {
+          if (err) teardown(`Tmux control stdin write failed: ${err.message}`);
+        });
         return reply;
       },
       close: teardown,
@@ -171,43 +183,86 @@ function openTmuxControlPipe(
   };
 }
 
-function rememberControlSeq(seenSeqs: Map<string, number>, stream: string, n: number): void {
-  seenSeqs.delete(stream);
-  seenSeqs.set(stream, n);
-  if (seenSeqs.size > MAX_STREAMS) seenSeqs.delete(seenSeqs.keys().next().value!);
+function preAdmissionFallback(message: string): NodeLinkFailure {
+  return new NodeLinkFailure('TERMINAL_FALLBACK', message, { admitted: false });
+}
+
+async function checkSeqAndPaneSafety(
+  pipe: ControlPipe,
+  paneId: string,
+  tracker: PaneInputSequenceTracker,
+  seq?: TerminalInputSequence,
+): Promise<{ alreadyDelivered: boolean; option?: string }> {
+  let option: string | undefined;
+  if (seq) {
+    option = terminalInputRecordOption(seq.stream);
+    let prev = tracker.get(paneId, seq.stream);
+    if (prev === undefined) {
+      const recorded = parseTerminalInputRecord(
+        await pipe.send(`show-options -pqv -t ${paneId} ${option}`),
+      );
+      if (recorded !== null) prev = tracker.remember(paneId, seq.stream, recorded);
+    }
+    if (prev !== undefined && prev >= seq.n) return { alreadyDelivered: true, option };
+  }
+  const flags = (
+    await pipe.send(`display-message -p -t ${paneId} "#{pane_synchronized} #{pane_in_mode}"`)
+  ).trim();
+  const [syncFlag, inModeFlag] = flags.split(/\s+/u);
+  if (syncFlag === '1') {
+    throw preAdmissionFallback(
+      'Window has synchronize-panes enabled; use buffer-backed tmux.send.',
+    );
+  }
+  if (inModeFlag === '1') {
+    await pipe.send(`send-keys -t ${paneId} -X cancel`);
+  }
+  return { alreadyDelivered: false, option };
 }
 
 async function deliverControlWrite(
   pipe: ControlPipe,
   paneId: string,
   payload: string,
-  seenSeqs: Map<string, number>,
+  tracker: PaneInputSequenceTracker,
   seq?: TerminalInputSequence,
 ): Promise<boolean> {
-  let option: string | undefined;
-  if (seq) {
-    option = terminalInputRecordOption(seq.stream);
-    let prev = seenSeqs.get(seq.stream);
-    if (prev === undefined) {
-      const recorded = parseTerminalInputRecord(
-        await pipe.send(`show-options -pqv -t ${paneId} ${option}`),
-      );
-      if (recorded !== null) {
-        rememberControlSeq(seenSeqs, seq.stream, recorded);
-        prev = recorded;
-      }
-    }
-    if (prev !== undefined && prev >= seq.n) return false;
+  let check: { alreadyDelivered: boolean; option?: string };
+  try {
+    check = await checkSeqAndPaneSafety(pipe, paneId, tracker, seq);
+  } catch (error) {
+    if (error instanceof NodeLinkFailure && error.code === 'TERMINAL_FALLBACK') throw error;
+    throw preAdmissionFallback(
+      `Tmux control pre-check failed before admission: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+  if (check.alreadyDelivered) return false;
+
   const hex = encodeHexBytes(payload);
-  const setOption =
-    seq && option
-      ? ` ; set-option -p -t ${paneId} ${option} "${formatTerminalInputRecord(seq.n, Date.now())}"`
-      : '';
-  await pipe.send(
-    `if-shell -F -t ${paneId} "#{pane_in_mode}" "send-keys -t ${paneId} -X cancel" ; send-keys -H -t ${paneId} ${hex}${setOption}`,
-  );
-  if (seq) rememberControlSeq(seenSeqs, seq.stream, seq.n);
+  try {
+    // One simple command per send guarantees a 1:1 %begin/%end confirmation for delivery.
+    await pipe.send(`send-keys -H -t ${paneId} ${hex}`);
+  } catch (error) {
+    // Keys may already have reached tmux; never fall back to a second unconfirmed write.
+    if (seq) tracker.invalidate(paneId, seq.stream);
+    throw new NodeLinkFailure(
+      'TERMINAL_WRITE_UNCERTAIN',
+      `Terminal write did not confirm delivery: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (seq && check.option) {
+    tracker.remember(paneId, seq.stream, seq.n);
+    try {
+      await pipe.send(
+        `set-option -p -t ${paneId} ${check.option} "${formatTerminalInputRecord(seq.n, Date.now())}"`,
+      );
+    } catch (error) {
+      // Keys are confirmed in the pane: failing here would only cause a duplicate resend.
+      console.warn(
+        `[tmux-control] typed but failed to persist receipt on ${paneId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   return true;
 }
 
@@ -218,8 +273,9 @@ export interface TmuxControlWriter {
 
 /**
  * Persistent `tmux -C attach-session -f no-output` input channel for a linked terminal attachment.
- * Delivers pane-pinned hex bytes (`send-keys -H -t %N`), cancels copy-mode atomically, and shares
- * durable `@farmslot_input_<stream>` pane options with `tmux.send` with zero per-keystroke spawns.
+ * Delivers pane-pinned hex bytes (`send-keys -H -t %N`), falls back before admission when
+ * `synchronize-panes` is enabled, cancels copy-mode, and shares durable `@farmslot_input_<stream>`
+ * pane options and in-memory sequence state with `tmux.send` with zero per-keystroke spawns.
  */
 export function createTmuxControlWriter(options: {
   binary: string;
@@ -227,24 +283,25 @@ export function createTmuxControlWriter(options: {
   target: string;
   explicitPaneId?: string;
   env: Record<string, string>;
+  tracker?: PaneInputSequenceTracker;
 }): TmuxControlWriter {
+  const tracker = options.tracker ?? createPaneInputSequenceTracker();
   let activePipe: ControlPipe | undefined;
   let readyPromise: Promise<{ pipe: ControlPipe; paneId: string }> | undefined;
   let boundPaneId: string | undefined = options.explicitPaneId;
   let closed = false;
   let queue: Promise<unknown> = Promise.resolve();
-  const seenSeqs = new Map<string, number>();
 
   const ensureReady = (): Promise<{ pipe: ControlPipe; paneId: string }> => {
     if (closed) {
       return Promise.reject(
-        new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.'),
+        new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
+          admitted: false,
+        }),
       );
     }
     if (!SAFE_TMUX_TARGET_RE.test(options.target)) {
-      return Promise.reject(
-        new NodeLinkFailure('TERMINAL_UNAVAILABLE', 'Target requires buffer-backed tmux.send.'),
-      );
+      return Promise.reject(preAdmissionFallback('Target requires buffer-backed tmux.send.'));
     }
     if (readyPromise) return readyPromise;
     readyPromise = (async () => {
@@ -264,17 +321,17 @@ export function createTmuxControlWriter(options: {
           await pipe.send(`display-message -p -t "${options.target}" "#{pane_id}"`)
         ).trim();
         if (!/^%\d+$/u.test(resolved)) {
-          throw new NodeLinkFailure(
-            'TERMINAL_UNAVAILABLE',
-            `Could not resolve pinned pane for ${options.target}.`,
-          );
+          throw preAdmissionFallback(`Could not resolve pinned pane for ${options.target}.`);
         }
         boundPaneId = resolved;
       }
       return { pipe, paneId: boundPaneId };
     })().catch((error) => {
       readyPromise = undefined;
-      throw error;
+      if (error instanceof NodeLinkFailure && error.code === 'TERMINAL_FALLBACK') throw error;
+      throw preAdmissionFallback(
+        `Tmux control attach failed before admission: ${error instanceof Error ? error.message : String(error)}`,
+      );
     });
     return readyPromise;
   };
@@ -284,26 +341,26 @@ export function createTmuxControlWriter(options: {
     seq?: TerminalInputSequence,
     expectedPaneId?: string,
   ): Promise<boolean> => {
-    if (closed) throw new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.');
+    if (closed) {
+      throw new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
+        admitted: false,
+      });
+    }
     if (expectedPaneId && !/^%\d+$/u.test(expectedPaneId)) {
-      throw new NodeLinkFailure('TERMINAL_UNAVAILABLE', 'Expected pane ID must be a %N pane.');
+      throw preAdmissionFallback('Expected pane ID must be a %N pane.');
     }
     const payload = prepareLiteralTerminalPayload(text);
     if (!payload) return true;
     if (Buffer.byteLength(payload, 'utf8') > MAX_CONTROL_MODE_PAYLOAD_BYTES) {
-      throw new NodeLinkFailure(
-        'TERMINAL_UNAVAILABLE',
-        'Large terminal paste uses buffer-backed tmux.send.',
-      );
+      throw preAdmissionFallback('Large terminal paste uses buffer-backed tmux.send.');
     }
     const { pipe, paneId } = await ensureReady();
     if (expectedPaneId && expectedPaneId !== paneId) {
-      throw new NodeLinkFailure(
-        'TERMINAL_UNAVAILABLE',
+      throw preAdmissionFallback(
         `Pinned pane mismatch: expected ${expectedPaneId}, attached ${paneId}.`,
       );
     }
-    return deliverControlWrite(pipe, paneId, payload, seenSeqs, seq);
+    return deliverControlWrite(pipe, paneId, payload, tracker, seq);
   };
 
   return {

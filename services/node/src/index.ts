@@ -73,6 +73,7 @@ import {
   requireInputSequence,
   tmuxKeepsPaneOptions,
 } from './commands/terminal-input.js';
+import { sharedPaneInputSequenceTracker } from './commands/terminal-input-tracker.js';
 import { createTerminalScroller } from './commands/terminal-scroll.js';
 import * as tmux from './commands/tmux.js';
 import { startTmuxWorkerWatch, stopTmuxWorkerWatch } from './commands/tmux-worker-watch.js';
@@ -106,7 +107,11 @@ const farmPaths = nodeReportedFarmPaths(
 );
 const nativeSessions = new NativeNodeSessions(MACHINE_NAME);
 const sources = new NodeSources(MACHINE_NAME);
-const sendTerminalInputOnce = createTerminalInputWriter(tmux.tmuxOutput);
+const sendTerminalInputOnce = createTerminalInputWriter(
+  tmux.tmuxOutput,
+  Date.now,
+  sharedPaneInputSequenceTracker,
+);
 const scrollTerminalPane = createTerminalScroller(tmux.tmuxOutput);
 
 const execConnections = new Map<WebSocket, ExecRequests>();

@@ -9,6 +9,11 @@ import {
   type TerminalInputSequence,
 } from '@farmslot/protocol';
 
+import {
+  createPaneInputSequenceTracker,
+  type PaneInputSequenceTracker,
+} from './terminal-input-tracker.js';
+
 type RunTmux = (args: string[], input?: string) => Promise<string>;
 
 /** `tmux.send` with `seq`: the stream and number of a terminal input batch, or an error. */
@@ -277,9 +282,12 @@ async function recordInputAndMaybeGc(
   }
 }
 
-export function createTerminalInputWriter(run: RunTmux, now: () => number = Date.now) {
+export function createTerminalInputWriter(
+  run: RunTmux,
+  now: () => number = Date.now,
+  tracker: PaneInputSequenceTracker = createPaneInputSequenceTracker(),
+) {
   const chains = new Map<string, Promise<unknown>>();
-  const typed = new Map<string, Map<string, number>>();
   const streamBindings = new Map<string, { paneId: string; lastSeq: number }>();
   const lastGcAt = new Map<string, number>();
 
@@ -288,15 +296,7 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
   }
 
   function remember(target: string, paneId: string, seq: TerminalInputSequence): void {
-    const streams = typed.get(paneId) ?? new Map<string, number>();
-    const highestPaneSeq = Math.max(streams.get(seq.stream) ?? -1, seq.n);
-    typed.delete(paneId);
-    typed.set(paneId, streams);
-    streams.delete(seq.stream);
-    streams.set(seq.stream, highestPaneSeq);
-    if (streams.size > MAX_STREAMS_PER_PANE) streams.delete(streams.keys().next().value!);
-    if (typed.size > MAX_PANES) typed.delete(typed.keys().next().value!);
-
+    const highestPaneSeq = tracker.remember(paneId, seq.stream, seq.n);
     const key = streamBindingKey(target, seq.stream);
     const previous = streamBindings.get(key);
     streamBindings.delete(key);
@@ -329,7 +329,7 @@ export function createTerminalInputWriter(run: RunTmux, now: () => number = Date
     if (binding && binding.paneId !== paneId) {
       throw new Error(`Terminal target pane changed from ${binding.paneId} to ${paneId}`);
     }
-    const cachedSeq = typed.get(paneId)?.get(seq.stream);
+    const cachedSeq = tracker.get(paneId, seq.stream);
     if (cachedSeq !== undefined && cachedSeq >= seq.n) {
       remember(pane, paneId, { stream: seq.stream, n: cachedSeq });
       return false;

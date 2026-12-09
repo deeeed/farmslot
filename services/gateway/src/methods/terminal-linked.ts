@@ -26,7 +26,7 @@ export function nodeLinkTerminalLanding(
           ...(scrollLockKey ? { scrollLockKey } : {}),
           dispatched,
           seq,
-          writeDirect: (text, s, onDisp) => writeLinkedPty(directKey, text, s, onDisp),
+          writeDirect: (text, s, onDisp) => writeLinkedPty(directKey, worker, text, s, onDisp),
           sendFallback: (text) => sendWorkerTerminalInput(worker, text, dispatched, seq),
         });
       return wrap ? wrap(deliver) : deliver();

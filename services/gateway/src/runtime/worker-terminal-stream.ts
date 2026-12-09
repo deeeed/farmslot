@@ -12,6 +12,7 @@ import {
 
 import { getNode } from '../fleet/machine-registry.js';
 import { usesNodeLink } from '../fleet/node-link-policy.js';
+import { MAX_TERMINAL_DIRECT_WRITE_BYTES } from '../fleet/node-link-terminal.js';
 import { sendNodeRequest } from '../fleet/node-rpc.js';
 
 import {
@@ -118,7 +119,7 @@ export async function sendNodeLinkTerminalInput(options: {
   if (!cleaned) return;
   await runScrollInOrder(options.scrollLockKey ?? scrollScope, async () => {
     const scrolled = hasScrolledPanes(scrollScope);
-    if (!scrolled) {
+    if (!scrolled && Buffer.byteLength(cleaned, 'utf8') <= MAX_TERMINAL_DIRECT_WRITE_BYTES) {
       const wroteDirect = await writeDirect(cleaned, seq, dispatched);
       if (wroteDirect) return;
     }

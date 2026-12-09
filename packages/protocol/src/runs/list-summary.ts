@@ -298,12 +298,26 @@ export function runListSummaryRow(run: Run): RunListRow {
 
   return {
     ...slimRest,
+    ...(prWork
+      ? {
+          prWork: {
+            kind: prWork.kind,
+            id: prWork.id,
+            sourceId: prWork.sourceId,
+            pr: prWork.pr,
+            headSha: prWork.headSha,
+            ...(prWork.publication ? { publication: prWork.publication } : {}),
+          },
+        }
+      : {}),
     ...(ciWatchState?.lastProgressAt
       ? { ciWatchState: { ...ciWatchState, lastProgressAt: ciWatchState.lastProgressAt } }
       : {}),
     ...(reviewPublication
       ? {
           reviewPublication: {
+            ...(reviewPublication.direct ? { direct: reviewPublication.direct } : {}),
+            ...(reviewPublication.gate ? { gate: reviewPublication.gate } : {}),
             ...(reviewPublication.receipt ? { receipt: reviewPublication.receipt } : {}),
             ...(reviewPublication.error
               ? { error: capText(reviewPublication.error, SUMMARY_TEXT_MAX_CHARS) }

@@ -57,7 +57,6 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import type {
-  NativeSessionDeltaPayload,
   NativeSessionInfo,
   NativeSessionReadResult,
   PairingCreateResult,
@@ -71,11 +70,14 @@ import {
 } from '../../../../packages/protocol/src/rpc/auth.js';
 import type { createWebSocketServer } from '../../../../services/gateway/src/server.js';
 
+import { logOutboundFrames } from './native-stream-wire-log.mts';
+
 interface StackState {
   root: string;
   gatewayUrl: string;
   controlUrl: string;
   sessionId?: string;
+  runIds?: string[];
   terminals?: FixtureTerminals;
 }
 /** The NATIVE_STREAM_SEED_TERMINALS node and tmux server, for teardown and its checks. */
@@ -86,6 +88,8 @@ interface FixtureTerminals {
   tmuxDir: string;
   tmuxSocket: string;
   tmuxServerPid: number;
+  shellSession?: string;
+  shellPaneId?: string;
 }
 
 const runner = process.env.NATIVE_STREAM_RUNNER ?? 'claude';
@@ -256,16 +260,18 @@ async function startTerminals(count: number, nodeSecret: string): Promise<Fixtur
   const home = fixtureHome();
   await mkdir(home, { recursive: true });
   await writeFile(path.join(tmuxDir, 'tmux.conf'), '');
-  for (let index = 1; index <= count; index++)
-    fixtureTmux(
-      tmuxDir,
-      'new-session',
-      '-d',
-      '-s',
-      `scratch-${String(index).padStart(2, '0')}`,
-      'sleep',
-      '86400',
-    );
+  const useShellFirstPane = process.env.NATIVE_STREAM_TERMINAL_SHELL === '1';
+  let shellSession: string | undefined;
+  let shellPaneId: string | undefined;
+  for (let index = 1; index <= count; index++) {
+    const sessionName = `scratch-${String(index).padStart(2, '0')}`;
+    const cmd = useShellFirstPane && index === 1 ? ['/bin/sh'] : ['sleep', '86400'];
+    fixtureTmux(tmuxDir, 'new-session', '-d', '-s', sessionName, ...cmd);
+    if (useShellFirstPane && index === 1) {
+      shellSession = sessionName;
+      shellPaneId = fixtureTmux(tmuxDir, 'display-message', '-p', '-t', sessionName, '#{pane_id}');
+    }
+  }
   const tmuxServerPid = Number(fixtureTmux(tmuxDir, 'display-message', '-p', '#{pid}'));
   const tmuxSocket = fixtureTmux(tmuxDir, 'display-message', '-p', '#{socket_path}');
   assert(tmuxSocket.startsWith(tmuxDir), `The fixture tmux server is not private: ${tmuxSocket}`);
@@ -336,6 +342,7 @@ async function startTerminals(count: number, nodeSecret: string): Promise<Fixtur
     tmuxDir,
     tmuxSocket,
     tmuxServerPid,
+    ...(shellSession ? { shellSession, shellPaneId } : {}),
   };
 }
 
@@ -484,6 +491,29 @@ function controlRoutes(personId: string): Record<string, Handler> {
         lastCompleted: position.lastCompleted ?? null,
       };
     },
+    'GET /fixtures': async () => ({
+      sessionId: state.sessionId ?? null,
+      runIds: state.runIds ?? [],
+      terminals: state.terminals ?? null,
+    }),
+    'POST /seed-run': async () => {
+      const { createRun, getRun, updateRun } =
+        await import('../../../../services/gateway/src/runs/store.js');
+      const { broadcastEvent } = await import('../../../../services/gateway/src/server.js');
+      const { Events } = await import('@farmslot/protocol');
+      const index = (state.runIds?.length ?? 0) + 1;
+      const run = createRun({
+        flowType: 'fix-bug',
+        project: 'stream',
+        ticketOrPr: `STREAM-${index}`,
+        mode: 'interactive',
+      });
+      updateRun(run.id, { status: 'monitoring' });
+      const updated = getRun(run.id) ?? run;
+      broadcastEvent(Events.RUN_UPDATED, { run: updated });
+      state.runIds = [...(state.runIds ?? []), run.id];
+      return { runId: run.id, totalSeededRuns: state.runIds.length };
+    },
     'POST /token': async () => {
       assert(writeToken, 'Start the stack with NATIVE_STREAM_TOKEN_FILE');
       await writeToken();
@@ -494,50 +524,6 @@ function controlRoutes(personId: string): Record<string, Handler> {
       setTimeout(() => void finish(), 10);
       return { stopping: true };
     },
-  };
-}
-
-/** Wraps each new socket's send, after the gateway's own connection handling, to log its frames. */
-function logOutboundFrames(wss: GatewaySocketServer, file: string) {
-  let sockets = 0;
-  wss.on('connection', (socket: { send: (data: unknown, ...rest: unknown[]) => void }) => {
-    const id = ++sockets;
-    const send = socket.send.bind(socket);
-    socket.send = (data: unknown, ...rest: unknown[]) => {
-      const text =
-        typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : '';
-      try {
-        fs.appendFileSync(
-          file,
-          `${JSON.stringify({
-            at: performance.timeOrigin + performance.now(),
-            socket: id,
-            bytes: Buffer.isBuffer(data) ? data.length : Buffer.byteLength(text),
-            ...frameEvents(text),
-          })}\n`,
-        );
-      } catch (cause) {
-        // A wire log that stops recording would make the measurement wrong: end the stack.
-        void finish(cause);
-      }
-      send(data, ...rest);
-    };
-  });
-}
-
-/** A frame's event name; for a native.session.delta event frame also the envelope's update kind
- * and the sequences of its direct page.events or snapshot.events. Other frames carry none. */
-function frameEvents(text: string): { event?: string; kind?: string; sequences: number[] } {
-  const frame = JSON.parse(text) as { type?: string; event?: string; payload?: unknown };
-  if (frame.type !== 'event') return { sequences: [] };
-  if (frame.event !== 'native.session.delta') return { event: frame.event, sequences: [] };
-  const update = frame.payload as NativeSessionDeltaPayload;
-  const events =
-    'page' in update ? update.page.events : 'snapshot' in update ? update.snapshot.events : [];
-  return {
-    event: frame.event,
-    kind: update.kind,
-    sequences: events.map((event) => event.sequence),
   };
 }
 
@@ -642,12 +628,13 @@ async function start() {
     response.end(request.url === '/health' ? '{"ok":true}\n' : '{}\n');
   });
   running.wss = createWebSocketServer(running.server, auth);
-  if (wireLog) logOutboundFrames(running.wss, wireLog);
+  if (wireLog) logOutboundFrames(running.wss, wireLog, (cause) => void finish(cause));
   initServerGlobals();
   const seedRuns = Number(process.env.NATIVE_STREAM_SEED_RUNS ?? '0');
   assert(Number.isSafeInteger(seedRuns) && seedRuns >= 0, 'NATIVE_STREAM_SEED_RUNS: 0 or more');
   if (seedRuns) {
     const { createRun, updateRun } = await import('../../../../services/gateway/src/runs/store.js');
+    state.runIds = [];
     for (let index = 1; index <= seedRuns; index++) {
       const run = createRun({
         flowType: 'fix-bug',
@@ -656,6 +643,7 @@ async function start() {
         mode: 'interactive',
       });
       updateRun(run.id, { status: 'monitoring' });
+      state.runIds.push(run.id);
     }
   }
   await listen(running.server, port);

@@ -1,20 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { nodeLinkCapabilities } from '@farmslot/protocol';
 
 import { createTerminalInputWriter } from '../commands/terminal-input.js';
+import { createPaneInputSequenceTracker } from '../commands/terminal-input-tracker.js';
 
 import { openNodeLinkTerminal } from './terminal.js';
 import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
-
-const execFileAsync = promisify(execFile);
 
 test('nodeLinkCapabilities preserves terminalWrite=1 through node.connect handshake', () => {
   const parsed = nodeLinkCapabilities({
@@ -103,16 +101,28 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   }
   tmuxEnv.TMUX_TMPDIR = tmuxDir;
   await writeFile(path.join(tmuxDir, 'tmux.conf'), '');
-  const runTmux = async (args: string[]) => {
-    const { stdout } = await execFileAsync(
-      'tmux',
-      ['-f', path.join(tmuxDir, 'tmux.conf'), ...args],
-      {
+  const runTmux = (args: string[], input?: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const child = spawn('tmux', ['-f', path.join(tmuxDir, 'tmux.conf'), ...args], {
         env: tmuxEnv,
-      },
-    );
-    return stdout.trim();
-  };
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.once('error', reject);
+      child.once('close', (code) => {
+        if (code === 0) resolve(stdout.trim());
+        else reject(new Error(stderr.trim() || `tmux exited ${code}`));
+      });
+      if (input !== undefined) child.stdin.end(input, 'utf8');
+      else child.stdin.end();
+    });
   t.after(async () => {
     await runTmux(['kill-server']).catch(() => undefined);
     await rm(tmuxDir, { recursive: true, force: true });
@@ -141,24 +151,34 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   assert.equal(parsed?.session, 'pin-test');
   assert.equal(parsed?.explicitPaneId, pane0);
 
+  const sharedTracker = createPaneInputSequenceTracker();
   const writer1 = createTmuxControlWriter({
     binary: 'tmux',
     session: 'pin-test',
     target: pane0,
     explicitPaneId: pane0,
     env: tmuxEnv,
+    tracker: sharedTracker,
   });
   t.after(() => writer1.close());
 
   assert.equal(await writer1.write('ONLY_PANE_ZERO\n', { stream: 'shared', n: 5 }, pane0), true);
   assert.equal(await writer1.write('ONLY_PANE_ZERO\n', { stream: 'shared', n: 5 }, pane0), false);
-  // Mismatched expected pane fails closed with TERMINAL_UNAVAILABLE
+  // Mismatched expected pane fails closed before admission with TERMINAL_FALLBACK
   await assert.rejects(() => writer1.write('WRONG_PANE\n', { stream: 'shared', n: 6 }, pane1), {
-    code: 'TERMINAL_UNAVAILABLE',
+    code: 'TERMINAL_FALLBACK',
   });
 
-  // Close writer1 and open a replacement writer2 + fallback tmux.send writer:
-  // both must read the durable @farmslot_input_shared pane option and skip seq n=5!
+  // Synchronized window must refuse fast-path before admission so sibling panes never receive input.
+  await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'on']);
+  await assert.rejects(
+    () => writer1.write('SYNC_MUST_FALLBACK\n', { stream: 'shared', n: 6 }, pane0),
+    { code: 'TERMINAL_FALLBACK' },
+  );
+  await runTmux(['set-window-option', '-t', 'pin-test', 'synchronize-panes', 'off']);
+
+  // Close writer1 and open a replacement writer2 (fresh tracker) + fallback tmux.send writer
+  // (sharing tracker after pre-seeding an older seq n=4): both must skip seq n=5!
   writer1.close();
   const writer2 = createTmuxControlWriter({
     binary: 'tmux',
@@ -170,19 +190,47 @@ test('tmux control writer keeps input pinned to the target pane and shares durab
   t.after(() => writer2.close());
   assert.equal(await writer2.write('ONLY_PANE_ZERO\n', { stream: 'shared', n: 5 }, pane0), false);
 
-  const fallbackSend = createTerminalInputWriter((args) => runTmux(args));
+  const fallbackSend = createTerminalInputWriter(
+    (args, input) => runTmux(args, input),
+    Date.now,
+    sharedTracker,
+  );
   assert.equal(
     await fallbackSend(pane0, 'ONLY_PANE_ZERO\n', false, { stream: 'shared', n: 5 }, true),
+    false,
+  );
+  // Prove cross-writer sequence sharing: tmux.send writes n=6, control writer writes n=7,
+  // and a retry of n=7 back through tmux.send sees n=7 in the shared tracker and skips it.
+  assert.equal(
+    await fallbackSend(pane0, 'SEQ_SIX\n', false, { stream: 'cross', n: 6 }, true),
+    true,
+  );
+  const writer3 = createTmuxControlWriter({
+    binary: 'tmux',
+    session: 'pin-test',
+    target: pane0,
+    explicitPaneId: pane0,
+    env: tmuxEnv,
+    tracker: sharedTracker,
+  });
+  t.after(() => writer3.close());
+  assert.equal(await writer3.write('SEQ_SEVEN\n', { stream: 'cross', n: 7 }, pane0), true);
+  assert.equal(
+    await fallbackSend(pane0, 'SEQ_SEVEN\n', false, { stream: 'cross', n: 7 }, true),
     false,
   );
 
   let log0 = '';
   for (let i = 0; i < 20; i += 1) {
     log0 = await readFile(pane0File, 'utf8').catch(() => '');
-    if (log0.includes('ONLY_PANE_ZERO')) break;
+    if (log0.includes('SEQ_SEVEN')) break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   const log1 = await readFile(pane1File, 'utf8').catch(() => '');
   assert.equal((log0.match(/ONLY_PANE_ZERO/g) ?? []).length, 1);
+  assert.equal((log0.match(/SEQ_SIX/g) ?? []).length, 1);
+  assert.equal((log0.match(/SEQ_SEVEN/g) ?? []).length, 1);
+  assert.equal(log0.includes('SYNC_MUST_FALLBACK'), false);
   assert.equal(log1.includes('ONLY_PANE_ZERO'), false);
+  assert.equal(log1.includes('SYNC_MUST_FALLBACK'), false);
 });

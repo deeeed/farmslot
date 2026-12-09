@@ -11,6 +11,7 @@ import {
   extractRunArtifactManifest,
   type PendingDecision,
   resolveRunSlotId,
+  reviewPublicationPending,
   type Run,
   runHasTrimmedDetail,
   runLinkedTicketRefs,
@@ -482,4 +483,176 @@ test('RunListCollection refetches on full->summary upgrade and bypasses mismatch
   assert.ok(collection.view({}));
   assert.ok(collection.view({ view: 'summary' }));
   assert.equal(collection.view({ view: 'full' }), undefined);
+});
+
+test('runListSummaryRow preserves prWork and reviewPublication policy so Publishing review badge stays accurate', () => {
+  const base = makeRichRun(9);
+  const run: Run = {
+    ...base,
+    flowType: 'review',
+    status: 'done',
+    prWork: {
+      kind: 'review',
+      id: 'prw-1',
+      sourceId: 'src-1',
+      pr: { host: 'github.com', repo: 'example/farmslot', number: 509 },
+      headSha: 'a'.repeat(40),
+      publication: { enabled: true, mode: 'direct' },
+    },
+    reviewPublication: {
+      checkedAt: '2026-12-09T00:00:00.000Z',
+    },
+  };
+  assert.equal(reviewPublicationPending(run), true);
+  const summary = runListSummaryRow(run);
+  assert.equal(reviewPublicationPending(summary), true);
+});
+
+test('RunListCollection survives crash mid-migration without mislabeling untouched rows as summary', async () => {
+  const full1 = runListRow(makeRichRun(1));
+  const full2 = runListRow(makeRichRun(2));
+  const summary1 = runListSummaryRow(makeRichRun(1));
+  const summary2 = runListSummaryRow(makeRichRun(2));
+
+  let persistedEntry:
+    | { id: string; data: unknown; observedAt: number; accessedAt: number; bytes: number }
+    | undefined;
+  const persistedRows = new Map<
+    string,
+    { id: string; version: string; projection: unknown; body?: unknown; bytes: number }
+  >([
+    [
+      full1.id,
+      {
+        id: full1.id,
+        version: 'v1',
+        projection: {
+          id: full1.id,
+          project: full1.project,
+          flowType: full1.flowType,
+          status: full1.status,
+          createdAt: full1.createdAt,
+          updatedAt: full1.updatedAt,
+          ticketOrPr: full1.ticketOrPr,
+          summary: full1.summary,
+          tags: [],
+        },
+        body: full1,
+        bytes: 1000,
+      },
+    ],
+    [
+      full2.id,
+      {
+        id: full2.id,
+        version: 'v1',
+        projection: {
+          id: full2.id,
+          project: full2.project,
+          flowType: full2.flowType,
+          status: full2.status,
+          createdAt: full2.createdAt,
+          updatedAt: full2.updatedAt,
+          ticketOrPr: full2.ticketOrPr,
+          summary: full2.summary,
+          tags: [],
+        },
+        body: full2,
+        bytes: 1000,
+      },
+    ],
+  ]);
+
+  let pageCalls = 0;
+  const firstCollection = new RunListCollection({
+    maxBodyBytes: 2 * 1024 * 1024,
+    rowView: 'summary',
+    async persist(merge) {
+      persistedEntry = merge.entry;
+      for (const upsert of merge.upserts) persistedRows.set(upsert.id, upsert);
+      for (const del of merge.deletes) persistedRows.delete(del);
+    },
+    async request(params) {
+      if (params.versions) {
+        return {
+          data: {
+            runs: [],
+            totalCount: 2,
+            versions: [
+              { id: full1.id, version: 'v1' },
+              { id: full2.id, version: 'v1' },
+            ],
+          },
+        };
+      }
+      pageCalls += 1;
+      if (pageCalls === 1) {
+        // First page serves only full1, then second page crashes!
+        return {
+          data: {
+            runs: [summary1],
+            totalCount: 2,
+            versions: [{ id: summary1.id, version: 'v1' }],
+          },
+        };
+      }
+      throw new Error('simulated crash mid-migration');
+    },
+  });
+
+  firstCollection.hydrate({
+    entry: {
+      id: 'run.list:{"versions":true}',
+      data: { totalCount: 2 },
+      observedAt: 1,
+      accessedAt: 1,
+      bytes: 2000,
+    },
+    rows: [...persistedRows.values()],
+  });
+  await assert.rejects(() => firstCollection.refresh({}), /simulated crash mid-migration/);
+
+  // Simulate restart: hydrate from the partially migrated store.
+  const secondRequests: Array<Record<string, unknown>> = [];
+  const secondCollection = new RunListCollection({
+    maxBodyBytes: 2 * 1024 * 1024,
+    rowView: 'summary',
+    async persist(merge) {
+      persistedEntry = merge.entry;
+      for (const upsert of merge.upserts) persistedRows.set(upsert.id, upsert);
+    },
+    async request(params) {
+      secondRequests.push({ ...params });
+      if (params.versions) {
+        return {
+          data: {
+            runs: [],
+            totalCount: 2,
+            versions: [
+              { id: full1.id, version: 'v1' },
+              { id: full2.id, version: 'v1' },
+            ],
+          },
+        };
+      }
+      return {
+        data: {
+          runs: [summary2],
+          totalCount: 2,
+          versions: [{ id: summary2.id, version: 'v1' }],
+        },
+      };
+    },
+  });
+  secondCollection.hydrate({
+    entry: persistedEntry,
+    rows: [...persistedRows.values()],
+  });
+  // Before second refresh completes, full2 is still 'full', so explicit summary view must not lie.
+  assert.equal(secondCollection.view({ view: 'summary' }), undefined);
+  await secondCollection.refresh({});
+  // Second refresh must fetch ONLY full2 (not full1 which was already summary!).
+  assert.equal(secondRequests.length, 2);
+  assert.deepEqual(secondRequests[1], { ids: [full2.id], view: 'summary' });
+  assert.ok(secondCollection.view({ view: 'summary' }));
 });

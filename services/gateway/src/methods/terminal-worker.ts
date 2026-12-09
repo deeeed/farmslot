@@ -170,7 +170,7 @@ async function workerInputLanding(
           scrollScope: `worker:${key}`,
           dispatched,
           seq,
-          writeDirect: (text, s, onDisp) => writeLinkedPty(key, text, s, onDisp),
+          writeDirect: (text, s, onDisp) => writeLinkedPty(key, worker, text, s, onDisp),
           sendFallback: (text) => sendWorkerTerminalInput(worker, text, dispatched, seq),
         }),
       typesOnce,

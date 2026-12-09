@@ -72,6 +72,8 @@ export interface CdpWindowCaptureResult {
 interface GzipTraceWriter {
   writeEvent(event: TraceEvent): boolean;
   finish(): Promise<void>;
+  destroy(): void;
+  readonly error: Error | undefined;
   overflow: boolean;
   eventCount: number;
 }
@@ -79,12 +81,34 @@ interface GzipTraceWriter {
 function createBoundedGzipTraceWriter(filePath: string): GzipTraceWriter {
   const gzip = createGzip({ level: 6 });
   const fileStream = createWriteStream(filePath);
-  gzip.pipe(fileStream);
-  gzip.write('{"traceEvents":[');
   let bytesWritten = 0;
   let eventCount = 0;
   let overflow = false;
   let first = true;
+  let streamError: Error | undefined;
+  let finished = false;
+  let rejectPendingFinish: ((error: Error) => void) | undefined;
+
+  const failStreams = (err: unknown) => {
+    const error = err instanceof Error ? err : new Error(String(err));
+    if (!streamError) streamError = error;
+    gzip.unpipe(fileStream);
+    if (!gzip.destroyed) gzip.destroy();
+    if (!fileStream.destroyed) fileStream.destroy();
+    rejectPendingFinish?.(streamError);
+    rejectPendingFinish = undefined;
+  };
+
+  // Attach error handlers immediately on creation so open/write failures (e.g. ENOSPC)
+  // never become uncaught stream errors that crash the recipe runner.
+  fileStream.on('error', failStreams);
+  gzip.on('error', failStreams);
+  fileStream.once('finish', () => {
+    finished = true;
+  });
+
+  gzip.pipe(fileStream);
+  gzip.write('{"traceEvents":[');
 
   return {
     get overflow() {
@@ -93,8 +117,11 @@ function createBoundedGzipTraceWriter(filePath: string): GzipTraceWriter {
     get eventCount() {
       return eventCount;
     },
+    get error() {
+      return streamError;
+    },
     writeEvent(event) {
-      if (overflow) return false;
+      if (overflow || streamError) return false;
       const serialized = JSON.stringify(event);
       const nextBytes = bytesWritten + Buffer.byteLength(serialized) + 1;
       if (eventCount >= MAX_TRACE_EVENTS || nextBytes > MAX_TRACE_BYTES) {
@@ -108,12 +135,29 @@ function createBoundedGzipTraceWriter(filePath: string): GzipTraceWriter {
       return true;
     },
     async finish() {
-      gzip.end(']}\n');
+      if (streamError) throw streamError;
+      if (finished) return;
       await new Promise<void>((resolve, reject) => {
-        fileStream.once('finish', resolve);
-        fileStream.once('error', reject);
-        gzip.once('error', reject);
+        if (streamError) return reject(streamError);
+        if (finished) return resolve();
+        rejectPendingFinish = reject;
+        fileStream.once('finish', () => {
+          rejectPendingFinish = undefined;
+          resolve();
+        });
+        fileStream.once('close', () => {
+          if (streamError) {
+            rejectPendingFinish = undefined;
+            reject(streamError);
+          }
+        });
+        gzip.end(']}\n');
       });
+    },
+    destroy() {
+      gzip.unpipe(fileStream);
+      if (!gzip.destroyed) gzip.destroy();
+      if (!fileStream.destroyed) fileStream.destroy();
     },
   };
 }
@@ -315,6 +359,7 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
       rpcAvailable: observer.rpcAvailable,
     };
   } finally {
+    if (ctx.traceWriter?.error) ctx.traceWriter.destroy();
     ctx.cleanupListeners();
     ctx.socket.close();
   }
@@ -430,7 +475,7 @@ export async function startMetroCdpCapture(options: {
       } else if (started.traceMode === 'profiler') {
         await socket.call('Profiler.stop', {}, 3_000).catch(warnCleanup('Profiler.stop'));
       }
-      if (traceWriter) await traceWriter.finish().catch(warnCleanup('traceWriter.finish'));
+      if (traceWriter) traceWriter.destroy();
       offData();
       offComplete();
       socket.close();

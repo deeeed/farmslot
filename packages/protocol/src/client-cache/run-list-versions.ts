@@ -22,6 +22,8 @@ export const RUN_LIST_COLLECTION_ID = resourceQuery(Methods.RUN_LIST, { versions
 export interface RunListCollectionData {
   totalCount: number;
   rowView?: RunListViewMode;
+  /** Per-row view overrides persisted only while a full<->summary catch-up migration is partial. */
+  rowViews?: Record<string, RunListViewMode>;
   summaryMeta?: RunListResult['summaryMeta'];
   familySummaries?: RunListResult['familySummaries'];
   projectAnalytics?: RunListResult['projectAnalytics'];
@@ -176,9 +178,12 @@ export class RunListCollection {
     this.order = versions.map(({ id }) => id);
     this.listed = listed;
     const desiredView: RunListViewMode = this.options.rowView ?? 'full';
+    const prevRowView = this.data?.rowView;
+    const prevRowViews = this.data?.rowViews;
     this.data = {
       totalCount: result.totalCount,
-      rowView: desiredView,
+      ...(prevRowView ? { rowView: prevRowView } : {}),
+      ...(prevRowViews ? { rowViews: prevRowViews } : {}),
       ...(result.summaryMeta ? { summaryMeta: result.summaryMeta } : {}),
       ...(result.familySummaries ? { familySummaries: result.familySummaries } : {}),
       ...(result.projectAnalytics ? { projectAnalytics: result.projectAnalytics } : {}),
@@ -240,8 +245,30 @@ export class RunListCollection {
     });
   }
 
+  private syncPersistedRowViews(): void {
+    if (!this.data) return;
+    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
+    const nonFull: Record<string, RunListViewMode> = {};
+    let allDesired = true;
+    for (const [id, row] of this.rows) {
+      if (row.rowView !== desiredView) allDesired = false;
+      if (row.rowView !== 'full') nonFull[id] = row.rowView;
+    }
+    if (allDesired) {
+      this.data = { ...this.data, rowView: desiredView };
+      delete this.data.rowViews;
+    } else {
+      const next: RunListCollectionData = { ...this.data };
+      delete next.rowView;
+      if (Object.keys(nonFull).length > 0) next.rowViews = nonFull;
+      else delete next.rowViews;
+      this.data = next;
+    }
+  }
+
   /** Writes `changed`, every row whose stored body the bound now keeps or drops, and deletions. */
   private async commit(changed: readonly string[]): Promise<void> {
+    this.syncPersistedRowViews();
     const ranked = [...this.rows.entries()]
       .filter(([, row]) => row.body)
       .sort(
@@ -302,13 +329,14 @@ export class RunListCollection {
       ...(this.data.projectAnalytics ? { includeProjectAnalytics: true } : {}),
     };
     this.observedAt = stored.entry.observedAt;
-    const storedView: RunListViewMode = this.data.rowView ?? 'full';
+    const storedBaseView: RunListViewMode = this.data.rowView ?? 'full';
+    const storedOverrides = this.data.rowViews;
     for (const row of stored.rows) {
       const projection = row.projection as RunListProjection;
       const projectionBytes = jsonBytes(projection);
       this.rows.set(row.id, {
         version: row.version,
-        rowView: storedView,
+        rowView: storedOverrides?.[row.id] ?? storedBaseView,
         projection,
         ...(row.body === undefined ? {} : { body: row.body as Run }),
         projectionBytes,
@@ -336,13 +364,21 @@ export class RunListCollection {
     return runs;
   }
 
-  /** A run.list view: rows and totals from projections; undefined when it needs its own read. */
-  view(params: RunListParams): RunListResult | undefined {
+  private viewAllowsMode(params: RunListParams): RunListViewMode | undefined {
     if (!this.data) return undefined;
     const requestedView: RunListViewMode = params.view ?? this.options.rowView ?? 'full';
-    const heldView: RunListViewMode = this.data.rowView ?? 'full';
-    if (requestedView === 'full' && heldView !== 'full') return undefined;
-    if (params.view === 'summary' && heldView !== 'summary') return undefined;
+    if (!this.data.rowViews) {
+      const heldView: RunListViewMode = this.data.rowView ?? 'full';
+      if (requestedView === 'full' && heldView !== 'full') return undefined;
+      if (params.view === 'summary' && heldView !== 'summary') return undefined;
+    }
+    return requestedView;
+  }
+
+  /** A run.list view: rows and totals from projections; undefined when it needs its own read. */
+  view(params: RunListParams): RunListResult | undefined {
+    const requestedView = this.viewAllowsMode(params);
+    if (!requestedView || !this.data) return undefined;
     const key = canonicalResourceJson(params);
     const held = this.views.get(key);
     if (held) return held;

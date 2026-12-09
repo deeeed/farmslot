@@ -148,12 +148,18 @@
         "action": "command",
         "cmd": "node scripts/agentic/perf-cdp-driver.mjs open runs",
         "intent": "Open Runs list screen.",
+        "next": "p3-refresh"
+      },
+      "p3-refresh": {
+        "action": "command",
+        "cmd": "node scripts/agentic/perf-cdp-driver.mjs trigger-runs-refresh",
+        "intent": "Trigger a real gateway run.list refresh so the Runs list byte budget is proven against a fresh RPC response.",
         "next": "p3-wait"
       },
       "p3-wait": {
         "action": "wait",
         "duration_ms": 5000,
-        "intent": "Capture Runs list rendering and background updates.",
+        "intent": "Capture Runs list rendering and fresh run.list RPC payload size.",
         "next": "p3-end"
       },
       "p3-end": {
@@ -162,7 +168,8 @@
         "id": "03-runs-list",
         "budget": {
           "max_js_stall_ms": "{{params.max_js_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
+          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
         },
         "intent": "Finish Runs list CDP profile window.",
         "next": "p3b-start"
@@ -193,8 +200,7 @@
         "id": "04-run-detail",
         "budget": {
           "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Run detail CDP profile window.",
         "next": "p4-start"
@@ -305,8 +311,7 @@
         "id": "07-remote-terminal",
         "budget": {
           "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
-          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "max_list_rpc_bytes": "{{params.max_list_rpc_bytes}}"
+          "max_p95_lag_ms": "{{params.max_p95_lag_ms}}"
         },
         "intent": "Finish Remote Terminal CDP profile window.",
         "next": "report"

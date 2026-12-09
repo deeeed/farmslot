@@ -82,20 +82,56 @@ async function main() {
     if (!controlUrl) {
       throw new Error('perf-cdp-driver setup requires NATIVE_STREAM_CONTROL.');
     }
+    const fixtures = await controlFetch('/fixtures', 'GET');
     if (!state.sessionId) {
-      const created = await controlFetch('/session', 'POST');
-      if (!created?.sessionId) throw new Error('Sandbox /session did not return a sessionId.');
-      state.sessionId = created.sessionId;
-      await controlFetch('/seed?turns=1', 'POST');
+      if (fixtures?.sessionId) {
+        state.sessionId = fixtures.sessionId;
+      } else {
+        const created = await controlFetch('/session', 'POST');
+        if (!created?.sessionId) throw new Error('Sandbox /session did not return a sessionId.');
+        state.sessionId = created.sessionId;
+        await controlFetch('/seed?turns=1', 'POST');
+      }
     }
     if (!state.runId) {
-      throw new Error('perf-cdp-driver setup requires state.runId from the seeded sandbox.');
+      const existingRunId = Array.isArray(fixtures?.runIds) ? fixtures.runIds[0] : undefined;
+      if (existingRunId) {
+        state.runId = existingRunId;
+      } else {
+        const seeded = await controlFetch('/seed-run', 'POST');
+        if (!seeded?.runId) throw new Error('Sandbox /seed-run did not return a runId.');
+        state.runId = seeded.runId;
+      }
     }
     if (!state.terminalUrl) {
-      throw new Error('perf-cdp-driver setup requires state.terminalUrl from the seeded sandbox.');
+      const term = fixtures?.terminals;
+      if (term?.machine && term?.tmuxDir && term?.shellSession && term?.shellPaneId) {
+        state.tmuxDir = term.tmuxDir;
+        state.tmuxSocket = term.tmuxSocket;
+        state.tmuxSession = term.shellSession;
+        state.terminalUrl =
+          `${scheme}:///terminal/worker?nodeId=${encodeURIComponent(term.machine)}` +
+          `&session=${encodeURIComponent(term.shellSession)}` +
+          `&target=${encodeURIComponent(`${term.shellSession}:0.0`)}` +
+          `&paneId=${encodeURIComponent(term.shellPaneId)}`;
+      }
+    }
+    if (!state.terminalUrl) {
+      throw new Error(
+        'perf-cdp-driver setup requires a shell-backed terminal fixture (start native-stream-stack.mts with NATIVE_STREAM_SEED_TERMINALS>=1 and NATIVE_STREAM_TERMINAL_SHELL=1).',
+      );
     }
     writeState(state);
     console.log(JSON.stringify({ ok: true, command, state }));
+    return;
+  }
+
+  if (command === 'trigger-runs-refresh') {
+    // Mutating runs on the sandbox gateway broadcasts a real `resource.changed` event so
+    // Companion fetches a fresh `run.list` RPC response inside the Runs List capture window.
+    const seeded = await controlFetch('/seed-run', 'POST');
+    if (!seeded?.runId) throw new Error('Sandbox /seed-run did not return a runId.');
+    console.log(JSON.stringify({ ok: true, command, runId: seeded.runId }));
     return;
   }
 
@@ -182,7 +218,7 @@ async function main() {
   }
 
   console.error(
-    'Usage: node scripts/agentic/perf-cdp-driver.mjs <setup|open <route>|trigger-chat-stream|trigger-terminal-burst>',
+    'Usage: node scripts/agentic/perf-cdp-driver.mjs <setup|open <route>|trigger-runs-refresh|trigger-chat-stream|trigger-terminal-burst>',
   );
   process.exit(1);
 }

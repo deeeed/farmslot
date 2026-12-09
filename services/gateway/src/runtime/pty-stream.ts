@@ -33,6 +33,12 @@ interface PtySession {
   ptyProcess: pty.IPty | LinkedPty;
   session: string;
   attachSession: string;
+  linkedTarget?: {
+    nodeId: string;
+    session: string;
+    target: string;
+    workerPaneId?: string;
+  };
   handlers: Set<PtyDataHandler>;
   id: number; // monotonic ID for debug tracing
   /** The size the viewers asked for; a redraw returns the PTY to it. */
@@ -208,12 +214,25 @@ export function writePty(key: string, data: string): void {
 }
 export function writeLinkedPty(
   key: string,
+  expected: { nodeId: string; session: string; target: string; paneId?: string },
   data: string,
   seq?: TerminalInputSequence,
   onDispatched?: () => void,
 ): Promise<boolean> {
-  const ptyProcess = ptySessions.get(key)?.ptyProcess;
-  if (!ptyProcess || !('writeSequenced' in ptyProcess) || !ptyProcess.writeSequenced)
+  const ps = ptySessions.get(key);
+  const ptyProcess = ps?.ptyProcess;
+  const attached = ps?.linkedTarget;
+  if (!attached || !ptyProcess || !('writeSequenced' in ptyProcess) || !ptyProcess.writeSequenced)
+    return Promise.resolve(false);
+  const targetOk = attached.target === expected.target || attached.workerPaneId === expected.target;
+  const paneOk =
+    !expected.paneId || !attached.workerPaneId || attached.workerPaneId === expected.paneId;
+  if (
+    attached.nodeId !== expected.nodeId ||
+    attached.session !== expected.session ||
+    !targetOk ||
+    !paneOk
+  )
     return Promise.resolve(false);
   return ptyProcess.writeSequenced(data, seq, onDispatched);
 }
@@ -482,6 +501,12 @@ async function attachLinkedPty(
       ptyProcess,
       session,
       attachSession: session,
+      linkedTarget: {
+        nodeId: opts.nodeId!,
+        session,
+        target: opts.selectTarget ?? session,
+        ...(opts.workerPaneId ? { workerPaneId: opts.workerPaneId } : {}),
+      },
       handlers,
       id: ++nextPtyId,
       cols,

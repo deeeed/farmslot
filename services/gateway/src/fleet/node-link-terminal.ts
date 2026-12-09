@@ -39,11 +39,17 @@ export interface LinkedPty {
   kill(): void;
 }
 
+// Only confirmed pre-admission non-delivery errors may fall back to `tmux.send`.
+// Uncertain/in-flight failures (`TERMINAL_WRITE_UNCERTAIN`, `TERMINAL_UNAVAILABLE`, timeouts)
+// must surface to the caller instead of risking duplicate input delivery.
 const DIRECT_WRITE_FALLBACK_CODES = new Set([
   'UNSUPPORTED_OPERATION',
-  'TERMINAL_UNAVAILABLE',
+  'TERMINAL_FALLBACK',
   'TERMINAL_CLOSED',
 ]);
+
+/** Payloads larger than 1 KiB route straight to buffer-backed `tmux.send` (never node RPC direct write). */
+export const MAX_TERMINAL_DIRECT_WRITE_BYTES = 1024;
 
 function directWriteErrorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object' || !('code' in error)) return undefined;
@@ -60,6 +66,7 @@ function createLinkedPtyWriter(
   return async (data, seq, onDispatched) => {
     const command = getCommand();
     if (directWriteUnsupported || !command) return false;
+    if (Buffer.byteLength(data, 'utf8') > MAX_TERMINAL_DIRECT_WRITE_BYTES) return false;
     await assertCurrent();
     let sent = false;
     try {

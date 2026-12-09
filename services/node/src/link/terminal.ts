@@ -12,6 +12,7 @@ import { ensureNodePtySpawnHelpersExecutable } from '@farmslot/protocol/node/nod
 
 import { resolveLoginEnvironment } from '../commands/exec.js';
 import { prepareLiteralTerminalPayload } from '../commands/terminal-input.js';
+import { sharedPaneInputSequenceTracker } from '../commands/terminal-input-tracker.js';
 
 import { createTmuxControlWriter, parseTmuxAttachArgv } from './tmux-control-writer.js';
 
@@ -205,7 +206,7 @@ export async function openNodeLinkTerminal(
   let flow!: ReturnType<typeof createTerminalOutputFlow>;
   const tmuxAttach = parseTmuxAttachArgv(input.argv);
   const writer = tmuxAttach
-    ? createTmuxControlWriter({ ...tmuxAttach, env })
+    ? createTmuxControlWriter({ ...tmuxAttach, env, tracker: sharedPaneInputSequenceTracker })
     : createTerminalDirectWriter(client, () => stopped || exited);
   const stop = (message: string) => {
     if (stopped) return;

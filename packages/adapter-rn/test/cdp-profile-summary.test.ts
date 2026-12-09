@@ -277,6 +277,31 @@ test('evaluateCdpProfileBudget fails on JS stall or oversized list RPC and flags
   assert.equal(unmeasured.verdict, 'inconclusive');
   assert.equal(unmeasured.inconclusiveReasons.length, 3);
 
+  const missingP95Only = evaluateCdpProfileBudget({
+    id: 'p95-only',
+    title: 'P95 Only',
+    startedAtIso: '2026-12-09T00:00:00.000Z',
+    endedAtIso: '2026-12-09T00:00:05.000Z',
+    durationMs: 5000,
+    uiFrames: summarizeUiFramesFromTraceEvents([]),
+    jsLoop: summarizeJsLoopLags([], 16),
+    jsProfile: {
+      traceMode: 'tracing',
+      coverage: 'complete',
+      dataLossOccurred: false,
+      overflow: false,
+      sampleCount: 5,
+      totalSampledMs: 50,
+      jsBusyMs: 5,
+      totalJsBusyPct: 10,
+      topHotspots: [],
+    },
+    rpcTelemetry: summarizeRpcTelemetry([], true),
+    budget: { max_p95_lag_ms: 80 },
+  });
+  assert.equal(missingP95Only.verdict, 'inconclusive');
+  assert.ok(missingP95Only.inconclusiveReasons.some((reason) => reason.includes('p95')));
+
   const html = renderCdpProfileHtmlReport(
     [
       {
