@@ -158,6 +158,8 @@ export async function readOpenWorkerQuestion(
   return paneOpenQuestion(pane);
 }
 
+const NATIVE_QUESTION_PROBE_MAX_POLL_MS = 5_000;
+
 /** Reports whether the worker's question is still open, for the handoff watcher. */
 export function workerQuestionProbe(
   runId: string,
@@ -165,8 +167,12 @@ export function workerQuestionProbe(
   pollMs: number,
   read: typeof readOpenWorkerQuestion = readOpenWorkerQuestion,
 ): HandoffQuestionProbe {
+  const effectivePollMs =
+    getRun(runId)?.transport === 'native'
+      ? Math.min(pollMs, NATIVE_QUESTION_PROBE_MAX_POLL_MS)
+      : pollMs;
   return {
-    pollMs,
+    pollMs: effectivePollMs,
     open: async () => {
       const run = getRun(runId);
       const ctx = run && selectAgentContext(run, { role: primaryRoleForFlow(run.flowType) });

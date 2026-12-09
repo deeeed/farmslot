@@ -79,12 +79,17 @@ function applyApprovalResolved(
   enriched: NativeSessionEvent,
 ): void {
   if (!event.nativeId) return;
+  let removed = 0;
   for (const [id, pending] of record.pendingRequests) {
     if (pending.nativeId !== event.nativeId) continue;
     enriched.request = pending.request;
     const response = state.delivering.get(id);
     if (response) enriched.response = response;
     record.pendingRequests.delete(id);
+    removed += 1;
+  }
+  if (removed > 0 && record.pendingRequests.size === 0 && record.info.state === 'waiting') {
+    record.info.state = 'running';
   }
 }
 
@@ -106,7 +111,7 @@ function applyEventTransition(
   if (event.type === 'session.started')
     applySessionStartedEvent(record.info, event, record.discoveredSkills);
   else if (event.type === 'turn.started' && record.info.state !== 'closing') {
-    record.info.state = 'running';
+    if (record.pendingRequests.size === 0) record.info.state = 'running';
     delete record.info.error;
     delete record.info.errorCode;
     delete record.info.errorUserAction;
@@ -116,9 +121,10 @@ function applyEventTransition(
   else if (
     (event.type === 'approval.requested' || event.type === 'question.requested') &&
     event.nativeId
-  )
+  ) {
     record.pendingRequests.set(enriched.request!.id, enriched);
-  else if (event.type === 'approval.resolved')
+    if (record.info.state !== 'closing') record.info.state = 'waiting';
+  } else if (event.type === 'approval.resolved')
     applyApprovalResolved(state, record, event, enriched);
   else if (event.type === 'command.accepted') applyCommandAccepted(record, event);
 }

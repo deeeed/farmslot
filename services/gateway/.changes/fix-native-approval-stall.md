@@ -1,0 +1,1 @@
+- fix(run-monitor): surface native worker `approval.requested` / `question.requested` prompts as blocked awaiting-input state instead of keeping the run in `monitoring` / `working`, skip auto-parking live native sessions holding a pending prompt, stop resetting structured-progress timestamps while requests are pending, and cap native question-close polling at 5s for faster resume

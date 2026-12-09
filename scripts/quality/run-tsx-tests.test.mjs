@@ -363,6 +363,7 @@ const GATEWAY_SERIAL_INVENTORY = [
   'src/run-engine/interrupted-cancel.test.ts', //       real status-file backstop fixture
   'src/run-engine/interrupted-release.test.ts', //      real status-file backstop fixture
   'src/run-engine/monitor-transport-abort.test.ts', // isolation pragma reviewed with its fixture
+  'src/run-engine/native-approval-stall.test.ts', // temporary project and pool rows in the repo
   'src/run-engine/publish-package-refresh.test.ts', // real JSON under repo pool/
   'src/run-engine/run-monitor-artifact-notice.test.ts', // temporary project and pool rows in the repo
   'src/run-engine/run-monitor-operator.test.ts', // isolation pragma reviewed with its fixture
