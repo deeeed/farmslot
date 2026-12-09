@@ -87,6 +87,7 @@ import {
 import { holdWorkspaceReview, waitingAtReviewGate } from './gate.js';
 import { resolveWorkspaceDispatchRound } from './native-continuity.js';
 import { createReviewWorkspaceProgressPublisher } from './progress.js';
+import { executeRetainedReviewDispatch, incompleteSavedReviewMessage } from './retained-replay.js';
 import { ensureReviewWorkspaceSupport } from './support.js';
 import {
   collectReviewWorkspaceSubtaskMetrics,
@@ -712,7 +713,16 @@ export function reconcileReviewWorkspaceStartup(
       try {
         const signal = await readReviewWorkspaceSignal(observed.id);
         if (!stillCurrent()) continue;
-        acknowledged = Boolean(signal || (await observeReviewPromptAcceptance(observed)));
+        acknowledged =
+          reviewTmuxStartupState(signal, null, {
+            startedAt: context.promptDeliveryStartedAt!,
+            now: 0,
+          }) === 'acknowledged';
+        if (!acknowledged) {
+          const acceptance = await observeReviewPromptAcceptance(observed);
+          if (!stillCurrent()) continue;
+          acknowledged = Boolean(acceptance);
+        }
       } catch (error) {
         // One node can be unavailable while other reviewers finish. Keep this
         // attempt pending, expose its observation failure, and visit the others.
@@ -949,90 +959,16 @@ async function executeOwnedReviewWorkspaceStep(
       return { outputs: { skipped: true, reason: 'static-review-workspace', appPrepared: false } };
     case PipelineSteps.DISPATCH: {
       if (!run.reviewWorkspaceSubject) throw new Error('Workspace review subject is missing');
-      const retained = run.steps.find((entry) => entry.name === PipelineSteps.DISPATCH)?.outputs
-        ?.retainedReviewResume;
-      if (
-        isRecord(retained) &&
-        typeof retained.requestedAt === 'string' &&
-        typeof retained.commandId === 'string'
-      ) {
-        if (!run.reviewWorkspace || run.reviewWorkspace.cleanedAt)
-          throw new Error('The retained source workspace is unavailable for reviewer continuation');
-        const context = run.agentContexts?.find((entry) => entry.id === 'review');
-        if (!context) throw new Error('The retained review has no original reviewer context');
-        const text = [
-          `Operator replay of this retained review, generation ${generation}.`,
-          `Continue the original task at ${run.reviewWorkspace.taskPath}; do not start another review.`,
-          `Validation failure (data): ${JSON.stringify(retained.reason)}.`,
-          run.reviewWorkspace.reviewTask
-            ? `Keep the existing findings. Repair the round in ${run.reviewWorkspace.reviewTask.folder} and run its finish command again.`
-            : 'Keep the existing findings and attempt identity. Repair the requested output, record findings once in review-result.json issues with the full problem, evidence and concrete ask, and finish through ./mark complete --mark-last.',
-        ].join('\n');
-        const binding = context.nativeSession;
-        const commandId = binding ? retained.commandId : undefined;
-        const monitor = run.steps.find((entry) => entry.name === PipelineSteps.MONITOR);
-        updateRunStep(runId, PipelineSteps.MONITOR, {
-          outputs: {
-            ...monitor?.outputs,
-            reviewOutputRepair: {
-              requestedAt: retained.requestedAt,
-              error: String(retained.reason),
-              ...(commandId ? { commandId } : {}),
-            },
-          },
-        });
-        await persistRunNow(
-          currentWorkspaceRun(runId, generation),
-          'retained reviewer continuation',
-        );
-        if (run.transport === 'tmux') {
-          const current = await reviewTmuxOperation(run, 'inspect');
-          check();
-          if (current.exists) await workspaceTerminalOperation(run, 'send', { text, enter: true });
-          else {
-            if (!context.runnerSessionId)
-              throw new Error(
-                'The original reviewer session identity is unavailable; use monitor replay to validate repaired output',
-              );
-            const resumed = await reviewTmuxOperation(run, 'resume', text, retained.commandId);
-            await upsertAgentContext(runId, 'review', {
-              id: context.id,
-              promptDeliveryStartedAt: resumed.startedAt,
-              ...(resumed.signalAttemptId ? { signalAttemptId: resumed.signalAttemptId } : {}),
-            });
-          }
-        } else {
-          if (!commandId) throw new Error('Retained native reviewer binding is unavailable');
-          const project = await loadProjectVars(run.project);
-          await launchReviewWorkspaceWorker({
-            runId,
-            project: project.projectJson,
-            domain: run.domain,
-            prompt: text,
-            resumeCommandId: commandId,
-            deadline: Date.now() + 300_000,
-            assertCurrent: check,
-          });
-        }
-        check();
-        await upsertAgentContext(runId, 'review', {
-          id: context.id,
-          status: 'working',
-          completedAt: undefined,
-        });
-        const current = currentWorkspaceRun(runId, generation);
-        if (current.reviewWorkspace?.executionStoppedAt)
-          updateRun(runId, {
-            reviewWorkspace: { ...current.reviewWorkspace, executionStoppedAt: undefined },
-          });
-        return {
-          outputs: {
-            retainedReviewResume: retained,
-            resumed: true,
-            workspaceId: run.reviewWorkspace.workspaceId,
-          },
-        };
-      }
+      const retainedOutcome = await executeRetainedReviewDispatch({
+        runId,
+        run,
+        generation,
+        check,
+        currentRun: () => currentWorkspaceRun(runId, generation),
+      });
+      if (retainedOutcome?.kind === 'resumed') return { outputs: retainedOutcome.outputs };
+      const coldRelaunchCommandId =
+        retainedOutcome?.kind === 'cold-relaunch' ? retainedOutcome.commandId : undefined;
       await ensureReviewWorkspaceSupport(runId, check);
       check();
       const subject = run.reviewWorkspaceSubject;
@@ -1080,6 +1016,7 @@ async function executeOwnedReviewWorkspaceStep(
           task.prompt,
           () => admittedRun(runId, generation),
           task.compaction,
+          coldRelaunchCommandId,
         ).catch(settleFailedLaunch);
         return { outputs: { ...started, slotId: null, transport: 'tmux' } };
       }
@@ -1119,10 +1056,7 @@ async function executeOwnedReviewWorkspaceStep(
         );
         check();
         if (!completion?.result || completion.signal.outcome !== 'success')
-          throw new BlockedRunError(
-            'No complete saved review is available. Repair the retained artifacts and replay monitor, or replay dispatch to continue the original reviewer.',
-            'review-incomplete',
-          );
+          throw new BlockedRunError(incompleteSavedReviewMessage(run), 'review-incomplete');
         await recordWorkspaceReviewCompletion(runId, generation, completion.result, {
           checklistTiming: completion.signal.checklistTiming,
         });
@@ -1311,7 +1245,13 @@ async function executeOwnedReviewWorkspaceStep(
             await delay(1000);
             continue;
           }
-          const completion = freshAfterRepair(signal) ? await readCompletion() : null;
+          const signalBeforeDelivery = Boolean(
+            signal &&
+            context?.promptDeliveryStartedAt &&
+            Date.parse(signal.timestamp) < Date.parse(context.promptDeliveryStartedAt),
+          );
+          const completion =
+            freshAfterRepair(signal) && !signalBeforeDelivery ? await readCompletion() : null;
           check();
           if (completion) {
             if (

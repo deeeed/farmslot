@@ -8,8 +8,6 @@ import {
   isTerminalRunStatus,
   type NativeContextCompactionRequest,
   type Run,
-  type RunnerPromptAcceptance,
-  type WorkerSignal,
 } from '@farmslot/protocol';
 import { resolveReviewMode, runnerDefersOmittedEffort } from '@farmslot/review-dispatch';
 
@@ -17,8 +15,6 @@ import { upsertAgentContext } from '../agents/contexts.js';
 import { loadMachinePool, loadProjectVars } from '../core/config.js';
 import { execFileArgv } from '../core/exec.js';
 import { machineShellEnv, resolveProjectCommandEnv } from '../core/project-env.js';
-import { reviewPRIdentity } from '../review/pr-identity.js';
-import { WarmReviewRefusal } from '../review/session-mode.js';
 import {
   prepareReviewCompaction,
   type ReviewCompactionPreparation,
@@ -46,38 +42,22 @@ import {
 } from './launch-command.js';
 import { getRunnerDefinition } from './registry.js';
 import {
+  REVIEW_STARTUP_TIMEOUT_MS,
+  type ReviewTmuxOperationResult,
+  reviewTmuxStartupState,
+  verifiedWarmReviewSessionId,
+} from './review-tmux-state.js';
+import {
   resumableSessionContentProbeCommand,
   resumableSessionProbeOutcome,
 } from './session-process.js';
 
-export const REVIEW_STARTUP_TIMEOUT_MS = 300_000;
-
-export interface ReviewTmuxOperationResult {
-  exists?: boolean;
-  startedAt?: string;
-  stopped?: boolean;
-  signalAttemptId?: string;
-  /** Set when the launch answered Codex's Folder access screen with Open restricted. */
-  folderAccess?: 'restricted';
-}
-
-/** Native prompt acceptance and task progress are independent startup evidence. */
-export function reviewTmuxStartupState(
-  signal: WorkerSignal | null,
-  acceptance: RunnerPromptAcceptance | null,
-  timing?: { startedAt: string; now: number; retainedSessionId?: string },
-): 'acknowledged' | 'starting' | 'blocked' {
-  if (
-    timing?.retainedSessionId
-      ? acceptance?.sessionId === timing.retainedSessionId
-      : signal || acceptance
-  )
-    return 'acknowledged';
-  const started = timing ? Date.parse(timing.startedAt) : NaN;
-  if (timing && Number.isFinite(started) && timing.now - started >= REVIEW_STARTUP_TIMEOUT_MS)
-    return 'blocked';
-  return 'starting';
-}
+export {
+  REVIEW_STARTUP_TIMEOUT_MS,
+  type ReviewTmuxOperationResult,
+  reviewTmuxStartupState,
+  verifiedWarmReviewSessionId,
+};
 
 /** Recover only a unique structured metadata match, never the newest unrelated conversation. */
 export async function recoverReviewTmuxSession(run: Run, assertCurrent: () => void): Promise<void> {
@@ -202,49 +182,24 @@ function continuedReviewEffort(run: Run, runner: string | null | undefined): str
   return run.effort ?? null;
 }
 
-export function verifiedWarmReviewSessionId(run: Run): string | undefined {
-  if (resolveReviewMode({ run }) !== 'warm') return undefined;
-  const trace = run.repeatReviewContext?.session;
-  const pr = reviewPRIdentity({ ticketOrPr: run.ticketOrPr, prWork: run.prWork });
+function assertRetainedReviewerNotBusy(runId: string, sessionId?: string): void {
   if (
-    !trace ||
-    trace.mode !== 'warm' ||
-    trace.continuity !== 'resumed' ||
-    !trace.reviewId ||
-    !trace.priorRunId ||
-    !trace.priorSessionId ||
-    !trace.lastReviewedHeadSha
+    sessionId &&
+    getAllRuns().some(
+      (other) =>
+        other.id !== runId &&
+        !isTerminalRunStatus(other.status) &&
+        other.agentContexts?.some((context) => context.runnerSessionId === sessionId),
+    )
   )
-    throw new WarmReviewRefusal(
-      'missing-session',
-      'no verified retained reviewer session and last reviewed head are available',
-    );
-  if (
-    !pr ||
-    trace.repository?.toLowerCase() !== pr.repository.toLowerCase() ||
-    trace.prNumber !== pr.prNumber
-  )
-    throw new WarmReviewRefusal(
-      'pr-mismatch',
-      'the retained reviewer belongs to a different repository/PR',
-    );
-  return trace.priorSessionId;
+    throw new Error('The retained reviewer is busy in another run');
 }
 
 async function reserveReviewSession(run: Run): Promise<string | undefined> {
   const w = run.reviewWorkspace!;
   const argv = workspaceTerminalSessionCreateArgv(run.metrics.runner!, w.checkoutPath);
   const resumeSessionId = verifiedWarmReviewSessionId(run);
-  if (
-    resumeSessionId &&
-    getAllRuns().some(
-      (other) =>
-        other.id !== run.id &&
-        !isTerminalRunStatus(other.status) &&
-        other.agentContexts?.some((context) => context.runnerSessionId === resumeSessionId),
-    )
-  )
-    throw new Error('The retained reviewer is busy in another run');
+  assertRetainedReviewerNotBusy(run.id, resumeSessionId);
   if (!argv) return resumeSessionId;
   const script = path.posix.join(
     w.taskPath,
@@ -278,6 +233,12 @@ export function reviewTmuxSession(run: Run) {
   return `review-${id}`;
 }
 
+function resolveTmuxCommandId(run: Run, action: string, resumeCommandId?: string): unknown {
+  const continuation = run.steps.find((step) => step.name === 'dispatch')?.outputs
+    ?.retainedReviewResume;
+  return action === 'stop' && isRecord(continuation) ? continuation.commandId : resumeCommandId;
+}
+
 export async function reviewTmuxOperation(
   run: Run,
   action: 'launch' | 'resume' | 'inspect' | 'stop',
@@ -302,9 +263,8 @@ export async function reviewTmuxOperation(
     runner,
     model: run.metrics.model,
   };
-  const continuation = run.steps.find((step) => step.name === 'dispatch')?.outputs
-    ?.retainedReviewResume;
-  if (action === 'stop' && isRecord(continuation)) input.resumeCommandId = continuation.commandId;
+  const commandId = resolveTmuxCommandId(run, action, resumeCommandId);
+  if (commandId) input.resumeCommandId = commandId;
   if (action === 'launch' || action === 'resume') {
     const reviewContext = run.agentContexts?.find((context) => context.id === 'review');
     const resumeSessionId = reviewContext?.runnerSessionId;
@@ -384,7 +344,7 @@ export async function reviewTmuxOperation(
       // Retained tasks may freeze a runtime from before this runner declared its private state.
       temporaryDirectoryVariables:
         nativeRunnerDefinitions[runner]?.reviewTemporaryDirectoryVariables ?? [],
-      ...(action === 'resume' ? { resumeSessionId, resumeCommandId } : {}),
+      ...(action === 'resume' ? { resumeSessionId } : {}),
     });
   }
   const baseline =
@@ -453,6 +413,7 @@ export async function launchReviewTmux(
   prompt: string,
   assertCurrent: () => Promise<unknown>,
   compaction?: ReviewCompactionPreparation,
+  relaunchCommandId?: string,
 ) {
   await assertCurrent();
   const run = getRun(runId)!;
@@ -462,15 +423,13 @@ export async function launchReviewTmux(
   verifiedWarmReviewSessionId(run);
   if (previous?.nativeSession)
     throw new Error('Stop the native reviewer before changing execution transport');
-  const runnerSessionId = previous?.runnerSessionId ?? (await reserveReviewSession(run));
+  const runnerSessionId = previous?.runnerSessionId?.trim() || (await reserveReviewSession(run));
   await prepareReviewCompaction({
     runId,
     preparation: compaction,
     providerSessionId: runnerSessionId ?? '',
     unfinishedRecovery: Boolean(previous?.promptDeliveryStartedAt),
-    assertCurrent: async () => {
-      await assertCurrent();
-    },
+    assertCurrent: async () => void (await assertCurrent()),
     execute: async (request) => {
       if ((await reviewTmuxOperation(run, 'inspect')).exists)
         throw new Error('The retained task terminal is already live');
@@ -520,6 +479,7 @@ export async function launchReviewTmux(
     model: run.metrics.model,
     effort: persistedEffort ?? undefined,
     status: 'launching' as const,
+    completedAt: undefined,
     runnerSessionId,
     ...(runnerSessionPath ? { runnerSessionPath } : {}),
     target: { session, target: session },
@@ -531,23 +491,14 @@ export async function launchReviewTmux(
   const context = await upsertAgentContext(runId, 'review', patch, {
     resolvePatch: () => {
       // This predicate and the store update run synchronously inside the mutation queue.
-      if (
-        runnerSessionId &&
-        getAllRuns().some(
-          (other) =>
-            other.id !== runId &&
-            !isTerminalRunStatus(other.status) &&
-            other.agentContexts?.some((context) => context.runnerSessionId === runnerSessionId),
-        )
-      )
-        throw new Error('The retained reviewer is busy in another run');
+      assertRetainedReviewerNotBusy(runId, runnerSessionId);
       return patch;
     },
   });
   if (!context) throw new Error('Review context is unavailable');
   await persistRunNow(getRun(runId)!, 'terminal review launch intent');
   await assertCurrent();
-  const started = await reviewTmuxOperation(getRun(runId)!, 'launch', prompt);
+  const started = await reviewTmuxOperation(getRun(runId)!, 'launch', prompt, relaunchCommandId);
   await assertCurrent();
   await upsertAgentContext(runId, 'review', {
     id: 'review',
