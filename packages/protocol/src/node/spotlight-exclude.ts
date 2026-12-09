@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export const SPOTLIGHT_EXCLUDE_FILENAME = '.metadata_never_index';
@@ -6,6 +6,12 @@ export const SPOTLIGHT_EXCLUDE_FILENAME = '.metadata_never_index';
 export interface ExcludeFromSpotlightOptions {
   /** Override `process.platform` for deterministic cross-platform testing. */
   platform?: NodeJS.Platform;
+  /**
+   * Allow writing the marker inside a subdirectory whose ancestor is a git repository
+   * (for example, Farmslot's own gitignored `.runs/` root in legacy checkout layout).
+   * A directory that directly contains `.git` is always refused.
+   */
+  allowAncestorGit?: boolean;
 }
 
 function hasGitEntry(dir: string): boolean {
@@ -19,6 +25,30 @@ function hasGitEntry(dir: string): boolean {
   }
 }
 
+function isInsideGitWorktree(dir: string, allowAncestorGit: boolean): boolean {
+  if (hasGitEntry(dir)) return true;
+  if (allowAncestorGit) return false;
+  let current = path.dirname(dir);
+  let previous = dir;
+  while (current !== previous) {
+    if (hasGitEntry(current)) return true;
+    previous = current;
+    current = path.dirname(current);
+  }
+  return false;
+}
+
+function isMountPoint(dir: string, dirDev: number): boolean {
+  const parent = path.dirname(dir);
+  if (parent === dir) return true;
+  try {
+    return statSync(parent).dev !== dirDev;
+  } catch {
+    // Unreadable parent: fail closed rather than risk writing to a volume root.
+    return true;
+  }
+}
+
 /**
  * Best-effort macOS Spotlight suppression for a Farmslot-managed non-git state/scratch directory.
  *
@@ -28,8 +58,10 @@ function hasGitEntry(dir: string): boolean {
  * Guarantees:
  * - No-op on non-macOS platforms (`platform !== 'darwin'`).
  * - Idempotent: never modifies or re-touches an existing marker file.
- * - Never follows symlinks (neither `dir` itself nor the marker file).
- * - Never writes inside a git working tree (refuses if `path.join(dir, '.git')` exists).
+ * - Never follows symlinks (strips trailing slashes on `dir` before `lstat`, uses `O_NOFOLLOW`).
+ * - Never writes to a filesystem root or volume mount point.
+ * - Never writes inside a git working tree (refuses if `.git` exists at `dir` or any ancestor,
+ *   unless `allowAncestorGit` is set for an explicitly gitignored subdirectory).
  * - Best-effort: never throws on missing dirs, permission errors, or read-only filesystems.
  *
  * Returns `true` when the marker file was created or already exists as a regular file,
@@ -43,17 +75,23 @@ export function excludeDirFromSpotlight(
   if (platform !== 'darwin') return false;
   if (!dir) return false;
 
+  // Resolve to strip any trailing path separators so lstat inspects the final entry itself
+  // instead of following a trailing slash through a symlink.
+  const normalized = path.resolve(dir);
+
+  let dirStat;
   try {
-    const dirStat = lstatSync(dir);
+    dirStat = lstatSync(normalized);
     if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
   } catch {
     // Missing, unreadable, or inaccessible target directory: best-effort no-op.
     return false;
   }
 
-  if (hasGitEntry(dir)) return false;
+  if (isMountPoint(normalized, dirStat.dev)) return false;
+  if (isInsideGitWorktree(normalized, options?.allowAncestorGit === true)) return false;
 
-  const markerPath = path.join(dir, SPOTLIGHT_EXCLUDE_FILENAME);
+  const markerPath = path.join(normalized, SPOTLIGHT_EXCLUDE_FILENAME);
   const noFollow = constants.O_NOFOLLOW ?? 0;
   try {
     const fd = openSync(

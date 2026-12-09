@@ -32,6 +32,13 @@ test('ensureDir and ensureSessionArchiveDir mark macOS state roots with .metadat
       existsSync(path.join(sessionArchivesRoot, SPOTLIGHT_EXCLUDE_FILENAME)),
       process.platform === 'darwin',
     );
+
+    // Configured FARMSLOT_RUNS_DIR nested inside a git repository must not create untracked markers.
+    const repoRunsDir = path.join(root, 'repo', 'custom-runs');
+    mkdirSync(path.join(root, 'repo', '.git'), { recursive: true });
+    process.env.FARMSLOT_RUNS_DIR = repoRunsDir;
+    await ensureDir();
+    assert.equal(existsSync(path.join(repoRunsDir, SPOTLIGHT_EXCLUDE_FILENAME)), false);
   } finally {
     if (prevRunsDir === undefined) delete process.env.FARMSLOT_RUNS_DIR;
     else process.env.FARMSLOT_RUNS_DIR = prevRunsDir;

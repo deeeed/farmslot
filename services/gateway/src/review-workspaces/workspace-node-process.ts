@@ -42,19 +42,32 @@ function directory(dir) {
 }
 function excludeFromSpotlight(dir) {
   if (process.platform !== 'darwin' || !dir) return;
+  const normalized = path.resolve(dir);
+  let stat;
   try {
-    const stat = fs.lstatSync(dir);
+    stat = fs.lstatSync(normalized);
     if (stat.isSymbolicLink() || !stat.isDirectory()) return;
   } catch { return; }
+  const parent = path.dirname(normalized);
+  if (parent === normalized) return;
   try {
-    fs.lstatSync(path.join(dir, '.git'));
-    return;
-  } catch (error) {
-    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
+    if (fs.statSync(parent).dev !== stat.dev) return;
+  } catch { return; }
+  let current = normalized;
+  let previous = '';
+  while (current !== previous) {
+    try {
+      fs.lstatSync(path.join(current, '.git'));
+      return;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
+    }
+    previous = current;
+    current = path.dirname(current);
   }
   try {
     const fd = fs.openSync(
-      path.join(dir, '.metadata_never_index'),
+      path.join(normalized, '.metadata_never_index'),
       fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
       0o644,
     );

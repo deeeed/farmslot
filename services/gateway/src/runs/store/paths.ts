@@ -65,17 +65,25 @@ export function runSessionArchiveDir(runId: string): string {
   return path.join(runStatePaths().sessionArchives, runId);
 }
 
+function allowNestedUnderCheckout(paths: ReturnType<typeof currentFarmPaths>): boolean {
+  return paths.layout === 'legacy' && !paths.envOverrides.includes('FARMSLOT_RUNS_DIR');
+}
+
 export async function ensureSessionArchiveDir(destDir: string): Promise<void> {
   await mkdir(destDir, { recursive: true });
-  excludeDirFromSpotlight(runStatePaths().sessionArchives);
+  const paths = currentFarmPaths('gateway');
+  excludeDirFromSpotlight(runStatePaths().sessionArchives, {
+    allowAncestorGit: allowNestedUnderCheckout(paths),
+  });
 }
 
 export async function ensureDir(): Promise<void> {
   const dir = runsDirectory();
+  const paths = currentFarmPaths('gateway');
   assertStorageVolumePresent(dir);
-  if (!currentFarmPaths('gateway').envOverrides.includes('FARMSLOT_RUNS_DIR')) {
+  if (!paths.envOverrides.includes('FARMSLOT_RUNS_DIR')) {
     await mkdir(dir, { recursive: true });
-    excludeDirFromSpotlight(dir);
+    excludeDirFromSpotlight(dir, { allowAncestorGit: allowNestedUnderCheckout(paths) });
     return;
   }
   // A configured root is created only inside an existing parent: recreating the missing

@@ -60,18 +60,36 @@ test('excludeDirFromSpotlight is a no-op on non-darwin platforms', () => {
   });
 });
 
-test('excludeDirFromSpotlight refuses git repositories and git worktrees', () => {
+test('excludeDirFromSpotlight refuses git repositories, worktrees, and nested subdirectories', () => {
   withTempDir((root) => {
     const repoDir = path.join(root, 'repo');
+    const nestedDir = path.join(repoDir, 'packages', 'sub');
     mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+    mkdirSync(nestedDir, { recursive: true });
     assert.equal(excludeDirFromSpotlight(repoDir, { platform: 'darwin' }), false);
     assert.equal(existsSync(path.join(repoDir, SPOTLIGHT_EXCLUDE_FILENAME)), false);
+    assert.equal(excludeDirFromSpotlight(nestedDir, { platform: 'darwin' }), false);
+    assert.equal(existsSync(path.join(nestedDir, SPOTLIGHT_EXCLUDE_FILENAME)), false);
+
+    // Explicitly gitignored nested dirs may opt into allowAncestorGit, while repo root is still refused.
+    assert.equal(
+      excludeDirFromSpotlight(repoDir, { platform: 'darwin', allowAncestorGit: true }),
+      false,
+    );
+    assert.equal(
+      excludeDirFromSpotlight(nestedDir, { platform: 'darwin', allowAncestorGit: true }),
+      true,
+    );
+    assert.equal(existsSync(path.join(nestedDir, SPOTLIGHT_EXCLUDE_FILENAME)), true);
 
     const worktreeDir = path.join(root, 'worktree');
-    mkdirSync(worktreeDir);
+    const worktreeSub = path.join(worktreeDir, 'scratch');
+    mkdirSync(worktreeSub, { recursive: true });
     writeFileSync(path.join(worktreeDir, '.git'), 'gitdir: ../repo/.git/worktrees/wt\n');
     assert.equal(excludeDirFromSpotlight(worktreeDir, { platform: 'darwin' }), false);
+    assert.equal(excludeDirFromSpotlight(worktreeSub, { platform: 'darwin' }), false);
     assert.equal(existsSync(path.join(worktreeDir, SPOTLIGHT_EXCLUDE_FILENAME)), false);
+    assert.equal(existsSync(path.join(worktreeSub, SPOTLIGHT_EXCLUDE_FILENAME)), false);
 
     const symlinkGitDir = path.join(root, 'symlink-git');
     mkdirSync(symlinkGitDir);
@@ -81,7 +99,7 @@ test('excludeDirFromSpotlight refuses git repositories and git worktrees', () =>
   });
 });
 
-test('excludeDirFromSpotlight never follows symlinks for directory or marker', () => {
+test('excludeDirFromSpotlight never follows symlinks for directory, trailing slash, or marker', () => {
   withTempDir((root) => {
     const realDir = path.join(root, 'real');
     const linkDir = path.join(root, 'link');
@@ -89,6 +107,7 @@ test('excludeDirFromSpotlight never follows symlinks for directory or marker', (
     symlinkSync(realDir, linkDir);
 
     assert.equal(excludeDirFromSpotlight(linkDir, { platform: 'darwin' }), false);
+    assert.equal(excludeDirFromSpotlight(`${linkDir}${path.sep}`, { platform: 'darwin' }), false);
     assert.equal(existsSync(path.join(realDir, SPOTLIGHT_EXCLUDE_FILENAME)), false);
 
     const markerLinkDir = path.join(root, 'marker-link-dir');
@@ -101,8 +120,10 @@ test('excludeDirFromSpotlight never follows symlinks for directory or marker', (
   });
 });
 
-test('excludeDirFromSpotlight is best-effort and never throws on missing, non-dir, or read-only paths', () => {
+test('excludeDirFromSpotlight is best-effort and never throws on root, missing, non-dir, or read-only paths', () => {
   withTempDir((root) => {
+    assert.equal(excludeDirFromSpotlight(path.parse(root).root, { platform: 'darwin' }), false);
+
     const missingDir = path.join(root, 'does-not-exist');
     assert.equal(excludeDirFromSpotlight(missingDir, { platform: 'darwin' }), false);
     assert.equal(excludeDirFromSpotlight('', { platform: 'darwin' }), false);

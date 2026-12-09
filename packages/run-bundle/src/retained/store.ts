@@ -41,7 +41,6 @@ async function createInitialStoreBinding(
   if (configured) await assertStoreRootParent(configured);
   const root = configured ?? defaultRoot;
   await mkdir(root, { recursive: true });
-  excludeDirFromSpotlight(root);
   let binding: RunBundleStore = {
     version: 1,
     id: randomUUID(),
@@ -113,7 +112,6 @@ export async function openRunBundleStore(input: {
   create?: boolean;
 }): Promise<RunBundleStore> {
   await mkdir(input.runsDir, { recursive: true });
-  excludeDirFromSpotlight(input.runsDir);
   const runsDir = await realpath(input.runsDir);
   await recoverRunBundleMigration(runsDir);
   const configured =
@@ -146,7 +144,12 @@ export async function openRunBundleStore(input: {
       );
   }
   await verifyStoreOwnerMarker(binding, configured, defaultRoot, input.create);
-  excludeDirFromSpotlight(binding.root);
+  // Only mark during store initialization/creation, after ownership is verified,
+  // so rejected opens never touch foreign storage and read-only pairing checks do no sync I/O.
+  if (input.create) {
+    excludeDirFromSpotlight(runsDir);
+    excludeDirFromSpotlight(binding.root);
+  }
   return binding;
 }
 
@@ -165,10 +168,8 @@ export async function openRunBundleSpool(input: {
   const paired: RunBundleStore = JSON.parse(raw);
   if (paired.version !== 1 || !paired.id || paired.runsDir !== runsDir)
     throw new Error('Run bundle store pairing does not match the canonical Run store.');
-  if (input.create) {
-    await mkdir(input.root, { recursive: true });
-    excludeDirFromSpotlight(input.root);
-  } else if (!existsSync(input.root))
+  if (input.create) await mkdir(input.root, { recursive: true });
+  else if (!existsSync(input.root))
     throw Object.assign(
       new Error(`Run bundle spool ${input.root} does not exist yet: nothing has been spooled.`),
       { code: 'ENOENT' },
@@ -192,6 +193,7 @@ export async function openRunBundleSpool(input: {
     });
   if (JSON.stringify(JSON.parse(owner)) !== JSON.stringify(binding))
     throw new Error('Run bundle spool belongs to a different Run store.');
+  if (input.create) excludeDirFromSpotlight(root);
   return binding;
 }
 
