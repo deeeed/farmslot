@@ -453,7 +453,7 @@ export async function launchReviewWorkspaceWorker(input: {
       prompt: effectivePrompt,
       resumeCommandId: effectiveExplicitResumeId,
     });
-  ({ context, binding } = started);
+  binding = started.binding;
   const { created, resumeSessionId } = started;
   if (created.session.cwd !== workspace.checkoutPath)
     throw new Error(
