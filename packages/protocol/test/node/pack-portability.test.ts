@@ -416,3 +416,286 @@ test('project packs require a valid farm-owned QA preset with a fix hint', () =>
   );
   assert.deepEqual(validatePackFilePortability('recipes/fixture.json', '{}'), []);
 });
+
+test('documentation and HTML files stay pack-owned without triggering nonportable errors', (t) => {
+  const sample = 'Example checkout: ~/example/app or /Users/operator/dev\nssh worker.local\n';
+  for (const docFile of [
+    'README.md',
+    'CHANGELOG.md',
+    'CONTRIBUTING.md',
+    'LICENSE.md',
+    'docs/guide.md',
+    'docs/guide.html',
+    'docs/design/architecture.html',
+    'projects/demo/README.md',
+    'projects/demo/CHANGELOG.md',
+    'projects/demo/docs/guide.md',
+    'projects/demo/docs/guide.html',
+    'setup-ui/public/index.html',
+  ]) {
+    assert.deepEqual(validatePackFilePortability(docFile, sample, ['worker']), [], docFile);
+  }
+
+  for (const runtimeFile of [
+    'pack.json',
+    'projects/demo/project.json',
+    'docs/projects/demo/project.json',
+    'projects/demo/setup/init.sh',
+    'projects/demo/templates/task.md',
+    'projects/demo/templates/README.md',
+    'projects/demo/templates/docs/prompt.md',
+    'projects/demo/templates/preview.html',
+    'projects/demo/fixtures/agent.md',
+    'projects/demo/fixtures/README.md',
+    'projects/demo/fixtures/index.html',
+    'projects/demo/.execution-template-catalog/abc/qa/README.md',
+    'scripts/security.sh',
+    'docs/run.sh',
+  ]) {
+    const body = runtimeFile.endsWith('.json')
+      ? JSON.stringify({
+          cmd: '~/example/app',
+          qa: {
+            default_profile: 'smoke',
+            profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+          },
+        })
+      : 'cd ~/example/app\n';
+    const errors = validatePackFilePortability(runtimeFile, body);
+    assert.equal(errors.length, 1, runtimeFile);
+    assert.match(
+      errors[0],
+      new RegExp(`^${runtimeFile.replaceAll('.', '\\.')}:1: nonportable reference`),
+    );
+  }
+
+  // Symlinks targeting private paths are still rejected even when named like documentation.
+  const root = mkdtempSync(join(tmpdir(), 'portable-doc-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'docs'), { recursive: true });
+  writeFileSync(join(root, 'README.md'), sample);
+  writeFileSync(join(root, 'docs/guide.md'), sample);
+  writeFileSync(join(root, 'docs/guide.html'), `<p>${sample}</p>`);
+  assert.ok(listPackOwnedEntries(root).some((entry) => entry.rel === 'README.md'));
+  assert.ok(listPackOwnedEntries(root).some((entry) => entry.rel === 'docs/guide.html'));
+  assert.deepEqual(validatePackPortability(root), []);
+
+  symlinkSync('/Users/operator/private-doc', join(root, 'docs/escape.md'));
+  const linkErrors = validatePackPortability(root);
+  assert.equal(linkErrors.length, 1);
+  assert.match(linkErrors[0], /^docs\/escape\.md:1: nonportable reference/);
+});
+
+test('multi-project pack repos validate pack manifest, projects and hook scripts while ignoring docs and unreferenced UI helpers', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'portable-pack-scope-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'projects/demo');
+  for (const dir of [
+    join(root, 'docs/design'),
+    join(root, 'setup-ui/public'),
+    join(root, 'scripts'),
+    join(root, 'hooks'),
+    join(project, 'setup'),
+    join(project, 'templates'),
+    join(project, 'fixtures'),
+    join(project, 'docs'),
+  ]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  const qa = {
+    default_profile: 'smoke',
+    profiles: [{ id: 'smoke', title: 'Smoke', template_id: 'qa/default' }],
+  };
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify(
+      {
+        name: 'demo-pack',
+        projects: [{ dir: 'projects/demo', platform: 'cli', slots: 1 }],
+        hooks: {
+          pre_add: 'bash ./hooks/pre-add.sh',
+          smoke: 'bash scripts/smoke.sh',
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  writeFileSync(join(root, 'README.md'), 'Clone to ~/example/demo\n');
+  writeFileSync(join(root, 'CHANGELOG.md'), '- Document ~/example/demo workflow\n');
+  writeFileSync(join(root, 'docs/guide.md'), 'Run from ~/example/demo\n');
+  writeFileSync(join(root, 'docs/design/guide.html'), '<code>~/example/demo</code>\n');
+  writeFileSync(join(root, 'setup-ui/plan.mjs'), "export const hint = '~/example/demo';\n");
+  writeFileSync(join(root, 'setup-ui/public/index.html'), '<input placeholder="~/example/demo">\n');
+  writeFileSync(join(root, 'setup-ui/public/app.js'), "const placeholder = '~/example/demo';\n");
+  writeFileSync(join(root, 'scripts/local-reset.sh'), '#!/bin/sh\necho ~/example/workspace\n');
+  writeFileSync(join(root, 'hooks/pre-add.sh'), '#!/bin/sh\necho "$FARMSLOT_WORKSPACE"\n');
+  writeFileSync(join(root, 'scripts/smoke.sh'), '#!/bin/sh\necho ok\n');
+  writeFileSync(join(project, 'project.json'), JSON.stringify({ name: 'demo', qa }));
+  writeFileSync(join(project, 'setup/init.sh'), '#!/bin/sh\necho "{{repo}}"\n');
+  writeFileSync(join(project, 'templates/task.md'), 'Work in {{repo}}\n');
+  writeFileSync(join(project, 'fixtures/agent.md'), 'Use {{runtime_dir}}\n');
+  writeFileSync(join(project, 'README.md'), 'Local path example: ~/example/demo\n');
+  writeFileSync(join(project, 'docs/guide.md'), 'Example: /Users/operator/demo\n');
+  writeFileSync(join(project, 'docs/guide.html'), '<p>~/example/demo</p>\n');
+
+  assert.deepEqual(validatePackPortability(root), []);
+
+  // Hardcoded home paths in executable pack config, project files, templates or hook scripts still fail.
+  writeFileSync(join(project, 'setup/init.sh'), '#!/bin/sh\ncd /Users/operator/demo\n');
+  writeFileSync(join(root, 'hooks/pre-add.sh'), '#!/bin/sh\ncd ~/example/private\n');
+  writeFileSync(join(project, 'templates/task.md'), 'Inspect ~/example/private\n');
+  const errors = validatePackPortability(root);
+  assert.equal(errors.length, 3);
+  assert.ok(errors.some((e) => e.startsWith('hooks/pre-add.sh:2: nonportable reference')));
+  assert.ok(
+    errors.some((e) => e.startsWith('projects/demo/setup/init.sh:2: nonportable reference')),
+  );
+  assert.ok(
+    errors.some((e) => e.startsWith('projects/demo/templates/task.md:1: nonportable reference')),
+  );
+
+  // A hook script placed under docs/ and explicitly executed by pack.json is still validated.
+  writeFileSync(join(project, 'setup/init.sh'), '#!/bin/sh\necho ok\n');
+  writeFileSync(join(root, 'hooks/pre-add.sh'), '#!/bin/sh\necho ok\n');
+  writeFileSync(join(project, 'templates/task.md'), 'Work in {{repo}}\n');
+  writeFileSync(join(root, 'docs/run.sh'), '#!/bin/sh\ncd /Users/operator/demo\n');
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify({
+      name: 'demo-pack',
+      projects: [{ dir: 'projects/demo', platform: 'cli', slots: 1 }],
+      hooks: { pre_add: 'bash docs/run.sh' },
+    }),
+  );
+  const docHookErrors = validatePackPortability(root);
+  assert.equal(docHookErrors.length, 1);
+  assert.match(docHookErrors[0], /^docs\/run\.sh:2: nonportable reference/);
+
+  // Nonportable references inside pack.json itself still fail.
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify({
+      name: 'demo-pack',
+      projects: [{ dir: 'projects/demo', platform: 'cli', slots: 1, repo_url: '~/example/repo' }],
+    }),
+  );
+  const manifestErrors = validatePackPortability(root);
+  assert.equal(manifestErrors.length, 1);
+  assert.match(manifestErrors[0], /^pack\.json:1: nonportable reference/);
+
+  // Quoted hook scripts with spaces and transitive helper scripts called by hooks are still validated.
+  writeFileSync(join(root, 'hooks/seed repo.sh'), '#!/bin/sh\ncd /Users/operator/repo\n');
+  writeFileSync(
+    join(root, 'hooks/sync.sh'),
+    '#!/bin/sh\nbash "$(cd "$(dirname "$0")" && pwd)/helper.sh"\n',
+  );
+  writeFileSync(join(root, 'hooks/helper.sh'), '#!/bin/sh\ncd ~/example/private\n');
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify({
+      name: 'demo-pack',
+      projects: [{ dir: 'projects/demo', platform: 'cli', slots: 1 }],
+      hooks: {
+        pre_add: 'bash "hooks/seed repo.sh"',
+        sync: 'bash hooks/sync.sh',
+      },
+    }),
+  );
+  const hookDepErrors = validatePackPortability(root);
+  assert.equal(hookDepErrors.length, 2);
+  assert.ok(hookDepErrors.some((e) => e.startsWith('hooks/seed repo.sh:2: nonportable reference')));
+  assert.ok(hookDepErrors.some((e) => e.startsWith('hooks/helper.sh:2: nonportable reference')));
+
+  // A diagnostic prefix such as `docs` never suppresses validation of runtime pack entries.
+  const prefixed = validatePackPortability(project, 'docs');
+  assert.deepEqual(prefixed, []);
+  writeFileSync(join(project, 'setup/init.sh'), '#!/bin/sh\ncd /Users/operator/demo\n');
+  const prefixedErrors = validatePackPortability(project, 'docs');
+  assert.equal(prefixedErrors.length, 1);
+  assert.match(prefixedErrors[0], /^docs\/setup\/init\.sh:2: nonportable reference/);
+
+  // Hooks that change directory, run pack-root or symlinked helpers, execute doc-named scripts,
+  // or merely print doc paths stay accurate.
+  rmSync(join(root, 'hooks/seed repo.sh'));
+  rmSync(join(root, 'hooks/helper.sh'));
+  writeFileSync(join(project, 'setup/init.sh'), '#!/bin/sh\necho ok\n');
+  writeFileSync(join(root, 'scripts/seed-via-cd.sh'), '#!/bin/sh\ncd /Users/operator/seed\n');
+  writeFileSync(join(root, 'scripts/symlinked-target.sh'), '#!/bin/sh\ncd ~/example/linked\n');
+  writeFileSync(
+    join(root, 'scripts/root-helper.sh'),
+    '#!/bin/sh\ncd /Users/operator/root-helper\n',
+  );
+  writeFileSync(join(root, 'hooks/invoke-root.sh'), '#!/bin/sh\nbash scripts/root-helper.sh\n');
+  writeFileSync(join(root, 'docs/setup.txt'), '#!/bin/sh\ncd ~/example/doc-hook\n');
+  symlinkSync('../scripts/symlinked-target.sh', join(root, 'hooks/linked-hook.sh'));
+  symlinkSync('scripts', join(root, 'linked-scripts'));
+  writeFileSync(join(root, 'scripts/via-dir-link.sh'), '#!/bin/sh\ncd ~/example/dir-link\n');
+  writeFileSync(
+    join(root, 'pack.json'),
+    JSON.stringify({
+      name: 'demo-pack',
+      projects: [{ dir: 'projects/demo', platform: 'cli', slots: 1 }],
+      hooks: {
+        pre_add: 'cd hooks && bash ../scripts/seed-via-cd.sh && bash docs/setup.txt',
+        post_add: 'bash hooks/linked-hook.sh && bash hooks/invoke-root.sh',
+        sync: 'bash linked-scripts/via-dir-link.sh',
+        smoke: 'echo "docs/guide.md is optional"',
+      },
+    }),
+  );
+  const edgeHookErrors = validatePackPortability(root);
+  assert.equal(edgeHookErrors.length, 5);
+  assert.ok(
+    edgeHookErrors.some((e) => e.startsWith('scripts/seed-via-cd.sh:2: nonportable reference')),
+  );
+  assert.ok(
+    edgeHookErrors.some((e) =>
+      e.startsWith('scripts/symlinked-target.sh:2: nonportable reference'),
+    ),
+  );
+  assert.ok(
+    edgeHookErrors.some((e) => e.startsWith('scripts/root-helper.sh:2: nonportable reference')),
+  );
+  assert.ok(
+    edgeHookErrors.some((e) => e.startsWith('scripts/via-dir-link.sh:2: nonportable reference')),
+  );
+  assert.ok(edgeHookErrors.some((e) => e.startsWith('docs/setup.txt:2: nonportable reference')));
+
+  // A standalone project root with both project.json and pack.json still validates project.json.
+  const standaloneWithManifest = mkdtempSync(join(tmpdir(), 'portable-standalone-manifest-'));
+  t.after(() => rmSync(standaloneWithManifest, { recursive: true, force: true }));
+  writeFileSync(join(standaloneWithManifest, 'pack.json'), JSON.stringify({ projects: [] }));
+  writeFileSync(join(standaloneWithManifest, 'project.json'), JSON.stringify({ name: 'demo' }));
+  const standaloneErrors = validatePackPortability(standaloneWithManifest);
+  assert.equal(standaloneErrors.length, 1);
+  assert.match(standaloneErrors[0], /^project\.json:1: missing required qa flow/);
+
+  // A template catalog declared under docs/ by project.json and template-selected debrief prompts
+  // under docs/ are both still validated.
+  const declaredDocs = mkdtempSync(join(tmpdir(), 'portable-declared-docs-'));
+  t.after(() => rmSync(declaredDocs, { recursive: true, force: true }));
+  mkdirSync(join(declaredDocs, 'docs/checklists'), { recursive: true });
+  writeFileSync(
+    join(declaredDocs, 'project.json'),
+    JSON.stringify({
+      name: 'demo',
+      qa,
+      execution_templates: {
+        sources: [{ id: 'docs', kind: 'workspace', root: { projectPath: 'docs/checklists' } }],
+      },
+    }),
+  );
+  writeFileSync(join(declaredDocs, 'docs/guide.md'), 'See ~/example/demo\n');
+  writeFileSync(join(declaredDocs, 'docs/debrief.md'), 'Summarize ~/example/private\n');
+  writeFileSync(
+    join(declaredDocs, 'docs/checklists/qa.md'),
+    '\uFEFF---\n  debriefPromptFile: docs/debrief.md\n---\nRun ~/example/private\n',
+  );
+  const declaredErrors = validatePackPortability(declaredDocs);
+  assert.equal(declaredErrors.length, 2);
+  assert.ok(
+    declaredErrors.some((e) => e.startsWith('docs/checklists/qa.md:4: nonportable reference')),
+  );
+  assert.ok(declaredErrors.some((e) => e.startsWith('docs/debrief.md:1: nonportable reference')));
+});
