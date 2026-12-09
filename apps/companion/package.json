@@ -57,7 +57,8 @@
     "quality:structure": "node ../../scripts/quality/check-companion-structure.mjs",
     "quality:structure:ci": "node ../../scripts/quality/check-companion-structure.mjs --strict --scope all",
     "recipe:run:ux-review-flow:android": "PLATFORM=android bash scripts/agentic/run-recipe.sh run scripts/agentic/recipe/recipes/ux-review-flow-android.recipe.json",
-    "recipe:run:jank:android": "PLATFORM=android bash scripts/agentic/run-recipe.sh run scripts/agentic/recipe/recipes/jank.recipe.json --record-video=off \"--recording-reason=screen recording competes with the app for the frames being measured\""
+    "recipe:run:jank:android": "PLATFORM=android bash scripts/agentic/run-recipe.sh run scripts/agentic/recipe/recipes/jank.recipe.json --record-video=off \"--recording-reason=screen recording competes with the app for the frames being measured\"",
+    "recipe:run:perf:cdp": "bash scripts/agentic/run-recipe.sh run scripts/agentic/recipe/recipes/perf-cdp-profile.recipe.json --record-video=off \"--recording-reason=screen recording competes with Hermes CDP profiling\""
   },
   "dependencies": {
     "@babel/runtime": "^7.29.2",

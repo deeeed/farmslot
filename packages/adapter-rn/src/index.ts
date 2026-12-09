@@ -5,6 +5,11 @@ export {
   createAgentDeviceUiTransport,
   NATIVE_UI_ACTIONS,
 } from './agent-device-ui-transport.js';
+export {
+  CDP_PROFILE_ACTION,
+  type CdpProfileSession,
+  createCdpProfileSession,
+} from './cdp-profile.js';
 export { runAdapterRnCli } from './cli.js';
 export {
   BRIDGE_HUD_PATH,
