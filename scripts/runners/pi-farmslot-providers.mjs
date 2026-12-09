@@ -6,7 +6,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
-import { assertMaxImageBytes, resolveImageByteLimits } from './pi-image-cap.mjs';
+import {
+  assertPiRequestGuardSettings,
+  parseConfiguredModelLimits,
+  parsePositiveInteger,
+  parseReasoningSetting,
+  resolveImageByteLimits,
+} from './pi-image-cap.mjs';
 
 const DEFAULT_OLLAMA = '127.0.0.1:11434';
 export const PI_REQUEST_TIMEOUT_RETRIES = 1;
@@ -30,6 +36,9 @@ export const PI_CONFIG_ENVIRONMENT = Object.freeze([
   'FARMSLOT_PI_PROVIDERS_DEBUG',
   'FARMSLOT_PI_WORKSPACE_TRUST',
   'FARMSLOT_PI_MAX_IMAGE_BYTES',
+  'FARMSLOT_PI_429_MAX_WAIT_MS',
+  'FARMSLOT_PI_429_BASE_DELAY_MS',
+  'FARMSLOT_PI_429_MAX_DELAY_MS',
 ]);
 
 const PI_PROVIDER_ENVIRONMENT = Object.fromEntries(
@@ -119,7 +128,7 @@ export function piModelImageCaps(model, env = process.env) {
 
 /** Refuse bad image/model limit env settings at load time before any untrimmed request runs. */
 export function assertPiLimitSettings(env = process.env) {
-  assertMaxImageBytes(env, PiProviderConfigurationError);
+  assertPiRequestGuardSettings(env, PiProviderConfigurationError);
   for (const kind of Object.keys(PI_PROVIDER_ENVIRONMENT)) {
     const prefix = `FARMSLOT_PI_${kind.toUpperCase()}`;
     positiveInteger(env[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`);
@@ -582,60 +591,15 @@ export async function preservePiStaticModels(catalog, loadStaticRuntime, env = p
 }
 
 function positiveInteger(value, name) {
-  if (value === undefined || value === null) return undefined;
-  if (
-    (typeof value !== 'number' && typeof value !== 'string') ||
-    (typeof value === 'string' && !/^[1-9]\d*$/.test(value)) ||
-    !Number.isSafeInteger(Number(value)) ||
-    Number(value) <= 0
-  )
-    throw new PiProviderConfigurationError(`${name} must be a positive safe integer`);
-  return Number(value);
+  return parsePositiveInteger(value, name, PiProviderConfigurationError);
 }
 
 function reasoningSetting(value, name) {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value === 'object' && typeof value.default_enabled === 'boolean')
-    return value.default_enabled;
-  if (value === true || value === 'true' || value === '1') return true;
-  if (value === false || value === 'false' || value === '0') return false;
-  throw new PiProviderConfigurationError(`${name} must be true, false, 1 or 0`);
+  return parseReasoningSetting(value, name, PiProviderConfigurationError);
 }
 
 function configuredModelLimits(raw, name) {
-  if (raw === undefined) return new Map();
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new PiProviderConfigurationError(`${name} must be a JSON object keyed by model id`);
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    throw new PiProviderConfigurationError(`${name} must be a JSON object keyed by model id`);
-  return new Map(
-    Object.entries(parsed).map(([id, settings]) => {
-      if (
-        !settings ||
-        typeof settings !== 'object' ||
-        Array.isArray(settings) ||
-        Object.keys(settings).some(
-          (key) => !['contextWindow', 'maxTokens', 'maxImages', 'reasoning'].includes(key),
-        )
-      )
-        throw new PiProviderConfigurationError(
-          `${name}/${id} must contain contextWindow, maxTokens, maxImages or reasoning`,
-        );
-      return [
-        id,
-        {
-          contextWindow: positiveInteger(settings.contextWindow, `${name}/${id} contextWindow`),
-          maxTokens: positiveInteger(settings.maxTokens, `${name}/${id} maxTokens`),
-          maxImages: positiveInteger(settings.maxImages, `${name}/${id} maxImages`),
-          reasoning: reasoningSetting(settings.reasoning, `${name}/${id} reasoning`),
-        },
-      ];
-    }),
-  );
+  return parseConfiguredModelLimits(raw, name, PiProviderConfigurationError);
 }
 
 function modelLimit(reported, cap, fallback, name) {
