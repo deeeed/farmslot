@@ -487,3 +487,16 @@ test('refreshGatewayLocalNativeHost refreshes when a reviewing or reconciling ru
     assert.equal(warmCount, 1);
   }
 });
+
+test('an unrecognized persisted run status fails closed by keeping the incomplete worker without throwing', () => {
+  const unknownStatus: RunStatus = JSON.parse('"future-unrecognized-status"');
+  const persistedRun = run(
+    { id: 'bbbb2222-6d2f-4cad-80f9-a60766346929', status: unknownStatus },
+    { agentContexts: [context('dev', 'dev-unknown'), context('review', 'review-unknown')] },
+  );
+
+  assert.deepEqual(
+    [...needingAPerson([persistedRun], ['dev-unknown', 'review-unknown'])],
+    [['dev-unknown', 'dev worker of run bbbb2222']],
+  );
+});

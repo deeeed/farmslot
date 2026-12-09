@@ -20,9 +20,16 @@ export function eslintCacheFingerprint({
     .slice(0, 16);
 }
 
-export function buildEslintArgs({ cacheLocation, fix = false, target = '.' }) {
+export function buildEslintArgs({
+  cacheLocation,
+  fix = false,
+  target = '.',
+  targets,
+  noWarnIgnored = false,
+}) {
+  const pathArgs = Array.isArray(targets) && targets.length > 0 ? targets : [target];
   const args = [
-    target,
+    ...pathArgs,
     '--format',
     'json',
     '--cache',
@@ -31,6 +38,7 @@ export function buildEslintArgs({ cacheLocation, fix = false, target = '.' }) {
     '--cache-strategy',
     'content',
   ];
+  if (noWarnIgnored) args.push('--no-warn-ignored');
   if (fix) args.push('--fix');
   return args;
 }

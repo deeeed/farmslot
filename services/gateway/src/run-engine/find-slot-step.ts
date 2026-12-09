@@ -33,6 +33,7 @@ import {
   resetSlotIf,
   SLOT_PHASE_RELEASING,
   slotOwnershipReleaseFields,
+  snapshotSlotFields,
   transitionSlotStatus,
   updateSlotStatus,
 } from '../core/index.js';
@@ -808,10 +809,9 @@ export async function commitSlotClaim(
           ? machineRunCapRefusal(opts.machineCap, slotId, slots ?? [slot])
           : null;
       if (capRefusal) return false;
-      overwritten = Object.fromEntries(Object.keys(fields).map((key) => [key, slot[key] ?? null]));
+      overwritten = snapshotSlotFields(slot, fields);
       ownerBefore = slot.current_run_id ?? null;
-      // A retained delivery keeps this checkout and its stopped-server obligation.
-      // Transfer it in the reservation CAS, before the ownership epoch advances.
+      // Transfer a retained delivery's stopped-server obligation before epoch advances.
       if (
         opts?.takeoverLiveOwner &&
         phase === 'working' &&

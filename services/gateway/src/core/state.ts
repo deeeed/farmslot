@@ -11,8 +11,16 @@ import { assertStatusFileWritable, resolveStatusFilePath } from '../projects/rep
 
 import { assertCleanupCurrent, withoutCleanupSignal } from './cleanup-scope.js';
 import { farmslotRoot, readJsonFile } from './config.js';
+import {
+  type FarmStatusFile,
+  type FarmStatusSlotRow,
+  type FarmStatusSlotUpdate,
+  slotRowField,
+} from './slot-status-row.js';
 
 export { sameSlotField } from './same-slot-field.js';
+export type { FarmStatusFile, FarmStatusSlotRow, FarmStatusSlotUpdate } from './slot-status-row.js';
+export { slotRowField, snapshotSlotFields } from './slot-status-row.js';
 
 const statusFile = resolveStatusFilePath(farmslotRoot());
 
@@ -166,21 +174,19 @@ export function setSlotUpdateHook(hook: () => void): void {
 
 export async function updateSlotStatus(
   slotId: string,
-  fields: Record<string, unknown>,
+  fields: FarmStatusSlotUpdate,
 ): Promise<void> {
   const next = writeChain.then(async () => {
     if (!existsSync(statusFile)) return;
 
     const content = await readFile(statusFile, 'utf-8');
-    const data = JSON.parse(content);
+    const data: FarmStatusFile = JSON.parse(content);
 
-    const slots: Array<Record<string, unknown>> = data.slots ?? [];
+    const slots: FarmStatusSlotRow[] = data.slots ?? [];
     const slot = slots.find((s) => s.slot === slotId);
     if (!slot) return;
 
-    for (const [key, value] of Object.entries(fields)) {
-      slot[key] = value;
-    }
+    Object.assign(slot, fields);
 
     await atomicWriteStatus(data);
     triggerSlotUpdateHook();
@@ -197,21 +203,19 @@ export async function updateSlotStatus(
 // was applied, false otherwise.
 export async function updateSlotStatusIf(
   slotId: string,
-  predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
-  fields: Record<string, unknown>,
+  predicate: (slot: Readonly<FarmStatusSlotRow>) => boolean,
+  fields: FarmStatusSlotUpdate,
 ): Promise<boolean> {
   let applied = false;
   const next = writeChain.then(async () => {
     if (!existsSync(statusFile)) return;
     const content = await readFile(statusFile, 'utf-8');
-    const data = JSON.parse(content);
-    const slots: Array<Record<string, unknown>> = data.slots ?? [];
+    const data: FarmStatusFile = JSON.parse(content);
+    const slots: FarmStatusSlotRow[] = data.slots ?? [];
     const slot = slots.find((s) => s.slot === slotId);
     if (!slot) return;
     if (!predicate(slot)) return;
-    for (const [key, value] of Object.entries(fields)) {
-      slot[key] = value;
-    }
+    Object.assign(slot, fields);
     await atomicWriteStatus(data);
     triggerSlotUpdateHook();
     applied = true;
@@ -230,7 +234,7 @@ export async function updateSlotStatusIf(
  * clobbered by it. Returns the new epoch on success.
  */
 /** The ownership epoch a successful claim of this slot row advances to. */
-export function nextSlotEpoch(slot: Readonly<Record<string, unknown>>): number {
+export function nextSlotEpoch(slot: Readonly<FarmStatusSlotRow>): number {
   return (Number(slot.slot_epoch) || 0) + 1;
 }
 
@@ -238,18 +242,18 @@ export async function claimSlotStatusIf(
   slotId: string,
   /** `slots` is every row in the same serialized write, for machine-wide admission. */
   predicate: (
-    slot: Readonly<Record<string, unknown>>,
-    slots?: ReadonlyArray<Readonly<Record<string, unknown>>>,
+    slot: Readonly<FarmStatusSlotRow>,
+    slots?: ReadonlyArray<Readonly<FarmStatusSlotRow>>,
   ) => boolean,
-  fields: Record<string, unknown>,
+  fields: FarmStatusSlotUpdate,
 ): Promise<{ claimed: boolean; epoch: number | null }> {
   let claimed = false;
   let epoch: number | null = null;
   const next = writeChain.then(async () => {
-    const data: { slots?: Array<Record<string, unknown>> } = existsSync(statusFile)
+    const data: FarmStatusFile = existsSync(statusFile)
       ? JSON.parse(await readFile(statusFile, 'utf-8'))
       : {};
-    const slots: Array<Record<string, unknown>> = (data.slots = data.slots ?? []);
+    const slots: FarmStatusSlotRow[] = (data.slots = data.slots ?? []);
     let slot = slots.find((s) => s.slot === slotId);
     if (!slot) {
       // A missing row means NOTHING owns the slot: a freshly added pool entry
@@ -268,9 +272,7 @@ export async function claimSlotStatusIf(
       !('cleanup_run_id' in fields) &&
       hasSupersededSlotCleanup({ ...slot, current_run_id: fields.current_run_id });
     const nextEpoch = nextSlotEpoch(slot);
-    for (const [key, value] of Object.entries(fields)) {
-      slot[key] = value;
-    }
+    Object.assign(slot, fields);
     if (clearCleanup) slot.cleanup_run_id = null;
     slot.slot_epoch = nextEpoch;
     await atomicWriteStatus(data);
@@ -292,22 +294,20 @@ export async function claimSlotStatusIf(
  */
 export async function markSlotStatusIf(
   slotId: string,
-  predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
-  fields: Record<string, unknown>,
+  predicate: (slot: Readonly<FarmStatusSlotRow>) => boolean,
+  fields: FarmStatusSlotUpdate,
 ): Promise<{ applied: boolean; epoch: number | null }> {
   let applied = false;
   let epoch: number | null = null;
   const next = writeChain.then(async () => {
     if (!existsSync(statusFile)) return;
     const content = await readFile(statusFile, 'utf-8');
-    const data = JSON.parse(content);
-    const slots: Array<Record<string, unknown>> = data.slots ?? [];
+    const data: FarmStatusFile = JSON.parse(content);
+    const slots: FarmStatusSlotRow[] = data.slots ?? [];
     const slot = slots.find((s) => s.slot === slotId);
     if (!slot) return;
     if (!predicate(slot)) return;
-    for (const [key, value] of Object.entries(fields)) {
-      slot[key] = value;
-    }
+    Object.assign(slot, fields);
     await atomicWriteStatus(data);
     triggerSlotUpdateHook();
     applied = true;
@@ -325,10 +325,10 @@ export async function markSlotStatusIf(
  * claim (owner + epoch bump) that landed in between.
  */
 export async function rewriteStatusFile(
-  builder: (current: { slots?: Array<Record<string, unknown>> } | null) => unknown,
+  builder: (current: FarmStatusFile | null) => unknown,
 ): Promise<void> {
   const next = writeChain.then(async () => {
-    let current: { slots?: Array<Record<string, unknown>> } | null = null;
+    let current: FarmStatusFile | null = null;
     if (existsSync(statusFile)) {
       try {
         const parsed = JSON.parse(await readFile(statusFile, 'utf-8'));
@@ -355,8 +355,13 @@ export async function rewriteStatusFile(
 // ─── readSlotField ───
 // Read a single field from a slot in .farm-status.json.
 
+export async function readSlotField<K extends keyof FarmStatusSlotRow>(
+  slotId: string,
+  field: K,
+): Promise<FarmStatusSlotRow[K]>;
+export async function readSlotField(slotId: string, field: string): Promise<unknown>;
 export async function readSlotField(slotId: string, field: string): Promise<unknown> {
-  return (await readSlotRow(slotId))?.[field];
+  return slotRowField(await readSlotRow(slotId), field);
 }
 
 // ─── Typed transition helpers ───
@@ -383,8 +388,8 @@ type HeldPhase = 'ci-watch' | 'pr-watch' | 'occupied';
  * `released: false` for one. This is what lets a bounded reclaim tell a
  * teardown in progress from one that died.
  */
-export const SLOT_RELEASING_SINCE = 'releasing_since';
-export const SLOT_RELEASE_GATEWAY_INSTANCE = 'release_gateway_instance';
+export const SLOT_RELEASING_SINCE = 'releasing_since' as const;
+export const SLOT_RELEASE_GATEWAY_INSTANCE = 'release_gateway_instance' as const;
 const releaseGatewayInstance = randomBytes(16).toString('hex');
 
 /** A live process keeps its fences; a restarted gateway can prove its predecessor's identity. */
@@ -393,7 +398,7 @@ export function currentReleaseGatewayInstance(): string {
 }
 
 /** Automatic retries cannot confirm a command whose stop was not observed. */
-export const SLOT_CLEANUP_STOP_UNCONFIRMED = 'cleanup_stop_unconfirmed';
+export const SLOT_CLEANUP_STOP_UNCONFIRMED = 'cleanup_stop_unconfirmed' as const;
 
 /** Marks a terminal run's own cleanup fence (fenceRunSlotCleanup), apart from a release retry's. */
 export const RUN_CLEANUP_TOKEN_PREFIX = 'run-cleanup:';
@@ -416,7 +421,7 @@ export function runCleanupTokenIntent(token: unknown): RunCleanupIntent | undefi
 }
 
 /** The releasing fence, stamped so a stalled one can be told from a live one. */
-export function slotReleasingFenceFields(now = new Date()): Record<string, unknown> {
+export function slotReleasingFenceFields(now = new Date()): FarmStatusSlotUpdate {
   return {
     lifecycle: 'busy',
     phase: SLOT_PHASE_RELEASING,
@@ -425,7 +430,7 @@ export function slotReleasingFenceFields(now = new Date()): Record<string, unkno
   };
 }
 
-function slotResetFields(warm: boolean): Record<string, unknown> {
+function slotResetFields(warm: boolean): FarmStatusSlotUpdate {
   return {
     lifecycle: 'ready',
     phase: null,
@@ -458,7 +463,7 @@ function slotResetFields(warm: boolean): Record<string, unknown> {
  */
 export async function resetSlotIf(
   slotId: string,
-  predicate: (slot: Readonly<Record<string, unknown>>) => boolean,
+  predicate: (slot: Readonly<FarmStatusSlotRow>) => boolean,
   warm = false,
   verifiedRecoveryId?: string,
 ): Promise<boolean> {
@@ -492,13 +497,13 @@ export async function resetSlotIf(
  * `handoff_run_id`, which stays so the reserved run's final claim still
  * succeeds after its delivery landed.
  */
-export function slotOwnershipReleaseFields(): Record<string, unknown> {
+export function slotOwnershipReleaseFields(): FarmStatusSlotUpdate {
   const fields = { ...slotResetFields(false) };
   delete fields.handoff_run_id;
   return fields;
 }
 
-type SlotRows = Map<string, Readonly<Record<string, unknown>>>;
+type SlotRows = Map<string, Readonly<FarmStatusSlotRow>>;
 
 /** Share the keyed rows for one immutable status snapshot across its readers. */
 const slotRowsBySnapshot = new WeakMap<readonly unknown[], SlotRows>();
@@ -508,9 +513,7 @@ const slotRowsBySnapshot = new WeakMap<readonly unknown[], SlotRows>();
  * file read, so a writer landing between two readSlotField calls cannot show
  * a torn view (e.g. stale owner + fresh phase).
  */
-export async function readSlotRow(
-  slotId: string,
-): Promise<Readonly<Record<string, unknown>> | null> {
+export async function readSlotRow(slotId: string): Promise<Readonly<FarmStatusSlotRow> | null> {
   if (!existsSync(statusFile)) return null;
   const committed = matchingCommittedStatus(statusFileStamp(await stat(statusFile)));
   if (committed) {
@@ -541,21 +544,20 @@ function keyedSlotRows(data: unknown): SlotRows {
   return keyed;
 }
 
-function isStatusRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+function isStatusRecord(
+  value: unknown,
+): value is Readonly<FarmStatusSlotRow & Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A reserved successor may write its task before worker ownership transfers. */
-export function ownsRunTaskWrite(
-  row: Readonly<Record<string, unknown>> | null,
-  runId: string,
-): boolean {
+export function ownsRunTaskWrite(row: Readonly<FarmStatusSlotRow> | null, runId: string): boolean {
   return Boolean(row && (row.current_run_id === runId || row.handoff_run_id === runId));
 }
 
 /** A deferred teardown retains its identity without retaining run occupancy. */
 export function ownsRunSlotCleanup(
-  row: Readonly<Record<string, unknown>> | null,
+  row: Readonly<FarmStatusSlotRow> | null,
   runId: string,
 ): boolean {
   return Boolean(
@@ -564,7 +566,7 @@ export function ownsRunSlotCleanup(
 }
 
 /** A newer owner supersedes inactive cleanup bookkeeping, never an active teardown. */
-export function hasSupersededSlotCleanup(row: Readonly<Record<string, unknown>> | null): boolean {
+export function hasSupersededSlotCleanup(row: Readonly<FarmStatusSlotRow> | null): boolean {
   return Boolean(
     row &&
     typeof row.current_run_id === 'string' &&
@@ -590,8 +592,8 @@ export function hasSupersededSlotCleanup(row: Readonly<Record<string, unknown>> 
 export async function transitionSlotStatus(
   slotId: string,
   decide: (
-    slot: Readonly<Record<string, unknown>>,
-  ) => { fields: Record<string, unknown>; endsOwnership?: boolean } | null,
+    slot: Readonly<FarmStatusSlotRow>,
+  ) => { fields: FarmStatusSlotUpdate; endsOwnership?: boolean } | null,
 ): Promise<{ applied: boolean; epoch: number | null }> {
   let applied = false;
   let epoch: number | null = null;
@@ -599,15 +601,13 @@ export async function transitionSlotStatus(
   const next = writeChain.then(async () => {
     if (!existsSync(statusFile)) return;
     const content = await readFile(statusFile, 'utf-8');
-    const data = JSON.parse(content);
-    const slots: Array<Record<string, unknown>> = data.slots ?? [];
+    const data: FarmStatusFile = JSON.parse(content);
+    const slots: FarmStatusSlotRow[] = data.slots ?? [];
     const slot = slots.find((s) => s.slot === slotId);
     if (!slot) return;
     const decision = decide(slot);
     if (!decision) return;
-    for (const [key, value] of Object.entries(decision.fields)) {
-      slot[key] = value;
-    }
+    Object.assign(slot, decision.fields);
     await atomicWriteStatus(data);
     triggerSlotUpdateHook();
     applied = true;

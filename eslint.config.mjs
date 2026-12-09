@@ -1,11 +1,52 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const requireFromCommandCenter = createRequire(
   new URL('./apps/command-center/package.json', import.meta.url),
 );
 const tsconfigRootDir = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Per-workspace raw `eslint` invocations (e.g. `yarn workspace <pkg> lint` and
+ * `yarn quality:workspaces`) do not run through `check-eslint-ratchet.mjs`.
+ * When `FARMSLOT_ESLINT_RATCHET=1` is unset, derive targeted exemptions for
+ * newly re-enabled ratcheted rules directly from `eslint-baseline.json` so raw
+ * workspace lint passes on grandfathered files while blocking every new file.
+ * Ratcheted runs (`yarn lint`, pre-commit `--files`) always set
+ * `FARMSLOT_ESLINT_RATCHET=1` and enforce exact per-file counts across all files.
+ */
+function rawEslintBaselineOverrides() {
+  if (process.env.FARMSLOT_ESLINT_RATCHET === '1') return [];
+  const baselinePath = join(tsconfigRootDir, 'scripts/quality/eslint-baseline.json');
+  if (!existsSync(baselinePath)) return [];
+  const ratchetedRules = new Set(['no-useless-assignment', 'preserve-caught-error']);
+  const byRule = new Map();
+  try {
+    const parsed = JSON.parse(readFileSync(baselinePath, 'utf8'));
+    for (const entry of parsed.baseline ?? []) {
+      const idx = entry.key.lastIndexOf(':');
+      if (idx < 0) continue;
+      const file = entry.key.slice(0, idx);
+      const rule = entry.key.slice(idx + 1);
+      if (!ratchetedRules.has(rule)) continue;
+      const list = byRule.get(rule) ?? [];
+      list.push(file);
+      if (file.startsWith('apps/command-center/')) {
+        list.push(file.slice('apps/command-center/'.length));
+      }
+      byRule.set(rule, list);
+    }
+  } catch {
+    return [];
+  }
+  return [...byRule.entries()].map(([rule, files]) => ({
+    files,
+    rules: { [rule]: 'off' },
+  }));
+}
 
 const js = requireFromCommandCenter('@eslint/js');
 const prettier = requireFromCommandCenter('eslint-config-prettier');
@@ -99,18 +140,19 @@ export default [
       'simple-import-sort': simpleImportSort,
     },
     rules: {
-      '@typescript-eslint/ban-ts-comment': 'off',
       '@typescript-eslint/no-empty-object-type': 'off',
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-require-imports': 'off',
       '@typescript-eslint/no-unused-expressions': 'off',
+      eqeqeq: ['error', 'always', { null: 'ignore' }],
       'no-control-regex': 'off',
       'no-empty': ['error', { allowEmptyCatch: false }],
-      'no-useless-assignment': 'off',
+      'no-useless-assignment': 'error',
       'no-useless-catch': 'error',
       'no-useless-escape': 'off',
+      'no-warning-comments': ['error', { terms: ['@deprecated'], location: 'anywhere' }],
       'prefer-const': 'off',
-      'preserve-caught-error': 'off',
+      'preserve-caught-error': 'error',
       'simple-import-sort/exports': 'error',
       'simple-import-sort/imports': [
         'error',
@@ -137,7 +179,76 @@ export default [
     files: tsFiles,
     rules: {
       'no-unused-vars': 'off',
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        {
+          'ts-expect-error': 'allow-with-description',
+          'ts-ignore': true,
+          'ts-nocheck': true,
+          'ts-check': false,
+        },
+      ],
       '@typescript-eslint/no-unused-vars': ['error', unusedOptions],
+    },
+  },
+  {
+    // Sanitized HTML must flow through safe-html.ts instead of direct unsafeHTML imports.
+    files: sourceFiles,
+    ignores: [
+      'apps/command-center/ui/src/utils/safe-html.ts',
+      'ui/src/utils/safe-html.ts',
+      '**/*.test.{js,mjs,cjs,ts,tsx}',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'lit/directives/unsafe-html.js',
+              message:
+                'Use renderSafeHtml / renderSanitizedHtml from utils/safe-html.ts instead of importing unsafeHTML directly.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Prevent direct DOM XSS (.innerHTML writes) and unsanitized cookie mutations.
+    files: sourceFiles,
+    ignores: ['**/*.test.{js,mjs,cjs,ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'AssignmentExpression[left.type="MemberExpression"][left.property.name="innerHTML"]',
+          message:
+            'Avoid direct .innerHTML writes; render sanitized markup through utils/safe-html.ts or DOM APIs.',
+        },
+        {
+          selector:
+            'AssignmentExpression[left.type="MemberExpression"][left.object.name="document"][left.property.name="cookie"]',
+          message:
+            'Never write document.cookie directly; route browser auth cookies through syncBrowserHttpAuthCookie in gateway-client.ts.',
+        },
+      ],
+    },
+  },
+  {
+    // gateway-client.ts is the sole approved cookie helper (still forbids .innerHTML writes).
+    files: ['apps/command-center/ui/src/gateway-client.ts', 'ui/src/gateway-client.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'AssignmentExpression[left.type="MemberExpression"][left.property.name="innerHTML"]',
+          message:
+            'Avoid direct .innerHTML writes; render sanitized markup through utils/safe-html.ts or DOM APIs.',
+        },
+      ],
     },
   },
   {
@@ -198,5 +309,6 @@ export default [
       ],
     },
   },
+  ...rawEslintBaselineOverrides(),
   prettier,
 ];

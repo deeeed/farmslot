@@ -27,6 +27,7 @@ import {
   execOnSlot,
   expandHook,
   expandPlatformField,
+  type FarmStatusSlotRow,
   getProjectField,
   isIgnoredPoolFile,
   isLocal,
@@ -646,7 +647,7 @@ async function runFleetHealthRefresh(): Promise<FleetStatusResult> {
 }
 
 export function buildFleetRefreshSnapshot(
-  currentRows: Array<Record<string, unknown>>,
+  currentRows: ReadonlyArray<Readonly<FarmStatusSlotRow>>,
   results: SlotCheckResult[],
   activeRuns: Run[],
   checkedAt: string,
@@ -705,13 +706,12 @@ export function buildFleetRefreshSnapshot(
  * unclaimed unknowns, so pool-removed slots cannot linger forever.
  */
 export function preserveClaimedRowsUnknownToProbe(
-  currentRows: Array<Record<string, unknown>>,
+  currentRows: readonly Readonly<FarmStatusSlotRow>[],
   probedSlotIds: ReadonlySet<string>,
-): Array<Record<string, unknown>> {
-  return currentRows.filter((row) => {
-    if (probedSlotIds.has(String(row.slot))) return false;
-    return Boolean(row.current_run_id || row.handoff_run_id);
-  });
+): Array<Readonly<FarmStatusSlotRow>> {
+  return currentRows.filter(
+    (r) => !probedSlotIds.has(String(r.slot)) && Boolean(r.current_run_id || r.handoff_run_id),
+  );
 }
 
 /** A completed release stays released while later steps wait for an operator. */
@@ -729,7 +729,7 @@ function runReleasedSlot(run: Run): boolean {
 
 /** Quarantine only the lost lease; healthy slots must keep refreshing. */
 function missingRunningStepLeases(
-  rows: Array<Record<string, unknown>>,
+  rows: ReadonlyArray<Readonly<FarmStatusSlotRow>>,
   runs: Run[],
 ): Map<string, string> {
   const lost = new Map<string, string>();

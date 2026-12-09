@@ -564,7 +564,7 @@ for (const advanceEpoch of [false, true]) {
       await core.updateSlotStatus('owned-recovery', {
         current_run_id: 'successor',
         slot_epoch: advanceEpoch ? 8 : 7,
-        foreign: 'preserve',
+        held_reason: 'preserve',
       });
       const successor = await readRow();
       const rejected = assert.rejects(operation, /timed out after 300000ms/);
@@ -675,7 +675,8 @@ for (const change of [
     assert.equal(probeCalls, 1);
     assert.equal(result.released, false);
     const current = await readRow();
-    for (const [key, value] of Object.entries(change)) assert.equal(current[key], value);
+    for (const [key, value] of Object.entries(change))
+      assert.equal(current[key as keyof typeof current], value);
   });
 }
 

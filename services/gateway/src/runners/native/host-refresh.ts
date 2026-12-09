@@ -15,37 +15,72 @@ import {
 } from '@farmslot/protocol';
 
 /**
- * Primary worker roles whose idle session waits for a person while the run is still in a
- * dispatch/monitor-owned phase (the monitor's resume decision). Once the run moves past
- * monitor (reviewing, fixing, reconciling, completing, human-gating, needs-decision,
- * ci-watching, review-failed) or the worker context itself is complete, stopping its idle
+ * Exhaustive per-RunStatus retention policy for idle native workers during a host refresh.
+ *
+ * Primary worker roles (`primary`, `dev`, `fix-bug`) wait for a person while the run is still
+ * in a dispatch/monitor-owned phase (or paused/blocked). Once the run moves past monitor
+ * (`reviewing`, `fixing`, `reconciling`, `completing`, `human-gating`, `needs-decision`,
+ * `ci-watching`, `review-failed`) or the worker context itself is complete, stopping its idle
  * process no longer blocks on a person: review-fix and operator instructions resume the saved
  * conversation on demand.
+ *
+ * Incomplete `ci-fix` workers keep the host while the run is in `ci-watching`, `paused`, or
+ * `blocked`, where they have no automatic resume.
+ *
+ * Using an exhaustive `Record<RunStatus, ...>` and `Record<AgentRole, ...>` forces any newly
+ * added status or role to be explicitly classified at compile time.
  */
-const PRIMARY_WORKER_ROLES: ReadonlySet<AgentRole> = new Set(['primary', 'dev', 'fix-bug']);
+type WorkerKeepPolicy = 'keep' | 'release';
+type WorkerRefreshRoleBucket = 'primaryWorker' | 'ciFixWorker' | 'release';
 
-const PRIMARY_WORKER_KEEP_STATUSES: ReadonlySet<RunStatus> = new Set([
-  'created',
-  'grading',
-  'writing-task',
-  'slot-finding',
-  'preparing',
-  'dispatching',
-  'monitoring',
-  'paused',
-  'blocked',
-]);
+interface RunStatusHostRefreshPolicy {
+  readonly primaryWorker: WorkerKeepPolicy;
+  readonly ciFixWorker: WorkerKeepPolicy;
+}
 
-/** Run statuses where an incomplete `ci-fix` worker has no automatic resume and keeps the host. */
-const CI_FIX_KEEP_STATUSES: ReadonlySet<RunStatus> = new Set(['ci-watching', 'paused', 'blocked']);
+const AGENT_ROLE_REFRESH_BUCKET = {
+  primary: 'primaryWorker',
+  dev: 'primaryWorker',
+  'fix-bug': 'primaryWorker',
+  'ci-fix': 'ciFixWorker',
+  review: 'release',
+  'review-fix': 'release',
+  subtask: 'release',
+} as const satisfies Record<AgentRole, WorkerRefreshRoleBucket>;
+
+const RUN_STATUS_HOST_REFRESH_POLICY = {
+  created: { primaryWorker: 'keep', ciFixWorker: 'release' },
+  grading: { primaryWorker: 'keep', ciFixWorker: 'release' },
+  'writing-task': { primaryWorker: 'keep', ciFixWorker: 'release' },
+  'slot-finding': { primaryWorker: 'keep', ciFixWorker: 'release' },
+  preparing: { primaryWorker: 'keep', ciFixWorker: 'release' },
+  dispatching: { primaryWorker: 'keep', ciFixWorker: 'release' },
+  monitoring: { primaryWorker: 'keep', ciFixWorker: 'release' },
+  reviewing: { primaryWorker: 'release', ciFixWorker: 'release' },
+  fixing: { primaryWorker: 'release', ciFixWorker: 'release' },
+  'review-failed': { primaryWorker: 'release', ciFixWorker: 'release' },
+  reconciling: { primaryWorker: 'release', ciFixWorker: 'release' },
+  completing: { primaryWorker: 'release', ciFixWorker: 'release' },
+  'human-gating': { primaryWorker: 'release', ciFixWorker: 'release' },
+  'needs-decision': { primaryWorker: 'release', ciFixWorker: 'release' },
+  'ci-watching': { primaryWorker: 'release', ciFixWorker: 'keep' },
+  paused: { primaryWorker: 'keep', ciFixWorker: 'keep' },
+  blocked: { primaryWorker: 'keep', ciFixWorker: 'keep' },
+  done: { primaryWorker: 'release', ciFixWorker: 'release' },
+  failed: { primaryWorker: 'release', ciFixWorker: 'release' },
+  cancelled: { primaryWorker: 'release', ciFixWorker: 'release' },
+} as const satisfies Record<RunStatus, RunStatusHostRefreshPolicy>;
 
 function workerKeepReason(run: Run, context: AgentContext): string | undefined {
   if (run.reviewWorkspaceTarget) return `static review workspace of run ${run.id.slice(0, 8)}`;
   if (context.status === 'complete') return undefined;
-  if (PRIMARY_WORKER_ROLES.has(context.role) && PRIMARY_WORKER_KEEP_STATUSES.has(run.status))
+  const bucket = AGENT_ROLE_REFRESH_BUCKET[context.role];
+  if (!bucket || bucket === 'release') return undefined;
+  const statusPolicy = RUN_STATUS_HOST_REFRESH_POLICY[run.status];
+  // Fail closed on unrecognized persisted statuses from another version instead of throwing.
+  if (!statusPolicy || statusPolicy[bucket] === 'keep') {
     return `${context.role} worker of run ${run.id.slice(0, 8)}`;
-  if (context.role === 'ci-fix' && CI_FIX_KEEP_STATUSES.has(run.status))
-    return `${context.role} worker of run ${run.id.slice(0, 8)}`;
+  }
   return undefined;
 }
 

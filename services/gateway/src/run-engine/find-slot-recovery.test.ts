@@ -75,7 +75,8 @@ for (const field of ['cleanup_run_id', 'handoff_run_id']) {
       }),
     );
     const row = await core.readSlotRow('example-slot');
-    for (const [key, value] of Object.entries(initial)) assert.deepEqual(row?.[key], value);
+    for (const [key, value] of Object.entries(initial))
+      assert.deepEqual(row?.[key as keyof typeof row], value);
   });
 }
 test('a rival claim after the rollback observation is preserved', async () => {

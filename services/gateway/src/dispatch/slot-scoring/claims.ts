@@ -4,6 +4,8 @@ import {
   type Run,
   type RunStatus,
   SLOT_LIFECYCLE,
+  type SlotLifecycle,
+  type SlotPhase,
   type SlotStatus,
   TERMINAL_RUN_STATUSES,
 } from '@farmslot/protocol';
@@ -19,7 +21,9 @@ import {
 } from '../../fleet/manual-reservation.js';
 
 type SlotClaimStatus = Readonly<
-  Partial<Pick<SlotStatus, 'lifecycle' | 'phase' | 'manualReservation'>> & {
+  Partial<Pick<SlotStatus, 'manualReservation'>> & {
+    lifecycle?: SlotLifecycle | (string & {}) | null;
+    phase?: SlotPhase | (string & {});
     manual_reservation?: unknown;
   }
 >;

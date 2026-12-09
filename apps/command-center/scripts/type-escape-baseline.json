@@ -2,6 +2,98 @@
   "version": 2,
   "baseline": [
     {
+      "key": "apps/command-center/ui/src/components/app-shell/pairing.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/backlog/backlog-panel.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-session-rename-subagents.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-session-steer-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-session-view-launcher.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-session-view.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/native-session-view/native-session-view-card-attachment-effects.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/visual-card-viewer.test.ts:as-unknown-as:as unknown as",
+      "count": 9
+    },
+    {
+      "key": "apps/command-center/ui/src/components/chat/voice-dictation-controller.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/config/config-native-profiles-section.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/dispatch/dispatch-native-profiles.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/evals/eval-cockpit-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/pr-dashboard/pr-automation-panel.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/roadmap/roadmap-panel.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/blocked-run-recovery-model.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/family-observability-compare-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/family-observability-comparison-renderers.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/family-observability-display-model.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/family-observability-link-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/family-observability-token-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/run-detail-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/run-detail/prior-recipe-replay-controller.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/run-evidence-lightbox.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "apps/command-center/ui/src/components/runs/run-pipeline-mini.ts:as-any:as any",
       "count": 1
     },
@@ -10,11 +102,183 @@
       "count": 1
     },
     {
+      "key": "apps/command-center/ui/src/components/runs/run-utils.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/runs/step-inspector-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/shared/copy-view-link.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-detail/slot-detail.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-connection-effects.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-edit-effects.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-edit-model.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-effects.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-linked-run-model.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-live-effects.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-model.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-run-queries.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/slot-view/slot-view-workspace-absence.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "apps/command-center/ui/src/components/terminal/split-view/worker-panel-renderers.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/components/terminal/terminal-attachment-model.test.ts:as-unknown-as:as unknown as",
+      "count": 6
+    },
+    {
+      "key": "apps/command-center/ui/src/components/work-graph/work-graph-panel-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "apps/command-center/ui/src/components/workspace/git-changes.ts:as-any:as any",
       "count": 1
     },
     {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-action-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-artifact-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-held-content.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-inputs.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-queries.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-selection-model.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/ready-workspace-snapshot.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/recipe-output-panel.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/components/workspace/recipe-runner-controls.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/content-prefetch.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/command-center/ui/src/gateway-request-timeout.test.ts:as-unknown-as:as unknown as",
+      "count": 6
+    },
+    {
+      "key": "apps/command-center/ui/src/held-run-diff.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/command-center/ui/src/resource-cache.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/command-center/ui/src/utils/shadow-css.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "apps/companion/src/components/RunTitle.tsx:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/components/view-state-isolation.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/fleet/use-fleet-refresh-controller.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/companion/src/features/gate-review/use-gate-review-controller.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/features/planning/PlanScreen.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/src/features/run-detail/run-evidence.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/src/features/visual-review/visual-review-controller.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/hooks/useGateCriterionDrafts.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "apps/companion/src/lib/content-prefetch.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/companion/src/lib/decision-presentation.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/decision-resolve.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/gateway-client-authority.test.ts:as-unknown-as:as unknown as",
+      "count": 9
+    },
+    {
+      "key": "apps/companion/src/lib/gateway-connection-test.test.ts:as-unknown-as:as unknown as",
+      "count": 7
+    },
+    {
+      "key": "apps/companion/src/lib/gateway-pairing-exchange-fallback.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },
     {
@@ -26,12 +290,52 @@
       "count": 1
     },
     {
+      "key": "apps/companion/src/lib/gateway-run-sync.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/native-attachments.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/pr-automation.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "apps/companion/src/lib/run-display.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "apps/companion/src/lib/task-progress.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "apps/companion/src/lib/terminal-controls.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-node/test/node-adapter.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/adapter-rn/src/agent-device-ui-transport.test.ts:as-unknown-as:as unknown as",
+      "count": 14
+    },
+    {
+      "key": "packages/agent-runtime/src/native/attachments.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/agent-runtime/src/native/worker-history.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },
     {
       "key": "packages/agent-runtime/src/native/worker-launch.ts:as-unknown:as unknown",
       "count": 1
+    },
+    {
+      "key": "packages/cli/src/commands/backlog.test.ts:as-unknown-as:as unknown as",
+      "count": 2
     },
     {
       "key": "packages/cli/src/commands/config.ts:type-any:: any",
@@ -54,12 +358,32 @@
       "count": 2
     },
     {
+      "key": "packages/cli/src/commands/project-maturity.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "packages/cli/src/commands/roadmap.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
       "key": "packages/cli/src/commands/rpc.ts:as-any:as any",
       "count": 1
     },
     {
       "key": "packages/cli/src/commands/rpc.ts:type-any:: any",
       "count": 1
+    },
+    {
+      "key": "packages/cli/src/commands/run.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "packages/cli/src/progress.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/cli/src/tui/view-models.test.ts:as-unknown-as:as unknown as",
+      "count": 2
     },
     {
       "key": "packages/credential-store/src/gateway-presence.ts:as-unknown:as unknown",
@@ -88,6 +412,42 @@
     {
       "key": "packages/local-store/src/sqlite-store.ts:as-unknown:as unknown",
       "count": 2
+    },
+    {
+      "key": "packages/protocol/test/client-cache/cache.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/client-cache/prefetch.test.ts:as-unknown-as:as unknown as",
+      "count": 16
+    },
+    {
+      "key": "packages/protocol/test/client-cache/run-list-versions.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/integrations/pr-workflow-defaults.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/review-curation.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "packages/protocol/test/rpc/pr-observations.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/rpc/runner-models.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "packages/protocol/test/runs/review-chain.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/protocol/test/runs/run-list-filter.test.ts:as-unknown-as:as unknown as",
+      "count": 1
     },
     {
       "key": "packages/recipe-cli/src/harness/artifact-files.ts:as-unknown:as unknown",
@@ -130,7 +490,31 @@
       "count": 2
     },
     {
+      "key": "packages/recipe-cli/test/adapter-plugins.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "packages/recipe-cli/test/run-evidence.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "packages/recipe-runner/test/cdp-keyboard.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-runner/test/recipe-runner.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "packages/recipe-runner/test/scroll-to-visible.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "packages/run-bundle/src/import.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "packages/slot-config/src/config.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },
     {
@@ -138,8 +522,24 @@
       "count": 1
     },
     {
+      "key": "packages/slot-config/src/review-modes-config.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "packages/slot-config/src/session-usage.ts:as-unknown:as unknown",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/backlog/dispatch-queue.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/chat/chat-action-normalization.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/chat/chat-actions.test.ts:as-unknown-as:as unknown as",
+      "count": 4
     },
     {
       "key": "services/gateway/src/chat/chat-actions.ts:as-unknown:as unknown",
@@ -154,12 +554,40 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/copilot-runtime/resource-policy.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/evals/package-store.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
       "key": "services/gateway/src/evals/package-store.ts:as-unknown:as unknown",
       "count": 3
     },
     {
       "key": "services/gateway/src/external/jira.ts:type-any:: any",
       "count": 2
+    },
+    {
+      "key": "services/gateway/src/fleet/node-rpc-affinity.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/fleet/node-rpc-transport.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/fleet/pressure-history-store.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/fleet/resource-lifecycle-report.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/fleet/resource-manager.test.ts:as-unknown-as:as unknown as",
+      "count": 1
     },
     {
       "key": "services/gateway/src/fleet/state.ts:type-any:: any",
@@ -170,12 +598,32 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/integrations/github-graphql.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/intelligence/improvement-engine.ts:as-any:as any",
       "count": 6
     },
     {
+      "key": "services/gateway/src/live-recipe/context.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/live-recipe/context.ts:as-unknown:as unknown",
       "count": 1
+    },
+    {
+      "key": "services/gateway/src/machine-parking/journal.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/machine-parking/phase2-multiplexing.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "services/gateway/src/methods/config.test.ts:as-unknown-as:as unknown as",
+      "count": 2
     },
     {
       "key": "services/gateway/src/methods/config.ts:type-any:: any",
@@ -183,6 +631,22 @@
     },
     {
       "key": "services/gateway/src/methods/diagnostics.ts:type-any:: any",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/dispatch.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "services/gateway/src/methods/dispatch/pressure-admission-control.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/fleet.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/methods/gateway-doctor.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },
     {
@@ -198,7 +662,59 @@
       "count": 2
     },
     {
+      "key": "services/gateway/src/methods/recipe.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/methods/run/adopt-published-pr.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/run/blocked-worker-resume.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/methods/run/list-versions.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/run/replay-step.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/run/session-command.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/methods/slot-actions.ts:as-unknown:as unknown",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/slot/check.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/methods/slot/prepare-command.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/stream-feed.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/methods/tmux-workers.test.ts:as-unknown-as:as unknown as",
+      "count": 8
+    },
+    {
+      "key": "services/gateway/src/node-support/ensure.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/node-support/paths.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/node-support/remote-command.test.ts:as-unknown-as:as unknown as",
       "count": 1
     },
     {
@@ -206,8 +722,132 @@
       "count": 1
     },
     {
+      "key": "services/gateway/src/pr-monitoring/repair.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/pr-push/service.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/qa/completion.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/resources/worker-command-publication.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/resources/workspace-authorization.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/resources/workspace-node-publication.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
       "key": "services/gateway/src/run-completion/orchestrator.ts:as-any:as any",
       "count": 2
+    },
+    {
+      "key": "services/gateway/src/run-completion/publish-body-race.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-completion/publish-package-scope-remote.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/decision-replay.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/run-engine/diff-artifacts.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/orchestrator.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/post-dispatch-steps.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/run-engine/recovery.test.ts:as-unknown-as:as unknown as",
+      "count": 29
+    },
+    {
+      "key": "services/gateway/src/run-engine/resource-posture.test.ts:as-unknown-as:as unknown as",
+      "count": 5
+    },
+    {
+      "key": "services/gateway/src/run-engine/review-snapshot-recovery.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/run-lifecycle/slot-teardown.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/native/node-transport.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/native/worker-parking.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/owned-stop.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runners/session-record.test.ts:as-unknown-as:as unknown as",
+      "count": 3
+    },
+    {
+      "key": "services/gateway/src/runs/analytics.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runs/run-duration.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/runtime-capabilities/posture.test.ts:as-unknown-as:as unknown as",
+      "count": 2
+    },
+    {
+      "key": "services/gateway/src/tasks/agent-runtime-script.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/deterministic-checks.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/watcher-blocked-restart.test.ts:as-unknown-as:as unknown as",
+      "count": 4
+    },
+    {
+      "key": "services/gateway/src/tasks/watcher-reconnect.test.ts:as-unknown-as:as unknown as",
+      "count": 5
+    },
+    {
+      "key": "services/gateway/src/tasks/watcher-remote-subtask.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/watcher-subtask.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/worker-signals.test.ts:as-unknown-as:as unknown as",
+      "count": 1
+    },
+    {
+      "key": "services/gateway/src/tasks/writer.test.ts:as-unknown-as:as unknown as",
+      "count": 1
     },
     {
       "key": "services/gateway/src/tasks/writer.ts:as-any:as any",
