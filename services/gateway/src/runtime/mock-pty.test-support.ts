@@ -20,6 +20,7 @@ mock.module('./pty-stream.js', {
     resizePty: forbidden,
     redrawPty: forbidden,
     hasPty: forbidden,
+    getLinkedPtyTarget: () => undefined,
     reinitTmuxSession: forbidden,
   },
 });
