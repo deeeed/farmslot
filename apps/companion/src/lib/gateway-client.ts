@@ -46,6 +46,7 @@ import {
   notifySubscribers,
   recordDevRpcResponseTelemetry,
   recordDevRpcTelemetry,
+  recordDevTerminalDataChunk,
   rethrowAsync,
 } from './gateway-client-utils';
 import { gatewaySupportsPing } from './gateway-connection-test';
@@ -397,6 +398,7 @@ export class GatewayClient {
         } else if (frame.type === 'event') {
           if (typeof __DEV__ !== 'undefined' && __DEV__) {
             recordDevRpcTelemetry('event', frame.event, utf8ByteLength(ev.data as string));
+            recordDevTerminalDataChunk(frame.event, frame.payload);
           }
           this.handleEvent(frame as EventFrame);
         }

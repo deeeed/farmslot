@@ -1,9 +1,7 @@
 // Metro CDP capture session for Hermes streaming Tracing (`Tracing.start`/`Tracing.dataCollected`)
 // with automatic `Profiler` fallback, bounded gzip trace output, and JS event-loop + RPC sampling.
-import { createWriteStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createGzip } from 'node:zlib';
 
 import type { TraceEvent } from '@farmslot/recipe-runner/runtime/cdp-trace';
 
@@ -14,7 +12,9 @@ import {
 } from './cdp-profile-summary.js';
 import {
   type CdpRpcSocket,
+  createBoundedGzipTraceWriter,
   discoverMetroCdpTarget,
+  type GzipTraceWriter,
   openCdpSocket,
 } from './cdp-profile-transport.js';
 
@@ -67,105 +67,17 @@ export interface CdpWindowCaptureResult {
   jsLoopIntervalMs: number;
   rpcEntries: RpcTelemetryEntry[];
   rpcAvailable: boolean;
-}
-
-interface GzipTraceWriter {
-  writeEvent(event: TraceEvent): boolean;
-  finish(): Promise<void>;
-  destroy(): void;
-  readonly error: Error | undefined;
-  overflow: boolean;
-  eventCount: number;
-}
-
-function createBoundedGzipTraceWriter(filePath: string): GzipTraceWriter {
-  const gzip = createGzip({ level: 6 });
-  const fileStream = createWriteStream(filePath);
-  let bytesWritten = 0;
-  let eventCount = 0;
-  let overflow = false;
-  let first = true;
-  let streamError: Error | undefined;
-  let finished = false;
-  let rejectPendingFinish: ((error: Error) => void) | undefined;
-
-  const failStreams = (err: unknown) => {
-    const error = err instanceof Error ? err : new Error(String(err));
-    if (!streamError) streamError = error;
-    gzip.unpipe(fileStream);
-    if (!gzip.destroyed) gzip.destroy();
-    if (!fileStream.destroyed) fileStream.destroy();
-    rejectPendingFinish?.(streamError);
-    rejectPendingFinish = undefined;
-  };
-
-  // Attach error handlers immediately on creation so open/write failures (e.g. ENOSPC)
-  // never become uncaught stream errors that crash the recipe runner.
-  fileStream.on('error', failStreams);
-  gzip.on('error', failStreams);
-  fileStream.once('finish', () => {
-    finished = true;
-  });
-
-  gzip.pipe(fileStream);
-  gzip.write('{"traceEvents":[');
-
-  return {
-    get overflow() {
-      return overflow;
-    },
-    get eventCount() {
-      return eventCount;
-    },
-    get error() {
-      return streamError;
-    },
-    writeEvent(event) {
-      if (overflow || streamError) return false;
-      const serialized = JSON.stringify(event);
-      const nextBytes = bytesWritten + Buffer.byteLength(serialized) + 1;
-      if (eventCount >= MAX_TRACE_EVENTS || nextBytes > MAX_TRACE_BYTES) {
-        overflow = true;
-        return false;
-      }
-      gzip.write(first ? serialized : `,${serialized}`);
-      first = false;
-      bytesWritten = nextBytes;
-      eventCount += 1;
-      return true;
-    },
-    async finish() {
-      if (streamError) throw streamError;
-      if (finished) return;
-      await new Promise<void>((resolve, reject) => {
-        if (streamError) return reject(streamError);
-        if (finished) return resolve();
-        rejectPendingFinish = reject;
-        fileStream.once('finish', () => {
-          rejectPendingFinish = undefined;
-          resolve();
-        });
-        fileStream.once('close', () => {
-          if (streamError) {
-            rejectPendingFinish = undefined;
-            reject(streamError);
-          }
-        });
-        gzip.end(']}\n');
-      });
-    },
-    destroy() {
-      gzip.unpipe(fileStream);
-      if (!gzip.destroyed) gzip.destroy();
-      if (!fileStream.destroyed) fileStream.destroy();
-    },
-  };
+  rpcOverflow: boolean;
+  terminalTail: string;
 }
 
 export interface ActiveCdpCapture {
   stop(): Promise<CdpWindowCaptureResult>;
   abort(): Promise<void>;
 }
+
+const MAX_IN_APP_SAMPLER_DURATION_MS = 120_000;
+const MAX_IN_APP_SAMPLER_SAMPLES = 8_000;
 
 async function startRuntimeObserver(
   socket: CdpRpcSocket,
@@ -175,9 +87,24 @@ async function startRuntimeObserver(
   const expr = `(() => {
     const store = globalThis.__FARMSLOT_CDP_SAMPLERS__ || (globalThis.__FARMSLOT_CDP_SAMPLERS__ = {});
     const rpcRing = Array.isArray(globalThis.__FARMSLOT_RPC_TELEMETRY__) ? globalThis.__FARMSLOT_RPC_TELEMETRY__ : null;
-    const state = { lags: [], last: Date.now(), intervalMs: ${intervalMs}, rpcStartAt: Date.now(), rpcAvailable: rpcRing !== null };
+    const now0 = Date.now();
+    const state = {
+      lags: [],
+      last: now0,
+      startedAt: now0,
+      intervalMs: ${intervalMs},
+      rpcStartAt: now0,
+      rpcDroppedStart: typeof globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ : 0,
+      rpcAvailable: rpcRing !== null,
+      terminalTailStart: typeof globalThis.__FARMSLOT_TERMINAL_TAIL__ === 'string' ? globalThis.__FARMSLOT_TERMINAL_TAIL__.length : 0,
+    };
     state.timer = setInterval(() => {
       const now = Date.now();
+      if (now - state.startedAt > ${MAX_IN_APP_SAMPLER_DURATION_MS} || state.lags.length >= ${MAX_IN_APP_SAMPLER_SAMPLES}) {
+        clearInterval(state.timer);
+        delete store[${JSON.stringify(captureId)}];
+        return;
+      }
       const lag = Math.max(0, now - state.last - state.intervalMs);
       state.lags.push(lag);
       state.last = now;
@@ -195,23 +122,39 @@ async function startRuntimeObserver(
 async function stopRuntimeObserver(
   socket: CdpRpcSocket,
   captureId: string,
-): Promise<{ lagsMs: number[]; rpcEntries: RpcTelemetryEntry[]; rpcAvailable: boolean }> {
+): Promise<{
+  lagsMs: number[];
+  rpcEntries: RpcTelemetryEntry[];
+  rpcAvailable: boolean;
+  rpcOverflow: boolean;
+  terminalTail: string;
+}> {
   const expr = `(() => {
     const store = globalThis.__FARMSLOT_CDP_SAMPLERS__;
     const state = store && store[${JSON.stringify(captureId)}];
-    if (!state) return { lags: [], rpcEntries: [], rpcAvailable: false };
+    if (!state) return { lags: [], rpcEntries: [], rpcAvailable: false, rpcOverflow: false, terminalTail: '' };
     clearInterval(state.timer);
     delete store[${JSON.stringify(captureId)}];
     const rpcRing = Array.isArray(globalThis.__FARMSLOT_RPC_TELEMETRY__) ? globalThis.__FARMSLOT_RPC_TELEMETRY__ : null;
     const rpcEntries = rpcRing ? rpcRing.filter((e) => e && e.at >= state.rpcStartAt) : [];
-    return { lags: state.lags, rpcEntries, rpcAvailable: rpcRing !== null || state.rpcAvailable };
+    const droppedNow = typeof globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ === 'number' ? globalThis.__FARMSLOT_RPC_TELEMETRY_DROPPED__ : 0;
+    const rpcOverflow = droppedNow > state.rpcDroppedStart;
+    const fullTail = typeof globalThis.__FARMSLOT_TERMINAL_TAIL__ === 'string' ? globalThis.__FARMSLOT_TERMINAL_TAIL__ : '';
+    const terminalTail = fullTail.length >= state.terminalTailStart ? fullTail.slice(state.terminalTailStart) : fullTail;
+    return { lags: state.lags, rpcEntries, rpcAvailable: rpcRing !== null || state.rpcAvailable, rpcOverflow, terminalTail };
   })()`;
   const res = (await socket.call('Runtime.evaluate', {
     expression: expr,
     returnByValue: true,
   })) as {
     result?: {
-      value?: { lags?: number[]; rpcEntries?: RpcTelemetryEntry[]; rpcAvailable?: boolean };
+      value?: {
+        lags?: number[];
+        rpcEntries?: RpcTelemetryEntry[];
+        rpcAvailable?: boolean;
+        rpcOverflow?: boolean;
+        terminalTail?: string;
+      };
     };
   };
   const val = res?.result?.value;
@@ -219,6 +162,8 @@ async function stopRuntimeObserver(
     lagsMs: Array.isArray(val?.lags) ? val.lags : [],
     rpcEntries: Array.isArray(val?.rpcEntries) ? val.rpcEntries : [],
     rpcAvailable: val?.rpcAvailable === true,
+    rpcOverflow: val?.rpcOverflow === true,
+    terminalTail: typeof val?.terminalTail === 'string' ? val.terminalTail : '',
   };
 }
 
@@ -309,6 +254,8 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
       lagsMs: [] as number[],
       rpcEntries: [] as RpcTelemetryEntry[],
       rpcAvailable: false,
+      rpcOverflow: false,
+      terminalTail: '',
     }));
     if (ctx.traceMode === 'tracing') {
       await ctx.socket.call('Tracing.end', {}, 15_000);
@@ -367,6 +314,8 @@ async function finalizeMetroCdpCapture(ctx: CaptureStopContext): Promise<CdpWind
       jsLoopIntervalMs: ctx.loopIntervalMs,
       rpcEntries: observer.rpcEntries,
       rpcAvailable: observer.rpcAvailable,
+      rpcOverflow: observer.rpcOverflow,
+      terminalTail: observer.terminalTail,
     };
   } finally {
     if (ctx.traceWriter && !writerFinished) ctx.traceWriter.destroy();
@@ -432,7 +381,9 @@ export async function startMetroCdpCapture(options: {
     await startRuntimeObserver(socket, captureKey, loopIntervalMs);
     observerInstalled = true;
     started = await startTracingOrFallback(socket, options.platform, samplingIntervalUs);
-    if (started.traceMode === 'tracing') traceWriter = createBoundedGzipTraceWriter(tracePath);
+    if (started.traceMode === 'tracing') {
+      traceWriter = createBoundedGzipTraceWriter(tracePath, MAX_TRACE_BYTES, MAX_TRACE_EVENTS);
+    }
   } catch (error) {
     if (observerInstalled) {
       await stopRuntimeObserver(socket, captureKey).catch((cleanupError) => {

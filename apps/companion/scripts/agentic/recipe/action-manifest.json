@@ -149,6 +149,7 @@
               "max_list_rpc_bytes": { "type": ["number", "string"] },
               "require_run_list_rows": { "type": "boolean" },
               "require_event": { "type": "string" },
+              "require_terminal_marker": { "type": "string" },
               "max_transition_ms": { "type": ["number", "string"] },
               "min_sustained_fps": { "type": ["number", "string"] },
               "require_profile": { "type": "boolean" }

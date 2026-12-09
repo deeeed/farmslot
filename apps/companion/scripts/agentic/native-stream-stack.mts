@@ -62,6 +62,7 @@ import type {
   PairingCreateResult,
   TmuxWorkerListResult,
 } from '@farmslot/protocol';
+import { NODE_LINK_FLAG } from '@farmslot/protocol/node/slot-by-repo';
 
 import type { GatewayClient } from '../../../../packages/cli/src/gateway-client.js';
 import {
@@ -285,7 +286,7 @@ async function startTerminals(count: number, nodeSecret: string): Promise<Fixtur
     os: 'macos',
     host: `${FIXTURE_MACHINE}.invalid`,
     // Enable node-link on both gateway and fixture node so terminal attachments never attempt SSH.
-    ...(useShellFirstPane ? { env: { FARMSLOT_NODE_LINK: '1' } } : {}),
+    ...(useShellFirstPane ? { env: { [NODE_LINK_FLAG]: '1' } } : {}),
     slots: [
       {
         id: `${FIXTURE_MACHINE}-1`,

@@ -46,10 +46,12 @@ export function summarizeJsLoopLags(
 export function summarizeRpcTelemetry(
   entries: readonly RpcTelemetryEntry[],
   available: boolean,
+  overflow = false,
 ): RpcTelemetrySummary {
   if (!available) {
     return {
       status: 'unavailable',
+      overflow,
       frameCount: 0,
       listResponseCount: 0,
       runListRowResponseCount: 0,
@@ -93,7 +95,8 @@ export function summarizeRpcTelemetry(
   }
 
   return {
-    status: 'complete',
+    status: overflow ? 'partial' : 'complete',
+    ...(overflow ? { overflow: true } : {}),
     frameCount: entries.length,
     listResponseCount,
     runListRowResponseCount,
@@ -108,12 +111,17 @@ export function summarizeRpcTelemetry(
 function evaluateRpcBudget(
   budget: CdpProfileBudget,
   rpcTelemetry: RpcTelemetrySummary,
+  terminalTail: string | undefined,
   inconclusiveReasons: string[],
   failures: CdpProfileBudgetFailure[],
 ): void {
   if (budget.max_list_rpc_bytes !== undefined) {
     if (rpcTelemetry.status === 'unavailable') {
       inconclusiveReasons.push('RPC payload byte telemetry was unavailable.');
+    } else if (rpcTelemetry.overflow) {
+      inconclusiveReasons.push(
+        'RPC telemetry ring overflowed during this window; earlier responses may have been evicted.',
+      );
     } else if (budget.require_run_list_rows) {
       if (rpcTelemetry.runListRowResponseCount === 0) {
         inconclusiveReasons.push(
@@ -148,6 +156,13 @@ function evaluateRpcBudget(
     } else if ((rpcTelemetry.byMethod[budget.require_event]?.count ?? 0) === 0) {
       inconclusiveReasons.push(
         `App received zero "${budget.require_event}" gateway events during this window.`,
+      );
+    }
+  }
+  if (budget.require_terminal_marker) {
+    if (!(terminalTail ?? '').includes(budget.require_terminal_marker)) {
+      inconclusiveReasons.push(
+        `App terminal buffer did not receive expected marker "${budget.require_terminal_marker}" during this window.`,
       );
     }
   }
@@ -195,7 +210,15 @@ export function evaluateCdpProfileBudget(
       });
     }
   }
-  if (budget) evaluateRpcBudget(budget, window.rpcTelemetry, inconclusiveReasons, failures);
+  if (budget) {
+    evaluateRpcBudget(
+      budget,
+      window.rpcTelemetry,
+      window.terminalTail,
+      inconclusiveReasons,
+      failures,
+    );
+  }
   if (budget?.max_transition_ms !== undefined) {
     if (window.transitionMs === undefined) {
       inconclusiveReasons.push('Page transition duration was not recorded for this window.');

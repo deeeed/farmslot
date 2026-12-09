@@ -10,11 +10,24 @@ export interface DevRpcTelemetryEntry {
 }
 
 const MAX_DEV_RPC_TELEMETRY_ENTRIES = 1024;
+const MAX_DEV_TERMINAL_TAIL_CHARS = 2048;
+
+interface DevTelemetryHost {
+  __FARMSLOT_RPC_TELEMETRY__?: DevRpcTelemetryEntry[];
+  __FARMSLOT_RPC_TELEMETRY_DROPPED__?: number;
+  __FARMSLOT_TERMINAL_TAIL__?: string;
+}
 
 if (typeof __DEV__ !== 'undefined' && __DEV__) {
-  const host = globalThis as { __FARMSLOT_RPC_TELEMETRY__?: DevRpcTelemetryEntry[] };
+  const host = globalThis as DevTelemetryHost;
   if (!Array.isArray(host.__FARMSLOT_RPC_TELEMETRY__)) {
     host.__FARMSLOT_RPC_TELEMETRY__ = [];
+  }
+  if (typeof host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ !== 'number') {
+    host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ = 0;
+  }
+  if (typeof host.__FARMSLOT_TERMINAL_TAIL__ !== 'string') {
+    host.__FARMSLOT_TERMINAL_TAIL__ = '';
   }
 }
 
@@ -25,7 +38,7 @@ export function recordDevRpcTelemetry(
   meta?: { ok?: boolean; rowCount?: number },
 ): void {
   if (typeof __DEV__ === 'undefined' || !__DEV__) return;
-  const host = globalThis as { __FARMSLOT_RPC_TELEMETRY__?: DevRpcTelemetryEntry[] };
+  const host = globalThis as DevTelemetryHost;
   let ring = host.__FARMSLOT_RPC_TELEMETRY__;
   if (!ring) {
     ring = [];
@@ -40,8 +53,22 @@ export function recordDevRpcTelemetry(
     ...(meta?.rowCount !== undefined ? { rowCount: meta.rowCount } : {}),
   });
   if (ring.length > MAX_DEV_RPC_TELEMETRY_ENTRIES) {
-    ring.splice(0, ring.length - MAX_DEV_RPC_TELEMETRY_ENTRIES);
+    const dropped = ring.length - MAX_DEV_RPC_TELEMETRY_ENTRIES;
+    ring.splice(0, dropped);
+    host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ =
+      (host.__FARMSLOT_RPC_TELEMETRY_DROPPED__ ?? 0) + dropped;
   }
+}
+
+export function recordDevTerminalDataChunk(eventName: string, payload: unknown): void {
+  if (typeof __DEV__ === 'undefined' || !__DEV__ || eventName !== 'terminal.data') return;
+  if (!payload || typeof payload !== 'object') return;
+  const chunk = (payload as { data?: unknown }).data;
+  if (typeof chunk !== 'string' || !chunk) return;
+  const host = globalThis as DevTelemetryHost;
+  const next = `${host.__FARMSLOT_TERMINAL_TAIL__ ?? ''}${chunk}`;
+  host.__FARMSLOT_TERMINAL_TAIL__ =
+    next.length > MAX_DEV_TERMINAL_TAIL_CHARS ? next.slice(-MAX_DEV_TERMINAL_TAIL_CHARS) : next;
 }
 
 export function recordDevRpcResponseTelemetry(

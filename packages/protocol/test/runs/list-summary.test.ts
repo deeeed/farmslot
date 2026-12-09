@@ -694,15 +694,21 @@ test('RunListCollection marks rows full when an older gateway omits view and upg
   });
 
   await collection.refresh({});
-  // Older gateway omitted `view`: rows must NOT be labeled summary.
+  // Older gateway omitted `view`: rows must NOT be labeled summary, yet must stay current on this connection.
+  assert.equal(collection.complete, true);
   assert.equal(collection.view({ view: 'summary' }), undefined);
   assert.ok(collection.view({}));
+  // Second refresh on the same older gateway must NOT re-download full rows when versions didn't change.
+  await collection.refresh({});
+  assert.equal(requests.length, 3);
 
-  // After gateway upgrade, unchanged version 'v1' must be re-fetched as summary.
+  // After reconnect (`abort()`) against an upgraded gateway, unchanged version 'v1' upgrades to summary.
+  collection.abort();
   gatewayUpgraded = true;
   await collection.refresh({});
-  assert.equal(requests.length, 4);
-  assert.deepEqual(requests[3], { ids: [full1.id], view: 'summary' });
+  assert.equal(requests.length, 5);
+  assert.deepEqual(requests[4], { ids: [full1.id], view: 'summary' });
+  assert.equal(collection.complete, true);
   assert.ok(collection.view({ view: 'summary' }));
 });
 

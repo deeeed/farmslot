@@ -422,4 +422,38 @@ test('require_run_list_rows ignores failed or empty run.list replies and require
   });
   assert.equal(inconclusive.verdict, 'inconclusive');
   assert.equal(inconclusive.inconclusiveReasons.length, 2);
+
+  const overflowedRpc = summarizeRpcTelemetry(
+    [{ kind: 'res', method: 'run.list', bytes: 12_000, at: 1, ok: true, rowCount: 5 }],
+    true,
+    true,
+  );
+  const overflowCheck = evaluateCdpProfileBudget({
+    id: 'overflow-check',
+    startedAtIso: '2026-12-09T00:00:00.000Z',
+    endedAtIso: '2026-12-09T00:00:05.000Z',
+    durationMs: 5000,
+    uiFrames: summarizeUiFramesFromTraceEvents([]),
+    jsLoop: summarizeJsLoopLags([2, 3], 16),
+    jsProfile: {
+      traceMode: 'tracing',
+      coverage: 'complete',
+      dataLossOccurred: false,
+      overflow: false,
+      sampleCount: 5,
+      totalSampledMs: 50,
+      jsBusyMs: 5,
+      totalJsBusyPct: 10,
+      topHotspots: [],
+    },
+    rpcTelemetry: overflowedRpc,
+    terminalTail: 'partial output without expected token',
+    budget: {
+      max_list_rpc_bytes: 150_000,
+      require_run_list_rows: true,
+      require_terminal_marker: 'PERF_CDP_BURST_MARKER',
+    },
+  });
+  assert.equal(overflowCheck.verdict, 'inconclusive');
+  assert.equal(overflowCheck.inconclusiveReasons.length, 2);
 });

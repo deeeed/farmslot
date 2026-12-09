@@ -76,6 +76,12 @@ function parseBudget(raw: unknown): CdpProfileBudget | undefined {
   if (typeof obj.require_event === 'string' && obj.require_event.trim().length > 0) {
     budget.require_event = obj.require_event.trim();
   }
+  if (
+    typeof obj.require_terminal_marker === 'string' &&
+    obj.require_terminal_marker.trim().length > 0
+  ) {
+    budget.require_terminal_marker = obj.require_terminal_marker.trim();
+  }
   return Object.keys(budget).length > 0 ? budget : undefined;
 }
 
@@ -182,7 +188,8 @@ async function runCdpEnd(
       ...(result.cpuProfilePath ? { cpuProfilePath: result.cpuProfilePath } : {}),
       ...(result.tracePath ? { tracePath: result.tracePath } : {}),
     },
-    rpcTelemetry: summarizeRpcTelemetry(result.rpcEntries, result.rpcAvailable),
+    rpcTelemetry: summarizeRpcTelemetry(result.rpcEntries, result.rpcAvailable, result.rpcOverflow),
+    ...(result.terminalTail ? { terminalTail: result.terminalTail } : {}),
     ...(budget ? { budget } : {}),
   };
   const summary: CdpProfileWindowSummary = { ...base, ...evaluateCdpProfileBudget(base) };

@@ -108,6 +108,8 @@ export class RunListCollection {
   private listed?: Map<string, string>;
   private data?: RunListCollectionData;
   private dataFlags: RunListSummaryFlags = {};
+  /** Per-connection-epoch view negotiated with the gateway (falls back to `'full'` on older gateways). */
+  private negotiatedView?: RunListViewMode;
   private inflight?: {
     flags: RunListSummaryFlags;
     promise: Promise<void>;
@@ -123,10 +125,14 @@ export class RunListCollection {
     return this.data !== undefined;
   }
 
-  /** Every id the last version reply listed has its body at the listed version and view. */
+  private effectiveView(): RunListViewMode {
+    return this.negotiatedView ?? this.options.rowView ?? 'full';
+  }
+
+  /** Every id the last version reply listed has its body at the listed version and effective view. */
   get complete(): boolean {
     if (!this.listed) return false;
-    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
+    const desiredView = this.effectiveView();
     for (const [id, version] of this.listed) {
       const row = this.rows.get(id);
       if (!row?.body || row.version !== version || row.rowView !== desiredView) return false;
@@ -177,7 +183,7 @@ export class RunListCollection {
     }
     this.order = versions.map(({ id }) => id);
     this.listed = listed;
-    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
+    const desiredView = this.effectiveView();
     const prevRowView = this.data?.rowView;
     const prevRowViews = this.data?.rowViews;
     this.data = {
@@ -203,13 +209,18 @@ export class RunListCollection {
     // are asked once more, then left for the next version reply.
     while (ask.length > 0) {
       const pageParams: RunListParams =
-        this.options.rowView === 'summary' ? { ids: ask, view: 'summary' } : { ids: ask };
+        desiredView === 'summary' ? { ids: ask, view: 'summary' } : { ids: ask };
       const page = (await this.options.request(pageParams, signal)).data;
       if (signal.aborted) throw new Error('Run list read superseded');
       const served: string[] = [];
       // Record the projection the gateway actually confirmed; older gateways omit `page.view`
       // and return full rows even when asked for `view: 'summary'`.
       const servedView: RunListViewMode = page.view === 'summary' ? 'summary' : 'full';
+      if (desiredView === 'summary' && page.runs.length > 0 && servedView === 'full') {
+        // Negotiate `'full'` for this connection epoch so unchanged rows stay current without
+        // looping full downloads on every refresh; reconnect clears `negotiatedView`.
+        this.negotiatedView = 'full';
+      }
       page.runs.forEach((run, index) => {
         if (!listed.has(run.id)) return;
         const pageVersion = page.versions?.[index];
@@ -251,7 +262,7 @@ export class RunListCollection {
 
   private syncPersistedRowViews(): void {
     if (!this.data) return;
-    const desiredView: RunListViewMode = this.options.rowView ?? 'full';
+    const desiredView = this.effectiveView();
     const nonFull: Record<string, RunListViewMode> = {};
     let allDesired = true;
     for (const [id, row] of this.rows) {
@@ -452,6 +463,7 @@ export class RunListCollection {
     this.rows.clear();
     this.unstoredDeletes.clear();
     this.listed = undefined;
+    this.negotiatedView = undefined;
     this.data = undefined;
     this.dataFlags = {};
     this.resourceState = undefined;
@@ -466,5 +478,6 @@ export class RunListCollection {
     this.inflight?.controller.abort();
     this.inflight = undefined;
     this.listed = undefined;
+    this.negotiatedView = undefined;
   }
 }

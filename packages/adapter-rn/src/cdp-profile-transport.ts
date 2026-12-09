@@ -1,7 +1,11 @@
 // Metro CDP target discovery, WebSocket JSON-RPC client, and best-effort `/symbolicate`.
 import { execSync } from 'node:child_process';
+import { createWriteStream } from 'node:fs';
+import { createGzip } from 'node:zlib';
 
 import WebSocket from 'ws';
+
+import type { TraceEvent } from '@farmslot/recipe-runner/runtime/cdp-trace';
 
 import type { JsHotspotEntry } from './cdp-profile-summary.js';
 
@@ -10,6 +14,7 @@ export interface MetroCdpTarget {
   title?: string;
   description?: string;
   appId?: string;
+  deviceName?: string;
   type?: string;
   webSocketDebuggerUrl?: string;
 }
@@ -59,20 +64,46 @@ function selectCdpTarget(
   targets: MetroCdpTarget[],
   targetId?: string,
   appIdHint?: string,
-): MetroCdpTarget | undefined {
-  if (targetId) return targets.find((t) => t.id === targetId);
-  if (appIdHint) {
-    const exact = targets.find((t) => t.appId === appIdHint && t.webSocketDebuggerUrl);
-    if (exact) return exact;
+): MetroCdpTarget {
+  const debuggable = targets.filter((t) => Boolean(t.webSocketDebuggerUrl));
+  if (targetId) {
+    const exact = debuggable.find((t) => t.id === targetId);
+    if (!exact) throw new Error(`CDP target id "${targetId}" was not found on Metro.`);
+    return exact;
   }
-  return (
-    targets.find((t) => t.appId?.includes('farmslot') && t.webSocketDebuggerUrl) ??
-    targets.find(
-      (t) =>
-        (t.title?.includes('Hermes') || t.description?.includes('React Native')) &&
-        t.webSocketDebuggerUrl,
-    ) ??
-    targets.find((t) => Boolean(t.webSocketDebuggerUrl))
+  if (appIdHint) {
+    const matches = debuggable.filter((t) => t.appId === appIdHint);
+    if (matches.length === 1) return matches[0]!;
+    if (matches.length > 1) {
+      const ids = matches
+        .map((t) => `${t.id} (${t.deviceName ?? t.title ?? 'unknown'})`)
+        .join(', ');
+      throw new Error(
+        `Ambiguous Metro CDP targets for appId "${appIdHint}" (${matches.length} devices): ${ids}. Set CDP_TARGET_ID to select one device.`,
+      );
+    }
+    throw new Error(
+      `No Metro CDP target matched configured appId "${appIdHint}" (found: ${debuggable.map((t) => t.appId ?? t.title ?? t.id).join(', ') || 'none'}).`,
+    );
+  }
+  const hermes = debuggable.filter(
+    (t) =>
+      t.appId?.includes('farmslot') ||
+      t.title?.includes('Hermes') ||
+      t.description?.includes('React Native'),
+  );
+  if (hermes.length === 1) return hermes[0]!;
+  if (hermes.length > 1) {
+    const ids = hermes.map((t) => `${t.id} (${t.appId ?? t.title ?? 'unknown'})`).join(', ');
+    throw new Error(
+      `Ambiguous Metro CDP targets (${hermes.length} runtimes): ${ids}. Set FARMSLOT_RECIPE_APP_ID or CDP_TARGET_ID.`,
+    );
+  }
+  if (debuggable.length === 1) return debuggable[0]!;
+  throw new Error(
+    debuggable.length > 1
+      ? `Multiple Metro CDP targets found (${debuggable.length}); set FARMSLOT_RECIPE_APP_ID or CDP_TARGET_ID.`
+      : 'No React Native CDP target found on Metro.',
   );
 }
 
@@ -88,13 +119,107 @@ export async function discoverMetroCdpTarget(
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const targets = (await res.json()) as MetroCdpTarget[];
       const target = selectCdpTarget(targets, opts.targetId, opts.appIdHint);
-      if (target?.webSocketDebuggerUrl) return { target, origin };
-      lastError = new Error(`No React Native CDP target found at ${origin}/json/list`);
+      return { target, origin };
     } catch (error) {
       lastError = error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+export interface GzipTraceWriter {
+  writeEvent(event: TraceEvent): boolean;
+  finish(): Promise<void>;
+  destroy(): void;
+  readonly error: Error | undefined;
+  overflow: boolean;
+  eventCount: number;
+}
+
+export function createBoundedGzipTraceWriter(
+  filePath: string,
+  maxBytes: number,
+  maxEvents: number,
+): GzipTraceWriter {
+  const gzip = createGzip({ level: 6 });
+  const fileStream = createWriteStream(filePath);
+  let bytesWritten = 0;
+  let eventCount = 0;
+  let overflow = false;
+  let first = true;
+  let streamError: Error | undefined;
+  let finished = false;
+  let rejectPendingFinish: ((error: Error) => void) | undefined;
+
+  const failStreams = (err: unknown) => {
+    const error = err instanceof Error ? err : new Error(String(err));
+    if (!streamError) streamError = error;
+    gzip.unpipe(fileStream);
+    if (!gzip.destroyed) gzip.destroy();
+    if (!fileStream.destroyed) fileStream.destroy();
+    rejectPendingFinish?.(streamError);
+    rejectPendingFinish = undefined;
+  };
+
+  fileStream.on('error', failStreams);
+  gzip.on('error', failStreams);
+  fileStream.once('finish', () => {
+    finished = true;
+  });
+
+  gzip.pipe(fileStream);
+  gzip.write('{"traceEvents":[');
+
+  return {
+    get overflow() {
+      return overflow;
+    },
+    get eventCount() {
+      return eventCount;
+    },
+    get error() {
+      return streamError;
+    },
+    writeEvent(event) {
+      if (overflow || streamError) return false;
+      const serialized = JSON.stringify(event);
+      const nextBytes = bytesWritten + Buffer.byteLength(serialized) + 1;
+      if (eventCount >= maxEvents || nextBytes > maxBytes) {
+        overflow = true;
+        return false;
+      }
+      gzip.write(first ? serialized : `,${serialized}`);
+      first = false;
+      bytesWritten = nextBytes;
+      eventCount += 1;
+      return true;
+    },
+    async finish() {
+      if (streamError) throw streamError;
+      if (finished) return;
+      await new Promise<void>((resolve, reject) => {
+        if (streamError) return reject(streamError);
+        if (finished) return resolve();
+        rejectPendingFinish = reject;
+        fileStream.once('finish', () => {
+          rejectPendingFinish = undefined;
+          resolve();
+        });
+        fileStream.once('close', () => {
+          if (streamError) {
+            rejectPendingFinish = undefined;
+            reject(streamError);
+          }
+        });
+        gzip.end(']}\n');
+      });
+    },
+    destroy() {
+      gzip.unpipe(fileStream);
+      if (!gzip.destroyed) gzip.destroy();
+      if (!fileStream.destroyed) fileStream.destroy();
+    },
+  };
 }
 
 export async function openCdpSocket(wsUrl: string, origin: string): Promise<CdpRpcSocket> {

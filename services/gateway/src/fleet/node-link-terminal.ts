@@ -100,8 +100,10 @@ function createLinkedPtyWriter(
         if (code === 'UNSUPPORTED_OPERATION') directWriteUnsupported = true;
         return false;
       }
-      if (sent) onDispatched?.();
-      if (code === 'TERMINAL_WRITE_UNCERTAIN') {
+      if (sent || code === 'TERMINAL_WRITE_UNCERTAIN') {
+        if (sent) onDispatched?.();
+        // Once written to the node socket without a confirmed pre-admission fallback code,
+        // the fast path may have typed keys before recording a pane receipt; refuse replay.
         throw new GatewayMethodError(
           'TERMINAL_INPUT_UNCERTAIN',
           'This input may already have reached the terminal: its write ended before confirmation.',

@@ -17,7 +17,8 @@ export interface PaneInputSequenceTracker {
 }
 
 function bindingKey(target: string, stream: string): string {
-  return `${target}\0${stream}`;
+  const canonicalTarget = target.startsWith('=') ? target.slice(1) : target;
+  return `${canonicalTarget}\0${stream}`;
 }
 
 /**

@@ -75,6 +75,7 @@ export interface RpcTelemetryEntry {
 
 export interface RpcTelemetrySummary {
   status: PerformanceSourceStatus;
+  overflow?: boolean;
   frameCount: number;
   listResponseCount: number;
   runListRowResponseCount: number;
@@ -118,6 +119,7 @@ export interface CdpProfileBudget {
   max_list_rpc_bytes?: number;
   require_run_list_rows?: boolean;
   require_event?: string;
+  require_terminal_marker?: string;
   max_transition_ms?: number;
   min_sustained_fps?: number;
   require_profile?: boolean;
@@ -141,6 +143,7 @@ export interface CdpProfileWindowSummary {
   jsLoop: JsLoopSampleSummary;
   jsProfile: JsProfileSummary;
   rpcTelemetry: RpcTelemetrySummary;
+  terminalTail?: string;
   verdict: 'pass' | 'fail' | 'inconclusive';
   inconclusiveReasons: string[];
   failures: CdpProfileBudgetFailure[];

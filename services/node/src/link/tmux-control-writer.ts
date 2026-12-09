@@ -85,31 +85,32 @@ interface ControlPipe {
   close(reason: string): void;
 }
 
+function buildControlPipeSpawn(session: string, baseEnv: Record<string, string>) {
+  const env = { ...baseEnv };
+  // Preserve any inherited non-default TMUX server socket via `-S <socket>` so
+  // control-mode writes target the exact same tmux server as the attached PTY and tmux.send.
+  const inheritedSocket = typeof env.TMUX === 'string' ? env.TMUX.split(',')[0]?.trim() : '';
+  delete env.TMUX;
+  const socketArgs = inheritedSocket ? ['-S', inheritedSocket] : [];
+  return {
+    env,
+    args: [...socketArgs, '-C', 'attach-session', '-f', 'no-output', '-t', `=${session}`],
+  };
+}
+
 function openTmuxControlPipe(
   binary: string,
   session: string,
   baseEnv: Record<string, string>,
   onReset: () => void,
 ): { pipe: ControlPipe; initialAttach: Promise<string> } {
-  const env = { ...baseEnv };
-  // Preserve any inherited non-default TMUX server socket via explicit `-S <socket>` so
-  // control-mode writes always target the exact same tmux server as the attached PTY and tmux.send.
-  const inheritedSocket = typeof env.TMUX === 'string' ? env.TMUX.split(',')[0]?.trim() : '';
-  delete env.TMUX;
-  const args = [
-    ...(inheritedSocket ? ['-S', inheritedSocket] : []),
-    '-C',
-    'attach-session',
-    '-f',
-    'no-output',
-    '-t',
-    `=${session}`,
-  ];
+  const { args, env } = buildControlPipeSpawn(session, baseEnv);
   const child: ChildProcessWithoutNullStreams = spawn(binary, args, {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdoutBuffer = '';
+  let stderrBuffer = '';
   let inBlock = false;
   let blockLines: string[] = [];
   let alive = true;
@@ -119,10 +120,18 @@ function openTmuxControlPipe(
     if (!alive) return;
     alive = false;
     onReset();
+    const detail = stderrBuffer.trim();
+    const unsupportedFlags = /unknown flag|invalid option|usage:\s*attach-session/iu.test(
+      `${reason}\n${detail}`,
+    );
+    const code = unsupportedFlags ? 'UNSUPPORTED_OPERATION' : 'TERMINAL_UNAVAILABLE';
+    const message = detail ? `${reason} (${detail})` : reason;
     while (pending.length > 0) {
       const entry = pending.shift()!;
       clearTimeout(entry.timer);
-      entry.reject(new NodeLinkFailure('TERMINAL_UNAVAILABLE', reason));
+      entry.reject(
+        new NodeLinkFailure(code, message, unsupportedFlags ? { admitted: false } : undefined),
+      );
     }
     if (!child.killed) child.kill();
   };
@@ -167,6 +176,9 @@ function openTmuxControlPipe(
   // Handle stdio stream errors (e.g. EPIPE when child exits mid-write) so the node daemon never crashes.
   child.stdin.on('error', (err) => teardown(`Tmux control stdin error: ${err.message}`));
   child.stdout.on('error', (err) => teardown(`Tmux control stdout error: ${err.message}`));
+  child.stderr.on('data', (chunk: Buffer) => {
+    if (stderrBuffer.length < 512) stderrBuffer += chunk.toString('utf8');
+  });
   child.stderr.on('error', (err) => {
     // Control-mode stderr is diagnostic only; log and tear down cleanly if the pipe errors.
     console.warn(`[tmux-control] stderr error: ${err.message}`);
@@ -374,6 +386,7 @@ export function createTmuxControlWriter(options: {
   let activePipe: ControlPipe | undefined;
   let readyPromise: Promise<ControlPipe> | undefined;
   let closed = false;
+  let controlModeUnsupported = false;
   let queue: Promise<unknown> = Promise.resolve();
 
   const ensurePipe = (): Promise<ControlPipe> => {
@@ -382,6 +395,15 @@ export function createTmuxControlWriter(options: {
         new NodeLinkFailure('TERMINAL_CLOSED', 'Terminal attachment is closed.', {
           admitted: false,
         }),
+      );
+    }
+    if (controlModeUnsupported) {
+      return Promise.reject(
+        new NodeLinkFailure(
+          'UNSUPPORTED_OPERATION',
+          'tmux does not support control-mode no-output attach.',
+          { admitted: false },
+        ),
       );
     }
     if (!SAFE_TMUX_TARGET_RE.test(options.target)) {
@@ -403,6 +425,10 @@ export function createTmuxControlWriter(options: {
       return pipe;
     })().catch((error) => {
       readyPromise = undefined;
+      if (error instanceof NodeLinkFailure && error.code === 'UNSUPPORTED_OPERATION') {
+        controlModeUnsupported = true;
+        throw error;
+      }
       if (error instanceof NodeLinkFailure && error.code === 'TERMINAL_FALLBACK') throw error;
       throw preAdmissionFallback(
         `Tmux control attach failed before admission: ${error instanceof Error ? error.message : String(error)}`,

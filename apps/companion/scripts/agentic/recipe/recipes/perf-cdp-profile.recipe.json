@@ -348,15 +348,22 @@
       },
       "p6-verify": {
         "action": "ui.wait_for",
-        "test_id": "companion-screen-worker-terminal",
+        "test_id": "terminal-input-line",
         "visible": true,
-        "intent": "Confirm Companion is showing the Remote Terminal screen.",
-        "next": "p6-burst"
+        "intent": "Confirm Remote Terminal input line is visible in Companion.",
+        "next": "p6-type"
       },
-      "p6-burst": {
-        "action": "command",
-        "cmd": "node scripts/agentic/perf-cdp-driver.mjs trigger-terminal-burst",
-        "intent": "Drive live tmux input and burst output during the capture window.",
+      "p6-type": {
+        "action": "ui.set_input",
+        "test_id": "terminal-input-line",
+        "value": "seq 1 80; echo PERF_CDP_BURST_MARKER",
+        "intent": "Send a burst shell command through Companion's live terminal field.",
+        "next": "p6-enter"
+      },
+      "p6-enter": {
+        "action": "ui.press",
+        "text": "Enter",
+        "intent": "Submit command through Companion's Enter key into node-link PTY.",
         "next": "p6-wait"
       },
       "p6-wait": {
@@ -372,9 +379,10 @@
         "budget": {
           "max_js_stall_ms": "{{params.max_stack_mount_stall_ms}}",
           "max_p95_lag_ms": "{{params.max_p95_lag_ms}}",
-          "require_event": "terminal.data"
+          "require_event": "terminal.data",
+          "require_terminal_marker": "PERF_CDP_BURST_MARKER"
         },
-        "intent": "Finish Remote Terminal window and confirm terminal.data arrived.",
+        "intent": "Finish Terminal window and verify burst marker reached Companion.",
         "next": "report"
       },
       "report": {
