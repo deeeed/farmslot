@@ -17,6 +17,7 @@ import {
   durableWrite,
   matchesProcess,
   privateDirectory,
+  privateRootDirectory,
   processStartIdentity,
   readJson,
   type RecordedProcess,
@@ -26,7 +27,7 @@ import {
 
 const root = process.argv[2]!;
 process.umask(0o077);
-privateDirectory(root);
+privateRootDirectory(root);
 const lock = join(root, 'lock');
 /** A supervisor that does not start says why; host.log is all an operator has. */
 function log(reason: string): void {

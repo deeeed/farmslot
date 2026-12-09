@@ -17,6 +17,8 @@ import {
 import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
+
 import type { ProcessIdentity } from './process-tree.js';
 
 const JOURNAL_SCAN_CHUNK_BYTES = 256 * 1024;
@@ -130,6 +132,10 @@ export function privateDirectory(path: string): void {
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0)
     throw new Error(`Native state directory must be owned by this OS user with mode 0700: ${path}`);
+}
+export function privateRootDirectory(path: string): void {
+  privateDirectory(path);
+  excludeDirFromSpotlight(path);
 }
 export function durableWrite(path: string, value: unknown): void {
   const temp = `${path}.${process.pid}.tmp`;

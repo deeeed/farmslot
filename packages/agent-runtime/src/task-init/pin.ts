@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isRecord } from '@farmslot/protocol';
+import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 import type { TaskRetainedInput } from './execution-provenance.js';
 
@@ -27,6 +28,11 @@ interface InputRetentionOptions {
 interface InputDigestState {
   root: string;
   hash: Hash;
+}
+
+export function ensureTaskPinStore(store: string): void {
+  fs.mkdirSync(store, { recursive: true });
+  excludeDirFromSpotlight(store);
 }
 
 /** Verify overlapping retained trees with one read per file, preserving each root's digest. */

@@ -35,6 +35,7 @@ import {
   type NativeNodeSessionEnvelope,
 } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 export interface NativeNodeSessionsOptions {
   drainPollIntervalMs?: number;
@@ -44,6 +45,7 @@ export interface NativeNodeSessionsOptions {
 /** The daemon owns routing; its detached native host survives daemon/gateway disconnects. */
 export class NativeNodeSessions {
   readonly declaration?: NativeExecutionNodeDeclaration;
+  private readonly root: string;
   private readonly client: NativeSessionClient;
   private readonly drainMonitor: NativeHostDrainMonitor;
 
@@ -53,6 +55,7 @@ export class NativeNodeSessions {
     root = currentFarmPaths('node').state.nativeSessions,
     options: NativeNodeSessionsOptions = {},
   ) {
+    this.root = root;
     if (owner?.trim()) {
       if (!machine || machine === 'local')
         throw new Error('Native execution requires a distinct node machine ID');
@@ -127,6 +130,8 @@ export class NativeNodeSessions {
       // session finishes its turn and has no queued commands, the stale host retires cleanly.
       console.warn(error.message);
       this.drainMonitor.arm();
+    } finally {
+      excludeDirFromSpotlight(this.root);
     }
   }
 

@@ -40,6 +40,33 @@ function directory(dir) {
   const stat = fs.lstatSync(dir);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Workspace directory is not owned: ' + dir);
 }
+function excludeFromSpotlight(dir) {
+  if (process.platform !== 'darwin' || !dir) return;
+  try {
+    const stat = fs.lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+  } catch { return; }
+  try {
+    fs.lstatSync(path.join(dir, '.git'));
+    return;
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
+  }
+  try {
+    const fd = fs.openSync(
+      path.join(dir, '.metadata_never_index'),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
+      0o644,
+    );
+    fs.closeSync(fd);
+  } catch { return; }
+}
+function workspaceRootDirectory(root) {
+  directory(root);
+  excludeFromSpotlight(root);
+  const parent = path.dirname(root);
+  if (path.basename(parent) === 'review-workspaces') excludeFromSpotlight(parent);
+}
 function syncDirectory(dir) {
   const fd = fs.openSync(dir, 'r');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }

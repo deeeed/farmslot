@@ -51,6 +51,7 @@ import { currentRuntimeBuild, runtimeBuildIdentity } from './runtime-build.js';
 import {
   alive,
   privateDirectory,
+  privateRootDirectory,
   readJson,
   type RecordedProcess,
   recordedProcessAlive,
@@ -248,7 +249,8 @@ export class NativeSessionClient {
   }
   prepareWorkerState(owner: string, sessionId: string): string {
     const state = this.workerStateDirectory(owner, sessionId);
-    for (const directory of [this.root, join(this.root, 'workers'), resolve(state, '..'), state])
+    privateRootDirectory(this.root);
+    for (const directory of [join(this.root, 'workers'), resolve(state, '..'), state])
       privateDirectory(directory);
     return state;
   }
@@ -318,7 +320,7 @@ export class NativeSessionClient {
   }
 
   private async host(): Promise<HostIdentity> {
-    privateDirectory(this.root);
+    privateRootDirectory(this.root);
     if (this.starting) return this.starting;
     const current = this.recordedHost();
     if (current?.ready) return current.host;
@@ -383,7 +385,7 @@ export class NativeSessionClient {
   private async start(
     deadline = Date.now() + this.hostStartLimits.timeoutMs,
   ): Promise<HostIdentity> {
-    privateDirectory(this.root);
+    privateRootDirectory(this.root);
     // No time left: do not leave a detached supervisor behind a call that has already failed.
     if (Date.now() >= deadline) throw nativeHostUnavailableError(join(this.root, 'host.log'));
     const child = this.spawnSupervisor();

@@ -11,6 +11,7 @@ import {
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
 
 import {
+  ensureTaskPinStore,
   retainTaskInput,
   taskInputDigest,
   taskInputDigests,
@@ -155,9 +156,7 @@ const within = (root: string, file: string): boolean =>
 const pinPaths = new WeakMap<TaskExecutionInput, Map<string, string>>();
 // The shared machine home expands `~`; a raw FARMSLOT_HOME would resolve
 // against the task checkout and retain the tooling inside the product source.
-function taskPinRoot(): string {
-  return currentFarmPaths('node').state.taskPins;
-}
+const taskPinRoot = (): string => currentFarmPaths('node').state.taskPins;
 /** Producer-owned pin identity, allocated before rendering but written only after validation. */
 export function taskExecutionPin(taskDir: string, input: TaskExecutionInput): string {
   let paths = pinPaths.get(input);
@@ -489,7 +488,7 @@ function writeTaskExecution(
       'TASK_PROVENANCE_INVALID',
       'The installation pin store must be outside the task.',
     );
-  fs.mkdirSync(store, { recursive: true });
+  ensureTaskPinStore(store);
   const staging = fs.mkdtempSync(path.join(store, '.staging-'));
   const selection = path.resolve(taskDir, 'inputs/recipe-binding.json');
   const receiptPath = path.join(taskDir, receiptFile);

@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import type { Run } from '@farmslot/protocol';
 import { currentFarmPaths } from '@farmslot/protocol/node/farm-paths';
+import { excludeDirFromSpotlight } from '@farmslot/protocol/node/spotlight-exclude';
 
 import { isGatewayTestProcess, isolatedTestPath } from '../../core/isolated-test-path.js';
 import { assertStorageVolumePresent } from '../../core/storage-volume.js';
@@ -64,22 +65,30 @@ export function runSessionArchiveDir(runId: string): string {
   return path.join(runStatePaths().sessionArchives, runId);
 }
 
+export async function ensureSessionArchiveDir(destDir: string): Promise<void> {
+  await mkdir(destDir, { recursive: true });
+  excludeDirFromSpotlight(runStatePaths().sessionArchives);
+}
+
 export async function ensureDir(): Promise<void> {
-  assertStorageVolumePresent(runsDirectory());
+  const dir = runsDirectory();
+  assertStorageVolumePresent(dir);
   if (!currentFarmPaths('gateway').envOverrides.includes('FARMSLOT_RUNS_DIR')) {
-    await mkdir(runsDirectory(), { recursive: true });
+    await mkdir(dir, { recursive: true });
+    excludeDirFromSpotlight(dir);
     return;
   }
   // A configured root is created only inside an existing parent: recreating the missing
   // parents of an unmounted volume would put the farm's runs on the internal disk.
-  await mkdir(runsDirectory()).catch((error: NodeJS.ErrnoException) => {
+  await mkdir(dir).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'EEXIST') return;
     if (error.code === 'ENOENT' || error.code === 'EACCES')
       throw new Error(
-        `FARMSLOT_RUNS_DIR ${runsDirectory()} cannot be created: its parent is missing or not writable (is its volume mounted?)`,
+        `FARMSLOT_RUNS_DIR ${dir} cannot be created: its parent is missing or not writable (is its volume mounted?)`,
       );
     throw error;
   });
+  excludeDirFromSpotlight(dir);
 }
 
 export const taskDirectoryOf = (taskFile: string): string => path.resolve(path.dirname(taskFile));

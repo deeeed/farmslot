@@ -1,0 +1,1 @@
+- Mark retained run-bundle stores, spools, and run state roots with `.metadata_never_index` on macOS to prevent Spotlight indexing churn.
