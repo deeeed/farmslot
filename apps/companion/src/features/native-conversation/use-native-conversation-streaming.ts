@@ -131,16 +131,21 @@ function useLinkedRunProgress(
 }
 
 function useTimelineProjection(events: NativeSessionEvent[], historyIdentity: string) {
-  const timelineMemo = useRef<NativeTimelineMemo>({});
+  const timelineMemo = useRef<NativeTimelineMemo & { work?: ReturnType<typeof nativeWork> }>({});
   // Built once per transcript change, never while typing. Unchanged entries and rows stay the same
   // objects, so a streamed delta re-renders only the row it extends.
   return useMemo(() => {
-    const previous: NativeTimelineMemo =
-      timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
+    const previous = timelineMemo.current.session === historyIdentity ? timelineMemo.current : {};
     const entries = projectNativeTimeline(events, previous.entries);
     const rows = nativeTimelineRows(entries, previous.rows);
-    timelineMemo.current = { session: historyIdentity, entries, rows };
-    return { entries, rows, work: nativeWork(events) };
+    const nextWork = nativeWork(events);
+    const prevWork = previous.work;
+    const work =
+      prevWork && nextWork && prevWork.since === nextWork.since && prevWork.tool === nextWork.tool
+        ? prevWork
+        : nextWork;
+    timelineMemo.current = { session: historyIdentity, entries, rows, work };
+    return { entries, rows, work };
   }, [events, historyIdentity]);
 }
 

@@ -53,6 +53,29 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Narrow status-only hook for navigation chrome (e.g. tab badges) without subscribing to banner/message fields. */
+export function useAppUpdateStatus(): AppUpdateStatus {
+  const manualStatus = useAppUpdatesStore((s) => s.manualStatus);
+  const updatesState = Updates.useUpdates();
+  const updatesEnabled = Updates.isEnabled && !__DEV__;
+  return useMemo<AppUpdateStatus>(() => {
+    if (!updatesEnabled) return 'disabled';
+    if (updatesState.isRestarting || manualStatus === 'restarting') return 'restarting';
+    if (updatesState.isDownloading || manualStatus === 'downloading') return 'downloading';
+    if (updatesState.isChecking || manualStatus === 'checking') return 'checking';
+    if (updatesState.downloadedUpdate || manualStatus === 'downloaded') return 'downloaded';
+    if (manualStatus === 'error') return 'error';
+    return 'idle';
+  }, [
+    manualStatus,
+    updatesEnabled,
+    updatesState.downloadedUpdate,
+    updatesState.isChecking,
+    updatesState.isDownloading,
+    updatesState.isRestarting,
+  ]);
+}
+
 export function useAppUpdates(): AppUpdatesState {
   const environment = getCompanionEnvironment();
   const manualStatus = useAppUpdatesStore((s) => s.manualStatus);

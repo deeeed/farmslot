@@ -26,7 +26,6 @@ import {
 } from '@farmslot/review-dispatch';
 
 import { ResourceReadStatus } from '../../components/ResourceReadStatus';
-import { RunOutputReportViewer } from '../../components/RunOutputReportViewer';
 import { RunPipelineFull } from '../../components/RunPipeline';
 import { TaskAcceptancePanel } from '../../components/TaskAcceptancePanel';
 import { TaskProgressPanel } from '../../components/TaskProgressPanel';
@@ -87,7 +86,6 @@ import DecisionDetailScreen from '../decision-workspace/DecisionWorkspaceScreen'
 import { GateReviewEntryCard } from '../gate-review/components/gate-review-panels';
 import { NativeWorkerLinks } from '../native-conversation/components/NativeWorkerLinks';
 import { SourceStatusSection } from '../sources/SourceStatusSection';
-import { ImageAnnotatorModal } from '../visual-review/components/ImageAnnotatorModal';
 import { CancelledRunSlotRelease } from '../workspace-shared/CancelledRunSlotRelease';
 import { useReviewPackageTab } from '../workspace-shared/review-package-tabs';
 import { ReviewPublication } from '../workspace-shared/ReviewPublication';
@@ -105,6 +103,7 @@ import {
 } from './components/run-detail-panels';
 import { RunCostCard } from './components/RunCostCard';
 import { RunDetailHeaderCard } from './components/RunDetailHeaderCard';
+import { RunDetailModals } from './components/RunDetailModals';
 import { RunDetailSkeleton } from './components/RunDetailSkeleton';
 import { RunPosturePanel } from './components/RunPosturePanel';
 import { RunResultsCard } from './components/RunResultsCard';
@@ -1360,8 +1359,8 @@ export default function RunDetailScreen() {
           style={styles.surfaceEndMarker}
         />
       </Animated.ScrollView>
-      <RunOutputReportViewer
-        report={outputReport}
+      <RunDetailModals
+        outputReport={outputReport}
         evidenceModel={evidenceModel}
         judgmentRows={evidenceModel.judgmentRows(client?.authenticatedPrincipal ?? null)}
         onRecordVisualReview={
@@ -1373,8 +1372,8 @@ export default function RunDetailScreen() {
         }
         onOpenEvidence={openAcceptanceEvidence}
         onOpenArtifact={(path) => openRunEvidenceArtifact(path, DECISION_EVIDENCE_RECIPE_RUN_PARAM)}
+        annotatorModalProps={liveCaptureAnnotator.modalProps}
       />
-      <ImageAnnotatorModal {...liveCaptureAnnotator.modalProps} />
     </View>
   );
 }

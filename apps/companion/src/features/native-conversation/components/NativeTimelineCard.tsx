@@ -396,7 +396,7 @@ function NativeToolTailBox({ text, live }: { text: string; live: boolean }) {
 
 /** A tool's raw input and output, with a copy of the same JSON. */
 function NativeToolRaw({ id, tool }: { id: string; tool?: NativeSessionTool }) {
-  const json = JSON.stringify(tool, null, 2);
+  const json = useMemo(() => JSON.stringify(tool, null, 2), [tool]);
   return (
     <>
       <ScrollView nestedScrollEnabled style={styles.detail}>

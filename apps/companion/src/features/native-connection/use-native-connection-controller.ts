@@ -1,5 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 
 import { hasAuthErrorCode } from '@farmslot/protocol';
 
@@ -11,10 +12,27 @@ import { useConnectionStore } from '../../store/connection';
 import { useGatewayPairingController } from '../settings/use-gateway-pairing-controller';
 import type { ProfileConnectionTestState } from '../settings/use-gateway-profile-controller';
 
+type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
+
+const selectNativeConnection = (s: ConnectionState) => ({
+  gatewayUrl: s.gatewayUrl,
+  client: s.client,
+  initializing: s.initializing,
+  profiles: s.profiles,
+  activeProfileId: s.activeProfileId,
+  status: s.status,
+  principalId: s.principalId,
+  workspaceAccess: s.workspaceAccess,
+  lastProbeError: s.lastProbeError,
+  setActiveProfile: s.setActiveProfile,
+  retryConnection: s.retryConnection,
+  saveProfile: s.saveProfile,
+});
+
 /** `pairingLink` is a pairing QR payload from a pair link; once the connection store is ready it asks, then pairs. */
 export function useNativeConnectionController(options: { pairingLink?: string } = {}) {
   const { pairingLink } = options;
-  const connection = useConnectionStore();
+  const connection = useConnectionStore(useShallow(selectNativeConnection));
   const router = useRouter();
   const [name, setName] = useState('My gateway');
   const [url, setUrlState] = useState(connection.gatewayUrl);

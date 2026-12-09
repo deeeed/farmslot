@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
 
-import type { NativeFollowProof } from '../../farmslot/run-collections-proof';
 import { nativeConversationWritable } from '../../lib/native-conversation';
 import { nativeConversationStorageKey } from '../../lib/native-conversation-storage';
 import { getResourceCache } from '../../lib/resource-cache';
@@ -91,43 +90,6 @@ function useConversationScope(
   return { creation, node, storageKey, refs };
 }
 
-function assembleControllerActions(input: {
-  streaming: ReturnType<typeof useNativeConversationStreaming>;
-  drafts: ReturnType<typeof useNativeConversationDrafts>;
-  attachments: ReturnType<typeof useNativeConversationAttachments>;
-  actions: ReturnType<typeof useNativeConversationActions>;
-  cards: ReturnType<typeof useNativeConversationCards>;
-  refs: ConversationSharedRefs;
-  reportFollow: (follow: NativeFollowProof) => void;
-}) {
-  const { streaming, drafts, attachments, actions, cards, refs, reportFollow } = input;
-  return {
-    creation: actions.creationActions,
-    resume: actions.resumeActions,
-    readSaved: streaming.readSaved,
-    dismissSaved: streaming.dismissSaved,
-    refresh: () => refs.refreshRef.current(),
-    retryRun: streaming.retryRun,
-    send: actions.send,
-    sendText: actions.sendText,
-    submitCard: cards.submitCard,
-    dismissCard: cards.dismissCard,
-    addAttachment: attachments.addAttachment,
-    removeAttachment: attachments.removeAttachment,
-    retryAttachment: attachments.retryAttachment,
-    retry: actions.retry,
-    edit: actions.edit,
-    cancelQueued: actions.cancelQueued,
-    editQueued: actions.editQueued,
-    steerAllQueued: actions.steerAllQueued,
-    respond: actions.respond,
-    reportFollow,
-    setDraft: drafts.setDraftAction,
-    saveDraft: drafts.saveDraftAction,
-    stop: actions.stop,
-  };
-}
-
 function useConversationOrchestration(
   params: NativeConversationParams,
   conn: ConversationConnectionContext,
@@ -191,6 +153,66 @@ function useConversationOrchestration(
     writable,
     attachments,
   };
+}
+
+function useStableControllerActions(inputs: {
+  streaming: ReturnType<typeof useNativeConversationStreaming>;
+  drafts: ReturnType<typeof useNativeConversationDrafts>;
+  attachments: ReturnType<typeof useNativeConversationAttachments>;
+  actions: ReturnType<typeof useNativeConversationActions>;
+  cards: ReturnType<typeof useNativeConversationCards>;
+  refs: ConversationSharedRefs;
+  reportFollow: ReturnType<typeof useDevProofObserver>;
+  needsSubActions: boolean;
+}) {
+  const ref = useRef(inputs);
+  ref.current = inputs;
+  const { needsSubActions, actions } = inputs;
+  return useMemo(
+    () => ({
+      creation: ref.current.actions.creationActions,
+      resume: ref.current.actions.resumeActions,
+      readSaved: (...args: Parameters<typeof inputs.streaming.readSaved>) =>
+        ref.current.streaming.readSaved(...args),
+      dismissSaved: () => ref.current.streaming.dismissSaved(),
+      refresh: () => ref.current.refs.refreshRef.current(),
+      retryRun: () => ref.current.streaming.retryRun(),
+      send: (...args: Parameters<typeof inputs.actions.send>) => ref.current.actions.send(...args),
+      sendText: (...args: Parameters<typeof inputs.actions.sendText>) =>
+        ref.current.actions.sendText(...args),
+      submitCard: (...args: Parameters<typeof inputs.cards.submitCard>) =>
+        ref.current.cards.submitCard(...args),
+      dismissCard: (...args: Parameters<typeof inputs.cards.dismissCard>) =>
+        ref.current.cards.dismissCard(...args),
+      addAttachment: (...args: Parameters<typeof inputs.attachments.addAttachment>) =>
+        ref.current.attachments.addAttachment(...args),
+      removeAttachment: (...args: Parameters<typeof inputs.attachments.removeAttachment>) =>
+        ref.current.attachments.removeAttachment(...args),
+      retryAttachment: (...args: Parameters<typeof inputs.attachments.retryAttachment>) =>
+        ref.current.attachments.retryAttachment(...args),
+      retry: () => ref.current.actions.retry(),
+      edit: () => ref.current.actions.edit(),
+      cancelQueued: (...args: Parameters<typeof inputs.actions.cancelQueued>) =>
+        ref.current.actions.cancelQueued(...args),
+      editQueued: (...args: Parameters<typeof inputs.actions.editQueued>) =>
+        ref.current.actions.editQueued(...args),
+      steerAllQueued: (...args: Parameters<typeof inputs.actions.steerAllQueued>) =>
+        ref.current.actions.steerAllQueued(...args),
+      respond: (...args: Parameters<typeof inputs.actions.respond>) =>
+        ref.current.actions.respond(...args),
+      reportFollow: (...args: Parameters<typeof inputs.reportFollow>) =>
+        ref.current.reportFollow(...args),
+      setDraft: (...args: Parameters<typeof inputs.drafts.setDraftAction>) =>
+        ref.current.drafts.setDraftAction(...args),
+      saveDraft: () => ref.current.drafts.saveDraftAction(),
+      stop: () => ref.current.actions.stop(),
+    }),
+    // Only recreate when launcher/resume sub-action objects are actively mounted.
+    [
+      needsSubActions ? actions.creationActions : null,
+      needsSubActions ? actions.resumeActions : null,
+    ],
+  );
 }
 
 export function useNativeConversationController(params: NativeConversationParams) {
@@ -292,16 +314,18 @@ export function useNativeConversationController(params: NativeConversationParams
     writable,
     composerStatus,
   });
+  const controllerActions = useStableControllerActions({
+    streaming,
+    drafts,
+    attachments,
+    actions,
+    cards,
+    refs,
+    reportFollow,
+    needsSubActions: !params.sessionId || resume.viewModel.available,
+  });
   return {
     viewModel,
-    actions: assembleControllerActions({
-      streaming,
-      drafts,
-      attachments,
-      actions,
-      cards,
-      refs,
-      reportFollow,
-    }),
+    actions: controllerActions,
   };
 }

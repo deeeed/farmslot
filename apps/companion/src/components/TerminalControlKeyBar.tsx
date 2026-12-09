@@ -30,7 +30,7 @@ export type TerminalControlKeyBarProps = {
 
 type RenderKey = (control: TerminalControlKey, testID?: string) => React.ReactNode;
 
-export function TerminalControlKeyBar({
+export const TerminalControlKeyBar = React.memo(function TerminalControlKeyBar({
   activeLabel = null,
   disabled = false,
   label = 'Terminal keys · arrows / Tab / Esc / ^C / ^D',
@@ -81,7 +81,7 @@ export function TerminalControlKeyBar({
       {runnerPane !== undefined ? <RunnerKeyRows pane={runnerPane} renderKey={renderKey} /> : null}
     </View>
   );
-}
+});
 
 function RunnerKeyRows({
   pane,
@@ -124,9 +124,10 @@ function RunnerKeyRows({
           {row.keys.map((control, index) => renderKey(control, `terminal-${row.id}-key-${index}`))}
         </View>
       ))}
-      {paneKey ? (
+      {/* Mounted only while open, so terminal mounts pay zero modal cost when closed. */}
+      {paneKey && openModal === 'profile' ? (
         <RunnerKeyProfilePicker
-          visible={openModal === 'profile'}
+          visible
           resolved={resolved}
           onClose={() => setOpenModal(null)}
           onSelect={(runnerId) => {

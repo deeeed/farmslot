@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { memo, useCallback } from 'react';
 import {
   type GestureResponderEvent,
   Pressable,
@@ -21,7 +21,7 @@ export interface ScalePressableProps extends Omit<PressableProps, 'style'> {
   haptic?: 'selection' | 'light' | 'none';
 }
 
-export function ScalePressable({
+export const ScalePressable = memo(function ScalePressable({
   style,
   scaleTo = 0.975,
   haptic = 'none',
@@ -79,4 +79,4 @@ export function ScalePressable({
       {children}
     </AnimatedPressable>
   );
-}
+});

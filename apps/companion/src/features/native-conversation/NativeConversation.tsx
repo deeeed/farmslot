@@ -9,7 +9,6 @@ import {
   type InteractiveMediaItem,
   Methods,
   type QuickAskContext,
-  resolveCompanionCardTarget,
 } from '@farmslot/protocol';
 import { resourceQuery } from '@farmslot/protocol/client-cache';
 
@@ -44,69 +43,29 @@ import {
   resolveActiveLiveCaptureSlotId,
 } from './live-capture-sources-model';
 import { NativeConversationScreen } from './NativeConversationScreen';
+import { openCompanionCardTarget } from './open-companion-card-target';
 import {
   type NativeConversationParams,
   useNativeConversationController,
 } from './use-native-conversation-controller';
 
-function openCompanionCardTarget(
-  router: ReturnType<typeof useRouter>,
-  target: InteractiveCardTarget,
-): void {
-  const resolved = resolveCompanionCardTarget(target);
-  switch (target.view) {
-    case 'run':
-      if (target.tab === 'evidence') {
-        router.push({
-          pathname: '/workspace/run/[runId]/evidence',
-          params: { ...resolved.params, runId: target.runId },
-        });
-      } else if (target.tab === 'timeline') {
-        router.push({
-          pathname: '/workspace/run/[runId]/timeline',
-          params: { ...resolved.params, runId: target.runId },
-        });
-      } else if (target.tab === 'diff') {
-        router.push({
-          pathname: '/workspace/run/[runId]/diff',
-          params: { ...resolved.params, runId: target.runId },
-        });
-      } else {
-        router.push({ pathname: '/run/[id]', params: { ...resolved.params, id: target.runId } });
-      }
-      return;
-    case 'slot':
-      if (target.tab === 'terminal') {
-        router.push({ pathname: '/terminal/[slotId]', params: { slotId: target.slotId } });
-      } else if (target.tab === 'diff') {
-        router.push({
-          pathname: '/workspace/slot/[slotId]/diff',
-          params: { slotId: target.slotId },
-        });
-      } else {
-        router.push({ pathname: '/slot/[id]', params: { id: target.slotId } });
-      }
-      return;
-    case 'devices':
-      router.push('/(tabs)/fleet');
-      return;
-    case 'pr':
-      router.push({ pathname: '/(tabs)/prs', params: resolved.params });
-      return;
-    case 'backlog':
-      if (target.itemId) {
-        router.push({ pathname: '/backlog/[id]', params: { id: target.itemId } });
-      } else {
-        router.push('/(tabs)/backlog');
-      }
-      return;
-    case 'settings':
-      router.push('/(tabs)/settings');
-      return;
-  }
-}
-
 const copilotStatusQuery = resourceQuery<CopilotStatusResult>(Methods.COPILOT_STATUS, {});
+
+function buildNativeStackOptions(runId: string | undefined, router: ReturnType<typeof useRouter>) {
+  return {
+    title: 'Conversation',
+    headerBackTitle: runId ? 'Run' : 'Back',
+    headerRight: () => (
+      <Pressable
+        testID="companion-native-connection"
+        accessibilityRole="button"
+        onPress={() => router.push('/connection')}
+      >
+        <Text style={{ color: '#fff' }}>Connection</Text>
+      </Pressable>
+    ),
+  };
+}
 
 export interface NativeQuickSendRequest {
   text: string;
@@ -445,25 +404,24 @@ export function NativeConversation({
         : undefined,
     [canToggleWatch, resolvedRunId, resolvedSlotId, selected, toggleNativeWatch],
   );
+  const stackScreenOptions = useMemo(
+    () => buildNativeStackOptions(params.runId, router),
+    [params.runId, router],
+  );
+  const handleSelectSession = useCallback(
+    (session: Parameters<typeof resolveNativePickerSessionRoute>[0]) =>
+      router.push(
+        resolveNativePickerSessionRoute(session, {
+          copilot: copilotRuntime,
+          draft: params.draft,
+        }),
+      ),
+    [copilotRuntime, params.draft, router],
+  );
+  const handleCloseMedia = useCallback(() => setOpenedMediaItem(null), []);
   return (
     <>
-      {!embedded ? (
-        <Stack.Screen
-          options={{
-            title: 'Conversation',
-            headerBackTitle: params.runId ? 'Run' : 'Back',
-            headerRight: () => (
-              <Pressable
-                testID="companion-native-connection"
-                accessibilityRole="button"
-                onPress={() => router.push('/connection')}
-              >
-                <Text style={{ color: '#fff' }}>Connection</Text>
-              </Pressable>
-            ),
-          }}
-        />
-      ) : null}
+      {!embedded ? <Stack.Screen options={stackScreenOptions} /> : null}
       {/* Its heading says "Offline", so its read-status slots need not. */}
       <OfflineShown.Provider value={true}>
         <NativeConversationScreen
@@ -481,14 +439,7 @@ export function NativeConversation({
           copilotNativeSession={copilotRuntime?.nativeSession}
           copilotIdentityPending={copilotIdentityPending}
           onOpenCopilot={handleOpenCopilot}
-          onSelect={(session) =>
-            router.push(
-              resolveNativePickerSessionRoute(session, {
-                copilot: copilotRuntime,
-                draft: params.draft,
-              }),
-            )
-          }
+          onSelect={handleSelectSession}
           onNavigateCard={handleNavigateCard}
           onOpenMediaItem={handleOpenMediaItem}
           gatewayUrl={gatewayUrl}
@@ -504,27 +455,25 @@ export function NativeConversation({
           watched={sessionWatched}
           onToggleWatch={handleToggleWatch}
         />
-        <MediaViewer
-          visible={Boolean(openedMediaItem && openedMediaUri)}
-          uri={openedMediaUri}
-          items={
-            openedMediaItem && openedMediaUri
-              ? [
-                  {
-                    uri: openedMediaUri,
-                    title: openedMediaItem.label,
-                    detail: openedMediaItem.caption,
-                    mediaType: openedMediaItem.kind,
-                    authHeaders: artifactAuthHeaders,
-                    path: openedMediaItem.artifactPath,
-                    sha256: openedMediaItem.sha256,
-                  },
-                ]
-              : undefined
-          }
-          authHeaders={artifactAuthHeaders}
-          onClose={() => setOpenedMediaItem(null)}
-        />
+        {openedMediaItem && openedMediaUri ? (
+          <MediaViewer
+            visible
+            uri={openedMediaUri}
+            items={[
+              {
+                uri: openedMediaUri,
+                title: openedMediaItem.label,
+                detail: openedMediaItem.caption,
+                mediaType: openedMediaItem.kind,
+                authHeaders: artifactAuthHeaders,
+                path: openedMediaItem.artifactPath,
+                sha256: openedMediaItem.sha256,
+              },
+            ]}
+            authHeaders={artifactAuthHeaders}
+            onClose={handleCloseMedia}
+          />
+        ) : null}
       </OfflineShown.Provider>
     </>
   );

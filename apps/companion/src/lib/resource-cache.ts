@@ -46,6 +46,7 @@ const notify = () => {
 };
 const owner = new ResourceCacheOwner({
   contentBudgetBytes: 500 * 1024 * 1024,
+  runListRowView: 'summary',
   identities(gatewayUrl, profileId) {
     const key = resourceIdentityStorageKey(gatewayUrl, profileId);
     return {

@@ -65,6 +65,33 @@ function useRetainedLivenessSummary(
   }, [events, lastEventAt]);
 }
 
+function useRetainedSessionAnalytics(
+  session: ScreenController['viewModel']['session'],
+  events: ScreenController['viewModel']['events'],
+  cumulative: Parameters<typeof deriveNativeSessionAnalytics>[0]['cumulative'],
+): NativeSessionAnalytics | null {
+  const retainedRef = useRef<NativeSessionAnalytics | null>(null);
+  return useMemo(() => {
+    const next = session ? deriveNativeSessionAnalytics({ session, events, cumulative }) : null;
+    const prev = retainedRef.current;
+    if (
+      prev &&
+      next &&
+      prev.hasData === next.hasData &&
+      prev.totalTokens === next.totalTokens &&
+      prev.costUsd === next.costUsd &&
+      prev.compactionCount === next.compactionCount &&
+      prev.subagentCount === next.subagentCount &&
+      prev.lastTokensPerSecond === next.lastTokensPerSecond &&
+      prev.compactSummaryLine === next.compactSummaryLine
+    ) {
+      return prev;
+    }
+    retainedRef.current = next;
+    return next;
+  }, [session, events, cumulative]);
+}
+
 /**
  * Owns conversation-level sheet toggles (artifacts, context meter), retained context
  * fill metrics, slash-command notice feedback, and read-observation summaries.
@@ -119,17 +146,7 @@ export function useConversationScreenMeta(params: {
   const historyData = vm.historyObservation.data;
   const cumulativeAnalytics =
     vm.session && historyData?.session.id === vm.session.id ? historyData.analytics : undefined;
-  const sessionAnalytics = useMemo(
-    () =>
-      vm.session
-        ? deriveNativeSessionAnalytics({
-            session: vm.session,
-            events: vm.events,
-            cumulative: cumulativeAnalytics,
-          })
-        : null,
-    [vm.session, vm.events, cumulativeAnalytics],
-  );
+  const sessionAnalytics = useRetainedSessionAnalytics(vm.session, vm.events, cumulativeAnalytics);
 
   const livenessSummary = useRetainedLivenessSummary(
     vm.events,

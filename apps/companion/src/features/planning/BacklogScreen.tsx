@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { ActivityIndicator, type FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -38,6 +38,32 @@ export default function BacklogScreen({
     triggerSelectionHaptic();
     scrollToTop();
   }, [scrollToTop]);
+
+  const listContentStyle = useMemo(
+    () => [styles.list, { paddingBottom: state.bottomPadding }],
+    [state.bottomPadding],
+  );
+  const renderBacklogItem = useCallback(
+    ({ item }: { item: BacklogItem }) => (
+      <BacklogRow
+        item={item}
+        busy={state.busyItemId === item.id}
+        ready={state.ready}
+        onOpenItem={actions.openItem}
+        onMarkReadyItem={actions.markReady}
+        onEnqueueItem={actions.enqueue}
+        onOpenRunItem={actions.openRun}
+      />
+    ),
+    [
+      actions.enqueue,
+      actions.markReady,
+      actions.openItem,
+      actions.openRun,
+      state.busyItemId,
+      state.ready,
+    ],
+  );
 
   return (
     <View style={styles.container} testID="companion-screen-backlog">
@@ -83,12 +109,12 @@ export default function BacklogScreen({
       <Animated.FlatList
         ref={listRef}
         data={state.visibleItems}
-        keyExtractor={(item) => item.id}
+        keyExtractor={backlogItemKey}
         onScroll={scrollHandler}
         onContentSizeChange={onContentSizeChange}
         onLayout={onLayout}
         scrollEventThrottle={16}
-        contentContainerStyle={[styles.list, { paddingBottom: state.bottomPadding }]}
+        contentContainerStyle={listContentStyle}
         ListEmptyComponent={
           state.loading ? (
             <ActivityIndicator color={colors.accent} />
@@ -96,17 +122,7 @@ export default function BacklogScreen({
             <Text style={styles.empty}>No active backlog items in this project scope.</Text>
           )
         }
-        renderItem={({ item }) => (
-          <BacklogRow
-            item={item}
-            busy={state.busyItemId === item.id}
-            onOpen={() => actions.openItem(item.id)}
-            onMarkReady={() => void actions.markReady(item)}
-            onEnqueue={() => actions.enqueue(item)}
-            ready={state.ready}
-            onOpenRun={item.runId ? () => actions.openRun(item) : undefined}
-          />
-        )}
+        renderItem={renderBacklogItem}
       />
       <ScrollJumpControls
         scrollY={scrollY}
@@ -120,23 +136,31 @@ export default function BacklogScreen({
   );
 }
 
-function BacklogRow({
+function backlogItemKey(item: BacklogItem): string {
+  return item.id;
+}
+
+const BacklogRow = React.memo(function BacklogRow({
   item,
   busy,
   ready,
-  onMarkReady,
-  onEnqueue,
-  onOpenRun,
-  onOpen,
+  onMarkReadyItem,
+  onEnqueueItem,
+  onOpenRunItem,
+  onOpenItem,
 }: {
   item: BacklogItem;
   busy: boolean;
   ready: boolean;
-  onMarkReady: () => void;
-  onEnqueue: () => void;
-  onOpenRun?: () => void;
-  onOpen: () => void;
+  onMarkReadyItem: (item: BacklogItem) => void | Promise<void>;
+  onEnqueueItem: (item: BacklogItem) => void;
+  onOpenRunItem: (item: BacklogItem) => void;
+  onOpenItem: (id: string) => void;
 }) {
+  const onOpen = useCallback(() => onOpenItem(item.id), [item.id, onOpenItem]);
+  const onMarkReady = useCallback(() => void onMarkReadyItem(item), [item, onMarkReadyItem]);
+  const onEnqueue = useCallback(() => onEnqueueItem(item), [item, onEnqueueItem]);
+  const onOpenRun = item.runId ? () => onOpenRunItem(item) : undefined;
   const action = item.status === 'candidate' ? 'ready' : item.status === 'ready' ? 'enqueue' : null;
   const graphManaged = Boolean(item.workGraphId);
   const readyTestId = `companion-backlog-${item.id}-ready`;
@@ -211,7 +235,7 @@ function BacklogRow({
       </View>
     </Pressable>
   );
-}
+});
 
 function statusColor(status: BacklogStatus): string {
   if (status === 'ready' || status === 'running') return colors.statusOk;

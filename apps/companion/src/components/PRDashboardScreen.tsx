@@ -1,16 +1,14 @@
 import type { FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   Methods,
   type PRListResult,
-  type PRRecommendation,
   type PRStatus,
   type RunCreateResult,
-  sourceObservationAge,
   type SourceSelection,
   viewChoiceField,
 } from '@farmslot/protocol';
@@ -46,6 +44,7 @@ import { useFilterStore } from '../store/filters';
 import { usePRStore } from '../store/prs';
 
 import { createAnimatedFlashList, useCollapsibleHeaderScroll } from './CollapsibleHeader';
+import { PRCard, type PRCardAction, PRFreshnessLabel, prNeedsAttention } from './PRCard';
 import { ResourceReadStatus } from './ResourceReadStatus';
 import { ScrollJumpControls } from './ScrollJumpControls';
 import { useViewChoice } from './view-state';
@@ -65,44 +64,6 @@ const PR_LIST_TIMEOUT_MS = 30_000;
 const EMPTY_PRS: PRStatus[] = [];
 const prListQuery = resourceQuery<PRListResult>(Methods.PR_LIST);
 const screenshotMode = process.env.EXPO_PUBLIC_STORE_SCREENSHOTS === '1';
-
-const RECOMMENDATION_LABELS: Record<PRRecommendation, string> = {
-  WORKING: 'Working',
-  NEEDS_ATTENTION: 'Needs attention',
-  IN_REVIEW: 'In review',
-  READY: 'Ready',
-  WAITING_FOR_MERGE: 'Waiting for merge',
-  MERGED: 'Merged',
-  CLOSED_WITHOUT_MERGE: 'Closed',
-};
-
-function recommendationColor(rec: PRRecommendation): string {
-  switch (rec) {
-    case 'NEEDS_ATTENTION':
-      return colors.statusFail;
-    case 'READY':
-    case 'MERGED':
-      return colors.statusOk;
-    case 'IN_REVIEW':
-    case 'WAITING_FOR_MERGE':
-      return colors.statusWarn;
-    case 'WORKING':
-      return colors.accent;
-    case 'CLOSED_WITHOUT_MERGE':
-      return colors.textMuted;
-    default:
-      return colors.textMuted;
-  }
-}
-
-function prNeedsAttention(pr: PRStatus): boolean {
-  return (
-    pr.recommendation === 'NEEDS_ATTENTION' ||
-    pr.mergeConflict ||
-    pr.anyFailed ||
-    pr.actionableBotComments.length > 0
-  );
-}
 
 function prMatchesFilter(pr: PRStatus, filter: PRFilter): boolean {
   switch (filter) {
@@ -146,184 +107,6 @@ async function openGithubPR(pr: PRStatus): Promise<void> {
   const supported = await Linking.canOpenURL(url);
   if (!supported) throw new Error(`Cannot open ${url}`);
   await Linking.openURL(url);
-}
-
-function PRCard({
-  pr,
-  dispatching,
-  onOpenGithub,
-  onOpenFamily,
-  onOpenLatestRun,
-  onOpenSlot,
-  onOpenArtifacts,
-  onOpenCompare,
-  onOpenRecipe,
-  onOpenDiff,
-  onOpenTerminal,
-  onDispatchComplete,
-}: {
-  pr: PRStatus;
-  dispatching: boolean;
-  onOpenGithub: () => void;
-  onOpenFamily: () => void;
-  onOpenLatestRun: () => void;
-  onOpenSlot: () => void;
-  onOpenArtifacts: () => void;
-  onOpenCompare: () => void;
-  onOpenRecipe: () => void;
-  onOpenDiff: () => void;
-  onOpenTerminal: () => void;
-  onDispatchComplete: () => void;
-}) {
-  const { passed, failed, pending, total } = pr.checkSummary;
-  const all = pr.allCheckSummary;
-  const recColor = recommendationColor(pr.recommendation);
-  const hasFamily = Boolean(pr.familyId);
-  const hasLatestRun = Boolean(pr.latestRunId);
-  const hasDiffTarget = hasLatestRun || Boolean(pr.slot);
-  const canComplete = pr.prState === 'OPEN' && pr.recommendation === 'NEEDS_ATTENTION';
-  const primaryIssue = primaryAttentionReason(pr);
-
-  return (
-    <View style={[styles.prCard, prNeedsAttention(pr) && styles.attentionCard]}>
-      <View style={styles.topRow}>
-        <Text style={styles.prNumber}>#{pr.pr}</Text>
-        <View style={[styles.recommendationBadge, { backgroundColor: recColor + '22' }]}>
-          <Text style={[styles.recommendationText, { color: recColor }]}>
-            {RECOMMENDATION_LABELS[pr.recommendation]}
-          </Text>
-        </View>
-        {pr.slot ? <Text style={styles.slotText}>{pr.slot}</Text> : null}
-      </View>
-
-      <Text style={styles.prTitle} numberOfLines={2}>
-        {pr.title}
-      </Text>
-      {pr.summary ? (
-        <Text style={baseStyles.textMuted} numberOfLines={2}>
-          {pr.summary}
-        </Text>
-      ) : null}
-      {primaryIssue ? <Text style={styles.issueText}>{primaryIssue}</Text> : null}
-
-      <View style={styles.ciBar}>
-        {passed > 0 ? (
-          <View style={[styles.ciSegment, { flex: passed, backgroundColor: colors.statusOk }]} />
-        ) : null}
-        {failed > 0 ? (
-          <View style={[styles.ciSegment, { flex: failed, backgroundColor: colors.statusFail }]} />
-        ) : null}
-        {pending > 0 ? (
-          <View style={[styles.ciSegment, { flex: pending, backgroundColor: colors.statusWarn }]} />
-        ) : null}
-        {total === 0 ? (
-          <View style={[styles.ciSegment, { flex: 1, backgroundColor: colors.textMuted }]} />
-        ) : null}
-      </View>
-
-      <View style={styles.metaRow}>
-        <Text style={baseStyles.textMuted}>
-          CI {passed}/{total} pass · {failed} fail · {pending} pending
-        </Text>
-        <Text
-          style={[
-            baseStyles.textMuted,
-            { color: pr.mergeConflict ? colors.statusFail : colors.statusOk },
-          ]}
-        >
-          {pr.mergeConflict ? 'Conflicts' : pr.merged ? 'Merged' : pr.prState}
-        </Text>
-      </View>
-      {all && all.total !== total ? (
-        <Text style={baseStyles.textMuted} numberOfLines={1}>
-          GitHub total: {all.passed} pass · {all.failed} fail · {all.pending} pending ·{' '}
-          {all.skipped} skipped
-        </Text>
-      ) : null}
-      {pr.ownedFamily ? (
-        <Text style={baseStyles.textMuted} numberOfLines={1}>
-          Family: {pr.workflowState ?? 'unknown'} · {pr.familyRunCount ?? 0} runs ·{' '}
-          {pr.mergeState?.replace(/_/g, ' ') ?? 'merge unknown'}
-        </Text>
-      ) : null}
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.actions}
-      >
-        {canComplete ? (
-          <PRAction
-            label={dispatching ? 'Starting…' : 'Complete'}
-            value="pr-complete"
-            primary
-            disabled={dispatching}
-            onPress={onDispatchComplete}
-          />
-        ) : null}
-        {hasFamily ? (
-          <PRAction label="Family" value={shortId(pr.familyId ?? '')} onPress={onOpenFamily} />
-        ) : null}
-        {hasLatestRun ? (
-          <PRAction
-            label="Run detail"
-            value={shortId(pr.latestRunId ?? '')}
-            onPress={onOpenLatestRun}
-          />
-        ) : null}
-        {pr.slot ? <PRAction label="Slot" value={pr.slot} onPress={onOpenSlot} /> : null}
-        {hasLatestRun ? (
-          <PRAction label="Evidence files" value="review" onPress={onOpenArtifacts} />
-        ) : null}
-        {hasLatestRun ? (
-          <PRAction label="Before→After" value="compare" onPress={onOpenCompare} />
-        ) : null}
-        {hasLatestRun ? (
-          <PRAction label="Recipe files" value="current" onPress={onOpenRecipe} />
-        ) : null}
-        {hasDiffTarget ? (
-          <PRAction
-            label="Diff view"
-            value={hasLatestRun ? (pr.slot ? 'run/workspace' : 'run') : 'workspace'}
-            onPress={onOpenDiff}
-          />
-        ) : null}
-        {pr.slot ? <PRAction label="Terminal" value="live" onPress={onOpenTerminal} /> : null}
-        <PRAction label="GitHub" value="open" onPress={onOpenGithub} />
-      </ScrollView>
-    </View>
-  );
-}
-
-function PRAction({
-  label,
-  value,
-  onPress,
-  primary,
-  disabled,
-}: {
-  label: string;
-  value: string;
-  onPress: () => void;
-  primary?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      style={[
-        styles.actionButton,
-        primary && styles.primaryAction,
-        disabled && styles.actionDisabled,
-      ]}
-      disabled={disabled}
-      onPress={onPress}
-    >
-      <Text style={[styles.actionText, primary && styles.primaryActionText]}>{label}</Text>
-      <Text style={styles.actionValue} numberOfLines={1}>
-        {value}
-      </Text>
-    </Pressable>
-  );
 }
 
 export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?: boolean }) {
@@ -379,18 +162,11 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
   const [refreshing, setRefreshing] = useState(false);
   const [commandError, setCommandError] = useState<string | null>(null);
   const checking = useRef<symbol | null>(null);
-  const [now, setNow] = useState(Date.now());
   useEffect(() => {
     checking.current = null;
     setRefreshing(false);
     setCommandError(null);
   }, [authorityEpoch]);
-  useEffect(() => {
-    if (!focused || !observation.data) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 15000);
-    return () => clearInterval(timer);
-  }, [focused, observation.data]);
   const [dispatchingKey, setDispatchingKey] = useState<string | null>(null);
   const [sourceSelections, setSourceSelections] = useState<SourceSelection[]>([]);
   const [sourceSelectionRefusal, setSourceSelectionRefusal] = useState<string | undefined>();
@@ -547,111 +323,357 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
     listRef.current?.scrollToEnd({ animated: true });
   }, []);
 
-  const header = (
-    <View style={styles.headerContent}>
-      <SourceStatusSection
-        context={{ actions: [], selections: sourceSelections }}
+  const handlePRCardAction = useCallback(
+    (action: PRCardAction, pr: PRStatus) => {
+      switch (action) {
+        case 'github':
+          void handleOpenGithub(pr);
+          return;
+        case 'dispatchComplete':
+          void handleDispatchComplete(pr);
+          return;
+        case 'family':
+          if (!pr.familyId) return;
+          router.push({
+            pathname: '/family/[familyId]',
+            params: {
+              familyId: pr.familyId,
+              project: pr.project,
+              ...familySectionRouteContextParams('focus', prWorkspaceRouteContext.decisionKind),
+              ...(pr.latestRunId ? { runId: pr.latestRunId } : {}),
+              section: 'focus',
+            },
+          });
+          return;
+        case 'latestRun':
+          if (!pr.latestRunId) return;
+          router.push({
+            pathname: '/workspace/run/[runId]/evidence',
+            params: {
+              runId: pr.latestRunId,
+              ...prWorkspaceRouteContext,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            },
+          });
+          return;
+        case 'slot':
+          if (!pr.slot) return;
+          router.push({
+            pathname: '/workspace/slot/[slotId]/slot',
+            params: {
+              slotId: pr.slot,
+              ...prWorkspaceRouteContext,
+              ...(pr.latestRunId ? { runId: pr.latestRunId } : {}),
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            },
+          });
+          return;
+        case 'artifacts':
+          if (!pr.latestRunId) return;
+          router.push({
+            pathname: '/workspace/run/[runId]/files',
+            params: {
+              runId: pr.latestRunId,
+              ...prWorkspaceRouteContext,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+              filter: artifactFilterParamForWorkspaceNav('review'),
+            },
+          });
+          return;
+        case 'compare':
+          if (!pr.latestRunId) return;
+          router.push({
+            pathname: '/workspace/run/[runId]/files',
+            params: {
+              runId: pr.latestRunId,
+              ...prWorkspaceRouteContext,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+              filter: artifactFilterParamForWorkspaceNav('compare'),
+            },
+          });
+          return;
+        case 'recipe':
+          if (!pr.latestRunId) return;
+          router.push({
+            pathname: '/workspace/run/[runId]/files',
+            params: {
+              runId: pr.latestRunId,
+              ...prWorkspaceRouteContext,
+              recipeRun: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
+              filter: artifactFilterParamForWorkspaceNav('recipe'),
+            },
+          });
+          return;
+        case 'diff':
+          if (!pr.latestRunId) {
+            if (!pr.slot) return;
+            router.push({
+              pathname: '/workspace/slot/[slotId]/diff',
+              params: { slotId: pr.slot, ...diffRouteContext },
+            });
+            return;
+          }
+          router.push({
+            pathname: '/workspace/run/[runId]/diff',
+            params: {
+              runId: pr.latestRunId,
+              ...diffRouteContext,
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            },
+          });
+          return;
+        case 'terminal':
+          if (!pr.slot) return;
+          router.push({
+            pathname: '/workspace/slot/[slotId]/terminal',
+            params: {
+              slotId: pr.slot,
+              ...prWorkspaceRouteContext,
+              details: '1',
+              ...(pr.latestRunId ? { runId: pr.latestRunId } : {}),
+              recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
+            },
+          });
+          return;
+      }
+    },
+    [diffRouteContext, handleDispatchComplete, handleOpenGithub, prWorkspaceRouteContext, router],
+  );
+
+  const renderPRRow = useCallback(
+    ({ item }: { item: PRDashboardRow }) =>
+      item.kind === 'group' ? (
+        <View style={styles.groupHeader}>
+          <Text style={styles.groupHeaderText}>{item.group.label}</Text>
+          <Text style={styles.groupHeaderCount}>{item.count}</Text>
+        </View>
+      ) : (
+        <PRCard
+          pr={item.pr}
+          dispatching={dispatchingKey === `${item.pr.repo}#${item.pr.pr}`}
+          onAction={handlePRCardAction}
+        />
+      ),
+    [dispatchingKey, handlePRCardAction],
+  );
+
+  const listContentContainerStyle = useMemo(
+    () => [styles.listContent, { paddingBottom: styles.listContent.paddingBottom + insets.bottom }],
+    [insets.bottom],
+  );
+
+  const header = useMemo(
+    () => (
+      <PRDashboardHeader
+        showStackTitle={showStackTitle}
+        sourceSelections={sourceSelections}
         onSelectionsChange={setSourceSelections}
         onSelectionStateChange={setSourceSelectionRefusal}
-      />
-      <View style={styles.titleRow}>
-        {showStackTitle ? (
-          <View />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Scroll Pull Requests to top"
-            onPress={scrollToTop}
-          >
-            <Text style={styles.screenTitle}>Pull Requests</Text>
-          </Pressable>
-        )}
-        <Pressable
-          style={[styles.actionButton, styles.headerRefreshButton]}
-          onPress={() => void checkGitHub()}
-          disabled={refreshing || status !== 'connected'}
-        >
-          <Text style={styles.actionText}>{refreshing ? 'Checking GitHub…' : 'Check GitHub'}</Text>
-        </Pressable>
-      </View>
-      {observation.data ? (
-        <Text style={styles.scopeText}>
-          Last GitHub observation:{' '}
-          {sourceObservationAge(observation.sourceObservation?.observedAt, now)}
-        </Text>
-      ) : null}
-      <ResourceReadStatus
+        scrollToTop={scrollToTop}
+        checkGitHub={checkGitHub}
+        refreshing={refreshing}
+        status={status}
         observation={observation}
-        label="PRs"
-        onRetry={() => void retryRead()}
-        retryDisabled={status !== 'connected'}
+        focused={focused}
+        retryRead={retryRead}
+        onOpenAutomation={() => router.push('/pr-automation')}
+        counts={counts}
+        scope={scope}
+        onShowAllOwned={() => {
+          setFilter('all');
+          clearGlobalFilters();
+        }}
+        onEditScope={() => router.push('/filters')}
+        focusedPRNumber={focusedPRNumber}
+        focusedPR={focusedPR}
+        focusHiddenByFilters={focusHiddenByFilters}
+        loading={loading}
+        filter={filter}
+        setFilter={setFilter}
+        sortMode={sortMode}
+        setSortMode={setSortMode}
+        commandError={commandError}
       />
-      <View style={styles.summaryRow}>
-        <Pressable
-          accessibilityRole="button"
-          testID="companion-pr-automation-open"
-          style={styles.actionButton}
-          onPress={() => router.push('/pr-automation')}
-        >
-          <Text style={styles.actionText}>Monitoring and review queue</Text>
-        </Pressable>
-        <SummaryPill label="Attention" value={counts.attention} color={colors.statusFail} />
-        <SummaryPill label="Active" value={counts.active} color={colors.accent} />
-        <SummaryPill label="Ready" value={counts.ready} color={colors.statusOk} />
-      </View>
-      <Text style={styles.scopeText} numberOfLines={2}>
-        {scope.summary}
+    ),
+    [
+      checkGitHub,
+      clearGlobalFilters,
+      commandError,
+      counts,
+      filter,
+      focusHiddenByFilters,
+      focused,
+      focusedPR,
+      focusedPRNumber,
+      loading,
+      observation,
+      refreshing,
+      retryRead,
+      router,
+      scope,
+      scrollToTop,
+      setFilter,
+      setSortMode,
+      showStackTitle,
+      sortMode,
+      sourceSelections,
+      status,
+    ],
+  );
+
+  return (
+    <View testID="companion-screen-prs" collapsable={false} style={baseStyles.container}>
+      {visibleRows.length === 0 && !loading ? (
+        <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
+          {header}
+          <Text style={baseStyles.textSecondary}>
+            {status !== 'connected'
+              ? 'Connect to gateway.'
+              : observation.error
+                ? 'Retry the failed PR read, or check GitHub explicitly.'
+                : 'No PRs match this filter.'}
+          </Text>
+        </View>
+      ) : (
+        <>
+          <AnimatedPRList
+            ref={listRef}
+            data={visibleRows}
+            keyExtractor={prDashboardRowKey}
+            onScroll={scrollHandler}
+            onContentSizeChange={onContentSizeChange}
+            onLayout={onLayout}
+            scrollEventThrottle={16}
+            ListHeaderComponent={header}
+            renderItem={renderPRRow}
+            contentContainerStyle={listContentContainerStyle}
+            ListFooterComponent={PR_LIST_FOOTER}
+          />
+          <ScrollJumpControls
+            scrollY={scrollY}
+            contentHeight={contentHeight}
+            viewportHeight={viewportHeight}
+            onScrollToTop={scrollToTop}
+            onScrollToBottom={scrollToBottom}
+            hasTabBar={!showStackTitle}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+function prDashboardRowKey(row: PRDashboardRow): string {
+  return row.kind === 'group' ? `group-${row.group.id}` : `${row.pr.repo}/${row.pr.pr}`;
+}
+
+function PRScopeBanner({
+  scope,
+  onShowAllOwned,
+  onEditScope,
+}: {
+  scope: { hiddenByScope: number; reviewOnly: number };
+  onShowAllOwned: () => void;
+  onEditScope: () => void;
+}) {
+  if (scope.hiddenByScope <= 0 && scope.reviewOnly <= 0) return null;
+  return (
+    <View style={styles.scopeCard}>
+      <Text style={styles.scopeTitle}>PR scope</Text>
+      <Text style={styles.scopeMeta} numberOfLines={3}>
+        {scope.hiddenByScope > 0
+          ? `${scope.hiddenByScope} owned PR${scope.hiddenByScope === 1 ? ' is' : 's are'} outside the active project/machine scope. `
+          : ''}
+        {scope.reviewOnly > 0
+          ? `${scope.reviewOnly} gateway PR${scope.reviewOnly === 1 ? ' is' : 's are'} review-only and hidden from the owned PR board.`
+          : ''}
       </Text>
-      {scope.hiddenByScope > 0 || scope.reviewOnly > 0 ? (
-        <View style={styles.scopeCard}>
-          <Text style={styles.scopeTitle}>PR scope</Text>
-          <Text style={styles.scopeMeta} numberOfLines={3}>
-            {scope.hiddenByScope > 0
-              ? `${scope.hiddenByScope} owned PR${scope.hiddenByScope === 1 ? ' is' : 's are'} outside the active project/machine scope. `
-              : ''}
-            {scope.reviewOnly > 0
-              ? `${scope.reviewOnly} gateway PR${scope.reviewOnly === 1 ? ' is' : 's are'} review-only and hidden from the owned PR board.`
-              : ''}
-          </Text>
-          {scope.hiddenByScope > 0 ? (
-            <View style={styles.scopeActions}>
-              <Pressable
-                style={[styles.actionButton, styles.scopeActionButton]}
-                onPress={() => {
-                  setFilter('all');
-                  clearGlobalFilters();
-                }}
-              >
-                <Text style={styles.actionText}>Show all owned</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.actionButton, styles.scopeActionButton]}
-                onPress={() => router.push('/filters')}
-              >
-                <Text style={styles.actionText}>Edit scope</Text>
-              </Pressable>
-            </View>
-          ) : null}
+      {scope.hiddenByScope > 0 ? (
+        <View style={styles.scopeActions}>
+          <Pressable
+            style={[styles.actionButton, styles.scopeActionButton]}
+            onPress={onShowAllOwned}
+          >
+            <Text style={styles.actionText}>Show all owned</Text>
+          </Pressable>
+          <Pressable style={[styles.actionButton, styles.scopeActionButton]} onPress={onEditScope}>
+            <Text style={styles.actionText}>Edit scope</Text>
+          </Pressable>
         </View>
       ) : null}
-      {focusedPRNumber ? (
-        <View style={styles.focusCard}>
-          <Text style={styles.focusTitle}>
-            {focusedPR
-              ? `Focused PR ${focusedPR.repo}#${focusedPR.pr}`
-              : `Focused PR #${focusedPRNumber}`}
-          </Text>
-          <Text style={styles.focusMeta} numberOfLines={2}>
-            {focusedPR
-              ? focusHiddenByFilters
-                ? 'Shown above current project/machine filters because you opened it from a workspace.'
-                : 'Opened from a run, slot, family, artifact, diff, or review workspace.'
-              : loading
-                ? 'Loading gateway PR cache…'
-                : 'Not found in the current gateway PR observation. Check GitHub if this PR was just created.'}
-          </Text>
-        </View>
-      ) : null}
+    </View>
+  );
+}
+
+function PRFocusBanner({
+  focusedPRNumber,
+  focusedPR,
+  focusHiddenByFilters,
+  loading,
+}: {
+  focusedPRNumber: number | null;
+  focusedPR: PRStatus | null;
+  focusHiddenByFilters: boolean;
+  loading: boolean;
+}) {
+  if (!focusedPRNumber) return null;
+  return (
+    <View style={styles.focusCard}>
+      <Text style={styles.focusTitle}>
+        {focusedPR
+          ? `Focused PR ${focusedPR.repo}#${focusedPR.pr}`
+          : `Focused PR #${focusedPRNumber}`}
+      </Text>
+      <Text style={styles.focusMeta} numberOfLines={2}>
+        {focusedPR
+          ? focusHiddenByFilters
+            ? 'Shown above current project/machine filters because you opened it from a workspace.'
+            : 'Opened from a run, slot, family, artifact, diff, or review workspace.'
+          : loading
+            ? 'Loading gateway PR cache…'
+            : 'Not found in the current gateway PR observation. Check GitHub if this PR was just created.'}
+      </Text>
+    </View>
+  );
+}
+
+interface PRDashboardHeaderProps {
+  showStackTitle: boolean;
+  sourceSelections: SourceSelection[];
+  onSelectionsChange: (selections: SourceSelection[]) => void;
+  onSelectionStateChange: (refusal: string | undefined) => void;
+  scrollToTop: () => void;
+  checkGitHub: () => Promise<void>;
+  refreshing: boolean;
+  status: string;
+  observation: ResourceQueryState<PRListResult>;
+  focused: boolean;
+  retryRead: () => unknown;
+  onOpenAutomation: () => void;
+  counts: Record<PRFilter, number>;
+  scope: { summary: string; hiddenByScope: number; reviewOnly: number };
+  onShowAllOwned: () => void;
+  onEditScope: () => void;
+  focusedPRNumber: number | null;
+  focusedPR: PRStatus | null;
+  focusHiddenByFilters: boolean;
+  loading: boolean;
+  filter: PRFilter;
+  setFilter: (next: PRFilter) => void;
+  sortMode: PRDashboardSortMode;
+  setSortMode: (next: PRDashboardSortMode) => void;
+  commandError: string | null;
+}
+
+function PRFilterSortControls({
+  filter,
+  setFilter,
+  counts,
+  sortMode,
+  setSortMode,
+}: Pick<PRDashboardHeaderProps, 'filter' | 'setFilter' | 'counts' | 'sortMode' | 'setSortMode'>) {
+  return (
+    <>
       <View style={styles.filterRow}>
         {FILTERS.map((item) => {
           const active = filter === item.id;
@@ -687,202 +709,89 @@ export function PRDashboardScreen({ showStackTitle = false }: { showStackTitle?:
           </Text>
         </Pressable>
       </View>
-      {commandError ? <Text style={styles.errorText}>{commandError}</Text> : null}
-    </View>
+    </>
   );
+}
 
+function PRDashboardHeader(props: PRDashboardHeaderProps) {
   return (
-    <View testID="companion-screen-prs" collapsable={false} style={baseStyles.container}>
-      {visibleRows.length === 0 && !loading ? (
-        <View style={[styles.emptyContainer, { paddingBottom: insets.bottom }]}>
-          {header}
-          <Text style={baseStyles.textSecondary}>
-            {status !== 'connected'
-              ? 'Connect to gateway.'
-              : observation.error
-                ? 'Retry the failed PR read, or check GitHub explicitly.'
-                : 'No PRs match this filter.'}
+    <View style={styles.headerContent}>
+      <SourceStatusSection
+        context={{ actions: [], selections: props.sourceSelections }}
+        onSelectionsChange={props.onSelectionsChange}
+        onSelectionStateChange={props.onSelectionStateChange}
+      />
+      <View style={styles.titleRow}>
+        {props.showStackTitle ? (
+          <View />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Scroll Pull Requests to top"
+            onPress={props.scrollToTop}
+          >
+            <Text style={styles.screenTitle}>Pull Requests</Text>
+          </Pressable>
+        )}
+        <Pressable
+          style={[styles.actionButton, styles.headerRefreshButton]}
+          onPress={() => void props.checkGitHub()}
+          disabled={props.refreshing || props.status !== 'connected'}
+        >
+          <Text style={styles.actionText}>
+            {props.refreshing ? 'Checking GitHub…' : 'Check GitHub'}
           </Text>
-        </View>
-      ) : (
-        <>
-          <AnimatedPRList
-            ref={listRef}
-            data={visibleRows}
-            keyExtractor={prDashboardRowKey}
-            onScroll={scrollHandler}
-            onContentSizeChange={onContentSizeChange}
-            onLayout={onLayout}
-            scrollEventThrottle={16}
-            ListHeaderComponent={header}
-            renderItem={({ item }) =>
-              item.kind === 'group' ? (
-                <View style={styles.groupHeader}>
-                  <Text style={styles.groupHeaderText}>{item.group.label}</Text>
-                  <Text style={styles.groupHeaderCount}>{item.count}</Text>
-                </View>
-              ) : (
-                <PRCard
-                  pr={item.pr}
-                  dispatching={dispatchingKey === `${item.pr.repo}#${item.pr.pr}`}
-                  onOpenGithub={() => handleOpenGithub(item.pr)}
-                  onOpenFamily={() => {
-                    if (!item.pr.familyId) return;
-                    router.push({
-                      pathname: '/family/[familyId]',
-                      params: {
-                        familyId: item.pr.familyId,
-                        project: item.pr.project,
-                        ...familySectionRouteContextParams(
-                          'focus',
-                          prWorkspaceRouteContext.decisionKind,
-                        ),
-                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                        section: 'focus',
-                      },
-                    });
-                  }}
-                  onOpenLatestRun={() => {
-                    if (!item.pr.latestRunId) return;
-                    router.push({
-                      pathname: '/workspace/run/[runId]/evidence',
-                      params: {
-                        runId: item.pr.latestRunId,
-                        ...prWorkspaceRouteContext,
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      },
-                    });
-                  }}
-                  onOpenSlot={() => {
-                    if (!item.pr.slot) return;
-                    router.push({
-                      pathname: '/workspace/slot/[slotId]/slot',
-                      params: {
-                        slotId: item.pr.slot,
-                        ...prWorkspaceRouteContext,
-                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      },
-                    });
-                  }}
-                  onOpenArtifacts={() => {
-                    if (!item.pr.latestRunId) return;
-                    router.push({
-                      pathname: '/workspace/run/[runId]/files',
-                      params: {
-                        runId: item.pr.latestRunId,
-                        ...prWorkspaceRouteContext,
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                        filter: artifactFilterParamForWorkspaceNav('review'),
-                      },
-                    });
-                  }}
-                  onOpenCompare={() => {
-                    if (!item.pr.latestRunId) return;
-                    router.push({
-                      pathname: '/workspace/run/[runId]/files',
-                      params: {
-                        runId: item.pr.latestRunId,
-                        ...prWorkspaceRouteContext,
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                        filter: artifactFilterParamForWorkspaceNav('compare'),
-                      },
-                    });
-                  }}
-                  onOpenRecipe={() => {
-                    if (!item.pr.latestRunId) return;
-                    router.push({
-                      pathname: '/workspace/run/[runId]/files',
-                      params: {
-                        runId: item.pr.latestRunId,
-                        ...prWorkspaceRouteContext,
-                        recipeRun: CURRENT_ARTIFACTS_RECIPE_RUN_PARAM,
-                        filter: artifactFilterParamForWorkspaceNav('recipe'),
-                      },
-                    });
-                  }}
-                  onOpenDiff={() => {
-                    if (!item.pr.latestRunId) {
-                      if (!item.pr.slot) return;
-                      router.push({
-                        pathname: '/workspace/slot/[slotId]/diff',
-                        params: { slotId: item.pr.slot, ...diffRouteContext },
-                      });
-                      return;
-                    }
-                    router.push({
-                      pathname: '/workspace/run/[runId]/diff',
-                      params: {
-                        runId: item.pr.latestRunId,
-                        ...diffRouteContext,
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      },
-                    });
-                  }}
-                  onOpenTerminal={() => {
-                    if (!item.pr.slot) return;
-                    router.push({
-                      pathname: '/workspace/slot/[slotId]/terminal',
-                      params: {
-                        slotId: item.pr.slot,
-                        ...prWorkspaceRouteContext,
-                        details: '1',
-                        ...(item.pr.latestRunId ? { runId: item.pr.latestRunId } : {}),
-                        recipeRun: DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-                      },
-                    });
-                  }}
-                  onDispatchComplete={() => handleDispatchComplete(item.pr)}
-                />
-              )
-            }
-            contentContainerStyle={[
-              styles.listContent,
-              { paddingBottom: styles.listContent.paddingBottom + insets.bottom },
-            ]}
-            ListFooterComponent={
-              <View
-                testID="companion-screen-prs-end"
-                accessible
-                collapsable={false}
-                accessibilityLabel="End of Pull requests"
-                style={styles.captureEndMarker}
-              />
-            }
-          />
-          <ScrollJumpControls
-            scrollY={scrollY}
-            contentHeight={contentHeight}
-            viewportHeight={viewportHeight}
-            onScrollToTop={scrollToTop}
-            onScrollToBottom={scrollToBottom}
-            hasTabBar={!showStackTitle}
-          />
-        </>
-      )}
+        </Pressable>
+      </View>
+      {props.observation.data ? (
+        <PRFreshnessLabel
+          observedAt={props.observation.sourceObservation?.observedAt}
+          focused={props.focused}
+        />
+      ) : null}
+      <ResourceReadStatus
+        observation={props.observation}
+        label="PRs"
+        onRetry={() => void props.retryRead()}
+        retryDisabled={props.status !== 'connected'}
+      />
+      <View style={styles.summaryRow}>
+        <Pressable
+          accessibilityRole="button"
+          testID="companion-pr-automation-open"
+          style={styles.actionButton}
+          onPress={props.onOpenAutomation}
+        >
+          <Text style={styles.actionText}>Monitoring and review queue</Text>
+        </Pressable>
+        <SummaryPill label="Attention" value={props.counts.attention} color={colors.statusFail} />
+        <SummaryPill label="Active" value={props.counts.active} color={colors.accent} />
+        <SummaryPill label="Ready" value={props.counts.ready} color={colors.statusOk} />
+      </View>
+      <Text style={styles.scopeText} numberOfLines={2}>
+        {props.scope.summary}
+      </Text>
+      <PRScopeBanner
+        scope={props.scope}
+        onShowAllOwned={props.onShowAllOwned}
+        onEditScope={props.onEditScope}
+      />
+      <PRFocusBanner
+        focusedPRNumber={props.focusedPRNumber}
+        focusedPR={props.focusedPR}
+        focusHiddenByFilters={props.focusHiddenByFilters}
+        loading={props.loading}
+      />
+      <PRFilterSortControls
+        filter={props.filter}
+        setFilter={props.setFilter}
+        counts={props.counts}
+        sortMode={props.sortMode}
+        setSortMode={props.setSortMode}
+      />
+      {props.commandError ? <Text style={styles.errorText}>{props.commandError}</Text> : null}
     </View>
   );
-}
-
-function prDashboardRowKey(row: PRDashboardRow): string {
-  return row.kind === 'group' ? `group-${row.group.id}` : `${row.pr.repo}/${row.pr.pr}`;
-}
-
-function shortId(value: string): string {
-  if (!value) return '-';
-  if (value.length <= 10) return value;
-  return `${value.slice(0, 8)}…`;
-}
-
-function primaryAttentionReason(pr: PRStatus): string | null {
-  if (pr.mergeConflict) return 'Merge conflict requires operator attention.';
-  if (pr.actionableBotComments.length > 0) {
-    return `${pr.actionableBotComments.length} actionable bot comment${pr.actionableBotComments.length === 1 ? '' : 's'}.`;
-  }
-  if (pr.failedNames.length > 0) return `Failed: ${pr.failedNames.slice(0, 2).join(', ')}`;
-  if (pr.allFailedNames?.length) return `Failed: ${pr.allFailedNames.slice(0, 2).join(', ')}`;
-  if (pr.anyFailed) return 'One or more watched checks failed.';
-  return null;
 }
 
 function SummaryPill({ label, value, color }: { label: string; value: number; color: string }) {
@@ -1034,46 +943,6 @@ const styles = StyleSheet.create({
     fontSize: fonts.sizeXs,
     fontWeight: '900',
   },
-  prCard: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.bgCard,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    gap: spacing.md,
-    marginBottom: spacing.md,
-    padding: spacing.lg,
-  },
-  attentionCard: { borderColor: colors.statusFail + '66' },
-  topRow: { alignItems: 'center', flexDirection: 'row', gap: spacing.md },
-  prNumber: { color: colors.accent, fontSize: fonts.sizeMd, fontWeight: '900' },
-  recommendationBadge: {
-    borderRadius: 999,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-  },
-  recommendationText: {
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    textTransform: 'uppercase',
-  },
-  slotText: { color: colors.textMuted, flex: 1, fontSize: fonts.sizeXs, textAlign: 'right' },
-  prTitle: { color: colors.textPrimary, fontSize: fonts.sizeMd, fontWeight: '800' },
-  issueText: { color: colors.statusWarn, fontSize: fonts.sizeSm, fontWeight: '700' },
-  ciBar: {
-    backgroundColor: colors.bgInput,
-    borderRadius: 3,
-    flexDirection: 'row',
-    height: 6,
-    overflow: 'hidden',
-  },
-  ciSegment: { height: '100%' },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
-  actions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-    paddingRight: spacing.md,
-  },
   actionButton: {
     backgroundColor: colors.bgInput,
     borderColor: colors.bgInput,
@@ -1083,19 +952,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  primaryAction: {
-    backgroundColor: colors.accent + '22',
-    borderColor: colors.accent + '66',
-  },
-  actionDisabled: { opacity: 0.5 },
   actionText: { color: colors.textSecondary, fontSize: fonts.sizeXs, fontWeight: '900' },
-  actionValue: {
-    color: colors.textPrimary,
-    fontSize: fonts.sizeXs,
-    fontWeight: '900',
-    marginTop: 2,
-  },
-  primaryActionText: { color: colors.accent },
   headerRefreshButton: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -1103,3 +960,13 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
   },
 });
+
+const PR_LIST_FOOTER = (
+  <View
+    testID="companion-screen-prs-end"
+    accessible
+    collapsable={false}
+    accessibilityLabel="End of Pull requests"
+    style={styles.captureEndMarker}
+  />
+);

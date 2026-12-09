@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Alert } from 'react-native';
+import { useShallow } from 'zustand/react/shallow';
 
 import { ACCOUNT_SESSION_CONTROL, type PersonSessionAuth } from '@farmslot/protocol';
 import { accountSignOutConfirmation, confirmAccountSignOut } from '@farmslot/review-dispatch';
@@ -52,6 +53,19 @@ interface GatewayProfileControllerOptions {
 const PAIRING_CONNECT_TIMEOUT_MS = 3_500;
 const PAIRING_PING_TIMEOUT_MS = 3_500;
 
+type ConnectionState = ReturnType<typeof useConnectionStore.getState>;
+
+const selectGatewayProfileConnection = (s: ConnectionState) => ({
+  connect: s.connect,
+  resetSavedProfiles: s.resetSavedProfiles,
+  saveProfile: s.saveProfile,
+  setActiveProfile: s.setActiveProfile,
+  setGatewayUrl: s.setGatewayUrl,
+  signOut: s.signOut,
+  signedOut: s.signedOut,
+  personSession: s.personSession,
+});
+
 export function useGatewayProfileController(options: GatewayProfileControllerOptions) {
   const {
     connect,
@@ -62,7 +76,7 @@ export function useGatewayProfileController(options: GatewayProfileControllerOpt
     signOut,
     signedOut,
     personSession,
-  } = useConnectionStore();
+  } = useConnectionStore(useShallow(selectGatewayProfileConnection));
   const [signingOut, setSigningOut] = useState(false);
   const [manualUrlValidationInProgress, setManualUrlValidationInProgress] = useState(false);
   const [profileConnectionTests, setProfileConnectionTests] = useState<

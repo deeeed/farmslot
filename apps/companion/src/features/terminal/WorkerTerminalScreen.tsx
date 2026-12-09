@@ -1,12 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { type RecordingConfig, useAudioRecorder } from '@siteed/audio-studio';
-import {
-  ChatRecordWidget,
-  SPEECH_AMPLITUDE_RANGE,
-  waveformBarsFromAudioStudioDataPoints,
-  type WaveformPoint,
-} from '@siteed/audio-ui';
+import { ChatRecordWidget, SPEECH_AMPLITUDE_RANGE, type WaveformPoint } from '@siteed/audio-ui';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -64,11 +59,7 @@ import {
   type TerminalRemoteScrollEvent,
   type TerminalRemoteScrollQueue,
 } from '../../lib/terminal-scroll';
-import {
-  appendTerminalTailText,
-  terminalTailLinesFromText,
-  trimTrailingTerminalBlankLines,
-} from '../../lib/terminal-tail';
+import { terminalTailLinesFromText, trimTrailingTerminalBlankLines } from '../../lib/terminal-tail';
 import { terminalTextRequest } from '../../lib/terminal-text-request';
 import { colors, spacing } from '../../lib/theme';
 import { inventoryLacksPane } from '../../lib/tmux-workers';
@@ -113,12 +104,13 @@ import {
 import { TerminalQuickAsksBar } from './components/TerminalQuickAsksBar';
 import { WindowPickerModal, WorkerTmuxShortcutPanel } from './components/worker-terminal-panels';
 import { workerTerminalStyles as styles } from './styles/worker-terminal.styles';
+import { buildTerminalVoiceWaveform } from './terminal-voice-waveform';
+import { useTerminalTailLines } from './use-terminal-tail-lines';
 import { useWorkerTerminalInput } from './use-worker-terminal-input';
 
 const TERMINAL_DATA_EVENT = 'terminal.data';
 const TERMINAL_TAIL_MAX_CHARS = 20_000;
 const TERMINAL_WORKER_SNAPSHOT_LINES = 1000;
-const VOICE_LIVE_BARS_WINDOW = 56;
 const VOICE_RECORDING_CONFIG: RecordingConfig = {
   sampleRate: 16000,
   channels: 1,
@@ -142,8 +134,8 @@ function formatVoiceElapsed(ms: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
-function takeVoiceLiveWindow(points: WaveformPoint[]): WaveformPoint[] {
-  return points.slice(Math.max(0, points.length - VOICE_LIVE_BARS_WINDOW));
+function LazyWindowPickerModal(props: React.ComponentProps<typeof WindowPickerModal>) {
+  return props.visible ? <WindowPickerModal {...props} /> : null;
 }
 
 /** What a slot or run link reads back from the pane in development proofs. */
@@ -193,9 +185,7 @@ export function TerminalPane({
   const client = useConnectionStore((s) => s.client);
   const status = useConnectionStore((s) => s.status);
   const terminalRef = useRef<XtermTerminalViewHandle>(null);
-  const terminalTailTextRef = useRef('');
   const voiceRecorder = useAudioRecorder();
-  const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<VoiceCopilotStatus>('idle');
@@ -215,6 +205,16 @@ export function TerminalPane({
   const [showTmuxShortcuts, setShowTmuxShortcuts] = useViewToggle('tmux-shortcuts');
   const [terminalViewMode, setTerminalViewMode] = useViewChoice(
     viewChoiceField<TerminalViewMode>('terminalView', 'tmux', ['tmux', 'history']),
+  );
+  const {
+    lines,
+    tailTextRef: terminalTailTextRef,
+    appendChunk: appendTerminalTail,
+    resetLines: resetTerminalLines,
+  } = useTerminalTailLines(
+    terminalViewMode === 'history',
+    TERMINAL_TAIL_MAX_CHARS,
+    TERMINAL_WORKER_SNAPSHOT_LINES,
   );
   const [windowPickerOpen, setWindowPickerOpen] = useState(false);
   const [windowPickerPanes, setWindowPickerPanes] = useState<TmuxWorkerSummary[]>([]);
@@ -292,36 +292,10 @@ export function TerminalPane({
     isFormattingVoice;
   const onVoiceComposerLayout = useQuickActionComposerInset(showVoiceComposer);
   const voiceWidgetWidth = Math.max(1, voicePanelWidth - spacing.md * 2);
-  const voiceWaveform = useMemo<WaveformPoint[]>(() => {
-    const dataPoints = voiceRecorder.analysisData?.dataPoints ?? [];
-    return takeVoiceLiveWindow(
-      waveformBarsFromAudioStudioDataPoints(
-        dataPoints.map((point, index) => ({
-          id: typeof point.id === 'number' ? point.id : index,
-          amplitude: point.amplitude,
-          rms: point.rms,
-          dB: point.dB,
-          silent: point.silent,
-          startTime: point.startTime,
-          endTime: point.endTime,
-          startPosition: point.startPosition,
-          endPosition: point.endPosition,
-          samples: point.samples,
-        })),
-      ),
-    );
-  }, [voiceRecorder.analysisData?.dataPoints]);
-
-  const appendTerminalTail = useCallback((chunk: string) => {
-    terminalTailTextRef.current = appendTerminalTailText(
-      terminalTailTextRef.current,
-      chunk,
-      TERMINAL_TAIL_MAX_CHARS,
-    );
-    setLines(
-      terminalTailLinesFromText(terminalTailTextRef.current, TERMINAL_WORKER_SNAPSHOT_LINES),
-    );
-  }, []);
+  const voiceWaveform = useMemo<WaveformPoint[]>(
+    () => buildTerminalVoiceWaveform(voiceRecorder.analysisData?.dataPoints),
+    [voiceRecorder.analysisData?.dataPoints],
+  );
 
   // A request the dropped socket rejected belongs to the outage: quiet within the reconnect
   // grace, and the terminal's own status past it. Only a failure on a live socket shows here.
@@ -342,14 +316,13 @@ export function TerminalPane({
       );
       const visibleLines = trimTrailingTerminalBlankLines(result.lines);
       const text = visibleLines.join('\r\n');
-      setLines(visibleLines);
-      terminalTailTextRef.current = visibleLines.join('\n');
+      resetTerminalLines(visibleLines);
       terminalRef.current?.reset(text);
-      setError(null);
+      setError((prev) => (prev === null ? prev : null));
     } catch (err) {
       requestFailed(err);
     }
-  }, [client, requestFailed, status, worker]);
+  }, [client, requestFailed, resetTerminalLines, status, worker]);
 
   useEffect(() => {
     void loadSnapshot();
@@ -369,7 +342,7 @@ export function TerminalPane({
       if (!mounted || !matches(data)) return;
       terminalRef.current?.write(data.data);
       appendTerminalTail(data.data);
-      setError(null);
+      setError((prev) => (prev === null ? prev : null));
     });
     client
       .request(Methods.TERMINAL_WORKER_SUBSCRIBE, { worker }, 10_000)
@@ -523,6 +496,15 @@ export function TerminalPane({
   const openQuickAsksSettings = useCallback(() => {
     router.push({ pathname: '/(tabs)/settings', params: { sheet: 'quick-asks' } });
   }, [router]);
+  const handleControlKeyPress = useCallback(
+    (control: { data: string }) => sendKey(control.data),
+    [sendKey],
+  );
+  const handleToggleDirectInput = useCallback(
+    () => setTerminalDirectInput(!useTerminalPrefsStore.getState().terminalDirectInput),
+    [setTerminalDirectInput],
+  );
+  const handleCloseWindowPicker = useCallback(() => setWindowPickerOpen(false), []);
 
   const openWindowPicker = useCallback(async () => {
     if (!client || !worker) return;
@@ -1201,13 +1183,13 @@ export function TerminalPane({
             onOpenWindowPicker={() => void openWindowPicker()}
           />
         ) : null}
-        <WindowPickerModal
+        <LazyWindowPickerModal
           visible={windowPickerOpen}
           loading={windowPickerLoading}
           error={windowPickerError}
           panes={windowPickerPanes}
           currentWindow={worker?.window}
-          onClose={() => setWindowPickerOpen(false)}
+          onClose={handleCloseWindowPicker}
           onSelect={selectWindow}
         />
         <View style={styles.keyBar}>
@@ -1225,8 +1207,8 @@ export function TerminalPane({
             label={null}
             runnerPane={worker}
             directInput={terminalDirectInput}
-            onPress={(control) => sendKey(control.data)}
-            onToggleDirectInput={() => setTerminalDirectInput(!terminalDirectInput)}
+            onPress={handleControlKeyPress}
+            onToggleDirectInput={handleToggleDirectInput}
           />
         </View>
       </View>

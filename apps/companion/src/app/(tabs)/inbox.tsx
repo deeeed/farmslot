@@ -22,16 +22,10 @@ import { RunTitle } from '../../components/RunTitle';
 import { RunWorkspaceNav } from '../../components/RunWorkspaceNav';
 import { ScrollJumpControls } from '../../components/ScrollJumpControls';
 import { withViewState } from '../../components/view-state';
-import {
-  DECISION_EVIDENCE_RECIPE_RUN_PARAM,
-  groupVisualArtifactPairs,
-} from '../../lib/artifact-url';
-import { formatDiffStat, presentDecision } from '../../lib/decision-presentation';
-import { diffArtifactCandidate } from '../../lib/diff';
+import { DECISION_EVIDENCE_RECIPE_RUN_PARAM } from '../../lib/artifact-url';
+import { buildDecisionCardViewModel } from '../../lib/decision-card-model';
 import { filterDecisionsByQuery } from '../../lib/list-search-filter';
-import { decisionDisplayTitle } from '../../lib/run-display';
 import { baseStyles, colors, fonts, radii, spacing } from '../../lib/theme';
-import { decisionWorkspaceNavMeta } from '../../lib/workspace-nav-meta';
 import { decisionWorkspaceRouteParams } from '../../lib/workspace-navigation';
 import { useConnectionStore } from '../../store/connection';
 import { useDecisionStore } from '../../store/decisions';
@@ -42,35 +36,20 @@ const AnimatedInboxList = createAnimatedFlashList<PendingDecision>();
 
 const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: PendingDecision }) {
   const router = useRouter();
-  const presentation = presentDecision(decision);
-  const toneColor = TONE_COLORS[presentation.tone];
-  const diff = formatDiffStat(presentation.diffStat);
-  const workspaceTarget =
-    presentation.kind === 'retrospective'
-      ? 'retro'
-      : presentation.kind === 'ready'
-        ? 'ready'
-        : 'review';
-  const workspaceOpenLabel =
-    presentation.kind === 'result-decision'
-      ? 'Open decision'
-      : workspaceTarget === 'retro'
-        ? 'Open retrospective workspace'
-        : workspaceTarget === 'ready'
-          ? 'Open ready workspace'
-          : 'Open review workspace';
-  const diffArtifactPath = diffArtifactCandidate(presentation.artifactManifest)?.path ?? null;
-  const visualPairs = groupVisualArtifactPairs(
-    presentation.artifactManifest,
-    (artifact) => artifact.path,
-  ).pairs;
-  const displayTitle = decisionDisplayTitle(decision);
-  const decisionMeta = decisionWorkspaceNavMeta({
-    statusLabel: 'pending',
-    artifactCount: presentation.artifactManifest.length,
-    diffValue: diff,
-    visualPairCount: visualPairs.length,
-  });
+  const card = useMemo(() => buildDecisionCardViewModel(decision), [decision]);
+  const {
+    presentation,
+    toneColor,
+    diff,
+    workspaceTarget,
+    workspaceOpenLabel,
+    diffArtifactPath,
+    visualPairs,
+    displayTitle,
+    fullTitle,
+    createdTimeLabel,
+    decisionMeta,
+  } = card;
 
   const openReviewWorkspace = useCallback(() => {
     router.push({
@@ -98,12 +77,9 @@ const DecisionCard = React.memo(function DecisionCard({ decision }: { decision: 
             {presentation.kindLabel}
           </Text>
         </View>
-        <Text style={styles.timeText}>{new Date(decision.createdAt).toLocaleTimeString()}</Text>
+        <Text style={styles.timeText}>{createdTimeLabel}</Text>
       </View>
-      <RunTitle
-        style={styles.decisionTitle}
-        title={decisionDisplayTitle(decision, Infinity).title}
-      />
+      <RunTitle style={styles.decisionTitle} title={fullTitle} />
       {displayTitle.subtitle ? (
         <Text style={styles.decisionSubtitle} numberOfLines={1}>
           {displayTitle.subtitle}
@@ -470,12 +446,5 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
 });
-
-const TONE_COLORS = {
-  ok: colors.statusOk,
-  warn: colors.statusWarn,
-  fail: colors.statusFail,
-  info: colors.accent,
-} as const;
 
 export default withViewState(InboxScreen);

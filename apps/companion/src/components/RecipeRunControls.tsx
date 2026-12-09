@@ -11,6 +11,7 @@ import {
 } from '@farmslot/protocol';
 
 import { useConfigurationProjects } from '../hooks/useConfigurationProjects';
+import { useTextChunkBatcher } from '../hooks/useTextChunkBatcher';
 import type { GatewayClient } from '../lib/gateway-client';
 import {
   type RecipeRunnerUiOptions,
@@ -135,19 +136,19 @@ export function RecipeRunControls({
 
   const appendLines = useCallback((lines: string[]) => {
     setOutput((current) =>
-      current
-        ? {
-            ...current,
-            lines: appendLimitedLines(current.lines, lines),
-          }
-        : current,
+      current ? { ...current, lines: appendLimitedLines(current.lines, lines) } : current,
     );
   }, []);
+  const outputBatcher = useTextChunkBatcher(
+    (chunk) => appendLines(outputLinesFromChunk(chunk)),
+    50,
+  );
 
   const clearSubscriptions = useCallback(() => {
+    outputBatcher.clear();
     unsubscribersRef.current.forEach((unsubscribe) => unsubscribe());
     unsubscribersRef.current = [];
-  }, []);
+  }, [outputBatcher]);
 
   const subscribeToOutput = useCallback(
     (requestIdRef: { current: string }) => {
@@ -165,7 +166,7 @@ export function RecipeRunControls({
           return;
         }
         if (data.requestId !== requestIdRef.current) return;
-        appendLines(outputLinesFromChunk(data.data ?? ''));
+        outputBatcher.push(data.data ?? '');
       });
       const unsubscribeComplete = client.subscribe(Events.SCRIPT_COMPLETE, (payload) => {
         const data = payload as {
@@ -186,6 +187,7 @@ export function RecipeRunControls({
           return;
         }
         if (data.requestId !== requestIdRef.current) return;
+        outputBatcher.flush();
         setOutput((current) =>
           current
             ? {
@@ -203,7 +205,7 @@ export function RecipeRunControls({
       });
       unsubscribersRef.current = [unsubscribeOutput, unsubscribeComplete];
     },
-    [appendLines, clearSubscriptions, client],
+    [clearSubscriptions, client, outputBatcher],
   );
 
   const runRecipe = useCallback(async () => {
