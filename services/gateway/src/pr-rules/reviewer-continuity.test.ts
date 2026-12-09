@@ -361,3 +361,119 @@ test('an explicit effort that differs from the retained one is not continued', (
 
   assert.deepEqual(preferRetainedReviewer(intent, 'project', [explicit], [prior]), []);
 });
+
+test('preferRetainedReviewer continues matching native workspace reviewers and rejects cross-transport choices', () => {
+  const { intent, prior } = fixture();
+  prior.slotId = null;
+  prior.transport = 'native';
+  prior.createdByPrincipalId = prior.nativeOwnerPrincipalId = 'owner';
+  prior.metrics.runner = 'codex';
+  prior.metrics.model = 'gpt-6.2-sol';
+  prior.effort = 'high';
+  prior.reviewWorkspace = {
+    workspaceId: 'workspace',
+    machine: 'machine-a',
+    executionNodeId: 'machine-a',
+    checkoutPath: '/owned/runs/workspace/source',
+    taskPath: '/owned/runs/workspace/task',
+    artifactPath: '/owned/runs/workspace/task/artifacts',
+    retainedAt: '2026-11-01T00:00:00Z',
+    retainedUntil: '2099-01-01T00:00:00Z',
+    executionStoppedAt: '2026-11-01T00:00:02Z',
+  };
+  Object.assign(prior.agentContexts![0], {
+    id: 'review',
+    runner: 'codex',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    nativeSession: {
+      sessionId: '10000000-0000-4000-8000-000000000001',
+      leaseId: '20000000-0000-4000-8000-000000000001',
+      commandId: '30000000-0000-4000-8000-000000000001',
+      generation: 'gen-1',
+      executionNodeId: 'machine-a',
+      ownerPrincipalId: 'owner',
+      safetyTier: 'sandboxed',
+      effort: 'high',
+      closedAt: '2026-11-01T00:00:02Z',
+    },
+  });
+  const nativeChoice: PRExecutionChoice = {
+    machine: 'machine-a',
+    runner: 'codex',
+    model: 'gpt-6.2-sol',
+    transport: 'native',
+    effort: 'high',
+    mode: 'warm',
+  };
+  const tmuxChoice: PRExecutionChoice = {
+    ...nativeChoice,
+    transport: 'tmux',
+  };
+
+  assert.deepEqual(preferRetainedReviewer(intent, 'project', [tmuxChoice, nativeChoice], [prior]), [
+    nativeChoice,
+  ]);
+});
+
+test('preferRetainedReviewer treats a native workspace held by an active successor as unavailable instead of throwing', () => {
+  const { intent, prior } = fixture();
+  prior.slotId = null;
+  prior.transport = 'native';
+  prior.createdByPrincipalId = prior.nativeOwnerPrincipalId = 'owner';
+  prior.metrics.runner = 'codex';
+  prior.metrics.model = 'gpt-6.2-sol';
+  prior.effort = 'high';
+  prior.reviewWorkspace = {
+    workspaceId: 'workspace',
+    machine: 'machine-a',
+    executionNodeId: 'machine-a',
+    checkoutPath: '/owned/runs/workspace/source',
+    taskPath: '/owned/runs/workspace/task',
+    artifactPath: '/owned/runs/workspace/task/artifacts',
+    retainedAt: '2026-11-01T00:00:00Z',
+    retainedUntil: '2099-01-01T00:00:00Z',
+    executionStoppedAt: '2026-11-01T00:00:02Z',
+    transferredTo: { runId: 'active-successor', generation: 0 },
+  };
+  Object.assign(prior.agentContexts![0], {
+    id: 'review',
+    runner: 'codex',
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    nativeSession: {
+      sessionId: '10000000-0000-4000-8000-000000000001',
+      leaseId: '20000000-0000-4000-8000-000000000001',
+      commandId: '30000000-0000-4000-8000-000000000001',
+      generation: 'gen-1',
+      executionNodeId: 'machine-a',
+      ownerPrincipalId: 'owner',
+      safetyTier: 'sandboxed',
+      effort: 'high',
+      closedAt: '2026-11-01T00:00:02Z',
+    },
+  });
+  const activeSuccessor: Run = {
+    ...structuredClone(prior),
+    id: 'active-successor',
+    status: 'reviewing',
+    reviewWorkspace: {
+      ...structuredClone(prior.reviewWorkspace),
+      transferredTo: undefined,
+      executionStoppedAt: undefined,
+    },
+  };
+  const nativeChoice: PRExecutionChoice = {
+    machine: 'machine-a',
+    runner: 'codex',
+    model: 'gpt-6.2-sol',
+    transport: 'native',
+    effort: 'high',
+    mode: 'warm',
+  };
+
+  assert.deepEqual(
+    preferRetainedReviewer(intent, 'project', [nativeChoice], [prior, activeSuccessor]),
+    [],
+  );
+});

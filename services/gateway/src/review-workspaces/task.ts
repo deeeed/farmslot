@@ -141,6 +141,7 @@ function sameWorkspaceIdentity(
     retainedUntil: undefined,
     executionStoppedAt: undefined,
     retirement: undefined,
+    abandonedNativeStates: undefined,
   });
   return Boolean(a) && isDeepStrictEqual(normalize(a!), normalize(b));
 }

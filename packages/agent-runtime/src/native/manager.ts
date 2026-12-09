@@ -60,6 +60,7 @@ import { privateDirectory } from './storage.js';
 import type { NativeEventInput } from './types.js';
 import type {
   NativeWorkerCancelResult,
+  NativeWorkerFilesystemPolicy,
   NativeWorkerLaunch,
   NativeWorkerResumeParams,
 } from './worker-launch.js';
@@ -196,8 +197,17 @@ export class NativeSessionManager {
     generation: string,
     leaseId: string,
     launch: NativeWorkerLaunch,
+    previousFilesystemPolicy?: NativeWorkerFilesystemPolicy,
   ): NativeSessionInfo {
-    return transferWorker(this.state, owner, id, generation, leaseId, launch);
+    return transferWorker(
+      this.state,
+      owner,
+      id,
+      generation,
+      leaseId,
+      launch,
+      previousFilesystemPolicy,
+    );
   }
 
   private append(record: SessionRecord, event: NativeEventInput): void {

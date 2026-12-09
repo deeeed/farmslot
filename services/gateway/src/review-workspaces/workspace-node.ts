@@ -325,11 +325,11 @@ async function verifyCheckout(expectedHead = identity.headSha, preserveIgnored =
 function validateCleanupSession() {
   const files=[],directories=[];
     const session=input.session;
-    if(session?.path && session.format==='codex-jsonl' && fs.existsSync(session.path)) {
-      const file=path.resolve(session.path);
-      const stat=fs.lstatSync(file);
-      if(!stat.isFile() || stat.isSymbolicLink() || !path.basename(file).endsWith('-'+session.runnerSessionId+'.jsonl'))
-        throw new Error('Retained conversation file ownership is unconfirmed');
+    const transcripts=[...(session?.path && session.format==='codex-jsonl' && session.runnerSessionId ? [session] : []),...(Array.isArray(session?.extraTranscripts) ? session.extraTranscripts : [])];
+    for(const item of transcripts) {
+      if(!item?.path || item.format!=='codex-jsonl' || !item.runnerSessionId || !fs.existsSync(item.path)) continue;
+      const file=path.resolve(item.path),stat=fs.lstatSync(file);
+      if(!stat.isFile() || stat.isSymbolicLink() || !path.basename(file).endsWith('-'+item.runnerSessionId+'.jsonl')) throw new Error('Retained conversation file ownership is unconfirmed');
       const fd=fs.openSync(file,'r');
       let first;
       try {const data=Buffer.alloc(1024*1024);const count=fs.readSync(fd,data,0,data.length,0);first=data.subarray(0,count).toString('utf8').split('\n')[0];}
@@ -340,24 +340,26 @@ function validateCleanupSession() {
         while(!fs.existsSync(parent)){suffix.unshift(path.basename(parent));const next=path.dirname(parent);if(next===parent)throw new Error('Session cwd ownership cannot be resolved');parent=next;}
         return path.join(fs.realpathSync(parent),...suffix);
       };
-      if(meta.type!=='session_meta' || meta.payload?.id!==session.runnerSessionId || ![session.cwd,...(session.cwds || [])].some(cwd=>canonical(meta.payload.cwd)===canonical(cwd)))
+      if(meta.type!=='session_meta' || meta.payload?.id!==item.runnerSessionId || ![session.cwd,...(session.cwds || [])].some(cwd=>canonical(meta.payload.cwd)===canonical(cwd)))
         throw new Error('Retained conversation metadata does not match the review');
       const processes=spawnSync('ps',['-axo','pid=,args='],{encoding:'utf8',timeout:5000});
       if(processes.error || processes.status!==0)throw new Error('Cannot confirm retained conversation process closure');
-      if(processes.stdout.split('\n').some(line=>Number(line.trim().split(/\s+/)[0])!==process.pid && line.trim().split(/\s+/).slice(1).includes(session.runnerSessionId)))
+      if(processes.stdout.split('\n').some(line=>Number(line.trim().split(/\s+/)[0])!==process.pid && line.trim().split(/\s+/).slice(1).includes(item.runnerSessionId)))
         throw new Error('Retained conversation still has a live resume process');
       const opened=spawnSync('lsof',['-nP','-t',file],{encoding:'utf8',timeout:5000});
       if(opened.error || ![0,1].includes(opened.status) || opened.stderr.trim())throw new Error('Cannot confirm retained conversation file closure');
       if(opened.status===0 && opened.stdout.trim())throw new Error('Retained conversation file is still open');
       files.push(file);
     }
-    if(session?.stateDirectory && fs.existsSync(session.stateDirectory)) {
-      const ownerHash=crypto.createHash('sha256').update(session.ownerPrincipalId || '').digest('hex');
-      const suffix=path.join('workers',ownerHash,session.nativeSessionId || '');
-      if(session.ownerPrincipalId!==identity.owner || !session.nativeSessionId || !path.resolve(session.stateDirectory).endsWith(path.sep+suffix))
+    const nativeStates=[...(session?.stateDirectory ? [session] : []),...(Array.isArray(session?.extraNativeStates) ? session.extraNativeStates : [])];
+    for(const state of nativeStates) {
+      if(!state?.stateDirectory || !fs.existsSync(state.stateDirectory)) continue;
+      const ownerHash=crypto.createHash('sha256').update(state.ownerPrincipalId || '').digest('hex');
+      const suffix=path.join('workers',ownerHash,state.nativeSessionId || '');
+      if(state.ownerPrincipalId!==identity.owner || !state.nativeSessionId || !path.resolve(state.stateDirectory).endsWith(path.sep+suffix))
         throw new Error('Retained native state ownership is unconfirmed');
-      directory(session.stateDirectory);
-      directories.push(session.stateDirectory);
+      directory(state.stateDirectory);
+      directories.push(state.stateDirectory);
     }
   return {files,directories};
 }
@@ -512,8 +514,9 @@ function finishCleanup() {
     const physicalHeadSha = await verifyCheckout(physicalHeadsFor(previousIdentity), true);
     const priorTask = path.resolve(input.previousTaskPath || '');
     if(![path.join(workspace,'task'),path.join(workspace,'tasks',previousIdentity.runId)].includes(priorTask) ||
+       !fs.statSync(priorTask).isDirectory() ||
        fs.realpathSync(priorTask) !== path.join(fs.realpathSync(workspace),path.relative(workspace,priorTask)) ||
-       fs.readFileSync(path.join(priorTask,'.terminal-cancelled'),'utf8') !== previousIdentity.runId)
+       (input.previousTransport !== 'native' && fs.readFileSync(path.join(priorTask,'.terminal-cancelled'),'utf8') !== previousIdentity.runId))
       throw new Error('Previous review terminal has no owned stop receipt');
     if(same(read(cancellationPath),previousIdentity))fs.unlinkSync(cancellationPath);
     write(transferPath,{from:previousIdentity,to:identity});

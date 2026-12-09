@@ -33,6 +33,7 @@ import {
   nativeWorkerBindingIsHeld,
   type NativeWorkerSessionBinding,
   primaryRoleForFlow,
+  type Run,
   type SafetyTier,
   sameNativeProfileReference,
 } from '@farmslot/protocol';
@@ -131,7 +132,7 @@ function checkedSession(info: NativeSessionInfo, binding: NativeWorkerSessionBin
 async function finishNativeHandoffSource(
   destinationRunId: string,
   binding: NativeWorkerSessionBinding,
-  slotId: string,
+  slotId: string | null,
   machineTransitionHeld = false,
 ): Promise<void> {
   const from = binding.handoffFrom;
@@ -152,13 +153,13 @@ async function finishNativeHandoffSource(
     sourceContext.nativeSession.leaseId !== from.leaseId
   )
     throw new Error('Retained source binding changed before transfer acknowledgement');
-  await unwatchContext(slotId, from.contextId, { expectedRunId: sourceRun.id });
+  if (slotId) await unwatchContext(slotId, from.contextId, { expectedRunId: sourceRun.id });
   await upsertAgentContext(
     sourceRun.id,
     sourceContext.role,
     { id: from.contextId },
     {
-      mirrorIf: (slot) => slot.current_run_id === sourceRun.id,
+      mirrorIf: (slot) => Boolean(slotId) && slot.current_run_id === sourceRun.id,
       resolvePatch: (latest) => {
         if (
           latest?.nativeSession?.sessionId !== binding.sessionId ||
@@ -246,6 +247,12 @@ function bindingMatchesStopIntent(
   return true;
 }
 
+function handoffSlotForCancel(run: Run, current: AgentContext | undefined): string | null {
+  if (!current?.slotId && !run.reviewWorkspace)
+    throw new Error('Retained slot handoff has no owned slot');
+  return current?.slotId ?? null;
+}
+
 export async function cancelNativeWorkerContext(
   runId: string,
   context: AgentContext,
@@ -276,11 +283,10 @@ export async function cancelNativeWorkerContext(
       targetBinding.handoffSourceReleasedAt
     )
       return;
-    if (!current?.slotId) throw new Error('Retained slot handoff has no owned slot');
     await finishNativeHandoffSource(
       runId,
       targetBinding,
-      current.slotId,
+      handoffSlotForCancel(run, current),
       options.machineTransitionHeld,
     );
     await upsertAgentContext(

@@ -87,6 +87,7 @@ export function preferRetainedReviewer(
         ...identity,
         reviewMode: options.mode,
         transport: choice.transport ?? 'tmux',
+        ...(choice.nativeProfile ? { nativeProfile: choice.nativeProfile } : {}),
         nativeOwnerPrincipalId: source.ownerId,
         createdByPrincipalId: source.ownerId,
         createdByPrincipalGeneration: source.ownerGeneration,
@@ -95,7 +96,14 @@ export function preferRetainedReviewer(
         metrics: { runner: choice.runner, model: choice.model },
       };
       if (!compatibleWorkspaceReviewer(workspaceRun, prior)) return [];
-      configureWorkspaceContinuity(workspaceRun, prior, selected, undefined, runs);
+      try {
+        configureWorkspaceContinuity(workspaceRun, prior, selected, undefined, runs);
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith('WARM review unavailable:')) {
+          return [];
+        }
+        throw error;
+      }
       if (selected.session?.fallback?.reason === 'retention-expired')
         return [
           {

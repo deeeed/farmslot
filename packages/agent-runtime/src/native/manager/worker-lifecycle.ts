@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 
 import type { NativeSessionInfo } from '@farmslot/protocol';
 
@@ -8,9 +8,11 @@ import { effectiveModelQuestions } from '../model-questions.js';
 import { durableWrite, privateDirectory, processIdentityAlive, readJson } from '../storage.js';
 import {
   type NativeWorkerCancelResult,
+  type NativeWorkerFilesystemPolicy,
   type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
   nativeWorkerLaunchMatchesDigest,
+  validateNativeWorkerFilesystemPolicy,
 } from '../worker-launch.js';
 
 import { assertAdmissionOpen } from './admission.js';
@@ -187,6 +189,7 @@ interface WorkerCancelMarker {
   owner: string;
   leaseId: string;
   generation?: string;
+  stoppedAt?: string;
 }
 
 function assertCancellationRecordOwnership(
@@ -206,6 +209,35 @@ function assertCancellationRecordOwnership(
   } else if (generation && !marker) {
     throw new Error('Known native worker session is unavailable; stop cannot be confirmed');
   }
+}
+
+function reconcileStoppedHandoffMarker(
+  markerPath: string,
+  marker: WorkerCancelMarker | undefined,
+  owner: string,
+  id: string,
+  leaseId: string,
+  generation: string | undefined,
+  sourceLeaseId: string | undefined,
+  record: SessionRecord | undefined,
+): NativeWorkerCancelResult | undefined {
+  if (
+    record ||
+    sourceLeaseId === undefined ||
+    !marker?.stoppedAt ||
+    marker.owner !== owner ||
+    marker.leaseId !== sourceLeaseId ||
+    (generation && marker.generation !== generation)
+  )
+    return undefined;
+  const cancelledGeneration = generation ?? marker.generation;
+  durableWrite(markerPath, {
+    owner,
+    leaseId,
+    generation: cancelledGeneration,
+    stoppedAt: marker.stoppedAt,
+  });
+  return { cancelled: true, sessionId: id, leaseId, generation: cancelledGeneration };
 }
 
 export async function cancelWorker(
@@ -239,6 +271,17 @@ export async function cancelWorker(
   }
   if (sourceLeaseId !== undefined)
     claimHandoffCancellationLease(state, owner, leaseId, generation, sourceLeaseId, record);
+  const reconciledMarker = reconcileStoppedHandoffMarker(
+    markerPath,
+    marker,
+    owner,
+    id,
+    leaseId,
+    generation,
+    sourceLeaseId,
+    record,
+  );
+  if (reconciledMarker) return reconciledMarker;
   if (
     marker &&
     (marker.owner !== owner ||
@@ -260,8 +303,21 @@ export async function cancelWorker(
   assertCancellationRecordOwnership(owner, leaseId, generation, marker, record);
   const cancelledGeneration = record?.info.generation ?? generation ?? marker?.generation;
   // This durable tombstone also catches ensure calls still awaiting executable probes.
-  durableWrite(markerPath, { owner, leaseId, generation: cancelledGeneration });
-  if (record) await closeSession(state, owner, id);
+  durableWrite(markerPath, {
+    owner,
+    leaseId,
+    generation: cancelledGeneration,
+    ...(marker?.stoppedAt ? { stoppedAt: marker.stoppedAt } : {}),
+  });
+  if (record) {
+    await closeSession(state, owner, id);
+    durableWrite(markerPath, {
+      owner,
+      leaseId,
+      generation: cancelledGeneration,
+      stoppedAt: new Date().toISOString(),
+    });
+  }
   return {
     cancelled: true,
     sessionId: id,
@@ -271,6 +327,55 @@ export async function cancelWorker(
   };
 }
 
+function isStrictSubpath(parent: string, child: string): boolean {
+  const rel = relative(parent, child);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * A stopped read-only review workspace may transfer its retained conversation to a
+ * successor round in the same workspace checkout, updating only the sandboxed task/support
+ * roots while proving every other reviewer launch input against the saved digest.
+ */
+function canTransferWorkspacePolicy(
+  record: SessionRecord,
+  launch: NativeWorkerLaunch,
+  previousFilesystemPolicy: NativeWorkerFilesystemPolicy | undefined,
+  stopped: boolean,
+): boolean {
+  if (
+    !stopped ||
+    !record.context.workerLaunchDigest ||
+    !previousFilesystemPolicy ||
+    !launch.filesystemPolicy ||
+    !launch.reviewerEnvironmentKeys ||
+    launch.safetyTier !== 'sandboxed'
+  )
+    return false;
+  const workspaceDir = dirname(record.info.cwd);
+  if (workspaceDir === dirname(workspaceDir)) return false;
+  try {
+    validateNativeWorkerFilesystemPolicy(previousFilesystemPolicy);
+    validateNativeWorkerFilesystemPolicy(launch.filesystemPolicy);
+  } catch {
+    return false;
+  }
+  if (
+    !previousFilesystemPolicy.readOnlyRoots.includes(record.info.cwd) ||
+    !launch.filesystemPolicy.readOnlyRoots.includes(record.info.cwd)
+  )
+    return false;
+  const writableRoots = [
+    ...previousFilesystemPolicy.writableRoots,
+    ...launch.filesystemPolicy.writableRoots,
+  ];
+  if (!writableRoots.every((root) => isStrictSubpath(workspaceDir, root))) return false;
+  return nativeWorkerLaunchMatchesDigest(record.context.workerLaunchDigest, {
+    ...launch,
+    filesystemPolicy: previousFilesystemPolicy,
+  });
+}
+
 export function transferWorker(
   state: ManagerState,
   owner: string,
@@ -278,20 +383,23 @@ export function transferWorker(
   generation: string,
   leaseId: string,
   launch: NativeWorkerLaunch,
+  previousFilesystemPolicy?: NativeWorkerFilesystemPolicy,
 ): NativeSessionInfo {
   assertAdmissionOpen(state);
   const record = ownedRecord(state, owner, id);
   if (record.workerLeaseError) throw record.workerLeaseError;
-  if (
-    record.info.generation !== generation ||
-    !record.context.workerLaunchDigest ||
-    !nativeWorkerLaunchMatchesDigest(record.context.workerLaunchDigest, launch)
-  )
-    throw new Error('Native worker handoff must preserve generation and launch configuration');
   const stopped =
     ['closed', 'failed'].includes(record.info.state) &&
-    record.info.processStopped &&
+    Boolean(record.info.processStopped) &&
     Boolean(record.info.nativeSessionId);
+  const exactMatch =
+    Boolean(record.context.workerLaunchDigest) &&
+    nativeWorkerLaunchMatchesDigest(record.context.workerLaunchDigest!, launch);
+  if (
+    record.info.generation !== generation ||
+    (!exactMatch && !canTransferWorkspacePolicy(record, launch, previousFilesystemPolicy, stopped))
+  )
+    throw new Error('Native worker handoff must preserve generation and launch configuration');
   if (
     !stopped &&
     record.info.workerModelQuestions !== effectiveModelQuestions(launch.modelQuestions)

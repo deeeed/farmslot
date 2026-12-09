@@ -73,6 +73,7 @@ import {
   NATIVE_WORKER_UPLOAD_ATTACHMENT,
   type NativeWorkerCancelResult,
   type NativeWorkerCancelTarget,
+  type NativeWorkerFilesystemPolicy,
   type NativeWorkerLaunch,
   type NativeWorkerResumeParams,
   type NativeWorkerTarget,
@@ -835,12 +836,18 @@ export class NativeSessionClient {
       throw new Error('Native worker targets another execution node');
     return { id: target.sessionId, generation: target.generation, leaseId: target.leaseId };
   }
-  transferWorker(owner: string, target: NativeWorkerTarget, launch: NativeWorkerLaunch) {
+  transferWorker(
+    owner: string,
+    target: NativeWorkerTarget,
+    launch: NativeWorkerLaunch,
+    previousFilesystemPolicy?: NativeWorkerFilesystemPolicy,
+  ) {
     return this.call<NativeSessionInfo>({
       method: NATIVE_WORKER_TRANSFER,
       owner,
       ...this.workerTarget(target),
       launch,
+      ...(previousFilesystemPolicy ? { previousFilesystemPolicy } : {}),
     });
   }
   sendWorker(

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type {
   Run,
@@ -60,6 +60,11 @@ export async function resolveWorkspaceTerminal(params: SlotAgentTargetParams) {
     throw new Error('The review worktree is no longer available');
   if (run.reviewWorkspace.retirement)
     throw new Error('The review worktree is being reclaimed after retention expiry');
+  if (run.reviewWorkspace.transferredTo)
+    throw new GatewayMethodError(
+      'STALE_AUTHORITY',
+      `The review worktree has been transferred to run ${run.reviewWorkspace.transferredTo.runId}`,
+    );
   assertNativeRunOwner(run);
   const pools = await loadPoolConfigs();
   const pool = resolveReviewWorkspacePool(pools, run.reviewWorkspace.machine, run.project);
@@ -75,9 +80,12 @@ export async function resolveWorkspaceTerminal(params: SlotAgentTargetParams) {
 }
 
 export function reviewWorkspaceShellSession(run: Run): string {
-  const id = run.reviewWorkspace!.workspaceId;
+  const workspace = run.reviewWorkspace!;
+  const id = workspace.workspaceId;
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('Invalid review workspace identity');
-  return `review-shell-${id}`;
+  if (!workspace.continuedFrom) return `review-shell-${id}`;
+  const runTag = createHash('sha256').update(run.id).digest('hex').slice(0, 12);
+  return `review-shell-${id}-${runTag}`;
 }
 
 // Create/inspect the exact owned shell on the execution node. User input still uses
@@ -88,13 +96,15 @@ const input=JSON.parse(process.argv[1]),target=input.session;
 const tmux=(args)=>cp.spawnSync('tmux',args,{encoding:'utf8'});
 const checked=(result)=>{if(result.status!==0)throw Error(result.stderr||result.error?.message||'tmux operation failed');return result.stdout.trim();};
 const found=tmux(['has-session','-t','='+target]);
+if(input.action==='stop'&&found.error&&found.error.code==='ENOENT'){process.stdout.write('[]');process.exit(0);}
 if(found.status!==0&&found.status!==1)checked(found);
 if(input.action==='ensure'){
  if(!fs.statSync(input.cwd).isDirectory())throw Error('Review checkout is unavailable');
- if(found.status===1)checked(tmux(['new-session','-d','-s',input.session,'-c',input.cwd,';','set-option','-t',target,'@farmslot-review-workspace',input.workspaceId]));
+ if(found.status===1)checked(tmux(['new-session','-d','-s',input.session,'-c',input.cwd,';','set-option','-t',target,'@farmslot-review-workspace',input.workspaceId,';','set-option','-t',target,'@farmslot-review-run',input.runId]));
 }
 if(found.status===1&&input.action!=='ensure'){process.stdout.write('[]');process.exit(0);}
 if(checked(tmux(['show-option','-v','-t',target,'@farmslot-review-workspace']))!==input.workspaceId)throw Error('Review shell ownership changed');
+if(input.runId){const ownerRun=tmux(['show-option','-v','-t',target,'@farmslot-review-run']);if(ownerRun.status===0&&ownerRun.stdout.trim()&&ownerRun.stdout.trim()!==input.runId){if(input.action==='stop'){process.stdout.write('[]');process.exit(0);}throw Error('Review shell belongs to another run');}}
 if(input.action==='stop')checked(tmux(['kill-session','-t',target]));
 else if(input.action==='snapshot')process.stdout.write(JSON.stringify(checked(tmux(['capture-pane','-p','-J','-t',target,'-S','-'+input.lines])).split('\n')));
 else if(input.action==='send'){
@@ -246,6 +256,7 @@ export function withReviewWorkspaceExecutor<T>(
     if (
       !current?.reviewWorkspace ||
       current.reviewWorkspace.cleanedAt ||
+      current.reviewWorkspace.transferredTo ||
       current.reviewWorkspace.workspaceId !== workspaceId ||
       current.reviewWorkspace.machine !== machine ||
       current.reviewWorkspace.executionNodeId !== executionNodeId ||
@@ -308,20 +319,57 @@ export async function writeWorkspaceTerminalInput(
   data: string,
   write: () => Promise<void> | void,
 ): Promise<void> {
+  const current = getRun(run.id) ?? run;
   if (
-    run.transport !== 'tmux' ||
-    !run.reviewWorkspace?.retainedAt ||
-    !run.reviewResult ||
+    !current.reviewWorkspace ||
+    current.reviewWorkspace.cleanedAt ||
+    current.reviewWorkspace.retirement ||
+    current.reviewWorkspace.transferredTo
+  )
+    throw new Error('The review worktree is no longer owned by this run');
+  if (
+    current.transport !== 'tmux' ||
+    !current.reviewWorkspace.retainedAt ||
+    !current.reviewResult ||
     !(data.includes('\r') || data.includes('\n'))
   ) {
     await write();
     return;
   }
-  await withReviewWorkspaceExecutor(run, async (assertCurrent) => {
-    await admitWorkspaceTerminalFollowup(run);
+  await withReviewWorkspaceExecutor(current, async (assertCurrent) => {
+    await admitWorkspaceTerminalFollowup(current);
     assertCurrent();
     await write();
   });
+}
+
+function assertWorkspaceTerminalActive(run: Run): void {
+  const latest = getRun(run.id) ?? run;
+  if (latest.reviewWorkspace?.retirement)
+    throw new Error('The review worktree is being reclaimed after retention expiry');
+  if (latest.reviewWorkspace?.transferredTo)
+    throw new GatewayMethodError(
+      'STALE_AUTHORITY',
+      `The review worktree has been transferred to run ${latest.reviewWorkspace.transferredTo.runId}`,
+    );
+}
+
+async function assertWorkspaceTerminalStillOwned(
+  run: Run,
+  workspaceId: string,
+  action: 'ensure' | 'stop' | 'snapshot' | 'send',
+): Promise<void> {
+  if (action === 'stop') return;
+  const current = getRun(run.id);
+  if (
+    !current?.reviewWorkspace ||
+    current.reviewWorkspace.cleanedAt ||
+    current.reviewWorkspace.transferredTo ||
+    current.reviewWorkspace.workspaceId !== workspaceId
+  ) {
+    if (action === 'ensure') await workspaceTerminalOperation(run, 'stop');
+    throw new Error('Review worktree closed while opening its terminal');
+  }
 }
 
 export async function workspaceTerminalOperation(
@@ -330,8 +378,7 @@ export async function workspaceTerminalOperation(
   input: { lines?: number; text?: string; enter?: boolean } = {},
 ) {
   assertNativeRunOwner(run);
-  if (action !== 'stop' && run.reviewWorkspace?.retirement)
-    throw new Error('The review worktree is being reclaimed after retention expiry');
+  if (action !== 'stop') assertWorkspaceTerminalActive(run);
   if (run.transport === 'tmux' && action === 'ensure') {
     if (!(await reviewTmuxOperation(run, 'inspect')).exists)
       throw new Error('The reviewer terminal has not started yet');
@@ -350,6 +397,7 @@ export async function workspaceTerminalOperation(
       action: semanticSend ? 'inspect' : action,
       session: run.transport === 'tmux' ? reviewTmuxSession(run) : reviewWorkspaceShellSession(run),
       workspaceId: workspace.workspaceId,
+      runId: run.id,
       cwd: workspace.checkoutPath,
       ...input,
     }),
@@ -394,16 +442,6 @@ export async function workspaceTerminalOperation(
       await sendRunnerPrompt(vars, vars.session, runner, input.text ?? '', { retainedSession });
     });
   }
-  if (action !== 'stop') {
-    const current = getRun(run.id);
-    if (
-      !current?.reviewWorkspace ||
-      current.reviewWorkspace.cleanedAt ||
-      current.reviewWorkspace.workspaceId !== workspace.workspaceId
-    ) {
-      if (action === 'ensure') await workspaceTerminalOperation(run, 'stop');
-      throw new Error('Review worktree closed while opening its terminal');
-    }
-  }
+  await assertWorkspaceTerminalStillOwned(run, workspace.workspaceId, action);
   return action === 'snapshot' ? (JSON.parse(result.stdout) as string[]) : [];
 }

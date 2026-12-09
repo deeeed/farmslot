@@ -599,3 +599,76 @@ test('allocation fetches and retains a contribution base advanced independently 
     /source.txt/,
   );
 });
+
+test('workspace transfer admits native predecessors without .terminal-cancelled while tmux still requires it', (t) => {
+  const f = fixture(t);
+  f.execute();
+  const source = path.join(f.workspace, 'source');
+  const oldTask = path.join(f.workspace, 'task');
+  writeFileSync(path.join(oldTask, 'report.md'), 'Native prior evidence\n');
+  writeFileSync(path.join(f.source, 'source.txt'), 'next head\n');
+  f.git('add', '.');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'next');
+  const headSha = f.git('rev-parse', 'HEAD');
+  const next = { runId: 'native-next', baseSha: f.identity.headSha, headSha };
+  const nextTask = path.join(f.workspace, 'tasks', next.runId);
+
+  assert.throws(
+    () =>
+      f.execute('allocate', next, false, {
+        previousTransport: 'tmux',
+        previousIdentity: f.identity,
+        previousTaskPath: oldTask,
+        taskPath: nextTask,
+      }),
+    /terminal-cancelled|owned stop receipt/i,
+  );
+
+  assert.deepEqual(
+    f.execute('allocate', next, false, {
+      previousTransport: 'native',
+      previousIdentity: f.identity,
+      previousTaskPath: oldTask,
+      taskPath: nextTask,
+    }),
+    { state: 'ready' },
+  );
+  assert.equal(
+    execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    headSha,
+  );
+  assert.equal(readFileSync(path.join(oldTask, 'report.md'), 'utf8'), 'Native prior evidence\n');
+  assert.equal(existsSync(path.join(nextTask, 'artifacts')), true);
+
+  // Purging with extraNativeStates removes an orphaned predecessor native state directory
+  // (e.g. after a cold fallback) while enforcing the exact same owner/session path checks.
+  const ownerHash = createHash('sha256').update(f.identity.owner).digest('hex');
+  const priorState = path.join(f.directory, 'workers', ownerHash, 'prior-native-session');
+  const nextState = path.join(f.directory, 'workers', ownerHash, 'next-native-session');
+  mkdirSync(priorState, { recursive: true });
+  mkdirSync(nextState, { recursive: true });
+  assert.deepEqual(
+    f.execute('purge', next, false, {
+      previousTransport: 'native',
+      previousIdentity: f.identity,
+      previousTaskPath: oldTask,
+      taskPath: nextTask,
+      session: {
+        cwd: source,
+        stateDirectory: nextState,
+        nativeSessionId: 'next-native-session',
+        ownerPrincipalId: f.identity.owner,
+        extraNativeStates: [
+          {
+            stateDirectory: priorState,
+            nativeSessionId: 'prior-native-session',
+            ownerPrincipalId: f.identity.owner,
+          },
+        ],
+      },
+    }),
+    { state: 'purged' },
+  );
+  assert.equal(existsSync(nextState), false);
+  assert.equal(existsSync(priorState), false);
+});

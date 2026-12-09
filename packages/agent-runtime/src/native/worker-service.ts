@@ -20,6 +20,34 @@ import {
   NATIVE_WORKER_UPLOAD_ATTACHMENT,
 } from './worker-launch.js';
 
+function decodeWorkerRequest(method: string, owner: string, params: Record<string, unknown>) {
+  try {
+    return decodeRequest({
+      method,
+      owner,
+      params,
+      launch: params.launch,
+      previousFilesystemPolicy: params.previousFilesystemPolicy,
+      id: params.sessionId,
+      generation: params.generation,
+      leaseId: params.leaseId,
+      sourceLeaseId: params.sourceLeaseId,
+      resumeCommandId: params.resumeCommandId,
+      commandId: params.commandId,
+      text: params.text,
+      attachments: params.attachments,
+      attachment: params.attachment,
+      compaction: params.compaction,
+      requestId: params.requestId,
+      response: params.response,
+      after: params.after,
+      limit: params.limit,
+    });
+  } catch (error) {
+    throw new NativeSessionMethodError('INVALID_PARAMS', (error as Error).message);
+  }
+}
+
 /** Private execution-node operation. The gateway derives launch settings from its run/slot config. */
 export async function routeNativeWorkerSession(
   client: NativeSessionClient,
@@ -46,31 +74,7 @@ export async function routeNativeWorkerSession(
       supportsContextCompaction: client.metadata().supportsWorkerCompaction,
     };
   }
-  let request;
-  try {
-    request = decodeRequest({
-      method,
-      owner,
-      params,
-      launch: params.launch,
-      id: params.sessionId,
-      generation: params.generation,
-      leaseId: params.leaseId,
-      sourceLeaseId: params.sourceLeaseId,
-      resumeCommandId: params.resumeCommandId,
-      commandId: params.commandId,
-      text: params.text,
-      attachments: params.attachments,
-      attachment: params.attachment,
-      compaction: params.compaction,
-      requestId: params.requestId,
-      response: params.response,
-      after: params.after,
-      limit: params.limit,
-    });
-  } catch (error) {
-    throw new NativeSessionMethodError('INVALID_PARAMS', (error as Error).message);
-  }
+  const request = decodeWorkerRequest(method, owner, params);
   try {
     if (request.method === NATIVE_WORKER_COMPACT)
       return await client.compact(
@@ -149,8 +153,10 @@ export async function routeNativeWorkerSession(
         return { closed: true, session: await client.closeWorker(owner, target) };
       if (request.method === NATIVE_WORKER_CONFIRM_STOPPED)
         return { session: await client.confirmWorkerStopped(owner, target) };
-      if (request.method === NATIVE_WORKER_TRANSFER)
-        return { session: await client.transferWorker(owner, target, request.launch) };
+      if (request.method === NATIVE_WORKER_TRANSFER) {
+        const prev = request.previousFilesystemPolicy;
+        return { session: await client.transferWorker(owner, target, request.launch, prev) };
+      }
       await client.interruptWorker(owner, target);
       return { interrupted: true };
     }

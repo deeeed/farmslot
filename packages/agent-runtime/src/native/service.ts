@@ -14,6 +14,7 @@ import type { NativeAttachmentChunkPayload } from './attachments.js';
 import { nativeTurnDiff } from './checkpoint.js';
 import { type NativeSessionClient, observeExistingNativeHost } from './client.js';
 import {
+  NATIVE_HOST_REPLY_UNKNOWN,
   NATIVE_HOST_UNAVAILABLE,
   NATIVE_HOST_VERSION_SKEW,
   NATIVE_SOURCE_UNAVAILABLE,
@@ -36,7 +37,8 @@ export class NativeSessionMethodError extends Error {
       | 'ALREADY_CONSUMED'
       | typeof NATIVE_HOST_UNAVAILABLE
       | typeof NATIVE_HOST_VERSION_SKEW
-      | typeof NATIVE_SOURCE_UNAVAILABLE,
+      | typeof NATIVE_SOURCE_UNAVAILABLE
+      | typeof NATIVE_HOST_REPLY_UNKNOWN,
     message: string,
   ) {
     super(message);
