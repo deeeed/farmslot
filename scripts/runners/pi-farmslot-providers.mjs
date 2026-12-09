@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
+import { assertMaxImageBytes, resolveImageByteLimits } from './pi-image-cap.mjs';
+
 const DEFAULT_OLLAMA = '127.0.0.1:11434';
 export const PI_REQUEST_TIMEOUT_RETRIES = 1;
 const PI_REASONING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -27,6 +29,7 @@ export const PI_CONFIG_ENVIRONMENT = Object.freeze([
   'FARMSLOT_PI_REQUEST_TIMEOUT_MODE',
   'FARMSLOT_PI_PROVIDERS_DEBUG',
   'FARMSLOT_PI_WORKSPACE_TRUST',
+  'FARMSLOT_PI_MAX_IMAGE_BYTES',
 ]);
 
 const PI_PROVIDER_ENVIRONMENT = Object.fromEntries(
@@ -93,19 +96,14 @@ export function piProviderEnvironment(model, env = process.env) {
   return [...PI_CONFIG_ENVIRONMENT, ...(PI_PROVIDER_ENVIRONMENT[piProviderKind(model, env)] ?? [])];
 }
 
-/**
- * A model's image caps for one request: what it declares in `inputLimits.images` (Pi's catalog,
- * models.json, or a discovered source's setting), with a missing per-request cap taken from the
- * pool: the model's `maxImages` in FARMSLOT_PI_<SOURCE>_MODEL_LIMITS, else
- * FARMSLOT_PI_<SOURCE>_MAX_IMAGES. This reaches static-only models and a source whose discovery
- * failed, which registered no capped entry.
- */
+/** Image count and byte caps for one request from model `inputLimits` and pool env settings. */
 export function piModelImageCaps(model, env = process.env) {
   const declared = (value) => (Number.isInteger(value) && value > 0 ? value : undefined);
   const images = model?.inputLimits?.images;
   const caps = {
     perRequest: declared(images?.maxPerRequest),
     perMessage: declared(images?.maxPerMessage),
+    ...resolveImageByteLimits(model, env, PiProviderConfigurationError),
   };
   const kind =
     typeof model?.provider === 'string' && typeof model?.id === 'string'
@@ -119,12 +117,9 @@ export function piModelImageCaps(model, env = process.env) {
   return caps;
 }
 
-/**
- * Refuse a bad `_MAX_IMAGES` or `_MODEL_LIMITS` value (any of its fields) when the extension
- * loads. A source that is not configured skips discovery, so the image cap would otherwise first
- * read them in a request, which Pi then sends untrimmed when the read throws.
- */
+/** Refuse bad image/model limit env settings at load time before any untrimmed request runs. */
 export function assertPiLimitSettings(env = process.env) {
+  assertMaxImageBytes(env, PiProviderConfigurationError);
   for (const kind of Object.keys(PI_PROVIDER_ENVIRONMENT)) {
     const prefix = `FARMSLOT_PI_${kind.toUpperCase()}`;
     positiveInteger(env[`${prefix}_MAX_IMAGES`], `${prefix}_MAX_IMAGES`);
