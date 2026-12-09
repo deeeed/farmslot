@@ -1,13 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { NATIVE_WORKER_SEND } from '@farmslot/agent-runtime/native';
 import {
-  NATIVE_WORKER_ENSURE,
-  NATIVE_WORKER_RESUME,
-  NATIVE_WORKER_SEND,
-} from '@farmslot/agent-runtime/native';
-import {
-  type NativeWorkerLaunch,
   nativeWorkerLaunchDigest,
   nativeWorkerLaunchMatchesDigest,
 } from '@farmslot/agent-runtime/native/worker-launch';
@@ -34,7 +29,6 @@ import {
 import { acquireNativeWorkerRecovery } from '../../core/native-worker-exclusion.js';
 import { slotRealpath } from '../../core/slot-io.js';
 import { shellQuote } from '../../core/tmux.js';
-import { isNodeTransportUnavailableError } from '../../fleet/node-rpc.js';
 import { getRun, persistRunNow, updateRun } from '../../runs/store.js';
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runTaskLibraries } from '../../tasks/pinned-libraries.js';
@@ -46,6 +40,11 @@ import {
   RUNNER_LAUNCH_READY_TIMEOUT_MS,
 } from '../launch-command.js';
 
+import {
+  callRecoveryLegacyEnsure,
+  callRecoveryResume,
+  type ResumeNativeWorkerOptions,
+} from './host-skew-launch.js';
 import { routeNativeExecution } from './node.js';
 import { assertNativeWorkerSnapshot, nativeWorkerLiveStatus } from './worker-control.js';
 import {
@@ -57,38 +56,7 @@ import { prepareNativeWorkerLaunch } from './worker-launch.js';
 /** Run Resume preserves a live worker; a stopped worker resumes its exact saved conversation. */
 export async function resumeNativeWorker(
   runId: string,
-  options?:
-    | {
-        purpose: 'parking';
-        relocation?: { fromCwd: string };
-        contextId: string;
-        commandId: string;
-        text: string;
-        assertCurrent: () => void;
-      }
-    | { purpose: 'blocked-worker'; commandId: string; assertCurrent: () => void }
-    | {
-        purpose: 'handoff';
-        contextId: string;
-        assertCurrent: () => void;
-        /** The transfer already validated this exact launch against its recorded digest. */
-        launch?: NativeWorkerLaunch;
-      }
-    | { purpose: 'review-fix'; assertCurrent?: () => void }
-    | {
-        purpose: 'operator-message';
-        contextId: string;
-        commandId: string;
-        text: string;
-        assertCurrent: () => void;
-      }
-    | {
-        purpose: 'review';
-        contextId: string;
-        text: string;
-        commandId?: string;
-        assertCurrent?: () => void;
-      },
+  options?: ResumeNativeWorkerOptions,
 ): Promise<void> {
   const slotId = getRun(runId)?.slotId;
   if (!slotId) throw new Error('Native worker recovery requires its owned slot');
@@ -526,22 +494,18 @@ async function resumeNativeWorkerExclusive(
         ? { relocation: options.relocation }
         : {}),
     };
-    let resumed: { session: NativeSessionInfo };
-    try {
-      resumed = (await routeNativeExecution(
-        binding.ownerPrincipalId,
-        NATIVE_WORKER_RESUME,
-        resumeParams,
-      )) as { session: NativeSessionInfo };
-    } catch (error) {
-      if (completion && isNodeTransportUnavailableError(error))
-        throw new NativeWorkerOperationUncertainError(
-          'launch',
-          'Native reviewer completion resume is unconfirmed; reconcile its reserved command',
-          error,
-        );
-      throw error;
-    }
+    const resumed = await callRecoveryResume({
+      runId,
+      binding,
+      params: resumeParams,
+      options,
+      completion: Boolean(completion),
+      checkCancel: assertRunCurrent,
+      assertCurrent: async () => {
+        await admit();
+        await assertPreflightCurrent();
+      },
+    });
     verify(resumed.session);
     snapshot = { ...snapshot, session: resumed.session };
   }
@@ -555,15 +519,17 @@ async function resumeNativeWorkerExclusive(
     snapshot.session.workerLaunchDigest !== digest
   ) {
     await admit();
-    const ensured = (await routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_ENSURE, {
-      ...sessionTarget,
-      ...nativeProfileSessionParams(binding.profile),
+    const ensured = await callRecoveryLegacyEnsure({
+      runId,
+      binding,
       runner: context.runner,
       model: context.model,
-      resultSchema: binding.resultSchema,
       cwd: vars.remoteRepo,
       launch: prepared.launch,
-    })) as { session: NativeSessionInfo };
+      options,
+      checkCancel: assertRunCurrent,
+      assertCurrent: admit,
+    });
     verify(ensured.session);
     snapshot = { ...snapshot, session: ensured.session };
   }

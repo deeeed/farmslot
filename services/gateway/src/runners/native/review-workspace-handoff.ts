@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { NATIVE_WORKER_TRANSFER, type NativeWorkerLaunch } from '@farmslot/agent-runtime/native';
+import type { NativeWorkerLaunch } from '@farmslot/agent-runtime/native';
 import { NATIVE_SOURCE_UNAVAILABLE } from '@farmslot/agent-runtime/native/host-unavailable';
 import {
   type NativeWorkerFilesystemPolicy,
@@ -29,6 +29,8 @@ import { getAllRuns, getRun, getRunWithArchived, persistRunNow } from '../../run
 import { assertNativeRunOwner } from '../../security/native-worker-owner.js';
 import { runnerSupportsEffort } from '../registry.js';
 
+import { transferNativeWorkerWithSkewWait } from './host-skew-launch.js';
+import { resolveNativeHostSkewWaitBudgetMs } from './host-wait.js';
 import { assertNativeWorkerSnapshot } from './worker-control.js';
 
 const CONTEXT_ID = 'review';
@@ -311,19 +313,35 @@ function validateHandoffSnapshot(
 }
 
 async function sendWorkspaceTransfer(
+  runId: string,
   binding: NativeWorkerSessionBinding,
   fromLeaseId: string,
   launch: NativeWorkerLaunch,
   previousFilesystemPolicy: NativeWorkerFilesystemPolicy,
   route: (owner: string, method: string, params: Record<string, unknown>) => Promise<unknown>,
+  deadline?: number,
+  assertCurrent?: () => void,
 ): Promise<{ session: NativeSessionInfo }> {
-  return (await route(binding.ownerPrincipalId, NATIVE_WORKER_TRANSFER, {
-    ...bindingTarget(binding),
-    generation: binding.generation,
-    leaseId: fromLeaseId,
-    launch,
-    previousFilesystemPolicy,
-  })) as { session: NativeSessionInfo };
+  const budgetMs =
+    deadline === undefined
+      ? resolveNativeHostSkewWaitBudgetMs()
+      : Math.min(resolveNativeHostSkewWaitBudgetMs(), Math.max(0, deadline - Date.now()));
+  return transferNativeWorkerWithSkewWait({
+    runId,
+    owner: binding.ownerPrincipalId,
+    executionNodeId: binding.executionNodeId,
+    params: {
+      ...bindingTarget(binding),
+      generation: binding.generation,
+      leaseId: fromLeaseId,
+      launch,
+      previousFilesystemPolicy,
+    },
+    budgetMs,
+    assertCurrent,
+    checkCancel: assertCurrent,
+    route,
+  });
 }
 
 /** Transfer a stopped retained native reviewer lease onto the successor workspace round. */
@@ -333,6 +351,8 @@ export async function transferReviewWorkspaceHandoff(input: {
   binding: NativeWorkerSessionBinding;
   launch: NativeWorkerLaunch;
   digest: string;
+  deadline?: number;
+  assertCurrent?: () => void;
   route: (owner: string, method: string, params: Record<string, unknown>) => Promise<unknown>;
   saveContext: (
     runId: string,
@@ -341,7 +361,18 @@ export async function transferReviewWorkspaceHandoff(input: {
   ) => Promise<AgentContext>;
   check: () => Promise<Run>;
 }): Promise<{ context: AgentContext; binding: NativeWorkerSessionBinding }> {
-  const { runId, workspace, binding, launch, digest, route, saveContext, check } = input;
+  const {
+    runId,
+    workspace,
+    binding,
+    launch,
+    digest,
+    deadline,
+    assertCurrent,
+    route,
+    saveContext,
+    check,
+  } = input;
   const from = binding.handoffFrom;
   if (!from || !binding.generation)
     throw new Error('Retained native reviewer handoff lacks its source lease or generation');
@@ -369,11 +400,14 @@ export async function transferReviewWorkspaceHandoff(input: {
     // When the passive read reported NATIVE_SOURCE_UNAVAILABLE, NATIVE_WORKER_TRANSFER
     // starts the host and loads the saved journal while keeping public reads passive.
     transferred = await sendWorkspaceTransfer(
+      runId,
       binding,
       from.leaseId,
       launch,
       previousFilesystemPolicy,
       route,
+      deadline,
+      assertCurrent,
     );
   } catch (error) {
     if (snapshot) throw error;
@@ -397,7 +431,16 @@ export async function transferReviewWorkspaceHandoff(input: {
     );
     if (isDeepStrictEqual(matchedPolicy, previousFilesystemPolicy)) throw error;
     await check();
-    transferred = await sendWorkspaceTransfer(binding, from.leaseId, launch, matchedPolicy, route);
+    transferred = await sendWorkspaceTransfer(
+      runId,
+      binding,
+      from.leaseId,
+      launch,
+      matchedPolicy,
+      route,
+      deadline,
+      assertCurrent,
+    );
   }
   assertNativeWorkerSnapshot(binding, { session: transferred.session } as NativeSessionReadResult);
   await releaseWorkspaceHandoffSource(from.runId, binding);

@@ -4,16 +4,11 @@ import path from 'node:path';
 import {
   NATIVE_WORKER_CANCEL,
   NATIVE_WORKER_CLOSE,
-  NATIVE_WORKER_ENSURE,
   NATIVE_WORKER_SEND,
   NATIVE_WORKER_STATE,
-  NATIVE_WORKER_TRANSFER,
   type NativeWorkerCancelResult,
 } from '@farmslot/agent-runtime/native';
-import {
-  isNativeHostNotReadyError,
-  isNativeHostUnavailableError,
-} from '@farmslot/agent-runtime/native/host-unavailable';
+import { isNativeHostVersionSkewError } from '@farmslot/agent-runtime/native/host-unavailable';
 import { effectiveModelQuestions } from '@farmslot/agent-runtime/native/model-questions';
 import {
   nativeWorkerLaunchDigest,
@@ -25,9 +20,7 @@ import {
   contextIdFor,
   isTerminalRunStatus,
   Methods,
-  nativeProfileSessionParams,
   type NativeSessionInfo,
-  type NativeSessionListResult,
   type NativeSessionReadResult,
   type NativeSessionSendResult,
   nativeWorkerBindingIsHeld,
@@ -64,7 +57,10 @@ import {
 } from '../launch-command.js';
 
 import { assertNativeRunnerAuthReady, classifyRunnerAuthRequiredError } from './auth-preflight.js';
-import { waitForNativeHostReady } from './host-wait.js';
+import {
+  ensureNativeWorkerWithHostWait,
+  transferNativeWorkerWithSkewWait,
+} from './host-skew-launch.js';
 import { routeNativeExecution } from './node.js';
 import { nativeReviewerOwner } from './review-owner.js';
 import {
@@ -548,6 +544,10 @@ export async function dispatchNativeWorker(input: {
   allowOperatorWait?: boolean;
   /** What this step has left for a restarting host. Defaults to the host wait ceiling. */
   hostWaitBudgetMs?: number;
+  /** Bounded wait budget when the target node host is draining an older runtime. */
+  hostSkewWaitBudgetMs?: number;
+  /** Optional abort signal that exits bounded host waits immediately. */
+  signal?: AbortSignal;
   initialPrompt?: string;
   retainedFrom?: NativeRetainedSource;
   taskFile: string;
@@ -701,15 +701,19 @@ export async function dispatchNativeWorker(input: {
   // ENSURE, a reservation the host never received (created by this call, or absent from the host's
   // session list) forgets the launch it was prepared for, so the engine's one retry records the new
   // inputs instead of refusing a stale launch digest. A reservation the host may hold is kept as is.
-  let hostLacksReservation = false;
-  let ensureSent = false;
-  const refuseUnsentLaunch = async (error: unknown): Promise<void> => {
+  const refuseUnsentLaunch = async (
+    error: unknown,
+    state: { ensureSent: boolean; hostLacksReservation: boolean } = {
+      ensureSent: false,
+      hostLacksReservation: false,
+    },
+  ): Promise<void> => {
     const { WorkerLaunchInputsChangedError } =
       await import('../../run-engine/worker-launch-preflight.js');
     if (
       !(error instanceof WorkerLaunchInputsChangedError) ||
-      ensureSent ||
-      !(reservedNow || hostLacksReservation)
+      state.ensureSent ||
+      !(reservedNow || state.hostLacksReservation)
     )
       return;
     const { forgetUnsentNativeLaunch } = await import('./worker-unsent-reservation.js');
@@ -721,6 +725,17 @@ export async function dispatchNativeWorker(input: {
       checkRun,
     });
     throw error;
+  };
+  const clearUnsentReservation = async (): Promise<void> => {
+    if (!reservedNow) return;
+    const { forgetUnsentNativeReservation } = await import('./worker-unsent-reservation.js');
+    await forgetUnsentNativeReservation({
+      runId: run.id,
+      role: input.role,
+      contextId,
+      binding,
+      checkRun,
+    });
   };
   const admission = async () => {
     await input.beforeInput();
@@ -942,6 +957,7 @@ export async function dispatchNativeWorker(input: {
     throw error;
   }
   if (binding.handoffFrom && !binding.handoffCompletedAt) {
+    let sourceRunPaused = false;
     try {
       const from = binding.handoffFrom;
       const sourceRun = getRun(from.runId);
@@ -977,6 +993,7 @@ export async function dispatchNativeWorker(input: {
         bumpRunGeneration(sourceRun.id);
         updateRun(sourceRun.id, { status: 'paused' });
         await persistRunNow(ownedRun(sourceRun.id), 'native handoff source pause');
+        sourceRunPaused = true;
       }
       await admission();
       // The launch digest deliberately excludes this setting for journal compatibility. A live
@@ -1001,16 +1018,24 @@ export async function dispatchNativeWorker(input: {
           throw new Error('Retained worker stop is unconfirmed');
         await admission();
       }
-      const transferred = (await routeNativeExecution(
-        binding.ownerPrincipalId,
-        NATIVE_WORKER_TRANSFER,
-        {
+      const transferred = await transferNativeWorkerWithSkewWait({
+        runId: run.id,
+        owner: binding.ownerPrincipalId,
+        executionNodeId: binding.executionNodeId,
+        params: {
           ...target(binding),
           generation: binding.generation,
           leaseId: from.leaseId,
           launch: prepared.launch,
         },
-      )) as { session: NativeSessionInfo };
+        budgetMs: input.hostSkewWaitBudgetMs,
+        signal: input.signal,
+        assertCurrent: admission,
+        checkCancel: () => {
+          checkRun();
+        },
+        emit: input.emit,
+      });
       checkedSession(transferred.session, binding);
       if (transferred.session.workerLaunchDigest === digest) confirmedDigest = digest;
       await finishNativeHandoffSource(run.id, binding, vars.slotId);
@@ -1020,6 +1045,11 @@ export async function dispatchNativeWorker(input: {
         handoffCompletedAt: new Date().toISOString(),
       });
     } catch (error) {
+      // If a cross-run source was already paused, keep handoff uncertain so reconciliation retains the slot.
+      if (!sourceRunPaused && isNativeHostVersionSkewError(error)) {
+        await clearUnsentReservation();
+        throw error;
+      }
       throw new NativeWorkerOperationUncertainError(
         'handoff',
         'Native task lease transfer is unconfirmed; retry reconciliation without replacing the session.',
@@ -1040,6 +1070,8 @@ export async function dispatchNativeWorker(input: {
           purpose: 'handoff',
           contextId,
           launch: prepared.launch,
+          hostSkewWaitBudgetMs: input.hostSkewWaitBudgetMs,
+          signal: input.signal,
           assertCurrent: () => {
             checkRun();
           },
@@ -1056,6 +1088,7 @@ export async function dispatchNativeWorker(input: {
         binding = resumed;
       }
     } catch (error) {
+      if (isNativeHostVersionSkewError(error)) throw error;
       throw new NativeWorkerOperationUncertainError(
         'launch',
         'Saved worker handoff recovery is unconfirmed; reconcile the existing reservation before retrying.',
@@ -1063,93 +1096,26 @@ export async function dispatchNativeWorker(input: {
       );
     }
   }
-  let info: NativeSessionInfo;
-  // A host that never answered was never sent anything, and a node deploy or a
-  // cleanup recovery takes the host away for seconds. Waiting for the next host and
-  // sending ENSURE again is still one launch: ENSURE is idempotent on this
-  // reservation, and the preflight below re-reads host state before it runs
-  // anything. Only the first such failure earns the wait.
-  let hostWaited = false;
-  for (;;) {
-    let readingHostState = false;
-    try {
-      // A durable reservation is not proof ENSURE reached the host. On an
-      // unconfirmed attempt, inspect structured host state before any creation.
-      if (input.beforeFreshLaunch && !binding.generation && !binding.handoffFrom) {
-        readingHostState = true;
-        const listed = (await routeNativeExecution(
-          binding.ownerPrincipalId,
-          Methods.NATIVE_SESSION_LIST,
-          {
-            executionNodeId: binding.executionNodeId,
-          },
-        )) as NativeSessionListResult;
-        readingHostState = false;
-        const retainedSession = listed.sessions.find((session) => session.id === binding.sessionId);
-        hostLacksReservation = !retainedSession && !listed.unavailableExecutionNodes?.length;
-        await admission();
-        if (listed.unavailableExecutionNodes?.length)
-          throw new Error('Native worker presence is unavailable; reconcile before launch');
-        if (retainedSession) checkedSession(retainedSession, binding);
-        else await input.beforeFreshLaunch();
-        await admission();
-      }
-      ensureSent = true;
-      const created = (await routeNativeExecution(binding.ownerPrincipalId, NATIVE_WORKER_ENSURE, {
-        ...target(binding),
-        ...nativeProfileSessionParams(binding.profile),
-        runner: input.runner,
-        model: input.model,
-        resultSchema: binding.resultSchema,
-        cwd: vars.remoteRepo,
-        launch: prepared.launch,
-      })) as { session: NativeSessionInfo };
-      info = checkedSession(created.session, binding);
-      break;
-    } catch (error) {
-      // A failed preflight LIST can be read again before ENSURE. Once past that
-      // read, only a live start that never became ready proves nothing was sent:
-      // ENSURE must not be replayed on NATIVE_SOURCE_UNAVAILABLE.
-      const hostNotReady = readingHostState
-        ? isNativeHostNotReadyError(error)
-        : isNativeHostUnavailableError(error);
-      if (!hostWaited && hostNotReady) {
-        hostWaited = true;
-        // Either the preflight failed or the live start sent nothing.
-        ensureSent = false;
-        try {
-          await waitForNativeHostReady({
-            owner: binding.ownerPrincipalId,
-            executionNodeId: binding.executionNodeId,
-            ...(input.hostWaitBudgetMs === undefined ? {} : { budgetMs: input.hostWaitBudgetMs }),
-            assertCurrent: admission,
-          });
-          continue;
-        } catch (waited) {
-          await refuseUnsentLaunch(waited);
-          throw new NativeWorkerOperationUncertainError(
-            'launch',
-            `Native worker launch is unconfirmed: ${(waited as Error).message}`,
-            waited,
-          );
-        }
-      }
-      await refuseUnsentLaunch(error);
-      const authError = classifyRunnerAuthRequiredError({
-        error,
-        runner: input.runner,
-        node: binding.executionNodeId,
-        profileId: binding.profile?.profileId,
-        accountLabel: binding.accountLabel,
-      });
-      if (authError) throw authError;
-      throw new NativeWorkerOperationUncertainError(
-        'launch',
-        `Native worker launch is unconfirmed: ${(error as Error).message}`,
-        error,
-      );
-    }
-  }
+  const info = await ensureNativeWorkerWithHostWait({
+    runId: run.id,
+    binding,
+    runner: input.runner,
+    model: input.model,
+    cwd: vars.remoteRepo,
+    launch: prepared.launch,
+    hostWaitBudgetMs: input.hostWaitBudgetMs,
+    hostSkewWaitBudgetMs: input.hostSkewWaitBudgetMs,
+    signal: input.signal,
+    beforeFreshLaunch: input.beforeFreshLaunch,
+    admission,
+    checkCancel: () => {
+      checkRun();
+    },
+    checkedSession,
+    refuseUnsentLaunch,
+    clearUnsentReservation,
+    emit: input.emit,
+  });
   if (info.state === 'closed' || info.state === 'failed') {
     return handleTerminalEnsureSession({ info, binding, context, runner: input.runner, save });
   }
@@ -1233,9 +1199,10 @@ export async function dispatchNativeWorker(input: {
       }
     } catch (error) {
       if (
-        error instanceof Error &&
-        'code' in error &&
-        (error as { code?: unknown }).code === 'RUNNER_AUTH_REQUIRED'
+        isNativeHostVersionSkewError(error) ||
+        (error instanceof Error &&
+          'code' in error &&
+          (error as { code?: unknown }).code === 'RUNNER_AUTH_REQUIRED')
       ) {
         throw error;
       }

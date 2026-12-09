@@ -49,3 +49,45 @@ export async function forgetUnsentNativeLaunch(input: {
   const run = updated ? getRun(input.runId) : undefined;
   if (run) await persistRunNow(run, 'unsent native launch forgotten');
 }
+
+/**
+ * A fresh reservation created by this call was deterministically refused before any host
+ * admission or transfer (`NATIVE_HOST_VERSION_SKEW`). Clearing its unsent `nativeSession`
+ * prevents downstream cleanup from cancelling a session the host never created or claiming
+ * an untouched warm handoff source lease.
+ */
+export async function forgetUnsentNativeReservation(input: {
+  runId: string;
+  role: AgentRole;
+  contextId: string;
+  binding: Pick<NativeWorkerSessionBinding, 'sessionId' | 'leaseId'>;
+  checkRun: () => unknown;
+}): Promise<void> {
+  const updated = await upsertAgentContext(
+    input.runId,
+    input.role,
+    { id: input.contextId },
+    {
+      resolvePatch: (latest) => {
+        input.checkRun();
+        const live = latest?.nativeSession;
+        const unadmitted = live
+          ? live.handoffFrom
+            ? !live.handoffCompletedAt
+            : !live.generation
+          : false;
+        if (
+          !live ||
+          live.sessionId !== input.binding.sessionId ||
+          live.leaseId !== input.binding.leaseId ||
+          live.acceptedAt ||
+          !unadmitted
+        )
+          return null;
+        return { nativeSession: undefined };
+      },
+    },
+  );
+  const run = updated ? getRun(input.runId) : undefined;
+  if (run) await persistRunNow(run, 'unsent native reservation cleared');
+}
