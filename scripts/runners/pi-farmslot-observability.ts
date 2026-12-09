@@ -33,7 +33,13 @@ import {
   readTaskMarkdown,
   runFarmslotMark,
 } from './pi-farmslot-task.mjs';
-import { capContextImages } from './pi-image-cap.mjs';
+import {
+  capContextImages,
+  formatImageCapRecord,
+  imageCapReportKey,
+  parseRateLimitRetryConfig,
+  retryTransientRateLimitFetch,
+} from './pi-image-cap.mjs';
 
 function obsDir() {
   return process.env.FARMSLOT_OBS_DIR || path.join(process.cwd(), '.agent', '.observability');
@@ -143,18 +149,17 @@ export default async function (pi: {
   if (timeoutMode !== 'total' && timeoutMode !== 'idle')
     throw new Error('FARMSLOT_PI_REQUEST_TIMEOUT_MODE must be total or idle');
   assertPiLimitSettings();
-  // Allow retry backoff, terminal-hook persistence and gateway observation after exhaustion.
+  const retryConfig = parseRateLimitRetryConfig(process.env, PiProviderConfigurationError);
+  // Allow retry backoff, 429 concurrency wait, hook persistence and gateway observation.
   const retrySettlementMarginMs = 30_000;
   const startupGraceMs =
     timeoutMode === 'idle'
       ? null // Response chunks can extend an idle deadline until the overall review deadline.
-      : timeoutMs * (PI_REQUEST_TIMEOUT_RETRIES + 1) + retrySettlementMarginMs;
+      : timeoutMs * (PI_REQUEST_TIMEOUT_RETRIES + 1) +
+        retryConfig.maxWaitMs +
+        retrySettlementMarginMs;
   let timeoutFailure: string | null = null;
-  // Only an abort WE caused may be reported as a request timeout. `timeoutFailure`
-  // is sticky for the rest of the turn, and it used to be read ahead of the turn's
-  // own ending, so a turn that ended some other way inherited the timeout text
-  // (36cc77e1 reported "timed out after 300000ms and one retry" for a turn that
-  // was aborted 8 s after an unrelated warning).
+  // Only an abort WE caused may be reported as a request timeout, never an unrelated turn ending.
   let abortedByTimeout = false;
   let abortOperation: (() => void) | undefined;
   const originalFetch = globalThis.fetch;
@@ -170,7 +175,8 @@ export default async function (pi: {
     },
     timeoutMode,
   );
-  let requestFetch: typeof globalThis.fetch = boundedFetch;
+  const rateLimitedFetch = retryTransientRateLimitFetch(boundedFetch, retryConfig);
+  let requestFetch: typeof globalThis.fetch = rateLimitedFetch;
   const ownedFetch: typeof globalThis.fetch = (input, options) => requestFetch(input, options);
   globalThis.fetch = ownedFetch;
   pi.on('session_shutdown', async () => {
@@ -201,7 +207,7 @@ export default async function (pi: {
     if (process.argv.includes('--list-models'))
       writeSync(1, `${JSON.stringify({ type: 'farmslot.pi-provider-discovery', sources })}\n`);
     requestFetch = providerReasoningFetch(
-      boundedFetch,
+      rateLimitedFetch,
       catalog,
       (configuration) => {
         const kind = selectedModel && providerKinds.get(selectedModel.provider);
@@ -375,27 +381,23 @@ export default async function (pi: {
       event.input.timeout = 600;
   });
 
-  // Providers refuse a request over their image cap (Sparks vLLM: --vision-max-images). Pi keeps
-  // every image in history, so each request drops its oldest images to the selected model's cap.
-  // context_with_system runs after every context handler and sends its output as returned: the
-  // trim maps messages one to one, so the prompt and mid-conversation system messages stay put.
-  let reportedDrop = 0;
+  // Trim oldest media/frames over the model's cap while preserving system prompt & history order.
+  let reportedDrop = '';
   pi.on(
     'context_with_system',
     (event: { messages: unknown[] }, ctx: { model?: unknown; hasUI?: boolean }) => {
       const capped = capContextImages(event.messages, piModelImageCaps(ctx.model));
       if (!capped) {
-        reportedDrop = 0;
+        reportedDrop = '';
         return undefined;
       }
-      // Recorded when the dropped count changes, once per batch rather than per request. The
-      // session gets the entry; stderr only without a TUI, which would draw over the line.
-      if (capped.dropped !== reportedDrop) {
-        const record = { dropped: capped.dropped, images: capped.images };
+      const record = formatImageCapRecord(capped);
+      const key = imageCapReportKey(record);
+      if (key !== reportedDrop) {
         pi.appendEntry?.('farmslot-image-cap', record);
         if (ctx.hasUI === false) console.error('[farmslot-pi] image cap', JSON.stringify(record));
+        reportedDrop = key;
       }
-      reportedDrop = capped.dropped;
       return { messages: capped.messages };
     },
   );
@@ -446,6 +448,7 @@ export default async function (pi: {
       const text = promptText(event.text);
       if (!text) return;
       boundedFetch.reset();
+      rateLimitedFetch.reset?.();
       timeoutFailure = null;
       abortedByTimeout = false;
       abortOperation = () => {
@@ -528,12 +531,8 @@ export default async function (pi: {
   });
   pi.on('agent_before_settle', async (event: { outcome?: string }) => {
     const outcome = typeof event.outcome === 'string' ? event.outcome : undefined;
-    // A turn ended on purpose by something other than the model: a guard, an
-    // operator, a cancelled session. The outcome name is carried verbatim
-    // because this SDK publishes no enum for it, and a reason naming the real
-    // ending beats inheriting whatever text happened to be set earlier. Only
-    // names that clearly mean "stopped deliberately" are matched, so a clean
-    // completion can never be turned into a failure by this branch.
+    // Deliberate turn endings (guard/operator/cancel) carry the verbatim SDK outcome name
+    // instead of inheriting unrelated earlier text; clean completions remain non-failures.
     const abortedOutcome = outcome !== undefined && /abort|cancel|interrupt/i.test(outcome);
     terminalFailure = abortedByTimeout
       ? timeoutFailure

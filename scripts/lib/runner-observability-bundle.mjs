@@ -20,6 +20,9 @@ export const RUNNER_OBSERVABILITY_COPY_PATHS = [
   'packages/slot-config/src/litellm-model-info.mjs',
   // The Pi request entry's LiteLLM endpoint digest, read beside pi-farmslot-providers.mjs.
   'packages/agent-runtime/scripts/litellm-endpoint.cjs',
+  'packages/agent-runtime/scripts/pi-media-frames.mjs',
+  'packages/agent-runtime/scripts/pi-media-cap.mjs',
+  'packages/agent-runtime/scripts/pi-rate-limit-retry.mjs',
   'scripts/runners/pi-farmslot-task.mjs',
   'scripts/runners/pi-image-cap.mjs',
   ...PI_EXTENSION_COPY_PATHS,

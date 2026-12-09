@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -807,5 +807,420 @@ test(
     assert.equal(tightReq.imageCount, 2);
     assert.ok(tightReq.bytes < bodyLimitBytes);
     assert.match(tightResult.stdout, /fixture-ok/);
+  },
+);
+
+test('assertPiLimitSettings rejects invalid FARMSLOT_PI_429_* settings', () => {
+  for (const [name, value] of [
+    ['FARMSLOT_PI_429_MAX_WAIT_MS', '-5'],
+    ['FARMSLOT_PI_429_MAX_WAIT_MS', 'soon'],
+    ['FARMSLOT_PI_429_BASE_DELAY_MS', '0'],
+    ['FARMSLOT_PI_429_MAX_DELAY_MS', '0'],
+  ]) {
+    assert.throws(
+      () => assertPiLimitSettings({ [name]: value }),
+      PiProviderConfigurationError,
+      `expected ${name}=${value} to fail validation`,
+    );
+  }
+  assert.doesNotThrow(() =>
+    assertPiLimitSettings({
+      FARMSLOT_PI_429_MAX_WAIT_MS: '0',
+      FARMSLOT_PI_429_BASE_DELAY_MS: '1000',
+      FARMSLOT_PI_429_MAX_DELAY_MS: '10000',
+    }),
+  );
+});
+
+test(
+  'real Pi native and observability extensions cap router images and recover from transient 429 concurrency errors',
+  { skip: piBinary ? false : 'pi CLI is absent' },
+  async (t) => {
+    let fail429Remaining = 0;
+    const requests = [];
+    const server = createServer((req, res) => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'vision-model' }] }));
+        return;
+      }
+      if (req.url === '/v1/chat/completions') {
+        const chunks = [];
+        req.on('data', (chunk) => chunks.push(chunk));
+        req.on('end', () => {
+          const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const imageCount = (payload.messages ?? []).reduce(
+            (sum, msg) =>
+              sum +
+              (Array.isArray(msg.content)
+                ? msg.content.filter((part) => part?.type === 'image_url' || part?.type === 'image')
+                    .length
+                : 0),
+            0,
+          );
+          if (fail429Remaining > 0) {
+            fail429Remaining -= 1;
+            requests.push({ status: 429, imageCount });
+            res.writeHead(429, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                message: 'too much image work in flight: try again in a few seconds',
+                type: 'rate_limit_error',
+                code: 429,
+              }),
+            );
+            return;
+          }
+          requests.push({ status: 200, imageCount });
+          res.writeHead(200, { 'content-type': 'text/event-stream' });
+          res.end(
+            `data: ${JSON.stringify({
+              id: 'synthetic-429-ok',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: 'vision-model',
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: 'assistant', content: 'recovered-ok' },
+                  finish_reason: 'stop',
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+            })}\n\ndata: [DONE]\n\n`,
+          );
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    t.after(() => {
+      server.closeAllConnections();
+      return new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+
+    const root = mkdtempSync(path.join(tmpdir(), 'pi-native-media-429-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const agentDir = path.join(root, 'agent');
+    mkdirSync(agentDir, { recursive: true });
+    // Disable Pi's built-in auto-retry so recovery proves the Farmslot 429 backoff wrapper itself.
+    writeFileSync(
+      path.join(agentDir, 'settings.json'),
+      JSON.stringify({ retry: { enabled: false } }),
+    );
+    writeFileSync(
+      path.join(agentDir, 'models.json'),
+      JSON.stringify({
+        providers: {
+          'vision-router': {
+            baseUrl,
+            apiKey: 'synthetic-key',
+            api: 'openai-completions',
+            models: [
+              {
+                id: 'vision-model',
+                name: 'vision-model',
+                reasoning: false,
+                input: ['text', 'image'],
+                contextWindow: 128000,
+                maxTokens: 4096,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    const injectorPath = path.join(root, 'inject-15-images.mjs');
+    const tinyPngBase64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+      0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]).toString('base64');
+    writeFileSync(
+      injectorPath,
+      `export default function (pi) {
+        const png = ${JSON.stringify(tinyPngBase64)};
+        pi.on('context', (event) => ({
+          messages: [
+            ...Array.from({ length: 15 }, (_, n) => ({
+              role: 'user',
+              content: [
+                { type: 'text', text: 'shot ' + n },
+                { type: 'image', data: png, mimeType: 'image/png' },
+              ],
+            })),
+            ...event.messages,
+          ],
+        }));
+      }\n`,
+    );
+
+    const nativeExtPath = fileURLToPath(
+      new URL('../../packages/agent-runtime/scripts/pi-bash-timeout.mjs', import.meta.url),
+    );
+    const observabilityPath = fileURLToPath(
+      new URL('./pi-farmslot-observability.ts', import.meta.url),
+    );
+
+    // 0. With both Pi auto-retry and the Farmslot 429 wrapper disabled, a 429 fails on attempt 1.
+    fail429Remaining = 2;
+    const disabledChild = runAsync(
+      piBinary,
+      [
+        '--mode',
+        'json',
+        '--print',
+        '--no-session',
+        '--no-tools',
+        '--no-extensions',
+        '--thinking',
+        'off',
+        '-e',
+        injectorPath,
+        '-e',
+        nativeExtPath,
+        '--model',
+        'vision-router/vision-model',
+        'Check shots without 429 retry',
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          PI_CODING_AGENT_DIR: agentDir,
+          NO_COLOR: '1',
+          FARMSLOT_PI_ROUTER_ID: 'vision-router',
+          FARMSLOT_PI_ROUTER_MAX_IMAGES: '12',
+          FARMSLOT_PI_429_MAX_WAIT_MS: '0',
+        },
+        timeout: 15_000,
+      },
+    );
+    disabledChild.child.stdin?.end();
+    const disabledResult = await disabledChild.catch((error) => error);
+    const disabledOutput = `${disabledResult.stdout ?? ''}${disabledResult.stderr ?? ''}`;
+    assert.match(disabledOutput, /429|too much image work in flight/i);
+    assert.deepEqual(
+      requests.map((entry) => entry.status),
+      [429],
+    );
+    assert.equal(requests[0].imageCount, 11);
+
+    // 1. Native Pi extension enforces FARMSLOT_PI_ROUTER_MAX_IMAGES=12 and retries 2x transient 429s.
+    requests.length = 0;
+    fail429Remaining = 2;
+    const nativeChild = runAsync(
+      piBinary,
+      [
+        '--mode',
+        'json',
+        '--print',
+        '--no-session',
+        '--no-tools',
+        '--no-extensions',
+        '--thinking',
+        'off',
+        '-e',
+        injectorPath,
+        '-e',
+        nativeExtPath,
+        '--model',
+        'vision-router/vision-model',
+        'Check shots',
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          PI_CODING_AGENT_DIR: agentDir,
+          NO_COLOR: '1',
+          FARMSLOT_PI_ROUTER_ID: 'vision-router',
+          FARMSLOT_PI_ROUTER_MAX_IMAGES: '12',
+          FARMSLOT_PI_429_BASE_DELAY_MS: '25',
+          FARMSLOT_PI_429_MAX_DELAY_MS: '50',
+          FARMSLOT_PI_429_MAX_WAIT_MS: '500',
+        },
+        timeout: 15_000,
+      },
+    );
+    nativeChild.child.stdin?.end();
+    const nativeResult = await nativeChild;
+    assert.match(nativeResult.stdout, /recovered-ok/);
+    assert.equal(requests.length, 3);
+    assert.deepEqual(
+      requests.map((entry) => entry.status),
+      [429, 429, 200],
+    );
+    // 15 images over cap 12 -> 20% batch of 2 -> drops 4, leaves 11 <= 12.
+    assert.equal(requests.at(-1).imageCount, 11);
+
+    // 2. Observability extension also retries transient 429s and recovers with 200.
+    requests.length = 0;
+    fail429Remaining = 2;
+    const obsChild = runAsync(
+      piBinary,
+      [
+        '--mode',
+        'json',
+        '--print',
+        '--no-session',
+        '--no-tools',
+        '--no-extensions',
+        '--thinking',
+        'off',
+        '-e',
+        injectorPath,
+        '-e',
+        observabilityPath,
+        '--model',
+        'vision-router/vision-model',
+        'Check shots via observability',
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          PI_CODING_AGENT_DIR: agentDir,
+          NO_COLOR: '1',
+          FARMSLOT_OBS_DIR: path.join(root, 'obs'),
+          FARMSLOT_PI_OLLAMA: '0',
+          FARMSLOT_PI_ROUTER_ID: 'vision-router',
+          FARMSLOT_PI_ROUTER_MAX_IMAGES: '12',
+          FARMSLOT_PI_429_BASE_DELAY_MS: '25',
+          FARMSLOT_PI_429_MAX_DELAY_MS: '50',
+          FARMSLOT_PI_429_MAX_WAIT_MS: '500',
+        },
+        timeout: 15_000,
+      },
+    );
+    obsChild.child.stdin?.end();
+    const obsResult = await obsChild;
+    assert.match(obsResult.stdout, /recovered-ok/);
+    assert.deepEqual(
+      requests.map((entry) => entry.status),
+      [429, 429, 200],
+    );
+    assert.equal(requests.at(-1).imageCount, 11);
+
+    // 3. Real `pi --mode rpc` prompt with a 6-frame animated GIF + 8 static PNGs (14 frames > 12).
+    const gif6 = Buffer.concat([
+      Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00]),
+      ...Array.from({ length: 6 }, () =>
+        Buffer.from([
+          0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x4c, 0x01, 0x00,
+        ]),
+      ),
+      Buffer.from([0x3b]),
+    ]).toString('base64');
+    const rpcInjectorPath = path.join(root, 'inject-rpc-gif.mjs');
+    writeFileSync(
+      rpcInjectorPath,
+      `export default function (pi) {
+        const png = ${JSON.stringify(tinyPngBase64)};
+        const gif = ${JSON.stringify(gif6)};
+        pi.on('context', (event) => ({
+          messages: [
+            ...Array.from({ length: 8 }, (_, n) => ({
+              role: 'user',
+              content: [{ type: 'image', data: png, mimeType: 'image/png' }],
+            })),
+            { role: 'user', content: [{ type: 'image', data: gif, mimeType: 'image/gif' }] },
+            ...event.messages,
+          ],
+        }));
+      }\n`,
+    );
+    requests.length = 0;
+    fail429Remaining = 1;
+    const rpcStdout = await new Promise((resolve, reject) => {
+      const child = spawn(
+        piBinary,
+        [
+          '--mode',
+          'rpc',
+          '--no-session',
+          '--no-tools',
+          '--no-extensions',
+          '--thinking',
+          'off',
+          '-e',
+          rpcInjectorPath,
+          '-e',
+          nativeExtPath,
+          '--model',
+          'vision-router/vision-model',
+        ],
+        {
+          cwd: root,
+          env: {
+            PATH: process.env.PATH,
+            HOME: root,
+            PI_CODING_AGENT_DIR: agentDir,
+            NO_COLOR: '1',
+            FARMSLOT_PI_ROUTER_ID: 'vision-router',
+            FARMSLOT_PI_ROUTER_MAX_IMAGES: '12',
+            FARMSLOT_PI_429_BASE_DELAY_MS: '25',
+            FARMSLOT_PI_429_MAX_DELAY_MS: '50',
+            FARMSLOT_PI_429_MAX_WAIT_MS: '500',
+          },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        },
+      );
+      let stdout = '';
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          child.kill('SIGTERM');
+          reject(new Error(`pi --mode rpc timed out; stdout=${stdout}`));
+        }
+      }, 15_000);
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8');
+        if (!settled && stdout.includes('agent_settled')) {
+          settled = true;
+          clearTimeout(timer);
+          child.stdin.end();
+          child.kill('SIGTERM');
+          resolve(stdout);
+        }
+      });
+      child.on('error', (error) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(error);
+        }
+      });
+      child.on('exit', () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(stdout);
+        }
+      });
+      child.stdin.write(
+        `${JSON.stringify({ id: 'p1', type: 'prompt', message: 'Check animated GIF' })}\n`,
+      );
+    });
+    assert.match(rpcStdout, /recovered-ok/);
+    assert.deepEqual(
+      requests.map((entry) => entry.status),
+      [429, 200],
+    );
+    // 8 static PNGs (8 frames) + 1 animated 6-frame GIF (6 frames) = 14 frames > 12 -> drops 2 PNGs,
+    // keeping 6 PNGs + 1 GIF (7 image blocks, 12 frames <= 12).
+    assert.equal(requests.at(-1).imageCount, 7);
   },
 );
